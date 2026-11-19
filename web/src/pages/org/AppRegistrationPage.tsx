@@ -149,7 +149,7 @@ export function AppRegistrationPage() {
             />
             <ActionGroup>
               <Link
-                to="/o/$orgSlug/subscriptions"
+                to="/o/$orgSlug/notifications"
                 params={{ orgSlug }}
                 search={{ subscribe: true, appRegistrationIds: [app.id] }}
                 aria-label={`Subscribe to ${app.displayName}`}
@@ -543,7 +543,7 @@ function ClientSecretsSection({
                         <Cell className="align-top">{view}</Cell>
                         <Cell actions className={cx("align-top", stickyActions)}>
                           <Link
-                            to="/o/$orgSlug/subscriptions"
+                            to="/o/$orgSlug/notifications"
                             params={{ orgSlug }}
                             search={{
                               subscribe: true,

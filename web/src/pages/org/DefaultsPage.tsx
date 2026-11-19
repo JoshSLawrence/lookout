@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { useId, useState, type ReactNode } from "react";
+import { useLocation } from "@tanstack/react-router";
+import { useEffect, useId, useState, type ReactNode } from "react";
 
 import {
   ValidationFailedError,
@@ -196,6 +197,12 @@ function DefaultsForm({
   orphanHandling: UseQueryResult<OrphanHandling>;
   policies: TenantPolicy[];
 }) {
+  // A link to one of its cards, such as the Notifications page's to
+  // Notification timing, has to wait for the form to load to find it.
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash) document.getElementById(hash)?.scrollIntoView({ block: "start" });
+  }, [hash]);
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState(() => draftOf(saved));
   // Unset until the person chooses one; until then it's the saved one.
@@ -408,53 +415,56 @@ function DefaultsForm({
           />
         </Card>
 
-        <Card
-          title="Notifications"
-          description="When Lookout emails about a client secret before it expires."
-        >
-          <DaysSetting
-            label="Heads-up offset (days)"
-            help="How many days before a managed client secret expires the Heads-up goes out. More than the rotation threshold, and less than the Lifetime."
-            value={draft.headsUp}
-            errors={errors["headsUpOffset.days"]}
-            onChange={(headsUp) => {
-              update({ headsUp });
-            }}
-            lock={{
-              locked: draft.headsUpLocked,
-              label: "Lock the heads-up offset",
-              onChange: (headsUpLocked) => {
-                update({ headsUpLocked });
-              },
-            }}
-          />
-          <DaysSetting
-            label="Deletion-warning offset (days)"
-            help="How many days before a superseded client secret expires, and is deleted, the Deletion warning goes out. Less than the rotation threshold."
-            value={draft.deletionWarning}
-            errors={errors["deletionWarningOffset.days"]}
-            onChange={(deletionWarning) => {
-              update({ deletionWarning });
-            }}
-            lock={{
-              locked: draft.deletionWarningLocked,
-              label: "Lock the deletion-warning offset",
-              onChange: (deletionWarningLocked) => {
-                update({ deletionWarningLocked });
-              },
-            }}
-          />
-          <DaysSetting
-            label="Expiry warning offsets for unmanaged client secrets (days)"
-            help="How many days before an unmanaged client secret expires each Expiry warning goes out, such as 30, 14, 7. Each 1 to 730 days, once. They apply to the whole Organization, so they have no lock."
-            value={draft.offsets}
-            inputMode="text"
-            errors={errors["unmanagedExpiryWarningOffsets.days"]}
-            onChange={(offsets) => {
-              update({ offsets });
-            }}
-          />
-        </Card>
+        {/* The Notifications page links here, for Organization admins. */}
+        <div id="notification-timing" className="scroll-mt-16">
+          <Card
+            title="Notification timing"
+            description="When Lookout emails about a client secret before it expires."
+          >
+            <DaysSetting
+              label="Heads-up offset (days)"
+              help="How many days before a managed client secret expires the Heads-up goes out. More than the rotation threshold, and less than the Lifetime."
+              value={draft.headsUp}
+              errors={errors["headsUpOffset.days"]}
+              onChange={(headsUp) => {
+                update({ headsUp });
+              }}
+              lock={{
+                locked: draft.headsUpLocked,
+                label: "Lock the heads-up offset",
+                onChange: (headsUpLocked) => {
+                  update({ headsUpLocked });
+                },
+              }}
+            />
+            <DaysSetting
+              label="Deletion-warning offset (days)"
+              help="How many days before a superseded client secret expires, and is deleted, the Deletion warning goes out. Less than the rotation threshold."
+              value={draft.deletionWarning}
+              errors={errors["deletionWarningOffset.days"]}
+              onChange={(deletionWarning) => {
+                update({ deletionWarning });
+              }}
+              lock={{
+                locked: draft.deletionWarningLocked,
+                label: "Lock the deletion-warning offset",
+                onChange: (deletionWarningLocked) => {
+                  update({ deletionWarningLocked });
+                },
+              }}
+            />
+            <DaysSetting
+              label="Expiry warning offsets for unmanaged client secrets (days)"
+              help="How many days before an unmanaged client secret expires each Expiry warning goes out, such as 30, 14, 7. Each 1 to 730 days, once. They apply to the whole Organization, so they have no lock."
+              value={draft.offsets}
+              inputMode="text"
+              errors={errors["unmanagedExpiryWarningOffsets.days"]}
+              onChange={(offsets) => {
+                update({ offsets });
+              }}
+            />
+          </Card>
+        </div>
 
         <Card title="Sync and schedule" description="These apply to the whole Organization.">
           <DaysSetting

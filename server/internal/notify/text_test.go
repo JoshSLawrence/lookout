@@ -112,7 +112,7 @@ func TestTextFrame(t *testing.T) {
 			for _, want := range []string{
 				"Lookout sent this to " + sampleTo + " through ",
 				"’s Mail connection",
-				"Manage your notifications: " + sampleBaseURL + ManageNotificationsPath,
+				"Manage your notifications: " + sampleBaseURL + ManageNotificationsPath(s.kind, sampleReason(s).Kind, sampleOrgSlug),
 				"Open Lookout: " + sampleBaseURL,
 			} {
 				if !strings.Contains(flat, want) {
@@ -277,7 +277,7 @@ func TestLongDefinitionValueStaysBesideItsLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := render(KindHeadsUp, raw, sampleTo, Reason{}, sampleBaseURL, sampleNow)
+	msg, err := render(KindHeadsUp, raw, sampleTo, Reason{}, sampleBaseURL, sampleOrgSlug, sampleNow)
 	if err != nil {
 		t.Fatal(err)
 	}

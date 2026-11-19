@@ -161,7 +161,7 @@ function ConnectionsCallout({
   const mail = mailHasProblems && (
     <Link
       key="mail"
-      to="/o/$orgSlug/mail"
+      to="/o/$orgSlug/email"
       params={{ orgSlug }}
       className={`font-medium ${linkStyles}`}
     >

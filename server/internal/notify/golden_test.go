@@ -33,7 +33,7 @@ func renderSample(t *testing.T, s sample) mail.Message {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := render(s.kind, raw, sampleTo, sampleReason(s), sampleBaseURL, sampleNow)
+	msg, err := render(s.kind, raw, sampleTo, sampleReason(s), sampleBaseURL, sampleOrgSlug, sampleNow)
 	if err != nil {
 		t.Fatalf("render %s: %v", s.name, err)
 	}
@@ -181,6 +181,9 @@ func TestWriteSamples(t *testing.T) {
 type renderedEmail struct {
 	name string
 	msg  mail.Message
+	// manage is the path its footer's "Manage your notifications" links
+	// to, under sampleBaseURL.
+	manage string
 }
 
 // allEmails renders every sample and component gallery.
@@ -188,10 +191,10 @@ func allEmails(t *testing.T) []renderedEmail {
 	t.Helper()
 	var out []renderedEmail
 	for _, s := range samples() {
-		out = append(out, renderedEmail{s.name, renderSample(t, s)})
+		out = append(out, renderedEmail{s.name, renderSample(t, s), ManageNotificationsPath(s.kind, sampleReason(s).Kind, sampleOrgSlug)})
 	}
 	for _, g := range componentGalleries {
-		out = append(out, renderedEmail{galleryFile(g), renderGallery(t, g)})
+		out = append(out, renderedEmail{galleryFile(g), renderGallery(t, g), sampleManagePath})
 	}
 	return out
 }

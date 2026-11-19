@@ -15,8 +15,12 @@ const (
 	// sampleTo is who every sample is addressed to.
 	sampleTo = "blake@contoso.example"
 	// sampleBaseURL is LOOKOUT_PUBLIC_BASE_URL for every sample.
-	sampleBaseURL   = "https://lookout.contoso.example"
-	sampleAppRegURL = sampleBaseURL + "/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e"
+	sampleBaseURL = "https://lookout.contoso.example"
+	// sampleOrgSlug is the slug of every sample's Organization, whose
+	// Notifications page is sampleManagePath.
+	sampleOrgSlug    = "contoso"
+	sampleManagePath = "/o/contoso/notifications"
+	sampleAppRegURL  = sampleBaseURL + "/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e"
 	// Key IDs that look made up, so secret scanning doesn't take
 	// "Key ID: <random-looking UUID>" in a golden file for a credential.
 	sampleKeyID        = "5f0c0000-0000-4000-8000-000000000001"
@@ -25,7 +29,7 @@ const (
 	sampleSecretName   = "payroll-client-secret"
 	sampleEntraConn    = "the Entra connection of Contoso"
 	sampleEntraConnURL = sampleBaseURL + "/o/contoso/settings/entra-tenants"
-	sampleMailConnURL  = sampleBaseURL + "/o/contoso/mail"
+	sampleMailConnURL  = sampleBaseURL + "/o/contoso/email"
 	sampleTeamListURL  = sampleBaseURL + "/o/contoso/app-registrations?teamId=1"
 	// hostileOrg is an Organization name with characters HTML must escape.
 	hostileOrg = `Contoso <R&D> "Labs"`
@@ -457,7 +461,7 @@ func organizationDigest() DigestData {
 	d := emptyDigest()
 	d.TeamName, d.Cadence, d.TimeZone = "", "daily", "America/New_York"
 	d.PeriodStart, d.NextDigestAt = at(-1, 0), at(1, 0)
-	d.SettingsURL = sampleBaseURL + "/account"
+	d.SettingsURL = sampleBaseURL + sampleManagePath
 	conn := DigestAttentionItem{What: "Sync failing", Name: "Contoso", Detail: "Entra connection", At: at(0, -5), AtIs: AttentionSince,
 		URL: sampleBaseURL + "/o/contoso/entra-tenants", Danger: true}
 	d.Attention = &DigestAttention{Items: []DigestAttentionItem{
@@ -496,6 +500,6 @@ func emptyDigest() DigestData {
 		Attention:   &DigestAttention{Items: []DigestAttentionItem{}},
 		Since:       DigestSection{Counts: []DigestCount{}},
 		Upcoming:    DigestSection{Counts: []DigestCount{}},
-		SettingsURL: sampleTeamURL,
+		SettingsURL: sampleTeamURL + "?tab=notifications",
 	}
 }

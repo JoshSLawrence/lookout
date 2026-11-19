@@ -12,11 +12,11 @@ Mail, which it keeps encrypted. It expires on 31 May 2027, 09:30 UTC.
   Expires           31 May 2027, 09:30 UTC
 
 Open the connection’s settings:
-https://lookout.contoso.example/o/contoso/mail
+https://lookout.contoso.example/o/contoso/email
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail
 connection because you’re an Organization admin of Contoso.
 Manage your notifications:
-https://lookout.contoso.example/account#subscriptions
+https://lookout.contoso.example/o/contoso/notifications
 Open Lookout: https://lookout.contoso.example

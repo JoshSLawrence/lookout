@@ -36,6 +36,11 @@ ORDER BY accounts.id;
 -- name: GetNotificationEvent :one
 SELECT * FROM notification_events WHERE id = $1;
 
+-- name: GetOrganizationSlug :one
+-- The slug of an event's Organization, as it is when the email is sent, for
+-- the footer's link to the Organization's Notifications page.
+SELECT slug FROM organizations WHERE id = $1;
+
 -- name: InsertNotificationDelivery :exec
 -- Records that the event goes to a person, and why. A second path to the
 -- same person changes nothing.

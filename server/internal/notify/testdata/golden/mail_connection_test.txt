@@ -7,12 +7,12 @@ Alex Morgan sent it to check the Mail connection of Contoso. It arrived,
 so Lookout can send notification email through it.
 
 Open the Mail connection’s settings:
-https://lookout.contoso.example/o/contoso/mail
+https://lookout.contoso.example/o/contoso/email
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail
 connection because an Organization admin sent a test email to this
 address.
 Manage your notifications:
-https://lookout.contoso.example/account#subscriptions
+https://lookout.contoso.example/account#notifications
 Open Lookout: https://lookout.contoso.example

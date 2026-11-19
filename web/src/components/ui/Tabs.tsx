@@ -1,15 +1,29 @@
 import { Tabs as RadixTabs } from "radix-ui";
-import { useState, type ReactNode } from "react";
+import { useState, type FocusEvent, type ReactNode } from "react";
 
+import { edgeFade, useHiddenEdges } from "./edgeFade";
 import { cx, tabStyles } from "./styles";
 
-const listStyles = "flex gap-0.5 overflow-x-auto [scrollbar-width:thin]";
+// The scroll padding is the fade's width (edgeFade.ts), so a tab scrolled
+// into view, and its focus ring, stop clear of the fade.
+const listStyles = "flex gap-0.5 overflow-x-auto scroll-px-8 [scrollbar-width:thin]";
+
+/**
+ * Brings the tab that takes focus, such as by the arrow keys, fully into
+ * view in a row that scrolls sideways.
+ */
+function revealFocused(event: FocusEvent<HTMLElement>) {
+  if (event.target instanceof HTMLElement && event.target !== event.currentTarget) {
+    event.target.scrollIntoView({ inline: "nearest", block: "nearest" });
+  }
+}
 
 /**
  * Routed tabs: a row of TanStack Links, each with tabStyles, that marks the
  * open page's tab. Labels never wrap; a row wider than the page scrolls
- * sideways. The line under the row belongs to what it sits in, so it can run
- * the full width of the page.
+ * sideways, fading out at each end with tabs hidden past it. The line under
+ * the row belongs to what it sits in, so it can run the full width of the
+ * page.
  */
 export function TabNav({
   label,
@@ -20,8 +34,17 @@ export function TabNav({
   className?: string;
   children: ReactNode;
 }) {
+  const [row, setRow] = useState<HTMLElement | null>(null);
+  const edges = useHiddenEdges(row);
   return (
-    <nav aria-label={label} className={cx("mt-4", listStyles, className)}>
+    <nav
+      ref={setRow}
+      onFocus={revealFocused}
+      aria-label={label}
+      data-hidden-edges={edges}
+      style={edgeFade(edges)}
+      className={cx("mt-4", listStyles, className)}
+    >
       {children}
     </nav>
   );
@@ -63,7 +86,8 @@ function tabName({ label, count, countLabel }: Tab): string | undefined {
 
 /**
  * Local tabs, for views within one page. The arrow keys move between them,
- * and selecting one shows its panel. Every panel stays mounted, hidden
+ * and selecting one shows its panel. A row wider than the page scrolls
+ * sideways, fading out at each end with tabs hidden past it. Every panel stays mounted, hidden
  * unless selected, so each tab's aria-controls points at a real element and
  * a panel keeps its state, such as a half-filled form, between visits.
  */
@@ -84,6 +108,8 @@ export function Tabs({
 }) {
   const [uncontrolled, setUncontrolled] = useState(defaultValue ?? tabs[0]?.value ?? "");
   const selected = value ?? uncontrolled;
+  const [row, setRow] = useState<HTMLDivElement | null>(null);
+  const edges = useHiddenEdges(row);
   return (
     <RadixTabs.Root
       value={selected}
@@ -93,19 +119,29 @@ export function Tabs({
       }}
       className={className}
     >
-      <RadixTabs.List aria-label={label} className={cx(listStyles, "border-b border-border")}>
-        {tabs.map((t) => (
-          <RadixTabs.Trigger
-            key={t.value}
-            value={t.value}
-            aria-label={tabName(t)}
-            className={tabStyles}
-          >
-            {t.label}
-            {t.count !== undefined && <TabCount>{t.count}</TabCount>}
-          </RadixTabs.Trigger>
-        ))}
-      </RadixTabs.List>
+      {/* The line under the row stays whole where the tabs fade. */}
+      <div className="border-b border-border">
+        <RadixTabs.List
+          ref={setRow}
+          onFocus={revealFocused}
+          aria-label={label}
+          data-hidden-edges={edges}
+          style={edgeFade(edges)}
+          className={listStyles}
+        >
+          {tabs.map((t) => (
+            <RadixTabs.Trigger
+              key={t.value}
+              value={t.value}
+              aria-label={tabName(t)}
+              className={tabStyles}
+            >
+              {t.label}
+              {t.count !== undefined && <TabCount>{t.count}</TabCount>}
+            </RadixTabs.Trigger>
+          ))}
+        </RadixTabs.List>
+      </div>
       {tabs.map((t) => (
         <RadixTabs.Content
           key={t.value}

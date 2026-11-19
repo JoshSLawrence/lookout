@@ -229,7 +229,7 @@ func (r *Rotator) load(ctx context.Context, id uuid.UUID) (target, error) {
 		}
 		t.tenantID, t.clientID, t.version, t.ciphertext, t.savedAt = m.TenantID, m.ClientID, m.ClientSecretKeyVersion, m.ClientSecretCiphertext, m.ClientSecretSetAt
 		t.label = "the Mail connection"
-		t.settingsPath = "/mail"
+		t.settingsPath = "/email"
 		e, err := r.q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: row.OrganizationID, TenantID: m.TenantID})
 		switch {
 		case err == nil:

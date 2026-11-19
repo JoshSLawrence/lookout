@@ -55,7 +55,7 @@ https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWit
 Lookout sent this to blake@contoso.example through Contoso’s Mail
 connection because you sent this digest to yourself on demand.
 Change this digest’s settings:
-https://lookout.contoso.example/o/contoso/teams/1
+https://lookout.contoso.example/o/contoso/teams/1?tab=notifications
 Manage your notifications:
-https://lookout.contoso.example/account#subscriptions
+https://lookout.contoso.example/o/contoso/notifications
 Open Lookout: https://lookout.contoso.example

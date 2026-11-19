@@ -23,5 +23,5 @@ https://lookout.contoso.example/o/contoso/settings/entra-tenants
 Lookout sent this to blake@contoso.example through Contoso’s Mail
 connection because you’re an Organization admin of Contoso.
 Manage your notifications:
-https://lookout.contoso.example/account#subscriptions
+https://lookout.contoso.example/o/contoso/notifications
 Open Lookout: https://lookout.contoso.example

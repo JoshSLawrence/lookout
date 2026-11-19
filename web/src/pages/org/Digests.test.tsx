@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import type { OrganizationDigest, Team, TeamDigest } from "../../api/client";
 import { builtinDefaults } from "../../rotationPolicy";
 import { describeDigest } from "../../labels";
-import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
+import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -43,7 +43,7 @@ function useTeam(digest: TeamDigest, team: Team = payments) {
 }
 
 async function openDigestTab() {
-  await userEvent.click(await screen.findByRole("tab", { name: "Digest" }));
+  await userEvent.click(await screen.findByRole("tab", { name: "Notifications" }));
   return screen.findByRole("form", { name: "Team digest" });
 }
 
@@ -132,6 +132,21 @@ describe("Team digest", () => {
     expect(await screen.findByText("Sent the Team digest to you.")).toBeInTheDocument();
   });
 
+  it("says when the next one is due in its own time zone, as its schedule is", async () => {
+    useTeam(weeklyDefault);
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const card = await screen.findByRole("region", { name: "Team digest" });
+    await within(card).findByText(/Mondays at 08:00, Europe\/London\./);
+    const next = new Intl.DateTimeFormat(undefined, {
+      dateStyle: "medium",
+      timeStyle: "short",
+      timeZone: "Europe/London",
+    }).format(new Date(weeklyDefault.nextDigestAt ?? ""));
+    expect(card).toHaveTextContent(`Next: ${next} GMT`);
+    const form = await openDigestTab();
+    expect(form).toHaveTextContent(`The next one is due ${next} GMT`);
+  });
+
   it("can't be sent now by those who can't manage it", async () => {
     useTeam(
       { ...weeklyDefault, canManage: false },
@@ -141,6 +156,29 @@ describe("Team digest", () => {
     const card = await screen.findByRole("region", { name: "Team digest" });
     await within(card).findByText(/Mondays at 08:00/);
     expect(within(card).queryByRole("button", { name: "Send now" })).not.toBeInTheDocument();
+  });
+
+  it("opens on the Notifications tab from a link to the Digest tab it replaced", async () => {
+    useTeam(weeklyDefault);
+    renderApp(`/o/contoso/teams/${payments.id}?tab=digest`);
+    const tab = await screen.findByRole("tab", { name: "Notifications" });
+    expect(tab).toHaveAttribute("aria-selected", "true");
+    expect(await screen.findByRole("form", { name: "Team digest" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Digest" })).not.toBeInTheDocument();
+  });
+
+  it("is edited from its card, on the Notifications tab", async () => {
+    useTeam(weeklyDefault);
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const card = await screen.findByRole("region", { name: "Team digest" });
+    await userEvent.click(
+      await within(card).findByRole("button", { name: "Edit the Team digest" }),
+    );
+    expect(screen.getByRole("tab", { name: "Notifications" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(await screen.findByRole("form", { name: "Team digest" })).toBeInTheDocument();
   });
 
   it("says when it's off", async () => {
@@ -162,11 +200,20 @@ describe("Organization digest", () => {
     recipients: null,
   };
 
-  it("opts in from Account settings, for the chosen Organization", async () => {
-    const sent: { slug: string | undefined; body: unknown }[] = [];
+  /** What the Notifications page loads, besides the digest. */
+  function useNotificationsPage(org = contoso) {
     server.use(
       handlers.getMe(testMeWithOrgs),
-      handlers.myInvitations(),
+      handlers.getOrganization(org),
+      handlers.myTeams(),
+      handlers.mySubscriptions({ subscriptions: [] }),
+    );
+  }
+
+  it("opts in on the Organization's own Notifications page", async () => {
+    const sent: { slug: string | undefined; body: unknown }[] = [];
+    useNotificationsPage(fabrikam);
+    server.use(
       handlers.organizationDigest(off),
       handlers.setOrganizationDigest(
         { ...off, cadence: "weekly", weekday: "tuesday", time: "07:30", timeZone: "Asia/Tokyo" },
@@ -175,12 +222,12 @@ describe("Organization digest", () => {
         },
       ),
     );
-    renderApp("/account");
-    await userEvent.selectOptions(
-      await screen.findByRole("combobox", { name: "Digest of" }),
-      "fabrikam",
-    );
-    const form = await screen.findByRole("form", { name: "Organization digest" });
+    renderApp("/o/fabrikam/notifications");
+    const card = await screen.findByRole("region", { name: "Organization digest" });
+    expect(card).toHaveTextContent("A summary email of all of Fabrikam, sent only to you");
+    // No picker: the page is the Organization's.
+    expect(within(card).queryByRole("combobox", { name: "Digest of" })).toBeNull();
+    const form = await within(card).findByRole("form", { name: "Organization digest" });
     expect(within(form).getByText("It’s off.")).toBeInTheDocument();
     // Nothing to save until something changes.
     expect(within(form).getByRole("button", { name: "Save" })).toBeDisabled();
@@ -209,7 +256,7 @@ describe("Organization digest", () => {
   });
 
   async function openSendNow() {
-    renderApp("/account");
+    renderApp("/o/contoso/notifications");
     const card = await screen.findByRole("region", { name: "Organization digest" });
     await userEvent.click(await within(card).findByRole("button", { name: "Send now" }));
     return screen.findByRole("dialog", { name: "Send the Organization digest now" });
@@ -217,9 +264,8 @@ describe("Organization digest", () => {
 
   it("is sent now to yourself by a member who can't send it to all", async () => {
     const sent: unknown[] = [];
+    useNotificationsPage();
     server.use(
-      handlers.getMe(testMeWithOrgs),
-      handlers.myInvitations(),
       handlers.organizationDigest(off),
       handlers.sendOrganizationDigest({ to: "self", recipients: 1 }, (r) => {
         void r.json().then((b: unknown) => sent.push(b));
@@ -238,9 +284,8 @@ describe("Organization digest", () => {
 
   it("is sent now by an Organization admin to everyone who receives it", async () => {
     const sent: unknown[] = [];
+    useNotificationsPage();
     server.use(
-      handlers.getMe(testMeWithOrgs),
-      handlers.myInvitations(),
       handlers.organizationDigest({ ...off, recipients: 1 }),
       handlers.sendOrganizationDigest({ to: "recipients", recipients: 1 }, (r) => {
         void r.json().then((b: unknown) => sent.push(b));
@@ -256,11 +301,8 @@ describe("Organization digest", () => {
   });
 
   it("can't go to all its recipients while nobody receives it", async () => {
-    server.use(
-      handlers.getMe(testMeWithOrgs),
-      handlers.myInvitations(),
-      handlers.organizationDigest({ ...off, recipients: 0 }),
-    );
+    useNotificationsPage();
+    server.use(handlers.organizationDigest({ ...off, recipients: 0 }));
     const dialog = await openSendNow();
     const all = within(dialog).getByRole("radio", { name: "All recipients" });
     expect(all).toBeDisabled();

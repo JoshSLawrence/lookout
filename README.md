@@ -193,8 +193,8 @@ link to the Account page, where invitees accept it.
 Each Organization sends notification email through its own **Mail
 connection** ([ADR-0003](docs/adr/0003-per-tenant-connections.md)): an app
 registration with `Mail.Send`, limited by Exchange RBAC for Applications to
-one shared mailbox. An Organization admin enters it on the Mail connection
-tab and can send a test email from there;
+one shared mailbox. An Organization admin enters it on the Email page's Mail
+connection tab and can send a test email from there;
 [docs/setup/mail-connection.md](docs/setup/mail-connection.md) explains the
 setup. Its client secret is encrypted with AES-256-GCM under
 `LOOKOUT_MASTER_KEY` and never returned by the API.
@@ -203,9 +203,9 @@ Every notification goes through one pipeline. The change that causes it
 records the event and its River job in the same transaction. The worker
 then resolves the recipients, sends each person at most one email per
 event, retries failures that might pass with backoff, and records every
-delivery on the Email deliveries tab. Each delivery is claimed before it's
-sent, so it's sent at most once: one whose send was interrupted shows "May
-have been sent" and isn't sent again. Events and deliveries are deleted
+delivery on the Email page's Deliveries tab. Each delivery is claimed before
+it's sent, so it's sent at most once: one whose send was interrupted shows
+"May have been sent" and isn't sent again. Events and deliveries are deleted
 after 90 days, and each Organization can send 5 test emails a minute. In
 fake mode, email goes to Mailpit
 instead of Graph.
@@ -228,10 +228,14 @@ links to the app registration's page under `LOOKOUT_PUBLIC_BASE_URL`.
 A digest summarises, so it's the same size however busy the period was. A
 **Team digest** covers a Team's claimed app registrations and goes to its
 members; Team owners set it off, daily or weekly (the default is weekly,
-Monday 08:00) on the Team's Digest tab, in the Organization's time zone,
-which Organization admins set on the Defaults tab. An **Organization
-digest** covers the whole Organization; each member opts in on the Account
-page, with their own cadence, time and time zone. Each digest starts with
+Monday 08:00) on the Team's Notifications tab, in the Organization's time
+zone, which Organization admins set on the Defaults tab. An **Organization
+digest** covers the whole Organization; each member opts in on the
+Organization's **Notifications** page, with their own cadence, time and time
+zone. That page gathers everything Lookout emails them about the
+Organization: their Organization digest, the Team digests of the Teams
+they're on, and their Subscriptions; the footer of the email they get as
+members links to it. Each digest starts with
 **Needs attention**: what needs someone now, as things stand when it's built
 (failing, Broken and paused Rotation bindings, unmanaged client secrets that
 have expired or expire before the next digest, orphaned client secrets left

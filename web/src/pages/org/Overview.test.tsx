@@ -731,7 +731,7 @@ describe("the Overview's connection callout", () => {
       within(c)
         .getAllByRole("link")
         .map((l) => l.getAttribute("href")),
-    ).toEqual(["/o/contoso/mail"]);
+    ).toEqual(["/o/contoso/email"]);
   });
 
   it("names the first problem, counts the rest, and links to each page with one", async () => {

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Ellipsis, MailPlus, Search, SearchX, Send, UserMinus } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import type { Invitation, Member, Role } from "../../api/client";
 import {
@@ -145,18 +145,22 @@ export function MembersPage() {
 }
 
 /**
- * What the member directory's pages show anyone but an Organization admin,
- * instead of asking for what the API would refuse (ADR-0012).
+ * What a page for Organization admins shows anyone else, instead of asking
+ * for what the API would refuse (ADR-0012): by default, the member
+ * directory's explanation, or children's.
  */
-export function AdminsOnly({ title }: { title: string }) {
+export function AdminsOnly({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <main className={`${pageWidth} py-8`}>
       <PageHeader title={title} />
       <Callout tone="info">
-        <p>
-          Only Organization admins can see the Organization’s members and Invitations. To add
-          someone to a Team you own, use Add a member on the Team’s page, which finds them by name.
-        </p>
+        {children ?? (
+          <p>
+            Only Organization admins can see the Organization’s members and Invitations. To add
+            someone to a Team you own, use Add a member on the Team’s page, which finds them by
+            name.
+          </p>
+        )}
       </Callout>
     </main>
   );

@@ -135,14 +135,43 @@ const shortDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", time
 const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "long" });
 
 /**
- * A moment, in the browser's locale and time zone, such as 16 Nov 2026,
- * 09:46: the full timestamp on hover, and the ISO value for machines.
+ * at in timeZone, as shortDate does it, followed by the zone's short name,
+ * such as "23 Nov 2026, 08:00 GMT". Intl won't take timeZoneName with
+ * dateStyle and timeStyle, so the name comes from a formatter of its own.
  */
-export function Time({ at, className }: { at: string; className?: string }) {
+function inZone(date: Date, timeZone: string): string {
+  const when = new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone,
+  }).format(date);
+  const zone = new Intl.DateTimeFormat(undefined, { timeZone, timeZoneName: "short" })
+    .formatToParts(date)
+    .find((p) => p.type === "timeZoneName")?.value;
+  return zone === undefined ? when : `${when} ${zone}`;
+}
+
+/**
+ * A moment, in the browser's locale and time zone, such as 16 Nov 2026,
+ * 09:46: the full timestamp on hover, and the ISO value for machines. With
+ * timeZone, it's in that IANA time zone instead, and names it, such as
+ * 23 Nov 2026, 08:00 GMT, so it reads beside a schedule set in that zone;
+ * the hover still says it in the browser's.
+ */
+export function Time({
+  at,
+  timeZone,
+  className,
+}: {
+  at: string;
+  /** An IANA time zone to show it in, such as a digest's. */
+  timeZone?: string;
+  className?: string;
+}) {
   const date = new Date(at);
   return (
     <time dateTime={at} title={fullDate.format(date)} className={className}>
-      {shortDate.format(date)}
+      {timeZone === undefined ? shortDate.format(date) : inZone(date, timeZone)}
     </time>
   );
 }

@@ -97,9 +97,9 @@ func (s *Scheduler) build(ctx context.Context, q *dbq.Queries, t target, now tim
 	}
 	if s.baseURL != "" {
 		if t.teamID != nil {
-			data.SettingsURL = s.teamURL(t)
+			data.SettingsURL = s.teamURL(t) + "?tab=notifications"
 		} else {
-			data.SettingsURL = s.baseURL + "/account"
+			data.SettingsURL = s.baseURL + "/o/" + t.orgSlug + "/notifications"
 		}
 	}
 	attention, err := s.attention(ctx, q, t, now)
@@ -206,7 +206,7 @@ func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now
 	org := s.baseURL + "/o/" + t.orgSlug
 	switch {
 	case moreApps == 0 && moreConns["entra"] == 0:
-		out.MoreURL, out.MoreLabel = org+"/mail", "Open the Mail connection"
+		out.MoreURL, out.MoreLabel = org+"/email", "Open the Mail connection"
 	case moreApps == 0:
 		out.MoreURL, out.MoreLabel = org+"/entra-tenants", "Open the Entra tenants page"
 	default:
@@ -219,7 +219,7 @@ func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now
 		case moreConns["entra"] > 0:
 			out.AlsoURL, out.AlsoLabel = org+"/entra-tenants", "the Entra tenants page, for connection problems"
 		case moreConns["mail"] > 0:
-			out.AlsoURL, out.AlsoLabel = org+"/mail", "the Mail connection, for its problems"
+			out.AlsoURL, out.AlsoLabel = org+"/email", "the Mail connection, for its problems"
 		}
 	}
 	return out, nil
@@ -258,7 +258,7 @@ func (s *Scheduler) connectionItem(t target, c dbq.ListConnectionAttentionRow) n
 	it := notify.DigestAttentionItem{Name: c.Name, Detail: "Entra connection", At: c.At, AtIs: notify.AttentionSince, Danger: true}
 	page := "/entra-tenants"
 	if c.Connection == "mail" {
-		it.Name, it.Detail, page = "Mail connection", "", "/mail"
+		it.Name, it.Detail, page = "Mail connection", "", "/email"
 	}
 	if s.baseURL != "" {
 		it.URL = s.baseURL + "/o/" + t.orgSlug + page

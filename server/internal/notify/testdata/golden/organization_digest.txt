@@ -63,5 +63,5 @@ https://lookout.contoso.example/o/contoso/app-registrations?expiringWithinDays=1
 Lookout sent this to blake@contoso.example through Contoso’s Mail
 connection because you chose to receive the Organization digest.
 Manage your notifications:
-https://lookout.contoso.example/account#subscriptions
+https://lookout.contoso.example/o/contoso/notifications
 Open Lookout: https://lookout.contoso.example

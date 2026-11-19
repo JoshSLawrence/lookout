@@ -475,10 +475,15 @@ func TestSendTestEmail(t *testing.T) {
 	if dl.Status != notify.StatusSent || dl.Recipient != "avery@contoso.example" || dl.EventKind != string(notify.KindMailConnectionTest) || dl.Subject != "Lookout test email for Contoso" {
 		t.Errorf("delivery = %+v", dl)
 	}
-	// Its button opens the Mail connection's page.
-	settings := `href="https://lookout.contoso.example/o/` + e.admin.Slug + `/mail"`
+	// Its button opens the Mail connection's page. Its recipient may not be
+	// a member, so its footer's "Manage your notifications" opens the
+	// Account page rather than the Organization's.
+	settings := `href="https://lookout.contoso.example/o/` + e.admin.Slug + `/email"`
+	manage := `href="https://lookout.contoso.example/account#notifications"`
 	if sent := e.mailer.Sent(); len(sent) != 1 || !strings.Contains(sent[0].Message.HTML, settings) {
 		t.Errorf("the test email doesn't link to the Mail connection's page, %s: %+v", settings, sent)
+	} else if !strings.Contains(sent[0].Message.HTML, manage) {
+		t.Errorf("the test email's footer doesn't link to the Account page, %s:\n%s", manage, sent[0].Message.HTML)
 	}
 
 	// A failure comes back at once, recorded, and isn't retried.

@@ -159,9 +159,9 @@ can send as.
    `LOOKOUT_MASTER_KEY_FILE` at that file for both the api and the worker.
    Keep a backup: if the master key is lost, every connection's client secret
    has to be entered again.
-2. In Lookout, open the Organization, go to the **Mail connection** tab, and
-   enter the tenant ID, client ID, shared mailbox address and client secret
-   value. Select **Set up Mail connection**.
+2. In Lookout, open the Organization, go to **Email**, whose first tab is the
+   **Mail connection**, and enter the tenant ID, client ID, shared mailbox
+   address and client secret value. Select **Set up Mail connection**.
 3. Under **Send a test email**, send one to yourself, and check that it
    arrives.
 
@@ -169,8 +169,8 @@ Lookout never shows the client secret again. To replace it, enter a new value
 and save. To change anything else, leave the client secret empty, and Lookout
 keeps the stored one.
 
-The **Email deliveries** tab lists the 100 most recent notification emails,
-whether each was sent, and why any failed. Lookout keeps them for 90 days.
+The Email page's **Deliveries** tab lists the 100 most recent notification
+emails, whether each was sent, and why any failed. Lookout keeps them for 90 days.
 Each Organization can send 5 test emails a minute. Lookout retries a failure that
 might pass, such as Graph being unavailable, with backoff for about four
 hours. It doesn't retry one that won't pass without a change, such as a wrong
@@ -178,7 +178,7 @@ client secret or a missing permission.
 
 ## Troubleshooting
 
-| What the test email or Email deliveries tab says | What to check |
+| What the test email or the Deliveries tab says | What to check |
 | --- | --- |
 | `AADSTS7000215: Invalid client secret provided` | You copied the client secret's **Secret ID**, not its **Value**, or the secret has expired. Create a new client secret and enter its value. |
 | `AADSTS700016` or `AADSTS90002` | The client ID or tenant ID is wrong. Copy both from the app registration's overview page. |
@@ -215,7 +215,7 @@ failing.
 Whenever Lookout won't rotate, it emails Organization admins instead:
 
 - If the Entra connection can't write to the mail app registration, or an
-  Organization admin turns self-rotation off on the Mail connection page:
+  Organization admin turns self-rotation off on the Mail connection tab:
   Expiry warnings at the Organization default offsets. Turning it off
   mid-rotation removes the new client secret instead of switching to it.
 - If several client secrets share the stored one's hint: Expiry warnings for

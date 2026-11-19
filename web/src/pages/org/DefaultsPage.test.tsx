@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw/http";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { CSRF_HEADER, type EntraTenant } from "../../api/client";
 import { builtinDefaults } from "../../rotationPolicy";
@@ -58,6 +58,22 @@ async function field(name: string) {
 }
 
 describe("Organization defaults", () => {
+  it("brings Notification timing into view for a link to it, once the form has loaded", async () => {
+    useDefaults();
+    const scrolled: Element[] = [];
+    const spy = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
+      this: Element,
+    ) {
+      scrolled.push(this);
+    });
+    renderApp("/o/contoso/defaults#notification-timing");
+    expect(await screen.findByRole("heading", { name: "Notification timing" })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(scrolled.map((el) => el.id)).toContain("notification-timing");
+    });
+    spy.mockRestore();
+  });
+
   it("is a tab for Organization admins only", async () => {
     useDefaults();
     renderApp("/o/contoso");

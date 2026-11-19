@@ -1047,10 +1047,10 @@ give a new key a version higher than any you've used before.
    secret doesn't open with a verified key, it was tampered with or
    corrupted: `worker` logs an error naming the Organization or Entra
    tenant, skips it, and starts anyway, so only that connection stops
-   working. The Entra tenants page or the Mail connection page shows the
-   client secret as unreadable, with what to do. The mark clears once
-   Lookout uses the client secret successfully again, at a later start, sync
-   or email, or when an Organization admin enters it again.
+   working. The Entra tenants page or the Email page's Mail connection tab
+   shows the client secret as unreadable, with what to do. The mark clears
+   once Lookout uses the client secret successfully again, at a later start,
+   sync or email, or when an Organization admin enters it again.
 4. Before dropping the old key, check nothing still uses it. A self-rotation
    in progress keeps its pending value under the key it started with, and
    brings that key version back when it completes, so run this against

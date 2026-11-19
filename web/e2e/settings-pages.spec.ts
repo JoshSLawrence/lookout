@@ -70,7 +70,7 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     await test.step("Mail connection", async () => {
-      await orgTab(page, "Mail connection").click();
+      await orgTab(page, "Email").click();
       await expect(page.getByRole("button", { name: "Set up Mail connection" })).toBeVisible();
       expect(await axeViolations(page)).toEqual([]);
       await page.getByLabel("Tenant ID").fill(randomUUID());

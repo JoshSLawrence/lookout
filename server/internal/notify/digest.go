@@ -259,8 +259,8 @@ func (d DigestData) withItems(n int) any {
 }
 
 // footerLink is a Team digest's settings, which the footer links to. An
-// Organization digest's are on the Account page, which the footer links to
-// already.
+// Organization digest's are on the Organization's Notifications page, which
+// the footer's "Manage your notifications" opens already.
 func (d DigestData) footerLink() buttonView {
 	if d.TeamName == "" || d.SettingsURL == "" {
 		return buttonView{}

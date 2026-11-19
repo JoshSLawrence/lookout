@@ -1,7 +1,13 @@
 import { validateAuditSearch, type AuditFilters } from "./auditFilters";
 
 /** The Team page's tabs. */
-export const teamTabs = ["members", "app-registrations", "digest", "activity"] as const;
+export const teamTabs = ["members", "app-registrations", "notifications", "activity"] as const;
+
+/**
+ * Tabs the Team page had, and the tab that has their content now: the
+ * Digest tab became Notifications, and links to it live on in email.
+ */
+const renamedTabs = new Map<unknown, TeamTab>([["digest", "notifications"]]);
 
 /** A tab of the Team page. */
 export type TeamTab = (typeof teamTabs)[number];
@@ -17,11 +23,12 @@ export interface TeamSearch extends AuditFilters {
 }
 
 /**
- * Keeps a known tab from a URL's search, and the Activity's filters with
- * the Activity tab only; drops anything else.
+ * Keeps a known tab from a URL's search, or the tab a renamed one became,
+ * and the Activity's filters with the Activity tab only; drops anything
+ * else.
  */
 export function validateTeamSearch(search: Record<string, unknown>): TeamSearch {
-  const tab = teamTabs.find((t) => t === search.tab);
+  const tab = teamTabs.find((t) => t === search.tab) ?? renamedTabs.get(search.tab);
   if (tab === undefined) return {};
   if (tab !== "activity") return { tab };
   return { tab, ...teamActivityFilters(search) };

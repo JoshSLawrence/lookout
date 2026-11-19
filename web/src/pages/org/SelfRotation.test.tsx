@@ -161,7 +161,7 @@ describe("self-rotation", () => {
       }),
       handlers.deliveries({ deliveries: [] }),
     );
-    renderApp("/o/contoso/mail");
+    renderApp("/o/contoso/email");
 
     const section = await screen.findByRole("group", {
       name: "Self-rotation of the Mail connection",

@@ -9,9 +9,9 @@ import {
   meQuery,
   myTeamsQuery,
   myInvitationsQuery,
+  organizationDigestQuery,
   setDefaultOrganization,
 } from "../api/queries";
-import { OrganizationDigestSection } from "../components/Digests";
 import { teamRoleLabel } from "../labels";
 import {
   ActionGroup,
@@ -33,7 +33,7 @@ const none = <span className="text-fg-3">None</span>;
 
 /**
  * Who you're signed in as, your Default Organization, your pending
- * Invitations and your Organization digests.
+ * Invitations, and a link to each Organization's Notifications page.
  */
 export function AccountPage() {
   const me = useQuery(meQuery);
@@ -82,11 +82,10 @@ export function AccountPage() {
           <div className="flex flex-col gap-6">
             <PendingInvitations />
             <DefaultOrganization me={me.data} />
-            <Subscriptions me={me.data} />
+            <Notifications me={me.data} />
           </div>
         </Card>
       </div>
-      <OrganizationDigestSection me={me.data} />
     </main>
   );
 }
@@ -98,7 +97,7 @@ function CardPart({
   description,
   children,
 }: {
-  /** Its anchor, such as the Subscriptions' that every email links to. */
+  /** Its anchor, such as the Notifications' that an Invitation's footer links to. */
   id?: string;
   title: string;
   description?: string;
@@ -250,32 +249,52 @@ function PendingInvitations() {
   );
 }
 
-/** Links to the Account's Subscriptions page in each of its Organizations. */
-function Subscriptions({ me }: { me: Me }) {
+/**
+ * A line for each of the Account's Organizations, linking to its
+ * Notifications page, where its digests and Subscriptions are, and saying
+ * whether its Organization digest is on. The emails of old linked to
+ * #subscriptions, so it answers to that too.
+ */
+function Notifications({ me }: { me: Me }) {
   return (
-    <CardPart
-      id="subscriptions"
-      title="Subscriptions"
-      description="Choose which notification events you’re emailed about. Each Organization has its own Subscriptions."
-    >
-      {me.organizations.length === 0 ? (
-        <p className="text-sm text-fg-3">Join an Organization to subscribe to its events.</p>
-      ) : (
-        <ul className="flex flex-col gap-1 text-[13.5px]">
-          {me.organizations.map((o) => (
-            <li key={o.slug}>
-              <Link
-                to="/o/$orgSlug/subscriptions"
-                params={{ orgSlug: o.slug }}
-                className={linkStyles}
-              >
-                Your Subscriptions in {o.name}
-              </Link>
-            </li>
-          ))}
-        </ul>
+    <div id="subscriptions" className="scroll-mt-6">
+      <CardPart
+        id="notifications"
+        title="Notifications"
+        description="What each Organization emails you: your Organization digest, your Teams’ digests and your Subscriptions."
+      >
+        {me.organizations.length === 0 ? (
+          <p className="text-sm text-fg-3">
+            Join an Organization to choose what it emails you about.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-1.5 text-[13.5px]">
+            {me.organizations.map((o) => (
+              <OrganizationNotifications key={o.slug} slug={o.slug} name={o.name} />
+            ))}
+          </ul>
+        )}
+      </CardPart>
+    </div>
+  );
+}
+
+function OrganizationNotifications({ slug, name }: { slug: string; name: string }) {
+  const digest = useQuery(organizationDigestQuery(slug));
+  const cadence = digest.data?.cadence;
+  return (
+    <li className="flex flex-wrap items-center gap-x-2 gap-y-1">
+      <Link to="/o/$orgSlug/notifications" params={{ orgSlug: slug }} className={linkStyles}>
+        Notifications in {name}
+      </Link>
+      {cadence !== undefined && (
+        <span className="text-xs text-fg-3">
+          {cadence === "off"
+            ? "Your Organization digest is off."
+            : `Your Organization digest is ${cadence}.`}
+        </span>
       )}
-    </CardPart>
+    </li>
   );
 }
 

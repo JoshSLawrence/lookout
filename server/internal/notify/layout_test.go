@@ -38,7 +38,7 @@ func TestEmailFrame(t *testing.T) {
 				`" lang="en" dir="ltr">`,
 				"Lookout sent this to " + sampleTo + " through ",
 				"’s Mail connection",
-				`<a class="lo-link" href="` + sampleBaseURL + ManageNotificationsPath + `" style="color:#b43b0a;text-decoration:underline;">Manage your notifications</a>`,
+				`<a class="lo-link" href="` + sampleBaseURL + e.manage + `" style="color:#b43b0a;text-decoration:underline;">Manage your notifications</a>`,
 				`<a class="lo-link" href="` + sampleBaseURL + `" style="color:#b43b0a;text-decoration:underline;">Open Lookout</a>`,
 			} {
 				if !strings.Contains(h, want) {
@@ -171,7 +171,7 @@ func TestFrameEscapes(t *testing.T) {
 // TestFooterWithoutBaseURL: without LOOKOUT_PUBLIC_BASE_URL the footer
 // still names the recipient, but has no links.
 func TestFooterWithoutBaseURL(t *testing.T) {
-	msg, err := render(KindMailConnectionTest, []byte(`{"organizationName":"Contoso","sentBy":"Alex Morgan"}`), sampleTo, Reason{}, "", sampleNow)
+	msg, err := render(KindMailConnectionTest, []byte(`{"organizationName":"Contoso","sentBy":"Alex Morgan"}`), sampleTo, Reason{}, "", "", sampleNow)
 	if err != nil {
 		t.Fatal(err)
 	}

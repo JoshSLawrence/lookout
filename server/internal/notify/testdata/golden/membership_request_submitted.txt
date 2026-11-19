@@ -19,5 +19,5 @@ https://lookout.contoso.example/o/contoso/requests?kind=membership&teamId=1
 Lookout sent this to blake@contoso.example through Contoso’s Mail
 connection because you’re a Team owner of the Payments Team.
 Manage your notifications:
-https://lookout.contoso.example/account#subscriptions
+https://lookout.contoso.example/o/contoso/notifications
 Open Lookout: https://lookout.contoso.example

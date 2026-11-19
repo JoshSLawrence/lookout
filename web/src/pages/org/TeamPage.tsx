@@ -123,7 +123,7 @@ export function TeamPage() {
   const [opened, setOpened] = useState<ReadonlySet<TabValue>>(
     () => new Set(["members", linkedTab]),
   );
-  const digestPanel = useRef<HTMLDivElement>(null);
+  const notificationsPanel = useRef<HTMLDivElement>(null);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
   const setRole = useMutation({
@@ -207,7 +207,7 @@ export function TeamPage() {
               <AddMemberDialog orgSlug={orgSlug} team={t} onTeam={onTeam} onAdded={refresh} />
             )}
             <Link
-              to="/o/$orgSlug/subscriptions"
+              to="/o/$orgSlug/notifications"
               params={{ orgSlug }}
               search={{ subscribe: true, teamIds: [teamId] }}
               aria-label={`Subscribe to ${t.name}’s app registrations`}
@@ -304,11 +304,11 @@ export function TeamPage() {
               ),
             },
             {
-              value: "digest",
-              label: "Digest",
+              value: "notifications",
+              label: "Notifications",
               content: (
-                <div ref={digestPanel} tabIndex={-1} className="outline-none">
-                  {panel("digest", <TeamDigestPanel orgSlug={orgSlug} teamId={teamId} />)}
+                <div ref={notificationsPanel} tabIndex={-1} className="outline-none">
+                  {panel("notifications", <TeamDigestPanel orgSlug={orgSlug} teamId={teamId} />)}
                 </div>
               ),
             },
@@ -342,9 +342,9 @@ export function TeamPage() {
             teamId={teamId}
             onEdit={() => {
               flushSync(() => {
-                openTab("digest");
+                openTab("notifications");
               });
-              digestPanel.current?.focus();
+              notificationsPanel.current?.focus();
             }}
           />
         </aside>

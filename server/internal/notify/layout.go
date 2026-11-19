@@ -15,8 +15,10 @@ type emailView struct {
 	To               string
 	Reason           reasonView
 	OrganizationName string
-	// BaseURL is LOOKOUT_PUBLIC_BASE_URL, for the footer's links.
-	BaseURL string
+	// BaseURL is LOOKOUT_PUBLIC_BASE_URL, for the footer's links, and
+	// ManageNotificationsPath the path under it of "Manage your
+	// notifications".
+	BaseURL, ManageNotificationsPath string
 	// HasPreheader is whether the kind's "preheader", the inbox preview
 	// line, says anything.
 	HasPreheader bool
