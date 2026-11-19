@@ -315,6 +315,15 @@ var (
 // sampleExtraAddress is the extra address the first notices go to.
 const sampleExtraAddress = "it-stakeholders@contoso.example"
 
+// sampleRecipient is who s is addressed to: sampleTo, or the extra address
+// a first notice names, so its footer and its body agree.
+func sampleRecipient(s sample) string {
+	if d, ok := s.data.(ExtraAddressAddedData); ok {
+		return d.Address
+	}
+	return sampleTo
+}
+
 // offScheduleDigest is the sample Team digest with its schedule off, as
 // Blake sent it to himself on demand.
 func offScheduleDigest() DigestData {

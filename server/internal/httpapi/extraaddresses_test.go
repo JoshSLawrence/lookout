@@ -136,7 +136,13 @@ func TestTeamExtraAddresses(t *testing.T) {
 		{"too long", strings.Repeat("a", 250) + "@contoso.example", nil, http.StatusBadRequest, "invalid_address"},
 		{"already listed, in other case", "it-stakeholders@CONTOSO.example", nil, http.StatusConflict, "already_listed"},
 		{"a member's email", "Blake@contoso.example", nil, http.StatusConflict, "is_organization_member"},
-		{"a member's UPN", "dana@fabrikam.example", nil, http.StatusConflict, "is_organization_member"},
+		{"a member's email with a +tag", "blake+lists@contoso.example", nil, http.StatusConflict, "is_organization_member"},
+		// The domain comes first, so the answer says nothing of whether an
+		// address outside it is a member's.
+		{"a member's UPN outside the domain", "dana@fabrikam.example", nil, http.StatusBadRequest, "domain_not_allowed"},
+		{"a zero-width space", "it\u200b-stakeholders@contoso.example", nil, http.StatusBadRequest, "invalid_address"},
+		{"a right-to-left override", "\u202elpmaxe@contoso.example", nil, http.StatusBadRequest, "invalid_address"},
+		{"a Cyrillic letter", "\u0430dmin@contoso.example", nil, http.StatusBadRequest, "invalid_address"},
 		{"outside the sender's domain", "ops@fabrikam.example", nil, http.StatusBadRequest, "domain_not_allowed"},
 		{"a subdomain", "ops@eu.contoso.example", nil, http.StatusBadRequest, "domain_not_allowed"},
 	} {
@@ -402,6 +408,23 @@ func TestSendTeamDigestNowToExtraAddresses(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM notification_deliveries WHERE event_id = $1 AND recipient = 'it-stakeholders@contoso.example'
 		AND reason = 'team_address' AND reason_team = 'Payments' AND status = 'sent'`, eventID); n != 1 {
 		t.Errorf("the extra address's delivery: %d", n)
+	}
+	// The audit entry counts the extra addresses apart, and the Team's
+	// Activity gives that count only to its Team owners and Organization
+	// admins.
+	sentDetails := func(b *browser) map[string]any {
+		t.Helper()
+		page := decode[api.AuditPage](t, h.call(b, http.MethodGet, teamPath("contoso", payments)+"/activity?action=team.digest_sent", nil))
+		if len(page.Entries) != 1 {
+			t.Fatalf("%d team.digest_sent entries", len(page.Entries))
+		}
+		return page.Entries[0].Details
+	}
+	if d := sentDetails(o.blake); d["recipients"] != float64(1) || d["extraAddresses"] != float64(1) {
+		t.Errorf("the Team owner's Activity: %v", d)
+	}
+	if d := sentDetails(o.dana); d["recipients"] != float64(1) || d["extraAddresses"] != nil {
+		t.Errorf("a Team member's Activity: %v, want no extraAddresses", d)
 	}
 	if last := h.extraAddresses(o.blake, payments); last[0].Address != "it-stakeholders@contoso.example" || last[0].LastDelivery == nil {
 		t.Errorf("last delivery: %+v", last[0])

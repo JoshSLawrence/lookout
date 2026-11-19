@@ -181,6 +181,10 @@ func extraAddressFailure(err error, m tenancy.Membership) (apiError, error) {
 			"You've added %d extra addresses in the last hour. Try again in %d minutes.", extraaddress.AdditionsPerWindow, (wait+59)/60)}, nil
 	}
 	switch {
+	case errors.Is(err, extraaddress.ErrUnprintableAddress):
+		return apiError{status: http.StatusBadRequest, code: "invalid_address",
+			message: "Use only plain letters, digits and punctuation before the @: the address has a character such as a zero-width space, " +
+				"a right-to-left mark or an accented letter, which can make it look like another address. Retype it, or copy it from the mailbox's settings."}, nil
 	case errors.Is(err, extraaddress.ErrInvalidAddress):
 		return apiError{status: http.StatusBadRequest, code: "invalid_address",
 			message: fmt.Sprintf("That isn't one email address of at most %d characters, such as it-team@contoso.example.", extraaddress.MaxAddressLength)}, nil

@@ -25,7 +25,8 @@ var ErrNoActivityAccess = errors.New("may not read this Activity")
 // entries related to the Team. Its Team members and Organization admins
 // can read it, under f, whatever Team f names (audit.ForTeamActivity).
 // Only its Team owners and Organization admins see the entries that name
-// its extra addresses (audit.TeamManagerActions).
+// its extra addresses (audit.TeamManagerActions), or count them
+// (audit.TeamManagerDetails).
 //
 // It fails with ErrTeamNotFound if the Organization has no such Team, and
 // ErrNoActivityAccess if the acting Account isn't on it and isn't an
@@ -44,7 +45,7 @@ func (s *Service) TeamActivity(ctx context.Context, m Membership, teamID uuid.UU
 			return ErrNoActivityAccess
 		}
 		if !m.IsAdmin() && TeamRole(*team.MyRole) != TeamRoleOwner {
-			f.Without = audit.TeamManagerActions
+			f.Without, f.WithoutDetails = audit.TeamManagerActions, audit.TeamManagerDetails
 		}
 		return nil
 	})

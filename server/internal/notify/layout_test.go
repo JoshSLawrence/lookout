@@ -36,7 +36,7 @@ func TestEmailFrame(t *testing.T) {
 				`<!--[if mso]><table role="presentation" width="600"`,
 				`<div role="article" aria-roledescription="email" aria-label="`,
 				`" lang="en" dir="ltr">`,
-				"Lookout sent this to " + sampleTo + " through ",
+				"Lookout sent this to " + msg.To + " through ",
 				"’s Mail connection",
 				`<a class="lo-link" href="` + sampleBaseURL + e.manage + `" style="color:#b43b0a;text-decoration:underline;">Manage your notifications</a>`,
 				`<a class="lo-link" href="` + sampleBaseURL + `" style="color:#b43b0a;text-decoration:underline;">Open Lookout</a>`,

@@ -14,8 +14,8 @@ Nobody needs to do anything. Links in these emails open Lookout and need
 a sign-in.
 
 -- 
-Lookout sent this to blake@contoso.example through Contoso’s Mail
-connection because this address is one of the Payments Team’s extra
+Lookout sent this to it-stakeholders@contoso.example through Contoso’s
+Mail connection because this address is one of the Payments Team’s extra
 addresses. To stop these emails, ask a Team owner of the Payments Team
 or an Organization admin of Contoso to remove it.
 Manage your notifications:

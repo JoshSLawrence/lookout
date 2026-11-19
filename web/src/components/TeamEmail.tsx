@@ -469,9 +469,29 @@ function ChoiceValue({ choice, group }: { choice: TeamEmailChoice; group: TeamEm
   );
 }
 
-/** The address column, the three switches and Remove, side by side once there's room. */
+/**
+ * The address column, the three switches and Remove, side by side once
+ * there's room. The switches and Remove take the width they need, the
+ * same in the header row and every address's, and the address the rest.
+ */
 const extraRowGrid =
-  "grid grid-cols-1 gap-x-3.5 gap-y-2.5 py-3 @min-[600px]:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,0.9fr))_auto] @min-[600px]:items-center @min-[600px]:gap-y-2";
+  "grid grid-cols-1 gap-x-3.5 gap-y-2.5 py-3 @min-[600px]:grid-cols-[minmax(0,1fr)_repeat(3,6rem)_4.5rem] @min-[600px]:items-center @min-[600px]:gap-y-2";
+
+/**
+ * An email address that breaks, when it must, before its @ rather than
+ * inside a word, and inside a part only if that part alone is too long.
+ */
+function AddressText({ address }: { address: string }) {
+  const at = address.lastIndexOf("@");
+  if (at <= 0) return <>{address}</>;
+  return (
+    <>
+      {address.slice(0, at)}
+      <wbr />
+      {address.slice(at)}
+    </>
+  );
+}
 
 /**
  * A Team's extra addresses, for its Team owners and Organization admins:
@@ -690,7 +710,9 @@ function ExtraAddressRow({
     <li aria-label={label} className="border-t border-border first:border-t-0">
       <div className={extraRowGrid}>
         <div className="flex min-w-0 flex-col gap-1">
-          <span className="text-[13.5px] font-semibold [overflow-wrap:anywhere]">{label}</span>
+          <span className="text-[13.5px] font-semibold [overflow-wrap:break-word]">
+            <AddressText address={label} />
+          </span>
           <ExtraAddressStatus address={address} domain={domain} />
         </div>
         {groups.map((g) => (

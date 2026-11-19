@@ -58,9 +58,11 @@ RETURNING *;
 
 -- name: IsOrganizationMemberAddress :one
 -- Whether an address, as address_key compares it, is the email or UPN of
--- one of the Organization's members.
+-- one of the Organization's members, ignoring a +tag on either: dana+x@
+-- is Dana's.
 SELECT EXISTS (SELECT 1 FROM organization_members m JOIN accounts a ON a.id = m.account_id
-    WHERE m.organization_id = @organization_id AND @address_key::text IN (lower(btrim(a.email)), lower(btrim(a.upn))))::boolean;
+    WHERE m.organization_id = @organization_id
+      AND regexp_replace(@address_key::text, '\+[^@]*@', '@') IN (regexp_replace(lower(btrim(a.email)), '\+[^@]*@', '@'), regexp_replace(lower(btrim(a.upn)), '\+[^@]*@', '@')))::boolean;
 
 -- name: GetMailConnectionSender :one
 -- The sender mailbox of the Organization's Mail connection, whose domain

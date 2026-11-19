@@ -244,7 +244,8 @@ func (q *Queries) InsertTeamExtraAddress(ctx context.Context, arg InsertTeamExtr
 
 const isOrganizationMemberAddress = `-- name: IsOrganizationMemberAddress :one
 SELECT EXISTS (SELECT 1 FROM organization_members m JOIN accounts a ON a.id = m.account_id
-    WHERE m.organization_id = $1 AND $2::text IN (lower(btrim(a.email)), lower(btrim(a.upn))))::boolean
+    WHERE m.organization_id = $1
+      AND regexp_replace($2::text, '\+[^@]*@', '@') IN (regexp_replace(lower(btrim(a.email)), '\+[^@]*@', '@'), regexp_replace(lower(btrim(a.upn)), '\+[^@]*@', '@')))::boolean
 `
 
 type IsOrganizationMemberAddressParams struct {
@@ -253,7 +254,8 @@ type IsOrganizationMemberAddressParams struct {
 }
 
 // Whether an address, as address_key compares it, is the email or UPN of
-// one of the Organization's members.
+// one of the Organization's members, ignoring a +tag on either: dana+x@
+// is Dana's.
 func (q *Queries) IsOrganizationMemberAddress(ctx context.Context, arg IsOrganizationMemberAddressParams) (bool, error) {
 	row := q.db.QueryRow(ctx, isOrganizationMemberAddress, arg.OrganizationID, arg.AddressKey)
 	var column_1 bool

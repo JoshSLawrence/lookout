@@ -236,6 +236,7 @@ func (s *Service) SendTeamDigest(ctx context.Context, m tenancy.Membership, team
 		describe: "the Team digest of Team " + row.TeamID.String(),
 	}
 	out := Sent{To: to, Recipients: 1}
+	members, extra := 1, 0
 	if to == ToSelf {
 		if t.address, err = address(ctx, q, m.AccountID); err != nil {
 			return Sent{}, err
@@ -247,7 +248,8 @@ func (s *Service) SendTeamDigest(ctx context.Context, m tenancy.Membership, team
 		}
 		// Only Team owners and Organization admins send it to everyone,
 		// and they see its extra addresses.
-		_, _, _, total := recipients(n, true)
+		var total int
+		_, members, extra, total = recipients(n, true)
 		if total == 0 {
 			return Sent{}, ErrNoRecipients
 		}
@@ -263,7 +265,9 @@ func (s *Service) SendTeamDigest(ctx context.Context, m tenancy.Membership, team
 		TargetType:   audit.TargetTeam,
 		TargetID:     teamID.String(),
 		Related:      audit.ForTeam(teamID),
-		Details:      map[string]any{"team": access.TeamName(), "to": to, "recipients": out.Recipients},
+		// Team members see the entry, but not how many extra addresses
+		// it went to (audit.TeamManagerDetails).
+		Details: map[string]any{"team": access.TeamName(), "to": to, "recipients": members, "extraAddresses": extra},
 	}); err != nil {
 		return Sent{}, err
 	}

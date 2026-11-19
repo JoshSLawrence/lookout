@@ -166,7 +166,7 @@ Something that happens to a client secret that people can be emailed about: **He
 Someone the owning Team's email goes to: every Team member who hasn't opted out, plus the Team's Extra addresses that get it.
 
 **Extra address**:
-An email address added so that a mailbox with no Account, such as a distribution list or a shared mailbox, gets a Team's email. A Team owner or Organization admin adds one to a Team, choosing which of its Team digest, Routine updates and Needs attention emails it gets (a new one gets only the Team digest), or to one Rotation binding, which gets that binding's events. It can't be an Organization member's email or UPN, and a Team's must be in the domain of the Mail connection's sender mailbox. Only the Team's Team owners and Organization admins see a Team's Extra addresses.
+An email address added so that a mailbox with no Account, such as a distribution list or a shared mailbox, gets a Team's email. A Team owner or Organization admin adds one to a Team, choosing which of its Team digest, Routine updates and Needs attention emails it gets (a new one gets only the Team digest), or to one Rotation binding, which gets that binding's events. A Team's Extra address can't be an Organization member's email or UPN, ignoring a +tag, when it's added, and must be in the domain of the Mail connection's sender mailbox; only the Team's Team owners and Organization admins see them. A Rotation binding's Extra addresses aren't checked either way yet: a Team member's Opt-out still stops their own address on one.
 _Avoid_: Extra recipient, CC, external recipient, guest
 
 **Subscription**:

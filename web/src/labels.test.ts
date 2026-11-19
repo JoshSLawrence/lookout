@@ -314,6 +314,18 @@ describe("Team extra addresses", () => {
   });
   const address = "it-stakeholders@contoso.example";
 
+  it("counts a Team digest's extra addresses only where the entry has them", () => {
+    const sent = { team: "Payments", to: "recipients", recipients: 5 };
+    // As a Team owner or Organization admin reads it.
+    expect(describeAuditEntry(entry("team.digest_sent", { ...sent, extraAddresses: 2 }))).toBe(
+      "Sent the Team digest of Payments now, to its 7 recipients",
+    );
+    // As a Team member reads it: the server leaves the count out.
+    expect(describeAuditEntry(entry("team.digest_sent", sent))).toBe(
+      "Sent the Team digest of Payments now, to its 5 recipients",
+    );
+  });
+
   it("names each action", () => {
     expect(auditActionLabel("team.extra_address_added")).toBe("Extra address added");
     expect(auditActionLabel("team.extra_address_changed")).toBe("Extra address changed");

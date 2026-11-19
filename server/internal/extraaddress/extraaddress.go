@@ -18,11 +18,16 @@
 //     Organization's lock.
 //   - An address is one bare email address, of at most 254 characters,
 //     stored as typed and compared ignoring case, at most once on a Team.
-//   - It isn't an Organization member's email or UPN: anyone who can sign
-//     in joins the Team, or sets up their own Subscription, and controls
-//     their own email.
+//   - Its part before the @ is printable ASCII, so no zero-width or
+//     right-to-left character can make it read as another address.
 //   - It's in the domain of the Mail connection's sender mailbox, the only
 //     domain allowed, which package notify checks again when it sends.
+//   - It isn't an Organization member's email or UPN, ignoring a +tag:
+//     anyone who can sign in joins the Team, or sets up their own
+//     Subscription, and controls their own email. One whose owner joins
+//     the Organization later keeps getting the email until a Team owner
+//     removes it, unless they join the Team: then their own choices
+//     apply.
 //   - A Team has at most MaxPerTeam, and each Account adds at most
 //     AdditionsPerWindow in an Organization per AdditionWindow, counted
 //     from the audit log.
@@ -76,6 +81,10 @@ var (
 	// ErrInvalidAddress means the address isn't one bare email address of
 	// at most MaxAddressLength characters.
 	ErrInvalidAddress = errors.New("not one email address")
+	// ErrUnprintableAddress means the part before the @ has a character
+	// other than printable ASCII, such as a zero-width space or a
+	// right-to-left mark, which could make it read as another address.
+	ErrUnprintableAddress = errors.New("not printable ASCII before the @")
 	// ErrLimitReached means the Team has MaxPerTeam extra addresses.
 	ErrLimitReached = errors.New("the Team has as many extra addresses as it may")
 	// ErrNoMailConnection means the Organization has no Mail connection,
@@ -236,11 +245,17 @@ func allowedDomain(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (string
 }
 
 // Clean checks that raw is one bare email address of at most
-// MaxAddressLength characters, and returns it trimmed.
+// MaxAddressLength characters, whose part before the @ is printable ASCII,
+// and returns it trimmed.
 func Clean(raw string) (string, error) {
 	a, err := mail.ParseAddress(raw)
 	if err != nil || utf8.RuneCountInString(a) > MaxAddressLength || !strings.Contains(a, "@") {
 		return "", ErrInvalidAddress
+	}
+	for _, r := range a[:strings.LastIndex(a, "@")] {
+		if r < '!' || r > '~' {
+			return "", ErrUnprintableAddress
+		}
 	}
 	return a, nil
 }
@@ -256,9 +271,13 @@ type Added struct {
 // Add adds an extra address to a Team's email, getting the groups in
 // receives, and sends it the first notice. Only the Team's Team owners and
 // Organization admins may (tenancy.ErrForbidden). It fails, changing
-// nothing, with ErrInvalidAddress, *RateLimitedError,
-// *AlreadyListedError, ErrLimitReached, *OrganizationMemberError,
-// ErrNoMailConnection or *DomainNotAllowedError, in that order.
+// nothing, with ErrInvalidAddress or ErrUnprintableAddress,
+// *RateLimitedError, *AlreadyListedError, ErrLimitReached,
+// ErrNoMailConnection or *DomainNotAllowedError, or
+// *OrganizationMemberError, in that order: the domain first, so the
+// member check can't tell anyone whether an address outside the domain is
+// a member's. A member's address matches ignoring a +tag: dana+x@ is
+// Dana's.
 func (s *Service) Add(ctx context.Context, m tenancy.Membership, teamID uuid.UUID, raw string, receives optout.Receives) (Added, error) {
 	address, err := Clean(raw)
 	if err != nil {
@@ -294,13 +313,6 @@ func (s *Service) Add(ctx context.Context, m tenancy.Membership, teamID uuid.UUI
 		if n >= MaxPerTeam {
 			return ErrLimitReached
 		}
-		member, err := q.IsOrganizationMemberAddress(ctx, dbq.IsOrganizationMemberAddressParams{OrganizationID: m.OrgID, AddressKey: key})
-		if err != nil {
-			return fmt.Errorf("check the Organization's members' addresses: %w", err)
-		}
-		if member {
-			return &OrganizationMemberError{Address: address}
-		}
 		domain, err := allowedDomain(ctx, q, m.OrgID)
 		if err != nil {
 			return err
@@ -310,6 +322,13 @@ func (s *Service) Add(ctx context.Context, m tenancy.Membership, teamID uuid.UUI
 		}
 		if d := notify.AddressDomain(address); d != domain {
 			return &DomainNotAllowedError{Domain: d, Allowed: domain}
+		}
+		member, err := q.IsOrganizationMemberAddress(ctx, dbq.IsOrganizationMemberAddressParams{OrganizationID: m.OrgID, AddressKey: key})
+		if err != nil {
+			return fmt.Errorf("check the Organization's members' addresses: %w", err)
+		}
+		if member {
+			return &OrganizationMemberError{Address: address}
 		}
 
 		row, err := q.InsertTeamExtraAddress(ctx, dbq.InsertTeamExtraAddressParams{

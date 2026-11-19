@@ -738,7 +738,11 @@ const weekdayNames = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "F
 /** Who a digest sent now went to, as its audit entry records it. */
 function describeDigestAudience(d: Record<string, unknown>): string {
   if (d.to === "self") return "to themselves";
-  const n = typeof d.recipients === "number" ? d.recipients : 0;
+  // A Team digest's extra addresses are recorded apart, and only its Team
+  // owners and Organization admins get that count.
+  const n =
+    (typeof d.recipients === "number" ? d.recipients : 0) +
+    (typeof d.extraAddresses === "number" ? d.extraAddresses : 0);
   return `to its ${plural(n, "recipient")}`;
 }
 

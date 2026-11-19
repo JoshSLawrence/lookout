@@ -16,9 +16,12 @@ const (
 	// settings; from is null when they had never opted in.
 	OrganizationDigestChanged Action = "organization_digest.changed"
 	// TeamDigestSent is a Team owner, or an Organization admin, sending
-	// the Team's Team digest on demand. details.to is "recipients", the
-	// Team's members, or "self", the sender alone; details.recipients is
-	// how many people that is.
+	// the Team's Team digest on demand. details.to is "recipients",
+	// everyone who receives it, or "self", the sender alone;
+	// details.recipients is how many Team members that is (1 for self),
+	// and details.extraAddresses how many of the Team's extra addresses,
+	// which only its Team owners and Organization admins see
+	// (TeamManagerDetails).
 	TeamDigestSent Action = "team.digest_sent"
 	// OrganizationDigestSent is an Organization member sending the
 	// Organization digest on demand to themselves (details.to "self"), or
@@ -62,3 +65,9 @@ const (
 // Team owners and Organization admins see: they name its extra addresses,
 // which nobody else may (Filter.Without).
 var TeamManagerActions = []Action{TeamExtraAddressAdded, TeamExtraAddressChanged, TeamExtraAddressRemoved}
+
+// TeamManagerDetails are the details of entries in a Team's Activity that
+// only its Team owners and Organization admins see, by action: how many of
+// its extra addresses a Team digest sent now went to
+// (Filter.WithoutDetails).
+var TeamManagerDetails = map[Action][]string{TeamDigestSent: {"extraAddresses"}}

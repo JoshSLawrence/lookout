@@ -1451,13 +1451,14 @@ paths:
         Activity.
 
         400 `invalid_address`: not one bare email address of at most 254
-        characters. 400 `domain_not_allowed`: not in the domain of the Mail
-        connection's sender mailbox, the only one allowed; 409
-        `no_mail_connection` while there's no Mail connection. 409
+        characters, with only printable ASCII before the @. 409
         `already_listed`: the Team has it already, ignoring case. 409
-        `is_organization_member`: it's an Organization member's email or
-        UPN, so they should join the Team or set up a Subscription. 409
-        `limit_reached`: the Team has 20. 429 `rate_limited`, with
+        `limit_reached`: the Team has 20. 400 `domain_not_allowed`: not in
+        the domain of the Mail connection's sender mailbox, the only one
+        allowed; 409 `no_mail_connection` while there's no Mail connection.
+        409 `is_organization_member`: it's an Organization member's email
+        or UPN, ignoring a +tag, so they should join the Team or set up a
+        Subscription; it's checked after the domain. 429 `rate_limited`, with
         `Retry-After`: you added 20 extra addresses in this Organization in
         the last hour.
       tags:
