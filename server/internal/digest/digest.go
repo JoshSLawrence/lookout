@@ -8,7 +8,9 @@
 //     time zone. The default is weekly, on Monday at 08:00.
 //   - An Organization digest covers the whole Organization. It's off until
 //     an Organization member opts in, with their own cadence, time and IANA
-//     time zone, and goes to that member alone.
+//     time zone, and goes to that member alone. Organization admins may add
+//     extra addresses to it, which share one schedule and each get the
+//     Member or the Admin version (extra.go).
 //
 // A digest summarises, so it's the same size however busy the period was.
 // "Needs attention" comes first: what needs someone now, as the state is
