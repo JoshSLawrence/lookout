@@ -34,6 +34,11 @@ describe("validateTeamSearch", () => {
     ).toEqual({});
   });
 
+  it("opens the Notifications tab for a link to the Digest tab it replaced", () => {
+    expect(validateTeamSearch({ tab: "digest" })).toEqual({ tab: "notifications" });
+    expect(validateTeamSearch({ tab: "notifications" })).toEqual({ tab: "notifications" });
+  });
+
   it("drops filters with another tab, and everything with an unknown one", () => {
     expect(validateTeamSearch({ tab: "members", group: "rotation" })).toEqual({ tab: "members" });
     expect(validateTeamSearch({ tab: "nope", group: "rotation" })).toEqual({});

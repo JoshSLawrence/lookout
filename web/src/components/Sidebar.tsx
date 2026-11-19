@@ -11,11 +11,10 @@ import {
   KeyRound,
   LayoutDashboard,
   LogOut,
-  MailCheck,
+  Mail,
   Monitor,
   Moon,
   ScrollText,
-  Send,
   ShieldCheck,
   SlidersHorizontal,
   Sun,
@@ -141,8 +140,8 @@ export function Sidebar({ onSignOut, signingOut }: { onSignOut: () => void; sign
               Teams
             </NavItem>
             <RequestsItem orgSlug={org.slug} />
-            <NavItem to="/o/$orgSlug/subscriptions" params={{ orgSlug: org.slug }} icon={Bell}>
-              Subscriptions
+            <NavItem to="/o/$orgSlug/notifications" params={{ orgSlug: org.slug }} icon={Bell}>
+              Notifications
             </NavItem>
           </NavGroup>
           {org.role === "admin" && <AdministrationGroup orgSlug={org.slug} />}
@@ -215,11 +214,9 @@ function AdministrationGroup({ orgSlug }: { orgSlug: string }) {
       <NavItem to="/o/$orgSlug/defaults" params={{ orgSlug }} icon={SlidersHorizontal}>
         Defaults
       </NavItem>
-      <NavItem to="/o/$orgSlug/mail" params={{ orgSlug }} icon={Send}>
-        Mail connection
-      </NavItem>
-      <NavItem to="/o/$orgSlug/deliveries" params={{ orgSlug }} icon={MailCheck}>
-        Email deliveries
+      {/* Its tabs are the Mail connection and Deliveries. */}
+      <NavItem to="/o/$orgSlug/email" params={{ orgSlug }} icon={Mail}>
+        Email
       </NavItem>
       <NavItem to="/o/$orgSlug/audit" params={{ orgSlug }} icon={ScrollText}>
         Audit log

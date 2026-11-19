@@ -28,5 +28,5 @@ Pharmaceuticals Research and Development International’s Mail connection
 because this address was invited to join Contoso Pharmaceuticals
 Research and Development International.
 Manage your notifications:
-https://lookout.contoso.example/account#subscriptions
+https://lookout.contoso.example/account#notifications
 Open Lookout: https://lookout.contoso.example

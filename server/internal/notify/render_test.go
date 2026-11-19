@@ -75,7 +75,7 @@ func TestLifecycleTemplates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msg, err := render(c.kind, raw, "blake@contoso.example", Reason{}, "", sampleNow)
+			msg, err := render(c.kind, raw, "blake@contoso.example", Reason{}, "", "", sampleNow)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -132,7 +132,7 @@ func TestRotationFailedSaysWhy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msg, err := render(KindRotationFailed, raw, "blake@contoso.example", Reason{}, "", sampleNow)
+			msg, err := render(KindRotationFailed, raw, "blake@contoso.example", Reason{}, "", "", sampleNow)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -222,7 +222,7 @@ func TestHealthTemplates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msg, err := render(c.kind, raw, "blake@contoso.example", Reason{}, "", sampleNow)
+			msg, err := render(c.kind, raw, "blake@contoso.example", Reason{}, "", "", sampleNow)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -321,7 +321,7 @@ func TestRequestTemplates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msg, err := render(c.kind, raw, "dana@fabrikam.example", Reason{}, "", sampleNow)
+			msg, err := render(c.kind, raw, "dana@fabrikam.example", Reason{}, "", "", sampleNow)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -366,7 +366,7 @@ func TestOrphanReportedTemplate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msg, err := render(KindOrphanReported, raw, "blake@contoso.example", Reason{}, "", sampleNow)
+		msg, err := render(KindOrphanReported, raw, "blake@contoso.example", Reason{}, "", "", sampleNow)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -393,6 +393,28 @@ func TestOrphanReportedTemplate(t *testing.T) {
 		}
 		if strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, "Payroll &lt;API&gt;") {
 			t.Errorf("the app registration's name isn't escaped in HTML:\n%s", msg.HTML)
+		}
+	}
+}
+
+// TestManageNotificationsPath: the footer links to the Notifications page
+// of the email's Organization, except an Invitation's, whose recipient may
+// not be a member yet, and an email whose Organization isn't known, which
+// link to the Account page's list of Notifications pages.
+func TestManageNotificationsPath(t *testing.T) {
+	for _, tc := range []struct {
+		kind Kind
+		slug string
+		want string
+	}{
+		{KindRotated, "contoso", "/o/contoso/notifications"},
+		{KindOrganizationDigest, "fabrikam-labs", "/o/fabrikam-labs/notifications"},
+		{KindMailConnectionTest, "contoso", "/o/contoso/notifications"},
+		{KindInvitation, "contoso", "/account#notifications"},
+		{KindRotated, "", "/account#notifications"},
+	} {
+		if got := ManageNotificationsPath(tc.kind, tc.slug); got != tc.want {
+			t.Errorf("ManageNotificationsPath(%s, %q) = %q, want %q", tc.kind, tc.slug, got, tc.want)
 		}
 	}
 }

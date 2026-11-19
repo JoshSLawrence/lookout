@@ -21,11 +21,11 @@ Fix this before 18 Nov 2026, 09:46 UTC, when the client secret Lookout
 uses expires. Lookout keeps trying.
 
 Open the connection’s settings:
-https://lookout.contoso.example/o/contoso/mail
+https://lookout.contoso.example/o/contoso/email
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail
 connection because you’re an Organization admin of Contoso.
 Manage your notifications:
-https://lookout.contoso.example/account#subscriptions
+https://lookout.contoso.example/o/contoso/notifications
 Open Lookout: https://lookout.contoso.example

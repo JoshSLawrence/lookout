@@ -19,19 +19,17 @@ import {
   ErrorAlert,
   Field,
   Input,
-  PageHeader,
   Pill,
   Skeleton,
   Time,
-  pageWidth,
 } from "../../components/ui";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
  * The Organization's Mail connection, for its Organization admins: the app
- * registration and shared mailbox Lookout sends notification email through.
- * Three cards: the connection, its client secret's rotation, and a test
- * email.
+ * registration and shared mailbox Lookout sends notification email through,
+ * the Email page's first tab. Three cards: the connection, its client
+ * secret's rotation, and a test email.
  */
 export function MailConnectionPage() {
   const orgSlug = useOrgSlug();
@@ -39,18 +37,12 @@ export function MailConnectionPage() {
   const connection = useQuery(mailConnectionQuery(orgSlug));
 
   return (
-    <main className={`${pageWidth} py-8`}>
-      <PageHeader
-        title="Mail connection"
-        description={
-          <>
-            Lookout sends notification email, such as Invitations, as a shared mailbox, through an
-            app registration that has <code>Mail.Send</code> for that mailbox only. Keep it separate
-            from every Entra connection. The setup guide is{" "}
-            <code>docs/setup/mail-connection.md</code>.
-          </>
-        }
-      />
+    <>
+      <p className="mb-4 max-w-[70ch] text-sm text-fg-2">
+        Lookout sends notification email, such as Invitations, as a shared mailbox, through an app
+        registration that has <code>Mail.Send</code> for that mailbox only. Keep it separate from
+        every Entra connection. The setup guide is <code>docs/setup/mail-connection.md</code>.
+      </p>
       {connection.isPending && <CardSkeleton />}
       <ErrorAlert error={connection.error} />
       {connection.data && (
@@ -85,7 +77,7 @@ export function MailConnectionPage() {
         )}
         {connection.data && <TestEmailCard />}
       </div>
-    </main>
+    </>
   );
 }
 

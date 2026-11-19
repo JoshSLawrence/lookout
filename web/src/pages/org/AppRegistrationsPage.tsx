@@ -88,7 +88,7 @@ export function AppRegistrationsPage() {
         description="Every app registration in this Organization’s Entra tenants, as Lookout last synced them. Expand one to see its client secrets and certificates, or open it for its Entra owners and Notes."
         actions={
           <Link
-            to="/o/$orgSlug/subscriptions"
+            to="/o/$orgSlug/notifications"
             params={{ orgSlug }}
             search={draftFromMasterList(search)}
             className={buttonStyles("secondary", "md")}

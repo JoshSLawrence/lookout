@@ -31,8 +31,10 @@ type textView struct {
 	To               string
 	Reason           reasonView
 	OrganizationName string
-	// BaseURL is LOOKOUT_PUBLIC_BASE_URL, for the footer's links.
-	BaseURL string
+	// BaseURL is LOOKOUT_PUBLIC_BASE_URL, for the footer's links, and
+	// ManageNotificationsPath the path under it of "Manage your
+	// notifications".
+	BaseURL, ManageNotificationsPath string
 	// FooterLink, if its URL is set, is a link of the kind's own that the
 	// footer shows first, as the HTML's does.
 	FooterLink buttonView

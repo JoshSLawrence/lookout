@@ -291,12 +291,11 @@ describe("the sidebar", () => {
       "App registrations",
       "Teams",
       "Requests",
-      "Subscriptions",
+      "Notifications",
       "Members",
       "Entra tenants",
       "Defaults",
-      "Mail connection",
-      "Email deliveries",
+      "Email",
       "Audit log",
     ]);
     // Members, with its Invitations tab, is an Administration page.

@@ -164,7 +164,7 @@ test("a link opens a Team's Activity filtered, as a Team digest's count does", a
 
   // Avery makes the Team digest daily at 06:30, then at 07:45: two
   // audited changes of the same action.
-  await page.getByRole("tab", { name: "Digest" }).click();
+  await page.getByRole("tab", { name: "Notifications" }).click();
   const digest = page.getByRole("form", { name: "Team digest" });
   const setDigest = async (time: string) => {
     await digest.getByRole("combobox", { name: "How often" }).selectOption("daily");

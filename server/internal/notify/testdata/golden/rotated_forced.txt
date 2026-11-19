@@ -26,5 +26,5 @@ connection because a Team owner of the Payments Team added this address
 to its Recipients. Ask a Team owner to change the Payments Team’s
 Recipients.
 Manage your notifications:
-https://lookout.contoso.example/account#subscriptions
+https://lookout.contoso.example/o/contoso/notifications
 Open Lookout: https://lookout.contoso.example

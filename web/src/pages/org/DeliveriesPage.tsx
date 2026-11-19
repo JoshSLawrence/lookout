@@ -8,12 +8,10 @@ import {
   Cell,
   EmptyState,
   ErrorAlert,
-  PageHeader,
   Pill,
   SkeletonRows,
   Table,
   Time,
-  pageWidth,
   type PillTone,
 } from "../../components/ui";
 import { deliveryReasonLabel, deliveryStatusLabel, eventKindLabel } from "../../labels";
@@ -31,31 +29,31 @@ const head = ["When", "Email", "To", "Status", { label: "Attempts", kind: "num" 
 
 /**
  * The Organization's recent notification emails, for its Organization
- * admins to troubleshoot.
+ * admins to troubleshoot: the Email page's Deliveries tab.
  */
 export function DeliveriesPage() {
   const orgSlug = useOrgSlug();
   const deliveries = useQuery(deliveriesQuery(orgSlug));
 
   return (
-    <main className={`${pageWidth} py-8`}>
-      <PageHeader
-        title="Email deliveries"
-        description="The 100 most recent notification emails, newest first. Pending emails are retried with backoff for about four hours before they fail."
-        actions={
-          <Button
-            icon={RefreshCw}
-            loading={deliveries.isFetching && !deliveries.isPending}
-            loadingLabel="Refreshing…"
-            disabled={deliveries.isFetching}
-            onClick={() => {
-              void deliveries.refetch();
-            }}
-          >
-            Refresh
-          </Button>
-        }
-      />
+    <>
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+        <p className="max-w-[70ch] text-sm text-fg-2">
+          The 100 most recent notification emails, newest first. Pending emails are retried with
+          backoff for about four hours before they fail.
+        </p>
+        <Button
+          icon={RefreshCw}
+          loading={deliveries.isFetching && !deliveries.isPending}
+          loadingLabel="Refreshing…"
+          disabled={deliveries.isFetching}
+          onClick={() => {
+            void deliveries.refetch();
+          }}
+        >
+          Refresh
+        </Button>
+      </div>
       <ErrorAlert error={deliveries.error} />
       {deliveries.isPending && (
         <Table head={head} label="Email deliveries">
@@ -98,6 +96,6 @@ export function DeliveriesPage() {
           ))}
         </Table>
       )}
-    </main>
+    </>
   );
 }

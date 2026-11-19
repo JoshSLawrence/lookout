@@ -46,7 +46,7 @@ func TestFootersSayWhy(t *testing.T) {
 	raw := []byte(`{"organizationName":"Contoso","sentBy":"Alex Morgan"}`)
 	for _, kind := range Reasons {
 		t.Run(string(kind), func(t *testing.T) {
-			msg, err := render(KindMailConnectionTest, raw, sampleTo, Reason{Kind: kind, TeamName: team}, sampleBaseURL, sampleNow)
+			msg, err := render(KindMailConnectionTest, raw, sampleTo, Reason{Kind: kind, TeamName: team}, sampleBaseURL, sampleOrgSlug, sampleNow)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -87,7 +87,7 @@ func TestReasonsNameNoSubscription(t *testing.T) {
 // TestFooterWithoutReason: a delivery with no reason, recorded before
 // deliveries had them, says only who the email went to.
 func TestFooterWithoutReason(t *testing.T) {
-	msg, err := render(KindMailConnectionTest, []byte(`{"organizationName":"Contoso","sentBy":"Alex Morgan"}`), sampleTo, Reason{}, sampleBaseURL, sampleNow)
+	msg, err := render(KindMailConnectionTest, []byte(`{"organizationName":"Contoso","sentBy":"Alex Morgan"}`), sampleTo, Reason{}, sampleBaseURL, sampleOrgSlug, sampleNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestOnDemandDigestFooters(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msg, err := render(tc.kind, raw, sampleTo, tc.reason, sampleBaseURL, sampleNow)
+			msg, err := render(tc.kind, raw, sampleTo, tc.reason, sampleBaseURL, sampleOrgSlug, sampleNow)
 			if err != nil {
 				t.Fatal(err)
 			}

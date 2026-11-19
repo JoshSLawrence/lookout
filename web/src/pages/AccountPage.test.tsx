@@ -143,4 +143,45 @@ describe("AccountPage", () => {
     );
     expect(await screen.findByText(/couldn't list your Teams/)).toBeInTheDocument();
   });
+
+  it("links to each Organization's Notifications page, saying whether its Organization digest is on", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.myInvitations(),
+      handlers.myTeams(),
+      // Contoso's is off, and Fabrikam's weekly.
+      http.get("*/api/v1/orgs/:orgSlug/organization-digest", ({ params }) =>
+        HttpResponse.json({
+          cadence: params.orgSlug === "fabrikam" ? "weekly" : "off",
+          time: "08:00",
+          weekday: "monday",
+          timeZone: "UTC",
+          nextDigestAt: null,
+          recipients: null,
+        }),
+      ),
+    );
+    renderApp("/account");
+    const contosoLink = await screen.findByRole("link", { name: "Notifications in Contoso" });
+    expect(contosoLink).toHaveAttribute("href", "/o/contoso/notifications");
+    expect(screen.getByRole("link", { name: "Notifications in Fabrikam" })).toHaveAttribute(
+      "href",
+      "/o/fabrikam/notifications",
+    );
+    const lines = within(contosoLink.closest("ul") ?? document.body).getAllByRole("listitem");
+    expect(lines).toHaveLength(2);
+    const [first, second] = lines;
+    if (!first || !second) throw new Error("no line for each Organization");
+    expect(await within(first).findByText("Your Organization digest is off.")).toBeInTheDocument();
+    expect(
+      await within(second).findByText("Your Organization digest is weekly."),
+    ).toBeInTheDocument();
+    // The digest itself is set on the Organization's own page, not here.
+    expect(screen.queryByRole("form", { name: "Organization digest" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Digest of" })).toBeNull();
+    // An Invitation's footer links to #notifications, and emails sent
+    // before to #subscriptions: both lead here.
+    expect(contosoLink.closest("#notifications")).not.toBeNull();
+    expect(contosoLink.closest("#subscriptions")).not.toBeNull();
+  });
 });

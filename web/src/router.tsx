@@ -28,14 +28,15 @@ import { DeliveriesPage } from "./pages/org/DeliveriesPage";
 import { EntraTenantsPage } from "./pages/org/EntraTenantsPage";
 import { validateMasterListSearch, type MasterListSearch } from "./pages/org/masterListSearch";
 import { DefaultsPage } from "./pages/org/DefaultsPage";
+import { EmailLayout } from "./pages/org/EmailLayout";
 import { MailConnectionPage } from "./pages/org/MailConnectionPage";
 import { MemberPage } from "./pages/org/MemberPage";
 import { MembersPage } from "./pages/org/MembersPage";
 import { validateMembersSearch, type MembersSearch } from "./pages/org/membersSearch";
 import { OrgAuditPage } from "./pages/org/OrgAuditPage";
 import { OrgHomePage } from "./pages/org/OrgHomePage";
+import { NotificationsPage } from "./pages/org/NotificationsPage";
 import { RequestsPage } from "./pages/org/RequestsPage";
-import { SubscriptionsPage } from "./pages/org/SubscriptionsPage";
 import { OrgLayout } from "./pages/org/OrgLayout";
 import { TeamPage } from "./pages/org/TeamPage";
 import { validateTeamsSearch, type TeamsSearch } from "./pages/org/teamsSearch";
@@ -244,29 +245,85 @@ const defaultsRoute = createRoute({
   component: DefaultsPage,
 });
 
-const mailConnectionRoute = createRoute({
+// The Organization's email, for Organization admins, in two routed tabs:
+// the Mail connection, and the Deliveries.
+const emailRoute = createRoute({
   getParentRoute: () => orgRoute,
-  path: "/mail",
-  staticData: { crumb: "Mail connection" },
+  path: "/email",
+  staticData: { crumb: "Email" },
+  component: EmailLayout,
+});
+
+const mailConnectionRoute = createRoute({
+  getParentRoute: () => emailRoute,
+  path: "/",
   component: MailConnectionPage,
 });
 
 const deliveriesRoute = createRoute({
-  getParentRoute: () => orgRoute,
+  getParentRoute: () => emailRoute,
   path: "/deliveries",
-  staticData: { crumb: "Email deliveries" },
+  staticData: { crumb: "Deliveries" },
   component: DeliveriesPage,
 });
 
-// The signed-in Account's own Subscriptions. A Subscribe shortcut puts a
-// new one in the URL to pre-fill.
+// The Mail connection and Email deliveries were pages of their own; they're
+// now the Email page's tabs. Emails sent before link to the old pages.
+const oldMailConnectionRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/mail",
+  beforeLoad: ({ params }) => {
+    redirect({
+      to: "/o/$orgSlug/email",
+      params: { orgSlug: params.orgSlug },
+      replace: true,
+      throw: true,
+    });
+  },
+});
+
+const oldDeliveriesRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/deliveries",
+  beforeLoad: ({ params }) => {
+    redirect({
+      to: "/o/$orgSlug/email/deliveries",
+      params: { orgSlug: params.orgSlug },
+      replace: true,
+      throw: true,
+    });
+  },
+});
+
+// What Lookout emails the signed-in Account about the Organization: their
+// digests and their own Subscriptions. Every email's footer links here, and
+// a Subscribe shortcut puts a new Subscription in the URL to pre-fill.
+const notificationsRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/notifications",
+  staticData: { crumb: "Notifications" },
+  validateSearch: (search: Record<string, unknown>): SubscriptionDraft =>
+    validateSubscriptionDraft(search),
+  component: NotificationsPage,
+});
+
+// Subscriptions were a page of their own; they're now part of
+// Notifications. The redirect keeps a Subscribe shortcut's new Subscription,
+// so old links and bookmarks open it pre-filled.
 const subscriptionsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/subscriptions",
-  staticData: { crumb: "Subscriptions" },
   validateSearch: (search: Record<string, unknown>): SubscriptionDraft =>
     validateSubscriptionDraft(search),
-  component: SubscriptionsPage,
+  beforeLoad: ({ params, search }) => {
+    redirect({
+      to: "/o/$orgSlug/notifications",
+      params: { orgSlug: params.orgSlug },
+      search,
+      replace: true,
+      throw: true,
+    });
+  },
 });
 
 // The Requests view, for every member. Its tab and filters live in the
@@ -350,8 +407,10 @@ export const routeTree = rootRoute.addChildren([
       invitationsRoute,
       entraTenantsRoute,
       defaultsRoute,
-      mailConnectionRoute,
-      deliveriesRoute,
+      emailRoute.addChildren([mailConnectionRoute, deliveriesRoute]),
+      oldMailConnectionRoute,
+      oldDeliveriesRoute,
+      notificationsRoute,
       subscriptionsRoute,
       requestsRoute,
       orgAuditRoute,

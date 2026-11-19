@@ -67,7 +67,7 @@ test("an Organization admin sets up the Mail connection, and Invitations are ema
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
 
-  await orgTab(page, "Mail connection").click();
+  await orgTab(page, "Email").click();
   await page.getByLabel("Tenant ID").fill(crypto.randomUUID());
   await page.getByLabel("Client ID").fill(crypto.randomUUID());
   await page.getByLabel("Sender mailbox").fill(sender);
@@ -84,6 +84,9 @@ test("an Organization admin sets up the Mail connection, and Invitations are ema
   expect(testEmail.Subject).toBe(`Lookout test email for ${org.name}`);
   expect(testEmail.From.Address).toBe(sender);
   expectBranded(testEmail);
+  // Its footer's "Manage your notifications" opens the Organization's
+  // Notifications page.
+  expect(testEmail.HTML).toContain(`href="${baseURL ?? ""}/o/${org.slug}/notifications"`);
 
   // The worker delivers the Invitation email through the pipeline.
   const invitee = `invitee-${org.suffix}@fabrikam.example`;
@@ -96,9 +99,16 @@ test("an Organization admin sets up the Mail connection, and Invitations are ema
   expect(invitation.Subject).toBe(`You're invited to join ${org.name} on Lookout`);
   expect(invitation.Text).toContain(`${baseURL ?? ""}/account`);
   expect(invitation.HTML).toContain(`href="${baseURL ?? ""}/account"`);
+  // The invitee isn't a member yet, so the footer links to their Account.
+  expect(invitation.HTML).toContain(`href="${baseURL ?? ""}/account#notifications"`);
   expectBranded(invitation);
 
-  await orgTab(page, "Email deliveries").click();
+  await orgTab(page, "Email").click();
+  await page
+    .getByRole("navigation", { name: "Email" })
+    .getByRole("link", { name: "Deliveries" })
+    .click();
+  await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/email/deliveries$`));
   await expect(page.getByRole("row", { name: new RegExp(invitee) })).toContainText("Sent");
   await expect(page.getByRole("row", { name: new RegExp(admin) })).toContainText("Test email");
 });

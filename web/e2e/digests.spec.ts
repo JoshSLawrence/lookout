@@ -31,7 +31,7 @@ test("set the Organization's time zone, a Team digest and your Organization dige
   await page.getByRole("textbox", { name: "Team name" }).fill(team);
   await page.getByRole("button", { name: "Create Team" }).click();
   await expect(page.getByRole("heading", { name: team })).toBeVisible();
-  await page.getByRole("tab", { name: "Digest" }).click();
+  await page.getByRole("tab", { name: "Notifications" }).click();
   const digest = page.getByRole("form", { name: "Team digest" });
   await expect(digest).toContainText("Europe/London");
   await expect(digest.getByRole("combobox", { name: "How often" })).toHaveValue("weekly");
@@ -49,9 +49,13 @@ test("set the Organization's time zone, a Team digest and your Organization dige
   await expect(digest.getByRole("combobox", { name: "How often" })).toHaveValue("daily");
   await expect(digest).toContainText("The next one is due");
 
-  // And opts in to the Organization digest from her Account page.
-  await page.goto("/account");
-  await page.getByRole("combobox", { name: "Digest of" }).selectOption({ label: org.name });
+  // And opts in to the Organization digest on the Organization's
+  // Notifications page, which lists the Team's digest too.
+  await orgTab(page, "Notifications").click();
+  await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/notifications$`));
+  await expect(
+    page.getByRole("region", { name: "From your Teams" }).getByRole("listitem", { name: team }),
+  ).toContainText("Team digest: Every day at 06:30, Europe/London.");
   const mine = page.getByRole("form", { name: "Organization digest" });
   await expect(mine).toContainText("It’s off.");
   await mine.getByRole("combobox", { name: "How often" }).selectOption("weekly");
@@ -83,7 +87,7 @@ test("send a Team digest now, to just yourself", async ({ page, request }) => {
   await createOrganization(page, org);
 
   // A Mail connection, so the digest goes out (to Mailpit).
-  await orgTab(page, "Mail connection").click();
+  await orgTab(page, "Email").click();
   await page.getByLabel("Tenant ID").fill(randomUUID());
   await page.getByLabel("Client ID").fill(randomUUID());
   await page.getByLabel("Sender mailbox").fill(`lookout-${org.suffix}@contoso.example`);
@@ -127,10 +131,25 @@ test("send a Team digest now, to just yourself", async ({ page, request }) => {
     .toBe(1);
   const res = await request.get(`${mailpit}/api/v1/message/${id}`);
   expect(res.ok()).toBe(true);
-  const email = (await res.json()) as { Text: string };
+  const email = (await res.json()) as { Text: string; HTML: string };
   const text = email.Text.replace(/\s+/g, " ");
   expect(text).toContain("Nothing to report.");
   expect(text).toContain("because you sent this digest to yourself on demand.");
+
+  // Its footer links to its settings, on the Team's Notifications tab, and
+  // to the Organization's Notifications page.
+  const teamPath = new URL(page.url()).pathname;
+  const settings = `${teamPath}?tab=notifications`;
+  expect(email.HTML).toContain(`${settings}"`);
+  expect(email.HTML).toContain(`/o/${org.slug}/notifications"`);
+  await page.goto(settings);
+  await expect(page.getByRole("tab", { name: "Notifications" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByRole("form", { name: "Team digest" })).toBeVisible();
+  await page.goto(`/o/${org.slug}/notifications`);
+  await expect(page.getByRole("heading", { name: "Notifications", level: 1 })).toBeVisible();
 
   // And it's audited.
   await page.goto(`/o/${org.slug}`);

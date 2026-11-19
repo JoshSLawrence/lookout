@@ -47,7 +47,7 @@ describe("Mail connection", () => {
           .then((body: unknown) => bodies.push(body));
       }),
     );
-    renderApp("/o/contoso/mail");
+    renderApp("/o/contoso/email");
 
     await userEvent.type(await screen.findByLabelText(/^Tenant ID/), saved.tenantId);
     await userEvent.type(screen.getByLabelText(/^Client ID/), saved.clientId);
@@ -90,7 +90,7 @@ describe("Mail connection", () => {
         },
       }),
     );
-    renderApp("/o/contoso/mail");
+    renderApp("/o/contoso/email");
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(
@@ -115,7 +115,7 @@ describe("Mail connection", () => {
         },
       ),
     );
-    renderApp("/o/contoso/mail");
+    renderApp("/o/contoso/email");
     const sender = await screen.findByLabelText(/^Sender mailbox/);
     expect(sender).toHaveValue("lookout@contoso.example");
     expect(screen.getByLabelText(/^Client secret/)).toHaveValue("");
@@ -146,7 +146,7 @@ describe("Mail connection", () => {
           .then((body: unknown) => to.push(body));
       }),
     );
-    renderApp("/o/contoso/mail");
+    renderApp("/o/contoso/email");
     expect(await screen.findByLabelText("Send to")).toHaveValue("avery@contoso.example");
     await userEvent.click(screen.getByRole("button", { name: "Send test email" }));
     expect(await screen.findByRole("status")).toHaveTextContent("Sent to avery@contoso.example");
@@ -195,7 +195,7 @@ describe("Email deliveries", () => {
         ],
       }),
     );
-    renderApp("/o/contoso/deliveries");
+    renderApp("/o/contoso/email/deliveries");
     const failed = (await screen.findByText("dana@fabrikam.example")).closest("tr");
     if (!failed) throw new Error("no row for Dana");
     expect(within(failed).getByText("Invitation")).toBeInTheDocument();
@@ -217,17 +217,54 @@ describe("Email deliveries", () => {
     expect(old.textContent).toBe("erin@contoso.example");
   });
 
-  it("is an Organization admin tab", async () => {
-    server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(contoso));
+  it("is one Administration entry, Email, whose tabs are the Mail connection and Deliveries", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.mailConnectionNotConfigured(),
+      handlers.deliveries({ deliveries: [] }),
+    );
     renderApp("/o/contoso");
     const nav = await screen.findByRole("navigation", { name: "Organization" });
-    expect(within(nav).getByRole("link", { name: "Mail connection" })).toHaveAttribute(
-      "href",
-      "/o/contoso/mail",
+    const email = within(nav).getByRole("link", { name: "Email" });
+    expect(email).toHaveAttribute("href", "/o/contoso/email");
+    expect(within(nav).queryByRole("link", { name: /Mail connection|deliveries/ })).toBeNull();
+
+    await userEvent.click(email);
+    expect(await screen.findByRole("heading", { name: "Email", level: 1 })).toBeInTheDocument();
+    const tabs = screen.getByRole("navigation", { name: "Email" });
+    const connection = within(tabs).getByRole("link", { name: "Mail connection" });
+    const deliveries = within(tabs).getByRole("link", { name: "Deliveries" });
+    expect(connection).toHaveAttribute("aria-current", "page");
+    expect(deliveries).toHaveAttribute("href", "/o/contoso/email/deliveries");
+    expect(
+      await screen.findByRole("button", { name: "Set up Mail connection" }),
+    ).toBeInTheDocument();
+    // The sidebar's Email stays the open page on either tab.
+    expect(email).toHaveAttribute("aria-current", "page");
+
+    await userEvent.click(deliveries);
+    expect(await screen.findByText("No emails yet")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/o/contoso/email/deliveries");
+    expect(deliveries).toHaveAttribute("aria-current", "page");
+    expect(connection).not.toHaveAttribute("aria-current");
+    expect(email).toHaveAttribute("aria-current", "page");
+  });
+
+  it.each([
+    ["/o/contoso/mail", "/o/contoso/email"],
+    ["/o/contoso/deliveries", "/o/contoso/email/deliveries"],
+  ])("opens %s, from emails sent before the Email page, as its tab", async (from, to) => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.mailConnectionNotConfigured(),
+      handlers.deliveries({ deliveries: [] }),
     );
-    expect(within(nav).getByRole("link", { name: "Email deliveries" })).toHaveAttribute(
-      "href",
-      "/o/contoso/deliveries",
-    );
+    renderApp(from);
+    expect(await screen.findByRole("heading", { name: "Email", level: 1 })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(window.location.pathname).toBe(to);
+    });
   });
 });

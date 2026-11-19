@@ -218,8 +218,8 @@ func Dedupe(rs []Recipient) []Recipient {
 // Deliverer delivers recorded events.
 type Deliverer struct {
 	// PublicBaseURL is LOOKOUT_PUBLIC_BASE_URL. Every email's footer links
-	// to Lookout and to the Account page under it; without it, the footer
-	// has no links.
+	// to Lookout and to the Organization's Notifications page under it;
+	// without it, the footer has no links.
 	PublicBaseURL string
 
 	q         *dbq.Queries
@@ -370,6 +370,15 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 		return false, fmt.Errorf("read the Mail connection of notification event %s: %w", ev.ID, connErr)
 	}
 
+	// The footer links to the Organization's Notifications page by its
+	// slug as it is now. An Organization deleted meanwhile takes its events
+	// with it, so it has none only in a race; the footer then links to the
+	// Account page.
+	orgSlug, err := d.q.GetOrganizationSlug(ctx, ev.OrganizationID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("read the Organization of notification event %s: %w", ev.ID, err)
+	}
+
 	// Outcomes are recorded even if ctx is cancelled mid-send, by a client
 	// disconnecting or a job timeout, so no row is left claimed.
 	record := context.WithoutCancel(ctx)
@@ -389,7 +398,7 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 		} else if err != nil {
 			return false, fmt.Errorf("claim a delivery of notification event %s: %w", ev.ID, err)
 		}
-		subject, err := d.send(ctx, creds.conn, connErr, ev, dl)
+		subject, err := d.send(ctx, creds.conn, connErr, ev, orgSlug, dl)
 		if err == nil {
 			if err := d.q.MarkDeliverySent(record, dbq.MarkDeliverySentParams{ID: dl.ID, Subject: subject}); err != nil {
 				return false, fmt.Errorf("record a sent notification email: %w", err)
@@ -413,11 +422,11 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 	return retry, nil
 }
 
-// send renders the event for one delivery and sends it, returning the
-// subject it rendered. Its Message-ID comes from the delivery's ID, and its
+// send renders the event, of the Organization whose slug is orgSlug, for
+// one delivery and sends it, returning the subject it rendered. Its Message-ID comes from the delivery's ID, and its
 // footer's reason from the delivery's.
-func (d *Deliverer) send(ctx context.Context, conn mail.Connection, connErr error, ev dbq.NotificationEvent, dl dbq.NotificationDelivery) (string, error) {
-	msg, err := render(Kind(ev.Kind), ev.Data, dl.Recipient, deliveryReason(dl), d.PublicBaseURL, time.Now())
+func (d *Deliverer) send(ctx context.Context, conn mail.Connection, connErr error, ev dbq.NotificationEvent, orgSlug string, dl dbq.NotificationDelivery) (string, error) {
+	msg, err := render(Kind(ev.Kind), ev.Data, dl.Recipient, deliveryReason(dl), d.PublicBaseURL, orgSlug, time.Now())
 	if err != nil {
 		return "", mail.Permanent(err)
 	}

@@ -55,7 +55,7 @@ test("subscribe to a master list filter, and get emailed when a matching event h
   await createOrganization(page, org);
 
   // A Mail connection, so the Organization's email goes out (to Mailpit).
-  await orgTab(page, "Mail connection").click();
+  await orgTab(page, "Email").click();
   await page.getByLabel("Tenant ID").fill(randomUUID());
   await page.getByLabel("Client ID").fill(randomUUID());
   await page.getByLabel("Sender mailbox").fill(`lookout-${org.suffix}@contoso.example`);
@@ -96,6 +96,8 @@ test("subscribe to a master list filter, and get emailed when a matching event h
   await expect(status).toHaveText("1 app registration matches these filters.");
   await dana.getByRole("link", { name: "Subscribe to this filter" }).click();
 
+  // It opens her Notifications page with the Subscription pre-filled.
+  await expect(dana).toHaveURL(new RegExp(`/o/${org.slug}/notifications\\?`));
   const form = dana.getByRole("form", { name: "New Subscription" });
   await expect(form.getByRole("textbox", { name: "App registration name pattern" })).toHaveValue(
     "*HR Portal*",
@@ -109,6 +111,8 @@ test("subscribe to a master list filter, and get emailed when a matching event h
   const saved = dana.getByRole("listitem", { name: "Subscription 1" });
   await expect(saved).toContainText("App registration name matches “*HR Portal*”");
   await expect(saved).toContainText("Matches 1 app registration now.");
+  // The draft leaves the URL once it's saved.
+  await expect(dana).toHaveURL(new RegExp(`/o/${org.slug}/notifications$`));
   await danaContext.close();
 
   // Avery claims HR Portal for the Team and binds its client secret, and

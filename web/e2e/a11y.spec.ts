@@ -35,6 +35,7 @@ async function setUpOrganization(page: Page, prefix: string) {
     team,
     defaults: `${base}/defaults`,
     entraTenants: `${base}/entra-tenants`,
+    notifications: `${base}/notifications`,
   };
 }
 
@@ -66,6 +67,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       ["Team", paths.team],
       ["Defaults", paths.defaults],
       ["Entra tenants", paths.entraTenants],
+      ["Notifications", paths.notifications],
     ] as const) {
       await test.step(name, async () => {
         await open(page, path);

@@ -72,6 +72,16 @@ function useOrg() {
     handlers.entraTenants({ entraTenants: [tenant] }),
     handlers.teams({ teams: [payments] }),
     handlers.subscriptionPreview({ matchCount: 7, matches: "appRegistrations" }),
+    // The rest of the Notifications page, where Subscriptions are.
+    handlers.organizationDigest({
+      cadence: "off",
+      time: "08:00",
+      weekday: "monday",
+      timeZone: "UTC",
+      nextDigestAt: null,
+      recipients: 0,
+    }),
+    handlers.myTeams(),
   );
 }
 
@@ -181,7 +191,7 @@ describe("turning the master list's filters into a Subscription", () => {
     await userEvent.click(await screen.findByRole("link", { name: "Subscribe to this filter" }));
 
     const form = await screen.findByRole("form", { name: "New Subscription" });
-    expect(window.location.pathname).toBe("/o/contoso/subscriptions");
+    expect(window.location.pathname).toBe("/o/contoso/notifications");
     expect(screen.getByText(/“Expiring within” is a window from today/)).toBeInTheDocument();
     expect(within(form).getByRole("checkbox", { name: "Contoso production" })).toBeChecked();
     expect(
@@ -310,7 +320,7 @@ describe("My Subscriptions", () => {
         ],
       }),
     );
-    renderApp("/o/contoso/subscriptions");
+    renderApp("/o/contoso/notifications");
 
     const first = await screen.findByRole("listitem", { name: "Subscription 1" });
     expect(first).toHaveTextContent("Expiry warning");
@@ -323,13 +333,19 @@ describe("My Subscriptions", () => {
     expect(second).toHaveTextContent("Matches 1 client secret now.");
   });
 
-  it("is linked from the Account page for each Organization", async () => {
-    server.use(handlers.getMe(testMeWithOrgs), handlers.myInvitations());
-    renderApp("/account");
-    const link = await screen.findByRole("link", { name: "Your Subscriptions in Contoso" });
-    expect(link).toHaveAttribute("href", "/o/contoso/subscriptions");
-    // Every email's "Manage your notifications" opens /account#subscriptions.
-    expect(link.closest("#subscriptions")).not.toBeNull();
+  it("opens a Subscribe shortcut's old link, to the Subscriptions page, pre-filled on Notifications", async () => {
+    useOrg();
+    server.use(handlers.mySubscriptions({ subscriptions: [] }), handlers.teamsById([payments]));
+    renderApp(
+      `/o/contoso/subscriptions?subscribe=true&teamIds=${encodeURIComponent(JSON.stringify([payments.id]))}`,
+    );
+    const form = await screen.findByRole("form", { name: "New Subscription" });
+    expect(window.location.pathname).toBe("/o/contoso/notifications");
+    expect(screen.getByRole("heading", { name: "Notifications", level: 1 })).toBeInTheDocument();
+    expect(within(form).getByRole("radio", { name: "These Teams" })).toBeChecked();
+    expect(
+      await within(within(form).getByRole("list", { name: "Chosen Teams" })).findByText("Payments"),
+    ).toBeInTheDocument();
   });
 });
 
@@ -368,7 +384,7 @@ describe("a Team page", () => {
     // The Subscribe shortcut pre-fills the member's own Subscription.
     expect(
       screen.getByRole("link", { name: "Subscribe to Payments’s app registrations" }),
-    ).toHaveAttribute("href", expect.stringContaining("/o/contoso/subscriptions?"));
+    ).toHaveAttribute("href", expect.stringContaining("/o/contoso/notifications?"));
   });
 
   it("has no Subscriptions tab for a Team member who can't manage the Team", async () => {

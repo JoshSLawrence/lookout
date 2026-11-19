@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Send } from "lucide-react";
 import { useId, useState } from "react";
 
@@ -7,11 +8,12 @@ import type {
   DigestCadence,
   DigestSent,
   DigestWeekday,
-  Me,
+  MyTeam,
   OrganizationDigest,
   TeamDigest,
 } from "../api/client";
 import {
+  myTeamsQuery,
   organizationDigestQuery,
   sendOrganizationDigest,
   sendTeamDigest,
@@ -19,6 +21,7 @@ import {
   setTeamDigest,
   teamDigestQuery,
 } from "../api/queries";
+import { teamRoleLabel } from "../labels";
 import { timeZoneOptions } from "../timeZones";
 import {
   Button,
@@ -34,6 +37,8 @@ import {
   Select,
   Skeleton,
   Time,
+  cx,
+  linkStyles,
   useToast,
 } from "./ui";
 
@@ -279,8 +284,8 @@ function SendDigestNow({
 }
 
 /**
- * A Team's Team digest settings: the Team settings Digest tab. Team owners
- * and Organization admins change them; everyone else sees them.
+ * A Team's Team digest settings: on the Team page's Notifications tab. Team
+ * owners and Organization admins change them; everyone else sees them.
  */
 export function TeamDigestPanel({ orgSlug, teamId }: { orgSlug: string; teamId: string }) {
   const digest = useQuery(teamDigestQuery(orgSlug, teamId));
@@ -305,7 +310,9 @@ export function TeamDigestPanel({ orgSlug, teamId }: { orgSlug: string; teamId: 
 }
 
 /** When a digest goes out, in a sentence: "Mondays at 08:00, Europe/London." */
-function describeSchedule(d: TeamDigest): string {
+function describeSchedule(
+  d: Pick<TeamDigest, "cadence" | "weekday" | "time" | "timeZone">,
+): string {
   if (d.cadence === "off") return "It’s off.";
   const day = weekdays.find(([v]) => v === d.weekday)?.[1] ?? d.weekday;
   const when = d.cadence === "daily" ? "Every day" : `${day}s`;
@@ -314,7 +321,7 @@ function describeSchedule(d: TeamDigest): string {
 
 /**
  * The Team digest in brief, for the Team page's rail: how often it goes out
- * and when it's next due. onEdit opens the Digest tab.
+ * and when it's next due. onEdit opens the Notifications tab.
  */
 export function TeamDigestCard({
   orgSlug,
@@ -331,13 +338,7 @@ export function TeamDigestCard({
     <Card
       region
       title="Team digest"
-      pills={
-        d && (
-          <Pill tone={d.cadence === "off" ? "neutral" : "success"} dot={d.cadence !== "off"}>
-            {cadences.find(([v]) => v === d.cadence)?.[1]}
-          </Pill>
-        )
-      }
+      pills={d && <CadencePill cadence={d.cadence} />}
       footer={
         d?.canManage ? (
           <>
@@ -442,66 +443,141 @@ function TeamDigestForm({
 }
 
 /**
- * The Account settings section where a member opts in to, or out of, the
- * Organization digest of each of their Organizations.
+ * The signed-in member's own Organization digest of one Organization, on
+ * its Notifications page: its schedule, which they opt in to and change
+ * here, and Send now.
  */
-export function OrganizationDigestSection({ me }: { me: Me }) {
-  const [chosen, setSlug] = useState<string>();
-  const slug = me.organizations.some((o) => o.slug === chosen)
-    ? chosen
-    : (me.defaultOrganizationSlug ?? me.organizations[0]?.slug);
-  // Without an Organization there's no digest; the page says how to join one.
-  if (slug === undefined) return null;
+export function OrganizationDigestCard({
+  orgSlug,
+  orgName,
+}: {
+  orgSlug: string;
+  /** The Organization's name, once it has loaded. */
+  orgName: string | undefined;
+}) {
+  const digest = useQuery(organizationDigestQuery(orgSlug));
+  const d = digest.data;
   return (
     <Card
       region
-      className="mt-4"
       title="Organization digest"
-      description="A summary email of a whole Organization, sent only to you: what needs attention, then how much happened since the last one and how much is due before the next, each count linking to Lookout. It’s off until you opt in. It isn’t sent when there’s nothing to count and nothing needs attention."
+      pills={d && <CadencePill cadence={d.cadence} />}
+      description={`A summary email of all of ${orgName ?? "this Organization"}, sent only to you: what needs attention, then how much happened since the last one and how much is due before the next, each count linking to Lookout. It’s off until you turn it on. It isn’t sent when there’s nothing to count and nothing needs attention.`}
+      footer={
+        d && (
+          <SendDigestNow
+            digestName="Organization digest"
+            recipients={d.recipients}
+            send={(to) => sendOrganizationDigest(orgSlug, to)}
+          />
+        )
+      }
     >
-      <Field label="Digest of" className="max-w-xs">
-        <Select
-          value={slug}
-          onChange={(e) => {
-            setSlug(e.target.value);
-          }}
-        >
-          {me.organizations.map((o) => (
-            <option key={o.slug} value={o.slug}>
-              {o.name}
-            </option>
-          ))}
-        </Select>
-      </Field>
-      <OrganizationDigestSettings key={slug} orgSlug={slug} />
+      {digest.isPending && <Loading />}
+      <ErrorAlert error={digest.error} />
+      {d && <OrganizationDigestForm key={JSON.stringify(d)} orgSlug={orgSlug} saved={d} />}
     </Card>
   );
 }
 
-function OrganizationDigestSettings({ orgSlug }: { orgSlug: string }) {
-  const digest = useQuery(organizationDigestQuery(orgSlug));
+/** How often a digest goes out, as a Pill: green while it's on. */
+function CadencePill({ cadence }: { cadence: DigestCadence }) {
   return (
-    <>
-      {digest.isPending && <Loading />}
-      <ErrorAlert error={digest.error} />
-      {digest.data && (
+    <Pill tone={cadence === "off" ? "neutral" : "success"} dot={cadence !== "off"}>
+      {cadences.find(([v]) => v === cadence)?.[1]}
+    </Pill>
+  );
+}
+
+/**
+ * The Team digests a member receives in one Organization: one line for each
+ * Team they're on, saying when it goes out and linking to the Team, whose
+ * Team owners set it. Read-only: it's the Team's, not theirs.
+ */
+export function YourTeamDigests({ orgSlug }: { orgSlug: string }) {
+  const myTeams = useQuery(myTeamsQuery);
+  const teams = myTeams.data?.filter((t) => t.organizationSlug === orgSlug);
+  return (
+    <Card
+      region
+      title="From your Teams"
+      description="Each Team you’re on emails its Team digest to every Team member. Its Team owners set it on the Team’s Notifications tab."
+    >
+      <ErrorAlert error={myTeams.error} />
+      {myTeams.isPending && (
         <>
-          <OrganizationDigestForm
-            key={JSON.stringify(digest.data)}
-            orgSlug={orgSlug}
-            saved={digest.data}
-          />
-          {/* Outside the form, so the dialog's own form doesn't submit it. */}
-          <div className="mt-3">
-            <SendDigestNow
-              digestName="Organization digest"
-              recipients={digest.data.recipients}
-              send={(to) => sendOrganizationDigest(orgSlug, to)}
-            />
-          </div>
+          <span className="sr-only">Loading…</span>
+          <Skeleton className="h-4 w-3/5" />
+          <Skeleton className="mt-3 h-4 w-2/5" />
         </>
       )}
-    </>
+      {teams?.length === 0 && (
+        <p className="text-sm text-fg-2">
+          You aren’t on any Team here, so no Team digest comes to you.{" "}
+          <Link
+            to="/o/$orgSlug/teams"
+            params={{ orgSlug }}
+            search={{ mine: false }}
+            className={linkStyles}
+          >
+            Find a Team
+          </Link>
+        </p>
+      )}
+      {teams && teams.length > 0 && (
+        <ul aria-label="Your Teams’ digests" className="-my-3">
+          {teams.map((t) => (
+            <TeamDigestLine key={t.team.id} orgSlug={orgSlug} team={t} />
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function TeamDigestLine({ orgSlug, team }: { orgSlug: string; team: MyTeam }) {
+  const digest = useQuery(teamDigestQuery(orgSlug, team.team.id));
+  const d = digest.data;
+  return (
+    <li
+      aria-label={team.team.name}
+      className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border py-3 first:border-t-0"
+    >
+      <div className="min-w-0 flex-[1_1_240px]">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <Link
+            to="/o/$orgSlug/teams/$teamId"
+            params={{ orgSlug, teamId: team.team.id }}
+            search={{ tab: "notifications" }}
+            className={cx(linkStyles, "font-medium [overflow-wrap:anywhere]")}
+          >
+            {team.team.name}
+          </Link>
+          <span className="text-xs text-fg-3">{teamRoleLabel[team.role]}</span>
+        </div>
+        <p className="mt-0.5 text-sm text-fg-2">
+          {digest.isError ? (
+            "Couldn’t load its Team digest."
+          ) : d === undefined ? (
+            <>
+              <span className="sr-only">Loading…</span>
+              <Skeleton className="h-3.5 w-48" />
+            </>
+          ) : (
+            <>
+              Team digest: {describeSchedule(d)}
+              {d.nextDigestAt !== null && (
+                <>
+                  {" "}
+                  Next: <Time at={d.nextDigestAt} />
+                </>
+              )}
+            </>
+          )}
+        </p>
+      </div>
+      {d && <CadencePill cadence={d.cadence} />}
+    </li>
   );
 }
 
@@ -528,7 +604,6 @@ function OrganizationDigestForm({
   return (
     <form
       aria-label="Organization digest"
-      className="mt-3"
       onSubmit={(e) => {
         e.preventDefault();
         save.mutate(draft);

@@ -46,7 +46,7 @@ func TestDigestTemplates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := render(KindTeamDigest, raw, "blake@contoso.example", Reason{}, "", sampleNow)
+	msg, err := render(KindTeamDigest, raw, "blake@contoso.example", Reason{}, "", "", sampleNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,16 +117,16 @@ func TestDigestTemplates(t *testing.T) {
 	}
 
 	// An Organization digest names the Organization, not a Team, each
-	// line's Team, and leaves its settings to the footer's Account page
-	// link.
+	// line's Team, and leaves its settings to the footer's link to the
+	// Organization's Notifications page.
 	data.TeamName, data.Cadence = "", "daily"
 	data.Attention.Items[0].TeamName = "Payments"
-	data.SettingsURL = sampleBaseURL + "/account"
+	data.SettingsURL = sampleBaseURL + sampleManagePath
 	raw, err = json.Marshal(data)
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err = render(KindOrganizationDigest, raw, "dana@fabrikam.example", Reason{}, sampleBaseURL, sampleNow)
+	msg, err = render(KindOrganizationDigest, raw, "dana@fabrikam.example", Reason{}, sampleBaseURL, sampleOrgSlug, sampleNow)
 	if err != nil {
 		t.Fatal(err)
 	}

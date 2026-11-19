@@ -393,7 +393,7 @@ func (s *Service) SendTestEmail(ctx context.Context, m tenancy.Membership, sentB
 		}
 		data := TestData{OrganizationName: m.Name, SentBy: sentBy}
 		if base := s.deliverer.PublicBaseURL; base != "" {
-			data.SettingsURL = base + "/o/" + m.Slug + "/mail"
+			data.SettingsURL = base + "/o/" + m.Slug + "/email"
 		}
 		ev, err = insertEvent(ctx, q, m.OrgID, Event{
 			Kind:      KindMailConnectionTest,

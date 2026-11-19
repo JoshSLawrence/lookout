@@ -171,6 +171,19 @@ func (q *Queries) GetNotificationEvent(ctx context.Context, id uuid.UUID) (Notif
 	return i, err
 }
 
+const getOrganizationSlug = `-- name: GetOrganizationSlug :one
+SELECT slug FROM organizations WHERE id = $1
+`
+
+// The slug of an event's Organization, as it is when the email is sent, for
+// the footer's link to the Organization's Notifications page.
+func (q *Queries) GetOrganizationSlug(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getOrganizationSlug, id)
+	var slug string
+	err := row.Scan(&slug)
+	return slug, err
+}
+
 const insertNotificationDelivery = `-- name: InsertNotificationDelivery :exec
 INSERT INTO notification_deliveries (event_id, organization_id, recipient, recipient_key, reason, reason_team)
 VALUES ($1, $2, $3, $4, $5, $6)
