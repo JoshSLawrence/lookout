@@ -184,7 +184,7 @@ Skeleton rows (3) with the table header visible; skeleton blocks for cards; neve
 
 Two columns above 1024px: main `minmax(0,1fr)`, rail 300px sticky. Rail holds Details (definition list), Note, pending Claim requests, digest/summary. Below 1024px the rail stacks first.
 
-A Team's Notifications tab holds its Team digest settings, then "Who gets this Team's email", for its Team members and Organization admins only. Team owners and Organization admins see a read-only table of each Team member's choices (On in `--success-soft-fg`, Off in `--fg-3`, a lock and "Always on" for a Team owner's Needs attention), with a foot of how many get each group. Other Team members see only those counts, in a definition list. Nobody changes another member's choice: each changes their own on the Notifications page, which the card links to.
+A Team's Notifications tab holds its Team digest settings, then "Who gets this Team's email", for its Team members and Organization admins only. Team owners and Organization admins see a read-only table of each Team member's choices (On in `--success-soft-fg`, Off in `--fg-3`, a lock and "Always on" for a Team owner's Needs attention), with a foot of how many get each group; under 600px of container width, a block for each member with all three groups, and the counts in a line under them, so nothing hides past a scroll edge a phone doesn't show. Other Team members see only those counts, in a definition list. Nobody changes another member's choice: each changes their own on the Notifications page, which the card links to.
 
 ## 4. Motion
 

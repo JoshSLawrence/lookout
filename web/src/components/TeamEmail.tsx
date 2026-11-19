@@ -1,11 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Lock } from "lucide-react";
+import { Fragment } from "react";
 
 import type {
   MyTeamEmail,
   MyTeamEmailList,
   TeamEmail,
+  TeamEmailChoice,
   TeamEmailGroup,
   TeamEmailReceives,
 } from "../api/client";
@@ -164,6 +166,9 @@ function TeamEmailRow({
   };
   const save = useMutation({
     mutationKey,
+    // One save at a time for each Team, in the order they were made, so
+    // the last press is what's saved however the requests race.
+    scope: { id: `team-email-${teamId}` },
     mutationFn: ({ receives }: Change) => setMyTeamEmail(orgSlug, teamId, receives),
     onMutate: async ({ receives }) => {
       // A load in flight would put back what was there before.
@@ -321,6 +326,12 @@ function teamMembers(n: number): string {
 
 const choiceColumns = ["Member", "Team role", ...groups.map((g) => teamEmailGroupLabel[g])];
 
+/**
+ * Each Team member's choices, read-only, and how many get each group. A
+ * table once there's room for all five columns; under 600px of container
+ * width, a block for each member, so no group hides past a scroll edge
+ * that a phone doesn't show.
+ */
 function MemberChoices({
   email,
   choices,
@@ -330,44 +341,99 @@ function MemberChoices({
   choices: NonNullable<TeamEmail["choices"]>;
   myId: string | undefined;
 }) {
+  const you = (c: TeamEmailChoice) =>
+    c.account.id === myId && <span className="ml-1.5 text-xs text-fg-3">(you)</span>;
   return (
-    <Table
-      head={choiceColumns}
-      label="Team members’ choices"
-      foot={
-        <tr>
-          <Cell colSpan={2}>Receiving</Cell>
-          {groups.map((g) => (
-            <Cell key={g} className="tabular-nums">
-              {email.receiving[g]} of {email.members}
-            </Cell>
+    <div className="@container">
+      <div className="hidden @min-[600px]:block">
+        <Table
+          head={choiceColumns}
+          label="Team members’ choices"
+          foot={
+            <tr>
+              <Cell colSpan={2}>Receiving</Cell>
+              {groups.map((g) => (
+                <Cell key={g} className="tabular-nums">
+                  {email.receiving[g]} of {email.members}
+                </Cell>
+              ))}
+            </tr>
+          }
+        >
+          {choices.map((c) => (
+            <tr key={c.account.id}>
+              <Cell>
+                <span className="font-semibold">{c.account.displayName}</span>
+                {you(c)}
+              </Cell>
+              <Cell className="whitespace-nowrap">{teamRoleLabel[c.role]}</Cell>
+              {groups.map((g) => (
+                <Cell key={g} className="whitespace-nowrap">
+                  <ChoiceValue choice={c} group={g} />
+                </Cell>
+              ))}
+            </tr>
           ))}
-        </tr>
-      }
-    >
-      {choices.map((c) => (
-        <tr key={c.account.id}>
-          <Cell>
-            <span className="font-semibold">{c.account.displayName}</span>
-            {c.account.id === myId && <span className="ml-1.5 text-xs text-fg-3">(you)</span>}
-          </Cell>
-          <Cell className="whitespace-nowrap">{teamRoleLabel[c.role]}</Cell>
-          {groups.map((g) => (
-            <Cell key={g} className="whitespace-nowrap">
-              {c.locked.includes(g) ? (
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-fg-3">
-                  <Lock aria-hidden size={13} />
-                  Always on
+        </Table>
+      </div>
+      <div className="@min-[600px]:hidden">
+        <ul
+          aria-label="Team members’ choices"
+          className="overflow-hidden rounded-lg border border-border bg-surface shadow-sm"
+        >
+          {choices.map((c) => (
+            <li
+              key={c.account.id}
+              aria-label={c.account.displayName}
+              className="border-t border-border px-3 py-2.5 first:border-t-0"
+            >
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <span className="text-[13.5px] font-semibold [overflow-wrap:anywhere]">
+                  {c.account.displayName}
+                  {you(c)}
                 </span>
-              ) : c.receives[g] ? (
-                <span className="font-medium text-success-soft-fg">On</span>
-              ) : (
-                <span className="text-fg-3">Off</span>
-              )}
-            </Cell>
+                <span className="text-xs text-fg-3">{teamRoleLabel[c.role]}</span>
+              </div>
+              <dl className="mt-1.5 grid grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 text-[13px]">
+                {groups.map((g) => (
+                  <Fragment key={g}>
+                    <dt className="text-fg-2">{teamEmailGroupLabel[g]}</dt>
+                    <dd className="m-0 text-right">
+                      <ChoiceValue choice={c} group={g} />
+                    </dd>
+                  </Fragment>
+                ))}
+              </dl>
+            </li>
           ))}
-        </tr>
-      ))}
-    </Table>
+        </ul>
+        <p className="mt-2 text-xs text-fg-2">
+          Receiving:{" "}
+          {groups
+            .map(
+              (g) =>
+                `${teamEmailGroupLabel[g]} ${String(email.receiving[g])} of ${String(email.members)}`,
+            )
+            .join(" · ")}
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** One member's choice for one group: On, Off, or a Team owner's Always on. */
+function ChoiceValue({ choice, group }: { choice: TeamEmailChoice; group: TeamEmailGroup }) {
+  if (choice.locked.includes(group)) {
+    return (
+      <span className="inline-flex items-center gap-1 text-xs font-medium text-fg-3">
+        <Lock aria-hidden size={13} />
+        Always on
+      </span>
+    );
+  }
+  return choice.receives[group] ? (
+    <span className="font-medium text-success-soft-fg">On</span>
+  ) : (
+    <span className="text-fg-3">Off</span>
   );
 }

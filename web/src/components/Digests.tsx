@@ -379,9 +379,9 @@ export function TeamDigestCard({
 
 /**
  * Who a Team's Team digest goes to, for Send now: the Team members who
- * haven't turned it off, of all those Lookout can email. recipients is the
- * server's count of them, the one the send button and toast use; the
- * Team's count of members comes with who gets its email.
+ * haven't turned it off, of all those Lookout can email, both from who
+ * gets the Team's email. recipients, the Team digest's own count, stands in
+ * until that loads.
  */
 function TeamDigestAudience({
   orgSlug,
@@ -393,20 +393,24 @@ function TeamDigestAudience({
   recipients: number;
 }) {
   const email = useQuery(teamEmailQuery(orgSlug, teamId));
-  if (recipients === 0) return <>Nobody receives this digest. Send it to yourself instead.</>;
-  const members = email.data?.members;
-  if (members === undefined || members < recipients) {
-    return <>{people(recipients)}, as the scheduled digest goes.</>;
+  const nobody = <>Nobody receives this digest. Send it to yourself instead.</>;
+  if (!email.data) {
+    // Until it loads, or if it can't, the digest's own count.
+    return recipients === 0 ? nobody : <>{people(recipients)}, as the scheduled digest goes.</>;
   }
-  const off = members - recipients;
-  if (off === 0) {
+  // Both numbers from one answer, so they can't disagree.
+  const { members } = email.data;
+  const receiving = email.data.receiving.digest;
+  if (receiving === 0) return nobody;
+  const off = members - receiving;
+  if (off <= 0) {
     return (
       <>{members === 1 ? "The Team’s only member." : `All ${String(members)} Team members.`}</>
     );
   }
   return (
     <>
-      {recipients} of the {members} Team members. {off} turned the Team digest off.
+      {receiving} of the {members} Team members. {off} turned the Team digest off.
     </>
   );
 }

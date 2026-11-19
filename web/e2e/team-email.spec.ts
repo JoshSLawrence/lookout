@@ -118,6 +118,32 @@ test("a Team member turns off some of a Team's email, and its Team owner sees it
     );
     await expect(card.getByRole("switch")).toHaveCount(0);
     expect(await axeViolations(page, '[role="tabpanel"]:not([hidden])')).toEqual([]);
+
+    // On a phone, every group of every member shows, with nothing past a
+    // scroll edge.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(table).toBeHidden();
+    const list = card.getByRole("list", { name: "Team members’ choices" });
+    for (const [who, values] of [
+      ["Dana Invitee", ["Off", "Off", "On"]],
+      ["Avery Operator", ["On", "On", "Always on"]],
+    ] as const) {
+      const member = list.getByRole("listitem", { name: who });
+      await expect(member.getByRole("term")).toHaveText([
+        "Team digest",
+        "Routine updates",
+        "Needs attention",
+      ]);
+      await expect(member.getByRole("definition")).toHaveText([...values]);
+      for (const value of await member.getByRole("definition").all()) {
+        await expect(value).toBeVisible();
+        const box = await value.boundingBox();
+        expect((box?.x ?? Infinity) + (box?.width ?? 0)).toBeLessThanOrEqual(390);
+      }
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    expect(await axeViolations(page, '[role="tabpanel"]:not([hidden])')).toEqual([]);
+    await page.setViewportSize({ width: 1280, height: 720 });
   });
 
   await test.step("Send now counts only who gets the Team digest", async () => {

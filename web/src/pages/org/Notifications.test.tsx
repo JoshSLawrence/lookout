@@ -327,6 +327,41 @@ describe("From your Teams", () => {
     ).toBeChecked();
   });
 
+  it("saves quick presses in order, so the last one wins", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // What the server saved, in the order it saved them. The first request
+    // is held, so a second one sent alongside it would be saved first.
+    const saved: boolean[] = [];
+    usePage();
+    const sent = useServerTeamEmail(async (body) => {
+      if (sent.length === 1) await held;
+      saved.push(body.routine);
+      return undefined;
+    });
+    renderApp("/o/contoso/notifications");
+    const paymentsRow = await row("Payments");
+    const routine = within(paymentsRow).getByRole("switch", {
+      name: "Routine updates from Payments",
+    });
+    await userEvent.click(routine);
+    await userEvent.click(routine);
+    // Both show at once, and the second waits for the first.
+    expect(routine).toBeChecked();
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    release();
+    await waitFor(() => {
+      expect(saved).toEqual([false, true]);
+    });
+    expect(sent.map((s) => s.body.routine)).toEqual([false, true]);
+    expect(await screen.findByText("Routine updates from Payments turned on.")).toBeInTheDocument();
+    expect(routine).toBeChecked();
+  });
+
   it("goes back, and says why, when saving fails", async () => {
     usePage();
     const sent = useServerTeamEmail(() =>
