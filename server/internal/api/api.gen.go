@@ -751,6 +751,27 @@ func (e TeamMyRole) Valid() bool {
 	}
 }
 
+// Defines values for TeamEmailGroup.
+const (
+	Attention TeamEmailGroup = "attention"
+	Digest    TeamEmailGroup = "digest"
+	Routine   TeamEmailGroup = "routine"
+)
+
+// Valid indicates whether the value is a known member of the TeamEmailGroup enum.
+func (e TeamEmailGroup) Valid() bool {
+	switch e {
+	case Attention:
+		return true
+	case Digest:
+		return true
+	case Routine:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for TeamRole.
 const (
 	TeamRoleMember TeamRole = "member"
@@ -2030,6 +2051,32 @@ type MyTeam struct {
 	Team TeamName `json:"team"`
 }
 
+// MyTeamEmail A Team the signed-in Account is on, and which of its email they get.
+type MyTeamEmail struct {
+	// Digest When a Team's Team digest goes out, in the Organization's time zone.
+	Digest TeamDigestSchedule `json:"digest"`
+
+	// Locked The groups they can't turn off, which they always get. A Team owner always gets `attention`.
+	Locked []TeamEmailGroup `json:"locked"`
+
+	// Receives Which groups of a Team's email a Team member gets.
+	Receives TeamEmailReceives `json:"receives"`
+
+	// Role A Team member's role in the Team. Team owners manage the Team.
+	Role TeamRole `json:"role"`
+	Team TeamName `json:"team"`
+}
+
+// MyTeamEmailList defines model for MyTeamEmailList.
+type MyTeamEmailList struct {
+	Teams []MyTeamEmail `json:"teams"`
+
+	// TimeZone An IANA time zone name.
+	//
+	// Example: Europe/London
+	TimeZone TimeZoneName `json:"timeZone"`
+}
+
 // MyTeamList defines model for MyTeamList.
 type MyTeamList struct {
 	Teams []MyTeam `json:"teams"`
@@ -2911,7 +2958,7 @@ type TeamDigest struct {
 	// NextDigestAt When the next Team digest is due, or null while it's off. It isn't sent if it would have nothing to count and nothing needing attention.
 	NextDigestAt *time.Time `json:"nextDigestAt"`
 
-	// Recipients How many people it goes to, on its schedule or sent now to all its recipients: the Team members with an email address.
+	// Recipients How many people it goes to, on its schedule or sent now to all its recipients: the Team members with an email address who haven't turned it off.
 	Recipients int `json:"recipients"`
 
 	// Time A time of day, as 24-hour HH:MM.
@@ -2926,6 +2973,72 @@ type TeamDigest struct {
 
 	// Weekday The day of the week a weekly digest goes out. A daily one ignores it.
 	Weekday DigestWeekday `json:"weekday"`
+}
+
+// TeamDigestSchedule When a Team's Team digest goes out, in the Organization's time zone.
+type TeamDigestSchedule struct {
+	// Cadence How often a digest goes out, if at all.
+	Cadence DigestCadence `json:"cadence"`
+
+	// Time A time of day, as 24-hour HH:MM.
+	//
+	// Example: 08:00
+	Time TimeOfDay `json:"time"`
+
+	// Weekday The day of the week a weekly digest goes out. A daily one ignores it.
+	Weekday DigestWeekday `json:"weekday"`
+}
+
+// TeamEmail Who gets a Team's email.
+type TeamEmail struct {
+	// CanManage Whether the signed-in Account is a Team owner of the Team or an Organization admin, and so sees `choices`.
+	CanManage bool `json:"canManage"`
+
+	// Choices Each Team member's choices, by name, read-only. Only Team owners
+	// and Organization admins get it; for anyone else it's left out.
+	Choices *[]TeamEmailChoice `json:"choices,omitempty"`
+
+	// Members How many Team members Lookout can email, those with an email address or UPN.
+	Members int `json:"members"`
+
+	// Receiving How many Team members get each group of a Team's email.
+	Receiving TeamEmailCounts `json:"receiving"`
+}
+
+// TeamEmailChoice One Team member's choices about the Team's email.
+type TeamEmailChoice struct {
+	Account AccountName `json:"account"`
+
+	// Locked The groups they can't turn off.
+	Locked []TeamEmailGroup `json:"locked"`
+
+	// Receives Which groups of a Team's email a Team member gets.
+	Receives TeamEmailReceives `json:"receives"`
+
+	// Role A Team member's role in the Team. Team owners manage the Team.
+	Role TeamRole `json:"role"`
+}
+
+// TeamEmailCounts How many Team members get each group of a Team's email.
+type TeamEmailCounts struct {
+	Attention int `json:"attention"`
+	Digest    int `json:"digest"`
+	Routine   int `json:"routine"`
+}
+
+// TeamEmailGroup A group of a Team's email. `digest` is the Team digest. `routine`
+// is Routine updates, what Lookout did or is about to do itself:
+// Heads-up, Rotated, Deletion warning and Deleted. `attention` is
+// Needs attention, what someone has to act on: Rotation failed,
+// Broken binding, Deleted in Entra, an orphaned client secret left in
+// Entra, Expiry warning and Expired.
+type TeamEmailGroup string
+
+// TeamEmailReceives Which groups of a Team's email a Team member gets.
+type TeamEmailReceives struct {
+	Attention bool `json:"attention"`
+	Digest    bool `json:"digest"`
+	Routine   bool `json:"routine"`
 }
 
 // TeamList defines model for TeamList.
@@ -3693,6 +3806,9 @@ type SetTeamDigestJSONRequestBody = SetTeamDigestRequest
 // SendTeamDigestJSONRequestBody defines body for SendTeamDigest for application/json ContentType.
 type SendTeamDigestJSONRequestBody = SendDigestRequest
 
+// SetMyTeamEmailJSONRequestBody defines body for SetMyTeamEmail for application/json ContentType.
+type SetMyTeamEmailJSONRequestBody = TeamEmailReceives
+
 // AddTeamMemberJSONRequestBody defines body for AddTeamMember for application/json ContentType.
 type AddTeamMemberJSONRequestBody = AddTeamMemberRequest
 
@@ -3941,6 +4057,9 @@ type ServerInterface interface {
 	// UpdateMySubscription Change one of your Subscriptions
 	// (PUT /api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId})
 	UpdateMySubscription(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, subscriptionId SubscriptionId)
+	// ListMyTeamEmail List what you get of your Teams' email
+	// (GET /api/v1/orgs/{orgSlug}/team-email)
+	ListMyTeamEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// ListTeams List the Organization's Teams
 	// (GET /api/v1/orgs/{orgSlug}/teams)
 	ListTeams(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListTeamsParams)
@@ -3965,6 +4084,12 @@ type ServerInterface interface {
 	// SendTeamDigest Send a Team's Team digest now
 	// (POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send)
 	SendTeamDigest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
+	// GetTeamEmail Get who gets a Team's email
+	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/email)
+	GetTeamEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
+	// SetMyTeamEmail Choose which of a Team's email you get
+	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me)
+	SetMyTeamEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
 	// ListTeamMembers List a Team's members
 	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members)
 	ListTeamMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
@@ -7263,6 +7388,32 @@ func (siw *ServerInterfaceWrapper) UpdateMySubscription(w http.ResponseWriter, r
 	handler.ServeHTTP(w, r)
 }
 
+// ListMyTeamEmail operation middleware
+func (siw *ServerInterfaceWrapper) ListMyTeamEmail(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMyTeamEmail(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListTeams operation middleware
 func (siw *ServerInterfaceWrapper) ListTeams(w http.ResponseWriter, r *http.Request) {
 
@@ -7678,6 +7829,76 @@ func (siw *ServerInterfaceWrapper) SendTeamDigest(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SendTeamDigest(w, r, orgSlug, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetTeamEmail operation middleware
+func (siw *ServerInterfaceWrapper) GetTeamEmail(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId TeamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetTeamEmail(w, r, orgSlug, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetMyTeamEmail operation middleware
+func (siw *ServerInterfaceWrapper) SetMyTeamEmail(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId TeamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetMyTeamEmail(w, r, orgSlug, teamId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -8228,6 +8449,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", wrapper.GetTeamDigest)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", wrapper.SetTeamDigest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send", wrapper.SendTeamDigest)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/email", wrapper.GetTeamEmail)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/email/me", wrapper.SetMyTeamEmail)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/team-email", wrapper.ListMyTeamEmail)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.ListInvitations)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.CreateInvitation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations/{invitationId}/resend", wrapper.ResendInvitation)
@@ -15015,6 +15239,70 @@ func (response UpdateMySubscription413JSONResponse) VisitUpdateMySubscriptionRes
 	return err
 }
 
+type ListMyTeamEmailRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type ListMyTeamEmailResponseObject interface {
+	VisitListMyTeamEmailResponse(w http.ResponseWriter) error
+}
+
+type ListMyTeamEmail200JSONResponse MyTeamEmailList
+
+func (response ListMyTeamEmail200JSONResponse) VisitListMyTeamEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyTeamEmail400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListMyTeamEmail400JSONResponse) VisitListMyTeamEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyTeamEmail401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListMyTeamEmail401JSONResponse) VisitListMyTeamEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyTeamEmail404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListMyTeamEmail404JSONResponse) VisitListMyTeamEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListTeamsRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 	Params  ListTeamsParams
@@ -15700,6 +15988,193 @@ func (response SendTeamDigest429JSONResponse) VisitSendTeamDigestResponse(w http
 		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
 	}
 	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTeamEmailRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	TeamId  TeamId  `json:"teamId"`
+}
+
+type GetTeamEmailResponseObject interface {
+	VisitGetTeamEmailResponse(w http.ResponseWriter) error
+}
+
+type GetTeamEmail200JSONResponse TeamEmail
+
+func (response GetTeamEmail200JSONResponse) VisitGetTeamEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTeamEmail400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetTeamEmail400JSONResponse) VisitGetTeamEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTeamEmail401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetTeamEmail401JSONResponse) VisitGetTeamEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTeamEmail403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetTeamEmail403JSONResponse) VisitGetTeamEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetTeamEmail404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetTeamEmail404JSONResponse) VisitGetTeamEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyTeamEmailRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	TeamId  TeamId  `json:"teamId"`
+	Body    *SetMyTeamEmailJSONRequestBody
+}
+
+type SetMyTeamEmailResponseObject interface {
+	VisitSetMyTeamEmailResponse(w http.ResponseWriter) error
+}
+
+type SetMyTeamEmail200JSONResponse MyTeamEmail
+
+func (response SetMyTeamEmail200JSONResponse) VisitSetMyTeamEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyTeamEmail400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetMyTeamEmail400JSONResponse) VisitSetMyTeamEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyTeamEmail401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetMyTeamEmail401JSONResponse) VisitSetMyTeamEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyTeamEmail403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetMyTeamEmail403JSONResponse) VisitSetMyTeamEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyTeamEmail404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetMyTeamEmail404JSONResponse) VisitSetMyTeamEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyTeamEmail409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetMyTeamEmail409JSONResponse) VisitSetMyTeamEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetMyTeamEmail413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetMyTeamEmail413JSONResponse) VisitSetMyTeamEmailResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -17075,6 +17550,9 @@ type StrictServerInterface interface {
 	// UpdateMySubscription Change one of your Subscriptions
 	// (PUT /api/v1/orgs/{orgSlug}/subscriptions/{subscriptionId})
 	UpdateMySubscription(ctx context.Context, request UpdateMySubscriptionRequestObject) (UpdateMySubscriptionResponseObject, error)
+	// ListMyTeamEmail List what you get of your Teams' email
+	// (GET /api/v1/orgs/{orgSlug}/team-email)
+	ListMyTeamEmail(ctx context.Context, request ListMyTeamEmailRequestObject) (ListMyTeamEmailResponseObject, error)
 	// ListTeams List the Organization's Teams
 	// (GET /api/v1/orgs/{orgSlug}/teams)
 	ListTeams(ctx context.Context, request ListTeamsRequestObject) (ListTeamsResponseObject, error)
@@ -17099,6 +17577,12 @@ type StrictServerInterface interface {
 	// SendTeamDigest Send a Team's Team digest now
 	// (POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send)
 	SendTeamDigest(ctx context.Context, request SendTeamDigestRequestObject) (SendTeamDigestResponseObject, error)
+	// GetTeamEmail Get who gets a Team's email
+	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/email)
+	GetTeamEmail(ctx context.Context, request GetTeamEmailRequestObject) (GetTeamEmailResponseObject, error)
+	// SetMyTeamEmail Choose which of a Team's email you get
+	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me)
+	SetMyTeamEmail(ctx context.Context, request SetMyTeamEmailRequestObject) (SetMyTeamEmailResponseObject, error)
 	// ListTeamMembers List a Team's members
 	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members)
 	ListTeamMembers(ctx context.Context, request ListTeamMembersRequestObject) (ListTeamMembersResponseObject, error)
@@ -19413,6 +19897,32 @@ func (sh *strictHandler) UpdateMySubscription(w http.ResponseWriter, r *http.Req
 	}
 }
 
+// ListMyTeamEmail operation middleware
+func (sh *strictHandler) ListMyTeamEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request ListMyTeamEmailRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListMyTeamEmail(ctx, request.(ListMyTeamEmailRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMyTeamEmail")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMyTeamEmailResponseObject); ok {
+		if err := validResponse.VisitListMyTeamEmailResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListTeams operation middleware
 func (sh *strictHandler) ListTeams(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, params ListTeamsParams) {
 	var request ListTeamsRequestObject
@@ -19650,6 +20160,67 @@ func (sh *strictHandler) SendTeamDigest(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SendTeamDigestResponseObject); ok {
 		if err := validResponse.VisitSendTeamDigestResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetTeamEmail operation middleware
+func (sh *strictHandler) GetTeamEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId) {
+	var request GetTeamEmailRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TeamId = teamId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetTeamEmail(ctx, request.(GetTeamEmailRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetTeamEmail")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetTeamEmailResponseObject); ok {
+		if err := validResponse.VisitGetTeamEmailResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetMyTeamEmail operation middleware
+func (sh *strictHandler) SetMyTeamEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId) {
+	var request SetMyTeamEmailRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TeamId = teamId
+
+	var body SetMyTeamEmailJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetMyTeamEmail(ctx, request.(SetMyTeamEmailRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetMyTeamEmail")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetMyTeamEmailResponseObject); ok {
+		if err := validResponse.VisitSetMyTeamEmailResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

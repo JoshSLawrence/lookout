@@ -685,6 +685,11 @@ var requestBuilders = map[string]requestBuilder{
 		return tg.at(http.MethodPut, "/teams/"+tg.o.team.Id.String()+"/digest",
 			api.SetTeamDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday})
 	},
+	"GET /api/v1/orgs/{orgSlug}/team-email": orgStatic(http.MethodGet, "/team-email", nil),
+	"GET /api/v1/orgs/{orgSlug}/teams/{teamId}/email": func(tg target) opRequest {
+		return tg.at(http.MethodGet, "/teams/"+tg.o.team.Id.String()+"/email", nil)
+	},
+	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me": setMyTeamEmail(api.TeamEmailReceives{Digest: false, Routine: true, Attention: true}),
 
 	"GET /api/v1/orgs/{orgSlug}/invitations": orgStatic(http.MethodGet, "/invitations", nil),
 	"POST /api/v1/orgs/{orgSlug}/invitations": func(tg target) opRequest {

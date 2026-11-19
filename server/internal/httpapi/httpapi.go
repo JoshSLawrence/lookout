@@ -25,6 +25,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/optout"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
@@ -82,6 +83,9 @@ type Server struct {
 	Digests *digest.Service
 	// Subscriptions manages Accounts' and Teams' Subscriptions.
 	Subscriptions *subscriptions.Service
+	// OptOuts reads and changes Team members' Opt-outs of their Teams'
+	// email.
+	OptOuts *optout.Service
 	// Orphans reads and changes the Organization's Orphan handling.
 	Orphans *orphans.Service
 	// SignInStarts, if set, rate-limits sign-in starts per client IP; see

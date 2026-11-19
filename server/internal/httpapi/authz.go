@@ -35,7 +35,9 @@ import (
 //     own (SubscriptionRoutes), and those of a
 //     member's own Organization digest, which package digest scopes to
 //     them (DigestRoutes), and those of a Team's or app registration's
-//     Activity, which package tenancy authorizes (ActivityRoutes).
+//     Activity, which package tenancy authorizes (ActivityRoutes), and
+//     those of Team members' Opt-outs, which package optout authorizes
+//     (TeamEmailRoutes).
 //   - Under PlatformPrefix it requires the Platform operator role.
 const (
 	OrgPrefix      = "/api/v1/orgs/"
@@ -190,6 +192,19 @@ var SubscriptionRoutes = map[string]bool{
 	"POST " + OrgPrefix + "{orgSlug}/subscription-preview":             true,
 }
 
+// TeamEmailRoutes are the Organization-scoped routes, as ServeMux patterns,
+// of Team members' Opt-outs. Any Organization member may reach them:
+// package optout lists and changes only the acting member's own choices,
+// on Teams they're on, checking the Team role under the Organization's
+// lock, and lets only a Team's members and Organization admins read who
+// gets its email, and only its Team owners and Organization admins see
+// each member's choices.
+var TeamEmailRoutes = map[string]bool{
+	"GET " + OrgPrefix + "{orgSlug}/team-email":              true,
+	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/email":    true,
+	"PUT " + OrgPrefix + "{orgSlug}/teams/{teamId}/email/me": true,
+}
+
 // ActivityRoutes are the Organization-scoped routes, as ServeMux patterns,
 // of a Team's and an app registration's Activity: the part of the audit log
 // related to it. Any Organization member may reach them, because Team
@@ -243,7 +258,7 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 		}
 		if !OrgMemberRoutes[r.Pattern] && !TeamRoutes[r.Pattern] && !NoteRoutes[r.Pattern] && !ClaimRoutes[r.Pattern] &&
 			!MembershipRequestRoutes[r.Pattern] && !BindingRoutes[r.Pattern] && !SubscriptionRoutes[r.Pattern] &&
-			!DigestRoutes[r.Pattern] && !ActivityRoutes[r.Pattern] && !m.IsAdmin() {
+			!DigestRoutes[r.Pattern] && !ActivityRoutes[r.Pattern] && !TeamEmailRoutes[r.Pattern] && !m.IsAdmin() {
 			writeError(w, http.StatusForbidden, "organization_admin_required",
 				"Only Organization admins can do this. Ask one of this Organization's admins.")
 			return
