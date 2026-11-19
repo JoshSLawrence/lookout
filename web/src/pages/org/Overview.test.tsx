@@ -647,3 +647,201 @@ describe("the Overview", () => {
     );
   });
 });
+
+describe("the Overview's connection callout", () => {
+  /** The callout about the connections, if there is one. */
+  function callout() {
+    return within(screen.getByRole("main"))
+      .queryAllByRole("alert")
+      .find((a) => a.textContent.includes("connection"));
+  }
+
+  /** The callout, once it shows. */
+  async function shownCallout(): Promise<HTMLElement> {
+    return waitFor(() => {
+      const c = callout();
+      if (!c) throw new Error("no connection callout");
+      return c;
+    });
+  }
+
+  const at = "2026-11-18T09:00:00Z";
+
+  it("tells an Organization admin which connection has a problem, and where to act", async () => {
+    const summariesAsked: URLSearchParams[] = [];
+    serve({
+      org: contoso,
+      teams: [billing],
+      summariesAsked,
+      counts: {
+        ...orgSummary,
+        connections: {
+          total: 3,
+          withProblems: 1,
+          mailHasProblems: false,
+          first: { connection: "entra", name: "Contoso Dev", problem: "sync_failed", at },
+        },
+      },
+    });
+    renderApp("/o/contoso");
+
+    const c = await shownCallout();
+    expect(visibleText(c)).toBe(
+      "1 of 3 connections has a problemThe Entra connection of Contoso Dev can’t sync, so its numbers below may be out of date.Open Entra tenants",
+    );
+    expect(within(c).getByRole("link", { name: "Open Entra tenants" })).toHaveAttribute(
+      "href",
+      "/o/contoso/entra-tenants",
+    );
+    expect(within(c).queryByRole("link", { name: "Open the Mail connection" })).toBeNull();
+    // Above the cards.
+    expect(
+      c.compareDocumentPosition(section("Needs attention")) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    // Asked for with the Organization's counts, and not each Team's.
+    await yourTeamsTable();
+    await waitFor(() => {
+      expect(summariesAsked.map(String).sort()).toEqual([
+        "expiringWithinDays=30&includeConnections=true",
+        `teamId=${billing.id}&expiringWithinDays=30`,
+      ]);
+    });
+  });
+
+  it("links to the Mail connection when only it has a problem", async () => {
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        connections: {
+          total: 2,
+          withProblems: 1,
+          mailHasProblems: true,
+          first: { connection: "mail", name: "", problem: "client_secret_expired", at },
+        },
+      }),
+    });
+    renderApp("/o/contoso");
+
+    const c = await shownCallout();
+    expect(c).toHaveTextContent(
+      "The client secret of the Mail connection has expired, so it doesn’t work.",
+    );
+    expect(
+      within(c)
+        .getAllByRole("link")
+        .map((l) => l.getAttribute("href")),
+    ).toEqual(["/o/contoso/mail"]);
+  });
+
+  it("names the first problem, counts the rest, and links to each page with one", async () => {
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        connections: {
+          total: 4,
+          withProblems: 3,
+          mailHasProblems: true,
+          first: { connection: "mail", name: "", problem: "client_secret_unreadable", at },
+        },
+      }),
+    });
+    renderApp("/o/contoso");
+
+    const c = await shownCallout();
+    expect(c).toHaveTextContent("3 of 4 connections have problems");
+    expect(c).toHaveTextContent(
+      "Lookout can’t read the client secret of the Mail connection, so it doesn’t work. 2 more connections have problems too.",
+    );
+    // The first problem's page first.
+    expect(
+      within(c)
+        .getAllByRole("link")
+        .map((l) => l.textContent),
+    ).toEqual(["Open the Mail connection", "Open Entra tenants"]);
+  });
+
+  it.each([
+    [
+      "write_insufficient",
+      "The Entra connection of Contoso Dev can’t read every app registration (Write mode Insufficient), so Lookout can’t sync it.",
+    ],
+    ["self_rotation_failing", "Self-rotation of the Entra connection of Contoso Dev is failing."],
+  ] as const)("says what %s means", async (problem, sentence) => {
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        connections: {
+          total: 1,
+          withProblems: 1,
+          first: { connection: "entra", name: "Contoso Dev", problem, at },
+        },
+      }),
+    });
+    renderApp("/o/contoso");
+
+    expect(await shownCallout()).toHaveTextContent(
+      `1 of 1 connection has a problem${sentence}Open Entra tenants`,
+    );
+  });
+
+  it("names an Entra connection by its tenant ID when its tenant has no display name", async () => {
+    const tenantId = "aaaaaaaa-1111-4111-8111-111111111111";
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        connections: {
+          total: 1,
+          withProblems: 1,
+          first: { connection: "entra", name: "", tenantId, problem: "sync_failed", at },
+        },
+      }),
+    });
+    renderApp("/o/contoso");
+
+    const c = await shownCallout();
+    expect(c).toHaveTextContent(
+      `The Entra connection of ${tenantId} can’t sync, so its numbers below may be out of date.`,
+    );
+    expect(c).not.toHaveTextContent("connection of can’t");
+  });
+
+  it("shows nothing when no connection has a problem", async () => {
+    serve({
+      org: contoso,
+      teams: [],
+      counts: { ...orgSummary, connections: { total: 3, withProblems: 0, mailHasProblems: false } },
+    });
+    renderApp("/o/contoso");
+
+    await card("Expired client secrets");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(/connections? (has|have) a problem/)).not.toBeInTheDocument();
+  });
+
+  it("never asks for it for a member, nor shows it if it came", async () => {
+    const summariesAsked: URLSearchParams[] = [];
+    serve({
+      org: fabrikam,
+      teams: [],
+      summariesAsked,
+      counts: summary({
+        connections: {
+          total: 1,
+          withProblems: 1,
+          first: { connection: "entra", name: "Contoso Dev", problem: "sync_failed", at },
+        },
+      }),
+    });
+    renderApp("/o/fabrikam");
+
+    await card("Expired client secrets");
+    expect(summariesAsked.length).toBeGreaterThan(0);
+    expect(summariesAsked.some((q) => q.has("includeConnections"))).toBe(false);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Contoso Dev/)).not.toBeInTheDocument();
+  });
+});

@@ -81,6 +81,42 @@ func TestDigestNeedsAttentionForConnectionOrphans(t *testing.T) {
 	}
 }
 
+// TestDigestRanksConnectionProblemsBySeverity pins where a connection's
+// problems fall in an Organization admin's Needs attention, by the
+// severity ListConnectionAttention gives each: a sync failure stops the
+// connection, so it comes first, however recent; an orphaned client
+// secret on the connection's app registration ranks with the other
+// orphans, after an app registration's expired client secret, however
+// long it's been there; and before a client secret that only expires
+// soon.
+func TestDigestRanksConnectionProblemsBySeverity(t *testing.T) {
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	orphan := uuid.New()
+	h.exec(`INSERT INTO client_secrets (app_registration_id, key_id, display_name, end_at)
+		VALUES ($1, $2, 'Lookout: contoso-connection 2026-11-14', now() + interval '180 days')`, o.conn.Id, orphan)
+	h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id, found_at)
+		VALUES ($1, $2, $3, now() - interval '1 day')`, o.conn.Id, o.orgID, orphan)
+	h.exec(`UPDATE entra_tenants SET last_sync_error = 'Entra refused the token', last_sync_error_at = now() - interval '1 minute',
+		last_sync_succeeded_at = now() - interval '1 day' WHERE tenant_id = $1`, o.contoso)
+	// Payroll API's payroll-old has expired already; ci-next expires
+	// before the next digest, and ci long after.
+	h.exec(`UPDATE client_secrets SET end_at = now() + interval '10 minutes' WHERE key_id = $1`, sc.otherKey)
+	h.exec(`UPDATE client_secrets SET end_at = now() + interval '300 days' WHERE key_id = $1`, sc.ciKey)
+
+	wantStatus(t, h.sendOrganizationDigest(o.avery, api.Self), http.StatusOK)
+	got := attentionOf(h.lastDigest(notify.KindOrganizationDigest))
+	want := []string{
+		"Sync failing: Contoso (Entra connection)",
+		"Client secret expired: Contoso Payroll API (payroll-old, unmanaged)",
+		"Orphaned client secret: Contoso (Entra connection, Lookout: contoso-connection 2026-11-14, still in Entra)",
+		"Client secret expiring: Contoso Build Pipeline (ci-next, unmanaged)",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("Avery's Organization digest needs attention for\n%q\nwant\n%q", got, want)
+	}
+}
+
 // TestDigestComingUpIncludesItsEnd: "Coming up before the next digest"
 // counts scheduled rotations and cleanups due exactly at the next digest,
 // as it does unmanaged client secrets expiring then.
