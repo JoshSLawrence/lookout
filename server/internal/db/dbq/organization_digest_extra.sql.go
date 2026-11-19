@@ -390,7 +390,8 @@ type ListOrganizationDigestExtraTargetsRow struct {
 // last one, or when the schedule was started, whichever is later. Each
 // version is listed whether or not any address gets it, so its periods
 // keep up with the schedule and an address that switches to it later
-// doesn't get a digest covering from before.
+// doesn't get a digest covering from before. Listed side by side, so the
+// Scheduler sends one Organization's versions together, under its lock.
 func (q *Queries) ListOrganizationDigestExtraTargets(ctx context.Context) ([]ListOrganizationDigestExtraTargetsRow, error) {
 	rows, err := q.db.Query(ctx, listOrganizationDigestExtraTargets)
 	if err != nil {

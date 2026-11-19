@@ -99,15 +99,13 @@ func (s *Scheduler) Run(ctx context.Context) (int, error) {
 	}
 	sent := 0
 	var errs []error
-	for _, t := range targets {
-		ok, err := s.send(ctx, t, now)
+	for _, batch := range batches(targets) {
+		n, err := s.send(ctx, batch, now)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		if ok {
-			sent++
-		}
+		sent += n
 	}
 	if n, err := s.q.DeleteOldDigestRuns(ctx, now.Add(-RunRetention)); err != nil {
 		errs = append(errs, fmt.Errorf("delete old digest periods: %w", err))
@@ -118,6 +116,26 @@ func (s *Scheduler) Run(ctx context.Context) (int, error) {
 		s.log.InfoContext(ctx, "sent digests", "digests", sent)
 	}
 	return sent, errors.Join(errs...)
+}
+
+// batches are the due targets as the Scheduler sends them, each batch in
+// one transaction: every Team digest and member's Organization digest on
+// its own, and the versions of one Organization's digest to its extra
+// addresses together (due lists them side by side), so that they read
+// which address gets which version at one moment (send).
+func batches(targets []target) [][]target {
+	var out [][]target
+	for i, t := range targets {
+		if t.extraVersion != "" && i > 0 {
+			last := out[len(out)-1]
+			if last[0].extraVersion != "" && last[0].orgID == t.orgID {
+				out[len(out)-1] = append(last, t)
+				continue
+			}
+		}
+		out = append(out, []target{t})
+	}
+	return out
 }
 
 // due lists the digests that are due as of now (schedule).
@@ -236,18 +254,49 @@ func (s *Scheduler) schedule(ctx context.Context, t *target, now time.Time) bool
 	return true
 }
 
-// send records t's period and, unless it has nothing to report, the
-// notification event that delivers it, in one transaction. It reports
-// whether it sent it; not if the period has already run.
-func (s *Scheduler) send(ctx context.Context, t target, now time.Time) (bool, error) {
+// send sends a batch of due digests (batches) in one transaction, and
+// returns how many it sent. The versions of one Organization's digest to
+// its extra addresses first lock the Organization, as changing an
+// address's version does (tenancy.LockAsAdmin), so every version reads
+// its addresses with no change in between: an address switched from one
+// version to the other gets one of them for the period, never both or
+// neither. If any digest of the batch fails, none of it is recorded, and
+// the next run tries them all again.
+func (s *Scheduler) send(ctx context.Context, batch []target, now time.Time) (int, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return false, fmt.Errorf("begin transaction: %w", err)
+		return 0, fmt.Errorf("begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 	q := s.q.WithTx(tx)
 
+	if t := batch[0]; t.extraVersion != "" {
+		if err := q.LockOrganizationForKeyShare(ctx, t.orgID); err != nil {
+			return 0, fmt.Errorf("lock the Organization for %s: %w", t.describe, err)
+		}
+	}
+	sent := 0
+	for _, t := range batch {
+		ok, err := s.sendIn(ctx, tx, q, t, now)
+		if err != nil {
+			return 0, err
+		}
+		if ok {
+			sent++
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit: %w", err)
+	}
+	return sent, nil
+}
+
+// sendIn records t's period and, unless it has nothing to report, the
+// notification event that delivers it, in tx. It reports whether it sent
+// it; not if the period has already run.
+func (s *Scheduler) sendIn(ctx context.Context, tx pgx.Tx, q *dbq.Queries, t target, now time.Time) (bool, error) {
 	var runID uuid.UUID
+	var err error
 	switch {
 	case t.teamID != nil:
 		runID, err = q.ClaimTeamDigestRun(ctx, dbq.ClaimTeamDigestRunParams{
@@ -272,16 +321,13 @@ func (s *Scheduler) send(ctx context.Context, t target, now time.Time) (bool, er
 
 	var addresses []string
 	if t.extraVersion != "" {
-		// Read under the period's claim, so an address removed before it
-		// gets nothing. A version no address gets has run, empty, so its
-		// periods keep up with the schedule.
+		// Read under the period's claim and the Organization's lock, so an
+		// address removed before it gets nothing. A version no address
+		// gets has run, empty, so its periods keep up with the schedule.
 		if addresses, err = extraAddresses(ctx, q, t); err != nil {
 			return false, err
 		}
 		if len(addresses) == 0 {
-			if err := tx.Commit(ctx); err != nil {
-				return false, fmt.Errorf("commit: %w", err)
-			}
 			return false, nil
 		}
 	}
@@ -295,9 +341,6 @@ func (s *Scheduler) send(ctx context.Context, t target, now time.Time) (bool, er
 		// isn't lost with the period, and so is one with nothing to count
 		// but something that needs attention: a digest is a report, and a
 		// Rotation binding that keeps failing keeps showing up.
-		if err := tx.Commit(ctx); err != nil {
-			return false, fmt.Errorf("commit: %w", err)
-		}
 		return false, nil
 	}
 	eventID, err := s.recorder.Record(ctx, tx, t.orgID, t.event(data, addresses))
@@ -306,9 +349,6 @@ func (s *Scheduler) send(ctx context.Context, t target, now time.Time) (bool, er
 	}
 	if err := q.MarkDigestRunSent(ctx, dbq.MarkDigestRunSentParams{ID: runID, EventID: &eventID}); err != nil {
 		return false, fmt.Errorf("record that %s was sent: %w", t.describe, err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return false, fmt.Errorf("commit: %w", err)
 	}
 	return true, nil
 }

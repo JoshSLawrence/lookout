@@ -531,6 +531,65 @@ func TestOrganizationDigestExtraSchedule(t *testing.T) {
 	}
 }
 
+// TestExtraDigestWaitsForAVersionChange: the scheduler sends one
+// Organization's versions under its lock, the one changing an address's
+// version takes, so a change in flight finishes first, and the address
+// gets the version it was changed to, once: never both, nor neither.
+func TestExtraDigestWaitsForAVersionChange(t *testing.T) {
+	sc := newExtraScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	wantStatus(t, h.addOrgExtraAddress(o.avery, "it-leadership@contoso.example", api.OrganizationDigestExtraVersionMember), http.StatusCreated)
+	wantStatus(t, h.addOrgExtraAddress(o.avery, "identity-admins@contoso.example", api.OrganizationDigestExtraVersionAdmin), http.StatusCreated)
+	hrID := o.hr.Id
+	id := h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotated, AppRegistrationID: &hrID, Data: notify.RotatedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: o.hr.DisplayName, NewKeyID: uuid.NewString(),
+	}})
+	h.eventAt(id, sc.sendAt.Add(-time.Minute))
+	sc.clock.Set(sc.sendAt.Add(3 * time.Minute))
+
+	// A version change, as the API makes it: the Organization's lock, then
+	// the change, not yet committed.
+	change, err := h.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = change.Rollback(t.Context()) }()
+	if _, err := change.Exec(t.Context(), `SELECT id FROM organizations WHERE id = $1 FOR UPDATE`, o.orgID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := change.Exec(t.Context(), `UPDATE organization_digest_extra_addresses SET version = 'admin'
+		WHERE organization_id = $1 AND address_key = 'it-leadership@contoso.example'`, o.orgID); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		n   int
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		n, err := h.digests.Run(t.Context())
+		done <- result{n, err}
+	}()
+	select {
+	case r := <-done:
+		t.Fatalf("the scheduler sent %d digests (%v) while a version change was in flight", r.n, r.err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	if err := change.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r := <-done
+	if r.err != nil || r.n != 1 {
+		t.Fatalf("sent %d digests (%v), want the Admin version alone", r.n, r.err)
+	}
+	if _, to := h.extraDigests(); len(to) != 1 || len(to[0]) != 2 {
+		t.Errorf("the digests went to %v, want both addresses in the Admin version", to)
+	}
+	if runs := h.extraRuns(o.orgID, "member"); len(runs) != 1 || !strings.HasSuffix(runs[0], " empty") {
+		t.Errorf("the Member version's periods: %q, want one, empty", runs)
+	}
+}
+
 // TestOldExtraDigestRunsKeepEachVersionsLast: deleting old digest periods
 // keeps each version's last one, which its next period starts from, even
 // when the other version has a later one.
@@ -574,9 +633,7 @@ func TestOrganizationDigestExtraVersions(t *testing.T) {
 	// The Entra connection's client secret expires before the next digest,
 	// and a rotation in the period, which an admin's digest links to in
 	// the audit log.
-	h.exec(`INSERT INTO connection_self_rotations (organization_id, connection, entra_tenant_id, end_at)
-		SELECT organization_id, 'entra', tenant_id, $2 FROM entra_tenants WHERE organization_id = $1
-		ON CONFLICT (entra_tenant_id) WHERE connection = 'entra' DO UPDATE SET end_at = EXCLUDED.end_at`, o.orgID, sc.sendAt.Add(time.Hour))
+	h.connectionProblemFor(o.orgID, sc.sendAt.Add(time.Hour))
 	hrID := o.hr.Id
 	id := h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotated, AppRegistrationID: &hrID, Data: notify.RotatedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: o.hr.DisplayName, NewKeyID: uuid.NewString(),
@@ -587,49 +644,12 @@ func TestOrganizationDigestExtraVersions(t *testing.T) {
 	if n := sc.runAt(3 * time.Minute); n != 2 {
 		t.Fatalf("sent %d digests, want 2", n)
 	}
-
-	data, to := h.extraDigests()
-	versions := map[string]notify.DigestData{}
-	for i, d := range data {
-		versions[to[i][0]] = d
-	}
-	member, admin := versions["it-leadership@contoso.example"], versions["identity-admins@contoso.example"]
-	connection := func(d notify.DigestData) bool {
-		return slices.ContainsFunc(d.Attention.Items, func(it notify.DigestAttentionItem) bool { return it.Detail == "Entra connection" })
-	}
-	auditLinks := func(d notify.DigestData) []string {
-		var out []string
-		for _, u := range append(append([]string{d.Since.ListURL, d.Since.SkippedURL, d.Attention.MoreURL, d.Attention.AlsoURL}, linksOf(d.Since)...),
-			linksOf(d.Upcoming)...) {
-			if strings.Contains(u, "/audit") || strings.Contains(u, "/entra-tenants") {
-				out = append(out, u)
-			}
-		}
-		return out
-	}
-	if connection(member) || len(auditLinks(member)) > 0 {
-		t.Errorf("the Member version has admin-only content: attention %v, links %v", attentionOf(member), auditLinks(member))
-	}
-	if !connection(admin) || len(auditLinks(admin)) == 0 {
-		t.Errorf("the Admin version lacks the connection problem or the audit log: attention %v, links %v", attentionOf(admin), auditLinks(admin))
-	}
-	for addr, d := range versions {
+	for addr, d := range h.wantExtraVersions(sent, "it-leadership@contoso.example", "identity-admins@contoso.example") {
 		if !d.ToExtraAddresses || d.SettingsURL != "" {
 			t.Errorf("the digest to %s: %+v", addr, d)
 		}
 	}
-
-	// As emailed.
 	memberMail, adminMail := h.messagesTo(sent, "it-leadership@contoso.example"), h.messagesTo(sent, "identity-admins@contoso.example")
-	if len(memberMail) != 1 || len(adminMail) != 1 {
-		t.Fatalf("emailed %d and %d", len(memberMail), len(adminMail))
-	}
-	for _, never := range []string{"Entra connection", "/audit", "/entra-tenants"} {
-		if strings.Contains(memberMail[0].Text, never) || strings.Contains(memberMail[0].HTML, never) {
-			t.Errorf("the Member version's email says %q", never)
-		}
-	}
-	wantMentions(t, adminMail[0], "Entra connection")
 	for _, m := range append(memberMail, adminMail...) {
 		wantMentions(t, m, "Links open Lookout and need a sign-in.",
 			"because this address is one of the extra addresses of Contoso’s Organization digest",
@@ -638,6 +658,76 @@ func TestOrganizationDigestExtraVersions(t *testing.T) {
 			t.Errorf("the footer of %s's digest links to the Organization's Notifications page:\n%s", m.To, m.Text)
 		}
 	}
+}
+
+// connectionProblemFor makes the Organization's Entra connection's client
+// secret expire at end, so an Organization admin's digest that runs to
+// after it lists it as needing attention.
+func (h *harness) connectionProblemFor(orgID uuid.UUID, end time.Time) {
+	h.t.Helper()
+	h.exec(`INSERT INTO connection_self_rotations (organization_id, connection, entra_tenant_id, end_at)
+		SELECT organization_id, 'entra', tenant_id, $2 FROM entra_tenants WHERE organization_id = $1
+		ON CONFLICT (entra_tenant_id) WHERE connection = 'entra' DO UPDATE SET end_at = EXCLUDED.end_at`, orgID, end)
+}
+
+// hasConnectionProblem reports whether a digest lists a problem with an
+// Entra connection, which only the Admin version does.
+func hasConnectionProblem(d notify.DigestData) bool {
+	return d.Attention != nil &&
+		slices.ContainsFunc(d.Attention.Items, func(it notify.DigestAttentionItem) bool { return it.Detail == "Entra connection" })
+}
+
+// adminLinks are a digest's links that only Organization admins can open:
+// the audit log and the Entra tenants page.
+func adminLinks(d notify.DigestData) []string {
+	links := append([]string{d.Since.ListURL, d.Since.SkippedURL}, linksOf(d.Since)...)
+	links = append(links, linksOf(d.Upcoming)...)
+	if d.Attention != nil {
+		links = append(links, d.Attention.MoreURL, d.Attention.AlsoURL)
+	}
+	var out []string
+	for _, u := range links {
+		if strings.Contains(u, "/audit") || strings.Contains(u, "/entra-tenants") {
+			out = append(out, u)
+		}
+	}
+	return out
+}
+
+// wantExtraVersions checks the Organization digests to extra addresses
+// recorded and emailed since the from'th message, with a connection
+// problem and an audited event in their period: member's, the Member
+// version, has neither the problem nor a link only admins can open, in its
+// data or its email; admin's, the Admin version, has both. It returns
+// each address's digest.
+func (h *harness) wantExtraVersions(from int, member, admin string) map[string]notify.DigestData {
+	t := h.t
+	t.Helper()
+	data, to := h.extraDigests()
+	versions := map[string]notify.DigestData{}
+	for i, d := range data {
+		for _, a := range to[i] {
+			versions[a] = d
+		}
+	}
+	m, a := versions[member], versions[admin]
+	if hasConnectionProblem(m) || len(adminLinks(m)) > 0 {
+		t.Errorf("the Member version to %s has admin-only content: attention %v, links %v", member, attentionOf(m), adminLinks(m))
+	}
+	if !hasConnectionProblem(a) || len(adminLinks(a)) == 0 {
+		t.Errorf("the Admin version to %s lacks the connection problem or the audit log: attention %v, links %v", admin, attentionOf(a), adminLinks(a))
+	}
+	memberMail, adminMail := h.messagesTo(from, member), h.messagesTo(from, admin)
+	if len(memberMail) != 1 || len(adminMail) != 1 {
+		t.Fatalf("emailed %d and %d", len(memberMail), len(adminMail))
+	}
+	for _, never := range []string{"Entra connection", "/audit", "/entra-tenants"} {
+		if strings.Contains(memberMail[0].Text, never) || strings.Contains(memberMail[0].HTML, never) {
+			t.Errorf("the Member version's email says %q", never)
+		}
+	}
+	wantMentions(t, adminMail[0], "Entra connection", "/audit")
+	return versions
 }
 
 // linksOf are a digest section's count links.
@@ -723,7 +813,16 @@ func TestSendOrganizationDigestNowToExtraAddresses(t *testing.T) {
 	wantStatus(t, h.addOrgExtraAddress(o.avery, "identity-admins@contoso.example", api.OrganizationDigestExtraVersionAdmin), http.StatusCreated)
 	h.exec(`INSERT INTO organization_digest_extra_addresses (organization_id, address, address_key) VALUES ($1, 'ops@fabrikam.example', 'ops@fabrikam.example')`,
 		o.orgID)
+	// A connection problem before the next digest, and a rotation since
+	// the addresses were added, which an admin's digest links to in the
+	// audit log: what tells the versions apart.
+	h.connectionProblemFor(o.orgID, time.Now().Add(time.Hour))
+	hrID := o.hr.Id
+	h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotated, AppRegistrationID: &hrID, Data: notify.RotatedData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: o.hr.DisplayName, NewKeyID: uuid.NewString(),
+	}})
 	h.deliverAll()
+	sentBefore := len(h.mail.Sent())
 	if d := decode[api.OrganizationDigest](t, h.call(o.avery, http.MethodGet, organizationDigestPath, nil)); *d.Recipients != 3 || *d.ExtraAddresses != 2 {
 		t.Fatalf("the Organization digest: recipients %v, extra addresses %v", *d.Recipients, *d.ExtraAddresses)
 	}
@@ -734,15 +833,13 @@ func TestSendOrganizationDigestNowToExtraAddresses(t *testing.T) {
 		t.Errorf("sent to %d recipients, want 3", sent.Recipients)
 	}
 	h.deliverAll()
-	data, to := h.extraDigests()
+	data, _ := h.extraDigests()
 	if len(data) != 2 {
 		t.Fatalf("%d digests to extra addresses, want one of each version", len(data))
 	}
-	for i, d := range data {
-		admin := slices.ContainsFunc(d.Attention.Items, func(it notify.DigestAttentionItem) bool { return it.Detail == "Entra connection" }) ||
-			strings.Contains(d.Since.ListURL, "/audit")
-		if d.OnDemand == nil || d.OnDemand.To != notify.DigestToRecipients || (to[i][0] == "it-leadership@contoso.example" && admin) {
-			t.Errorf("the digest sent now to %v: %+v", to[i], d)
+	for addr, d := range h.wantExtraVersions(sentBefore, "it-leadership@contoso.example", "identity-admins@contoso.example") {
+		if d.OnDemand == nil || d.OnDemand.To != notify.DigestToRecipients || d.OnDemand.SentAs != notify.SentAsOrganizationAdmin {
+			t.Errorf("the digest sent now to %s: %+v", addr, d.OnDemand)
 		}
 	}
 	if n := h.count(`SELECT count(*) FROM notification_deliveries WHERE reason = 'organization_digest_address' AND status = 'sent'

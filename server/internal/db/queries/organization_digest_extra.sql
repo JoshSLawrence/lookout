@@ -89,7 +89,8 @@ ON CONFLICT (organization_id) DO UPDATE SET enabled_at = EXCLUDED.enabled_at, up
 -- last one, or when the schedule was started, whichever is later. Each
 -- version is listed whether or not any address gets it, so its periods
 -- keep up with the schedule and an address that switches to it later
--- doesn't get a digest covering from before.
+-- doesn't get a digest covering from before. Listed side by side, so the
+-- Scheduler sends one Organization's versions together, under its lock.
 SELECT o.id AS organization_id, o.name AS organization_name, o.slug AS organization_slug, o.time_zone,
     s.cadence, s.send_minute, s.weekday, v.version::text AS version,
     greatest(s.enabled_at, (SELECT max(r.period_end) FROM digest_runs r
