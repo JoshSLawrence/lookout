@@ -219,12 +219,7 @@ func samples() []sample {
 		{"expiry_warning_unclaimed", KindExpiryWarning, unclaimed},
 		{"expiry_warning_soon", KindExpiryWarning, expiringSoon},
 		{"expired", KindExpired, expired},
-		{"orphan_reported", KindOrphanReported, OrphanData{
-			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
-			AppID: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", KeyID: sampleKeyID,
-			DisplayName: "Lookout: " + sampleSecretName + " 2026-11-14", Hint: "Ab1",
-			CreatedAt: new(at(-2, 0)), ExpiresAt: new(at(178, 0)), AppRegistrationURL: sampleAppRegURL,
-		}},
+		{"orphan_reported", KindOrphanReported, orphanReported},
 		{"orphan_reported_connection", KindOrphanReported, OrphanData{
 			OrganizationName: "Contoso", AppRegistrationName: "Lookout mail sender",
 			AppID: "1c2d3e4f-5a6b-4c7d-8e9f-0a1b2c3d4e5f", KeyID: sampleOldKeyID,
@@ -302,7 +297,71 @@ func samples() []sample {
 		// The first notice to an extra address a Team owner added to a
 		// Rotation binding.
 		{"extra_address_added_rotation_binding", KindExtraAddressAdded, extraAddressRotationBinding},
+		// Footers (docs/design/email.md §3.8). A Team owner's Needs
+		// attention email, which they can't stop; every other Team
+		// member's sample has a stop link.
+		{"rotation_failed_team_owner", KindRotationFailed, rotationFailed},
+		// Each kind of extra address, which gets only "Open Lookout": a
+		// Team's, with and without the Organization's Notification
+		// contact, on the Team digest, which leaves out its settings link;
+		// a Rotation binding's with the contact, as rotated_forced is
+		// without it, and its orphaned client secret; the Organization
+		// digest's with the contact; and a first notice with the contact.
+		{"team_digest_extra_address", KindTeamDigest, sampleDigest()},
+		{"team_digest_extra_address_contact", KindTeamDigest, sampleDigest()},
+		{"rotated_extra_address_contact", KindRotated, rotated},
+		{"orphan_reported_extra_address", KindOrphanReported, orphanReported},
+		{"organization_digest_extra_address_contact", KindOrganizationDigest, extraAddressDigest()},
+		{"extra_address_added_contact", KindExtraAddressAdded, extraAddressAdded},
 	}
+}
+
+// sampleContact is the Notification contact of the samples' Organization,
+// in the samples that have one (sampleWithContact).
+const sampleContact = "lookout-admins@contoso.example"
+
+// sampleTeamID is the Team every Team member's sample went to, for its stop
+// link.
+const sampleTeamID = "00000000-0000-4000-8000-000000000001"
+
+// sampleContext is every sample's sendContext, before sampleSendContext adds
+// a sample's own.
+var sampleContext = sendContext{BaseURL: sampleBaseURL, OrgSlug: sampleOrgSlug}
+
+// sampleWithContact are the samples whose Organization has a Notification
+// contact.
+var sampleWithContact = map[string]bool{
+	"team_digest_extra_address_contact":         true,
+	"rotated_extra_address_contact":             true,
+	"orphan_reported_extra_address":             true,
+	"organization_digest_extra_address_contact": true,
+	"extra_address_added_contact":               true,
+}
+
+// sampleTeamOwners are the samples whose Team member is a Team owner.
+var sampleTeamOwners = map[string]bool{"rotation_failed_team_owner": true}
+
+// sampleSendContext is the sendContext s renders with: sampleContext, the
+// Team for a Team member's, and the contact and Team owner flag it has.
+func sampleSendContext(s sample) sendContext {
+	sc := sampleContext
+	if sampleReason(s).Kind == ReasonTeamMember {
+		sc.TeamID = sampleTeamID
+	}
+	if sampleWithContact[s.name] {
+		sc.Contact = sampleContact
+	}
+	sc.TeamOwner = sampleTeamOwners[s.name]
+	return sc
+}
+
+// orphanReported is the sample orphaned client secret, of a Team's app
+// registration.
+var orphanReported = OrphanData{
+	OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
+	AppID: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", KeyID: sampleKeyID,
+	DisplayName: "Lookout: " + sampleSecretName + " 2026-11-14", Hint: "Ab1",
+	CreatedAt: new(at(-2, 0)), ExpiresAt: new(at(178, 0)), AppRegistrationURL: sampleAppRegURL,
 }
 
 // extraAddressRotationBinding is the first notice to an extra address a
@@ -350,14 +409,22 @@ var (
 // sampleExtraAddress is the extra address the first notices go to.
 const sampleExtraAddress = "it-stakeholders@contoso.example"
 
+// sampleBindingAddress is the Rotation binding extra address the samples
+// with that reason go to.
+const sampleBindingAddress = "vendor-ops@contoso.example"
+
 // sampleRecipient is who s is addressed to: sampleTo, or the extra address
-// a first notice names, so its footer and its body agree.
+// a first notice names, so its footer and its body agree, or an extra
+// address for an extra address's reason.
 func sampleRecipient(s sample) string {
 	if d, ok := s.data.(ExtraAddressAddedData); ok {
 		return d.Address
 	}
-	if d, ok := s.data.(DigestData); ok && d.ToExtraAddresses {
+	switch sampleReason(s).Kind {
+	case ReasonTeamAddress, ReasonOrganizationDigestAddress:
 		return sampleExtraAddress
+	case ReasonTeamRecipient:
+		return sampleBindingAddress
 	}
 	return sampleTo
 }
@@ -396,6 +463,12 @@ var sampleReasons = map[string]Reason{
 	"organization_digest_extra_address":       {Kind: ReasonOrganizationDigestAddress},
 	// A Rotation binding's extra address.
 	"extra_address_added_rotation_binding": {Kind: ReasonTeamRecipient, TeamName: "Payments"},
+	// Extra addresses, for their footers.
+	"team_digest_extra_address":                 {Kind: ReasonTeamAddress, TeamName: "Payments"},
+	"team_digest_extra_address_contact":         {Kind: ReasonTeamAddress, TeamName: "Payments"},
+	"rotated_extra_address_contact":             {Kind: ReasonTeamRecipient, TeamName: "Payments"},
+	"orphan_reported_extra_address":             {Kind: ReasonTeamRecipient, TeamName: "Payments"},
+	"organization_digest_extra_address_contact": {Kind: ReasonOrganizationDigestAddress},
 }
 
 // sampleReason is why s went to sampleTo: sampleReasons', or the usual

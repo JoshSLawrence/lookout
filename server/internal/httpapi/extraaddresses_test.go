@@ -105,7 +105,7 @@ func TestTeamExtraAddresses(t *testing.T) {
 			for _, want := range []string{
 				"A Team owner of the Payments Team at Contoso added IT-Stakeholders@contoso.example",
 				"Team digest Weekly, on Mondays at 08:00 (UTC)",
-				"because this address is one of the Payments Team’s extra addresses.",
+				"because a Team owner of the Payments Team added this address to the Team’s notifications.",
 				"To stop these emails, ask a Team owner of the Payments Team or an Organization admin of Contoso to remove it.",
 			} {
 				if !strings.Contains(text, want) {

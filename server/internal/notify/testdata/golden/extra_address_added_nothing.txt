@@ -15,9 +15,8 @@ a sign-in.
 
 -- 
 Lookout sent this to it-stakeholders@contoso.example through Contoso’s
-Mail connection because this address is one of the Payments Team’s extra
-addresses. To stop these emails, ask a Team owner of the Payments Team
-or an Organization admin of Contoso to remove it.
-Manage your notifications:
-https://lookout.contoso.example/account#notifications
+Mail connection because a Team owner of the Payments Team added this
+address to the Team’s notifications. To stop these emails, ask a Team
+owner of the Payments Team or an Organization admin of Contoso to remove
+it.
 Open Lookout: https://lookout.contoso.example

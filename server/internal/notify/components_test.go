@@ -90,8 +90,8 @@ func renderContent(t *testing.T, name, content string, data any) (mail.Message, 
 	t.Helper()
 	subject := "Lookout components: " + name
 	html, err := executeHTML(galleryTemplates(t, name, content), sampleNow, emailView{
-		Subject: subject, To: sampleTo, OrganizationName: "Contoso", BaseURL: sampleBaseURL,
-		ManageNotificationsPath: sampleManagePath, Data: data,
+		Subject: subject, To: sampleTo, OrganizationName: "Contoso", Data: data,
+		Links: footerLinks(KindMailConnectionTest, ReasonNone, reasonView{}, buttonView{}, sampleContext),
 	})
 	return mail.Message{To: sampleTo, Subject: subject, HTML: html}, err
 }

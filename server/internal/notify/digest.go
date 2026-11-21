@@ -317,9 +317,11 @@ func (d DigestData) reason(base reasonView, kind ReasonKind) reasonView {
 	case d.OnDemand == nil:
 		return base
 	case d.OnDemand.To == DigestToSelf:
-		return reasonView{Because: "because you sent this digest to yourself on demand"}
+		// Sent by address, so no stop link: no Opt-out stops it.
+		return reasonView{Because: "because you sent this digest to yourself on demand", ExtraAddress: base.ExtraAddress}
 	case base.Because == "":
-		return reasonView{Because: fmt.Sprintf("because %s sent this digest on demand", d.OnDemand.sender(kind))}
+		base.Because = fmt.Sprintf("because %s sent this digest on demand", d.OnDemand.sender(kind))
+		return base
 	}
 	base.Because += fmt.Sprintf(", and %s sent this digest on demand", d.OnDemand.sender(kind))
 	return base

@@ -30,8 +30,9 @@ https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail
-connection because you’re a member of the Payments Team. Ask a Team
-owner to change the Payments Team’s Recipients.
+connection because you’re a member of the Payments Team.
+Stop Needs attention emails from the Payments Team:
+https://lookout.contoso.example/o/contoso/notifications?team=00000000-0000-4000-8000-000000000001&stop=attention
 Manage your notifications:
 https://lookout.contoso.example/o/contoso/notifications
 Open Lookout: https://lookout.contoso.example

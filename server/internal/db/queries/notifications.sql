@@ -36,10 +36,25 @@ ORDER BY accounts.id;
 -- name: GetNotificationEvent :one
 SELECT * FROM notification_events WHERE id = $1;
 
--- name: GetOrganizationSlug :one
--- The slug of an event's Organization, as it is when the email is sent, for
--- the footer's link to the Organization's Notifications page.
-SELECT slug FROM organizations WHERE id = $1;
+-- name: GetOrganizationFooter :one
+-- What an email's footer says about its event's Organization, as it is when
+-- the email is sent: its slug, for the links to its Notifications page, and
+-- its Notification contact, if set, which extra addresses are told to write
+-- to.
+SELECT slug, notification_contact FROM organizations WHERE id = $1;
+
+-- name: IsTeamOwnerAddress :one
+-- Whether a delivery's address, by its recipient_key, is one of a Team's
+-- Team owners' email or UPN, as ListTeamMemberRecipients finds them: a Team
+-- owner always gets the Team's Needs attention emails, and their footer says
+-- so rather than linking to stop them.
+SELECT EXISTS (
+    SELECT 1 FROM team_members
+    JOIN accounts ON accounts.id = team_members.account_id
+    WHERE team_members.organization_id = @organization_id AND team_members.team_id = @team_id
+      AND team_members.role = 'owner'
+      AND lower(btrim(coalesce(accounts.email, accounts.upn))) = @recipient_key::text
+)::boolean;
 
 -- name: InsertNotificationDelivery :exec
 -- Records that the event goes to a person, and why. A second path to the

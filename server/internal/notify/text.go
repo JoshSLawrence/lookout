@@ -31,13 +31,9 @@ type textView struct {
 	To               string
 	Reason           reasonView
 	OrganizationName string
-	// BaseURL is LOOKOUT_PUBLIC_BASE_URL, for the footer's links, and
-	// ManageNotificationsPath the path under it of "Manage your
-	// notifications".
-	BaseURL, ManageNotificationsPath string
-	// FooterLink, if its URL is set, is a link of the kind's own that the
-	// footer shows first, as the HTML's does.
-	FooterLink buttonView
+	// Links are the footer's links, in order, as the HTML's are
+	// (footerLinks).
+	Links []buttonView
 }
 
 // Sent is the footer's first sentence: who Lookout sent the email to,

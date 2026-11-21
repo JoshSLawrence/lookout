@@ -33,7 +33,7 @@ func renderSample(t *testing.T, s sample) mail.Message {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := render(s.kind, raw, sampleRecipient(s), sampleReason(s), sampleBaseURL, sampleOrgSlug, sampleNow)
+	msg, err := render(s.kind, raw, sampleRecipient(s), sampleReason(s), sampleSendContext(s), sampleNow)
 	if err != nil {
 		t.Fatalf("render %s: %v", s.name, err)
 	}

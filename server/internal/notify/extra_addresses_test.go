@@ -3,11 +3,13 @@ package notify_test
 import (
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
 
@@ -329,3 +331,85 @@ func TestTeamDigestCountsMatchDeliveries(t *testing.T) {
 		}
 	}
 }
+
+// setContact sets the Organization's Notification contact, or clears it.
+func (e *env) setContact(contact string) {
+	e.t.Helper()
+	if _, err := e.pool.Exec(e.t.Context(), `UPDATE organizations SET notification_contact = nullif($1, '') WHERE id = $2`,
+		contact, e.admin.OrgID); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// TestDeliveredFooters: the footers the Deliverer sends, as the database
+// says when it sends: a Team member's Needs attention links to stop it for
+// that Team, a Team owner's says they always get it, and a Team's extra
+// address is told whom to ask, and to write to the Notification contact,
+// with a List-Unsubscribe header to it, only while there is one.
+func TestDeliveredFooters(t *testing.T) {
+	e := newEnv(t)
+	e.setMailConnection()
+	org := e.admin.OrgID
+	blake := e.account(org, "member", "blake@contoso.example", "")
+	dana := e.account(org, "member", "Dana@Contoso.example", "")
+	payments := e.team(org, blake)
+	e.member(payments, dana)
+	name := e.teamName(payments)
+	e.extraAddress(payments, "it@contoso.example", true, true, true)
+	d := e.deliverer(notify.Resolvers(e.pool)...)
+	d.PublicBaseURL = "https://lookout.contoso.example"
+	stop := "https://lookout.contoso.example/o/contoso/notifications?team=" + payments.String() + "&stop=attention"
+	unsubscribe := "List-Unsubscribe: <mailto:lookout-admins@contoso.example?subject=Remove%20it%40contoso.example%20from%20the%20" +
+		strings.ReplaceAll(name, " ", "%20") + "%20Team%27s%20notifications>\r\n"
+
+	send := func() map[string]mail.Sent {
+		t.Helper()
+		before := len(e.mailer.Sent())
+		id := e.record(notify.Event{Kind: notify.KindRotationFailed, TeamMembersOf: &payments, Data: notify.RotationFailedData{
+			OrganizationName: "Contoso", TeamName: name, AppRegistrationName: "Payroll API", Failures: 1, Error: "Forbidden",
+		}})
+		if err := d.Deliver(t.Context(), id, false); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]mail.Sent{}
+		for _, s := range e.mailer.Sent()[before:] {
+			out[strings.ToLower(s.Message.To)] = s
+		}
+		return out
+	}
+
+	e.setContact("lookout-admins@contoso.example")
+	sent := send()
+	if got := sent["blake@contoso.example"].Message.Text; !strings.Contains(flat(got), "because you’re a Team owner of the "+name+" Team. Team owners always get these.") ||
+		strings.Contains(got, "stop=") {
+		t.Errorf("the Team owner's footer:\n%s", got)
+	}
+	if got := sent["dana@contoso.example"].Message.Text; !strings.Contains(got, "Stop Needs attention emails from the "+name+" Team:\n"+stop+"\n") {
+		t.Errorf("the Team member's footer, want a link to %s:\n%s", stop, got)
+	}
+	for _, who := range []string{"blake@contoso.example", "dana@contoso.example"} {
+		if strings.Contains(string(sent[who].MIME), "List-Unsubscribe") {
+			t.Errorf("%s, a Team member, got a List-Unsubscribe header", who)
+		}
+	}
+	it := sent["it@contoso.example"]
+	if got := flat(it.Message.Text); !strings.Contains(got, "ask a Team owner of the "+name+" Team to remove it, or write to lookout-admins@contoso.example.") ||
+		strings.Contains(got, "Manage your notifications") {
+		t.Errorf("the extra address's footer:\n%s", it.Message.Text)
+	}
+	if !strings.Contains(string(it.MIME), "\r\n"+unsubscribe) {
+		t.Errorf("the extra address's MIME lacks %q:\n%s", unsubscribe, it.MIME)
+	}
+
+	e.setContact("")
+	it = send()["it@contoso.example"]
+	if got := flat(it.Message.Text); !strings.Contains(got, "ask a Team owner of the "+name+" Team or an Organization admin of Contoso to remove it.") {
+		t.Errorf("the extra address's footer without a contact:\n%s", it.Message.Text)
+	}
+	if strings.Contains(string(it.MIME), "List-Unsubscribe") {
+		t.Error("the extra address got a List-Unsubscribe header without a contact")
+	}
+}
+
+// flat is s with each run of white space one space.
+func flat(s string) string { return strings.Join(strings.Fields(s), " ") }

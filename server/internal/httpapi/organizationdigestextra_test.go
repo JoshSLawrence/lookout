@@ -180,7 +180,7 @@ func TestOrganizationDigestExtraAddresses(t *testing.T) {
 		"An Organization admin of Contoso added IT-Leadership@contoso.example to the Organization digest",
 		"Organization digest Weekly, on Mondays at 08:00 (UTC)",
 		"The Member version",
-		"because this address is one of the extra addresses of Contoso’s Organization digest.",
+		"because an Organization admin of Contoso added this address to the Organization digest.",
 		"To stop these emails, ask an Organization admin of Contoso to remove it.",
 	} {
 		if !strings.Contains(flatText(msgs[0].Text), want) {
@@ -676,7 +676,7 @@ func TestOrganizationDigestExtraVersions(t *testing.T) {
 	memberMail, adminMail := h.messagesTo(sent, "it-leadership@contoso.example"), h.messagesTo(sent, "identity-admins@contoso.example")
 	for _, m := range append(memberMail, adminMail...) {
 		wantMentions(t, m, "Links open Lookout and need a sign-in.",
-			"because this address is one of the extra addresses of Contoso’s Organization digest",
+			"because an Organization admin of Contoso added this address to the Organization digest",
 			"To stop these emails, ask an Organization admin of Contoso to remove it.")
 		if strings.Contains(m.Text, "/o/contoso/notifications") || strings.Contains(m.HTML, "/o/contoso/notifications") {
 			t.Errorf("the footer of %s's digest links to the Organization's Notifications page:\n%s", m.To, m.Text)

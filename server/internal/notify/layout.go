@@ -15,21 +15,16 @@ type emailView struct {
 	To               string
 	Reason           reasonView
 	OrganizationName string
-	// BaseURL is LOOKOUT_PUBLIC_BASE_URL, for the footer's links, and
-	// ManageNotificationsPath the path under it of "Manage your
-	// notifications".
-	BaseURL, ManageNotificationsPath string
+	// Links are the footer's links, in order (footerLinks).
+	Links []buttonView
 	// HasPreheader is whether the kind's "preheader", the inbox preview
 	// line, says anything.
 	HasPreheader bool
-	// FooterLink, if its URL is set, is a link of the kind's own that the
-	// footer shows first, such as a digest's settings.
-	FooterLink buttonView
-	Data       any
+	Data         any
 }
 
 // footerLinker is a kind's data with a link of its own for the footer
-// (emailView.FooterLink).
+// (footerLinks).
 type footerLinker interface {
 	footerLink() buttonView
 }
