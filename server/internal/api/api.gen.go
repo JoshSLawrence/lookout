@@ -2547,7 +2547,7 @@ type OrganizationDigest struct {
 	Recipients *int `json:"recipients"`
 
 	// SendsToRecipientsLeft For an Organization admin, who can send it now to all its
-	// recipients, how many more times they may in the next hour:
+	// recipients, how many more times they may now:
 	// what's left of the Organization digest's 3 an hour to all its
 	// recipients, by anyone, and no more than what's left of their
 	// own 10 digests an hour in the Organization, counted from the
@@ -3390,9 +3390,8 @@ type TeamDigest struct {
 	Recipients int `json:"recipients"`
 
 	// SendsToRecipientsLeft For a Team owner or Organization admin, who can send it now to
-	// all its recipients, how many more times they may in the next
-	// hour: what's left of the digest's 3 an hour to all its
-	// recipients, by anyone, and no more than what's left of their
+	// all its recipients, how many more times they may now: what's
+	// left of the digest's 3 an hour to all its recipients, by anyone, and no more than what's left of their
 	// own 10 digests an hour in the Organization, counted from the
 	// audit log as the rate limit is. Null for everyone else.
 	SendsToRecipientsLeft *int `json:"sendsToRecipientsLeft"`

@@ -38,7 +38,16 @@ const weeklyDefault: TeamDigest = {
 
 /** When the server built a digest sent now, and the toast's time for it. */
 const builtAt = "2026-11-21T14:05:00Z";
-const compiled = `Compiled at ${new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).format(new Date(builtAt))}. It can take a minute or two to arrive.`;
+const compiledAt = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZoneName: "short",
+});
+/** The browser's zone's short name, which the toast names, as the email does. */
+const zone = compiledAt
+  .formatToParts(new Date(builtAt))
+  .find((p) => p.type === "timeZoneName")?.value;
+const compiled = `Compiled at ${compiledAt.format(new Date(builtAt))}. It can take a minute or two to arrive.`;
 
 /** Four Team members Lookout can email, one of whom turned the Team digest off. */
 const fourMembers: TeamEmail = {
@@ -155,6 +164,9 @@ describe("Team digest", () => {
     expect(await screen.findByText("Sent the Team digest to 3 recipients.")).toBeInTheDocument();
     // It says when it was compiled.
     expect(screen.getByText(compiled)).toBeInTheDocument();
+    // In a time zone, so it reads against the email's "As of".
+    expect(zone).toBeTruthy();
+    expect(compiled).toContain(` ${zone ?? ""}.`);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     server.use(
@@ -292,9 +304,11 @@ describe("Team digest", () => {
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
     const card = await screen.findByRole("region", { name: "Team digest" });
-    await userEvent.click(await within(card).findByRole("button", { name: "Send now" }));
-    // A Team member doesn't edit it.
+    const sendNow = await within(card).findByRole("button", { name: "Send now" });
+    // A Team member doesn't edit it. (Checked before the dialog opens,
+    // which hides the card from role queries.)
     expect(within(card).queryByRole("button", { name: "Edit the Team digest" })).toBeNull();
+    await userEvent.click(sendNow);
     const dialog = await screen.findByRole("dialog", { name: "Send yourself the Team digest" });
     expect(within(dialog).queryAllByRole("radio")).toHaveLength(0);
     // It says where it goes, and who else can send it to everyone.
@@ -342,7 +356,7 @@ describe("Team digest", () => {
     const dialog = await screen.findByRole("dialog", { name: "Send the Team digest now" });
     await userEvent.click(within(dialog).getByRole("radio", { name: "Everyone who receives it" }));
     expect(dialog).toHaveTextContent(
-      "This emails 3 recipients. It can’t be sent to everyone again this hour. Send it to just yourself, or try again later.",
+      "This emails 3 recipients. No more sends to everyone are allowed this hour.",
     );
     expect(within(dialog).getByRole("button", { name: "Send to 3 recipients" })).toBeDisabled();
     // Just me still goes.

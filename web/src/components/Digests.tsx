@@ -338,14 +338,21 @@ function SendDigestNow({
   );
 }
 
-/** A time of day, for when a digest was compiled: 14:05. */
-const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+/**
+ * A time of day, for when a digest was compiled, with its zone, so it
+ * reads against the email's "As of": 14:05 GMT. (Intl won't take
+ * timeZoneName with timeStyle.)
+ */
+const clock = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZoneName: "short",
+});
 
 /** How many more sends to everyone the hour allows, after a space. */
 function sendsLeftText(left: number | null): string {
   if (left === null) return "";
-  if (left === 0)
-    return " It can’t be sent to everyone again this hour. Send it to just yourself, or try again later.";
+  if (left === 0) return " No more sends to everyone are allowed this hour.";
   return left === 1
     ? " 1 more send to everyone is allowed this hour."
     : ` ${String(left)} more sends to everyone are allowed this hour.`;
