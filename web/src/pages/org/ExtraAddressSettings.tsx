@@ -115,7 +115,12 @@ export function ExtraAddressSettingsCards({ orgSlug }: { orgSlug: string }) {
       void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] });
     },
     onError: (err) => {
-      if (settingsChanged(err)) void settings.refetch();
+      if (settingsChanged(err)) {
+        // The confirmation was for settings that no longer stand: close
+        // it, reload them, and let the card say why.
+        setPending(null);
+        void settings.refetch();
+      }
     },
   });
   // Only a change that narrows what's allowed can block an address: ask

@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import type { ExtraAddressSettings, OrganizationDigestExtra } from "../../api/client";
@@ -226,6 +227,48 @@ describe("The Allowed domains and the Notification contact", () => {
       "Another Organization admin changed these settings. Reload to see their changes, then try again.",
     );
     expect(sent.map((b) => b.version)).toEqual([4]);
+    await waitFor(() => {
+      expect(reads).toBe(2);
+    });
+  });
+
+  it("closes the confirmation when another admin changed them before it was confirmed", async () => {
+    let reads = 0;
+    useAdmin(settings);
+    server.use(
+      handlers.extraAddressSettings(settings, () => {
+        reads++;
+      }),
+      // The dry run passes; by the confirmation, another admin has saved.
+      http.put("*/api/v1/orgs/:orgSlug/extra-address-settings", async ({ request }) => {
+        const body = (await request.json()) as Sent;
+        if (body.dryRun) {
+          return HttpResponse.json({ ...body, notificationContact: null, wouldBlock: 3 });
+        }
+        return HttpResponse.json(
+          {
+            code: "settings_changed",
+            message:
+              "Another Organization admin changed these settings. Reload to see their changes, then try again.",
+          },
+          { status: 409 },
+        );
+      }),
+    );
+    const card = await openCard();
+    await userEvent.click(
+      within(card).getByRole("button", { name: "Remove contoso.onmicrosoft.example" }),
+    );
+    const dialog = await screen.findByRole("dialog", {
+      name: "Remove contoso.onmicrosoft.example?",
+    });
+    await userEvent.click(within(dialog).getByRole("button", { name: "Block 3 extra addresses" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(await within(card).findByRole("alert")).toHaveTextContent(
+      "Another Organization admin changed these settings.",
+    );
     await waitFor(() => {
       expect(reads).toBe(2);
     });
