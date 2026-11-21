@@ -228,10 +228,12 @@ test("a Team member sends the Team digest to themselves", async ({ page, browser
   await signIn(dana, /Dana Invitee/);
   await dana.goto(teamPath);
   const card = dana.getByRole("region", { name: "Team digest" });
-  await card.getByRole("button", { name: "Send now" }).click();
-  // Dana doesn't manage the Team: she can't edit it, and sends it only to
-  // herself, with no choice of whom.
+  // Dana doesn't manage the Team: she can't edit it. (Checked before the
+  // dialog opens, which hides the card from role queries.)
+  await expect(card.getByRole("button", { name: "Send now" })).toBeVisible();
   await expect(card.getByRole("button", { name: "Edit the Team digest" })).toHaveCount(0);
+  // She sends it only to herself, with no choice of whom.
+  await card.getByRole("button", { name: "Send now" }).click();
   const dialog = dana.getByRole("dialog", { name: "Send yourself the Team digest" });
   await expect(dialog).toHaveAccessibleDescription(
     "Lookout compiles it now and emails it to Dana@Fabrikam.example. It says what the next digest would say if it were due now. The schedule doesn’t change.",
