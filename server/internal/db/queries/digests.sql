@@ -106,8 +106,9 @@ WHERE t.organization_id = @organization_id AND t.id = @team_id;
 -- it (ListTeamEmailOptOuts); and extra_addresses, its extra addresses with
 -- the Team digest on (ListTeamExtraAddressRecipients) in one of the
 -- Organization's Allowed domains, exactly as notify.AllowedDomains matches
--- them as the Deliverer sends: the part of address_key after its last @
--- is one of extra_address_domains, or any domain is allowed. An extra
+-- them as the Deliverer sends: the part of the address after its last @ is
+-- printable ASCII, and, in address_key, one of extra_address_domains, or
+-- any domain is allowed. An extra
 -- address that is a Team member's own isn't counted again.
 SELECT
     (SELECT count(*) FROM team_members m JOIN accounts a ON a.id = m.account_id
@@ -121,6 +122,7 @@ SELECT
     (SELECT count(*) FROM team_extra_addresses x
         JOIN organizations o ON o.id = x.organization_id
         WHERE x.organization_id = @organization_id AND x.team_id = @team_id AND x.receives_digest
+          AND substring(x.address FROM '[^@]*$') ~ '^[!-~]+$'
           AND (o.extra_address_any_domain OR substring(x.address_key FROM '[^@]*$') = ANY (o.extra_address_domains))
           AND NOT EXISTS (SELECT 1 FROM team_members m JOIN accounts a ON a.id = m.account_id
               WHERE m.team_id = x.team_id AND x.address_key IN (lower(btrim(a.email)), lower(btrim(a.upn)))))::integer AS extra_addresses;

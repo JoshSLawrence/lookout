@@ -321,6 +321,7 @@ JOIN organization_digest_extra_schedule s ON s.organization_id = x.organization_
 JOIN organizations o ON o.id = x.organization_id
 WHERE x.organization_id = $1 AND s.cadence <> 'off'
   AND ($2::text IS NULL OR x.version = $2::text)
+  AND substring(x.address FROM '[^@]*$') ~ '^[!-~]+$'
   AND (o.extra_address_any_domain OR substring(x.address_key FROM '[^@]*$') = ANY (o.extra_address_domains))
 ORDER BY x.address_key
 `
@@ -338,8 +339,9 @@ type ListOrganizationDigestExtraRecipientsRow struct {
 // The Organization digest's extra addresses that get it, of one version or
 // of both (a NULL version): while their schedule is on, those in one of
 // the Organization's Allowed domains, exactly as notify.AllowedDomains
-// matches them as the Deliverer sends: the part of address_key after its
-// last @ is one of extra_address_domains, or any domain is allowed.
+// matches them as the Deliverer sends: the part of the address after its
+// last @ is printable ASCII, and, in address_key, one of
+// extra_address_domains, or any domain is allowed.
 func (q *Queries) ListOrganizationDigestExtraRecipients(ctx context.Context, arg ListOrganizationDigestExtraRecipientsParams) ([]ListOrganizationDigestExtraRecipientsRow, error) {
 	rows, err := q.db.Query(ctx, listOrganizationDigestExtraRecipients, arg.OrganizationID, arg.Version)
 	if err != nil {

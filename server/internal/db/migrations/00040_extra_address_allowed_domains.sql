@@ -26,7 +26,12 @@ ALTER TABLE organizations
             cardinality(extra_address_domains) <= 50
             AND array_position(extra_address_domains, NULL) IS NULL
             AND '' <> ALL (extra_address_domains)
-            AND array_to_string(extra_address_domains, ',') ~ '^[a-z0-9.,-]*$'
+            -- Each a domain: lower-case ASCII labels of letters, digits and
+            -- hyphens, none starting or ending with a hyphen, joined by dots,
+            -- with no space in any, so joining them with spaces keeps them
+            -- apart.
+            AND array_to_string(extra_address_domains, '') ~ '^[a-z0-9.-]*$'
+            AND array_to_string(extra_address_domains, ' ') ~ '^([a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*( [a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*)*)?$'
         ),
     ADD COLUMN notification_contact text
         CONSTRAINT organizations_notification_contact_check CHECK (
@@ -37,13 +42,14 @@ ALTER TABLE organizations
         CONSTRAINT organizations_extra_address_settings_version_check CHECK (extra_address_settings_version >= 0);
 
 -- Each Organization with a Mail connection starts with the domain of its
--- sender mailbox, the only one allowed until now, if it's in ASCII. One
--- without starts with none, and gets that domain when its Mail connection
--- is first saved (package mailconn).
+-- sender mailbox, the only one allowed until now, if it's an ASCII domain,
+-- checked before it's lower-cased: lower() folds İ to i, so FABRİKAM would
+-- pass as fabrikam. One without starts with none, and gets that domain when
+-- its Mail connection is first saved (package mailconn).
 UPDATE organizations o
 SET extra_address_domains = ARRAY[lower(split_part(btrim(m.sender_mailbox), '@', 2))]
 FROM mail_connections m
-WHERE m.organization_id = o.id AND lower(split_part(btrim(m.sender_mailbox), '@', 2)) ~ '^[a-z0-9.-]+$';
+WHERE m.organization_id = o.id AND split_part(btrim(m.sender_mailbox), '@', 2) ~ '^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$';
 
 -- +goose Down
 ALTER TABLE organizations

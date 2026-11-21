@@ -125,28 +125,39 @@ func TestDigestCountsFollowAllowedDomains(t *testing.T) {
 
 // TestScheduledOrganizationDigestReachesAllowedDomain: the extra
 // addresses' scheduled Organization digest goes to an address in an
-// allowed domain that isn't the sender's.
+// allowed domain that isn't the sender's, and, with Any domain, to one in
+// a domain that isn't listed at all.
 func TestScheduledOrganizationDigestReachesAllowedDomain(t *testing.T) {
-	sc := newExtraScene(t)
-	o, h := sc.bindingsOrg, sc.h
-	wantStatus(t, h.setExtraSettings(o.avery, api.SetExtraAddressSettingsRequest{Domains: []string{"contoso.example", "fabrikam.example"}}),
-		http.StatusOK)
-	wantStatus(t, h.addOrgExtraAddress(o.avery, "leaders@fabrikam.example", api.OrganizationDigestExtraVersionMember), http.StatusCreated)
-	hrID := o.hr.Id
-	id := h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotated, AppRegistrationID: &hrID, Data: notify.RotatedData{
-		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: o.hr.DisplayName, NewKeyID: uuid.NewString(),
-	}})
-	h.eventAt(id, sc.sendAt.Add(-time.Minute))
-	h.deliverAll() // the first notice
-	sent := len(h.mail.Sent())
-	if n := sc.runAt(3 * time.Minute); n != 1 {
-		t.Fatalf("sent %d, want 1", n)
-	}
-	if _, to := h.extraDigests(); len(to) != 1 || !slices.Equal(to[0], []string{"leaders@fabrikam.example"}) {
-		t.Errorf("the digest went to %v", to)
-	}
-	if got := h.messagesTo(sent, "leaders@fabrikam.example"); len(got) != 1 {
-		t.Errorf("leaders@fabrikam.example got %d emails, want 1", len(got))
+	for _, c := range []struct {
+		name    string
+		allowed api.SetExtraAddressSettingsRequest
+		address string
+	}{
+		{"another allowed domain", api.SetExtraAddressSettingsRequest{Domains: []string{"contoso.example", "fabrikam.example"}}, "leaders@fabrikam.example"},
+		{"any domain", api.SetExtraAddressSettingsRequest{AnyDomain: true, Domains: []string{"contoso.example"}}, "board@tailspin.example"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			sc := newExtraScene(t)
+			o, h := sc.bindingsOrg, sc.h
+			wantStatus(t, h.setExtraSettings(o.avery, c.allowed), http.StatusOK)
+			wantStatus(t, h.addOrgExtraAddress(o.avery, c.address, api.OrganizationDigestExtraVersionMember), http.StatusCreated)
+			hrID := o.hr.Id
+			id := h.recordEvent(o.orgID, notify.Event{Kind: notify.KindRotated, AppRegistrationID: &hrID, Data: notify.RotatedData{
+				OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: o.hr.DisplayName, NewKeyID: uuid.NewString(),
+			}})
+			h.eventAt(id, sc.sendAt.Add(-time.Minute))
+			h.deliverAll() // the first notice
+			sent := len(h.mail.Sent())
+			if n := sc.runAt(3 * time.Minute); n != 1 {
+				t.Fatalf("sent %d, want 1", n)
+			}
+			if _, to := h.extraDigests(); len(to) != 1 || !slices.Equal(to[0], []string{c.address}) {
+				t.Errorf("the digest went to %v", to)
+			}
+			if got := h.messagesTo(sent, c.address); len(got) != 1 {
+				t.Errorf("%s got %d emails, want 1", c.address, len(got))
+			}
+		})
 	}
 }
 

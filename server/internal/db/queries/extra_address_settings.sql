@@ -15,12 +15,13 @@ WHERE id = @organization_id;
 -- Allows the domain of a new Mail connection's sender mailbox, unless an
 -- Organization admin already chose the Allowed domains: any domain, or
 -- some. A domain that isn't in ASCII isn't allowed: an Organization admin
--- adds its ASCII form.
+-- adds its ASCII form. It's checked before it's lower-cased, since lower()
+-- folds İ to i.
 UPDATE organizations
 SET extra_address_domains = ARRAY[lower(split_part(btrim(@sender_mailbox::text), '@', 2))],
     extra_address_settings_version = extra_address_settings_version + 1
 WHERE id = @organization_id AND NOT extra_address_any_domain AND cardinality(extra_address_domains) = 0
-  AND lower(split_part(btrim(@sender_mailbox::text), '@', 2)) ~ '^[a-z0-9.-]+$';
+  AND split_part(btrim(@sender_mailbox::text), '@', 2) ~ '^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$';
 
 -- name: ListMemberAddressDomains :many
 -- The domains of the Organization's members' email addresses and UPNs, and

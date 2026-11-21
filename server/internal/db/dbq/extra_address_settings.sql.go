@@ -119,7 +119,7 @@ UPDATE organizations
 SET extra_address_domains = ARRAY[lower(split_part(btrim($1::text), '@', 2))],
     extra_address_settings_version = extra_address_settings_version + 1
 WHERE id = $2 AND NOT extra_address_any_domain AND cardinality(extra_address_domains) = 0
-  AND lower(split_part(btrim($1::text), '@', 2)) ~ '^[a-z0-9.-]+$'
+  AND split_part(btrim($1::text), '@', 2) ~ '^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$'
 `
 
 type SeedExtraAddressDomainsParams struct {
@@ -130,7 +130,8 @@ type SeedExtraAddressDomainsParams struct {
 // Allows the domain of a new Mail connection's sender mailbox, unless an
 // Organization admin already chose the Allowed domains: any domain, or
 // some. A domain that isn't in ASCII isn't allowed: an Organization admin
-// adds its ASCII form.
+// adds its ASCII form. It's checked before it's lower-cased, since lower()
+// folds İ to i.
 func (q *Queries) SeedExtraAddressDomains(ctx context.Context, arg SeedExtraAddressDomainsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, seedExtraAddressDomains, arg.SenderMailbox, arg.OrganizationID)
 	if err != nil {
