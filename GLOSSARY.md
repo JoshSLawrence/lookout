@@ -189,11 +189,11 @@ A Team member's choice not to receive one group of a Team's email: its Team dige
 _Avoid_: Mute, unsubscribe, snooze
 
 **Digest**:
-A scheduled summary email: it lists what needs attention now, then summarises, as counts that link to Lookout, what happened since the last one and what is due before the next. It is always complete, so it counts events even if people were already emailed about them, and it is separate from Subscriptions. It can also be sent on demand, to its recipients or only to the person sending it, without moving its schedule: the next scheduled one still covers everything since the last scheduled one.
+A scheduled summary email: it lists what needs attention now, then summarises, as counts that link to Lookout, what happened since the last one and what is due before the next. It is always complete, so it counts events even if people were already emailed about them, and it is separate from Subscriptions. It can also be sent on demand, to its recipients or only to the person sending it, without moving its schedule: the next scheduled one still covers everything since the last scheduled one. Each says when it was built ("As of …"): nothing is cached, so it's always built as it's sent.
 _Avoid_: Report, newsletter
 
 **Team digest**:
-A Digest that covers one Team's claimed app registrations. Team owners configure it and it goes to that Team's Recipients: its Team members who haven't opted out of it, and its Extra addresses that get it. The Team's Team owners and Organization admins can send it on demand.
+A Digest that covers one Team's claimed app registrations. Team owners configure it and it goes to that Team's Recipients: its Team members who haven't opted out of it, and its Extra addresses that get it. The Team's Team owners and Organization admins can send it on demand to its Recipients, and any of its Team members to themselves.
 
 **Organization digest**:
 A Digest that covers the whole Organization. Each Organization member chooses whether to receive it, and each member's is their own: its schedule, time zone and period. Organization admins can add Extra addresses to it, each getting the Member version (what a member's says) or the Admin version (what an Organization admin's says, with its connections' problems), on one shared schedule in the Organization's time zone. Any Organization member can send it on demand to themselves, and Organization admins to everyone who receives it, its Extra addresses included.

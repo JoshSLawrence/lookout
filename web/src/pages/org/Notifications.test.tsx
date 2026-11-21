@@ -35,6 +35,7 @@ const weekly: OrganizationDigest = {
   nextDigestAt: "2026-11-23T08:00:00Z",
   recipients: 4,
   extraAddresses: 0,
+  sendsToRecipientsLeft: 3,
 };
 
 const teamDigests: Record<string, TeamDigest> = {
@@ -46,10 +47,12 @@ const teamDigests: Record<string, TeamDigest> = {
     // 08:00 in New York.
     nextDigestAt: "2026-11-23T13:00:00Z",
     canManage: true,
+    canSendToSelf: true,
     recipients: 3,
     members: 3,
     membersReceiving: 3,
     extraAddresses: 0,
+    sendsToRecipientsLeft: 3,
   },
   [identity]: {
     cadence: "off",
@@ -58,10 +61,12 @@ const teamDigests: Record<string, TeamDigest> = {
     timeZone: "UTC",
     nextDigestAt: null,
     canManage: false,
+    canSendToSelf: false,
     recipients: 2,
     members: 2,
     membersReceiving: 2,
     extraAddresses: 0,
+    sendsToRecipientsLeft: null,
   },
 };
 

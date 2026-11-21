@@ -94,10 +94,12 @@ function teamPageExtras() {
       timeZone: "Europe/London",
       nextDigestAt: "2026-11-23T08:00:00Z",
       canManage: false,
+      canSendToSelf: false,
       recipients: 3,
       members: 3,
       membersReceiving: 3,
       extraAddresses: 0,
+      sendsToRecipientsLeft: null,
     }),
   ];
 }

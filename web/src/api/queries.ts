@@ -1458,8 +1458,9 @@ export async function setOrganizationDigest(orgSlug: string, body: SetOrganizati
 }
 
 /**
- * Sends a Team's Team digest now, to its recipients or only to the signed-in
- * Account. Team owners and Organization admins only.
+ * Sends a Team's Team digest now, to its recipients, which Team owners and
+ * Organization admins can, or only to the signed-in Account, which its Team
+ * members can too.
  */
 export async function sendTeamDigest(orgSlug: string, teamId: string, to: DigestAudience) {
   return unwrap(

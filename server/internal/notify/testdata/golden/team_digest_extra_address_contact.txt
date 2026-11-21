@@ -4,6 +4,7 @@ Team digest for Payments
 ========================
 
 Weekly digest · Payments Team · times in Europe/London
+As of Mon 16 Nov, 09:48 GMT
 
 What needs attention in the Payments Team’s claimed app registrations in
 Contoso, what happened to them, and what’s due before the next digest.

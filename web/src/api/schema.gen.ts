@@ -723,13 +723,15 @@ export interface paths {
         put?: never;
         /**
          * Send a Team's Team digest now
-         * @description Team owners, and Organization admins for any Team. Sends what the
+         * @description Team owners, and Organization admins for any Team, to everyone;
+         *     Team members to themselves. Sends what the
          *     next scheduled Team digest would say if it were due now: what
          *     happened since the last scheduled one, and what's due before the
          *     next. `recipients` sends it to every Team member who hasn't turned
          *     it off, and every extra address with it on, as the scheduled one
-         *     goes; `self` only to the signed-in
-         *     Account, whatever they've turned off. It doesn't change
+         *     goes, which only Team owners and Organization admins can; `self`
+         *     only to the signed-in Account, whatever they've turned off, which
+         *     any Team member can too. It doesn't change
          *     the schedule: the next scheduled digest still goes out on time and
          *     covers everything since the last scheduled one. It works while the
          *     digest is off: then it covers up to the past week, counts what's due
@@ -3122,8 +3124,10 @@ export interface components {
              * @description When the next Team digest is due, or null while it's off. It isn't sent if it would have nothing to count and nothing needing attention.
              */
             nextDigestAt: string | null;
-            /** @description Whether the signed-in Account can change it and send it now, as a Team owner or an Organization admin. */
+            /** @description Whether the signed-in Account can change it and send it now to all its recipients, as a Team owner or an Organization admin. */
             canManage: boolean;
+            /** @description Whether the signed-in Account can send it now to themselves, as a Team member, a Team owner or an Organization admin. */
+            canSendToSelf: boolean;
             /** @description How many recipients it goes to, on its schedule or sent now to all its recipients: `membersReceiving` plus `extraAddresses`. */
             recipients: number;
             /** @description How many Team members Lookout can email, those with an email address or UPN. */
@@ -3138,6 +3142,14 @@ export interface components {
              *     it's 0.
              */
             extraAddresses: number;
+            /**
+             * @description For a Team owner or Organization admin, who can send it now to
+             *     all its recipients, how many more times they may now: what's
+             *     left of the digest's 3 an hour to all its recipients, by anyone, and no more than what's left of their
+             *     own 10 digests an hour in the Organization, counted from the
+             *     audit log as the rate limit is. Null for everyone else.
+             */
+            sendsToRecipientsLeft: number | null;
         };
         SetTeamDigestRequest: {
             cadence: components["schemas"]["DigestCadence"];
@@ -3346,6 +3358,15 @@ export interface components {
              *     Null for everyone else, who never see extra addresses.
              */
             extraAddresses: number | null;
+            /**
+             * @description For an Organization admin, who can send it now to all its
+             *     recipients, how many more times they may now:
+             *     what's left of the Organization digest's 3 an hour to all its
+             *     recipients, by anyone, and no more than what's left of their
+             *     own 10 digests an hour in the Organization, counted from the
+             *     audit log as the rate limit is. Null for everyone else.
+             */
+            sendsToRecipientsLeft: number | null;
         };
         /**
          * @description Which Organization digest an extra address gets: `member`, what an
@@ -3421,6 +3442,11 @@ export interface components {
             to: components["schemas"]["DigestAudience"];
             /** @description How many recipients it's going to, counting extra addresses, each one recipient however many people read it. */
             recipients: number;
+            /**
+             * Format: date-time
+             * @description When Lookout built it, which its header says it's as of ("As of …").
+             */
+            builtAt: string;
         };
         SetOrganizationDigestRequest: {
             cadence: components["schemas"]["DigestCadence"];

@@ -856,6 +856,11 @@ func TestTeamIsolationWithinAnOrganization(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, a := range teamManagementAttacks(teamB, tc.victim, tc.attacker.accountID, extraAddress, "Team B") {
+				// A Team member may send the Team digest to themselves,
+				// below; never to everyone.
+				if tc.attacker == mallory && a.body == (api.SendDigestRequest{To: api.Self}) {
+					continue
+				}
 				wantError(t, h.call(tc.attacker, a.method, a.path, a.body), http.StatusForbidden, "forbidden")
 			}
 		})
@@ -874,6 +879,10 @@ func TestTeamIsolationWithinAnOrganization(t *testing.T) {
 	if after := teamState(); after != before {
 		t.Errorf("Team B changed:\nbefore %s\nafter  %s", before, after)
 	}
+
+	// Mallory, a Team member of Team B, may send its Team digest to
+	// herself alone.
+	wantStatus(t, h.call(mallory, http.MethodPost, teamPath("contoso", teamB)+"/digest/send", api.SendDigestRequest{To: api.Self}), http.StatusOK)
 
 	// Mallory may still leave Team B herself.
 	wantStatus(t, h.removeTeamMember(mallory, "contoso", teamB, mallory.accountID, nil), http.StatusNoContent)

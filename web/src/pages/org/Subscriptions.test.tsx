@@ -81,6 +81,7 @@ function useOrg() {
       nextDigestAt: null,
       recipients: 0,
       extraAddresses: 0,
+      sendsToRecipientsLeft: 3,
     }),
     handlers.myTeams(),
     handlers.myTeamEmail({ timeZone: "UTC", teams: [] }),
@@ -363,10 +364,12 @@ describe("a Team page", () => {
         timeZone: "UTC",
         nextDigestAt: null,
         canManage,
+        canSendToSelf: canManage,
         recipients: 3,
         members: 3,
         membersReceiving: 3,
         extraAddresses: 0,
+        sendsToRecipientsLeft: canManage ? 3 : null,
       }),
     );
   }

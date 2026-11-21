@@ -443,6 +443,14 @@ var isolationEndpoints = []isolationEndpoint{
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send", func(*orgFixture) any {
 		return api.SendDigestRequest{To: api.Recipients}
+	}).with(func(from, to *orgFixture) []attack {
+		// A Team member may send their own Team's digest to themselves,
+		// never another Organization's Team's, through either slug.
+		self := api.SendDigestRequest{To: api.Self}
+		return []attack{
+			{path: "/api/v1/orgs/" + to.slug + "/teams/" + to.teamID.String() + "/digest/send", body: self, want: []int{http.StatusNotFound}},
+			{path: "/api/v1/orgs/" + from.slug + "/teams/" + to.teamID.String() + "/digest/send", body: self, want: []int{http.StatusNotFound, http.StatusForbidden}},
+		}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/organization-digest/send", func(*orgFixture) any {
 		return api.SendDigestRequest{To: api.Recipients}

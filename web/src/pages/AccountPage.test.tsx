@@ -62,6 +62,7 @@ describe("AccountPage", () => {
         nextDigestAt: null,
         recipients: null,
         extraAddresses: null,
+        sendsToRecipientsLeft: null,
       }),
       handlers.setDefaultOrganization((request) => {
         void request
@@ -92,6 +93,7 @@ describe("AccountPage", () => {
         nextDigestAt: null,
         recipients: null,
         extraAddresses: null,
+        sendsToRecipientsLeft: null,
       }),
       handlers.myTeams(
         {

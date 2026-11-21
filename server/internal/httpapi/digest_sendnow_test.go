@@ -85,10 +85,14 @@ func TestSendTeamDigestNow(t *testing.T) {
 	sent := len(h.mail.Sent())
 	res := h.sendTeamDigest(o.blake, payments, api.Recipients)
 	wantStatus(t, res, http.StatusOK)
-	if got := decode[api.DigestSent](t, res); got.To != api.Recipients || got.Recipients != 2 {
-		t.Errorf("sent %+v, want to its 2 recipients", got)
+	if got := decode[api.DigestSent](t, res); got.To != api.Recipients || got.Recipients != 2 || !got.BuiltAt.Equal(mid) {
+		t.Errorf("sent %+v, want to its 2 recipients, built now, %s", got, mid)
 	}
 	d := h.lastDigest(notify.KindTeamDigest)
+	// It's as of now, and says so.
+	if d.BuiltAt == nil || !d.BuiltAt.Equal(mid) {
+		t.Errorf("built at %v, want now, %s", d.BuiltAt, mid)
+	}
 	if d.OnDemand == nil || d.OnDemand.SentBy != blakeName || d.OnDemand.To != notify.DigestToRecipients {
 		t.Errorf("on demand: %+v", d.OnDemand)
 	}
@@ -103,6 +107,12 @@ func TestSendTeamDigestNow(t *testing.T) {
 	msgs := h.mailSince(sent, "Daily Team digest for Payments")
 	if got := recipients(msgs); !slices.Equal(got, []string{blakeAddr, danaAddr}) {
 		t.Fatalf("it went to %v, want Payments' members", got)
+	}
+	asOf := "As of " + mid.UTC().Format("Mon 2 Jan, 15:04") + " UTC"
+	for _, m := range msgs {
+		if !strings.Contains(m.Text, asOf) || !strings.Contains(m.HTML, asOf) {
+			t.Errorf("the digest to %s doesn't say %q", m.To, asOf)
+		}
 	}
 	for _, m := range msgs {
 		if f := footerOf(m); !strings.Contains(f, "because you’re a member of the Payments Team, and "+blakeName+" sent this digest on demand.") {
@@ -161,6 +171,9 @@ func TestSendTeamDigestNow(t *testing.T) {
 		t.Fatalf("sent %d scheduled digests, want 1", n)
 	}
 	d = h.lastDigest(notify.KindTeamDigest)
+	if d.BuiltAt == nil || !d.BuiltAt.Equal(sc.sendAt.Add(3*time.Minute)) {
+		t.Errorf("the scheduled digest was built at %v, want when the scheduler ran, %s", d.BuiltAt, sc.sendAt.Add(3*time.Minute))
+	}
 	if d.OnDemand != nil || !d.PeriodStart.Equal(o.payments.CreatedAt) || !d.PeriodEnd.Equal(sc.sendAt) {
 		t.Errorf("the scheduled digest: on demand %+v, period %s to %s; want from %s to %s",
 			d.OnDemand, d.PeriodStart, d.PeriodEnd, o.payments.CreatedAt, sc.sendAt)
@@ -174,8 +187,9 @@ func TestSendTeamDigestNow(t *testing.T) {
 	}
 }
 
-// TestSendDigestNowWhoMaySend: a Team digest is sent on demand by its Team
-// owners and Organization admins only; the Organization digest by any
+// TestSendDigestNowWhoMaySend: a Team digest is sent on demand to
+// everyone by its Team owners and Organization admins only, and to
+// themselves by its Team members too; the Organization digest by any
 // member to themselves, and by Organization admins to everyone who
 // receives it. A digest that's off, or has nothing to report, still goes.
 func TestSendDigestNowWhoMaySend(t *testing.T) {
@@ -185,9 +199,41 @@ func TestSendDigestNowWhoMaySend(t *testing.T) {
 	averyName, _ := h.accountOf(o.avery)
 	_, danaAddr := h.accountOf(o.dana)
 
-	// Dana is a Team member of Payments, not a Team owner.
+	// Dana is a Team member of Payments, not a Team owner: she may send
+	// its digest to herself, and only to herself.
+	wantError(t, h.sendTeamDigest(o.dana, payments, api.Recipients), http.StatusForbidden, "forbidden")
+	view := decode[api.TeamDigest](t, h.call(o.dana, http.MethodGet, teamDigestPath(payments), nil))
+	if view.CanManage || !view.CanSendToSelf || view.SendsToRecipientsLeft != nil {
+		t.Errorf("Dana's view of Payments' digest: canManage %v, canSendToSelf %v, sendsToRecipientsLeft %v; want only to send it to herself",
+			view.CanManage, view.CanSendToSelf, view.SendsToRecipientsLeft)
+	}
+	sent := len(h.mail.Sent())
+	res := h.sendTeamDigest(o.dana, payments, api.Self)
+	wantStatus(t, res, http.StatusOK)
+	if got := decode[api.DigestSent](t, res); got.To != api.Self || got.Recipients != 1 {
+		t.Errorf("sent %+v, want to Dana alone", got)
+	}
+	msgs := h.mailSince(sent, "Daily Team digest for Payments")
+	if got := recipients(msgs); !slices.Equal(got, []string{danaAddr}) {
+		t.Fatalf("Dana's Team digest to herself went to %v", got)
+	}
+	if f := footerOf(msgs[0]); !strings.Contains(f, "because you sent this digest to yourself on demand.") {
+		t.Errorf("the footer: %s", f)
+	}
+	if d := h.lastDigest(notify.KindTeamDigest); d.OnDemand == nil || d.OnDemand.SentAs != "" || d.OnDemand.To != notify.DigestToSelf {
+		t.Errorf("on demand: %+v, want to self, in no role", d.OnDemand)
+	}
+	// Audited by Dana, as the Team member she is.
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'team.digest_sent' AND actor_account_id = $1
+		AND acting_role = 'team_member' AND target_id = $2 AND details->>'to' = 'self'`, o.dana.accountID, payments.String()); n != 1 {
+		t.Errorf("%d of Dana's sends audited as a Team member, want 1", n)
+	}
+	// Blake isn't on Operations, so can send its digest neither way.
 	for _, to := range []api.DigestAudience{api.Recipients, api.Self} {
-		wantError(t, h.sendTeamDigest(o.dana, payments, to), http.StatusForbidden, "forbidden")
+		wantError(t, h.sendTeamDigest(o.blake, ops, to), http.StatusForbidden, "forbidden")
+	}
+	if view := decode[api.TeamDigest](t, h.call(o.blake, http.MethodGet, teamDigestPath(ops), nil)); view.CanManage || view.CanSendToSelf {
+		t.Errorf("Blake's view of Operations' digest: canManage %v, canSendToSelf %v", view.CanManage, view.CanSendToSelf)
 	}
 	wantStatus(t, h.sendTeamDigest(o.avery, payments, api.Recipients), http.StatusOK)
 	wantStatus(t, h.call(o.avery, http.MethodPost, teamDigestPath(uuid.New())+"/send", api.SendDigestRequest{To: api.Self}), http.StatusNotFound)
@@ -195,9 +241,9 @@ func TestSendDigestNowWhoMaySend(t *testing.T) {
 	// Operations' digest is off and has nothing to report; Dana, its
 	// Team owner, sends it to herself anyway. It names no cadence and
 	// promises no next digest: it lists what's due in the next 7 days.
-	sent := len(h.mail.Sent())
+	sent = len(h.mail.Sent())
 	wantStatus(t, h.sendTeamDigest(o.dana, ops, api.Self), http.StatusOK)
-	msgs := h.mailSince(sent, "Team digest for Operations")
+	msgs = h.mailSince(sent, "Team digest for Operations")
 	if got := recipients(msgs); !slices.Equal(got, []string{danaAddr}) {
 		t.Fatalf("Operations' digest went to %v", got)
 	}
@@ -218,7 +264,7 @@ func TestSendDigestNowWhoMaySend(t *testing.T) {
 	wantError(t, h.sendOrganizationDigest(o.avery, api.Recipients), http.StatusConflict, "no_recipients")
 	wantError(t, h.sendOrganizationDigest(o.dana, api.Recipients), http.StatusForbidden, "forbidden")
 	sent = len(h.mail.Sent())
-	res := h.sendOrganizationDigest(o.dana, api.Self)
+	res = h.sendOrganizationDigest(o.dana, api.Self)
 	wantStatus(t, res, http.StatusOK)
 	if got := decode[api.DigestSent](t, res); got.To != api.Self || got.Recipients != 1 {
 		t.Errorf("sent %+v", got)
@@ -391,5 +437,199 @@ func TestSendOrganizationDigestNowLinksByRole(t *testing.T) {
 	if !strings.HasSuffix(member.Since.ListURL, "/o/contoso/teams") || member.Since.SkippedURL != "" || member.Since.Skipped != 1 {
 		t.Errorf("Dana's links: %q, %q (%d left out); want the Teams page and none for what it left out",
 			member.Since.ListURL, member.Since.SkippedURL, member.Since.Skipped)
+	}
+}
+
+// TestSendsToRecipientsLeft: those who may send a digest to all its
+// recipients see how many more times they may this hour, counted from the
+// audit log as the rate limit is: what's left of the digest's, by anyone,
+// and no more than what's left of their own. Nobody else sees it.
+func TestSendsToRecipientsLeft(t *testing.T) {
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	payments := o.payments.Id
+	teamLeft := func(b *browser) *int {
+		t.Helper()
+		return decode[api.TeamDigest](t, h.call(b, http.MethodGet, teamDigestPath(payments), nil)).SendsToRecipientsLeft
+	}
+	orgLeft := func(b *browser) *int {
+		t.Helper()
+		return decode[api.OrganizationDigest](t, h.call(b, http.MethodGet, organizationDigestPath, nil)).SendsToRecipientsLeft
+	}
+	want := func(what string, got *int, n int) {
+		t.Helper()
+		if got == nil || *got != n {
+			t.Errorf("%s: %v sends to all its recipients left, want %d", what, got, n)
+		}
+	}
+	want("Blake, Payments' Team owner", teamLeft(o.blake), digest.SendsToRecipients)
+	want("Avery, an Organization admin", teamLeft(o.avery), digest.SendsToRecipients)
+	if got := teamLeft(o.dana); got != nil {
+		t.Errorf("Dana, a Team member, sees %d sends left", *got)
+	}
+	want("Avery's Organization digest", orgLeft(o.avery), digest.SendsToRecipients)
+	if got := orgLeft(o.dana); got != nil {
+		t.Errorf("Dana, a plain member, sees %d sends of the Organization digest left", *got)
+	}
+
+	// One send to everyone counts for everyone who may send it.
+	wantStatus(t, h.sendTeamDigest(o.blake, payments, api.Recipients), http.StatusOK)
+	want("Blake, once it's gone to everyone", teamLeft(o.blake), digest.SendsToRecipients-1)
+	want("Avery, once Blake sent it to everyone", teamLeft(o.avery), digest.SendsToRecipients-1)
+	want("Avery's Organization digest, another digest", orgLeft(o.avery), digest.SendsToRecipients)
+
+	// Blake's own budget runs out first: one send left.
+	for range digest.SendsPerAccount - 2 {
+		wantStatus(t, h.sendTeamDigest(o.blake, payments, api.Self), http.StatusOK)
+	}
+	want("Blake, with one send of his own left", teamLeft(o.blake), 1)
+	want("Avery, with her own budget", teamLeft(o.avery), digest.SendsToRecipients-1)
+
+	// Saving the settings answers with it too.
+	saved := decode[api.TeamDigest](t, h.call(o.blake, http.MethodPut, teamDigestPath(payments), api.SetTeamDigestRequest{
+		Cadence: api.Weekly, Time: "08:00", Weekday: api.Monday,
+	}))
+	want("Blake's saved settings", saved.SendsToRecipientsLeft, 1)
+	if !saved.CanSendToSelf {
+		t.Error("Blake, who saved them, can't send it to himself")
+	}
+
+	wantStatus(t, h.sendTeamDigest(o.blake, payments, api.Recipients), http.StatusOK)
+	want("Blake, out of sends", teamLeft(o.blake), 0)
+	wantError(t, h.sendTeamDigest(o.blake, payments, api.Recipients), http.StatusTooManyRequests, "digest_sends_rate_limited")
+	want("Avery, once Blake sent it twice", teamLeft(o.avery), digest.SendsToRecipients-2)
+}
+
+// TestSendOrganizationDigestNowBuildsOncePerVersion: a send to everyone
+// builds once for the members whose digests would say the same (the same
+// role, schedule, period and time zone), and logs how long each build
+// took.
+func TestSendOrganizationDigestNowBuildsOncePerVersion(t *testing.T) {
+	sc := newDigestScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	// The clock stands still, so all three opt in at one moment: their
+	// periods start together. Blake and Dana are plain members; Avery is
+	// an Organization admin, whose digest says more.
+	for _, b := range []*browser{o.avery, o.blake, o.dana} {
+		wantStatus(t, h.call(b, http.MethodPut, organizationDigestPath, api.SetOrganizationDigestRequest{
+			Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, TimeZone: "UTC",
+		}), http.StatusOK)
+	}
+	sc.clock.Set(sc.clock.Now().Add(time.Minute))
+	before := len(h.logs.String())
+	sent := len(h.mail.Sent())
+	res := h.sendOrganizationDigest(o.avery, api.Recipients)
+	wantStatus(t, res, http.StatusOK)
+	if got := decode[api.DigestSent](t, res); got.Recipients != 3 || !got.BuiltAt.Equal(sc.clock.Now()) {
+		t.Errorf("sent %+v, want to 3, built now", got)
+	}
+	if got := len(h.mailSince(sent, "Daily Organization digest for Contoso")); got != 3 {
+		t.Fatalf("%d Organization digests went out, want 3", got)
+	}
+	logs := h.logs.String()[before:]
+	if n := strings.Count(logs, "built a digest"); n != 2 {
+		t.Errorf("built %d digests for 3 members, want 2: one for Avery, and one Blake and Dana share\n%s", n, logs)
+	}
+	if !strings.Contains(logs, `"duration"`) {
+		t.Errorf("the build log doesn't say how long it took:\n%s", logs)
+	}
+	all := h.digestData(notify.KindOrganizationDigest)
+	if len(all) != 3 {
+		t.Fatalf("%d Organization digest events, want 3", len(all))
+	}
+	for _, d := range all {
+		if d.BuiltAt == nil || !d.BuiltAt.Equal(sc.clock.Now()) || !d.PeriodStart.Equal(all[0].PeriodStart) {
+			t.Errorf("a digest built at %v, from %s; want now, from %s", d.BuiltAt, d.PeriodStart, all[0].PeriodStart)
+		}
+	}
+}
+
+// TestSendOrganizationDigestNowBuildsApart: two members of the same role
+// whose digests differ in one thing that decides what it says (its time
+// zone, period, next send time or cadence) each get a build of their own,
+// as due for them, never the other's.
+func TestSendOrganizationDigestNowBuildsApart(t *testing.T) {
+	// Wednesday 13 January 2027, 10:00 UTC: winter, so Europe/London is
+	// UTC+0, and 08:00 there is 08:00 UTC.
+	wed := time.Date(2027, 1, 13, 10, 0, 0, 0, time.UTC)
+	daily := func(at, tz string) api.SetOrganizationDigestRequest {
+		return api.SetOrganizationDigestRequest{Cadence: api.Daily, Time: at, Weekday: api.Monday, TimeZone: tz}
+	}
+	for _, tc := range []struct {
+		name        string
+		blake, dana api.SetOrganizationDigestRequest
+		// apart is how long after Blake Dana opts in.
+		apart time.Duration
+	}{
+		// The same moments, in another time zone.
+		{name: "time zone", blake: daily("08:00", "UTC"), dana: daily("08:00", "Europe/London")},
+		// Periods starting a minute apart.
+		{name: "period start", blake: daily("08:00", "UTC"), dana: daily("08:00", "UTC"), apart: time.Minute},
+		// Next due at another time.
+		{name: "next send time", blake: daily("08:00", "UTC"), dana: daily("09:00", "UTC")},
+		// Both next due on Thursday at 08:00, one daily, one weekly.
+		{
+			name: "cadence", blake: daily("08:00", "UTC"),
+			dana: api.SetOrganizationDigestRequest{Cadence: api.Weekly, Time: "08:00", Weekday: api.Thursday, TimeZone: "UTC"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sc := newDigestScene(t)
+			o, h := sc.bindingsOrg, sc.h
+			_, blakeAddr := h.accountOf(o.blake)
+			_, danaAddr := h.accountOf(o.dana)
+			// Blake and Dana are plain members; Avery, who sends it, doesn't
+			// receive it.
+			sc.clock.Set(wed)
+			want := map[string]api.OrganizationDigest{}
+			wantStatus(t, h.call(o.blake, http.MethodPut, organizationDigestPath, tc.blake), http.StatusOK)
+			sc.clock.Set(wed.Add(tc.apart))
+			wantStatus(t, h.call(o.dana, http.MethodPut, organizationDigestPath, tc.dana), http.StatusOK)
+			sc.clock.Set(wed.Add(5 * time.Minute))
+			want[blakeAddr] = decode[api.OrganizationDigest](t, h.call(o.blake, http.MethodGet, organizationDigestPath, nil))
+			want[danaAddr] = decode[api.OrganizationDigest](t, h.call(o.dana, http.MethodGet, organizationDigestPath, nil))
+			opted := map[string]time.Time{blakeAddr: wed, danaAddr: wed.Add(tc.apart)}
+
+			before := len(h.logs.String())
+			res := h.sendOrganizationDigest(o.avery, api.Recipients)
+			wantStatus(t, res, http.StatusOK)
+			if got := decode[api.DigestSent](t, res); got.Recipients != 2 {
+				t.Fatalf("sent to %d, want Blake and Dana", got.Recipients)
+			}
+			if n := strings.Count(h.logs.String()[before:], "built a digest"); n != 2 {
+				t.Errorf("built %d digests, want one each", n)
+			}
+			rows, err := h.pool.Query(t.Context(), `SELECT addresses[1], data FROM notification_events WHERE kind = $1`, string(notify.KindOrganizationDigest))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]notify.DigestData{}
+			for rows.Next() {
+				var addr string
+				var raw []byte
+				if err := rows.Scan(&addr, &raw); err != nil {
+					t.Fatal(err)
+				}
+				var d notify.DigestData
+				if err := json.Unmarshal(raw, &d); err != nil {
+					t.Fatal(err)
+				}
+				got[strings.ToLower(addr)] = d
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 2 {
+				t.Fatalf("%d Organization digests, want Blake's and Dana's", len(got))
+			}
+			for addr, w := range want {
+				d := got[addr]
+				if w.NextDigestAt == nil || d.TimeZone != w.TimeZone || d.Cadence != string(w.Cadence) ||
+					!d.PeriodStart.Equal(opted[addr]) || !d.NextDigestAt.Equal(*w.NextDigestAt) {
+					t.Errorf("%s's digest: %s, %s, from %s, next %s; want their own: %s, %s, from %s, next %v",
+						addr, d.Cadence, d.TimeZone, d.PeriodStart, d.NextDigestAt, w.Cadence, w.TimeZone, opted[addr], w.NextDigestAt)
+				}
+			}
+		})
 	}
 }

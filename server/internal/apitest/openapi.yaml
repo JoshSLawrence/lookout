@@ -1298,13 +1298,15 @@ paths:
       operationId: sendTeamDigest
       summary: Send a Team's Team digest now
       description: |
-        Team owners, and Organization admins for any Team. Sends what the
+        Team owners, and Organization admins for any Team, to everyone;
+        Team members to themselves. Sends what the
         next scheduled Team digest would say if it were due now: what
         happened since the last scheduled one, and what's due before the
         next. `recipients` sends it to every Team member who hasn't turned
         it off, and every extra address with it on, as the scheduled one
-        goes; `self` only to the signed-in
-        Account, whatever they've turned off. It doesn't change
+        goes, which only Team owners and Organization admins can; `self`
+        only to the signed-in Account, whatever they've turned off, which
+        any Team member can too. It doesn't change
         the schedule: the next scheduled digest still goes out on time and
         covers everything since the last scheduled one. It works while the
         digest is off: then it covers up to the past week, counts what's due
@@ -6026,10 +6028,12 @@ components:
         - timeZone
         - nextDigestAt
         - canManage
+        - canSendToSelf
         - recipients
         - members
         - membersReceiving
         - extraAddresses
+        - sendsToRecipientsLeft
       properties:
         cadence:
           $ref: "#/components/schemas/DigestCadence"
@@ -6046,7 +6050,10 @@ components:
           description: When the next Team digest is due, or null while it's off. It isn't sent if it would have nothing to count and nothing needing attention.
         canManage:
           type: boolean
-          description: Whether the signed-in Account can change it and send it now, as a Team owner or an Organization admin.
+          description: Whether the signed-in Account can change it and send it now to all its recipients, as a Team owner or an Organization admin.
+        canSendToSelf:
+          type: boolean
+          description: Whether the signed-in Account can send it now to themselves, as a Team member, a Team owner or an Organization admin.
         recipients:
           type: integer
           minimum: 0
@@ -6068,6 +6075,16 @@ components:
             aren't a Team member's own. Only Team owners and
             Organization admins see extra addresses, so for anyone else
             it's 0.
+        sendsToRecipientsLeft:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: |
+            For a Team owner or Organization admin, who can send it now to
+            all its recipients, how many more times they may now: what's
+            left of the digest's 3 an hour to all its recipients, by anyone, and no more than what's left of their
+            own 10 digests an hour in the Organization, counted from the
+            audit log as the rate limit is. Null for everyone else.
     SetTeamDigestRequest:
       type: object
       additionalProperties: false
@@ -6480,6 +6497,7 @@ components:
         - nextDigestAt
         - recipients
         - extraAddresses
+        - sendsToRecipientsLeft
       properties:
         cadence:
           $ref: "#/components/schemas/DigestCadence"
@@ -6512,6 +6530,17 @@ components:
             digest's extra addresses get it: those in the Organization's
             Allowed domains, while their schedule is on.
             Null for everyone else, who never see extra addresses.
+        sendsToRecipientsLeft:
+          type: integer
+          minimum: 0
+          nullable: true
+          description: |
+            For an Organization admin, who can send it now to all its
+            recipients, how many more times they may now:
+            what's left of the Organization digest's 3 an hour to all its
+            recipients, by anyone, and no more than what's left of their
+            own 10 digests an hour in the Organization, counted from the
+            audit log as the rate limit is. Null for everyone else.
     OrganizationDigestExtraVersion:
       type: string
       enum:
@@ -6664,6 +6693,7 @@ components:
       required:
         - to
         - recipients
+        - builtAt
       properties:
         to:
           $ref: "#/components/schemas/DigestAudience"
@@ -6671,6 +6701,10 @@ components:
           type: integer
           minimum: 1
           description: How many recipients it's going to, counting extra addresses, each one recipient however many people read it.
+        builtAt:
+          type: string
+          format: date-time
+          description: When Lookout built it, which its header says it's as of ("As of …").
     SetOrganizationDigestRequest:
       type: object
       additionalProperties: false

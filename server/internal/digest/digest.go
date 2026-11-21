@@ -188,8 +188,16 @@ type TeamDigest struct {
 	// NextAt is when the next digest is due, unless it's off.
 	NextAt *time.Time
 	// CanManage is whether the member can change them, and send the
-	// digest on demand: a Team owner of the Team or an Organization admin.
+	// digest on demand to all its recipients: a Team owner of the Team or
+	// an Organization admin.
 	CanManage bool
+	// CanSendToSelf is whether the member can send it on demand to
+	// themselves: any Team member of the Team, and anyone who CanManage.
+	CanSendToSelf bool
+	// SendsToRecipientsLeft, for someone who CanManage, is how many more
+	// times they may send it on demand to all its recipients this
+	// SendWindow (sendsToRecipientsLeft). It's nil for anyone else.
+	SendsToRecipientsLeft *int
 	// Recipients is how many recipients it goes to: MembersReceiving and,
 	// for a Team owner or Organization admin, ExtraAddresses.
 	Recipients int
@@ -239,8 +247,27 @@ func (s *Service) TeamDigest(ctx context.Context, m tenancy.Membership, teamID u
 	if err != nil {
 		return TeamDigest{}, err
 	}
-	d.withRecipients(m.IsAdmin() || (team.MyRole != nil && tenancy.TeamRole(*team.MyRole) == tenancy.TeamRoleOwner))
+	canManage := m.IsAdmin() || (team.MyRole != nil && tenancy.TeamRole(*team.MyRole) == tenancy.TeamRoleOwner)
+	d.withRecipients(canManage)
+	d.CanSendToSelf = canManage || team.MyRole != nil
+	if err := d.withSendsLeft(ctx, s.q, m, teamID); err != nil {
+		return TeamDigest{}, err
+	}
 	return d, nil
+}
+
+// withSendsLeft sets SendsToRecipientsLeft, for someone who can manage the
+// Team.
+func (d *TeamDigest) withSendsLeft(ctx context.Context, q *dbq.Queries, m tenancy.Membership, teamID uuid.UUID) error {
+	if !d.CanManage {
+		return nil
+	}
+	left, err := sendsToRecipientsLeft(ctx, q, m, audit.TeamDigestSent, audit.TargetTeam, teamID.String())
+	if err != nil {
+		return err
+	}
+	d.SendsToRecipientsLeft = &left
+	return nil
 }
 
 func (s *Service) teamDigest(ctx context.Context, q *dbq.Queries, orgID, teamID uuid.UUID) (TeamDigest, error) {
@@ -328,13 +355,16 @@ func (s *Service) SetTeamDigest(ctx context.Context, m tenancy.Membership, teamI
 				return err
 			}
 		}
-		out, err = s.teamDigest(ctx, q, m.OrgID, teamID)
-		return err
+		if out, err = s.teamDigest(ctx, q, m.OrgID, teamID); err != nil {
+			return err
+		}
+		out.withRecipients(true)
+		out.CanSendToSelf = true
+		return out.withSendsLeft(ctx, q, m, teamID)
 	})
 	if err != nil {
 		return TeamDigest{}, err
 	}
-	out.withRecipients(true)
 	return out, nil
 }
 
@@ -366,6 +396,10 @@ type OrganizationDigest struct {
 	// extra addresses get it: those in the Organization's Allowed
 	// domains, while their schedule is on.
 	ExtraAddresses *int
+	// SendsToRecipientsLeft, for an Organization admin only, is how many
+	// more times they may send it on demand to all its recipients this
+	// SendWindow (sendsToRecipientsLeft).
+	SendsToRecipientsLeft *int
 }
 
 // OrganizationDigest returns the member's own Organization digest
@@ -387,8 +421,12 @@ func (s *Service) organizationDigest(ctx context.Context, q *dbq.Queries, m tena
 	if err != nil {
 		return OrganizationDigest{}, err
 	}
+	left, err := sendsToRecipientsLeft(ctx, q, m, audit.OrganizationDigestSent, audit.TargetOrganization, m.OrgID.String())
+	if err != nil {
+		return OrganizationDigest{}, err
+	}
 	recipients := int(n) + extra
-	d.Recipients, d.ExtraAddresses = &recipients, &extra
+	d.Recipients, d.ExtraAddresses, d.SendsToRecipientsLeft = &recipients, &extra, &left
 	return d, nil
 }
 

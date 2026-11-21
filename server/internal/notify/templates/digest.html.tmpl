@@ -4,6 +4,9 @@
 {{- $d := digest . -}}
 {{template "eyebrow" $d.Eyebrow}}
 {{template "title" $d.Title}}
+{{- with $d.AsOf}}
+{{template "muted" .}}
+{{- end}}
 {{template "lede" $d.Lede}}
 {{- with $d.Attention}}
 {{template "section-heading" (sectionHeading .Heading "")}}

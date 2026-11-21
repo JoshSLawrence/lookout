@@ -12,6 +12,7 @@ import type {
   TeamDigest,
 } from "../api/client";
 import {
+  meQuery,
   organizationDigestQuery,
   sendOrganizationDigest,
   sendTeamDigest,
@@ -24,6 +25,7 @@ import { describeDigestSchedule } from "../labels";
 import { timeZoneOptions } from "../timeZones";
 import {
   Button,
+  Callout,
   Card,
   Dialog,
   DialogClose,
@@ -183,31 +185,45 @@ function extraAddressesOf(n: number): string {
 }
 
 /**
- * Send now: a button that opens a dialog to choose who the digest goes to,
- * everyone who receives it or just the signed-in person, and sends it.
- * recipients is how many "Everyone who receives it" is, as the server
- * counts them, or null when they can only send it to themselves. The send
- * button and the toast say the same number, counted by count.
+ * Send now: a button that opens a dialog that sends the digest, built now.
+ * Someone who can only send it to themselves gets no choice: the dialog
+ * says where it goes, and who else can send it to everyone. Someone who
+ * can send it to everyone, whose count is recipients, chooses between
+ * "Just me", the default, and everyone who receives it, which warns how
+ * many it emails and how many more sends to everyone the hour allows. The
+ * send button and the toast say the same number, counted by count.
  */
 function SendDigestNow({
   digestName,
   recipients,
   audience,
   count = people,
+  sendsLeft = null,
+  othersSend,
   send,
+  onSent,
 }: {
   /** "Team digest" or "Organization digest". */
   digestName: string;
+  /** How many everyone is, or null when they can only send it to themselves. */
   recipients: number | null;
   /** Who "Everyone who receives it" is, in place of a count. */
   audience?: ReactNode;
   /** Says how many it goes to: "3 people", by default. */
   count?: (n: number) => string;
+  /** How many more sends to everyone this hour allows, from the server. */
+  sendsLeft?: number | null;
+  /** Who can send it to everyone, for someone who can't: "Organization admins". */
+  othersSend: string;
   send: (to: DigestAudience) => Promise<DigestSent>;
+  /** After a send, so the counts it changed are read again. */
+  onSent?: () => void;
 }) {
   const toast = useToast();
+  const me = useQuery(meQuery);
+  const address = me.data?.account.email ?? me.data?.account.upn ?? null;
   const [open, setOpen] = useState(false);
-  const canSendToAll = recipients !== null && recipients > 0;
+  const canChoose = recipients !== null;
   const [to, setTo] = useState<DigestAudience>("self");
   const group = useId();
   const sendNow = useMutation({
@@ -218,12 +234,16 @@ function SendDigestNow({
           sent.to === "self"
             ? `Sent the ${digestName} to you.`
             : `Sent the ${digestName} to ${count(sent.recipients)}.`,
-        description: "It can take a minute or two to arrive.",
+        description: `Compiled at ${clock.format(new Date(sent.builtAt))}. It can take a minute or two to arrive.`,
         tone: "success",
       });
       setOpen(false);
+      onSent?.();
     },
   });
+  const toAll = canChoose && to === "recipients";
+  const noneLeft = toAll && sendsLeft === 0;
+  const title = canChoose ? `Send the ${digestName} now` : `Send yourself the ${digestName}`;
   return (
     <Dialog
       open={open}
@@ -238,12 +258,27 @@ function SendDigestNow({
           Send now
         </Button>
       }
-      title={`Send the ${digestName} now`}
-      description="It says what the next digest would say if it were due now: what happened since the last one, and what’s due before the next. The schedule doesn’t change, and the next digest still covers everything since the last."
+      title={title}
+      description={
+        canChoose ? (
+          "Lookout compiles it now: what the next digest would say if it were due now. Schedules don’t change, and the next digest still covers everything since the last."
+        ) : (
+          <>
+            Lookout compiles it now and emails it to{" "}
+            {address === null ? (
+              "you"
+            ) : (
+              <strong className="font-semibold text-fg">{address}</strong>
+            )}
+            . It says what the next digest would say if it were due now. The schedule doesn’t
+            change.
+          </>
+        )
+      }
       form={{
-        label: `Send the ${digestName} now`,
+        label: title,
         onSubmit: () => {
-          sendNow.mutate(to);
+          if (!noneLeft) sendNow.mutate(toAll ? "recipients" : "self");
         },
       }}
       footer={
@@ -254,48 +289,73 @@ function SendDigestNow({
           <Button
             type="submit"
             variant="primary"
+            disabled={noneLeft}
             loading={sendNow.isPending}
             loadingLabel="Sending…"
           >
-            {to === "recipients" && recipients !== null
-              ? `Send to ${count(recipients)}`
-              : "Send to me"}
+            {toAll ? `Send to ${count(recipients)}` : "Send to me"}
           </Button>
         </>
       }
     >
-      <fieldset className="flex flex-col gap-3">
-        <legend className="mb-2 text-xs font-medium text-fg-2">Send to</legend>
-        <Radio
-          name={group}
-          label="Just me"
-          help="Only you get it."
-          checked={to === "self"}
-          onChange={() => {
-            setTo("self");
-          }}
-        />
-        {recipients !== null && (
+      {canChoose ? (
+        <fieldset className="flex flex-col gap-3">
+          <legend className="mb-2 text-xs font-medium text-fg-2">Send to</legend>
+          <Radio
+            name={group}
+            label="Just me"
+            help={address ?? "Only you get it."}
+            checked={to === "self"}
+            onChange={() => {
+              setTo("self");
+            }}
+          />
           <Radio
             name={group}
             label="Everyone who receives it"
-            help={
-              audience ??
-              (recipients === 0
-                ? "Nobody receives it yet."
-                : `${count(recipients)}, as the scheduled digest goes.`)
-            }
+            help={audience ?? (recipients === 0 ? "Nobody receives it yet." : count(recipients))}
             checked={to === "recipients"}
-            disabled={!canSendToAll}
+            disabled={recipients === 0}
             onChange={() => {
               setTo("recipients");
             }}
           />
-        )}
-      </fieldset>
+          {toAll && (
+            <Callout tone="warning">
+              <p>
+                This emails {count(recipients)}.{sendsLeftText(sendsLeft)}
+              </p>
+            </Callout>
+          )}
+        </fieldset>
+      ) : (
+        <Callout tone="info">
+          <p>Only you get it. {othersSend} can also send it to everyone who receives it.</p>
+        </Callout>
+      )}
       <ErrorAlert error={sendNow.error} />
     </Dialog>
   );
+}
+
+/**
+ * A time of day, for when a digest was compiled, with its zone, so it
+ * reads against the email's "As of": 14:05 GMT. (Intl won't take
+ * timeZoneName with timeStyle.)
+ */
+const clock = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZoneName: "short",
+});
+
+/** How many more sends to everyone the hour allows, after a space. */
+function sendsLeftText(left: number | null): string {
+  if (left === null) return "";
+  if (left === 0) return " No more sends to everyone are allowed this hour.";
+  return left === 1
+    ? " 1 more send to everyone is allowed this hour."
+    : ` ${String(left)} more sends to everyone are allowed this hour.`;
 }
 
 /**
@@ -314,7 +374,7 @@ export function TeamDigestPanel({ orgSlug, teamId }: { orgSlug: string; teamId: 
       <ErrorAlert error={digest.error} />
       {digest.data && (
         <TeamDigestForm
-          key={JSON.stringify(digest.data)}
+          key={formKey(digest.data)}
           orgSlug={orgSlug}
           teamId={teamId}
           saved={digest.data}
@@ -337,7 +397,9 @@ export function TeamDigestCard({
   teamId: string;
   onEdit: () => void;
 }) {
-  const digest = useQuery(teamDigestQuery(orgSlug, teamId));
+  const queryClient = useQueryClient();
+  const query = teamDigestQuery(orgSlug, teamId);
+  const digest = useQuery(query);
   const d = digest.data;
   return (
     <Card
@@ -345,18 +407,26 @@ export function TeamDigestCard({
       title="Team digest"
       pills={d && <CadencePill cadence={d.cadence} />}
       footer={
-        d?.canManage ? (
+        d?.canSendToSelf ? (
           <>
             <SendDigestNow
               digestName="Team digest"
-              recipients={d.recipients}
+              // A Team member sends it only to themselves.
+              recipients={d.canManage ? d.recipients : null}
               audience={<TeamDigestAudience digest={d} />}
               count={recipientsOf}
+              sendsLeft={d.sendsToRecipientsLeft}
+              othersSend="Team owners and Organization admins"
               send={(to) => sendTeamDigest(orgSlug, teamId, to)}
+              onSent={() => {
+                void queryClient.invalidateQueries({ queryKey: query.queryKey });
+              }}
             />
-            <Button size="xs" variant="ghost" aria-label="Edit the Team digest" onClick={onEdit}>
-              Edit
-            </Button>
+            {d.canManage && (
+              <Button size="xs" variant="ghost" aria-label="Edit the Team digest" onClick={onEdit}>
+                Edit
+              </Button>
+            )}
           </>
         ) : undefined
       }
@@ -497,7 +567,9 @@ export function OrganizationDigestCard({
   /** The Organization's name, once it has loaded. */
   orgName: string | undefined;
 }) {
-  const digest = useQuery(organizationDigestQuery(orgSlug));
+  const queryClient = useQueryClient();
+  const query = organizationDigestQuery(orgSlug);
+  const digest = useQuery(query);
   const d = digest.data;
   return (
     <Card
@@ -506,32 +578,35 @@ export function OrganizationDigestCard({
       pills={d && <CadencePill cadence={d.cadence} />}
       description={`A summary email of all of ${orgName ?? "this Organization"}, sent only to you: what needs attention, then how much happened since the last one and how much is due before the next, each count linking to Lookout. It’s off until you turn it on. It isn’t sent when there’s nothing to count and nothing needs attention.`}
       footer={
-        d &&
-        (d.extraAddresses ? (
+        d && (
           <SendDigestNow
             digestName="Organization digest"
+            // Only Organization admins get the count, and send it to
+            // everyone; a member sends it only to themselves.
             recipients={d.recipients}
             audience={
-              <OrganizationDigestAudience
-                members={(d.recipients ?? 0) - d.extraAddresses}
-                extra={d.extraAddresses}
-              />
+              d.recipients !== null && (
+                <OrganizationDigestAudience
+                  members={d.recipients - (d.extraAddresses ?? 0)}
+                  extra={d.extraAddresses ?? 0}
+                />
+              )
             }
-            count={recipientsOf}
+            // Extra addresses may be lists, so they're recipients, not people.
+            count={d.extraAddresses ? recipientsOf : people}
+            sendsLeft={d.sendsToRecipientsLeft}
+            othersSend="Organization admins"
             send={(to) => sendOrganizationDigest(orgSlug, to)}
+            onSent={() => {
+              void queryClient.invalidateQueries({ queryKey: query.queryKey });
+            }}
           />
-        ) : (
-          <SendDigestNow
-            digestName="Organization digest"
-            recipients={d.recipients}
-            send={(to) => sendOrganizationDigest(orgSlug, to)}
-          />
-        ))
+        )
       }
     >
       {digest.isPending && <Loading />}
       <ErrorAlert error={digest.error} />
-      {d && <OrganizationDigestForm key={JSON.stringify(d)} orgSlug={orgSlug} saved={d} />}
+      {d && <OrganizationDigestForm key={formKey(d)} orgSlug={orgSlug} saved={d} />}
       {d?.extraAddresses ? (
         // Only Organization admins get the count, and see this.
         <p className="mt-3 text-sm text-fg-2">
@@ -546,23 +621,38 @@ export function OrganizationDigestCard({
 }
 
 /**
+ * A digest's saved settings, as its form's key: the form starts again
+ * from them when they change, but not when only a count does, such as
+ * after a send.
+ */
+function formKey(d: TeamDigest | OrganizationDigest): string {
+  return JSON.stringify({ ...d, sendsToRecipientsLeft: null });
+}
+
+/**
  * Who the Organization digest goes to, for an Organization admin's Send
- * now, once it has extra addresses: the members who turned it on, each
- * their own, and the extra addresses, from the digest's own counts, so
- * they agree with the send button.
+ * now: the members who turned it on, each their own, and its extra
+ * addresses, from the digest's own counts, so they agree with the send
+ * button.
  */
 function OrganizationDigestAudience({ members, extra }: { members: number; extra: number }) {
+  if (members + extra === 0) return <>Nobody receives it yet.</>;
   const who =
     members === 0
       ? ""
       : members === 1
-        ? "The member who turned it on, and "
-        : `The ${String(members)} members who turned it on, and `;
-  const addresses = extraAddressesOf(extra);
+        ? "The member who turned it on"
+        : `The ${String(members)} members who turned it on`;
+  const addresses = extra === 0 ? "" : extraAddressesOf(extra);
+  const all =
+    who === ""
+      ? addresses.charAt(0).toUpperCase() + addresses.slice(1)
+      : addresses === ""
+        ? who
+        : `${who}, and ${addresses}`;
   return (
     <>
-      {who === "" ? addresses.charAt(0).toUpperCase() + addresses.slice(1) : who + addresses}.
-      {members > 0 && " Each member gets their own, for their own period."}
+      {all}.{members > 0 && " Each member gets their own, for their own period."}
     </>
   );
 }

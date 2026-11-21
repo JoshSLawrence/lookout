@@ -649,7 +649,7 @@ func organizationDigest() DigestData {
 func emptyDigest() DigestData {
 	return DigestData{
 		OrganizationName: "Contoso", TeamName: "Payments", Cadence: "weekly", TimeZone: "Europe/London",
-		PeriodStart: at(-7, 0), PeriodEnd: sampleNow, NextDigestAt: at(7, 0),
+		PeriodStart: at(-7, 0), PeriodEnd: sampleNow, NextDigestAt: at(7, 0), BuiltAt: new(sampleNow.Add(2 * time.Minute)),
 		Attention:   &DigestAttention{Items: []DigestAttentionItem{}},
 		Since:       DigestSection{Counts: []DigestCount{}},
 		Upcoming:    DigestSection{Counts: []DigestCount{}},

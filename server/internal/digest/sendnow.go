@@ -18,9 +18,10 @@ import (
 // Sending a digest now. Someone may send a digest on demand rather than
 // wait for its schedule: to everyone the scheduled one goes to (its
 // recipients), or only to themselves. A Team digest's Team owners and
-// Organization admins may send it either way; any Organization member may
-// send the Organization digest to themselves, and Organization admins to
-// everyone who receives it, each their own.
+// Organization admins may send it either way, and its Team members to
+// themselves; any Organization member may send the Organization digest to
+// themselves, and Organization admins to everyone who receives it, each
+// their own.
 //
 // It says what the next scheduled digest would say if it were due now:
 // what happened from the start of the scheduled digest's next period until
@@ -86,11 +87,12 @@ func (e *SendRateLimitedError) Error() string {
 	return fmt.Sprintf("more than %d digests sent in %s", SendsPerAccount, SendWindow)
 }
 
-// Sent is what sending a digest on demand did: who it went to, and how
-// many people that is.
+// Sent is what sending a digest on demand did: who it went to, how many
+// people that is, and when it was built (notify.DigestData.BuiltAt).
 type Sent struct {
 	To         Audience
 	Recipients int
+	BuiltAt    time.Time
 }
 
 // sendActions are the audit actions of sending digests on demand, which
@@ -117,6 +119,22 @@ func checkSendBudget(ctx context.Context, q *dbq.Queries, m tenancy.Membership, 
 		return &SendRateLimitedError{RetryAfter: time.Duration(recent.DigestRetryAfterSeconds) * time.Second, PerDigest: true}
 	}
 	return nil
+}
+
+// sendsToRecipientsLeft is how many more times m's Account may send the
+// digest (action on target) to all its recipients in this SendWindow, as
+// checkSendBudget counts them, from the same audit log: what's left of
+// the digest's SendsToRecipients, and no more than what's left of the
+// Account's own SendsPerAccount.
+func sendsToRecipientsLeft(ctx context.Context, q *dbq.Queries, m tenancy.Membership, action audit.Action, targetType, targetID string) (int, error) {
+	recent, err := q.GetRecentDigestSends(ctx, dbq.GetRecentDigestSendsParams{
+		OrganizationID: m.OrgID, AccountID: m.AccountID, Actions: sendActions, WindowSecs: int32(SendWindow / time.Second),
+		Action: string(action), TargetType: targetType, TargetID: targetID,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("count the digests sent recently: %w", err)
+	}
+	return max(0, min(SendsToRecipients-int(recent.ToRecipients), SendsPerAccount-int(recent.ByAccount))), nil
 }
 
 // onDemand sets t's period as if it were due now: from the start of its
@@ -159,17 +177,56 @@ func (s *Scheduler) onDemand(ctx context.Context, t *target, now time.Time) {
 	t.nextAt = next
 }
 
+// builds are the digests built in one send on demand, by what decides
+// what they say (buildKeyOf), so members whose digests would say the same
+// share one build. They're kept for that send alone: nothing is stored,
+// so nothing goes stale.
+type builds map[buildKey]notify.DigestData
+
+// buildKey is what decides what a digest sent on demand says, besides its
+// Organization: its version (whether it's an Organization admin's, and
+// whether it's an extra address's), its cadence, its period, its next send
+// time and its time zone. Times are Unix microseconds, the database's
+// precision, so equal moments in different locations are one key.
+type buildKey struct {
+	team                         uuid.UUID
+	admin                        bool
+	extraVersion                 string
+	cadence                      Cadence
+	timeZone                     string
+	periodStart, periodEnd, next int64
+}
+
+func buildKeyOf(t target) buildKey {
+	k := buildKey{
+		admin: t.admin, extraVersion: t.extraVersion, cadence: t.settings.Cadence, timeZone: t.timeZone,
+		periodStart: t.periodStart.UnixMicro(), periodEnd: t.periodEnd.UnixMicro(), next: t.nextAt.UnixMicro(),
+	}
+	if t.teamID != nil {
+		k.team = *t.teamID
+	}
+	return k
+}
+
 // sendNow builds t's digest as of now and records the notification event
 // that sends it, in q's transaction, to the Team's members, t.address (to)
 // or, for the extra addresses' version, addresses, saying that sentBy sent
-// it on demand, as sentAs (notify.DigestOnDemand).
+// it on demand, as sentAs (notify.DigestOnDemand). With memo, it builds a
+// digest that says what one it built before says only once.
 func (s *Scheduler) sendNow(ctx context.Context, tx pgx.Tx, q *dbq.Queries, t target, now time.Time, to Audience, sentBy, sentAs string,
-	addresses []string,
+	addresses []string, memo builds,
 ) error {
 	s.onDemand(ctx, &t, now)
-	data, err := s.build(ctx, q, t, now)
-	if err != nil {
-		return fmt.Errorf("build %s: %w", t.describe, err)
+	key := buildKeyOf(t)
+	data, ok := memo[key]
+	if !ok {
+		var err error
+		if data, err = s.build(ctx, q, t, now); err != nil {
+			return fmt.Errorf("build %s: %w", t.describe, err)
+		}
+		if memo != nil {
+			memo[key] = data
+		}
 	}
 	data.OnDemand = &notify.DigestOnDemand{SentBy: sentBy, SentAs: sentAs, To: string(to)}
 	e := t.event(data, addresses)
@@ -196,9 +253,10 @@ func address(ctx context.Context, q *dbq.Queries, accountID uuid.UUID) (string, 
 }
 
 // SendTeamDigest sends a Team's Team digest now, to its Team members or
-// only to the sender, sentBy, the Account in m. Only the Team's Team
-// owners and Organization admins can. It's audited, and rate-limited
-// (*SendRateLimitedError).
+// only to the sender, sentBy, the Account in m. The Team's Team owners and
+// Organization admins can send it either way, and its Team members only to
+// themselves: anyone else gets tenancy.ErrForbidden. It's audited, and
+// rate-limited (*SendRateLimitedError).
 func (s *Service) SendTeamDigest(ctx context.Context, m tenancy.Membership, teamID uuid.UUID, to Audience, sentBy string) (Sent, error) {
 	if to != ToRecipients && to != ToSelf {
 		return Sent{}, ErrInvalidAudience
@@ -214,7 +272,12 @@ func (s *Service) SendTeamDigest(ctx context.Context, m tenancy.Membership, team
 	if err != nil {
 		return Sent{}, err
 	}
-	if !access.CanManage() {
+	actor := access.ManagerActor()
+	switch {
+	case access.CanManage():
+	case to == ToSelf && access.TeamRole() != "":
+		actor = audit.Account(m.AccountID, audit.RoleTeamMember)
+	default:
 		return Sent{}, tenancy.ErrForbidden
 	}
 	if err := checkSendBudget(ctx, q, m, to, audit.TeamDigestSent, audit.TargetTeam, teamID.String()); err != nil {
@@ -233,7 +296,8 @@ func (s *Service) SendTeamDigest(ctx context.Context, m tenancy.Membership, team
 		settings: settingsOf(row.Cadence, row.SendMinute, row.Weekday), timeZone: row.TimeZone, periodStart: row.PeriodStart,
 		describe: "the Team digest of Team " + row.TeamID.String(),
 	}
-	out := Sent{To: to, Recipients: 1}
+	now := s.Now()
+	out := Sent{To: to, Recipients: 1, BuiltAt: now}
 	members, extra := 1, 0
 	if to == ToSelf {
 		if t.address, err = address(ctx, q, m.AccountID); err != nil {
@@ -253,17 +317,21 @@ func (s *Service) SendTeamDigest(ctx context.Context, m tenancy.Membership, team
 		}
 		out.Recipients = total
 	}
-	// An extra address's footer names the sender by this role alone.
-	sentAs := notify.SentAsTeamOwner
-	if access.TeamRole() != tenancy.TeamRoleOwner {
+	// An extra address's footer names the sender by this role alone. A
+	// Team member who holds neither sends it only to themselves.
+	sentAs := ""
+	switch {
+	case access.TeamRole() == tenancy.TeamRoleOwner:
+		sentAs = notify.SentAsTeamOwner
+	case access.CanManage():
 		sentAs = notify.SentAsOrganizationAdmin
 	}
-	if err := s.sender.sendNow(ctx, tx, q, t, s.Now(), to, sentBy, sentAs, nil); err != nil {
+	if err := s.sender.sendNow(ctx, tx, q, t, now, to, sentBy, sentAs, nil, nil); err != nil {
 		return Sent{}, err
 	}
 	if err := audit.Record(ctx, q, audit.Entry{
 		Organization: &m.OrgID,
-		Actor:        access.ManagerActor(),
+		Actor:        actor,
 		Action:       audit.TeamDigestSent,
 		TargetType:   audit.TargetTeam,
 		TargetID:     teamID.String(),
@@ -351,8 +419,10 @@ func (s *Service) SendOrganizationDigest(ctx context.Context, m tenancy.Membersh
 	if role == tenancy.RoleAdmin {
 		sentAs = notify.SentAsOrganizationAdmin
 	}
+	// Members whose digests would say the same share one build.
+	memo := builds{}
 	for _, t := range targets {
-		if err := s.sender.sendNow(ctx, tx, q, t, now, to, sentBy, sentAs, nil); err != nil {
+		if err := s.sender.sendNow(ctx, tx, q, t, now, to, sentBy, sentAs, nil, memo); err != nil {
 			return Sent{}, err
 		}
 	}
@@ -365,11 +435,11 @@ func (s *Service) SendOrganizationDigest(ctx context.Context, m tenancy.Membersh
 			return Sent{}, fmt.Errorf("read the extra addresses' Organization digest: %w", err)
 		}
 		t := extraTarget(r.OrganizationID, r.OrganizationName, r.OrganizationSlug, v, r.Cadence, r.SendMinute, r.Weekday, r.TimeZone, r.PeriodStart)
-		if err := s.sender.sendNow(ctx, tx, q, t, now, to, sentBy, sentAs, extras[v]); err != nil {
+		if err := s.sender.sendNow(ctx, tx, q, t, now, to, sentBy, sentAs, extras[v], memo); err != nil {
 			return Sent{}, err
 		}
 	}
-	out := Sent{To: to, Recipients: len(targets) + extraCount}
+	out := Sent{To: to, Recipients: len(targets) + extraCount, BuiltAt: now}
 	details := map[string]any{"to": to, "recipients": len(targets)}
 	if to == ToRecipients {
 		details["extraAddresses"] = extraCount

@@ -1870,6 +1870,9 @@ type DigestCadence string
 
 // DigestSent A digest sent now, on its way.
 type DigestSent struct {
+	// BuiltAt When Lookout built it, which its header says it's as of ("As of …").
+	BuiltAt time.Time `json:"builtAt"`
+
 	// Recipients How many recipients it's going to, counting extra addresses, each one recipient however many people read it.
 	Recipients int `json:"recipients"`
 
@@ -2542,6 +2545,14 @@ type OrganizationDigest struct {
 	// members who turned it on, and `extraAddresses`. Null for
 	// everyone else.
 	Recipients *int `json:"recipients"`
+
+	// SendsToRecipientsLeft For an Organization admin, who can send it now to all its
+	// recipients, how many more times they may now:
+	// what's left of the Organization digest's 3 an hour to all its
+	// recipients, by anyone, and no more than what's left of their
+	// own 10 digests an hour in the Organization, counted from the
+	// audit log as the rate limit is. Null for everyone else.
+	SendsToRecipientsLeft *int `json:"sendsToRecipientsLeft"`
 
 	// Time A time of day, as 24-hour HH:MM.
 	//
@@ -3353,8 +3364,11 @@ type TeamDigest struct {
 	// Cadence How often a digest goes out, if at all.
 	Cadence DigestCadence `json:"cadence"`
 
-	// CanManage Whether the signed-in Account can change it and send it now, as a Team owner or an Organization admin.
+	// CanManage Whether the signed-in Account can change it and send it now to all its recipients, as a Team owner or an Organization admin.
 	CanManage bool `json:"canManage"`
+
+	// CanSendToSelf Whether the signed-in Account can send it now to themselves, as a Team member, a Team owner or an Organization admin.
+	CanSendToSelf bool `json:"canSendToSelf"`
 
 	// ExtraAddresses How many of the Team's extra addresses get it: those with the
 	// Team digest on, in the Organization's Allowed domains, that
@@ -3374,6 +3388,13 @@ type TeamDigest struct {
 
 	// Recipients How many recipients it goes to, on its schedule or sent now to all its recipients: `membersReceiving` plus `extraAddresses`.
 	Recipients int `json:"recipients"`
+
+	// SendsToRecipientsLeft For a Team owner or Organization admin, who can send it now to
+	// all its recipients, how many more times they may now: what's
+	// left of the digest's 3 an hour to all its recipients, by anyone, and no more than what's left of their
+	// own 10 digests an hour in the Organization, counted from the
+	// audit log as the rate limit is. Null for everyone else.
+	SendsToRecipientsLeft *int `json:"sendsToRecipientsLeft"`
 
 	// Time A time of day, as 24-hour HH:MM.
 	//
