@@ -16,8 +16,9 @@ const (
 	// settings; from is null when they had never opted in.
 	OrganizationDigestChanged Action = "organization_digest.changed"
 	// TeamDigestSent is a Team owner, or an Organization admin, sending
-	// the Team's Team digest on demand. details.to is "recipients",
-	// everyone who receives it, or "self", the sender alone;
+	// the Team's Team digest on demand, or a Team member sending it to
+	// themselves. details.to is "recipients", everyone who receives it, or
+	// "self", the sender alone;
 	// details.recipients is how many Team members that is (1 for self),
 	// and details.extraAddresses how many of the Team's extra addresses,
 	// which only its Team owners and Organization admins see
