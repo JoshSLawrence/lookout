@@ -174,7 +174,7 @@ The email domains an Organization's Extra addresses may be in, matched exactly a
 _Avoid_: Allowlist, whitelist
 
 **Notification contact**:
-An optional address an Organization admin sets, such as a shared admin mailbox, for whoever reads an Extra address's email to write to about stopping it.
+An optional address an Organization admin sets, such as a shared admin mailbox, for whoever reads an Extra address's email to write to about stopping it. While it's set, an Extra address's email names it in its footer and has a `List-Unsubscribe` header that drafts that request to it; a person still has to act on it.
 _Avoid_: Unsubscribe address, support address
 
 **Subscription**:
@@ -185,7 +185,7 @@ _Avoid_: Watch, follow, alert rule, Team Subscription
 An Account that has a Subscription. Every person receives a given notification event at most once, however many Subscriptions or Team memberships match it.
 
 **Opt-out**:
-A Team member's choice not to receive one group of a Team's email: its Team digest, its Routine updates or its Needs attention emails. It covers every way the Team reaches them, never their own Subscriptions, and ends when they leave the Team. A Team owner can't opt out of Needs attention.
+A Team member's choice not to receive one group of a Team's email: its Team digest, its Routine updates or its Needs attention emails. It covers every way the Team reaches them, never their own Subscriptions, and ends when they leave the Team. A Team owner can't opt out of Needs attention. The member sets it on their Notifications page, or from the link in the footer of the Team's email, which signs them in and asks them to confirm.
 _Avoid_: Mute, unsubscribe, snooze
 
 **Digest**:
