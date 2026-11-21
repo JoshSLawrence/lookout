@@ -19,10 +19,15 @@
 //     Organization's lock.
 //   - An address is one bare email address, of at most 254 characters,
 //     stored as typed and compared ignoring case, at most once on a Team.
-//   - Its part before the @ is printable ASCII, so no zero-width or
-//     right-to-left character can make it read as another address.
-//   - It's in the domain of the Mail connection's sender mailbox, the only
-//     domain allowed, which package notify checks again when it sends.
+//   - It's printable ASCII, so no zero-width or right-to-left character
+//     can make it read as another address, and its domain is matched as
+//     it's delivered: Unicode case-folding and IDNA disagree on letters
+//     such as İ, so fabrİkam.example would pass as fabrikam.example and
+//     deliver elsewhere. A domain in another script is in its ASCII form,
+//     xn--….
+//   - It's in one of the Organization's Allowed domains
+//     (notify.AllowedDomains), which package notify checks again when it
+//     sends, and which Organization admins choose (settings.go).
 //   - It isn't an Organization member's email or UPN, ignoring a +tag:
 //     anyone who can sign in joins the Team, or sets up their own
 //     Subscription, and controls their own email. One whose owner joins
@@ -76,8 +81,11 @@ const (
 )
 
 // additionActions are the audit actions AdditionsPerWindow counts: an
-// Account's additions to Teams and to the Organization digest, together.
-var additionActions = []string{string(audit.TeamExtraAddressAdded), string(audit.OrganizationDigestExtraAddressAdded)}
+// Account's additions to Teams, to the Organization digest and to Rotation
+// bindings, together.
+var additionActions = []string{
+	string(audit.TeamExtraAddressAdded), string(audit.OrganizationDigestExtraAddressAdded), string(audit.BindingExtraAddressAdded),
+}
 
 // Errors.
 var (
@@ -86,14 +94,18 @@ var (
 	ErrInvalidAddress = errors.New("not one email address")
 	// ErrUnprintableAddress means the part before the @ has a character
 	// other than printable ASCII, such as a zero-width space or a
-	// right-to-left mark, which could make it read as another address.
+	// right-to-left mark, which could make it read as another address, or
+	// that it has no @ but another character, such as a full-width ＠.
 	ErrUnprintableAddress = errors.New("not printable ASCII before the @")
+	// ErrNonASCIIDomain means the part after the @ has a character other
+	// than printable ASCII: its ASCII form, xn--…, will do.
+	ErrNonASCIIDomain = errors.New("the domain isn't in ASCII")
 	// ErrLimitReached means the Team has MaxPerTeam extra addresses, or
 	// the Organization digest MaxPerOrganizationDigest.
 	ErrLimitReached = errors.New("as many extra addresses as there may be")
-	// ErrNoMailConnection means the Organization has no Mail connection,
-	// so no domain is allowed for extra addresses yet.
-	ErrNoMailConnection = errors.New("the Organization has no Mail connection")
+	// ErrNoAllowedDomains means the Organization has no Allowed domains
+	// yet, and doesn't allow any domain, so no extra address may be added.
+	ErrNoAllowedDomains = errors.New("the Organization has no Allowed domains")
 	// ErrNotFound means the Team has no such extra address.
 	ErrNotFound = errors.New("no such extra address")
 )
@@ -114,12 +126,12 @@ func (e *OrganizationMemberError) Error() string {
 	return e.Address + " is an Organization member's address"
 }
 
-// DomainNotAllowedError means the address isn't in Allowed, the domain of
-// the Mail connection's sender mailbox.
-type DomainNotAllowedError struct{ Domain, Allowed string }
+// DomainNotAllowedError means the address's domain, Domain, isn't one of
+// the Organization's Allowed domains.
+type DomainNotAllowedError struct{ Domain string }
 
 func (e *DomainNotAllowedError) Error() string {
-	return fmt.Sprintf("%s isn't an allowed domain: extra addresses must be at %s", e.Domain, e.Allowed)
+	return e.Domain + " isn't one of the Organization's Allowed domains"
 }
 
 // RateLimitedError means the Account has added AdditionsPerWindow extra
@@ -138,9 +150,8 @@ type Blocked string
 const (
 	// BlockedNone is an address that gets what its switches say.
 	BlockedNone Blocked = ""
-	// BlockedDomain is an address outside the domain of the Mail
-	// connection's sender mailbox, or any address while the Organization
-	// has no Mail connection.
+	// BlockedDomain is an address outside the Organization's Allowed
+	// domains.
 	BlockedDomain Blocked = "domain"
 	// BlockedMember is an address that is now one of the Team's members'
 	// email or UPN: the member's own choices apply.
@@ -171,10 +182,8 @@ type Address struct {
 // admins see them.
 type Team struct {
 	Addresses []Address
-	// Domain is the only domain they may be in, the Mail connection's
-	// sender mailbox's, or "" while the Organization has no Mail
-	// connection.
-	Domain string
+	// Allowed are the domains they may be in.
+	Allowed notify.AllowedDomains
 }
 
 // Service reads and changes Teams' extra addresses for the HTTP API.
@@ -206,7 +215,7 @@ func (s *Service) List(ctx context.Context, m tenancy.Membership, teamID uuid.UU
 	if !m.IsAdmin() && (team.MyRole == nil || tenancy.TeamRole(*team.MyRole) != tenancy.TeamRoleOwner) {
 		return Team{}, tenancy.ErrForbidden
 	}
-	domain, err := allowedDomain(ctx, s.q, m.OrgID)
+	allowed, err := notify.ReadAllowedDomains(ctx, s.q, m.OrgID)
 	if err != nil {
 		return Team{}, err
 	}
@@ -214,7 +223,7 @@ func (s *Service) List(ctx context.Context, m tenancy.Membership, teamID uuid.UU
 	if err != nil {
 		return Team{}, fmt.Errorf("list the Team's extra addresses: %w", err)
 	}
-	out := Team{Addresses: make([]Address, len(rows)), Domain: domain}
+	out := Team{Addresses: make([]Address, len(rows)), Allowed: allowed}
 	for i, r := range rows {
 		a := Address{
 			ID: r.ID, Address: r.Address, AddedAt: r.CreatedAt,
@@ -230,7 +239,7 @@ func (s *Service) List(ctx context.Context, m tenancy.Membership, teamID uuid.UU
 		switch {
 		case r.IsTeamMember:
 			a.Blocked = BlockedMember
-		case domain == "" || notify.AddressDomain(r.Address) != domain:
+		case !allowed.Allows(r.Address):
 			a.Blocked = BlockedDomain
 		}
 		out.Addresses[i] = a
@@ -238,31 +247,26 @@ func (s *Service) List(ctx context.Context, m tenancy.Membership, teamID uuid.UU
 	return out, nil
 }
 
-// allowedDomain is the domain of the Organization's Mail connection's
-// sender mailbox, or "" if it has none.
-func allowedDomain(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (string, error) {
-	sender, err := q.GetMailConnectionSender(ctx, orgID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("read the Mail connection's sender mailbox: %w", err)
-	}
-	return notify.AddressDomain(sender), nil
-}
-
 // Clean checks that raw is one bare email address of at most
-// MaxAddressLength characters, whose part before the @ is printable ASCII,
-// and returns it trimmed.
+// MaxAddressLength characters, all printable ASCII, and returns it
+// trimmed. It fails with ErrNonASCIIDomain for a domain that isn't in
+// ASCII, ErrUnprintableAddress for anything else that isn't, and
+// ErrInvalidAddress for what isn't one address.
 func Clean(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	at := strings.LastIndex(s, "@")
+	switch {
+	case at < 0 && !notify.PrintableASCII(s):
+		return "", ErrUnprintableAddress
+	case at >= 0 && !notify.PrintableASCII(s[at+1:]):
+		return "", ErrNonASCIIDomain
+	}
 	a, err := mail.ParseAddress(raw)
 	if err != nil || utf8.RuneCountInString(a) > MaxAddressLength || !strings.Contains(a, "@") {
 		return "", ErrInvalidAddress
 	}
-	for _, r := range a[:strings.LastIndex(a, "@")] {
-		if r < '!' || r > '~' {
-			return "", ErrUnprintableAddress
-		}
+	if !notify.PrintableASCII(a) {
+		return "", ErrUnprintableAddress
 	}
 	return a, nil
 }
@@ -280,7 +284,7 @@ type Added struct {
 // Organization admins may (tenancy.ErrForbidden). It fails, changing
 // nothing, with ErrInvalidAddress or ErrUnprintableAddress,
 // *RateLimitedError, *AlreadyListedError, ErrLimitReached,
-// ErrNoMailConnection or *DomainNotAllowedError, or
+// ErrNoAllowedDomains or *DomainNotAllowedError, or
 // *OrganizationMemberError, in that order: the domain first, so the
 // member check can't tell anyone whether an address outside the domain is
 // a member's. A member's address matches ignoring a +tag: dana+x@ is
@@ -409,6 +413,7 @@ func describeSchedule(cadence string, minute int, weekday time.Weekday, tz, off 
 func checkAdditions(ctx context.Context, q *dbq.Queries, m tenancy.Membership) error {
 	recent, err := q.GetRecentExtraAddressAdditions(ctx, dbq.GetRecentExtraAddressAdditionsParams{
 		OrganizationID: m.OrgID, AccountID: m.AccountID, Actions: additionActions, WindowSecs: int32(AdditionWindow / time.Second),
+		Slots: 1, Allowed: AdditionsPerWindow,
 	})
 	if err != nil {
 		return fmt.Errorf("count the extra addresses you added recently: %w", err)
@@ -419,22 +424,22 @@ func checkAdditions(ctx context.Context, q *dbq.Queries, m tenancy.Membership) e
 	return nil
 }
 
-// checkDomainAndMember fails with ErrNoMailConnection or
-// *DomainNotAllowedError unless address is in the domain of the
-// Organization's Mail connection's sender mailbox, and then with
-// *OrganizationMemberError if it, as key compares it, is an Organization
-// member's, ignoring a +tag. The domain comes first, so the member check
-// can't tell anyone whether an address outside the domain is a member's.
+// checkDomainAndMember fails with ErrNoAllowedDomains or
+// *DomainNotAllowedError unless address is in one of the Organization's
+// Allowed domains, and then with *OrganizationMemberError if it, as key
+// compares it, is an Organization member's, ignoring a +tag. The domain
+// comes first, so the member check can't tell anyone whether an address
+// outside the domains is a member's.
 func checkDomainAndMember(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, address, key string) error {
-	domain, err := allowedDomain(ctx, q, orgID)
+	allowed, err := notify.ReadAllowedDomains(ctx, q, orgID)
 	if err != nil {
 		return err
 	}
-	if domain == "" {
-		return ErrNoMailConnection
+	if allowed.None() {
+		return ErrNoAllowedDomains
 	}
-	if d := notify.AddressDomain(address); d != domain {
-		return &DomainNotAllowedError{Domain: d, Allowed: domain}
+	if !allowed.Allows(address) {
+		return &DomainNotAllowedError{Domain: notify.AddressDomain(address)}
 	}
 	member, err := q.IsOrganizationMemberAddress(ctx, dbq.IsOrganizationMemberAddressParams{OrganizationID: orgID, AddressKey: key})
 	if err != nil {

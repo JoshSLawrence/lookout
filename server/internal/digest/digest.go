@@ -363,8 +363,8 @@ type OrganizationDigest struct {
 	// members who opted in, and ExtraAddresses. It's nil for anyone else.
 	Recipients *int
 	// ExtraAddresses, for an Organization admin only, is how many of its
-	// extra addresses get it: those in the Mail connection's sender
-	// domain, while their schedule is on.
+	// extra addresses get it: those in the Organization's Allowed
+	// domains, while their schedule is on.
 	ExtraAddresses *int
 }
 

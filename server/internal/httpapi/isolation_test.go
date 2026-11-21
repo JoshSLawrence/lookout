@@ -409,6 +409,13 @@ var isolationEndpoints = []isolationEndpoint{
 	// Organization's, adding one to it, or reaching its address through
 	// your own Organization.
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/organization-digest/extra", nil),
+	// The Allowed domains and the Notification contact: reading another
+	// Organization's, or opening it to any domain.
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/extra-address-settings", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/extra-address-settings", func(*orgFixture) any {
+		contact := "attacker@contoso.example"
+		return api.SetExtraAddressSettingsRequest{AnyDomain: true, Domains: []string{"attacker.example"}, NotificationContact: &contact}
+	}),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/organization-digest/extra/schedule", func(*orgFixture) any {
 		return api.SetTeamDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday}
 	}),

@@ -181,7 +181,7 @@ After 5 failures in a row, at the first failure once the current client
 secret expires within 3 days, or at once when the tag check refuses a
 rotation, the binding is **failing**: its page shows
 the last error and what to fix, and Rotation failed is emailed to the Team,
-the binding's extra recipients and every Organization admin. A failing
+the binding's extra addresses and every Organization admin. A failing
 binding is tried once an hour, a single attempt each time, or when someone
 forces a rotation. The current client secret stays valid meanwhile. Once
 it's fixed, force a rotation from the app registration's page.

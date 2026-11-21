@@ -166,8 +166,16 @@ Something that happens to a client secret that people can be emailed about: **He
 Someone the owning Team's email goes to: every Team member who hasn't opted out, plus the Team's Extra addresses that get it.
 
 **Extra address**:
-An email address added so that a mailbox with no Account, such as a distribution list or a shared mailbox, gets email. A Team owner or Organization admin adds one to a Team, choosing which of its Team digest, Routine updates and Needs attention emails it gets (a new one gets only the Team digest), or to one Rotation binding, which gets that binding's events. An Organization admin adds one to the Organization digest, choosing the Member or the Admin version, on one schedule all of them share. A Team's or the Organization digest's Extra address can't be an Organization member's email or UPN, ignoring a +tag, when it's added, and must be in the domain of the Mail connection's sender mailbox; only the Team's Team owners and Organization admins see a Team's, and only Organization admins the Organization digest's. A Rotation binding's Extra addresses aren't checked either way yet: a Team member's Opt-out still stops their own address on one.
+An email address added so that a mailbox with no Account, such as a distribution list or a shared mailbox, gets email. A Team owner or Organization admin adds one to a Team, choosing which of its Team digest, Routine updates and Needs attention emails it gets (a new one gets only the Team digest), or to one Rotation binding, which gets that binding's events. An Organization admin adds one to the Organization digest, choosing the Member or the Admin version, on one schedule all of them share. Wherever it's added, an Extra address can't be an Organization member's email or UPN, ignoring a +tag, when it's added, and must be in one of the Organization's Allowed domains, when it's added and each time Lookout sends to it: one outside them stays listed, marked Blocked, and gets nothing. Only the Team's Team owners and Organization admins see a Team's, and only Organization admins the Organization digest's. A Team member's Opt-out still stops their own address on a Rotation binding saved before members' addresses were refused.
 _Avoid_: Extra recipient, CC, external recipient, guest
+
+**Allowed domains**:
+The email domains an Organization's Extra addresses may be in, matched exactly against the part of an address after its @, ignoring case: a subdomain is a domain of its own. They're in ASCII: a domain in another script is given in its ASCII form, xn--…. They start as the domain of the Mail connection's sender mailbox, and Organization admins change them under Administration › Email, adding domains, some of which Lookout suggests from the members' own, or allowing any domain.
+_Avoid_: Allowlist, whitelist
+
+**Notification contact**:
+An optional address an Organization admin sets, such as a shared admin mailbox, for whoever reads an Extra address's email to write to about stopping it.
+_Avoid_: Unsubscribe address, support address
 
 **Subscription**:
 A saved rule that belongs to an Account and chooses notification events by Entra tenant, Team, app registration, client secret and whether something is managed. Lookout matches it against each event when the event happens, and it decides which events its owner receives but never when they happen. Teams have no Subscriptions: a Team takes on app registrations by claiming them, and anyone who wants other email sets up their own Subscription.

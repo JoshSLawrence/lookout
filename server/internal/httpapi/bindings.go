@@ -43,6 +43,9 @@ func (s *Server) CreateRotationBinding(ctx context.Context, req api.CreateRotati
 	if v, ok := errors.AsType[rotationpolicy.Violations](err); ok {
 		return api.CreateRotationBinding422JSONResponse{ValidationFailedJSONResponse: validationFailed("invalid_rotation_binding", v)}, nil
 	}
+	if isExtraAddressError(err) {
+		return extraAddressFailure(err, m, appRegistrationNotFound)
+	}
 	if err != nil {
 		return bindingFailure(err, appRegistrationNotFound)
 	}
@@ -64,6 +67,9 @@ func (s *Server) UpdateRotationBinding(ctx context.Context, req api.UpdateRotati
 		settingsFromJSON(b.VaultUri, b.KeyVaultSecretName, b.Overrides, b.ExtraRecipients, b.OverwriteExisting))
 	if v, ok := errors.AsType[rotationpolicy.Violations](err); ok {
 		return api.UpdateRotationBinding422JSONResponse{ValidationFailedJSONResponse: validationFailed("invalid_rotation_binding", v)}, nil
+	}
+	if isExtraAddressError(err) {
+		return extraAddressFailure(err, m, appRegistrationNotFound)
 	}
 	if err != nil {
 		return bindingFailure(err, appRegistrationNotFound)
@@ -158,6 +164,9 @@ func (s *Server) SetAppRegistrationDefault(ctx context.Context, req api.SetAppRe
 	if v, ok := errors.AsType[rotationpolicy.Violations](err); ok {
 		return api.SetAppRegistrationDefault422JSONResponse{ValidationFailedJSONResponse: validationFailed("invalid_app_registration_default", v)}, nil
 	}
+	if isExtraAddressError(err) {
+		return extraAddressFailure(err, m, appRegistrationNotFound)
+	}
 	if err != nil {
 		return bindingFailure(err, appRegistrationNotFound)
 	}
@@ -251,6 +260,10 @@ func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note
 	if out.ExtraRecipients == nil {
 		out.ExtraRecipients = []string{}
 	}
+	out.BlockedExtraRecipients = b.BlockedRecipients
+	if out.BlockedExtraRecipients == nil {
+		out.BlockedExtraRecipients = []string{}
+	}
 	if b.VaultVerifiedAt == nil {
 		w := unverifiedWarning
 		out.Warning = &w
@@ -325,7 +338,7 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 			message: "The Key Vault secret name can't be used: Key Vault allows 1 to 127 letters, digits and hyphens. Change the name, such as contoso-payroll-api-client-secret."}, nil
 	case errors.Is(err, bindings.ErrInvalidExtraRecipients):
 		return apiError{status: http.StatusBadRequest, code: "invalid_extra_recipients", message: fmt.Sprintf(
-			"The extra recipients can't be saved: %v. Enter one email address per recipient.", err)}, nil
+			"The extra addresses can't be saved: %v. Enter one email address for each.", err)}, nil
 	case errors.Is(err, bindings.ErrInvalidNote):
 		return badRequest(fmt.Sprintf("The Note can't be saved: %v. Notes are Markdown of up to %d characters.", err, notes.MaxLength)), nil
 	case errors.Is(err, tenancy.ErrForbidden):

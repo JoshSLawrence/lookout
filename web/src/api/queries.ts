@@ -14,6 +14,7 @@ import {
   type DigestAudience,
   type Note,
   type SetAppRegistrationDefaultRequest,
+  type SetExtraAddressSettingsRequest,
   type SetOrganizationDigestRequest,
   type SetTeamDigestRequest,
   type UpdateRotationBindingRequest,
@@ -1551,6 +1552,41 @@ export async function removeOrganizationDigestExtraAddress(orgSlug: string, addr
     "Removing the address",
     await api.DELETE("/api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}", {
       params: { path: { orgSlug, addressId } },
+    }),
+  );
+}
+
+/**
+ * The Organization's Allowed domains and Notification contact, with the
+ * domains its members use. Organization admins only.
+ */
+export const extraAddressSettingsQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "extra-address-settings"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the allowed domains",
+        await api.GET("/api/v1/orgs/{orgSlug}/extra-address-settings", {
+          params: { path: { orgSlug } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+/**
+ * Saves the Organization's Allowed domains and Notification contact, or,
+ * with dryRun, saves nothing and says how many extra addresses the change
+ * would block.
+ */
+export async function setExtraAddressSettings(
+  orgSlug: string,
+  body: SetExtraAddressSettingsRequest,
+) {
+  return unwrap(
+    body.dryRun ? "Checking what the change blocks" : "Saving the allowed domains",
+    await api.PUT("/api/v1/orgs/{orgSlug}/extra-address-settings", {
+      params: { path: { orgSlug } },
+      body,
     }),
   );
 }

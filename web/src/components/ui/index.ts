@@ -3,6 +3,7 @@
 export { Avatar } from "./Avatar";
 export { ActionGroup, Button, type ButtonProps } from "./Button";
 export { Callout, ErrorAlert, Notice, type CalloutTone } from "./Callout";
+export { Chip, SuggestionChip } from "./Chip";
 export { Card } from "./Card";
 export { ConfirmDialog, Dialog, DialogClose, DialogFooter } from "./Dialog";
 export {

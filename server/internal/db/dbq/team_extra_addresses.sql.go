@@ -87,7 +87,7 @@ SELECT sender_mailbox FROM mail_connections WHERE organization_id = $1
 `
 
 // The sender mailbox of the Organization's Mail connection, whose domain
-// is the only one its extra addresses may be in.
+// the Allowed domains suggest, and start with.
 func (q *Queries) GetMailConnectionSender(ctx context.Context, organizationID uuid.UUID) (string, error) {
 	row := q.db.QueryRow(ctx, getMailConnectionSender, organizationID)
 	var sender_mailbox string
@@ -98,17 +98,21 @@ func (q *Queries) GetMailConnectionSender(ctx context.Context, organizationID uu
 const getRecentExtraAddressAdditions = `-- name: GetRecentExtraAddressAdditions :one
 WITH mine AS (
     SELECT e.created_at FROM audit_entries e
-    WHERE e.organization_id = $2::uuid AND e.action = ANY($3::text[])
-      AND e.actor_account_id = $4::uuid
-      AND e.created_at > now() - make_interval(secs => $1::integer)
+    WHERE e.organization_id = $4::uuid AND e.action = ANY($5::text[])
+      AND e.actor_account_id = $6::uuid
+      AND e.created_at > now() - make_interval(secs => $3::integer)
 )
 SELECT
     (SELECT count(*) FROM mine)::integer AS added,
-    greatest(ceil(extract(epoch FROM coalesce((SELECT min(created_at) FROM mine), now())
-        + make_interval(secs => $1::integer) - now())), 1)::integer AS retry_after_seconds
+    greatest(ceil(extract(epoch FROM coalesce(
+        (SELECT created_at FROM mine ORDER BY created_at
+            OFFSET greatest((SELECT count(*) FROM mine) + $1::bigint - $2::bigint - 1, 0) LIMIT 1),
+        now()) + make_interval(secs => $3::integer) - now())), 1)::integer AS retry_after_seconds
 `
 
 type GetRecentExtraAddressAdditionsParams struct {
+	Slots          int64
+	Allowed        int64
 	WindowSecs     int32
 	OrganizationID uuid.UUID
 	Actions        []string
@@ -122,11 +126,15 @@ type GetRecentExtraAddressAdditionsRow struct {
 
 // How many extra addresses the Account added in the Organization in the
 // last window_secs seconds, as the audit log records them (actions), and
-// how many whole seconds until the oldest of them leaves the window. The
+// how many whole seconds until enough of them leave the window for it to
+// add slots more within allowed: until the (added + slots - allowed)th
+// oldest leaves, or the whole window if there aren't that many. The
 // caller holds the Organization's lock, so the count holds until it
 // records its own.
 func (q *Queries) GetRecentExtraAddressAdditions(ctx context.Context, arg GetRecentExtraAddressAdditionsParams) (GetRecentExtraAddressAdditionsRow, error) {
 	row := q.db.QueryRow(ctx, getRecentExtraAddressAdditions,
+		arg.Slots,
+		arg.Allowed,
 		arg.WindowSecs,
 		arg.OrganizationID,
 		arg.Actions,

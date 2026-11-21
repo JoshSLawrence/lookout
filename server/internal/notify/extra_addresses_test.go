@@ -25,10 +25,14 @@ func (e *env) extraAddress(team uuid.UUID, address string, digest, routine, atte
 	}
 }
 
-// setSender changes the Mail connection's sender mailbox.
-func (e *env) setSender(sender string) {
+// setAllowed sets every Organization's Allowed domains.
+func (e *env) setAllowed(anyDomain bool, domains ...string) {
 	e.t.Helper()
-	if _, err := e.pool.Exec(e.t.Context(), `UPDATE mail_connections SET sender_mailbox = $1`, sender); err != nil {
+	if domains == nil {
+		domains = []string{}
+	}
+	if _, err := e.pool.Exec(e.t.Context(), `UPDATE organizations SET extra_address_any_domain = $1, extra_address_domains = $2`,
+		anyDomain, domains); err != nil {
 		e.t.Fatal(err)
 	}
 }
@@ -98,10 +102,12 @@ func TestTeamExtraAddressGroups(t *testing.T) {
 }
 
 // TestTeamExtraAddressDomainAtSend: Lookout checks an extra address's
-// domain again as it sends: one outside the Mail connection's sender
-// domain, ignoring case, gets nothing, the first notice included; a new
-// sender mailbox moves which addresses get the email at once; and with no
-// Mail connection none does. Other paths aren't affected.
+// domain again as it sends, against the Allowed domains, which start as
+// the Mail connection's sender domain: one outside them, ignoring case,
+// gets nothing, the first notice included, and a subdomain is a domain of
+// its own; a change to them moves which addresses get the email at once;
+// Any domain lets every one through; and with none, none does. Other paths
+// aren't affected.
 func TestTeamExtraAddressDomainAtSend(t *testing.T) {
 	e := newEnv(t)
 	e.setMailConnection()
@@ -126,23 +132,83 @@ func TestTeamExtraAddressDomainAtSend(t *testing.T) {
 		Data: notify.ExtraAddressAddedData{OrganizationName: "Contoso", TeamName: name, Address: "ops@fabrikam.example", Digest: true}}
 
 	if got, want := deliver(digest), []string{"blake@contoso.example", "it@contoso.example"}; !slices.Equal(got, want) {
-		t.Errorf("sending as lookout@contoso.example: %v, want %v", got, want)
+		t.Errorf("allowing contoso.example, the sender's: %v, want %v", got, want)
 	}
 	if got := deliver(notice); len(got) != 0 {
-		t.Errorf("the first notice outside the domain went to %v", got)
+		t.Errorf("the first notice outside the Allowed domains went to %v", got)
 	}
-	e.setSender("Lookout@Fabrikam.example")
-	if got, want := deliver(digest), []string{"blake@contoso.example", "ops@fabrikam.example"}; !slices.Equal(got, want) {
-		t.Errorf("sending as Lookout@Fabrikam.example: %v, want %v", got, want)
+	e.setAllowed(false, "fabrikam.example", "eu.contoso.example")
+	if got, want := deliver(digest), []string{"blake@contoso.example", "eu@eu.contoso.example", "ops@fabrikam.example"}; !slices.Equal(got, want) {
+		t.Errorf("allowing fabrikam.example and eu.contoso.example: %v, want %v", got, want)
 	}
 	if got, want := deliver(notice), []string{"ops@fabrikam.example"}; !slices.Equal(got, want) {
-		t.Errorf("the first notice inside the domain went to %v, want %v", got, want)
+		t.Errorf("the first notice inside the Allowed domains went to %v, want %v", got, want)
 	}
-	if _, err := e.pool.Exec(t.Context(), `DELETE FROM mail_connections`); err != nil {
-		t.Fatal(err)
+	e.setAllowed(true)
+	if got, want := deliver(digest), []string{"blake@contoso.example", "eu@eu.contoso.example", "it@contoso.example", "ops@fabrikam.example"}; !slices.Equal(got, want) {
+		t.Errorf("allowing any domain: %v, want %v", got, want)
 	}
+	e.setAllowed(false)
 	if got, want := deliver(digest), []string{"blake@contoso.example"}; !slices.Equal(got, want) {
-		t.Errorf("with no Mail connection: %v, want %v", got, want)
+		t.Errorf("with no Allowed domains: %v, want %v", got, want)
+	}
+}
+
+// TestBindingExtraAddressDomainAtSend: a Rotation binding's extra
+// addresses, and their first notices, are checked against the Allowed
+// domains as Lookout sends, as a Team's and the Organization digest's are,
+// before Dedupe: a blocked address that is also a Team member's still gets
+// the email as a Team member.
+func TestBindingExtraAddressDomainAtSend(t *testing.T) {
+	e := newEnv(t)
+	e.setMailConnection()
+	org := e.admin.OrgID
+	blake := e.account(org, "member", "blake@fabrikam.example", "")
+	payments := e.team(org, blake)
+	name := e.teamName(payments)
+	d := e.deliverer(notify.Resolvers(e.pool)...)
+	deliver := func(ev notify.Event) map[string]string {
+		t.Helper()
+		id := e.record(ev)
+		if err := d.Deliver(t.Context(), id, false); err != nil {
+			t.Fatal(err)
+		}
+		return e.reasons(id)
+	}
+	rotated := notify.Event{
+		Kind: notify.KindRotated, TeamMembersOf: &payments,
+		Addresses: []string{"vendor@contoso.example", "ops@fabrikam.example", "Blake@fabrikam.example"},
+		Data:      notify.RotatedData{OrganizationName: "Contoso", TeamName: name, AppRegistrationName: "Payroll API", NewKeyID: uuid.NewString()},
+	}
+	want := map[string]string{"vendor@contoso.example": "team_recipient/" + name, "blake@fabrikam.example": "team_member/" + name}
+	if got := deliver(rotated); !maps.Equal(got, want) {
+		t.Errorf("Rotated: %v, want %v", got, want)
+	}
+	orphan := notify.Event{
+		Kind: notify.KindOrphanReported, TeamMembersOf: &payments, Addresses: []string{"vendor@contoso.example", "ops@fabrikam.example"},
+		Data: notify.OrphanData{OrganizationName: "Contoso", TeamName: name, AppRegistrationName: "Payroll API", KeyID: uuid.NewString()},
+	}
+	want = map[string]string{"vendor@contoso.example": "team_recipient/" + name, "blake@fabrikam.example": "team_member/" + name}
+	if got := deliver(orphan); !maps.Equal(got, want) {
+		t.Errorf("an orphaned client secret reported: %v, want %v", got, want)
+	}
+	notice := func(address string) notify.Event {
+		return notify.Event{Kind: notify.KindExtraAddressAdded, Addresses: []string{address}, Data: notify.ExtraAddressAddedData{
+			List: notify.ExtraAddressListRotationBinding, OrganizationName: "Contoso", TeamName: name, Address: address,
+			AppRegistrationName: "Payroll API", KeyVaultSecretName: "payroll-client-secret",
+		}}
+	}
+	if got := deliver(notice("ops@fabrikam.example")); len(got) != 0 {
+		t.Errorf("the first notice outside the Allowed domains went to %v", got)
+	}
+	if got, want := deliver(notice("vendor@contoso.example")), map[string]string{"vendor@contoso.example": "team_recipient/" + name}; !maps.Equal(got, want) {
+		t.Errorf("the first notice inside them: %v, want %v", got, want)
+	}
+
+	e.setAllowed(false, "fabrikam.example")
+	want = map[string]string{"ops@fabrikam.example": "team_recipient/" + name, "blake@fabrikam.example": "team_recipient/" + name}
+	if got := deliver(rotated); !maps.Equal(got, want) {
+		t.Errorf("Rotated, allowing fabrikam.example: %v, want %v", got, want)
 	}
 }
 
@@ -210,7 +276,8 @@ func TestTeamExtraAddressDedupe(t *testing.T) {
 // TestTeamDigestCountsMatchDeliveries: the Team digest's count of who it
 // goes to, which Send now shows and checks, is who the Deliverer sends it
 // to: Team members who haven't turned it off, and extra addresses with it
-// on, in the sender's domain, that aren't a member's own.
+// on, in the Allowed domains, that aren't a member's own, whichever
+// domains those are: the sender's, another, any or none.
 func TestTeamDigestCountsMatchDeliveries(t *testing.T) {
 	e := newEnv(t)
 	e.setMailConnection()
@@ -229,23 +296,36 @@ func TestTeamDigestCountsMatchDeliveries(t *testing.T) {
 	e.extraAddress(payments, "dana@contoso.example", true, false, false)
 	e.extraAddress(payments, "Blake@Contoso.example", true, false, false)
 
-	n, err := dbq.New(e.pool).CountTeamDigestRecipients(t.Context(), dbq.CountTeamDigestRecipientsParams{OrganizationID: org, TeamID: payments})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n.Members != 2 || n.MembersReceiving != 1 || n.ExtraAddresses != 1 {
-		t.Errorf("counts: %+v, want 2 members, 1 receiving and 1 extra address", n)
-	}
 	d := e.deliverer(notify.Resolvers(e.pool)...)
-	id := e.record(notify.Event{Kind: notify.KindTeamDigest, TeamMembersOf: &payments, Data: teamData{"Contoso", name}})
-	if err := d.Deliver(t.Context(), id, false); err != nil {
-		t.Fatal(err)
-	}
-	got := e.recipients(id)
-	if want := []string{"blake@contoso.example", "it@contoso.example"}; !slices.Equal(got, want) {
-		t.Errorf("went to %v, want %v", got, want)
-	}
-	if int(n.MembersReceiving+n.ExtraAddresses) != len(got) {
-		t.Errorf("counted %d recipients, delivered to %d", n.MembersReceiving+n.ExtraAddresses, len(got))
+	for _, c := range []struct {
+		name      string
+		anyDomain bool
+		domains   []string
+		want      []string
+	}{
+		{"the sender's domain", false, []string{"contoso.example"}, []string{"blake@contoso.example", "it@contoso.example"}},
+		{"another domain", false, []string{"fabrikam.example"}, []string{"blake@contoso.example", "ops@fabrikam.example"}},
+		{"any domain", true, nil, []string{"blake@contoso.example", "it@contoso.example", "ops@fabrikam.example"}},
+		{"none", false, nil, []string{"blake@contoso.example"}},
+	} {
+		e.setAllowed(c.anyDomain, c.domains...)
+		n, err := dbq.New(e.pool).CountTeamDigestRecipients(t.Context(), dbq.CountTeamDigestRecipientsParams{OrganizationID: org, TeamID: payments})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n.Members != 2 || n.MembersReceiving != 1 || int(n.ExtraAddresses) != len(c.want)-1 {
+			t.Errorf("%s: counts %+v, want 2 members, 1 receiving and %d extra addresses", c.name, n, len(c.want)-1)
+		}
+		id := e.record(notify.Event{Kind: notify.KindTeamDigest, TeamMembersOf: &payments, Data: teamData{"Contoso", name}})
+		if err := d.Deliver(t.Context(), id, false); err != nil {
+			t.Fatal(err)
+		}
+		got := e.recipients(id)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: went to %v, want %v", c.name, got, c.want)
+		}
+		if int(n.MembersReceiving+n.ExtraAddresses) != len(got) {
+			t.Errorf("%s: counted %d recipients, delivered to %d", c.name, n.MembersReceiving+n.ExtraAddresses, len(got))
+		}
 	}
 }

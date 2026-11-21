@@ -299,7 +299,17 @@ func samples() []sample {
 		// names who sent it by role alone.
 		{"extra_address_added_organization_digest", KindExtraAddressAdded, extraAddressOrganizationDigest},
 		{"organization_digest_extra_address", KindOrganizationDigest, extraAddressDigest()},
+		// The first notice to an extra address a Team owner added to a
+		// Rotation binding.
+		{"extra_address_added_rotation_binding", KindExtraAddressAdded, extraAddressRotationBinding},
 	}
+}
+
+// extraAddressRotationBinding is the first notice to an extra address a
+// Team owner added to a Rotation binding.
+var extraAddressRotationBinding = ExtraAddressAddedData{
+	List: ExtraAddressListRotationBinding, OrganizationName: "Contoso", TeamName: "Payments", Address: "vendor-ops@contoso.example",
+	AppRegistrationName: "payroll-api", KeyVaultSecretName: "payroll-client-secret",
 }
 
 // extraAddressOrganizationDigest is the first notice to an extra address
@@ -384,6 +394,8 @@ var sampleReasons = map[string]Reason{
 	// The Organization digest's extra address.
 	"extra_address_added_organization_digest": {Kind: ReasonOrganizationDigestAddress},
 	"organization_digest_extra_address":       {Kind: ReasonOrganizationDigestAddress},
+	// A Rotation binding's extra address.
+	"extra_address_added_rotation_binding": {Kind: ReasonTeamRecipient, TeamName: "Payments"},
 }
 
 // sampleReason is why s went to sampleTo: sampleReasons', or the usual

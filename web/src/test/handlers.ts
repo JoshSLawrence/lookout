@@ -582,6 +582,55 @@ export const handlers = {
     onRequest?: (r: Request, params: Record<string, string>) => void,
   ) => json("get", "/api/v1/orgs/{orgSlug}/organization-digest/extra", 200, body, onRequest),
 
+  extraAddressSettings: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/extra-address-settings", "get", 200>,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/extra-address-settings", 200, body, onRequest),
+
+  /**
+   * Answers PUT extra-address-settings with what it was sent, blocking
+   * wouldBlock extra addresses, and passes each body to onBody.
+   */
+  setExtraAddressSettings: (
+    wouldBlock: number,
+    onBody?: (body: RequestBody<"/api/v1/orgs/{orgSlug}/extra-address-settings", "put">) => void,
+  ) =>
+    http.put(apiPath("/api/v1/orgs/{orgSlug}/extra-address-settings"), async ({ request }) => {
+      const body = (await request.json()) as RequestBody<
+        "/api/v1/orgs/{orgSlug}/extra-address-settings",
+        "put"
+      >;
+      onBody?.(body);
+      return HttpResponse.json({
+        anyDomain: body.anyDomain,
+        domains: body.domains,
+        notificationContact: body.notificationContact || null,
+        wouldBlock,
+        version: body.dryRun ? body.version : body.version + 1,
+      });
+    }),
+
+  /** Answers PUT extra-address-settings 409 settings_changed, passing each body to onBody. */
+  setExtraAddressSettingsChanged: (
+    onBody?: (body: RequestBody<"/api/v1/orgs/{orgSlug}/extra-address-settings", "put">) => void,
+  ) =>
+    http.put(apiPath("/api/v1/orgs/{orgSlug}/extra-address-settings"), async ({ request }) => {
+      onBody?.(
+        (await request.json()) as RequestBody<
+          "/api/v1/orgs/{orgSlug}/extra-address-settings",
+          "put"
+        >,
+      );
+      return HttpResponse.json(
+        {
+          code: "settings_changed",
+          message:
+            "Another Organization admin changed these settings. Reload to see their changes, then try again.",
+        },
+        { status: 409 },
+      );
+    }),
+
   setOrganizationDigestExtraSchedule: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/organization-digest/extra/schedule", "put", 200>,
     onRequest?: (r: Request, params: Record<string, string>) => void,
@@ -863,7 +912,7 @@ export const handlers = {
       onRequest,
     ),
 
-  createRotationBindingFails: (status: 502 | 409, code: string, message: string) =>
+  createRotationBindingFails: (status: 400 | 409 | 502, code: string, message: string) =>
     http.post(
       apiPath("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings"),
       () => HttpResponse.json({ code, message }, { status }),

@@ -55,6 +55,12 @@ const (
 	// the extra addresses share: details.from and details.to, each
 	// {cadence, minute, weekday}.
 	OrganizationDigestExtraScheduleChanged Action = "organization.digest_extra_schedule_changed"
+	// OrganizationExtraAddressSettingsChanged is an Organization admin
+	// changing the Organization's Allowed domains or its Notification
+	// contact: details.from and details.to, each {anyDomain, domains,
+	// notificationContact}, and details.blocked how many extra addresses
+	// the change stopped emailing.
+	OrganizationExtraAddressSettingsChanged Action = "organization.extra_address_settings_changed"
 )
 
 // Actions on Team members' choices about their Teams' email.

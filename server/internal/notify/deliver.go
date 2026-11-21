@@ -312,38 +312,43 @@ func (d *Deliverer) withoutOptOuts(ctx context.Context, ev dbq.NotificationEvent
 	return out, nil
 }
 
-// withinSenderDomain is rs without the extra addresses, a Team's
-// (ReasonTeamAddress) or the Organization digest's
-// (ReasonOrganizationDigestAddress), outside the domain of the Organization's Mail
-// connection's sender mailbox, the only domain they may be in, or without
-// every one of them if it has no Mail connection. Package extraaddress
-// refuses such an address when it's added; this checks again as Lookout
-// sends, so a new sender mailbox stops the email to addresses outside its
-// domain at once.
-func (d *Deliverer) withinSenderDomain(ctx context.Context, log *slog.Logger, ev dbq.NotificationEvent, rs []Recipient) ([]Recipient, error) {
-	isExtra := func(r Recipient) bool {
-		return r.Reason.Kind == ReasonTeamAddress || r.Reason.Kind == ReasonOrganizationDigestAddress
-	}
-	if !slices.ContainsFunc(rs, isExtra) {
+// withinAllowedDomains is rs without the extra addresses outside the
+// Organization's Allowed domains (AllowedDomains): a Rotation binding's
+// (ReasonTeamRecipient), a Team's (ReasonTeamAddress) and the Organization
+// digest's (ReasonOrganizationDigestAddress), first notices included.
+// Package extraaddress refuses such an address when it's added; this
+// checks again as Lookout sends, so removing a domain stops the email to
+// addresses in it at once. It runs before Dedupe, so a person a blocked
+// extra address names still gets the email by any other path, with that
+// path's reason.
+func (d *Deliverer) withinAllowedDomains(ctx context.Context, log *slog.Logger, ev dbq.NotificationEvent, rs []Recipient) ([]Recipient, error) {
+	if !slices.ContainsFunc(rs, isExtraAddress) {
 		return rs, nil
 	}
-	allowed := ""
-	sender, err := d.q.GetMailConnectionSender(ctx, ev.OrganizationID)
-	switch {
-	case err == nil:
-		allowed = AddressDomain(sender)
-	case !errors.Is(err, pgx.ErrNoRows):
-		return nil, fmt.Errorf("read the Mail connection's sender mailbox for notification event %s: %w", ev.ID, err)
+	allowed, err := ReadAllowedDomains(ctx, d.q, ev.OrganizationID)
+	if err != nil {
+		return nil, fmt.Errorf("notification event %s: %w", ev.ID, err)
 	}
 	out := make([]Recipient, 0, len(rs))
 	for _, r := range rs {
-		if isExtra(r) && (allowed == "" || AddressDomain(r.Address) != allowed) {
-			log.InfoContext(ctx, "not emailing an extra address outside the Mail connection's sender domain", "recipient", r.Address)
+		if isExtraAddress(r) && !allowed.Allows(r.Address) {
+			log.InfoContext(ctx, "not emailing an extra address outside the Organization's Allowed domains", "recipient", r.Address, "reason", r.Reason.Kind)
 			continue
 		}
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// isExtraAddress reports whether r is an extra address: one a Team owner
+// or an Organization admin added for a mailbox with no Account, which only
+// the Allowed domains let Lookout email.
+func isExtraAddress(r Recipient) bool {
+	switch r.Reason.Kind {
+	case ReasonTeamRecipient, ReasonTeamAddress, ReasonOrganizationDigestAddress:
+		return true
+	}
+	return false
 }
 
 // Deliverer delivers recorded events.
@@ -433,7 +438,7 @@ func (d *Deliverer) deliver(ctx context.Context, eventID uuid.UUID, final bool, 
 	if err != nil {
 		return err
 	}
-	all, err = d.withinSenderDomain(ctx, log, ev, all)
+	all, err = d.withinAllowedDomains(ctx, log, ev, all)
 	if err != nil {
 		return err
 	}

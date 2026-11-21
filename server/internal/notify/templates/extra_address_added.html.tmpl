@@ -1,5 +1,7 @@
 {{define "preheader"}}
 {{- if .OrganizationDigest}}An Organization admin of {{.OrganizationName}} added {{.Address}} to the Organization digest in Lookout.
+{{- else if and .RotationBinding .ByOrganizationAdmin}}An Organization admin of {{.OrganizationName}} added {{.Address}} to a Rotation binding of {{.AppRegistrationName}} in Lookout.
+{{- else if .RotationBinding}}A Team owner of the {{.TeamName}} Team added {{.Address}} to a Rotation binding of {{.AppRegistrationName}} in Lookout.
 {{- else if .ByOrganizationAdmin}}An Organization admin of {{.OrganizationName}} added {{.Address}} to the Team’s email in Lookout.
 {{- else}}A Team owner of the {{.TeamName}} Team added {{.Address}} to the Team’s email in Lookout.
 {{- end}}
@@ -15,6 +17,18 @@
   (row "Organization digest" "text" .DigestSchedule)
   (and (not .AdminVersion) (row "Version" "text" "The Member version: what an Organization member’s digest says"))
   (and .AdminVersion (row "Version" "text" "The Admin version: what an Organization member’s digest says, and problems with the Organization’s connections")))}}
+{{- else if .RotationBinding -}}
+{{template "eyebrow" (eyebrow (pill "info" "Extra address") (printf "%s Team" .TeamName))}}
+{{template "title" (printf "This address was added to a Rotation binding of %s" .AppRegistrationName)}}
+{{- if .ByOrganizationAdmin}}
+{{template "lede" (rich (printf "An Organization admin of %s added " .OrganizationName) (strong .Address) " to the Rotation binding " (strong .KeyVaultSecretName) " of " (strong .AppRegistrationName) (printf " in Lookout, which tracks and rotates %s’s app registration client secrets." .OrganizationName))}}
+{{- else}}
+{{template "lede" (rich "A Team owner of the " (strong .TeamName) (printf " Team at %s added " .OrganizationName) (strong .Address) " to the Rotation binding " (strong .KeyVaultSecretName) " of " (strong .AppRegistrationName) (printf " in Lookout, which tracks and rotates %s’s app registration client secrets." .OrganizationName))}}
+{{- end}}
+{{template "lede" "It will get this Rotation binding’s emails:"}}
+{{template "deftable" (deftable "What this address gets"
+  (row "Routine updates" "text" "Heads-up, Rotated, Deletion warning and Deleted, as Lookout rotates and cleans up its client secrets")
+  (row "Needs attention" "text" "Rotation failed, Broken binding, Deleted in Entra, and orphaned client secrets of the app registration"))}}
 {{- else -}}
 {{template "eyebrow" (eyebrow (pill "info" "Extra address") (printf "%s Team" .TeamName))}}
 {{template "title" (printf "This address was added to the %s Team’s email" .TeamName)}}

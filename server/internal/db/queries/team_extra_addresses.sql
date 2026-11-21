@@ -66,13 +66,15 @@ SELECT EXISTS (SELECT 1 FROM organization_members m JOIN accounts a ON a.id = m.
 
 -- name: GetMailConnectionSender :one
 -- The sender mailbox of the Organization's Mail connection, whose domain
--- is the only one its extra addresses may be in.
+-- the Allowed domains suggest, and start with.
 SELECT sender_mailbox FROM mail_connections WHERE organization_id = @organization_id;
 
 -- name: GetRecentExtraAddressAdditions :one
 -- How many extra addresses the Account added in the Organization in the
 -- last window_secs seconds, as the audit log records them (actions), and
--- how many whole seconds until the oldest of them leaves the window. The
+-- how many whole seconds until enough of them leave the window for it to
+-- add slots more within allowed: until the (added + slots - allowed)th
+-- oldest leaves, or the whole window if there aren't that many. The
 -- caller holds the Organization's lock, so the count holds until it
 -- records its own.
 WITH mine AS (
@@ -83,8 +85,10 @@ WITH mine AS (
 )
 SELECT
     (SELECT count(*) FROM mine)::integer AS added,
-    greatest(ceil(extract(epoch FROM coalesce((SELECT min(created_at) FROM mine), now())
-        + make_interval(secs => sqlc.arg(window_secs)::integer) - now())), 1)::integer AS retry_after_seconds;
+    greatest(ceil(extract(epoch FROM coalesce(
+        (SELECT created_at FROM mine ORDER BY created_at
+            OFFSET greatest((SELECT count(*) FROM mine) + sqlc.arg(slots)::bigint - sqlc.arg(allowed)::bigint - 1, 0) LIMIT 1),
+        now()) + make_interval(secs => sqlc.arg(window_secs)::integer) - now())), 1)::integer AS retry_after_seconds;
 
 -- name: CountRecentExtraAddressNotices :one
 -- How many first notices (extra_address_added) the Organization recorded

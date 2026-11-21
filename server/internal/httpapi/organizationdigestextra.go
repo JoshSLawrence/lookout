@@ -33,15 +33,13 @@ func (s *Server) GetOrganizationDigestExtra(ctx context.Context, _ api.GetOrgani
 		return organizationExtraFailure(err, m)
 	}
 	out := api.GetOrganizationDigestExtra200JSONResponse{
-		Schedule:  extraScheduleJSON(sched),
-		Addresses: make([]api.OrganizationDigestExtraAddress, len(x.Addresses)),
-		Limit:     extraaddress.MaxPerOrganizationDigest,
+		Schedule:       extraScheduleJSON(sched),
+		Addresses:      make([]api.OrganizationDigestExtraAddress, len(x.Addresses)),
+		Limit:          extraaddress.MaxPerOrganizationDigest,
+		AllowedDomains: allowedDomainsJSON(x.Allowed),
 	}
 	for i, a := range x.Addresses {
 		out.Addresses[i] = organizationExtraAddressJSON(a)
-	}
-	if x.Domain != "" {
-		out.Domain = &x.Domain
 	}
 	return out, nil
 }

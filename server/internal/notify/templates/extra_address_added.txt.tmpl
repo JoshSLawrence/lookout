@@ -1,4 +1,4 @@
-{{define "title"}}{{if .OrganizationDigest}}This address was added to {{.OrganizationName}}’s Organization digest{{else}}This address was added to the {{.TeamName}} Team’s email{{end}}{{end}}
+{{define "title"}}{{if .OrganizationDigest}}This address was added to {{.OrganizationName}}’s Organization digest{{else if .RotationBinding}}This address was added to a Rotation binding of {{.AppRegistrationName}}{{else}}This address was added to the {{.TeamName}} Team’s email{{end}}{{end}}
 
 {{- define "body" -}}
 {{if .OrganizationDigest -}}
@@ -10,6 +10,18 @@ It will get:
   (row "Organization digest" "text" .DigestSchedule)
   (and (not .AdminVersion) (row "Version" "text" "The Member version: what an Organization member’s digest says"))
   (and .AdminVersion (row "Version" "text" "The Admin version: what an Organization member’s digest says, and problems with the Organization’s connections"))}}
+{{- else if .RotationBinding -}}
+{{if .ByOrganizationAdmin -}}
+An Organization admin of {{.OrganizationName}} added {{.Address}} to the Rotation binding {{.KeyVaultSecretName}} of {{.AppRegistrationName}} in Lookout, which tracks and rotates {{.OrganizationName}}’s app registration client secrets.
+{{- else -}}
+A Team owner of the {{.TeamName}} Team at {{.OrganizationName}} added {{.Address}} to the Rotation binding {{.KeyVaultSecretName}} of {{.AppRegistrationName}} in Lookout, which tracks and rotates {{.OrganizationName}}’s app registration client secrets.
+{{- end}}
+
+It will get this Rotation binding’s emails:
+
+{{deflist
+  (row "Routine updates" "text" "Heads-up, Rotated, Deletion warning and Deleted, as Lookout rotates and cleans up its client secrets")
+  (row "Needs attention" "text" "Rotation failed, Broken binding, Deleted in Entra, and orphaned client secrets of the app registration")}}
 {{- else -}}
 {{if .ByOrganizationAdmin -}}
 An Organization admin of {{.OrganizationName}} added {{.Address}} to the {{.TeamName}} Team’s email in Lookout, which tracks and rotates {{.OrganizationName}}’s app registration client secrets.

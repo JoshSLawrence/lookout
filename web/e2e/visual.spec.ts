@@ -374,6 +374,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               },
               invalidReason: null,
               extraRecipients: [],
+              blockedExtraRecipients: [],
               state: "active",
               failingSince: null,
               brokenAt: null,

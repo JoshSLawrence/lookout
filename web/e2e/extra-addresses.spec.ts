@@ -86,7 +86,9 @@ test("a Team owner adds an extra address, which is told so and gets the Team dig
     const field = dialog.getByRole("textbox", { name: "Email address" });
     await field.fill(`ops-${org.suffix}@fabrikam.example`);
     await dialog.getByRole("button", { name: "Add address" }).click();
-    await expect(field).toHaveAccessibleDescription(/Use an address at contoso\.example/);
+    await expect(field).toHaveAccessibleDescription(
+      /fabrikam\.example isn’t an allowed domain\. Ask an Organization admin to add it under Administration › Email\./,
+    );
     // Avery is an Organization member: the server refuses her own address.
     await field.fill("avery@contoso.example");
     await dialog.getByRole("button", { name: "Add address" }).click();

@@ -122,7 +122,7 @@ func TestCreateBindingRotatesAtOnce(t *testing.T) {
 
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
 		VaultUri:        "HTTPS://Contoso-Payments.vault.azure.net",
-		ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example", "ONCALL@contoso.example", "blake@contoso.example"},
+		ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example", "ONCALL@contoso.example", "payroll-team@contoso.example"},
 		Note:            new("Payroll reads it from Key Vault."),
 	})
 	wantStatus(t, res, http.StatusCreated)
@@ -135,7 +135,7 @@ func TestCreateBindingRotatesAtOnce(t *testing.T) {
 		t.Errorf("a new binding isn't queued to rotate: %+v", b)
 	case b.CurrentClientSecret == nil || b.CurrentClientSecret.ClientSecretId == nil || *b.CurrentClientSecret.ClientSecretId != selected:
 		t.Errorf("current client secret before rotating = %+v, want the selected one", b.CurrentClientSecret)
-	case !slices.Equal(b.ExtraRecipients, []string{"oncall@contoso.example", "blake@contoso.example"}):
+	case !slices.Equal(b.ExtraRecipients, []string{"oncall@contoso.example", "payroll-team@contoso.example"}):
 		t.Errorf("extra recipients = %v", b.ExtraRecipients)
 	case b.Note.Body != "Payroll reads it from Key Vault." || b.Note.Version != 1:
 		t.Errorf("note = %+v", b.Note)
@@ -205,7 +205,7 @@ func TestCreateBindingRotatesAtOnce(t *testing.T) {
 	// Rotated goes to the Team's members, and the extra recipients, once
 	// each.
 	if got := h.mailTo("Rotated: Contoso HR Portal"); !slices.Equal(got, []string{
-		"blake@contoso.example", "dana@fabrikam.example", "oncall@contoso.example",
+		"blake@contoso.example", "dana@fabrikam.example", "oncall@contoso.example", "payroll-team@contoso.example",
 	}) {
 		t.Errorf("Rotated went to %v", got)
 	}

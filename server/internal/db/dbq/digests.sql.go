@@ -115,9 +115,10 @@ SELECT
           AND NOT EXISTS (SELECT 1 FROM team_email_opt_outs o
               WHERE o.team_id = m.team_id AND o.account_id = m.account_id AND o.email_group = 'digest'))::integer AS members_receiving,
     (SELECT count(*) FROM team_extra_addresses x
-        JOIN mail_connections c ON c.organization_id = x.organization_id
+        JOIN organizations o ON o.id = x.organization_id
         WHERE x.organization_id = $1 AND x.team_id = $2 AND x.receives_digest
-          AND substring(x.address_key FROM '[^@]*$') = lower(substring(btrim(c.sender_mailbox) FROM '[^@]*$'))
+          AND substring(x.address FROM '[^@]*$') ~ '^[!-~]+$'
+          AND (o.extra_address_any_domain OR substring(x.address_key FROM '[^@]*$') = ANY (o.extra_address_domains))
           AND NOT EXISTS (SELECT 1 FROM team_members m JOIN accounts a ON a.id = m.account_id
               WHERE m.team_id = x.team_id AND x.address_key IN (lower(btrim(a.email)), lower(btrim(a.upn)))))::integer AS extra_addresses
 `
@@ -137,10 +138,12 @@ type CountTeamDigestRecipientsRow struct {
 // members, its Team members with an address, as ListTeamMemberRecipients
 // resolves them; members_receiving, those of them who haven't opted out of
 // it (ListTeamEmailOptOuts); and extra_addresses, its extra addresses with
-// the Team digest on (ListTeamExtraAddressRecipients) in the domain of the
-// Organization's Mail connection's sender mailbox, which the Deliverer
-// also requires. An extra address that is a Team member's own isn't
-// counted again.
+// the Team digest on (ListTeamExtraAddressRecipients) in one of the
+// Organization's Allowed domains, exactly as notify.AllowedDomains matches
+// them as the Deliverer sends: the part of the address after its last @ is
+// printable ASCII, and, in address_key, one of extra_address_domains, or
+// any domain is allowed. An extra
+// address that is a Team member's own isn't counted again.
 func (q *Queries) CountTeamDigestRecipients(ctx context.Context, arg CountTeamDigestRecipientsParams) (CountTeamDigestRecipientsRow, error) {
 	row := q.db.QueryRow(ctx, countTeamDigestRecipients, arg.OrganizationID, arg.TeamID)
 	var i CountTeamDigestRecipientsRow

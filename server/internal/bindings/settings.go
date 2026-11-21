@@ -4,31 +4,28 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net/mail"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
 // Limits on what people enter.
 const (
-	// MaxExtraRecipients is how many extra recipients a binding or app
+	// MaxExtraRecipients is how many extra addresses a binding or app
 	// registration default may name.
-	MaxExtraRecipients = 20
-	// MaxAddressLength is the longest an extra recipient's address may be.
-	MaxAddressLength = 254
+	MaxExtraRecipients = extraaddress.MaxPerBinding
 )
 
 // Validation errors. Each is wrapped with what's wrong.
 var (
 	ErrInvalidVaultURI        = errors.New("invalid vault URI")
 	ErrInvalidSecretName      = errors.New("invalid Key Vault secret name")
-	ErrInvalidExtraRecipients = errors.New("invalid extra recipients")
+	ErrInvalidExtraRecipients = errors.New("invalid extra addresses")
 )
 
 // Settings are what a Team owner sets on a Rotation binding.
@@ -70,8 +67,11 @@ func (s Settings) clean(suffixes []string) (cleaned, error) {
 	return cleaned{vault: vault, name: name, overrides: s.Overrides, recipients: recipients, overwrite: s.OverwriteExisting}, nil
 }
 
-// cleanRecipients checks that each extra recipient is one email address,
-// trims them, and drops repeats, ignoring case.
+// cleanRecipients checks that each extra address is one bare email
+// address, as extraaddress.Clean checks a Team's, trims them, and drops
+// repeats, ignoring case. Whether each may be added, by its domain and
+// whose it is, is checked under the Organization's lock
+// (extraaddress.CheckBindingAdditions).
 func cleanRecipients(in []string) ([]string, error) {
 	out := []string{}
 	for _, raw := range in {
@@ -79,9 +79,16 @@ func cleanRecipients(in []string) ([]string, error) {
 		if a == "" {
 			continue
 		}
-		parsed, err := mail.ParseAddress(a)
-		if err != nil || parsed.Address != a || utf8.RuneCountInString(a) > MaxAddressLength || !strings.Contains(a, "@") {
-			return nil, fmt.Errorf("%w: %q isn't one email address, such as someone@contoso.example", ErrInvalidExtraRecipients, a)
+		_, err := extraaddress.Clean(a)
+		switch {
+		case errors.Is(err, extraaddress.ErrNonASCIIDomain):
+			return nil, fmt.Errorf("%w: %q's domain isn't in ASCII. Use the domain's ASCII form, such as xn--bcher-kva.example: Lookout takes only plain letters, digits, hyphens and dots after the @", ErrInvalidExtraRecipients, a)
+		case errors.Is(err, extraaddress.ErrUnprintableAddress):
+			return nil, fmt.Errorf("%w: %q has a character that isn't plain letters, digits or punctuation, "+
+				"such as a full-width @, a zero-width space or an accented letter, which can make it look like another address", ErrInvalidExtraRecipients, a)
+		case err != nil:
+			return nil, fmt.Errorf("%w: %q isn't one email address of at most %d characters, such as someone@contoso.example",
+				ErrInvalidExtraRecipients, a, extraaddress.MaxAddressLength)
 		}
 		if !slices.ContainsFunc(out, func(o string) bool { return strings.EqualFold(o, a) }) {
 			out = append(out, a)

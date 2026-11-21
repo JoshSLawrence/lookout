@@ -51,7 +51,7 @@ describe("checks", () => {
     }
   });
 
-  it("reads extra recipients one per line or separated by commas", () => {
+  it("reads extra addresses one per line or separated by commas", () => {
     const list = parseRecipients("a@contoso.example, b@contoso.example\nc@contoso.example");
     expect(list).toEqual(["a@contoso.example", "b@contoso.example", "c@contoso.example"]);
     expect(recipientsProblem(list)).toBeUndefined();

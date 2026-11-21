@@ -313,8 +313,9 @@ type OrphanData struct {
 // typed is the Team's and the Organization's names.
 type ExtraAddressAddedData struct {
 	// List is which extra addresses it joined: a Team's (empty, as every
-	// notice before the Organization digest had them) or the Organization
-	// digest's (ExtraAddressListOrganizationDigest).
+	// notice before the Organization digest had them), the Organization
+	// digest's (ExtraAddressListOrganizationDigest) or a Rotation
+	// binding's (ExtraAddressListRotationBinding).
 	List             string `json:"list,omitempty"`
 	OrganizationName string `json:"organizationName"`
 	// TeamName and TeamID are the Team's, for a Team's extra address, so
@@ -339,11 +340,20 @@ type ExtraAddressAddedData struct {
 	// Version is which Organization digest it gets: ExtraAddressMember or
 	// ExtraAddressAdmin. Empty for a Team's.
 	Version string `json:"version,omitempty"`
+	// AppRegistrationName and KeyVaultSecretName are the Rotation
+	// binding's, for a Rotation binding's extra address, which gets that
+	// binding's emails only. TeamName is then the Team that claims its app
+	// registration.
+	AppRegistrationName string `json:"appRegistrationName,omitempty"`
+	KeyVaultSecretName  string `json:"keyVaultSecretName,omitempty"`
 }
 
-// ExtraAddressListOrganizationDigest is ExtraAddressAddedData.List for the
-// Organization digest's extra addresses.
-const ExtraAddressListOrganizationDigest = "organization_digest"
+// ExtraAddressAddedData.List for the Organization digest's extra
+// addresses, and for a Rotation binding's.
+const (
+	ExtraAddressListOrganizationDigest = "organization_digest"
+	ExtraAddressListRotationBinding    = "rotation_binding"
+)
 
 // The versions of the Organization digest an extra address may get: what an
 // Organization member's says, or what an Organization admin's says, which
@@ -358,6 +368,12 @@ const (
 // digest's extra addresses, rather than a Team's.
 func (d ExtraAddressAddedData) OrganizationDigest() bool {
 	return d.List == ExtraAddressListOrganizationDigest
+}
+
+// RotationBinding reports whether the notice is for a Rotation binding's
+// extra addresses.
+func (d ExtraAddressAddedData) RotationBinding() bool {
+	return d.List == ExtraAddressListRotationBinding
 }
 
 // AdminVersion reports whether it gets the Organization digest's Admin

@@ -48,7 +48,7 @@ function extra(addresses: OrganizationDigestExtraAddress[]): OrganizationDigestE
     },
     addresses,
     limit: 20,
-    domain: "contoso.example",
+    allowedDomains: { anyDomain: false, domains: ["contoso.example"] },
   };
 }
 
@@ -103,7 +103,7 @@ describe("The Organization digest's extra addresses", () => {
     expect(within(row(identity.address)).getByRole("combobox")).toHaveValue("admin");
     expect(row(identity.address)).toHaveTextContent("Not emailed yet");
     expect(row(vendor.address)).toHaveTextContent(
-      "Blocked: domain not allowedGets nothing: extra addresses must be at contoso.example.",
+      "Blocked: domain not allowedGets nothing: its domain isn’t one of the allowed domains, which Organization admins choose under Administration › Email.",
     );
     expect(card).toHaveTextContent("3 of 20.");
     expect(card).toHaveTextContent("Next:");
@@ -136,7 +136,9 @@ describe("The Organization digest's extra addresses", () => {
     );
     await userEvent.click(within(dialog).getByRole("button", { name: "Add address" }));
     expect(
-      await within(dialog).findByText(/Use an address at contoso.example/),
+      await within(dialog).findByText(
+        /fabrikam\.example isn’t an allowed domain\. Ask an Organization admin to add it under Administration › Email\./,
+      ),
     ).toBeInTheDocument();
     expect(body).toBeUndefined();
 

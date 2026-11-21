@@ -152,6 +152,7 @@ var auditRules = map[string]auditRule{
 		audit.OrganizationDigestExtraAddressChanged),
 	"DELETE /api/v1/orgs/{orgSlug}/organization-digest/extra/addresses/{addressId}": writes(actsAsAdmin,
 		audit.OrganizationDigestExtraAddressRemoved),
+	"PUT /api/v1/orgs/{orgSlug}/extra-address-settings":              writes(actsAsAdmin, audit.OrganizationExtraAddressSettingsChanged),
 	"POST /api/v1/orgs/{orgSlug}/organization-digest/send (to self)": writes(actsAsMember, audit.OrganizationDigestSent),
 	// Only an Organization admin sends it to everyone who receives it.
 	"POST /api/v1/orgs/{orgSlug}/organization-digest/send (to its recipients)": writes(actsAsAdmin, audit.OrganizationDigestSent),
@@ -217,7 +218,9 @@ var auditRules = map[string]auditRule{
 // TestEveryWorkerChangeIsAudited and auditExtras check the ones marked
 // here; the rest name the test that asserts their entries.
 var auditedElsewhere = map[audit.Action]string{
-	audit.InvitationAccepted:            "auditExtras",
+	audit.InvitationAccepted: "auditExtras",
+	// The role matrix's bindings have no extra addresses.
+	audit.BindingExtraAddressAdded:      "TestBindingExtraAddressGuardrails",
 	audit.InvitationDeclined:            "auditExtras",
 	audit.MailConnectionCreated:         "auditExtras",
 	audit.BindingRotated:                "TestEveryWorkerChangeIsAudited",

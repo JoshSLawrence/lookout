@@ -1,0 +1,28 @@
+Lookout · Contoso
+
+This address was added to a Rotation binding of payroll-api
+===========================================================
+
+A Team owner of the Payments Team at Contoso added
+vendor-ops@contoso.example to the Rotation binding payroll-client-secret
+of payroll-api in Lookout, which tracks and rotates Contoso’s app
+registration client secrets.
+
+It will get this Rotation binding’s emails:
+
+  Routine updates  Heads-up, Rotated, Deletion warning and Deleted, as
+                   Lookout rotates and cleans up its client secrets
+  Needs attention  Rotation failed, Broken binding, Deleted in Entra,
+                   and orphaned client secrets of the app registration
+
+Nobody needs to do anything. Links in these emails open Lookout and need
+a sign-in.
+
+-- 
+Lookout sent this to vendor-ops@contoso.example through Contoso’s Mail
+connection because a Team owner of the Payments Team added this address
+to its Recipients. Ask a Team owner to change the Payments Team’s
+Recipients.
+Manage your notifications:
+https://lookout.contoso.example/account#notifications
+Open Lookout: https://lookout.contoso.example
