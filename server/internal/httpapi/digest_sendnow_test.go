@@ -543,3 +543,93 @@ func TestSendOrganizationDigestNowBuildsOncePerVersion(t *testing.T) {
 		}
 	}
 }
+
+// TestSendOrganizationDigestNowBuildsApart: two members of the same role
+// whose digests differ in one thing that decides what it says (its time
+// zone, period, next send time or cadence) each get a build of their own,
+// as due for them, never the other's.
+func TestSendOrganizationDigestNowBuildsApart(t *testing.T) {
+	// Wednesday 13 January 2027, 10:00 UTC: winter, so Europe/London is
+	// UTC+0, and 08:00 there is 08:00 UTC.
+	wed := time.Date(2027, 1, 13, 10, 0, 0, 0, time.UTC)
+	daily := func(at, tz string) api.SetOrganizationDigestRequest {
+		return api.SetOrganizationDigestRequest{Cadence: api.Daily, Time: at, Weekday: api.Monday, TimeZone: tz}
+	}
+	for _, tc := range []struct {
+		name        string
+		blake, dana api.SetOrganizationDigestRequest
+		// apart is how long after Blake Dana opts in.
+		apart time.Duration
+	}{
+		// The same moments, in another time zone.
+		{name: "time zone", blake: daily("08:00", "UTC"), dana: daily("08:00", "Europe/London")},
+		// Periods starting a minute apart.
+		{name: "period start", blake: daily("08:00", "UTC"), dana: daily("08:00", "UTC"), apart: time.Minute},
+		// Next due at another time.
+		{name: "next send time", blake: daily("08:00", "UTC"), dana: daily("09:00", "UTC")},
+		// Both next due on Thursday at 08:00, one daily, one weekly.
+		{
+			name: "cadence", blake: daily("08:00", "UTC"),
+			dana: api.SetOrganizationDigestRequest{Cadence: api.Weekly, Time: "08:00", Weekday: api.Thursday, TimeZone: "UTC"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sc := newDigestScene(t)
+			o, h := sc.bindingsOrg, sc.h
+			_, blakeAddr := h.accountOf(o.blake)
+			_, danaAddr := h.accountOf(o.dana)
+			// Blake and Dana are plain members; Avery, who sends it, doesn't
+			// receive it.
+			sc.clock.Set(wed)
+			want := map[string]api.OrganizationDigest{}
+			wantStatus(t, h.call(o.blake, http.MethodPut, organizationDigestPath, tc.blake), http.StatusOK)
+			sc.clock.Set(wed.Add(tc.apart))
+			wantStatus(t, h.call(o.dana, http.MethodPut, organizationDigestPath, tc.dana), http.StatusOK)
+			sc.clock.Set(wed.Add(5 * time.Minute))
+			want[blakeAddr] = decode[api.OrganizationDigest](t, h.call(o.blake, http.MethodGet, organizationDigestPath, nil))
+			want[danaAddr] = decode[api.OrganizationDigest](t, h.call(o.dana, http.MethodGet, organizationDigestPath, nil))
+			opted := map[string]time.Time{blakeAddr: wed, danaAddr: wed.Add(tc.apart)}
+
+			before := len(h.logs.String())
+			res := h.sendOrganizationDigest(o.avery, api.Recipients)
+			wantStatus(t, res, http.StatusOK)
+			if got := decode[api.DigestSent](t, res); got.Recipients != 2 {
+				t.Fatalf("sent to %d, want Blake and Dana", got.Recipients)
+			}
+			if n := strings.Count(h.logs.String()[before:], "built a digest"); n != 2 {
+				t.Errorf("built %d digests, want one each", n)
+			}
+			rows, err := h.pool.Query(t.Context(), `SELECT addresses[1], data FROM notification_events WHERE kind = $1`, string(notify.KindOrganizationDigest))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := map[string]notify.DigestData{}
+			for rows.Next() {
+				var addr string
+				var raw []byte
+				if err := rows.Scan(&addr, &raw); err != nil {
+					t.Fatal(err)
+				}
+				var d notify.DigestData
+				if err := json.Unmarshal(raw, &d); err != nil {
+					t.Fatal(err)
+				}
+				got[strings.ToLower(addr)] = d
+			}
+			if err := rows.Err(); err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 2 {
+				t.Fatalf("%d Organization digests, want Blake's and Dana's", len(got))
+			}
+			for addr, w := range want {
+				d := got[addr]
+				if w.NextDigestAt == nil || d.TimeZone != w.TimeZone || d.Cadence != string(w.Cadence) ||
+					!d.PeriodStart.Equal(opted[addr]) || !d.NextDigestAt.Equal(*w.NextDigestAt) {
+					t.Errorf("%s's digest: %s, %s, from %s, next %s; want their own: %s, %s, from %s, next %v",
+						addr, d.Cadence, d.TimeZone, d.PeriodStart, d.NextDigestAt, w.Cadence, w.TimeZone, opted[addr], w.NextDigestAt)
+				}
+			}
+		})
+	}
+}
