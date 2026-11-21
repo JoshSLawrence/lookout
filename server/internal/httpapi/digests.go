@@ -131,7 +131,7 @@ func (s *Server) SendOrganizationDigest(ctx context.Context, req api.SendOrganiz
 }
 
 func digestSentJSON(s digest.Sent) api.DigestSent {
-	return api.DigestSent{To: api.DigestAudience(s.To), Recipients: s.Recipients}
+	return api.DigestSent{To: api.DigestAudience(s.To), Recipients: s.Recipients, BuiltAt: s.BuiltAt}
 }
 
 // digestFailure is failure, knowing package digest's errors too.
@@ -199,8 +199,9 @@ func weekdayJSON(d time.Weekday) api.DigestWeekday {
 func teamDigestJSON(d digest.TeamDigest) api.TeamDigest {
 	return api.TeamDigest{
 		Cadence: api.DigestCadence(d.Cadence), Time: timeOfDay(d.Minute), Weekday: weekdayJSON(d.Weekday),
-		TimeZone: d.TimeZone, NextDigestAt: d.NextAt, CanManage: d.CanManage, Recipients: d.Recipients,
+		TimeZone: d.TimeZone, NextDigestAt: d.NextAt, CanManage: d.CanManage, CanSendToSelf: d.CanSendToSelf, Recipients: d.Recipients,
 		Members: d.Members, MembersReceiving: d.MembersReceiving, ExtraAddresses: d.ExtraAddresses,
+		SendsToRecipientsLeft: d.SendsToRecipientsLeft,
 	}
 }
 
@@ -208,6 +209,7 @@ func organizationDigestJSON(d digest.OrganizationDigest) api.OrganizationDigest 
 	return api.OrganizationDigest{
 		Cadence: api.DigestCadence(d.Cadence), Time: timeOfDay(d.Minute), Weekday: weekdayJSON(d.Weekday),
 		TimeZone: d.TimeZone, NextDigestAt: d.NextAt, Recipients: d.Recipients, ExtraAddresses: d.ExtraAddresses,
+		SendsToRecipientsLeft: d.SendsToRecipientsLeft,
 	}
 }
 

@@ -36,6 +36,10 @@ type DigestData struct {
 	PeriodEnd   time.Time `json:"periodEnd"`
 	// NextDigestAt is when the next digest is due, which Upcoming runs to.
 	NextDigestAt time.Time `json:"nextDigestAt"`
+	// BuiltAt is when Lookout built the digest, which it says it's as of:
+	// Needs attention is the state then. It's nil in a digest recorded
+	// before digests had it, which then doesn't say.
+	BuiltAt *time.Time `json:"builtAt,omitempty"`
 	// Attention is what needs someone now, as it was when the digest was
 	// built. It's nil in a digest recorded before digests had it, which
 	// then shows no such section.
@@ -224,6 +228,9 @@ type digestView struct {
 	// digest covers and the time zone of its times.
 	Cadence, Context string
 	Title, Lede      string
+	// AsOf is when it was built, "As of Mon 16 Nov, 09:46 GMT", or empty
+	// for a digest recorded before digests said.
+	AsOf string
 	// Preheader is the inbox preview: what needs attention, and each
 	// section's counts.
 	Preheader string
@@ -369,6 +376,9 @@ func newDigestView(d DigestData) (digestView, error) {
 		return digestView{}, err
 	}
 	v.Eyebrow = newEyebrow(p, v.Context)
+	if d.BuiltAt != nil {
+		v.AsOf = "As of " + clock.at(*d.BuiltAt, true)
+	}
 
 	var preheader []string
 	if d.Attention != nil {

@@ -207,6 +207,52 @@ func TestDigestAttention(t *testing.T) {
 	}
 }
 
+// TestDigestAsOf: a digest says when it was built, under its title, in its
+// own time zone, as its other times are, in the HTML and the text; one
+// recorded before digests said (no builtAt) renders without the line.
+func TestDigestAsOf(t *testing.T) {
+	const line = `<p class="lo-fg3" style="margin:0 0 8px;font-size:13px;line-height:18px;color:#6f685f;">As of Mon 16 Nov, 09:48 GMT</p>`
+	team := renderSample(t, sample{"team", KindTeamDigest, sampleDigest()})
+	if !strings.Contains(team.HTML, "Team digest for Payments</h1>\n"+line+"\n") {
+		t.Errorf("the HTML doesn't say it's as of when it was built, under its title:\n%s", team.HTML)
+	}
+	if !strings.Contains(team.Text, "Weekly digest · Payments Team · times in Europe/London\nAs of Mon 16 Nov, 09:48 GMT\n\n") {
+		t.Errorf("the text doesn't say it's as of when it was built:\n%s", team.Text)
+	}
+	org := renderSample(t, sample{"org", KindOrganizationDigest, organizationDigest()})
+	wantMentions(t, org, "As of Mon 16 Nov, 04:48 EST")
+
+	// Built in another year than its period ends in, it says the year.
+	late := sampleDigest()
+	late.BuiltAt = new(time.Date(2027, 1, 1, 0, 5, 0, 0, time.UTC))
+	wantMentions(t, renderSample(t, sample{"late", KindTeamDigest, late}), "As of Fri 1 Jan 2027, 00:05 GMT")
+
+	// An event recorded before digests had builtAt.
+	raw, err := json.Marshal(sampleDigest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["builtAt"]; !ok {
+		t.Fatalf("the sample has no builtAt: %s", raw)
+	}
+	delete(fields, "builtAt")
+	if raw, err = json.Marshal(fields); err != nil {
+		t.Fatal(err)
+	}
+	old, err := render(KindTeamDigest, raw, "blake@contoso.example", Reason{}, sendContext{}, sampleNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(old.HTML, "As of") || strings.Contains(old.Text, "As of") {
+		t.Errorf("a digest recorded before builtAt says when it was built:\n%s", old.Text)
+	}
+	wantMentions(t, old, "Team digest for Payments", "Needs attention")
+}
+
 // htmlPreheader is the HTML's hidden preview line.
 func htmlPreheader(t *testing.T, h string) string {
 	t.Helper()

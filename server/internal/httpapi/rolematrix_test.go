@@ -162,9 +162,9 @@ var roleMatrix = []matrixRow{
 	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/activity", expect: inOrg(activityNotFound, allowed, allowed, allowed)},
 	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/digest", expect: anyMember},
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/digest", expect: teamOwners},
-	// Sending the Team digest now, to its recipients or the sender alone,
-	// is for those who manage it (#177).
-	{op: "POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send", variant: "to self", expect: teamOwners},
+	// Sending the Team digest now to its recipients is for those who
+	// manage it (#177); to the sender alone, for its Team members too.
+	{op: "POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send", variant: "to self", expect: teamMembers},
 	{op: "POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send", variant: "to its recipients", build: sendTeamDigestTo(api.Recipients),
 		expect: teamOwners},
 	// Opt-outs. Each member lists their own Teams' email; who gets a

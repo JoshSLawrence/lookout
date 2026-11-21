@@ -86,14 +86,25 @@ var upcomingCounts = []struct {
 	{"Unmanaged client secrets expiring", nil, "unmanagedExpiringWithinDays"},
 }
 
-// build gathers what t's digest says, as of now, through q.
+// build gathers what t's digest says, as of now, through q, and logs how
+// long it took, so whether builds are worth caching can be measured.
 func (s *Scheduler) build(ctx context.Context, q *dbq.Queries, t target, now time.Time) (notify.DigestData, error) {
+	start := time.Now()
+	data, err := s.buildData(ctx, q, t, now)
+	if err != nil {
+		return notify.DigestData{}, err
+	}
+	s.log.DebugContext(ctx, "built a digest", "organization_id", t.orgID, "digest", t.describe, "duration", time.Since(start))
+	return data, nil
+}
+
+func (s *Scheduler) buildData(ctx context.Context, q *dbq.Queries, t target, now time.Time) (notify.DigestData, error) {
 	if _, err := LoadTimeZone(t.timeZone); err != nil {
 		return notify.DigestData{}, err
 	}
 	data := notify.DigestData{
 		OrganizationName: t.orgName, TeamName: t.teamName, Cadence: string(t.settings.Cadence), TimeZone: t.timeZone,
-		PeriodStart: t.periodStart, PeriodEnd: t.periodEnd, NextDigestAt: t.nextAt,
+		PeriodStart: t.periodStart, PeriodEnd: t.periodEnd, NextDigestAt: t.nextAt, BuiltAt: &now,
 	}
 	// An extra address can't change its settings: an Organization admin
 	// does, so it has no settings link.

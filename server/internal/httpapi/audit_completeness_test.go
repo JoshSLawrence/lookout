@@ -62,6 +62,18 @@ var (
 		}
 		return audit.RoleOrganizationAdmin
 	}
+	// actsAsTeamManagerOrMember: what a Team member may do too, recorded
+	// as actsAsTeamManager for one who manages the Team, and otherwise as
+	// the Team member (digest.Service.SendTeamDigest to self).
+	actsAsTeamManagerOrMember actingRule = func(p persona) audit.Role {
+		switch {
+		case ownsTheTeam(p):
+			return audit.RoleTeamOwner
+		case isAdmin(p):
+			return audit.RoleOrganizationAdmin
+		}
+		return audit.RoleTeamMember
+	}
 	// actsAsNoteEditor: notes record the Organization admin role first,
 	// then the Team role (notes.authorizeEdit).
 	actsAsNoteEditor actingRule = func(p persona) audit.Role {
@@ -128,7 +140,7 @@ var auditRules = map[string]auditRule{
 	"DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId} (another Team member)": writes(actsAsTeamManager, audit.TeamMemberRemoved),
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role":                     writes(actsAsTeamManager, audit.TeamMemberRoleChanged),
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/digest":                                       writes(actsAsTeamManager, audit.TeamDigestChanged),
-	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send (to self)":                       writes(actsAsTeamManager, audit.TeamDigestSent),
+	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send (to self)":                       writes(actsAsTeamManagerOrMember, audit.TeamDigestSent),
 	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send (to its recipients)":             writes(actsAsTeamManager, audit.TeamDigestSent),
 	// One entry for each group that changes.
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me (Team digest off)":     writes(actsInTeamRole, audit.TeamEmailOptOutChanged),

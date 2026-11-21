@@ -3,6 +3,9 @@
 {{- define "body" -}}
 {{- $d := digest . -}}
 {{$d.Cadence}} · {{$d.Context}}
+{{- with $d.AsOf}}
+{{.}}
+{{- end}}
 
 {{$d.Lede}}
 {{- with $d.Attention}}
