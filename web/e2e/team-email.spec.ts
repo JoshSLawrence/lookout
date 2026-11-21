@@ -272,10 +272,12 @@ test("a Team member follows an email's stop link, confirms, and the Team digest 
     await expect(dialog).toContainText(
       `You’ll stop getting the ${team} Team’s Team digest, on its schedule or sent to everyone with Send now. You keep its Routine updates and Needs attention emails.`,
     );
-    const row = dana
-      .getByRole("region", { name: "From your Teams" })
-      .getByRole("listitem", { name: team, includeHidden: true });
-    await expect(row).toHaveAttribute("data-highlighted", "true");
+    // The modal dialog hides the page from the accessibility tree, so the
+    // Team's row is found by its label.
+    await expect(dana.locator(`li[aria-label="${team}"]`)).toHaveAttribute(
+      "data-highlighted",
+      "true",
+    );
     expect(await axeViolations(dana, '[role="dialog"]')).toEqual([]);
     await dialog.getByRole("button", { name: "Turn off" }).click();
     await expect(dana.getByText(`Team digest from ${team} turned off.`)).toBeVisible();

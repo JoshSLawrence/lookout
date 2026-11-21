@@ -395,7 +395,7 @@ function TeamEmailRow({
       data-highlighted={highlighted || undefined}
       className={cx(
         "scroll-mt-16 border-t border-border first:border-t-0",
-        highlighted && "bg-accent-soft shadow-[inset_3px_0_0_var(--accent)]",
+        highlighted && "bg-surface-2 shadow-[inset_3px_0_0_var(--accent)]",
       )}
     >
       {confirmStop && (
