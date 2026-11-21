@@ -1,10 +1,74 @@
 import { randomUUID } from "node:crypto";
 
-import { expect, test } from "@playwright/test";
+import AxeBuilder from "@axe-core/playwright";
+import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
-import { createOrganization, orgTab, signIn, unique } from "./helpers";
+import {
+  createOrganization,
+  createTeam,
+  inviteDana,
+  orgTab,
+  pickMember,
+  signIn,
+  unique,
+  wcag,
+} from "./helpers";
 
 const mailpit = process.env.LOOKOUT_E2E_MAILPIT_URL ?? "http://localhost:8025";
+
+/** Sets up a Mail connection in the Organization open in page, so digests go out (to Mailpit). */
+async function setUpMail(page: Page, suffix: string) {
+  await orgTab(page, "Email").click();
+  await page.getByLabel("Tenant ID").fill(randomUUID());
+  await page.getByLabel("Client ID").fill(randomUUID());
+  await page.getByLabel("Sender mailbox").fill(`lookout-${suffix}@contoso.example`);
+  await page.getByLabel("Client secret").fill("fake-mode-ignores-this-value");
+  await page.getByRole("button", { name: "Set up Mail connection" }).click();
+  await expect(page.getByRole("button", { name: "Save changes" })).toBeVisible();
+}
+
+/** The one email in Mailpit that query finds, once it has arrived, as text and HTML. */
+async function onlyEmail(request: APIRequestContext, query: string, what: string) {
+  let id = "";
+  await expect
+    .poll(
+      async () => {
+        const res = await request.get(`${mailpit}/api/v1/search`, { params: { query } });
+        expect(res.ok()).toBe(true);
+        const body = (await res.json()) as { messages: { ID: string }[] };
+        id = body.messages[0]?.ID ?? "";
+        return body.messages.length;
+      },
+      { message: `${what} in Mailpit`, timeout: 45_000 },
+    )
+    .toBe(1);
+  const res = await request.get(`${mailpit}/api/v1/message/${id}`);
+  expect(res.ok()).toBe(true);
+  return (await res.json()) as { Text: string; HTML: string };
+}
+
+/** The axe violations in the open dialog, in the light and dark themes. */
+async function dialogAxeViolations(page: Page) {
+  const out: { theme: string; rule: string; targets: string[] }[] = [];
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    // Mid-animation, a fading-in dialog's text has too little contrast.
+    await page.waitForFunction(() =>
+      document
+        .getAnimations()
+        .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
+    );
+    const { violations } = await new AxeBuilder({ page })
+      .include('[role="dialog"]')
+      .withTags(wcag)
+      .analyze();
+    for (const v of violations) {
+      out.push({ theme: colorScheme, rule: v.id, targets: v.nodes.map((n) => n.target.join(" ")) });
+    }
+  }
+  await page.emulateMedia({ colorScheme: null });
+  return out;
+}
 
 test("set the Organization's time zone, a Team digest and your Organization digest", async ({
   page,
@@ -86,20 +150,8 @@ test("send a Team digest now, to just yourself", async ({ page, request }) => {
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
 
-  // A Mail connection, so the digest goes out (to Mailpit).
-  await orgTab(page, "Email").click();
-  await page.getByLabel("Tenant ID").fill(randomUUID());
-  await page.getByLabel("Client ID").fill(randomUUID());
-  await page.getByLabel("Sender mailbox").fill(`lookout-${org.suffix}@contoso.example`);
-  await page.getByLabel("Client secret").fill("fake-mode-ignores-this-value");
-  await page.getByRole("button", { name: "Set up Mail connection" }).click();
-  await expect(page.getByRole("button", { name: "Save changes" })).toBeVisible();
-
-  await orgTab(page, "Teams").click();
-  await page.getByRole("button", { name: "Create a Team" }).click();
-  await page.getByRole("textbox", { name: "Team name" }).fill(team);
-  await page.getByRole("button", { name: "Create Team" }).click();
-  await expect(page.getByRole("heading", { name: team })).toBeVisible();
+  await setUpMail(page, org.suffix);
+  await createTeam(page, team);
 
   // Avery, its only member, chooses between its recipients and herself.
   const card = page.getByRole("region", { name: "Team digest" });
@@ -110,32 +162,28 @@ test("send a Team digest now, to just yourself", async ({ page, request }) => {
   const everyone = dialog.getByRole("radio", { name: "Everyone who receives it" });
   await expect(everyone).toHaveAccessibleDescription("The Team’s only member.");
   await everyone.check();
+  // Chosen, it warns how many it emails and how many sends are left.
+  await expect(dialog).toContainText(
+    "This emails 1 recipient. 3 more sends to everyone are allowed this hour.",
+  );
   await expect(dialog.getByRole("button", { name: "Send to 1 recipient" })).toBeVisible();
+  expect(await dialogAxeViolations(page)).toEqual([]);
   await dialog.getByRole("radio", { name: "Just me" }).check();
   await dialog.getByRole("button", { name: "Send to me" }).click();
   await expect(page.getByText("Sent the Team digest to you.")).toBeVisible();
+  await expect(
+    page.getByText(/^Compiled at .+\. It can take a minute or two to arrive\.$/),
+  ).toBeVisible();
 
-  // It arrives, empty, saying who sent it on demand.
-  let id = "";
-  await expect
-    .poll(
-      async () => {
-        const res = await request.get(`${mailpit}/api/v1/search`, {
-          params: { query: `subject:"Weekly Team digest for ${team}"` },
-        });
-        expect(res.ok()).toBe(true);
-        const body = (await res.json()) as { messages: { ID: string }[] };
-        id = body.messages[0]?.ID ?? "";
-        return body.messages.length;
-      },
-      { message: `the ${team} Team digest in Mailpit`, timeout: 45_000 },
-    )
-    .toBe(1);
-  const res = await request.get(`${mailpit}/api/v1/message/${id}`);
-  expect(res.ok()).toBe(true);
-  const email = (await res.json()) as { Text: string; HTML: string };
+  // It arrives, empty, saying when it was built and who sent it on demand.
+  const email = await onlyEmail(
+    request,
+    `subject:"Weekly Team digest for ${team}"`,
+    `the ${team} Team digest`,
+  );
   const text = email.Text.replace(/\s+/g, " ");
   expect(text).toContain("Nothing to report.");
+  expect(text).toMatch(/As of \w{3} \d{1,2} \w{3}(?: \d{4})?, \d{2}:\d{2} UTC/);
   expect(text).toContain("because you sent this digest to yourself on demand.");
 
   // Its footer links to its settings, on the Team's Notifications tab, and
@@ -159,4 +207,61 @@ test("send a Team digest now, to just yourself", async ({ page, request }) => {
   await expect(page.getByRole("row", { name: /Sent the Team digest/ }).first()).toContainText(
     `Sent the Team digest of ${team} now, to themselves`,
   );
+});
+
+test("a Team member sends the Team digest to themselves", async ({ page, browser, request }) => {
+  test.setTimeout(120_000);
+  const org = unique("E2E Digest Member");
+  const team = `Payments ${org.suffix.slice(-6)}`;
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await setUpMail(page, org.suffix);
+  await inviteDana(page, browser, org);
+  const teamPath = await createTeam(page, team);
+  await page.getByRole("button", { name: "Add a member" }).click();
+  await pickMember(page, "Organization member", "dana", "Dana Invitee");
+  await page.getByRole("button", { name: "Add to Team" }).click();
+  await expect(page.getByRole("row", { name: /Dana Invitee/ })).toBeVisible();
+
+  const danaContext = await browser.newContext();
+  const dana = await danaContext.newPage();
+  await signIn(dana, /Dana Invitee/);
+  await dana.goto(teamPath);
+  const card = dana.getByRole("region", { name: "Team digest" });
+  await card.getByRole("button", { name: "Send now" }).click();
+  // Dana doesn't manage the Team: she can't edit it, and sends it only to
+  // herself, with no choice of whom.
+  await expect(card.getByRole("button", { name: "Edit the Team digest" })).toHaveCount(0);
+  const dialog = dana.getByRole("dialog", { name: "Send yourself the Team digest" });
+  await expect(dialog).toHaveAccessibleDescription(
+    "Lookout compiles it now and emails it to Dana@Fabrikam.example. It says what the next digest would say if it were due now. The schedule doesn’t change.",
+  );
+  await expect(dialog.getByRole("radio")).toHaveCount(0);
+  await expect(dialog).toContainText(
+    "Only you get it. Team owners and Organization admins can also send it to everyone who receives it.",
+  );
+  expect(await dialogAxeViolations(dana)).toEqual([]);
+  await dialog.getByRole("button", { name: "Send to me" }).click();
+  await expect(dana.getByText("Sent the Team digest to you.")).toBeVisible();
+  await expect(
+    dana.getByText(/^Compiled at .+\. It can take a minute or two to arrive\.$/),
+  ).toBeVisible();
+  await danaContext.close();
+
+  // It goes to Dana alone, saying when it was built and that she sent it.
+  const email = await onlyEmail(
+    request,
+    `subject:"Weekly Team digest for ${team}"`,
+    `the ${team} Team digest`,
+  );
+  const text = email.Text.replace(/\s+/g, " ");
+  expect(text).toMatch(/As of \w{3} \d{1,2} \w{3}(?: \d{4})?, \d{2}:\d{2} UTC/);
+  expect(text).toContain("because you sent this digest to yourself on demand.");
+
+  // Audited, as Dana's.
+  await page.goto(`/o/${org.slug}`);
+  await orgTab(page, "Audit log").click();
+  const row = page.getByRole("row", { name: /Sent the Team digest/ }).first();
+  await expect(row).toContainText(`Sent the Team digest of ${team} now, to themselves`);
+  await expect(row).toContainText("Dana Invitee");
 });

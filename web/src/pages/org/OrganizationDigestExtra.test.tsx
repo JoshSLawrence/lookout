@@ -378,6 +378,7 @@ describe("The Organization digest card, for an Organization admin", () => {
     nextDigestAt: "2026-11-23T08:00:00Z",
     recipients: 15,
     extraAddresses: 3,
+    sendsToRecipientsLeft: 3,
   };
 
   function useNotifications(d: OrganizationDigest) {
@@ -404,7 +405,13 @@ describe("The Organization digest card, for an Organization admin", () => {
 
   it("counts members and extra addresses in Send now, as recipients", async () => {
     useNotifications(digest);
-    server.use(handlers.sendOrganizationDigest({ to: "recipients", recipients: 15 }));
+    server.use(
+      handlers.sendOrganizationDigest({
+        to: "recipients",
+        recipients: 15,
+        builtAt: "2026-11-21T14:05:00Z",
+      }),
+    );
     renderApp("/o/contoso/notifications");
     const card = await screen.findByRole("region", { name: "Organization digest" });
     await userEvent.click(await within(card).findByRole("button", { name: "Send now" }));
