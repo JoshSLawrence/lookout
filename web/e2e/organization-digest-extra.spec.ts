@@ -130,7 +130,7 @@ test("an Organization admin adds extra addresses to the Organization digest, whi
       );
       expect(text).toContain(version);
       expect(text).toContain(
-        `because this address is one of the extra addresses of ${org.name}’s Organization digest.`,
+        `because an Organization admin of ${org.name} added this address to the Organization digest.`,
       );
       expect(text).toContain(
         `To stop these emails, ask an Organization admin of ${org.name} to remove it.`,
@@ -164,7 +164,7 @@ test("an Organization admin adds extra addresses to the Organization digest, whi
       const text = await emailTo(request, address, `Organization digest for ${org.name}`);
       expect(text).toContain(`Lookout sent this to ${address}`);
       expect(text).toContain(
-        `because this address is one of the extra addresses of ${org.name}’s Organization digest, and an Organization admin sent this digest on demand.`,
+        `because an Organization admin of ${org.name} added this address to the Organization digest, and an Organization admin sent this digest on demand.`,
       );
       expect(text).toContain("Links open Lookout and need a sign-in.");
       expect(text).not.toContain(`/o/${org.slug}/notifications`);

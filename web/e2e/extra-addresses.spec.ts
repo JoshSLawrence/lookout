@@ -56,6 +56,19 @@ async function emailTo(request: APIRequestContext, address: string, subject: str
   return email.Text.replace(/\s+/g, " ");
 }
 
+/** The headers of the one email in Mailpit to address whose subject is subject. */
+async function headersOf(request: APIRequestContext, address: string, subject: string) {
+  const res = await request.get(`${mailpit}/api/v1/search`, {
+    params: { query: `to:"${address}" subject:"${subject}"` },
+  });
+  expect(res.ok()).toBe(true);
+  const [message] = ((await res.json()) as { messages: { ID: string }[] }).messages;
+  if (!message) throw new Error(`no "${subject}" to ${address} in Mailpit`);
+  const headers = await request.get(`${mailpit}/api/v1/message/${message.ID}/headers`);
+  expect(headers.ok()).toBe(true);
+  return (await headers.json()) as Record<string, string[]>;
+}
+
 test("a Team owner adds an extra address, which is told so and gets the Team digest", async ({
   page,
   request,
@@ -116,11 +129,15 @@ test("a Team owner adds an extra address, which is told so and gets the Team dig
       `This address now gets the ${team} Team's email from Lookout`,
     );
     expect(text).toContain(`A Team owner of the ${team} Team at ${org.name} added ${address}`);
-    expect(text).toContain(`because this address is one of the ${team} Team’s extra addresses.`);
+    expect(text).toContain(
+      `because a Team owner of the ${team} Team added this address to the Team’s notifications.`,
+    );
     expect(text).toContain(
       `To stop these emails, ask a Team owner of the ${team} Team or an Organization admin of ${org.name} to remove it.`,
     );
     expect(text).not.toContain("Avery");
+    // It can't sign in, so it's sent nowhere that needs one.
+    expect(text).not.toContain("Manage your notifications");
   });
 
   await test.step("a switch saves at once, and its row says what it gets", async () => {
@@ -154,6 +171,18 @@ test("a Team owner adds an extra address, which is told so and gets the Team dig
   });
 
   await test.step("Send now to everyone reaches it, counted as a recipient", async () => {
+    // With a Notification contact, its footer says to write to it, and a
+    // List-Unsubscribe header drafts that request.
+    const contact = `lookout-admins-${org.suffix}@contoso.example`;
+    await page.goto(`/o/${org.slug}/email/extra-addresses`);
+    const contactCard = page.getByRole("region", { name: "Notification contact" });
+    await contactCard
+      .getByRole("textbox", { name: "Address for readers of extra addresses" })
+      .fill(contact);
+    await contactCard.getByRole("button", { name: "Save" }).click();
+    await expect(page.getByText(`The Notification contact is ${contact}.`)).toBeVisible();
+    await page.goto(`${teamPath}?tab=notifications`);
+
     await page
       .getByRole("complementary", { name: `About ${team}` })
       .getByRole("button", { name: "Send now" })
@@ -166,13 +195,24 @@ test("a Team owner adds an extra address, which is told so and gets the Team dig
     await everyone.check();
     await dialog.getByRole("button", { name: "Send to 2 recipients" }).click();
     await expect(page.getByText("Sent the Team digest to 2 recipients.")).toBeVisible();
-    const text = await emailTo(request, address, `Weekly Team digest for ${team}`);
+    const subject = `Weekly Team digest for ${team}`;
+    const text = await emailTo(request, address, subject);
     expect(text).toContain(`Lookout sent this to ${address}`);
     expect(text).toContain(
-      `because this address is one of the ${team} Team’s extra addresses, and a Team owner sent this digest on demand.`,
+      `because a Team owner of the ${team} Team added this address to the Team’s notifications, and a Team owner sent this digest on demand. ` +
+        `To stop these emails, ask a Team owner of the ${team} Team to remove it, or write to ${contact}.`,
     );
-    // Who sent it, by role: anyone on a list may read it.
+    // Who sent it, by role: anyone on a list may read it; and no link that
+    // needs a sign-in.
     expect(text).not.toContain("Avery");
+    expect(text).not.toContain("Manage your notifications");
+    expect(text).not.toContain("Change this digest");
+    expect(await headersOf(request, address, subject)).toMatchObject({
+      "List-Unsubscribe": [
+        `<mailto:${contact}?subject=Remove%20${encodeURIComponent(address)}%20from%20the%20${encodeURIComponent(team)}%20Team%27s%20notifications>`,
+      ],
+    });
+    expect(await headersOf(request, address, subject)).not.toHaveProperty("List-Unsubscribe-Post");
   });
 
   await test.step("the Team's Activity records it, and removing it stops its email", async () => {
