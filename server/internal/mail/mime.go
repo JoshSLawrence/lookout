@@ -21,6 +21,12 @@ import (
 // Content-ID, may hold.
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
+// listUnsubscribePattern is what Message.ListUnsubscribe may hold: one
+// mailto: URI of printable ASCII, with no space, CR or LF, and no '<', '>'
+// or ',', which would end it or start another, short enough that its
+// header line stays within RFC 5322's 998 characters.
+var listUnsubscribePattern = regexp.MustCompile(`^mailto:[!-+\--;=?-~]{3,950}$`)
+
 // ParseAddress checks that s is one bare email address, such as
 // someone@contoso.example, with no display name, and returns it trimmed.
 func ParseAddress(s string) (string, error) {
@@ -80,6 +86,11 @@ func Compose(conn Connection, msg Message, now time.Time) ([]byte, error) {
 		name = DefaultDisplayName
 	}
 	subject := strings.Join(strings.Fields(msg.Subject), " ")
+	// Nor can List-Unsubscribe: it's refused unless it's one mailto: URI of
+	// printable ASCII.
+	if msg.ListUnsubscribe != "" && !listUnsubscribePattern.MatchString(msg.ListUnsubscribe) {
+		return nil, fmt.Errorf("List-Unsubscribe %q isn't one percent-encoded mailto: URI, so it could add headers", msg.ListUnsubscribe)
+	}
 
 	contentType, body, err := composeBody(msg)
 	if err != nil {
@@ -94,6 +105,9 @@ func Compose(conn Connection, msg Message, now time.Time) ([]byte, error) {
 		{"Message-ID", "<" + id + "@" + domain + ">"},
 	}
 	headers = append(headers, autoReplyHeaders...)
+	if msg.ListUnsubscribe != "" {
+		headers = append(headers, [2]string{"List-Unsubscribe", "<" + msg.ListUnsubscribe + ">"})
+	}
 	headers = append(headers, [][2]string{
 		{"MIME-Version", "1.0"},
 		{"Content-Type", contentType},
