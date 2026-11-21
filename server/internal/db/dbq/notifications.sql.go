@@ -171,17 +171,24 @@ func (q *Queries) GetNotificationEvent(ctx context.Context, id uuid.UUID) (Notif
 	return i, err
 }
 
-const getOrganizationSlug = `-- name: GetOrganizationSlug :one
-SELECT slug FROM organizations WHERE id = $1
+const getOrganizationFooter = `-- name: GetOrganizationFooter :one
+SELECT slug, notification_contact FROM organizations WHERE id = $1
 `
 
-// The slug of an event's Organization, as it is when the email is sent, for
-// the footer's link to the Organization's Notifications page.
-func (q *Queries) GetOrganizationSlug(ctx context.Context, id uuid.UUID) (string, error) {
-	row := q.db.QueryRow(ctx, getOrganizationSlug, id)
-	var slug string
-	err := row.Scan(&slug)
-	return slug, err
+type GetOrganizationFooterRow struct {
+	Slug                string
+	NotificationContact *string
+}
+
+// What an email's footer says about its event's Organization, as it is when
+// the email is sent: its slug, for the links to its Notifications page, and
+// its Notification contact, if set, which extra addresses are told to write
+// to.
+func (q *Queries) GetOrganizationFooter(ctx context.Context, id uuid.UUID) (GetOrganizationFooterRow, error) {
+	row := q.db.QueryRow(ctx, getOrganizationFooter, id)
+	var i GetOrganizationFooterRow
+	err := row.Scan(&i.Slug, &i.NotificationContact)
+	return i, err
 }
 
 const insertNotificationDelivery = `-- name: InsertNotificationDelivery :exec
@@ -270,6 +277,33 @@ func (q *Queries) InsertNotificationEvent(ctx context.Context, arg InsertNotific
 		&i.AppRegistrationName,
 	)
 	return i, err
+}
+
+const isTeamOwnerAddress = `-- name: IsTeamOwnerAddress :one
+SELECT EXISTS (
+    SELECT 1 FROM team_members
+    JOIN accounts ON accounts.id = team_members.account_id
+    WHERE team_members.organization_id = $1 AND team_members.team_id = $2
+      AND team_members.role = 'owner'
+      AND lower(btrim(coalesce(accounts.email, accounts.upn))) = $3::text
+)::boolean
+`
+
+type IsTeamOwnerAddressParams struct {
+	OrganizationID uuid.UUID
+	TeamID         uuid.UUID
+	RecipientKey   string
+}
+
+// Whether a delivery's address, by its recipient_key, is one of a Team's
+// Team owners' email or UPN, as ListTeamMemberRecipients finds them: a Team
+// owner always gets the Team's Needs attention emails, and their footer says
+// so rather than linking to stop them.
+func (q *Queries) IsTeamOwnerAddress(ctx context.Context, arg IsTeamOwnerAddressParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isTeamOwnerAddress, arg.OrganizationID, arg.TeamID, arg.RecipientKey)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const listOrganizationAdminRecipients = `-- name: ListOrganizationAdminRecipients :many

@@ -380,6 +380,22 @@ func (d ExtraAddressAddedData) RotationBinding() bool {
 // version.
 func (d ExtraAddressAddedData) AdminVersion() bool { return d.Version == ExtraAddressAdmin }
 
+// reason implements reasoner: a first notice that an Organization admin
+// added a Team's or a Rotation binding's extra address says so, as its
+// body does, where the footer would otherwise say a Team owner did.
+func (d ExtraAddressAddedData) reason(base reasonView, kind ReasonKind) reasonView {
+	if !d.ByOrganizationAdmin || d.TeamName == "" {
+		return base
+	}
+	switch kind {
+	case ReasonTeamAddress:
+		base.Because = fmt.Sprintf("because an Organization admin of %s added this address to the %s Team’s notifications", d.OrganizationName, d.TeamName)
+	case ReasonTeamRecipient:
+		base.Because = fmt.Sprintf("because an Organization admin of %s added this address to this app registration’s Rotation binding", d.OrganizationName)
+	}
+	return base
+}
+
 //go:embed templates/*.tmpl
 var templateFS embed.FS
 
@@ -446,20 +462,26 @@ var funcs = map[string]any{
 	"failingAfter": func() int { return FailingAfter },
 }
 
-// ManageNotificationsPath is where every email's footer links to as
-// "Manage your notifications", under LOOKOUT_PUBLIC_BASE_URL: the
-// Notifications page of the Organization whose email it is, orgSlug, for a
-// recipient reached as one of its members. Someone who may not be a member
-// (an invitee, an extra address on a Team or a Rotation binding, a test email's
-// recipient), and any email whose Organization isn't known, gets the
-// Account page's list of every Organization's Notifications page instead,
-// rather than a page they may not be able to open.
+// ManageNotificationsPath is where an email's footer links to as "Manage
+// your notifications", under LOOKOUT_PUBLIC_BASE_URL: the Notifications
+// page of the Organization whose email it is, orgSlug, for a recipient
+// reached as one of its members. Someone who may not be a member (an
+// invitee, a test email's recipient), and any email whose Organization
+// isn't known, gets the Account page's list of every Organization's
+// Notifications page instead, rather than a page they may not be able to
+// open. An extra address, a Team's, a Rotation binding's or the
+// Organization digest's, gets none, "": it can't sign in, so the link
+// would lead it to a sign-in it doesn't have.
 func ManageNotificationsPath(k Kind, reason ReasonKind, orgSlug string) string {
+	switch reason {
+	case ReasonTeamRecipient, ReasonTeamAddress, ReasonOrganizationDigestAddress:
+		return ""
+	}
 	if orgSlug == "" || k == KindInvitation {
 		return accountNotificationsPath
 	}
 	switch reason {
-	case ReasonInvitee, ReasonTeamRecipient, ReasonTeamAddress, ReasonOrganizationDigestAddress, ReasonTest:
+	case ReasonInvitee, ReasonTest:
 		return accountNotificationsPath
 	}
 	return "/o/" + url.PathEscape(orgSlug) + "/notifications"
@@ -586,15 +608,34 @@ func fitItems(l itemLimiter, body func(data any) (text, html string, err error))
 	return text, html, nil
 }
 
+// sendContext is what render needs to know, besides the event and its
+// recipient's reason, for the footer and the headers.
+type sendContext struct {
+	// BaseURL is LOOKOUT_PUBLIC_BASE_URL, which the footer links to;
+	// without it, the footer has no links of Lookout's own.
+	BaseURL string
+	// OrgSlug is the slug of the event's Organization, whose Notifications
+	// page the footer links to (ManageNotificationsPath, StopPath).
+	OrgSlug string
+	// Contact is the Organization's Notification contact, if an
+	// Organization admin set one, which an extra address's footer and
+	// List-Unsubscribe header name.
+	Contact string
+	// TeamID is the Team whose members the event went to
+	// (Event.TeamMembersOf), for a Team member's stop link, and TeamOwner
+	// whether the recipient is one of its Team owners.
+	TeamID    string
+	TeamOwner bool
+}
+
 // render renders an event of kind k, whose data is raw, for one recipient,
-// to, whose footer says why they got it (reason). baseURL is
-// LOOKOUT_PUBLIC_BASE_URL, which the footer links to; without it, the
-// footer has no links. orgSlug is the slug of the event's Organization,
-// whose Notifications page the footer links to (ManageNotificationsPath).
-// now is the clock the templates read, such
-// as an expiry pill's "Expires in 12 days". Every email carries the brand
-// mark as an inline part, which the layout's header shows.
-func render(k Kind, raw []byte, to string, reason Reason, baseURL, orgSlug string, now time.Time) (mail.Message, error) {
+// to, whose footer says why they got it (reason), and links where sc
+// says. now is the clock the templates read, such as an expiry pill's
+// "Expires in 12 days". Every email carries the brand mark as an inline
+// part, which the layout's header shows. An email to an extra address
+// carries a List-Unsubscribe header when the Organization has a
+// Notification contact.
+func render(k Kind, raw []byte, to string, reason Reason, sc sendContext, now time.Time) (mail.Message, error) {
 	spec, ok := kinds[k]
 	if !ok {
 		return mail.Message{}, fmt.Errorf("notification kind %q has no templates", k)
@@ -603,9 +644,12 @@ func render(k Kind, raw []byte, to string, reason Reason, baseURL, orgSlug strin
 	if err := json.Unmarshal(raw, data); err != nil {
 		return mail.Message{}, fmt.Errorf("decode the %s notification: %w", k, err)
 	}
-	// Every kind's data names its Organization, which the frame shows.
+	// Every kind's data names its Organization, which the frame shows, and
+	// a Rotation binding's kinds its app registration, which an extra
+	// address's List-Unsubscribe subject names.
 	var org struct {
-		OrganizationName string `json:"organizationName"`
+		OrganizationName    string `json:"organizationName"`
+		AppRegistrationName string `json:"appRegistrationName"`
 	}
 	if err := json.Unmarshal(raw, &org); err != nil {
 		return mail.Message{}, fmt.Errorf("decode the %s notification: %w", k, err)
@@ -615,22 +659,25 @@ func render(k Kind, raw []byte, to string, reason Reason, baseURL, orgSlug strin
 		return mail.Message{}, fmt.Errorf("render the %s subject: %w", k, err)
 	}
 	subj := strings.Join(strings.Fields(subject), " ")
-	why := reason.view(org.OrganizationName)
+	fc := footerContext{
+		Organization: org.OrganizationName, OrgSlug: sc.OrgSlug, Contact: sc.Contact,
+		Group: GroupOf(k), TeamID: sc.TeamID, TeamOwner: sc.TeamOwner,
+	}
+	why := reason.view(fc)
 	if r, ok := data.(reasoner); ok {
 		why = r.reason(why, reason.Kind)
 	}
-	manage := ManageNotificationsPath(k, reason.Kind, orgSlug)
 	body := func(data any) (text, html string, err error) {
-		view := emailView{
-			Subject: subj, To: to, Reason: why, OrganizationName: org.OrganizationName,
-			BaseURL: baseURL, ManageNotificationsPath: manage, Data: data,
-		}
+		var own buttonView
 		if f, ok := data.(footerLinker); ok {
-			view.FooterLink = f.footerLink()
+			own = f.footerLink()
+		}
+		links := footerLinks(k, reason.Kind, why, own, sc)
+		view := emailView{
+			Subject: subj, To: to, Reason: why, OrganizationName: org.OrganizationName, Links: links, Data: data,
 		}
 		if text, err = executeTextEmail(spec.text, now, textView{
-			To: to, Reason: why, OrganizationName: org.OrganizationName,
-			BaseURL: baseURL, ManageNotificationsPath: manage, FooterLink: view.FooterLink,
+			To: to, Reason: why, OrganizationName: org.OrganizationName, Links: links,
 		}, data); err != nil {
 			return "", "", fmt.Errorf("render the %s text: %w", k, err)
 		}
@@ -649,10 +696,34 @@ func render(k Kind, raw []byte, to string, reason Reason, baseURL, orgSlug strin
 		}
 	}
 	return mail.Message{
-		To:      to,
-		Subject: subj,
-		Text:    text,
-		HTML:    html,
-		Inline:  []mail.InlinePart{markPart()},
+		To:              to,
+		Subject:         subj,
+		Text:            text,
+		HTML:            html,
+		Inline:          []mail.InlinePart{markPart()},
+		ListUnsubscribe: reason.listUnsubscribe(fc, to, org.AppRegistrationName),
 	}, nil
+}
+
+// footerLinks are the links under the footer's sentence, in order: a Team
+// member's stop link (reasonView.Stop); the kind's own link, own, such as
+// a digest's settings; "Manage your notifications"
+// (ManageNotificationsPath); and "Open Lookout". All but the kind's own,
+// whose URL is whole, need LOOKOUT_PUBLIC_BASE_URL. An extra address
+// can't sign in, so it gets only "Open Lookout".
+func footerLinks(k Kind, reason ReasonKind, why reasonView, own buttonView, sc sendContext) []buttonView {
+	var links []buttonView
+	if why.Stop.URL != "" && sc.BaseURL != "" {
+		links = append(links, buttonView{Label: why.Stop.Label, URL: sc.BaseURL + why.Stop.URL})
+	}
+	if own.URL != "" && !why.ExtraAddress {
+		links = append(links, own)
+	}
+	if sc.BaseURL == "" {
+		return links
+	}
+	if manage := ManageNotificationsPath(k, reason, sc.OrgSlug); manage != "" {
+		links = append(links, buttonView{Label: "Manage your notifications", URL: sc.BaseURL + manage})
+	}
+	return append(links, buttonView{Label: "Open Lookout", URL: sc.BaseURL})
 }

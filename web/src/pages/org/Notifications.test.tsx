@@ -9,6 +9,7 @@ import type {
   TeamDigest,
   TeamEmailReceives,
 } from "../../api/client";
+import { browser } from "../../signIn";
 import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
@@ -403,5 +404,118 @@ describe("From your Teams", () => {
     expect(attention).toBeChecked();
     expect(sent).toHaveLength(1);
     expect(screen.queryByText("Needs attention from Identity turned off.")).toBeNull();
+  });
+
+  describe("an email footer's stop link", () => {
+    const stopLink = (team: string, stop: string) =>
+      `/o/contoso/notifications?team=${team}&stop=${stop}`;
+
+    it("needs a sign-in, and returns to the link after it", async () => {
+      server.use(handlers.getMeta(), handlers.getMeUnauthorized());
+      renderApp(stopLink(identity, "attention"));
+      await screen.findByText("Signing you in…");
+      expect(browser.replace).toHaveBeenCalledExactlyOnceWith(
+        `/api/v1/auth/login?returnTo=${encodeURIComponent(stopLink(identity, "attention"))}`,
+      );
+    });
+
+    it("highlights the Team, asks first, and turns the group off only on Turn off", async () => {
+      usePage();
+      const sent = useServerTeamEmail();
+      renderApp(stopLink(identity, "attention"));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Turn off Needs attention emails from Identity?",
+      });
+      expect(dialog).toHaveAccessibleDescription(
+        "You’ll stop getting Rotation failed, Broken binding, Deleted in Entra, orphaned client secret, Expiry warning and Expired emails from the Identity Team. You’ll get nothing else from it as a Team member. You can turn it back on here.",
+      );
+      // Opening the link changed nothing, and it has left the URL, so a
+      // reload doesn't ask again.
+      expect(sent).toEqual([]);
+      await waitFor(() => {
+        expect(window.location.search).toBe("");
+      });
+      expect(window.location.pathname).toBe("/o/contoso/notifications");
+
+      await userEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
+      await waitFor(() => {
+        expect(sent).toEqual([
+          { teamId: identity, body: { digest: false, routine: false, attention: false } },
+        ]);
+      });
+      expect(
+        await screen.findByText("Needs attention from Identity turned off."),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      // The Team's row stays marked, with its switch now off and focused.
+      const identityRow = await row("Identity");
+      expect(identityRow).toHaveAttribute("data-highlighted", "true");
+      expect(await row("Payments")).not.toHaveAttribute("data-highlighted");
+      const attention = within(identityRow).getByRole("switch", {
+        name: "Needs attention from Identity",
+      });
+      expect(attention).not.toBeChecked();
+      expect(attention).toHaveFocus();
+    });
+
+    it("changes nothing on Keep getting them", async () => {
+      usePage();
+      const sent = useServerTeamEmail();
+      renderApp(stopLink(payments, "routine"));
+      const dialog = await screen.findByRole("dialog", {
+        name: "Turn off Routine updates from Payments?",
+      });
+      expect(dialog).toHaveAccessibleDescription(
+        "You’ll stop getting Heads-up, Rotated, Deletion warning and Deleted emails from the Payments Team. You keep its Team digest and Needs attention emails. You can turn it back on here.",
+      );
+      await userEvent.click(within(dialog).getByRole("button", { name: "Keep getting them" }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      const routine = within(await row("Payments")).getByRole("switch", {
+        name: "Routine updates from Payments",
+      });
+      expect(routine).toBeChecked();
+      expect(routine).toHaveFocus();
+      expect(sent).toEqual([]);
+      expect(window.location.search).toBe("");
+    });
+
+    it.each([
+      [
+        "a group Lookout doesn't have",
+        stopLink(identity, "everything"),
+        "Lookout can’t read that link",
+      ],
+      ["a Team that isn't an ID", stopLink("payments", "routine"), "Lookout can’t read that link"],
+      ["no Team", "/o/contoso/notifications?stop=routine", "Lookout can’t read that link"],
+      ["no group", `/o/contoso/notifications?team=${identity}`, "Lookout can’t read that link"],
+      [
+        "another Organization's Team",
+        stopLink(operations, "routine"),
+        "That Team isn’t one of yours",
+      ],
+      [
+        "a group already off",
+        stopLink(identity, "routine"),
+        "You’ve already turned off Routine updates from Identity",
+      ],
+      [
+        "a Team owner's Needs attention",
+        stopLink(payments, "attention"),
+        "Team owners always get these",
+      ],
+    ])("says why it changes nothing for %s", async (_, path, title) => {
+      usePage();
+      const sent = useServerTeamEmail();
+      renderApp(path);
+      const teams = await screen.findByRole("region", { name: "From your Teams" });
+      expect(await within(teams).findByText(title)).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() => {
+        expect(window.location.search).toBe("");
+      });
+      expect(sent).toEqual([]);
+      // The page still works as without the link.
+      expect(within(teams).getByRole("list", { name: "Your Teams" })).toBeInTheDocument();
+    });
   });
 });

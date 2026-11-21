@@ -138,6 +138,7 @@ Container with border, lg radius, `--surface`; header row on `--surface-2`, stic
 - **Locked**: can't change, for a rule rather than a permission (a Team owner always gets Needs attention). 50% opacity with `aria-disabled`, so it stays focusable, and a lock icon and the reason ("Always on for Team owners", 12px/500 `--fg-3`) in place of the state, as its description. The reason says the state too.
 - A change saves at once and shows at once; if saving fails, the switch goes back and an `ErrorAlert` under its row says why. A success shows a toast ("Routine updates from Payments turned off.").
 - A grid of switches, such as From your Teams, has a column for each with a heading and a line of what it covers; under 600px of container width each row becomes a block, and each switch shows its own label and line, with a locked one's reason in that line, so the switches stay in one column.
+- **From an email's stop link** (`?team=…&stop=routine`, email.md §3.8), From your Teams marks that Team’s row, `--surface-2` with a 3px `--accent` inset bar on its left (not `--accent-soft`, on which an Off switch’s `--fg-3` state fails contrast in dark), scrolls it into view, and asks in a `Dialog` before it turns anything off: "Turn off Routine updates from Payments?", one paragraph of what stops, what the member keeps from the Team and that they can turn it back on here, and a footer of "Keep getting them" (secondary, a `DialogClose`) and "Turn off" (primary: it's undone with one press, so not danger-solid). "Turn off" saves as the switch does, with its toast; either button closes the dialog and sends focus to that switch, and the row stays marked. Opening the link changes nothing, and once read it leaves the URL, so a reload doesn't ask again. A link the page can't act on shows a `Callout` at the top of the card instead, and nothing else changes: warning "Lookout can’t read that link" for a group or Team it doesn't know; info for a Team the member isn't on ("That Team isn’t one of yours"), a group already off ("You’ve already turned off Routine updates from Payments") and a Team owner's Needs attention ("Team owners always get these").
 
 ### Chips
 
@@ -145,7 +146,7 @@ Container with border, lg radius, `--surface`; header row on `--surface-2`, stic
 
 ### Dialogs
 
-Native `<dialog>` semantics via Radix Dialog: title, one paragraph of consequence, fields, footer with `Cancel` (secondary) and the verb (primary or danger-solid). Focus goes to the first field, returns to the trigger on close, Escape closes, the backdrop is `--scrim`. Used for: Claim, Request, Release, Create/Edit Rotation binding, Create a Team, Add a member, Register an Entra tenant, every delete. Text-match confirmation ("type the Team name") stays for Delete Team, inside the dialog.
+Native `<dialog>` semantics via Radix Dialog: title, one paragraph of consequence, fields, footer with `Cancel` (secondary) and the verb (primary or danger-solid). Focus goes to the first field, returns to the trigger on close, Escape closes, the backdrop is `--scrim`. Used for: Claim, Request, Release, Create/Edit Rotation binding, Create a Team, Add a member, Register an Entra tenant, every delete, and confirming an email's stop link (§Switches). Text-match confirmation ("type the Team name") stays for Delete Team, inside the dialog.
 
 ### Toasts
 

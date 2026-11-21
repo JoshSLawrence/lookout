@@ -1,0 +1,59 @@
+Lookout · Contoso
+
+Team digest for Payments
+========================
+
+Weekly digest · Payments Team · times in Europe/London
+
+What needs attention in the Payments Team’s claimed app registrations in
+Contoso, what happened to them, and what’s due before the next digest.
+
+Needs attention
+---------------
+
+Since Sun 15 Nov · Rotation failing · Ledger Export
+  Key Vault secret ledger-export
+  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+Expires Fri 20 Nov · Client secret expiring · Fabrikam Connector
+  fabrikam-sync, unmanaged
+  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+Since the last digest
+---------------------
+Mon 9 Nov – Mon 16 Nov, 09:46 GMT
+Rotations 3 · Cleanups 1 · Rotation failures 1
+
+Rotations:
+https://lookout.contoso.example/o/contoso/teams/1?tab=activity&action=rotation_binding.rotated&since=2026-11-09T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
+
+Cleanups:
+https://lookout.contoso.example/o/contoso/teams/1?tab=activity&action=rotation_binding.cleaned_up&since=2026-11-09T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
+
+Rotation failures:
+https://lookout.contoso.example/o/contoso/teams/1?tab=activity&action=rotation_binding.rotation_failed&since=2026-11-09T09%3A46%3A00.000Z&until=2026-11-16T09%3A46%3A00.000Z
+
+See the Payments Team’s Activity:
+https://lookout.contoso.example/o/contoso/teams/1?tab=activity
+
+Coming up before the next digest
+--------------------------------
+Until Mon 23 Nov, 09:46 GMT
+Scheduled rotations 1 · Unmanaged client secrets expiring 1
+
+Scheduled rotations:
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=17&managed=true&sort=nextExpiry
+
+Unmanaged client secrets expiring:
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&sort=nextExpiry&unmanagedExpiringWithinDays=5
+
+Open the master list:
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=17&sort=nextExpiry
+
+-- 
+Lookout sent this to it-stakeholders@contoso.example through Contoso’s
+Mail connection because a Team owner of the Payments Team added this
+address to the Team’s notifications. To stop these emails, ask a Team
+owner of the Payments Team to remove it, or write to
+lookout-admins@contoso.example.
+Open Lookout: https://lookout.contoso.example

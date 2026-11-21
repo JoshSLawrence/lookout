@@ -21,10 +21,9 @@ Open the app registration:
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
 
 -- 
-Lookout sent this to blake@contoso.example through Contoso’s Mail
+Lookout sent this to vendor-ops@contoso.example through Contoso’s Mail
 connection because a Team owner of the Payments Team added this address
-to its Recipients. Ask a Team owner to change the Payments Team’s
-Recipients.
-Manage your notifications:
-https://lookout.contoso.example/account#notifications
+to this app registration’s Rotation binding. To stop these emails, ask a
+Team owner of the Payments Team or an Organization admin of Contoso to
+remove it.
 Open Lookout: https://lookout.contoso.example

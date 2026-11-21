@@ -518,10 +518,11 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 	}
 
 	// The footer links to the Organization's Notifications page by its
-	// slug as it is now. An Organization deleted meanwhile takes its events
-	// with it, so it has none only in a race; the footer then links to the
-	// Account page.
-	orgSlug, err := d.q.GetOrganizationSlug(ctx, ev.OrganizationID)
+	// slug as it is now, and tells extra addresses to write to its
+	// Notification contact as it is now. An Organization deleted meanwhile
+	// takes its events with it, so it has none only in a race; the footer
+	// then links to the Account page.
+	org, err := d.q.GetOrganizationFooter(ctx, ev.OrganizationID)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return false, fmt.Errorf("read the Organization of notification event %s: %w", ev.ID, err)
 	}
@@ -545,7 +546,7 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 		} else if err != nil {
 			return false, fmt.Errorf("claim a delivery of notification event %s: %w", ev.ID, err)
 		}
-		subject, err := d.send(ctx, creds.conn, connErr, ev, orgSlug, dl)
+		subject, err := d.send(ctx, creds.conn, connErr, ev, org, dl)
 		if err == nil {
 			if err := d.q.MarkDeliverySent(record, dbq.MarkDeliverySentParams{ID: dl.ID, Subject: subject}); err != nil {
 				return false, fmt.Errorf("record a sent notification email: %w", err)
@@ -569,11 +570,30 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 	return retry, nil
 }
 
-// send renders the event, of the Organization whose slug is orgSlug, for
-// one delivery and sends it, returning the subject it rendered. Its Message-ID comes from the delivery's ID, and its
-// footer's reason from the delivery's.
-func (d *Deliverer) send(ctx context.Context, conn mail.Connection, connErr error, ev dbq.NotificationEvent, orgSlug string, dl dbq.NotificationDelivery) (string, error) {
-	msg, err := render(Kind(ev.Kind), ev.Data, dl.Recipient, deliveryReason(dl), d.PublicBaseURL, orgSlug, time.Now())
+// send renders the event, of the Organization org, for one delivery and
+// sends it, returning the subject it rendered. Its Message-ID comes from
+// the delivery's ID, and its footer's reason from the delivery's. A Team
+// member's Needs attention email says whether they're a Team owner of the
+// Team, as they are now.
+func (d *Deliverer) send(ctx context.Context, conn mail.Connection, connErr error, ev dbq.NotificationEvent, org dbq.GetOrganizationFooterRow, dl dbq.NotificationDelivery) (string, error) {
+	reason := deliveryReason(dl)
+	sc := sendContext{BaseURL: d.PublicBaseURL, OrgSlug: org.Slug}
+	if org.NotificationContact != nil {
+		sc.Contact = *org.NotificationContact
+	}
+	if ev.ToTeamMembersOf != nil && reason.Kind == ReasonTeamMember {
+		sc.TeamID = ev.ToTeamMembersOf.String()
+		if GroupOf(Kind(ev.Kind)) == GroupAttention {
+			owner, err := d.q.IsTeamOwnerAddress(ctx, dbq.IsTeamOwnerAddressParams{
+				OrganizationID: ev.OrganizationID, TeamID: *ev.ToTeamMembersOf, RecipientKey: dl.RecipientKey,
+			})
+			if err != nil {
+				return "", fmt.Errorf("check whether %s is a Team owner: %w", dl.Recipient, err)
+			}
+			sc.TeamOwner = owner
+		}
+	}
+	msg, err := render(Kind(ev.Kind), ev.Data, dl.Recipient, reason, sc, time.Now())
 	if err != nil {
 		return "", mail.Permanent(err)
 	}

@@ -60,6 +60,13 @@ type Message struct {
 	// each referenced as cid:<ContentID>. With any, the body is
 	// multipart/related; without, multipart/alternative.
 	Inline []InlinePart
+	// ListUnsubscribe, if set, is the List-Unsubscribe header's URI (RFC
+	// 2369), without its angle brackets: a mailto: whose request a person
+	// reads, such as mailto:lookout-admins@contoso.example?subject=Remove….
+	// It must be printable ASCII, percent-encoded, with no '<', '>' or ',',
+	// so it can't add a header or a second URI. There is never a
+	// List-Unsubscribe-Post (RFC 8058): nothing unsubscribes in one click.
+	ListUnsubscribe string
 }
 
 // InlinePart is a file sent with a Message for its HTML to show inline,

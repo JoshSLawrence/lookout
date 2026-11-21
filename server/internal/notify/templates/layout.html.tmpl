@@ -2,7 +2,7 @@
 The frame of every HTML email: docs/design/email.md §3.3–3.10.
 
 render executes "layout" with an emailView: .Subject, .To, .Reason,
-.OrganizationName and .BaseURL for the frame, and .Data, the kind's data,
+.OrganizationName and .Links for the frame, and .Data, the kind's data,
 for its "content" (and, optionally, "preheader") templates, which call the
 partials in components.html.tmpl.
 
@@ -91,8 +91,8 @@ corners.
               <tr>
                 <td class="lo-fg3" style="padding:16px 4px 0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#6f685f;text-align:left;">
                   Lookout sent this to {{.To}} through {{.OrganizationName}}’s Mail connection{{with .Reason.Because}} {{.}}{{end}}.{{with .Reason.Advice}} {{.}}{{end}}
-                  {{- if or .FooterLink.URL .BaseURL}}<br>
-                  {{if .FooterLink.URL}}<a class="lo-link" href="{{.FooterLink.URL}}" style="color:#b43b0a;text-decoration:underline;">{{.FooterLink.Label}}</a>{{if .BaseURL}} · {{end}}{{end}}{{if .BaseURL}}<a class="lo-link" href="{{.BaseURL}}{{.ManageNotificationsPath}}" style="color:#b43b0a;text-decoration:underline;">Manage your notifications</a> · <a class="lo-link" href="{{.BaseURL}}" style="color:#b43b0a;text-decoration:underline;">Open Lookout</a>{{end}}
+                  {{- with .Links}}<br>
+                  {{range $i, $l := .}}{{if $i}} · {{end}}<a class="lo-link" href="{{$l.URL}}" style="color:#b43b0a;text-decoration:underline;">{{$l.Label}}</a>{{end}}
                   {{- end}}
                 </td>
               </tr>

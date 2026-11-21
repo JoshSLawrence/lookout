@@ -264,9 +264,10 @@ func TestRecipientReasons(t *testing.T) {
 		}
 	}
 	for to, says := range map[string]string{
-		"dana@contoso.example":  "because you’re a member of the " + paymentsName + " Team. Ask a Team owner to change the " + paymentsName + " Team’s Recipients.",
-		"gina@contoso.example":  "because one of your Subscriptions matched it.",
-		"erin@fabrikam.example": "because a Team owner of the " + paymentsName + " Team added this address to its Recipients.",
+		"dana@contoso.example": "because you’re a member of the " + paymentsName + " Team.",
+		"gina@contoso.example": "because one of your Subscriptions matched it.",
+		"erin@fabrikam.example": "because a Team owner of the " + paymentsName + " Team added this address to this app registration’s Rotation binding. " +
+			"To stop these emails, ask a Team owner of the " + paymentsName + " Team or an Organization admin of Contoso to remove it.",
 		"avery@contoso.example": "because you’re an Organization admin of Contoso.",
 	} {
 		if !strings.Contains(footers[to], says) {

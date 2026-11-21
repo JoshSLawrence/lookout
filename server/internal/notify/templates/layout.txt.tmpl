@@ -2,8 +2,7 @@
 The frame of every plain-text part: docs/design/email.md §3.9.
 
 render executes "layout" with a textView: .Title and .Body, the kind's
-"title" and "body", and .Sent, .BaseURL, .ManageNotificationsPath and
-.FooterLink for the frame,
+"title" and "body", and .Sent and .Links for the frame,
 which says what the HTML's does, in the same order: who it went to, why,
 and the links. The body is wrapped here, so a kind writes each paragraph
 on one line. "-- " is the
@@ -19,11 +18,7 @@ editor trimming trailing spaces can't break it.
 
 {{"-- "}}
 {{wrap .Sent}}
-{{- with .FooterLink.URL}}
-{{wrap (printf "%s: %s" $.FooterLink.Label .)}}
-{{- end}}
-{{- with .BaseURL}}
-{{wrap (printf "Manage your notifications: %s%s" . $.ManageNotificationsPath)}}
-{{wrap (printf "Open Lookout: %s" .)}}
+{{- range .Links}}
+{{wrap (printf "%s: %s" .Label .URL)}}
 {{- end}}
 {{end}}

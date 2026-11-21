@@ -109,12 +109,17 @@ func TestTextFrame(t *testing.T) {
 				t.Fatalf("the text has no \"-- \" signature separator:\n%s", msg.Text)
 			}
 			flat := strings.Join(strings.Fields(footer), " ")
-			for _, want := range []string{
+			wants := []string{
 				"Lookout sent this to " + msg.To + " through ",
 				"’s Mail connection",
-				"Manage your notifications: " + sampleBaseURL + ManageNotificationsPath(s.kind, sampleReason(s).Kind, sampleOrgSlug),
 				"Open Lookout: " + sampleBaseURL,
-			} {
+			}
+			if manage := ManageNotificationsPath(s.kind, sampleReason(s).Kind, sampleOrgSlug); manage != "" {
+				wants = append(wants, "Manage your notifications: "+sampleBaseURL+manage)
+			} else if strings.Contains(flat, "Manage your notifications") {
+				t.Errorf("the footer links an extra address to Manage your notifications:\n%s", footer)
+			}
+			for _, want := range wants {
 				if !strings.Contains(flat, want) {
 					t.Errorf("the footer doesn't say %q:\n%s", want, footer)
 				}
@@ -277,7 +282,7 @@ func TestLongDefinitionValueStaysBesideItsLabel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	msg, err := render(KindHeadsUp, raw, sampleTo, Reason{}, sampleBaseURL, sampleOrgSlug, sampleNow)
+	msg, err := render(KindHeadsUp, raw, sampleTo, Reason{}, sampleContext, sampleNow)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -75,7 +75,7 @@ func TestLifecycleTemplates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msg, err := render(c.kind, raw, "blake@contoso.example", Reason{}, "", "", sampleNow)
+			msg, err := render(c.kind, raw, "blake@contoso.example", Reason{}, sendContext{}, sampleNow)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -132,7 +132,7 @@ func TestRotationFailedSaysWhy(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msg, err := render(KindRotationFailed, raw, "blake@contoso.example", Reason{}, "", "", sampleNow)
+			msg, err := render(KindRotationFailed, raw, "blake@contoso.example", Reason{}, sendContext{}, sampleNow)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -222,7 +222,7 @@ func TestHealthTemplates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msg, err := render(c.kind, raw, "blake@contoso.example", Reason{}, "", "", sampleNow)
+			msg, err := render(c.kind, raw, "blake@contoso.example", Reason{}, sendContext{}, sampleNow)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -321,7 +321,7 @@ func TestRequestTemplates(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msg, err := render(c.kind, raw, "dana@fabrikam.example", Reason{}, "", "", sampleNow)
+			msg, err := render(c.kind, raw, "dana@fabrikam.example", Reason{}, sendContext{}, sampleNow)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -366,7 +366,7 @@ func TestOrphanReportedTemplate(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		msg, err := render(KindOrphanReported, raw, "blake@contoso.example", Reason{}, "", "", sampleNow)
+		msg, err := render(KindOrphanReported, raw, "blake@contoso.example", Reason{}, sendContext{}, sampleNow)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -399,9 +399,10 @@ func TestOrphanReportedTemplate(t *testing.T) {
 
 // TestManageNotificationsPath: the footer links a recipient reached as a
 // member to the Notifications page of the email's Organization, and anyone
-// who may not be a member (an invitee, a Rotation binding's extra address, a
-// test email's recipient), or an email whose Organization isn't known, to
-// the Account page's list of Notifications pages.
+// who may not be a member (an invitee, a test email's recipient), or an
+// email whose Organization isn't known, to the Account page's list of
+// Notifications pages. An extra address, which can't sign in, gets no
+// link.
 func TestManageNotificationsPath(t *testing.T) {
 	for _, tc := range []struct {
 		kind   Kind
@@ -415,11 +416,13 @@ func TestManageNotificationsPath(t *testing.T) {
 		{KindOrganizationDigest, ReasonOrganizationDigest, "fabrikam-labs", "/o/fabrikam-labs/notifications"},
 		{KindMembershipRequestDecided, ReasonRequester, "contoso", "/o/contoso/notifications"},
 		{KindTeamDigest, ReasonNone, "contoso", "/o/contoso/notifications"},
-		{KindRotated, ReasonTeamRecipient, "contoso", "/account#notifications"},
-		// The Organization digest's extra addresses, and its notice, can't
-		// open the Organization's page.
-		{KindOrganizationDigest, ReasonOrganizationDigestAddress, "contoso", "/account#notifications"},
-		{KindExtraAddressAdded, ReasonOrganizationDigestAddress, "contoso", "/account#notifications"},
+		// Extra addresses, and their first notices, can't sign in.
+		{KindRotated, ReasonTeamRecipient, "contoso", ""},
+		{KindTeamDigest, ReasonTeamAddress, "contoso", ""},
+		{KindExtraAddressAdded, ReasonTeamAddress, "contoso", ""},
+		{KindOrganizationDigest, ReasonOrganizationDigestAddress, "contoso", ""},
+		{KindExtraAddressAdded, ReasonOrganizationDigestAddress, "contoso", ""},
+		{KindOrganizationDigest, ReasonOrganizationDigestAddress, "", ""},
 		{KindMailConnectionTest, ReasonTest, "contoso", "/account#notifications"},
 		{KindInvitation, ReasonInvitee, "contoso", "/account#notifications"},
 		{KindInvitation, ReasonNone, "contoso", "/account#notifications"},

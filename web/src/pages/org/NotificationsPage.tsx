@@ -13,6 +13,7 @@ import {
   ruleFromDraft,
   validateSubscriptionDraft,
 } from "../../subscriptions";
+import { validateStopSearch } from "../../teamEmailStop";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -22,13 +23,17 @@ import { useOrgSlug } from "./useOrgSlug";
  * whoever owns them: a Team's on the Team, the Organization's under
  * Administration, which Organization admins are pointed to. The Subscribe
  * shortcuts open it with a new Subscription in the URL, pre-filled, and
- * the footer of every email to a member links here.
+ * the footer of every email to a member links here; a Team member's with
+ * a group of a Team's email to stop, which the page asks them to confirm.
  */
 export function NotificationsPage() {
   const orgSlug = useOrgSlug();
   const org = useQuery(orgQuery(orgSlug));
   const me = useQuery(meQuery);
-  const draft = validateSubscriptionDraft(useSearch({ strict: false }));
+  const search = useSearch({ strict: false });
+  const draft = validateSubscriptionDraft(search);
+  const stop = validateStopSearch(search);
+  const stopLink = stop.team !== undefined || stop.stop !== undefined ? stop : undefined;
   const navigate = useNavigate();
   const key = JSON.stringify(draft);
   const start = useMemo<NewSubscription | undefined>(() => {
@@ -57,7 +62,20 @@ export function NotificationsPage() {
       />
       <div className="flex flex-col gap-4">
         <OrganizationDigestCard orgSlug={orgSlug} orgName={name} />
-        <YourTeamsEmail orgSlug={orgSlug} />
+        <YourTeamsEmail
+          orgSlug={orgSlug}
+          stopLink={stopLink}
+          onStopLinkRead={() => {
+            // Once read, the link leaves the URL, so a reload doesn't ask
+            // again.
+            void navigate({
+              to: "/o/$orgSlug/notifications",
+              params: { orgSlug },
+              search: (prev) => ({ ...prev, team: undefined, stop: undefined }),
+              replace: true,
+            });
+          }}
+        />
       </div>
       <div ref={subscriptions} id="subscriptions" className="scroll-mt-16">
         <Section

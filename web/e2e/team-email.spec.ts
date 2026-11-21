@@ -1,10 +1,14 @@
+import { randomUUID } from "node:crypto";
+
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 
 import {
+  actAsNewClient,
   createOrganization,
   createTeam,
   inviteDana,
+  orgTab,
   pickMember,
   signIn,
   unique,
@@ -171,4 +175,127 @@ test("a Team member turns off some of a Team's email, and its Team owner sees it
       activity.getByRole("row", { name: new RegExp(`Turned off the Team digest from ${team}`) }),
     ).toBeVisible();
   });
+});
+
+const mailpit = process.env.LOOKOUT_E2E_MAILPIT_URL ?? "http://localhost:8025";
+
+/** The plain text of the one email in Mailpit to address whose subject is subject. */
+async function emailText(request: APIRequestContext, address: string, subject: string) {
+  let id = "";
+  await expect
+    .poll(
+      async () => {
+        const res = await request.get(`${mailpit}/api/v1/search`, {
+          params: { query: `to:"${address}" subject:"${subject}"` },
+        });
+        expect(res.ok()).toBe(true);
+        const body = (await res.json()) as { messages: { ID: string }[] };
+        id = body.messages[0]?.ID ?? "";
+        return body.messages.length;
+      },
+      { message: `"${subject}" to ${address} in Mailpit`, timeout: 45_000 },
+    )
+    .toBe(1);
+  const res = await request.get(`${mailpit}/api/v1/message/${id}`);
+  expect(res.ok()).toBe(true);
+  return ((await res.json()) as { Text: string }).Text;
+}
+
+test("a Team member follows an email's stop link, confirms, and the Team digest stops", async ({
+  page,
+  browser,
+  request,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  const org = unique("E2E Stop");
+  const team = `Payments ${org.suffix.slice(-6)}`;
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  // A Mail connection, so the Team digest goes out (to Mailpit).
+  await orgTab(page, "Email").click();
+  await page.getByLabel("Tenant ID").fill(randomUUID());
+  await page.getByLabel("Client ID").fill(randomUUID());
+  await page.getByLabel("Sender mailbox").fill(`lookout-${org.suffix}@contoso.example`);
+  await page.getByLabel("Client secret").fill("fake-mode-ignores-this-value");
+  await page.getByRole("button", { name: "Set up Mail connection" }).click();
+  await expect(page.getByRole("button", { name: "Save changes" })).toBeVisible();
+  await inviteDana(page, browser, org);
+  await createTeam(page, team);
+  await page.getByRole("button", { name: "Add a member" }).click();
+  await pickMember(page, "Organization member", "dana", "Dana Invitee");
+  await page.getByRole("button", { name: "Add to Team" }).click();
+  await expect(page.getByRole("row", { name: /Dana Invitee/ })).toBeVisible();
+
+  let link = "";
+  await test.step("Avery sends the Team digest, whose footer links Dana to stop it", async () => {
+    await page
+      .getByRole("complementary", { name: `About ${team}` })
+      .getByRole("button", { name: "Send now" })
+      .click();
+    const dialog = page.getByRole("dialog", { name: "Send the Team digest now" });
+    await dialog.getByRole("radio", { name: "Everyone who receives it" }).check();
+    await dialog.getByRole("button", { name: "Send to 2 recipients" }).click();
+    await expect(page.getByText("Sent the Team digest to 2 recipients.")).toBeVisible();
+    const text = await emailText(request, "dana@fabrikam.example", `Team digest for ${team}`);
+    const match = new RegExp(`Stop the Team digest from the ${team} Team:\\s+(\\S+)`).exec(text);
+    expect(match, `the stop link in:\n${text}`).not.toBeNull();
+    link = match?.[1] ?? "";
+    const url = new URL(link);
+    expect(url.origin).toBe(new URL(baseURL ?? "").origin);
+    expect(url.pathname).toBe(`/o/${org.slug}/notifications`);
+    expect(url.searchParams.get("stop")).toBe("digest");
+  });
+
+  const danaContext = await browser.newContext();
+  const dana = await danaContext.newPage();
+  await test.step("signed out, the link signs Dana in and comes back to it", async () => {
+    await actAsNewClient(dana);
+    await dana.goto(link);
+    await dana.getByRole("link", { name: /Dana Invitee/ }).click();
+    await expect(
+      dana.getByRole("dialog", { name: `Turn off the Team digest from ${team}?` }),
+    ).toBeVisible();
+    // Opening it changed nothing; Keep getting them changes nothing either.
+    await dana.getByRole("button", { name: "Keep getting them" }).click();
+    await expect(dana.getByRole("dialog")).toHaveCount(0);
+    await expect(teamSwitch(dana, team, "Team digest")).toBeChecked();
+    expect(new URL(dana.url()).search).toBe("");
+    await dana.reload();
+    await expect(teamSwitch(dana, team, "Team digest")).toBeChecked();
+    await expect(dana.getByRole("dialog")).toHaveCount(0);
+  });
+
+  await test.step("signed in, Dana confirms, and the switch turns off", async () => {
+    await dana.goto(link);
+    const dialog = dana.getByRole("dialog", { name: `Turn off the Team digest from ${team}?` });
+    await expect(dialog).toContainText(
+      `You’ll stop getting the ${team} Team’s Team digest, on its schedule or sent to everyone with Send now. You keep its Routine updates and Needs attention emails.`,
+    );
+    // The modal dialog hides the page from the accessibility tree, so the
+    // Team's row is found by its label.
+    await expect(dana.locator(`li[aria-label="${team}"]`)).toHaveAttribute(
+      "data-highlighted",
+      "true",
+    );
+    expect(await axeViolations(dana, '[role="dialog"]')).toEqual([]);
+    await dialog.getByRole("button", { name: "Turn off" }).click();
+    await expect(dana.getByText(`Team digest from ${team} turned off.`)).toBeVisible();
+    await expect(teamSwitch(dana, team, "Team digest")).not.toBeChecked();
+    await expect(teamSwitch(dana, team, "Team digest")).toBeFocused();
+    expect(new URL(dana.url()).search).toBe("");
+    expect(await axeViolations(dana, "main")).toEqual([]);
+    await dana.reload();
+    await expect(teamSwitch(dana, team, "Team digest")).not.toBeChecked();
+    await expect(dana.getByRole("dialog")).toHaveCount(0);
+  });
+
+  await test.step("following it again says it's off already", async () => {
+    await dana.goto(link);
+    await expect(
+      dana.getByText(`You’ve already turned off the Team digest from ${team}`),
+    ).toBeVisible();
+    await expect(dana.getByRole("dialog")).toHaveCount(0);
+  });
+  await danaContext.close();
 });

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Lock, Plus } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 
 import {
   ApiError,
@@ -35,6 +35,7 @@ import {
   teamEmailGroupLabel,
   teamRoleLabel,
 } from "../labels";
+import { stopOutcome, type StopOutcome, type StopSearch } from "../teamEmailStop";
 import {
   Button,
   Callout,
@@ -71,12 +72,45 @@ const rowGrid =
  * group of its email. Each change saves at once, sending all three, shows
  * at once, and goes back with an error if it fails. A Team owner's Needs
  * attention is locked on.
+ *
+ * An email footer's stop link (stopLink) highlights its Team's row and
+ * asks, in a Dialog, before it turns that group off; nothing changes until
+ * "Turn off" is pressed. A link it can't act on, for a Team the Account
+ * isn't on, a group already off or a Team owner's Needs attention, says
+ * why in a Callout instead. Once read, onStopLinkRead takes it out of the
+ * URL.
  */
-export function YourTeamsEmail({ orgSlug }: { orgSlug: string }) {
+export function YourTeamsEmail({
+  orgSlug,
+  stopLink,
+  onStopLinkRead,
+}: {
+  orgSlug: string;
+  stopLink?: StopSearch;
+  onStopLinkRead?: () => void;
+}) {
   const mine = useQuery(myTeamEmailQuery(orgSlug));
   const teams = mine.data?.teams;
   const timeZone = mine.data?.timeZone ?? "UTC";
   const owned = teams?.filter((t) => t.role === "owner") ?? [];
+  // The link is read once, when the Account's Teams have loaded, and what
+  // it asked stays after it leaves the URL.
+  const linkKey = stopLink ? JSON.stringify([stopLink.team, stopLink.stop]) : undefined;
+  const [readLink, setReadLink] = useState<string>();
+  const [outcome, setOutcome] = useState<StopOutcome>();
+  // The Team the link named stays marked once the dialog closes, so the
+  // switch it changed, or didn't, is easy to find.
+  const [highlighted, setHighlighted] = useState<string>();
+  if (stopLink && linkKey !== readLink && teams) {
+    const read = stopOutcome(stopLink, teams);
+    setReadLink(linkKey);
+    setOutcome(read);
+    setHighlighted(read && "team" in read ? read.team.team.id : undefined);
+  }
+  const linkRead = useEffectEvent(() => onStopLinkRead?.());
+  useEffect(() => {
+    if (readLink !== undefined) linkRead();
+  }, [readLink]);
   return (
     <Card
       region
@@ -102,6 +136,11 @@ export function YourTeamsEmail({ orgSlug }: { orgSlug: string }) {
           <span className="sr-only">Loading…</span>
           <Skeleton className="h-4 w-3/5" />
           <Skeleton className="mt-3 h-4 w-2/5" />
+        </div>
+      )}
+      {outcome && outcome.kind !== "confirm" && (
+        <div className="px-[18px] pb-4">
+          <StopLinkNote outcome={outcome} />
         </div>
       )}
       {teams?.length === 0 && (
@@ -136,7 +175,21 @@ export function YourTeamsEmail({ orgSlug }: { orgSlug: string }) {
           </div>
           <ul aria-label="Your Teams">
             {teams.map((t) => (
-              <TeamEmailRow key={t.team.id} orgSlug={orgSlug} team={t} timeZone={timeZone} />
+              <TeamEmailRow
+                key={t.team.id}
+                orgSlug={orgSlug}
+                team={t}
+                timeZone={timeZone}
+                highlighted={t.team.id === highlighted}
+                confirmStop={
+                  outcome?.kind === "confirm" && outcome.team.team.id === t.team.id
+                    ? outcome.group
+                    : undefined
+                }
+                onStopClosed={() => {
+                  setOutcome(undefined);
+                }}
+              />
             ))}
           </ul>
           {owned.length > 0 && (
@@ -156,6 +209,93 @@ export function YourTeamsEmail({ orgSlug }: { orgSlug: string }) {
   );
 }
 
+/** What each group is called in a sentence: "Turn off the Team digest from Payments?" */
+const groupInSentence: Record<TeamEmailGroup, string> = {
+  digest: "the Team digest",
+  routine: "Routine updates",
+  attention: "Needs attention emails",
+};
+
+/** What each group is called after "its": "You keep its Team digest". */
+const groupAfterIts: Record<TeamEmailGroup, string> = {
+  digest: "Team digest",
+  routine: "Routine updates",
+  attention: "Needs attention emails",
+};
+
+/** The emails a group holds, in the stop dialog's sentence. */
+const groupEmails: Record<TeamEmailGroup, (team: string) => string> = {
+  digest: (team) =>
+    `the ${team} Team’s Team digest, on its schedule or sent to everyone with Send now`,
+  routine: (team) => `Heads-up, Rotated, Deletion warning and Deleted emails from the ${team} Team`,
+  attention: (team) =>
+    `Rotation failed, Broken binding, Deleted in Entra, orphaned client secret, Expiry warning and Expired emails from the ${team} Team`,
+};
+
+/**
+ * The stop dialog's paragraph: what stops, what the member keeps getting
+ * from the Team, and that they can turn it back on.
+ */
+function stopDescription(team: MyTeamEmail, group: TeamEmailGroup): string {
+  const name = team.team.name;
+  const kept = groups
+    .filter((g) => g !== group && (team.receives[g] || team.locked.includes(g)))
+    .map((g) => groupAfterIts[g]);
+  const keep =
+    kept.length === 0
+      ? `You’ll get nothing else from it as a Team member.`
+      : `You keep its ${listOf(kept)}.`;
+  return `You’ll stop getting ${groupEmails[group](name)}. ${keep} You can turn it back on here.`;
+}
+
+/**
+ * Why a stop link changed nothing: it isn't one Lookout makes, the Account
+ * isn't on its Team, the group is off already, or it's a Team owner's
+ * Needs attention.
+ */
+function StopLinkNote({ outcome }: { outcome: Exclude<StopOutcome, { kind: "confirm" }> }) {
+  switch (outcome.kind) {
+    case "invalid":
+      return (
+        <Callout tone="warning" role="status" title="Lookout can’t read that link">
+          <p>
+            It isn’t a link Lookout’s emails use, so nothing was turned off. Use the switches below
+            to choose which of your Teams’ email you get.
+          </p>
+        </Callout>
+      );
+    case "not-member":
+      return (
+        <Callout tone="info" role="status" title="That Team isn’t one of yours">
+          <p>
+            You aren’t on that Team here, so its email doesn’t come to you as a Team member, and
+            nothing was turned off. If you still get it, one of your Subscriptions may match it:
+            they’re below.
+          </p>
+        </Callout>
+      );
+    case "already-off":
+      return (
+        <Callout
+          tone="info"
+          role="status"
+          title={`You’ve already turned off ${groupInSentence[outcome.group]} from ${outcome.team.team.name}`}
+        >
+          <p>Nothing changed. Its switch is below, if you want them back.</p>
+        </Callout>
+      );
+    case "locked":
+      return (
+        <Callout tone="info" role="status" title="Team owners always get these">
+          <p>
+            You’re a Team owner of {outcome.team.team.name}, so its Needs attention emails always
+            come to you: someone who can act on them has to see them. Nothing was turned off.
+          </p>
+        </Callout>
+      );
+  }
+}
+
 /** Names in a sentence: "Payments", "Payments and Identity", "A, B and C". */
 function listOf(names: string[]): string {
   if (names.length <= 1) return names.join("");
@@ -172,11 +312,23 @@ function TeamEmailRow({
   orgSlug,
   team,
   timeZone,
+  highlighted = false,
+  confirmStop,
+  onStopClosed,
 }: {
   orgSlug: string;
   team: MyTeamEmail;
   timeZone: string;
+  /** Whether a stop link named this Team: its row is marked, and scrolled to. */
+  highlighted?: boolean;
+  /** The group a stop link asks to turn off, which a Dialog confirms first. */
+  confirmStop?: TeamEmailGroup;
+  onStopClosed?: () => void;
 }) {
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (highlighted) row.current?.scrollIntoView({ block: "center" });
+  }, [highlighted]);
   const queryClient = useQueryClient();
   const toast = useToast();
   const teamId = team.team.id;
@@ -226,8 +378,56 @@ function TeamEmailRow({
   });
   const off = groups.filter((g) => !team.receives[g]).length;
   const name = team.team.name;
+  /** Focus goes to the switch the dialog was about, as it closes. */
+  const focusSwitch = (event: Event) => {
+    const target = row.current?.querySelector<HTMLElement>(
+      `[data-group="${confirmStop ?? ""}"] [role="switch"]`,
+    );
+    if (target) {
+      event.preventDefault();
+      target.focus({ preventScroll: true });
+    }
+  };
   return (
-    <li aria-label={name} className="border-t border-border first:border-t-0">
+    <li
+      ref={row}
+      aria-label={name}
+      data-highlighted={highlighted || undefined}
+      className={cx(
+        "scroll-mt-16 border-t border-border first:border-t-0",
+        highlighted && "bg-surface-2 shadow-[inset_3px_0_0_var(--accent)]",
+      )}
+    >
+      {confirmStop && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) onStopClosed?.();
+          }}
+          onCloseAutoFocus={focusSwitch}
+          title={`Turn off ${groupInSentence[confirmStop]} from ${name}?`}
+          description={stopDescription(team, confirmStop)}
+          footer={
+            <>
+              <DialogClose>
+                <Button>Keep getting them</Button>
+              </DialogClose>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  save.mutate({
+                    group: confirmStop,
+                    receives: { ...team.receives, [confirmStop]: false },
+                  });
+                  onStopClosed?.();
+                }}
+              >
+                Turn off
+              </Button>
+            </>
+          }
+        />
+      )}
       <div className={rowGrid}>
         <div className="flex min-w-0 flex-col gap-0.5">
           <div className="flex flex-wrap items-center gap-2">
@@ -253,6 +453,7 @@ function TeamEmailRow({
           return (
             <div
               key={g}
+              data-group={g}
               // On a phone, a locked switch's reason goes under its label, in
               // place of what it covers, so the switches line up.
               className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 @min-[600px]:flex [&_[data-switch-reason]]:sr-only @min-[600px]:[&_[data-switch-reason]]:not-sr-only"

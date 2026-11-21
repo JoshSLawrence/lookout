@@ -92,7 +92,7 @@ func TestEmailsEscapeEverythingPeopleAndEntraChose(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			msg, err := render(k, raw, "blake@contoso.example", Reason{}, "", "", sampleNow)
+			msg, err := render(k, raw, "blake@contoso.example", Reason{}, sendContext{}, sampleNow)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -104,7 +104,7 @@ func TestEmailsEscapeEverythingPeopleAndEntraChose(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			plain, err := render(k, plainRaw, "blake@contoso.example", Reason{}, "", "", sampleNow)
+			plain, err := render(k, plainRaw, "blake@contoso.example", Reason{}, sendContext{}, sampleNow)
 			if err != nil {
 				t.Fatal(err)
 			}

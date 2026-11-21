@@ -358,6 +358,66 @@ func TestComposeRejectsBadInlineParts(t *testing.T) {
 	}
 }
 
+// TestComposeListUnsubscribe: a Message with ListUnsubscribe gets one
+// List-Unsubscribe header, the URI in angle brackets, and never a
+// List-Unsubscribe-Post; one without gets neither.
+func TestComposeListUnsubscribe(t *testing.T) {
+	const uri = "mailto:lookout-admins@contoso.example?subject=Remove%20it-stakeholders%40contoso.example%20from%20the%20Payments%20Team%27s%20notifications"
+	with := msg
+	with.ListUnsubscribe = uri
+	raw, err := lmail.Compose(conn, with, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := parts(t, raw)
+	if got := m.Header["List-Unsubscribe"]; len(got) != 1 || got[0] != "<"+uri+">" {
+		t.Errorf("List-Unsubscribe = %q, want <%s>", got, uri)
+	}
+	if !bytes.Contains(raw, []byte("\r\nList-Unsubscribe: <"+uri+">\r\n")) {
+		t.Error("List-Unsubscribe isn't one header line")
+	}
+	for _, m := range []lmail.Message{with, msg} {
+		raw, err := lmail.Compose(conn, m, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(raw, []byte("List-Unsubscribe-Post")) {
+			t.Error("Compose wrote List-Unsubscribe-Post: nothing unsubscribes in one click")
+		}
+	}
+	raw, err = lmail.Compose(conn, msg, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte("List-Unsubscribe")) {
+		t.Error("a Message without ListUnsubscribe got the header")
+	}
+}
+
+// TestComposeRejectsBadListUnsubscribe: a List-Unsubscribe that could add
+// a header, or a second URI, or isn't a mailto:, is refused, never sent.
+func TestComposeRejectsBadListUnsubscribe(t *testing.T) {
+	for _, uri := range []string{
+		"mailto:a@contoso.example\r\nBcc: evil@fabrikam.example",
+		"mailto:a@contoso.example\nBcc: evil@fabrikam.example",
+		"mailto:a@contoso.example\rBcc: evil@fabrikam.example",
+		"mailto:a@contoso.example?subject=Remove me",
+		"mailto:a@contoso.example>, <https://evil.example/unsubscribe",
+		"mailto:a@contoso.example>,<https://evil.example/unsubscribe",
+		"mailto:a@contoso.example,b@fabrikam.example",
+		"mailto:a@contoso.example\x00",
+		"mailto:a@contoso.example?subject=Café",
+		"https://lookout.contoso.example/unsubscribe",
+		"mailto:" + strings.Repeat("a", 1000) + "@contoso.example",
+	} {
+		m := msg
+		m.ListUnsubscribe = uri
+		if raw, err := lmail.Compose(conn, m, time.Now()); err == nil {
+			t.Errorf("Compose accepted List-Unsubscribe %q:\n%s", uri, raw)
+		}
+	}
+}
+
 func TestComposeRejectsBadAddresses(t *testing.T) {
 	for _, to := range []string{"", "not an address", "Dana <dana@fabrikam.example>", "a@b.example\r\nBcc: x@y.example", "a@b.example, c@d.example"} {
 		if _, err := lmail.Compose(conn, lmail.Message{To: to}, time.Now()); err == nil {
@@ -534,6 +594,19 @@ func TestGraphSendsTheMarkAndHeaders(t *testing.T) {
 		t.Errorf("sent HTML = %q", body["text/html"])
 	}
 	assertMark(t, inline)
+
+	// List-Unsubscribe is in the MIME Graph gets, as the other headers are.
+	// Whether Exchange keeps it is something only a real send shows
+	// (docs/design/email.md §3.13).
+	unsub := withMark
+	unsub.ListUnsubscribe = "mailto:lookout-admins@contoso.example?subject=Remove"
+	if err := newGraph(t, f).Send(t.Context(), conn, unsub); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	m, _, _ = relatedParts(t, f.sentMIME)
+	if got := m.Header.Get("List-Unsubscribe"); got != "<"+unsub.ListUnsubscribe+">" {
+		t.Errorf("List-Unsubscribe sent to Graph = %q", got)
+	}
 }
 
 func TestGraphClassifiesFailures(t *testing.T) {

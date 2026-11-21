@@ -59,6 +59,7 @@ import {
   type SignInSearch,
 } from "./signIn";
 import { validateSubscriptionDraft, type SubscriptionDraft } from "./subscriptions";
+import { validateStopSearch, type StopSearch } from "./teamEmailStop";
 
 export interface RouterContext {
   queryClient: QueryClient;
@@ -305,14 +306,18 @@ const oldDeliveriesRoute = createRoute({
 });
 
 // What Lookout emails the signed-in Account about the Organization: their
-// digests and their own Subscriptions. Every email's footer links here, and
-// a Subscribe shortcut puts a new Subscription in the URL to pre-fill.
+// digests and their own Subscriptions. Every email's footer links here, a
+// Team member's with the Team and group to stop (StopSearch), which the
+// page asks them to confirm; and a Subscribe shortcut puts a new
+// Subscription in the URL to pre-fill.
 const notificationsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/notifications",
   staticData: { crumb: "Notifications" },
-  validateSearch: (search: Record<string, unknown>): SubscriptionDraft =>
-    validateSubscriptionDraft(search),
+  validateSearch: (search: Record<string, unknown>): SubscriptionDraft & StopSearch => ({
+    ...validateSubscriptionDraft(search),
+    ...validateStopSearch(search),
+  }),
   component: NotificationsPage,
 });
 
