@@ -403,6 +403,8 @@ func TestComposeRejectsBadListUnsubscribe(t *testing.T) {
 		"mailto:a@contoso.example\rBcc: evil@fabrikam.example",
 		"mailto:a@contoso.example?subject=Remove me",
 		"mailto:a@contoso.example>, <https://evil.example/unsubscribe",
+		"mailto:a@contoso.example>,<https://evil.example/unsubscribe",
+		"mailto:a@contoso.example,b@fabrikam.example",
 		"mailto:a@contoso.example\x00",
 		"mailto:a@contoso.example?subject=Café",
 		"https://lookout.contoso.example/unsubscribe",

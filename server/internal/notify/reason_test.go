@@ -433,6 +433,8 @@ func TestListUnsubscribe(t *testing.T) {
 		{"Organization admin", Reason{Kind: ReasonOrganizationAdmin}, withContact, to, "", ""},
 		{"a long Team name", Reason{Kind: ReasonTeamAddress, TeamName: strings.Repeat("ü", 200)}, withContact, to, "",
 			"mailto:lookout-admins@contoso.example"},
+		{"a contact too long even bare", Reason{Kind: ReasonTeamAddress, TeamName: "Payments"},
+			footerContext{Organization: "Contoso", Contact: strings.Repeat("ü", 200) + "@contoso.example"}, to, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := tc.reason.listUnsubscribe(tc.c, tc.to, tc.app)

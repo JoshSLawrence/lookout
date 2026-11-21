@@ -350,10 +350,14 @@ func TestDeliveredFooters(t *testing.T) {
 	e := newEnv(t)
 	e.setMailConnection()
 	org := e.admin.OrgID
-	blake := e.account(org, "member", "blake@contoso.example", "")
+	// Blake's address is mixed case, as Entra may give it, and Dana owns
+	// another Team: whether a Team owner always gets Needs attention is
+	// asked of this email's Team, ignoring case.
+	blake := e.account(org, "member", "Blake@Contoso.example", "")
 	dana := e.account(org, "member", "Dana@Contoso.example", "")
 	payments := e.team(org, blake)
 	e.member(payments, dana)
+	e.team(org, dana)
 	name := e.teamName(payments)
 	e.extraAddress(payments, "it@contoso.example", true, true, true)
 	d := e.deliverer(notify.Resolvers(e.pool)...)

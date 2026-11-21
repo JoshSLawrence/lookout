@@ -278,7 +278,7 @@ func (c footerContext) stopAdvice(team string) string {
 // maxListUnsubscribe is the longest List-Unsubscribe URI listUnsubscribe
 // makes, well inside a header line's 998 characters (RFC 5322). One that
 // would be longer, such as with a long Team name percent-encoded, has no
-// subject.
+// subject, and one too long even without a subject isn't sent.
 const maxListUnsubscribe = 900
 
 // listUnsubscribe is the List-Unsubscribe URI of an email to an extra
@@ -318,10 +318,15 @@ func (r Reason) listUnsubscribe(c footerContext, to, appRegistration string) str
 	}
 	uri := "mailto:" + mailtoEscape(c.Contact, "@")
 	withSubject := uri + "?subject=" + mailtoEscape(fmt.Sprintf("Remove %s from %s", strings.TrimSpace(to), from), "")
-	if len(withSubject) > maxListUnsubscribe {
+	switch {
+	case len(withSubject) <= maxListUnsubscribe:
+		return withSubject
+	case len(uri) <= maxListUnsubscribe:
 		return uri
 	}
-	return withSubject
+	// Too long even bare, which Compose would refuse, failing the email:
+	// the footer already names the contact.
+	return ""
 }
 
 // mailtoEscape percent-encodes s for a mailto: URI (RFC 6068): every byte
