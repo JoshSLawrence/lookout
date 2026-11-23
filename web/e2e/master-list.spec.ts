@@ -288,7 +288,7 @@ test.describe("at 1280px", () => {
 
     // On the phone, +N shows the rest of a row's pills when tapped.
     const connection = page.getByRole("row", { name: /Lookout Entra connection/ }).first();
-    await connection.getByRole("button", { name: /^1 more:/ }).click();
+    await connection.getByRole("button", { name: /^2 more:/ }).click();
     await expect(
       page.getByRole("dialog", { name: /^More about Lookout Entra connection/ }),
     ).toBeVisible();
