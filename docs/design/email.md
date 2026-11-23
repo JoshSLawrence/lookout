@@ -490,7 +490,7 @@ All HTML templates: adopt the layout frame (§3.3), header (§3.4), footer (§3.
 | `heads_up` | Pill `Rotates on …` (info); title "A client secret of Payroll API rotates soon"; definition table with Writes to; "What happens next" as `h2`; text title says the day. |
 | `deletion_warning` | Pill `Deletes on …` (warning); definition table; `h2` "What happens next". |
 | `deleted` | Pill `Deleted` / `Already gone` (neutral); definition table (Expiry optional); drop the `<code>` vault URI from copy, into the table. |
-| `rotated` | Pill `Rotated` / `Rotated on request` (success); definition table: New key ID, Expires, Superseded key ID, Writes to; shorter lede. |
+| `rotated` | Pill `Rotated` / `Rotated on request` (success); definition table: New key ID, Expires, Superseded key ID, Superseded works until (what the superseded client secret's expiry means to whoever uses it), Writes to; shorter lede. What happens next says to restart, before then, anything that reads the Key Vault secret only when it starts. |
 | `expiry_warning` | Pill `Expires in N days` (warning / danger under 7); definition table; `h2` "What happens next"; the claimed/unclaimed paragraph unchanged. |
 | `expired` | Pill `Expired` (danger); definition table; `h2`. |
 | `rotation_failed` | Pill `Failing · 3 attempts` (danger); definition table: Binding, Vault, Current client secret expires; danger callout "What went wrong, and what to do" for `.Error`; "Lookout keeps trying…" as the closing line. Text part: label the URL. |
