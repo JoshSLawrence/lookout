@@ -120,7 +120,7 @@ func (s *Server) GetAppRegistrationSummary(ctx context.Context, req api.GetAppRe
 	out := api.GetAppRegistrationSummary200JSONResponse{
 		ClientSecrets: api.ClientSecretCounts{
 			Total: c.Total, ExpiredUnmanaged: c.ExpiredUnmanaged, ExpiringUnmanaged: c.ExpiringUnmanaged,
-			UnmanagedActive: c.UnmanagedActive, Orphaned: c.Orphaned,
+			Active: c.Active, UnmanagedActive: c.UnmanagedActive, Orphaned: c.Orphaned,
 		},
 		AppRegistrations: api.AppRegistrationCounts{
 			Total: a.Total, Unmanaged: a.Unmanaged, WithExpiredUnmanaged: a.WithExpiredUnmanaged,

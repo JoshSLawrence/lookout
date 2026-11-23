@@ -3876,7 +3876,7 @@ export interface components {
              * @description When the Team claimed it. Null while it's unclaimed.
              */
             claimedAt: string | null;
-            /** @description Whether it's managed, which is whether a Team claims it. */
+            /** @description Whether it's managed, which is whether a Team claims it or, for a connection's, which no Team can claim, whether its self-rotation is on. */
             managed: boolean;
             /**
              * @description Whether this is the app registration of the Organization's Mail
@@ -3974,7 +3974,7 @@ export interface components {
             /**
              * @description Client secrets on app registrations that still exist in Entra
              *     and aren't an Entra connection's or the Mail connection's,
-             *     superseded ones left out: what the other counts are a share of.
+             *     superseded ones left out: what `expiredUnmanaged` is a share of.
              */
             total: number;
             /**
@@ -3985,7 +3985,9 @@ export interface components {
             expiredUnmanaged: number;
             /** @description Unmanaged client secrets, not superseded or orphaned, that haven't expired but will within `expiringWithinDays` days, at the latest exactly then. */
             expiringUnmanaged: number;
-            /** @description Of `total`, those no Rotation binding manages that haven't expired, orphaned ones included. */
+            /** @description Of `total`, those that haven't expired, managed or not, orphaned ones included: what `expiringUnmanaged` and `unmanagedActive` are a share of. */
+            active: number;
+            /** @description Of `active`, those no Rotation binding manages. */
             unmanagedActive: number;
             /**
              * @description Of `total`, the orphaned client secrets still in Entra (`orphaned`
@@ -3998,7 +4000,7 @@ export interface components {
         AppRegistrationCounts: {
             /** @description Every app registration, as the master list counts them, including those deleted in Entra and the connections'. */
             total: number;
-            /** @description Those no Team claims. Always 0 for a Team. */
+            /** @description Those that aren't managed, by a Team's claim or, for a connection's, by self-rotation. Always 0 for a Team. */
             unmanaged: number;
             /** @description Those with a client secret counted in `clientSecrets.expiredUnmanaged`. */
             withExpiredUnmanaged: number;
@@ -4608,7 +4610,7 @@ export interface components {
              * @example *-prod
              */
             appRegistrationNamePattern?: string;
-            /** @description The app registration is managed, which is whether a Team claims it (true), or unmanaged (false). */
+            /** @description The app registration is managed, which is whether a Team claims it (true), or unmanaged (false). Subscriptions never match a connection's, managed by self-rotation. */
             managed?: boolean;
             clientSecret?: components["schemas"]["SubscriptionClientSecret"];
         };
@@ -6932,7 +6934,7 @@ export interface operations {
                 teamId?: string;
                 /** @description Only app registrations a Team claims (true), or only unclaimed ones (false). */
                 claimed?: boolean;
-                /** @description Only managed app registrations (true), or only unmanaged ones (false). */
+                /** @description Only managed app registrations (true), those a Team claims and connections' with self-rotation on, or only unmanaged ones (false). */
                 managed?: boolean;
                 /** @description Only app registrations with (true), or without (false), an active client secret, one that hasn't expired, that no Rotation binding manages. */
                 hasUnmanagedClientSecrets?: boolean;

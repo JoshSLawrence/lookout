@@ -276,7 +276,12 @@ describe("the master list", () => {
       deletedInEntraAt: null,
       ...over,
     });
-    const conn = { isEntraConnection: true, writeAccess: true, lookoutIsOwner: true };
+    const conn = {
+      isEntraConnection: true,
+      writeAccess: true,
+      lookoutIsOwner: true,
+      managed: true,
+    };
     server.use(
       handlers.appRegistrations({
         appRegistrations: [
@@ -285,7 +290,7 @@ describe("the master list", () => {
           app(3, { ...conn, selfRotation: selfRotation({ status: "blocked" }) }),
           app(4, { managed: false }),
           app(5, { ...conn, selfRotation: selfRotation({ status: "scheduled" }) }),
-          app(6, { ...conn, selfRotation: selfRotation({ status: "disabled" }) }),
+          app(6, { ...conn, managed: false, selfRotation: selfRotation({ status: "disabled" }) }),
           app(7, { managed: true }),
         ],
         nextCursor: null,
@@ -297,11 +302,21 @@ describe("the master list", () => {
     // what +N says it hides.
     const expected: [string, string, string, string | null][] = [
       ["App 1", "Deleted in Entra", "Deleted in Entra", "1 more: Managed"],
-      ["App 2", "Self-rotation: Failing", "Self-rotation failing", "1 more: Lookout connection"],
-      ["App 3", "Self-rotation: Can’t rotate", "Can’t self-rotate", "1 more: Lookout connection"],
+      [
+        "App 2",
+        "Self-rotation: Failing",
+        "Self-rotation failing",
+        "2 more: Lookout connection, Managed",
+      ],
+      [
+        "App 3",
+        "Self-rotation: Can’t rotate",
+        "Can’t self-rotate",
+        "2 more: Lookout connection, Managed",
+      ],
       ["App 4", "Unmanaged", "Unmanaged", null],
-      ["App 5", "Lookout connection", "Connection", "1 more: Self-rotation: On"],
-      ["App 6", "Lookout connection", "Connection", "1 more: Self-rotation: Off"],
+      ["App 5", "Lookout connection", "Connection", "2 more: Self-rotation: On, Managed"],
+      ["App 6", "Lookout connection", "Connection", "2 more: Self-rotation: Off, Unmanaged"],
       ["App 7", "Managed", "Managed", null],
     ];
     for (const [name, shown, short, more] of expected) {
@@ -321,7 +336,7 @@ describe("the master list", () => {
         expect(plus).toBeNull();
       } else {
         expect(plus).toHaveAccessibleName(more);
-        expect(plus).toHaveTextContent("+1");
+        expect(plus).toHaveTextContent(`+${more.slice(0, 1)}`);
       }
       expect(cell.querySelectorAll(".rounded-pill:not(button)")).toHaveLength(1);
     }

@@ -290,6 +290,8 @@ SELECT
     (SELECT count(*) FROM attention WHERE expired)::integer AS expired_unmanaged,
     (SELECT count(*) FROM attention WHERE NOT expired)::integer AS expiring_unmanaged,
     (SELECT count(*) FROM secrets
+        WHERE end_at IS NULL OR end_at > $1::timestamptz)::integer AS active,
+    (SELECT count(*) FROM secrets
         WHERE NOT managed AND (end_at IS NULL OR end_at > $1::timestamptz))::integer AS unmanaged_active,
     (SELECT count(*) FROM orphans)::integer AS orphaned,
     (SELECT count(*) FROM apps)::integer AS app_registrations,
@@ -320,6 +322,7 @@ type GetAppRegistrationSummaryRow struct {
 	ClientSecrets             int32
 	ExpiredUnmanaged          int32
 	ExpiringUnmanaged         int32
+	Active                    int32
 	UnmanagedActive           int32
 	Orphaned                  int32
 	AppRegistrations          int32
@@ -342,12 +345,13 @@ type GetAppRegistrationSummaryRow struct {
 //     and aren't a connection's, superseded ones left out. Of them, the
 //     unmanaged ones attention_client_secret_view defines that have expired
 //     (end_at at or before now) or are expiring (after now, at or before
-//     until), as ListDigestAttention counts them; the active unmanaged
-//     ones, which haven't expired; and the orphaned ones still in Entra,
-//     as attention_orphaned_client_secret_view defines them. Each time
+//     until), as ListDigestAttention counts them; the active ones, which
+//     haven't expired, and those of them that are unmanaged; and the
+//     orphaned ones still in Entra, as
+//     attention_orphaned_client_secret_view defines them. Each time
 //     compares as the master list's filters do.
 //   - App registrations: all of them, as the master list counts them, those
-//     no Team claims, and those with each kind of client secret above.
+//     that aren't managed, and those with each kind of client secret above.
 //   - Rotation bindings, and those Broken, failing and paused, as
 //     ListDigestAttention counts them, and the app registrations with any
 //     of those.
@@ -366,6 +370,7 @@ func (q *Queries) GetAppRegistrationSummary(ctx context.Context, arg GetAppRegis
 		&i.ClientSecrets,
 		&i.ExpiredUnmanaged,
 		&i.ExpiringUnmanaged,
+		&i.Active,
 		&i.UnmanagedActive,
 		&i.Orphaned,
 		&i.AppRegistrations,

@@ -340,8 +340,18 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 		q.add(either(*f.Claimed, "", "NOT ") + "EXISTS (SELECT 1 FROM claims x WHERE x.app_registration_id = a.id)")
 	}
 	if f.Managed != nil {
-		// A managed app registration is one a Team claims.
-		q.add(either(*f.Managed, "", "NOT ") + "EXISTS (SELECT 1 FROM claims x WHERE x.app_registration_id = a.id)")
+		// Managed by a Team's claim or, for a connection's, by its
+		// self-rotation: what a.managed says, but as EXISTS, which the
+		// planner can estimate. As two NOT EXISTS conditions, unmanaged is
+		// two anti-joins.
+		claimed := "EXISTS (SELECT 1 FROM claims x WHERE x.app_registration_id = a.id)"
+		selfRotated := "EXISTS (SELECT 1 FROM self_rotated_client_view x WHERE x.organization_id = a.organization_id AND x.client_id = a.app_id)"
+		if *f.Managed {
+			q.add("(" + claimed + " OR " + selfRotated + ")")
+		} else {
+			q.add("NOT " + claimed)
+			q.add("NOT " + selfRotated)
+		}
 	}
 	if f.HasUnmanagedClientSecrets != nil {
 		// An active client secret, one that hasn't expired, that no Rotation

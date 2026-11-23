@@ -752,9 +752,17 @@ function StatCards() {
         />
         <StatCard label="No total" count={0} detail="No client secrets yet" link={statLink} />
         <StatCard
-          label="Plain"
-          count={655}
-          detail="65% of 1,012. No Rotation binding"
+          label="No share"
+          count={4}
+          detail="on 3 app registrations"
+          tone={{ severity: "some", pill: "Some" }}
+          link={statLink}
+        />
+        <StatCard label="Plain" count={412} detail="In 3 Entra tenants" link={statLink} />
+        <StatCard
+          label="Plain, a share"
+          count="94%"
+          detail="655 of 700 active client secrets. 45 have a Rotation binding"
           link={statLink}
         />
         <StatCard

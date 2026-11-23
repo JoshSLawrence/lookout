@@ -548,7 +548,7 @@ func sampleDigest() DigestData {
 	d.Upcoming = DigestSection{
 		Total: 2,
 		Counts: []DigestCount{
-			{Label: "Scheduled rotations", Count: 1, URL: sampleTeamListURL + "&expiringWithinDays=17&managed=true&sort=nextExpiry"},
+			{Label: "Scheduled rotations", Count: 1, URL: sampleTeamListURL + "&claimed=true&expiringWithinDays=17&sort=nextExpiry"},
 			{Label: "Unmanaged client secrets expiring", Count: 1, URL: sampleTeamListURL + "&sort=nextExpiry&unmanagedExpiringWithinDays=5"},
 		},
 		ListURL: sampleTeamListURL + "&expiringWithinDays=17&sort=nextExpiry", ListLabel: "Open the master list",
@@ -599,8 +599,8 @@ func busyDigest() DigestData {
 	}
 	d.Upcoming.Total = 86
 	d.Upcoming.Counts = []DigestCount{
-		{Label: "Scheduled rotations", Count: 60, URL: sampleTeamListURL + "&expiringWithinDays=17&managed=true&sort=nextExpiry"},
-		{Label: "Cleanups", Count: 20, URL: sampleTeamListURL + "&expiringWithinDays=7&managed=true&sort=nextExpiry"},
+		{Label: "Scheduled rotations", Count: 60, URL: sampleTeamListURL + "&claimed=true&expiringWithinDays=17&sort=nextExpiry"},
+		{Label: "Cleanups", Count: 20, URL: sampleTeamListURL + "&claimed=true&expiringWithinDays=7&sort=nextExpiry"},
 		{Label: "Unmanaged client secrets expiring", Count: 6, URL: sampleTeamListURL + "&sort=nextExpiry&unmanagedExpiringWithinDays=7"},
 	}
 	return d
@@ -639,7 +639,7 @@ func organizationDigest() DigestData {
 	}
 	d.Upcoming = DigestSection{
 		Total:   1,
-		Counts:  []DigestCount{{Label: "Cleanups", Count: 1, URL: sampleMasterListURL + "?expiringWithinDays=1&managed=true&sort=nextExpiry"}},
+		Counts:  []DigestCount{{Label: "Cleanups", Count: 1, URL: sampleMasterListURL + "?claimed=true&expiringWithinDays=1&sort=nextExpiry"}},
 		ListURL: sampleMasterListURL + "?expiringWithinDays=1&sort=nextExpiry", ListLabel: "Open the master list",
 	}
 	return d

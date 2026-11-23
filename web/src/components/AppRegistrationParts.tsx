@@ -8,6 +8,7 @@ import {
   describeCleanup,
   describeExpiry,
   expiryTone,
+  isConnection,
   selfRotationShortLabel,
   selfRotationStatusLabel,
   selfRotationTone,
@@ -27,20 +28,15 @@ export function ExpiryPill({ endAt }: { endAt: string | null | undefined }) {
 }
 
 /**
- * Pills for what's notable about an app registration: one classification,
- * then its statuses. No Team can claim a connection's app registration, so
- * it's a Lookout connection rather than managed or unmanaged.
+ * Pills for what's notable about an app registration: its classifications,
+ * then its statuses. No Team can claim a connection's, so a Lookout
+ * connection is managed by its self-rotation instead.
  */
 export function AppRegistrationBadges({ app }: { app: AppRegistration }) {
   return (
     <>
-      {app.isEntraConnection || app.isMailConnection ? (
-        <Pill tone="info">Lookout connection</Pill>
-      ) : app.managed ? (
-        <Pill tone="success">Managed</Pill>
-      ) : (
-        <Pill>Unmanaged</Pill>
-      )}
+      {isConnection(app) && <Pill tone="info">Lookout connection</Pill>}
+      {app.managed ? <Pill tone="success">Managed</Pill> : <Pill>Unmanaged</Pill>}
       {app.selfRotation && <SelfRotationBadge selfRotation={app.selfRotation} />}
       {app.deletedInEntraAt && (
         <Pill tone="danger" dot>
@@ -65,12 +61,13 @@ interface StatusPill {
  * The app registration's pills, most severe first: Deleted in Entra,
  * Self-rotation failing, any other danger or warning, Unmanaged, Lookout
  * connection or Self-rotation on, the other self-rotation statuses, then
- * Managed.
+ * Managed, or, for a connection, whose self-rotation says why, Unmanaged.
  */
 function statusPills(app: AppRegistration): StatusPill[] {
   const pills: StatusPill[] = [];
   const plain = (label: string) => ({ label, short: label });
-  if (app.isEntraConnection || app.isMailConnection) {
+  const connection = isConnection(app);
+  if (connection) {
     pills.push({
       label: "Lookout connection",
       short: "Connection",
@@ -78,10 +75,11 @@ function statusPills(app: AppRegistration): StatusPill[] {
       dot: false,
       rank: 4,
     });
-  } else if (app.managed) {
+  }
+  if (app.managed) {
     pills.push({ ...plain("Managed"), tone: "success", dot: false, rank: 6 });
   } else {
-    pills.push({ ...plain("Unmanaged"), tone: "neutral", dot: false, rank: 3 });
+    pills.push({ ...plain("Unmanaged"), tone: "neutral", dot: false, rank: connection ? 6 : 3 });
   }
   const sr = app.selfRotation;
   if (sr) {

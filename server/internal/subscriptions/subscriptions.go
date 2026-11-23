@@ -108,7 +108,7 @@ type Rule struct {
 	// AppRegistrationIDs, or AppRegistrationNamePattern, but not both.
 	AppRegistrationIDs         []uuid.UUID
 	AppRegistrationNamePattern string
-	// Managed chooses managed (true) or unmanaged (false) app
+	// Managed chooses managed, so claimed, (true) or unmanaged (false) app
 	// registrations: whether a Team claims it.
 	Managed *bool
 	// ClientSecret chooses events about this one client secret.

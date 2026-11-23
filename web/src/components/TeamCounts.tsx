@@ -5,11 +5,16 @@ import type { AppRegistrationSummary } from "../api/client";
 import { expiringWithinDays } from "../api/queries";
 import { counted } from "../labels";
 import { formatShare, severity, severityWord } from "../severity";
-import { Pill, SeverityCount, Skeleton } from "./ui";
+import { SeverityCount, Skeleton } from "./ui";
 
 // A Team's expired and expiring client secrets, as Your Teams on the
 // Overview and the Team page's At a glance show them, each linking to the
 // master list of the app registrations they're on.
+
+// The labels of the expired and expiring client secrets, on the Overview's
+// cards too. Both are unmanaged only: Lookout rotates the others itself.
+export const expiredLabel = "Expired, unmanaged";
+export const expiringLabel = `Expiring in ${String(expiringWithinDays)} days, unmanaged`;
 
 /** A count that may still be loading, or have failed. */
 export function CountValue({
@@ -100,7 +105,7 @@ export function ExpiredCount({
         severity={level}
         share={share}
         spoken={[
-          `${counted(n, "expired client secret")}${inTeam(teamName)}`,
+          `${counted(n, "expired unmanaged client secret")}${inTeam(teamName)}`,
           `${share} of ${total.toLocaleString()}`,
           severityWord[level].toLowerCase(),
           `on ${apps}`,
@@ -112,7 +117,8 @@ export function ExpiredCount({
 
 /**
  * A Team's unmanaged client secrets expiring within expiringWithinDays,
- * soonest first, linking to the app registrations they're on.
+ * toned by their share of its active client secrets, linking to the app
+ * registrations they're on, soonest first.
  */
 export function ExpiringCount({
   orgSlug,
@@ -128,8 +134,10 @@ export function ExpiringCount({
   failed: boolean;
 }) {
   if (!summary) return <CountValue count={undefined} failed={failed} />;
-  const n = summary.clientSecrets.expiringUnmanaged;
-  if (n === 0) return <>0</>;
+  const { expiringUnmanaged: n, active } = summary.clientSecrets;
+  const level = severity(n, active);
+  if (n === 0 || level === undefined) return <>{n.toLocaleString()}</>;
+  const share = formatShare(n, active);
   const apps = counted(summary.appRegistrations.withExpiringUnmanaged, "app registration");
   return (
     <CountLink
@@ -139,12 +147,44 @@ export function ExpiringCount({
         search: { teamId, unmanagedExpiringWithinDays: expiringWithinDays, sort: "nextExpiry" },
       }}
     >
-      <Pill tone="warning" dot>
-        <span aria-hidden>{n.toLocaleString()}</span>
-        <span className="sr-only">
-          {`${counted(n, "client secret")} expiring within ${String(expiringWithinDays)} days${inTeam(teamName)}, on ${apps}`}
-        </span>
-      </Pill>
+      <SeverityCount
+        count={n}
+        severity={level}
+        share={share}
+        spoken={[
+          `${counted(n, "unmanaged client secret")} expiring within ${String(expiringWithinDays)} days${inTeam(teamName)}`,
+          `${share} of ${active.toLocaleString()} active`,
+          severityWord[level].toLowerCase(),
+          `on ${apps}`,
+        ].join(", ")}
+      />
     </CountLink>
+  );
+}
+
+/**
+ * A Team's active client secrets that no Rotation binding manages, and
+ * their share of all its active ones: coverage, so never coloured.
+ */
+export function UnmanagedCount({
+  summary,
+  failed,
+}: {
+  summary: AppRegistrationSummary | undefined;
+  failed: boolean;
+}) {
+  if (!summary) return <CountValue count={undefined} failed={failed} />;
+  const { unmanagedActive: n, active } = summary.clientSecrets;
+  if (n === 0) return <>0</>;
+  return (
+    <>
+      {n.toLocaleString()}
+      <span className="font-normal text-fg-2">
+        <span aria-hidden> · </span>
+        <span className="sr-only">, </span>
+        {formatShare(n, active)}
+        <span className="sr-only"> of {active.toLocaleString()} active</span>
+      </span>
+    </>
   );
 }

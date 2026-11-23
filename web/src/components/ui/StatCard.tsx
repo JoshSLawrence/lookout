@@ -34,14 +34,18 @@ export interface StatCardTone {
    * what's wrong, one Pill each (["1 Broken", "1 failing"]).
    */
   pill: string | readonly string[];
-  /** The count's share of its total, from 0 to 1, for the bar. */
-  share: number;
+  /**
+   * The count's share of its total, from 0 to 1, for the bar. Undefined
+   * for a count that's a share of nothing: the bar's place is left empty,
+   * so a row of cards lines up.
+   */
+  share?: number;
 }
 
 /**
  * One count, linking to the list behind it: a label, the number and a
  * detail line. With a tone, the number is coloured by how bad it is, with
- * an icon, a bar of its share and a Pill that say the same in shape and
+ * an icon, a bar of its share, if it has one, and a Pill that say the same in shape and
  * words. Until the count loads it shows a placeholder, and a dash if it
  * couldn't be counted; the page says why once, not on each card.
  */
@@ -54,7 +58,7 @@ export function StatCard({
   link,
 }: {
   label: string;
-  /** The count, or undefined until it loads. A string for one such as "100+". */
+  /** The count, or undefined until it loads. A string for one such as "100+", or a share, "94%". */
   count: number | string | undefined;
   failed?: boolean;
   /** One line under the count, such as its total. Undefined shows a placeholder while it loads. */
@@ -68,7 +72,7 @@ export function StatCard({
   const pills = typeof colour?.pill === "string" ? [colour.pill] : (colour?.pill ?? []);
 
   // Its name is its text, so it says what it shows, read as one sentence in
-  // the order it shows: "Expired client secrets: 312, Many, 31%, of 1,012
+  // the order it shows: "Expired, unmanaged: 312, Many, 31%, of 1,012
   // client secrets". Screen readers get the punctuation, and words for the
   // dash and the Pill's dot.
   return (
@@ -116,12 +120,17 @@ export function StatCard({
           <>
             <span
               aria-hidden
-              className="mt-0.5 mb-1 block h-1 overflow-hidden rounded-pill bg-surface-3"
+              className={cx(
+                "mt-0.5 mb-1 block h-1 overflow-hidden rounded-pill",
+                colour.share !== undefined && "bg-surface-3",
+              )}
             >
-              <span
-                className={cx("block h-full rounded-pill", severityBar[colour.severity])}
-                style={{ width: `${String(barWidth(colour.share))}%` }}
-              />
+              {colour.share !== undefined && (
+                <span
+                  className={cx("block h-full rounded-pill", severityBar[colour.severity])}
+                  style={{ width: `${String(barWidth(colour.share))}%` }}
+                />
+              )}
             </span>
             <span className="sr-only">,</span>{" "}
             {/* One Pill per part, wrapping onto more lines as the card

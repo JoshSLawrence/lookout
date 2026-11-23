@@ -66,6 +66,16 @@ func seedPerfOrganization(t *testing.T, pool *pgxpool.Pool, slug string, apps in
 		`INSERT INTO certificates (app_registration_id, key_id, display_name, end_at)
 		SELECT id, gen_random_uuid(), 'CN=perf', now() + interval '1 year'
 		FROM app_registrations WHERE organization_id = @org AND display_name LIKE '%Payroll'`,
+		// Each Entra connection's own app registration, which no Team claims,
+		// self-rotated in one Entra tenant and not in the other.
+		`UPDATE app_registrations a SET app_id = t.client_id
+		FROM entra_tenants t
+		WHERE a.entra_tenant_id = t.tenant_id AND t.organization_id = @org
+			AND a.id = (SELECT x.id FROM (
+				SELECT id, entra_tenant_id, row_number() OVER (ORDER BY id) AS n FROM app_registrations WHERE organization_id = @org
+			) x WHERE x.entra_tenant_id = t.tenant_id AND x.n % 7 <> 0 ORDER BY x.n LIMIT 1)`,
+		`INSERT INTO connection_self_rotations (organization_id, connection, entra_tenant_id, enabled)
+		SELECT @org, 'entra', tenant_id, write_mode = 'tenant_wide' FROM entra_tenants WHERE organization_id = @org`,
 		// One Team, with the Perf Account as its Team owner, claims every
 		// seventh app registration.
 		`WITH team AS (
@@ -190,6 +200,7 @@ func TestMasterListPerformance(t *testing.T) {
 		{"Team", entra.ListOptions{Filter: entra.Filter{TeamID: &team}}, false},
 		{"unclaimed", entra.ListOptions{Filter: entra.Filter{Claimed: &no}}, true},
 		{"claimed", entra.ListOptions{Filter: entra.Filter{Claimed: &yes}}, false},
+		{"managed", entra.ListOptions{Filter: entra.Filter{Managed: &yes}}, false},
 		{"unmanaged", entra.ListOptions{Filter: entra.Filter{Managed: &no}}, true},
 		{"has unmanaged client secrets", entra.ListOptions{Filter: entra.Filter{HasUnmanagedClientSecrets: &yes}}, false},
 		{"no unmanaged client secrets", entra.ListOptions{Filter: entra.Filter{HasUnmanagedClientSecrets: &no}}, false},
