@@ -85,11 +85,17 @@ func samples() []sample {
 	rotated := RotatedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
 		VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName,
-		NewKeyID: sampleKeyID, ExpiresAt: renewed, SupersededKeyID: sampleOldKeyID,
+		NewKeyID: sampleKeyID, ExpiresAt: renewed, SupersededKeyID: sampleOldKeyID, SupersededExpiresAt: &expiry,
 		AppRegistrationURL: sampleAppRegURL,
 	}
+	// rotatedUndated was recorded before events said when the superseded
+	// client secret expires.
+	rotatedUndated := rotated
+	rotatedUndated.SupersededExpiresAt = nil
+	rotatedLate := rotated
+	rotatedLate.SupersededExpiresAt, rotatedLate.SupersededExpired = &justExpired, true
 	rotatedForced := rotated
-	rotatedForced.Forced, rotatedForced.SupersededKeyID = true, ""
+	rotatedForced.Forced, rotatedForced.SupersededKeyID, rotatedForced.SupersededExpiresAt = true, "", nil
 
 	deleted := DeletedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
@@ -195,6 +201,8 @@ func samples() []sample {
 		{"heads_up_soon", KindHeadsUp, headsUpSoon},
 		{"deletion_warning", KindDeletionWarning, managed},
 		{"rotated", KindRotated, rotated},
+		{"rotated_undated", KindRotated, rotatedUndated},
+		{"rotated_late", KindRotated, rotatedLate},
 		{"rotated_forced", KindRotated, rotatedForced},
 		{"rotation_failed", KindRotationFailed, rotationFailed},
 		{"rotation_failed_once", KindRotationFailed, rotationFailedOnce},

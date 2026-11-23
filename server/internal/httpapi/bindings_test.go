@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -750,6 +751,38 @@ func TestForcedRotation(t *testing.T) {
 	}
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'rotation_binding.rotation_forced'`); n != 2 {
 		t.Errorf("%d forced rotations audited, want 2", n)
+	}
+}
+
+// TestRotatedSaysWhenTheSupersededExpires: the Rotated event says when the
+// client secret it replaced expires, and whether it already had.
+func TestRotatedSaysWhenTheSupersededExpires(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	for _, tc := range []struct {
+		name    string
+		in      time.Duration
+		expired bool
+	}{{"works on", 20 * 24 * time.Hour, false}, {"expired", -time.Hour, true}} {
+		end := nowMicro().Add(tc.in)
+		h.exec(`UPDATE binding_client_secrets SET end_at = $2 WHERE binding_id = $1 AND role = 'current'`, b.Id, end)
+		wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil), http.StatusAccepted)
+		o.mustRotate()
+		var raw []byte
+		if err := h.pool.QueryRow(t.Context(), `SELECT data FROM notification_events WHERE kind = $1 ORDER BY created_at DESC, id DESC LIMIT 1`,
+			string(notify.KindRotated)).Scan(&raw); err != nil {
+			t.Fatal(err)
+		}
+		var d notify.RotatedData
+		if err := json.Unmarshal(raw, &d); err != nil {
+			t.Fatal(err)
+		}
+		if d.SupersededKeyID == "" || d.SupersededExpiresAt == nil || !d.SupersededExpiresAt.Equal(end) || d.SupersededExpired != tc.expired {
+			t.Errorf("%s: %+v, want superseded at %s, expired %v", tc.name, d, end, tc.expired)
+		}
 	}
 }
 

@@ -1583,11 +1583,12 @@ export interface paths {
          *     if its expiry is at or before now, and is expiring if it's after
          *     now and at most `expiringWithinDays` days on. The master list's
          *     `hasExpiredUnmanagedClientSecrets`, `unmanagedExpiringWithinDays`,
-         *     `hasOrphanedAttentionClientSecrets` and `bindingState` filters list
+         *     `hasOrphanedAttentionClientSecrets`, `bindingState`,
+         *     `rotatingWithinDays` and `hasSupersededClientSecrets` filters list
          *     the app registrations counted.
-         *     With the Broken, failing and paused
-         *     Rotation bindings and the orphaned client secrets, they are what a
-         *     Digest's Needs attention lists for the same app registrations and
+         *     The expired and expiring client secrets, with the Broken, failing
+         *     and paused Rotation bindings and the orphaned client secrets, are
+         *     what a Digest's Needs attention lists for the same app registrations and
          *     horizon. Certificates aren't counted.
          *
          *     With `includeConnections`, an Organization admin's count of the
@@ -3996,6 +3997,11 @@ export interface components {
              *     the ones it couldn't delete.
              */
             orphaned: number;
+            /**
+             * @description Client secrets a Rotation binding has replaced that are still in
+             *     Entra and haven't expired, so still work. Not of `total`.
+             */
+            superseded: number;
         };
         AppRegistrationCounts: {
             /** @description Every app registration, as the master list counts them, including those deleted in Entra and the connections'. */
@@ -4010,6 +4016,10 @@ export interface components {
             withOrphaned: number;
             /** @description Those with at least one Rotation binding counted in `rotationBindings.broken`, `failing` or `paused`, as the master list's `bindingState=attention` keeps them. */
             withBindingAttention: number;
+            /** @description Those with a client secret counted in `clientSecrets.superseded`. */
+            withSuperseded: number;
+            /** @description Those with a Rotation binding counted in `rotationBindings.rotating`. */
+            withRotating: number;
         };
         RotationBindingCounts: {
             /** @description Every Rotation binding. */
@@ -4020,6 +4030,8 @@ export interface components {
             failing: number;
             /** @description Bindings paused because their app registration was deleted in Entra. */
             paused: number;
+            /** @description Bindings, neither Broken nor paused, whose current client secret crosses its rotation threshold within `expiringWithinDays` days, or already has. */
+            rotating: number;
         };
         EntraTenantCounts: {
             /** @description The Entra tenants the counted app registrations are in. */
@@ -6978,6 +6990,23 @@ export interface operations {
                  *     `expiringWithinDays`.
                  */
                 unmanagedExpiringWithinDays?: number;
+                /**
+                 * @description Only app registrations with (true), or without (false), a
+                 *     superseded client secret that still works: one a Rotation
+                 *     binding has replaced that is still in Entra and hasn't expired,
+                 *     on an app registration that still exists in Entra. It keeps
+                 *     exactly the app registrations the summary's
+                 *     `appRegistrations.withSuperseded` counts.
+                 */
+                hasSupersededClientSecrets?: boolean;
+                /**
+                 * @description Only app registrations with a Rotation binding, neither Broken
+                 *     nor paused, due to rotate within this many days, or overdue. It
+                 *     keeps exactly the app registrations the summary's
+                 *     `appRegistrations.withRotating` counts for the same
+                 *     `expiringWithinDays`.
+                 */
+                rotatingWithinDays?: number;
                 /**
                  * @description Only app registrations with a Rotation binding in this state:
                  *     Broken, failing or paused, or any of the three (`attention`),

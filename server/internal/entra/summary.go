@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -30,6 +31,9 @@ type Summary struct {
 // ClientSecretCounts counts client secrets.
 type ClientSecretCounts struct {
 	Total, ExpiredUnmanaged, ExpiringUnmanaged, Active, UnmanagedActive, Orphaned int
+	// Superseded is those a Rotation binding has replaced that still work,
+	// which Total and the rest leave out.
+	Superseded int
 }
 
 // AppRegistrationCounts counts app registrations.
@@ -38,11 +42,17 @@ type AppRegistrationCounts struct {
 	// WithBindingAttention is those with a Broken, failing or paused
 	// Rotation binding.
 	WithBindingAttention int
+	// WithSuperseded is those with a client secret Superseded counts, and
+	// WithRotating those with a Rotation binding Rotating counts.
+	WithSuperseded, WithRotating int
 }
 
 // RotationBindingCounts counts Rotation bindings.
 type RotationBindingCounts struct {
 	Total, Broken, Failing, Paused int
+	// Rotating is those due to rotate by the horizon, or overdue, as a
+	// Digest's scheduled rotations count them.
+	Rotating int
 }
 
 // Summary counts the Organization's app registrations, client secrets and
@@ -55,9 +65,14 @@ func (s *Service) Summary(ctx context.Context, m tenancy.Membership, teamID *uui
 	if expiringWithinDays < 1 || expiringWithinDays > MaxExpiryDays {
 		return Summary{}, fmt.Errorf("%w: expiring within runs from 1 to %d days", ErrInvalidFilter, MaxExpiryDays)
 	}
+	threshold, err := builtinThresholdDays()
+	if err != nil {
+		return Summary{}, err
+	}
 	now := s.Now()
 	r, err := s.q.GetAppRegistrationSummary(ctx, dbq.GetAppRegistrationSummaryParams{
 		OrganizationID: m.OrgID, TeamID: teamID, Now: now, Until: now.AddDate(0, 0, expiringWithinDays),
+		BuiltinThresholdDays: threshold,
 	})
 	if err != nil {
 		return Summary{}, fmt.Errorf("summarise app registrations: %w", err)
@@ -69,17 +84,30 @@ func (s *Service) Summary(ctx context.Context, m tenancy.Membership, teamID *uui
 		ClientSecrets: ClientSecretCounts{
 			Total: int(r.ClientSecrets), ExpiredUnmanaged: int(r.ExpiredUnmanaged), ExpiringUnmanaged: int(r.ExpiringUnmanaged),
 			Active: int(r.Active), UnmanagedActive: int(r.UnmanagedActive), Orphaned: int(r.Orphaned),
+			Superseded: int(r.Superseded),
 		},
 		AppRegistrations: AppRegistrationCounts{
 			Total: int(r.AppRegistrations), Unmanaged: int(r.UnmanagedAppRegistrations),
 			WithExpiredUnmanaged: int(r.WithExpiredUnmanaged), WithExpiringUnmanaged: int(r.WithExpiringUnmanaged),
 			WithOrphaned: int(r.WithOrphaned), WithBindingAttention: int(r.WithBindingAttention),
+			WithSuperseded: int(r.WithSuperseded), WithRotating: int(r.WithRotating),
 		},
 		RotationBindings: RotationBindingCounts{
 			Total: int(r.RotationBindings), Broken: int(r.Broken), Failing: int(r.Failing), Paused: int(r.Paused),
+			Rotating: int(r.Rotating),
 		},
 		EntraTenants: int(r.EntraTenants),
 	}, nil
+}
+
+// builtinThresholdDays is the rotation threshold of a binding that neither
+// sets one nor has an Organization default.
+func builtinThresholdDays() (int32, error) {
+	d := rotationpolicy.Builtin().RotationThreshold.Days
+	if d < 1 || d > MaxExpiryDays {
+		return 0, fmt.Errorf("a built-in rotation threshold of %d days is out of range", d)
+	}
+	return int32(d), nil
 }
 
 // StopperSeverity is dbq.ListConnectionAttention's severity for a problem

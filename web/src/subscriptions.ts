@@ -60,6 +60,8 @@ export type UnmappedFilter =
   | "hasExpiredUnmanagedClientSecrets"
   | "unmanagedExpiringWithinDays"
   | "hasOrphanedAttentionClientSecrets"
+  | "hasSupersededClientSecrets"
+  | "rotatingWithinDays"
   | "bindingState"
   | "writeAccess"
   | "claimed"
@@ -83,6 +85,10 @@ export const unmappedFilterReason: Record<UnmappedFilter, string> = {
     "“Unmanaged expiring within” is a window from today. A Subscription chooses events instead: Expiry warnings arrive at your Organization’s offsets before each unmanaged client secret expires.",
   hasOrphanedAttentionClientSecrets:
     "“Orphaned client secrets needing attention” describes an app registration as it is right now, and a Subscription has no event for orphaned client secrets.",
+  hasSupersededClientSecrets:
+    "“Superseded client secrets still working” describes an app registration as it is right now. Keep the Rotated and Deletion warning events to hear as each client secret is superseded, and before it stops working.",
+  rotatingWithinDays:
+    "“Rotating within” is a window from today. A Subscription chooses events instead: Heads-ups arrive before each managed client secret is rotated.",
   bindingState:
     "“Rotation bindings” describes a binding’s state right now. Keep the Broken binding, Rotation failed and Deleted in Entra events to hear as a binding needs attention.",
   writeAccess:
@@ -220,6 +226,8 @@ export function draftFromMasterList(s: MasterListSearch): SubscriptionDraft {
     "hasExpiredUnmanagedClientSecrets",
     "unmanagedExpiringWithinDays",
     "hasOrphanedAttentionClientSecrets",
+    "hasSupersededClientSecrets",
+    "rotatingWithinDays",
     "bindingState",
     "writeAccess",
   ] as const) {

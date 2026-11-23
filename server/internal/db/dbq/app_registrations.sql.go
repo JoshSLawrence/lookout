@@ -279,6 +279,31 @@ WITH apps AS (
     FROM attention_orphaned_client_secret_view o
     WHERE o.organization_id = $3
       AND ($2::uuid IS NULL OR o.team_id = $2::uuid)
+), superseded AS (
+    -- OFFSET 0 keeps Postgres from turning the EXISTS into a join, whose
+    -- matches by app registration and key ID together it judges at about
+    -- one row: it would then scan every app registration for each client
+    -- secret. As it is, it looks each one up through its index.
+    SELECT c.app_registration_id
+    FROM binding_client_secrets c
+    JOIN apps a ON a.id = c.app_registration_id
+    WHERE a.in_entra AND c.role = 'superseded'
+      AND EXISTS (
+          SELECT 1 FROM client_secrets s
+          WHERE s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
+            AND (s.end_at IS NULL OR s.end_at > $1::timestamptz)
+          OFFSET 0)
+), rotating AS (
+    SELECT b.app_registration_id
+    FROM rotation_bindings b
+    JOIN apps a ON a.id = b.app_registration_id
+    JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
+    LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
+    WHERE b.organization_id = $3
+      AND c.end_at IS NOT NULL AND b.paused_at IS NULL AND b.broken_at IS NULL
+      AND c.end_at - make_interval(hours => 24 * CASE WHEN d.rotation_threshold_locked THEN d.rotation_threshold_days
+          ELSE coalesce(b.rotation_threshold_days, d.rotation_threshold_days, $5::integer)
+          END) <= $4::timestamptz
 ), bindings AS (
     SELECT b.app_registration_id, b.state
     FROM rotation_bindings b
@@ -294,6 +319,7 @@ SELECT
     (SELECT count(*) FROM secrets
         WHERE NOT managed AND (end_at IS NULL OR end_at > $1::timestamptz))::integer AS unmanaged_active,
     (SELECT count(*) FROM orphans)::integer AS orphaned,
+    (SELECT count(*) FROM superseded)::integer AS superseded,
     (SELECT count(*) FROM apps)::integer AS app_registrations,
     (SELECT count(*) FROM apps WHERE NOT managed)::integer AS unmanaged_app_registrations,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE expired)::integer AS with_expired_unmanaged,
@@ -301,7 +327,10 @@ SELECT
     (SELECT count(DISTINCT app_registration_id) FROM orphans)::integer AS with_orphaned,
     (SELECT count(DISTINCT app_registration_id) FROM bindings
         WHERE state IN ('broken', 'failing', 'paused'))::integer AS with_binding_attention,
+    (SELECT count(DISTINCT app_registration_id) FROM superseded)::integer AS with_superseded,
+    (SELECT count(DISTINCT app_registration_id) FROM rotating)::integer AS with_rotating,
     (SELECT count(*) FROM bindings)::integer AS rotation_bindings,
+    (SELECT count(*) FROM rotating)::integer AS rotating,
     (SELECT count(*) FROM bindings WHERE state = 'broken')::integer AS broken,
     (SELECT count(*) FROM bindings WHERE state = 'failing')::integer AS failing,
     (SELECT count(*) FROM bindings WHERE state = 'paused')::integer AS paused,
@@ -312,10 +341,11 @@ SELECT
 `
 
 type GetAppRegistrationSummaryParams struct {
-	Now            time.Time
-	TeamID         *uuid.UUID
-	OrganizationID uuid.UUID
-	Until          time.Time
+	Now                  time.Time
+	TeamID               *uuid.UUID
+	OrganizationID       uuid.UUID
+	Until                time.Time
+	BuiltinThresholdDays int32
 }
 
 type GetAppRegistrationSummaryRow struct {
@@ -325,13 +355,17 @@ type GetAppRegistrationSummaryRow struct {
 	Active                    int32
 	UnmanagedActive           int32
 	Orphaned                  int32
+	Superseded                int32
 	AppRegistrations          int32
 	UnmanagedAppRegistrations int32
 	WithExpiredUnmanaged      int32
 	WithExpiringUnmanaged     int32
 	WithOrphaned              int32
 	WithBindingAttention      int32
+	WithSuperseded            int32
+	WithRotating              int32
 	RotationBindings          int32
+	Rotating                  int32
 	Broken                    int32
 	Failing                   int32
 	Paused                    int32
@@ -350,11 +384,15 @@ type GetAppRegistrationSummaryRow struct {
 //     orphaned ones still in Entra, as
 //     attention_orphaned_client_secret_view defines them. Each time
 //     compares as the master list's filters do.
+//   - Superseded client secrets: those a Rotation binding has replaced that
+//     are still in Entra and haven't expired, so still work.
 //   - App registrations: all of them, as the master list counts them, those
 //     that aren't managed, and those with each kind of client secret above.
 //   - Rotation bindings, and those Broken, failing and paused, as
 //     ListDigestAttention counts them, and the app registrations with any
-//     of those.
+//     of those; and those whose current client secret crosses its rotation
+//     threshold by until, as ListUpcomingRotations lists them, and the app
+//     registrations with any.
 //   - The Entra tenants the app registrations are in.
 //
 // team_found is false if team_id isn't one of the Organization's Teams.
@@ -364,6 +402,7 @@ func (q *Queries) GetAppRegistrationSummary(ctx context.Context, arg GetAppRegis
 		arg.TeamID,
 		arg.OrganizationID,
 		arg.Until,
+		arg.BuiltinThresholdDays,
 	)
 	var i GetAppRegistrationSummaryRow
 	err := row.Scan(
@@ -373,13 +412,17 @@ func (q *Queries) GetAppRegistrationSummary(ctx context.Context, arg GetAppRegis
 		&i.Active,
 		&i.UnmanagedActive,
 		&i.Orphaned,
+		&i.Superseded,
 		&i.AppRegistrations,
 		&i.UnmanagedAppRegistrations,
 		&i.WithExpiredUnmanaged,
 		&i.WithExpiringUnmanaged,
 		&i.WithOrphaned,
 		&i.WithBindingAttention,
+		&i.WithSuperseded,
+		&i.WithRotating,
 		&i.RotationBindings,
+		&i.Rotating,
 		&i.Broken,
 		&i.Failing,
 		&i.Paused,

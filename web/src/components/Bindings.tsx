@@ -33,7 +33,7 @@ import {
   whyNotRotatable,
 } from "../bindings";
 import { blockedNote } from "../extraAddresses";
-import { bindingStateLabel, describeCleanup, describeExpiry } from "../labels";
+import { bindingStateLabel, describeCleanup, describeExpiry, nextRotation } from "../labels";
 import { resolve, type Overrides, type TenantPolicy } from "../rotationPolicy";
 import { ExpiryPill } from "./AppRegistrationParts";
 import { NOTE_MAX_LENGTH, NoteEditor } from "./NoteEditor";
@@ -389,6 +389,8 @@ function BindingCard({
                         <ClientSecretLine
                           secret={s}
                           superseded
+                          worksUntil={stillWorks(b, s)}
+                          restart={b.state === "active" && !b.rotationQueued}
                           actions={
                             <>
                               {s.cleanupQueued && (
@@ -419,20 +421,21 @@ function BindingCard({
                   </ul>
                 ),
             },
-            ...(e
-              ? [
-                  {
-                    term: "Rotation",
-                    detail: (
-                      <>
-                        {e.rotationThresholdDays} days before expiry, to a client secret valid for{" "}
-                        {e.lifetimeDays} days. Heads-up {e.headsUpOffsetDays} days, Deletion warning{" "}
-                        {e.deletionWarningOffsetDays} days before expiry.
-                      </>
-                    ),
-                  },
-                ]
-              : []),
+            {
+              term: "Rotation",
+              detail: (
+                <>
+                  <NextRotation binding={b} />
+                  {e && (
+                    <span className="mt-0.5 block text-xs text-fg-2">
+                      {e.rotationThresholdDays} days before expiry, to a client secret valid for{" "}
+                      {e.lifetimeDays} days. Heads-up {e.headsUpOffsetDays} days, Deletion warning{" "}
+                      {e.deletionWarningOffsetDays} days before expiry.
+                    </span>
+                  )}
+                </>
+              ),
+            },
             {
               term: "Extra addresses",
               detail:
@@ -441,14 +444,6 @@ function BindingCard({
                 ) : (
                   <ExtraAddressList binding={b} />
                 ),
-            },
-            {
-              term: "Last rotated",
-              detail: b.lastRotatedAt ? (
-                <Time at={b.lastRotatedAt} />
-              ) : (
-                <span className="text-fg-3">Not yet</span>
-              ),
             },
             {
               term: "Note",
@@ -582,10 +577,16 @@ function secretName(s: ManagedClientSecret): string {
 function ClientSecretLine({
   secret: s,
   superseded = false,
+  worksUntil = false,
+  restart = false,
   actions,
 }: {
   secret: ManagedClientSecret;
   superseded?: boolean;
+  /** Whether to say until when it still works. */
+  worksUntil?: boolean;
+  /** Whether the vault holds its replacement, which apps get by restarting. */
+  restart?: boolean;
   /** Beside its expiry, such as Clean up. */
   actions?: ReactNode;
 }) {
@@ -605,10 +606,60 @@ function ClientSecretLine({
         </span>
       )}
       {actions}
+      {worksUntil && s.endAt && (
+        <span className="basis-full text-xs text-fg-2">
+          Works until <Time at={s.endAt} />
+          {restart && "; restart apps reading the vault at startup."}
+        </span>
+      )}
       <span className="basis-full text-xs text-fg-3">
         Key ID <code>{s.keyId}</code>
       </span>
     </span>
+  );
+}
+
+/**
+ * Whether a binding's superseded client secret still works, until a time
+ * that's known: it's in Entra, on an app registration that is too, hasn't
+ * expired, and isn't about to be cleaned up.
+ */
+function stillWorks(b: RotationBinding, s: ManagedClientSecret): boolean {
+  return (
+    b.state !== "paused" &&
+    s.clientSecretId !== null &&
+    !s.cleanupQueued &&
+    s.endAt !== null &&
+    new Date(s.endAt).getTime() > Date.now()
+  );
+}
+
+/**
+ * When a binding next rotates on schedule, or why it doesn't, and when it
+ * last did.
+ */
+function NextRotation({ binding: b }: { binding: RotationBinding }) {
+  const { at, label } = nextRotation(b);
+  return (
+    <>
+      {at ? (
+        <>
+          Next <Time at={at} />
+        </>
+      ) : (
+        label
+      )}
+      <span className="text-fg-2">
+        {" · "}
+        {b.lastRotatedAt ? (
+          <>
+            last <Time at={b.lastRotatedAt} />
+          </>
+        ) : (
+          "not yet rotated"
+        )}
+      </span>
+    </>
   );
 }
 

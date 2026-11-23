@@ -686,6 +686,35 @@ describe("the master list", () => {
     });
   });
 
+  it("filters by what Lookout rotates itself, from a Team page's counts", async () => {
+    const asked: URLSearchParams[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }, (r) =>
+        asked.push(new URL(r.url).searchParams),
+      ),
+    );
+    renderApp("/o/contoso/app-registrations?hasSupersededClientSecrets=true&rotatingWithinDays=30");
+    const chips = await screen.findByRole("list", { name: "Active filters" });
+    expect(
+      within(chips)
+        .getAllByRole("listitem")
+        .map((c) => c.textContent),
+    ).toEqual(["Has superseded client secrets still working", "Rotating within 30 days"]);
+    expect(asked[0]?.get("hasSupersededClientSecrets")).toBe("true");
+    expect(asked[0]?.get("rotatingWithinDays")).toBe("30");
+    expect(
+      screen.getByRole("combobox", { name: "Superseded client secrets still working" }),
+    ).toHaveValue("yes");
+    expect(screen.getByRole("spinbutton", { name: "Rotating within, days" })).toHaveValue(30);
+    await userEvent.click(
+      screen.getByRole("button", { name: "Remove filter: Rotating within 30 days" }),
+    );
+    await waitFor(() => {
+      expect(asked.at(-1)?.has("rotatingWithinDays")).toBe(false);
+    });
+  });
+
   it("says when there are none yet, and when none match the filters", async () => {
     useOrg();
     server.use(handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }));

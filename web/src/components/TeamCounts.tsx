@@ -5,7 +5,7 @@ import type { AppRegistrationSummary } from "../api/client";
 import { expiringWithinDays } from "../api/queries";
 import { counted } from "../labels";
 import { formatShare, severity, severityWord } from "../severity";
-import { SeverityCount, Skeleton } from "./ui";
+import { SeverityCount, Skeleton, cx, linkStyles } from "./ui";
 
 // A Team's expired and expiring client secrets, as Your Teams on the
 // Overview and the Team page's At a glance show them, each linking to the
@@ -159,6 +159,89 @@ export function ExpiringCount({
         ].join(", ")}
       />
     </CountLink>
+  );
+}
+
+/**
+ * A Team's Rotation bindings due to rotate within expiringWithinDays, or
+ * overdue, linking to the app registrations they're on. Lookout rotates
+ * them itself, so it's never coloured.
+ */
+export function RotatingCount({
+  orgSlug,
+  teamId,
+  summary,
+  failed,
+}: {
+  orgSlug: string;
+  teamId: string;
+  summary: AppRegistrationSummary | undefined;
+  failed: boolean;
+}) {
+  if (!summary) return <CountValue count={undefined} failed={failed} />;
+  const n = summary.rotationBindings.rotating;
+  if (n === 0) return <>0</>;
+  return (
+    <PlainCountLink
+      count={n}
+      spoken={`${counted(n, "Rotation binding")} rotating within ${String(expiringWithinDays)} days, on ${counted(summary.appRegistrations.withRotating, "app registration")}`}
+      link={{
+        to: "/o/$orgSlug/app-registrations",
+        params: { orgSlug },
+        search: { teamId, rotatingWithinDays: expiringWithinDays },
+      }}
+    />
+  );
+}
+
+/**
+ * A Team's superseded client secrets that still work, linking to the app
+ * registrations they're on. Lookout can't see whether anything still uses
+ * one, so it's never coloured.
+ */
+export function SupersededCount({
+  orgSlug,
+  teamId,
+  summary,
+  failed,
+}: {
+  orgSlug: string;
+  teamId: string;
+  summary: AppRegistrationSummary | undefined;
+  failed: boolean;
+}) {
+  if (!summary) return <CountValue count={undefined} failed={failed} />;
+  const n = summary.clientSecrets.superseded;
+  if (n === 0) return <>0</>;
+  return (
+    <PlainCountLink
+      count={n}
+      spoken={`${counted(n, "superseded client secret")} still working, on ${counted(summary.appRegistrations.withSuperseded, "app registration")}`}
+      link={{
+        to: "/o/$orgSlug/app-registrations",
+        params: { orgSlug },
+        search: { teamId, hasSupersededClientSecrets: true },
+      }}
+    />
+  );
+}
+
+/** An uncoloured count that links to the master list behind it. */
+function PlainCountLink({
+  count,
+  spoken,
+  link,
+}: {
+  count: number;
+  /** What a screen reader says in its place. */
+  spoken: string;
+  link: LinkProps;
+}) {
+  return (
+    <Link {...link} className={cx("relative font-semibold", linkStyles)}>
+      <span aria-hidden>{count.toLocaleString()}</span>
+      <span className="sr-only">{spoken}</span>
+    </Link>
   );
 }
 

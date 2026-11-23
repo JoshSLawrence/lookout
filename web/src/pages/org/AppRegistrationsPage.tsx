@@ -437,6 +437,22 @@ function activeFilters(
       { hasOrphanedAttentionClientSecrets: undefined },
     );
   }
+  if (search.hasSupersededClientSecrets !== undefined) {
+    add(
+      "hasSupersededClientSecrets",
+      yesNo(
+        search.hasSupersededClientSecrets,
+        "Has superseded client secrets still working",
+        "No superseded client secrets still working",
+      ),
+      { hasSupersededClientSecrets: undefined },
+    );
+  }
+  if (search.rotatingWithinDays !== undefined) {
+    add("rotatingWithinDays", `Rotating within ${plural(search.rotatingWithinDays, "day")}`, {
+      rotatingWithinDays: undefined,
+    });
+  }
   if (search.bindingState !== undefined) {
     add("bindingState", bindingStateLabels[search.bindingState], { bindingState: undefined });
   }
@@ -594,6 +610,8 @@ const moreFilterKeys = [
   "unmanagedExpiringWithinDays",
   "hasOrphanedClientSecrets",
   "hasOrphanedAttentionClientSecrets",
+  "hasSupersededClientSecrets",
+  "rotatingWithinDays",
   "bindingState",
   "writeAccess",
 ] as const;
@@ -865,6 +883,25 @@ function Filters({
           no="Has none"
           onChange={(hasOrphanedAttentionClientSecrets) => {
             set({ hasOrphanedAttentionClientSecrets });
+          }}
+        />
+        <YesNoFilter
+          label="Superseded client secrets still working"
+          value={search.hasSupersededClientSecrets}
+          yes="Has some"
+          no="Has none"
+          onChange={(hasSupersededClientSecrets) => {
+            set({ hasSupersededClientSecrets });
+          }}
+        />
+        <NumberFilter
+          label="Rotating within, days"
+          value={search.rotatingWithinDays}
+          min={1}
+          max={3650}
+          placeholder="Any"
+          onChange={(rotatingWithinDays) => {
+            set({ rotatingWithinDays });
           }}
         />
         <Field label="Rotation bindings">

@@ -1290,6 +1290,12 @@ type AppRegistrationCounts struct {
 
 	// WithOrphaned Those with a client secret counted in `clientSecrets.orphaned`.
 	WithOrphaned int `json:"withOrphaned"`
+
+	// WithRotating Those with a Rotation binding counted in `rotationBindings.rotating`.
+	WithRotating int `json:"withRotating"`
+
+	// WithSuperseded Those with a client secret counted in `clientSecrets.superseded`.
+	WithSuperseded int `json:"withSuperseded"`
 }
 
 // AppRegistrationDefault The app registration default: what pre-fills its new Rotation
@@ -1626,6 +1632,10 @@ type ClientSecretCounts struct {
 	// Report only Lookout leaves them there, and under Delete these are
 	// the ones it couldn't delete.
 	Orphaned int `json:"orphaned"`
+
+	// Superseded Client secrets a Rotation binding has replaced that are still in
+	// Entra and haven't expired, so still work. Not of `total`.
+	Superseded int `json:"superseded"`
 
 	// Total Client secrets on app registrations that still exist in Entra
 	// and aren't an Entra connection's or the Mail connection's,
@@ -2930,6 +2940,9 @@ type RotationBindingCounts struct {
 	// Paused Bindings paused because their app registration was deleted in Entra.
 	Paused int `json:"paused"`
 
+	// Rotating Bindings, neither Broken nor paused, whose current client secret crosses its rotation threshold within `expiringWithinDays` days, or already has.
+	Rotating int `json:"rotating"`
+
 	// Total Every Rotation binding.
 	Total int `json:"total"`
 }
@@ -3938,6 +3951,21 @@ type ListAppRegistrationsParams struct {
 	// `appRegistrations.withExpiringUnmanaged` counts for the same
 	// `expiringWithinDays`.
 	UnmanagedExpiringWithinDays *int `form:"unmanagedExpiringWithinDays,omitempty" json:"unmanagedExpiringWithinDays,omitempty"`
+
+	// HasSupersededClientSecrets Only app registrations with (true), or without (false), a
+	// superseded client secret that still works: one a Rotation
+	// binding has replaced that is still in Entra and hasn't expired,
+	// on an app registration that still exists in Entra. It keeps
+	// exactly the app registrations the summary's
+	// `appRegistrations.withSuperseded` counts.
+	HasSupersededClientSecrets *bool `form:"hasSupersededClientSecrets,omitempty" json:"hasSupersededClientSecrets,omitempty"`
+
+	// RotatingWithinDays Only app registrations with a Rotation binding, neither Broken
+	// nor paused, due to rotate within this many days, or overdue. It
+	// keeps exactly the app registrations the summary's
+	// `appRegistrations.withRotating` counts for the same
+	// `expiringWithinDays`.
+	RotatingWithinDays *int `form:"rotatingWithinDays,omitempty" json:"rotatingWithinDays,omitempty"`
 
 	// BindingState Only app registrations with a Rotation binding in this state:
 	// Broken, failing or paused, or any of the three (`attention`),
@@ -5325,6 +5353,32 @@ func (siw *ServerInterfaceWrapper) ListAppRegistrations(w http.ResponseWriter, r
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "unmanagedExpiringWithinDays"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "unmanagedExpiringWithinDays", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "hasSupersededClientSecrets" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "hasSupersededClientSecrets", r.URL.Query(), &params.HasSupersededClientSecrets, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hasSupersededClientSecrets"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hasSupersededClientSecrets", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "rotatingWithinDays" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "rotatingWithinDays", r.URL.Query(), &params.RotatingWithinDays, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "rotatingWithinDays"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "rotatingWithinDays", Err: err})
 		}
 		return
 	}

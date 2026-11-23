@@ -22,6 +22,10 @@ describe("validateMasterListSearch", () => {
       hasOrphanedAttentionClientSecrets: true,
     });
     expect(validateMasterListSearch({ hasOrphanedAttentionClientSecrets: "yes" })).toEqual({});
+    expect(
+      validateMasterListSearch({ hasSupersededClientSecrets: "true", rotatingWithinDays: "30" }),
+    ).toEqual({ hasSupersededClientSecrets: true, rotatingWithinDays: 30 });
+    expect(validateMasterListSearch({ rotatingWithinDays: 0 })).toEqual({});
     for (const state of ["broken", "failing", "paused"]) {
       expect(validateMasterListSearch({ bindingState: state })).toEqual({ bindingState: state });
     }

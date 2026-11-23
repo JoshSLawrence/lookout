@@ -163,6 +163,7 @@ export function summary(
       active: 0,
       unmanagedActive: 0,
       orphaned: 0,
+      superseded: 0,
       ...counts.clientSecrets,
     },
     appRegistrations: {
@@ -172,9 +173,18 @@ export function summary(
       withExpiringUnmanaged: 0,
       withOrphaned: 0,
       withBindingAttention: 0,
+      withSuperseded: 0,
+      withRotating: 0,
       ...counts.appRegistrations,
     },
-    rotationBindings: { total: 0, broken: 0, failing: 0, paused: 0, ...counts.rotationBindings },
+    rotationBindings: {
+      total: 0,
+      broken: 0,
+      failing: 0,
+      paused: 0,
+      rotating: 0,
+      ...counts.rotationBindings,
+    },
     entraTenants: { total: 0, ...counts.entraTenants },
     // Only an Organization admin's, when asked.
     ...(counts.connections && {

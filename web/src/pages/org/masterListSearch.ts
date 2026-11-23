@@ -16,6 +16,7 @@ const yesNoKeys = [
   "hasOrphanedClientSecrets",
   "hasExpiredUnmanagedClientSecrets",
   "hasOrphanedAttentionClientSecrets",
+  "hasSupersededClientSecrets",
   "writeAccess",
 ] as const;
 
@@ -24,6 +25,7 @@ const numberKeys = {
   maxClientSecrets: [0, 10000],
   expiringWithinDays: [1, 3650],
   unmanagedExpiringWithinDays: [1, 3650],
+  rotatingWithinDays: [1, 3650],
 } as const;
 
 const sorts = new Set(["name", "nextExpiry", "clientSecretCount"]);
