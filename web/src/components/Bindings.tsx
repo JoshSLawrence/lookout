@@ -380,71 +380,62 @@ function BindingCard({
                 b.supersededClientSecrets.length === 0 ? (
                   "None"
                 ) : (
-                  <>
-                    <ul
-                      aria-label={`Superseded client secrets of ${b.keyVaultSecretName}`}
-                      className="flex flex-col gap-2"
-                    >
-                      {b.supersededClientSecrets.map((s) => (
-                        <li key={s.keyId}>
-                          <ClientSecretLine
-                            secret={s}
-                            superseded
-                            worksUntil={stillWorks(b, s)}
-                            actions={
-                              <>
-                                {s.cleanupQueued && (
-                                  <Pill tone="info" dot>
-                                    Cleanup queued
-                                  </Pill>
-                                )}
-                                {canManage && (
-                                  <CleanupDialog
-                                    orgSlug={orgSlug}
-                                    app={app}
-                                    binding={b}
-                                    secret={s}
-                                    onOpen={clear}
-                                    onDone={setMessage}
-                                  />
-                                )}
-                              </>
-                            }
-                          />
-                          {s.cleanupError && (
-                            <p className="mt-0.5 text-xs text-danger">
-                              Last cleanup failed: {s.cleanupError}
-                            </p>
-                          )}
-                        </li>
-                      ))}
-                    </ul>
-                    {b.state === "active" &&
-                      !b.rotationQueued &&
-                      b.supersededClientSecrets.some((s) => stillWorks(b, s)) && (
-                        <p className="mt-1.5 text-xs text-fg-2">
-                          Anything that reads the Key Vault secret only when it starts needs a
-                          restart before then.
-                        </p>
-                      )}
-                  </>
+                  <ul
+                    aria-label={`Superseded client secrets of ${b.keyVaultSecretName}`}
+                    className="flex flex-col gap-2"
+                  >
+                    {b.supersededClientSecrets.map((s) => (
+                      <li key={s.keyId}>
+                        <ClientSecretLine
+                          secret={s}
+                          superseded
+                          worksUntil={stillWorks(b, s)}
+                          restart={b.state === "active" && !b.rotationQueued}
+                          actions={
+                            <>
+                              {s.cleanupQueued && (
+                                <Pill tone="info" dot>
+                                  Cleanup queued
+                                </Pill>
+                              )}
+                              {canManage && (
+                                <CleanupDialog
+                                  orgSlug={orgSlug}
+                                  app={app}
+                                  binding={b}
+                                  secret={s}
+                                  onOpen={clear}
+                                  onDone={setMessage}
+                                />
+                              )}
+                            </>
+                          }
+                        />
+                        {s.cleanupError && (
+                          <p className="mt-0.5 text-xs text-danger">
+                            Last cleanup failed: {s.cleanupError}
+                          </p>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
                 ),
             },
-            ...(e
-              ? [
-                  {
-                    term: "Rotation",
-                    detail: (
-                      <>
-                        {e.rotationThresholdDays} days before expiry, to a client secret valid for{" "}
-                        {e.lifetimeDays} days. Heads-up {e.headsUpOffsetDays} days, Deletion warning{" "}
-                        {e.deletionWarningOffsetDays} days before expiry.
-                      </>
-                    ),
-                  },
-                ]
-              : []),
-            { term: "Next rotation", detail: <NextRotation binding={b} /> },
+            {
+              term: "Rotation",
+              detail: (
+                <>
+                  <NextRotation binding={b} />
+                  {e && (
+                    <span className="mt-0.5 block text-xs text-fg-2">
+                      {e.rotationThresholdDays} days before expiry, to a client secret valid for{" "}
+                      {e.lifetimeDays} days. Heads-up {e.headsUpOffsetDays} days, Deletion warning{" "}
+                      {e.deletionWarningOffsetDays} days before expiry.
+                    </span>
+                  )}
+                </>
+              ),
+            },
             {
               term: "Extra addresses",
               detail:
@@ -454,14 +445,7 @@ function BindingCard({
                   <ExtraAddressList binding={b} />
                 ),
             },
-            {
-              term: "Last rotated",
-              detail: b.lastRotatedAt ? (
-                <Time at={b.lastRotatedAt} />
-              ) : (
-                <span className="text-fg-3">Not yet</span>
-              ),
-            },
+
             {
               term: "Note",
               detail: (
@@ -595,12 +579,15 @@ function ClientSecretLine({
   secret: s,
   superseded = false,
   worksUntil = false,
+  restart = false,
   actions,
 }: {
   secret: ManagedClientSecret;
   superseded?: boolean;
   /** Whether to say until when it still works. */
   worksUntil?: boolean;
+  /** Whether the vault holds its replacement, which apps get by restarting. */
+  restart?: boolean;
   /** Beside its expiry, such as Clean up. */
   actions?: ReactNode;
 }) {
@@ -623,6 +610,7 @@ function ClientSecretLine({
       {worksUntil && s.endAt && (
         <span className="basis-full text-xs text-fg-2">
           Works until <Time at={s.endAt} />
+          {restart && ". Restart apps that load it at startup."}
         </span>
       )}
       <span className="basis-full text-xs text-fg-3">
@@ -647,13 +635,31 @@ function stillWorks(b: RotationBinding, s: ManagedClientSecret): boolean {
   );
 }
 
-/** When a binding next rotates on schedule, or why it doesn't. */
-function NextRotation({ binding }: { binding: RotationBinding }) {
-  const { at, label } = nextRotation(binding);
-  if (!at) return <span className="text-fg-2">{label}</span>;
+/**
+ * When a binding next rotates on schedule, or why it doesn't, and when it
+ * last did.
+ */
+function NextRotation({ binding: b }: { binding: RotationBinding }) {
+  const { at, label } = nextRotation(b);
   return (
     <>
-      <Time at={at} /> <span className="text-fg-2">({label})</span>
+      {at ? (
+        <>
+          Next <Time at={at} />
+        </>
+      ) : (
+        label
+      )}
+      <span className="text-fg-2">
+        {" · "}
+        {b.lastRotatedAt ? (
+          <>
+            last <Time at={b.lastRotatedAt} />
+          </>
+        ) : (
+          "not yet rotated"
+        )}
+      </span>
     </>
   );
 }

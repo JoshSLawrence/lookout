@@ -716,11 +716,13 @@ export function describeCleanup(endAt: string | null | undefined, now = Date.now
 }
 
 /**
- * When a Rotation binding next rotates on schedule, at a time and in words
- * from now ("in 10 days"), or, with no time, that it's queued or due, or why
- * it doesn't.
+ * When a Rotation binding next rotates on schedule, or, with no time, that
+ * it's queued or due, or why it doesn't.
  */
-export function nextRotation(b: RotationBinding, now = Date.now()): { at?: string; label: string } {
+export function nextRotation(
+  b: RotationBinding,
+  now = Date.now(),
+): { at: string; label?: undefined } | { at?: undefined; label: string } {
   if (b.state === "paused") return { label: "Not scheduled while paused" };
   if (b.state === "broken") return { label: "Not scheduled while Broken" };
   // Asked for, so it doesn't wait for its threshold.
@@ -731,7 +733,7 @@ export function nextRotation(b: RotationBinding, now = Date.now()): { at?: strin
   if (!endAt) return { label: "Not scheduled: its current client secret never expires" };
   const at = new Date(endAt).getTime() - b.effective.rotationThresholdDays * DAY_MS;
   if (at <= now) return { label: "Due now" };
-  return { at: new Date(at).toISOString(), label: `in ${describeSpan(at - now)}` };
+  return { at: new Date(at).toISOString() };
 }
 
 /** Whether the app registration is one of Lookout's own connections. */

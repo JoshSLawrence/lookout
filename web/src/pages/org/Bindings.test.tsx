@@ -369,8 +369,7 @@ describe("a Rotation binding", () => {
     return { ...superseded, supersededAt: null, endAt: days(n) };
   }
   const days = (n: number) => new Date(Date.now() + n * 24 * 60 * 60 * 1000).toISOString();
-  const restart =
-    "Anything that reads the Key Vault secret only when it starts needs a restart before then.";
+  const restart = "Restart apps that load it at startup.";
 
   it("says when it next rotates, and until when a superseded client secret works", async () => {
     useOrg();
@@ -379,11 +378,15 @@ describe("a Rotation binding", () => {
       supersededClientSecrets: [{ ...superseded, endAt: days(20) }],
     });
     // 30 days before it expires.
-    expect(said(card, "Next rotation")).toHaveTextContent(/\(in 10 days\)$/);
+    const rotation = said(card, "Rotation");
+    expect(rotation).toHaveTextContent(/^Next .+ · last .+30 days before expiry/);
+    expect(rotation?.querySelector("time")?.getAttribute("datetime")?.slice(0, 16)).toBe(
+      days(10).slice(0, 16),
+    );
     const list = within(card).getByRole("list", { name: /^Superseded client secrets of/ });
     expect(list).toHaveTextContent(/Cleanup in 20 days/);
     expect(list).toHaveTextContent(/Works until/);
-    expect(said(card, "Superseded")).toHaveTextContent(restart);
+    expect(list).toHaveTextContent(restart);
   });
 
   it("asks for no restart once the superseded client secret has stopped working", async () => {
@@ -396,7 +399,7 @@ describe("a Rotation binding", () => {
         { ...superseded, keyId: "8d8d8d8d-0000-4000-8000-000000000001", clientSecretId: null },
       ],
     });
-    expect(said(card, "Next rotation")).toHaveTextContent(/^Due now$/);
+    expect(said(card, "Rotation")).toHaveTextContent(/^Due now · last/);
     expect(card).not.toHaveTextContent(/Works until/);
     expect(card).not.toHaveTextContent(restart);
   });
@@ -407,7 +410,7 @@ describe("a Rotation binding", () => {
       rotationQueued: true,
       supersededClientSecrets: [{ ...superseded, endAt: days(20) }],
     });
-    expect(said(card, "Next rotation")).toHaveTextContent(/^Queued$/);
+    expect(said(card, "Rotation")).toHaveTextContent(/^Queued · last/);
     expect(card).toHaveTextContent(/Works until/);
     expect(card).not.toHaveTextContent(restart);
   });
@@ -442,7 +445,7 @@ describe("a Rotation binding", () => {
       state: c.state,
       supersededClientSecrets: [{ ...superseded, endAt: days(20) }],
     });
-    expect(said(card, "Next rotation")).toHaveTextContent(c.next);
+    expect(said(card, "Rotation")).toHaveTextContent(c.next);
     if (c.works) expect(card).toHaveTextContent(/Works until/);
     else expect(card).not.toHaveTextContent(/Works until/);
     expect(card).not.toHaveTextContent(restart);
@@ -463,7 +466,7 @@ describe("a Rotation binding", () => {
   ])("says so when $name", async ({ over, next }) => {
     useOrg();
     const card = await bindingCard(over);
-    expect(said(card, "Next rotation")).toHaveTextContent(next);
+    expect(said(card, "Rotation")).toHaveTextContent(next);
   });
 
   it("marks an extra address outside the allowed domains Blocked", async () => {
