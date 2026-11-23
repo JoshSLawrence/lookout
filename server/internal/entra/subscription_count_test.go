@@ -53,10 +53,14 @@ func TestSubscriptionCountPerformance(t *testing.T) {
 		{"Entra tenant", entra.Filter{EntraTenantIDs: []uuid.UUID{tenant}}, perfAppRegistrations / 2},
 		{"Team", entra.Filter{TeamIDs: []uuid.UUID{team}}, perfAppRegistrations / 7},
 		{"Team pattern", entra.Filter{TeamNamePattern: "perf *"}, perfAppRegistrations / 7},
-		{"managed", entra.Filter{Managed: &yes}, perfAppRegistrations / 7},
+		// And the self-rotated connection's.
+		{"managed", entra.Filter{Managed: &yes}, perfAppRegistrations/7 + 1},
 		{"unmanaged payroll", entra.Filter{Managed: &no, NamePattern: "*payroll"}, -1},
 		{"app registrations", entra.Filter{AppRegistrationIDs: []uuid.UUID{app, uuid.New()}}, 1},
 		{"client secret", entra.Filter{ClientSecret: &entra.ClientSecretRef{AppRegistrationID: app, KeyID: key}}, 1},
+		// A rule never matches a connection's, so its managed ones are claimed.
+		{"managed rule", entra.Filter{Managed: &yes, WithoutConnectionApps: true}, perfAppRegistrations / 7},
+		{"unmanaged rule", entra.Filter{Managed: &no, WithoutConnectionApps: true}, perfAppRegistrations - perfAppRegistrations/7 - 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var n int

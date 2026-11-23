@@ -557,7 +557,9 @@ func TestSelfRotationManagesConnections(t *testing.T) {
 	}
 	entraTenant := "entra-tenants/" + contoso.String()
 
-	// It's on unless someone turns it off.
+	// It's on unless someone turns it off, from before the worker has
+	// created the self-rotations.
+	want("before the worker's first look", entraApp, mail)
 	h.mustSelfRotate(h.entraSelfRotationID(contoso), false, selfrotation.OutcomeChecked)
 	h.mustSelfRotate(h.mailSelfRotationID(o.orgID), false, selfrotation.OutcomeChecked)
 	want("both on", entraApp, mail)

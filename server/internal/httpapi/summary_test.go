@@ -100,8 +100,10 @@ func TestAppRegistrationSummary(t *testing.T) {
 
 	// Dana is an Organization member on neither Team that claims anything
 	// here, and reads both scopes as anyone does.
+	// Four are managed: Payments' two, and the two Entra connections', by
+	// self-rotation.
 	org := sc.summary(o.dana, "")
-	if org.AppRegistrations.Total != len(o.apps) || org.AppRegistrations.Unmanaged != len(o.apps)-2 || org.EntraTenants.Total != 2 ||
+	if org.AppRegistrations.Total != len(o.apps) || org.AppRegistrations.Unmanaged != len(o.apps)-4 || org.EntraTenants.Total != 2 ||
 		org.RotationBindings != (api.RotationBindingCounts{Total: 1}) ||
 		org.ClientSecrets.ExpiredUnmanaged != 0 || org.ClientSecrets.ExpiringUnmanaged != 0 || org.ClientSecrets.Orphaned != 0 ||
 		org.ClientSecrets.Active != org.ClientSecrets.Total || org.ClientSecrets.UnmanagedActive != org.ClientSecrets.Total-1 {

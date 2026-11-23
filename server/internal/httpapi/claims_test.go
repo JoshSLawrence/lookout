@@ -800,6 +800,9 @@ func TestMasterListTeamFilters(t *testing.T) {
 		hr     = "contoso/Contoso HR Portal"
 		export = "contoso/Contoso Data Export"
 		orders = "fabrikam/Fabrikam Orders"
+		// The Entra connections', self-rotated.
+		conn     = "contoso/" + azure.FakeConnectionAppName
+		fabrConn = "fabrikam/" + azure.FakeConnectionAppName
 	)
 	for _, tc := range []struct {
 		name, query string
@@ -813,10 +816,11 @@ func TestMasterListTeamFilters(t *testing.T) {
 		{"unclaimed", "claimed=false", o.except(hr, export, orders)},
 		{"a Team's, filtered further", "teamId=" + o.payments.Id.String() + "&name=portal", []string{hr}},
 		{"claimed in one Entra tenant", "claimed=true&entraTenantId=" + o.fabr.String(), []string{orders}},
-		// A managed app registration is one a Team claims.
-		{"managed", "managed=true", []string{hr, export, orders}},
-		{"unmanaged", "managed=false", o.except(hr, export, orders)},
-		{"managed in one Entra tenant", "managed=true&entraTenantId=" + o.contoso.String(), []string{hr, export}},
+		// A managed app registration is one a Team claims, or a connection's
+		// with its self-rotation on.
+		{"managed", "managed=true", []string{hr, export, orders, conn, fabrConn}},
+		{"unmanaged", "managed=false", o.except(hr, export, orders, conn, fabrConn)},
+		{"managed in one Entra tenant", "managed=true&entraTenantId=" + o.contoso.String(), []string{hr, export, conn}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := sorted(o.names(t, tc.query)); !slices.Equal(got, sorted(tc.want)) {
@@ -835,8 +839,8 @@ func TestMasterListTeamFilters(t *testing.T) {
 		}
 	}
 	for _, a := range h.appRegistrations(o.blake, "contoso", "claimed=false") {
-		if a.Managed {
-			t.Errorf("%s: unclaimed but managed", o.label(a))
+		if a.Managed != a.IsEntraConnection {
+			t.Errorf("%s: unclaimed, and managed: %v", o.label(a), a.Managed)
 		}
 	}
 }

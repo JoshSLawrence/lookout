@@ -243,7 +243,7 @@ WHERE id = @id;
 --     attention_orphaned_client_secret_view defines them. Each time
 --     compares as the master list's filters do.
 --   - App registrations: all of them, as the master list counts them, those
---     no Team claims, and those with each kind of client secret above.
+--     that aren't managed, and those with each kind of client secret above.
 --   - Rotation bindings, and those Broken, failing and paused, as
 --     ListDigestAttention counts them, and the app registrations with any
 --     of those.

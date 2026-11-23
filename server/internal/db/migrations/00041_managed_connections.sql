@@ -2,17 +2,18 @@
 
 -- The client IDs of the connections whose self-rotation is on, so whose app
 -- registrations Lookout manages itself, in each Organization. No Team can
--- claim those app registrations.
+-- claim those app registrations. A new connection has no self-rotation yet,
+-- until the worker creates it; it's on unless it's turned off, so it counts.
 CREATE VIEW self_rotated_client_view AS
-SELECT r.organization_id, t.client_id
-FROM connection_self_rotations r
-JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id AND t.organization_id = r.organization_id
-WHERE r.enabled AND r.connection = 'entra'
+SELECT t.organization_id, t.client_id
+FROM entra_tenants t
+LEFT JOIN connection_self_rotations r ON r.connection = 'entra' AND r.entra_tenant_id = t.tenant_id
+WHERE coalesce(r.enabled, true)
 UNION ALL
-SELECT r.organization_id, m.client_id
-FROM connection_self_rotations r
-JOIN mail_connections m ON m.organization_id = r.mail_organization_id
-WHERE r.enabled AND r.connection = 'mail';
+SELECT m.organization_id, m.client_id
+FROM mail_connections m
+LEFT JOIN connection_self_rotations r ON r.connection = 'mail' AND r.mail_organization_id = m.organization_id
+WHERE coalesce(r.enabled, true);
 
 -- app_registration_view, unchanged but for managed: an app registration is
 -- managed if a Team claims it, as before, or if it's a connection's, which

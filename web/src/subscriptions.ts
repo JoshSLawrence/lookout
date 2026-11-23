@@ -203,7 +203,8 @@ export function draftFromMasterList(s: MasterListSearch): SubscriptionDraft {
     out.appRegistrationNamePattern = `*${fits}*`;
     if (name.includes("*")) unmapped.push("nameWildcard");
   }
-  // A managed app registration is one a Team claims.
+  // To a Subscription, a managed app registration is one a Team claims: it
+  // never matches a connection's, which the list's Managed keeps too.
   if (s.managed !== undefined) {
     out.managed = s.managed;
     if (s.claimed !== undefined && s.claimed !== s.managed) unmapped.push("claimed");
