@@ -2956,9 +2956,9 @@ paths:
         `hasOrphanedAttentionClientSecrets`, `bindingState`,
         `rotatingWithinDays` and `hasSupersededClientSecrets` filters list
         the app registrations counted.
-        With the Broken, failing and paused
-        Rotation bindings and the orphaned client secrets, they are what a
-        Digest's Needs attention lists for the same app registrations and
+        The expired and expiring client secrets, with the Broken, failing
+        and paused Rotation bindings and the orphaned client secrets, are
+        what a Digest's Needs attention lists for the same app registrations and
         horizon. Certificates aren't counted.
 
         With `includeConnections`, an Organization admin's count of the

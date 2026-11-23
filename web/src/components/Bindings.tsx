@@ -445,7 +445,6 @@ function BindingCard({
                   <ExtraAddressList binding={b} />
                 ),
             },
-
             {
               term: "Note",
               detail: (
@@ -610,7 +609,7 @@ function ClientSecretLine({
       {worksUntil && s.endAt && (
         <span className="basis-full text-xs text-fg-2">
           Works until <Time at={s.endAt} />
-          {restart && ". Restart apps that load it at startup."}
+          {restart && "; restart apps reading the vault at startup."}
         </span>
       )}
       <span className="basis-full text-xs text-fg-3">

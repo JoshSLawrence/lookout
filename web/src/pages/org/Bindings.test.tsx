@@ -369,7 +369,7 @@ describe("a Rotation binding", () => {
     return { ...superseded, supersededAt: null, endAt: days(n) };
   }
   const days = (n: number) => new Date(Date.now() + n * 24 * 60 * 60 * 1000).toISOString();
-  const restart = "Restart apps that load it at startup.";
+  const restart = "restart apps reading the vault at startup.";
 
   it("says when it next rotates, and until when a superseded client secret works", async () => {
     useOrg();
