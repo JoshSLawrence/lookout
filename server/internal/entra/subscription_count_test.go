@@ -58,9 +58,6 @@ func TestSubscriptionCountPerformance(t *testing.T) {
 		{"unmanaged payroll", entra.Filter{Managed: &no, NamePattern: "*payroll"}, -1},
 		{"app registrations", entra.Filter{AppRegistrationIDs: []uuid.UUID{app, uuid.New()}}, 1},
 		{"client secret", entra.Filter{ClientSecret: &entra.ClientSecretRef{AppRegistrationID: app, KeyID: key}}, 1},
-		// A rule never matches a connection's, so its managed ones are claimed.
-		{"managed rule", entra.Filter{Managed: &yes, WithoutConnectionApps: true}, perfAppRegistrations / 7},
-		{"unmanaged rule", entra.Filter{Managed: &no, WithoutConnectionApps: true}, perfAppRegistrations - perfAppRegistrations/7 - 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var n int
@@ -83,6 +80,19 @@ func TestSubscriptionCountPerformance(t *testing.T) {
 				t.Errorf("the count reads client secrets:\n%s", plan)
 			}
 		})
+	}
+
+	// A rule never matches a connection's, so its managed ones are claimed,
+	// and its unmanaged ones leave out both connections'.
+	claimed := perfAppRegistrations / 7
+	for managed, want := range map[*bool]int{&yes: claimed, &no: perfAppRegistrations - claimed - 2} {
+		n, err := svc.CountAppRegistrations(ctx, m.OrgID, entra.Filter{Managed: managed, WithoutConnectionApps: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n != want {
+			t.Errorf("a rule's managed %v: counted %d, want %d", *managed, n, want)
+		}
 	}
 }
 

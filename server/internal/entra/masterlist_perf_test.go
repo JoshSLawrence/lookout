@@ -67,8 +67,7 @@ func seedPerfOrganization(t *testing.T, pool *pgxpool.Pool, slug string, apps in
 		SELECT id, gen_random_uuid(), 'CN=perf', now() + interval '1 year'
 		FROM app_registrations WHERE organization_id = @org AND display_name LIKE '%Payroll'`,
 		// Each Entra connection's own app registration, which no Team claims,
-		// below, self-rotated in one
-		// Entra tenant and not in the other.
+		// self-rotated in one Entra tenant and not in the other.
 		`UPDATE app_registrations a SET app_id = t.client_id
 		FROM entra_tenants t
 		WHERE a.entra_tenant_id = t.tenant_id AND t.organization_id = @org
