@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -110,6 +111,16 @@ type Filter struct {
 	// or before this many days on. The summary's WithExpiringUnmanaged
 	// counts the same app registrations for the same days.
 	UnmanagedExpiringWithinDays *int
+	// HasSupersededClientSecrets keeps those, still in Entra, with (true) or
+	// without (false) a client secret a Rotation binding has replaced that
+	// still works: still in Entra, and not expired. The summary's
+	// WithSuperseded counts the same app registrations.
+	HasSupersededClientSecrets *bool
+	// RotatingWithinDays keeps those with a Rotation binding, neither
+	// Broken nor paused, due to rotate within this many days, or overdue.
+	// The summary's WithRotating counts the same app registrations for the
+	// same days.
+	RotatingWithinDays *int
 	// BindingState keeps those with a Rotation binding in this state, or,
 	// for BindingStateAttention, in any state that needs attention.
 	BindingState BindingState
@@ -310,8 +321,9 @@ func (f Filter) validate() error {
 		f.MaxClientSecrets != nil && (*f.MaxClientSecrets < 0 || *f.MaxClientSecrets > MaxClientSecretsArg):
 		return fmt.Errorf("%w: client secret counts run from 0 to %d", ErrInvalidFilter, MaxClientSecretsArg)
 	case f.ExpiringWithinDays != nil && (*f.ExpiringWithinDays < 1 || *f.ExpiringWithinDays > MaxExpiryDays),
-		f.UnmanagedExpiringWithinDays != nil && (*f.UnmanagedExpiringWithinDays < 1 || *f.UnmanagedExpiringWithinDays > MaxExpiryDays):
-		return fmt.Errorf("%w: expiring within runs from 1 to %d days", ErrInvalidFilter, MaxExpiryDays)
+		f.UnmanagedExpiringWithinDays != nil && (*f.UnmanagedExpiringWithinDays < 1 || *f.UnmanagedExpiringWithinDays > MaxExpiryDays),
+		f.RotatingWithinDays != nil && (*f.RotatingWithinDays < 1 || *f.RotatingWithinDays > MaxExpiryDays):
+		return fmt.Errorf("%w: expiring and rotating within run from 1 to %d days", ErrInvalidFilter, MaxExpiryDays)
 	case f.BindingState != "" && bindingStates[f.BindingState] == nil:
 		return fmt.Errorf("%w: binding state is attention, broken, failing or paused", ErrInvalidFilter)
 	}
@@ -407,6 +419,25 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 		// registration's orphaned client secrets through their primary key.
 		q.add(either(*f.HasOrphanedAttentionClientSecrets, "", "NOT ") +
 			"EXISTS (SELECT 1 FROM attention_orphaned_client_secret_view o WHERE o.app_registration_id = a.id OFFSET 0)")
+	}
+	// Superseded and rotating, as GetAppRegistrationSummary counts them.
+	// OFFSET 0 is as for HasOrphanedAttentionClientSecrets, above.
+	if f.HasSupersededClientSecrets != nil {
+		q.add(either(*f.HasSupersededClientSecrets, "", "NOT ") +
+			"(a.deleted_in_entra_at IS NULL AND EXISTS (SELECT 1 FROM binding_client_secrets m JOIN client_secrets x" +
+			" ON x.app_registration_id = m.app_registration_id AND x.key_id = m.key_id" +
+			" WHERE m.app_registration_id = a.id AND m.role = 'superseded' AND (x.end_at IS NULL OR x.end_at > @now) OFFSET 0))")
+	}
+	if f.RotatingWithinDays != nil {
+		q.add(`EXISTS (SELECT 1 FROM rotation_bindings b
+			JOIN binding_client_secrets m ON m.binding_id = b.id AND m.role = 'current'
+			LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
+			WHERE b.app_registration_id = a.id AND b.paused_at IS NULL AND b.broken_at IS NULL AND m.end_at IS NOT NULL
+			AND m.end_at - make_interval(hours => 24 * CASE WHEN d.rotation_threshold_locked THEN d.rotation_threshold_days
+				ELSE coalesce(b.rotation_threshold_days, d.rotation_threshold_days, @builtin_threshold_days::integer)
+				END) <= @rotating_before)`,
+			"builtin_threshold_days", rotationpolicy.Builtin().RotationThreshold.Days,
+			"rotating_before", now.AddDate(0, 0, *f.RotatingWithinDays))
 	}
 	if f.BindingState != "" {
 		q.add("EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.app_registration_id = a.id AND b.state = ANY (@binding_states::text[]))",

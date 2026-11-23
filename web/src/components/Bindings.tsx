@@ -33,7 +33,7 @@ import {
   whyNotRotatable,
 } from "../bindings";
 import { blockedNote } from "../extraAddresses";
-import { bindingStateLabel, describeCleanup, describeExpiry } from "../labels";
+import { bindingStateLabel, describeCleanup, describeExpiry, nextRotation } from "../labels";
 import { resolve, type Overrides, type TenantPolicy } from "../rotationPolicy";
 import { ExpiryPill } from "./AppRegistrationParts";
 import { NOTE_MAX_LENGTH, NoteEditor } from "./NoteEditor";
@@ -380,43 +380,53 @@ function BindingCard({
                 b.supersededClientSecrets.length === 0 ? (
                   "None"
                 ) : (
-                  <ul
-                    aria-label={`Superseded client secrets of ${b.keyVaultSecretName}`}
-                    className="flex flex-col gap-2"
-                  >
-                    {b.supersededClientSecrets.map((s) => (
-                      <li key={s.keyId}>
-                        <ClientSecretLine
-                          secret={s}
-                          superseded
-                          actions={
-                            <>
-                              {s.cleanupQueued && (
-                                <Pill tone="info" dot>
-                                  Cleanup queued
-                                </Pill>
-                              )}
-                              {canManage && (
-                                <CleanupDialog
-                                  orgSlug={orgSlug}
-                                  app={app}
-                                  binding={b}
-                                  secret={s}
-                                  onOpen={clear}
-                                  onDone={setMessage}
-                                />
-                              )}
-                            </>
-                          }
-                        />
-                        {s.cleanupError && (
-                          <p className="mt-0.5 text-xs text-danger">
-                            Last cleanup failed: {s.cleanupError}
-                          </p>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
+                  <>
+                    <ul
+                      aria-label={`Superseded client secrets of ${b.keyVaultSecretName}`}
+                      className="flex flex-col gap-2"
+                    >
+                      {b.supersededClientSecrets.map((s) => (
+                        <li key={s.keyId}>
+                          <ClientSecretLine
+                            secret={s}
+                            superseded
+                            worksUntil={stillWorks(b, s)}
+                            actions={
+                              <>
+                                {s.cleanupQueued && (
+                                  <Pill tone="info" dot>
+                                    Cleanup queued
+                                  </Pill>
+                                )}
+                                {canManage && (
+                                  <CleanupDialog
+                                    orgSlug={orgSlug}
+                                    app={app}
+                                    binding={b}
+                                    secret={s}
+                                    onOpen={clear}
+                                    onDone={setMessage}
+                                  />
+                                )}
+                              </>
+                            }
+                          />
+                          {s.cleanupError && (
+                            <p className="mt-0.5 text-xs text-danger">
+                              Last cleanup failed: {s.cleanupError}
+                            </p>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                    {b.state !== "broken" &&
+                      b.supersededClientSecrets.some((s) => stillWorks(b, s)) && (
+                        <p className="mt-1.5 text-xs text-fg-2">
+                          Anything that reads the Key Vault secret only when it starts needs a
+                          restart before then.
+                        </p>
+                      )}
+                  </>
                 ),
             },
             ...(e
@@ -433,6 +443,7 @@ function BindingCard({
                   },
                 ]
               : []),
+            { term: "Next rotation", detail: <NextRotation binding={b} /> },
             {
               term: "Extra addresses",
               detail:
@@ -582,10 +593,13 @@ function secretName(s: ManagedClientSecret): string {
 function ClientSecretLine({
   secret: s,
   superseded = false,
+  worksUntil = false,
   actions,
 }: {
   secret: ManagedClientSecret;
   superseded?: boolean;
+  /** Whether to say until when it still works. */
+  worksUntil?: boolean;
   /** Beside its expiry, such as Clean up. */
   actions?: ReactNode;
 }) {
@@ -605,10 +619,40 @@ function ClientSecretLine({
         </span>
       )}
       {actions}
+      {worksUntil && s.endAt && (
+        <span className="basis-full text-xs text-fg-2">
+          Works until <Time at={s.endAt} />
+        </span>
+      )}
       <span className="basis-full text-xs text-fg-3">
         Key ID <code>{s.keyId}</code>
       </span>
     </span>
+  );
+}
+
+/**
+ * Whether a binding's superseded client secret still works, until a time
+ * that's known: it's in Entra, on an app registration that is too, and
+ * hasn't expired.
+ */
+function stillWorks(b: RotationBinding, s: ManagedClientSecret): boolean {
+  return (
+    b.state !== "paused" &&
+    s.clientSecretId !== null &&
+    s.endAt !== null &&
+    new Date(s.endAt).getTime() > Date.now()
+  );
+}
+
+/** When a binding next rotates on schedule, or why it doesn't. */
+function NextRotation({ binding }: { binding: RotationBinding }) {
+  const { at, label } = nextRotation(binding);
+  if (!at) return <span className="text-fg-2">{label}</span>;
+  return (
+    <>
+      <Time at={at} /> <span className="text-fg-2">({label})</span>
+    </>
   );
 }
 

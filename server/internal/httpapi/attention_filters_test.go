@@ -11,6 +11,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 )
 
 // The master list filters that open exactly what the Overview's summary
@@ -174,7 +175,8 @@ func TestMasterListAttentionFilterValidation(t *testing.T) {
 	for _, q := range []string{
 		"unmanagedExpiringWithinDays=0", "unmanagedExpiringWithinDays=3651", "unmanagedExpiringWithinDays=soon",
 		"bindingState=active", "bindingState=Broken", "hasExpiredUnmanagedClientSecrets=maybe",
-		"hasOrphanedAttentionClientSecrets=maybe",
+		"hasOrphanedAttentionClientSecrets=maybe", "hasSupersededClientSecrets=maybe",
+		"rotatingWithinDays=0", "rotatingWithinDays=3651", "rotatingWithinDays=soon",
 	} {
 		res := h.get(b.Client, "/api/v1/orgs/contoso/app-registrations?"+q)
 		if res.StatusCode != http.StatusBadRequest {
@@ -214,6 +216,8 @@ func TestMasterListOpensWhatTheSummaryCounts(t *testing.T) {
 					{"hasExpiredUnmanagedClientSecrets=true", s.AppRegistrations.WithExpiredUnmanaged},
 					{fmt.Sprintf("unmanagedExpiringWithinDays=%d", days), s.AppRegistrations.WithExpiringUnmanaged},
 					{"hasOrphanedAttentionClientSecrets=true", s.AppRegistrations.WithOrphaned},
+					{"hasSupersededClientSecrets=true", s.AppRegistrations.WithSuperseded},
+					{fmt.Sprintf("rotatingWithinDays=%d", days), s.AppRegistrations.WithRotating},
 					{"bindingState=attention", s.AppRegistrations.WithBindingAttention},
 					{"bindingState=broken", apps("broken")},
 					{"bindingState=failing", apps("failing")},
@@ -235,6 +239,110 @@ func TestMasterListOpensWhatTheSummaryCounts(t *testing.T) {
 		s.RotationBindings != (api.RotationBindingCounts{Total: 6, Broken: 2, Failing: 1, Paused: 2}) {
 		t.Errorf("the scene's summary: %+v", s)
 	}
+}
+
+// TestRotatingAndSupersededCounts: the summary counts the Rotation bindings
+// due to rotate by the horizon, as the digest's scheduled rotations do with
+// each way a threshold resolves, and the superseded client secrets that
+// still work; and the master list's filters keep the app registrations
+// they're on.
+func TestRotatingAndSupersededCounts(t *testing.T) {
+	sc := newSummaryScene(t)
+	o, h, now := sc.bindingsOrg, sc.h, sc.now
+	const hr = "contoso/Contoso HR Portal"
+	q := dbq.New(h.pool)
+	check := func(when string, rotating, superseded int) {
+		t.Helper()
+		for _, scope := range []struct {
+			query string
+			team  *uuid.UUID
+			scale int
+		}{
+			{"", nil, 1},
+			{"&teamId=" + o.payments.Id.String(), &o.payments.Id, 1},
+			{"&teamId=" + o.ops.Id.String(), &o.ops.Id, 0},
+		} {
+			s := sc.summary(o.dana, "expiringWithinDays=30"+scope.query)
+			if s.RotationBindings.Rotating != rotating*scope.scale || s.AppRegistrations.WithRotating != rotating*scope.scale ||
+				s.ClientSecrets.Superseded != superseded*scope.scale || s.AppRegistrations.WithSuperseded != superseded*scope.scale {
+				t.Errorf("%s, %q: %+v, want %d rotating and %d superseded", when, scope.query, s, rotating*scope.scale, superseded*scope.scale)
+			}
+			due, err := q.ListUpcomingRotations(t.Context(), dbq.ListUpcomingRotationsParams{
+				OrganizationID: sc.orgID, TeamID: scope.team, Until: now.AddDate(0, 0, 30), BuiltinThresholdDays: 30, MaxRows: 10,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(due) != s.RotationBindings.Rotating {
+				t.Errorf("%s, %q: the digest lists %d scheduled rotations, the summary %d", when, scope.query, len(due), s.RotationBindings.Rotating)
+			}
+			for filter, n := range map[string]int{"rotatingWithinDays=30": rotating, "hasSupersededClientSecrets=true": superseded} {
+				want := []string{}
+				if n*scope.scale > 0 {
+					want = append(want, hr)
+				}
+				if got := sorted(o.names(t, filter+scope.query)); !slices.Equal(got, want) {
+					t.Errorf("%s: %s%s lists %v, want %v", when, filter, scope.query, got, want)
+				}
+			}
+		}
+		if got := o.names(t, "hasSupersededClientSecrets=false"); slices.Contains(got, hr) == (superseded > 0) {
+			t.Errorf("%s: hasSupersededClientSecrets=false lists %v", when, got)
+		}
+	}
+	// current sets when HR Portal's current client secret expires, as the
+	// binding tracks it.
+	current := func(end time.Time) {
+		h.exec(`UPDATE binding_client_secrets SET end_at = $2 WHERE binding_id = $1 AND role = 'current'`, sc.binding.Id, end)
+	}
+
+	current(now.AddDate(1, 0, 0))
+	check("far off", 0, 1)
+	// The built-in threshold is 30 days, so 60 days from expiry is due at
+	// exactly the horizon.
+	horizon := now.AddDate(0, 0, 30).Add(30 * 24 * time.Hour)
+	current(horizon)
+	check("at exactly the horizon", 1, 1)
+	current(horizon.Add(time.Microsecond))
+	check("a microsecond past it", 0, 1)
+	current(now.Add(-time.Hour))
+	check("overdue", 1, 1)
+
+	// The binding's own threshold, then a Locked Organization default over
+	// it.
+	current(now.AddDate(0, 0, 30).Add(90 * 24 * time.Hour))
+	h.exec(`UPDATE rotation_bindings SET rotation_threshold_days = 90 WHERE id = $1`, sc.binding.Id)
+	check("its own threshold", 1, 1)
+	d := h.defaults(o.avery, "contoso")
+	d.RotationThreshold = api.DaysDefault{Days: 20, Locked: true}
+	wantStatus(t, h.setDefaults(o.avery, "contoso", d), http.StatusOK)
+	// Locking it clears the override; as if it raced.
+	h.exec(`UPDATE rotation_bindings SET rotation_threshold_days = 90 WHERE id = $1`, sc.binding.Id)
+	check("a Locked default", 0, 1)
+
+	// Broken and paused bindings don't rotate; the superseded client secret
+	// works on.
+	current(now)
+	for _, state := range []string{"broken_at", "paused_at"} {
+		h.exec(`UPDATE rotation_bindings SET `+state+` = now() WHERE id = $1`, sc.binding.Id)
+		check(state, 0, 1)
+		h.exec(`UPDATE rotation_bindings SET `+state+` = NULL WHERE id = $1`, sc.binding.Id)
+	}
+
+	// It stops working as it expires, with its app registration, or once
+	// it's gone from Entra.
+	current(now.AddDate(1, 0, 0))
+	sc.expire(o.hr.Id, sc.hrSuperseded, now.Add(time.Microsecond))
+	check("about to expire", 0, 1)
+	sc.expire(o.hr.Id, sc.hrSuperseded, now)
+	check("expired", 0, 0)
+	sc.expire(o.hr.Id, sc.hrSuperseded, now.AddDate(0, 0, 20))
+	h.exec(`UPDATE app_registrations SET deleted_in_entra_at = now() WHERE id = $1`, o.hr.Id)
+	check("deleted in Entra", 0, 0)
+	h.exec(`UPDATE app_registrations SET deleted_in_entra_at = NULL WHERE id = $1`, o.hr.Id)
+	check("restored", 0, 1)
+	h.exec(`DELETE FROM client_secrets WHERE app_registration_id = $1 AND key_id = $2`, o.hr.Id, sc.hrSuperseded)
+	check("gone from Entra", 0, 0)
 }
 
 // TestAttentionViewsMatchClientSecretView: the attention views read the

@@ -48,6 +48,8 @@ func (s *Server) ListAppRegistrations(ctx context.Context, req api.ListAppRegist
 			HasExpiredUnmanagedClientSecrets:  p.HasExpiredUnmanagedClientSecrets,
 			UnmanagedExpiringWithinDays:       p.UnmanagedExpiringWithinDays,
 			HasOrphanedAttentionClientSecrets: p.HasOrphanedAttentionClientSecrets,
+			HasSupersededClientSecrets:        p.HasSupersededClientSecrets,
+			RotatingWithinDays:                p.RotatingWithinDays,
 		},
 	}
 	if p.BindingState != nil {
@@ -120,14 +122,14 @@ func (s *Server) GetAppRegistrationSummary(ctx context.Context, req api.GetAppRe
 	out := api.GetAppRegistrationSummary200JSONResponse{
 		ClientSecrets: api.ClientSecretCounts{
 			Total: c.Total, ExpiredUnmanaged: c.ExpiredUnmanaged, ExpiringUnmanaged: c.ExpiringUnmanaged,
-			Active: c.Active, UnmanagedActive: c.UnmanagedActive, Orphaned: c.Orphaned,
+			Active: c.Active, UnmanagedActive: c.UnmanagedActive, Orphaned: c.Orphaned, Superseded: c.Superseded,
 		},
 		AppRegistrations: api.AppRegistrationCounts{
 			Total: a.Total, Unmanaged: a.Unmanaged, WithExpiredUnmanaged: a.WithExpiredUnmanaged,
 			WithExpiringUnmanaged: a.WithExpiringUnmanaged, WithOrphaned: a.WithOrphaned,
-			WithBindingAttention: a.WithBindingAttention,
+			WithBindingAttention: a.WithBindingAttention, WithSuperseded: a.WithSuperseded, WithRotating: a.WithRotating,
 		},
-		RotationBindings: api.RotationBindingCounts{Total: b.Total, Broken: b.Broken, Failing: b.Failing, Paused: b.Paused},
+		RotationBindings: api.RotationBindingCounts{Total: b.Total, Broken: b.Broken, Failing: b.Failing, Paused: b.Paused, Rotating: b.Rotating},
 		EntraTenants:     api.EntraTenantCounts{Total: sum.EntraTenants},
 	}
 	// The connections are the Organization's, and only its Organization

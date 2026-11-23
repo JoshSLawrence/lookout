@@ -352,6 +352,85 @@ describe("a Rotation binding", () => {
     expect(forced).toEqual([binding.id]);
   });
 
+  /** The binding's card, once the page shows it with over. */
+  async function bindingCard(over: Partial<RotationBinding> = {}) {
+    server.use(handlers.appRegistration(detail({ bindings: [{ ...binding, ...over }] })));
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    return screen.findByRole("listitem", {
+      name: "Rotation binding contoso-payroll-api-client-secret",
+    });
+  }
+  /** What the card says beside a term. */
+  function said(card: HTMLElement, term: string) {
+    return within(card).getByText(term).nextElementSibling;
+  }
+  /** The current client secret, expiring in n days. */
+  function current(n: number): ManagedClientSecret {
+    return { ...superseded, supersededAt: null, endAt: days(n) };
+  }
+  const days = (n: number) => new Date(Date.now() + n * 24 * 60 * 60 * 1000).toISOString();
+  const restart =
+    "Anything that reads the Key Vault secret only when it starts needs a restart before then.";
+
+  it("says when it next rotates, and until when a superseded client secret works", async () => {
+    useOrg();
+    const card = await bindingCard({
+      currentClientSecret: current(40),
+      supersededClientSecrets: [{ ...superseded, endAt: days(20) }],
+    });
+    // 30 days before it expires.
+    expect(said(card, "Next rotation")).toHaveTextContent(/\(in 10 days\)$/);
+    const list = within(card).getByRole("list", { name: /^Superseded client secrets of/ });
+    expect(list).toHaveTextContent(/Cleanup in 20 days/);
+    expect(list).toHaveTextContent(/Works until/);
+    expect(said(card, "Superseded")).toHaveTextContent(restart);
+  });
+
+  it("asks for no restart once the superseded client secret has stopped working", async () => {
+    useOrg();
+    const card = await bindingCard({
+      currentClientSecret: current(29),
+      supersededClientSecrets: [
+        { ...superseded, endAt: days(-1) },
+        // Gone from Entra already, so it doesn't work either.
+        { ...superseded, keyId: "8d8d8d8d-0000-4000-8000-000000000001", clientSecretId: null },
+      ],
+    });
+    expect(said(card, "Next rotation")).toHaveTextContent(/^Due now$/);
+    expect(card).not.toHaveTextContent(/Works until/);
+    expect(card).not.toHaveTextContent(restart);
+  });
+
+  it.each([
+    // Deleted in Entra: none of its client secrets works.
+    { state: "paused" as const, next: "Not scheduled while paused", works: false },
+    // The vault's value doesn't work, so a restart wouldn't help.
+    { state: "broken" as const, next: "Not scheduled while Broken", works: true },
+  ])("schedules no rotation, and asks for no restart, while $state", async (c) => {
+    useOrg();
+    const card = await bindingCard({
+      state: c.state,
+      supersededClientSecrets: [{ ...superseded, endAt: days(20) }],
+    });
+    expect(said(card, "Next rotation")).toHaveTextContent(c.next);
+    if (c.works) expect(card).toHaveTextContent(/Works until/);
+    else expect(card).not.toHaveTextContent(/Works until/);
+    expect(card).not.toHaveTextContent(restart);
+  });
+
+  it.each([
+    { name: "its values don't resolve", over: { effective: null }, next: "Can’t rotate until" },
+    {
+      name: "it has no current client secret",
+      over: { currentClientSecret: null },
+      next: "Not scheduled",
+    },
+  ])("says so when $name", async ({ over, next }) => {
+    useOrg();
+    const card = await bindingCard(over);
+    expect(said(card, "Next rotation")).toHaveTextContent(next);
+  });
+
   it("marks an extra address outside the allowed domains Blocked", async () => {
     useOrg();
     server.use(

@@ -2832,6 +2832,29 @@ paths:
             type: integer
             minimum: 1
             maximum: 3650
+        - name: hasSupersededClientSecrets
+          in: query
+          description: |
+            Only app registrations with (true), or without (false), a
+            superseded client secret that still works: one a Rotation
+            binding has replaced that is still in Entra and hasn't expired,
+            on an app registration that still exists in Entra. It keeps
+            exactly the app registrations the summary's
+            `appRegistrations.withSuperseded` counts.
+          schema:
+            type: boolean
+        - name: rotatingWithinDays
+          in: query
+          description: |
+            Only app registrations with a Rotation binding, neither Broken
+            nor paused, due to rotate within this many days, or overdue. It
+            keeps exactly the app registrations the summary's
+            `appRegistrations.withRotating` counts for the same
+            `expiringWithinDays`.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 3650
         - name: bindingState
           in: query
           description: |
@@ -2930,7 +2953,8 @@ paths:
         if its expiry is at or before now, and is expiring if it's after
         now and at most `expiringWithinDays` days on. The master list's
         `hasExpiredUnmanagedClientSecrets`, `unmanagedExpiringWithinDays`,
-        `hasOrphanedAttentionClientSecrets` and `bindingState` filters list
+        `hasOrphanedAttentionClientSecrets`, `bindingState`,
+        `rotatingWithinDays` and `hasSupersededClientSecrets` filters list
         the app registrations counted.
         With the Broken, failing and paused
         Rotation bindings and the orphaned client secrets, they are what a
@@ -7621,6 +7645,7 @@ components:
         - active
         - unmanagedActive
         - orphaned
+        - superseded
       properties:
         total:
           type: integer
@@ -7656,6 +7681,12 @@ components:
             on the client secret), whatever the Orphan handling: under
             Report only Lookout leaves them there, and under Delete these are
             the ones it couldn't delete.
+        superseded:
+          type: integer
+          minimum: 0
+          description: |
+            Client secrets a Rotation binding has replaced that are still in
+            Entra and haven't expired, so still work. Not of `total`.
     AppRegistrationCounts:
       type: object
       additionalProperties: false
@@ -7666,6 +7697,8 @@ components:
         - withExpiringUnmanaged
         - withOrphaned
         - withBindingAttention
+        - withSuperseded
+        - withRotating
       properties:
         total:
           type: integer
@@ -7691,6 +7724,14 @@ components:
           type: integer
           minimum: 0
           description: Those with at least one Rotation binding counted in `rotationBindings.broken`, `failing` or `paused`, as the master list's `bindingState=attention` keeps them.
+        withSuperseded:
+          type: integer
+          minimum: 0
+          description: Those with a client secret counted in `clientSecrets.superseded`.
+        withRotating:
+          type: integer
+          minimum: 0
+          description: Those with a Rotation binding counted in `rotationBindings.rotating`.
     RotationBindingCounts:
       type: object
       additionalProperties: false
@@ -7699,6 +7740,7 @@ components:
         - broken
         - failing
         - paused
+        - rotating
       properties:
         total:
           type: integer
@@ -7716,6 +7758,10 @@ components:
           type: integer
           minimum: 0
           description: Bindings paused because their app registration was deleted in Entra.
+        rotating:
+          type: integer
+          minimum: 0
+          description: Bindings, neither Broken nor paused, whose current client secret crosses its rotation threshold within `expiringWithinDays` days, or already has.
     EntraTenantCounts:
       type: object
       additionalProperties: false

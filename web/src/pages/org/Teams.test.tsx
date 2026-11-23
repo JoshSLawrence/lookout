@@ -616,8 +616,16 @@ describe("Teams", () => {
             expiringUnmanaged: 3,
             active: 25,
             unmanagedActive: 20,
+            superseded: 2,
           },
-          appRegistrations: { total: 27, withExpiredUnmanaged: 9, withExpiringUnmanaged: 2 },
+          appRegistrations: {
+            total: 27,
+            withExpiredUnmanaged: 9,
+            withExpiringUnmanaged: 2,
+            withSuperseded: 1,
+            withRotating: 3,
+          },
+          rotationBindings: { total: 5, rotating: 4 },
         }),
         (r) => asked.push(new URL(r.url).searchParams),
       ),
@@ -631,6 +639,8 @@ describe("Teams", () => {
       ["Expired, unmanaged", "14 · 19%"],
       ["Expiring in 30 days, unmanaged", "3 · 12%"],
       ["Unmanaged client secrets", "20 · 80%"],
+      ["Rotating in 30 days", "4"],
+      ["Superseded, still working", "2"],
       ["Created", expect.any(String)],
     ]);
     expect(asked.map(String)).toEqual([`teamId=${payments.id}&expiringWithinDays=30`]);
@@ -661,6 +671,35 @@ describe("Teams", () => {
     );
   });
 
+  it("links what Lookout rotates itself to its lists, uncoloured", async () => {
+    serveTeamPage(
+      handlers.appRegistrationSummary(
+        summary({
+          clientSecrets: { superseded: 1 },
+          appRegistrations: { withSuperseded: 1, withRotating: 3 },
+          rotationBindings: { total: 5, rotating: 4 },
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const { card } = await atAGlance();
+    const rotating = within(card).getByRole("link", {
+      name: "4 Rotation bindings rotating within 30 days, on 3 app registrations",
+    });
+    expect(rotating).toHaveAttribute(
+      "href",
+      `/o/contoso/app-registrations?teamId=${payments.id}&rotatingWithinDays=30`,
+    );
+    const superseded = within(card).getByRole("link", {
+      name: "1 superseded client secret still working, on 1 app registration",
+    });
+    expect(superseded).toHaveAttribute(
+      "href",
+      `/o/contoso/app-registrations?teamId=${payments.id}&hasSupersededClientSecrets=true`,
+    );
+    for (const link of [rotating, superseded]) expect(link.querySelector("svg")).toBeNull();
+  });
+
   it("shows a Team with nothing expired as a plain 0", async () => {
     serveTeamPage(
       handlers.appRegistrationSummary(
@@ -669,11 +708,13 @@ describe("Teams", () => {
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
     const { card, rows } = await atAGlance();
-    expect(rows.slice(1, 5)).toEqual([
+    expect(rows.slice(1, 7)).toEqual([
       ["Claimed app registrations", "18"],
       ["Expired, unmanaged", "0"],
       ["Expiring in 30 days, unmanaged", "0"],
       ["Unmanaged client secrets", "0"],
+      ["Rotating in 30 days", "0"],
+      ["Superseded, still working", "0"],
     ]);
     expect(within(card).queryByRole("link")).toBeNull();
   });
@@ -689,8 +730,8 @@ describe("Teams", () => {
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
     const { card, rows } = await atAGlance();
-    expect(rows.slice(1, 5).map(([, value]) => value)).toEqual(["–", "–", "–", "–"]);
-    expect(within(card).getAllByText("Couldn’t count them")).toHaveLength(4);
+    expect(rows.slice(1, 7).map(([, value]) => value)).toEqual(["–", "–", "–", "–", "–", "–"]);
+    expect(within(card).getAllByText("Couldn’t count them")).toHaveLength(6);
   });
 
   it("previews a Team ownership transfer, then applies it", async () => {

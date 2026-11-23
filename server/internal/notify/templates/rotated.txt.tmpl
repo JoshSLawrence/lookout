@@ -7,11 +7,12 @@
   (row "New key ID" "mono" .NewKeyID)
   (row "Expires" "text" (date .ExpiresAt))
   (and .SupersededKeyID (row "Superseded key ID" "mono" .SupersededKeyID))
+  (and .SupersededExpiresAt (row "Superseded works until" "text" (date .SupersededExpiresAt)))
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)}}
 
 {{h2 "What happens next"}}
 {{if .SupersededKeyID -}}
-Anything that reads the value from the Key Vault secret gets the new one. The client secret it replaced is superseded: it stays valid until it expires, so anything still using it keeps working until then, and Lookout then deletes it. Make sure everything reads the new value from Key Vault.
+Anything that reads the value from the Key Vault secret gets the new one. The client secret it replaced is superseded: it stays valid until it expires{{if .SupersededExpiresAt}}, on {{date .SupersededExpiresAt}}{{end}}, so anything still using it keeps working until then, and Lookout then deletes it. Before then, make sure everything reads the new value from Key Vault, and restart anything that reads it only when it starts.
 {{- else -}}
 Anything that reads the value from the Key Vault secret gets the new one.
 {{- end}}

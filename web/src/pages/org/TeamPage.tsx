@@ -16,6 +16,7 @@ import {
   appRegistrationCountQuery,
   appRegistrationSummaryQuery,
   deleteTeam,
+  expiringWithinDays,
   meQuery,
   orgQuery,
   removeTeamMember,
@@ -33,6 +34,8 @@ import {
   CountValue,
   ExpiredCount,
   ExpiringCount,
+  RotatingCount,
+  SupersededCount,
   UnmanagedCount,
   expiredLabel,
   expiringLabel,
@@ -66,6 +69,7 @@ import {
   stickyActionsHead,
   useToast,
   type Column,
+  cx,
 } from "../../components/ui";
 import { isFiltered, type AuditFilters } from "../../auditFilters";
 import { teamRoleLabel } from "../../labels";
@@ -407,13 +411,16 @@ function TeamOwners({ team }: { team: Team }) {
  * The Team in numbers, for the rail: one count of its claimed app
  * registrations, as Your Teams on the Overview shows it. Expired client
  * secrets are toned by their share of all the Team's client secrets, and
- * expiring ones by their share of its active ones.
+ * expiring ones by their share of its active ones. What Lookout rotates
+ * itself is plain counts.
  */
 function AtAGlance({ orgSlug, team }: { orgSlug: string; team: Team }) {
   const summary = useQuery(appRegistrationSummaryQuery(orgSlug, { teamId: team.id }));
   const s = summary.data;
   const failed = summary.isError;
-  const rows: { term: string; detail: ReactNode }[] = [
+  // Ruled rows have a rule above them: what Lookout rotates itself, which
+  // needs nobody, stands apart from what does.
+  const rows: { term: string; detail: ReactNode; ruled?: boolean }[] = [
     { term: "Members", detail: team.memberCount.toLocaleString() },
     {
       term: "Claimed app registrations",
@@ -431,13 +438,28 @@ function AtAGlance({ orgSlug, team }: { orgSlug: string; team: Team }) {
       term: "Unmanaged client secrets",
       detail: <UnmanagedCount summary={s} failed={failed} />,
     },
-    { term: "Created", detail: <Time at={team.createdAt} /> },
+    {
+      term: `Rotating in ${String(expiringWithinDays)} days`,
+      detail: <RotatingCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />,
+      ruled: true,
+    },
+    {
+      term: "Superseded, still working",
+      detail: <SupersededCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />,
+    },
+    { term: "Created", detail: <Time at={team.createdAt} />, ruled: true },
   ];
   return (
     <Card region title="At a glance">
       <dl className="flex flex-col gap-2 text-sm">
         {rows.map((r) => (
-          <div key={r.term} className="flex items-center justify-between gap-3">
+          <div
+            key={r.term}
+            className={cx(
+              "flex items-center justify-between gap-3",
+              r.ruled && "mt-1 border-t border-border pt-3",
+            )}
+          >
             <dt className="text-fg-2">{r.term}</dt>
             <dd className="text-right font-semibold text-fg tabular-nums">{r.detail}</dd>
           </div>

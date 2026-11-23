@@ -715,6 +715,22 @@ export function describeCleanup(endAt: string | null | undefined, now = Date.now
   return ms <= 0 ? "Cleanup due" : `Cleanup in ${describeSpan(ms)}`;
 }
 
+/**
+ * When a Rotation binding next rotates on schedule, at a time and in words
+ * from now ("in 10 days"), or, with no time, that it's due or why it
+ * doesn't.
+ */
+export function nextRotation(b: RotationBinding, now = Date.now()): { at?: string; label: string } {
+  if (b.state === "paused") return { label: "Not scheduled while paused" };
+  if (b.state === "broken") return { label: "Not scheduled while Broken" };
+  if (!b.effective) return { label: "Can’t rotate until its values are fixed" };
+  const endAt = b.currentClientSecret?.endAt;
+  if (!endAt) return { label: "Not scheduled" };
+  const at = new Date(endAt).getTime() - b.effective.rotationThresholdDays * DAY_MS;
+  if (at <= now) return { label: "Due now" };
+  return { at: new Date(at).toISOString(), label: `in ${describeSpan(at - now)}` };
+}
+
 /** Whether the app registration is one of Lookout's own connections. */
 export function isConnection(app: AppRegistration): boolean {
   return app.isEntraConnection || app.isMailConnection;

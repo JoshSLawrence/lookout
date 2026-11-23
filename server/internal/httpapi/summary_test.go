@@ -112,8 +112,8 @@ func TestAppRegistrationSummary(t *testing.T) {
 	// Payments: HR Portal's current client secret, managed, and Build
 	// Pipeline's two, unmanaged. HR Portal's superseded one isn't counted.
 	want := api.AppRegistrationSummary{
-		ClientSecrets:    api.ClientSecretCounts{Total: 3, Active: 3, UnmanagedActive: 2},
-		AppRegistrations: api.AppRegistrationCounts{Total: 2},
+		ClientSecrets:    api.ClientSecretCounts{Total: 3, Active: 3, UnmanagedActive: 2, Superseded: 1},
+		AppRegistrations: api.AppRegistrationCounts{Total: 2, WithSuperseded: 1},
 		RotationBindings: api.RotationBindingCounts{Total: 1},
 		EntraTenants:     api.EntraTenantCounts{Total: 1},
 	}
@@ -163,7 +163,7 @@ func TestAppRegistrationSummary(t *testing.T) {
 	// Lookout rotates the one and cleans up the other.
 	sc.expire(o.hr.Id, sc.hrCurrent, now.Add(-time.Minute))
 	sc.expire(o.hr.Id, sc.hrSuperseded, now.Add(-time.Minute))
-	want.ClientSecrets.Active = 0
+	want.ClientSecrets.Active, want.ClientSecrets.Superseded, want.AppRegistrations.WithSuperseded = 0, 0, 0
 	if got := sc.summary(o.dana, payments); got != want {
 		t.Errorf("Payments, with HR Portal's managed and superseded client secrets expired: %+v, want %+v", got, want)
 	}

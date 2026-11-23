@@ -85,11 +85,11 @@ func samples() []sample {
 	rotated := RotatedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
 		VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName,
-		NewKeyID: sampleKeyID, ExpiresAt: renewed, SupersededKeyID: sampleOldKeyID,
+		NewKeyID: sampleKeyID, ExpiresAt: renewed, SupersededKeyID: sampleOldKeyID, SupersededExpiresAt: &expiry,
 		AppRegistrationURL: sampleAppRegURL,
 	}
 	rotatedForced := rotated
-	rotatedForced.Forced, rotatedForced.SupersededKeyID = true, ""
+	rotatedForced.Forced, rotatedForced.SupersededKeyID, rotatedForced.SupersededExpiresAt = true, "", nil
 
 	deleted := DeletedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",

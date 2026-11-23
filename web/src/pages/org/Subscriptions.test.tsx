@@ -138,12 +138,16 @@ describe("turning the master list's filters into a Subscription", () => {
       hasExpiredUnmanagedClientSecrets: true,
       unmanagedExpiringWithinDays: 30,
       hasOrphanedAttentionClientSecrets: false,
+      hasSupersededClientSecrets: true,
+      rotatingWithinDays: 30,
       bindingState: "attention",
     });
     expect(draft.unmapped).toEqual([
       "hasExpiredUnmanagedClientSecrets",
       "unmanagedExpiringWithinDays",
       "hasOrphanedAttentionClientSecrets",
+      "hasSupersededClientSecrets",
+      "rotatingWithinDays",
       "bindingState",
     ]);
     // It survives the URL.

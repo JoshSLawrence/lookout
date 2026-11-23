@@ -108,6 +108,10 @@ type RotatedData struct {
 	// SupersededKeyID is the client secret it replaced, which stays valid
 	// until it expires, if there was one.
 	SupersededKeyID string `json:"supersededKeyId,omitempty"`
+	// SupersededExpiresAt is when that one expires, so when anything still
+	// using it stops working. Nil if it never does, or if the event was
+	// recorded before events said.
+	SupersededExpiresAt *time.Time `json:"supersededExpiresAt,omitempty"`
 	// Forced is whether someone asked for it, rather than the rotation
 	// threshold.
 	Forced bool `json:"forced"`
