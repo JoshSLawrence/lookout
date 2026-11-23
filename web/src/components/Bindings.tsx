@@ -419,7 +419,8 @@ function BindingCard({
                         </li>
                       ))}
                     </ul>
-                    {b.state !== "broken" &&
+                    {b.state === "active" &&
+                      !b.rotationQueued &&
                       b.supersededClientSecrets.some((s) => stillWorks(b, s)) && (
                         <p className="mt-1.5 text-xs text-fg-2">
                           Anything that reads the Key Vault secret only when it starts needs a
@@ -633,13 +634,14 @@ function ClientSecretLine({
 
 /**
  * Whether a binding's superseded client secret still works, until a time
- * that's known: it's in Entra, on an app registration that is too, and
- * hasn't expired.
+ * that's known: it's in Entra, on an app registration that is too, hasn't
+ * expired, and isn't about to be cleaned up.
  */
 function stillWorks(b: RotationBinding, s: ManagedClientSecret): boolean {
   return (
     b.state !== "paused" &&
     s.clientSecretId !== null &&
+    !s.cleanupQueued &&
     s.endAt !== null &&
     new Date(s.endAt).getTime() > Date.now()
   );

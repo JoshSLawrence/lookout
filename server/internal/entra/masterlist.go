@@ -111,9 +111,9 @@ type Filter struct {
 	// or before this many days on. The summary's WithExpiringUnmanaged
 	// counts the same app registrations for the same days.
 	UnmanagedExpiringWithinDays *int
-	// HasSupersededClientSecrets keeps those, still in Entra, with (true) or
-	// without (false) a client secret a Rotation binding has replaced that
-	// still works: still in Entra, and not expired. The summary's
+	// HasSupersededClientSecrets keeps those with (true) or without (false)
+	// a client secret a Rotation binding has replaced that still works: in
+	// Entra, as its app registration is, and not expired. The summary's
 	// WithSuperseded counts the same app registrations.
 	HasSupersededClientSecrets *bool
 	// RotatingWithinDays keeps those with a Rotation binding, neither

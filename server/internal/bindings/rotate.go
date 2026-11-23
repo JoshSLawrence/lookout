@@ -807,6 +807,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 		if superseded {
 			data.SupersededKeyID = cur.CurrentKeyID.String()
 			data.SupersededExpiresAt = cur.CurrentEndAt
+			data.SupersededExpired = cur.CurrentEndAt != nil && !cur.CurrentEndAt.After(r.Now())
 		}
 		keys := []uuid.UUID{secret.KeyID}
 		if superseded {

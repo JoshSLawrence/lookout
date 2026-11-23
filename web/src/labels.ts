@@ -717,15 +717,18 @@ export function describeCleanup(endAt: string | null | undefined, now = Date.now
 
 /**
  * When a Rotation binding next rotates on schedule, at a time and in words
- * from now ("in 10 days"), or, with no time, that it's due or why it
- * doesn't.
+ * from now ("in 10 days"), or, with no time, that it's queued or due, or why
+ * it doesn't.
  */
 export function nextRotation(b: RotationBinding, now = Date.now()): { at?: string; label: string } {
   if (b.state === "paused") return { label: "Not scheduled while paused" };
   if (b.state === "broken") return { label: "Not scheduled while Broken" };
+  // Asked for, so it doesn't wait for its threshold.
+  if (b.rotationQueued) return { label: "Queued" };
   if (!b.effective) return { label: "Can’t rotate until its values are fixed" };
-  const endAt = b.currentClientSecret?.endAt;
-  if (!endAt) return { label: "Not scheduled" };
+  if (!b.currentClientSecret) return { label: "Not scheduled: no current client secret" };
+  const { endAt } = b.currentClientSecret;
+  if (!endAt) return { label: "Not scheduled: its current client secret never expires" };
   const at = new Date(endAt).getTime() - b.effective.rotationThresholdDays * DAY_MS;
   if (at <= now) return { label: "Due now" };
   return { at: new Date(at).toISOString(), label: `in ${describeSpan(at - now)}` };

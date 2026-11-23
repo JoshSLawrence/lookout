@@ -112,6 +112,9 @@ type RotatedData struct {
 	// using it stops working. Nil if it never does, or if the event was
 	// recorded before events said.
 	SupersededExpiresAt *time.Time `json:"supersededExpiresAt,omitempty"`
+	// SupersededExpired is whether it had expired when it was replaced, as a
+	// Failing binding's may have.
+	SupersededExpired bool `json:"supersededExpired,omitempty"`
 	// Forced is whether someone asked for it, rather than the rotation
 	// threshold.
 	Forced bool `json:"forced"`

@@ -401,6 +401,36 @@ describe("a Rotation binding", () => {
     expect(card).not.toHaveTextContent(restart);
   });
 
+  it("says it's queued, and asks for no restart until it has rotated", async () => {
+    useOrg();
+    const card = await bindingCard({
+      rotationQueued: true,
+      supersededClientSecrets: [{ ...superseded, endAt: days(20) }],
+    });
+    expect(said(card, "Next rotation")).toHaveTextContent(/^Queued$/);
+    expect(card).toHaveTextContent(/Works until/);
+    expect(card).not.toHaveTextContent(restart);
+  });
+
+  it("doesn't say until when a client secret works that's about to be cleaned up", async () => {
+    useOrg();
+    const card = await bindingCard({
+      supersededClientSecrets: [{ ...superseded, endAt: days(20), cleanupQueued: true }],
+    });
+    expect(card).not.toHaveTextContent(/Works until/);
+    expect(card).not.toHaveTextContent(restart);
+  });
+
+  it("asks for no restart while it's failing, when the vault may hold another value", async () => {
+    useOrg();
+    const card = await bindingCard({
+      state: "failing",
+      supersededClientSecrets: [{ ...superseded, endAt: days(20) }],
+    });
+    expect(card).toHaveTextContent(/Works until/);
+    expect(card).not.toHaveTextContent(restart);
+  });
+
   it.each([
     // Deleted in Entra: none of its client secrets works.
     { state: "paused" as const, next: "Not scheduled while paused", works: false },
@@ -423,7 +453,12 @@ describe("a Rotation binding", () => {
     {
       name: "it has no current client secret",
       over: { currentClientSecret: null },
-      next: "Not scheduled",
+      next: "Not scheduled: no current client secret",
+    },
+    {
+      name: "its current client secret never expires",
+      over: { currentClientSecret: { ...superseded, supersededAt: null, endAt: null } },
+      next: "Not scheduled: its current client secret never expires",
     },
   ])("says so when $name", async ({ over, next }) => {
     useOrg();
