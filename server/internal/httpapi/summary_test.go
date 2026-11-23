@@ -104,13 +104,13 @@ func TestAppRegistrationSummary(t *testing.T) {
 	if org.AppRegistrations.Total != len(o.apps) || org.AppRegistrations.Unmanaged != len(o.apps)-2 || org.EntraTenants.Total != 2 ||
 		org.RotationBindings != (api.RotationBindingCounts{Total: 1}) ||
 		org.ClientSecrets.ExpiredUnmanaged != 0 || org.ClientSecrets.ExpiringUnmanaged != 0 || org.ClientSecrets.Orphaned != 0 ||
-		org.ClientSecrets.UnmanagedActive != org.ClientSecrets.Total-1 {
+		org.ClientSecrets.Active != org.ClientSecrets.Total || org.ClientSecrets.UnmanagedActive != org.ClientSecrets.Total-1 {
 		t.Fatalf("the Organization, before anything expires: %+v", org)
 	}
 	// Payments: HR Portal's current client secret, managed, and Build
 	// Pipeline's two, unmanaged. HR Portal's superseded one isn't counted.
 	want := api.AppRegistrationSummary{
-		ClientSecrets:    api.ClientSecretCounts{Total: 3, UnmanagedActive: 2},
+		ClientSecrets:    api.ClientSecretCounts{Total: 3, Active: 3, UnmanagedActive: 2},
 		AppRegistrations: api.AppRegistrationCounts{Total: 2},
 		RotationBindings: api.RotationBindingCounts{Total: 1},
 		EntraTenants:     api.EntraTenantCounts{Total: 1},
@@ -131,12 +131,15 @@ func TestAppRegistrationSummary(t *testing.T) {
 	sc.expire(build.Id, ciNext, now)
 	sc.expire(o.payroll.Id, payroll, now.AddDate(0, 0, 10))
 	want.ClientSecrets.ExpiredUnmanaged, want.AppRegistrations.WithExpiredUnmanaged = 2, 1
-	want.ClientSecrets.UnmanagedActive = 0
+	// Expired ones are neither active nor unmanaged and active, so that one
+	// stays a share of the other; total still has them.
+	want.ClientSecrets.Active, want.ClientSecrets.UnmanagedActive = 1, 0
 	if got := sc.summary(o.dana, payments); got != want {
 		t.Errorf("Payments: %+v, want %+v", got, want)
 	}
 	got := sc.summary(o.dana, "")
 	if c := got.ClientSecrets; c.ExpiredUnmanaged != 2 || c.ExpiringUnmanaged != 1 || c.UnmanagedActive != org.ClientSecrets.UnmanagedActive-2 ||
+		c.Active != org.ClientSecrets.Active-2 || c.Total != org.ClientSecrets.Total ||
 		got.AppRegistrations.WithExpiredUnmanaged != 1 || got.AppRegistrations.WithExpiringUnmanaged != 1 {
 		t.Errorf("the Organization: %+v", got)
 	}
@@ -158,6 +161,7 @@ func TestAppRegistrationSummary(t *testing.T) {
 	// Lookout rotates the one and cleans up the other.
 	sc.expire(o.hr.Id, sc.hrCurrent, now.Add(-time.Minute))
 	sc.expire(o.hr.Id, sc.hrSuperseded, now.Add(-time.Minute))
+	want.ClientSecrets.Active = 0
 	if got := sc.summary(o.dana, payments); got != want {
 		t.Errorf("Payments, with HR Portal's managed and superseded client secrets expired: %+v, want %+v", got, want)
 	}

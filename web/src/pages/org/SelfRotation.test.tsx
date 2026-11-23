@@ -63,7 +63,8 @@ const connectionApp: AppRegistration = {
   teamId: null,
   teamName: null,
   claimedAt: null,
-  managed: false,
+  // Its self-rotation is on.
+  managed: true,
   deletedInEntraAt: null,
   lastSyncedAt: "2026-11-15T12:00:00Z",
   refreshedAt: null,
@@ -189,11 +190,11 @@ describe("self-rotation", () => {
     );
     if (!row) throw new Error("the connection app registration has no row");
     expect(within(row).getByText("Self-rotation: Can’t rotate")).toBeInTheDocument();
-    // It's a Lookout connection, not managed or unmanaged: the less
-    // severe pill is behind "+1".
+    // It's a Lookout connection, managed by its self-rotation: the less
+    // severe pills are behind "+2".
     expect(
-      within(row).getByRole("button", { name: "1 more: Lookout connection" }),
-    ).toHaveTextContent("+1");
+      within(row).getByRole("button", { name: "2 more: Lookout connection, Managed" }),
+    ).toHaveTextContent("+2");
     expect(within(row).queryByText("Lookout connection")).toBeNull();
     expect(within(row).getByText("Can’t be claimed")).toBeInTheDocument();
     expect(within(row).queryByText(/^(Managed|Unmanaged)$/)).toBeNull();
@@ -210,6 +211,27 @@ describe("self-rotation", () => {
     expect(within(details).getByText(/needs attention/)).toBeInTheDocument();
     expect(within(details).getByText(/^Entra connection/)).not.toHaveTextContent(/self-rotation/i);
   });
+
+  it.each([
+    { managed: true, status: "scheduled" as const, shown: "Managed", not: "Unmanaged" },
+    { managed: false, status: "disabled" as const, shown: "Unmanaged", not: "Managed" },
+  ])(
+    "shows a connection app registration as $shown while its self-rotation is $status",
+    async ({ managed, status, shown, not }) => {
+      useOrg();
+      server.use(
+        handlers.appRegistration(
+          detail({
+            appRegistration: { ...connectionApp, managed, selfRotation: selfRotation({ status }) },
+          }),
+        ),
+      );
+      renderApp(`/o/contoso/app-registrations/${connectionApp.id}`);
+      expect(await screen.findByText("Lookout connection")).toBeInTheDocument();
+      expect(screen.getByText(shown)).toBeInTheDocument();
+      expect(screen.queryByText(not)).toBeNull();
+    },
+  );
 
   it("badges the connection's own client secret as self-rotated, not unmanaged", async () => {
     useOrg();

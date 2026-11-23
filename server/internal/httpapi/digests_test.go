@@ -506,7 +506,7 @@ func TestTeamDigestContents(t *testing.T) {
 		if c.Label == "Unmanaged client secrets expiring" {
 			ok = ok && q.Get("unmanagedExpiringWithinDays") == "1" && len(q) == 3
 		} else {
-			ok = ok && q.Get("expiringWithinDays") != "" && q.Get("managed") == "true" && len(q) == 4
+			ok = ok && q.Get("expiringWithinDays") != "" && q.Get("claimed") == "true" && len(q) == 4
 		}
 		if !ok {
 			t.Errorf("%s links to %q", c.Label, c.URL)

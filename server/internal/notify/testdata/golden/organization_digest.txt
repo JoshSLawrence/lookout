@@ -55,7 +55,7 @@ Until Tue 17 Nov, 04:46 EST
 Cleanups 1
 
 Cleanups:
-https://lookout.contoso.example/o/contoso/app-registrations?expiringWithinDays=1&managed=true&sort=nextExpiry
+https://lookout.contoso.example/o/contoso/app-registrations?claimed=true&expiringWithinDays=1&sort=nextExpiry
 
 Open the master list:
 https://lookout.contoso.example/o/contoso/app-registrations?expiringWithinDays=1&sort=nextExpiry

@@ -160,6 +160,7 @@ export function summary(
       total: 0,
       expiredUnmanaged: 0,
       expiringUnmanaged: 0,
+      active: 0,
       unmanagedActive: 0,
       orphaned: 0,
       ...counts.clientSecrets,

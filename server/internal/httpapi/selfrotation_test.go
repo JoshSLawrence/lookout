@@ -485,6 +485,94 @@ func TestSelfRotationToggle(t *testing.T) {
 	h.mustSelfRotate(id, false, selfrotation.OutcomeRotated)
 }
 
+// TestSelfRotationManagesConnections: a connection's app registration is
+// managed while its self-rotation is on, and only then, in the master
+// list, its managed filter and the summary alike. Whether Lookout can
+// rotate it now doesn't change that, and neither does the other
+// connection's self-rotation.
+func TestSelfRotationManagesConnections(t *testing.T) {
+	o := newSelfRotationOrg(t)
+	h := o.h
+	contoso := o.contoso
+	mailApp := h.graph.AddApplication(contoso, azure.FakeApp{DisplayName: "Lookout mail"})
+	value := "fake-mail-client-secret"
+	wantStatus(t, h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/mail-connection", api.SetMailConnectionRequest{
+		TenantId: contoso, ClientId: mailApp.AppID, SenderMailbox: "lookout@contoso.example", ClientSecret: &value,
+	}), http.StatusOK)
+	h.sync(contoso)
+
+	// Contoso's Entra connection, Fabrikam's, which stays on throughout,
+	// and the Mail connection.
+	var entraApp, otherEntraApp, mail string
+	for _, a := range h.appRegistrations(o.blake, "contoso", "") {
+		switch {
+		case a.IsMailConnection:
+			mail = o.label(a)
+		case a.IsEntraConnection && a.EntraTenantId == contoso:
+			entraApp = o.label(a)
+		case a.IsEntraConnection:
+			otherEntraApp = o.label(a)
+		}
+	}
+	if entraApp == "" || otherEntraApp == "" || mail == "" {
+		t.Fatalf("connections: %q, %q and %q", entraApp, otherEntraApp, mail)
+	}
+	// want checks that exactly these app registrations, all connections',
+	// are managed: nobody has claimed anything.
+	want := func(when string, managed ...string) {
+		t.Helper()
+		managed = append(managed, otherEntraApp)
+		slices.Sort(managed)
+		names := func(query string) []string {
+			var out []string
+			for _, a := range h.appRegistrations(o.blake, "contoso", query) {
+				out = append(out, o.label(a))
+			}
+			slices.Sort(out)
+			return out
+		}
+		if got := names("managed=true"); !slices.Equal(got, managed) {
+			t.Errorf("%s: managed=true lists %v, want %v", when, got, managed)
+		}
+		unmanaged := names("managed=false")
+		all := h.appRegistrations(o.blake, "contoso", "")
+		if len(unmanaged) != len(all)-len(managed) {
+			t.Errorf("%s: managed=false lists %d of %d, want the other %d", when, len(unmanaged), len(all), len(all)-len(managed))
+		}
+		for _, a := range all {
+			if a.Managed != slices.Contains(managed, o.label(a)) {
+				t.Errorf("%s: %s is managed: %v", when, o.label(a), a.Managed)
+			}
+		}
+		res := h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registration-summary")
+		wantStatus(t, res, http.StatusOK)
+		if c := decode[api.AppRegistrationSummary](t, res).AppRegistrations; c.Total != len(all) || c.Unmanaged != len(unmanaged) {
+			t.Errorf("%s: the summary counts %d unmanaged of %d, want %d of %d", when, c.Unmanaged, c.Total, len(unmanaged), len(all))
+		}
+	}
+	toggle := func(connection string, enabled bool) {
+		t.Helper()
+		wantStatus(t, h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/"+connection+"/self-rotation",
+			api.SetSelfRotationRequest{Enabled: enabled}), http.StatusOK)
+	}
+	entraTenant := "entra-tenants/" + contoso.String()
+
+	// It's on unless someone turns it off.
+	h.mustSelfRotate(h.entraSelfRotationID(contoso), false, selfrotation.OutcomeChecked)
+	h.mustSelfRotate(h.mailSelfRotationID(o.orgID), false, selfrotation.OutcomeChecked)
+	want("both on", entraApp, mail)
+	toggle(entraTenant, false)
+	want("the Entra connection's off", mail)
+	toggle("mail-connection", false)
+	want("both off")
+	toggle(entraTenant, true)
+	want("the Mail connection's off", entraApp)
+
+	// On but unable to rotate, it's still managed: its status says so.
+	h.exec(`UPDATE connection_self_rotations SET blocked = 'read_only' WHERE organization_id = $1`, o.orgID)
+	want("blocked", entraApp)
+}
+
 // TestSelfRotationExpiryUnknown covers a stored client secret Lookout
 // can't match to a password credential: it shows "expiry unknown", tells
 // Organization admins once, and doesn't rotate.

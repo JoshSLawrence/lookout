@@ -44,7 +44,7 @@ Until Mon 23 Nov, 09:46 GMT
 Scheduled rotations 1 · Unmanaged client secrets expiring 1
 
 Scheduled rotations:
-https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=17&managed=true&sort=nextExpiry
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&claimed=true&expiringWithinDays=17&sort=nextExpiry
 
 Unmanaged client secrets expiring:
 https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&sort=nextExpiry&unmanagedExpiringWithinDays=5

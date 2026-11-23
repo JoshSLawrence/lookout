@@ -614,6 +614,7 @@ describe("Teams", () => {
             total: 73,
             expiredUnmanaged: 14,
             expiringUnmanaged: 3,
+            active: 25,
             unmanagedActive: 20,
           },
           appRegistrations: { total: 27, withExpiredUnmanaged: 9, withExpiringUnmanaged: 2 },
@@ -627,26 +628,34 @@ describe("Teams", () => {
     expect(rows).toEqual([
       ["Members", "2"],
       ["Claimed app registrations", "27"],
-      ["Expired client secrets", "14 · 19%"],
-      ["Expiring within 30 days", "3"],
-      ["Unmanaged client secrets", "20"],
+      ["Expired, unmanaged", "14 · 19%"],
+      ["Expiring in 30 days, unmanaged", "3 · 12%"],
+      ["Unmanaged client secrets", "20 · 80%"],
       ["Created", expect.any(String)],
     ]);
     expect(asked.map(String)).toEqual([`teamId=${payments.id}&expiringWithinDays=30`]);
 
     // 14 of 73 is 19%: Many, in red with the octagon, and the words say so too.
-    const expired = within(card).getByRole("link", { name: /^14 expired client secrets/ });
+    const expired = within(card).getByRole("link", {
+      name: /^14 expired unmanaged client secrets/,
+    });
     expect(expired).toHaveAccessibleName(
-      "14 expired client secrets, 19% of 73, many, on 9 app registrations",
+      "14 expired unmanaged client secrets, 19% of 73, many, on 9 app registrations",
     );
     expect(expired).toHaveAttribute(
       "href",
       `/o/contoso/app-registrations?teamId=${payments.id}&hasExpiredUnmanagedClientSecrets=true`,
     );
     expect(expired.querySelector(".text-danger-soft-fg, .bg-danger-soft")).not.toBeNull();
-    expect(
-      within(card).getByRole("link", { name: /^3 client secrets expiring within 30 days/ }),
-    ).toHaveAttribute(
+    // 3 of the 25 active is 12%: Many too, though 3 of all 73 isn't.
+    const expiring = within(card).getByRole("link", {
+      name: /^3 unmanaged client secrets expiring within 30 days/,
+    });
+    expect(expiring).toHaveAccessibleName(
+      "3 unmanaged client secrets expiring within 30 days, 12% of 25 active, many, on 2 app registrations",
+    );
+    expect(expiring.querySelector(".text-danger-soft-fg, .bg-danger-soft")).not.toBeNull();
+    expect(expiring).toHaveAttribute(
       "href",
       `/o/contoso/app-registrations?teamId=${payments.id}&unmanagedExpiringWithinDays=30&sort=nextExpiry`,
     );
@@ -662,8 +671,8 @@ describe("Teams", () => {
     const { card, rows } = await atAGlance();
     expect(rows.slice(1, 5)).toEqual([
       ["Claimed app registrations", "18"],
-      ["Expired client secrets", "0"],
-      ["Expiring within 30 days", "0"],
+      ["Expired, unmanaged", "0"],
+      ["Expiring in 30 days, unmanaged", "0"],
       ["Unmanaged client secrets", "0"],
     ]);
     expect(within(card).queryByRole("link")).toBeNull();

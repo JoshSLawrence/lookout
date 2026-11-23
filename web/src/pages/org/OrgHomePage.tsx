@@ -19,7 +19,14 @@ import {
   orgQuery,
   yourTeamsQuery,
 } from "../../api/queries";
-import { CountValue, ExpiredCount, ExpiringCount } from "../../components/TeamCounts";
+import {
+  CountValue,
+  ExpiredCount,
+  ExpiringCount,
+  UnmanagedCount,
+  expiredLabel,
+  expiringLabel,
+} from "../../components/TeamCounts";
 import {
   Callout,
   Cell,
@@ -201,26 +208,43 @@ function masterList(orgSlug: string, search: LinkProps["search"] = {}): LinkProp
 /**
  * A Needs attention card's tone and detail line: n of total, coloured by
  * the proportion rule, and how many app registrations they're on, which is
- * what the list it opens shows, one row each. capped keeps it from going
- * red. With no total, there's nothing to colour.
+ * what the list it opens shows, one row each. With no total, there's
+ * nothing to colour.
  */
 function shareOf(
   n: number,
   total: number,
   unit: string,
   apps: number,
-  { capped = false }: { capped?: boolean } = {},
+  none: string,
 ): { detail: string; tone?: StatCardTone } {
   const level = severity(n, total);
-  if (level === undefined) return { detail: `No ${unit}s yet` };
-  const shown: Severity = capped && level === "many" ? "some" : level;
+  if (level === undefined) return { detail: none };
   return {
     detail: `of ${counted(total, unit)}${n > 0 ? `, on ${counted(apps, "app registration")}` : ""}`,
     tone: {
-      severity: shown,
-      pill: n === 0 ? severityWord.none : `${severityWord[shown]} · ${formatShare(n, total)}`,
+      severity: level,
+      pill: n === 0 ? severityWord.none : `${severityWord[level]} · ${formatShare(n, total)}`,
       share: n / total,
     },
+  };
+}
+
+/**
+ * The orphaned client secrets still in Entra: worth a look, so yellow, but
+ * never red. They may be active or expired, so they're a share of neither
+ * total the other cards use, and have none.
+ */
+function orphanedTone(s: AppRegistrationSummary): { detail: string; tone?: StatCardTone } {
+  const { total, orphaned } = s.clientSecrets;
+  if (total === 0) return { detail: "No client secrets yet" };
+  const level: Severity = orphaned === 0 ? "none" : "some";
+  return {
+    detail:
+      orphaned === 0
+        ? "None left in Entra"
+        : `on ${counted(s.appRegistrations.withOrphaned, "app registration")}`,
+    tone: { severity: level, pill: severityWord[level] },
   };
 }
 
@@ -252,7 +276,8 @@ function bindingsTone(s: AppRegistrationSummary): { detail: string; tone?: StatC
 
 /**
  * What to act on now, as the Digest's Needs attention counts it, each card
- * coloured by its share of the total. If the counts don't load, every card
+ * coloured by how bad it is. The expired and expiring client secrets are
+ * the unmanaged ones: Lookout rotates the others itself. If the counts don't load, every card
  * shows a dash and the section says why once.
  */
 function NeedsAttention({ orgSlug, summary }: { orgSlug: string; summary: Summary }) {
@@ -263,33 +288,42 @@ function NeedsAttention({ orgSlug, summary }: { orgSlug: string; summary: Summar
   const expired =
     cs &&
     apps &&
-    shareOf(cs.expiredUnmanaged, cs.total, "client secret", apps.withExpiredUnmanaged);
+    shareOf(
+      cs.expiredUnmanaged,
+      cs.total,
+      "client secret",
+      apps.withExpiredUnmanaged,
+      "No client secrets yet",
+    );
   const expiring =
     cs &&
     apps &&
-    shareOf(cs.expiringUnmanaged, cs.total, "client secret", apps.withExpiringUnmanaged);
+    shareOf(
+      cs.expiringUnmanaged,
+      cs.active,
+      "active client secret",
+      apps.withExpiringUnmanaged,
+      "No active client secrets",
+    );
   const bindings = s && bindingsTone(s);
-  const orphaned =
-    cs &&
-    apps &&
-    shareOf(cs.orphaned, cs.total, "client secret", apps.withOrphaned, { capped: true });
+  const orphaned = s && orphanedTone(s);
 
   return (
     <Section
       title="Needs attention"
-      description="Coloured by share of the total"
+      description="What someone has to act on now"
       className="first-of-type:mt-0"
     >
       <ul className={cardGrid}>
         <StatCard
-          label="Expired client secrets"
+          label={expiredLabel}
           count={cs?.expiredUnmanaged}
           failed={failed}
           {...expired}
           link={masterList(orgSlug, { hasExpiredUnmanagedClientSecrets: true })}
         />
         <StatCard
-          label={`Expiring within ${String(expiringWithinDays)} days`}
+          label={expiringLabel}
           count={cs?.expiringUnmanaged}
           failed={failed}
           {...expiring}
@@ -321,6 +355,16 @@ function NeedsAttention({ orgSlug, summary }: { orgSlug: string; summary: Summar
 }
 
 // --- Organization -----------------------------------------------------------
+
+/** A coverage card's share, or a plain 0 when there's nothing to share: 0% would read as full coverage. */
+function coverage(unmanaged: number, total: number): string | number {
+  return total === 0 ? 0 : formatShare(unmanaged, total);
+}
+
+/** "4 have a Rotation binding", for the managed client secrets. */
+function bound(n: number): string {
+  return `${n.toLocaleString()} ${n === 1 ? "has" : "have"} a Rotation binding`;
+}
 
 /**
  * How far Lookout manages the Organization, and the Requests waiting, each
@@ -366,31 +410,35 @@ function Organization({
         />
         <StatCard
           label="Unmanaged app registrations"
-          count={apps?.unmanaged}
+          // Managed by a Team's claim or, for Lookout's own connections, by
+          // Self-rotation.
+          count={apps && coverage(apps.unmanaged, apps.total)}
           failed={failed}
           detail={
             apps === undefined
               ? failed
-                ? "No Team has claimed them"
+                ? "Not managed by a Team or Lookout"
                 : undefined
               : apps.total === 0
-                ? "No Team has claimed them"
-                : `${formatShare(apps.unmanaged, apps.total)} of ${apps.total.toLocaleString()}. No Team has claimed them`
+                ? "No app registrations yet"
+                : `${apps.unmanaged.toLocaleString()} of ${apps.total.toLocaleString()}. ${(apps.total - apps.unmanaged).toLocaleString()} managed by a Team or Lookout`
           }
           link={masterList(orgSlug, { managed: false })}
         />
         <StatCard
           label="Unmanaged client secrets"
-          count={cs?.unmanagedActive}
+          // A share of the active ones alone: the expired ones have a card of
+          // their own, and counting them here would hide how few are managed.
+          count={cs && coverage(cs.unmanagedActive, cs.active)}
           failed={failed}
           detail={
             cs === undefined
               ? failed
                 ? "No Rotation binding"
                 : undefined
-              : cs.total === 0
-                ? "No client secrets yet"
-                : `${formatShare(cs.unmanagedActive, cs.total)} of ${cs.total.toLocaleString()}. No Rotation binding`
+              : cs.active === 0
+                ? "No active client secrets"
+                : `${cs.unmanagedActive.toLocaleString()} of ${counted(cs.active, "active client secret")}. ${bound(cs.active - cs.unmanagedActive)}`
           }
           link={masterList(orgSlug, { hasUnmanagedClientSecrets: true })}
         />
@@ -485,8 +533,8 @@ function YourTeams({
     "Team",
     "Your role",
     { label: "App registrations", kind: "num" },
-    { label: "Expired", kind: "num" },
-    { label: `Expiring within ${String(expiringWithinDays)} days`, kind: "num" },
+    { label: expiredLabel, kind: "num" },
+    { label: expiringLabel, kind: "num" },
     { label: "Unmanaged client secrets", kind: "num" },
     ...(showToDecide ? [{ label: "To decide", kind: "num" as const }] : []),
   ];
@@ -630,7 +678,7 @@ function YourTeamRow({
         />
       </Cell>
       <Cell num>
-        <CountValue count={s?.clientSecrets.unmanagedActive} failed={failed} />
+        <UnmanagedCount summary={s} failed={failed} />
       </Cell>
       {toDecide !== undefined && (
         <Cell num>

@@ -77,10 +77,10 @@ Scheduled rotations 60 · Cleanups 20 · Unmanaged client secrets expiring
 6
 
 Scheduled rotations:
-https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=17&managed=true&sort=nextExpiry
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&claimed=true&expiringWithinDays=17&sort=nextExpiry
 
 Cleanups:
-https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&expiringWithinDays=7&managed=true&sort=nextExpiry
+https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&claimed=true&expiringWithinDays=7&sort=nextExpiry
 
 Unmanaged client secrets expiring:
 https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&sort=nextExpiry&unmanagedExpiringWithinDays=7

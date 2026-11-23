@@ -29,7 +29,7 @@ type Summary struct {
 
 // ClientSecretCounts counts client secrets.
 type ClientSecretCounts struct {
-	Total, ExpiredUnmanaged, ExpiringUnmanaged, UnmanagedActive, Orphaned int
+	Total, ExpiredUnmanaged, ExpiringUnmanaged, Active, UnmanagedActive, Orphaned int
 }
 
 // AppRegistrationCounts counts app registrations.
@@ -68,7 +68,7 @@ func (s *Service) Summary(ctx context.Context, m tenancy.Membership, teamID *uui
 	return Summary{
 		ClientSecrets: ClientSecretCounts{
 			Total: int(r.ClientSecrets), ExpiredUnmanaged: int(r.ExpiredUnmanaged), ExpiringUnmanaged: int(r.ExpiringUnmanaged),
-			UnmanagedActive: int(r.UnmanagedActive), Orphaned: int(r.Orphaned),
+			Active: int(r.Active), UnmanagedActive: int(r.UnmanagedActive), Orphaned: int(r.Orphaned),
 		},
 		AppRegistrations: AppRegistrationCounts{
 			Total: int(r.AppRegistrations), Unmanaged: int(r.UnmanagedAppRegistrations),

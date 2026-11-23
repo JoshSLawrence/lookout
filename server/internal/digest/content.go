@@ -35,7 +35,9 @@ type sinceKind struct {
 }
 
 var (
-	managedApps = url.Values{"managed": {"true"}}
+	// claimedApps are those a Team claims, so those that may have Rotation
+	// bindings: a connection's, managed by self-rotation, never does.
+	claimedApps = url.Values{"claimed": {"true"}}
 	// expiredApps are those with an unmanaged client secret that has
 	// expired, as Needs attention and the Overview count them.
 	expiredApps = url.Values{"hasExpiredUnmanagedClientSecrets": {"true"}}
@@ -48,13 +50,13 @@ var (
 )
 
 var sinceKinds = []sinceKind{
-	{notify.KindRotated, "Rotations", audit.BindingRotated, managedApps},
-	{notify.KindDeleted, "Cleanups", audit.ClientSecretCleanedUp, managedApps},
-	{notify.KindRotationFailed, "Rotation failures", audit.RotationFailed, managedApps},
+	{notify.KindRotated, "Rotations", audit.BindingRotated, claimedApps},
+	{notify.KindDeleted, "Cleanups", audit.ClientSecretCleanedUp, claimedApps},
+	{notify.KindRotationFailed, "Rotation failures", audit.RotationFailed, claimedApps},
 	// Expiries aren't audited.
 	{notify.KindExpired, expiredCount, "", expiredApps},
 	// A rotation failure doesn't make a binding failing until they repeat,
-	// so rotation failures link to every managed app registration; a
+	// so rotation failures link to every claimed app registration; a
 	// Broken or paused binding stays so until someone repairs or restores
 	// it.
 	{notify.KindBrokenBinding, "Broken bindings", audit.BindingBroken, brokenApps},
@@ -78,8 +80,8 @@ var upcomingCounts = []struct {
 	filter url.Values
 	within string
 }{
-	{"Scheduled rotations", managedApps, "expiringWithinDays"},
-	{"Cleanups", managedApps, "expiringWithinDays"},
+	{"Scheduled rotations", claimedApps, "expiringWithinDays"},
+	{"Cleanups", claimedApps, "expiringWithinDays"},
 	// The unmanaged client secrets themselves, as ListUpcomingExpiries
 	// counts them, rather than app registrations with an unmanaged client
 	// secret and some client secret expiring.
@@ -392,7 +394,7 @@ func (s *Scheduler) sinceCountURL(t target, k sinceKind) string {
 // the audit log for the period, for an Organization admin's Organization
 // digest. Otherwise the master list, filtered as closely as its filters
 // fit the section: by Team, when all of the section is about one Team's
-// app registrations, and by kind: managed app registrations when every
+// app registrations, and by kind: claimed app registrations when every
 // count is about claimed ones and none is of expiries, those with expired
 // client secrets when that's all it counts, and those with orphaned client
 // secrets when every count is of those found and left in Entra. When
@@ -423,8 +425,8 @@ func (s *Scheduler) sinceListURL(t target, counts []notify.DigestCount, teams ma
 		filters.Set("hasOrphanedClientSecrets", "true")
 	case expired == 0 && !unclaimed:
 		// An orphaned client secret on a connection's app registration,
-		// which no Team can claim, isn't managed.
-		filters.Set("managed", "true")
+		// which no Team can claim, isn't claimed.
+		filters.Set("claimed", "true")
 	}
 	var teamID *uuid.UUID
 	if len(teams) == 1 && !unclaimed {

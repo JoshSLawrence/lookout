@@ -190,6 +190,7 @@ func TestMasterListPerformance(t *testing.T) {
 		{"Team", entra.ListOptions{Filter: entra.Filter{TeamID: &team}}, false},
 		{"unclaimed", entra.ListOptions{Filter: entra.Filter{Claimed: &no}}, true},
 		{"claimed", entra.ListOptions{Filter: entra.Filter{Claimed: &yes}}, false},
+		{"managed", entra.ListOptions{Filter: entra.Filter{Managed: &yes}}, false},
 		{"unmanaged", entra.ListOptions{Filter: entra.Filter{Managed: &no}}, true},
 		{"has unmanaged client secrets", entra.ListOptions{Filter: entra.Filter{HasUnmanagedClientSecrets: &yes}}, false},
 		{"no unmanaged client secrets", entra.ListOptions{Filter: entra.Filter{HasUnmanagedClientSecrets: &no}}, false},

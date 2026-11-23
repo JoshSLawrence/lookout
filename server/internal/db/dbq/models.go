@@ -528,6 +528,11 @@ type RotationPendingClientSecret struct {
 	AppRegistrationID uuid.UUID
 }
 
+type SelfRotatedClientView struct {
+	OrganizationID uuid.UUID
+	ClientID       uuid.UUID
+}
+
 type Session struct {
 	TokenHash  []byte
 	AccountID  uuid.UUID

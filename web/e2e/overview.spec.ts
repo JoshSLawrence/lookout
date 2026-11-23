@@ -129,9 +129,9 @@ test("the Overview shows each member their Teams, and the Requests they can act 
   // Organization first: nothing to judge yet, with no Entra tenant.
   await page.goto(`/o/${org.slug}`);
   await expect(sections(page)).toHaveText(["Needs attention", "Organization", "Your Teams"]);
-  const expired = page.getByRole("link", { name: /^Expired client secrets\s*:/ });
+  const expired = page.getByRole("link", { name: /^Expired, unmanaged\s*:/ });
   await expect(expired).toHaveAccessibleName(
-    /^Expired client secrets\s*:\s*0\s*,\s*No client secrets yet$/,
+    /^Expired, unmanaged\s*:\s*0\s*,\s*No client secrets yet$/,
   );
   await expect(expired).toHaveAttribute(
     "href",

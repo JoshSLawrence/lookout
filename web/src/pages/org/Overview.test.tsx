@@ -79,6 +79,7 @@ const orgSummary = summary({
     total: 1012,
     expiredUnmanaged: 312,
     expiringUnmanaged: 9,
+    active: 700,
     unmanagedActive: 655,
     orphaned: 4,
   },
@@ -97,7 +98,13 @@ const orgSummary = summary({
 /** What each Team's counts are, by Team ID. */
 const teamSummaries: Record<string, Summary> = {
   [payments.id]: summary({
-    clientSecrets: { total: 73, expiredUnmanaged: 14, expiringUnmanaged: 2, unmanagedActive: 9 },
+    clientSecrets: {
+      total: 73,
+      expiredUnmanaged: 14,
+      expiringUnmanaged: 2,
+      active: 59,
+      unmanagedActive: 9,
+    },
     appRegistrations: { total: 12, withExpiredUnmanaged: 5, withExpiringUnmanaged: 1 },
   }),
   [billing.id]: summary({ clientSecrets: { total: 44 }, appRegistrations: { total: 4 } }),
@@ -258,8 +265,8 @@ describe("the Overview", () => {
       "Team",
       "Your role",
       "App registrations",
-      "Expired",
-      "Expiring within 30 days",
+      "Expired, unmanaged",
+      "Expiring in 30 days, unmanaged",
       "Unmanaged client secrets",
     ]);
     expect(within(table).getAllByRole("row")).toHaveLength(2);
@@ -273,7 +280,7 @@ describe("the Overview", () => {
 
     // One count for the Organization and one for the Team, where there
     // were three for each.
-    await card("Expired client secrets");
+    await card("Expired, unmanaged");
     expect(summariesAsked.map(String).sort()).toEqual([
       "expiringWithinDays=30",
       `teamId=${billing.id}&expiringWithinDays=30`,
@@ -297,8 +304,8 @@ describe("the Overview", () => {
     expect(await yourTeamsTable()).toBeInTheDocument();
     expect(sections()).toEqual(["Needs attention", "Organization", "Your Teams"]);
     expect(cardLabels("Needs attention")).toEqual([
-      "Expired client secrets",
-      "Expiring within 30 days",
+      "Expired, unmanaged",
+      "Expiring in 30 days, unmanaged",
       "Bindings needing attention",
       "Orphaned client secrets",
     ]);
@@ -321,9 +328,9 @@ describe("the Overview", () => {
     renderApp("/o/contoso");
 
     // 312 of 1,012 is 31%: Many.
-    const expired = await card("Expired client secrets");
+    const expired = await card("Expired, unmanaged");
     expect(expired).toHaveAccessibleName(
-      "Expired client secrets: 312, Many, 31%, of 1,012 client secrets, on 97 app registrations",
+      "Expired, unmanaged: 312, Many, 31%, of 1,012 client secrets, on 97 app registrations",
     );
     // On screen, the Pill's word and share, and the icon's shape.
     expect(visibleText(expired)).toContain("Many · 31%");
@@ -334,10 +341,10 @@ describe("the Overview", () => {
       "/o/contoso/app-registrations?hasExpiredUnmanagedClientSecrets=true",
     );
 
-    // 9 of 1,012 is under 1%: Some.
-    const expiring = await card("Expiring within 30 days");
+    // 9 of the 700 active is 1%: Some.
+    const expiring = await card("Expiring in 30 days, unmanaged");
     expect(expiring).toHaveAccessibleName(
-      "Expiring within 30 days: 9, Some, <1%, of 1,012 client secrets, on 7 app registrations",
+      "Expiring in 30 days, unmanaged: 9, Some, 1%, of 700 active client secrets, on 7 app registrations",
     );
     expect(tone(expiring)).toBe("warning");
     expect(expiring).toHaveAttribute(
@@ -355,8 +362,11 @@ describe("the Overview", () => {
 
     const orphaned = await card("Orphaned client secrets");
     expect(orphaned).toHaveAccessibleName(
-      "Orphaned client secrets: 4, Some, <1%, of 1,012 client secrets, on 3 app registrations",
+      "Orphaned client secrets: 4, Some, on 3 app registrations",
     );
+    // A share of no total, so there's no bar.
+    expect(orphaned.querySelector("[style]")).toBeNull();
+    expect(expired.querySelector("[style]")).not.toBeNull();
     expect(tone(orphaned)).toBe("warning");
     expect(orphaned).toHaveAttribute(
       "href",
@@ -373,12 +383,12 @@ describe("the Overview", () => {
     expect(all).toHaveAttribute("href", "/o/contoso/app-registrations");
     const unmanagedApps = await card("Unmanaged app registrations");
     expect(unmanagedApps).toHaveAccessibleName(
-      "Unmanaged app registrations: 148, 36% of 412. No Team has claimed them",
+      "Unmanaged app registrations: 36%, 148 of 412. 264 managed by a Team or Lookout",
     );
     expect(unmanagedApps).toHaveAttribute("href", "/o/contoso/app-registrations?managed=false");
     const unmanagedSecrets = await card("Unmanaged client secrets");
     expect(unmanagedSecrets).toHaveAccessibleName(
-      "Unmanaged client secrets: 655, 65% of 1,012. No Rotation binding",
+      "Unmanaged client secrets: 94%, 655 of 700 active client secrets. 45 have a Rotation binding",
     );
     expect(unmanagedSecrets).toHaveAttribute(
       "href",
@@ -388,6 +398,21 @@ describe("the Overview", () => {
       expect(tone(c)).toBe("none");
       expect(c.querySelector("svg")).toBeNull();
     }
+  });
+
+  it("shows unmanaged client secrets as a share of the active ones, however many have expired", async () => {
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        clientSecrets: { total: 4825, expiredUnmanaged: 4349, active: 476, unmanagedActive: 475 },
+      }),
+    });
+    renderApp("/o/contoso");
+
+    expect(await card("Unmanaged client secrets")).toHaveAccessibleName(
+      "Unmanaged client secrets: 99%, 475 of 476 active client secrets. 1 has a Rotation binding",
+    );
   });
 
   it("keeps a small total yellow, and turns red at 10% of a total from 3", async () => {
@@ -402,15 +427,37 @@ describe("the Overview", () => {
     renderApp("/o/contoso");
 
     // 1 of 2 is 50%, but fewer than 3.
-    const expired = await card("Expired client secrets");
+    const expired = await card("Expired, unmanaged");
     expect(expired).toHaveAccessibleName(
-      "Expired client secrets: 1, Some, 50%, of 2 client secrets, on 1 app registration",
+      "Expired, unmanaged: 1, Some, 50%, of 2 client secrets, on 1 app registration",
     );
     expect(tone(expired)).toBe("warning");
     // Orphans are worth a look, never red.
     const orphaned = await card("Orphaned client secrets");
-    expect(orphaned).toHaveTextContent("Some · 100%");
+    expect(visibleText(orphaned)).toBe("Orphaned client secrets 2 Some on 1 app registration");
     expect(tone(orphaned)).toBe("warning");
+  });
+
+  it("turns expiring red at 10% of the active client secrets, however many have expired", async () => {
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        clientSecrets: { total: 4825, expiringUnmanaged: 48, active: 476, orphaned: 0 },
+        appRegistrations: { withExpiringUnmanaged: 40 },
+      }),
+    });
+    renderApp("/o/contoso");
+
+    const expiring = await card("Expiring in 30 days, unmanaged");
+    expect(expiring).toHaveAccessibleName(
+      "Expiring in 30 days, unmanaged: 48, Many, 10%, of 476 active client secrets, on 40 app registrations",
+    );
+    expect(tone(expiring)).toBe("danger");
+    // No orphaned client secrets is green, though they have no share.
+    const orphaned = await card("Orphaned client secrets");
+    expect(orphaned).toHaveAccessibleName("Orphaned client secrets: 0, None, None left in Entra");
+    expect(tone(orphaned)).toBe("success");
   });
 
   it("turns the bindings card red for any Broken or failing binding, and yellow for paused", async () => {
@@ -451,13 +498,27 @@ describe("the Overview", () => {
     serve({ org: contoso, teams: [], counts: summary() });
     renderApp("/o/contoso");
 
-    const expired = await card("Expired client secrets");
-    expect(expired).toHaveAccessibleName("Expired client secrets: 0, No client secrets yet");
+    const expired = await card("Expired, unmanaged");
+    expect(expired).toHaveAccessibleName("Expired, unmanaged: 0, No client secrets yet");
     expect(tone(expired)).toBe("none");
     expect(expired.querySelector("svg")).toBeNull();
     expect(await card("Bindings needing attention")).toHaveAccessibleName(
       "Bindings needing attention: 0, No Rotation bindings yet",
     );
+    expect(await card("Unmanaged client secrets")).toHaveAccessibleName(
+      "Unmanaged client secrets: 0, No active client secrets",
+    );
+    expect(await card("Unmanaged app registrations")).toHaveAccessibleName(
+      "Unmanaged app registrations: 0, No app registrations yet",
+    );
+    const expiring = await card("Expiring in 30 days, unmanaged");
+    expect(expiring).toHaveAccessibleName(
+      "Expiring in 30 days, unmanaged: 0, No active client secrets",
+    );
+    expect(tone(expiring)).toBe("none");
+    const orphaned = await card("Orphaned client secrets");
+    expect(orphaned).toHaveAccessibleName("Orphaned client secrets: 0, No client secrets yet");
+    expect(tone(orphaned)).toBe("none");
     expect(await card("App registrations")).toHaveAccessibleName(
       "App registrations: 0, No Entra tenants yet",
     );
@@ -472,8 +533,8 @@ describe("the Overview", () => {
     );
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     const counted = [
-      "Expired client secrets",
-      "Expiring within 30 days",
+      "Expired, unmanaged",
+      "Expiring in 30 days, unmanaged",
       "Bindings needing attention",
       "Orphaned client secrets",
       "App registrations",
@@ -500,10 +561,10 @@ describe("the Overview", () => {
     const paymentsRow = row(table, "Payments");
     // 14 of Payments' 73 is 19%: Many.
     const expired = await within(paymentsRow).findByRole("link", {
-      name: /^14 expired client secrets in Payments/,
+      name: /^14 expired unmanaged client secrets in Payments/,
     });
     expect(expired).toHaveAccessibleName(
-      "14 expired client secrets in Payments, 19% of 73, many, on 5 app registrations",
+      "14 expired unmanaged client secrets in Payments, 19% of 73, many, on 5 app registrations",
     );
     expect(visibleText(expired)).toBe("14 · 19%");
     expect(expired.querySelector(".bg-danger-soft")).not.toBeNull();
@@ -513,7 +574,7 @@ describe("the Overview", () => {
     );
     expect(
       within(paymentsRow).getByRole("link", {
-        name: "2 client secrets expiring within 30 days in Payments, on 1 app registration",
+        name: "2 unmanaged client secrets expiring within 30 days in Payments, 3% of 59 active, some, on 1 app registration",
       }),
     ).toHaveAttribute(
       "href",
@@ -540,7 +601,7 @@ describe("the Overview", () => {
     const paymentsRow = row(table, "Payments");
     // Payments' numbers, as its At a glance counts them, then the two asking to join.
     await waitFor(() => {
-      expect(visibleText(paymentsRow)).toBe("PaymentsTeam owner1214 · 19%292");
+      expect(visibleText(paymentsRow)).toBe("PaymentsTeam owner1214 · 19%2 · 3%9 · 15%2");
     });
     const toDecide = within(paymentsRow).getByRole("link", { name: "2 to decide for Payments" });
     expect(toDecide).toHaveAttribute(
@@ -817,7 +878,7 @@ describe("the Overview's connection callout", () => {
     });
     renderApp("/o/contoso");
 
-    await card("Expired client secrets");
+    await card("Expired, unmanaged");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByText(/connections? (has|have) a problem/)).not.toBeInTheDocument();
   });
@@ -838,7 +899,7 @@ describe("the Overview's connection callout", () => {
     });
     renderApp("/o/fabrikam");
 
-    await card("Expired client secrets");
+    await card("Expired, unmanaged");
     expect(summariesAsked.length).toBeGreaterThan(0);
     expect(summariesAsked.some((q) => q.has("includeConnections"))).toBe(false);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

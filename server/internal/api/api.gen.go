@@ -1240,7 +1240,7 @@ type AppRegistration struct {
 	// LookoutIsOwner Whether the Entra connection is one of its Entra owners, which Owned-only mode needs to rotate its client secrets.
 	LookoutIsOwner bool `json:"lookoutIsOwner"`
 
-	// Managed Whether it's managed, which is whether a Team claims it.
+	// Managed Whether it's managed, which is whether a Team claims it or, for a connection's, which no Team can claim, whether its self-rotation is on.
 	Managed bool `json:"managed"`
 
 	// NextExpiryAt When its next client secret expires, leaving out superseded client secrets, which are expected to expire. Null if none is still to expire.
@@ -1276,7 +1276,7 @@ type AppRegistrationCounts struct {
 	// Total Every app registration, as the master list counts them, including those deleted in Entra and the connections'.
 	Total int `json:"total"`
 
-	// Unmanaged Those no Team claims. Always 0 for a Team.
+	// Unmanaged Those that aren't managed, by a Team's claim or, for a connection's, by self-rotation. Always 0 for a Team.
 	Unmanaged int `json:"unmanaged"`
 
 	// WithBindingAttention Those with at least one Rotation binding counted in `rotationBindings.broken`, `failing` or `paused`, as the master list's `bindingState=attention` keeps them.
@@ -1610,6 +1610,9 @@ type ClientSecret struct {
 
 // ClientSecretCounts defines model for ClientSecretCounts.
 type ClientSecretCounts struct {
+	// Active Of `total`, those that haven't expired, managed or not, orphaned ones included: what `expiringUnmanaged` and `unmanagedActive` are a share of.
+	Active int `json:"active"`
+
 	// ExpiredUnmanaged Unmanaged client secrets, not superseded or orphaned, that have
 	// expired, however long ago: expired client secrets still on
 	// their app registrations in Entra.
@@ -1626,10 +1629,10 @@ type ClientSecretCounts struct {
 
 	// Total Client secrets on app registrations that still exist in Entra
 	// and aren't an Entra connection's or the Mail connection's,
-	// superseded ones left out: what the other counts are a share of.
+	// superseded ones left out: what `expiredUnmanaged` is a share of.
 	Total int `json:"total"`
 
-	// UnmanagedActive Of `total`, those no Rotation binding manages that haven't expired, orphaned ones included.
+	// UnmanagedActive Of `active`, those no Rotation binding manages.
 	UnmanagedActive int `json:"unmanagedActive"`
 }
 
@@ -3314,7 +3317,7 @@ type SubscriptionRule struct {
 	// EntraTenantIds The app registration is in one of these Entra tenants.
 	EntraTenantIds *[]openapi_types.UUID `json:"entraTenantIds,omitempty"`
 
-	// Managed The app registration is managed, which is whether a Team claims it (true), or unmanaged (false).
+	// Managed The app registration is managed, which is whether a Team claims it (true), or unmanaged (false). Subscriptions never match a connection's, managed by self-rotation.
 	Managed *bool `json:"managed,omitempty"`
 
 	// TeamIds One of these Teams claims the app registration. Not with `teamNamePattern`.
@@ -3888,7 +3891,7 @@ type ListAppRegistrationsParams struct {
 	// Claimed Only app registrations a Team claims (true), or only unclaimed ones (false).
 	Claimed *bool `form:"claimed,omitempty" json:"claimed,omitempty"`
 
-	// Managed Only managed app registrations (true), or only unmanaged ones (false).
+	// Managed Only managed app registrations (true), those a Team claims and connections' with self-rotation on, or only unmanaged ones (false).
 	Managed *bool `form:"managed,omitempty" json:"managed,omitempty"`
 
 	// HasUnmanagedClientSecrets Only app registrations with (true), or without (false), an active client secret, one that hasn't expired, that no Rotation binding manages.

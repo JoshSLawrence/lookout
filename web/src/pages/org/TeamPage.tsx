@@ -16,7 +16,6 @@ import {
   appRegistrationCountQuery,
   appRegistrationSummaryQuery,
   deleteTeam,
-  expiringWithinDays,
   meQuery,
   orgQuery,
   removeTeamMember,
@@ -30,7 +29,14 @@ import { TeamDigestCard, TeamDigestPanel } from "../../components/Digests";
 import { MembershipRequestsCallout } from "../../components/MembershipRequestsCallout";
 import { RequestToJoin } from "../../components/RequestToJoin";
 import { TeamEmailCard } from "../../components/TeamEmail";
-import { CountValue, ExpiredCount, ExpiringCount } from "../../components/TeamCounts";
+import {
+  CountValue,
+  ExpiredCount,
+  ExpiringCount,
+  UnmanagedCount,
+  expiredLabel,
+  expiringLabel,
+} from "../../components/TeamCounts";
 import {
   Avatar,
   Button,
@@ -400,7 +406,8 @@ function TeamOwners({ team }: { team: Team }) {
 /**
  * The Team in numbers, for the rail: one count of its claimed app
  * registrations, as Your Teams on the Overview shows it. Expired client
- * secrets are toned by their share of all the Team's client secrets.
+ * secrets are toned by their share of all the Team's client secrets, and
+ * expiring ones by their share of its active ones.
  */
 function AtAGlance({ orgSlug, team }: { orgSlug: string; team: Team }) {
   const summary = useQuery(appRegistrationSummaryQuery(orgSlug, { teamId: team.id }));
@@ -413,16 +420,16 @@ function AtAGlance({ orgSlug, team }: { orgSlug: string; team: Team }) {
       detail: <CountValue count={s?.appRegistrations.total} failed={failed} />,
     },
     {
-      term: "Expired client secrets",
+      term: expiredLabel,
       detail: <ExpiredCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />,
     },
     {
-      term: `Expiring within ${String(expiringWithinDays)} days`,
+      term: expiringLabel,
       detail: <ExpiringCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />,
     },
     {
       term: "Unmanaged client secrets",
-      detail: <CountValue count={s?.clientSecrets.unmanagedActive} failed={failed} />,
+      detail: <UnmanagedCount summary={s} failed={failed} />,
     },
     { term: "Created", detail: <Time at={team.createdAt} /> },
   ];

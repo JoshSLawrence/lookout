@@ -90,9 +90,9 @@ func TestSinceLinks(t *testing.T) {
 		{"an admin's expiries", s.sinceCountURL(admin, expired),
 			base + "/o/contoso/app-registrations?hasExpiredUnmanagedClientSecrets=true&sort=nextExpiry"},
 		{"a member's rotations", s.sinceCountURL(member, rotations),
-			base + "/o/contoso/app-registrations?managed=true&sort=nextExpiry"},
+			base + "/o/contoso/app-registrations?claimed=true&sort=nextExpiry"},
 		{"a member's rotation failures", s.sinceCountURL(member, failures),
-			base + "/o/contoso/app-registrations?managed=true&sort=nextExpiry"},
+			base + "/o/contoso/app-registrations?claimed=true&sort=nextExpiry"},
 		{"a member's Broken bindings", s.sinceCountURL(member, broken),
 			base + "/o/contoso/app-registrations?bindingState=broken&sort=nextExpiry"},
 		{"a member's bindings paused, deleted in Entra", s.sinceCountURL(member, paused),
@@ -158,7 +158,7 @@ func TestOrphanListURL(t *testing.T) {
 		{"an orphan on a connection's app registration, and a rotation", []notify.DigestCount{rotated, found}, true,
 			"https://lookout.contoso.example/o/contoso/teams"},
 		{"an orphan on a claimed app registration, and a rotation", []notify.DigestCount{rotated, found}, false,
-			"https://lookout.contoso.example/o/contoso/app-registrations?managed=true&sort=nextExpiry&teamId=" + team.String()},
+			"https://lookout.contoso.example/o/contoso/app-registrations?claimed=true&sort=nextExpiry&teamId=" + team.String()},
 	} {
 		teams := map[uuid.UUID]bool{}
 		if !c.unclaimed {
