@@ -246,6 +246,20 @@ export async function seriousAxeViolations(page: Page) {
 }
 
 /**
+ * The page's serious and critical axe violations in the light theme and in
+ * the dark one, so a long flow needn't run once for each. It leaves the page
+ * in the light theme.
+ */
+export async function axeInBothThemes(page: Page) {
+  const out: { theme: string; rule: string; targets: string[] }[] = [];
+  for (const theme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme: theme });
+    for (const violation of await seriousAxeViolations(page)) out.push({ theme, ...violation });
+  }
+  return out;
+}
+
+/**
  * Fails a screenshot test unless its browser is the one in the pinned
  * Playwright container, which rendered the baselines: the visual projects'
  * browser, once `mise run test:e2e` has started the container.
