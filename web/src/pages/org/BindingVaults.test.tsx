@@ -122,7 +122,12 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
 const member: MyOrganization = { ...contoso, role: "member" };
 
 /** The app registration's page, and what saving a binding sends. */
-function open(d: AppRegistrationDetail, vaults: TeamKeyVault[], org: MyOrganization = member) {
+function open(
+  d: AppRegistrationDetail,
+  vaults: TeamKeyVault[],
+  org: MyOrganization = member,
+  unregisteredAllowed = true,
+) {
   const sent: unknown[] = [];
   const record = (r: Request) => {
     void r
@@ -137,7 +142,7 @@ function open(d: AppRegistrationDetail, vaults: TeamKeyVault[], org: MyOrganizat
     handlers.teams({ teams: [] }),
     handlers.claimRequests([]),
     handlers.orgDefaults(builtinDefaults()),
-    handlers.teamKeyVaults(vaults),
+    handlers.teamKeyVaults(vaults, unregisteredAllowed),
     handlers.appRegistration(d),
     handlers.createRotationBinding(registered, record),
     handlers.saveRotationBinding(registered, record),
@@ -657,6 +662,219 @@ describe("editing a Rotation binding's vault", () => {
       expect(sent).toHaveLength(1);
     });
     expect(sent[0]).toMatchObject({ registeredVaultId: production.id });
+  });
+});
+
+describe("where the Organization allows only Registered vaults", () => {
+  const openOnly = (
+    d: AppRegistrationDetail,
+    vaults: TeamKeyVault[],
+    org: MyOrganization = member,
+  ) => open(d, vaults, org, false);
+
+  it("offers no vault by its URI, whatever the default is", async () => {
+    const { sent } = openOnly(
+      detail({
+        appRegistrationDefault: {
+          vaultUri: "https://kv-contoso-x.vault.azure.net/",
+          overrides: {},
+          extraRecipients: [],
+          updatedAt: "2026-11-15T00:00:00Z",
+        },
+      }),
+      [production, platform],
+    );
+    const form = await openCreate();
+    expect(within(group(form)).getAllByRole("radio")).toHaveLength(2);
+    expect(within(form).queryByRole("radio", { name: another })).toBeNull();
+    expect(within(form).queryByLabelText("Vault URI")).toBeNull();
+    expect(form).toHaveTextContent("Contoso only allows Registered vaults.");
+    for (const r of within(group(form)).getAllByRole("radio")) expect(r).not.toBeChecked();
+    await userEvent.click(option(form, /Payments production/));
+    await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]).toMatchObject({ registeredVaultId: production.id });
+    expect(sent[0]).not.toHaveProperty("vaultUri");
+  });
+
+  it("says who can help with nothing shared, and submits nothing", async () => {
+    const { sent } = openOnly(detail(), []);
+    const form = await openCreate();
+    expect(form).toHaveTextContent("No Key Vault is shared with Payments");
+    expect(form).toHaveTextContent(
+      "Contoso only allows new Rotation bindings to Registered vaults. Ask an Organization admin to register your vault, or to share one with Payments.",
+    );
+    expect(within(form).queryByRole("link")).toBeNull();
+    expect(within(form).queryByRole("radiogroup")).toBeNull();
+    expect(within(form).queryByLabelText("Vault URI")).toBeNull();
+    expect(within(form).getByLabelText("Key Vault secret name")).toBeDisabled();
+    expect(within(form).getByRole("button", { name: "Create and rotate" })).toBeDisabled();
+    fireEvent.submit(form);
+    expect(within(form).getByRole("button", { name: "Cancel" })).toBeEnabled();
+    await Promise.resolve();
+    expect(sent).toEqual([]);
+  });
+
+  it("tells an Organization admin where to register or share one", async () => {
+    openOnly(detail(), [], contoso);
+    const form = await openCreate();
+    expect(form).toHaveTextContent("Register a vault, or share one with Payments, under");
+    expect(form).not.toHaveTextContent("Ask an Organization admin");
+    expect(within(form).getByRole("link", { name: "Key Vaults" })).toHaveAttribute(
+      "href",
+      "/o/contoso/key-vaults",
+    );
+  });
+
+  it("keeps a binding on its unregistered vault, with edits that don't move it", async () => {
+    const { sent } = openOnly(detail({ bindings: [unregistered] }), [production]);
+    const form = await openEdit();
+    const kept = option(form, /kv-contoso-legacy\.vault\.azure\.net/);
+    expect(kept).toBeChecked();
+    expect(kept).toHaveAccessibleName(/Unregistered vault/);
+    expect(kept).toHaveAccessibleDescription(
+      "This Rotation binding can stay here. Giving it another Key Vault secret name moves it, which needs a vault shared with Payments.",
+    );
+    expect(within(group(form)).getAllByRole("radio")).toHaveLength(2);
+    expect(within(form).queryByLabelText("Vault URI")).toBeNull();
+    await userEvent.type(within(form).getByLabelText("Extra addresses"), "a@contoso.example");
+    // Key Vault ignores a name's case, so it's the same one.
+    const name = within(form).getByLabelText("Key Vault secret name");
+    await userEvent.clear(name);
+    await userEvent.type(name, "Storefront");
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]).toMatchObject({
+      vaultUri: unregistered.vaultUri,
+      keyVaultSecretName: "Storefront",
+      extraRecipients: ["a@contoso.example"],
+    });
+    expect(sent[0]).not.toHaveProperty("registeredVaultId");
+  });
+
+  it("says why it can't have another Key Vault secret name there", async () => {
+    const { sent } = openOnly(detail({ bindings: [unregistered] }), [production]);
+    const form = await openEdit();
+    const name = within(form).getByLabelText("Key Vault secret name");
+    await userEvent.clear(name);
+    await userEvent.type(name, "renamed");
+    expect(name).toHaveAccessibleDescription(
+      /Another name moves this Rotation binding, and Contoso only allows moving one to a Registered vault shared with Payments\. Choose one, or keep storefront\./,
+    );
+    expect(within(form).getByRole("button", { name: "Save" })).toBeDisabled();
+
+    // On a Registered vault, any name will do.
+    await userEvent.click(option(form, /Payments production/));
+    expect(name).not.toHaveAccessibleDescription(/Another name moves/);
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]).toMatchObject({
+      registeredVaultId: production.id,
+      keyVaultSecretName: "renamed",
+    });
+  });
+
+  it("says so with no vault shared to choose instead", async () => {
+    openOnly(detail({ bindings: [unregistered] }), []);
+    const form = await openEdit();
+    expect(within(group(form)).getAllByRole("radio")).toHaveLength(1);
+    const name = within(form).getByLabelText("Key Vault secret name");
+    await userEvent.clear(name);
+    await userEvent.type(name, "renamed");
+    expect(name).toHaveAccessibleDescription(
+      /None is: keep storefront until an Organization admin shares one\./,
+    );
+    expect(within(form).getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("lets another name move it to the Registered vault now at its URI", async () => {
+    const legacy = { ...platform, name: "Legacy", vaultUri: unregistered.vaultUri };
+    const { sent } = openOnly(detail({ bindings: [unregistered] }), [legacy]);
+    const form = await openEdit();
+    expect(
+      option(form, /kv-contoso-legacy\.vault\.azure\.net Unregistered vault/),
+    ).toHaveAccessibleDescription(
+      "This Rotation binding can stay here as it is. Giving it another Key Vault secret name moves it to the Registered vault Legacy.",
+    );
+    const name = within(form).getByLabelText("Key Vault secret name");
+    await userEvent.clear(name);
+    await userEvent.type(name, "renamed");
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]).toMatchObject({
+      vaultUri: unregistered.vaultUri,
+      keyVaultSecretName: "renamed",
+    });
+  });
+
+  it("shows what a save refused since it opened, by the vault, and loads the list again", async () => {
+    // It opened while a vault's URI was allowed.
+    open(detail(), [production], contoso);
+    const message =
+      "Contoso only allows Rotation bindings to be created on, or moved to, Registered vaults shared with the Team. Choose one shared with Payments, or ask an Organization admin to register this vault or share it.";
+    server.use(
+      handlers.createRotationBindingFails(403, "unregistered_vaults_not_allowed", message),
+    );
+    let form = await openCreate();
+    await userEvent.click(option(form, another));
+    await userEvent.type(uriField(form), "https://kv-contoso-x.vault.azure.net/");
+    server.use(handlers.teamKeyVaults([production], false));
+    await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
+    expect(await within(form).findAllByRole("alert")).toHaveLength(1);
+    expect(uriField(form)).toHaveAccessibleDescription(
+      new RegExp(`${message.replaceAll(".", "\\.")}.*under Key Vaults\\.`),
+    );
+    await waitFor(() => {
+      expect(uriField(form)).toHaveFocus();
+    });
+    // Reopened, it offers no URI.
+    await userEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    form = await openCreate();
+    expect(within(group(form)).getAllByRole("radio")).toHaveLength(1);
+  });
+
+  it("loads what the Team may use again when it's refused, so the cards behind it say", async () => {
+    // It opened while a vault's URI was allowed, and no vault is shared.
+    open(detail({ bindings: [unregistered] }), []);
+    const form = await openCreate();
+    expect(screen.queryByText("Unregistered vault")).toBeNull();
+    server.use(
+      handlers.createRotationBindingFails(403, "unregistered_vaults_not_allowed", "Not allowed."),
+      handlers.teamKeyVaults([], false),
+    );
+    await userEvent.type(uriField(form), "https://kv-contoso-x.vault.azure.net/");
+    await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent("Not allowed.");
+    expect(await screen.findByText("Unregistered vault")).toBeInTheDocument();
+    // The dialog keeps what it opened with.
+    expect(uriField(form)).toHaveValue("https://kv-contoso-x.vault.azure.net/");
+  });
+
+  it("shows a refusal of the vault it keeps by the vault", async () => {
+    openOnly(detail({ bindings: [unregistered] }), [production]);
+    const message = "Contoso only allows Rotation bindings to be created on Registered vaults.";
+    server.use(handlers.saveRotationBindingFails(403, "unregistered_vaults_not_allowed", message));
+    const form = await openEdit();
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent(message);
+    expect(group(form)).toHaveAccessibleDescription(/only allows Rotation bindings/);
+    await waitFor(() => {
+      expect(option(form, /kv-contoso-legacy/)).toHaveFocus();
+    });
+  });
+
+  it("marks an unregistered vault on its card, though the Team has no Registered one", async () => {
+    openOnly(detail({ bindings: [unregistered] }), []);
+    const card = await screen.findByRole("listitem", { name: "Rotation binding storefront" });
+    expect(await within(card).findByText("Unregistered vault")).toBeInTheDocument();
   });
 });
 

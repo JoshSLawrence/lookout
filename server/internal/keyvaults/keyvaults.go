@@ -1,8 +1,9 @@
 // Package keyvaults manages Registered vaults (GLOSSARY.md, ADR-0013): the
 // Key Vaults an Organization admin registers, each with the connection
-// Lookout reaches it with and the Teams it's shared with. Only Organization
-// admins may use any of it, as only they may see a vault's connection, but
-// SharedWith, which Teams choose their Rotation bindings' vaults from.
+// Lookout reaches it with and the Teams it's shared with; and the
+// Organization's setting for unregistered ones. Only Organization admins may
+// use any of it, as only they may see a vault's connection, but SharedWith,
+// which Teams choose their Rotation bindings' vaults from.
 //
 // Package vaultcreds decides which connection a Rotation binding's vault is
 // reached with, and package bindings says which Teams may bind to one.
@@ -266,12 +267,23 @@ type SharedVault struct {
 	AllTeams bool
 }
 
+// TeamVaults are what a Team's Rotation bindings may be created on, or moved
+// to.
+type TeamVaults struct {
+	// Shared are the Registered vaults shared with the Team, by name.
+	Shared []SharedVault
+	// UnregisteredAllowed is whether an unregistered vault may be used too.
+	// What reaches those, only Organization admins may see.
+	UnregisteredAllowed bool
+}
+
 // SharedWith returns the Registered vaults shared with one of the
-// Organization's Teams, by name. Its Team members and Organization admins
-// may list them: anyone else gets tenancy.ErrTeamMemberRequired, or
-// tenancy.ErrTeamNotFound if the Organization has no such Team.
-func (s *Service) SharedWith(ctx context.Context, m tenancy.Membership, teamID uuid.UUID) ([]SharedVault, error) {
-	var out []SharedVault
+// Organization's Teams, and whether it may use unregistered ones. Its Team
+// members and Organization admins may list them: anyone else gets
+// tenancy.ErrTeamMemberRequired, or tenancy.ErrTeamNotFound if the
+// Organization has no such Team.
+func (s *Service) SharedWith(ctx context.Context, m tenancy.Membership, teamID uuid.UUID) (TeamVaults, error) {
+	var out TeamVaults
 	err := s.inSnapshot(ctx, func(q *dbq.Queries) error {
 		team, err := q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: teamID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -287,11 +299,13 @@ func (s *Service) SharedWith(ctx context.Context, m tenancy.Membership, teamID u
 		if err != nil {
 			return fmt.Errorf("list the Registered vaults shared with the Team: %w", err)
 		}
-		out = make([]SharedVault, len(rows))
+		out.Shared = make([]SharedVault, len(rows))
 		for i, r := range rows {
-			out[i] = SharedVault{ID: r.ID, Name: r.Name, VaultURI: r.VaultUri, AllTeams: r.SharedWithAllTeams}
+			out.Shared[i] = SharedVault{ID: r.ID, Name: r.Name, VaultURI: r.VaultUri, AllTeams: r.SharedWithAllTeams}
 		}
-		return nil
+		set, err := ReadSettings(ctx, q, m)
+		out.UnregisteredAllowed = set.UnregisteredAllowed
+		return err
 	})
 	return out, err
 }

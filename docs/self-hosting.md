@@ -548,8 +548,9 @@ principal of the Entra connection of the vault's own Entra tenant **Key Vault
 Secrets Officer** scoped to that vault only, and give both `api` and `worker`
 a network path to it, including private endpoint DNS and the vault firewall.
 Then register the vault under **Administration › Key Vaults** with that
-connection, and share it with your Teams. Registering it is how a binding
-writes to a vault in another Entra tenant than its app registration's.
+connection, and share it with your Teams: a new Organization's bindings may
+use nothing else. Registering it is also how a binding writes to a vault in
+another Entra tenant than its app registration's.
 
 ### 9. Rotate your first client secret
 
@@ -560,7 +561,7 @@ writes to a vault in another Entra tenant than its app registration's.
    admin to approve ([ADR-0004](adr/0004-claims-require-entra-ownership.md)).
    In Owned-only mode, the Entra connection must also be one of its owners.
 3. On the app registration's page, create a **Rotation binding** for one of
-   its client secrets, with the vault and a Key Vault secret name. Lookout
+   its client secrets, choosing the vault and a Key Vault secret name. Lookout
    checks it can reach the vault, then rotates at once by default: a new
    client secret appears in Entra, its value appears in the Key Vault secret,
    and the old client secret is superseded, valid until it expires.
@@ -1132,6 +1133,23 @@ transaction, holding an ACCESS EXCLUSIVE lock on the audit log until it
 commits. Nothing can read or write the audit log meanwhile, so every change
 that writes an audit entry waits for it. It takes longer the more entries the
 audit log has; plan the downtime accordingly.
+
+### Upgrading to the setting for unregistered vaults
+
+Migration 00044 adds an Organization setting: whether a Rotation binding may
+be created on a vault that isn't registered, or moved to one, and the
+connection Lookout reaches it with
+([Unregistered vaults](setup/key-vault.md#unregistered-vaults)). Organizations
+that exist, and their bindings, are unchanged: unregistered vaults stay
+allowed, with the Entra connection of each app registration's own Entra
+tenant. An Organization created from now on starts with Registered vaults
+only.
+
+Don't change the setting, or rely on it, until no old `api` or `worker` is
+running. Neither knows it: an old `api` still lets bindings use unregistered
+vaults whatever the setting says, records no connection on them, and creates
+Organizations that allow them, and an old `worker` reaches every unregistered
+vault with the app registration's own Entra tenant's connection.
 
 ### Upgrading to separate database roles
 

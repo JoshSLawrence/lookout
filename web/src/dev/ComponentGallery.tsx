@@ -70,7 +70,7 @@ import {
 } from "../components/ui";
 import type { TeamKeyVault } from "../api/client";
 import { PopoverButton } from "../components/AppRegistrationParts";
-import { VaultPicker } from "../components/KeyVaults";
+import { NoVaultShared, VaultPicker } from "../components/KeyVaults";
 import type { VaultChoice } from "../keyVaults";
 
 const variants: ButtonVariant[] = ["primary", "secondary", "ghost", "danger", "danger-solid"];
@@ -875,6 +875,8 @@ function VaultPickerDemo({
   label,
   vaults,
   kept,
+  keptUri,
+  anotherAllowed,
   start,
   startUri = "",
   error,
@@ -883,6 +885,8 @@ function VaultPickerDemo({
   label: string;
   vaults: TeamKeyVault[];
   kept?: TeamKeyVault;
+  keptUri?: string;
+  anotherAllowed?: boolean;
   start: VaultChoice;
   startUri?: string;
   error?: string;
@@ -897,6 +901,8 @@ function VaultPickerDemo({
         teamName="Payments"
         vaults={vaults}
         kept={kept}
+        keptUri={keptUri}
+        anotherAllowed={anotherAllowed}
         choice={choice}
         onChoose={setChoice}
         uri={uri}
@@ -914,7 +920,7 @@ function VaultPickers() {
   return (
     <Section
       title="Vault picker"
-      description="A Rotation binding’s vault, in its dialogs: those shared with its Team, or another by its URI."
+      description="A Rotation binding’s vault, in its dialogs: those shared with its Team, or another by its URI where the Organization allows it."
     >
       <div className="grid items-start gap-6 min-[760px]:grid-cols-2">
         <VaultPickerDemo
@@ -954,6 +960,21 @@ function VaultPickers() {
           start={{ kind: "registered", id: "vault-9" }}
         />
         <VaultPickerDemo label="Nothing shared" vaults={[]} start={{ kind: "uri" }} />
+        <VaultPickerDemo
+          label="Registered vaults only, keeping an unregistered one"
+          vaults={[productionVault]}
+          anotherAllowed={false}
+          keptUri="https://kv-contoso-legacy.vault.azure.net/"
+          start={{ kind: "uri" }}
+        />
+        <div
+          role="group"
+          aria-label="Registered vaults only, and none shared"
+          className="flex min-w-0 flex-col gap-3"
+        >
+          <p className="text-xs text-fg-3">Registered vaults only, and none shared</p>
+          <NoVaultShared orgSlug="contoso" orgName="Contoso" teamName="Payments" isAdmin={false} />
+        </div>
       </div>
     </Section>
   );

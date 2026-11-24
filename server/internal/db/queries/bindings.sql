@@ -33,13 +33,15 @@ ORDER BY m.binding_id, m.role, m.added_at DESC, m.key_id;
 
 -- name: InsertBinding :one
 -- registered_vault_id is the Registered vault with this vault_uri, or NULL
--- for an unregistered vault.
+-- for an unregistered vault, reached with the Entra connection of
+-- vault_entra_tenant_id, or, if that's NULL, of the app registration's own
+-- Entra tenant.
 INSERT INTO rotation_bindings (
-    organization_id, app_registration_id, vault_uri, registered_vault_id, key_vault_secret_name,
+    organization_id, app_registration_id, vault_uri, registered_vault_id, vault_entra_tenant_id, key_vault_secret_name,
     lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days,
     extra_recipients, rotation_requested_at, created_by
 ) VALUES (
-    @organization_id, @app_registration_id, @vault_uri, sqlc.narg(registered_vault_id)::uuid, @key_vault_secret_name,
+    @organization_id, @app_registration_id, @vault_uri, sqlc.narg(registered_vault_id)::uuid, sqlc.narg(vault_entra_tenant_id)::uuid, @key_vault_secret_name,
     sqlc.narg(lifetime_days)::integer, sqlc.narg(rotation_threshold_days)::integer,
     sqlc.narg(heads_up_offset_days)::integer, sqlc.narg(deletion_warning_offset_days)::integer,
     @extra_recipients::text[], CASE WHEN @request_rotation::boolean THEN now() END, @created_by
@@ -48,11 +50,11 @@ RETURNING *;
 
 -- name: UpdateBinding :one
 -- A move, to another vault or Key Vault secret name, requests a rotation.
--- registered_vault_id is the Registered vault with this vault_uri, or NULL
--- for an unregistered vault.
+-- registered_vault_id and vault_entra_tenant_id are as for InsertBinding.
 UPDATE rotation_bindings SET
     vault_uri = @vault_uri,
     registered_vault_id = sqlc.narg(registered_vault_id)::uuid,
+    vault_entra_tenant_id = sqlc.narg(vault_entra_tenant_id)::uuid,
     key_vault_secret_name = @key_vault_secret_name,
     lifetime_days = sqlc.narg(lifetime_days)::integer,
     rotation_threshold_days = sqlc.narg(rotation_threshold_days)::integer,
@@ -156,9 +158,9 @@ SELECT organization_id FROM rotation_bindings WHERE id = @id;
 -- Locks a binding for a rotation, with what the rotation needs to know of
 -- its app registration, Entra tenant and Organization. lease_active is
 -- whether another rotation's lease, younger than lease_secs by the
--- database's clock, is still held. vault_entra_tenant_id is the Entra tenant
--- whose Entra connection its Registered vault, if it's on one, is reached
--- with.
+-- database's clock, is still held. vault_connection_tenant_id is the Entra
+-- tenant whose Entra connection its vault is reached with (package
+-- vaultcreds).
 SELECT b.*,
     (b.rotation_started_at IS NOT NULL
         AND b.rotation_started_at > now() - make_interval(secs => sqlc.arg(lease_secs)::integer))::boolean AS lease_active,
@@ -168,7 +170,7 @@ SELECT b.*,
     t.client_id, t.client_secret_key_version, t.client_secret_ciphertext,
     o.name AS organization_name, o.slug AS organization_slug,
     c.key_id AS current_key_id, c.end_at AS current_end_at,
-    v.entra_tenant_id AS vault_entra_tenant_id
+    coalesce(v.entra_tenant_id, b.vault_entra_tenant_id, a.entra_tenant_id)::uuid AS vault_connection_tenant_id
 FROM rotation_bindings b
 JOIN app_registration_view a ON a.id = b.app_registration_id
 JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
@@ -177,6 +179,17 @@ LEFT JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
 LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
 WHERE b.id = sqlc.arg(id)::uuid
 FOR NO KEY UPDATE OF b;
+
+-- name: GetBindingVaultConnection :one
+-- The Entra tenant whose Entra connection reaches a binding's vault (package
+-- vaultcreds), as it's stored now.
+SELECT t.tenant_id, t.display_name
+FROM rotation_bindings b
+JOIN app_registrations a ON a.id = b.app_registration_id
+LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
+JOIN entra_tenants t ON t.organization_id = b.organization_id
+    AND t.tenant_id = coalesce(v.entra_tenant_id, b.vault_entra_tenant_id, a.entra_tenant_id)
+WHERE b.id = @id;
 
 -- name: InsertPendingClientSecret :exec
 INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at)

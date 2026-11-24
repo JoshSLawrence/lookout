@@ -94,15 +94,44 @@ func (e *ClaimedAppError) Error() string {
 	return fmt.Sprintf("the app registration %s is claimed by the %s Team", e.AppRegistration, e.Team)
 }
 
-// ConnectionInUseError means the Entra tenant can't be removed while these
-// Registered vaults use its Entra connection.
+// ConnectionInUseError means the Entra tenant can't be removed while Lookout
+// reaches vaults with its Entra connection. With none of it set, the
+// database refused, so it's in use since it was checked.
 type ConnectionInUseError struct {
-	// Vaults are their names.
+	// Vaults are the names of the Registered vaults that use it.
 	Vaults []string
+	// Setting means the Organization's setting for unregistered vaults names
+	// it.
+	Setting bool
+	// Bindings are the Rotation bindings on unregistered vaults that use it.
+	// Those of the Entra tenant's own app registrations don't count: they're
+	// removed with it.
+	Bindings BindingsInUse
+}
+
+// maxNamed is how many app registrations, and how many Teams, a
+// ConnectionInUseError names.
+const maxNamed = 5
+
+// BindingsInUse are Rotation bindings that use a connection.
+type BindingsInUse struct {
+	// Bindings, AppRegistrations and Teams count them all.
+	Bindings, AppRegistrations, Teams int64
+	// AppNames are the first of their app registrations, by name, and
+	// PerTeam the Teams with the most.
+	AppNames []string
+	PerTeam  []TeamBindings
+}
+
+// TeamBindings is how many Rotation bindings a Team has.
+type TeamBindings struct {
+	TeamName string
+	Bindings int64
 }
 
 func (e *ConnectionInUseError) Error() string {
-	return fmt.Sprintf("%d Registered vaults use the Entra connection", len(e.Vaults))
+	return fmt.Sprintf("the Entra connection is used by %d Registered vaults and %d Rotation bindings on unregistered vaults; named by the setting for unregistered vaults: %t",
+		len(e.Vaults), e.Bindings.Bindings, e.Setting)
 }
 
 // RateLimitedError means Test connection ran too recently for the Entra
@@ -577,7 +606,9 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, tenantID uui
 // Remove deletes an Entra tenant and Lookout's mirror of it. It changes
 // nothing in Entra. confirm must be the Entra tenant's display name, as the
 // Organization admin typed it to confirm. It fails with a
-// *ConnectionInUseError while a Registered vault uses its Entra connection.
+// *ConnectionInUseError while a Registered vault uses its Entra connection,
+// the Organization's setting for unregistered vaults names it, or a Rotation
+// binding of another Entra tenant's app registration records it.
 func (s *Service) Remove(ctx context.Context, m tenancy.Membership, tenantID uuid.UUID, confirm string) error {
 	if !m.IsAdmin() {
 		return tenancy.ErrForbidden
@@ -596,12 +627,8 @@ func (s *Service) Remove(ctx context.Context, m tenancy.Membership, tenantID uui
 		if strings.TrimSpace(confirm) != row.DisplayName {
 			return ErrConfirmationMismatch
 		}
-		vaults, err := q.ListRegisteredVaultsUsingTenant(ctx, dbq.ListRegisteredVaultsUsingTenantParams{OrganizationID: m.OrgID, EntraTenantID: tenantID})
-		if err != nil {
-			return fmt.Errorf("list the Registered vaults that use the Entra connection: %w", err)
-		}
-		if len(vaults) > 0 {
-			return &ConnectionInUseError{Vaults: vaults}
+		if err := connectionUnused(ctx, q, m, tenantID); err != nil {
+			return err
 		}
 		counts, err := q.CountAppRegistrationsByEntraTenant(ctx, m.OrgID)
 		if err != nil {
@@ -614,10 +641,14 @@ func (s *Service) Remove(ctx context.Context, m tenancy.Membership, tenantID uui
 			}
 		}
 		_, err = q.DeleteEntraTenant(ctx, dbq.DeleteEntraTenantParams{OrganizationID: m.OrgID, TenantID: tenantID})
-		if isViolation(err, foreignKeyViolation, "registered_vaults_entra_tenant_fkey") {
-			// Vaults are registered under the same lock, so the list above
-			// finds them first.
-			return &ConnectionInUseError{}
+		for _, constraint := range []string{
+			"registered_vaults_entra_tenant_fkey", "organizations_unregistered_vault_entra_tenant_fkey", "rotation_bindings_vault_entra_tenant_fkey",
+		} {
+			// Each is changed under the same lock, so connectionUnused finds
+			// them first.
+			if isViolation(err, foreignKeyViolation, constraint) {
+				return &ConnectionInUseError{}
+			}
 		}
 		if err != nil {
 			return fmt.Errorf("remove Entra tenant: %w", err)
@@ -632,6 +663,43 @@ func (s *Service) Remove(ctx context.Context, m tenancy.Membership, tenantID uui
 			Details:      map[string]any{"displayName": row.DisplayName, "appRegistrations": mirrored},
 		})
 	})
+}
+
+// connectionUnused fails with a *ConnectionInUseError, saying all it finds,
+// if Lookout reaches vaults with the Entra tenant's Entra connection. The
+// caller holds the Organization's lock.
+func connectionUnused(ctx context.Context, q *dbq.Queries, m tenancy.Membership, tenantID uuid.UUID) error {
+	vaults, err := q.ListRegisteredVaultsUsingTenant(ctx, dbq.ListRegisteredVaultsUsingTenantParams{OrganizationID: m.OrgID, EntraTenantID: tenantID})
+	if err != nil {
+		return fmt.Errorf("list the Registered vaults that use the Entra connection: %w", err)
+	}
+	set, err := q.GetKeyVaultSettings(ctx, m.OrgID)
+	if err != nil {
+		return fmt.Errorf("read the setting for unregistered vaults: %w", err)
+	}
+	apps, err := q.ListAppsRecordingTenant(ctx, dbq.ListAppsRecordingTenantParams{OrganizationID: m.OrgID, EntraTenantID: tenantID, PageSize: maxNamed})
+	if err != nil {
+		return fmt.Errorf("list the app registrations whose Rotation bindings use the Entra connection: %w", err)
+	}
+	teams, err := q.CountBindingsRecordingTenantByTeam(ctx, dbq.CountBindingsRecordingTenantByTeamParams{OrganizationID: m.OrgID, EntraTenantID: tenantID, PageSize: maxNamed})
+	if err != nil {
+		return fmt.Errorf("count the Rotation bindings that use the Entra connection: %w", err)
+	}
+	inUse := &ConnectionInUseError{
+		Vaults: vaults, Setting: set.UnregisteredVaultEntraTenantID != nil && *set.UnregisteredVaultEntraTenantID == tenantID,
+	}
+	for _, a := range apps {
+		inUse.Bindings.Bindings, inUse.Bindings.AppRegistrations = a.Bindings, a.Apps
+		inUse.Bindings.AppNames = append(inUse.Bindings.AppNames, a.DisplayName)
+	}
+	for _, t := range teams {
+		inUse.Bindings.Teams = t.Teams
+		inUse.Bindings.PerTeam = append(inUse.Bindings.PerTeam, TeamBindings{TeamName: t.Name, Bindings: t.Bindings})
+	}
+	if len(inUse.Vaults) == 0 && !inUse.Setting && inUse.Bindings.Bindings == 0 {
+		return nil
+	}
+	return inUse
 }
 
 // TestResult is what Test connection found.

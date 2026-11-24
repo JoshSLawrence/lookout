@@ -246,6 +246,10 @@ type Filter struct {
 	// members of the Team it's related to may see (TeamDetails), unless this
 	// member is one of them. The entries stay.
 	TeamDetailsSeenBy *Viewer
+	// AdminDetails is whether the reader is an Organization admin. For anyone
+	// else, what only they may see is left out of each entry (AdminDetails).
+	// The entries stay.
+	AdminDetails bool
 
 	// badActor is an actor SetActor couldn't read.
 	badActor bool
@@ -442,8 +446,9 @@ func (f Filter) idsSQL(orgID uuid.UUID, before int64, limit int32) (string, pgx.
 }
 
 // ListOrganization returns a page of an Organization's audit log that f
-// keeps: the entries older than before (or the newest, if before is 0),
-// through db. A page's cursor works with the same filter for the next page.
+// keeps, without what its reader may not see: the entries older than before
+// (or the newest, if before is 0), through db. A page's cursor works with
+// the same filter for the next page.
 func ListOrganization(ctx context.Context, db dbq.DBTX, orgID uuid.UUID, f Filter, before int64, size int32) (Page, error) {
 	if err := f.validate(); err != nil {
 		return Page{}, err
@@ -461,6 +466,9 @@ func ListOrganization(ctx context.Context, db dbq.DBTX, orgID uuid.UUID, f Filte
 		keys := f.WithoutDetails[Action(e.Action)]
 		if v := f.TeamDetailsSeenBy; v != nil && (e.TeamID == nil || !slices.Contains(v.Teams, *e.TeamID)) {
 			keys = append(slices.Clip(keys), TeamDetails[Action(e.Action)]...)
+		}
+		if !f.AdminDetails {
+			keys = append(slices.Clip(keys), AdminDetails[Action(e.Action)]...)
 		}
 		if len(keys) == 0 {
 			continue

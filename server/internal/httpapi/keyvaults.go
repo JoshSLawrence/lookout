@@ -13,7 +13,8 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
-// The Registered vault handlers. Only Organization admins reach them
+// The Registered vault handlers, and those of the Organization's setting for
+// unregistered vaults. Only Organization admins reach them
 // (authorize), and package keyvaults checks so again: they may name a
 // vault's connection. The exception is ListTeamKeyVaults, which names none.
 
@@ -141,11 +142,98 @@ func (s *Server) ListTeamKeyVaults(ctx context.Context, req api.ListTeamKeyVault
 	if err != nil {
 		return failure(err, teamNotFound)
 	}
-	out := api.TeamKeyVaultList{Vaults: make([]api.TeamKeyVault, len(vaults))}
-	for i, v := range vaults {
+	out := api.TeamKeyVaultList{Vaults: make([]api.TeamKeyVault, len(vaults.Shared)), UnregisteredVaultsAllowed: vaults.UnregisteredAllowed}
+	for i, v := range vaults.Shared {
 		out.Vaults[i] = api.TeamKeyVault{Id: v.ID, Name: v.Name, VaultUri: v.VaultURI, AllTeams: v.AllTeams}
 	}
 	return api.ListTeamKeyVaults200JSONResponse(out), nil
+}
+
+// GetKeyVaultSettings implements GET /api/v1/orgs/{orgSlug}/key-vault-settings.
+func (s *Server) GetKeyVaultSettings(ctx context.Context, _ api.GetKeyVaultSettingsRequestObject) (api.GetKeyVaultSettingsResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.KeyVaults.Settings(ctx, m)
+	if err != nil {
+		return keyVaultFailure(err)
+	}
+	return api.GetKeyVaultSettings200JSONResponse(keyVaultSettingsJSON(v)), nil
+}
+
+// UpdateKeyVaultSettings implements PATCH /api/v1/orgs/{orgSlug}/key-vault-settings.
+func (s *Server) UpdateKeyVaultSettings(ctx context.Context, req api.UpdateKeyVaultSettingsRequestObject) (api.UpdateKeyVaultSettingsResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b := req.Body
+	u := keyvaults.SettingsUpdate{Version: b.Version, UnregisteredAllowed: b.UnregisteredVaults == api.UnregisteredVaultsAllowed}
+	if !b.UnregisteredVaults.Valid() {
+		return badRequest("unregisteredVaults must be allowed or registered_only. Check it against openapi.yaml."), nil
+	}
+	if c := b.UnregisteredVaultConnection; c != nil {
+		if !c.Kind.Valid() {
+			return badRequest("The kind of unregisteredVaultConnection must be entra. Check it against openapi.yaml."), nil
+		}
+		u.EntraTenantID = &c.EntraTenantId
+	}
+	v, err := s.KeyVaults.UpdateSettings(ctx, m, u)
+	if err != nil {
+		return keyVaultFailure(err)
+	}
+	return api.UpdateKeyVaultSettings200JSONResponse(keyVaultSettingsJSON(v)), nil
+}
+
+// ListUnregisteredVaults implements GET /api/v1/orgs/{orgSlug}/unregistered-vaults.
+func (s *Server) ListUnregisteredVaults(ctx context.Context, _ api.ListUnregisteredVaultsRequestObject) (api.ListUnregisteredVaultsResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.KeyVaults.Unregistered(ctx, m)
+	if err != nil {
+		return keyVaultFailure(err)
+	}
+	out := api.UnregisteredVaultList{
+		Vaults: make([]api.UnregisteredVault, len(list.Vaults)), Total: int(list.Total), BindingsTotal: int(list.TotalBindings),
+	}
+	for i, v := range list.Vaults {
+		j := api.UnregisteredVault{
+			VaultUri: v.VaultURI, Bindings: int(v.Bindings),
+			Connections: make([]api.VaultConnection, len(v.Connections)), Teams: make([]api.RegisteredVaultTeam, len(v.Teams)),
+		}
+		if v.Registered != nil {
+			j.RegisteredVault = &api.BindingRegisteredVault{Id: v.Registered.ID, Name: v.Registered.Name}
+		}
+		for k, c := range v.Connections {
+			j.Connections[k] = vaultConnectionJSON(c)
+		}
+		for k, t := range v.Teams {
+			j.Teams[k] = api.RegisteredVaultTeam{Id: t.ID, Name: t.Name}
+		}
+		out.Vaults[i] = j
+	}
+	return api.ListUnregisteredVaults200JSONResponse(out), nil
+}
+
+func keyVaultSettingsJSON(v keyvaults.SettingsView) api.KeyVaultSettings {
+	out := api.KeyVaultSettings{
+		UnregisteredVaults: api.UnregisteredVaultsRegisteredOnly, Version: v.Version, UnregisteredBindingCount: int(v.Bindings),
+	}
+	if v.UnregisteredAllowed {
+		out.UnregisteredVaults = api.UnregisteredVaultsAllowed
+	}
+	if v.Connection != nil {
+		c := vaultConnectionJSON(*v.Connection)
+		out.UnregisteredVaultConnection = &c
+	}
+	return out
+}
+
+func vaultConnectionJSON(c keyvaults.SettingsConnection) api.VaultConnection {
+	return api.VaultConnection{Kind: api.VaultConnectionKindEntra, EntraTenantId: c.EntraTenantID, DisplayName: c.DisplayName}
 }
 
 func sharingFromJSON(sh api.SetRegisteredVaultSharing) keyvaults.Sharing {
@@ -231,6 +319,7 @@ func keyVaultFailure(err error) (apiError, error) {
 		{keyvaults.ErrInvalidSharing, http.StatusBadRequest, "invalid_sharing", "Share the vault with All Teams or with Selected Teams, not both: leave out teamIds with allTeams."},
 		{keyvaults.ErrChanged, http.StatusConflict, "key_vault_changed", "Another Organization admin changed this vault since you opened it. Reload it, check it, and make your change again."},
 		{keyvaults.ErrConnectionChanged, http.StatusConflict, "key_vault_changed", "The connection changed while Lookout was checking the vault with it, so nothing was saved. Reload, check it, and try again."},
+		{keyvaults.ErrSettingsChanged, http.StatusConflict, "settings_changed", "Another Organization admin changed this setting since you opened it. Reload to see the change, check it, and make yours again."},
 		{keyvaults.ErrConfirmationMismatch, http.StatusBadRequest, "confirmation_mismatch", "To remove the Registered vault, type its name exactly as shown."},
 		{tenancy.ErrTeamNotFound, http.StatusNotFound, "team_not_found", "This Organization doesn't have every Team you chose. One may have been deleted: reload the page and choose again."},
 	} {
@@ -267,3 +356,8 @@ func (e apiError) VisitUpdateRegisteredVaultResponse(w http.ResponseWriter) erro
 func (e apiError) VisitRemoveRegisteredVaultResponse(w http.ResponseWriter) error { return e.visit(w) }
 func (e apiError) VisitTestRegisteredVaultResponse(w http.ResponseWriter) error   { return e.visit(w) }
 func (e apiError) VisitListTeamKeyVaultsResponse(w http.ResponseWriter) error     { return e.visit(w) }
+func (e apiError) VisitGetKeyVaultSettingsResponse(w http.ResponseWriter) error   { return e.visit(w) }
+func (e apiError) VisitUpdateKeyVaultSettingsResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e apiError) VisitListUnregisteredVaultsResponse(w http.ResponseWriter) error { return e.visit(w) }

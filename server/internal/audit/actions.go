@@ -20,7 +20,8 @@ const (
 	// join Teams.
 	GroupMembershipRequests Group = "membership_requests"
 	GroupConnections        Group = "connections"
-	// GroupKeyVaults is Registered vaults and who they're shared with.
+	// GroupKeyVaults is Registered vaults and who they're shared with, and
+	// the setting for unregistered ones.
 	GroupKeyVaults        Group = "key_vaults"
 	GroupSettings         Group = "settings"
 	GroupNotifications    Group = "notifications"
@@ -110,6 +111,7 @@ var specs = []spec{
 	{KeyVaultShared, GroupKeyVaults, 0},
 	{KeyVaultUnshared, GroupKeyVaults, 0},
 	{KeyVaultRemoved, GroupKeyVaults, 0},
+	{KeyVaultSettingsUpdated, GroupKeyVaults, 0},
 
 	{OrganizationDefaultsChanged, GroupSettings, 0},
 	{OrganizationOverridesCleared, GroupSettings, 0},

@@ -439,6 +439,28 @@ func TestAdviceNamesTheConnectionOnlyForAdmins(t *testing.T) {
 			if got := err.AdviceFor("Payments"); strings.Contains(got, tenant) || strings.Contains(got, client) {
 				t.Errorf("%s: a Team sees %q", p, got)
 			}
+			// Of an unregistered vault, they're told whose connection it is
+			// only by how it was chosen: the app registration's own Entra
+			// tenant's, or the one an Organization admin chose.
+			aboutConnection := p == KeyVaultForbidden || p == KeyVaultConnection || p == KeyVaultWrongTenant
+			const chosen = "connection an Organization admin chose for unregistered vaults"
+			for bound, says := range map[bool]string{false: chosen, true: ChosenThen} {
+				got := err.AdviceForChosen(bound)
+				if strings.Contains(got, says) != aboutConnection || strings.Contains(got, tenant) || strings.Contains(got, client) ||
+					strings.Contains(got, "app registration's") || strings.Contains(got, "Lookout's Entra connection") {
+					t.Errorf("%s: for a chosen connection, bound %v, a Team sees %q", p, bound, got)
+				}
+			}
+			for _, got := range []string{err.Advice(), err.AdviceForBound()} {
+				if strings.Contains(got, chosen) || strings.Contains(got, ChosenThen) || strings.Contains(got, "Registered vault \"") {
+					t.Errorf("%s: for its own Entra tenant's connection, a Team sees %q", p, got)
+				}
+			}
+			// A binding that's on it may not move to another unregistered one.
+			if got := err.AdviceForBound(); strings.Contains(got, "Use a vault in that tenant") || (p != KeyVaultWrongTenant) != (got == err.Advice()) ||
+				(p == KeyVaultWrongTenant && !strings.Contains(got, "to a Registered vault")) {
+				t.Errorf("%s: a binding on it is told %q", p, got)
+			}
 			got := err.AdviceForAdmin(tenant, client)
 			named := strings.Contains(got, tenant) && strings.Contains(got, client)
 			if want := p == KeyVaultForbidden || p == KeyVaultConnection || p == KeyVaultWrongTenant; named != want {

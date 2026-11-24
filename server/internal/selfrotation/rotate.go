@@ -613,7 +613,7 @@ func (r *Rotator) noticeExpiryUnknown(ctx context.Context, t target, outage erro
 	if outage != nil {
 		reason += " " + azure.Advice(outage)
 	}
-	return inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+	return r.inOrgTx(ctx, t.row.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
 		n, err := q.RecordExpiryUnknownNotified(ctx, params)
 		if err != nil || n == 0 {
 			return err
@@ -658,7 +658,7 @@ func (r *Rotator) warn(ctx context.Context, t target, d rotationpolicy.Defaults,
 		return fmt.Errorf("expiry warning offset %d is out of range", offset)
 	}
 	days := int32(offset)
-	return inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+	return r.inOrgTx(ctx, t.row.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
 		n, err := q.RecordExpiryWarned(ctx, dbq.RecordExpiryWarnedParams{ID: t.row.ID, Generation: t.row.Generation, OffsetDays: days})
 		if err != nil || n == 0 {
 			return err
@@ -754,7 +754,7 @@ func (r *Rotator) stuck(ctx context.Context, t target, b Blocked) error {
 	if utf8.RuneCountInString(message) > maxErrorLength {
 		message = string([]rune(message)[:maxErrorLength])
 	}
-	return inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+	return r.inOrgTx(ctx, t.row.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
 		n, err := q.RecordSelfRotationStuck(ctx, dbq.RecordSelfRotationStuckParams{ID: t.row.ID, Generation: t.row.Generation, LastError: &message})
 		if err != nil || n == 0 {
 			return err
@@ -1061,7 +1061,7 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 	s := found[0]
 	o := r.orphan(t, s)
 	acting := false
-	err = inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+	err = r.inOrgTx(ctx, t.row.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
 		ok, err := orphans.Still(ctx, q, t.app.ID, a.ID, s.KeyID)
 		if err != nil || !ok {
 			return err
@@ -1093,7 +1093,7 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 		}
 		return 0, handling
 	}
-	if err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+	if err := r.inOrgTx(ctx, t.row.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
 		return orphans.Deleted(ctx, tx, q, r.recorder, o)
 	}); err != nil {
 		log.WarnContext(ctx, "couldn't record the deletion of an orphaned client secret", "key_id", s.KeyID, "error", err)
@@ -1169,9 +1169,9 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
 	var old dbq.ConnectionSelfRotation
-	err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
-		// The connection's row first, as an Organization admin's change
-		// locks it, then the self-rotation's.
+	err := r.inOrgTx(ctx, t.row.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
+		// The connection's row next, as an Organization admin's change locks
+		// it, then the self-rotation's.
 		switch t.connection {
 		case ConnectionEntra:
 			e, err := q.LockEntraConnection(ctx, t.tenantID)
@@ -1285,7 +1285,7 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, t target, lease uu
 	failure := &RotationError{Message: message, Err: cause}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := r.inOrgTx(ctx, t.row.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
 		locked, err := q.LockSelfRotation(ctx, dbq.LockSelfRotationParams{ID: t.row.ID, LeaseSecs: int32(LeaseTimeout / time.Second)})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -1330,6 +1330,20 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, t target, lease uu
 	r.count(t.connection, OutcomeFailed)
 	log.WarnContext(ctx, "a connection's self-rotation failed", "error", failure)
 	return OutcomeFailed, failure
+}
+
+// inOrgTx runs fn in a transaction that locks the Organization for key
+// share first, as everything under the Organization's lock does: fn locks a
+// connection's or self-rotation's row, then records a notification event,
+// whose foreign key needs the Organization. The other way round, it and an
+// Organization admin's change that needs the same row could deadlock.
+func (r *Rotator) inOrgTx(ctx context.Context, orgID uuid.UUID, fn func(tx pgx.Tx, q *dbq.Queries) error) error {
+	return inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+		if err := q.LockOrganizationForKeyShare(ctx, orgID); err != nil {
+			return fmt.Errorf("lock the Organization: %w", err)
+		}
+		return fn(tx, q)
+	})
 }
 
 func (r *Rotator) count(c Connection, o Outcome) {

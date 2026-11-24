@@ -449,7 +449,38 @@ export const handlers = {
 
   teamKeyVaults: (
     vaults: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", "get", 200>["vaults"],
-  ) => json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", 200, { vaults }),
+    unregisteredVaultsAllowed = true,
+  ) =>
+    json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", 200, {
+      vaults,
+      unregisteredVaultsAllowed,
+    }),
+
+  keyVaultSettings: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vault-settings", "get", 200>) =>
+    json("get", "/api/v1/orgs/{orgSlug}/key-vault-settings", 200, body),
+
+  updateKeyVaultSettings: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vault-settings", "patch", 200>,
+    onRequest?: (r: Request) => void,
+  ) => json("patch", "/api/v1/orgs/{orgSlug}/key-vault-settings", 200, body, onRequest),
+
+  updateKeyVaultSettingsFails: (
+    status: 404 | 409,
+    code: string,
+    message: string,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "patch",
+      "/api/v1/orgs/{orgSlug}/key-vault-settings",
+      status,
+      { code, message },
+      onRequest,
+    ),
+
+  unregisteredVaults: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/unregistered-vaults", "get", 200>,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/unregistered-vaults", 200, body),
 
   /** Answers 403, which isn't retried. */
   teamKeyVaultsFails: (message: string) =>

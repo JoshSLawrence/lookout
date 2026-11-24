@@ -183,15 +183,63 @@ func (e *KeyVaultError) Error() string {
 
 func (e *KeyVaultError) Unwrap() error { return e.Err }
 
-// Advice says what's wrong and what to do about it, for people, for an
-// unregistered vault: one reached with the Entra connection of the app
+// Advice says what's wrong and what to do about it, for people choosing an
+// unregistered vault reached with the Entra connection of the app
 // registration's own Entra tenant.
 func (e *KeyVaultError) Advice() string { return e.AdviceFor("") }
 
+// AdviceForBound is Advice for a Rotation binding that's already on that
+// vault. Its Team may not be able to move it to another unregistered vault.
+func (e *KeyVaultError) AdviceForBound() string {
+	if e.Problem == KeyVaultWrongTenant {
+		return ownTenantRefused + "Move this Rotation binding to a Registered vault. Ask an Organization admin to register this one with a connection from the vault's own Entra tenant."
+	}
+	return e.Advice()
+}
+
+// ownTenantRefused says why an unregistered vault refuses the Entra
+// connection of the app registration's own Entra tenant.
+const ownTenantRefused = "This vault is not in the app registration's Entra tenant, so it doesn't accept the Entra connection's token. " +
+	"Lookout reaches this unregistered vault through the Entra connection of the app registration's own Entra tenant. "
+
+// The connection that an Organization admin chose for unregistered vaults,
+// as Teams are told of it: for a vault being chosen, the one chosen now, and
+// for a Rotation binding that's on one, the one chosen when it recorded it,
+// which may be another.
+const (
+	chosenNow  = "connection an Organization admin chose for unregistered vaults"
+	ChosenThen = "connection an Organization admin had chosen for unregistered vaults when this Rotation binding was created or last moved"
+)
+
+// AdviceForChosen is Advice for an unregistered vault reached with the
+// connection that an Organization admin chose for those, or, if bound, for a
+// Rotation binding that's already on it, and keeps the one chosen then. Teams
+// see it, so it never names the connection.
+func (e *KeyVaultError) AdviceForChosen(bound bool) string {
+	connection := chosenNow
+	if bound {
+		connection = ChosenThen
+	}
+	switch e.Problem {
+	case KeyVaultForbidden:
+		return "Lookout reaches this unregistered vault with the " + connection + ". It has no role on the vault. Ask an Organization admin to have it granted Key Vault Secrets Officer on this vault (scoped to the vault only), or, if the vault uses access policies, an access policy that grants it Get, List and Set secret permissions, then try again."
+	case KeyVaultWrongTenant:
+		return "Lookout reaches this unregistered vault with the " + connection + ". The vault is not in that connection's Entra tenant, so it doesn't accept its token. Use a Registered vault: ask an Organization admin to register this one with a connection from the vault's own Entra tenant."
+	case KeyVaultConnection:
+		advice := "Key Vault rejected the token of the " + connection + "."
+		if e.Connection != "" && e.Connection != ProblemFailed {
+			advice = "Lookout reaches this unregistered vault with the " + connection + ". It couldn't get a token for Key Vault. " + e.Connection.Advice()
+		}
+		return advice + " Ask an Organization admin to test that connection."
+	}
+	// The rest is about the vault, whichever connection reaches it.
+	return e.AdviceFor("")
+}
+
 // AdviceFor is Advice for the Registered vault with this name, or, if it's
-// "", for an unregistered vault. Teams see it, so it never names a
-// Registered vault's connection: only Organization admins may see that, and
-// only they can change it.
+// "", for an unregistered vault reached as Advice says. Teams see it, so it
+// never names a Registered vault's connection: only Organization admins may
+// see that, and only they can change it.
 func (e *KeyVaultError) AdviceFor(registeredVault string) string {
 	if registeredVault != "" {
 		switch e.Problem {
@@ -215,7 +263,7 @@ func (e *KeyVaultError) AdviceFor(registeredVault string) string {
 	case KeyVaultForbidden:
 		return "Grant Lookout's Entra connection Key Vault Secrets Officer on this vault (scoped to the vault only), or, if the vault uses access policies, an access policy that grants it Get, List and Set secret permissions, then try again."
 	case KeyVaultWrongTenant:
-		return "This vault is not in the app registration's Entra tenant, so it doesn't accept the Entra connection's token. Lookout reaches an unregistered vault through the Entra connection of the app registration's own Entra tenant: use a vault in that tenant, or a Registered vault. Ask an Organization admin to register it with a connection from the vault's own Entra tenant."
+		return ownTenantRefused + "Use a vault in that tenant, if the Organization allows unregistered vaults, or a Registered vault. Ask an Organization admin to register it with a connection from the vault's own Entra tenant."
 	case KeyVaultConnection:
 		advice := "Key Vault rejected the Entra connection's token."
 		if e.Connection != "" && e.Connection != ProblemFailed {

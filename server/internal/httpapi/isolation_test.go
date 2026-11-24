@@ -180,6 +180,23 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation", func(*orgFixture) any {
 		return api.SetSelfRotationRequest{Enabled: false}
 	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/unregistered-vaults", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/key-vault-settings", nil),
+	orgScoped(http.MethodPatch, "/api/v1/orgs/{orgSlug}/key-vault-settings", func(*orgFixture) any {
+		// Stale, so it leaves the attacker's own at the version the next
+		// names.
+		return api.UpdateKeyVaultSettingsRequest{Version: 1, UnregisteredVaults: api.UnregisteredVaultsRegisteredOnly}
+	}).with(func(from, to *orgFixture) []attack {
+		// Another Organization's Entra connection isn't one to choose.
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/key-vault-settings",
+			body: api.UpdateKeyVaultSettingsRequest{
+				Version: 2, UnregisteredVaults: api.UnregisteredVaultsAllowed,
+				UnregisteredVaultConnection: &api.VaultConnectionRef{Kind: api.VaultConnectionKindEntra, EntraTenantId: to.tenantID},
+			},
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}}
+	}),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/key-vaults", nil),
 	{
 		// Registering a vault with another Organization's Entra connection,
@@ -932,6 +949,7 @@ func TestOrganizationIsolation(t *testing.T) {
 			api.ClaimAppRegistrationRequest{TeamId: f.teamID}), http.StatusOK)
 		// The claimed app registration has a Rotation binding, with a Note,
 		// and a default.
+		h.allowUnregisteredVaults(f.admin, f.slug)
 		f.vaultURI = "https://" + f.slug + "-isolated.vault.azure.net/"
 		f.keyVaultSecretID = f.slug + "-isolated-client-secret"
 		res := h.call(f.admin, http.MethodPost, claimPath+app.Id.String()+"/bindings", api.CreateRotationBindingRequest{

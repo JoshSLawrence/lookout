@@ -4,10 +4,13 @@ import { describe, expect, it, vi } from "vitest";
 
 import type {
   EntraTenant,
+  KeyVaultSettings,
   RegisteredVault,
   RegisteredVaultBinding,
   RegisteredVaultDetail,
   Team,
+  UnregisteredVault,
+  UnregisteredVaultList,
 } from "../../api/client";
 import { contoso, fabrikam, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
@@ -114,11 +117,31 @@ const detail = (overrides: Partial<RegisteredVaultDetail> = {}): RegisteredVault
   ...overrides,
 });
 
+/** Unregistered vaults allowed, as in an Organization from before the setting. */
+const allowed: KeyVaultSettings = {
+  unregisteredVaults: "allowed",
+  unregisteredVaultConnection: null,
+  version: 4,
+  unregisteredBindingCount: 19,
+};
+
+/** The unregistered vaults in use. */
+const inUse = (
+  vaults: UnregisteredVault[] = [],
+  totals: Partial<UnregisteredVaultList> = {},
+): UnregisteredVaultList => ({
+  vaults,
+  total: vaults.length,
+  bindingsTotal: vaults.reduce((n, v) => n + v.bindings, 0),
+  ...totals,
+});
+
 /** Signs in to Contoso, as its Organization admin. */
 function asAdmin() {
   server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(contoso));
   server.use(handlers.entraTenants({ entraTenants: [workforce, b2c] }));
   server.use(handlers.teams({ teams: [payments, platform, identity, storefront] }));
+  server.use(handlers.keyVaultSettings(allowed), handlers.unregisteredVaults(inUse()));
 }
 
 /** Collects the bodies a handler was sent. */

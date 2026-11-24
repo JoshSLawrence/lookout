@@ -259,6 +259,7 @@ const auditActionLabels: Record<string, string> = {
   "key_vault.shared": "Registered vault shared",
   "key_vault.unshared": "Registered vault no longer shared",
   "key_vault.removed": "Registered vault removed",
+  "key_vault_settings.updated": "Setting for unregistered vaults changed",
   "mail_connection.created": "Mail connection set up",
   "mail_connection.updated": "Mail connection changed",
   "connection.self_rotation_changed": "Self-rotation turned on or off",
@@ -408,6 +409,21 @@ function changeOf(changes: unknown, field: string): { from: string; to: string }
   };
 }
 
+/**
+ * The setting for unregistered vaults, as an audit entry's from and to hold
+ * it. The connection is named whether or not it has an effect.
+ */
+function unregisteredVaults(value: unknown): string {
+  const d = (value ?? {}) as Record<string, unknown>;
+  const connection =
+    typeof d.connection === "string"
+      ? `${d.connection}’s Entra connection`
+      : "the app registration’s own Entra tenant’s connection";
+  return d.unregisteredVaults === "allowed"
+    ? `any vault URI, with ${connection}`
+    : `Registered vaults only (keeping ${connection} for others)`;
+}
+
 /** Who an audit entry says a Registered vault is, or was, shared with. */
 function sharedWith(d: Record<string, unknown>): string {
   return d.allTeams === true ? "All Teams" : text(d, "team");
@@ -467,6 +483,8 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Stopped sharing the Registered vault ${text(d, "name")} with ${sharedWith(d)}`;
     case "key_vault.removed":
       return `Removed the Registered vault ${text(d, "name")} (${text(d, "vaultUri")})`;
+    case "key_vault_settings.updated":
+      return `Changed what new Rotation bindings may use from ${unregisteredVaults(d.from)} to ${unregisteredVaults(d.to)}`;
     case "team.created":
       return `Created the Team ${text(d, "team")}`;
     case "team.deleted":

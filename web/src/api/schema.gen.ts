@@ -1464,9 +1464,13 @@ export interface paths {
          *     nothing in Entra. To confirm, `confirm` must be the Entra tenant's
          *     display name, exactly; otherwise it answers 400.
          *
-         *     While a Registered vault uses its Entra connection, it answers 409
-         *     `connection_in_use`, naming the vaults: give each another
-         *     connection, or remove it, first.
+         *     While something in the Organization is reached with its Entra
+         *     connection, it answers 409 `connection_in_use`, saying what and what
+         *     to do first. That's a Registered vault; the Organization's setting
+         *     for unregistered vaults, when it names this connection; and Rotation
+         *     bindings on unregistered vaults that recorded it, of app
+         *     registrations in other Entra tenants. Bindings of its own app
+         *     registrations are removed with it.
          */
         delete: operations["removeEntraTenant"];
         options?: never;
@@ -1630,6 +1634,70 @@ export interface paths {
         patch: operations["updateRegisteredVault"];
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/key-vault-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the Organization's setting for unregistered vaults
+         * @description Organization admins only. Whether a Rotation binding may be created
+         *     on an unregistered vault, or moved to one, and the connection Lookout
+         *     then reaches it with: each app registration's own Entra tenant's
+         *     Entra connection, or one that an Organization admin chose.
+         */
+        get: operations["getKeyVaultSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change the Organization's setting for unregistered vaults
+         * @description Organization admins only. Send all of it, with the `version` the
+         *     change was made from: if someone has changed it since, it answers 409
+         *     `settings_changed` and changes nothing, so reload it and make the
+         *     change again. The connection is kept while `unregisteredVaults` is
+         *     `registered_only`, when it has no effect.
+         *
+         *     It changes no Rotation binding. One on an unregistered vault keeps
+         *     the connection recorded when it was created there, or last moved,
+         *     and keeps rotating. A change is audited; saving the same again
+         *     records nothing.
+         *
+         *     404 `connection_not_found`: the Organization has no such Entra
+         *     tenant.
+         */
+        patch: operations["updateKeyVaultSettings"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/unregistered-vaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the unregistered vaults in use
+         * @description Organization admins only. The vault URIs that Rotation bindings write
+         *     to as unregistered vaults, the most used first: the connections
+         *     Lookout reaches each with, the Teams whose bindings they are, and
+         *     the Registered vault at that URI, if it has since been registered.
+         *     At most 200; `total` counts them all, and `bindingsTotal` the
+         *     bindings on them.
+         */
+        get: operations["listUnregisteredVaults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults": {
         parameters: {
             query?: never;
@@ -1643,7 +1711,9 @@ export interface paths {
          *     admins; anyone else gets 403 `team_member_required`. The Registered
          *     vaults shared with the Team, by name: those shared with All Teams,
          *     and those shared with it as one of Selected Teams. Never their
-         *     connections, or the other Teams they're shared with.
+         *     connections, or the other Teams they're shared with. And whether the
+         *     Team's Rotation bindings may be created on an unregistered vault, or
+         *     moved to one.
          */
         get: operations["listTeamKeyVaults"];
         put?: never;
@@ -2011,17 +2081,26 @@ export interface paths {
          *     The vault is either `registeredVaultId`, a Registered vault, or
          *     `vaultUri`; sending both, or neither, answers 400 `invalid_vault`. A
          *     Registered vault is reached with its own connection, and an
-         *     unregistered one, named by its `vaultUri`, with the Entra connection
-         *     of the app registration's own Entra tenant. A `vaultUri` that's
-         *     registered in the Organization always means its Registered vault.
+         *     unregistered one, named by its `vaultUri`, with the connection an
+         *     Organization admin chose for unregistered vaults, which is the Entra
+         *     connection of the app registration's own Entra tenant unless they
+         *     chose another. The binding records which, and keeps it until it
+         *     moves. A `vaultUri` that's registered in the Organization always
+         *     means its Registered vault.
          *
          *     A Registered vault must be shared with the Team that claims the app
          *     registration, whoever asks: Organization admins too. One that isn't,
          *     one the Organization doesn't have, and a `vaultUri` registered but
          *     not shared with that Team, all answer the same 403
          *     `vault_not_available`, before Lookout calls any vault. If the
-         *     vault's registration changes while Lookout checks it, it answers 409
+         *     vault's registration, or the connection chosen for unregistered
+         *     vaults, changes while Lookout checks it, it answers 409
          *     `binding_changed` and saves nothing: try again.
+         *
+         *     If the Organization allows only Registered vaults, a `vaultUri` that
+         *     isn't a Registered vault's shared with that Team answers 403
+         *     `unregistered_vaults_not_allowed` instead, the same whether or not
+         *     it's registered, whoever asks and before Lookout calls any vault.
          *
          *     `vaultUri` must be `https://<vault name>.vault.azure.net/`, or under
          *     a suffix the deployment allows for sovereign clouds; Lookout calls
@@ -2096,16 +2175,20 @@ export interface paths {
          *     current value. So does moving it onto a Registered vault at the
          *     `vaultUri` it has. Only a move checks that a Registered vault is
          *     shared with the Team that claims the app registration (403
-         *     `vault_not_available`), and resolves a `vaultUri` to its Registered
-         *     vault. Any other edit leaves the binding on the vault it's on, even
-         *     one no longer shared with the Team, or an unregistered one
-         *     registered since.
+         *     `vault_not_available`), resolves a `vaultUri` to its Registered
+         *     vault, or, for an unregistered one, checks that the Organization
+         *     allows those (403 `unregistered_vaults_not_allowed`) and records the
+         *     connection it's reached with. Any other edit leaves the binding on
+         *     the vault it's on, with the connection it has, even one no longer
+         *     shared with the Team, or an unregistered one registered since or no
+         *     longer allowed.
          *
-         *     If the binding, or the vault's registration, changes while Lookout
-         *     checks the vault, it answers 409 `binding_changed` and saves
-         *     nothing. Only the extra addresses it didn't have are checked
-         *     and get a first notice: one it had stays, even outside the Allowed
-         *     domains, and is listed in `blockedExtraRecipients`.
+         *     If the binding, the vault's registration, or the connection chosen for
+         *     unregistered vaults, changes while Lookout checks the vault, it
+         *     answers 409 `binding_changed` and saves nothing. Only the extra
+         *     addresses it didn't have are checked and get a first notice: one it
+         *     had stays, even outside the Allowed domains, and is listed in
+         *     `blockedExtraRecipients`.
          */
         put: operations["updateRotationBinding"];
         post?: never;
@@ -4067,6 +4150,81 @@ export interface components {
         };
         TeamKeyVaultList: {
             vaults: components["schemas"]["TeamKeyVault"][];
+            /** @description Whether a Rotation binding may be created on an unregistered vault, or moved to one. Those that are on one keep rotating either way. */
+            unregisteredVaultsAllowed: boolean;
+        };
+        /**
+         * @description Whether a Rotation binding may be created on an unregistered vault,
+         *     or moved to one: `allowed`, or `registered_only`, when every such
+         *     binding needs a Registered vault shared with its Team.
+         * @enum {string}
+         */
+        UnregisteredVaults: "allowed" | "registered_only";
+        /**
+         * @description What kind of connection it is. `entra` is the Entra connection of one of the Organization's Entra tenants.
+         * @enum {string}
+         */
+        VaultConnectionKind: "entra";
+        VaultConnectionRef: {
+            kind: components["schemas"]["VaultConnectionKind"];
+            /**
+             * Format: uuid
+             * @description One of the Organization's Entra tenants.
+             */
+            entraTenantId: string;
+        };
+        /** @description A connection that Lookout reaches vaults with. Only Organization admins see it. */
+        VaultConnection: {
+            kind: components["schemas"]["VaultConnectionKind"];
+            /** Format: uuid */
+            entraTenantId: string;
+            /** @description The Entra tenant's display name. */
+            displayName: string;
+        };
+        /** @description The Organization's setting for unregistered vaults, for Organization admins. */
+        KeyVaultSettings: {
+            unregisteredVaults: components["schemas"]["UnregisteredVaults"];
+            /**
+             * @description The connection for Rotation bindings created on, or moved to, an
+             *     unregistered vault from now on, whichever Entra tenant their app
+             *     registration is in. Null means the Entra connection of each app
+             *     registration's own Entra tenant.
+             */
+            unregisteredVaultConnection: components["schemas"]["VaultConnection"] | null;
+            /** @description Counts the changes to the setting. A change sends it back, and is refused if it has changed since. */
+            version: number;
+            /** @description How many Rotation bindings are on unregistered vaults. Changing the setting changes none of them. */
+            unregisteredBindingCount: number;
+        };
+        UpdateKeyVaultSettingsRequest: {
+            unregisteredVaults: components["schemas"]["UnregisteredVaults"];
+            /** @description The connection, or null for the Entra connection of each app registration's own Entra tenant. */
+            unregisteredVaultConnection: components["schemas"]["VaultConnectionRef"] | null;
+            /** @description The `version` of the setting the change was made from. */
+            version: number;
+        };
+        /** @description A vault URI that Rotation bindings write to as an unregistered vault. */
+        UnregisteredVault: {
+            vaultUri: string;
+            /** @description The Registered vault at that URI, which those bindings aren't on. */
+            registeredVault: components["schemas"]["BindingRegisteredVault"] | null;
+            /**
+             * @description The connections those bindings reach it with, each once, by name:
+             *     their app registrations' own Entra tenants', or those recorded
+             *     for unregistered vaults when they were created or moved.
+             */
+            connections: components["schemas"]["VaultConnection"][];
+            /** @description The Teams whose bindings they are, by name. */
+            teams: components["schemas"]["RegisteredVaultTeam"][];
+            /** @description How many Rotation bindings write to it as an unregistered vault. */
+            bindings: number;
+        };
+        UnregisteredVaultList: {
+            vaults: components["schemas"]["UnregisteredVault"][];
+            /** @description How many unregistered vaults are in use, those not listed included. */
+            total: number;
+            /** @description How many Rotation bindings are on them. */
+            bindingsTotal: number;
         };
         RegisteredVaultTeamBindings: {
             /** Format: uuid */
@@ -7477,6 +7635,93 @@ export interface operations {
             409: components["responses"]["Conflict"];
             413: components["responses"]["PayloadTooLarge"];
             502: components["responses"]["KeyVaultFailed"];
+        };
+    };
+    getKeyVaultSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The setting. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyVaultSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    updateKeyVaultSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateKeyVaultSettingsRequest"];
+            };
+        };
+        responses: {
+            /** @description The setting, changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyVaultSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    listUnregisteredVaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The unregistered vaults in use. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnregisteredVaultList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listTeamKeyVaults: {

@@ -200,6 +200,7 @@ func (s *matrixScene) newOrg(avery *browser, name, slug string) *matrixOrg {
 func (o *matrixOrg) populate() {
 	h := o.s.h
 	h.t.Helper()
+	h.allowUnregisteredVaults(o.admin, o.slug)
 	o.team = o.freshTeam()
 	o.app, o.binding = o.freshRotatedBinding()
 	o.vaultURI = o.binding.VaultUri
@@ -893,8 +894,20 @@ var requestBuilders = map[string]requestBuilder{
 		return tg.at(http.MethodPut, "/entra-tenants/"+tg.o.tenant.TenantID.String()+"/self-rotation", api.SetSelfRotationRequest{Enabled: true})
 	},
 
-	"GET /api/v1/orgs/{orgSlug}/key-vaults":  orgStatic(http.MethodGet, "/key-vaults", nil),
-	"POST /api/v1/orgs/{orgSlug}/key-vaults": orgStatic(http.MethodPost, "/key-vaults", func(o *matrixOrg) any { return o.vaultRequest() }),
+	"GET /api/v1/orgs/{orgSlug}/key-vaults":          orgStatic(http.MethodGet, "/key-vaults", nil),
+	"POST /api/v1/orgs/{orgSlug}/key-vaults":         orgStatic(http.MethodPost, "/key-vaults", func(o *matrixOrg) any { return o.vaultRequest() }),
+	"GET /api/v1/orgs/{orgSlug}/key-vault-settings":  orgStatic(http.MethodGet, "/key-vault-settings", nil),
+	"GET /api/v1/orgs/{orgSlug}/unregistered-vaults": orgStatic(http.MethodGet, "/unregistered-vaults", nil),
+	"PATCH /api/v1/orgs/{orgSlug}/key-vault-settings": func(tg target) opRequest {
+		// Another connection each time, so each is a change. The matrix's
+		// bindings by URI still need unregistered vaults allowed.
+		o := tg.o
+		return tg.at(http.MethodPatch, "/key-vault-settings", api.UpdateKeyVaultSettingsRequest{
+			UnregisteredVaults:          api.UnregisteredVaultsAllowed,
+			UnregisteredVaultConnection: &api.VaultConnectionRef{Kind: api.VaultConnectionKindEntra, EntraTenantId: o.freshTenant().TenantId},
+			Version:                     o.s.h.keyVaultSettings(o.admin, o.slug).Version,
+		})
+	},
 	"GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}": func(tg target) opRequest {
 		return tg.at(http.MethodGet, vaultPathOf(tg.o.freshVault()), nil)
 	},

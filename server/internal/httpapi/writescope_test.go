@@ -554,6 +554,7 @@ func TestWriteScopeJudgeCatchesStrayWrites(t *testing.T) {
 	// Lookout neither created nor tracks as superseded isn't: the
 	// connection's stored client secret, or a bound app registration's
 	// current one.
+	h.allowUnregisteredVaults(o.avery, "contoso")
 	res := h.call(o.blake, http.MethodPost, bindingsPath(o.hr.Id), api.CreateRotationBindingRequest{
 		ClientSecretId: secretID(t, o.hr, "hr-portal"), VaultUri: new(testVault), KeyVaultSecretName: "hr-portal", AdoptCurrentValue: new(true),
 	})

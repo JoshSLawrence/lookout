@@ -488,5 +488,22 @@ describe("Registered vault labels", () => {
     expect(describeAuditEntry(entry("key_vault.unshared", { ...vault, allTeams: true }))).toBe(
       "Stopped sharing the Registered vault Payments production with All Teams",
     );
+    expect(auditActionLabel("key_vault_settings.updated")).toBe(
+      "Setting for unregistered vaults changed",
+    );
+    expect(
+      describeAuditEntry(
+        entry("key_vault_settings.updated", {
+          from: { unregisteredVaults: "allowed", connection: null, entraTenantId: null },
+          to: {
+            unregisteredVaults: "registered_only",
+            connection: "Contoso workforce",
+            entraTenantId: "aaaaaaaa-0000-4000-8000-000000000010",
+          },
+        }),
+      ),
+    ).toBe(
+      "Changed what new Rotation bindings may use from any vault URI, with the app registration’s own Entra tenant’s connection to Registered vaults only (keeping Contoso workforce’s Entra connection for others)",
+    );
   });
 });

@@ -122,6 +122,7 @@ func (s *Service) activity(ctx context.Context, m Membership, f audit.Filter, be
 		if err := check(s.q.WithTx(tx), &f); err != nil {
 			return err
 		}
+		f.AdminDetails = m.IsAdmin()
 		var err error
 		page, err = audit.ListOrganization(ctx, tx, m.OrgID, f, before, size)
 		return err

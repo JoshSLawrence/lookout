@@ -241,6 +241,9 @@ var roleMatrix = []matrixRow{
 
 	// Registered vaults, and their connections, are for Organization admins
 	// alone (ADR-0013).
+	{op: "GET /api/v1/orgs/{orgSlug}/key-vault-settings", expect: adminOnly},
+	{op: "PATCH /api/v1/orgs/{orgSlug}/key-vault-settings", expect: adminOnly},
+	{op: "GET /api/v1/orgs/{orgSlug}/unregistered-vaults", expect: adminOnly},
 	{op: "GET /api/v1/orgs/{orgSlug}/key-vaults", expect: adminOnly},
 	{op: "POST /api/v1/orgs/{orgSlug}/key-vaults", expect: adminOnly},
 	{op: "GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", expect: adminOnly},

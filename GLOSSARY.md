@@ -27,7 +27,7 @@ A Microsoft Entra directory registered to an Organization so that Lookout can se
 _Avoid_: Tenant (unqualified), directory, Azure tenant
 
 **Entra connection**:
-The app registration and client secret that Lookout uses to read and manage one Entra tenant. It can also be the connection of a Registered vault in its Entra tenant. Lookout rotates that client secret itself, and the app registration can't be claimed by a Team.
+The app registration and client secret that Lookout uses to read and manage one Entra tenant. It can also be the connection of a Registered vault in its Entra tenant, or the one an Organization admin chose for unregistered vaults. Lookout rotates that client secret itself, and the app registration can't be claimed by a Team.
 _Avoid_: Credential, service connection, integration
 
 **Write mode**:
@@ -121,7 +121,7 @@ Which Teams may create a Rotation binding on a Registered vault, or move one to 
 _Avoid_: Vault access, permissions, grant
 
 **Unregistered vault**:
-A vault that a Rotation binding writes to by vault URI alone. Lookout reaches it with the Entra connection of the app registration's own Entra tenant.
+A vault that a Rotation binding writes to by vault URI alone. Lookout reaches it with the connection that the Organization's setting named when the binding was created or last moved: the Entra connection of the app registration's own Entra tenant, or one that an Organization admin chose. The setting also says whether a binding may be created on an unregistered vault, or moved to one; it changes no binding that exists.
 _Avoid_: Raw vault, ad-hoc vault, FQDN
 
 **Current client secret**:

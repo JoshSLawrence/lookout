@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { Vault } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
 import type { EntraTenant, RegisteredVault, TeamKeyVault } from "../api/client";
@@ -8,6 +9,7 @@ import { TeamSearch } from "./TeamSearch";
 import {
   Callout,
   Chip,
+  EmptyState,
   Field,
   Input,
   Pill,
@@ -141,8 +143,67 @@ export function SharingFields({
   );
 }
 
-/** How many Teams a row names before "+N". */
-const SHOWN_TEAMS = 2;
+/** How many Teams, or other objects, a row names before "+N". */
+const SHOWN = 2;
+
+/**
+ * The names of some objects, each a link, as a row has room for them: two,
+ * and "+N" for the rest.
+ */
+export function LinkedNames<T extends { id: string; name: string }>({
+  items,
+  moreLabel,
+  all = false,
+  link,
+}: {
+  items: T[];
+  /** The accessible name of what "+N" shows. */
+  moreLabel: string;
+  /** Name every one. */
+  all?: boolean;
+  link: (item: T) => ReactNode;
+}) {
+  const shown = all ? items : items.slice(0, SHOWN);
+  const rest = items.slice(shown.length);
+  return (
+    <>
+      {shown.map((t, i) => (
+        <span key={t.id}>
+          {i > 0 && ", "}
+          {link(t)}
+        </span>
+      ))}
+      {rest.length > 0 && (
+        <>
+          {" "}
+          <PopoverButton
+            label={`+${String(rest.length)} more: ${rest.map((t) => t.name).join(", ")}`}
+            popoverLabel={moreLabel}
+            className={cx("text-fg-2 hover:text-fg", moreStyles)}
+            content={rest.map((t) => (
+              <span key={t.id}>{link(t)}</span>
+            ))}
+          >
+            +{rest.length}
+          </PopoverButton>
+        </>
+      )}
+    </>
+  );
+}
+
+/** A Team's name, a link to its page. */
+export function TeamLink({ orgSlug, team }: { orgSlug: string; team: VaultTeam }) {
+  return (
+    <Link
+      to="/o/$orgSlug/teams/$teamId"
+      params={{ orgSlug, teamId: team.id }}
+      className={dataLinkStyles}
+    >
+      {team.name}
+    </Link>
+  );
+}
 
 /** The Teams a Registered vault is shared with, each a link to its page. */
 export function SharedWith({
@@ -158,41 +219,13 @@ export function SharedWith({
   const { allTeams, teams } = vault.sharing;
   if (allTeams) return <Pill tone="info">All Teams</Pill>;
   if (teams.length === 0) return <span className="text-fg-3">No Team</span>;
-  const shown = all ? teams : teams.slice(0, SHOWN_TEAMS);
-  const rest = teams.slice(shown.length);
-  const link = (t: VaultTeam) => (
-    <Link
-      to="/o/$orgSlug/teams/$teamId"
-      params={{ orgSlug, teamId: t.id }}
-      className={dataLinkStyles}
-    >
-      {t.name}
-    </Link>
-  );
   return (
-    <>
-      {shown.map((t, i) => (
-        <span key={t.id}>
-          {i > 0 && ", "}
-          {link(t)}
-        </span>
-      ))}
-      {rest.length > 0 && (
-        <>
-          {" "}
-          <PopoverButton
-            label={`+${String(rest.length)} more: ${rest.map((t) => t.name).join(", ")}`}
-            popoverLabel={`More Teams ${vault.name} is shared with`}
-            className={cx("text-fg-2 hover:text-fg", moreStyles)}
-            content={rest.map((t) => (
-              <span key={t.id}>{link(t)}</span>
-            ))}
-          >
-            +{rest.length}
-          </PopoverButton>
-        </>
-      )}
-    </>
+    <LinkedNames
+      items={teams}
+      all={all}
+      moreLabel={`More Teams ${vault.name} is shared with`}
+      link={(t) => <TeamLink orgSlug={orgSlug} team={t} />}
+    />
   );
 }
 
@@ -200,9 +233,50 @@ const vaultUriHelp =
   "The Key Vault, such as https://contoso-prod.vault.azure.net/. Lookout checks it can reach the vault and read it before saving: only a rotation proves it may write.";
 
 /**
+ * What a new Rotation binding's dialog shows in place of a choice of vault,
+ * when its Team has none: none shared with it, where the Organization allows
+ * only Registered vaults. It names none the Team can't see.
+ */
+export function NoVaultShared({
+  orgSlug,
+  orgName,
+  teamName,
+  isAdmin,
+}: {
+  orgSlug: string;
+  orgName: string;
+  teamName: string;
+  isAdmin: boolean;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <span className="text-xs font-medium text-fg-2">Key Vault</span>
+      <EmptyState icon={Vault} title={`No Key Vault is shared with ${teamName}`}>
+        {orgName} only allows new Rotation bindings to Registered vaults.{" "}
+        {isAdmin ? (
+          <>
+            Register a vault, or share one with {teamName}, under{" "}
+            <Link to="/o/$orgSlug/key-vaults" params={{ orgSlug }} className={linkStyles}>
+              Key Vaults
+            </Link>
+            .
+          </>
+        ) : (
+          `Ask an Organization admin to register your vault, or to share one with ${teamName}.`
+        )}
+      </EmptyState>
+    </div>
+  );
+}
+
+/**
  * A Rotation binding's choice of vault: the Registered vaults shared with
- * its Team, or another vault by its URI. The Team never chooses a
- * connection. With no Registered vault to choose, it's only the URI.
+ * its Team, or another vault by its URI, where those are allowed. The Team
+ * never chooses a connection. With no Registered vault to choose, it's only
+ * the URI.
+ *
+ * Where only Registered vaults are allowed, there's no URI to enter, and a
+ * binding on an unregistered vault may keep it.
  *
  * Choosing "Another vault…" with a pointer moves focus to its URI. Choosing
  * it with the keyboard doesn't, as the arrow keys choose while they move
@@ -212,6 +286,8 @@ export function VaultPicker({
   teamName,
   vaults,
   kept,
+  anotherAllowed = true,
+  keptUri,
   choice,
   onChoose,
   uri,
@@ -225,6 +301,10 @@ export function VaultPicker({
   vaults: TeamKeyVault[];
   /** The one the binding is on, if it's no longer shared with the Team. */
   kept: TeamKeyVault | undefined;
+  /** Whether another vault, by its URI, may be chosen. */
+  anotherAllowed?: boolean;
+  /** The URI of the unregistered vault the binding is on, if it may only be kept. */
+  keptUri?: string;
   choice: VaultChoice;
   onChoose: (choice: VaultChoice) => void;
   uri: string;
@@ -266,7 +346,8 @@ export function VaultPicker({
       />
     </Field>
   );
-  if (vaults.length === 0 && !kept) return uriField;
+  if (vaults.length === 0 && !kept && anotherAllowed) return uriField;
+  const atKeptUri = vaults.find((v) => v.vaultUri === keptUri);
 
   // --fg-3 has too little contrast on the chosen row's --accent-soft.
   const option =
@@ -327,17 +408,40 @@ export function VaultPicker({
           }}
         >
           {kept && registered(kept, true)}
+          {keptUri !== undefined && (
+            <Radio
+              className={option}
+              name={id}
+              label={
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono [overflow-wrap:anywhere]">{vaultHost(keptUri)}</span>{" "}
+                  <Pill tone="outline">Unregistered vault</Pill>
+                </span>
+              }
+              help={
+                atKeptUri
+                  ? `This Rotation binding can stay here as it is. Giving it another Key Vault secret name moves it to the Registered vault ${atKeptUri.name}.`
+                  : `This Rotation binding can stay here. Giving it another Key Vault secret name moves it, which needs a vault shared with ${teamName}.`
+              }
+              checked={another}
+              onChange={() => {
+                onChoose({ kind: "uri" });
+              }}
+            />
+          )}
           {vaults.map((v) => registered(v, false))}
-          <Radio
-            className={option}
-            name={id}
-            label={<span className="font-medium">Another vault…</span>}
-            help="Enter the URI of a vault that isn’t registered."
-            checked={another}
-            onChange={() => {
-              onChoose({ kind: "uri" });
-            }}
-          />
+          {anotherAllowed && (
+            <Radio
+              className={option}
+              name={id}
+              label={<span className="font-medium">Another vault…</span>}
+              help="Enter the URI of a vault that isn’t registered."
+              checked={another}
+              onChange={() => {
+                onChoose({ kind: "uri" });
+              }}
+            />
+          )}
         </div>
         <p id={`${id}-help`} className="text-xs text-fg-3">
           {help}
@@ -348,7 +452,7 @@ export function VaultPicker({
           </p>
         )}
       </div>
-      {another && uriField}
+      {another && anotherAllowed && uriField}
     </>
   );
 }

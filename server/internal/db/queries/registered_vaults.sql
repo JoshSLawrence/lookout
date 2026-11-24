@@ -186,3 +186,91 @@ RETURNING v.last_tested_at;
 SELECT name FROM registered_vaults
 WHERE organization_id = @organization_id AND entra_tenant_id = @entra_tenant_id
 ORDER BY lower(name), id;
+
+-- Unregistered vaults: what the Organization allows of them, and which its
+-- Rotation bindings use.
+
+-- name: GetKeyVaultSettings :one
+-- The Organization's setting for unregistered vaults, and the connection it
+-- names, if it names one rather than each app registration's own Entra
+-- tenant's.
+SELECT o.unregistered_vaults, o.unregistered_vault_entra_tenant_id, o.unregistered_vaults_version,
+    t.display_name AS entra_tenant_name
+FROM organizations o
+LEFT JOIN entra_tenants t ON t.tenant_id = o.unregistered_vault_entra_tenant_id AND t.organization_id = o.id
+WHERE o.id = @organization_id;
+
+-- name: SetKeyVaultSettings :exec
+-- Changes no Rotation binding: each keeps the connection it recorded.
+UPDATE organizations SET
+    unregistered_vaults = @unregistered_vaults,
+    unregistered_vault_entra_tenant_id = sqlc.narg(unregistered_vault_entra_tenant_id)::uuid,
+    unregistered_vaults_version = unregistered_vaults_version + 1
+WHERE id = @organization_id;
+
+-- name: CountUnregisteredBindings :one
+SELECT count(*)::bigint FROM rotation_bindings WHERE organization_id = @organization_id AND registered_vault_id IS NULL;
+
+-- name: ListUnregisteredVaults :many
+-- The vault URIs that the Organization's Rotation bindings on unregistered
+-- vaults write to, the most used first, each with the Registered vault that
+-- has it, if one does. total counts them all, and total_bindings the
+-- bindings on them, before the limit.
+SELECT u.vault_uri, u.bindings, v.id AS registered_vault_id, v.name AS registered_vault_name,
+    count(*) OVER ()::bigint AS total, (sum(u.bindings) OVER ())::bigint AS total_bindings
+FROM (
+    SELECT b.vault_uri, count(*)::bigint AS bindings
+    FROM rotation_bindings b
+    WHERE b.organization_id = @organization_id AND b.registered_vault_id IS NULL
+    GROUP BY b.vault_uri
+) u
+LEFT JOIN registered_vaults v ON v.organization_id = @organization_id AND v.vault_uri = u.vault_uri
+ORDER BY u.bindings DESC, u.vault_uri
+LIMIT sqlc.arg(page_size);
+
+-- name: ListUnregisteredVaultConnections :many
+-- The connections that Rotation bindings reach some unregistered vaults
+-- with, by name: the one each recorded, or its app registration's own Entra
+-- tenant's.
+SELECT DISTINCT b.vault_uri, t.tenant_id, t.display_name, lower(t.display_name) AS sort_name
+FROM rotation_bindings b
+JOIN app_registrations a ON a.id = b.app_registration_id
+JOIN entra_tenants t ON t.organization_id = b.organization_id AND t.tenant_id = coalesce(b.vault_entra_tenant_id, a.entra_tenant_id)
+WHERE b.organization_id = @organization_id AND b.registered_vault_id IS NULL AND b.vault_uri = ANY (@vault_uris::text[])
+ORDER BY b.vault_uri, sort_name, t.tenant_id;
+
+-- name: ListUnregisteredVaultTeams :many
+-- The Teams whose Rotation bindings write to some unregistered vaults, by
+-- name.
+SELECT DISTINCT b.vault_uri, t.id, t.name, lower(t.name) AS sort_name
+FROM rotation_bindings b
+JOIN claims c ON c.app_registration_id = b.app_registration_id
+JOIN teams t ON t.id = c.team_id
+WHERE b.organization_id = @organization_id AND b.registered_vault_id IS NULL AND b.vault_uri = ANY (@vault_uris::text[])
+ORDER BY b.vault_uri, sort_name, t.id;
+
+-- name: CountBindingsRecordingTenantByTeam :many
+-- The Rotation bindings on unregistered vaults that an Entra tenant's Entra
+-- connection reaches, and whose app registrations are in another, counted
+-- per Team, most first. Removing the Entra tenant removes those in it.
+-- teams counts the Teams, before the limit.
+SELECT t.name, count(*)::bigint AS bindings, count(*) OVER ()::bigint AS teams
+FROM rotation_bindings b
+JOIN app_registrations a ON a.id = b.app_registration_id
+JOIN claims c ON c.app_registration_id = b.app_registration_id
+JOIN teams t ON t.id = c.team_id
+WHERE b.organization_id = @organization_id AND b.vault_entra_tenant_id = @entra_tenant_id::uuid AND a.entra_tenant_id <> @entra_tenant_id::uuid
+GROUP BY t.id, t.name
+ORDER BY count(*) DESC, lower(t.name), t.id
+LIMIT sqlc.arg(page_size);
+
+-- name: ListAppsRecordingTenant :many
+-- The app registrations of those bindings, by name. apps counts them, and
+-- bindings the bindings, before the limit.
+SELECT a.display_name, count(*) OVER ()::bigint AS apps, (sum(count(*)) OVER ())::bigint AS bindings
+FROM rotation_bindings b
+JOIN app_registrations a ON a.id = b.app_registration_id
+WHERE b.organization_id = @organization_id AND b.vault_entra_tenant_id = @entra_tenant_id::uuid AND a.entra_tenant_id <> @entra_tenant_id::uuid
+GROUP BY a.id, a.display_name
+ORDER BY lower(a.display_name), a.id
+LIMIT sqlc.arg(page_size);
