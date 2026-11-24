@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
@@ -233,6 +235,23 @@ var roleMatrix = []matrixRow{
 	{op: "DELETE /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", expect: adminOnly},
 	{op: "POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", expect: adminOnly},
 	{op: "PUT /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation", expect: adminOnly},
+
+	// Registered vaults, and their connections, are for Organization admins
+	// alone (ADR-0013).
+	{op: "GET /api/v1/orgs/{orgSlug}/key-vaults", expect: adminOnly},
+	{op: "POST /api/v1/orgs/{orgSlug}/key-vaults", expect: adminOnly},
+	{op: "GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", expect: adminOnly},
+	{op: "PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", variant: "a new name", expect: adminOnly},
+	{op: "PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", variant: "another connection", expect: adminOnly,
+		build: patchVault(func(o *matrixOrg) api.UpdateRegisteredVaultRequest {
+			return api.UpdateRegisteredVaultRequest{EntraTenantId: new(o.freshTenant().TenantId)}
+		})},
+	{op: "PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", variant: "shared with a Team", expect: adminOnly,
+		build: patchVault(func(o *matrixOrg) api.UpdateRegisteredVaultRequest {
+			return api.UpdateRegisteredVaultRequest{Sharing: &api.SetRegisteredVaultSharing{TeamIds: &[]uuid.UUID{o.team.Id}}}
+		})},
+	{op: "DELETE /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", expect: adminOnly},
+	{op: "POST /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test", expect: adminOnly},
 
 	{op: "GET /api/v1/orgs/{orgSlug}/app-registrations", expect: anyMember},
 	{op: "GET /api/v1/orgs/{orgSlug}/app-registration-summary", expect: anyMember},

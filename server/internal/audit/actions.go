@@ -20,12 +20,14 @@ const (
 	// join Teams.
 	GroupMembershipRequests Group = "membership_requests"
 	GroupConnections        Group = "connections"
-	GroupSettings           Group = "settings"
-	GroupNotifications      Group = "notifications"
-	GroupAppRegistrations   Group = "app_registrations"
-	GroupClaims             Group = "claims"
-	GroupRotation           Group = "rotation"
-	GroupCleanup            Group = "cleanup"
+	// GroupKeyVaults is Registered vaults and who they're shared with.
+	GroupKeyVaults        Group = "key_vaults"
+	GroupSettings         Group = "settings"
+	GroupNotifications    Group = "notifications"
+	GroupAppRegistrations Group = "app_registrations"
+	GroupClaims           Group = "claims"
+	GroupRotation         Group = "rotation"
+	GroupCleanup          Group = "cleanup"
 	// GroupAuditLog is what's done with the audit log itself, such as
 	// downloading it.
 	GroupAuditLog Group = "audit_log"
@@ -100,6 +102,15 @@ var specs = []spec{
 	{ConnectionRotationFailed, GroupConnections, RelEntraTenant},
 	{ConnectionCleanedUp, GroupConnections, RelEntraTenant},
 
+	{KeyVaultRegistered, GroupKeyVaults, RelEntraTenant},
+	{KeyVaultUpdated, GroupKeyVaults, 0},
+	{KeyVaultConnectionChanged, GroupKeyVaults, RelEntraTenant},
+	// Sharing with one Team names it, so it's in its Activity; sharing
+	// with All Teams names none.
+	{KeyVaultShared, GroupKeyVaults, 0},
+	{KeyVaultUnshared, GroupKeyVaults, 0},
+	{KeyVaultRemoved, GroupKeyVaults, 0},
+
 	{OrganizationDefaultsChanged, GroupSettings, 0},
 	{OrganizationOverridesCleared, GroupSettings, 0},
 	{OrganizationTimeZoneChanged, GroupSettings, 0},
@@ -172,7 +183,7 @@ var specByAction = func() map[Action]spec {
 
 // groupOrder is every group, in the order the filter lists them.
 var groupOrder = []Group{
-	GroupOrganization, GroupPlatformOperators, GroupMembership, GroupTeams, GroupMembershipRequests, GroupConnections, GroupSettings,
+	GroupOrganization, GroupPlatformOperators, GroupMembership, GroupTeams, GroupMembershipRequests, GroupConnections, GroupKeyVaults, GroupSettings,
 	GroupNotifications, GroupAppRegistrations, GroupClaims, GroupRotation, GroupCleanup, GroupAuditLog,
 }
 

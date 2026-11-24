@@ -133,9 +133,6 @@ func (e *PrecheckError) Error() string { return "Key Vault pre-check failed: " +
 
 func (e *PrecheckError) Unwrap() error { return e.KeyVault }
 
-// precheckTimeout bounds the Key Vault pre-check, which a person waits on.
-const precheckTimeout = 30 * time.Second
-
 // Service manages Rotation bindings and app registration defaults for the
 // API.
 type Service struct {
@@ -147,6 +144,9 @@ type Service struct {
 	recorder *notify.Recorder
 	suffixes []string
 	log      *slog.Logger
+	// CheckTimeout bounds the Key Vault pre-check, which a person waits on:
+	// by default azure.RequestTimeout. Tests shorten it.
+	CheckTimeout time.Duration
 }
 
 // New returns a Service. keys opens Entra connections' client secrets for
@@ -159,7 +159,7 @@ func New(pool *pgxpool.Pool, keys *secretbox.Keyring, keyVault azure.KeyVault, j
 	}
 	return &Service{
 		pool: pool, q: dbq.New(pool), keys: keys, keyVault: keyVault, jobs: jobs, recorder: notify.NewRecorder(jobs),
-		suffixes: extraSuffixes, log: log,
+		suffixes: extraSuffixes, log: log, CheckTimeout: azure.RequestTimeout,
 	}
 }
 
@@ -196,6 +196,19 @@ type Binding struct {
 	// Allowed domains, which get nothing until a domain is allowed or they
 	// are removed.
 	BlockedRecipients []string
+	// VaultConnectionChangedAt is when its Registered vault's connection
+	// last changed, if it's on one and it has. What changed, only
+	// Organization admins may see.
+	VaultConnectionChangedAt *time.Time
+}
+
+// VaultVerified reports whether a rotation has written to its vault and
+// Key Vault secret name, with the connection its vault is reached with now:
+// only a write proves Lookout may write. VaultVerifiedAt alone doesn't say
+// so, as changing a Registered vault's connection keeps it, for what it
+// arms (checkVaultSecret).
+func (b Binding) VaultVerified() bool {
+	return b.VaultVerifiedAt != nil && (b.VaultConnectionChangedAt == nil || b.VaultVerifiedAt.After(*b.VaultConnectionChangedAt))
 }
 
 // Overrides are the binding's own values; nil takes the Organization
@@ -318,8 +331,15 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 	if err != nil {
 		return nil, err
 	}
+	changed, err := vaultConnectionChanges(ctx, q, m, rows)
+	if err != nil {
+		return nil, err
+	}
 	for i, r := range rows {
 		b := Binding{RotationBinding: r, Superseded: []ManagedClientSecret{}, BlockedRecipients: []string{}}
+		if r.RegisteredVaultID != nil {
+			b.VaultConnectionChangedAt = changed[*r.RegisteredVaultID]
+		}
 		if b.ExtraRecipients == nil {
 			b.ExtraRecipients = []string{}
 		}
@@ -354,6 +374,29 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 			b.Effective = &e
 		}
 		out[i] = b
+	}
+	return out, nil
+}
+
+// vaultConnectionChanges is when the connection of each Registered vault
+// that rows are on last changed, if it has.
+func vaultConnectionChanges(ctx context.Context, q *dbq.Queries, m tenancy.Membership, rows []dbq.RotationBinding) (map[uuid.UUID]*time.Time, error) {
+	var ids []uuid.UUID
+	for _, r := range rows {
+		if r.RegisteredVaultID != nil {
+			ids = append(ids, *r.RegisteredVaultID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	list, err := q.ListRegisteredVaultConnectionChanges(ctx, dbq.ListRegisteredVaultConnectionChangesParams{OrganizationID: m.OrgID, Ids: ids})
+	if err != nil {
+		return nil, fmt.Errorf("read when the Registered vaults' connections changed: %w", err)
+	}
+	out := make(map[uuid.UUID]*time.Time, len(list))
+	for _, v := range list {
+		out[v.ID] = v.ConnectionChangedAt
 	}
 	return out, nil
 }
@@ -885,9 +928,7 @@ func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.Ap
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, precheckTimeout)
-	defer cancel()
-	state, err := s.keyVault.Tenant(conn.Credentials).Check(ctx, c.vault, c.name)
+	state, err := azure.CheckWithin(ctx, s.keyVault.Tenant(conn.Credentials), s.CheckTimeout, c.vault, c.name)
 	var kv *azure.KeyVaultError
 	if errors.As(err, &kv) {
 		s.log.InfoContext(ctx, "a Key Vault pre-check failed", "organization_id", m.OrgID, "app_registration_id", app.ID,

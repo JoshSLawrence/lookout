@@ -411,7 +411,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		}
 		return r.fail(ctx, log, row, lease, message, err)
 	}
-	return r.succeed(ctx, log, row, lease, newSecret)
+	return r.succeed(ctx, log, row, lease, conn.Credentials.TenantID, newSecret)
 }
 
 // ErrVaultSecretUntagged means the latest version of a binding's Key Vault
@@ -731,8 +731,9 @@ func lockOutcome(ctx context.Context, q *dbq.Queries, row dbq.LockBindingForRota
 
 // succeed records a rotation that wrote secret to Key Vault: it's now
 // current, the old current client secret and any an interrupted rotation
-// left pending are superseded, and Rotated goes out.
-func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, secret azure.ClientSecret) (Outcome, error) {
+// left pending are superseded, and Rotated goes out. wroteAs is the Entra
+// tenant whose Entra connection it wrote with.
+func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease, wroteAs uuid.UUID, secret azure.ClientSecret) (Outcome, error) {
 	// Record it even if the job's context ends now: the vault holds the new
 	// value.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
@@ -778,12 +779,13 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 		}); err != nil {
 			return fmt.Errorf("mirror the new client secret: %w", err)
 		}
-		// The write proves Lookout may write to the binding's vault and
-		// name, unless they, or the Registered vault it's on, changed while
-		// it rotated.
-		verified := cur.VaultUri == row.VaultUri && cur.KeyVaultSecretName == row.KeyVaultSecretName &&
+		// The write was to the binding's vault and name, unless they, or the
+		// Registered vault it's on, changed while it rotated. It proves
+		// Lookout may write there, unless that vault's connection did.
+		wrote := cur.VaultUri == row.VaultUri && cur.KeyVaultSecretName == row.KeyVaultSecretName &&
 			sameVault(cur.RegisteredVaultID, row.RegisteredVaultID)
-		if err := q.RecordRotationSucceeded(ctx, dbq.RecordRotationSucceededParams{ID: cur.ID, Verified: verified}); err != nil {
+		verified := wrote && (cur.VaultEntraTenantID == nil || *cur.VaultEntraTenantID == wroteAs)
+		if err := q.RecordRotationSucceeded(ctx, dbq.RecordRotationSucceededParams{ID: cur.ID, Wrote: wrote, Verified: verified}); err != nil {
 			return fmt.Errorf("record the rotation: %w", err)
 		}
 		forced := cur.RotationRequestedAt != nil

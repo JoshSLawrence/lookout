@@ -33,7 +33,13 @@ import {
   whyNotRotatable,
 } from "../bindings";
 import { blockedNote } from "../extraAddresses";
-import { bindingStateLabel, describeCleanup, describeExpiry, nextRotation } from "../labels";
+import {
+  bindingStateLabel,
+  bindingStateTone,
+  describeCleanup,
+  describeExpiry,
+  nextRotation,
+} from "../labels";
 import { resolve, type Overrides, type TenantPolicy } from "../rotationPolicy";
 import { ExpiryPill } from "./AppRegistrationParts";
 import { NOTE_MAX_LENGTH, NoteEditor } from "./NoteEditor";
@@ -56,7 +62,6 @@ import {
   Select,
   Textarea,
   Time,
-  type PillTone,
 } from "./ui";
 
 /** The Entra tenant's passwordLifetime policy, as resolve takes it. */
@@ -72,14 +77,6 @@ function useReload(orgSlug: string) {
   const queryClient = useQueryClient();
   return () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] });
 }
-
-/** How each state's pill is toned. */
-const stateTone: Record<RotationBinding["state"], PillTone> = {
-  active: "success",
-  failing: "danger",
-  broken: "danger",
-  paused: "warning",
-};
 
 /** A success, said where it happened, after a dialog closes. */
 function Done({ message }: { message: string | null }) {
@@ -316,7 +313,7 @@ function BindingCard({
         title={<code className="text-[13px]">{b.keyVaultSecretName}</code>}
         pills={
           <>
-            <Pill tone={stateTone[b.state]} dot className="shrink-0">
+            <Pill tone={bindingStateTone[b.state]} dot className="shrink-0">
               {bindingStateLabel[b.state]}
             </Pill>
             {b.rotationQueued && (

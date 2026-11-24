@@ -1,0 +1,685 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link, useLocation, useNavigate, useParams } from "@tanstack/react-router";
+import { Pencil, Trash2, Vault } from "lucide-react";
+import { useEffect, useRef, useState, type RefObject } from "react";
+
+import {
+  ApiError,
+  type RegisteredVault,
+  type RegisteredVaultBinding,
+  type RegisteredVaultDetail,
+} from "../../api/client";
+import {
+  entraTenantsQuery,
+  orgQuery,
+  registeredVaultQuery,
+  removeRegisteredVault,
+  testRegisteredVault,
+  updateRegisteredVault,
+} from "../../api/queries";
+import { ConnectionField, SharedWith, SharingFields } from "../../components/KeyVaults";
+import {
+  Button,
+  Callout,
+  Card,
+  Cell,
+  DefinitionList,
+  Dialog,
+  DialogClose,
+  EmptyState,
+  ErrorAlert,
+  Field,
+  Input,
+  Loading,
+  PageHeader,
+  Pill,
+  Table,
+  Time,
+  cx,
+  dataLinkStyles,
+  linkStyles,
+  pageWidth,
+  useToast,
+  type Column,
+} from "../../components/ui";
+import { sameSharing, sharingRequest, type SharingDraft } from "../../keyVaults";
+import { bindingStateLabel, bindingStateTone, plural } from "../../labels";
+import { KeyVaultsAdminsOnly } from "./KeyVaultsPage";
+import { useOrgSlug } from "./useOrgSlug";
+
+/**
+ * A Registered vault, for Organization admins: what it is, who it's shared
+ * with, and every Rotation binding that writes to it, including those that
+ * still reach it as an unregistered vault.
+ */
+export function RegisteredVaultPage() {
+  const orgSlug = useOrgSlug();
+  const { vaultId } = useParams({ strict: false });
+  if (vaultId === undefined) {
+    throw new Error("RegisteredVaultPage is only for /o/$orgSlug/key-vaults/$vaultId");
+  }
+  const org = useQuery(orgQuery(orgSlug));
+  const isAdmin = org.data?.role === "admin";
+  const detail = useQuery({ ...registeredVaultQuery(orgSlug, vaultId), enabled: isAdmin });
+
+  if (org.data && !isAdmin) return <KeyVaultsAdminsOnly />;
+  if (detail.isPending) {
+    return (
+      <main className={`${pageWidth} py-8`}>
+        <Loading />
+      </main>
+    );
+  }
+  if (detail.isError) {
+    const notFound = detail.error instanceof ApiError && detail.error.status === 404;
+    return (
+      <main className={`${pageWidth} py-8`}>
+        <PageHeader
+          title={notFound ? "Registered vault not found" : "Couldn’t load the Registered vault"}
+        />
+        <ErrorAlert error={detail.error} />
+      </main>
+    );
+  }
+  return <VaultDetail key={vaultId} orgSlug={orgSlug} detail={detail.data} />;
+}
+
+/** What the vault's last test says, as a pill. */
+function TestPill({ vault }: { vault: RegisteredVault }) {
+  if (!vault.lastTest) return <Pill>Not tested</Pill>;
+  return vault.lastTest.ok ? (
+    <Pill tone="success" dot>
+      Reachable
+    </Pill>
+  ) : (
+    <Pill tone="danger" dot>
+      Test failed
+    </Pill>
+  );
+}
+
+function VaultDetail({ orgSlug, detail }: { orgSlug: string; detail: RegisteredVaultDetail }) {
+  const { vault } = detail;
+  const queryClient = useQueryClient();
+  const reload = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
+  const test = useMutation({
+    mutationFn: () => testRegisteredVault(orgSlug, vault.id),
+    onSuccess: reload,
+  });
+  const bindings = useRef<HTMLHeadingElement>(null);
+  const showBindings = () => {
+    bindings.current?.scrollIntoView({ block: "start" });
+    bindings.current?.focus({ preventScroll: true });
+  };
+  // A link to the bindings, such as a count on the Key Vaults page.
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash === "bindings") bindings.current?.scrollIntoView({ block: "start" });
+  }, [hash]);
+  const failed = vault.lastTest && !vault.lastTest.ok ? vault.lastTest : null;
+
+  return (
+    <main className={`${pageWidth} py-8`}>
+      <PageHeader
+        title={vault.name}
+        pills={<TestPill vault={vault} />}
+        description={
+          <span className="font-mono text-[0.92em] [overflow-wrap:anywhere]">{vault.vaultUri}</span>
+        }
+        actions={
+          <>
+            <Button
+              loading={test.isPending}
+              loadingLabel="Testing…"
+              onClick={() => {
+                test.mutate();
+              }}
+            >
+              Test vault
+            </Button>
+            <EditDialog
+              orgSlug={orgSlug}
+              detail={detail}
+              onOpen={() => {
+                test.reset();
+              }}
+            />
+            <RemoveDialog orgSlug={orgSlug} detail={detail} onShowBindings={showBindings} />
+          </>
+        }
+      />
+      <div className="flex flex-col gap-3">
+        <Card>
+          <DefinitionList
+            className="max-[480px]:grid-cols-1 max-[480px]:gap-y-0.5 max-[480px]:[&>dd]:mb-2"
+            items={[
+              { term: "Connection", detail: <Connection orgSlug={orgSlug} vault={vault} /> },
+              { term: "Shared with", detail: <Sharing orgSlug={orgSlug} detail={detail} /> },
+              { term: "Last tested", detail: <LastTested vault={vault} /> },
+            ]}
+          />
+          {test.data && (
+            <Callout
+              tone={test.data.ok ? "success" : "danger"}
+              role={test.data.ok ? "status" : "alert"}
+              className="mt-4"
+            >
+              <p>
+                {test.data.ok ? "The test passed. " : "The test failed. "}
+                {test.data.message}
+              </p>
+            </Callout>
+          )}
+          {!test.data && failed && (
+            <Callout tone="danger" role="none" className="mt-4">
+              <p>The last test failed. {failed.message}</p>
+            </Callout>
+          )}
+          <ErrorAlert error={test.error} />
+        </Card>
+        {vault.unregisteredBindingCount > 0 && (
+          <UnregisteredCallout orgSlug={orgSlug} detail={detail} onReview={showBindings} />
+        )}
+      </div>
+      <BindingsSection orgSlug={orgSlug} detail={detail} heading={bindings} />
+    </main>
+  );
+}
+
+function Connection({ orgSlug, vault }: { orgSlug: string; vault: RegisteredVault }) {
+  return (
+    <>
+      <span className="inline-flex flex-wrap items-center gap-2">
+        <Link to="/o/$orgSlug/entra-tenants" params={{ orgSlug }} className={dataLinkStyles}>
+          {vault.connection.displayName}
+        </Link>
+        <Pill tone="info">Entra connection</Pill>
+      </span>
+      <span className="block text-xs text-fg-3">
+        Client ID <code>{vault.connection.clientId}</code> needs Key Vault Secrets Officer on this
+        vault.
+      </span>
+    </>
+  );
+}
+
+function Sharing({ orgSlug, detail }: { orgSlug: string; detail: RegisteredVaultDetail }) {
+  const { vault } = detail;
+  const { allTeams, teams } = vault.sharing;
+  const shared = new Set(teams.map((t) => t.id));
+  // Unsharing a vault stops no Rotation binding.
+  const unshared = allTeams ? [] : detail.teamBindings.filter((t) => !shared.has(t.teamId));
+  return (
+    <>
+      <SharedWith orgSlug={orgSlug} vault={vault} all />
+      <span className="block text-xs text-fg-3">
+        {allTeams ? "" : "Selected Teams. "}Changing this never stops a Rotation binding that
+        exists.
+      </span>
+      {unshared.length > 0 && (
+        <span className="block text-xs text-fg-3">
+          No longer shared with{" "}
+          {unshared
+            .map((t) => `${t.teamName} (${plural(t.bindings, "Rotation binding")})`)
+            .join(", ")}
+          .
+        </span>
+      )}
+    </>
+  );
+}
+
+function LastTested({ vault }: { vault: RegisteredVault }) {
+  return (
+    <>
+      {vault.lastTest ? <Time at={vault.lastTest.testedAt} /> : "Not tested yet"}
+      <span className="block text-xs text-fg-3">
+        {vault.lastTest?.ok === true && `${vault.lastTest.message} `}
+        {vault.lastWrittenAt ? (
+          <>
+            A rotation last wrote here <Time at={vault.lastWrittenAt} />.
+          </>
+        ) : (
+          "No rotation has written here yet."
+        )}
+      </span>
+    </>
+  );
+}
+
+/** The bindings that reach the vault without being on it, and what that means. */
+function UnregisteredCallout({
+  orgSlug,
+  detail,
+  onReview,
+}: {
+  orgSlug: string;
+  detail: RegisteredVaultDetail;
+  onReview: () => void;
+}) {
+  const { sharing, unregisteredBindingCount: n } = detail.vault;
+  const one = n === 1;
+  // They're listed first, but only the first of them when there are many.
+  const listed = detail.bindings.filter((b) => !b.registered);
+  const teams = new Map<string, string>();
+  for (const b of listed) {
+    if (b.teamId !== null && b.teamName !== null) teams.set(b.teamId, b.teamName);
+  }
+  const shared = new Set(sharing.teams.map((t) => t.id));
+  return (
+    <Callout
+      tone="warning"
+      title={`${plural(n, "Rotation binding")} ${one ? "writes" : "write"} to this vault without using it as a Registered vault`}
+    >
+      <p>
+        {teams.size > 0 && (
+          <>
+            {one ? "It belongs to " : "They belong to "}
+            {listed.length < n && "Teams including "}
+            {[...teams].map(([id, name], i) => (
+              <span key={id}>
+                {i > 0 && ", "}
+                <Link
+                  to="/o/$orgSlug/teams/$teamId"
+                  params={{ orgSlug, teamId: id }}
+                  className={linkStyles}
+                >
+                  {name}
+                </Link>
+                {!sharing.allTeams && !shared.has(id) && " (which it isn’t shared with)"}
+              </span>
+            ))}
+            .{" "}
+          </>
+        )}
+        {one
+          ? "It keeps the connection it has. Nothing about it has changed."
+          : "They keep the connection they have. Nothing about them has changed."}
+      </p>
+      <Button size="sm" className="mt-2" onClick={onReview}>
+        {one ? "Review this binding" : "Review these bindings"}
+      </Button>
+    </Callout>
+  );
+}
+
+const head: Column[] = ["App registration", "Key Vault secret", "Team", "State"];
+
+function BindingsSection({
+  orgSlug,
+  detail,
+  heading,
+}: {
+  orgSlug: string;
+  detail: RegisteredVaultDetail;
+  heading: RefObject<HTMLHeadingElement | null>;
+}) {
+  const { bindings, bindingsTotal } = detail;
+  const perTeam = detail.teamBindings.map((t) => `${t.teamName} ${String(t.bindings)}`);
+  return (
+    <section aria-labelledby="bindings" className="mt-7">
+      <h2
+        ref={heading}
+        id="bindings"
+        tabIndex={-1}
+        className="mb-2.5 flex scroll-mt-16 items-center gap-2 text-heading"
+      >
+        Rotation bindings
+        {bindingsTotal > 0 && <Pill>{bindingsTotal}</Pill>}
+      </h2>
+      {bindings.length === 0 ? (
+        <EmptyState icon={Vault} title="No Rotation bindings yet">
+          Nothing writes to this vault. Its Rotation bindings will be listed here.
+        </EmptyState>
+      ) : (
+        <Table
+          head={head}
+          label={`Rotation bindings on ${detail.vault.name}`}
+          foot={
+            <tr>
+              <td colSpan={head.length} className="px-2.5 py-2">
+                {[
+                  `Showing ${String(bindings.length)} of ${String(bindingsTotal)}`,
+                  ...perTeam,
+                ].join(" · ")}
+              </td>
+            </tr>
+          }
+        >
+          {bindings.map((b) => (
+            <BindingRow key={b.id} orgSlug={orgSlug} binding={b} />
+          ))}
+        </Table>
+      )}
+    </section>
+  );
+}
+
+function BindingRow({ orgSlug, binding: b }: { orgSlug: string; binding: RegisteredVaultBinding }) {
+  return (
+    <tr>
+      <Cell className="min-w-44">
+        <Link
+          to="/o/$orgSlug/app-registrations/$appRegistrationId"
+          params={{ orgSlug, appRegistrationId: b.appRegistrationId }}
+          className={cx("font-medium", dataLinkStyles)}
+        >
+          {b.appRegistrationName}
+        </Link>
+        <span className="block text-xs text-fg-3">{b.entraTenantName}</span>
+      </Cell>
+      <Cell className="min-w-40 font-mono text-xs [overflow-wrap:anywhere]">
+        {b.keyVaultSecretName}
+      </Cell>
+      <Cell>
+        {b.teamId !== null && b.teamName !== null && (
+          <Link
+            to="/o/$orgSlug/teams/$teamId"
+            params={{ orgSlug, teamId: b.teamId }}
+            className={dataLinkStyles}
+          >
+            {b.teamName}
+          </Link>
+        )}
+      </Cell>
+      <Cell>
+        <span className="flex flex-wrap gap-1.5">
+          <Pill tone={bindingStateTone[b.state]} dot>
+            {bindingStateLabel[b.state]}
+          </Pill>
+          {!b.registered && <Pill tone="outline">Unregistered vault</Pill>}
+        </span>
+      </Cell>
+    </tr>
+  );
+}
+
+interface Edit {
+  name: string;
+  entraTenantId: string;
+  sharing: SharingDraft;
+}
+
+function editOf(vault: RegisteredVault): Edit {
+  return {
+    name: vault.name,
+    entraTenantId: vault.connection.entraTenantId,
+    sharing: { allTeams: vault.sharing.allTeams, teams: vault.sharing.teams },
+  };
+}
+
+function EditDialog({
+  orgSlug,
+  detail,
+  onOpen,
+}: {
+  orgSlug: string;
+  detail: RegisteredVaultDetail;
+  onOpen: () => void;
+}) {
+  const { vault } = detail;
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  // The vault as it was when the dialog opened: what the draft started from
+  // and is compared with, and the version a save is made from, however the
+  // vault changes meanwhile.
+  const [base, setBase] = useState(vault);
+  const [draft, setDraft] = useState(() => editOf(vault));
+  const tenants = useQuery({ ...entraTenantsQuery(orgSlug), enabled: open });
+  const set = (change: Partial<Edit>) => {
+    setDraft((d) => ({ ...d, ...change }));
+  };
+  const newConnection = draft.entraTenantId !== base.connection.entraTenantId;
+  const save = useMutation({
+    mutationFn: () =>
+      // What was edited, and the version it was edited from: if another admin
+      // has changed the vault since, the API refuses it.
+      updateRegisteredVault(orgSlug, vault.id, {
+        version: base.version,
+        ...(draft.name.trim() !== base.name ? { name: draft.name.trim() } : {}),
+        ...(newConnection ? { entraTenantId: draft.entraTenantId } : {}),
+        ...(sameSharing(draft.sharing, base) ? {} : { sharing: sharingRequest(draft.sharing) }),
+      }),
+    onSuccess: async (v) => {
+      await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
+      setOpen(false);
+      toast.show({ title: `Saved ${v.name}`, tone: "success" });
+    },
+    onError: async (error) => {
+      // The dialog stays as it is, saying why; reopened, it starts from the
+      // vault as it is now.
+      if (error instanceof ApiError && error.code === "key_vault_changed") {
+        await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
+      }
+    },
+  });
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        // Each time it opens, it starts from what's saved.
+        if (o) {
+          setBase(vault);
+          setDraft(editOf(vault));
+          save.reset();
+          onOpen();
+        }
+        setOpen(o);
+      }}
+      trigger={
+        <Button variant="ghost" icon={Pencil}>
+          Edit
+        </Button>
+      }
+      title={`Edit ${base.name}`}
+      description="Its vault URI can’t change. To use another vault, register it and move the Rotation bindings there."
+      form={{
+        label: `Edit ${base.name}`,
+        onSubmit: () => {
+          save.mutate();
+        },
+      }}
+      footer={
+        <>
+          <DialogClose>
+            <Button>Cancel</Button>
+          </DialogClose>
+          <Button
+            type="submit"
+            variant="primary"
+            loading={save.isPending}
+            loadingLabel={newConnection ? "Testing…" : "Saving…"}
+          >
+            {newConnection ? "Test and save" : "Save"}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <Field label="Name" help="What Team owners see when they pick a vault.">
+          <Input
+            required
+            maxLength={100}
+            value={draft.name}
+            onChange={(e) => {
+              set({ name: e.target.value });
+            }}
+          />
+        </Field>
+        <ConnectionField
+          orgSlug={orgSlug}
+          tenants={tenants.data}
+          value={draft.entraTenantId}
+          onChange={(entraTenantId) => {
+            set({ entraTenantId });
+          }}
+        />
+        {newConnection && <ConnectionWarning detail={detail} />}
+        <SharingFields
+          orgSlug={orgSlug}
+          value={draft.sharing}
+          onChange={(sharing) => {
+            set({ sharing });
+          }}
+        />
+        <ErrorAlert error={save.error ?? tenants.error} />
+      </div>
+    </Dialog>
+  );
+}
+
+/** What changing a vault's connection does, before it's saved. */
+function ConnectionWarning({ detail }: { detail: RegisteredVaultDetail }) {
+  const n = detail.vault.bindingCount;
+  return (
+    <Callout tone="warning" role="status" title="This changes how Lookout reaches the vault">
+      <p>
+        Lookout tests the vault with the new connection before it saves.{" "}
+        {n === 0
+          ? "No Rotation binding is on it yet."
+          : `It affects ${plural(n, "Rotation binding")} of ${plural(detail.teamBindings.length, "Team")}: ${teamCounts(detail)}. Each shows as not yet verified until its next rotation writes with it.`}
+      </p>
+    </Callout>
+  );
+}
+
+/** The Rotation bindings on a vault, per Team: "Payments 38, Platform 3". */
+function teamCounts(detail: RegisteredVaultDetail): string {
+  return detail.teamBindings.map((t) => `${t.teamName} ${String(t.bindings)}`).join(", ");
+}
+
+function RemoveDialog({
+  orgSlug,
+  detail,
+  onShowBindings,
+}: {
+  orgSlug: string;
+  detail: RegisteredVaultDetail;
+  onShowBindings: () => void;
+}) {
+  const { vault } = detail;
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+  // Whether focus goes to the bindings as the dialog closes.
+  const toBindings = useRef(false);
+  const remove = useMutation({
+    mutationFn: () => removeRegisteredVault(orgSlug, vault.id, typed.trim()),
+    onSuccess: async () => {
+      setOpen(false);
+      toast.show({ title: `Removed ${vault.name}`, tone: "success" });
+      await navigate({ to: "/o/$orgSlug/key-vaults", params: { orgSlug } });
+      queryClient.removeQueries({ queryKey: ["orgs", orgSlug, "key-vaults", vault.id] });
+      await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
+    },
+    onError: async (error) => {
+      // Someone bound to it meanwhile: the dialog then says so.
+      if (error instanceof ApiError && error.code === "key_vault_in_use") {
+        await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
+      }
+    },
+  });
+  const inUse = vault.bindingCount > 0;
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (o) {
+          setTyped("");
+          remove.reset();
+        }
+        setOpen(o);
+      }}
+      onCloseAutoFocus={(event) => {
+        if (!toBindings.current) return;
+        toBindings.current = false;
+        event.preventDefault();
+        onShowBindings();
+      }}
+      trigger={
+        <Button variant="danger" icon={Trash2}>
+          Remove
+        </Button>
+      }
+      title={inUse ? `${vault.name} is in use` : `Remove ${vault.name}?`}
+      form={
+        inUse
+          ? undefined
+          : {
+              label: `Remove ${vault.name}`,
+              onSubmit: () => {
+                if (typed.trim() === vault.name) remove.mutate();
+              },
+            }
+      }
+      footer={
+        inUse ? (
+          <>
+            <DialogClose>
+              <Button>Close</Button>
+            </DialogClose>
+            <Button
+              variant="primary"
+              onClick={() => {
+                toBindings.current = true;
+                setOpen(false);
+              }}
+            >
+              Show its bindings
+            </Button>
+          </>
+        ) : (
+          <>
+            <DialogClose>
+              <Button>Cancel</Button>
+            </DialogClose>
+            <Button
+              type="submit"
+              variant="danger-solid"
+              disabled={typed.trim() !== vault.name}
+              loading={remove.isPending}
+              loadingLabel="Removing…"
+            >
+              Remove vault
+            </Button>
+          </>
+        )
+      }
+    >
+      {inUse ? (
+        <p>
+          {vault.bindingCount === 1
+            ? "A Rotation binding writes"
+            : `${String(vault.bindingCount)} Rotation bindings write`}{" "}
+          to it: {teamCounts(detail)}. Delete {vault.bindingCount === 1 ? "it" : "them"}, or move{" "}
+          {vault.bindingCount === 1 ? "it" : "them"} to another vault, then remove this one.
+        </p>
+      ) : (
+        <div className="flex flex-col gap-3">
+          <Callout tone="warning">
+            <p>
+              Removing it takes it from Lookout, and from the Teams it’s shared with. Nothing
+              changes in Azure.
+              {vault.unregisteredBindingCount > 0 &&
+                ` ${plural(vault.unregisteredBindingCount, "Rotation binding")} that ${vault.unregisteredBindingCount === 1 ? "reaches" : "reach"} it as an unregistered vault ${vault.unregisteredBindingCount === 1 ? "keeps" : "keep"} working.`}
+            </p>
+          </Callout>
+          <Field label={`Type ${vault.name} to confirm`}>
+            <Input
+              autoComplete="off"
+              value={typed}
+              onChange={(e) => {
+                setTyped(e.target.value);
+              }}
+            />
+          </Field>
+          <ErrorAlert error={remove.error} />
+        </div>
+      )}
+    </Dialog>
+  );
+}

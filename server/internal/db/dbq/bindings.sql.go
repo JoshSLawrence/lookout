@@ -1118,12 +1118,14 @@ SELECT b.id, b.organization_id, b.app_registration_id, b.vault_uri, b.key_vault_
     t.write_mode, t.password_lifetime_status, t.password_lifetime_days, t.display_name AS entra_tenant_name,
     t.client_id, t.client_secret_key_version, t.client_secret_ciphertext,
     o.name AS organization_name, o.slug AS organization_slug,
-    c.key_id AS current_key_id, c.end_at AS current_end_at
+    c.key_id AS current_key_id, c.end_at AS current_end_at,
+    v.entra_tenant_id AS vault_entra_tenant_id
 FROM rotation_bindings b
 JOIN app_registration_view a ON a.id = b.app_registration_id
 JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
 JOIN organizations o ON o.id = b.organization_id
 LEFT JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
+LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
 WHERE b.id = $2::uuid
 FOR NO KEY UPDATE OF b
 `
@@ -1184,12 +1186,15 @@ type LockBindingForRotationRow struct {
 	OrganizationSlug          string
 	CurrentKeyID              *uuid.UUID
 	CurrentEndAt              *time.Time
+	VaultEntraTenantID        *uuid.UUID
 }
 
 // Locks a binding for a rotation, with what the rotation needs to know of
 // its app registration, Entra tenant and Organization. lease_active is
 // whether another rotation's lease, younger than lease_secs by the
-// database's clock, is still held.
+// database's clock, is still held. vault_entra_tenant_id is the Entra tenant
+// whose Entra connection its Registered vault, if it's on one, is reached
+// with.
 func (q *Queries) LockBindingForRotation(ctx context.Context, arg LockBindingForRotationParams) (LockBindingForRotationRow, error) {
 	row := q.db.QueryRow(ctx, lockBindingForRotation, arg.LeaseSecs, arg.ID)
 	var i LockBindingForRotationRow
@@ -1244,6 +1249,7 @@ func (q *Queries) LockBindingForRotation(ctx context.Context, arg LockBindingFor
 		&i.OrganizationSlug,
 		&i.CurrentKeyID,
 		&i.CurrentEndAt,
+		&i.VaultEntraTenantID,
 	)
 	return i, err
 }
@@ -1496,18 +1502,24 @@ func (q *Queries) RecordRotationFailed(ctx context.Context, arg RecordRotationFa
 }
 
 const recordRotationSucceeded = `-- name: RecordRotationSucceeded :exec
-UPDATE rotation_bindings SET
+UPDATE rotation_bindings b SET
     failing_since = NULL, broken_at = NULL, consecutive_failures = 0, last_error = NULL,
     last_attempt_at = now(), last_rotated_at = now(),
     rotation_requested_at = CASE WHEN rotation_requested_at > rotation_started_at THEN rotation_requested_at END,
-    vault_verified_at = CASE WHEN $1::boolean THEN now() ELSE vault_verified_at END,
+    vault_verified_at = CASE
+        WHEN $1::boolean THEN now()
+        WHEN $2::boolean THEN greatest(vault_verified_at, least(rotation_started_at,
+            (SELECT v.connection_changed_at FROM registered_vaults v WHERE v.id = b.registered_vault_id)))
+        ELSE vault_verified_at
+    END,
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     updated_at = now()
-WHERE id = $2
+WHERE b.id = $3
 `
 
 type RecordRotationSucceededParams struct {
 	Verified bool
+	Wrote    bool
 	ID       uuid.UUID
 }
 
@@ -1515,8 +1527,17 @@ type RecordRotationSucceededParams struct {
 // the new client secret, and the binding is neither failing nor broken. A
 // rotation asked for after this one started, such as for a new vault,
 // stays asked for.
+//
+// vault_verified_at is when it last wrote to its vault and name (wrote):
+// now, if it's verified, with the connection the vault has now. If it wrote
+// with the connection the vault had before, it's when the rotation started,
+// or when the connection changed if that's earlier: a change is dated before
+// it's committed, so a rotation may start after its date and still write with
+// the old one. It's never after connection_changed_at, so the new connection
+// shows as not yet verified, and the refusal to write over an untagged
+// version is armed all the same.
 func (q *Queries) RecordRotationSucceeded(ctx context.Context, arg RecordRotationSucceededParams) error {
-	_, err := q.db.Exec(ctx, recordRotationSucceeded, arg.Verified, arg.ID)
+	_, err := q.db.Exec(ctx, recordRotationSucceeded, arg.Verified, arg.Wrote, arg.ID)
 	return err
 }
 

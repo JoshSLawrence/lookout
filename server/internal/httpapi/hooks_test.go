@@ -15,6 +15,9 @@ import (
 // names. Tests set them from the goroutine that then runs the rotation or
 // cleanup.
 type hooks struct {
+	// beforeCheck runs before each Key Vault check, with its context, from
+	// the API or the rotator.
+	beforeCheck func(ctx context.Context)
 	// afterCheck runs after each Key Vault check that succeeded, from the
 	// API or the rotator.
 	afterCheck func()
@@ -26,6 +29,9 @@ type hooks struct {
 	// afterAddPassword runs after each addPassword Graph answered, with the
 	// display name asked for, before the rotation goes on.
 	afterAddPassword func(displayName string)
+	// beforeApplication runs before each read of an app registration, such
+	// as a rotation's when the one before was interrupted.
+	beforeApplication func()
 }
 
 type hookGraph struct {
@@ -47,6 +53,13 @@ func (t hookTenantGraph) RemovePassword(ctx context.Context, objectID, keyID uui
 		f(keyID)
 	}
 	return t.TenantGraph.RemovePassword(ctx, objectID, keyID)
+}
+
+func (t hookTenantGraph) Application(ctx context.Context, objectID uuid.UUID) (azure.Application, error) {
+	if f := t.h.beforeApplication; f != nil {
+		f()
+	}
+	return t.TenantGraph.Application(ctx, objectID)
 }
 
 func (t hookTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, displayName string, end time.Time) (azure.NewClientSecret, error) {
@@ -72,6 +85,9 @@ type hookTenantKeyVault struct {
 }
 
 func (t hookTenantKeyVault) Check(ctx context.Context, vault azure.VaultURI, name string) (azure.SecretState, error) {
+	if f := t.h.beforeCheck; f != nil {
+		f(ctx)
+	}
 	s, err := t.TenantKeyVault.Check(ctx, vault, name)
 	if f := t.h.afterCheck; f != nil && err == nil {
 		f()

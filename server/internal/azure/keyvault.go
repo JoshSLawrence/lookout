@@ -26,6 +26,13 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
 
+// RequestTimeout bounds the calls to Azure that one API request makes while
+// someone waits on it: a check of a vault, a test of a connection, or a
+// refresh of an app registration. The
+// api's write timeout must be longer, or the answer that says the call
+// timed out is never sent; a test in cmd/lookout checks it is.
+const RequestTimeout = 20 * time.Second
+
 // KeyVault writes Key Vault secrets, with a connection's credentials. That
 // connection's service principal is what an Azure admin
 // grants Key Vault Secrets Officer on each vault.
@@ -222,6 +229,40 @@ func (e *KeyVaultError) AdviceFor(registeredVault string) string {
 	default:
 		return "Key Vault answered with an unexpected error. Try again; if it keeps failing, check Lookout's logs."
 	}
+}
+
+// AdviceForAdmin is AdviceFor for Organization admins, who may see a
+// Registered vault's connection: the Entra connection, with clientID, of
+// the Entra tenant with this display name. Never show it to anyone else.
+func (e *KeyVaultError) AdviceForAdmin(entraTenant, clientID string) string {
+	connection := fmt.Sprintf("%s's Entra connection (client ID %s)", entraTenant, clientID)
+	switch e.Problem {
+	case KeyVaultForbidden:
+		return fmt.Sprintf("Grant %s Key Vault Secrets Officer on this vault (scoped to the vault only), or, if the vault uses access policies, an access policy that grants it Get, List and Set secret permissions, then try again.", connection)
+	case KeyVaultWrongTenant:
+		return fmt.Sprintf("This vault is not in the Entra tenant %s, so it doesn't accept the token of %s. Choose the connection of the vault's own Entra tenant.", entraTenant, connection)
+	case KeyVaultConnection:
+		advice := fmt.Sprintf("Key Vault rejected the token of %s.", connection)
+		if e.Connection != "" && e.Connection != ProblemFailed {
+			advice = fmt.Sprintf("%s couldn't get a token for Key Vault. ", connection) + e.Connection.Advice()
+		}
+		return advice + " Test the connection on the Entra tenants page."
+	}
+	// The rest is about the vault, whichever connection reaches it.
+	return e.AdviceFor("")
+}
+
+// CheckWithin is kv's Check, for at most timeout. A vault that hasn't
+// answered by then is unreachable.
+func CheckWithin(ctx context.Context, kv TenantKeyVault, timeout time.Duration, vault VaultURI, name string) (SecretState, error) {
+	checkCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	state, err := kv.Check(checkCtx, vault, name)
+	var kvErr *KeyVaultError
+	if err != nil && !errors.As(err, &kvErr) && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return SecretState{}, &KeyVaultError{Problem: KeyVaultUnreachable, Err: fmt.Errorf("no answer within %s: %w", timeout, err)}
+	}
+	return state, err
 }
 
 // KeyVaultOptions configure a KeyVaultClient. The zero value talks to the

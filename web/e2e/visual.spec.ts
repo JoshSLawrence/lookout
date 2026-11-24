@@ -106,6 +106,56 @@ function settle(sr: SelfRotationState | null | undefined, secret: ConnectionSecr
   sr.expiresAt = secret.endAt;
 }
 
+/** A Registered vault, as the API returns it, for the Key Vaults screenshots. */
+function registeredVault(overrides: object) {
+  return {
+    id: "1a2b3c4d-0000-4000-8000-000000000001",
+    version: 0,
+    name: "Payments production",
+    vaultUri: "https://kv-contoso-pay-prod.vault.azure.net/",
+    connection: {
+      kind: "entra",
+      entraTenantId: tenantId,
+      displayName: "Contoso workforce",
+      clientId: "5a1e9c77-20b3-4d18-b6f2-000000000007",
+    },
+    sharing: { allTeams: false, teams: [vaultTeam(1, "Payments"), vaultTeam(2, "Platform")] },
+    bindingCount: 41,
+    failingBindingCount: 1,
+    unregisteredBindingCount: 2,
+    lastTest: {
+      ok: true,
+      problem: null,
+      message: "Lookout reached the vault and may read it. Only a rotation proves it may write.",
+      testedAt: "2026-11-23T09:12:00Z",
+    },
+    lastWrittenAt: "2026-11-22T02:00:00Z",
+    createdAt: "2026-11-20T09:00:00Z",
+    ...overrides,
+  };
+}
+
+function vaultTeam(n: number, name: string) {
+  return { id: `2b3c4d5e-0000-4000-8000-00000000000${String(n)}`, name };
+}
+
+/** A Rotation binding that writes to the vault, as its page lists it. */
+function vaultBinding(n: number, name: string, team: string, overrides: object = {}) {
+  return {
+    id: `3c4d5e6f-0000-4000-8000-00000000000${String(n)}`,
+    appRegistrationId: `4d5e6f70-0000-4000-8000-00000000000${String(n)}`,
+    appRegistrationName: name,
+    entraTenantId: tenantId,
+    entraTenantName: "Contoso workforce",
+    teamId: `2b3c4d5e-0000-4000-8000-00000000000${String(team.length)}`,
+    teamName: team,
+    keyVaultSecretName: `${name}-client-secret`,
+    state: "active",
+    registered: true,
+    ...overrides,
+  };
+}
+
 let sample: {
   /** Midnight UTC on the day the fake Graph dated the tenant's credentials from. */
   seededOn: number;
@@ -116,6 +166,7 @@ let sample: {
   team: string;
   defaults: string;
   entraTenants: string;
+  keyVaults: string;
 };
 
 test.describe("the key pages", { tag: "@visual" }, () => {
@@ -186,6 +237,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       team,
       defaults: `${base}/defaults`,
       entraTenants: `${base}/entra-tenants`,
+      keyVaults: `${base}/key-vaults`,
     };
     await page.close();
   });
@@ -420,6 +472,82 @@ test.describe("the key pages", { tag: "@visual" }, () => {
         expect(
           page.getByRole("region", { name: "Contoso" }).getByText("Tenant-wide"),
         ).toBeVisible(),
+      );
+    });
+
+    test("Key Vaults", async ({ page }) => {
+      // Registering one needs no more than its test, but these show every
+      // shape a row has, the same on every run.
+      await page.route(
+        (url) => url.pathname.startsWith("/api/v1/orgs/") && url.pathname.endsWith("/key-vaults"),
+        (route) =>
+          route.fulfill({
+            json: {
+              vaults: [
+                registeredVault({}),
+                registeredVault({
+                  id: "1a2b3c4d-0000-4000-8000-000000000002",
+                  name: "Shared platform",
+                  vaultUri: "https://kv-contoso-platform.vault.azure.net/",
+                  sharing: { allTeams: true, teams: [] },
+                  bindingCount: 5,
+                  failingBindingCount: 0,
+                  unregisteredBindingCount: 0,
+                }),
+                registeredVault({
+                  id: "1a2b3c4d-0000-4000-8000-000000000003",
+                  name: "Storefront sign-in",
+                  vaultUri: "https://kv-contoso-storefront.vault.azure.net/",
+                  sharing: {
+                    allTeams: false,
+                    teams: ["Identity", "Payments", "Platform", "Storefront"].map((name, i) =>
+                      vaultTeam(i, name),
+                    ),
+                  },
+                  bindingCount: 0,
+                  failingBindingCount: 0,
+                  unregisteredBindingCount: 0,
+                }),
+              ],
+            },
+          }),
+      );
+      await compare(page, "key-vaults", sample.keyVaults, () =>
+        expect(page.getByRole("status")).toHaveText("3 Registered vaults · 46 Rotation bindings"),
+      );
+    });
+
+    test("a Registered vault", async ({ page }) => {
+      const vault = registeredVault({});
+      await page.route(
+        (url) => url.pathname.endsWith(`/key-vaults/${vault.id}`) && url.pathname.includes("/api/"),
+        (route) =>
+          route.fulfill({
+            json: {
+              vault,
+              teamBindings: [
+                { teamId: vaultTeam(1, "").id, teamName: "Payments", bindings: 38 },
+                { teamId: vaultTeam(3, "").id, teamName: "Operations", bindings: 3 },
+              ],
+              bindings: [
+                vaultBinding(1, "badge-printer", "Identity", { registered: false }),
+                vaultBinding(2, "door-sync", "Identity", { registered: false }),
+                vaultBinding(3, "ledger-sync", "Payments", { state: "failing" }),
+                vaultBinding(4, "checkout-api", "Payments"),
+                vaultBinding(5, "storefront-signin", "Payments", {
+                  entraTenantName: "Contoso B2C",
+                }),
+                vaultBinding(6, "deploy-runner", "Operations", { state: "paused" }),
+              ],
+              bindingsTotal: 43,
+            },
+          }),
+      );
+      await compare(
+        page,
+        "key-vault",
+        `${sample.keyVaults}/${vault.id}`,
+        title(page, "Payments production"),
       );
     });
   });

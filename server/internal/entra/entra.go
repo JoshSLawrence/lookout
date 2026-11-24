@@ -94,6 +94,17 @@ func (e *ClaimedAppError) Error() string {
 	return fmt.Sprintf("the app registration %s is claimed by the %s Team", e.AppRegistration, e.Team)
 }
 
+// ConnectionInUseError means the Entra tenant can't be removed while these
+// Registered vaults use its Entra connection.
+type ConnectionInUseError struct {
+	// Vaults are their names.
+	Vaults []string
+}
+
+func (e *ConnectionInUseError) Error() string {
+	return fmt.Sprintf("%d Registered vaults use the Entra connection", len(e.Vaults))
+}
+
 // RateLimitedError means Test connection ran too recently for the Entra
 // tenant.
 type RateLimitedError struct {
@@ -148,7 +159,7 @@ func New(pool *pgxpool.Pool, keys *secretbox.Keyring, graph azure.Graph, log *sl
 //   - that the connection's app registration is homed in the tenant
 //     (appOwnerOrganizationId), so it isn't an app from somewhere else.
 func (s *Service) checkConnection(ctx context.Context, c azure.Credentials) error {
-	ctx, cancel := context.WithTimeout(ctx, testTimeout)
+	ctx, cancel := context.WithTimeout(ctx, TestTimeout)
 	defer cancel()
 	tg := s.graph.Tenant(c)
 	if err := tg.CheckToken(ctx); err != nil {
@@ -565,7 +576,8 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, tenantID uui
 
 // Remove deletes an Entra tenant and Lookout's mirror of it. It changes
 // nothing in Entra. confirm must be the Entra tenant's display name, as the
-// Organization admin typed it to confirm.
+// Organization admin typed it to confirm. It fails with a
+// *ConnectionInUseError while a Registered vault uses its Entra connection.
 func (s *Service) Remove(ctx context.Context, m tenancy.Membership, tenantID uuid.UUID, confirm string) error {
 	if !m.IsAdmin() {
 		return tenancy.ErrForbidden
@@ -584,6 +596,13 @@ func (s *Service) Remove(ctx context.Context, m tenancy.Membership, tenantID uui
 		if strings.TrimSpace(confirm) != row.DisplayName {
 			return ErrConfirmationMismatch
 		}
+		vaults, err := q.ListRegisteredVaultsUsingTenant(ctx, dbq.ListRegisteredVaultsUsingTenantParams{OrganizationID: m.OrgID, EntraTenantID: tenantID})
+		if err != nil {
+			return fmt.Errorf("list the Registered vaults that use the Entra connection: %w", err)
+		}
+		if len(vaults) > 0 {
+			return &ConnectionInUseError{Vaults: vaults}
+		}
 		counts, err := q.CountAppRegistrationsByEntraTenant(ctx, m.OrgID)
 		if err != nil {
 			return fmt.Errorf("count app registrations: %w", err)
@@ -594,7 +613,13 @@ func (s *Service) Remove(ctx context.Context, m tenancy.Membership, tenantID uui
 				mirrored = c.AppRegistrations
 			}
 		}
-		if _, err := q.DeleteEntraTenant(ctx, dbq.DeleteEntraTenantParams{OrganizationID: m.OrgID, TenantID: tenantID}); err != nil {
+		_, err = q.DeleteEntraTenant(ctx, dbq.DeleteEntraTenantParams{OrganizationID: m.OrgID, TenantID: tenantID})
+		if isViolation(err, foreignKeyViolation, "registered_vaults_entra_tenant_fkey") {
+			// Vaults are registered under the same lock, so the list above
+			// finds them first.
+			return &ConnectionInUseError{}
+		}
+		if err != nil {
 			return fmt.Errorf("remove Entra tenant: %w", err)
 		}
 		return audit.Record(ctx, q, audit.Entry{
@@ -622,8 +647,9 @@ type TestResult struct {
 	Granted   []string
 }
 
-// testTimeout bounds Test connection, which an Organization admin waits on.
-const testTimeout = 30 * time.Second
+// TestTimeout bounds Test connection, and the check of a connection being
+// saved, which an Organization admin waits on.
+const TestTimeout = azure.RequestTimeout
 
 // Test acquires a token through the Entra tenant's connection and reads
 // the permissions granted to it, then stores the write mode they give.
@@ -658,7 +684,7 @@ func (s *Service) Test(ctx context.Context, m tenancy.Membership, tenantID uuid.
 
 	// CheckToken asks for a new token, so this proves the connection works
 	// now, not when a cached token was issued.
-	ctx, cancel := context.WithTimeout(ctx, testTimeout)
+	ctx, cancel := context.WithTimeout(ctx, TestTimeout)
 	defer cancel()
 	tg := s.graph.Tenant(creds)
 	if err := tg.CheckToken(ctx); err != nil {
@@ -771,6 +797,13 @@ func inTx(ctx context.Context, pool *pgxpool.Pool, q *dbq.Queries, fn func(q *db
 }
 
 func isUniqueViolation(err error, constraint string) bool {
+	return isViolation(err, "23505", constraint)
+}
+
+// foreignKeyViolation is Postgres's error code for one.
+const foreignKeyViolation = "23503"
+
+func isViolation(err error, code, constraint string) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == constraint
+	return errors.As(err, &pgErr) && pgErr.Code == code && pgErr.ConstraintName == constraint
 }

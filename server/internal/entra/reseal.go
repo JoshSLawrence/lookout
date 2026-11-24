@@ -121,6 +121,14 @@ func unreadableAdvice(keys *secretbox.Keyring, version int32, openErr error) str
 	return msg
 }
 
+// UnreadableAdvice is what Organization admins see when Lookout can't
+// decrypt an Entra connection's client secret, sealed under master key
+// version keyVersion, for package keyvaults, which tests vaults with Entra
+// connections. openErr is OpenCredentials' error.
+func UnreadableAdvice(keys *secretbox.Keyring, keyVersion int32, openErr error) string {
+	return unreadableAdvice(keys, keyVersion, openErr)
+}
+
 // TallySecrets adds whether each Entra connection's client secret decrypts
 // to tally, by master key version, for package keycheck, which won't record
 // a key check value for a version none of whose stored values decrypts. It

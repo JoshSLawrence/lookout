@@ -1,8 +1,164 @@
--- Registered vaults (GLOSSARY.md, ADR-0013).
+-- Registered vaults (GLOSSARY.md, ADR-0013). Every query takes the
+-- Organization's ID. Package keyvaults changes them under the
+-- Organization's lock (tenancy.LockAsAdmin).
 
 -- name: GetRegisteredVaultConnection :one
 -- A Registered vault's name, and the Entra connection it's reached with.
-SELECT v.name, t.tenant_id, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext
+SELECT v.name, t.tenant_id, t.display_name, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext
 FROM registered_vaults v
 JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
 WHERE v.organization_id = @organization_id AND v.id = @id;
+
+-- name: ListRegisteredVaults :many
+-- The Organization's Registered vaults, or only the one with this id, with
+-- each one's connection, and the Rotation bindings at its vault URI,
+-- counted: those on it, and those that reach it as an unregistered vault.
+-- last_written_at is the last write by a binding on it; one moved there
+-- that hasn't written since (vault_verified_at is NULL) wrote elsewhere.
+SELECT sqlc.embed(v), t.display_name AS entra_tenant_name, t.client_id,
+    n.bindings, n.failing, n.unregistered, w.last_written_at
+FROM registered_vaults v
+JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
+CROSS JOIN LATERAL (
+    SELECT count(*) FILTER (WHERE b.registered_vault_id = v.id)::bigint AS bindings,
+        count(*) FILTER (WHERE b.registered_vault_id = v.id AND b.state = 'failing')::bigint AS failing,
+        count(*) FILTER (WHERE b.registered_vault_id IS NULL)::bigint AS unregistered
+    FROM rotation_bindings b
+    WHERE b.organization_id = v.organization_id AND b.vault_uri = v.vault_uri
+) n
+LEFT JOIN LATERAL (
+    SELECT b.last_rotated_at AS last_written_at
+    FROM rotation_bindings b
+    WHERE b.registered_vault_id = v.id AND b.vault_verified_at IS NOT NULL AND b.last_rotated_at IS NOT NULL
+    ORDER BY b.last_rotated_at DESC
+    LIMIT 1
+) w ON true
+WHERE v.organization_id = @organization_id
+  AND (sqlc.narg(id)::uuid IS NULL OR v.id = sqlc.narg(id)::uuid)
+ORDER BY lower(v.name), v.id;
+
+-- name: ListRegisteredVaultTeams :many
+-- The Teams some Registered vaults are each shared with, or, for one shared
+-- with all Teams, only those last selected, by name.
+SELECT s.registered_vault_id, t.id, t.name
+FROM registered_vault_teams s
+JOIN teams t ON t.organization_id = s.organization_id AND t.id = s.team_id
+WHERE s.organization_id = @organization_id AND s.registered_vault_id = ANY (@ids::uuid[])
+ORDER BY lower(t.name), t.id;
+
+-- name: CountRegisteredVaultBindingsByTeam :many
+-- The Rotation bindings on a Registered vault, counted per Team, most
+-- first. A binding's app registration is always claimed.
+SELECT t.id, t.name, count(*)::bigint AS bindings
+FROM rotation_bindings b
+JOIN claims c ON c.app_registration_id = b.app_registration_id
+JOIN teams t ON t.id = c.team_id
+WHERE b.organization_id = @organization_id AND b.registered_vault_id = @id::uuid
+GROUP BY t.id, t.name
+ORDER BY count(*) DESC, lower(t.name), t.id;
+
+-- name: ListBindingsAtVaultURI :many
+-- The Rotation bindings that write to a vault URI: those not on a
+-- Registered vault first, then failing and broken ones, then by app
+-- registration. total counts every one, before the limit.
+SELECT b.id, b.app_registration_id, a.display_name AS app_registration_name,
+    e.tenant_id AS entra_tenant_id, e.display_name AS entra_tenant_name,
+    t.id AS team_id, t.name AS team_name, b.key_vault_secret_name, b.state,
+    (b.registered_vault_id IS NOT NULL)::boolean AS registered,
+    count(*) OVER ()::bigint AS total
+FROM rotation_bindings b
+JOIN app_registrations a ON a.id = b.app_registration_id
+JOIN entra_tenants e ON e.tenant_id = a.entra_tenant_id
+LEFT JOIN claims c ON c.app_registration_id = b.app_registration_id
+LEFT JOIN teams t ON t.id = c.team_id
+WHERE b.organization_id = @organization_id AND b.vault_uri = @vault_uri
+ORDER BY b.registered_vault_id IS NOT NULL, b.state NOT IN ('failing', 'broken'),
+    lower(a.display_name), b.key_vault_secret_name, b.id
+LIMIT sqlc.arg(page_size);
+
+-- name: ListRegisteredVaultConnectionChanges :many
+-- When each of some Registered vaults' connections last changed, for those
+-- whose has.
+SELECT id, connection_changed_at
+FROM registered_vaults
+WHERE organization_id = @organization_id AND id = ANY (@ids::uuid[]) AND connection_changed_at IS NOT NULL;
+
+-- name: RegisteredVaultTaken :one
+-- Whether the Organization has a Registered vault with this vault URI, and
+-- one with this name, ignoring case.
+SELECT EXISTS (SELECT 1 FROM registered_vaults v WHERE v.organization_id = @organization_id AND v.vault_uri = @vault_uri)::boolean AS uri_taken,
+    EXISTS (SELECT 1 FROM registered_vaults v WHERE v.organization_id = @organization_id AND lower(v.name) = lower(@name))::boolean AS name_taken;
+
+-- name: InsertRegisteredVault :one
+-- Registers a vault that a test has just reached.
+INSERT INTO registered_vaults (
+    organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, last_tested_at, last_tested_client_id
+) VALUES (
+    @organization_id, @name, @vault_uri, @entra_tenant_id, @shared_with_all_teams, @created_by, clock_timestamp(), @tested_client_id::uuid
+)
+RETURNING *;
+
+-- name: GetRegisteredVault :one
+SELECT * FROM registered_vaults WHERE organization_id = @organization_id AND id = @id;
+
+-- name: GetRegisteredVaultForUpdate :one
+SELECT * FROM registered_vaults WHERE organization_id = @organization_id AND id = @id FOR UPDATE;
+
+-- name: UpdateRegisteredVault :exec
+-- Changes a Registered vault, or who it's shared with, but never its vault
+-- URI. A new connection is
+-- one a test has just reached the vault with, using tested_client_id.
+--
+-- connection_changed_at is when the connection changed under the
+-- Organization's lock, not when the transaction began: a rotation that
+-- wrote with the old connection and recorded it while this waited for the
+-- lock did so before, so doesn't verify the new one. It's before the commit,
+-- which RecordRotationSucceeded allows for.
+UPDATE registered_vaults SET
+    version = version + 1,
+    name = @name,
+    shared_with_all_teams = @shared_with_all_teams,
+    connection_changed_at = CASE WHEN entra_tenant_id <> @entra_tenant_id THEN clock_timestamp() ELSE connection_changed_at END,
+    last_tested_at = CASE WHEN entra_tenant_id <> @entra_tenant_id THEN clock_timestamp() ELSE last_tested_at END,
+    last_tested_client_id = CASE WHEN entra_tenant_id <> @entra_tenant_id THEN sqlc.narg(tested_client_id)::uuid ELSE last_tested_client_id END,
+    last_test_problem = CASE WHEN entra_tenant_id <> @entra_tenant_id THEN NULL ELSE last_test_problem END,
+    entra_tenant_id = @entra_tenant_id,
+    updated_at = now()
+WHERE organization_id = @organization_id AND id = @id;
+
+-- name: ShareRegisteredVault :exec
+INSERT INTO registered_vault_teams (registered_vault_id, team_id, organization_id)
+SELECT @registered_vault_id, unnest(@team_ids::uuid[]), @organization_id;
+
+-- name: UnshareRegisteredVault :exec
+DELETE FROM registered_vault_teams
+WHERE organization_id = @organization_id AND registered_vault_id = @registered_vault_id AND team_id = ANY (@team_ids::uuid[]);
+
+-- name: ListTeamsByID :many
+-- Those of some Teams that are the Organization's.
+SELECT id, name FROM teams
+WHERE organization_id = @organization_id AND id = ANY (@ids::uuid[])
+ORDER BY lower(name), id;
+
+-- name: DeleteRegisteredVault :exec
+-- Removes a Registered vault and, by cascade, its sharing. The foreign key
+-- from rotation_bindings refuses it while one is on it.
+DELETE FROM registered_vaults WHERE organization_id = @organization_id AND id = @id;
+
+-- name: RecordRegisteredVaultTest :one
+-- Stores a test with the connection of entra_tenant_id, when it had
+-- client_id, unless the vault's connection, or the Entra connection's client
+-- ID, has changed since.
+UPDATE registered_vaults v SET
+    last_tested_at = clock_timestamp(), last_tested_client_id = @client_id::uuid, last_test_problem = sqlc.narg(problem)::text
+FROM entra_tenants t
+WHERE v.organization_id = @organization_id AND v.id = @id AND v.entra_tenant_id = @entra_tenant_id
+  AND t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id AND t.client_id = @client_id::uuid
+RETURNING v.last_tested_at;
+
+-- name: ListRegisteredVaultsUsingTenant :many
+-- The names of the Registered vaults reached with an Entra tenant's Entra
+-- connection.
+SELECT name FROM registered_vaults
+WHERE organization_id = @organization_id AND entra_tenant_id = @entra_tenant_id
+ORDER BY lower(name), id;

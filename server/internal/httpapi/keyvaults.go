@@ -1,0 +1,245 @@
+package httpapi
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+)
+
+// The Registered vault handlers. Only Organization admins reach them
+// (authorize), and package keyvaults checks so again: they may name a
+// vault's connection.
+
+const keyVaultNotFound = "This Organization has no Registered vault with this ID. Reload the list of Key Vaults."
+
+// ListRegisteredVaults implements GET /api/v1/orgs/{orgSlug}/key-vaults.
+func (s *Server) ListRegisteredVaults(ctx context.Context, _ api.ListRegisteredVaultsRequestObject) (api.ListRegisteredVaultsResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	vaults, err := s.KeyVaults.List(ctx, m)
+	if err != nil {
+		return keyVaultFailure(err)
+	}
+	out := api.RegisteredVaultList{Vaults: make([]api.RegisteredVault, len(vaults))}
+	for i, v := range vaults {
+		out.Vaults[i] = registeredVaultJSON(v)
+	}
+	return api.ListRegisteredVaults200JSONResponse(out), nil
+}
+
+// RegisterKeyVault implements POST /api/v1/orgs/{orgSlug}/key-vaults.
+func (s *Server) RegisterKeyVault(ctx context.Context, req api.RegisterKeyVaultRequestObject) (api.RegisterKeyVaultResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b := req.Body
+	v, err := s.KeyVaults.Register(ctx, m, keyvaults.Registration{
+		Name: b.Name, VaultURI: b.VaultUri, EntraTenantID: b.EntraTenantId, Sharing: sharingFromJSON(b.Sharing),
+	})
+	if err != nil {
+		return keyVaultFailure(err)
+	}
+	return api.RegisterKeyVault201JSONResponse(registeredVaultJSON(v)), nil
+}
+
+// GetRegisteredVault implements GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}.
+func (s *Server) GetRegisteredVault(ctx context.Context, req api.GetRegisteredVaultRequestObject) (api.GetRegisteredVaultResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	d, err := s.KeyVaults.Get(ctx, m, req.VaultId)
+	if err != nil {
+		return keyVaultFailure(err)
+	}
+	out := api.RegisteredVaultDetail{
+		Vault:         registeredVaultJSON(d.Vault),
+		TeamBindings:  make([]api.RegisteredVaultTeamBindings, len(d.TeamBindings)),
+		Bindings:      make([]api.RegisteredVaultBinding, len(d.BindingsAtURI)),
+		BindingsTotal: int(d.Total),
+	}
+	for i, t := range d.TeamBindings {
+		out.TeamBindings[i] = api.RegisteredVaultTeamBindings{TeamId: t.TeamID, TeamName: t.TeamName, Bindings: int(t.Bindings)}
+	}
+	for i, b := range d.BindingsAtURI {
+		out.Bindings[i] = api.RegisteredVaultBinding{
+			Id: b.ID, AppRegistrationId: b.AppRegistrationID, AppRegistrationName: b.AppRegistrationName,
+			EntraTenantId: b.EntraTenantID, EntraTenantName: b.EntraTenantName, TeamId: b.TeamID, TeamName: b.TeamName,
+			KeyVaultSecretName: b.KeyVaultSecretName, State: api.BindingState(b.State), Registered: b.Registered,
+		}
+	}
+	return api.GetRegisteredVault200JSONResponse(out), nil
+}
+
+// UpdateRegisteredVault implements PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}.
+func (s *Server) UpdateRegisteredVault(ctx context.Context, req api.UpdateRegisteredVaultRequestObject) (api.UpdateRegisteredVaultResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b := req.Body
+	u := keyvaults.Update{Version: b.Version, Name: b.Name, EntraTenantID: b.EntraTenantId}
+	if b.Sharing != nil {
+		sharing := sharingFromJSON(*b.Sharing)
+		u.Sharing = &sharing
+	}
+	v, err := s.KeyVaults.Update(ctx, m, req.VaultId, u)
+	if err != nil {
+		return keyVaultFailure(err)
+	}
+	return api.UpdateRegisteredVault200JSONResponse(registeredVaultJSON(v)), nil
+}
+
+// RemoveRegisteredVault implements DELETE /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}.
+func (s *Server) RemoveRegisteredVault(ctx context.Context, req api.RemoveRegisteredVaultRequestObject) (api.RemoveRegisteredVaultResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.KeyVaults.Remove(ctx, m, req.VaultId, req.Params.Confirm); err != nil {
+		return keyVaultFailure(err)
+	}
+	return api.RemoveRegisteredVault204Response{}, nil
+}
+
+// TestRegisteredVault implements POST /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test.
+func (s *Server) TestRegisteredVault(ctx context.Context, req api.TestRegisteredVaultRequestObject) (api.TestRegisteredVaultResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	res, err := s.KeyVaults.Test(ctx, m, req.VaultId)
+	if err != nil {
+		return keyVaultFailure(err)
+	}
+	return api.TestRegisteredVault200JSONResponse(vaultTestJSON(res)), nil
+}
+
+func sharingFromJSON(sh api.SetRegisteredVaultSharing) keyvaults.Sharing {
+	out := keyvaults.Sharing{AllTeams: sh.AllTeams}
+	if sh.TeamIds != nil {
+		out.Teams = *sh.TeamIds
+	}
+	return out
+}
+
+func registeredVaultJSON(v keyvaults.Vault) api.RegisteredVault {
+	out := api.RegisteredVault{
+		Id:       v.ID,
+		Version:  int(v.Version),
+		Name:     v.Name,
+		VaultUri: v.VaultUri,
+		Connection: api.RegisteredVaultConnection{
+			Kind: api.RegisteredVaultConnectionKindEntra, EntraTenantId: v.EntraTenantID, DisplayName: v.EntraTenantName, ClientId: v.ClientID,
+		},
+		Sharing:                  api.RegisteredVaultSharing{AllTeams: v.SharedWithAllTeams, Teams: make([]api.RegisteredVaultTeam, len(v.Teams))},
+		BindingCount:             int(v.Bindings),
+		FailingBindingCount:      int(v.Failing),
+		UnregisteredBindingCount: int(v.Unregistered),
+		LastWrittenAt:            v.LastWrittenAt,
+		CreatedAt:                v.CreatedAt,
+	}
+	for i, t := range v.Teams {
+		out.Sharing.Teams[i] = api.RegisteredVaultTeam{Id: t.ID, Name: t.Name}
+	}
+	if last := v.LastTest(); last != nil {
+		test := vaultTestJSON(*last)
+		out.LastTest = &test
+	}
+	return out
+}
+
+func vaultTestJSON(res keyvaults.TestResult) api.RegisteredVaultTest {
+	out := api.RegisteredVaultTest{Ok: res.OK, Message: res.Message, TestedAt: res.TestedAt}
+	if !res.OK {
+		p := api.RegisteredVaultProblem(res.Problem)
+		out.Problem = &p
+	}
+	return out
+}
+
+// keyVaultFailure turns an error from package keyvaults into its error
+// response.
+func keyVaultFailure(err error) (apiError, error) {
+	if check, ok := errors.AsType[*keyvaults.CheckError](err); ok {
+		if check.Problem == keyvaults.ProblemClientSecretUnreadable {
+			return apiError{status: http.StatusBadGateway, code: "key_vault_connection",
+				message: "Lookout couldn't check the vault before saving. " + check.Advice}, nil
+		}
+		return vaultCheckFailed(check.Problem, check.Advice), nil
+	}
+	if inUse, ok := errors.AsType[*keyvaults.InUseError](err); ok {
+		return apiError{status: http.StatusConflict, code: "key_vault_in_use", message: vaultInUseMessage(inUse.Teams)}, nil
+	}
+	if limited, ok := errors.AsType[*keyvaults.RateLimitedError](err); ok {
+		wait := int(limited.RetryAfter.Seconds()) + 1
+		return apiError{status: http.StatusTooManyRequests, code: "rate_limited",
+			message: fmt.Sprintf("Test vault runs at most once every %d seconds per vault. Try again in %d seconds.",
+				int(keyvaults.TestInterval.Seconds()), wait),
+			retryAfter: wait}, nil
+	}
+	if errors.Is(err, keyvaults.ErrVaultNotAllowed) {
+		return apiError{status: http.StatusBadRequest, code: "invalid_vault_uri", message: "Lookout no longer allows this vault URI. " +
+			"Ask whoever runs Lookout to check " + config.EnvKeyVaultSuffixes + ", or register the vault under another URI."}, nil
+	}
+	if errors.Is(err, keyvaults.ErrInvalidVaultURI) {
+		return invalidVaultURI(err), nil
+	}
+	for _, k := range []struct {
+		err     error
+		status  int
+		code    string
+		message string
+	}{
+		{keyvaults.ErrInvalidName, http.StatusBadRequest, "invalid_key_vault_name", fmt.Sprintf("Give the Registered vault a name of 1 to %d characters.", keyvaults.MaxNameLength)},
+		{keyvaults.ErrNameTaken, http.StatusConflict, "key_vault_name_taken", "Another Registered vault in this Organization already has this name, ignoring case. Choose a different one."},
+		{keyvaults.ErrRegistered, http.StatusConflict, "key_vault_registered", "This vault is already registered to this Organization. Edit it in the list of Key Vaults instead."},
+		{keyvaults.ErrConnectionNotFound, http.StatusNotFound, "connection_not_found", "This Organization has no Entra tenant with this ID, so Lookout can't use its Entra connection. Reload the page and choose another connection."},
+		{keyvaults.ErrInvalidSharing, http.StatusBadRequest, "invalid_sharing", "Share the vault with All Teams or with Selected Teams, not both: leave out teamIds with allTeams."},
+		{keyvaults.ErrChanged, http.StatusConflict, "key_vault_changed", "Another Organization admin changed this vault since you opened it. Reload it, check it, and make your change again."},
+		{keyvaults.ErrConnectionChanged, http.StatusConflict, "key_vault_changed", "The connection changed while Lookout was checking the vault with it, so nothing was saved. Reload, check it, and try again."},
+		{keyvaults.ErrConfirmationMismatch, http.StatusBadRequest, "confirmation_mismatch", "To remove the Registered vault, type its name exactly as shown."},
+		{tenancy.ErrTeamNotFound, http.StatusNotFound, "team_not_found", "This Organization doesn't have every Team you chose. One may have been deleted: reload the page and choose again."},
+	} {
+		if errors.Is(err, k.err) {
+			return apiError{status: k.status, code: k.code, message: k.message}, nil
+		}
+	}
+	return failure(err, keyVaultNotFound)
+}
+
+// vaultInUseMessage refuses to remove a vault that these Teams have
+// Rotation bindings on.
+func vaultInUseMessage(teams []keyvaults.TeamBindings) string {
+	const next = "Delete them, or move them to another vault, then remove this one."
+	if len(teams) == 0 {
+		return "Rotation bindings write to this vault. " + next
+	}
+	var total int64
+	counts := make([]string, len(teams))
+	for i, t := range teams {
+		total += t.Bindings
+		counts[i] = fmt.Sprintf("%s %d", t.TeamName, t.Bindings)
+	}
+	if total == 1 {
+		return fmt.Sprintf("1 Rotation binding writes to this vault, the %s Team's. Delete it, or move it to another vault, then remove this one.", teams[0].TeamName)
+	}
+	return fmt.Sprintf("%d Rotation bindings write to this vault: %s. %s", total, strings.Join(counts, ", "), next)
+}
+
+func (e apiError) VisitListRegisteredVaultsResponse(w http.ResponseWriter) error  { return e.visit(w) }
+func (e apiError) VisitRegisterKeyVaultResponse(w http.ResponseWriter) error      { return e.visit(w) }
+func (e apiError) VisitGetRegisteredVaultResponse(w http.ResponseWriter) error    { return e.visit(w) }
+func (e apiError) VisitUpdateRegisteredVaultResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e apiError) VisitRemoveRegisteredVaultResponse(w http.ResponseWriter) error { return e.visit(w) }
+func (e apiError) VisitTestRegisteredVaultResponse(w http.ResponseWriter) error   { return e.visit(w) }

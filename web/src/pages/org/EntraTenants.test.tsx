@@ -287,6 +287,27 @@ describe("Entra tenants", () => {
     expect(screen.queryByText(/admin-consent/)).not.toBeInTheDocument();
   });
 
+  it("says which Registered vaults keep an Entra tenant, and links to them", async () => {
+    const message = "The Registered vault Payments production uses this Entra tenant's connection.";
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.entraTenants({ entraTenants: [synced] }),
+      handlers.removeEntraTenantFails("connection_in_use", message),
+    );
+    renderApp("/o/contoso/entra-tenants");
+    await userEvent.click(await screen.findByRole("button", { name: "Remove Contoso production" }));
+    const dialog = screen.getByRole("dialog");
+    await userEvent.type(within(dialog).getByLabelText(/to confirm/), "Contoso production");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove Entra tenant" }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert).toHaveTextContent(message);
+    expect(within(alert).getByRole("link", { name: "Open Key Vaults" })).toHaveAttribute(
+      "href",
+      "/o/contoso/key-vaults",
+    );
+  });
+
   it("shows the tab to Organization admins only", async () => {
     server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(fabrikam));
     renderApp("/o/fabrikam");

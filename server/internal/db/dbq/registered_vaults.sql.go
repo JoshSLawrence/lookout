@@ -7,13 +7,104 @@ package dbq
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
 
+const countRegisteredVaultBindingsByTeam = `-- name: CountRegisteredVaultBindingsByTeam :many
+SELECT t.id, t.name, count(*)::bigint AS bindings
+FROM rotation_bindings b
+JOIN claims c ON c.app_registration_id = b.app_registration_id
+JOIN teams t ON t.id = c.team_id
+WHERE b.organization_id = $1 AND b.registered_vault_id = $2::uuid
+GROUP BY t.id, t.name
+ORDER BY count(*) DESC, lower(t.name), t.id
+`
+
+type CountRegisteredVaultBindingsByTeamParams struct {
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+}
+
+type CountRegisteredVaultBindingsByTeamRow struct {
+	ID       uuid.UUID
+	Name     string
+	Bindings int64
+}
+
+// The Rotation bindings on a Registered vault, counted per Team, most
+// first. A binding's app registration is always claimed.
+func (q *Queries) CountRegisteredVaultBindingsByTeam(ctx context.Context, arg CountRegisteredVaultBindingsByTeamParams) ([]CountRegisteredVaultBindingsByTeamRow, error) {
+	rows, err := q.db.Query(ctx, countRegisteredVaultBindingsByTeam, arg.OrganizationID, arg.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountRegisteredVaultBindingsByTeamRow
+	for rows.Next() {
+		var i CountRegisteredVaultBindingsByTeamRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.Bindings); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteRegisteredVault = `-- name: DeleteRegisteredVault :exec
+DELETE FROM registered_vaults WHERE organization_id = $1 AND id = $2
+`
+
+type DeleteRegisteredVaultParams struct {
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+}
+
+// Removes a Registered vault and, by cascade, its sharing. The foreign key
+// from rotation_bindings refuses it while one is on it.
+func (q *Queries) DeleteRegisteredVault(ctx context.Context, arg DeleteRegisteredVaultParams) error {
+	_, err := q.db.Exec(ctx, deleteRegisteredVault, arg.OrganizationID, arg.ID)
+	return err
+}
+
+const getRegisteredVault = `-- name: GetRegisteredVault :one
+SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem FROM registered_vaults WHERE organization_id = $1 AND id = $2
+`
+
+type GetRegisteredVaultParams struct {
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+}
+
+func (q *Queries) GetRegisteredVault(ctx context.Context, arg GetRegisteredVaultParams) (RegisteredVault, error) {
+	row := q.db.QueryRow(ctx, getRegisteredVault, arg.OrganizationID, arg.ID)
+	var i RegisteredVault
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.Name,
+		&i.VaultUri,
+		&i.EntraTenantID,
+		&i.SharedWithAllTeams,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Version,
+		&i.ConnectionChangedAt,
+		&i.LastTestedAt,
+		&i.LastTestedClientID,
+		&i.LastTestProblem,
+	)
+	return i, err
+}
+
 const getRegisteredVaultConnection = `-- name: GetRegisteredVaultConnection :one
 
-SELECT v.name, t.tenant_id, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext
+SELECT v.name, t.tenant_id, t.display_name, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext
 FROM registered_vaults v
 JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
 WHERE v.organization_id = $1 AND v.id = $2
@@ -27,12 +118,15 @@ type GetRegisteredVaultConnectionParams struct {
 type GetRegisteredVaultConnectionRow struct {
 	Name                   string
 	TenantID               uuid.UUID
+	DisplayName            string
 	ClientID               uuid.UUID
 	ClientSecretKeyVersion int32
 	ClientSecretCiphertext []byte
 }
 
-// Registered vaults (GLOSSARY.md, ADR-0013).
+// Registered vaults (GLOSSARY.md, ADR-0013). Every query takes the
+// Organization's ID. Package keyvaults changes them under the
+// Organization's lock (tenancy.LockAsAdmin).
 // A Registered vault's name, and the Entra connection it's reached with.
 func (q *Queries) GetRegisteredVaultConnection(ctx context.Context, arg GetRegisteredVaultConnectionParams) (GetRegisteredVaultConnectionRow, error) {
 	row := q.db.QueryRow(ctx, getRegisteredVaultConnection, arg.OrganizationID, arg.ID)
@@ -40,9 +134,531 @@ func (q *Queries) GetRegisteredVaultConnection(ctx context.Context, arg GetRegis
 	err := row.Scan(
 		&i.Name,
 		&i.TenantID,
+		&i.DisplayName,
 		&i.ClientID,
 		&i.ClientSecretKeyVersion,
 		&i.ClientSecretCiphertext,
 	)
 	return i, err
+}
+
+const getRegisteredVaultForUpdate = `-- name: GetRegisteredVaultForUpdate :one
+SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem FROM registered_vaults WHERE organization_id = $1 AND id = $2 FOR UPDATE
+`
+
+type GetRegisteredVaultForUpdateParams struct {
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+}
+
+func (q *Queries) GetRegisteredVaultForUpdate(ctx context.Context, arg GetRegisteredVaultForUpdateParams) (RegisteredVault, error) {
+	row := q.db.QueryRow(ctx, getRegisteredVaultForUpdate, arg.OrganizationID, arg.ID)
+	var i RegisteredVault
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.Name,
+		&i.VaultUri,
+		&i.EntraTenantID,
+		&i.SharedWithAllTeams,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Version,
+		&i.ConnectionChangedAt,
+		&i.LastTestedAt,
+		&i.LastTestedClientID,
+		&i.LastTestProblem,
+	)
+	return i, err
+}
+
+const insertRegisteredVault = `-- name: InsertRegisteredVault :one
+INSERT INTO registered_vaults (
+    organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, last_tested_at, last_tested_client_id
+) VALUES (
+    $1, $2, $3, $4, $5, $6, clock_timestamp(), $7::uuid
+)
+RETURNING id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem
+`
+
+type InsertRegisteredVaultParams struct {
+	OrganizationID     uuid.UUID
+	Name               string
+	VaultUri           string
+	EntraTenantID      uuid.UUID
+	SharedWithAllTeams bool
+	CreatedBy          *uuid.UUID
+	TestedClientID     uuid.UUID
+}
+
+// Registers a vault that a test has just reached.
+func (q *Queries) InsertRegisteredVault(ctx context.Context, arg InsertRegisteredVaultParams) (RegisteredVault, error) {
+	row := q.db.QueryRow(ctx, insertRegisteredVault,
+		arg.OrganizationID,
+		arg.Name,
+		arg.VaultUri,
+		arg.EntraTenantID,
+		arg.SharedWithAllTeams,
+		arg.CreatedBy,
+		arg.TestedClientID,
+	)
+	var i RegisteredVault
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.Name,
+		&i.VaultUri,
+		&i.EntraTenantID,
+		&i.SharedWithAllTeams,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.Version,
+		&i.ConnectionChangedAt,
+		&i.LastTestedAt,
+		&i.LastTestedClientID,
+		&i.LastTestProblem,
+	)
+	return i, err
+}
+
+const listBindingsAtVaultURI = `-- name: ListBindingsAtVaultURI :many
+SELECT b.id, b.app_registration_id, a.display_name AS app_registration_name,
+    e.tenant_id AS entra_tenant_id, e.display_name AS entra_tenant_name,
+    t.id AS team_id, t.name AS team_name, b.key_vault_secret_name, b.state,
+    (b.registered_vault_id IS NOT NULL)::boolean AS registered,
+    count(*) OVER ()::bigint AS total
+FROM rotation_bindings b
+JOIN app_registrations a ON a.id = b.app_registration_id
+JOIN entra_tenants e ON e.tenant_id = a.entra_tenant_id
+LEFT JOIN claims c ON c.app_registration_id = b.app_registration_id
+LEFT JOIN teams t ON t.id = c.team_id
+WHERE b.organization_id = $1 AND b.vault_uri = $2
+ORDER BY b.registered_vault_id IS NOT NULL, b.state NOT IN ('failing', 'broken'),
+    lower(a.display_name), b.key_vault_secret_name, b.id
+LIMIT $3
+`
+
+type ListBindingsAtVaultURIParams struct {
+	OrganizationID uuid.UUID
+	VaultUri       string
+	PageSize       int32
+}
+
+type ListBindingsAtVaultURIRow struct {
+	ID                  uuid.UUID
+	AppRegistrationID   uuid.UUID
+	AppRegistrationName string
+	EntraTenantID       uuid.UUID
+	EntraTenantName     string
+	TeamID              *uuid.UUID
+	TeamName            *string
+	KeyVaultSecretName  string
+	State               string
+	Registered          bool
+	Total               int64
+}
+
+// The Rotation bindings that write to a vault URI: those not on a
+// Registered vault first, then failing and broken ones, then by app
+// registration. total counts every one, before the limit.
+func (q *Queries) ListBindingsAtVaultURI(ctx context.Context, arg ListBindingsAtVaultURIParams) ([]ListBindingsAtVaultURIRow, error) {
+	rows, err := q.db.Query(ctx, listBindingsAtVaultURI, arg.OrganizationID, arg.VaultUri, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBindingsAtVaultURIRow
+	for rows.Next() {
+		var i ListBindingsAtVaultURIRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AppRegistrationID,
+			&i.AppRegistrationName,
+			&i.EntraTenantID,
+			&i.EntraTenantName,
+			&i.TeamID,
+			&i.TeamName,
+			&i.KeyVaultSecretName,
+			&i.State,
+			&i.Registered,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRegisteredVaultConnectionChanges = `-- name: ListRegisteredVaultConnectionChanges :many
+SELECT id, connection_changed_at
+FROM registered_vaults
+WHERE organization_id = $1 AND id = ANY ($2::uuid[]) AND connection_changed_at IS NOT NULL
+`
+
+type ListRegisteredVaultConnectionChangesParams struct {
+	OrganizationID uuid.UUID
+	Ids            []uuid.UUID
+}
+
+type ListRegisteredVaultConnectionChangesRow struct {
+	ID                  uuid.UUID
+	ConnectionChangedAt *time.Time
+}
+
+// When each of some Registered vaults' connections last changed, for those
+// whose has.
+func (q *Queries) ListRegisteredVaultConnectionChanges(ctx context.Context, arg ListRegisteredVaultConnectionChangesParams) ([]ListRegisteredVaultConnectionChangesRow, error) {
+	rows, err := q.db.Query(ctx, listRegisteredVaultConnectionChanges, arg.OrganizationID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRegisteredVaultConnectionChangesRow
+	for rows.Next() {
+		var i ListRegisteredVaultConnectionChangesRow
+		if err := rows.Scan(&i.ID, &i.ConnectionChangedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRegisteredVaultTeams = `-- name: ListRegisteredVaultTeams :many
+SELECT s.registered_vault_id, t.id, t.name
+FROM registered_vault_teams s
+JOIN teams t ON t.organization_id = s.organization_id AND t.id = s.team_id
+WHERE s.organization_id = $1 AND s.registered_vault_id = ANY ($2::uuid[])
+ORDER BY lower(t.name), t.id
+`
+
+type ListRegisteredVaultTeamsParams struct {
+	OrganizationID uuid.UUID
+	Ids            []uuid.UUID
+}
+
+type ListRegisteredVaultTeamsRow struct {
+	RegisteredVaultID uuid.UUID
+	ID                uuid.UUID
+	Name              string
+}
+
+// The Teams some Registered vaults are each shared with, or, for one shared
+// with all Teams, only those last selected, by name.
+func (q *Queries) ListRegisteredVaultTeams(ctx context.Context, arg ListRegisteredVaultTeamsParams) ([]ListRegisteredVaultTeamsRow, error) {
+	rows, err := q.db.Query(ctx, listRegisteredVaultTeams, arg.OrganizationID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRegisteredVaultTeamsRow
+	for rows.Next() {
+		var i ListRegisteredVaultTeamsRow
+		if err := rows.Scan(&i.RegisteredVaultID, &i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRegisteredVaults = `-- name: ListRegisteredVaults :many
+SELECT v.id, v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.shared_with_all_teams, v.created_by, v.created_at, v.updated_at, v.version, v.connection_changed_at, v.last_tested_at, v.last_tested_client_id, v.last_test_problem, t.display_name AS entra_tenant_name, t.client_id,
+    n.bindings, n.failing, n.unregistered, w.last_written_at
+FROM registered_vaults v
+JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
+CROSS JOIN LATERAL (
+    SELECT count(*) FILTER (WHERE b.registered_vault_id = v.id)::bigint AS bindings,
+        count(*) FILTER (WHERE b.registered_vault_id = v.id AND b.state = 'failing')::bigint AS failing,
+        count(*) FILTER (WHERE b.registered_vault_id IS NULL)::bigint AS unregistered
+    FROM rotation_bindings b
+    WHERE b.organization_id = v.organization_id AND b.vault_uri = v.vault_uri
+) n
+LEFT JOIN LATERAL (
+    SELECT b.last_rotated_at AS last_written_at
+    FROM rotation_bindings b
+    WHERE b.registered_vault_id = v.id AND b.vault_verified_at IS NOT NULL AND b.last_rotated_at IS NOT NULL
+    ORDER BY b.last_rotated_at DESC
+    LIMIT 1
+) w ON true
+WHERE v.organization_id = $1
+  AND ($2::uuid IS NULL OR v.id = $2::uuid)
+ORDER BY lower(v.name), v.id
+`
+
+type ListRegisteredVaultsParams struct {
+	OrganizationID uuid.UUID
+	ID             *uuid.UUID
+}
+
+type ListRegisteredVaultsRow struct {
+	RegisteredVault RegisteredVault
+	EntraTenantName string
+	ClientID        uuid.UUID
+	Bindings        int64
+	Failing         int64
+	Unregistered    int64
+	LastWrittenAt   *time.Time
+}
+
+// The Organization's Registered vaults, or only the one with this id, with
+// each one's connection, and the Rotation bindings at its vault URI,
+// counted: those on it, and those that reach it as an unregistered vault.
+// last_written_at is the last write by a binding on it; one moved there
+// that hasn't written since (vault_verified_at is NULL) wrote elsewhere.
+func (q *Queries) ListRegisteredVaults(ctx context.Context, arg ListRegisteredVaultsParams) ([]ListRegisteredVaultsRow, error) {
+	rows, err := q.db.Query(ctx, listRegisteredVaults, arg.OrganizationID, arg.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRegisteredVaultsRow
+	for rows.Next() {
+		var i ListRegisteredVaultsRow
+		if err := rows.Scan(
+			&i.RegisteredVault.ID,
+			&i.RegisteredVault.OrganizationID,
+			&i.RegisteredVault.Name,
+			&i.RegisteredVault.VaultUri,
+			&i.RegisteredVault.EntraTenantID,
+			&i.RegisteredVault.SharedWithAllTeams,
+			&i.RegisteredVault.CreatedBy,
+			&i.RegisteredVault.CreatedAt,
+			&i.RegisteredVault.UpdatedAt,
+			&i.RegisteredVault.Version,
+			&i.RegisteredVault.ConnectionChangedAt,
+			&i.RegisteredVault.LastTestedAt,
+			&i.RegisteredVault.LastTestedClientID,
+			&i.RegisteredVault.LastTestProblem,
+			&i.EntraTenantName,
+			&i.ClientID,
+			&i.Bindings,
+			&i.Failing,
+			&i.Unregistered,
+			&i.LastWrittenAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRegisteredVaultsUsingTenant = `-- name: ListRegisteredVaultsUsingTenant :many
+SELECT name FROM registered_vaults
+WHERE organization_id = $1 AND entra_tenant_id = $2
+ORDER BY lower(name), id
+`
+
+type ListRegisteredVaultsUsingTenantParams struct {
+	OrganizationID uuid.UUID
+	EntraTenantID  uuid.UUID
+}
+
+// The names of the Registered vaults reached with an Entra tenant's Entra
+// connection.
+func (q *Queries) ListRegisteredVaultsUsingTenant(ctx context.Context, arg ListRegisteredVaultsUsingTenantParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, listRegisteredVaultsUsingTenant, arg.OrganizationID, arg.EntraTenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTeamsByID = `-- name: ListTeamsByID :many
+SELECT id, name FROM teams
+WHERE organization_id = $1 AND id = ANY ($2::uuid[])
+ORDER BY lower(name), id
+`
+
+type ListTeamsByIDParams struct {
+	OrganizationID uuid.UUID
+	Ids            []uuid.UUID
+}
+
+type ListTeamsByIDRow struct {
+	ID   uuid.UUID
+	Name string
+}
+
+// Those of some Teams that are the Organization's.
+func (q *Queries) ListTeamsByID(ctx context.Context, arg ListTeamsByIDParams) ([]ListTeamsByIDRow, error) {
+	rows, err := q.db.Query(ctx, listTeamsByID, arg.OrganizationID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTeamsByIDRow
+	for rows.Next() {
+		var i ListTeamsByIDRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const recordRegisteredVaultTest = `-- name: RecordRegisteredVaultTest :one
+UPDATE registered_vaults v SET
+    last_tested_at = clock_timestamp(), last_tested_client_id = $1::uuid, last_test_problem = $2::text
+FROM entra_tenants t
+WHERE v.organization_id = $3 AND v.id = $4 AND v.entra_tenant_id = $5
+  AND t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id AND t.client_id = $1::uuid
+RETURNING v.last_tested_at
+`
+
+type RecordRegisteredVaultTestParams struct {
+	ClientID       uuid.UUID
+	Problem        *string
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+	EntraTenantID  uuid.UUID
+}
+
+// Stores a test with the connection of entra_tenant_id, when it had
+// client_id, unless the vault's connection, or the Entra connection's client
+// ID, has changed since.
+func (q *Queries) RecordRegisteredVaultTest(ctx context.Context, arg RecordRegisteredVaultTestParams) (*time.Time, error) {
+	row := q.db.QueryRow(ctx, recordRegisteredVaultTest,
+		arg.ClientID,
+		arg.Problem,
+		arg.OrganizationID,
+		arg.ID,
+		arg.EntraTenantID,
+	)
+	var last_tested_at *time.Time
+	err := row.Scan(&last_tested_at)
+	return last_tested_at, err
+}
+
+const registeredVaultTaken = `-- name: RegisteredVaultTaken :one
+SELECT EXISTS (SELECT 1 FROM registered_vaults v WHERE v.organization_id = $1 AND v.vault_uri = $2)::boolean AS uri_taken,
+    EXISTS (SELECT 1 FROM registered_vaults v WHERE v.organization_id = $1 AND lower(v.name) = lower($3))::boolean AS name_taken
+`
+
+type RegisteredVaultTakenParams struct {
+	OrganizationID uuid.UUID
+	VaultUri       string
+	Name           string
+}
+
+type RegisteredVaultTakenRow struct {
+	UriTaken  bool
+	NameTaken bool
+}
+
+// Whether the Organization has a Registered vault with this vault URI, and
+// one with this name, ignoring case.
+func (q *Queries) RegisteredVaultTaken(ctx context.Context, arg RegisteredVaultTakenParams) (RegisteredVaultTakenRow, error) {
+	row := q.db.QueryRow(ctx, registeredVaultTaken, arg.OrganizationID, arg.VaultUri, arg.Name)
+	var i RegisteredVaultTakenRow
+	err := row.Scan(&i.UriTaken, &i.NameTaken)
+	return i, err
+}
+
+const shareRegisteredVault = `-- name: ShareRegisteredVault :exec
+INSERT INTO registered_vault_teams (registered_vault_id, team_id, organization_id)
+SELECT $1, unnest($2::uuid[]), $3
+`
+
+type ShareRegisteredVaultParams struct {
+	RegisteredVaultID uuid.UUID
+	TeamIds           []uuid.UUID
+	OrganizationID    uuid.UUID
+}
+
+func (q *Queries) ShareRegisteredVault(ctx context.Context, arg ShareRegisteredVaultParams) error {
+	_, err := q.db.Exec(ctx, shareRegisteredVault, arg.RegisteredVaultID, arg.TeamIds, arg.OrganizationID)
+	return err
+}
+
+const unshareRegisteredVault = `-- name: UnshareRegisteredVault :exec
+DELETE FROM registered_vault_teams
+WHERE organization_id = $1 AND registered_vault_id = $2 AND team_id = ANY ($3::uuid[])
+`
+
+type UnshareRegisteredVaultParams struct {
+	OrganizationID    uuid.UUID
+	RegisteredVaultID uuid.UUID
+	TeamIds           []uuid.UUID
+}
+
+func (q *Queries) UnshareRegisteredVault(ctx context.Context, arg UnshareRegisteredVaultParams) error {
+	_, err := q.db.Exec(ctx, unshareRegisteredVault, arg.OrganizationID, arg.RegisteredVaultID, arg.TeamIds)
+	return err
+}
+
+const updateRegisteredVault = `-- name: UpdateRegisteredVault :exec
+UPDATE registered_vaults SET
+    version = version + 1,
+    name = $1,
+    shared_with_all_teams = $2,
+    connection_changed_at = CASE WHEN entra_tenant_id <> $3 THEN clock_timestamp() ELSE connection_changed_at END,
+    last_tested_at = CASE WHEN entra_tenant_id <> $3 THEN clock_timestamp() ELSE last_tested_at END,
+    last_tested_client_id = CASE WHEN entra_tenant_id <> $3 THEN $4::uuid ELSE last_tested_client_id END,
+    last_test_problem = CASE WHEN entra_tenant_id <> $3 THEN NULL ELSE last_test_problem END,
+    entra_tenant_id = $3,
+    updated_at = now()
+WHERE organization_id = $5 AND id = $6
+`
+
+type UpdateRegisteredVaultParams struct {
+	Name               string
+	SharedWithAllTeams bool
+	EntraTenantID      uuid.UUID
+	TestedClientID     *uuid.UUID
+	OrganizationID     uuid.UUID
+	ID                 uuid.UUID
+}
+
+// Changes a Registered vault, or who it's shared with, but never its vault
+// URI. A new connection is
+// one a test has just reached the vault with, using tested_client_id.
+//
+// connection_changed_at is when the connection changed under the
+// Organization's lock, not when the transaction began: a rotation that
+// wrote with the old connection and recorded it while this waited for the
+// lock did so before, so doesn't verify the new one. It's before the commit,
+// which RecordRotationSucceeded allows for.
+func (q *Queries) UpdateRegisteredVault(ctx context.Context, arg UpdateRegisteredVaultParams) error {
+	_, err := q.db.Exec(ctx, updateRegisteredVault,
+		arg.Name,
+		arg.SharedWithAllTeams,
+		arg.EntraTenantID,
+		arg.TestedClientID,
+		arg.OrganizationID,
+		arg.ID,
+	)
+	return err
 }

@@ -35,6 +35,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keycheck"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
@@ -210,6 +211,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Notes:           notes.New(pool, log),
 		Claims:          claimsSvc,
 		Bindings:        bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log),
+		KeyVaults:       keyvaults.New(pool, cfg.MasterKey, set.Azure.KeyVault, cfg.KeyVaultSuffixes, log),
 		SelfRotation:    selfrotation.New(pool),
 		Digests:         digest.New(pool, recorder, cfg.PublicBaseURL, log),
 		Subscriptions:   subscriptions.New(pool, entraTenants),
@@ -313,6 +315,10 @@ func readiness(pool *pgxpool.Pool) ops.ReadyFunc {
 	return func(ctx context.Context) error { return db.Ping(ctx, pool) }
 }
 
+// writeTimeout is how long the server may take to answer a request, from
+// the end of its header. It's longer than azure.RequestTimeout.
+const writeTimeout = 30 * time.Second
+
 // serve runs an HTTP server on addr until ctx is cancelled, then shuts it
 // down gracefully.
 func serve(ctx context.Context, addr string, h http.Handler, log *slog.Logger) error {
@@ -321,7 +327,7 @@ func serve(ctx context.Context, addr string, h http.Handler, log *slog.Logger) e
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      writeTimeout,
 		IdleTimeout:       2 * time.Minute,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}

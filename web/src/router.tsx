@@ -18,6 +18,7 @@ import {
   AppRegistrationCrumb,
   MemberCrumb,
   OrganizationCrumb,
+  RegisteredVaultCrumb,
   TeamCrumb,
 } from "./components/Breadcrumbs";
 import { AccountPage } from "./pages/AccountPage";
@@ -30,6 +31,7 @@ import { validateMasterListSearch, type MasterListSearch } from "./pages/org/mas
 import { DefaultsPage } from "./pages/org/DefaultsPage";
 import { EmailLayout } from "./pages/org/EmailLayout";
 import { ExtraAddressesPage } from "./pages/org/ExtraAddressesPage";
+import { KeyVaultsPage } from "./pages/org/KeyVaultsPage";
 import { MailConnectionPage } from "./pages/org/MailConnectionPage";
 import { MemberPage } from "./pages/org/MemberPage";
 import { MembersPage } from "./pages/org/MembersPage";
@@ -37,6 +39,7 @@ import { validateMembersSearch, type MembersSearch } from "./pages/org/membersSe
 import { OrgAuditPage } from "./pages/org/OrgAuditPage";
 import { OrgHomePage } from "./pages/org/OrgHomePage";
 import { NotificationsPage } from "./pages/org/NotificationsPage";
+import { RegisteredVaultPage } from "./pages/org/RegisteredVaultPage";
 import { RequestsPage } from "./pages/org/RequestsPage";
 import { OrgLayout } from "./pages/org/OrgLayout";
 import { TeamPage } from "./pages/org/TeamPage";
@@ -240,6 +243,22 @@ const entraTenantsRoute = createRoute({
   component: EntraTenantsPage,
 });
 
+// The Registered vaults and their connections, for Organization admins
+// (ADR-0013).
+const keyVaultsRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/key-vaults",
+  staticData: { crumb: "Key Vaults" },
+  component: KeyVaultsPage,
+});
+
+const registeredVaultRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/key-vaults/$vaultId",
+  staticData: { crumb: RegisteredVaultCrumb, crumbParent: keyVaultsRoute },
+  component: RegisteredVaultPage,
+});
+
 const defaultsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/defaults",
@@ -420,6 +439,8 @@ export const routeTree = rootRoute.addChildren([
       teamRoute,
       invitationsRoute,
       entraTenantsRoute,
+      keyVaultsRoute,
+      registeredVaultRoute,
       defaultsRoute,
       emailRoute.addChildren([mailConnectionRoute, deliveriesRoute, extraAddressesRoute]),
       oldMailConnectionRoute,

@@ -1,8 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { Building2, Copy, Pencil, Plus, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 
-import type { ConnectionTest, EntraTenant, SignInApproval, WriteMode } from "../../api/client";
+import {
+  ApiError,
+  type ConnectionTest,
+  type EntraTenant,
+  type SignInApproval,
+  type WriteMode,
+} from "../../api/client";
 import {
   entraTenantsQuery,
   orgQuery,
@@ -742,8 +749,28 @@ function RemoveDialog({ orgSlug, tenant }: { orgSlug: string; tenant: EntraTenan
             }}
           />
         </Field>
-        <ErrorAlert error={remove.error} />
+        <RemoveError orgSlug={orgSlug} error={remove.error} />
       </div>
     </Dialog>
+  );
+}
+
+/**
+ * Why an Entra tenant couldn't be removed. Registered vaults that use its
+ * Entra connection come first, so it links to them.
+ */
+function RemoveError({ orgSlug, error }: { orgSlug: string; error: Error | null }) {
+  if (!(error instanceof ApiError) || error.code !== "connection_in_use") {
+    return <ErrorAlert error={error} />;
+  }
+  return (
+    <Callout tone="danger" title="Registered vaults use its Entra connection">
+      <p>{error.message}</p>
+      <p className="mt-1.5">
+        <Link to="/o/$orgSlug/key-vaults" params={{ orgSlug }} className={linkStyles}>
+          Open Key Vaults
+        </Link>
+      </p>
+    </Callout>
   );
 }

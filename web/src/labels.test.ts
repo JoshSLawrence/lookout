@@ -432,3 +432,61 @@ describe("rotation refusals", () => {
     );
   });
 });
+
+describe("Registered vault labels", () => {
+  const entry = (action: string, details: Record<string, unknown>) =>
+    ({ action, details }) as AuditEntry;
+  const vault = {
+    name: "Payments production",
+    vaultUri: "https://kv-contoso-pay.vault.azure.net/",
+  };
+
+  it("names the audit group and every action", () => {
+    expect(auditGroupLabel("key_vaults")).toBe("Key Vaults");
+    for (const action of [
+      "registered",
+      "updated",
+      "connection_changed",
+      "shared",
+      "unshared",
+      "removed",
+    ]) {
+      expect(auditActionLabel(`key_vault.${action}`)).not.toContain("key_vault");
+      expect(describeAuditEntry(entry(`key_vault.${action}`, vault))).not.toContain("key_vault");
+    }
+  });
+
+  it("describes each entry", () => {
+    expect(
+      describeAuditEntry(
+        entry("key_vault.registered", { ...vault, connection: "Contoso workforce" }),
+      ),
+    ).toBe(
+      "Registered the vault Payments production (https://kv-contoso-pay.vault.azure.net/), reached with Contoso workforce’s Entra connection",
+    );
+    expect(
+      describeAuditEntry(
+        entry("key_vault.updated", {
+          ...vault,
+          changes: { name: { from: "Payments", to: "Payments production" } },
+        }),
+      ),
+    ).toBe("Renamed the Registered vault Payments to Payments production");
+    expect(
+      describeAuditEntry(
+        entry("key_vault.connection_changed", {
+          ...vault,
+          changes: { connection: { from: "Contoso workforce", to: "Contoso B2C" } },
+        }),
+      ),
+    ).toBe(
+      "Changed how Lookout reaches the Registered vault Payments production, from Contoso workforce’s Entra connection to Contoso B2C’s",
+    );
+    expect(describeAuditEntry(entry("key_vault.shared", { ...vault, team: "Payments" }))).toBe(
+      "Shared the Registered vault Payments production with Payments",
+    );
+    expect(describeAuditEntry(entry("key_vault.unshared", { ...vault, allTeams: true }))).toBe(
+      "Stopped sharing the Registered vault Payments production with All Teams",
+    );
+  });
+});

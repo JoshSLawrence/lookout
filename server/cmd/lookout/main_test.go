@@ -13,13 +13,32 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keycheck"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
+
+// A call to Azure that times out must leave time to say so: past the write
+// timeout, the client gets no answer at all.
+func TestRequestsOutliveAzure(t *testing.T) {
+	const spare = 5 * time.Second
+	for name, timeout := range map[string]time.Duration{
+		"azure.RequestTimeout":   azure.RequestTimeout,
+		"entra.TestTimeout":      entra.TestTimeout,
+		"entra.RefreshTimeout":   entra.RefreshTimeout,
+		"bindings.CheckTimeout":  bindings.New(nil, nil, nil, nil, nil, nil).CheckTimeout,
+		"keyvaults.CheckTimeout": keyvaults.New(nil, nil, nil, nil, nil).CheckTimeout,
+	} {
+		if timeout <= 0 || timeout+spare > writeTimeout {
+			t.Errorf("%s is %s: make it at least %s shorter than the write timeout, %s", name, timeout, spare, writeTimeout)
+		}
+	}
+}
 
 func TestRunUsage(t *testing.T) {
 	noEnv := func(string) string { return "" }
