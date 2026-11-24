@@ -362,26 +362,18 @@ func isExtraAddress(r Recipient) bool {
 // the order of the paths, can leave a Team member only their own
 // Subscription. So it reads the paths of people with an Account before
 // Opt-outs (resolved), and extra addresses as they're emailed (reached): one
-// that gets nothing of the Team's isn't told by another path either.
+// that gets nothing of the Team's isn't told by another path either. Every
+// path of an Account's has the same address: its email, or else its UPN.
 func mayKnowVault(resolved, reached []Recipient) map[string]bool {
-	accounts, keys := map[uuid.UUID]bool{}, map[string]bool{}
+	keys := map[string]bool{}
 	for _, r := range resolved {
 		switch r.Reason.Kind {
 		case ReasonOrganizationAdmin, ReasonTeamOwner, ReasonTeamMember:
 			keys[addressKey(r.Address)] = true
-			if r.AccountID != nil {
-				accounts[*r.AccountID] = true
-			}
 		}
 	}
 	for _, r := range reached {
 		if r.Reason.Kind == ReasonTeamRecipient || r.Reason.Kind == ReasonTeamAddress {
-			keys[addressKey(r.Address)] = true
-		}
-	}
-	// Whichever of an Account's addresses another path has.
-	for _, r := range resolved {
-		if r.AccountID != nil && accounts[*r.AccountID] {
 			keys[addressKey(r.Address)] = true
 		}
 	}
