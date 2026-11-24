@@ -39,8 +39,9 @@ var refreshBudgets = map[RefreshLimit]ratelimit.Limit{
 	LimitAccount:     ratelimit.PerMinute(RefreshesPerAccount, RefreshesPerAccount),
 }
 
-// refreshTimeout bounds a refresh, which a person waits on.
-const refreshTimeout = 30 * time.Second
+// RefreshTimeout bounds a refresh, and a claim's owner check, which a person
+// waits on.
+const RefreshTimeout = azure.RequestTimeout
 
 // RefreshLimit is which refresh budget is spent.
 type RefreshLimit string
@@ -122,7 +123,7 @@ func (s *Service) Refresh(ctx context.Context, m tenancy.Membership, id uuid.UUI
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
+	ctx, cancel := context.WithTimeout(ctx, RefreshTimeout)
 	defer cancel()
 
 	app, err := s.graph.Tenant(creds).Application(ctx, row.ObjectID)

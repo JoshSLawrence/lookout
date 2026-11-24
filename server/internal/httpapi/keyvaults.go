@@ -88,7 +88,7 @@ func (s *Server) UpdateRegisteredVault(ctx context.Context, req api.UpdateRegist
 		return nil, err
 	}
 	b := req.Body
-	u := keyvaults.Update{Name: b.Name, EntraTenantID: b.EntraTenantId, ExpectedEntraTenantID: b.ExpectedEntraTenantId}
+	u := keyvaults.Update{Version: b.Version, Name: b.Name, EntraTenantID: b.EntraTenantId}
 	if b.Sharing != nil {
 		sharing := sharingFromJSON(*b.Sharing)
 		u.Sharing = &sharing
@@ -136,6 +136,7 @@ func sharingFromJSON(sh api.SetRegisteredVaultSharing) keyvaults.Sharing {
 func registeredVaultJSON(v keyvaults.Vault) api.RegisteredVault {
 	out := api.RegisteredVault{
 		Id:       v.ID,
+		Version:  int(v.Version),
 		Name:     v.Name,
 		VaultUri: v.VaultUri,
 		Connection: api.RegisteredVaultConnection{
@@ -205,7 +206,8 @@ func keyVaultFailure(err error) (apiError, error) {
 		{keyvaults.ErrRegistered, http.StatusConflict, "key_vault_registered", "This vault is already registered to this Organization. Edit it in the list of Key Vaults instead."},
 		{keyvaults.ErrConnectionNotFound, http.StatusNotFound, "connection_not_found", "This Organization has no Entra tenant with this ID, so Lookout can't use its Entra connection. Reload the page and choose another connection."},
 		{keyvaults.ErrInvalidSharing, http.StatusBadRequest, "invalid_sharing", "Share the vault with All Teams or with Selected Teams, not both: leave out teamIds with allTeams."},
-		{keyvaults.ErrChanged, http.StatusConflict, "key_vault_changed", "Someone changed this vault's connection, or the Entra connection itself, while Lookout was checking the vault. Reload, check it, and try again."},
+		{keyvaults.ErrChanged, http.StatusConflict, "key_vault_changed", "Another Organization admin changed this vault since you opened it. Reload it, check it, and make your change again."},
+		{keyvaults.ErrConnectionChanged, http.StatusConflict, "key_vault_changed", "The connection changed while Lookout was checking the vault with it, so nothing was saved. Reload, check it, and try again."},
 		{keyvaults.ErrConfirmationMismatch, http.StatusBadRequest, "confirmation_mismatch", "To remove the Registered vault, type its name exactly as shown."},
 		{tenancy.ErrTeamNotFound, http.StatusNotFound, "team_not_found", "This Organization doesn't have every Team you chose. One may have been deleted: reload the page and choose again."},
 	} {

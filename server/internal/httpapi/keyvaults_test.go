@@ -17,6 +17,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -91,7 +92,16 @@ func (o *bindingsOrg) waitForLock(other *pgxpool.Pool) {
 	}
 }
 
+// updateVault changes the vault from the version it's at.
 func (o *bindingsOrg) updateVault(id uuid.UUID, req api.UpdateRegisteredVaultRequest) *response {
+	o.h.t.Helper()
+	// A vault that isn't there is at none.
+	_ = o.h.pool.QueryRow(o.h.t.Context(), `SELECT version FROM registered_vaults WHERE id = $1`, id).Scan(&req.Version)
+	return o.updateVaultAt(id, req)
+}
+
+// updateVaultAt changes the vault from req.Version.
+func (o *bindingsOrg) updateVaultAt(id uuid.UUID, req api.UpdateRegisteredVaultRequest) *response {
 	o.h.t.Helper()
 	return o.h.call(o.avery, http.MethodPatch, keyVaultPath(id), req)
 }
@@ -649,7 +659,9 @@ func TestRegisteredVaultChangedWhileChecked(t *testing.T) {
 		})
 	}
 	setConnection := func(to uuid.UUID) func() {
-		return func() { h.exec(`UPDATE registered_vaults SET entra_tenant_id = $2 WHERE id = $1`, v.Id, to) }
+		return func() {
+			h.exec(`UPDATE registered_vaults SET entra_tenant_id = $2, version = version + 1 WHERE id = $1`, v.Id, to)
+		}
 	}
 
 	wantError(t, during(newClient(o.contoso), register), http.StatusConflict, "key_vault_changed")
@@ -958,46 +970,214 @@ func TestVaultCheckTimesOut(t *testing.T) {
 	wantError(t, o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{}), http.StatusBadGateway, "key_vault_unreachable")
 }
 
-// TestRegisteredVaultExpectedConnection covers an Organization admin who
-// changes a connection other than the one the vault has now.
-func TestRegisteredVaultExpectedConnection(t *testing.T) {
+// TestRegisteredVaultVersion covers a change made from a stale copy of the
+// vault: it's refused, and undoes nothing.
+func TestRegisteredVaultVersion(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h
-	v := o.paymentsVault(selectedTeams())
-	checks, before := h.keyVault.Checks(), h.lastAuditID()
-	wantError(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr, ExpectedEntraTenantId: &o.fabr}), http.StatusConflict, "key_vault_changed")
-	wantError(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.contoso, ExpectedEntraTenantId: &o.fabr}), http.StatusConflict, "key_vault_changed")
-	wantError(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Name: new("Renamed"), ExpectedEntraTenantId: &o.fabr}), http.StatusConflict, "key_vault_changed")
-	if got := o.vaultDetail(v.Id).Vault; got.Connection.EntraTenantId != o.contoso || got.Name != v.Name || h.lastAuditID() != before {
-		t.Errorf("changed to %+v", got)
+	v := o.paymentsVault(selectedTeams(o.payments.Id))
+	version := func() int {
+		t.Helper()
+		return o.vaultDetail(v.Id).Vault.Version
 	}
-	if h.keyVault.Checks() != checks {
-		t.Error("Lookout called the vault for a change it was going to refuse")
-	}
-	// It's checked again under the lock, even for a change that checks
-	// nothing else.
-	other := dbtest.OtherProcess(t, h.pool)
-	tx, err := other.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = tx.Rollback(t.Context()) }()
-	for _, sql := range []string{`SELECT id FROM organizations WHERE id = $1 FOR UPDATE`, `UPDATE registered_vaults SET entra_tenant_id = '` + o.fabr.String() + `' WHERE organization_id = $1`} {
-		if _, err := tx.Exec(t.Context(), sql, o.orgID); err != nil {
-			t.Fatal(err)
+	stale := v.Version
+
+	// Every change counts, and only a change.
+	for _, tc := range []struct {
+		what    string
+		change  api.UpdateRegisteredVaultRequest
+		changes bool
+	}{
+		{"a new name", api.UpdateRegisteredVaultRequest{Name: new("Payments prod")}, true},
+		{"the same name", api.UpdateRegisteredVaultRequest{Name: new("Payments prod")}, false},
+		{"another Team", api.UpdateRegisteredVaultRequest{Sharing: new(selectedTeams(o.payments.Id, o.ops.Id))}, true},
+		{"one Team fewer", api.UpdateRegisteredVaultRequest{Sharing: new(selectedTeams(o.ops.Id))}, true},
+		{"the same Teams", api.UpdateRegisteredVaultRequest{Sharing: new(selectedTeams(o.ops.Id))}, false},
+		{"All Teams", api.UpdateRegisteredVaultRequest{Sharing: &api.SetRegisteredVaultSharing{AllTeams: true}}, true},
+		{"the remembered Teams", api.UpdateRegisteredVaultRequest{Sharing: new(selectedTeams(o.ops.Id))}, true},
+		{"another connection", api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr}, true},
+		{"all of them", api.UpdateRegisteredVaultRequest{
+			Name: new("Payments production"), EntraTenantId: &o.contoso, Sharing: new(selectedTeams(o.payments.Id)),
+		}, true},
+		{"nothing", api.UpdateRegisteredVaultRequest{}, false},
+	} {
+		at := version()
+		want := at
+		if tc.changes {
+			want++
+		}
+		res := o.updateVault(v.Id, tc.change)
+		wantStatus(t, res, http.StatusOK)
+		if got := decode[api.RegisteredVault](t, res).Version; got != want || version() != want {
+			t.Errorf("%s: version %d, then %d, want %d", tc.what, at, got, want)
 		}
 	}
-	done := make(chan *response, 1)
-	go func() {
-		done <- o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Name: new("Renamed"), ExpectedEntraTenantId: &o.contoso})
-	}()
-	o.waitForLock(other)
-	if err := tx.Commit(t.Context()); err != nil {
+	at := version()
+	wantStatus(t, h.call(o.avery, http.MethodPost, keyVaultPath(v.Id)+"/test", nil), http.StatusOK)
+	if version() != at {
+		t.Error("a test counts as a change")
+	}
+
+	// From the stale version, nothing changes, and no vault is called.
+	before, checks, audited := o.vaultDetail(v.Id).Vault, h.keyVault.Checks(), h.lastAuditID()
+	for what, req := range map[string]api.UpdateRegisteredVaultRequest{
+		"name":             {Name: new("Renamed")},
+		"connection":       {EntraTenantId: &o.fabr},
+		"same connection":  {EntraTenantId: &o.contoso},
+		"sharing":          {Sharing: &api.SetRegisteredVaultSharing{AllTeams: true}},
+		"nothing":          {},
+		"a future version": {Name: new("Renamed")},
+	} {
+		req.Version = stale
+		if what == "a future version" {
+			req.Version = at + 1
+		}
+		res := o.updateVaultAt(v.Id, req)
+		wantError(t, res, http.StatusConflict, "key_vault_changed")
+		if msg := decode[api.Error](t, res).Message; msg != "Another Organization admin changed this vault since you opened it. Reload it, check it, and make your change again." {
+			t.Errorf("%s: message = %q", what, msg)
+		}
+	}
+	after := o.vaultDetail(v.Id).Vault
+	if after.Name != before.Name || after.Connection != before.Connection || after.Sharing.AllTeams || len(after.Sharing.Teams) != 1 || after.Version != at {
+		t.Errorf("a stale change was saved: %+v", after)
+	}
+	if h.keyVault.Checks() != checks || h.lastAuditID() != audited {
+		t.Error("a stale change called the vault, or was audited")
+	}
+
+	// Two admins edit its sharing from the same version: the second is
+	// refused, and the first's change stays.
+	first := api.UpdateRegisteredVaultRequest{Version: at, Sharing: new(selectedTeams(o.payments.Id, o.ops.Id))}
+	second := api.UpdateRegisteredVaultRequest{Version: at, Sharing: new(selectedTeams())}
+	wantStatus(t, o.updateVaultAt(v.Id, first), http.StatusOK)
+	wantError(t, o.updateVaultAt(v.Id, second), http.StatusConflict, "key_vault_changed")
+	if got := o.vaultDetail(v.Id).Vault.Sharing.Teams; len(got) != 2 {
+		t.Errorf("the first admin's sharing was undone: %+v", got)
+	}
+
+	// It's compared again under the lock, whatever it changes, and whatever
+	// changed while the vault was checked.
+	for what, req := range map[string]api.UpdateRegisteredVaultRequest{
+		"a name":       {Name: new("Renamed")},
+		"a connection": {EntraTenantId: &o.fabr},
+	} {
+		req.Version = version()
+		other := dbtest.OtherProcess(t, h.pool)
+		tx, err := other.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, sql := range []string{
+			`SELECT id FROM organizations WHERE id = $1 FOR UPDATE`,
+			`UPDATE registered_vaults SET version = version + 1 WHERE organization_id = $1`,
+		} {
+			if _, err := tx.Exec(t.Context(), sql, o.orgID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		done := make(chan *response, 1)
+		go func() { done <- o.updateVaultAt(v.Id, req) }()
+		o.waitForLock(other)
+		if err := tx.Commit(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if res := <-done; res.StatusCode != http.StatusConflict {
+			t.Errorf("%s: status %d, want 409\n%s", what, res.StatusCode, res.Body)
+		}
+	}
+}
+
+// TestRegisteredVaultConnectionChangeUncommitted covers a rotation that
+// starts once a change of its vault's connection has been made, but not
+// committed, and so writes with the old one: the change is dated before the
+// rotation started, and the new connection still isn't verified.
+func TestRegisteredVaultConnectionChangeUncommitted(t *testing.T) {
+	for _, written := range []bool{false, true} {
+		t.Run(fmt.Sprintf("written before: %v", written), func(t *testing.T) {
+			o := newBindingsOrg(t)
+			h := o.h
+			v := o.paymentsVault(selectedTeams(o.payments.Id))
+			b := o.onVault(v)
+			if written {
+				if err := o.rotateNow(b.Id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			h.exec(`UPDATE rotation_bindings SET rotation_requested_at = now() WHERE id = $1`, b.Id)
+			other := dbtest.OtherProcess(t, h.pool)
+			tx, err := other.Begin(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+			// Sharing it with the Team, after its connection changes, waits.
+			if _, err := tx.Exec(t.Context(), `SELECT id FROM teams WHERE id = $1 FOR UPDATE`, o.ops.Id); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan *response, 1)
+			go func() {
+				done <- o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr, Sharing: new(selectedTeams(o.payments.Id, o.ops.Id))})
+			}()
+			o.waitForLock(other)
+			// The worker, a process of its own.
+			worker, err := bindings.NewRotator(other, bindings.RotatorOptions{
+				Keys: h.keys, Graph: h.graph, KeyVault: hookKeyVault{KeyVault: h.keyVault, h: h.hooks}, Recorder: h.recorder,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.hooks.beforeSetSecret = func() {
+				h.hooks.beforeSetSecret = nil
+				if err := tx.Commit(t.Context()); err != nil {
+					t.Error(err)
+				}
+				wantStatus(t, <-done, http.StatusOK)
+			}
+			if _, err := worker.Rotate(t.Context(), b.Id); err != nil {
+				t.Fatal(err)
+			}
+			if n := h.count(`SELECT count(*) FROM rotation_bindings b JOIN registered_vaults v ON v.id = b.registered_vault_id
+				WHERE b.id = $1 AND b.last_rotated_at > v.connection_changed_at AND b.vault_verified_at IS NOT NULL`, b.Id); n != 1 {
+				t.Error("the rotation didn't write after the change, or isn't recorded as having written")
+			}
+			if w := o.detail(o.hr.Id).Bindings[0].Warning; w == nil || !strings.Contains(*w, "since an Organization admin changed") {
+				t.Errorf("a write with the old connection verified the new one: %v", w)
+			}
+			if err := o.rotateNow(b.Id); err != nil {
+				t.Fatal(err)
+			}
+			if o.detail(o.hr.Id).Bindings[0].Warning != nil {
+				t.Error("a write with the new connection didn't verify it")
+			}
+		})
+	}
+}
+
+// TestRegisteredVaultRenamedDuringRotation covers a binding on a Registered
+// vault whose Key Vault secret name changes while it rotates, with the same
+// connection: the write was to the old name, so says nothing of the new one.
+func TestRegisteredVaultRenamedDuringRotation(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	v := o.paymentsVault(selectedTeams(o.payments.Id))
+	b := o.onVault(v)
+	h.hooks.beforeSetSecret = func() {
+		h.hooks.beforeSetSecret = nil
+		h.exec(`UPDATE rotation_bindings SET key_vault_secret_name = 'renamed', vault_verified_at = NULL WHERE id = $1`, b.Id)
+	}
+	if err := o.rotateNow(b.Id); err != nil {
 		t.Fatal(err)
 	}
-	wantError(t, <-done, http.StatusConflict, "key_vault_changed")
-	h.exec(`UPDATE registered_vaults SET entra_tenant_id = $1`, o.contoso)
-	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr, ExpectedEntraTenantId: &o.contoso}), http.StatusOK)
+	if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE id = $1 AND vault_verified_at IS NULL AND last_rotated_at IS NOT NULL`, b.Id); n != 1 {
+		t.Error("a write under the old name verified the new one")
+	}
+	if err := o.rotateNow(b.Id); err != nil {
+		t.Fatal(err)
+	}
+	if o.detail(o.hr.Id).Bindings[0].Warning != nil {
+		t.Error("a write under the new name didn't verify it")
+	}
 }
 
 // TestRemoveRegisteredVaultRechecksAdmin covers an Organization admin

@@ -2938,6 +2938,9 @@ type RegisteredVault struct {
 	// UnregisteredBindingCount How many Rotation bindings write to its vault URI without being on it, as an unregistered vault.
 	UnregisteredBindingCount int    `json:"unregisteredBindingCount"`
 	VaultUri                 string `json:"vaultUri"`
+
+	// Version Counts the changes to its name, connection and sharing. A change sends it back, and is refused if it has changed since.
+	Version int `json:"version"`
 }
 
 // RegisteredVaultBinding A Rotation binding that writes to a Registered vault's vault URI.
@@ -3857,9 +3860,6 @@ type UpdateRegisteredVaultRequest struct {
 	// EntraTenantId The Entra tenant whose Entra connection Lookout reaches the vault with.
 	EntraTenantId *openapi_types.UUID `json:"entraTenantId,omitempty"`
 
-	// ExpectedEntraTenantId The Entra tenant whose Entra connection the vault has now, as the Organization admin saw it. If it has another, nothing changes.
-	ExpectedEntraTenantId *openapi_types.UUID `json:"expectedEntraTenantId,omitempty"`
-
 	// Name What Lookout calls the Registered vault.
 	//
 	// Example: Payments production
@@ -3869,6 +3869,9 @@ type UpdateRegisteredVaultRequest struct {
 	// (`allTeams`), or only with the Teams in `teamIds`, which may be
 	// none. Not both.
 	Sharing *SetRegisteredVaultSharing `json:"sharing,omitempty"`
+
+	// Version The `version` of the Registered vault the change was made from.
+	Version int `json:"version"`
 }
 
 // UpdateRotationBindingRequest defines model for UpdateRotationBindingRequest.

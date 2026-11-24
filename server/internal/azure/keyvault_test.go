@@ -450,3 +450,42 @@ func TestAdviceNamesTheConnectionOnlyForAdmins(t *testing.T) {
 		}
 	}
 }
+
+// stuckVault answers a check only once its context ends.
+type stuckVault struct{ TenantKeyVault }
+
+func (stuckVault) Check(ctx context.Context, _ VaultURI, _ string) (SecretState, error) {
+	<-ctx.Done()
+	return SecretState{}, ctx.Err()
+}
+
+// TestCheckWithin covers a vault that never answers: unreachable once the
+// check's own timeout is up, but not when it's the caller who gave up.
+func TestCheckWithin(t *testing.T) {
+	vault, err := ParseVaultURI("https://contoso-prod.vault.azure.net/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kv *KeyVaultError
+	_, err = CheckWithin(t.Context(), stuckVault{}, 10*time.Millisecond, vault, "any")
+	if !errors.As(err, &kv) || kv.Problem != KeyVaultUnreachable || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("its own timeout: %v, want unreachable", err)
+	}
+	deadline, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	_, err = CheckWithin(deadline, stuckVault{}, time.Minute, vault, "any")
+	if errors.As(err, &kv) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("the caller's deadline: %v, want only context.DeadlineExceeded", err)
+	}
+	// A caller whose deadline is later than the check's is none the wiser.
+	later, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	if _, err = CheckWithin(later, stuckVault{}, 10*time.Millisecond, vault, "any"); !errors.As(err, &kv) || kv.Problem != KeyVaultUnreachable {
+		t.Errorf("its own timeout, within the caller's deadline: %v, want unreachable", err)
+	}
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err = CheckWithin(cancelled, stuckVault{}, time.Minute, vault, "any"); errors.As(err, &kv) || !errors.Is(err, context.Canceled) {
+		t.Errorf("the caller cancelled: %v, want only context.Canceled", err)
+	}
+}

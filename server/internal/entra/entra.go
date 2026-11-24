@@ -159,7 +159,7 @@ func New(pool *pgxpool.Pool, keys *secretbox.Keyring, graph azure.Graph, log *sl
 //   - that the connection's app registration is homed in the tenant
 //     (appOwnerOrganizationId), so it isn't an app from somewhere else.
 func (s *Service) checkConnection(ctx context.Context, c azure.Credentials) error {
-	ctx, cancel := context.WithTimeout(ctx, testTimeout)
+	ctx, cancel := context.WithTimeout(ctx, TestTimeout)
 	defer cancel()
 	tg := s.graph.Tenant(c)
 	if err := tg.CheckToken(ctx); err != nil {
@@ -647,9 +647,9 @@ type TestResult struct {
 	Granted   []string
 }
 
-// testTimeout bounds Test connection, and the check of a connection being
+// TestTimeout bounds Test connection, and the check of a connection being
 // saved, which an Organization admin waits on.
-const testTimeout = azure.RequestTimeout
+const TestTimeout = azure.RequestTimeout
 
 // Test acquires a token through the Entra tenant's connection and reads
 // the permissions granted to it, then stores the write mode they give.
@@ -684,7 +684,7 @@ func (s *Service) Test(ctx context.Context, m tenancy.Membership, tenantID uuid.
 
 	// CheckToken asks for a new token, so this proves the connection works
 	// now, not when a cached token was issued.
-	ctx, cancel := context.WithTimeout(ctx, testTimeout)
+	ctx, cancel := context.WithTimeout(ctx, TestTimeout)
 	defer cancel()
 	tg := s.graph.Tenant(creds)
 	if err := tg.CheckToken(ctx); err != nil {

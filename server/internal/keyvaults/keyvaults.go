@@ -53,9 +53,13 @@ var (
 	// ErrInvalidSharing means a vault shared with all Teams and with
 	// selected ones too.
 	ErrInvalidSharing = errors.New("a vault is shared with all Teams or with selected ones, not both")
-	// ErrChanged means the vault's connection, or the client ID of the one
-	// just tested, changed meanwhile.
-	ErrChanged              = errors.New("the Registered vault's connection changed meanwhile")
+	// ErrChanged means the vault's name, connection or sharing changed since
+	// the version the change was made from.
+	ErrChanged = errors.New("the Registered vault changed meanwhile")
+	// ErrConnectionChanged means the connection changed while Lookout
+	// checked the vault with it: the vault's, or the Entra connection's
+	// client ID.
+	ErrConnectionChanged    = errors.New("the connection changed while the vault was checked")
 	ErrConfirmationMismatch = errors.New("confirmation doesn't match the Registered vault's name")
 )
 
@@ -335,12 +339,12 @@ type Registration struct {
 // Update changes a Registered vault. Nil fields stay as they are. Its vault
 // URI never changes.
 type Update struct {
+	// Version is the vault's as the change was made from. If it has another,
+	// nothing changes (ErrChanged).
+	Version       int
 	Name          *string
 	EntraTenantID *uuid.UUID
-	// ExpectedEntraTenantID is the connection the Organization admin saw
-	// it has. If it has another, nothing changes (ErrChanged).
-	ExpectedEntraTenantID *uuid.UUID
-	Sharing               *Sharing
+	Sharing       *Sharing
 }
 
 func cleanName(name string) (string, error) {
@@ -409,7 +413,11 @@ func (s *Service) Register(ctx context.Context, m tenancy.Membership, r Registra
 		}); err != nil {
 			return err
 		}
-		if err := share(ctx, q, m, row, false, nil, r.Sharing); err != nil {
+		shares, err := diffShares(ctx, q, m, row.ID, r.Sharing)
+		if err != nil {
+			return err
+		}
+		if err := share(ctx, q, m, row, false, shares); err != nil {
 			return err
 		}
 		out, err = vault(ctx, q, m, row.ID)
@@ -426,6 +434,10 @@ func (s *Service) Register(ctx context.Context, m tenancy.Membership, r Registra
 // Organization admins can. A new connection must first pass a check of the
 // vault. It clears nothing on the vault's Rotation bindings: each shows as
 // not yet verified until it next writes (bindings.Binding.VaultVerified).
+//
+// It fails with ErrChanged unless u.Version is the version the vault is at,
+// so a change from a stale copy can't undo another Organization admin's. It's
+// compared before the check, which costs more, and again under the lock.
 func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID, u Update) (Vault, error) {
 	if !m.IsAdmin() {
 		return Vault{}, tenancy.ErrForbidden
@@ -449,7 +461,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 	if err != nil {
 		return Vault{}, fmt.Errorf("read the Registered vault: %w", err)
 	}
-	if u.ExpectedEntraTenantID != nil && *u.ExpectedEntraTenantID != read.EntraTenantID {
+	if int(read.Version) != u.Version {
 		return Vault{}, ErrChanged
 	}
 	var checked *vaultcreds.Connection
@@ -477,7 +489,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 		if err != nil {
 			return fmt.Errorf("read the Registered vault: %w", err)
 		}
-		if (u.EntraTenantID != nil || u.ExpectedEntraTenantID != nil) && before.EntraTenantID != read.EntraTenantID {
+		if int(before.Version) != u.Version {
 			return ErrChanged
 		}
 		after := before
@@ -490,10 +502,14 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 			}
 			after.EntraTenantID = checked.EntraTenantID
 		}
+		var shares sharesChange
 		if u.Sharing != nil {
 			after.SharedWithAllTeams = u.Sharing.AllTeams
+			if shares, err = diffShares(ctx, q, m, id, *u.Sharing); err != nil {
+				return err
+			}
 		}
-		if after != before {
+		if after != before || !shares.empty() {
 			params := dbq.UpdateRegisteredVaultParams{
 				OrganizationID: m.OrgID, ID: id, Name: after.Name, EntraTenantID: after.EntraTenantID, SharedWithAllTeams: after.SharedWithAllTeams,
 			}
@@ -529,14 +545,8 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 				return err
 			}
 		}
-		if u.Sharing != nil {
-			current, err := q.ListRegisteredVaultTeams(ctx, dbq.ListRegisteredVaultTeamsParams{OrganizationID: m.OrgID, Ids: []uuid.UUID{id}})
-			if err != nil {
-				return fmt.Errorf("list the Registered vault's Teams: %w", err)
-			}
-			if err := share(ctx, q, m, after, before.SharedWithAllTeams, current, *u.Sharing); err != nil {
-				return err
-			}
+		if err := share(ctx, q, m, after, before.SharedWithAllTeams, shares); err != nil {
+			return err
 		}
 		out, err = vault(ctx, q, m, id)
 		return err
@@ -547,65 +557,82 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 	return out, nil
 }
 
-// share makes v's sharing what sh says, from all Teams (wasAll) or those in
-// current, and audits each change: All Teams turned on or off as one entry,
-// against no Team, and each Team that's selected, or no longer is, against
-// that Team, for its Activity.
+// sharesChange is which Teams a vault is no longer selected for, and which
+// it now is.
+type sharesChange struct {
+	unshared, shared []Team
+}
+
+func (c sharesChange) empty() bool { return len(c.unshared) == 0 && len(c.shared) == 0 }
+
+// diffShares is what sh changes of the Teams the vault is selected for, or
+// tenancy.ErrTeamNotFound.
 //
 // Sharing with all Teams takes it from none, so it keeps the Teams selected
 // until then, who share it with nobody meanwhile. Once all Teams ends, those
 // not selected again have lost it, and those who are kept it all along.
-func share(ctx context.Context, q *dbq.Queries, m tenancy.Membership, v dbq.RegisteredVault, wasAll bool, current []dbq.ListRegisteredVaultTeamsRow, sh Sharing) error {
-	if wasAll != sh.AllTeams {
-		action := audit.KeyVaultUnshared
-		if sh.AllTeams {
-			action = audit.KeyVaultShared
-		}
-		if err := record(ctx, q, m, action, v, audit.Related{}, map[string]any{"allTeams": true}); err != nil {
-			return err
-		}
-	}
+func diffShares(ctx context.Context, q *dbq.Queries, m tenancy.Membership, id uuid.UUID, sh Sharing) (sharesChange, error) {
 	if sh.AllTeams {
-		return nil
+		return sharesChange{}, nil
+	}
+	current, err := q.ListRegisteredVaultTeams(ctx, dbq.ListRegisteredVaultTeamsParams{OrganizationID: m.OrgID, Ids: []uuid.UUID{id}})
+	if err != nil {
+		return sharesChange{}, fmt.Errorf("list the Registered vault's Teams: %w", err)
 	}
 	teams, err := q.ListTeamsByID(ctx, dbq.ListTeamsByIDParams{OrganizationID: m.OrgID, Ids: sh.Teams})
 	if err != nil {
-		return fmt.Errorf("read the Teams to share with: %w", err)
+		return sharesChange{}, fmt.Errorf("read the Teams to share with: %w", err)
 	}
 	wanted := map[uuid.UUID]bool{}
 	for _, t := range sh.Teams {
 		wanted[t] = true
 	}
 	if len(teams) != len(wanted) {
-		return tenancy.ErrTeamNotFound
+		return sharesChange{}, tenancy.ErrTeamNotFound
 	}
+	var c sharesChange
 	had := map[uuid.UUID]bool{}
-	var unshared, shared []Team
 	for _, t := range current {
 		had[t.ID] = true
 		if !wanted[t.ID] {
-			unshared = append(unshared, Team{ID: t.ID, Name: t.Name})
+			c.unshared = append(c.unshared, Team{ID: t.ID, Name: t.Name})
 		}
 	}
 	for _, t := range teams {
 		if !had[t.ID] {
-			shared = append(shared, Team{ID: t.ID, Name: t.Name})
+			c.shared = append(c.shared, Team{ID: t.ID, Name: t.Name})
 		}
 	}
-	if len(unshared) > 0 {
-		if err := q.UnshareRegisteredVault(ctx, dbq.UnshareRegisteredVaultParams{OrganizationID: m.OrgID, RegisteredVaultID: v.ID, TeamIds: teamIDs(unshared)}); err != nil {
+	return c, nil
+}
+
+// share makes c, and audits it and any change from wasAll: All Teams turned
+// on or off as one entry, against no Team, and each Team that's selected, or
+// no longer is, against that Team, for its Activity.
+func share(ctx context.Context, q *dbq.Queries, m tenancy.Membership, v dbq.RegisteredVault, wasAll bool, c sharesChange) error {
+	if wasAll != v.SharedWithAllTeams {
+		action := audit.KeyVaultUnshared
+		if v.SharedWithAllTeams {
+			action = audit.KeyVaultShared
+		}
+		if err := record(ctx, q, m, action, v, audit.Related{}, map[string]any{"allTeams": true}); err != nil {
+			return err
+		}
+	}
+	if len(c.unshared) > 0 {
+		if err := q.UnshareRegisteredVault(ctx, dbq.UnshareRegisteredVaultParams{OrganizationID: m.OrgID, RegisteredVaultID: v.ID, TeamIds: teamIDs(c.unshared)}); err != nil {
 			return fmt.Errorf("unshare the Registered vault: %w", err)
 		}
 	}
-	if len(shared) > 0 {
-		if err := q.ShareRegisteredVault(ctx, dbq.ShareRegisteredVaultParams{OrganizationID: m.OrgID, RegisteredVaultID: v.ID, TeamIds: teamIDs(shared)}); err != nil {
+	if len(c.shared) > 0 {
+		if err := q.ShareRegisteredVault(ctx, dbq.ShareRegisteredVaultParams{OrganizationID: m.OrgID, RegisteredVaultID: v.ID, TeamIds: teamIDs(c.shared)}); err != nil {
 			return fmt.Errorf("share the Registered vault: %w", err)
 		}
 	}
-	if err := recordTeams(ctx, q, m, audit.KeyVaultUnshared, v, unshared); err != nil {
+	if err := recordTeams(ctx, q, m, audit.KeyVaultUnshared, v, c.unshared); err != nil {
 		return err
 	}
-	return recordTeams(ctx, q, m, audit.KeyVaultShared, v, shared)
+	return recordTeams(ctx, q, m, audit.KeyVaultShared, v, c.shared)
 }
 
 func teamIDs(teams []Team) []uuid.UUID {
@@ -751,7 +778,7 @@ func (s *Service) Test(ctx context.Context, m tenancy.Membership, id uuid.UUID) 
 			if _, err := vault(ctx, q, m, id); err != nil {
 				return err
 			}
-			return ErrChanged
+			return ErrConnectionChanged
 		}
 		if err != nil {
 			return fmt.Errorf("store the test: %w", err)
@@ -805,20 +832,20 @@ func (s *Service) checkWith(ctx context.Context, m tenancy.Membership, entraTena
 	return conn, err
 }
 
-// stillConnection fails with ErrChanged if the Entra connection isn't the
+// stillConnection fails with ErrConnectionChanged if the Entra connection isn't the
 // one that was checked any more: its client ID changed, or it's gone.
 // Another client secret for the same client ID is the same identity, with
 // the same roles on the vault, so it needn't be checked again.
 func stillConnection(ctx context.Context, q *dbq.Queries, m tenancy.Membership, checked vaultcreds.Connection) error {
 	row, err := q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: m.OrgID, TenantID: checked.EntraTenantID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return ErrChanged
+		return ErrConnectionChanged
 	}
 	if err != nil {
 		return fmt.Errorf("read the Entra connection: %w", err)
 	}
 	if row.ClientID != checked.ClientID {
-		return ErrChanged
+		return ErrConnectionChanged
 	}
 	return nil
 }

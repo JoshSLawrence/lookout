@@ -105,14 +105,17 @@ SELECT * FROM registered_vaults WHERE organization_id = @organization_id AND id 
 SELECT * FROM registered_vaults WHERE organization_id = @organization_id AND id = @id FOR UPDATE;
 
 -- name: UpdateRegisteredVault :exec
--- Changes a Registered vault, but never its vault URI. A new connection is
+-- Changes a Registered vault, or who it's shared with, but never its vault
+-- URI. A new connection is
 -- one a test has just reached the vault with, using tested_client_id.
 --
 -- connection_changed_at is when the connection changed under the
 -- Organization's lock, not when the transaction began: a rotation that
 -- wrote with the old connection and recorded it while this waited for the
--- lock did so before, so doesn't verify the new one.
+-- lock did so before, so doesn't verify the new one. It's before the commit,
+-- which RecordRotationSucceeded allows for.
 UPDATE registered_vaults SET
+    version = version + 1,
     name = @name,
     shared_with_all_teams = @shared_with_all_teams,
     connection_changed_at = CASE WHEN entra_tenant_id <> @entra_tenant_id THEN clock_timestamp() ELSE connection_changed_at END,

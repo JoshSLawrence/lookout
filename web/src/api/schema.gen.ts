@@ -1610,15 +1610,17 @@ export interface paths {
         /**
          * Change a Registered vault
          * @description Organization admins only. Leave out what stays the same. Its vault URI
-         *     can't change.
+         *     can't change. Send the `version` the change was made from: if someone
+         *     has changed its name, connection or sharing since, it answers 409
+         *     `key_vault_changed` and changes nothing, so reload it and make the
+         *     change again.
          *
          *     Changing the connection needs a passing check of the vault with the new
          *     one first, and answers 502 if it fails, changing nothing. Its Rotation
          *     bindings then show the not yet verified warning until each next writes.
-         *     If the vault's connection, or the client ID of the new one, changed
-         *     meanwhile, or its connection isn't `expectedEntraTenantId`, it answers
-         *     409 `key_vault_changed`: reload and try again. If the deployment no
-         *     longer allows its vault URI, changing the connection answers 400
+         *     If the new connection's client ID changed meanwhile, it answers 409
+         *     `key_vault_changed` too: try again. If the deployment no longer allows
+         *     its vault URI, changing the connection answers 400
          *     `invalid_vault_uri`.
          *
          *     Unsharing the vault from a Team stops none of the Team's Rotation
@@ -3970,6 +3972,8 @@ export interface components {
         RegisteredVault: {
             /** Format: uuid */
             id: string;
+            /** @description Counts the changes to its name, connection and sharing. A change sends it back, and is refused if it has changed since. */
+            version: number;
             name: components["schemas"]["RegisteredVaultName"];
             vaultUri: string;
             connection: components["schemas"]["RegisteredVaultConnection"];
@@ -4043,17 +4047,14 @@ export interface components {
             sharing: components["schemas"]["SetRegisteredVaultSharing"];
         };
         UpdateRegisteredVaultRequest: {
+            /** @description The `version` of the Registered vault the change was made from. */
+            version: number;
             name?: components["schemas"]["RegisteredVaultName"];
             /**
              * Format: uuid
              * @description The Entra tenant whose Entra connection Lookout reaches the vault with.
              */
             entraTenantId?: string;
-            /**
-             * Format: uuid
-             * @description The Entra tenant whose Entra connection the vault has now, as the Organization admin saw it. If it has another, nothing changes.
-             */
-            expectedEntraTenantId?: string;
             sharing?: components["schemas"]["SetRegisteredVaultSharing"];
         };
         /**

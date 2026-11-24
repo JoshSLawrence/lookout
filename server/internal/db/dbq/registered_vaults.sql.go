@@ -72,7 +72,7 @@ func (q *Queries) DeleteRegisteredVault(ctx context.Context, arg DeleteRegistere
 }
 
 const getRegisteredVault = `-- name: GetRegisteredVault :one
-SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem FROM registered_vaults WHERE organization_id = $1 AND id = $2
+SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem FROM registered_vaults WHERE organization_id = $1 AND id = $2
 `
 
 type GetRegisteredVaultParams struct {
@@ -93,6 +93,7 @@ func (q *Queries) GetRegisteredVault(ctx context.Context, arg GetRegisteredVault
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Version,
 		&i.ConnectionChangedAt,
 		&i.LastTestedAt,
 		&i.LastTestedClientID,
@@ -142,7 +143,7 @@ func (q *Queries) GetRegisteredVaultConnection(ctx context.Context, arg GetRegis
 }
 
 const getRegisteredVaultForUpdate = `-- name: GetRegisteredVaultForUpdate :one
-SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem FROM registered_vaults WHERE organization_id = $1 AND id = $2 FOR UPDATE
+SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem FROM registered_vaults WHERE organization_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetRegisteredVaultForUpdateParams struct {
@@ -163,6 +164,7 @@ func (q *Queries) GetRegisteredVaultForUpdate(ctx context.Context, arg GetRegist
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Version,
 		&i.ConnectionChangedAt,
 		&i.LastTestedAt,
 		&i.LastTestedClientID,
@@ -177,7 +179,7 @@ INSERT INTO registered_vaults (
 ) VALUES (
     $1, $2, $3, $4, $5, $6, clock_timestamp(), $7::uuid
 )
-RETURNING id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem
+RETURNING id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem
 `
 
 type InsertRegisteredVaultParams struct {
@@ -212,6 +214,7 @@ func (q *Queries) InsertRegisteredVault(ctx context.Context, arg InsertRegistere
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Version,
 		&i.ConnectionChangedAt,
 		&i.LastTestedAt,
 		&i.LastTestedClientID,
@@ -372,7 +375,7 @@ func (q *Queries) ListRegisteredVaultTeams(ctx context.Context, arg ListRegister
 }
 
 const listRegisteredVaults = `-- name: ListRegisteredVaults :many
-SELECT v.id, v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.shared_with_all_teams, v.created_by, v.created_at, v.updated_at, v.connection_changed_at, v.last_tested_at, v.last_tested_client_id, v.last_test_problem, t.display_name AS entra_tenant_name, t.client_id,
+SELECT v.id, v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.shared_with_all_teams, v.created_by, v.created_at, v.updated_at, v.version, v.connection_changed_at, v.last_tested_at, v.last_tested_client_id, v.last_test_problem, t.display_name AS entra_tenant_name, t.client_id,
     n.bindings, n.failing, n.unregistered, w.last_written_at
 FROM registered_vaults v
 JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
@@ -434,6 +437,7 @@ func (q *Queries) ListRegisteredVaults(ctx context.Context, arg ListRegisteredVa
 			&i.RegisteredVault.CreatedBy,
 			&i.RegisteredVault.CreatedAt,
 			&i.RegisteredVault.UpdatedAt,
+			&i.RegisteredVault.Version,
 			&i.RegisteredVault.ConnectionChangedAt,
 			&i.RegisteredVault.LastTestedAt,
 			&i.RegisteredVault.LastTestedClientID,
@@ -617,6 +621,7 @@ func (q *Queries) UnshareRegisteredVault(ctx context.Context, arg UnshareRegiste
 
 const updateRegisteredVault = `-- name: UpdateRegisteredVault :exec
 UPDATE registered_vaults SET
+    version = version + 1,
     name = $1,
     shared_with_all_teams = $2,
     connection_changed_at = CASE WHEN entra_tenant_id <> $3 THEN clock_timestamp() ELSE connection_changed_at END,
@@ -637,13 +642,15 @@ type UpdateRegisteredVaultParams struct {
 	ID                 uuid.UUID
 }
 
-// Changes a Registered vault, but never its vault URI. A new connection is
+// Changes a Registered vault, or who it's shared with, but never its vault
+// URI. A new connection is
 // one a test has just reached the vault with, using tested_client_id.
 //
 // connection_changed_at is when the connection changed under the
 // Organization's lock, not when the transaction began: a rotation that
 // wrote with the old connection and recorded it while this waited for the
-// lock did so before, so doesn't verify the new one.
+// lock did so before, so doesn't verify the new one. It's before the commit,
+// which RecordRotationSucceeded allows for.
 func (q *Queries) UpdateRegisteredVault(ctx context.Context, arg UpdateRegisteredVaultParams) error {
 	_, err := q.db.Exec(ctx, updateRegisteredVault,
 		arg.Name,

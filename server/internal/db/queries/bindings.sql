@@ -199,23 +199,26 @@ WHERE id = @id;
 -- stays asked for.
 --
 -- vault_verified_at is when it last wrote to its vault and name (wrote):
--- now, if it's verified, with the connection the vault has now. If the
--- vault's connection changed while it rotated, it's when the rotation
--- started, which is before the change (connection_changed_at), so the new
--- connection shows as not yet verified, and the refusal to write over an
--- untagged version is armed all the same.
-UPDATE rotation_bindings SET
+-- now, if it's verified, with the connection the vault has now. If it wrote
+-- with the connection the vault had before, it's when the rotation started,
+-- or when the connection changed if that's earlier: a change is dated before
+-- it's committed, so a rotation may start after its date and still write with
+-- the old one. It's never after connection_changed_at, so the new connection
+-- shows as not yet verified, and the refusal to write over an untagged
+-- version is armed all the same.
+UPDATE rotation_bindings b SET
     failing_since = NULL, broken_at = NULL, consecutive_failures = 0, last_error = NULL,
     last_attempt_at = now(), last_rotated_at = now(),
     rotation_requested_at = CASE WHEN rotation_requested_at > rotation_started_at THEN rotation_requested_at END,
     vault_verified_at = CASE
         WHEN @verified::boolean THEN now()
-        WHEN @wrote::boolean THEN greatest(vault_verified_at, rotation_started_at)
+        WHEN @wrote::boolean THEN greatest(vault_verified_at, least(rotation_started_at,
+            (SELECT v.connection_changed_at FROM registered_vaults v WHERE v.id = b.registered_vault_id)))
         ELSE vault_verified_at
     END,
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     updated_at = now()
-WHERE id = @id;
+WHERE b.id = @id;
 
 -- name: RecordRotationFailed :one
 -- Ends a rotation that failed, and counts it. The binding becomes failing

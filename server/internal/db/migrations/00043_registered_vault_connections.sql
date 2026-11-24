@@ -1,5 +1,9 @@
 -- +goose Up
 
+-- version counts the changes to a vault's name, connection and sharing, so a
+-- change made from a stale copy is refused rather than undoing another. A
+-- test doesn't count.
+--
 -- connection_changed_at is when the vault's connection last changed. A
 -- Rotation binding on it that last wrote before then shows as not yet
 -- verified. Its vault_verified_at stays, as it also arms the refusal to
@@ -14,6 +18,8 @@
 -- share it with nobody: they only remember the Teams last selected, so a
 -- Team that loses it as All Teams ends is recorded.
 ALTER TABLE registered_vaults
+    ADD COLUMN version integer NOT NULL DEFAULT 0
+        CONSTRAINT registered_vaults_version_check CHECK (version >= 0),
     ADD COLUMN connection_changed_at timestamptz,
     ADD COLUMN last_tested_at timestamptz,
     ADD COLUMN last_tested_client_id uuid,
@@ -28,4 +34,5 @@ ALTER TABLE registered_vaults
     DROP COLUMN last_test_problem,
     DROP COLUMN last_tested_client_id,
     DROP COLUMN last_tested_at,
-    DROP COLUMN connection_changed_at;
+    DROP COLUMN connection_changed_at,
+    DROP COLUMN version;

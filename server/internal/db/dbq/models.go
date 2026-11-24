@@ -500,6 +500,7 @@ type RegisteredVault struct {
 	CreatedBy           *uuid.UUID
 	CreatedAt           time.Time
 	UpdatedAt           time.Time
+	Version             int32
 	ConnectionChangedAt *time.Time
 	LastTestedAt        *time.Time
 	LastTestedClientID  *uuid.UUID

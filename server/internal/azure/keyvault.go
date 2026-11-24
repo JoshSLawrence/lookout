@@ -27,7 +27,8 @@ import (
 )
 
 // RequestTimeout bounds the calls to Azure that one API request makes while
-// someone waits on it: a check of a vault, or a test of a connection. The
+// someone waits on it: a check of a vault, a test of a connection, or a
+// refresh of an app registration. The
 // api's write timeout must be longer, or the answer that says the call
 // timed out is never sent; a test in cmd/lookout checks it is.
 const RequestTimeout = 20 * time.Second

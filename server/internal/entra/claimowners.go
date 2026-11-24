@@ -106,7 +106,7 @@ func (s *Service) OwnersForClaim(ctx context.Context, m tenancy.Membership, id u
 		return ClaimOwners{}, err
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, refreshTimeout)
+	ctx, cancel := context.WithTimeout(ctx, RefreshTimeout)
 	defer cancel()
 	owners, err := s.RefreshAppOwners(ctx, m, row.EntraTenantID, row.ObjectID)
 	if errors.Is(err, tenancy.ErrNotFound) {
