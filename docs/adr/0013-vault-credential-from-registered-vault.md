@@ -13,7 +13,7 @@ So an Organization admin can register a vault: a **Registered vault** has a name
 - Every existing binding stays on an **unregistered vault**, reached as before. Registering a vault never attaches a binding to it.
 - Unregistered vaults stay, so existing Organizations don't break, behind an Organization setting that also chooses the connection they're reached with. New Organizations start with Registered vaults only. A binding records the connection when it's created on one or moved to one, so changing the setting changes no existing binding. It records nothing when that's the connection of its app registration's own Entra tenant: that Entra tenant and the binding are removed together, and what it records can't be removed.
 - Where only Registered vaults are allowed, a vault URI that isn't a Registered vault's shared with the Team is refused the same whether or not it's registered. Where unregistered vaults are allowed, a Team owner who types a URI can still infer that it's registered, as an unregistered one goes on to the pre-check.
-- Advice that Teams see names the Registered vault, never its connection.
+- Advice that Teams see names the Registered vault, never its connection. The audit log records the connection of a binding that's created or changed, and shows it to Organization admins only, in a Team's Activity too.
 - A vault in use, and a connection in use, can't be removed.
 
 ## Considered Options

@@ -248,7 +248,8 @@ Entra tenant an app registration is in, its client secret can be written to
 any vault that connection may. Registering a vault, and sharing it with the
 Teams that should use it, closes that for the vault: from then on, no other
 Team can create a binding there, or move one to it. Only Organization admins
-see which connection it is.
+see which connection it is, on the Key Vaults page and in the audit log's
+entries for a binding that's created or changed.
 
 **Changing the setting changes no binding.** Each records the connection when
 it's created on an unregistered vault, or moved to one, by its vault or its
@@ -271,9 +272,9 @@ reach them and the Teams whose bindings they are. **Register** registers one;
 | The vault firewall/public access blocks Lookout                            | 403 `ForbiddenByFirewall` or `ForbiddenByConnection`                  | Step 4                                                                                  |
 | Grant Lookout's Entra connection Key Vault Secrets Officer on this vault, or Get, List and Set secret permissions | 403 from RBAC or the access policies | Step 2, then wait a few minutes                                                         |
 | The connection Lookout reaches the Registered vault with has no role on it | 403 from RBAC or the access policies                                  | Step 2, for the connection on the vault's page, then wait a few minutes                 |
-| This vault is not in the app registration's Entra tenant                   | 401 from an unregistered vault in another Entra tenant                | Use a vault in the app registration's own Entra tenant, if the Organization allows unregistered vaults, or ask an Organization admin to register this one with a connection from its own Entra tenant (step 5) |
-| This vault is not in the Entra tenant of the connection an Organization admin chose for unregistered vaults | 401 from an unregistered vault in another Entra tenant than that connection's | Register the vault with a connection from its own Entra tenant (step 5), and bind to it there |
-| Lookout reaches this unregistered vault with the connection an Organization admin chose for unregistered vaults, which has no role on it | 403 from RBAC or the access policies | Step 2, for that connection, which the Key Vaults page names, then wait a few minutes |
+| This vault is not in the app registration's Entra tenant | 401 from an unregistered vault in another Entra tenant | Ask an Organization admin to register this vault with a connection from its own Entra tenant (step 5), and move the binding there. For a new binding, or one being moved, a vault in the app registration's own Entra tenant works too, if the Organization allows unregistered vaults |
+| The vault is not in the Entra tenant of the connection an Organization admin chose for unregistered vaults | 401 from an unregistered vault in another Entra tenant than that connection's | Register the vault with a connection from its own Entra tenant (step 5), and bind to it there |
+| The connection an Organization admin chose for unregistered vaults has no role on the vault | 403 from RBAC or the access policies | Step 2, for that connection, then wait a few minutes. A binding keeps the one that was chosen when it was created or last moved: the Key Vaults page lists what reaches each vault |
 | The connection an Organization admin chose for unregistered vaults couldn't get a token for Key Vault, or Key Vault rejected it | The same as for an Entra connection, for that one | Test that Entra connection on the Entra tenants page |
 | {Organization} only allows Rotation bindings to be created on, or moved to, Registered vaults shared with the Team | The vault URI isn't a Registered vault's that's shared with the Team. Lookout doesn't say whether it's registered, and calls no vault | Register the vault and share it, or choose one that's shared |
 | The Registered vault is not in the Entra tenant of the connection Lookout reaches it with | 401 from a vault in another Entra tenant               | Give the Registered vault a connection from its own Entra tenant                        |

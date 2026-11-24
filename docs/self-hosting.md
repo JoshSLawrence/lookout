@@ -1145,10 +1145,11 @@ allowed, with the Entra connection of each app registration's own Entra
 tenant. An Organization created from now on starts with Registered vaults
 only.
 
-Upgrade `api` and `worker` together, or finish rolling out `worker` before
-anyone chooses another connection for unregistered vaults: an old `worker`
-doesn't know that a binding records one, and reaches its vault with its app
-registration's own Entra tenant's.
+Don't change the setting, or rely on it, until no old `api` or `worker` is
+running. Neither knows it: an old `api` still lets bindings use unregistered
+vaults whatever the setting says, records no connection on them, and creates
+Organizations that allow them, and an old `worker` reaches every unregistered
+vault with the app registration's own Entra tenant's connection.
 
 ### Upgrading to separate database roles
 
