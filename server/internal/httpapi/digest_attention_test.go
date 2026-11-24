@@ -38,6 +38,12 @@ func testConnectionOrphanDigest(t *testing.T, kind string) {
 		c := h.addKeyVaultConnection(o.avery, "Vault writer", o.contoso, o.export.AppId, "writer")
 		// Another with its client ID, which doesn't make it two lines.
 		h.addKeyVaultConnection(o.avery, "A writer elsewhere", uuid.New(), o.export.AppId, "writer")
+		// Nor is it another Organization's, of the same app registration, in the
+		// same Entra tenant, whose name comes first.
+		h.createOrg(o.avery, "Fabrikam Holdings", "holdings")
+		wantStatus(t, h.call(o.avery, http.MethodPost, "/api/v1/orgs/holdings/key-vault-connections", api.CreateKeyVaultConnectionRequest{
+			DisplayName: "A holdings writer", TenantId: o.contoso, ClientId: o.export.AppId, ClientSecret: new("writer"),
+		}), http.StatusCreated)
 		app, name, link = o.export, "Vault writer", h.base+"/o/contoso/key-vaults/connections#"+c.Id.String()
 	}
 	key := uuid.New()

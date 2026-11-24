@@ -10,7 +10,7 @@ import (
 )
 
 const listPendingConnectionClientSecrets = `-- name: ListPendingConnectionClientSecrets :many
-SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage, key_vault_connection_id FROM connection_self_rotations
+SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage, key_vault_connection_id, client_secret_saved_at FROM connection_self_rotations
 WHERE pending_key_version IS NOT NULL
 ORDER BY id
 `
@@ -58,6 +58,7 @@ func (q *Queries) ListPendingConnectionClientSecrets(ctx context.Context) ([]Con
 			&i.ExpiryUnsureSince,
 			&i.ExpiryUnseenByOutage,
 			&i.KeyVaultConnectionID,
+			&i.ClientSecretSavedAt,
 		); err != nil {
 			return nil, err
 		}

@@ -16,8 +16,8 @@ WITH entra AS (
     ON CONFLICT DO NOTHING
     RETURNING id
 ), key_vault AS (
-    INSERT INTO connection_self_rotations (organization_id, connection, key_vault_connection_id)
-    SELECT k.organization_id, 'key_vault', k.id
+    INSERT INTO connection_self_rotations (organization_id, connection, key_vault_connection_id, client_secret_saved_at)
+    SELECT k.organization_id, 'key_vault', k.id, k.client_secret_set_at
     FROM organizations o
     JOIN key_vault_connections k ON k.organization_id = o.id
     WHERE NOT EXISTS (
@@ -70,8 +70,8 @@ LIMIT 1;
 -- name: EnsureKeyVaultSelfRotation :one
 -- The Key Vault connection's self-rotation row, created if it has none.
 WITH created AS (
-    INSERT INTO connection_self_rotations (organization_id, connection, key_vault_connection_id)
-    SELECT k.organization_id, 'key_vault', k.id
+    INSERT INTO connection_self_rotations (organization_id, connection, key_vault_connection_id, client_secret_saved_at)
+    SELECT k.organization_id, 'key_vault', k.id, k.client_secret_set_at
     FROM key_vault_connections k
     WHERE k.organization_id = @organization_id AND k.id = @key_vault_connection_id
     ON CONFLICT DO NOTHING
@@ -164,14 +164,16 @@ WHERE connection = 'mail' AND mail_organization_id = @organization_id::uuid;
 
 -- name: ResetKeyVaultSelfRotation :exec
 -- An Organization admin entered a new client secret for the Key Vault
--- connection: what Lookout knew about the old one no longer holds.
-UPDATE connection_self_rotations
-SET generation = generation + 1,
+-- connection: what Lookout knew about the old one no longer holds. Call it
+-- once it's saved.
+UPDATE connection_self_rotations s
+SET generation = s.generation + 1,
+    client_secret_saved_at = (SELECT k.client_secret_set_at FROM key_vault_connections k WHERE k.id = s.key_vault_connection_id),
     key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL, expiry_unsure_since = NULL, expiry_unseen_by_outage = false,
     expiry_warned_offset = NULL, blocked = NULL,
     pending_key_id = NULL, pending_end_at = NULL, pending_key_version = NULL, pending_ciphertext = NULL,
     consecutive_failures = 0, failing_since = NULL, last_error = NULL, last_checked_at = NULL, updated_at = now()
-WHERE connection = 'key_vault' AND organization_id = @organization_id AND key_vault_connection_id = @key_vault_connection_id::uuid;
+WHERE s.connection = 'key_vault' AND s.organization_id = @organization_id AND s.key_vault_connection_id = @key_vault_connection_id::uuid;
 
 -- name: RecordSelfRotationCheck :execrows
 -- Records what a look at the connection found, unless its client secret
@@ -340,7 +342,8 @@ WHERE organization_id = @organization_id AND tenant_id = @tenant_id AND client_i
 -- updated_at alone: those are an Organization admin's changes, and the
 -- connection is the same identity, so a change made meanwhile isn't stale. It
 -- changes nothing if an Organization admin has saved a client secret since
--- saved_at, even one that an api that doesn't know self-rotation saved.
+-- saved_at, when the one the rotation started from was saved, even through an
+-- api that doesn't know self-rotation.
 UPDATE key_vault_connections
 SET client_secret_key_version = @key_version, client_secret_ciphertext = @ciphertext,
     client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL

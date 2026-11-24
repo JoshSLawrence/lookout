@@ -5,10 +5,17 @@
 -- row per Key Vault connection, as an Organization can have several. Removing
 -- the connection removes its row. The composite foreign key keeps the row in
 -- the connection's own Organization, whose Entra connections alone rotate it.
+--
+-- client_secret_saved_at is the connection's client_secret_set_at that what the
+-- row knows, and a pending client secret, are about. If the connection has
+-- another, an Organization admin has saved a client secret since, through an
+-- api that doesn't know self-rotation, so didn't reset it: the worker does. It's
+-- NULL for other connections.
 ALTER TABLE connection_self_rotations
     DROP CONSTRAINT connection_self_rotations_connection_check,
     ADD CONSTRAINT connection_self_rotations_connection_check CHECK (connection IN ('entra', 'mail', 'key_vault')),
     ADD COLUMN key_vault_connection_id uuid,
+    ADD COLUMN client_secret_saved_at timestamptz,
     ADD CONSTRAINT connection_self_rotations_key_vault_connection_fkey FOREIGN KEY (key_vault_connection_id, organization_id)
         REFERENCES key_vault_connections (id, organization_id) ON DELETE CASCADE,
     ADD CONSTRAINT connection_self_rotations_key_vault_check
@@ -111,6 +118,7 @@ DROP INDEX connection_self_rotations_key_vault_key;
 ALTER TABLE connection_self_rotations
     DROP CONSTRAINT connection_self_rotations_key_vault_check,
     DROP CONSTRAINT connection_self_rotations_key_vault_connection_fkey,
+    DROP COLUMN client_secret_saved_at,
     DROP COLUMN key_vault_connection_id,
     DROP CONSTRAINT connection_self_rotations_connection_check,
     ADD CONSTRAINT connection_self_rotations_connection_check CHECK (connection IN ('entra', 'mail'));

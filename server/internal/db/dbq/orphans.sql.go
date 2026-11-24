@@ -137,7 +137,7 @@ WITH apps AS (
     FROM app_registration_view a
     WHERE a.id = ANY ($1::uuid[])
 ), self_rotations AS (
-    SELECT apps.id AS app_registration_id, r.id, r.organization_id, r.connection, r.entra_tenant_id, r.mail_organization_id, r.enabled, r.generation, r.key_id, r.end_at, r.expiry_status, r.expiry_unknown_notified_at, r.expiry_warned_offset, r.blocked, r.pending_key_id, r.pending_end_at, r.pending_key_version, r.pending_ciphertext, r.lease, r.started_at, r.attempt_name, r.attempt_end, r.consecutive_failures, r.failing_since, r.last_error, r.last_attempt_at, r.last_rotated_at, r.last_checked_at, r.updated_at, r.expiry_unsure_since, r.expiry_unseen_by_outage, r.key_vault_connection_id
+    SELECT apps.id AS app_registration_id, r.id, r.organization_id, r.connection, r.entra_tenant_id, r.mail_organization_id, r.enabled, r.generation, r.key_id, r.end_at, r.expiry_status, r.expiry_unknown_notified_at, r.expiry_warned_offset, r.blocked, r.pending_key_id, r.pending_end_at, r.pending_key_version, r.pending_ciphertext, r.lease, r.started_at, r.attempt_name, r.attempt_end, r.consecutive_failures, r.failing_since, r.last_error, r.last_attempt_at, r.last_rotated_at, r.last_checked_at, r.updated_at, r.expiry_unsure_since, r.expiry_unseen_by_outage, r.key_vault_connection_id, r.client_secret_saved_at
     FROM apps
     JOIN connection_self_rotations r ON r.organization_id = apps.organization_id
         AND ((r.connection = 'entra' AND apps.is_entra_connection AND r.entra_tenant_id = apps.entra_tenant_id)

@@ -436,6 +436,18 @@ func TestKeyVaultSelfRotationChecksTheNewClientSecret(t *testing.T) {
 	}
 }
 
+// saveWithOldAPI replaces k's client secret as an api from before self-rotation
+// does, which leaves its self-rotation as it was.
+func (o *bindingsOrg) saveWithOldAPI(k keyVaultApp, secret logging.Secret) {
+	o.h.t.Helper()
+	version, ciphertext, err := kvconn.SealClientSecret(o.h.keys, k.Id, secret)
+	if err != nil {
+		o.h.t.Fatal(err)
+	}
+	o.h.exec(`UPDATE key_vault_connections SET version = version + 1, client_secret_key_version = $2, client_secret_ciphertext = $3, client_secret_set_at = now() WHERE id = $1`,
+		k.Id, version, ciphertext)
+}
+
 // TestKeyVaultSelfRotationMeanwhile covers what Organization admins do while a
 // rotation waits for its tokens, and just after Graph created the client
 // secret. Whatever it is, it wins: the rotation switches nothing it shouldn't,
@@ -459,12 +471,7 @@ func TestKeyVaultSelfRotationMeanwhile(t *testing.T) {
 			return o.patchKeyVaultConnection(k.Id, api.UpdateKeyVaultConnectionRequest{Version: k.Version, ClientSecret: new("entered-by-hand")})
 		}, "entered-by-hand", false, selfrotation.OutcomeSkipped},
 		{"its client secret is replaced, by an api that doesn't reset its self-rotation", func(o *bindingsOrg, k keyVaultApp) *response {
-			version, ciphertext, err := kvconn.SealClientSecret(o.h.keys, k.Id, "entered-by-hand")
-			if err != nil {
-				o.h.t.Fatal(err)
-			}
-			o.h.exec(`UPDATE key_vault_connections SET version = version + 1, client_secret_key_version = $2, client_secret_ciphertext = $3, client_secret_set_at = now() WHERE id = $1`,
-				k.Id, version, ciphertext)
+			o.saveWithOldAPI(k, "entered-by-hand")
 			return o.h.get(o.avery.Client, keyVaultConnectionPath(k.Id))
 		}, "entered-by-hand", false, selfrotation.OutcomeSkipped},
 		{"it's turned off", func(o *bindingsOrg, k keyVaultApp) *response {
@@ -530,6 +537,67 @@ func TestKeyVaultSelfRotationMeanwhile(t *testing.T) {
 				}
 			})
 		}
+	}
+	// Between looks: with a new client secret pending from a rotation that was
+	// interrupted, which Lookout may or may not be able to remove, or with
+	// none.
+	for _, tc := range []string{"pending", "pending, and it can't be removed", "pending, and Read-only", "none pending"} {
+		t.Run("its client secret is replaced between looks, by an api that doesn't reset its self-rotation, "+tc, func(t *testing.T) {
+			parallel(t)
+			o := newBindingsOrg(t)
+			h := o.h
+			k := o.addKeyVaultApp(o.contoso, "Vault writer", 90)
+			h.mustSelfRotate(k.rotation, false, selfrotation.OutcomeChecked)
+			keys := clientSecretKeyIDs(h.fakeApp(o.contoso, k.app.ObjectID))
+			if tc != "none pending" {
+				h.interruptKeyVaultSelfRotation(k)
+				keys = clientSecretKeyIDs(h.fakeApp(o.contoso, k.app.ObjectID))
+			}
+			// The one entered expires long after the threshold.
+			entered, err := h.graph.Tenant(azure.FakeConnection(o.contoso)).AddPassword(t.Context(), k.app.ObjectID, "entered", time.Now().AddDate(0, 0, 400))
+			if err != nil {
+				t.Fatal(err)
+			}
+			h.sync(o.contoso)
+			o.saveWithOldAPI(k, entered.Value)
+			left := tc != "pending" && tc != "none pending"
+			switch tc {
+			case "pending, and it can't be removed":
+				h.graph.FailNextRemovePasswords(o.contoso, 4)
+			case "pending, and Read-only":
+				h.graph.SetWriteMode(o.contoso, azure.WriteModeReadOnly)
+				h.exec(`UPDATE entra_tenants SET write_mode_checked_at = NULL WHERE tenant_id = $1`, o.contoso)
+				h.sync(o.contoso)
+			}
+			added := h.graph.PasswordsAdded(o.contoso)
+			// Within the old one's threshold, but not the new one's.
+			h.shiftClock(80)
+			h.mustSelfRotate(k.rotation, false, selfrotation.OutcomeSkipped)
+			if n := h.count(`SELECT count(*) FROM connection_self_rotations WHERE id = $1 AND last_checked_at IS NULL`, k.rotation); n != 1 {
+				t.Error("it isn't due another look")
+			}
+			h.mustSelfRotate(k.rotation, false, selfrotation.OutcomeChecked)
+			if _, creds := h.keyVaultCredentials(k.Id); creds.ClientSecret != entered.Value {
+				t.Error("it doesn't have the client secret that was entered")
+			}
+			sr := o.keyVaultConnectionOf(k.Id).SelfRotation
+			if sr.ClientSecretKeyId == nil || *sr.ClientSecretKeyId != entered.KeyID || sr.ExpiresAt == nil || !sr.ExpiresAt.Equal(*entered.End) || sr.FailingSince != nil {
+				t.Errorf("it shows %+v, want the client secret that was entered", sr)
+			}
+			if n := h.count(`SELECT count(*) FROM connection_self_rotations WHERE id = $1 AND pending_key_id IS NULL`, k.rotation); n != 1 || h.graph.PasswordsAdded(o.contoso) != added {
+				t.Error("the rotation that was pending goes on, or another started")
+			}
+			got := clientSecretKeyIDs(h.fakeApp(o.contoso, k.app.ObjectID))
+			if pending := keys[len(keys)-1]; len(keys) == 2 && slices.Contains(got, pending) != left {
+				t.Errorf("the app registration has %v; the pending one stays: %v", got, left)
+			}
+			if !slices.Contains(got, k.first.KeyID) || !slices.Contains(got, entered.KeyID) {
+				t.Errorf("the app registration has %v", got)
+			}
+			if !left {
+				h.mustSelfRotate(k.rotation, true, selfrotation.OutcomeRotated)
+			}
+		})
 	}
 	t.Run("its Entra tenant is removed", func(t *testing.T) {
 		parallel(t)
@@ -1340,9 +1408,20 @@ func TestKeyVaultSelfRotationUnderNewMasterKey(t *testing.T) {
 
 // TestKeyVaultConnectionRemovedAsItIsScheduled covers the scheduler creating a
 // Key Vault connection's self-rotation while the connection's being removed: it
-// leaves that one out, and creates the others'.
+// leaves that one out, and creates the others'. The connection's row is
+// deleted before the scheduler comes to wait for the Organization, or after:
+// it holds nothing that deleting it needs.
 func TestKeyVaultConnectionRemovedAsItIsScheduled(t *testing.T) {
-	parallel(t)
+	t.Parallel()
+	for _, after := range []bool{false, true} {
+		t.Run(fmt.Sprintf("deleted once it waits: %v", after), func(t *testing.T) {
+			parallel(t)
+			testRemovedAsItIsScheduled(t, after)
+		})
+	}
+}
+
+func testRemovedAsItIsScheduled(t *testing.T, after bool) {
 	o := newBindingsOrg(t)
 	h := o.h
 	gone, stays := o.writer(o.contoso), h.addKeyVaultConnection(o.avery, "Other writer", o.contoso, uuid.New(), "other")
@@ -1353,10 +1432,16 @@ func TestKeyVaultConnectionRemovedAsItIsScheduled(t *testing.T) {
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
 	// As removing it does.
-	for _, q := range []string{`SELECT id FROM organizations WHERE id = $1 FOR UPDATE`, `DELETE FROM key_vault_connections WHERE organization_id = $1 AND display_name = 'Vault writer'`} {
+	exec := func(q string) {
+		t.Helper()
 		if _, err := tx.Exec(t.Context(), q, o.orgID); err != nil {
-			t.Fatal(err)
+			t.Errorf("%s: %v", q, err)
 		}
+	}
+	const remove = `DELETE FROM key_vault_connections WHERE organization_id = $1 AND display_name = 'Vault writer'`
+	exec(`SELECT id FROM organizations WHERE id = $1 FOR UPDATE`)
+	if !after {
+		exec(remove)
 	}
 	done := make(chan error, 1)
 	go func() {
@@ -1364,8 +1449,11 @@ func TestKeyVaultConnectionRemovedAsItIsScheduled(t *testing.T) {
 		done <- err
 	}()
 	o.waitForLock(process)
+	if after {
+		exec(remove)
+	}
 	if err := tx.Commit(t.Context()); err != nil {
-		t.Fatal(err)
+		t.Error(err)
 	}
 	if err := <-done; err != nil {
 		t.Errorf("the scheduler failed: %v", err)

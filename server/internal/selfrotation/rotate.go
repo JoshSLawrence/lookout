@@ -487,6 +487,9 @@ func (r *Rotator) candidates(ctx context.Context, log *slog.Logger, t target, si
 //     secret a rotation left pending if self-rotation was turned off, and
 //     reports Rotation failed if it can't remove one (stuck).
 //
+// If an api that doesn't know self-rotation saved a new client secret, it first
+// starts afresh with that one (startAfresh).
+//
 // Until the Entra tenant of the connection's app registration finishes
 // its first sync, it does none of this: it records that it's not checked
 // yet, and the first sync queues another look (QueueAfterSync).
@@ -501,6 +504,9 @@ func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome,
 		return OutcomeSkipped, fmt.Errorf("read the connection: %w", err)
 	}
 	log := r.log.With("organization_id", t.row.OrganizationID, "connection", t.connection, "tenant_id", t.tenantID, "self_rotation_id", t.row.ID)
+	if t.savedUnnoticed() {
+		return r.startAfresh(ctx, log, t)
+	}
 	if t.awaitingFirstSync() {
 		// Nothing to go on yet: it's not checked, rather than blocked. The
 		// first sync queues a look (QueueAfterSync), and until then the
@@ -770,7 +776,8 @@ func (r *Rotator) cleanUp(ctx context.Context, log *slog.Logger, t target, super
 }
 
 // dropPending removes the client secret a rotation left pending, once
-// self-rotation has been turned off, instead of switching to it. A
+// self-rotation has been turned off, or another client secret was saved
+// (startAfresh), instead of switching to it. A
 // rotation still holding its lease is left alone: it removes the client
 // secret itself when it sees self-rotation is off.
 func (r *Rotator) dropPending(ctx context.Context, log *slog.Logger, t target) {
@@ -783,8 +790,56 @@ func (r *Rotator) dropPending(ctx context.Context, log *slog.Logger, t target) {
 		return
 	}
 	if r.remove(ctx, log, r.graph.Tenant(creds), t, *t.row.PendingKeyID) {
-		log.InfoContext(ctx, "self-rotation was turned off mid-rotation; removed the client secret it had created", "key_id", *t.row.PendingKeyID)
+		log.InfoContext(ctx, "removed the client secret a rotation had left pending, unused", "key_id", *t.row.PendingKeyID)
 	}
+}
+
+// savedUnnoticed reports whether an Organization admin has saved a client
+// secret for the Key Vault connection that its self-rotation wasn't reset for:
+// an api from before self-rotation, still running beside this worker, saved it.
+func (t target) savedUnnoticed() bool {
+	return t.connection == ConnectionKeyVault && (t.row.ClientSecretSavedAt == nil || !t.row.ClientSecretSavedAt.Equal(t.savedAt))
+}
+
+// startAfresh resets the self-rotation of a Key Vault connection whose client
+// secret was saved unnoticed, as saving it through an api that knows
+// self-rotation does, and leaves it due another look. The one saved wins: a
+// new client secret that an interrupted rotation left pending is never switched
+// to. It's removed first, if Lookout can write to the app registration;
+// otherwise, as when that api resets it, it stays in Entra, unused, until it
+// expires. A rotation still holding its lease is left alone: it finds the
+// change itself, and the next look starts afresh.
+func (r *Rotator) startAfresh(ctx context.Context, log *slog.Logger, t target) (Outcome, error) {
+	if t.row.Lease != nil && t.row.StartedAt != nil && t.row.StartedAt.After(time.Now().Add(-LeaseTimeout)) {
+		return OutcomeSkipped, nil
+	}
+	if t.row.PendingKeyID != nil && t.blocked() == nil {
+		r.dropPending(ctx, log, t)
+	}
+	err := r.inOrgTx(ctx, t.row.OrganizationID, func(_ pgx.Tx, q *dbq.Queries) error {
+		_, err := q.GetKeyVaultConnectionForUpdate(ctx, dbq.GetKeyVaultConnectionForUpdateParams{
+			OrganizationID: t.row.OrganizationID, ID: *t.row.KeyVaultConnectionID,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("lock the Key Vault connection: %w", err)
+		}
+		locked, err := q.LockSelfRotation(ctx, dbq.LockSelfRotationParams{ID: t.row.ID, LeaseSecs: int32(LeaseTimeout / time.Second)})
+		if err != nil {
+			return fmt.Errorf("lock the self-rotation: %w", err)
+		}
+		if locked.LeaseActive || locked.ConnectionSelfRotation.Generation != t.row.Generation {
+			return nil
+		}
+		return q.ResetKeyVaultSelfRotation(ctx, dbq.ResetKeyVaultSelfRotationParams{OrganizationID: t.row.OrganizationID, KeyVaultConnectionID: *t.row.KeyVaultConnectionID})
+	})
+	if err != nil {
+		return OutcomeSkipped, fmt.Errorf("reset the Key Vault connection's self-rotation: %w", err)
+	}
+	log.InfoContext(ctx, "a Key Vault connection's client secret was saved without resetting its self-rotation; starting afresh", "pending_key_id", t.row.PendingKeyID)
+	return OutcomeSkipped, nil
 }
 
 // stuck records, once, that a rotation left a client secret pending that
