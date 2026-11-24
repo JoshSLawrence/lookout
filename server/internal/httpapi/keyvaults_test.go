@@ -665,7 +665,12 @@ func TestRegisteredVaultChangedWhileChecked(t *testing.T) {
 	}
 
 	wantError(t, during(newClient(o.contoso), register), http.StatusConflict, "key_vault_changed")
-	wantError(t, during(newClient(o.fabr), toFabrikam), http.StatusConflict, "key_vault_changed")
+	// It's the connection that changed, not another admin's edit of the vault.
+	res := during(newClient(o.fabr), toFabrikam)
+	wantError(t, res, http.StatusConflict, "key_vault_changed")
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "The connection changed while") {
+		t.Errorf("message = %q", msg)
+	}
 	// Another admin gave it the same connection meanwhile.
 	wantError(t, during(setConnection(o.fabr), toFabrikam), http.StatusConflict, "key_vault_changed")
 	setConnection(o.contoso)()

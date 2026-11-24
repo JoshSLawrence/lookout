@@ -2,7 +2,8 @@
 
 -- version counts the changes to a vault's name, connection and sharing, so a
 -- change made from a stale copy is refused rather than undoing another. A
--- test doesn't count.
+-- test doesn't count. It starts at 1, so a change that leaves it out, which
+-- reads as 0, is refused too.
 --
 -- connection_changed_at is when the vault's connection last changed. A
 -- Rotation binding on it that last wrote before then shows as not yet
@@ -18,8 +19,8 @@
 -- share it with nobody: they only remember the Teams last selected, so a
 -- Team that loses it as All Teams ends is recorded.
 ALTER TABLE registered_vaults
-    ADD COLUMN version integer NOT NULL DEFAULT 0
-        CONSTRAINT registered_vaults_version_check CHECK (version >= 0),
+    ADD COLUMN version integer NOT NULL DEFAULT 1
+        CONSTRAINT registered_vaults_version_check CHECK (version >= 1),
     ADD COLUMN connection_changed_at timestamptz,
     ADD COLUMN last_tested_at timestamptz,
     ADD COLUMN last_tested_client_id uuid,
