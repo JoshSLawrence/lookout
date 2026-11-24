@@ -23,6 +23,7 @@ import (
 // other. With the self-rotation holding either row first, and its
 // notification event then needing the Organization, they deadlocked.
 func TestSelfRotationLocksTheOrganizationFirst(t *testing.T) {
+	t.Parallel()
 	settings := func(o *bindingsOrg) *response {
 		return o.h.call(o.avery, http.MethodPatch, settingsPath, api.UpdateKeyVaultSettingsRequest{
 			UnregisteredVaults: api.UnregisteredVaultsRegisteredOnly, Version: o.h.keyVaultSettings(o.avery, "contoso").Version,
@@ -79,6 +80,7 @@ func TestSelfRotationLocksTheOrganizationFirst(t *testing.T) {
 		}, true, selfrotation.OutcomeRotated},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
+			parallel(t)
 			o := newBindingsOrg(t)
 			h := o.h
 			id := tc.id(o)

@@ -342,6 +342,27 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	}
 }
 
+// parallelHarnesses is how many tests that called parallel run at once, however
+// many CPUs there are: each has its own database, and about 4 connections to
+// Postgres, or 10 if it plays other processes. Postgres allows 100 by default,
+// and serves the other packages' tests too.
+const parallelHarnesses = 6
+
+var parallelSlots = make(chan struct{}, parallelHarnesses)
+
+// parallel runs the test alongside others that call it, once the package's
+// other tests have run. Such a test makes its own harness, after this, and
+// touches no state but the harness's: no package variable, environment variable
+// or file. A test whose subtests each call it, for a harness each, calls
+// t.Parallel instead, since it would hold a slot that they wait for.
+func parallel(t *testing.T) {
+	t.Helper()
+	t.Parallel()
+	parallelSlots <- struct{}{}
+	// Run last: once the harness's database is gone.
+	t.Cleanup(func() { <-parallelSlots })
+}
+
 // rotateAll does the worker's part of rotation: it runs every rotation job
 // queued so far, once each, as the worker would, and returns what each
 // did, by binding. Rotating is idempotent, so it may see a binding again.

@@ -126,6 +126,7 @@ func (o *bindingsOrg) onVault(v api.RegisteredVault) api.RotationBinding {
 }
 
 func TestRegisterVault(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	checks := h.keyVault.Checks()
@@ -207,6 +208,7 @@ func TestRegisterVault(t *testing.T) {
 // connection: nothing is saved, and the admin is told what to do about that
 // connection.
 func TestRegisterVaultCheckFails(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	name := vaultURI(t, testVault).Name
@@ -250,6 +252,7 @@ func TestRegisterVaultCheckFails(t *testing.T) {
 // TestRegisteredVaultAdminRecheckedUnderLock covers an Organization admin
 // demoted while Lookout checks the vault: nothing is saved.
 func TestRegisteredVaultAdminRecheckedUnderLock(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams())
@@ -304,6 +307,7 @@ func TestRegisteredVaultAdminRecheckedUnderLock(t *testing.T) {
 // TestRegisteredVaultSharing covers who a vault is shared with, the audit
 // entries of each change, and what Teams see of them.
 func TestRegisteredVaultSharing(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	before := h.lastAuditID()
@@ -420,6 +424,7 @@ func TestRegisteredVaultSharing(t *testing.T) {
 // as not verified until they write with it, without losing what arms the
 // untagged-secret refusal.
 func TestRegisteredVaultConnectionChange(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
@@ -521,6 +526,7 @@ func TestRegisteredVaultConnectionChange(t *testing.T) {
 // connection changes while a binding on it rotates: it wrote with the old
 // one, so the new one isn't verified.
 func TestRegisteredVaultConnectionChangedDuringRotation(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
@@ -619,6 +625,7 @@ func TestRegisteredVaultConnectionChangedDuringRotation(t *testing.T) {
 // connection, while the change waits for that lock: the change is later, so
 // the new connection isn't verified.
 func TestRegisteredVaultConnectionChangeWaitsForRotation(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
@@ -651,6 +658,7 @@ func TestRegisteredVaultConnectionChangeWaitsForRotation(t *testing.T) {
 // TestRegisteredVaultChangedWhileChecked covers what changes while Lookout
 // checks a vault, outside any transaction: nothing unchecked is saved.
 func TestRegisteredVaultChangedWhileChecked(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams())
@@ -711,6 +719,7 @@ func TestRegisteredVaultChangedWhileChecked(t *testing.T) {
 }
 
 func TestRenameRegisteredVault(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams())
@@ -732,6 +741,7 @@ func TestRenameRegisteredVault(t *testing.T) {
 // TestRemoveRegisteredVault covers removing one: never while a binding is
 // on it, and one that only writes to the same vault URI isn't.
 func TestRemoveRegisteredVault(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.build, *o.build.ClientSecrets[0].DisplayName, api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -777,6 +787,7 @@ func TestRemoveRegisteredVault(t *testing.T) {
 // TestEntraTenantUsedByRegisteredVault covers removing an Entra tenant whose
 // Entra connection a vault is reached with.
 func TestEntraTenantUsedByRegisteredVault(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	one := o.registerVault("Payments production", testVault, o.fabr)
@@ -807,6 +818,7 @@ func TestEntraTenantUsedByRegisteredVault(t *testing.T) {
 }
 
 func TestTestRegisteredVault(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	now := time.Now()
@@ -904,6 +916,7 @@ func TestTestRegisteredVault(t *testing.T) {
 // Entra connection it was made with has another client ID: it says nothing
 // of the new one.
 func TestRegisteredVaultTestIsOfItsConnection(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	now := time.Now()
@@ -941,6 +954,7 @@ func TestRegisteredVaultTestIsOfItsConnection(t *testing.T) {
 // Organization's lock: it's stored as of when it's stored, after whatever it
 // waited for.
 func TestRegisteredVaultLastTestClock(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams())
@@ -973,6 +987,7 @@ func TestRegisteredVaultLastTestClock(t *testing.T) {
 // TestVaultCheckTimesOut covers a vault that never answers: the check ends
 // in time to say so.
 func TestVaultCheckTimesOut(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams())
@@ -999,6 +1014,7 @@ func TestVaultCheckTimesOut(t *testing.T) {
 // TestRegisteredVaultVersion covers a change made from a stale copy of the
 // vault: it's refused, and undoes nothing.
 func TestRegisteredVaultVersion(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
@@ -1119,8 +1135,10 @@ func TestRegisteredVaultVersion(t *testing.T) {
 // committed, and so writes with the old one: the change is dated before the
 // rotation started, and the new connection still isn't verified.
 func TestRegisteredVaultConnectionChangeUncommitted(t *testing.T) {
+	t.Parallel()
 	for _, written := range []bool{false, true} {
 		t.Run(fmt.Sprintf("written before: %v", written), func(t *testing.T) {
+			parallel(t)
 			o := newBindingsOrg(t)
 			h := o.h
 			v := o.paymentsVault(selectedTeams(o.payments.Id))
@@ -1184,6 +1202,7 @@ func TestRegisteredVaultConnectionChangeUncommitted(t *testing.T) {
 // vault whose Key Vault secret name changes while it rotates, with the same
 // connection: the write was to the old name, so says nothing of the new one.
 func TestRegisteredVaultRenamedDuringRotation(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
@@ -1209,6 +1228,7 @@ func TestRegisteredVaultRenamedDuringRotation(t *testing.T) {
 // TestRemoveRegisteredVaultRechecksAdmin covers an Organization admin
 // demoted between asking to remove a vault and the lock.
 func TestRemoveRegisteredVaultRechecksAdmin(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams())
@@ -1225,6 +1245,7 @@ func TestRemoveRegisteredVaultRechecksAdmin(t *testing.T) {
 // TestRegisteredVaultDetail covers the bindings a vault's page shows: those
 // on it, and those that still write to its vault URI without being on it.
 func TestRegisteredVaultDetail(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	// It's registered once a binding already writes there.

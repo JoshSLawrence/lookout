@@ -93,6 +93,7 @@ func (o *bindingsOrg) onOrders(orders api.AppRegistration, req api.CreateRotatio
 // TestNewOrganizationStartsWithRegisteredVaultsOnly covers the setting a new
 // Organization starts with, and what it does, whoever asks.
 func TestNewOrganizationStartsWithRegisteredVaultsOnly(t *testing.T) {
+	parallel(t)
 	o := &bindingsOrg{claimsOrg: newClaimsOrg(t)}
 	h := o.h
 	wantStatus(t, h.claim(o.blake, o.hr.Id, o.payments.Id), http.StatusOK)
@@ -116,6 +117,7 @@ func TestNewOrganizationStartsWithRegisteredVaultsOnly(t *testing.T) {
 // each app registration's own Entra tenant's connection, and its bindings
 // still rotate with it.
 func TestMigrationLeavesExistingOrganizationsAsTheyWere(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	orders := o.orders()
@@ -151,6 +153,7 @@ func TestMigrationLeavesExistingOrganizationsAsTheyWere(t *testing.T) {
 
 // TestKeyVaultSettings covers reading and changing the setting.
 func TestKeyVaultSettings(t *testing.T) {
+	parallel(t)
 	o := &bindingsOrg{claimsOrg: newClaimsOrg(t)}
 	h := o.h
 	patch := func(req any) *response {
@@ -240,6 +243,7 @@ func TestKeyVaultSettings(t *testing.T) {
 // TestKeyVaultSettingsBody covers bodies the spec forbids: none is taken for
 // a setting nobody sent.
 func TestKeyVaultSettingsBody(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -269,6 +273,7 @@ func TestKeyVaultSettingsBody(t *testing.T) {
 // their change waits for the Organization's lock, and package keyvaults
 // deciding on its own who may use it.
 func TestKeyVaultSettingsRecheckAdmin(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	m := tenancy.Membership{OrgID: o.orgID, AccountID: o.avery.accountID, Role: tenancy.RoleAdmin}
@@ -316,6 +321,7 @@ func TestKeyVaultSettingsRecheckAdmin(t *testing.T) {
 // Key Vault secret name, or edited without moving. A refusal calls no vault,
 // saves nothing and says nothing else, whoever asks.
 func TestUnregisteredVaultsSetting(t *testing.T) {
+	t.Parallel()
 	const name = "contoso-hr-portal-client-secret"
 	// The vault the request names: shared with the Team, registered but not
 	// shared with it, or not registered; by its URI, or by its ID.
@@ -344,6 +350,7 @@ func TestUnregisteredVaultsSetting(t *testing.T) {
 			setting = api.UnregisteredVaultsAllowed
 		}
 		t.Run(string(setting), func(t *testing.T) {
+			parallel(t)
 			o := newBindingsOrg(t)
 			h := o.h
 			shared := o.paymentsVault(selectedTeams(o.payments.Id))
@@ -477,6 +484,7 @@ func TestUnregisteredVaultsSetting(t *testing.T) {
 // typing a vault's URI where only Registered vaults are allowed: the same
 // answer, to the byte, whether or not it's registered, however it's typed.
 func TestRegisteredOnlySaysNothingOfRegistration(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	o.paymentsVault(selectedTeams(o.ops.Id))
@@ -517,6 +525,7 @@ func TestRegisteredOnlySaysNothingOfRegistration(t *testing.T) {
 // a vault in Contoso's Entra tenant, with Contoso's connection, and keeps it
 // whatever the setting becomes.
 func TestRecordedConnection(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	orders := o.orders()
@@ -614,6 +623,7 @@ func TestRecordedConnection(t *testing.T) {
 // registration's own Entra tenant: the binding records nothing, which means
 // the same, so removing that Entra tenant takes the binding with it.
 func TestOwnTenantIsNeverRecorded(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	orders := o.orders()
@@ -648,6 +658,7 @@ func (o *bindingsOrg) removeTenant(id uuid.UUID) *response {
 // whose Entra connection the setting names, or bindings of other Entra
 // tenants' app registrations record: refused, saying which and what to do.
 func TestEntraTenantUsedByUnregisteredVaults(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	refused := func(what string, says ...string) {
@@ -763,6 +774,7 @@ func (*connHook) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData
 // an Entra tenant whose connection Lookout's own check missed: it answers as
 // it would have.
 func TestEntraTenantUsedSinceItWasChecked(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	wantStatus(t, o.onHR(o.blake, api.CreateRotationBindingRequest{}), http.StatusCreated)
@@ -796,6 +808,7 @@ func TestEntraTenantUsedSinceItWasChecked(t *testing.T) {
 // while Lookout checks the vault, outside any transaction: nothing is saved
 // with a connection that wasn't checked, or where it's no longer allowed.
 func TestUnregisteredSettingChangedWhileBinding(t *testing.T) {
+	t.Parallel()
 	const changed = "How Lookout reaches this vault changed while Lookout was checking it, so nothing was saved. Check the vault, and save again."
 	for _, tc := range []struct {
 		what string
@@ -817,6 +830,7 @@ func TestUnregisteredSettingChangedWhileBinding(t *testing.T) {
 	} {
 		for _, update := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s, update %v", tc.what, update), func(t *testing.T) {
+				parallel(t)
 				o := newBindingsOrg(t)
 				h := o.h
 				// hr-portal is Contoso's.
@@ -879,6 +893,7 @@ func TestUnregisteredSettingChangedWhileBinding(t *testing.T) {
 // vault and waits for the Organization's lock while the setting changes under
 // it: it's the setting it then finds that counts.
 func TestUnregisteredSettingReadUnderLock(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	process := dbtest.OtherProcess(t, h.pool)
@@ -910,6 +925,7 @@ func TestUnregisteredSettingReadUnderLock(t *testing.T) {
 // named being removed once Lookout has read the setting, and before it reads
 // the connection: no vault is called, by any connection.
 func TestChosenConnectionGoneBeforeCheck(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	o.set(api.UnregisteredVaultsAllowed, &o.fabr)
@@ -944,6 +960,7 @@ func TestChosenConnectionGoneBeforeCheck(t *testing.T) {
 // back while it rotates, with another connection recorded the second time:
 // the write was made with the first, so it proves nothing about the second.
 func TestRecordedConnectionChangedDuringRotation(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	o.set(api.UnregisteredVaultsAllowed, &o.fabr)
@@ -995,6 +1012,7 @@ func TestRecordedConnectionChangedDuringRotation(t *testing.T) {
 // with the connection chosen for unregistered vaults fails: that it's that
 // connection, and never whose it is.
 func TestChosenConnectionAdvice(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	orders := o.orders()
@@ -1077,6 +1095,7 @@ func TestChosenConnectionAdvice(t *testing.T) {
 // TestRecordedConnectionIsForAdmins covers everywhere a Team could see which
 // connection reaches its unregistered vault.
 func TestRecordedConnectionIsForAdmins(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	o.addDana()
@@ -1150,6 +1169,7 @@ func TestRecordedConnectionIsForAdmins(t *testing.T) {
 // Organization admins see it wherever they read the entry, and nobody else
 // does, not even the Team's own members.
 func TestBindingConnectionAudit(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	o.addDana()
@@ -1231,6 +1251,7 @@ func TestBindingConnectionAudit(t *testing.T) {
 
 // TestUnregisteredVaults covers the list of unregistered vaults in use.
 func TestUnregisteredVaults(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	list := func() api.UnregisteredVaultList {
@@ -1338,6 +1359,7 @@ func TestUnregisteredVaults(t *testing.T) {
 // TestUnregisteredVaultConstraints covers what the database refuses, whatever
 // the code does.
 func TestUnregisteredVaultConstraints(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.onHR(o.blake, api.CreateRotationBindingRequest{})
