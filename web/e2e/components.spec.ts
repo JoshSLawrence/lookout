@@ -170,3 +170,22 @@ test("a data link is underlined at rest, and turns --link on hover", async ({ pa
     "dotted",
   );
 });
+
+test("a vault picker's list starts with the vault chosen in view, and the page doesn't move", async ({
+  page,
+}) => {
+  await openGallery(page);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  const list = page
+    .getByRole("group", { name: "Many, starting with one further down" })
+    .getByRole("radiogroup", { name: "Key Vault" });
+  const shown = async (name: string) => {
+    const view = await list.boundingBox();
+    const radio = await list.getByRole("radio", { name, exact: true }).boundingBox();
+    if (!view || !radio) throw new Error(`${name} isn't laid out`);
+    return radio.y >= view.y && radio.y + radio.height <= view.y + view.height;
+  };
+  await expect(list.getByRole("radio", { name: "Vault 9" })).toBeChecked();
+  expect(await shown("Vault 9")).toBe(true);
+  expect(await shown("Vault 1")).toBe(false);
+});

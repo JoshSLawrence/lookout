@@ -26,7 +26,7 @@ func TestRepairRefusesAPendingClientSecret(t *testing.T) {
 	h.graph.AddClientSecret(o.contoso, o.hr.ObjectId, azure.FakeCredential{DisplayName: "b-start", Lifetime: 100 * 24 * time.Hour})
 	h.sync(o.contoso)
 	res := o.createBinding(o.blake, o.detail(o.hr.Id).AppRegistration, "b-start", api.CreateRotationBindingRequest{
-		VaultUri: "https://contoso-other.vault.azure.net/", KeyVaultSecretName: "b-secret", AdoptCurrentValue: new(true),
+		VaultUri: new("https://contoso-other.vault.azure.net/"), KeyVaultSecretName: "b-secret", AdoptCurrentValue: new(true),
 	})
 	wantStatus(t, res, http.StatusCreated)
 	b := decode[api.RotationBinding](t, res)

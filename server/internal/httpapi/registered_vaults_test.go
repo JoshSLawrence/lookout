@@ -36,11 +36,11 @@ func (o *bindingsOrg) lastError(appID uuid.UUID) string {
 	return ""
 }
 
-// TestRegisteredVaultDecidesTheVaultsConnection covers a binding of an app
-// registration in one Entra tenant that writes to a vault in another, as
-// one in an Entra tenant that holds no vaults must: Microsoft Graph is
-// reached as the app registration's tenant, and the vault with its
-// Registered vault's connection.
+// TestRegisteredVaultDecidesTheVaultsConnection covers a Team owner's
+// binding of an app registration in one Entra tenant to a vault in another,
+// as one in an Entra tenant that holds no vaults must be, from creating it
+// to rotating it: Microsoft Graph is reached as the app registration's
+// tenant, and the vault with its Registered vault's connection.
 func TestRegisteredVaultDecidesTheVaultsConnection(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h
@@ -52,20 +52,25 @@ func TestRegisteredVaultDecidesTheVaultsConnection(t *testing.T) {
 
 	// Unregistered, the vault is reached as the app registration's own
 	// Entra tenant, whose tokens it refuses.
-	res := o.createBinding(o.avery, orders, secret, api.CreateRotationBindingRequest{})
+	res := o.createBinding(o.blake, orders, secret, api.CreateRotationBindingRequest{})
 	wantError(t, res, http.StatusBadGateway, "key_vault_wrong_tenant")
-	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "not in the app registration's Entra tenant") {
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "not in the app registration's Entra tenant") ||
+		!strings.Contains(msg, "Ask an Organization admin to register it with a connection from the vault's own Entra tenant.") {
 		t.Errorf("message = %q", msg)
 	}
 
-	// On the Registered vault, its rotation writes there.
-	h.keyVault.SetVaultTenant(vault.Name, o.fabr)
-	res = o.createBinding(o.avery, orders, secret, api.CreateRotationBindingRequest{KeyVaultSecretName: "orders"})
+	// On the Registered vault, it's pre-checked, and its rotation writes
+	// there, with the vault's connection.
+	v := o.paymentsVault(selectedTeams(o.payments.Id))
+	res = o.createBinding(o.blake, orders, secret, api.CreateRotationBindingRequest{KeyVaultSecretName: "orders", RegisteredVaultId: &v.Id})
 	wantStatus(t, res, http.StatusCreated)
 	b := decode[api.RotationBinding](t, res)
-	h.keyVault.SetVaultTenant(vault.Name, o.contoso)
-	registered := o.registerVault("Payments production", testVault, o.contoso)
-	h.exec(`UPDATE rotation_bindings SET registered_vault_id = $2 WHERE id = $1`, b.Id, registered)
+	if b.RegisteredVault == nil || b.RegisteredVault.Id != v.Id || b.RegisteredVault.Name != v.Name || b.VaultUri != testVault {
+		t.Errorf("created on %+v, %s", b.RegisteredVault, b.VaultUri)
+	}
+	if body := string(res.Body); strings.Contains(body, o.contoso.String()) || strings.Contains(body, contosoSeed.ClientID.String()) {
+		t.Errorf("the binding names its vault's connection: %s", body)
+	}
 	inFabrikam, inContoso := h.graph.PasswordsAdded(o.fabr), h.graph.PasswordsAdded(o.contoso)
 	o.mustRotate()
 	if n := len(h.keyVault.Versions(vault, "orders")); n != 1 {
@@ -77,10 +82,12 @@ func TestRegisteredVaultDecidesTheVaultsConnection(t *testing.T) {
 
 	// A new Key Vault secret name on it is pre-checked, and rotated, with
 	// its connection too.
-	put := func(uri, name string) *response {
-		return h.call(o.avery, http.MethodPut, bindingPath(orders.Id, b.Id), api.UpdateRotationBindingRequest{VaultUri: uri, KeyVaultSecretName: name})
+	put := func(req api.UpdateRotationBindingRequest, name string) *response {
+		req.KeyVaultSecretName = name
+		return h.call(o.blake, http.MethodPut, bindingPath(orders.Id, b.Id), req)
 	}
-	wantStatus(t, put(testVault, "orders-renamed"), http.StatusOK)
+	onVault := api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id}
+	wantStatus(t, put(onVault, "orders-renamed"), http.StatusOK)
 	o.mustRotate()
 	if n := len(h.keyVault.Versions(vault, "orders-renamed")); n != 1 {
 		t.Errorf("%d versions written under the new name, want 1", n)
@@ -96,7 +103,7 @@ func TestRegisteredVaultDecidesTheVaultsConnection(t *testing.T) {
 		{azure.KeyVaultConnection, "couldn't get a token"},
 	} {
 		h.keyVault.FailVault(vault.Name, tc.problem)
-		res := put(testVault, "orders-again")
+		res := put(onVault, "orders-again")
 		wantStatus(t, res, http.StatusBadGateway)
 		h.exec(`UPDATE rotation_bindings SET rotation_requested_at = now() WHERE id = $1`, b.Id)
 		_, _ = h.rotator.Rotate(t.Context(), b.Id)
@@ -113,9 +120,14 @@ func TestRegisteredVaultDecidesTheVaultsConnection(t *testing.T) {
 	// the app registration's own Entra tenant again.
 	const other = "https://fabrikam-orders.vault.azure.net/"
 	h.keyVault.SetVaultTenant(vaultURI(t, other).Name, o.contoso)
-	wantError(t, put(other, "orders"), http.StatusBadGateway, "key_vault_wrong_tenant")
+	elsewhere := api.UpdateRotationBindingRequest{VaultUri: new(other)}
+	wantError(t, put(elsewhere, "orders"), http.StatusBadGateway, "key_vault_wrong_tenant")
 	h.keyVault.SetVaultTenant(vaultURI(t, other).Name, o.fabr)
-	wantStatus(t, put(other, "orders"), http.StatusOK)
+	res = put(elsewhere, "orders")
+	wantStatus(t, res, http.StatusOK)
+	if got := decode[api.RotationBinding](t, res); got.RegisteredVault != nil {
+		t.Errorf("moved to another vault URI, it's on %+v", got.RegisteredVault)
+	}
 	if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE id = $1 AND registered_vault_id IS NULL AND vault_uri = $2`, b.Id, other); n != 1 {
 		t.Error("moved to another vault URI, the binding is still on the Registered vault")
 	}
@@ -126,18 +138,18 @@ func TestRegisteredVaultDecidesTheVaultsConnection(t *testing.T) {
 }
 
 // fabrikamOrders creates a binding of an app registration in the Fabrikam
-// Entra tenant, adopted so that it isn't due, and puts it on a Registered
-// vault reached with Contoso's Entra connection.
-func (o *bindingsOrg) fabrikamOrders() (api.AppRegistration, api.RotationBinding, uuid.UUID) {
+// Entra tenant, adopted so that it isn't due, on a Registered vault reached
+// with Contoso's Entra connection.
+func (o *bindingsOrg) fabrikamOrders() (api.AppRegistration, api.RotationBinding) {
 	o.h.t.Helper()
 	wantStatus(o.h.t, o.h.claim(o.avery, o.fabrOrders.Id, o.payments.Id), http.StatusOK)
 	orders := o.detail(o.fabrOrders.Id).AppRegistration
-	res := o.createBinding(o.avery, orders, *orders.ClientSecrets[0].DisplayName, api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	v := o.paymentsVault(selectedTeams(o.payments.Id))
+	res := o.createBinding(o.blake, orders, *orders.ClientSecrets[0].DisplayName, api.CreateRotationBindingRequest{
+		AdoptCurrentValue: new(true), RegisteredVaultId: &v.Id,
+	})
 	wantStatus(o.h.t, res, http.StatusCreated)
-	b := decode[api.RotationBinding](o.h.t, res)
-	vault := o.registerVault("Payments production", testVault, o.contoso)
-	o.h.exec(`UPDATE rotation_bindings SET registered_vault_id = $2 WHERE id = $1`, b.Id, vault)
-	return orders, b, vault
+	return orders, decode[api.RotationBinding](o.h.t, res)
 }
 
 // rotateNow asks for a rotation of the binding and runs it.
@@ -160,7 +172,7 @@ func TestRegisteredVaultFailsAfterCreatingTheClientSecret(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			o := newBindingsOrg(t)
 			h := o.h
-			orders, b, _ := o.fabrikamOrders()
+			orders, b := o.fabrikamOrders()
 			h.hooks.afterAddPassword = func(string) { fail(h, vaultURI(t, testVault).Name) }
 			added, removed := h.graph.PasswordsAdded(o.fabr), h.graph.PasswordsRemoved(o.fabr)
 			err := o.rotateNow(b.Id)
@@ -191,9 +203,12 @@ func TestRegisteredVaultChangedDuringRotation(t *testing.T) {
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
 	wantStatus(t, res, http.StatusCreated)
 	b := decode[api.RotationBinding](t, res)
-	vault := o.registerVault("Payments production", testVault, o.fabr)
+	v := o.paymentsVault(selectedTeams(o.payments.Id))
 	h.hooks.beforeSetSecret = func() {
-		h.exec(`UPDATE rotation_bindings SET registered_vault_id = $2, vault_verified_at = NULL WHERE id = $1`, b.Id, vault)
+		h.hooks.beforeSetSecret = nil
+		res := h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id),
+			api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id, KeyVaultSecretName: b.KeyVaultSecretName})
+		wantStatus(t, res, http.StatusOK)
 	}
 	if err := o.rotateNow(b.Id); err != nil {
 		t.Fatal(err)
@@ -201,28 +216,10 @@ func TestRegisteredVaultChangedDuringRotation(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE id = $1 AND vault_verified_at IS NULL AND last_rotated_at IS NOT NULL`, b.Id); n != 1 {
 		t.Error("a write with another connection verified the vault")
 	}
-	h.hooks.beforeSetSecret = nil
-	if err := o.rotateNow(b.Id); err != nil {
-		t.Fatal(err)
-	}
+	// The rotation that moving it asked for is still to come.
+	o.mustRotate()
 	if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE id = $1 AND vault_verified_at IS NOT NULL`, b.Id); n != 1 {
 		t.Error("a write with its own connection didn't verify the vault")
-	}
-}
-
-// TestRegisteredVaultChangedDuringPrecheck covers a binding that ends up on
-// another Registered vault than the pre-check used: the edit is refused, so
-// no binding is saved with a connection nothing checked.
-func TestRegisteredVaultChangedDuringPrecheck(t *testing.T) {
-	o := newBindingsOrg(t)
-	h := o.h
-	orders, b, vault := o.fabrikamOrders()
-	h.exec(`UPDATE rotation_bindings SET registered_vault_id = NULL WHERE id = $1`, b.Id)
-	h.hooks.afterCheck = func() { h.exec(`UPDATE rotation_bindings SET registered_vault_id = $2 WHERE id = $1`, b.Id, vault) }
-	res := h.call(o.avery, http.MethodPut, bindingPath(orders.Id, b.Id), api.UpdateRotationBindingRequest{VaultUri: testVault, KeyVaultSecretName: "orders-renamed"})
-	wantStatus(t, res, http.StatusConflict)
-	if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE key_vault_secret_name = 'orders-renamed'`); n != 0 {
-		t.Error("the edit was saved")
 	}
 }
 
@@ -232,7 +229,7 @@ func TestRegisteredVaultChangedDuringPrecheck(t *testing.T) {
 func TestRegisteredVaultUnreadableConnection(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h
-	orders, b, _ := o.fabrikamOrders()
+	orders, b := o.fabrikamOrders()
 	h.exec(`UPDATE entra_tenants SET client_secret_ciphertext = '\x00' WHERE tenant_id = $1`, o.contoso)
 	// An earlier rotation was interrupted once Graph had created its client
 	// secret, whose value may be in use.

@@ -1,14 +1,15 @@
 import { Link } from "@tanstack/react-router";
-import { useId } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 
-import type { EntraTenant, RegisteredVault } from "../api/client";
-import type { SharingDraft, VaultTeam } from "../keyVaults";
+import type { EntraTenant, RegisteredVault, TeamKeyVault } from "../api/client";
+import { vaultHost, type SharingDraft, type VaultChoice, type VaultTeam } from "../keyVaults";
 import { PopoverButton } from "./AppRegistrationParts";
 import { TeamSearch } from "./TeamSearch";
 import {
   Callout,
   Chip,
   Field,
+  Input,
   Pill,
   Radio,
   Select,
@@ -191,6 +192,163 @@ export function SharedWith({
           </PopoverButton>
         </>
       )}
+    </>
+  );
+}
+
+const vaultUriHelp =
+  "The Key Vault, such as https://contoso-prod.vault.azure.net/. Lookout checks it can reach the vault and read it before saving: only a rotation proves it may write.";
+
+/**
+ * A Rotation binding's choice of vault: the Registered vaults shared with
+ * its Team, or another vault by its URI. The Team never chooses a
+ * connection. With no Registered vault to choose, it's only the URI.
+ *
+ * Choosing "Another vault…" with a pointer moves focus to its URI. Choosing
+ * it with the keyboard doesn't, as the arrow keys choose while they move
+ * through the radios: the URI is the next Tab stop.
+ */
+export function VaultPicker({
+  teamName,
+  vaults,
+  kept,
+  choice,
+  onChoose,
+  uri,
+  onUriChange,
+  error,
+  uriError,
+  help,
+}: {
+  teamName: string;
+  /** The Registered vaults shared with the Team. */
+  vaults: TeamKeyVault[];
+  /** The one the binding is on, if it's no longer shared with the Team. */
+  kept: TeamKeyVault | undefined;
+  choice: VaultChoice;
+  onChoose: (choice: VaultChoice) => void;
+  uri: string;
+  onUriChange: (uri: string) => void;
+  /** What's wrong with the chosen Registered vault, or with choosing none. */
+  error?: ReactNode;
+  uriError?: ReactNode;
+  help: string;
+}) {
+  const id = useId();
+  const uriInput = useRef<HTMLInputElement>(null);
+  const byPointer = useRef(false);
+  const another = choice?.kind === "uri";
+  useEffect(() => {
+    if (another && byPointer.current) uriInput.current?.focus();
+    byPointer.current = false;
+  }, [another]);
+
+  // A long list scrolls, and starts with what's chosen in view. Only the list
+  // scrolls: scrollIntoView would scroll the page, or the dialog, too. It goes
+  // by layout, not by what's drawn, which the dialog's opening animation scales.
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const view = list.current;
+    const row = view?.querySelector("input:checked")?.parentElement;
+    if (!view || !row) return;
+    const bottom = row.offsetTop + row.offsetHeight;
+    if (bottom > view.scrollTop + view.clientHeight) view.scrollTop = bottom - view.clientHeight;
+  }, []);
+
+  const uriField = (
+    <Field label="Vault URI" error={uriError} help={vaultUriHelp}>
+      <Input
+        ref={uriInput}
+        value={uri}
+        onChange={(ev) => {
+          onUriChange(ev.target.value);
+        }}
+      />
+    </Field>
+  );
+  if (vaults.length === 0 && !kept) return uriField;
+
+  // --fg-3 has too little contrast on the chosen row's --accent-soft.
+  const option =
+    "px-2.5 py-2 not-first:border-t not-first:border-border has-checked:bg-accent-soft has-checked:[&_p]:text-fg-2";
+  const registered = (v: TeamKeyVault, notShared: boolean) => (
+    <Radio
+      key={v.id}
+      className={option}
+      name={id}
+      label={
+        <span className="flex flex-wrap items-center gap-1.5">
+          <span className="font-medium [overflow-wrap:anywhere]">{v.name}</span>{" "}
+          {v.allTeams && <Pill tone="info">All Teams</Pill>}
+          {notShared && <span className="text-fg-2">no longer shared with {teamName}</span>}
+        </span>
+      }
+      help={
+        <>
+          <span className="font-mono [overflow-wrap:anywhere]">{vaultHost(v.vaultUri)}</span>
+          {notShared && (
+            <span className="block">
+              This Rotation binding can stay here. Giving it another Key Vault secret name moves it,
+              which needs a vault shared with {teamName}.
+            </span>
+          )}
+        </>
+      }
+      checked={choice?.kind === "registered" && choice.id === v.id}
+      onChange={() => {
+        onChoose({ kind: "registered", id: v.id });
+      }}
+    />
+  );
+  return (
+    <>
+      <div className="flex min-w-0 flex-col gap-1">
+        <span id={`${id}-label`} className="text-xs font-medium text-fg-2">
+          Key Vault
+        </span>
+        <div
+          ref={list}
+          role="radiogroup"
+          aria-labelledby={`${id}-label`}
+          aria-describedby={cx(`${id}-help`, error !== undefined && `${id}-error`)}
+          aria-invalid={error !== undefined ? true : undefined}
+          className={cx(
+            // Its rows' offsetTop is from here.
+            "relative max-h-72 overflow-y-auto rounded-sm border bg-surface",
+            error === undefined ? "border-border-strong" : "border-danger",
+          )}
+          onPointerDown={() => {
+            byPointer.current = true;
+          }}
+          onKeyDown={(ev) => {
+            byPointer.current = false;
+            // Enter would save the binding with what's chosen so far.
+            if (ev.key === "Enter") ev.preventDefault();
+          }}
+        >
+          {kept && registered(kept, true)}
+          {vaults.map((v) => registered(v, false))}
+          <Radio
+            className={option}
+            name={id}
+            label={<span className="font-medium">Another vault…</span>}
+            help="Enter the URI of a vault that isn’t registered."
+            checked={another}
+            onChange={() => {
+              onChoose({ kind: "uri" });
+            }}
+          />
+        </div>
+        <p id={`${id}-help`} className="text-xs text-fg-3">
+          {help}
+        </p>
+        {error !== undefined && (
+          <p id={`${id}-error`} className="text-xs text-danger">
+            {error}
+          </p>
+        )}
+      </div>
+      {another && uriField}
     </>
   );
 }

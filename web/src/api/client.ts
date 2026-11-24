@@ -31,6 +31,7 @@ export type RegisteredVault = Schemas["RegisteredVault"];
 export type RegisteredVaultBinding = Schemas["RegisteredVaultBinding"];
 export type RegisteredVaultDetail = Schemas["RegisteredVaultDetail"];
 export type RegisteredVaultTest = Schemas["RegisteredVaultTest"];
+export type TeamKeyVault = Schemas["TeamKeyVault"];
 export type RegisterKeyVaultRequest = Schemas["RegisterKeyVaultRequest"];
 export type UpdateRegisteredVaultRequest = Schemas["UpdateRegisteredVaultRequest"];
 export type SelfRotation = Schemas["SelfRotation"];

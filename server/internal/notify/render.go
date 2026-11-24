@@ -633,7 +633,14 @@ type sendContext struct {
 	// whether the recipient is one of its Team owners.
 	TeamID    string
 	TeamOwner bool
+	// WithholdError leaves out why a rotation failed (RotationFailedData),
+	// for a recipient who may not know (mayKnowVault).
+	WithholdError bool
 }
+
+// withheldError is a Rotation failed email's error, for a recipient who may
+// not know it. It's the same whatever the error is.
+const withheldError = "Its Team members and Organization admins can see why on the app registration’s page. Ask one of them."
 
 // render renders an event of kind k, whose data is raw, for one recipient,
 // to, whose footer says why they got it (reason), and links where sc
@@ -650,6 +657,9 @@ func render(k Kind, raw []byte, to string, reason Reason, sc sendContext, now ti
 	data := spec.data()
 	if err := json.Unmarshal(raw, data); err != nil {
 		return mail.Message{}, fmt.Errorf("decode the %s notification: %w", k, err)
+	}
+	if d, ok := data.(*RotationFailedData); ok && sc.WithholdError {
+		d.Error = withheldError
 	}
 	// Every kind's data names its Organization, which the frame shows, and
 	// a Rotation binding's kinds its app registration, which an extra

@@ -196,11 +196,33 @@ type Binding struct {
 	// Allowed domains, which get nothing until a domain is allowed or they
 	// are removed.
 	BlockedRecipients []string
+	// RegisteredVault is the Registered vault it's on, or nil for an
+	// unregistered vault, or if the Account may not see it.
+	RegisteredVault *RegisteredVault
+	// SeesVault is whether the Account may see which Registered vault it's
+	// on, and that it's on one: a member of the Team that claims its app
+	// registration, or an Organization admin. For anyone else, LastError
+	// says only that there is one, whatever the vault, as it may name it.
+	SeesVault bool
 	// VaultConnectionChangedAt is when its Registered vault's connection
 	// last changed, if it's on one and it has. What changed, only
 	// Organization admins may see.
 	VaultConnectionChangedAt *time.Time
 }
+
+// RegisteredVault is a Registered vault as a Rotation binding on it names
+// it, which says nothing of its connection: Teams see it.
+type RegisteredVault struct {
+	ID   uuid.UUID
+	Name string
+}
+
+// WithheldError is a binding's last error, for someone who may not see
+// which vault it's on. It's the same whatever the error and the vault are,
+// so it tells nothing of either.
+//
+// The page says which it is before it: "Last rotation failed: …".
+const WithheldError = "Its Team members and Organization admins can see why."
 
 // VaultVerified reports whether a rotation has written to its vault and
 // Key Vault secret name, with the connection its vault is reached with now:
@@ -331,14 +353,30 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 	if err != nil {
 		return nil, err
 	}
-	changed, err := vaultConnectionChanges(ctx, q, m, rows)
+	vaults, err := registeredVaultsOf(ctx, q, m, rows)
+	if err != nil {
+		return nil, err
+	}
+	seesVault, err := seesVaults(ctx, q, m, app)
 	if err != nil {
 		return nil, err
 	}
 	for i, r := range rows {
-		b := Binding{RotationBinding: r, Superseded: []ManagedClientSecret{}, BlockedRecipients: []string{}}
+		b := Binding{RotationBinding: r, SeesVault: seesVault, Superseded: []ManagedClientSecret{}, BlockedRecipients: []string{}}
 		if r.RegisteredVaultID != nil {
-			b.VaultConnectionChangedAt = changed[*r.RegisteredVaultID]
+			// The foreign key keeps it there.
+			v := vaults[*r.RegisteredVaultID]
+			b.VaultConnectionChangedAt = v.ConnectionChangedAt
+			if seesVault {
+				b.RegisteredVault = &RegisteredVault{ID: *r.RegisteredVaultID, Name: v.Name}
+			}
+		}
+		if !seesVault {
+			b.RegisteredVaultID = nil
+			if b.LastError != nil {
+				withheld := WithheldError
+				b.LastError = &withheld
+			}
 		}
 		if b.ExtraRecipients == nil {
 			b.ExtraRecipients = []string{}
@@ -378,9 +416,27 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 	return out, nil
 }
 
-// vaultConnectionChanges is when the connection of each Registered vault
-// that rows are on last changed, if it has.
-func vaultConnectionChanges(ctx context.Context, q *dbq.Queries, m tenancy.Membership, rows []dbq.RotationBinding) (map[uuid.UUID]*time.Time, error) {
+// seesVaults reports whether the Account may see which Registered vaults
+// app's bindings are on (Binding.SeesVault).
+func seesVaults(ctx context.Context, q *dbq.Queries, m tenancy.Membership, app dbq.AppRegistrationView) (bool, error) {
+	if m.IsAdmin() {
+		return true, nil
+	}
+	if app.TeamID == nil {
+		return false, nil
+	}
+	team, err := q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: *app.TeamID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the claiming Team: %w", err)
+	}
+	return team.MyRole != nil, nil
+}
+
+// registeredVaultsOf are the Registered vaults that rows are on.
+func registeredVaultsOf(ctx context.Context, q *dbq.Queries, m tenancy.Membership, rows []dbq.RotationBinding) (map[uuid.UUID]dbq.ListRegisteredVaultsByIDRow, error) {
 	var ids []uuid.UUID
 	for _, r := range rows {
 		if r.RegisteredVaultID != nil {
@@ -390,13 +446,13 @@ func vaultConnectionChanges(ctx context.Context, q *dbq.Queries, m tenancy.Membe
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	list, err := q.ListRegisteredVaultConnectionChanges(ctx, dbq.ListRegisteredVaultConnectionChangesParams{OrganizationID: m.OrgID, Ids: ids})
+	list, err := q.ListRegisteredVaultsByID(ctx, dbq.ListRegisteredVaultsByIDParams{OrganizationID: m.OrgID, Ids: ids})
 	if err != nil {
-		return nil, fmt.Errorf("read when the Registered vaults' connections changed: %w", err)
+		return nil, fmt.Errorf("read the bindings' Registered vaults: %w", err)
 	}
-	out := make(map[uuid.UUID]*time.Time, len(list))
+	out := make(map[uuid.UUID]dbq.ListRegisteredVaultsByIDRow, len(list))
 	for _, v := range list {
-		out[v.ID] = v.ConnectionChangedAt
+		out[v.ID] = v
 	}
 	return out, nil
 }
@@ -429,7 +485,9 @@ type NewBinding struct {
 // writable in its Entra tenant's write mode. The overrides must resolve
 // against the Organization defaults and the Entra tenant's policy. Lookout
 // pre-checks the vault first, with a real data-plane call, and refuses if
-// it fails (*PrecheckError). Unless the vault already holds the current
+// it fails (*PrecheckError), but never one that isn't available to the Team
+// (*VaultNotAvailableError): it refuses that before calling any vault, and
+// again under the lock. Unless the vault already holds the current
 // value, a rotation is queued in the same transaction (ADR-0006).
 func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrationID uuid.UUID, n NewBinding) (Binding, error) {
 	c, err := n.clean(s.suffixes)
@@ -449,7 +507,11 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 	if err := extraaddress.CheckAddresses(ctx, s.q, m.OrgID, c.recipients); err != nil {
 		return Binding{}, err
 	}
-	if err := s.precheck(ctx, m, app, nil, c); err != nil {
+	checked, err := s.resolveVault(ctx, s.q, m, app, c.vault)
+	if err != nil {
+		return Binding{}, err
+	}
+	if err := s.precheck(ctx, m, app, checked, c); err != nil {
 		return Binding{}, err
 	}
 
@@ -458,6 +520,13 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		access, app, err := lockManageable(ctx, q, m, appRegistrationID, *app.TeamID)
 		if err != nil {
 			return err
+		}
+		vault, err := s.resolveVault(ctx, q, m, app, c.vault)
+		if err != nil {
+			return err
+		}
+		if !vault.same(checked) {
+			return ErrVaultChanged
 		}
 		if c.overrides, err = s.resolve(ctx, q, m, app, c.overrides); err != nil {
 			return err
@@ -473,7 +542,7 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 			return err
 		}
 		created, err = q.InsertBinding(ctx, dbq.InsertBindingParams{
-			OrganizationID: m.OrgID, AppRegistrationID: app.ID, VaultUri: c.vault.String(), KeyVaultSecretName: c.name,
+			OrganizationID: m.OrgID, AppRegistrationID: app.ID, VaultUri: vault.uri.String(), RegisteredVaultID: vault.id(), KeyVaultSecretName: c.name,
 			LifetimeDays: int32Ptr(c.overrides.LifetimeDays), RotationThresholdDays: int32Ptr(c.overrides.RotationThresholdDays),
 			HeadsUpOffsetDays: int32Ptr(c.overrides.HeadsUpOffsetDays), DeletionWarningOffsetDays: int32Ptr(c.overrides.DeletionWarningOffsetDays),
 			ExtraRecipients: c.recipients, RequestRotation: !n.AdoptCurrentValue, CreatedBy: &m.AccountID,
@@ -506,6 +575,9 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 			d["clientSecret"] = *secret.DisplayName
 		}
 		d["adopted"] = n.AdoptCurrentValue
+		if vault.registered != nil {
+			d["registeredVaultId"], d["registeredVault"] = vault.registered.ID.String(), vault.registered.Name
+		}
 		d["noteLength"] = utf8.RuneCountInString(note)
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.BindingCreated,
@@ -532,8 +604,10 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 
 // Update changes a Rotation binding's settings. As for Create, the
 // Account must manage the claiming Team, and the overrides must resolve.
-// A new vault or Key Vault secret name is pre-checked, and a rotation is
-// queued so the new Key Vault secret holds the current value.
+// A new vault or Key Vault secret name moves it: the vault must be available
+// to the Team, as for Create, and is pre-checked, and a rotation is queued
+// so the new Key Vault secret holds the current value. Any other edit leaves
+// it on the vault it's on, whoever that's shared with now.
 func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrationID, bindingID uuid.UUID, set Settings) (Binding, error) {
 	c, err := set.clean(s.suffixes)
 	if err != nil {
@@ -550,25 +624,21 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 	if err != nil {
 		return Binding{}, fmt.Errorf("read the Rotation binding: %w", err)
 	}
-	moved := func(b dbq.RotationBinding) bool {
-		return b.VaultUri != c.vault.String() || !strings.EqualFold(b.KeyVaultSecretName, c.name)
-	}
 	if err := extraaddress.CheckAddresses(ctx, s.q, m.OrgID, extraaddress.NewOnes(before.ExtraRecipients, c.recipients)); err != nil {
 		return Binding{}, err
 	}
-	// registered is the Registered vault b ends up on: moving to another
-	// vault URI leaves it (UpdateBinding).
-	registered := func(b dbq.RotationBinding) *uuid.UUID {
-		if b.VaultUri != c.vault.String() {
-			return nil
-		}
-		return b.RegisteredVaultID
-	}
-	checked := moved(before)
-	if checked {
-		if err := s.precheck(ctx, m, app, registered(before), c); err != nil {
+	// checked is the vault it's about to move to, if it moves, as the
+	// pre-check reached it.
+	var checked *resolvedVault
+	if c.moves(before) {
+		v, err := s.resolveVault(ctx, s.q, m, app, c.vault)
+		if err != nil {
 			return Binding{}, err
 		}
+		if err := s.precheck(ctx, m, app, v, c); err != nil {
+			return Binding{}, err
+		}
+		checked = &v
 	}
 
 	err = s.inTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
@@ -583,11 +653,23 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err != nil {
 			return fmt.Errorf("read the Rotation binding: %w", err)
 		}
-		move := moved(old)
-		if move && (!checked || !sameVault(registered(old), registered(before))) {
-			// It moved meanwhile, unchecked, or checked with another
-			// connection; the person should look again.
-			return ErrBindingChanged
+		// Unless it moves, it stays on the vault it's on.
+		uri, registered := old.VaultUri, old.RegisteredVaultID
+		move := c.moves(old)
+		var to resolvedVault
+		if move {
+			if checked == nil {
+				// It moved meanwhile, so saving this would move it back,
+				// unchecked; the person should look again.
+				return ErrBindingChanged
+			}
+			if to, err = s.resolveVault(ctx, q, m, app, c.vault); err != nil {
+				return err
+			}
+			if !to.same(*checked) {
+				return ErrVaultChanged
+			}
+			uri, registered = to.uri.String(), to.id()
 		}
 		if c.overrides, err = s.resolve(ctx, q, m, app, c.overrides); err != nil {
 			return err
@@ -599,7 +681,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 			return err
 		}
 		updated, err := q.UpdateBinding(ctx, dbq.UpdateBindingParams{
-			ID: old.ID, VaultUri: c.vault.String(), KeyVaultSecretName: c.name,
+			ID: old.ID, VaultUri: uri, RegisteredVaultID: registered, KeyVaultSecretName: c.name,
 			LifetimeDays: int32Ptr(c.overrides.LifetimeDays), RotationThresholdDays: int32Ptr(c.overrides.RotationThresholdDays),
 			HeadsUpOffsetDays: int32Ptr(c.overrides.HeadsUpOffsetDays), DeletionWarningOffsetDays: int32Ptr(c.overrides.DeletionWarningOffsetDays),
 			ExtraRecipients: c.recipients, RequestRotation: move,
@@ -611,7 +693,12 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 			return fmt.Errorf("update the Rotation binding: %w", err)
 		}
 		d := bindingDetails(app, updated)
-		d["from"], d["to"] = settingsDetails(old), settingsDetails(updated)
+		if d["from"], err = settingsDetails(ctx, q, m, old); err != nil {
+			return err
+		}
+		if d["to"], err = settingsDetails(ctx, q, m, updated); err != nil {
+			return err
+		}
 		d["rotationQueued"] = move
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.BindingUpdated,
@@ -914,25 +1001,32 @@ func (s *Service) resolve(ctx context.Context, q *dbq.Queries, m tenancy.Members
 }
 
 // precheck makes a real data-plane call to the vault with the connection a
-// rotation would write with, before a binding points at it. registered is
-// the Registered vault, or nil for an unregistered vault. A Key Vault
+// rotation would write with, before a binding points at it. A Key Vault
 // secret that already exists must be this app registration's, by the tags
 // on its latest version; one another app registration's rotation writes is
 // refused, and one Lookout didn't write needs overwrite, the person's
 // confirmation that it may be overwritten.
-func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.AppRegistrationView, registered *uuid.UUID, c cleaned) error {
-	conn, err := vaultcreds.For(ctx, s.q, s.keys, vaultcreds.Target{OrganizationID: m.OrgID, EntraTenantID: app.EntraTenantID, RegisteredVaultID: registered})
+func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.AppRegistrationView, vault resolvedVault, c cleaned) error {
+	conn, err := vaultcreds.For(ctx, s.q, s.keys, vaultcreds.Target{OrganizationID: m.OrgID, EntraTenantID: app.EntraTenantID, RegisteredVaultID: vault.id()})
 	if errors.Is(err, vaultcreds.ErrNotFound) {
-		return tenancy.ErrNotFound
+		switch {
+		case vault.registered == nil:
+			return tenancy.ErrNotFound
+		case c.vault.registered == nil:
+			// Removed just now, so the vault URI means an unregistered vault.
+			return ErrVaultChanged
+		default:
+			return notAvailable(app)
+		}
 	}
 	if err != nil {
 		return err
 	}
-	state, err := azure.CheckWithin(ctx, s.keyVault.Tenant(conn.Credentials), s.CheckTimeout, c.vault, c.name)
+	state, err := azure.CheckWithin(ctx, s.keyVault.Tenant(conn.Credentials), s.CheckTimeout, vault.uri, c.name)
 	var kv *azure.KeyVaultError
 	if errors.As(err, &kv) {
 		s.log.InfoContext(ctx, "a Key Vault pre-check failed", "organization_id", m.OrgID, "app_registration_id", app.ID,
-			"vault", c.vault.String(), "problem", kv.Problem, "error", err)
+			"vault", vault.uri.String(), "problem", kv.Problem, "error", err)
 		return &PrecheckError{KeyVault: kv, RegisteredVault: conn.RegisteredVault}
 	}
 	if err != nil || !state.Exists {
@@ -940,7 +1034,7 @@ func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.Ap
 	}
 	if inUse := checkOwner(state, app.AppID); inUse != nil {
 		s.log.WarnContext(ctx, "refused to bind a Key Vault secret whose lookout-app-id tag isn't this app registration's",
-			"organization_id", m.OrgID, "app_registration_id", app.ID, "vault", c.vault.String(), "secret_app_id", inUse.AppID)
+			"organization_id", m.OrgID, "app_registration_id", app.ID, "vault", vault.uri.String(), "secret_app_id", inUse.AppID)
 		return inUse
 	}
 	if strings.TrimSpace(state.Tags[azure.TagAppID]) == "" && !c.overwrite {
@@ -1052,14 +1146,25 @@ func bindingDetails(app dbq.AppRegistrationView, b dbq.RotationBinding) map[stri
 }
 
 // settingsDetails are a binding's settings, as the audit log records a
-// change to them.
-func settingsDetails(b dbq.RotationBinding) map[string]any {
-	return map[string]any{
+// change to them. Its Team sees them, so they name the Registered vault
+// it's on, if it's on one, and never the vault's connection.
+func settingsDetails(ctx context.Context, q *dbq.Queries, m tenancy.Membership, b dbq.RotationBinding) (map[string]any, error) {
+	d := map[string]any{
 		"vaultUri":           b.VaultUri,
+		"registeredVaultId":  nil,
+		"registeredVault":    nil,
 		"keyVaultSecretName": b.KeyVaultSecretName,
 		"overrides":          overridesOf(b.LifetimeDays, b.RotationThresholdDays, b.HeadsUpOffsetDays, b.DeletionWarningOffsetDays),
 		"extraRecipients":    b.ExtraRecipients,
 	}
+	if b.RegisteredVaultID != nil {
+		v, err := q.GetRegisteredVault(ctx, dbq.GetRegisteredVaultParams{OrganizationID: m.OrgID, ID: *b.RegisteredVaultID})
+		if err != nil {
+			return nil, fmt.Errorf("read the binding's Registered vault: %w", err)
+		}
+		d["registeredVaultId"], d["registeredVault"] = v.ID.String(), v.Name
+	}
+	return d, nil
 }
 
 func (s *Service) inTx(ctx context.Context, fn func(tx pgx.Tx, q *dbq.Queries) error) error {

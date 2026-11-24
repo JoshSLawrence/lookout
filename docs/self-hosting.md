@@ -542,12 +542,14 @@ registration.
 
 ### 8. Prepare a Key Vault
 
-A Rotation binding writes each new client secret into a Key Vault secret,
-through the Entra connection of the app registration's Entra tenant.
-[`docs/setup/key-vault.md`](setup/key-vault.md) covers it: use a vault in the
-same Entra tenant, grant the connection's service principal **Key Vault
+A Rotation binding writes each new client secret into a Key Vault secret.
+[`docs/setup/key-vault.md`](setup/key-vault.md) covers it: grant the service
+principal of the Entra connection of the vault's own Entra tenant **Key Vault
 Secrets Officer** scoped to that vault only, and give both `api` and `worker`
 a network path to it, including private endpoint DNS and the vault firewall.
+Then register the vault under **Administration › Key Vaults** with that
+connection, and share it with your Teams. Registering it is how a binding
+writes to a vault in another Entra tenant than its app registration's.
 
 ### 9. Rotate your first client secret
 
@@ -558,7 +560,7 @@ a network path to it, including private endpoint DNS and the vault firewall.
    admin to approve ([ADR-0004](adr/0004-claims-require-entra-ownership.md)).
    In Owned-only mode, the Entra connection must also be one of its owners.
 3. On the app registration's page, create a **Rotation binding** for one of
-   its client secrets, with the vault URI and a Key Vault secret name. Lookout
+   its client secrets, with the vault and a Key Vault secret name. Lookout
    checks it can reach the vault, then rotates at once by default: a new
    client secret appears in Entra, its value appears in the Key Vault secret,
    and the old client secret is superseded, valid until it expires.

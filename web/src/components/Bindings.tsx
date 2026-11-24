@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import { KeyRound, Pencil, Plus, Wrench } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   ApiError,
@@ -13,14 +14,17 @@ import {
   type ManagedClientSecret,
   type OrganizationDefaults,
   type RotationBinding,
+  type TeamKeyVault,
 } from "../api/client";
 import {
   createRotationBinding,
   forceCleanup,
   forceRotation,
   orgDefaultsQuery,
+  orgQuery,
   repairRotationBinding,
   setAppRegistrationDefault,
+  teamKeyVaultsQuery,
   updateRotationBinding,
 } from "../api/queries";
 import {
@@ -33,6 +37,7 @@ import {
   whyNotRotatable,
 } from "../bindings";
 import { blockedNote } from "../extraAddresses";
+import { keptVault, startingVault, vaultRequest } from "../keyVaults";
 import {
   bindingStateLabel,
   bindingStateTone,
@@ -42,6 +47,7 @@ import {
 } from "../labels";
 import { resolve, type Overrides, type TenantPolicy } from "../rotationPolicy";
 import { ExpiryPill } from "./AppRegistrationParts";
+import { VaultPicker } from "./KeyVaults";
 import { NOTE_MAX_LENGTH, NoteEditor } from "./NoteEditor";
 import {
   Button,
@@ -62,6 +68,8 @@ import {
   Select,
   Textarea,
   Time,
+  dataLinkStyles,
+  linkStyles,
 } from "./ui";
 
 /** The Entra tenant's passwordLifetime policy, as resolve takes it. */
@@ -152,6 +160,16 @@ export function RotationBindings({
   const [message, setMessage] = useState<string | null>(null);
   const blocked = whyNotRotatable(app, tenant);
   const policy = policyOf(tenant);
+  const org = useQuery(orgQuery(orgSlug));
+  const teamId = app.teamId ?? "";
+  // Only the Team's members and Organization admins may list them.
+  const vaults = useQuery({
+    ...teamKeyVaultsQuery(orgSlug, teamId),
+    enabled: teamId !== "" && (canManage || detail.canSeeActivity),
+  });
+  // An Organization that doesn't use Registered vaults has no use for the
+  // word.
+  const usesRegisteredVaults = (vaults.data ?? []).length > 0;
 
   return (
     <Section
@@ -164,6 +182,7 @@ export function RotationBindings({
             detail={detail}
             defaults={defaults}
             policy={policy}
+            isAdmin={org.data?.role === "admin"}
             onOpen={() => {
               setMessage(null);
             }}
@@ -200,6 +219,8 @@ export function RotationBindings({
                 binding={b}
                 canManage={canManage && !blocked}
                 canEditNotes={detail.canEditNotes}
+                isAdmin={org.data?.role === "admin"}
+                usesRegisteredVaults={usesRegisteredVaults}
                 defaults={defaults}
                 policy={policy}
               />
@@ -233,11 +254,71 @@ function WithDefaults({
   return <Loading label="Loading the Organization defaults…" />;
 }
 
+/**
+ * What a binding's dialog shows until the Registered vaults shared with the
+ * Team load. They're loaded as it opens, and what it opened with stays: the
+ * list changing under it must not change what's chosen. Without the list,
+ * there's no form, as it would be the form of a Team with none.
+ */
+function WithVaults({
+  orgSlug,
+  app,
+  children,
+}: {
+  orgSlug: string;
+  app: AppRegistration;
+  children: (vaults: TeamKeyVault[]) => ReactNode;
+}) {
+  const query = useQuery({
+    ...teamKeyVaultsQuery(orgSlug, app.teamId ?? ""),
+    refetchOnMount: "always",
+  });
+  const [vaults, setVaults] = useState<TeamKeyVault[]>();
+  if (vaults === undefined && query.isFetchedAfterMount && query.isSuccess) setVaults(query.data);
+
+  // The dialog opened before it had a field to focus, or the button that
+  // loaded the list again had it, and has gone.
+  const form = useRef<HTMLDivElement>(null);
+  const loaded = vaults !== undefined;
+  useEffect(() => {
+    const dialog = form.current?.closest("[role=dialog]");
+    const focused = document.activeElement;
+    if (!loaded || !dialog || (focused !== dialog && focused !== document.body)) return;
+    const first = form.current?.querySelector<HTMLElement>(
+      "select:enabled, input:enabled:not([type=radio]), input[type=radio]:checked, textarea:enabled",
+    );
+    first?.focus();
+  }, [loaded]);
+
+  if (vaults) return <div ref={form}>{children(vaults)}</div>;
+  if (query.isFetchedAfterMount && query.isError) {
+    return (
+      <Callout
+        tone="danger"
+        title={`Couldn’t load the Key Vaults shared with ${app.teamName ?? "the Team"}`}
+      >
+        <p>{query.error.message}</p>
+        <Button
+          size="sm"
+          className="mt-2"
+          loading={query.isFetching}
+          loadingLabel="Loading…"
+          onClick={() => void query.refetch()}
+        >
+          Try again
+        </Button>
+      </Callout>
+    );
+  }
+  return <Loading label="Loading the Key Vaults…" />;
+}
+
 function CreateBindingDialog({
   orgSlug,
   detail,
   defaults,
   policy,
+  isAdmin,
   onOpen,
   onDone,
 }: {
@@ -245,6 +326,7 @@ function CreateBindingDialog({
   detail: AppRegistrationDetail;
   defaults: UseQueryResult<OrganizationDefaults>;
   policy: TenantPolicy;
+  isAdmin: boolean;
   onOpen: () => void;
   onDone: (message: string) => void;
 }) {
@@ -266,17 +348,23 @@ function CreateBindingDialog({
     >
       <WithDefaults defaults={defaults}>
         {(d) => (
-          <BindingForm
-            orgSlug={orgSlug}
-            app={detail.appRegistration}
-            defaults={d}
-            appDefault={detail.appRegistrationDefault}
-            policy={policy}
-            onDone={(text) => {
-              setOpen(false);
-              onDone(text);
-            }}
-          />
+          <WithVaults orgSlug={orgSlug} app={detail.appRegistration}>
+            {(vaults) => (
+              <BindingForm
+                orgSlug={orgSlug}
+                app={detail.appRegistration}
+                vaults={vaults}
+                isAdmin={isAdmin}
+                defaults={d}
+                appDefault={detail.appRegistrationDefault}
+                policy={policy}
+                onDone={(text) => {
+                  setOpen(false);
+                  onDone(text);
+                }}
+              />
+            )}
+          </WithVaults>
         )}
       </WithDefaults>
     </Dialog>
@@ -289,6 +377,8 @@ function BindingCard({
   binding: b,
   canManage,
   canEditNotes,
+  isAdmin,
+  usesRegisteredVaults,
   defaults,
   policy,
 }: {
@@ -297,6 +387,9 @@ function BindingCard({
   binding: RotationBinding;
   canManage: boolean;
   canEditNotes: boolean;
+  isAdmin: boolean;
+  /** Whether the Team has a Registered vault to bind to. */
+  usesRegisteredVaults: boolean;
   defaults: UseQueryResult<OrganizationDefaults>;
   policy: TenantPolicy;
 }) {
@@ -324,7 +417,15 @@ function BindingCard({
           </>
         }
         description={
-          <span className="font-mono text-xs [overflow-wrap:anywhere]">{b.vaultUri}</span>
+          <>
+            <BindingVault
+              orgSlug={orgSlug}
+              binding={b}
+              isAdmin={isAdmin}
+              usesRegisteredVaults={usesRegisteredVaults}
+            />
+            <span className="font-mono text-xs [overflow-wrap:anywhere]">{b.vaultUri}</span>
+          </>
         }
         footer={
           canManage ? (
@@ -342,6 +443,7 @@ function BindingCard({
                 binding={b}
                 defaults={defaults}
                 policy={policy}
+                isAdmin={isAdmin}
                 onOpen={clear}
                 onDone={setMessage}
               />
@@ -959,9 +1061,14 @@ function EditBindingDialog({
   binding: b,
   defaults,
   policy,
+  isAdmin,
   onOpen,
   onDone,
-}: ActionProps & { defaults: UseQueryResult<OrganizationDefaults>; policy: TenantPolicy }) {
+}: ActionProps & {
+  defaults: UseQueryResult<OrganizationDefaults>;
+  policy: TenantPolicy;
+  isAdmin: boolean;
+}) {
   const [open, setOpen] = useState(false);
   return (
     <Dialog
@@ -980,17 +1087,23 @@ function EditBindingDialog({
     >
       <WithDefaults defaults={defaults}>
         {(d) => (
-          <BindingForm
-            orgSlug={orgSlug}
-            app={app}
-            binding={b}
-            defaults={d}
-            policy={policy}
-            onDone={(text) => {
-              setOpen(false);
-              onDone(text);
-            }}
-          />
+          <WithVaults orgSlug={orgSlug} app={app}>
+            {(vaults) => (
+              <BindingForm
+                orgSlug={orgSlug}
+                app={app}
+                vaults={vaults}
+                isAdmin={isAdmin}
+                binding={b}
+                defaults={d}
+                policy={policy}
+                onDone={(text) => {
+                  setOpen(false);
+                  onDone(text);
+                }}
+              />
+            )}
+          </WithVaults>
         )}
       </WithDefaults>
     </Dialog>
@@ -1069,10 +1182,54 @@ function errorOf(list: string[] | undefined): ReactNode {
 
 const lockedHelp = "Locked by the Organization defaults.";
 
+/** Which vault a binding's card says it writes to, above its URI. */
+function BindingVault({
+  orgSlug,
+  binding: b,
+  isAdmin,
+  usesRegisteredVaults,
+}: {
+  orgSlug: string;
+  binding: RotationBinding;
+  isAdmin: boolean;
+  usesRegisteredVaults: boolean;
+}) {
+  if (b.registeredVault) {
+    const { id, name } = b.registeredVault;
+    return (
+      <span className="block text-fg [overflow-wrap:anywhere]">
+        {/* Only Organization admins may open its page. */}
+        {isAdmin ? (
+          <Link
+            to="/o/$orgSlug/key-vaults/$vaultId"
+            params={{ orgSlug, vaultId: id }}
+            className={dataLinkStyles}
+          >
+            {name}
+          </Link>
+        ) : (
+          name
+        )}
+      </span>
+    );
+  }
+  if (!usesRegisteredVaults) return null;
+  return (
+    <span className="mb-1 block">
+      <Pill tone="outline">Unregistered vault</Pill>
+    </span>
+  );
+}
+
+/** The error codes about a binding's vault, which its field shows. */
+const vaultErrorCodes = ["vault_not_available", "key_vault_wrong_tenant"];
+
 function BindingForm({
   orgSlug,
   app,
-  binding,
+  vaults,
+  isAdmin,
+  binding: current,
   defaults,
   appDefault,
   policy,
@@ -1080,6 +1237,9 @@ function BindingForm({
 }: {
   orgSlug: string;
   app: AppRegistration;
+  /** The Registered vaults shared with the Team that claims app, as the dialog opened. */
+  vaults: TeamKeyVault[];
+  isAdmin: boolean;
   /** The binding to edit; without one, the form creates one. */
   binding?: RotationBinding;
   defaults: OrganizationDefaults;
@@ -1088,6 +1248,10 @@ function BindingForm({
   onDone: (message: string) => void;
 }) {
   const reload = useReload(orgSlug);
+  const queryClient = useQueryClient();
+  // As the dialog opened: the card behind it may load a newer one.
+  const [binding] = useState(current);
+  const kept = keptVault(vaults, binding);
   const org = orgValues(defaults);
   const unmanaged = app.clientSecrets.filter((s) => !s.managed);
   const start = (key: keyof Days, field: (typeof dayFields)[number][1]): string => {
@@ -1096,7 +1260,12 @@ function BindingForm({
     return String(own ?? org[key].days);
   };
   const [clientSecretId, setClientSecretId] = useState(unmanaged.at(0)?.id ?? "");
-  const [vaultUri, setVaultUri] = useState(binding?.vaultUri ?? appDefault?.vaultUri ?? "");
+  const [choice, setChoice] = useState(() => startingVault(vaults, binding, appDefault?.vaultUri));
+  // "Another vault…" starts empty beside a Registered vault: its URI would
+  // mean that vault again.
+  const [vaultUri, setVaultUri] = useState(
+    choice?.kind === "uri" ? (binding?.vaultUri ?? appDefault?.vaultUri ?? "") : "",
+  );
   const [name, setName] = useState(
     binding?.keyVaultSecretName ?? defaultKeyVaultSecretName(app.displayName),
   );
@@ -1118,7 +1287,7 @@ function BindingForm({
   const save = useMutation({
     mutationFn: async () => {
       const body = {
-        vaultUri: vaultUri.trim(),
+        ...vaultRequest(choice, vaultUri),
         keyVaultSecretName: name.trim(),
         overrides,
         extraRecipients: parseRecipients(recipients),
@@ -1145,7 +1314,18 @@ function BindingForm({
             : `Created ${name.trim()}. Lookout rotates its client secret into the vault within a minute.`,
       );
     },
+    onError: (error) => {
+      // The vaults shared with the Team may have changed since they loaded.
+      if (error instanceof ApiError && error.code === "vault_not_available") {
+        void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
+      }
+    },
   });
+  /** A confirmation, or a refusal, was for the vault and Key Vault secret as they were. */
+  const moved = () => {
+    setOverwrite(false);
+    save.reset();
+  };
 
   // Inline validation: the API's rules, as people type. The API checks
   // again, and has the last word.
@@ -1153,8 +1333,11 @@ function BindingForm({
   if (Object.keys(errors).length === 0) {
     addViolations(errors, resolve(defaults, overrides, policy).violations);
   }
-  const vaultProblem = vaultUriProblem(vaultUri);
-  if (vaultProblem) errors.vaultUri = [vaultProblem];
+  if (choice === null) errors.vault = ["Choose a Key Vault."];
+  if (choice?.kind === "uri") {
+    const vaultProblem = vaultUriProblem(vaultUri);
+    if (vaultProblem) errors.vaultUri = [vaultProblem];
+  }
   const nameProblem = keyVaultSecretNameProblem(name);
   if (nameProblem) errors.keyVaultSecretName = [nameProblem];
   const recipientProblem = recipientsProblem(parseRecipients(recipients));
@@ -1174,6 +1357,33 @@ function BindingForm({
   const invalid = Object.keys(errors).length > 0;
   const secretExists =
     save.error instanceof ApiError && save.error.code === "key_vault_secret_exists";
+  // So does what it says about the vault. It can be tried again as it is,
+  // once an Organization admin has done something about it. Focus goes back
+  // to the vault, which brings the refusal into view: Save is further down.
+  const vaultRefused = save.error instanceof ApiError && vaultErrorCodes.includes(save.error.code);
+  const picker = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!vaultRefused) return;
+    const chosen =
+      picker.current?.querySelector<HTMLElement>("input:not([type=radio])") ??
+      picker.current?.querySelector<HTMLElement>("input:checked");
+    chosen?.focus();
+  }, [vaultRefused, save.error]);
+  const vaultError = vaultRefused ? (
+    <span role="alert" className="block">
+      {save.error?.message}
+      {isAdmin && (
+        <>
+          {" "}
+          Organization admins register and share vaults under{" "}
+          <Link to="/o/$orgSlug/key-vaults" params={{ orgSlug }} className={linkStyles}>
+            Key Vaults
+          </Link>
+          .
+        </>
+      )}
+    </span>
+  ) : undefined;
   const label = binding ? `Edit ${binding.keyVaultSecretName}` : "Create a Rotation binding";
 
   return (
@@ -1222,21 +1432,28 @@ function BindingForm({
             </Select>
           </Field>
         ))}
-      <Field
-        label="Vault URI"
-        error={errorOf(errors.vaultUri)}
-        help="The Key Vault, such as https://contoso-prod.vault.azure.net/. Lookout checks it can reach the vault and write to it before saving."
-      >
-        <Input
-          value={vaultUri}
-          onChange={(ev) => {
-            setVaultUri(ev.target.value);
-            // A confirmation was for the Key Vault secret as it was.
-            setOverwrite(false);
-            save.reset();
+      <div ref={picker} className="flex min-w-0 flex-col gap-3">
+        <VaultPicker
+          teamName={app.teamName ?? "the Team"}
+          vaults={vaults}
+          kept={kept}
+          choice={choice}
+          onChoose={(c) => {
+            setChoice(c);
+            moved();
           }}
+          uri={vaultUri}
+          onUriChange={(uri) => {
+            setVaultUri(uri);
+            moved();
+          }}
+          error={errorOf(errors.vault) ?? (choice?.kind === "registered" ? vaultError : undefined)}
+          uriError={errorOf(errors.vaultUri) ?? (choice?.kind === "uri" ? vaultError : undefined)}
+          help={`The vaults shared with ${app.teamName ?? "the Team"}. Lookout checks it can reach ${
+            binding ? "a new vault" : "the vault"
+          } before saving.`}
         />
-      </Field>
+      </div>
       <Field
         label="Key Vault secret name"
         error={errorOf(errors.keyVaultSecretName)}
@@ -1246,8 +1463,7 @@ function BindingForm({
           value={name}
           onChange={(ev) => {
             setName(ev.target.value);
-            setOverwrite(false);
-            save.reset();
+            moved();
           }}
         />
       </Field>
@@ -1368,9 +1584,10 @@ function BindingForm({
           />
         </Callout>
       )}
-      {!(save.error instanceof ValidationFailedError) && !secretExists && !addressError && (
-        <ErrorAlert error={save.error} />
-      )}
+      {!(save.error instanceof ValidationFailedError) &&
+        !secretExists &&
+        !addressError &&
+        !vaultRefused && <ErrorAlert error={save.error} />}
     </DialogForm>
   );
 }

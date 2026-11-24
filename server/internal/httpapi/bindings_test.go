@@ -67,8 +67,8 @@ func (o *bindingsOrg) createBinding(b *browser, app api.AppRegistration, secretN
 	if req.ClientSecretId == uuid.Nil {
 		req.ClientSecretId = secretID(o.h.t, app, secretName)
 	}
-	if req.VaultUri == "" {
-		req.VaultUri = testVault
+	if req.VaultUri == nil && req.RegisteredVaultId == nil {
+		req.VaultUri = new(testVault)
 	}
 	if req.KeyVaultSecretName == "" {
 		req.KeyVaultSecretName = strings.ToLower(strings.ReplaceAll(app.DisplayName, " ", "-")) + "-client-secret"
@@ -122,7 +122,7 @@ func TestCreateBindingRotatesAtOnce(t *testing.T) {
 	before := h.graph.PasswordsAdded(o.contoso)
 
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
-		VaultUri:        "HTTPS://Contoso-Payments.vault.azure.net",
+		VaultUri:        new("HTTPS://Contoso-Payments.vault.azure.net"),
 		ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example", "ONCALL@contoso.example", "payroll-team@contoso.example"},
 		Note:            new("Payroll reads it from Key Vault."),
 	})
@@ -300,7 +300,7 @@ func TestBindingRefusals(t *testing.T) {
 		"https://two--hyphens.vault.azure.net/",
 		"https://contoso.vault.azure.cn/",
 	} {
-		res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{VaultUri: uri})
+		res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{VaultUri: new(uri)})
 		wantError(t, res, http.StatusBadRequest, "invalid_vault_uri")
 	}
 	for _, name := range []string{"has_underscore", "has space", strings.Repeat("a", 128)} {
@@ -331,7 +331,7 @@ func TestBindingRefusals(t *testing.T) {
 		http.StatusConflict, "client_secret_managed")
 	// The same name in another vault is fine.
 	wantStatus(t, o.createBinding(o.blake, build, "ci", api.CreateRotationBindingRequest{
-		VaultUri: "https://contoso-other.vault.azure.net/", KeyVaultSecretName: "shared-name", AdoptCurrentValue: new(true),
+		VaultUri: new("https://contoso-other.vault.azure.net/"), KeyVaultSecretName: "shared-name", AdoptCurrentValue: new(true),
 	}), http.StatusCreated)
 }
 
@@ -367,7 +367,7 @@ func TestBindingHonoursLockedDefaults(t *testing.T) {
 	}
 	// Editing can't override it either.
 	res = h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
-		VaultUri: b.VaultUri, KeyVaultSecretName: b.KeyVaultSecretName, Overrides: &api.BindingOverrides{RotationThresholdDays: new(60)},
+		VaultUri: new(b.VaultUri), KeyVaultSecretName: b.KeyVaultSecretName, Overrides: &api.BindingOverrides{RotationThresholdDays: new(60)},
 	})
 	wantStatus(t, res, http.StatusUnprocessableEntity)
 
@@ -797,7 +797,7 @@ func TestUpdateBinding(t *testing.T) {
 	b := decode[api.RotationBinding](t, res)
 
 	update := api.UpdateRotationBindingRequest{
-		VaultUri: b.VaultUri, KeyVaultSecretName: b.KeyVaultSecretName,
+		VaultUri: new(b.VaultUri), KeyVaultSecretName: b.KeyVaultSecretName,
 		Overrides:       &api.BindingOverrides{RotationThresholdDays: new(21), DeletionWarningOffsetDays: new(10)},
 		ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
 	}
@@ -812,7 +812,7 @@ func TestUpdateBinding(t *testing.T) {
 	// Moving it pre-checks the new vault...
 	other := "https://contoso-other.vault.azure.net/"
 	h.keyVault.FailVault("contoso-other", azure.KeyVaultFirewall)
-	update.VaultUri = other
+	update.VaultUri = &other
 	wantError(t, h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), update), http.StatusBadGateway, "key_vault_firewall")
 	h.keyVault.FailVault("contoso-other", "")
 	// ...and rotates into it.
@@ -1138,7 +1138,7 @@ func TestSavingWhileLocked(t *testing.T) {
 
 	// The binding's extra recipients save too, restating the Locked value.
 	res = h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
-		VaultUri: b.VaultUri, KeyVaultSecretName: b.KeyVaultSecretName,
+		VaultUri: new(b.VaultUri), KeyVaultSecretName: b.KeyVaultSecretName,
 		Overrides:       &api.BindingOverrides{RotationThresholdDays: new(30)},
 		ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
 	})
@@ -1345,10 +1345,10 @@ func TestBindingRoutesNeedTheClaimingTeam(t *testing.T) {
 		body         any
 	}{
 		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings": {http.MethodPost, bindingsPath(o.build.Id), api.CreateRotationBindingRequest{
-			ClientSecretId: secretID(t, o.build, "ci"), VaultUri: testVault, KeyVaultSecretName: "hijacked", AdoptCurrentValue: new(true),
+			ClientSecretId: secretID(t, o.build, "ci"), VaultUri: new(testVault), KeyVaultSecretName: "hijacked", AdoptCurrentValue: new(true),
 		}},
 		"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}": {http.MethodPut, bindingPath(o.hr.Id, b.Id),
-			api.UpdateRotationBindingRequest{VaultUri: "https://attacker.vault.azure.net/", KeyVaultSecretName: "hijacked"}},
+			api.UpdateRotationBindingRequest{VaultUri: new("https://attacker.vault.azure.net/"), KeyVaultSecretName: "hijacked"}},
 		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate": {http.MethodPost, bindingPath(o.hr.Id, b.Id) + "/rotate", nil},
 		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup": {http.MethodPost,
 			bindingPath(o.hr.Id, b.Id) + "/client-secrets/" + b.CurrentClientSecret.KeyId.String() + "/cleanup",
@@ -1423,7 +1423,7 @@ func TestBindingRefusesExistingKeyVaultSecrets(t *testing.T) {
 	// Moving it checks the same way.
 	move := func(name string, confirm bool) *response {
 		return h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
-			VaultUri: testVault, KeyVaultSecretName: name, OverwriteExisting: new(confirm),
+			VaultUri: new(testVault), KeyVaultSecretName: name, OverwriteExisting: new(confirm),
 		})
 	}
 	h.keyVault.SeedSecret(vault, "hand-made-2", nil)
@@ -1434,7 +1434,7 @@ func TestBindingRefusesExistingKeyVaultSecrets(t *testing.T) {
 	wantStatus(t, move("hr-already", false), http.StatusOK)
 	// Saving other changes doesn't check again.
 	wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
-		VaultUri: testVault, KeyVaultSecretName: "hr-already", ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
+		VaultUri: new(testVault), KeyVaultSecretName: "hr-already", ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
 	}), http.StatusOK)
 }
 
@@ -1461,7 +1461,7 @@ func TestBindingRefusalKeepsTagTextOut(t *testing.T) {
 	b := decode[api.RotationBinding](t, res)
 	move := func(name string) *response {
 		return h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
-			VaultUri: testVault, KeyVaultSecretName: name, OverwriteExisting: new(true),
+			VaultUri: new(testVault), KeyVaultSecretName: name, OverwriteExisting: new(true),
 		})
 	}
 	create := func(name string) *response {
@@ -1531,7 +1531,7 @@ func TestBindingWarnsUntilWritten(t *testing.T) {
 	}
 	// Moving it to another vault warns again until the next rotation.
 	res = h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
-		VaultUri: "https://contoso-other.vault.azure.net/", KeyVaultSecretName: b.KeyVaultSecretName,
+		VaultUri: new("https://contoso-other.vault.azure.net/"), KeyVaultSecretName: b.KeyVaultSecretName,
 	})
 	wantStatus(t, res, http.StatusOK)
 	if w := decode[api.RotationBinding](t, res).Warning; w == nil {

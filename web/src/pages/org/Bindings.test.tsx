@@ -102,6 +102,7 @@ const superseded: ManagedClientSecret = {
 const binding: RotationBinding = {
   id: "b1b1b1b1-0000-4000-8000-000000000001",
   appRegistrationId: app.id,
+  registeredVault: null,
   vaultUri: "https://contoso-payments.vault.azure.net/",
   keyVaultSecretName: "contoso-payroll-api-client-secret",
   overrides: {},
@@ -164,6 +165,7 @@ function useOrg(defaults: OrganizationDefaults = builtinDefaults()) {
     handlers.teams({ teams: [] }),
     handlers.claimRequests([]),
     handlers.orgDefaults(defaults),
+    handlers.teamKeyVaults([]),
   );
 }
 

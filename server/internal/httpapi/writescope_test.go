@@ -555,7 +555,7 @@ func TestWriteScopeJudgeCatchesStrayWrites(t *testing.T) {
 	// connection's stored client secret, or a bound app registration's
 	// current one.
 	res := h.call(o.blake, http.MethodPost, bindingsPath(o.hr.Id), api.CreateRotationBindingRequest{
-		ClientSecretId: secretID(t, o.hr, "hr-portal"), VaultUri: testVault, KeyVaultSecretName: "hr-portal", AdoptCurrentValue: new(true),
+		ClientSecretId: secretID(t, o.hr, "hr-portal"), VaultUri: new(testVault), KeyVaultSecretName: "hr-portal", AdoptCurrentValue: new(true),
 	})
 	wantStatus(t, res, http.StatusCreated)
 	for name, target := range map[string]struct{ objectID, keyID uuid.UUID }{

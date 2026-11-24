@@ -387,6 +387,38 @@ func (o *matrixOrg) vaultRequest(teams ...uuid.UUID) api.RegisterKeyVaultRequest
 
 func vaultPathOf(v api.RegisteredVault) string { return "/key-vaults/" + v.Id.String() }
 
+// vaultFor is a fresh Registered vault, shared with the Team or with no
+// Team.
+func (o *matrixOrg) vaultFor(shared bool) uuid.UUID {
+	if shared {
+		return o.freshVault(o.team.Id).Id
+	}
+	return o.freshVault().Id
+}
+
+// createBindingOn creates a binding on a Registered vault that is, or isn't,
+// shared with the Team that claims the app registration.
+func createBindingOn(shared bool) requestBuilder {
+	return func(tg target) opRequest {
+		app := tg.o.freshClaimedApp()
+		return tg.at(http.MethodPost, appPathOf(app)+"/bindings", api.CreateRotationBindingRequest{
+			ClientSecretId: secretID(tg.o.s.h.t, app, "first"), RegisteredVaultId: new(tg.o.vaultFor(shared)),
+			KeyVaultSecretName: strings.ReplaceAll(tg.o.unique("new-secret"), " ", "-"),
+		})
+	}
+}
+
+// moveBindingTo moves a binding to a Registered vault that is, or isn't,
+// shared with the Team that claims its app registration.
+func moveBindingTo(shared bool) requestBuilder {
+	return func(tg target) opRequest {
+		app, b := tg.o.freshBinding()
+		return tg.at(http.MethodPut, bindingPathOf(app, b), api.UpdateRotationBindingRequest{
+			RegisteredVaultId: new(tg.o.vaultFor(shared)), KeyVaultSecretName: b.KeyVaultSecretName,
+		})
+	}
+}
+
 // patchVault changes a fresh Registered vault, shared with no Team.
 func patchVault(change func(o *matrixOrg) api.UpdateRegisteredVaultRequest) requestBuilder {
 	return func(tg target) opRequest {
@@ -436,7 +468,7 @@ func (o *matrixOrg) freshBinding() (api.AppRegistration, api.RotationBinding) {
 	h.t.Helper()
 	app := o.freshClaimedApp()
 	res := h.call(o.admin, http.MethodPost, o.path("/app-registrations/"+app.Id.String()+"/bindings"), api.CreateRotationBindingRequest{
-		ClientSecretId: secretID(h.t, app, "first"), VaultUri: "https://" + o.slug + "-matrix.vault.azure.net/",
+		ClientSecretId: secretID(h.t, app, "first"), VaultUri: new("https://" + o.slug + "-matrix.vault.azure.net/"),
 		KeyVaultSecretName: strings.ReplaceAll(strings.ToLower(app.DisplayName), " ", "-"),
 	})
 	wantStatus(h.t, res, http.StatusCreated)
@@ -759,6 +791,9 @@ var requestBuilders = map[string]requestBuilder{
 	"GET /api/v1/orgs/{orgSlug}/teams/{teamId}/email": func(tg target) opRequest {
 		return tg.at(http.MethodGet, "/teams/"+tg.o.team.Id.String()+"/email", nil)
 	},
+	"GET /api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults": func(tg target) opRequest {
+		return tg.at(http.MethodGet, "/teams/"+tg.o.team.Id.String()+"/key-vaults", nil)
+	},
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me": setMyTeamEmail(api.TeamEmailReceives{Digest: false, Routine: true, Attention: true}),
 	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses": func(tg target) opRequest {
 		return tg.at(http.MethodPost, "/teams/"+tg.o.team.Id.String()+"/email/addresses",
@@ -910,12 +945,12 @@ var requestBuilders = map[string]requestBuilder{
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings": func(tg target) opRequest {
 		app := tg.o.freshClaimedApp()
 		return tg.at(http.MethodPost, appPathOf(app)+"/bindings", api.CreateRotationBindingRequest{
-			ClientSecretId: secretID(tg.o.s.h.t, app, "first"), VaultUri: tg.o.vaultURI, KeyVaultSecretName: strings.ReplaceAll(tg.o.unique("new-secret"), " ", "-"),
+			ClientSecretId: secretID(tg.o.s.h.t, app, "first"), VaultUri: new(tg.o.vaultURI), KeyVaultSecretName: strings.ReplaceAll(tg.o.unique("new-secret"), " ", "-"),
 		})
 	},
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}": func(tg target) opRequest {
 		app, b := tg.o.freshBinding()
-		return tg.at(http.MethodPut, bindingPathOf(app, b), api.UpdateRotationBindingRequest{VaultUri: b.VaultUri, KeyVaultSecretName: b.KeyVaultSecretName + "-moved"})
+		return tg.at(http.MethodPut, bindingPathOf(app, b), api.UpdateRotationBindingRequest{VaultUri: new(b.VaultUri), KeyVaultSecretName: b.KeyVaultSecretName + "-moved"})
 	},
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate": func(tg target) opRequest {
 		return tg.at(http.MethodPost, bindingPathOf(tg.o.app, tg.o.binding)+"/rotate", nil)

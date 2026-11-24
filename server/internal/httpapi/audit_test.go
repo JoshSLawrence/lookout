@@ -49,7 +49,7 @@ func newAuditFixture(t *testing.T) *auditFixture {
 	base := "/api/v1/orgs/contoso/app-registrations/" + app.Id.String()
 	wantStatus(t, h.call(f.avery, http.MethodPost, base+"/claim", api.ClaimAppRegistrationRequest{TeamId: f.payments}), http.StatusOK)
 	res := h.call(f.avery, http.MethodPost, base+"/bindings", api.CreateRotationBindingRequest{
-		ClientSecretId: app.ClientSecrets[0].Id, VaultUri: "https://contoso-audit.vault.azure.net/", KeyVaultSecretName: "payroll-api",
+		ClientSecretId: app.ClientSecrets[0].Id, VaultUri: new("https://contoso-audit.vault.azure.net/"), KeyVaultSecretName: "payroll-api",
 	})
 	wantStatus(t, res, http.StatusCreated)
 	for id, err := range h.rotateAll() {

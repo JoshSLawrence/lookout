@@ -242,6 +242,10 @@ type Filter struct {
 	// WithoutDetails leaves out these details of each action's entries,
 	// which the reader may not see (TeamManagerDetails). The entries stay.
 	WithoutDetails map[Action][]string
+	// TeamDetailsSeenBy, if set, leaves out of each entry what only the
+	// members of the Team it's related to may see (TeamDetails), unless this
+	// member is one of them. The entries stay.
+	TeamDetailsSeenBy *Viewer
 
 	// badActor is an actor SetActor couldn't read.
 	badActor bool
@@ -455,6 +459,9 @@ func ListOrganization(ctx context.Context, db dbq.DBTX, orgID uuid.UUID, f Filte
 	}
 	for i, e := range entries {
 		keys := f.WithoutDetails[Action(e.Action)]
+		if v := f.TeamDetailsSeenBy; v != nil && (e.TeamID == nil || !slices.Contains(v.Teams, *e.TeamID)) {
+			keys = append(slices.Clip(keys), TeamDetails[Action(e.Action)]...)
+		}
 		if len(keys) == 0 {
 			continue
 		}
@@ -465,14 +472,26 @@ func ListOrganization(ctx context.Context, db dbq.DBTX, orgID uuid.UUID, f Filte
 	return page(entries, size), nil
 }
 
-// withoutKeys is the JSON object details without keys.
+// withoutKeys is the JSON object details without keys. A key such as
+// "from.vaultUri" is one of an object's inside it.
 func withoutKeys(details []byte, keys []string) ([]byte, error) {
 	var d map[string]json.RawMessage
 	if err := json.Unmarshal(details, &d); err != nil {
 		return nil, err
 	}
 	for _, k := range keys {
-		delete(d, k)
+		outer, inner, nested := strings.Cut(k, ".")
+		value, ok := d[outer]
+		switch {
+		case !ok:
+		case !nested:
+			delete(d, outer)
+		default:
+			var err error
+			if d[outer], err = withoutKeys(value, []string{inner}); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return json.Marshal(d)
 }
