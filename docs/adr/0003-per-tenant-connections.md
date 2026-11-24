@@ -6,5 +6,6 @@ Lookout reaches each Entra tenant through its own **Entra connection**: a single
 
 - Connection client secrets are entered in the UI, so they are stored in Postgres, encrypted with AES-256-GCM under a master key supplied at deployment. Each value records its key version so the master key can be rotated. The API never returns them.
 - Lookout rotates connection client secrets itself. It rotates a Mail connection through the Entra connection of the same Entra tenant, so the mail app registration never needs app-write permissions.
-- Connection app registrations are recognised by client ID, shown with a badge, and can't be claimed or bound to a Key Vault.
+- Connection app registrations are recognised by client ID, shown with a badge, and can't be claimed or bound to a Key Vault. That includes those of Key Vault connections ([ADR-0013](0013-vault-credential-from-registered-vault.md)), within their own Organization, as a Key Vault connection's client ID proves nothing.
+- A Key Vault connection's app registration is neither an Entra connection's nor the Mail connection's in the same Organization, and theirs aren't its.
 - Managed identity and certificate credentials are left out of v1 to keep the setup simple.

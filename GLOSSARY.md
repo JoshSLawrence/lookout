@@ -35,8 +35,12 @@ What an Entra connection may change in its Entra tenant, detected from the Micro
 _Avoid_: Permission level, access mode
 
 **Mail connection**:
-The app registration, client secret and shared mailbox that an Organization sends notification email through. It is kept separate from every Entra connection, its client secret is rotated through the Entra connection of the same Entra tenant, and its app registration can't be claimed by a Team.
+The app registration, client secret and shared mailbox that an Organization sends notification email through. It is kept separate from every Entra connection and Key Vault connection, its client secret is rotated through the Entra connection of the same Entra tenant, and its app registration can't be claimed by a Team.
 _Avoid_: Mailer, SMTP settings
+
+**Key Vault connection**:
+An app registration and client secret that Lookout uses only to reach vaults: a Registered vault's, or those an Organization admin chose it for as unregistered vaults. It needs no Microsoft Graph permission, belongs to one Organization, is never shared with or shown to Teams, and its app registration can't be claimed by a Team. Its Entra tenant and client ID never change, and its Entra tenant needn't be registered.
+_Avoid_: Vault credential, service principal, Key Vault credential
 
 ## People and roles
 
@@ -95,7 +99,7 @@ A Claim request or a Membership request. The Requests view lists the ones a pers
 To end a Team's claim on an app registration so that it becomes unclaimed.
 
 **Managed**:
-Describes an app registration that a Team has claimed, a connection's app registration while its Self-rotation is on, or a client secret that belongs to a Rotation binding. Anything else is **Unmanaged**.
+Describes an app registration that a Team has claimed, a connection's app registration while its Self-rotation is on (a Key Vault connection has none), or a client secret that belongs to a Rotation binding. Anything else is **Unmanaged**.
 _Avoid_: Tracked, bound
 
 **Note**:
@@ -121,7 +125,7 @@ Which Teams may create a Rotation binding on a Registered vault, or move one to 
 _Avoid_: Vault access, permissions, grant
 
 **Unregistered vault**:
-A vault that a Rotation binding writes to by vault URI alone. Lookout reaches it with the connection that the Organization's setting named when the binding was created or last moved: the Entra connection of the app registration's own Entra tenant, or one that an Organization admin chose. The setting also says whether a binding may be created on an unregistered vault, or moved to one; it changes no binding that exists.
+A vault that a Rotation binding writes to by vault URI alone. Lookout reaches it with the connection that the Organization's setting named when the binding was created or last moved: the Entra connection of the app registration's own Entra tenant, or one that an Organization admin chose, an Entra connection or a Key Vault connection. The setting also says whether a binding may be created on an unregistered vault, or moved to one; it changes no binding that exists.
 _Avoid_: Raw vault, ad-hoc vault, FQDN
 
 **Current client secret**:

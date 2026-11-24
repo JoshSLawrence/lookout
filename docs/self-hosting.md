@@ -120,7 +120,7 @@ and never `LOOKOUT_DATABASE_URL`; `api` and `worker` the other way round.
 | `LOOKOUT_SIGNIN_CLIENT_SECRET`     | `api`                  | In real mode, this or its `_FILE`                | none; unused in fake mode                            | Yes: `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE` | A client secret of the sign-in app registration. Prefer the `_FILE` variant. |
 | `LOOKOUT_PLATFORM_OPERATORS`       | `api`                  | No, but without one nobody can create an Organization | none; the fake sign-in page's seeded Platform operator in fake mode | No | Comma-separated `<tenant ID>:<object ID>` pairs: each [Platform operator](#3-name-the-first-platform-operator)'s home Entra tenant ID and object ID. |
 | `LOOKOUT_TRUSTED_PROXIES`          | `api`                  | No                                               | none; the Compose network's subnet in Compose        | No      | Comma-separated CIDRs, such as `172.16.123.0/24`, of the proxies in front of `api`: the `web` container's nginx, and any reverse proxy in front of `web`. `api` takes a request's client IP from `X-Forwarded-For` only when the request comes from one of them; see [Client IPs](#client-ips). |
-| `LOOKOUT_MASTER_KEY`               | `api`, `worker`        | In real mode, this or its `_FILE`                | none; a well-known key in fake mode                  | Yes: `LOOKOUT_MASTER_KEY_FILE` | The key that encrypts connection client secrets (of Entra connections and Mail connections) in Postgres with AES-256-GCM: a base64-encoded 32-byte key, or a [keyring](#rotating-the-master-key) of versioned keys. `api` and `worker` need the same value. Prefer the `_FILE` variant. |
+| `LOOKOUT_MASTER_KEY`               | `api`, `worker`        | In real mode, this or its `_FILE`                | none; a well-known key in fake mode                  | Yes: `LOOKOUT_MASTER_KEY_FILE` | The key that encrypts connection client secrets (of Entra connections, Mail connections and Key Vault connections) in Postgres with AES-256-GCM: a base64-encoded 32-byte key, or a [keyring](#rotating-the-master-key) of versioned keys. `api` and `worker` need the same value. Prefer the `_FILE` variant. |
 | `LOOKOUT_FAKE_MAIL_SMTP_ADDR`      | `api`, `worker`        | No; fake mode only                               | `localhost:1025` (`mailpit:1025` in Compose)         | No      | The SMTP server, normally Mailpit, that fake mode delivers notification email to instead of Graph. Real mode ignores it: each Organization's Mail connection sends through Graph. |
 | `LOOKOUT_ALLOW_FAKE_ON_PUBLIC_HOST` | `api`, `worker`       | No; fake mode only                               | `false`                                              | No      | `true` lets fake mode run with a `LOOKOUT_PUBLIC_BASE_URL` other than `localhost` or a loopback address, where anyone who reaches it can sign in. Only for a throwaway demo with no real data. |
 | `LOOKOUT_PROJECT_LINKS`            | `api`                  | No                                               | `true`                                               | No      | `false` hides the web app's links to the Lookout project: the Help menu's Documentation, Source code on GitHub, Report a bug and Report a security issue, and the sign-in page's Source code and Report a bug. The Help menu stays, with only the running version in it, which signed-in people still see there. The bug link carries only the Lookout version, never anything about your deployment. |
@@ -544,8 +544,9 @@ registration.
 
 A Rotation binding writes each new client secret into a Key Vault secret.
 [`docs/setup/key-vault.md`](setup/key-vault.md) covers it: grant the service
-principal of the Entra connection of the vault's own Entra tenant **Key Vault
-Secrets Officer** scoped to that vault only, and give both `api` and `worker`
+principal of the Entra connection of the vault's own Entra tenant, or of a
+[Key Vault connection](setup/key-vault.md#key-vault-connections) there, **Key
+Vault Secrets Officer** scoped to that vault only, and give both `api` and `worker`
 a network path to it, including private endpoint DNS and the vault firewall.
 Then register the vault under **Administration › Key Vaults** with that
 connection, and share it with your Teams: a new Organization's bindings may
@@ -1042,18 +1043,19 @@ give a new key a version higher than any you've used before.
    both have it, one may encrypt with a key the other doesn't have yet, so
    expect a moment's errors if they restart minutes apart.
 3. As `worker` starts, it checks its keyring, then re-encrypts ("reseals")
-   every Entra connection's and Mail connection's client secret under the
-   newest key, and logs how many it resealed. If the keyring is wrong,
+   every Entra connection's, Mail connection's and Key Vault connection's
+   client secret under the newest key, and logs how many it resealed. If the keyring is wrong,
    because a key doesn't open its version's key check value, or a stored
    value was sealed with a version the keyring doesn't list, `worker`
    refuses to start, changing nothing, and says which version. If a client
    secret doesn't open with a verified key, it was tampered with or
-   corrupted: `worker` logs an error naming the Organization or Entra
-   tenant, skips it, and starts anyway, so only that connection stops
-   working. The Entra tenants page or the Email page's Mail connection tab
-   shows the client secret as unreadable, with what to do. The mark clears
-   once Lookout uses the client secret successfully again, at a later start,
-   sync or email, or when an Organization admin enters it again.
+   corrupted: `worker` logs an error naming the Organization, Entra tenant or
+   Key Vault connection, skips it, and starts anyway, so only that connection
+   stops working. The Entra tenants page, the Email page's Mail connection tab
+   or the Key Vaults page's Connections tab shows the client secret as
+   unreadable, with what to do. The mark clears once Lookout uses the client
+   secret successfully again, at a later start, sync, email or rotation, or
+   when an Organization admin enters it again.
 4. Before dropping the old key, check nothing still uses it. A self-rotation
    in progress keeps its pending value under the key it started with, and
    brings that key version back when it completes, so run this against
@@ -1063,6 +1065,8 @@ give a new key a version higher than any you've used before.
    SELECT 'entra_tenants', count(*) FROM entra_tenants WHERE client_secret_key_version <> 2
    UNION ALL
    SELECT 'mail_connections', count(*) FROM mail_connections WHERE client_secret_key_version <> 2
+   UNION ALL
+   SELECT 'key_vault_connections', count(*) FROM key_vault_connections WHERE client_secret_key_version <> 2
    UNION ALL
    SELECT 'self_rotations', count(*) FROM connection_self_rotations WHERE pending_key_version <> 2;
    ```
@@ -1150,6 +1154,20 @@ running. Neither knows it: an old `api` still lets bindings use unregistered
 vaults whatever the setting says, records no connection on them, and creates
 Organizations that allow them, and an old `worker` reaches every unregistered
 vault with the app registration's own Entra tenant's connection.
+
+### Upgrading to Key Vault connections
+
+Migration 00045 adds Key Vault connections
+([Key Vault connections](setup/key-vault.md#key-vault-connections)). It
+changes nothing that exists.
+
+Don't add one until no old `api` or `worker` is running. Neither knows them:
+an old `worker` fails the rotations of bindings on a Registered vault that's
+reached with one, and reaches the unregistered vault of a binding that
+recorded one with the Entra connection of its app registration's own Entra
+tenant instead; an old `api` can't show such a vault, and lets a Team claim
+the connection's app registration. For the same reasons, migrating down past
+it is refused while one is in use.
 
 ### Upgrading to separate database roles
 
@@ -1288,8 +1306,8 @@ Back up three things, separately:
 
 - **The master key**, kept apart from the database backups, since together
   they open the connection client secrets. Without it, a restored database
-  works, but every Entra connection's and Mail connection's client secret has
-  to be entered again.
+  works, but every Entra connection's, Mail connection's and Key Vault
+  connection's client secret has to be entered again.
 - **The deployment config**: your `.env` and override file, or Helm values, and
   the sign-in client secret, or a way to create a new one.
 
@@ -1384,10 +1402,12 @@ any other field, escape `:` as `\:` and `\` as `\\`.
 `lookout migrate`.** The schema is missing or behind: run `migrate` to
 completion first.
 
-**`worker` logs `can't decrypt an Entra connection's client secret` or
-`can't decrypt a Mail connection's client secret`.** That connection's
+**`worker` logs `can't decrypt an Entra connection's client secret`,
+`can't decrypt a Mail connection's client secret` or `can't decrypt a Key
+Vault connection's client secret`.** That connection's
 client secret doesn't open with a verified key, so only that connection
-stops working; the log line names its Organization or Entra tenant. It was
+stops working; the log line names its Organization, and its Entra tenant or
+Key Vault connection. It was
 likely tampered with, or restored from another deployment: an Organization
 admin enters the connection's client secret again.
 
@@ -1409,6 +1429,7 @@ check, then, connected as the owner role, confirm this returns 0:
 ```sql
 SELECT (SELECT count(*) FROM entra_tenants WHERE client_secret_key_version = N)
      + (SELECT count(*) FROM mail_connections WHERE client_secret_key_version = N)
+     + (SELECT count(*) FROM key_vault_connections WHERE client_secret_key_version = N)
      + (SELECT count(*) FROM connection_self_rotations WHERE pending_key_version = N);
 ```
 

@@ -378,13 +378,18 @@ an unregistered one, by its URI, where the Organization allows those,
 reached with the Entra connection of the app registration's own Entra
 tenant or one an Organization admin chose. A new Organization allows only
 Registered vaults
-([ADR-0013](docs/adr/0013-vault-credential-from-registered-vault.md)).
+([ADR-0013](docs/adr/0013-vault-credential-from-registered-vault.md)). A
+connection is an Entra connection, or a **Key Vault connection**, which only
+reaches vaults and needs no Microsoft Graph permission.
 [`docs/setup/key-vault.md`](docs/setup/key-vault.md) explains the role and
-network access Lookout needs on each vault, and how to register one.
+network access Lookout needs on each vault, how to add a Key Vault
+connection, and how to register a vault.
 
 In fake mode, an in-memory Key Vault stands in, and vaults named
 `lookout-fake-unreachable`, `lookout-fake-firewall`, `lookout-fake-forbidden`
-and `lookout-fake-write-fails` fail as their names say.
+and `lookout-fake-write-fails` fail as their names say. A Key Vault
+connection gets a token with any client secret but
+`lookout-fake-rejected-secret`.
 
 `LOOKOUT_TEST_LIVE_GRAPH=1 LOOKOUT_TEST_LIVE_ROTATION=1 mise run test:go ./internal/httpapi`
 also binds `lookout-test-03` to the vault in `LOOKOUT_DEV_KEY_VAULT_URI` and
