@@ -285,18 +285,61 @@ to test it or to save a new client secret, and for all an Organization's,
 adding one included, 10 at once and then one every 10 seconds. Each `api`
 process counts on its own.
 
-**Replace its client secret by hand, before it expires.** Lookout doesn't
-rotate a Key Vault connection's client secret yet, and can't know when it
-expires, so it sends no warning. Create another client secret on the app
-registration, enter it with **Edit** on the Connections tab, and then delete
-the old one in Entra. The vaults that use the connection carry on. Once a
-client secret has expired, the rotations of every binding that uses the
-connection fail, saying so, and those bindings become failing.
+### Its client secret's rotation
+
+Lookout rotates a Key Vault connection's client secret itself
+(self-rotation), through the Entra connection of the same Entra tenant, as it
+does the Mail connection's. So the app registration still needs no Microsoft
+Graph permission. For that, register its Entra tenant in the same
+Organization, with an Entra connection that may write to the app
+registration: one that's Tenant-wide, or Owned-only and an Entra owner of it:
+
+```sh
+sp=$(az ad sp show --id <entra-connection-client-id> --query id -o tsv)
+az ad app owner add --id "$app_id" --owner-object-id "$sp"
+```
+
+Lookout finds out which of the app registration's client secrets you entered
+by its hint, the first three characters Entra shows. Once it's within the
+Organization default rotation threshold, Lookout creates a new client secret
+with the Organization default Lifetime, and switches to it only once Entra has
+issued Key Vault tokens for it three times in a row. It calls no vault. The
+vaults that use the connection carry on, with nothing to verify again, and a
+rotation under way finishes with the old client secret, which stays valid
+until it expires and is then removed. The connection's card shows its
+self-rotation, and turns it off and on. Organization admins are emailed when
+it rotates, and if it keeps failing; their version of the Organization digest
+lists a connection whose client secret has expired or expires soon, can't be
+read, or whose self-rotation is failing. Nobody else hears of any of it.
+
+Whenever Lookout won't rotate, it emails Organization admins instead:
+
+- If the Entra connection can't write to the app registration, or an
+  Organization admin turns self-rotation off: Expiry warnings at the
+  Organization default offsets. Turning it off mid-rotation removes the new
+  client secret instead of switching to it.
+- If several client secrets share the stored one's hint: Expiry warnings for
+  the soonest of them to expire, saying Lookout can't tell which it is.
+- If the Entra tenant isn't registered in the Organization, its Entra
+  connection can't read the app registration, or no client secret matches: an
+  "Expiry unknown" reminder every week, since Lookout can't see when the client
+  secret expires, so can't warn before it does.
+
+Then **replace it by hand, before it expires**. Create another client secret
+on the app registration, enter it with **Edit** on the Connections tab, and
+then delete the old one in Entra. The vaults that use the connection carry on,
+and self-rotation starts afresh with the one you entered, even if it was in
+the middle of one. Once a client secret has expired, the rotations of every
+binding that uses the connection fail, saying so, and those bindings become
+failing.
+
+### Removing one
 
 A Key Vault connection can't be removed while a Registered vault uses it, the
 setting for unregistered vaults names it, or a Rotation binding recorded it.
-Removing it changes nothing in Azure: remove its role assignments, and its
-app registration, there.
+Removing it changes nothing in Azure, and its client secrets there stay valid
+until they expire: remove its role assignments, and its app registration,
+there.
 
 ## Unregistered vaults
 

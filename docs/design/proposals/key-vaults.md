@@ -195,6 +195,13 @@ Recommend offering both; deployments that don't want a second app registration n
 - Its superseded client secrets are cleaned up by the existing self-rotation cleanup *(inference: I read the table design in `00017`, not the cleanup code)*.
 - Problems join the Admin version of the Organization digest with the other connections' (`internal/digest/content.go:146-203`).
 
+As built in slice 6, it follows the Mail connection's throughout, with these points:
+- The new client secret must get Key Vault tokens, three in a row, rather than Graph ones, before the connection switches to it. No vault is called.
+- A rotation changes no `version`, `client_secret_set_at` or `updated_at`: it isn't an Organization admin's change, so an edit open meanwhile isn't stale. A new name keeps the client secret it rotated to; a new client secret wins.
+- Its app registration is managed while its self-rotation is on, and its orphaned client secrets are listed with the connections' problems rather than the app registrations'.
+- Its self-rotation is shown to Organization admins only: unlike the Mail connection's, even its status is left out of the app registration for anyone else. Its audit entries relate to its Entra tenant and never its app registration, whose Activity a Team sees if it claims it once the connection's gone.
+- As for the other connections, a blocked self-rotation and an unknown expiry aren't lines of the digest, as they can be how a connection is meant to stay: they're on the connection's card, and in the weekly reminders and Expiry warnings. The digest lists what's expiring, expired, failing, unreadable or orphaned.
+
 No new Notification event and no change to the definition of Needs attention.
 
 ---
@@ -323,7 +330,7 @@ As built in slice 5: a connection is `{kind: "entra" | "key_vault", id}` whereve
 | `connection_self_rotations.connection` check (`00017`) and `internal/selfrotation` (`selfrotation.go:45`, `rotate.go`, `reseal.go`) | a `key_vault` kind, its pending-secret AAD, its Graph identity |
 | `app_registration_view` (`00013_claims.sql:93`, recreated by later migrations) | `is_key_vault_connection` |
 | `internal/claims/claims.go:287`, `internal/bindings/settings.go:162`, `internal/bindings/rotate.go:984` | refuse claim and bind, with `ErrConnectionApp` |
-| Attention views (`00034`, `00036`) | exclude it from Expired client secrets. As built in slice 5, its orphaned client secrets still count with the app registrations', as the connections' own problems don't list Key Vault connections until slice 6 |
+| Attention views (`00034`, `00036`) | exclude it from Expired client secrets. As built in slice 5, its orphaned client secrets still counted with the app registrations', until slice 6 listed them with the connections' own problems |
 | `internal/httpapi/appregistrations.go:324-331`, `internal/httpapi/selfrotation.go:52-62` | badge and self-rotation view |
 | `internal/audit/actions.go` (`GroupConnections`), `internal/digest/content.go:146-203` | audit actions, connection problems |
 | `internal/azure/credential_leak_test.go` | a case for its token errors |
@@ -357,7 +364,7 @@ See the mock. All from `web/src/components/ui`.
 
 - **Nav**: `Key Vaults` in `AdministrationGroup` (`web/src/components/Sidebar.tsx:203`), after Entra tenants. That group renders only for admins (`Sidebar.tsx:147`).
 - **Key Vaults page**: `PageHeader`, `Tabs` (Vaults, Connections) like the Email page's layout, a `Table` of vaults, then "Unregistered vaults": the setting as a `Card` and a `Table` of hosts in use with Register.
-- **Connections tab**: a `Card` per Key Vault connection, shaped like an Entra tenant's card (`pages/org/EntraTenantsPage.tsx:278`) with `SelfRotationStatus` and `ClientSecretUnreadableAlert`; a read-only `Table` of Entra connections linking to Entra tenants. As built in slice 5: until slice 6 the card says Lookout doesn't rotate the client secret or know when it expires, instead of `SelfRotationStatus`; and the tabs have no counts, as the Email page's don't.
+- **Connections tab**: a `Card` per Key Vault connection, shaped like an Entra tenant's card (`pages/org/EntraTenantsPage.tsx:278`) with `SelfRotationStatus` and `ClientSecretUnreadableAlert`; a read-only `Table` of Entra connections linking to Entra tenants. As built: the tabs have no counts, as the Email page's don't.
 - **Register a vault** `Dialog`: Name, Vault URI, Connection (`Select`, grouped), Shared with (two radios; `TeamSearch` and chips for Selected Teams). Primary button "Test and register".
 - **Vault detail**: `PageHeader` with Test, Edit, Remove; `DefinitionList`; a warning `Callout` for bindings that still reach the host unregistered; a `Table` of bindings.
 - **Binding dialog** (`VaultPicker` in `components/KeyVaults.tsx`): nothing is chosen until the person chooses, unless the app registration default's URI is a shared vault's (the mock shows the first chosen), so no client secret is written somewhere nobody picked. A list that doesn't load shows the error and Try again, with no form. The Vault URI `Field` becomes a "Key Vault" radio list of vaults shared with the Team, plus "Another vault…" (which reveals today's Vault URI field) when allowed. No connection control anywhere. With nothing shared and URIs allowed it is today's field; with nothing shared and `registered_only` it's an `EmptyState` naming who can fix it.

@@ -1178,6 +1178,27 @@ tenant instead; an old `api` can't show such a vault, and lets a Team claim
 the connection's app registration. For the same reasons, migrating down past
 it is refused while one is in use.
 
+### Upgrading to Key Vault connections' self-rotation
+
+Migration 00046 lets Lookout rotate Key Vault connections' client secrets
+itself ([Its client secret's rotation](setup/key-vault.md#its-client-secrets-rotation)).
+It's on for each one you already have: once the new `worker` runs, it rotates
+those whose Entra tenant is registered in the same Organization, when they're
+due and the Entra connection may write to the app registration. For the rest,
+it starts to email Organization admins that it can't, with Expiry warnings or
+weekly reminders. Turn self-rotation off on a connection's card to keep
+replacing its client secret by hand.
+
+Until the new `worker` runs, nothing changes: an old `worker` doesn't know the
+new kind, and creates and queues nothing for it. While both run, an old
+`worker` that picks up a look at a Key Vault connection fails it, with `unknown
+connection "key_vault"`, and it's tried again later. Don't change the master
+key until no old `worker` is running: one that starts while a Key Vault
+connection's new client secret is pending under another key refuses to start,
+with the same message, until a new one finishes it. A client secret entered
+through an old `api` is kept, but its card goes on showing the old one's
+expiry: enter it again once no old `api` is running.
+
 ### Upgrading to separate database roles
 
 A deployment set up before Lookout split its
