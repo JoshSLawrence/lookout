@@ -157,7 +157,7 @@ function ConnectionCard({
               onClick={() => {
                 test.mutate();
               }}
-              aria-label={`Test the connection ${c.displayName}`}
+              aria-label={`Test connection ${c.displayName}`}
             >
               Test connection
             </Button>

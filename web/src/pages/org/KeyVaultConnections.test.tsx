@@ -242,7 +242,7 @@ describe("The Connections tab", () => {
       }),
     );
     const first = await card();
-    const test = within(first).getByRole("button", { name: "Test the connection Vault writer" });
+    const test = within(first).getByRole("button", { name: "Test connection Vault writer" });
     await userEvent.click(test);
     expect(await within(first).findByRole("alert")).toHaveTextContent(
       "Connection failed. The client secret has expired.",

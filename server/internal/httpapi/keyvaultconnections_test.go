@@ -1741,6 +1741,48 @@ func (h *harness) tryMigrateTo(version int64) error {
 	return failed
 }
 
+// TestVaultConnectionBodies covers bodies the spec forbids: none is taken for
+// a connection nobody named, and an Entra tenant's old field isn't one.
+func TestVaultConnectionBodies(t *testing.T) {
+	h := newHarness(t, harnessOptions{invalidRequests: true})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	vault := uuid.New().String()
+	for what, connection := range map[string]any{
+		"null":         nil,
+		"empty":        map[string]any{},
+		"no kind":      map[string]any{"id": uuid.New()},
+		"no ID":        map[string]any{"kind": "key_vault"},
+		"a null ID":    map[string]any{"kind": "entra", "id": nil},
+		"another kind": map[string]any{"kind": "mail", "id": uuid.New()},
+		"another field": map[string]any{
+			"kind": "entra", "id": uuid.New(), "entraTenantId": uuid.New(),
+		},
+	} {
+		register := map[string]any{"name": "Payments", "vaultUri": testVault, "connection": connection, "sharing": map[string]any{"allTeams": true}}
+		res := h.call(avery, http.MethodPost, keyVaultsPath, register)
+		if res.StatusCode != http.StatusBadRequest || decode[api.Error](t, res).Code != "bad_request" {
+			t.Errorf("registering with %s: status %d\n%s", what, res.StatusCode, res.Body)
+		}
+		if connection == nil {
+			continue
+		}
+		res = h.call(avery, http.MethodPatch, keyVaultsPath+"/"+vault, map[string]any{"version": 1, "connection": connection})
+		if res.StatusCode != http.StatusBadRequest || decode[api.Error](t, res).Code != "bad_request" {
+			t.Errorf("changing to %s: status %d\n%s", what, res.StatusCode, res.Body)
+		}
+	}
+	res := h.call(avery, http.MethodPost, keyVaultsPath, map[string]any{
+		"name": "Payments", "vaultUri": testVault, "entraTenantId": uuid.New(), "sharing": map[string]any{"allTeams": true},
+	})
+	if res.StatusCode != http.StatusBadRequest {
+		t.Errorf("registering with entraTenantId: status %d\n%s", res.StatusCode, res.Body)
+	}
+	if n := len(h.keyVault.Calls()); n != 0 {
+		t.Errorf("%d vault calls", n)
+	}
+}
+
 // TestRemovingKeyVaultConnectionWaitsForItsUse covers a vault registered with a
 // Key Vault connection while its removal waits for the Organization's lock:
 // the removal then finds it in use.
