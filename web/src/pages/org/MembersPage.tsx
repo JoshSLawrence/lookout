@@ -36,6 +36,8 @@ import {
   Table,
   Tabs,
   Time,
+  cx,
+  dataLinkStyles,
   pageWidth,
   stickyActions,
   stickyActionsHead,
@@ -325,7 +327,7 @@ function MemberRow({
             <Link
               to="/o/$orgSlug/members/$accountId"
               params={{ orgSlug, accountId: account.id }}
-              className="block font-medium text-fg hover:text-link hover:underline"
+              className={cx("block font-medium", dataLinkStyles)}
             >
               {account.displayName}
             </Link>

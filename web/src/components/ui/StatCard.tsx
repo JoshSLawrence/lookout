@@ -1,5 +1,11 @@
 import { Link, type LinkProps } from "@tanstack/react-router";
-import { CircleCheck, OctagonAlert, TriangleAlert, type LucideIcon } from "lucide-react";
+import {
+  ArrowRight,
+  CircleCheck,
+  OctagonAlert,
+  TriangleAlert,
+  type LucideIcon,
+} from "lucide-react";
 
 import { severityTone, severityWord, type Severity } from "../../severity";
 import { Pill } from "./Pill";
@@ -80,13 +86,20 @@ export function StatCard({
       <Link
         {...link}
         className={cx(
-          "flex h-full flex-col gap-1 rounded-lg border border-border bg-surface p-4 shadow-sm",
+          "group flex h-full flex-col gap-1 rounded-lg border border-border bg-surface p-4 shadow-sm",
           "transition-colors duration-[120ms] ease-out hover:border-border-strong hover:bg-surface-2",
         )}
       >
-        <span className="text-xs font-medium text-fg-3">
-          {label}
-          <span className="sr-only">:</span>
+        {/* The arrow says the whole card opens something, without hover. */}
+        <span className="flex items-start justify-between gap-2 text-xs font-medium text-fg-3">
+          <span className="min-w-0">
+            {label}
+            <span className="sr-only">:</span>
+          </span>
+          <ArrowRight
+            aria-hidden
+            className="mt-px size-3.5 shrink-0 transition-colors duration-[120ms] ease-out group-hover:text-link"
+          />
         </span>{" "}
         <span className="flex min-h-8 items-center justify-between gap-2">
           <span

@@ -55,6 +55,7 @@ import {
   Table,
   Time,
   cx,
+  dataLinkStyles,
   linkStyles,
   useToast,
 } from "./ui";
@@ -435,7 +436,7 @@ function TeamEmailRow({
               to="/o/$orgSlug/teams/$teamId"
               params={{ orgSlug, teamId }}
               search={{ tab: "notifications" }}
-              className={cx(linkStyles, "text-[13.5px] font-semibold [overflow-wrap:anywhere]")}
+              className={cx(dataLinkStyles, "text-[13.5px] font-semibold [overflow-wrap:anywhere]")}
             >
               {name}
             </Link>

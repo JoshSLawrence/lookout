@@ -33,7 +33,7 @@ import {
   Time,
   buttonStyles,
   cx,
-  linkStyles,
+  dataLinkStyles,
   pageWidth,
   stickyActions,
   stickyActionsHead,
@@ -564,7 +564,7 @@ function RequestCell({
       <Link
         to="/o/$orgSlug/teams/$teamId"
         params={{ orgSlug, teamId: team.id }}
-        className={linkStyles}
+        className={dataLinkStyles}
       >
         {team.name}
       </Link>
@@ -576,7 +576,7 @@ function RequestCell({
           <Link
             to="/o/$orgSlug/app-registrations/$appRegistrationId"
             params={{ orgSlug, appRegistrationId: item.request.appRegistration.id }}
-            className="font-medium text-fg hover:text-link hover:underline"
+            className={cx("font-medium", dataLinkStyles)}
           >
             {item.request.appRegistration.displayName}
           </Link>

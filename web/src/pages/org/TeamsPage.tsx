@@ -22,6 +22,7 @@ import {
   TabCount,
   Table,
   cx,
+  dataLinkStyles,
   pageWidth,
   stickyActions,
   stickyActionsHead,
@@ -320,7 +321,7 @@ function TeamTable({ orgSlug, teams }: { orgSlug: string; teams: Team[] }) {
             <Link
               to="/o/$orgSlug/teams/$teamId"
               params={{ orgSlug, teamId: team.id }}
-              className="font-medium text-fg hover:text-link hover:underline"
+              className={cx("font-medium", dataLinkStyles)}
             >
               {team.name}
             </Link>

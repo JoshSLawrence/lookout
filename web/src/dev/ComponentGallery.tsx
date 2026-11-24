@@ -56,7 +56,11 @@ import {
   Textarea,
   Time,
   Tooltip,
+  cx,
+  dataLinkStyles,
   linkStyles,
+  moreStyles,
+  pillLinkStyles,
   tabStyles,
   useToast,
   type ButtonSize,
@@ -64,6 +68,7 @@ import {
   type CalloutTone,
   type PillTone,
 } from "../components/ui";
+import { PopoverButton } from "../components/AppRegistrationParts";
 
 const variants: ButtonVariant[] = ["primary", "secondary", "ghost", "danger", "danger-solid"];
 const sizes: ButtonSize[] = ["md", "sm", "xs"];
@@ -86,6 +91,7 @@ export function ComponentGallery() {
         actions={<ThemeToggle />}
       />
       <Buttons />
+      <Links />
       <Pills />
       <Tables />
       <Fields />
@@ -177,6 +183,64 @@ function Buttons() {
             Subscribe
           </Button>
         </ActionGroup>
+      </Demo>
+    </Section>
+  );
+}
+
+function Links() {
+  return (
+    <Section
+      title="Links"
+      description="A solid underline opens a page, a dotted one shows more here, and text with neither isn’t a link."
+    >
+      <Demo label="text link">
+        <span>
+          Choose what you get on the{" "}
+          <a href="#links" className={linkStyles}>
+            Notifications page
+          </a>
+          .
+        </span>
+        <button type="button" className={cx("cursor-pointer", linkStyles)}>
+          Clear filters
+        </button>
+      </Demo>
+      <Demo label="data link">
+        <a href="#links" className={cx("font-medium", dataLinkStyles)}>
+          Payroll API
+        </a>
+        <a href="#links" className={cx("block max-w-32 truncate font-medium", dataLinkStyles)}>
+          Storefront web production
+        </a>
+        <a href="#links" className={dataLinkStyles}>
+          Payments
+        </a>
+        <a href="#links" aria-label="2 to decide" className={cx("font-semibold", dataLinkStyles)}>
+          2
+        </a>
+      </Demo>
+      <Demo label="pill link">
+        <a href="#links" className={pillLinkStyles}>
+          <SeverityCount count={14} severity="many" share="19%" />
+        </a>
+        <a href="#links" className={pillLinkStyles}>
+          <SeverityCount count={3} severity="some" share="4%" />
+        </a>
+      </Demo>
+      <Demo label="more here">
+        <PopoverButton
+          label="Yes: through an Entra owner"
+          popoverLabel="Write access"
+          className={cx("text-fg-2 hover:text-fg", moreStyles)}
+          content={<p>Yes: through an Entra owner</p>}
+        >
+          Yes
+        </PopoverButton>
+      </Demo>
+      <Demo label="not a link">
+        <span className="font-medium">Payroll API</span>
+        <SeverityCount count={14} severity="many" share="19%" />
       </Demo>
     </Section>
   );

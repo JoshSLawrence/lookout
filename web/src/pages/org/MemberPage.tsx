@@ -31,6 +31,8 @@ import {
   Section,
   Table,
   Time,
+  cx,
+  dataLinkStyles,
   pageWidth,
 } from "../../components/ui";
 import { MemberSearch } from "../../components/MemberSearch";
@@ -113,7 +115,7 @@ export function MemberPage() {
                   <Link
                     to="/o/$orgSlug/teams/$teamId"
                     params={{ orgSlug, teamId: t.team.id }}
-                    className="font-medium text-fg hover:text-link hover:underline"
+                    className={cx("font-medium", dataLinkStyles)}
                   >
                     {t.team.name}
                   </Link>
