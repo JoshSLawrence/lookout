@@ -354,11 +354,10 @@ A Team owner of the claiming Team, or an Organization admin, binds one of a
 claimed app registration's client secrets to a **Key Vault secret**: a
 **Rotation binding** ([ADR-0002](docs/adr/0002-client-secret-values-only-in-memory.md),
 [ADR-0006](docs/adr/0006-rotate-on-binding-creation.md)). Lookout checks it
-can reach and write to the vault first, through the Entra tenant's Entra
-connection, and by default rotates at once: Graph `addPassword` creates a new
-client secret, its value goes straight into the Key Vault secret, expiring
-with it and tagged with the app, tenant and key IDs, and the selected client
-secret is superseded. The value is only ever in the worker's memory. A
+can reach the vault first, and by default rotates at once: Graph
+`addPassword` creates a new client secret, its value goes straight into the
+Key Vault secret, expiring with it and tagged with the app, tenant and key
+IDs, and the selected client secret is superseded. The value is only ever in the worker's memory. A
 scheduler queues a rotation when a current client secret comes within its
 rotation threshold; a River job, unique per binding and holding a lease,
 rotates it. If the Key Vault write fails, Lookout removes the new client
@@ -372,8 +371,14 @@ registration's client secret can't be bound, and one Lookout didn't write
 needs confirming. Releasing waits for a rotation in progress. Vault URIs are
 limited to `https://<name>.vault.azure.net/`, plus
 `LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES`.
+
+The vault is a **Registered vault** shared with the Team, which an
+Organization admin registers with the connection Lookout reaches it with, or
+an unregistered one, by its URI, reached with the Entra connection of the
+app registration's own Entra tenant
+([ADR-0013](docs/adr/0013-vault-credential-from-registered-vault.md)).
 [`docs/setup/key-vault.md`](docs/setup/key-vault.md) explains the role and
-network access Lookout needs on each vault.
+network access Lookout needs on each vault, and how to register one.
 
 In fake mode, an in-memory Key Vault stands in, and vaults named
 `lookout-fake-unreachable`, `lookout-fake-firewall`, `lookout-fake-forbidden`

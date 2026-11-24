@@ -4,15 +4,26 @@ A **Rotation binding** rotates a claimed app registration's client secret
 into a **Key Vault secret**: Lookout creates a new client secret through
 Microsoft Graph, writes its value straight into the vault, and keeps the
 value nowhere else ([ADR-0002](../adr/0002-client-secret-values-only-in-memory.md)).
-Lookout reaches the vault with the same **Entra connection** it uses for the
-app registration's Entra tenant
-([entra-connection.md](entra-connection.md)): the connection's service
-principal is what needs a role on the vault, and Lookout's network is what
-needs a path to it.
+Two things decide whether that works: the connection Lookout reaches the
+vault with needs a role on it, and Lookout's network needs a path to it.
+
+Which connection depends on the vault
+([ADR-0013](../adr/0013-vault-credential-from-registered-vault.md)):
+
+| The binding writes to                                                        | Lookout reaches it with                                                                              |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| A **Registered vault**, one an Organization admin registered and shared with the Team | The connection the Organization admin chose for it: the Entra connection of any of the Organization's Entra tenants |
+| An **unregistered vault**, named only by its vault URI                       | The Entra connection of the app registration's own Entra tenant                                      |
+
+Microsoft Graph is always reached with the Entra connection of the app
+registration's own Entra tenant
+([entra-connection.md](entra-connection.md)). Either way, the vault's
+connection must be from the vault's own Entra tenant: a vault rejects any
+other tenant's token.
 
 This page covers the role to grant, the network line-of-sight Lookout needs,
-and the vault firewall. The examples use the Azure CLI (`az`), signed in as
-someone who can assign roles on the vault.
+the vault firewall, and registering a vault. The examples use the Azure CLI
+(`az`), signed in as someone who can assign roles on the vault.
 
 ## 1. Use the RBAC permission model
 
@@ -28,15 +39,18 @@ on, as they should.
 
 ## 2. Grant Key Vault Secrets Officer on the vault only
 
-Grant the Entra connection's service principal **Key Vault Secrets Officer**,
-scoped to the vault itself. Never the resource group or subscription: the
+Grant the service principal of the vault's connection **Key Vault Secrets
+Officer**, scoped to the vault itself. For a Registered vault, that's the
+connection on its page, whose client ID is shown there, and no other
+connection needs a role. For an unregistered vault, it's the Entra connection
+of the Entra tenant of each app registration bound to it. Never the resource group or subscription: the
 role on the vault lets Lookout write, and so overwrite, every secret in it,
 so give Lookout vaults of its own, or vaults whose secrets are all rotated
 by Lookout.
 
 ```sh
 vault_id=$(az keyvault show --name <vault-name> --query id -o tsv)
-sp_id=$(az ad sp show --id <entra-connection-client-id> --query id -o tsv)
+sp_id=$(az ad sp show --id <connection-client-id> --query id -o tsv)
 az role assignment create --role "Key Vault Secrets Officer" \
   --assignee-object-id "$sp_id" --assignee-principal-type ServicePrincipal \
   --scope "$vault_id"
@@ -46,13 +60,13 @@ Role assignments can take a few minutes to apply. Lookout needs nothing on
 the vault's control plane: no Contributor and no Key Vault Administrator.
 
 A vault that still uses the **access policy** permission model works too:
-give the Entra connection's service principal an access policy with the
-**Get**, **List** and **Set** secret permissions, and nothing else.
+give the connection's service principal an access policy with the **Get**,
+**List** and **Set** secret permissions, and nothing else.
 
-The vault must be in the same Entra tenant as the app registrations it
-holds client secrets of: Lookout reaches it with that tenant's Entra
-connection, and a vault in another tenant rejects its token. Lookout says
-**"this vault is not in the app registration's Entra tenant"**.
+An unregistered vault must be in the same Entra tenant as the app
+registrations it holds client secrets of: Lookout reaches it with that
+tenant's Entra connection. If it isn't, Lookout says **"this vault is not in
+the app registration's Entra tenant"**: register it instead (step 5).
 
 What Lookout does with the role:
 
@@ -140,6 +154,77 @@ When the firewall refuses Lookout, Key Vault answers 403 with
 `ForbiddenByFirewall` (or `ForbiddenByConnection` when public access is
 off), and Lookout says **"vault firewall/public access blocks Lookout"**.
 
+## 5. Register the vault and share it
+
+Registering a vault says once how Lookout reaches it, and which Teams may
+bind to it. Only Organization admins can, under **Administration › Key
+Vaults**:
+
+1. Grant the role (step 2) to the Entra connection you're going to choose,
+   and open the network path (steps 3 and 4).
+2. **Register a vault**: a name people will recognize, its vault URI, the
+   **Connection** Lookout reaches it with, and who it's **Shared with**: All
+   Teams, or Selected Teams. Choose the Entra connection of the Entra tenant
+   the vault is in. Lookout checks it can reach and read the vault with that
+   connection before saving.
+
+A vault URI is registered once in an Organization and never changes. A vault
+can be registered at any time: Rotation bindings that already write to it are
+left as they are, on the connection they have, until someone moves each one.
+The vault's page lists them. To move one, edit it and choose the Registered
+vault, which checks the vault, and rotates at once.
+
+**Binding to it.** A Team owner's binding dialog lists the vaults shared with
+the Team that claims the app registration, and **Another vault…** for one
+that isn't registered. Nobody chooses a connection there, or sees the
+vault's. Sharing is checked for the Team, never for a person, and
+Organization admins have no way round it: share the vault with the Team
+first. Once a vault is registered, typing its URI means the Registered vault,
+so a Team it isn't shared with can't bind to it that way either.
+
+**Unsharing it** stops no Rotation binding. A binding that's already there
+keeps rotating, and its other settings can change, but the Team can't create
+another, or give one another Key Vault secret name. To stop a binding
+writing there, move it to another vault, or release the app registration,
+which deletes its bindings.
+
+**Changing its connection** needs the new one to reach the vault first. Each
+binding there then shows a warning until it next writes, since only a write
+proves the new connection may write.
+
+### A vault in another Entra tenant
+
+A Registered vault is how an app registration in one Entra tenant gets its
+client secret into a vault in another: for example, app registrations in the
+Fabrikam tenant and a vault in the Contoso one.
+
+1. Register both Entra tenants in Lookout, each with its own Entra connection
+   ([entra-connection.md](entra-connection.md)). Fabrikam's needs its
+   Microsoft Graph permissions, and no role on the vault.
+2. Grant **Contoso's** Entra connection Key Vault Secrets Officer on the
+   vault.
+3. Register the vault with Contoso's Entra connection, and share it with the
+   Team that claims the Fabrikam app registrations.
+4. Bind a Fabrikam app registration's client secret to it. Lookout creates
+   client secrets as Fabrikam's Entra connection, and writes them as
+   Contoso's.
+
+An Entra tenant that can't hold a vault, such as an Azure AD B2C tenant,
+needs this: its vault is in another Entra tenant, usually the one that holds
+the Azure subscription. This page covers only the vault. Lookout doesn't
+claim to support Azure AD B2C tenants otherwise: whether it can sync one's
+app registrations, and create client secrets on them, is separate work.
+
+## Unregistered vaults
+
+A Rotation binding can write to a vault that isn't registered, by its vault
+URI alone, as every binding did before vaults could be registered. Lookout
+reaches it with the Entra connection of the app registration's own Entra
+tenant, so any Team owner can bind to any vault that connection may write
+to. Registering a vault, and sharing it with the Teams that should use it,
+closes that for the vault: from then on, no other Team can create a binding
+there, or move one to it.
+
 ## What each pre-check failure means
 
 | Lookout says                                                               | Cause                                                                 | Fix                                                                                     |
@@ -147,8 +232,14 @@ off), and Lookout says **"vault firewall/public access blocks Lookout"**.
 | Lookout can't reach this vault: check private endpoint/DNS line-of-sight   | DNS, TCP or TLS failure                                               | Step 3; check the vault URI                                                             |
 | The vault firewall/public access blocks Lookout                            | 403 `ForbiddenByFirewall` or `ForbiddenByConnection`                  | Step 4                                                                                  |
 | Grant Lookout's Entra connection Key Vault Secrets Officer on this vault, or Get, List and Set secret permissions | 403 from RBAC or the access policies | Step 2, then wait a few minutes                                                         |
-| This vault is not in the app registration's Entra tenant                   | 401 from a vault in another Entra tenant                              | Use a vault in the app registration's own Entra tenant                                  |
+| The connection Lookout reaches the Registered vault with has no role on it | 403 from RBAC or the access policies                                  | Step 2, for the connection on the vault's page, then wait a few minutes                 |
+| This vault is not in the app registration's Entra tenant                   | 401 from an unregistered vault in another Entra tenant                | Use a vault in the app registration's own Entra tenant, or ask an Organization admin to register this one with a connection from its own Entra tenant (step 5) |
+| The Registered vault is not in the Entra tenant of the connection Lookout reaches it with | 401 from a vault in another Entra tenant               | Give the Registered vault a connection from its own Entra tenant                        |
 | The Entra connection couldn't get a token for Key Vault, or Key Vault rejected it | The connection's client secret is wrong or expired, or another 401 from the vault | Test the Entra connection on the Entra tenants page                         |
+| The connection Lookout reaches the Registered vault with couldn't get a token for Key Vault, or Key Vault rejected it | The same, for the vault's connection | Test the vault on its page under Key Vaults, and its Entra connection on the Entra tenants page |
+| {Team} can't bind to this vault. Ask an Organization admin.                | It's a Registered vault that isn't shared with the Team, or has been removed. Lookout doesn't say which, and calls no vault | Share the vault with the Team under Key Vaults, or choose another |
+| How Lookout reaches this vault changed while Lookout was checking it       | An Organization admin registered the vault, or removed it, during the check | Check the vault, and save again                                                   |
+| Lookout no longer allows this vault's URI                                  | The Registered vault is under a DNS suffix no longer in `LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES` | Restore the suffix, or choose another vault                              |
 | This Key Vault secret holds the client secret of another app registration  | Its latest version is tagged with another `lookout-app-id`            | Choose another Key Vault secret name                                                    |
 | This Key Vault secret's latest version has a lookout-app-id tag that isn't an application ID | Something other than Lookout set `lookout-app-id` to text that isn't a UUID | Choose another Key Vault secret name, or, once nothing else uses it, set the tag to this app registration's application ID |
 | This Key Vault secret already exists, and Lookout didn't write it          | It exists with no Lookout tags                                        | Confirm it may be overwritten, or choose another name                                   |

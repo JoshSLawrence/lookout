@@ -290,14 +290,15 @@ type Resolved struct { Credentials azure.Credentials; RegisteredVault string /* 
 
 | Method and path under `/api/v1/orgs/{orgSlug}` | Who |
 |---|---|
-| `GET, POST /key-vaults` | admin; from slice 3, GET with `?teamId=` for a Team owner returns `{id, name, vaultUri}` of vaults shared with that Team |
+| `GET, POST /key-vaults` | admin |
+| `GET /teams/{teamId}/key-vaults` | that Team's members and Organization admins: `{id, name, vaultUri, allTeams}` of vaults shared with that Team. A route of its own rather than `GET /key-vaults?teamId=`, as that response names connections |
 | `GET, PATCH, DELETE /key-vaults/{vaultId}` | admin; GET includes counts per Team and up to 200 of the bindings at its URI, unregistered ones first |
 | `POST /key-vaults/{vaultId}/test` | admin, rate-limited |
 | `GET, POST /key-vault-connections`, `GET, PATCH, DELETE /key-vault-connections/{id}`, `POST …/test`, `PUT …/self-rotation` | admin (slices 5, 6) |
 | `GET, PATCH /key-vault-settings` `{unregisteredVaults, unregisteredVaultConnection}` | admin |
 | Binding create and update (`openapi.yaml:3343`, `:3440`) | body takes `registeredVaultId` **or** `vaultUri`; response adds `registeredVault: {id, name} \| null` |
 
-New errors: `vault_not_available` (not shared, unknown, or a registered host typed as a URI: one code, one message), `unregistered_vaults_not_allowed`, `key_vault_registered`, `key_vault_name_taken`, `key_vault_changed` (its `version`, which counts the changes to its name, connection and sharing and which every change sends back, isn't the one the admin saw, or the connection changed while it was checked), `key_vault_in_use`, `connection_in_use`. A vault ID a non-admin's Teams aren't shared answers 404.
+New errors: `vault_not_available` (403: not shared, unknown, or a registered host typed as a URI: one code, one message), `invalid_vault` (400: both or neither of `registeredVaultId` and `vaultUri`), `binding_changed` (409, for a vault registered, or a typed one's registration removed, while it was checked, as for a binding moved meanwhile), `unregistered_vaults_not_allowed`, `key_vault_registered`, `key_vault_name_taken`, `key_vault_changed` (its `version`, which counts the changes to its name, connection and sharing and which every change sends back, isn't the one the admin saw, or the connection changed while it was checked), `key_vault_in_use`, `connection_in_use`. To a non-admin, `/key-vaults/{vaultId}` answers 403 whatever the ID.
 
 ### 9.4 Plug-in points for a Key Vault connection (slices 5, 6)
 
@@ -348,7 +349,7 @@ See the mock. All from `web/src/components/ui`.
 - **Connections tab**: a `Card` per Key Vault connection, shaped like an Entra tenant's card (`pages/org/EntraTenantsPage.tsx:278`) with `SelfRotationStatus` and `ClientSecretUnreadableAlert`; a read-only `Table` of Entra connections linking to Entra tenants.
 - **Register a vault** `Dialog`: Name, Vault URI, Connection (`Select`, grouped), Shared with (two radios; `TeamSearch` and chips for Selected Teams). Primary button "Test and register".
 - **Vault detail**: `PageHeader` with Test, Edit, Remove; `DefinitionList`; a warning `Callout` for bindings that still reach the host unregistered; a `Table` of bindings.
-- **Binding dialog** (`components/Bindings.tsx:1177`): the Vault URI `Field` becomes a "Key Vault" radio list of vaults shared with the Team, plus "Another vault…" (which reveals today's Vault URI field) when allowed. No connection control anywhere. With nothing shared and URIs allowed it is today's field; with nothing shared and `registered_only` it's an `EmptyState` naming who can fix it.
+- **Binding dialog** (`VaultPicker` in `components/KeyVaults.tsx`): nothing is chosen until the person chooses, unless the app registration default's URI is a shared vault's (the mock shows the first chosen), so no client secret is written somewhere nobody picked. A list that doesn't load shows the error and Try again, with no form. The Vault URI `Field` becomes a "Key Vault" radio list of vaults shared with the Team, plus "Another vault…" (which reveals today's Vault URI field) when allowed. No connection control anywhere. With nothing shared and URIs allowed it is today's field; with nothing shared and `registered_only` it's an `EmptyState` naming who can fix it.
 - **Binding card** (`Bindings.tsx:330`): the Registered vault's name above its URI, or an outline `Pill` "Unregistered vault".
 - `/dev/components` needs no new component if the radio list is built from existing parts; if it becomes a `VaultPicker`, add it there.
 
