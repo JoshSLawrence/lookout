@@ -3,8 +3,10 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
 import {
+  allowUnregisteredVaults,
   createOrganization,
   createTeam,
+  csrf,
   inviteMallory,
   orgTab,
   registerFakeContoso,
@@ -18,23 +20,12 @@ import {
 // the binding dialogs have no accessibility violations, with dialogs open or
 // not.
 
-interface Me {
-  csrfToken: string;
-}
-
 interface AppRegistrations {
   appRegistrations: {
     id: string;
     displayName: string;
     clientSecrets: { id: string; displayName: string | null }[];
   }[];
-}
-
-/** What a request that changes something through the API sends. */
-async function csrf(page: Page) {
-  return {
-    "X-Lookout-CSRF": ((await (await page.request.get("/api/v1/me")).json()) as Me).csrfToken,
-  };
 }
 
 /** Claims an app registration for the Team, through the API, and returns it. */
@@ -90,7 +81,9 @@ for (const colorScheme of ["light", "dark"] as const) {
     await createOrganization(page, org);
     const teamPath = await createTeam(page, team);
     await registerFakeContoso(page, { tenantId: randomUUID(), displayName: tenant });
+    await allowUnregisteredVaults(page, org.slug);
     await bind(page, org.slug, teamPath, "Contoso Payroll API", uri);
+    const registeredVaults = page.getByRole("table", { name: "Registered vaults", exact: true });
 
     await test.step("register it", async () => {
       await orgTab(page, "Key Vaults").click();
@@ -120,7 +113,7 @@ for (const colorScheme of ["light", "dark"] as const) {
 
     await test.step("list it", async () => {
       await expect(page.getByText("1 Registered vault · 0 Rotation bindings")).toBeVisible();
-      const row = page.getByRole("row", { name: /Payments production/ });
+      const row = registeredVaults.getByRole("row", { name: /Payments production/ });
       await expect(row).toContainText(`${vault}.vault.azure.net`);
       await expect(row).toContainText("1 more as an unregistered vault");
       await expect(row.getByRole("link", { name: team })).toHaveAttribute("href", teamPath);
@@ -176,7 +169,7 @@ for (const colorScheme of ["light", "dark"] as const) {
     });
 
     await test.step("remove it", async () => {
-      await page.getByRole("link", { name: "Payments prod" }).click();
+      await registeredVaults.getByRole("link", { name: "Payments prod" }).click();
       await page.getByRole("button", { name: "Remove", exact: true }).click();
       const form = page.getByRole("form", { name: "Remove Payments prod" });
       await expect(form.getByRole("button", { name: "Remove vault" })).toBeDisabled();
@@ -263,6 +256,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       displayName: `Contoso ${org.suffix}`,
     });
     const app = await claim(page, org.slug, teamPath, appName);
+    await allowUnregisteredVaults(page, org.slug);
     const uri = (prefix: string) => `https://${host(prefix)}/`;
     const production = await register(page, org.slug, {
       name: "Payments production",
@@ -378,6 +372,150 @@ for (const colorScheme of ["light", "dark"] as const) {
       await form.getByRole("button", { name: "Save" }).click();
       await expect(form).toBeHidden();
       await expect(card(mallory)).toContainText("Payments production");
+    });
+    await mallory.context().close();
+  });
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`an Organization admin allows unregistered vaults, and then doesn't, in the ${colorScheme} theme`, async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(150_000);
+    await page.emulateMedia({ colorScheme });
+    const org = unique(`E2E Raw Vaults ${colorScheme}`);
+    const teamName = `Payments ${org.suffix.slice(-6)}`;
+    const tenant = `Contoso ${org.suffix}`;
+    const entraTenantId = randomUUID();
+    const host = (prefix: string) =>
+      `${prefix}-${org.suffix}`.slice(0, 24).replace(/-$/, "") + ".vault.azure.net";
+    const uri = (prefix: string) => `https://${host(prefix)}/`;
+
+    // Mallory is a plain Organization member who owns a Team.
+    await signIn(page, /Avery Operator/);
+    await createOrganization(page, org);
+    const mallory = await inviteMallory(page, browser, org);
+    await mallory.emulateMedia({ colorScheme });
+    const teamPath = await createTeam(mallory, teamName);
+    await registerFakeContoso(page, { tenantId: entraTenantId, displayName: tenant });
+    const app = await claim(page, org.slug, teamPath, "Contoso HR Portal");
+    const appPath = `/o/${org.slug}/app-registrations/${app.id}`;
+    const create = async () => {
+      await mallory.goto(appPath);
+      await mallory.getByRole("button", { name: "Create a Rotation binding" }).click();
+      return mallory.getByRole("form", { name: "Create a Rotation binding" });
+    };
+    const region = page.getByRole("region", { name: "New bindings to unregistered vaults" });
+    const change = page.getByRole("button", { name: "Change the setting for unregistered vaults" });
+    const settings = page.getByRole("form", { name: "Unregistered vaults" });
+
+    await test.step("a new Organization starts with Registered vaults only", async () => {
+      await page.goto(`/o/${org.slug}/key-vaults`);
+      await expect(region).toContainText("Registered vaults only");
+      await expect(
+        page.getByText("No Rotation binding writes to an unregistered vault."),
+      ).toBeVisible();
+      expect(await seriousAxeViolations(page)).toEqual([]);
+
+      const form = await create();
+      await expect(form).toContainText(`No Key Vault is shared with ${teamName}`);
+      await expect(form).toContainText(
+        `${org.name} only allows new Rotation bindings to Registered vaults. Ask an Organization admin`,
+      );
+      await expect(form.getByLabel("Vault URI")).toHaveCount(0);
+      await expect(form.getByRole("button", { name: "Create and rotate" })).toBeDisabled();
+      expect(await seriousAxeViolations(mallory)).toEqual([]);
+    });
+
+    await test.step("allow them, with one connection", async () => {
+      await change.click();
+      await expect(settings.getByRole("radio", { name: "Registered vaults only" })).toBeChecked();
+      expect(await seriousAxeViolations(page)).toEqual([]);
+      await settings.getByRole("radio", { name: "Registered vaults, or any vault URI" }).check();
+      await settings
+        .getByLabel("Connection for unregistered vaults")
+        .selectOption({ label: tenant });
+      await expect(settings).toContainText(
+        `Any Team owner can then write to any vault ${tenant}’s Entra connection can write to`,
+      );
+      expect(await seriousAxeViolations(page)).toEqual([]);
+      await settings.getByRole("button", { name: "Save" }).click();
+      await expect(settings).toBeHidden();
+      await expect(change).toBeFocused();
+      await expect(region).toContainText("Allowed");
+      await expect(region.getByRole("link", { name: tenant })).toBeVisible();
+    });
+
+    await test.step("a Team owner binds to one by its URI", async () => {
+      const form = await create();
+      await form.getByLabel("Vault URI").fill(uri("kv-raw"));
+      await form.getByRole("button", { name: "Create and rotate" }).click();
+      await expect(form).toBeHidden();
+      await expect(
+        mallory.getByRole("listitem", {
+          name: "Rotation binding contoso-hr-portal-client-secret",
+        }),
+      ).toContainText(uri("kv-raw"));
+    });
+
+    const row = page
+      .getByRole("table", { name: "Unregistered vaults" })
+      .getByRole("row", { name: host("kv-raw") });
+
+    await test.step("turned off, the binding keeps its vault", async () => {
+      await page.reload();
+      await expect(row).toContainText(`Reached with ${tenant}`);
+      await expect(row.getByRole("link", { name: teamName })).toHaveAttribute("href", teamPath);
+      await change.click();
+      await settings.getByRole("radio", { name: "Registered vaults only" }).check();
+      await expect(settings).toContainText(
+        "Nothing changes for the 1 Rotation binding on unregistered vaults.",
+      );
+      expect(await seriousAxeViolations(page)).toEqual([]);
+      await settings.getByRole("button", { name: "Save" }).click();
+      await expect(region).toContainText("If you allow them again, the connection is");
+      expect(await seriousAxeViolations(page)).toEqual([]);
+
+      await mallory.reload();
+      const name = "contoso-hr-portal-client-secret";
+      await mallory.getByRole("button", { name: `Edit ${name}` }).click();
+      const form = mallory.getByRole("form", { name: `Edit ${name}` });
+      await expect(form.getByRole("radio", { name: host("kv-raw") })).toBeChecked();
+      await form.getByLabel("Key Vault secret name").fill("renamed");
+      await expect(form).toContainText("Another name moves this Rotation binding");
+      await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
+      expect(await seriousAxeViolations(mallory)).toEqual([]);
+      await form.getByLabel("Key Vault secret name").fill(name);
+      await form.getByLabel("Rotation threshold (days)").fill("21");
+      await form.getByRole("button", { name: "Save" }).click();
+      await expect(form).toBeHidden();
+    });
+
+    await test.step("register it from the list", async () => {
+      await row.getByRole("button", { name: "Register" }).click();
+      const form = page.getByRole("form", { name: "Register a vault" });
+      await expect(form.getByLabel("Vault URI")).toHaveValue(uri("kv-raw"));
+      await form.getByLabel("Name").fill("Legacy");
+      await form.getByLabel("Connection").selectOption({ label: tenant });
+      await form.getByRole("button", { name: "Test and register" }).click();
+      await expect(form).toBeHidden();
+      await expect(row).toContainText("Registered as Legacy");
+      await expect(
+        page.getByRole("heading", { name: "Unregistered vaults", exact: true }),
+      ).toBeFocused();
+      expect(await seriousAxeViolations(page)).toEqual([]);
+      await row.getByRole("link", { name: "Review" }).click();
+      await expect(page.getByRole("heading", { name: "Legacy", level: 1 })).toBeVisible();
+    });
+
+    await test.step("it's in the audit log", async () => {
+      await orgTab(page, "Audit log").click();
+      await expect(
+        page.getByText(
+          `Changed what new Rotation bindings may use from any vault URI, with ${tenant}’s Entra connection to Registered vaults only`,
+        ),
+      ).toBeVisible();
     });
     await mallory.context().close();
   });

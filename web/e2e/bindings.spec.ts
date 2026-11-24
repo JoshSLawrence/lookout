@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-import { createOrganization, orgTab, signIn, unique } from "./helpers";
+import { allowUnregisteredVaults, createOrganization, orgTab, signIn, unique } from "./helpers";
 
 // The fake Graph's Contoso connection, which works with any tenant ID as a
 // copy of the fake Contoso tenant (Tenant-wide), so each run registers an
@@ -23,6 +23,7 @@ async function claimHrPortal(page: Page, prefix: string) {
   const team = `Payroll ${org.suffix.slice(-6)}`;
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
+  await allowUnregisteredVaults(page, org.slug);
 
   await orgTab(page, "Entra tenants").click();
   await page.getByRole("button", { name: "Register an Entra tenant" }).click();

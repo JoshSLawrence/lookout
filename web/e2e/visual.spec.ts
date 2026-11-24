@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import {
+  allowUnregisteredVaults,
   createTeam,
   registerFakeContoso,
   requireScreenshotBrowser,
@@ -187,6 +188,8 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     await page.goto(`/o/${slug}`);
     await expect(page.getByRole("heading", { name: "Contoso", level: 1 })).toBeVisible();
 
+    // The binding pictured is on a vault URI that isn't registered.
+    await allowUnregisteredVaults(page, slug);
     const team = await createTeam(page, "Payments");
     await registerFakeContoso(page, { tenantId, displayName: "Contoso" });
 
@@ -513,9 +516,59 @@ test.describe("the key pages", { tag: "@visual" }, () => {
             },
           }),
       );
-      await compare(page, "key-vaults", sample.keyVaults, () =>
-        expect(page.getByRole("status")).toHaveText("3 Registered vaults · 46 Rotation bindings"),
+      await page.route(
+        (url) => url.pathname.endsWith("/key-vault-settings"),
+        (route) =>
+          route.fulfill({
+            json: {
+              unregisteredVaults: "allowed",
+              unregisteredVaultConnection: null,
+              version: 1,
+              unregisteredBindingCount: 19,
+            },
+          }),
       );
+      const reached = (displayName: string) => ({
+        kind: "entra",
+        entraTenantId: tenantId,
+        displayName,
+      });
+      await page.route(
+        (url) => url.pathname.endsWith("/unregistered-vaults"),
+        (route) =>
+          route.fulfill({
+            json: {
+              vaults: [
+                {
+                  vaultUri: "https://kv-contoso-legacy.vault.azure.net/",
+                  registeredVault: null,
+                  connections: [reached("Contoso workforce")],
+                  teams: [vaultTeam(3, "Identity"), vaultTeam(1, "Payments")],
+                  bindings: 17,
+                },
+                {
+                  vaultUri: "https://kv-contoso-pay-prod.vault.azure.net/",
+                  registeredVault: {
+                    id: "1a2b3c4d-0000-4000-8000-000000000001",
+                    name: "Payments production",
+                  },
+                  connections: [reached("Contoso B2C"), reached("Contoso workforce")],
+                  teams: [vaultTeam(3, "Identity")],
+                  bindings: 2,
+                },
+              ],
+              total: 2,
+              bindingsTotal: 19,
+            },
+          }),
+      );
+      await compare(page, "key-vaults", sample.keyVaults, async () => {
+        await expect(page.getByText("2 unregistered vaults · 19 Rotation bindings")).toBeVisible();
+        await expect(page.getByText("Allowed", { exact: true })).toBeVisible();
+        await expect(page.getByRole("status")).toHaveText(
+          "3 Registered vaults · 46 Rotation bindings",
+        );
+      });
     });
 
     test("a Registered vault", async ({ page }) => {

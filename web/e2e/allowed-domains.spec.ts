@@ -3,7 +3,15 @@ import { randomUUID } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-import { createOrganization, fakeContoso, orgTab, signIn, unique, wcag } from "./helpers";
+import {
+  allowUnregisteredVaults,
+  createOrganization,
+  fakeContoso,
+  orgTab,
+  signIn,
+  unique,
+  wcag,
+} from "./helpers";
 
 /** The axe violations inside selector, in the light and dark themes. */
 async function axeViolations(page: Page, selector: string) {
@@ -159,6 +167,7 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
     await dialog.getByRole("button", { name: "Add address" }).click();
     await expect(page.getByText(`Added ${teamAddress}.`)).toBeVisible();
 
+    await allowUnregisteredVaults(page, org.slug);
     await page.goto(appUrl);
     await page.getByRole("button", { name: "Create a Rotation binding" }).click();
     const form = page.getByRole("form", { name: "Create a Rotation binding" });

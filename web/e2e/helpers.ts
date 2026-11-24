@@ -55,6 +55,27 @@ export async function createOrganization(page: Page, org: { name: string; slug: 
   await expect(page.getByRole("heading", { name: org.name })).toBeVisible();
 }
 
+/** What a request that changes something through the API sends. */
+export async function csrf(page: Page) {
+  const me = (await (await page.request.get("/api/v1/me")).json()) as { csrfToken: string };
+  return { "X-Lookout-CSRF": me.csrfToken };
+}
+
+/**
+ * Lets the Organization's Rotation bindings use a vault URI that isn't
+ * registered, through the API, as page's Organization admin. A new
+ * Organization doesn't.
+ */
+export async function allowUnregisteredVaults(page: Page, slug: string) {
+  const path = `/api/v1/orgs/${slug}/key-vault-settings`;
+  const { version } = (await (await page.request.get(path)).json()) as { version: number };
+  const changed = await page.request.patch(path, {
+    headers: await csrf(page),
+    data: { unregisteredVaults: "allowed", unregisteredVaultConnection: null, version },
+  });
+  expect(changed.status()).toBe(200);
+}
+
 /**
  * A page of the open Organization in the sidebar, such as Teams or, in its
  * Administration group, Members.

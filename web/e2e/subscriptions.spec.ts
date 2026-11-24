@@ -2,7 +2,14 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
-import { createOrganization, inviteDana, orgTab, signIn, unique } from "./helpers";
+import {
+  allowUnregisteredVaults,
+  createOrganization,
+  inviteDana,
+  orgTab,
+  signIn,
+  unique,
+} from "./helpers";
 
 // The fake Graph's Contoso connection, which works with any tenant ID as a
 // copy of the fake Contoso tenant (Tenant-wide), so each run registers an
@@ -122,6 +129,7 @@ test("subscribe to a master list filter, and get emailed when a matching event h
   await page.getByRole("button", { name: "Claim Contoso HR Portal" }).click();
   await page.getByRole("button", { name: "Claim for this Team" }).click();
   await expect(page.getByRole("link", { name: team })).toBeVisible();
+  await allowUnregisteredVaults(page, org.slug);
   await page.getByRole("button", { name: "Create a Rotation binding" }).click();
   const binding = page.getByRole("form", { name: "Create a Rotation binding" });
   await binding
