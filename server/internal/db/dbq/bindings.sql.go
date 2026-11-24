@@ -16,7 +16,7 @@ const clearBroken = `-- name: ClearBroken :one
 
 UPDATE rotation_bindings SET broken_at = NULL, updated_at = now()
 WHERE id = $1
-RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state
+RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id
 `
 
 // Repair.
@@ -51,6 +51,7 @@ func (q *Queries) ClearBroken(ctx context.Context, id uuid.UUID) (RotationBindin
 		&i.BrokenAt,
 		&i.PausedAt,
 		&i.State,
+		&i.RegisteredVaultID,
 	)
 	return i, err
 }
@@ -256,7 +257,7 @@ func (q *Queries) GetAppRegistrationRotationDefault(ctx context.Context, arg Get
 }
 
 const getBinding = `-- name: GetBinding :one
-SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state FROM rotation_bindings
+SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id FROM rotation_bindings
 WHERE organization_id = $1 AND app_registration_id = $2 AND id = $3
 `
 
@@ -297,6 +298,7 @@ func (q *Queries) GetBinding(ctx context.Context, arg GetBindingParams) (Rotatio
 		&i.BrokenAt,
 		&i.PausedAt,
 		&i.State,
+		&i.RegisteredVaultID,
 	)
 	return i, err
 }
@@ -332,7 +334,7 @@ func (q *Queries) GetBindingClientSecret(ctx context.Context, arg GetBindingClie
 }
 
 const getBindingForUpdate = `-- name: GetBindingForUpdate :one
-SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state FROM rotation_bindings
+SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id FROM rotation_bindings
 WHERE organization_id = $1 AND app_registration_id = $2 AND id = $3
 FOR NO KEY UPDATE
 `
@@ -374,6 +376,7 @@ func (q *Queries) GetBindingForUpdate(ctx context.Context, arg GetBindingForUpda
 		&i.BrokenAt,
 		&i.PausedAt,
 		&i.State,
+		&i.RegisteredVaultID,
 	)
 	return i, err
 }
@@ -501,7 +504,7 @@ INSERT INTO rotation_bindings (
     $7::integer, $8::integer,
     $9::text[], CASE WHEN $10::boolean THEN now() END, $11
 )
-RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state
+RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id
 `
 
 type InsertBindingParams struct {
@@ -561,6 +564,7 @@ func (q *Queries) InsertBinding(ctx context.Context, arg InsertBindingParams) (R
 		&i.BrokenAt,
 		&i.PausedAt,
 		&i.State,
+		&i.RegisteredVaultID,
 	)
 	return i, err
 }
@@ -813,7 +817,7 @@ func (q *Queries) ListBindingsDueForRotation(ctx context.Context, arg ListBindin
 
 const listBindingsOf = `-- name: ListBindingsOf :many
 
-SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state FROM rotation_bindings
+SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id FROM rotation_bindings
 WHERE organization_id = $1 AND app_registration_id = $2
 ORDER BY created_at, id
 `
@@ -867,6 +871,7 @@ func (q *Queries) ListBindingsOf(ctx context.Context, arg ListBindingsOfParams) 
 			&i.BrokenAt,
 			&i.PausedAt,
 			&i.State,
+			&i.RegisteredVaultID,
 		); err != nil {
 			return nil, err
 		}
@@ -1105,7 +1110,7 @@ func (q *Queries) ListTrackedKeyIDs(ctx context.Context, appRegistrationID uuid.
 }
 
 const lockBindingForRotation = `-- name: LockBindingForRotation :one
-SELECT b.id, b.organization_id, b.app_registration_id, b.vault_uri, b.key_vault_secret_name, b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days, b.extra_recipients, b.failing_since, b.consecutive_failures, b.last_error, b.last_attempt_at, b.last_rotated_at, b.rotation_requested_at, b.rotation_lease, b.rotation_started_at, b.rotation_attempt_name, b.rotation_attempt_end, b.vault_verified_at, b.created_by, b.created_at, b.updated_at, b.broken_at, b.paused_at, b.state,
+SELECT b.id, b.organization_id, b.app_registration_id, b.vault_uri, b.key_vault_secret_name, b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days, b.extra_recipients, b.failing_since, b.consecutive_failures, b.last_error, b.last_attempt_at, b.last_rotated_at, b.rotation_requested_at, b.rotation_lease, b.rotation_started_at, b.rotation_attempt_name, b.rotation_attempt_end, b.vault_verified_at, b.created_by, b.created_at, b.updated_at, b.broken_at, b.paused_at, b.state, b.registered_vault_id,
     (b.rotation_started_at IS NOT NULL
         AND b.rotation_started_at > now() - make_interval(secs => $1::integer))::boolean AS lease_active,
     a.object_id, a.app_id, a.display_name AS app_registration_name, a.entra_tenant_id,
@@ -1156,6 +1161,7 @@ type LockBindingForRotationRow struct {
 	BrokenAt                  *time.Time
 	PausedAt                  *time.Time
 	State                     string
+	RegisteredVaultID         *uuid.UUID
 	LeaseActive               bool
 	ObjectID                  uuid.UUID
 	AppID                     uuid.UUID
@@ -1215,6 +1221,7 @@ func (q *Queries) LockBindingForRotation(ctx context.Context, arg LockBindingFor
 		&i.BrokenAt,
 		&i.PausedAt,
 		&i.State,
+		&i.RegisteredVaultID,
 		&i.LeaseActive,
 		&i.ObjectID,
 		&i.AppID,
@@ -1440,7 +1447,7 @@ UPDATE rotation_bindings SET
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     updated_at = now()
 WHERE id = $3
-RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state
+RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id
 `
 
 type RecordRotationFailedParams struct {
@@ -1483,6 +1490,7 @@ func (q *Queries) RecordRotationFailed(ctx context.Context, arg RecordRotationFa
 		&i.BrokenAt,
 		&i.PausedAt,
 		&i.State,
+		&i.RegisteredVaultID,
 	)
 	return i, err
 }
@@ -1535,7 +1543,7 @@ func (q *Queries) RequestCleanup(ctx context.Context, arg RequestCleanupParams) 
 const requestRotation = `-- name: RequestRotation :one
 UPDATE rotation_bindings SET rotation_requested_at = now(), updated_at = now()
 WHERE id = $1
-RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state
+RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id
 `
 
 // Asks for a rotation now, as forced rotation does.
@@ -1570,6 +1578,7 @@ func (q *Queries) RequestRotation(ctx context.Context, id uuid.UUID) (RotationBi
 		&i.BrokenAt,
 		&i.PausedAt,
 		&i.State,
+		&i.RegisteredVaultID,
 	)
 	return i, err
 }
@@ -1693,6 +1702,8 @@ func (q *Queries) TrackSupersededClientSecret(ctx context.Context, arg TrackSupe
 const updateBinding = `-- name: UpdateBinding :one
 UPDATE rotation_bindings SET
     vault_uri = $1,
+    -- A Registered vault's URI never changes: another URI is another vault.
+    registered_vault_id = CASE WHEN vault_uri = $1 THEN registered_vault_id END,
     key_vault_secret_name = $2,
     lifetime_days = $3::integer,
     rotation_threshold_days = $4::integer,
@@ -1704,7 +1715,7 @@ UPDATE rotation_bindings SET
     vault_verified_at = CASE WHEN $8::boolean THEN NULL ELSE vault_verified_at END,
     updated_at = now()
 WHERE id = $9
-RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state
+RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id
 `
 
 type UpdateBindingParams struct {
@@ -1760,6 +1771,7 @@ func (q *Queries) UpdateBinding(ctx context.Context, arg UpdateBindingParams) (R
 		&i.BrokenAt,
 		&i.PausedAt,
 		&i.State,
+		&i.RegisteredVaultID,
 	)
 	return i, err
 }

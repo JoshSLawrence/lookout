@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Key Vaults mock</title>
+<style>
+:root{
+  --bg:#f7f5f2;--surface:#ffffff;--surface-2:#f4f2ee;--surface-3:#ebe8e3;--border:#e4e1dc;--border-strong:#cfcac3;
+  --fg:#1c1917;--fg-2:#5c554e;--fg-3:#6f685f;--accent:#c2410c;--accent-fg:#ffffff;--accent-hover:#9a3412;
+  --accent-soft:#fdeee3;--accent-soft-fg:#9a3412;--link:#b43b0a;--ring:#ea580c;--danger:#b91c1c;--danger-fg:#ffffff;
+  --danger-soft:#fdecec;--danger-soft-fg:#991b1b;--danger-border:#d59c99;--warning-soft:#fdf3dc;--warning-soft-fg:#8a4b06;
+  --success-soft:#e6f6ea;--success-soft-fg:#166534;--info-soft:#e8f0fe;--info-soft-fg:#1e40af;--neutral-soft:#efede9;
+  --neutral-soft-fg:#4a443e;--scrim:rgba(28,25,23,.45);--mark-sky-1:#ea580c;--mark-sky-2:#f59e0b;--mark-sun:#fcd34d;--mark-ink:#3b1a35;
+  --shadow-sm:0 1px 2px rgba(28,25,23,.06);--shadow-md:0 4px 12px -2px rgba(28,25,23,.1),0 1px 3px rgba(28,25,23,.06);
+  --shadow-lg:0 20px 40px -12px rgba(28,25,23,.25);
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    --bg:#0f0e0d;--surface:#1a1816;--surface-2:#23201d;--surface-3:#2c2824;--border:#2e2a26;--border-strong:#3f3a34;
+    --fg:#f2efe9;--fg-2:#b3aca3;--fg-3:#908780;--accent:#fb923c;--accent-fg:#1c0a00;--accent-hover:#fdba74;
+    --accent-soft:#3a1f0f;--accent-soft-fg:#fdba74;--link:#fdba74;--ring:#fb923c;--danger:#f87171;--danger-fg:#1f0505;
+    --danger-soft:#3b1414;--danger-soft-fg:#fca5a5;--danger-border:#754340;--warning-soft:#3a2a08;--warning-soft-fg:#fcd34d;
+    --success-soft:#0f2e1a;--success-soft-fg:#86efac;--info-soft:#12233f;--info-soft-fg:#93c5fd;--neutral-soft:#2c2824;
+    --neutral-soft-fg:#d6d0c8;--scrim:rgba(0,0,0,.6);--mark-sky-1:#df5b17;--mark-sky-2:#e99b17;--mark-sun:#f3ce56;--mark-ink:#391c34;
+    --shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 4px 12px -2px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);
+    --shadow-lg:0 20px 40px -12px rgba(0,0,0,.7);
+    color-scheme:dark;
+  }
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+.mock{font:400 14px/21px "Inter Variable",Inter,ui-sans-serif,system-ui,sans-serif;color:var(--fg);
+  font-feature-settings:"cv11","ss01";-webkit-font-smoothing:antialiased;max-width:728px;margin:0 auto}
+.mock code,.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.86em}
+.mock .sans{font-family:"Inter Variable",Inter,ui-sans-serif,system-ui,sans-serif;font-size:12px}
+/* Links as direction.md §3: a text link in a sentence; a data link (.d) keeps
+   the data's colour, with a quiet underline; a Pill link underlines the Pill. */
+.mock a{color:var(--link);text-decoration:underline 1px;text-underline-offset:2px}
+.mock a:hover{text-decoration-thickness:2px}
+.mock a.d{color:var(--fg);text-decoration:underline 1px var(--fg-3);text-underline-offset:3px}
+.mock a.d b{font-weight:500}
+.mock a.d:hover{color:var(--link);text-decoration:underline 2px var(--link)}
+.mock :focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+
+/* The mock's own chrome: the tab list and each frame's caption */
+.tabs{display:flex;gap:4px;overflow-x:auto;padding:6px;background:var(--surface);border:1px solid var(--border);
+  border-radius:10px;box-shadow:var(--shadow-sm);scrollbar-width:thin}
+.tab{flex:none;border:1px solid transparent;background:transparent;color:var(--fg-2);font:500 12.5px/18px inherit;font-family:inherit;
+  padding:5px 10px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.tab:hover{background:var(--surface-2);color:var(--fg)}
+.tab[aria-selected="true"]{background:var(--accent-soft);color:var(--accent-soft-fg)}
+.frame{margin-top:10px;background:var(--bg);border:1px solid var(--border);border-radius:14px;overflow:hidden}
+.frame[hidden],.teams[hidden]{display:none}
+.caption{background:var(--surface-2);border-bottom:1px solid var(--border);padding:10px 14px;font-size:13px;line-height:19px;color:var(--fg-2)}
+.caption b{color:var(--fg);font-weight:600}
+.who{display:inline-block;margin-right:6px;padding:0 7px;border-radius:999px;background:var(--neutral-soft);color:var(--neutral-soft-fg);
+  font-size:11.5px;font-weight:500;line-height:20px;white-space:nowrap}
+
+/* Shell */
+.shell{display:flex;min-height:520px}
+.side{display:none;flex:none;width:186px;background:var(--surface);border-right:1px solid var(--border);padding:12px;flex-direction:column}
+.brand{display:flex;align-items:center;gap:10px;padding:6px 8px 14px;font-weight:600;font-size:15px;letter-spacing:-.01em}
+.mark{width:22px;height:22px;border-radius:6px;background:linear-gradient(var(--mark-sky-1),var(--mark-sky-2));position:relative;flex:none}
+.mark::after{content:"";position:absolute;left:8px;bottom:0;width:6px;height:13px;background:var(--mark-ink);border-radius:1px 1px 0 0}
+.mark::before{content:"";position:absolute;right:3px;top:4px;width:5px;height:5px;border-radius:50%;background:var(--mark-sun)}
+.org{display:flex;align-items:center;gap:8px;border:1px solid var(--border);background:var(--surface-2);border-radius:10px;padding:8px 10px;margin-bottom:12px}
+.org i{display:grid;place-items:center;width:24px;height:24px;border-radius:6px;background:var(--accent-soft);color:var(--accent-soft-fg);
+  font:700 11px/1 inherit;font-style:normal;flex:none}
+.org b{display:block;font-size:13px;font-weight:600;line-height:17px}
+.org small{display:block;font-size:11.5px;color:var(--fg-3);line-height:15px}
+.nav{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:1px}
+.nav li{display:flex;align-items:center;gap:10px;border-radius:6px;padding:7px 10px;font-size:13.5px;font-weight:500;color:var(--fg-2)}
+.nav li[aria-current]{background:var(--accent-soft);color:var(--accent-soft-fg)}
+.nav svg{flex:none;opacity:.85}
+.grp{padding:6px 10px 4px;margin-top:10px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-3)}
+.newtag{margin-left:auto;font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--accent-soft-fg)}
+.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.topbar{display:flex;align-items:center;gap:8px;height:44px;padding:0 16px;border-bottom:1px solid var(--border);background:var(--surface);
+  font-size:13px;color:var(--fg-3)}
+.topbar b{color:var(--fg);font-weight:500}
+.burger{display:grid;place-items:center;width:28px;height:28px;border-radius:6px;color:var(--fg-2);margin-left:-6px}
+.page{padding:20px 16px 28px}
+@media (min-width:640px){.side{display:flex}.burger{display:none}.page{padding:22px 22px 30px}}
+
+/* Page header */
+.ph{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;justify-content:space-between;margin-bottom:16px}
+.ph h1{margin:0;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ph p{margin:4px 0 0;color:var(--fg-2);font-size:13px;line-height:19px;max-width:70ch}
+.ph>div:first-child{min-width:0;flex:1 1 260px}
+.actions{display:inline-flex;gap:6px;flex-wrap:wrap}
+h2.sec{margin:26px 0 8px;font-size:15px;line-height:22px;font-weight:600}
+.sub{margin:-4px 0 10px;color:var(--fg-2);font-size:13px;line-height:19px}
+
+/* Buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 12px;border-radius:6px;
+  border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font:500 13.5px/1 inherit;font-family:inherit;
+  white-space:nowrap;cursor:pointer}
+.btn:hover{background:var(--surface-2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);box-shadow:var(--shadow-sm)}
+.btn.primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--fg-2)}
+.btn.ghost:hover{background:var(--surface-2);color:var(--fg)}
+.btn.danger{border-color:transparent;background:transparent;color:var(--danger)}
+.btn.danger:hover{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.btn.sm{height:28px;padding:0 10px;font-size:12.5px}
+.btn.xs{height:24px;padding:0 8px;font-size:12px}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+
+/* Pills */
+.pill{display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;border-radius:999px;font-size:11.5px;font-weight:500;
+  line-height:1;white-space:nowrap;background:var(--neutral-soft);color:var(--neutral-soft-fg)}
+.pill.dot::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.pill.success{background:var(--success-soft);color:var(--success-soft-fg)}
+.pill.info{background:var(--info-soft);color:var(--info-soft-fg)}
+.pill.warning{background:var(--warning-soft);color:var(--warning-soft-fg)}
+.pill.danger{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.pill.outline{background:transparent;border:1px solid var(--border-strong);color:var(--fg-2)}
+
+/* In-page tabs (the component Tabs) */
+.ptabs{display:flex;gap:18px;border-bottom:1px solid var(--border);margin-bottom:16px}
+.ptabs span{padding:8px 0;font-size:13.5px;font-weight:500;color:var(--fg-2);border-bottom:2px solid transparent;margin-bottom:-1px}
+.ptabs span[aria-current]{color:var(--fg);border-bottom-color:var(--accent)}
+.ptabs em{font-style:normal;margin-left:6px;font-size:11.5px;color:var(--fg-3)}
+
+/* Table */
+.tw{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-sm);overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th{background:var(--surface-2);text-align:left;font-size:12px;font-weight:500;color:var(--fg-3);padding:8px 10px;white-space:nowrap}
+td{padding:9px 10px;border-top:1px solid var(--border);vertical-align:top}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+td small,.cell-sub{display:block;font-size:12px;line-height:16px;color:var(--fg-3);overflow-wrap:anywhere}
+td b{font-weight:600}
+.status{margin:0 0 8px;font-size:12px;color:var(--fg-3)}
+
+/* Cards */
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-sm);padding:16px 18px}
+.card+.card{margin-top:12px}
+.card-h{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;justify-content:space-between}
+.card-h h3{margin:0;font-size:14px;line-height:20px;font-weight:600;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+dl{display:grid;grid-template-columns:minmax(96px,150px) 1fr;gap:8px 14px;margin:14px 0 0;font-size:13.5px}
+dt{color:var(--fg-3);font-size:12px;font-weight:500;line-height:21px}
+dd{margin:0;min-width:0;overflow-wrap:anywhere}
+dd small{display:block;color:var(--fg-3);font-size:12px;line-height:16px}
+@media (max-width:460px){dl{grid-template-columns:1fr;gap:0 0}dt{margin-top:8px}}
+
+/* Callouts */
+.callout{border-radius:10px;padding:10px 12px;font-size:13px;line-height:19px;background:var(--neutral-soft);color:var(--neutral-soft-fg)}
+.callout.info{background:var(--info-soft);color:var(--info-soft-fg)}
+.callout.warning{background:var(--warning-soft);color:var(--warning-soft-fg)}
+.callout.danger{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.callout.success{background:var(--success-soft);color:var(--success-soft-fg)}
+.callout b{font-weight:600}
+.callout .btn{margin-top:8px}
+.callout a{color:inherit;text-decoration:underline}
+
+/* Dialog */
+.stage{padding:26px 14px 30px;background:linear-gradient(var(--scrim),var(--scrim)),var(--bg)}
+.dialog{max-width:520px;margin:0 auto;background:var(--surface);border-radius:14px;box-shadow:var(--shadow-lg);overflow:hidden}
+.dialog header{padding:18px 20px 0}
+.dialog h2{margin:0;font-size:15px;line-height:22px;font-weight:600}
+.dialog header p{margin:4px 0 0;font-size:13px;line-height:19px;color:var(--fg-2)}
+.dbody{padding:16px 20px 18px;display:flex;flex-direction:column;gap:14px}
+.dfoot{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;padding:12px 20px;background:var(--surface-2);border-top:1px solid var(--border)}
+
+/* Fields */
+.field label,.field .lab{display:block;font-size:12px;font-weight:500;color:var(--fg);margin-bottom:5px}
+.field label.radio,.field label.opt{display:flex;margin:0;font-weight:400;font-size:13.5px}
+.field .help{margin:5px 0 0;font-size:12px;line-height:16px;color:var(--fg-3)}
+.field .err{margin:5px 0 0;font-size:12px;line-height:16px;color:var(--danger)}
+.input,.select{display:block;width:100%;height:34px;border:1px solid var(--border-strong);border-radius:6px;background:var(--surface);
+  color:var(--fg);font:400 13.5px/1 inherit;font-family:inherit;padding:0 10px;min-width:0}
+.input::placeholder{color:var(--fg-3)}
+.input:focus-visible,.select:focus-visible{outline:none;border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in srgb,var(--ring) 25%,transparent)}
+.select{appearance:none;padding-right:30px;
+  background-image:linear-gradient(45deg,transparent 50%,var(--fg-3) 50%),linear-gradient(135deg,var(--fg-3) 50%,transparent 50%);
+  background-position:calc(100% - 15px) 14px,calc(100% - 10px) 14px;background-size:5px 5px;background-repeat:no-repeat}
+.input.mono{font-size:12.5px}
+.input[disabled],.select[disabled]{opacity:.6;cursor:not-allowed}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:460px){.row2{grid-template-columns:1fr}}
+
+/* Vault picker (a listbox of the vaults shared with the Team) */
+.opts{display:flex;flex-direction:column;border:1px solid var(--border-strong);border-radius:6px;overflow:hidden;background:var(--surface)}
+.opt{display:flex;gap:10px;align-items:flex-start;padding:9px 10px;cursor:pointer;border-top:1px solid var(--border)}
+.opt:first-child{border-top:0}
+.opt:hover{background:var(--surface-2)}
+.opt input{margin:3px 0 0;accent-color:var(--accent);flex:none}
+.opt:has(input:checked){background:var(--accent-soft)}
+.opt:has(input:checked) .o-t{color:var(--accent-soft-fg)}
+.o-t{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13.5px;font-weight:500}
+.o-s{display:block;font-size:12px;line-height:16px;color:var(--fg-3);overflow-wrap:anywhere}
+.opt:has(input:checked) .o-s{color:var(--fg-2)}
+
+/* Sharing control */
+.radio{display:flex;gap:9px;align-items:flex-start;font-size:13.5px;cursor:pointer}
+.radio input{margin:4px 0 0;accent-color:var(--accent);flex:none}
+.radio small{display:block;font-size:12px;line-height:16px;color:var(--fg-3)}
+.share{display:flex;flex-direction:column;gap:9px}
+.teams{margin-left:22px;display:flex;flex-direction:column;gap:8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 4px 0 9px;border-radius:999px;background:var(--accent-soft);
+  color:var(--accent-soft-fg);font-size:12px;font-weight:500}
+.chip button{all:unset;display:grid;place-items:center;width:16px;height:16px;border-radius:50%;cursor:pointer;font-size:13px;line-height:1}
+.chip button:hover{background:color-mix(in srgb,currentColor 18%,transparent)}
+.chip button:focus-visible{outline:2px solid var(--ring)}
+.empty{border:1px dashed var(--border-strong);border-radius:10px;padding:18px 14px;text-align:center;color:var(--fg-2);font-size:13px;line-height:19px}
+.empty b{display:block;color:var(--fg);font-size:14px;font-weight:600;margin-bottom:2px}
+.split{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;justify-content:space-between}
+</style>
+</head>
+<body>
+<div class="mock">
+
+<div class="tabs" role="tablist" aria-label="Mock screens">
+  <button class="tab" role="tab" id="t1" aria-controls="p1" aria-selected="true">1 Key Vaults</button>
+  <button class="tab" role="tab" id="t2" aria-controls="p2" aria-selected="false" tabindex="-1">2 Connections</button>
+  <button class="tab" role="tab" id="t3" aria-controls="p3" aria-selected="false" tabindex="-1">3 Add connection</button>
+  <button class="tab" role="tab" id="t4" aria-controls="p4" aria-selected="false" tabindex="-1">4 Register vault</button>
+  <button class="tab" role="tab" id="t5" aria-controls="p5" aria-selected="false" tabindex="-1">5 Vault detail</button>
+  <button class="tab" role="tab" id="t6" aria-controls="p6" aria-selected="false" tabindex="-1">6 Bind: registered</button>
+  <button class="tab" role="tab" id="t7" aria-controls="p7" aria-selected="false" tabindex="-1">7 Bind: unregistered</button>
+  <button class="tab" role="tab" id="t8" aria-controls="p8" aria-selected="false" tabindex="-1">8 Bind: nothing shared</button>
+  <button class="tab" role="tab" id="t9" aria-controls="p9" aria-selected="false" tabindex="-1">9 Raw URI setting</button>
+</div>
+
+<!-- 1 ───────────────────────────────────────── Key Vaults page -->
+<section class="frame" role="tabpanel" id="p1" aria-labelledby="t1" tabindex="0">
+  <div class="caption"><span class="who">Organization admin</span><b>Administration › Key Vaults.</b> The Registered vaults, who each is shared with and which connection Lookout reaches it with. Only Organization admins see this page.</div>
+  <div class="shell">
+    <aside class="side" aria-label="Sidebar (mock)">
+      <div class="brand"><span class="mark" aria-hidden="true"></span>Lookout</div>
+      <div class="org"><i aria-hidden="true">C</i><span><b>Contoso</b><small>Organization admin</small></span></div>
+      <ul class="nav">
+        <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>Overview</li>
+        <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="7.5" cy="15.5" r="4.5"/><path d="m11 12 9-9M16 7l3 3"/></svg>App registrations</li>
+        <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M21.5 20a6 6 0 0 0-3.5-5.5"/></svg>Teams</li>
+        <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/></svg>Requests</li>
+        <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg>Notifications</li>
+      </ul>
+      <div class="grp">Administration</div>
+      <ul class="nav">
+        <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Members</li>
+        <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18zM2 22h20M10 6h4M10 10h4M10 14h4"/></svg>Entra tenants</li>
+        <li aria-current="page"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5v-2M12 17.5v-2M7 21v1M17 21v1"/></svg>Key Vaults<span class="newtag">New</span></li>
+        <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>Defaults</li>
+        <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="m2 7 10 6 10-6"/></svg>Email</li>
+        <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M8 3h11v15a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-1h11v1a2 2 0 0 0 2 2M8 3a3 3 0 0 0-3 3v11M11 8h5M11 12h5"/></svg>Audit log</li>
+      </ul>
+    </aside>
+    <div class="main">
+      <div class="topbar"><span class="burger" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg></span>Contoso <span aria-hidden="true">/</span> <b>Key Vaults</b></div>
+      <div class="page">
+        <div class="ph">
+          <div><h1>Key Vaults</h1><p>The Key Vaults that Rotation bindings write to. Register a vault once, choose the connection Lookout reaches it with, and share it with the Teams that may bind to it.</p></div>
+          <div class="actions"><button class="btn primary" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Register a vault</button></div>
+        </div>
+        <div class="ptabs"><span aria-current="page">Vaults<em>3</em></span><span>Connections<em>3</em></span></div>
+        <p class="status" role="status">3 Registered vaults · 58 Rotation bindings</p>
+        <div class="tw">
+          <table style="min-width:440px">
+            <thead><tr><th>Vault</th><th>Connection</th><th>Shared with</th><th class="num">Bindings</th></tr></thead>
+            <tbody>
+              <tr><td><a class="d" href="#"><b>Payments production</b></a><small class="mono">kv-contoso-pay-prod.vault.azure.net</small></td>
+                <td><a class="d" href="#">Contoso workforce</a><small>Entra connection</small></td>
+                <td><a class="d" href="#">Payments</a>, <a class="d" href="#">Platform</a></td><td class="num"><a class="d" href="#">41</a></td></tr>
+              <tr><td><a class="d" href="#"><b>Storefront sign-in</b></a><small class="mono">kv-contoso-storefront.vault.azure.net</small></td>
+                <td><a class="d" href="#">Vault writer</a><small>Key Vault connection</small></td>
+                <td><a class="d" href="#">Storefront</a></td><td class="num"><a class="d" href="#">12</a></td></tr>
+              <tr><td><a class="d" href="#"><b>Shared platform</b></a><small class="mono">kv-contoso-platform.vault.azure.net</small></td>
+                <td><a class="d" href="#">Contoso workforce</a><small>Entra connection</small></td>
+                <td><span class="pill info">All Teams</span></td><td class="num"><a class="d" href="#">5</a></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 class="sec">Unregistered vaults</h2>
+        <p class="sub">Vaults that Rotation bindings write to by URI. This is how every binding worked before Registered vaults.</p>
+        <div class="card">
+          <div class="card-h">
+            <h3>New bindings to unregistered vaults <span class="pill warning dot">Allowed</span></h3>
+            <span class="actions"><button class="btn sm" type="button">Change</button></span>
+          </div>
+          <p class="sub" style="margin:8px 0 0">Connection for new bindings: <b>the app registration's own Entra tenant's Entra connection</b>.</p>
+          <p class="sub" style="margin:8px 0 0">Any Team owner can bind to any vault that connection can write. Choose <b>Registered vaults only</b> to stop that. Changing either leaves existing bindings as they are.</p>
+        </div>
+        <div class="tw" style="margin-top:12px">
+          <table style="min-width:440px">
+            <thead><tr><th>Vault URI</th><th>Teams</th><th class="num">Bindings</th><th></th></tr></thead>
+            <tbody>
+              <tr><td class="mono">kv-contoso-legacy.vault.azure.net<small class="sans">Reached with <a class="d" href="#">Contoso workforce</a></small></td><td><a class="d" href="#">Identity</a>, <a class="d" href="#">Payments</a></td><td class="num">17</td><td style="text-align:right"><button class="btn sm" type="button">Register</button></td></tr>
+              <tr><td class="mono">kv-contoso-pay-prod.vault.azure.net<small class="sans">Registered as <a class="d" href="#">Payments production</a></small></td><td><a class="d" href="#">Identity</a></td><td class="num">2</td><td style="text-align:right"><button class="btn sm" type="button">Review</button></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 2 ───────────────────────────────────────── Connections tab -->
+<section class="frame" role="tabpanel" id="p2" aria-labelledby="t2" tabindex="0" hidden>
+  <div class="caption"><span class="who">Organization admin</span><b>Key Vaults › Connections.</b> What a Registered vault can be reached with: the Entra connection of any registered Entra tenant (nothing to set up), or a dedicated Key Vault connection that can do nothing but reach vaults. Connections are never shared with Teams; only vaults are.</div>
+  <div class="page">
+    <div class="ph">
+      <div><h1>Key Vaults</h1></div>
+      <div class="actions"><button class="btn primary" type="button"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add a Key Vault connection</button></div>
+    </div>
+    <div class="ptabs"><span>Vaults<em>3</em></span><span aria-current="page">Connections<em>3</em></span></div>
+
+    <h2 class="sec" style="margin-top:0">Key Vault connections</h2>
+    <div class="card">
+      <div class="card-h">
+        <h3>Vault writer <span class="pill info">Key Vault connection</span><span class="pill success dot">Self-rotation on</span></h3>
+        <span class="actions"><button class="btn sm" type="button">Test connection</button><button class="btn sm ghost" type="button">Edit</button><button class="btn sm danger" type="button">Remove</button></span>
+      </div>
+      <dl>
+        <dt>Entra tenant</dt><dd><a class="d" href="#">Contoso workforce</a><small class="mono">8f2c1e0a-5b7d-4c3e-9a1f-000000000001</small></dd>
+        <dt>Client ID</dt><dd class="mono">3d9a7b62-11c4-4f0e-8a55-000000000042</dd>
+        <dt>Client secret</dt><dd>Expires 14 Aug 2027 <small>Rotated by Lookout through Contoso workforce's Entra connection.</small></dd>
+        <dt>Used by</dt><dd><a class="d" href="#">Storefront sign-in</a> · 12 Rotation bindings</dd>
+      </dl>
+      <div class="callout success" role="status" style="margin-top:14px"><b>The connection works.</b> Lookout got a Key Vault token as this app registration. Test each vault to check its role there.</div>
+    </div>
+
+    <h2 class="sec">Entra connections</h2>
+    <p class="sub">Each registered Entra tenant's connection can also reach vaults in that tenant, as it always has. Manage them under <a href="#">Entra tenants</a>.</p>
+    <div class="tw">
+      <table style="min-width:420px">
+        <thead><tr><th>Entra tenant</th><th>Write mode</th><th>Used by</th></tr></thead>
+        <tbody>
+          <tr><td><a class="d" href="#"><b>Contoso workforce</b></a><small>Entra connection</small></td><td><span class="pill success">Tenant-wide</span></td><td><a class="d" href="#">Payments production</a>, <a class="d" href="#">Shared platform</a><small>46 bindings,</small><small>and 19 bindings to unregistered vaults</small></td></tr>
+          <tr><td><a class="d" href="#"><b>Contoso B2C</b></a><small>Entra connection</small></td><td><span class="pill info">Owned-only</span></td><td><span style="color:var(--fg-3)">No vaults</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- 3 ───────────────────────────────────────── Add connection -->
+<section class="frame" role="tabpanel" id="p3" aria-labelledby="t3" tabindex="0" hidden>
+  <div class="caption"><span class="who">Organization admin</span><b>Add a Key Vault connection.</b> The same shape as registering an Entra tenant. It asks for no Graph permission: Lookout only proves it can get a Key Vault token. The client secret is sealed and never shown again.</div>
+  <div class="stage">
+    <div class="dialog" role="group" aria-label="Add a Key Vault connection">
+      <header><h2>Add a Key Vault connection</h2><p>An app registration that Lookout signs in as to write Key Vault secrets, and nothing else. Give it no Microsoft Graph permissions; it gets its access from a role on each vault.</p></header>
+      <div class="dbody">
+        <div class="field"><label for="c-name">Display name</label><input class="input" id="c-name" value="Vault writer"></div>
+        <div class="row2">
+          <div class="field"><label for="c-tenant">Tenant ID</label><input class="input mono" id="c-tenant" value="8f2c1e0a-5b7d-4c3e-9a1f-000000000001"><p class="help">The Entra tenant the vaults are in. It's registered here as Contoso workforce.</p></div>
+          <div class="field"><label for="c-client">Client ID</label><input class="input mono" id="c-client" value="3d9a7b62-11c4-4f0e-8a55-000000000042"></div>
+        </div>
+        <div class="field"><label for="c-secret">Client secret</label><input class="input" id="c-secret" type="password" value="example-not-a-secret" autocomplete="off"><p class="help">The secret's Value, not its Secret ID. Lookout stores it encrypted and never shows it again.</p></div>
+        <div class="callout info"><b>Lookout can rotate this client secret itself</b>, through Contoso workforce's Entra connection, because the tenant is registered. For a tenant that isn't registered, you replace it by hand and Lookout can't warn you before it expires.</div>
+      </div>
+      <div class="dfoot"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Add connection</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- 4 ───────────────────────────────────────── Register vault -->
+<section class="frame" role="tabpanel" id="p4" aria-labelledby="t4" tabindex="0" hidden>
+  <div class="caption"><span class="who">Organization admin</span><b>Register a vault, with sharing.</b> The connection is chosen here, once, by an admin. Lookout tests the vault with it before saving. Try the two sharing choices.</div>
+  <div class="stage">
+    <div class="dialog" role="group" aria-label="Register a vault">
+      <header><h2>Register a vault</h2><p>Lookout checks it can reach the vault with the connection before it saves. Nothing is written.</p></header>
+      <div class="dbody">
+        <div class="field"><label for="v-name">Name</label><input class="input" id="v-name" value="Storefront sign-in"><p class="help">What Team owners see when they pick a vault.</p></div>
+        <div class="field"><label for="v-uri">Vault URI</label><input class="input mono" id="v-uri" value="https://kv-contoso-storefront.vault.azure.net/"><p class="help">It can't be changed later. A vault is registered once in an Organization.</p></div>
+        <div class="field"><label for="v-conn">Connection</label>
+          <select class="select" id="v-conn">
+            <optgroup label="Key Vault connections"><option selected>Vault writer</option></optgroup>
+            <optgroup label="Entra connections"><option>Contoso workforce</option><option>Contoso B2C</option></optgroup>
+          </select>
+          <p class="help">It needs Key Vault Secrets Officer on this vault only. Every binding to this vault uses it, whichever Entra tenant its app registration is in.</p></div>
+        <fieldset class="field share" style="border:0;margin:0;padding:0;min-width:0">
+          <legend class="lab" style="padding:0">Shared with</legend>
+          <label class="radio"><input type="radio" name="share" value="all"><span>All Teams<small>Every Team, and Teams created later.</small></span></label>
+          <label class="radio"><input type="radio" name="share" value="selected" checked><span>Selected Teams<small>Only their Team owners can bind app registrations to this vault.</small></span></label>
+          <div class="teams" id="teams">
+            <input class="input" aria-label="Search Teams" placeholder="Search Teams…">
+            <div class="chips" aria-label="Teams this vault is shared with">
+              <span class="chip">Storefront<button type="button" aria-label="Remove Storefront">×</button></span>
+              <span class="chip">Platform<button type="button" aria-label="Remove Platform">×</button></span>
+            </div>
+          </div>
+        </fieldset>
+      </div>
+      <div class="dfoot"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Test and register</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- 5 ───────────────────────────────────────── Vault detail -->
+<section class="frame" role="tabpanel" id="p5" aria-labelledby="t5" tabindex="0" hidden>
+  <div class="caption"><span class="who">Organization admin</span><b>A Registered vault.</b> What it is, who it's shared with, and every Rotation binding that writes to it, including ones that still reach it the old way.</div>
+  <div class="page">
+    <div class="ph">
+      <div><h1>Payments production <span class="pill success dot">Reachable</span></h1><p class="mono" style="overflow-wrap:anywhere">https://kv-contoso-pay-prod.vault.azure.net/</p></div>
+      <div class="actions"><button class="btn" type="button">Test vault</button><button class="btn ghost" type="button">Edit</button><button class="btn danger" type="button">Remove</button></div>
+    </div>
+    <div class="card">
+      <dl style="margin-top:0">
+        <dt>Connection</dt><dd><a class="d" href="#">Contoso workforce</a> <span class="pill info">Entra connection</span><small>Client ID 5a1e9c77-20b3-4d18-b6f2-000000000007 needs Key Vault Secrets Officer on this vault.</small></dd>
+        <dt>Shared with</dt><dd><a class="d" href="#">Payments</a>, <a class="d" href="#">Platform</a><small>Selected Teams. Changing this never stops a binding that exists.</small></dd>
+        <dt>Last tested</dt><dd>23 Nov 2026, 09:12 <small>Lookout reached the vault and may read it. Only a rotation proves it may write: the last one wrote here 22 Nov 2026, 02:00.</small></dd>
+      </dl>
+    </div>
+
+    <div class="callout warning" style="margin-top:12px"><b>2 Rotation bindings write to this vault without using it as a Registered vault.</b> They were created by URI before it was registered, belong to <a href="#">Identity</a>, which it isn't shared with, and keep using Contoso workforce's Entra connection. Nothing about them has changed.<br><button class="btn sm" type="button">Review these bindings</button></div>
+
+    <h2 class="sec">Rotation bindings <span class="pill" style="margin-left:4px">41</span></h2>
+    <div class="tw">
+      <table style="min-width:520px">
+        <thead><tr><th>App registration</th><th>Key Vault secret</th><th>Team</th><th>State</th></tr></thead>
+        <tbody>
+          <tr><td><a class="d" href="#"><b>checkout-api</b></a><small>Contoso workforce</small></td><td class="mono">checkout-api-client-secret</td><td><a class="d" href="#">Payments</a></td><td><span class="pill success dot">Active</span></td></tr>
+          <tr><td><a class="d" href="#"><b>storefront-signin</b></a><small>Contoso B2C</small></td><td class="mono">storefront-signin-secret</td><td><a class="d" href="#">Payments</a></td><td><span class="pill success dot">Active</span></td></tr>
+          <tr><td><a class="d" href="#"><b>ledger-sync</b></a><small>Contoso workforce</small></td><td class="mono">ledger-sync</td><td><a class="d" href="#">Payments</a></td><td><span class="pill danger dot">Failing</span></td></tr>
+          <tr><td><a class="d" href="#"><b>deploy-runner</b></a><small>Contoso workforce</small></td><td class="mono">deploy-runner-secret</td><td><a class="d" href="#">Platform</a></td><td><span class="pill success dot">Active</span></td></tr>
+        </tbody>
+        <tfoot><tr><td colspan="4" style="background:var(--surface-2);font-size:12px;color:var(--fg-2)">Showing 4 of 41 · Payments 38 · Platform 3</td></tr></tfoot>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- 6 ───────────────────────────────────────── Binding: registered -->
+<section class="frame" role="tabpanel" id="p6" aria-labelledby="t6" tabindex="0" hidden>
+  <div class="caption"><span class="who">Team owner · Payments</span><b>Create a Rotation binding, Registered vault.</b> An app registration in the B2C tenant. The Team owner picks a vault shared with Payments and never sees or chooses a connection: the vault decides it.</div>
+  <div class="stage">
+    <div class="dialog" role="group" aria-label="Create a Rotation binding">
+      <header><h2>Create a Rotation binding</h2><p>It binds one of storefront-signin's unmanaged client secrets to a Key Vault secret, which Lookout writes each new client secret's value to.</p></header>
+      <div class="dbody">
+        <div class="field"><label for="b-cs">Client secret</label><select class="select" id="b-cs"><option>web-2025 · expires 3 Feb 2027</option></select></div>
+        <div class="field">
+          <span class="lab" id="b-v-l">Key Vault</span>
+          <div class="opts" role="radiogroup" aria-labelledby="b-v-l">
+            <label class="opt"><input type="radio" name="bv" checked><span><span class="o-t">Payments production</span><span class="o-s mono">kv-contoso-pay-prod.vault.azure.net</span></span></label>
+            <label class="opt"><input type="radio" name="bv"><span><span class="o-t">Shared platform <span class="pill info">All Teams</span></span><span class="o-s mono">kv-contoso-platform.vault.azure.net</span></span></label>
+            <label class="opt"><input type="radio" name="bv"><span><span class="o-t">Another vault…</span><span class="o-s">Enter the URI of a vault that isn't registered.</span></span></label>
+          </div>
+          <p class="help">The vaults shared with Payments. Lookout checks it can reach the vault before saving.</p>
+        </div>
+        <div class="field"><label for="b-name">Key Vault secret name</label><input class="input mono" id="b-name" value="storefront-signin-client-secret"><p class="help">The Key Vault secret Lookout writes each new client secret's value to.</p></div>
+        <div class="row2">
+          <div class="field"><label for="b-life">Lifetime (days)</label><input class="input" id="b-life" value="180"></div>
+          <div class="field"><label for="b-thr">Rotation threshold (days)</label><input class="input" id="b-thr" value="30"></div>
+        </div>
+      </div>
+      <div class="dfoot"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Create and rotate</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- 7 ───────────────────────────────────────── Binding: unregistered -->
+<section class="frame" role="tabpanel" id="p7" aria-labelledby="t7" tabindex="0" hidden>
+  <div class="caption"><span class="who">Team owner · Payments</span><b>The same dialog, unregistered vault.</b> Only offered while the Organization allows it. There is still no connection to choose: the Organization's setting names it. Here that is the Entra connection of the app registration's own Entra tenant, as today, which the vault refuses for this B2C app registration: the check before saving says so, and what to do.</div>
+  <div class="stage">
+    <div class="dialog" role="group" aria-label="Create a Rotation binding">
+      <header><h2>Create a Rotation binding</h2><p>It binds one of storefront-signin's unmanaged client secrets to a Key Vault secret, which Lookout writes each new client secret's value to.</p></header>
+      <div class="dbody">
+        <div class="field">
+          <span class="lab" id="b2-v-l">Key Vault</span>
+          <div class="opts" role="radiogroup" aria-labelledby="b2-v-l">
+            <label class="opt"><input type="radio" name="bv2"><span><span class="o-t">Payments production</span><span class="o-s mono">kv-contoso-pay-prod.vault.azure.net</span></span></label>
+            <label class="opt"><input type="radio" name="bv2"><span><span class="o-t">Shared platform <span class="pill info">All Teams</span></span><span class="o-s mono">kv-contoso-platform.vault.azure.net</span></span></label>
+            <label class="opt"><input type="radio" name="bv2" checked><span><span class="o-t">Another vault…</span><span class="o-s">Enter the URI of a vault that isn't registered.</span></span></label>
+          </div>
+        </div>
+        <div class="field"><label for="b2-uri">Vault URI</label><input class="input mono" id="b2-uri" value="https://kv-contoso-b2c-apps.vault.azure.net/" aria-describedby="b2-err b2-help">
+          <p class="err" id="b2-err">This vault is not in the Entra tenant of the connection Lookout would use, Contoso B2C's Entra connection.</p>
+          <p class="help" id="b2-help">Your Organization has Lookout reach unregistered vaults with the Entra connection of the app registration's own Entra tenant, here Contoso B2C.</p></div>
+        <div class="callout warning"><b>A vault only accepts a connection from its own Entra tenant.</b> Pick a Registered vault above, or ask an Organization admin to register this vault.</div>
+        <div class="field"><label for="b2-name">Key Vault secret name</label><input class="input mono" id="b2-name" value="storefront-signin-client-secret"></div>
+      </div>
+      <div class="dfoot"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button" disabled>Create and rotate</button></div>
+    </div>
+  </div>
+</section>
+
+<!-- 8 ───────────────────────────────────────── Binding: nothing shared -->
+<section class="frame" role="tabpanel" id="p8" aria-labelledby="t8" tabindex="0" hidden>
+  <div class="caption"><span class="who">Team owner · Identity</span><b>Nothing shared, and the Organization requires Registered vaults.</b> The dialog explains what's missing and who can fix it, and names no vault or connection the Team can't see. Where unregistered vaults are still allowed, this Team instead sees today's dialog unchanged: one Vault URI field.</div>
+  <div class="stage">
+    <div class="dialog" role="group" aria-label="Create a Rotation binding">
+      <header><h2>Create a Rotation binding</h2><p>It binds one of hr-directory-sync's unmanaged client secrets to a Key Vault secret, which Lookout writes each new client secret's value to.</p></header>
+      <div class="dbody">
+        <div class="field">
+          <span class="lab">Key Vault</span>
+          <div class="empty"><b>No Key Vault is shared with Identity</b>Contoso only allows Rotation bindings to Registered vaults. Ask an Organization admin to register your vault, or to share one with Identity.</div>
+        </div>
+        <div class="field"><label for="b3-name">Key Vault secret name</label><input class="input mono" id="b3-name" value="hr-directory-sync-client-secret" disabled></div>
+      </div>
+      <div class="dfoot"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button" disabled>Create and rotate</button></div>
+    </div>
+    <div class="dialog" style="margin-top:16px;box-shadow:var(--shadow-md)" role="group" aria-label="A Rotation binding card">
+      <div class="dbody" style="gap:10px">
+        <div style="font-size:12px;font-weight:500;color:var(--fg-3)">On the app registration's page, each Rotation binding shows where it writes:</div>
+        <div class="card" style="box-shadow:none">
+          <div class="card-h"><h3><code>checkout-api-client-secret</code><span class="pill success dot">Active</span></h3><span class="actions"><button class="btn sm" type="button">Force rotation</button><button class="btn sm ghost" type="button">Edit</button></span></div>
+          <div class="split" style="margin-top:8px"><span>Payments production <span class="cell-sub mono">https://kv-contoso-pay-prod.vault.azure.net/</span></span></div>
+        </div>
+        <div class="card" style="box-shadow:none;margin-top:0">
+          <div class="card-h"><h3><code>ledger-export</code><span class="pill success dot">Active</span></h3><span class="actions"><button class="btn sm" type="button">Force rotation</button><button class="btn sm ghost" type="button">Edit</button></span></div>
+          <div class="split" style="margin-top:8px"><span><span class="pill outline">Unregistered vault</span><span class="cell-sub mono" style="margin-top:4px">https://kv-contoso-legacy.vault.azure.net/</span></span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 9 ───────────────────────────────────────── The raw URI setting -->
+<section class="frame" role="tabpanel" id="p9" aria-labelledby="t9" tabindex="0" hidden>
+  <div class="caption"><span class="who">Organization admin</span><b>The setting for raw vault URIs.</b> Opened by Change on the Key Vaults page. It decides whether new bindings may use a vault that isn't registered, and the one connection Lookout reaches such vaults with. Try the choices.</div>
+  <div class="stage">
+    <div class="dialog" role="group" aria-label="Unregistered vaults">
+      <header><h2>Unregistered vaults</h2><p>Whether a Team owner may enter a vault URI instead of picking a Registered vault.</p></header>
+      <div class="dbody">
+        <fieldset class="field share" style="border:0;margin:0;padding:0;min-width:0">
+          <legend class="lab" style="padding:0">New Rotation bindings may use</legend>
+          <label class="radio"><input type="radio" name="raw" value="only"><span>Registered vaults only<small>New Organizations start here. Bindings that exist keep rotating.</small></span></label>
+          <label class="radio"><input type="radio" name="raw" value="allowed" checked><span>Registered vaults, or any vault URI<small>Organizations that already use Lookout start here.</small></span></label>
+        </fieldset>
+        <div class="teams" id="rawconn" style="margin-left:0">
+          <div class="field"><label for="raw-conn">Connection for unregistered vaults</label>
+            <select class="select" id="raw-conn">
+              <option>The app registration's own Entra tenant's (as today)</option>
+              <optgroup label="Entra connections"><option selected>Contoso workforce</option><option>Contoso B2C</option></optgroup>
+              <optgroup label="Key Vault connections"><option>Vault writer</option></optgroup>
+            </select></div>
+          <div class="callout warning"><b>Any Team owner can then write to any vault Contoso workforce's Entra connection can write to</b>, unless the vault is registered, whichever Entra tenant their app registration is in.</div>
+        </div>
+        <div class="callout info"><b>Nothing changes for the 19 bindings on unregistered vaults.</b> Each keeps the connection it was made with, until someone changes its vault or Key Vault secret name.</div>
+      </div>
+      <div class="dfoot"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Save</button></div>
+    </div>
+  </div>
+</section>
+
+</div>
+<script>
+(function () {
+  var tabs = Array.prototype.slice.call(document.querySelectorAll('[role="tab"]'));
+  function select(tab, focus) {
+    tabs.forEach(function (t) {
+      var on = t === tab;
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      t.tabIndex = on ? 0 : -1;
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+    });
+    if (focus) { tab.focus(); }
+    if (tab.scrollIntoView) { tab.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+  }
+  tabs.forEach(function (tab, i) {
+    tab.addEventListener('click', function () { select(tab, false); });
+    tab.addEventListener('keydown', function (e) {
+      var next = null;
+      if (e.key === 'ArrowRight') { next = tabs[(i + 1) % tabs.length]; }
+      else if (e.key === 'ArrowLeft') { next = tabs[(i - 1 + tabs.length) % tabs.length]; }
+      else if (e.key === 'Home') { next = tabs[0]; }
+      else if (e.key === 'End') { next = tabs[tabs.length - 1]; }
+      if (next) { e.preventDefault(); select(next, true); }
+    });
+  });
+  // #all shows every screen stacked, and #3 opens the third, for review and printing.
+  var want = location.hash.slice(1);
+  if (want === 'all') {
+    tabs.forEach(function (t) { document.getElementById(t.getAttribute('aria-controls')).hidden = false; });
+  } else if (tabs[parseInt(want, 10) - 1]) {
+    select(tabs[parseInt(want, 10) - 1], false);
+  }
+  var teams = document.getElementById('teams');
+  Array.prototype.forEach.call(document.querySelectorAll('input[name="share"]'), function (r) {
+    r.addEventListener('change', function () { teams.hidden = r.value !== 'selected' || !r.checked; });
+  });
+  var rawconn = document.getElementById('rawconn');
+  Array.prototype.forEach.call(document.querySelectorAll('input[name="raw"]'), function (r) {
+    r.addEventListener('change', function () { rawconn.hidden = r.value !== 'allowed' || !r.checked; });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.chip button'), function (b) {
+    b.addEventListener('click', function () { b.parentNode.remove(); });
+  });
+})();
+</script>
+</body>
+</html>

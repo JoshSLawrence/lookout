@@ -312,7 +312,7 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 			code = "key_vault_failed"
 		}
 		return apiError{status: http.StatusBadGateway, code: code,
-			message: "Lookout checked the vault before saving, and the check failed. " + pre.KeyVault.Advice()}, nil
+			message: "Lookout checked the vault before saving, and the check failed. " + pre.Advice()}, nil
 	}
 	if inUse, ok := errors.AsType[*bindings.SecretInUseError](err); ok {
 		// AppID is an application ID or "", never the tag's text.

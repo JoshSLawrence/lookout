@@ -62,7 +62,7 @@ var (
 	ErrInvalidClientSecret   = errors.New("invalid client secret")
 	ErrClientSecretRequired  = errors.New("a new client ID needs its client secret")
 	ErrConfirmationMismatch  = errors.New("confirmation doesn't match the Entra tenant's display name")
-	errConnectionUnavailable = errors.New("can't open the connection's client secret")
+	ErrConnectionUnavailable = errors.New("can't open the connection's client secret")
 )
 
 // Limits on what people type.
@@ -746,7 +746,7 @@ func OpenCredentials(keys *secretbox.Keyring, tenantID, clientID uuid.UUID, vers
 func credentials(keys *secretbox.Keyring, tenantID, clientID uuid.UUID, version int32, ciphertext []byte) (azure.Credentials, error) {
 	plain, err := keys.Open(secretbox.Sealed{KeyVersion: int(version), Ciphertext: ciphertext}, aad(tenantID))
 	if err != nil {
-		return azure.Credentials{}, fmt.Errorf("%w for Entra tenant %s: %w", errConnectionUnavailable, tenantID, err)
+		return azure.Credentials{}, fmt.Errorf("%w for Entra tenant %s: %w", ErrConnectionUnavailable, tenantID, err)
 	}
 	return azure.Credentials{TenantID: tenantID, ClientID: clientID, ClientSecret: logging.Secret(plain)}, nil
 }

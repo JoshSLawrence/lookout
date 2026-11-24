@@ -9,14 +9,17 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
 
 // FakeKeyVault is an in-memory KeyVault for development and tests. Every
 // vault exists and every connection may write to it, except as its test
 // controls say: FailVault makes a vault fail each call with a problem,
-// FailWrites makes only its writes fail, and OnSet runs a hook inside each
-// write. It keeps every version written, values included, so tests can
+// FailWrites makes only its writes fail, SetVaultTenant puts it in one Entra
+// tenant, whose connections alone it then accepts, and OnSet runs a hook
+// inside each write. It keeps every version written, values included, so tests can
 // check them: it stands in for the vault.
 //
 // In a running fake-mode deployment, which tests can't reach into, the
@@ -27,6 +30,7 @@ type FakeKeyVault struct {
 	secrets  map[string][]FakeSecretVersion
 	problems map[string]KeyVaultProblem
 	writes   map[string]KeyVaultProblem
+	tenants  map[string]uuid.UUID
 	checks   int
 	// attempted is every value a write was given, whether or not it
 	// failed, for tests that look for values where they mustn't be.
@@ -64,7 +68,7 @@ type FakeSecretVersion struct {
 
 // NewFakeKeyVault returns an empty FakeKeyVault.
 func NewFakeKeyVault() *FakeKeyVault {
-	k := &FakeKeyVault{secrets: map[string][]FakeSecretVersion{}, problems: map[string]KeyVaultProblem{}, writes: map[string]KeyVaultProblem{}}
+	k := &FakeKeyVault{secrets: map[string][]FakeSecretVersion{}, problems: map[string]KeyVaultProblem{}, writes: map[string]KeyVaultProblem{}, tenants: map[string]uuid.UUID{}}
 	for name, p := range FakeVaultProblems {
 		k.problems[name] = p
 	}
@@ -93,6 +97,15 @@ func fakeFailure(p KeyVaultProblem) error {
 	return err
 }
 
+// wrongTenant fails a call to a vault that SetVaultTenant put in another
+// Entra tenant than the connection's. The caller holds the fake's lock.
+func (f *fakeKeyVaultTenant) wrongTenant(v VaultURI) error {
+	if tenant, ok := f.k.tenants[v.Name]; ok && tenant != f.creds.TenantID {
+		return fakeFailure(KeyVaultWrongTenant)
+	}
+	return nil
+}
+
 // Check implements TenantKeyVault.
 func (f *fakeKeyVaultTenant) Check(ctx context.Context, v VaultURI, name string) (SecretState, error) {
 	if err := ctx.Err(); err != nil {
@@ -104,6 +117,9 @@ func (f *fakeKeyVaultTenant) Check(ctx context.Context, v VaultURI, name string)
 	f.k.mu.Lock()
 	defer f.k.mu.Unlock()
 	f.k.checks++
+	if err := f.wrongTenant(v); err != nil {
+		return SecretState{}, err
+	}
 	if p, ok := f.k.problems[v.Name]; ok {
 		return SecretState{}, fakeFailure(p)
 	}
@@ -137,6 +153,9 @@ func (f *fakeKeyVaultTenant) SetSecret(ctx context.Context, v VaultURI, name str
 	f.k.mu.Lock()
 	defer f.k.mu.Unlock()
 	f.k.attempted = append(f.k.attempted, value)
+	if err := f.wrongTenant(v); err != nil {
+		return err
+	}
 	if p, ok := f.k.problems[v.Name]; ok {
 		return fakeFailure(p)
 	}
@@ -180,6 +199,14 @@ func (k *FakeKeyVault) FailWrites(name string, p KeyVaultProblem) {
 		return
 	}
 	k.writes[name] = p
+}
+
+// SetVaultTenant puts the vault with this name in an Entra tenant: it
+// refuses connections of any other.
+func (k *FakeKeyVault) SetVaultTenant(name string, tenant uuid.UUID) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.tenants[name] = tenant
 }
 
 // SetOnSet sets OnSet safely while the fake is in use.
