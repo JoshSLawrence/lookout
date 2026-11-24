@@ -241,8 +241,9 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	}
 	vault = scopeKeyVault{KeyVault: vault, r: writes}
 	hk := &hooks{}
+	vault = hookKeyVault{KeyVault: vault, h: hk}
 	rotator, err := bindings.NewRotator(pool, bindings.RotatorOptions{
-		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, KeyVault: hookKeyVault{KeyVault: vault, h: hk},
+		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, KeyVault: vault,
 		Recorder: recorder, PublicBaseURL: base, Log: log,
 	})
 	if err != nil {

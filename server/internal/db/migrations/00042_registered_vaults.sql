@@ -42,9 +42,10 @@ CREATE TABLE registered_vault_teams (
     team_id uuid NOT NULL,
     organization_id uuid NOT NULL,
     PRIMARY KEY (registered_vault_id, team_id),
-    FOREIGN KEY (registered_vault_id, organization_id)
+    CONSTRAINT registered_vault_teams_vault_fkey FOREIGN KEY (registered_vault_id, organization_id)
         REFERENCES registered_vaults (id, organization_id) ON DELETE CASCADE,
-    FOREIGN KEY (organization_id, team_id) REFERENCES teams (organization_id, id) ON DELETE CASCADE
+    CONSTRAINT registered_vault_teams_team_fkey FOREIGN KEY (organization_id, team_id)
+        REFERENCES teams (organization_id, id) ON DELETE CASCADE
 );
 
 CREATE INDEX registered_vault_teams_team_idx ON registered_vault_teams (organization_id, team_id);
