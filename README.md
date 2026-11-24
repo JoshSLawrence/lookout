@@ -380,7 +380,9 @@ tenant or one an Organization admin chose. A new Organization allows only
 Registered vaults
 ([ADR-0013](docs/adr/0013-vault-credential-from-registered-vault.md)). A
 connection is an Entra connection, or a **Key Vault connection**, which only
-reaches vaults and needs no Microsoft Graph permission.
+reaches vaults and needs no Microsoft Graph permission. Lookout rotates both
+kinds' client secrets itself, a Key Vault connection's if its Entra tenant is
+registered too.
 [`docs/setup/key-vault.md`](docs/setup/key-vault.md) explains the role and
 network access Lookout needs on each vault, how to add a Key Vault
 connection, and how to register a vault.
