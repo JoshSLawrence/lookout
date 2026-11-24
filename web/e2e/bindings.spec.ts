@@ -223,6 +223,8 @@ test("force the cleanup of a superseded client secret, typing the app registrati
   // the app registration no longer has it.
   await expect(async () => {
     await page.reload();
+    // Until the page has loaded, it lists no superseded client secret either.
+    await expect(card).toContainText("Active", { timeout: 2_000 });
     await expect(superseded).toHaveCount(0, { timeout: 2_000 });
   }).toPass({ timeout: 60_000 });
   await expect(card).toContainText("Active");
