@@ -173,6 +173,51 @@ func (q *Queries) GetRegisteredVaultForUpdate(ctx context.Context, arg GetRegist
 	return i, err
 }
 
+const getVaultForTeam = `-- name: GetVaultForTeam :one
+SELECT v.id, v.name, v.vault_uri,
+    (v.shared_with_all_teams OR EXISTS (
+        SELECT 1 FROM registered_vault_teams s
+        WHERE s.registered_vault_id = v.id AND s.organization_id = v.organization_id AND s.team_id = $1
+    ))::boolean AS shared
+FROM registered_vaults v
+WHERE v.organization_id = $2
+  AND CASE WHEN $3::uuid IS NOT NULL THEN v.id = $3::uuid ELSE v.vault_uri = $4::text END
+`
+
+type GetVaultForTeamParams struct {
+	TeamID         uuid.UUID
+	OrganizationID uuid.UUID
+	ID             *uuid.UUID
+	VaultUri       *string
+}
+
+type GetVaultForTeamRow struct {
+	ID       uuid.UUID
+	Name     string
+	VaultUri string
+	Shared   bool
+}
+
+// A Registered vault, by its ID or else by its vault URI, and whether it's
+// shared with the Team: with all Teams, or with this one as one of those
+// selected.
+func (q *Queries) GetVaultForTeam(ctx context.Context, arg GetVaultForTeamParams) (GetVaultForTeamRow, error) {
+	row := q.db.QueryRow(ctx, getVaultForTeam,
+		arg.TeamID,
+		arg.OrganizationID,
+		arg.ID,
+		arg.VaultUri,
+	)
+	var i GetVaultForTeamRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.VaultUri,
+		&i.Shared,
+	)
+	return i, err
+}
+
 const insertRegisteredVault = `-- name: InsertRegisteredVault :one
 INSERT INTO registered_vaults (
     organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, last_tested_at, last_tested_client_id
@@ -285,44 +330,6 @@ func (q *Queries) ListBindingsAtVaultURI(ctx context.Context, arg ListBindingsAt
 			&i.Registered,
 			&i.Total,
 		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listRegisteredVaultConnectionChanges = `-- name: ListRegisteredVaultConnectionChanges :many
-SELECT id, connection_changed_at
-FROM registered_vaults
-WHERE organization_id = $1 AND id = ANY ($2::uuid[]) AND connection_changed_at IS NOT NULL
-`
-
-type ListRegisteredVaultConnectionChangesParams struct {
-	OrganizationID uuid.UUID
-	Ids            []uuid.UUID
-}
-
-type ListRegisteredVaultConnectionChangesRow struct {
-	ID                  uuid.UUID
-	ConnectionChangedAt *time.Time
-}
-
-// When each of some Registered vaults' connections last changed, for those
-// whose has.
-func (q *Queries) ListRegisteredVaultConnectionChanges(ctx context.Context, arg ListRegisteredVaultConnectionChangesParams) ([]ListRegisteredVaultConnectionChangesRow, error) {
-	rows, err := q.db.Query(ctx, listRegisteredVaultConnectionChanges, arg.OrganizationID, arg.Ids)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListRegisteredVaultConnectionChangesRow
-	for rows.Next() {
-		var i ListRegisteredVaultConnectionChangesRow
-		if err := rows.Scan(&i.ID, &i.ConnectionChangedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -459,6 +466,45 @@ func (q *Queries) ListRegisteredVaults(ctx context.Context, arg ListRegisteredVa
 	return items, nil
 }
 
+const listRegisteredVaultsByID = `-- name: ListRegisteredVaultsByID :many
+SELECT id, name, connection_changed_at
+FROM registered_vaults
+WHERE organization_id = $1 AND id = ANY ($2::uuid[])
+`
+
+type ListRegisteredVaultsByIDParams struct {
+	OrganizationID uuid.UUID
+	Ids            []uuid.UUID
+}
+
+type ListRegisteredVaultsByIDRow struct {
+	ID                  uuid.UUID
+	Name                string
+	ConnectionChangedAt *time.Time
+}
+
+// What Teams see of some Registered vaults that their Rotation bindings are
+// on: their names, and when their connections last changed, if they have.
+func (q *Queries) ListRegisteredVaultsByID(ctx context.Context, arg ListRegisteredVaultsByIDParams) ([]ListRegisteredVaultsByIDRow, error) {
+	rows, err := q.db.Query(ctx, listRegisteredVaultsByID, arg.OrganizationID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRegisteredVaultsByIDRow
+	for rows.Next() {
+		var i ListRegisteredVaultsByIDRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.ConnectionChangedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRegisteredVaultsUsingTenant = `-- name: ListRegisteredVaultsUsingTenant :many
 SELECT name FROM registered_vaults
 WHERE organization_id = $1 AND entra_tenant_id = $2
@@ -519,6 +565,55 @@ func (q *Queries) ListTeamsByID(ctx context.Context, arg ListTeamsByIDParams) ([
 	for rows.Next() {
 		var i ListTeamsByIDRow
 		if err := rows.Scan(&i.ID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listVaultsForTeam = `-- name: ListVaultsForTeam :many
+SELECT v.id, v.name, v.vault_uri, v.shared_with_all_teams
+FROM registered_vaults v
+WHERE v.organization_id = $1
+  AND (v.shared_with_all_teams OR EXISTS (
+        SELECT 1 FROM registered_vault_teams s
+        WHERE s.registered_vault_id = v.id AND s.organization_id = v.organization_id AND s.team_id = $2
+  ))
+ORDER BY lower(v.name), v.id
+`
+
+type ListVaultsForTeamParams struct {
+	OrganizationID uuid.UUID
+	TeamID         uuid.UUID
+}
+
+type ListVaultsForTeamRow struct {
+	ID                 uuid.UUID
+	Name               string
+	VaultUri           string
+	SharedWithAllTeams bool
+}
+
+// The Registered vaults shared with a Team (GetVaultForTeam), by name.
+func (q *Queries) ListVaultsForTeam(ctx context.Context, arg ListVaultsForTeamParams) ([]ListVaultsForTeamRow, error) {
+	rows, err := q.db.Query(ctx, listVaultsForTeam, arg.OrganizationID, arg.TeamID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListVaultsForTeamRow
+	for rows.Next() {
+		var i ListVaultsForTeamRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.VaultUri,
+			&i.SharedWithAllTeams,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

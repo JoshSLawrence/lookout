@@ -177,6 +177,9 @@ var roleMatrix = []matrixRow{
 	// attention off.
 	{op: "GET /api/v1/orgs/{orgSlug}/team-email", expect: anyMember},
 	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/email", expect: inOrg(teamMemberRequired, allowed, allowed, allowed)},
+	// The Registered vaults shared with a Team, without their connections,
+	// are for its Team members and Organization admins (ADR-0013).
+	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", expect: inOrg(teamMemberRequired, allowed, allowed, allowed)},
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me", variant: "Team digest off", expect: inOrg(notTeamMember, allowed, allowed, notTeamMember)},
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me", variant: "Needs attention off",
 		build:  setMyTeamEmail(api.TeamEmailReceives{Digest: true, Routine: true, Attention: false}),
@@ -277,8 +280,18 @@ var roleMatrix = []matrixRow{
 		expect: inOrg(forbidden, forbidden, notEntraOwner, allowed)},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", expect: teamOwners},
-	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", expect: teamOwners},
-	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", expect: teamOwners},
+	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", variant: "an unregistered vault", expect: teamOwners},
+	// A Registered vault must be shared with the Team: Organization admins
+	// have no way round it (ADR-0013).
+	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", variant: "a vault shared with the Team",
+		build: createBindingOn(true), expect: teamOwners},
+	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", variant: "a vault not shared with the Team",
+		build: createBindingOn(false), expect: inOrg(forbidden, forbidden, vaultNotAvailable, vaultNotAvailable)},
+	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", variant: "a new Key Vault secret name", expect: teamOwners},
+	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", variant: "a vault shared with the Team",
+		build: moveBindingTo(true), expect: teamOwners},
+	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", variant: "a vault not shared with the Team",
+		build: moveBindingTo(false), expect: inOrg(forbidden, forbidden, vaultNotAvailable, vaultNotAvailable)},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair", expect: teamOwners},
@@ -355,6 +368,7 @@ var (
 	ownRequest                = outcome{status: http.StatusForbidden, code: "own_request"}
 	notRequester              = outcome{status: http.StatusForbidden, code: "not_requester"}
 	activityNotFound          = outcome{status: http.StatusNotFound, code: "activity_not_found"}
+	vaultNotAvailable         = outcome{status: http.StatusForbidden, code: "vault_not_available"}
 	teamMemberRequired        = outcome{status: http.StatusForbidden, code: "team_member_required"}
 	notTeamMember             = outcome{status: http.StatusForbidden, code: "not_team_member"}
 	ownerAlwaysReceives       = outcome{status: http.StatusConflict, code: "team_owner_always_receives"}

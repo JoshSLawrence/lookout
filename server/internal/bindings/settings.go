@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
@@ -23,6 +25,9 @@ const (
 
 // Validation errors. Each is wrapped with what's wrong.
 var (
+	// ErrInvalidVault means both a Registered vault and a vault URI, or
+	// neither.
+	ErrInvalidVault           = errors.New("name either a Registered vault or a vault URI")
 	ErrInvalidVaultURI        = errors.New("invalid vault URI")
 	ErrInvalidSecretName      = errors.New("invalid Key Vault secret name")
 	ErrInvalidExtraRecipients = errors.New("invalid extra addresses")
@@ -30,7 +35,9 @@ var (
 
 // Settings are what a Team owner sets on a Rotation binding.
 type Settings struct {
-	VaultURI           string
+	// RegisteredVaultID or VaultURI names the vault: exactly one of them.
+	RegisteredVaultID  *uuid.UUID
+	VaultURI           *string
 	KeyVaultSecretName string
 	// Overrides are the binding's own values; nil takes the Organization
 	// default.
@@ -44,7 +51,7 @@ type Settings struct {
 
 // cleaned are Settings that passed validation, normalized.
 type cleaned struct {
-	vault      azure.VaultURI
+	vault      vaultChoice
 	name       string
 	overrides  rotationpolicy.Overrides
 	recipients []string
@@ -52,9 +59,15 @@ type cleaned struct {
 }
 
 func (s Settings) clean(suffixes []string) (cleaned, error) {
-	vault, err := azure.ParseVaultURI(s.VaultURI, suffixes)
-	if err != nil {
-		return cleaned{}, fmt.Errorf("%w: %w", ErrInvalidVaultURI, err)
+	if (s.RegisteredVaultID == nil) == (s.VaultURI == nil) {
+		return cleaned{}, ErrInvalidVault
+	}
+	vault := vaultChoice{registered: s.RegisteredVaultID}
+	if s.VaultURI != nil {
+		var err error
+		if vault.uri, err = azure.ParseVaultURI(*s.VaultURI, suffixes); err != nil {
+			return cleaned{}, fmt.Errorf("%w: %w", ErrInvalidVaultURI, err)
+		}
 	}
 	name := strings.TrimSpace(s.KeyVaultSecretName)
 	if !azure.ValidKeyVaultSecretName(name) {

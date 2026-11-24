@@ -1630,6 +1630,30 @@ export interface paths {
         patch: operations["updateRegisteredVault"];
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the Registered vaults shared with a Team
+         * @description The Team's own Team members and Team owners, and Organization
+         *     admins; anyone else gets 403 `team_member_required`. The Registered
+         *     vaults shared with the Team, by name: those shared with All Teams,
+         *     and those shared with it as one of Selected Teams. Never their
+         *     connections, or the other Teams they're shared with.
+         */
+        get: operations["listTeamKeyVaults"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test": {
         parameters: {
             query?: never;
@@ -1979,6 +2003,21 @@ export interface paths {
          *     client secrets on it: Tenant-wide, or Owned-only with Lookout one of
          *     its Entra owners. Otherwise it answers 409 with a code saying which.
          *
+         *     The vault is either `registeredVaultId`, a Registered vault, or
+         *     `vaultUri`; sending both, or neither, answers 400 `invalid_vault`. A
+         *     Registered vault is reached with its own connection, and an
+         *     unregistered one, named by its `vaultUri`, with the Entra connection
+         *     of the app registration's own Entra tenant. A `vaultUri` that's
+         *     registered in the Organization always means its Registered vault.
+         *
+         *     A Registered vault must be shared with the Team that claims the app
+         *     registration, whoever asks: Organization admins too. One that isn't,
+         *     one the Organization doesn't have, and a `vaultUri` registered but
+         *     not shared with that Team, all answer the same 403
+         *     `vault_not_available`, before Lookout calls any vault. If the
+         *     vault's registration changes while Lookout checks it, it answers 409
+         *     `binding_changed` and saves nothing: try again.
+         *
          *     `vaultUri` must be `https://<vault name>.vault.azure.net/`, or under
          *     a suffix the deployment allows for sovereign clouds; Lookout calls
          *     nothing else. A vault and Key Vault secret name pair can be used by
@@ -1989,10 +2028,12 @@ export interface paths {
          *     `locked`).
          *
          *     Before creating it, Lookout pre-checks the vault with a real
-         *     data-plane call through the Entra connection, and answers 502 if it
-         *     fails: `key_vault_unreachable` (DNS, TCP or TLS),
+         *     data-plane call through the connection it's reached with, and
+         *     answers 502 if it fails: `key_vault_unreachable` (DNS, TCP or TLS),
          *     `key_vault_firewall`, `key_vault_forbidden` (no Key Vault Secrets
-         *     Officer role) or `key_vault_connection`.
+         *     Officer role), `key_vault_wrong_tenant` (the vault isn't in that
+         *     connection's Entra tenant), `key_vault_connection`,
+         *     `key_vault_deleted_secret` or `key_vault_failed`.
          *
          *     By default creating it queues a rotation at once (ADR-0006): the
          *     selected client secret becomes superseded when the new one is in the
@@ -2041,10 +2082,23 @@ export interface paths {
         /**
          * Edit a Rotation binding
          * @description Replaces a Rotation binding's settings, under the same rules as
-         *     creating one. A new vault or Key Vault secret name is pre-checked,
-         *     including the checks of an existing Key Vault secret, and a rotation
-         *     is queued so the new Key Vault secret holds the current value. Team owners of the claiming Team, and Organization
-         *     admins, can. Only the extra addresses it didn't have are checked
+         *     creating one. Team owners of the claiming Team, and Organization
+         *     admins, can.
+         *
+         *     A new vault or Key Vault secret name moves the binding: it's
+         *     pre-checked, including the checks of an existing Key Vault secret,
+         *     and a rotation is queued so the new Key Vault secret holds the
+         *     current value. So does moving it onto a Registered vault at the
+         *     `vaultUri` it has. Only a move checks that a Registered vault is
+         *     shared with the Team that claims the app registration (403
+         *     `vault_not_available`), and resolves a `vaultUri` to its Registered
+         *     vault. Any other edit leaves the binding on the vault it's on, even
+         *     one no longer shared with the Team, or an unregistered one
+         *     registered since.
+         *
+         *     If the binding, or the vault's registration, changes while Lookout
+         *     checks the vault, it answers 409 `binding_changed` and saves
+         *     nothing. Only the extra addresses it didn't have are checked
          *     and get a first notice: one it had stays, even outside the Allowed
          *     domains, and is listed in `blockedExtraRecipients`.
          */
@@ -3997,6 +4051,18 @@ export interface components {
         RegisteredVaultList: {
             vaults: components["schemas"]["RegisteredVault"][];
         };
+        /** @description A Registered vault shared with a Team, as the Team sees it. */
+        TeamKeyVault: {
+            /** Format: uuid */
+            id: string;
+            name: components["schemas"]["RegisteredVaultName"];
+            vaultUri: string;
+            /** @description Whether it's shared with All Teams, rather than with this one as one of Selected Teams. */
+            allTeams: boolean;
+        };
+        TeamKeyVaultList: {
+            vaults: components["schemas"]["TeamKeyVault"][];
+        };
         RegisteredVaultTeamBindings: {
             /** Format: uuid */
             teamId: string;
@@ -4526,6 +4592,12 @@ export interface components {
             /** @description Why its last cleanup failed, and what to do, if it did. */
             cleanupError: string | null;
         };
+        /** @description The Registered vault a Rotation binding writes to. It says nothing of its connection. */
+        BindingRegisteredVault: {
+            /** Format: uuid */
+            id: string;
+            name: components["schemas"]["RegisteredVaultName"];
+        };
         /**
          * @description A standing rotation arrangement on an app registration: which Key
          *     Vault secret to write, when to rotate, and who to notify. It has
@@ -4537,6 +4609,8 @@ export interface components {
             id: string;
             /** Format: uuid */
             appRegistrationId: string;
+            /** @description The Registered vault it writes to. Null for an unregistered vault. */
+            registeredVault: components["schemas"]["BindingRegisteredVault"] | null;
             vaultUri: string;
             keyVaultSecretName: string;
             overrides: components["schemas"]["BindingOverrides"];
@@ -4591,13 +4665,15 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        /** @description Exactly one of `registeredVaultId` and `vaultUri` names the vault. */
         CreateRotationBindingRequest: {
             /**
              * Format: uuid
              * @description Lookout's ID for the client secret to start from.
              */
             clientSecretId: string;
-            vaultUri: components["schemas"]["VaultUri"];
+            registeredVaultId?: components["schemas"]["BindingVaultId"];
+            vaultUri?: components["schemas"]["VaultUri"];
             keyVaultSecretName: components["schemas"]["KeyVaultSecretName"];
             overrides?: components["schemas"]["BindingOverrides"];
             extraRecipients?: components["schemas"]["ExtraRecipients"];
@@ -4622,13 +4698,20 @@ export interface components {
              */
             clientSecretId: string;
         };
+        /** @description Exactly one of `registeredVaultId` and `vaultUri` names the vault. */
         UpdateRotationBindingRequest: {
-            vaultUri: components["schemas"]["VaultUri"];
+            registeredVaultId?: components["schemas"]["BindingVaultId"];
+            vaultUri?: components["schemas"]["VaultUri"];
             keyVaultSecretName: components["schemas"]["KeyVaultSecretName"];
             overrides?: components["schemas"]["BindingOverrides"];
             extraRecipients?: components["schemas"]["ExtraRecipients"];
             overwriteExisting?: components["schemas"]["OverwriteExisting"];
         };
+        /**
+         * Format: uuid
+         * @description A Registered vault shared with the Team that claims the app registration. Leave it out to send `vaultUri` instead.
+         */
+        BindingVaultId: string;
         /**
          * @description Confirms that a Key Vault secret that already exists, and that
          *     Lookout didn't write, may be overwritten by this binding's rotations.
@@ -7377,6 +7460,34 @@ export interface operations {
             409: components["responses"]["Conflict"];
             413: components["responses"]["PayloadTooLarge"];
             502: components["responses"]["KeyVaultFailed"];
+        };
+    };
+    listTeamKeyVaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                teamId: components["parameters"]["TeamId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Registered vaults shared with the Team. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamKeyVaultList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     testRegisteredVault: {

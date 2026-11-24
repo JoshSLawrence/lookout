@@ -76,12 +76,36 @@ ORDER BY b.registered_vault_id IS NOT NULL, b.state NOT IN ('failing', 'broken')
     lower(a.display_name), b.key_vault_secret_name, b.id
 LIMIT sqlc.arg(page_size);
 
--- name: ListRegisteredVaultConnectionChanges :many
--- When each of some Registered vaults' connections last changed, for those
--- whose has.
-SELECT id, connection_changed_at
+-- name: ListRegisteredVaultsByID :many
+-- What Teams see of some Registered vaults that their Rotation bindings are
+-- on: their names, and when their connections last changed, if they have.
+SELECT id, name, connection_changed_at
 FROM registered_vaults
-WHERE organization_id = @organization_id AND id = ANY (@ids::uuid[]) AND connection_changed_at IS NOT NULL;
+WHERE organization_id = @organization_id AND id = ANY (@ids::uuid[]);
+
+-- name: GetVaultForTeam :one
+-- A Registered vault, by its ID or else by its vault URI, and whether it's
+-- shared with the Team: with all Teams, or with this one as one of those
+-- selected.
+SELECT v.id, v.name, v.vault_uri,
+    (v.shared_with_all_teams OR EXISTS (
+        SELECT 1 FROM registered_vault_teams s
+        WHERE s.registered_vault_id = v.id AND s.organization_id = v.organization_id AND s.team_id = @team_id
+    ))::boolean AS shared
+FROM registered_vaults v
+WHERE v.organization_id = @organization_id
+  AND CASE WHEN sqlc.narg(id)::uuid IS NOT NULL THEN v.id = sqlc.narg(id)::uuid ELSE v.vault_uri = sqlc.narg(vault_uri)::text END;
+
+-- name: ListVaultsForTeam :many
+-- The Registered vaults shared with a Team (GetVaultForTeam), by name.
+SELECT v.id, v.name, v.vault_uri, v.shared_with_all_teams
+FROM registered_vaults v
+WHERE v.organization_id = @organization_id
+  AND (v.shared_with_all_teams OR EXISTS (
+        SELECT 1 FROM registered_vault_teams s
+        WHERE s.registered_vault_id = v.id AND s.organization_id = v.organization_id AND s.team_id = @team_id
+  ))
+ORDER BY lower(v.name), v.id;
 
 -- name: RegisteredVaultTaken :one
 -- Whether the Organization has a Registered vault with this vault URI, and

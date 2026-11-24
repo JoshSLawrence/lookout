@@ -11,6 +11,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -30,7 +31,7 @@ func (s *Server) CreateRotationBinding(ctx context.Context, req api.CreateRotati
 	}
 	b := req.Body
 	n := bindings.NewBinding{
-		Settings:       settingsFromJSON(b.VaultUri, b.KeyVaultSecretName, b.Overrides, b.ExtraRecipients, b.OverwriteExisting),
+		Settings:       settingsFromJSON(b.RegisteredVaultId, b.VaultUri, b.KeyVaultSecretName, b.Overrides, b.ExtraRecipients, b.OverwriteExisting),
 		ClientSecretID: b.ClientSecretId,
 	}
 	if b.AdoptCurrentValue != nil {
@@ -64,7 +65,7 @@ func (s *Server) UpdateRotationBinding(ctx context.Context, req api.UpdateRotati
 	}
 	b := req.Body
 	updated, err := s.Bindings.Update(ctx, m, req.AppRegistrationId, req.BindingId,
-		settingsFromJSON(b.VaultUri, b.KeyVaultSecretName, b.Overrides, b.ExtraRecipients, b.OverwriteExisting))
+		settingsFromJSON(b.RegisteredVaultId, b.VaultUri, b.KeyVaultSecretName, b.Overrides, b.ExtraRecipients, b.OverwriteExisting))
 	if v, ok := errors.AsType[rotationpolicy.Violations](err); ok {
 		return api.UpdateRotationBinding422JSONResponse{ValidationFailedJSONResponse: validationFailed("invalid_rotation_binding", v)}, nil
 	}
@@ -173,8 +174,8 @@ func (s *Server) SetAppRegistrationDefault(ctx context.Context, req api.SetAppRe
 	return api.SetAppRegistrationDefault200JSONResponse(appDefaultJSON(d)), nil
 }
 
-func settingsFromJSON(vault, name string, o *api.BindingOverrides, recipients *api.ExtraRecipients, overwrite *bool) bindings.Settings {
-	s := bindings.Settings{VaultURI: vault, KeyVaultSecretName: name, Overrides: overridesFromJSON(o)}
+func settingsFromJSON(registeredVault *uuid.UUID, vault *string, name string, o *api.BindingOverrides, recipients *api.ExtraRecipients, overwrite *bool) bindings.Settings {
+	s := bindings.Settings{RegisteredVaultID: registeredVault, VaultURI: vault, KeyVaultSecretName: name, Overrides: overridesFromJSON(o)}
 	if recipients != nil {
 		s.ExtraRecipients = *recipients
 	}
@@ -269,6 +270,9 @@ func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note
 	if out.BlockedExtraRecipients == nil {
 		out.BlockedExtraRecipients = []string{}
 	}
+	if v := b.RegisteredVault; v != nil {
+		out.RegisteredVault = &api.BindingRegisteredVault{Id: v.ID, Name: v.Name}
+	}
 	if !b.VaultVerified() {
 		w := unverifiedWarning
 		if b.VaultVerifiedAt != nil {
@@ -346,10 +350,22 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 			"another app registration (application ID " + inUse.AppID + "), which Lookout rotates into it. Binding it here would overwrite " +
 			"that app's credential: choose another Key Vault secret name."}, nil
 	}
+	if no, ok := errors.AsType[*bindings.VaultNotAvailableError](err); ok {
+		// One answer for every vault the Team can't bind to, so it tells
+		// nothing of those it can't see.
+		return apiError{status: http.StatusForbidden, code: "vault_not_available",
+			message: no.Team + " can't bind to this vault. Ask an Organization admin."}, nil
+	}
 	if wm, ok := errors.AsType[*bindings.WriteModeError](err); ok {
 		return apiError{status: http.StatusConflict, code: "no_write_access", message: bindings.WriteModeAdvice(wm.Mode)}, nil
 	}
 	switch {
+	case errors.Is(err, bindings.ErrVaultNotAllowed):
+		return apiError{status: http.StatusBadRequest, code: "invalid_vault_uri", message: "Lookout no longer allows this vault's URI. " +
+			"Ask whoever runs Lookout to check " + config.EnvKeyVaultSuffixes + ", or choose another vault."}, nil
+	case errors.Is(err, bindings.ErrInvalidVault):
+		return apiError{status: http.StatusBadRequest, code: "invalid_vault",
+			message: "Name the vault once: send registeredVaultId for a Registered vault, or vaultUri for another, and not both."}, nil
 	case errors.Is(err, bindings.ErrInvalidVaultURI):
 		return invalidVaultURI(err), nil
 	case errors.Is(err, bindings.ErrInvalidSecretName):
@@ -386,6 +402,7 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 		{bindings.ErrNotBroken, http.StatusConflict, "binding_not_broken", "This Rotation binding isn't broken: its current client secret is still in Entra, so there's nothing to repair. Reload the app registration."},
 		{bindings.ErrBindingBusy, http.StatusConflict, "rotation_in_progress", "Lookout is rotating this Rotation binding's client secret, or cleaning up its superseded ones, right now. Try again in a minute."},
 		{bindings.ErrBindingChanged, http.StatusConflict, "binding_changed", "Someone changed this Rotation binding's vault or Key Vault secret name while you were editing it. Reload it, check it, and save again."},
+		{bindings.ErrVaultChanged, http.StatusConflict, "binding_changed", "How Lookout reaches this vault changed while Lookout was checking it, so nothing was saved. Check the vault, and save again."},
 	} {
 		if errors.Is(err, k.err) {
 			return apiError{status: k.status, code: k.code, message: k.message}, nil

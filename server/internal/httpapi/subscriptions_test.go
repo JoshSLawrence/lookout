@@ -390,7 +390,7 @@ func TestSubscriptionsDeduplicate(t *testing.T) {
 	// the Subscriptions that stopped: drop it from them.
 	b := decode[api.RotationBinding](t, res)
 	wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, b.Id), api.UpdateRotationBindingRequest{
-		VaultUri: b.VaultUri, KeyVaultSecretName: b.KeyVaultSecretName, ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
+		VaultUri: new(b.VaultUri), KeyVaultSecretName: b.KeyVaultSecretName, ExtraRecipients: &api.ExtraRecipients{"oncall@contoso.example"},
 	}), http.StatusOK)
 	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil), http.StatusAccepted)
 	sent = len(h.mail.Sent())

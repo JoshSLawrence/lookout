@@ -32,12 +32,14 @@ WHERE m.binding_id = ANY (@binding_ids::uuid[])
 ORDER BY m.binding_id, m.role, m.added_at DESC, m.key_id;
 
 -- name: InsertBinding :one
+-- registered_vault_id is the Registered vault with this vault_uri, or NULL
+-- for an unregistered vault.
 INSERT INTO rotation_bindings (
-    organization_id, app_registration_id, vault_uri, key_vault_secret_name,
+    organization_id, app_registration_id, vault_uri, registered_vault_id, key_vault_secret_name,
     lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days,
     extra_recipients, rotation_requested_at, created_by
 ) VALUES (
-    @organization_id, @app_registration_id, @vault_uri, @key_vault_secret_name,
+    @organization_id, @app_registration_id, @vault_uri, sqlc.narg(registered_vault_id)::uuid, @key_vault_secret_name,
     sqlc.narg(lifetime_days)::integer, sqlc.narg(rotation_threshold_days)::integer,
     sqlc.narg(heads_up_offset_days)::integer, sqlc.narg(deletion_warning_offset_days)::integer,
     @extra_recipients::text[], CASE WHEN @request_rotation::boolean THEN now() END, @created_by
@@ -45,10 +47,12 @@ INSERT INTO rotation_bindings (
 RETURNING *;
 
 -- name: UpdateBinding :one
+-- A move, to another vault or Key Vault secret name, requests a rotation.
+-- registered_vault_id is the Registered vault with this vault_uri, or NULL
+-- for an unregistered vault.
 UPDATE rotation_bindings SET
     vault_uri = @vault_uri,
-    -- A Registered vault's URI never changes: another URI is another vault.
-    registered_vault_id = CASE WHEN vault_uri = @vault_uri THEN registered_vault_id END,
+    registered_vault_id = sqlc.narg(registered_vault_id)::uuid,
     key_vault_secret_name = @key_vault_secret_name,
     lifetime_days = sqlc.narg(lifetime_days)::integer,
     rotation_threshold_days = sqlc.narg(rotation_threshold_days)::integer,

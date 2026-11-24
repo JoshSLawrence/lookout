@@ -199,6 +199,7 @@ var isolationEndpoints = []isolationEndpoint{
 			}
 		},
 	},
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", nil),
 	orgScoped(http.MethodPatch, "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", func(*orgFixture) any {
 		return api.UpdateRegisteredVaultRequest{Version: 1, Name: new("Hijacked"), Sharing: &api.SetRegisteredVaultSharing{AllTeams: true}}
@@ -275,7 +276,7 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", nil),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", func(to *orgFixture) any {
 		return api.CreateRotationBindingRequest{
-			ClientSecretId: to.clientSecretID, VaultUri: "https://attacker-vault.vault.azure.net/", KeyVaultSecretName: "hijacked",
+			ClientSecretId: to.clientSecretID, VaultUri: new("https://attacker-vault.vault.azure.net/"), KeyVaultSecretName: "hijacked",
 			AdoptCurrentValue: new(true),
 		}
 	}).with(func(from, to *orgFixture) []attack {
@@ -285,21 +286,34 @@ var isolationEndpoints = []isolationEndpoint{
 			{
 				path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings",
 				body: api.CreateRotationBindingRequest{
-					ClientSecretId: to.clientSecretID, VaultUri: "https://attacker-vault.vault.azure.net/", KeyVaultSecretName: "hijacked",
+					ClientSecretId: to.clientSecretID, VaultUri: new("https://attacker-vault.vault.azure.net/"), KeyVaultSecretName: "hijacked",
 					AdoptCurrentValue: new(true),
 				},
 				want: []int{http.StatusNotFound, http.StatusForbidden},
 			},
+			// Nor its Registered vault.
+			{
+				path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings",
+				body: api.CreateRotationBindingRequest{
+					ClientSecretId: from.clientSecretID, RegisteredVaultId: &to.vaultID, KeyVaultSecretName: "hijacked", AdoptCurrentValue: new(true),
+				},
+				want: []int{http.StatusForbidden},
+			},
 		}
 	}),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", func(*orgFixture) any {
-		return api.UpdateRotationBindingRequest{VaultUri: "https://attacker-vault.vault.azure.net/", KeyVaultSecretName: "hijacked"}
+		return api.UpdateRotationBindingRequest{VaultUri: new("https://attacker-vault.vault.azure.net/"), KeyVaultSecretName: "hijacked"}
 	}).with(func(from, to *orgFixture) []attack {
 		// Nor does it reach another Organization's binding.
 		return []attack{{
 			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings/" + to.bindingID.String(),
-			body: api.UpdateRotationBindingRequest{VaultUri: "https://attacker-vault.vault.azure.net/", KeyVaultSecretName: "hijacked"},
+			body: api.UpdateRotationBindingRequest{VaultUri: new("https://attacker-vault.vault.azure.net/"), KeyVaultSecretName: "hijacked"},
 			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}, {
+			// Nor does your own move to its Registered vault.
+			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings/" + from.bindingID.String(),
+			body: api.UpdateRotationBindingRequest{RegisteredVaultId: &to.vaultID, KeyVaultSecretName: from.keyVaultSecretID},
+			want: []int{http.StatusForbidden},
 		}}
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate", nil).with(func(from, to *orgFixture) []attack {
@@ -921,7 +935,7 @@ func TestOrganizationIsolation(t *testing.T) {
 		f.vaultURI = "https://" + f.slug + "-isolated.vault.azure.net/"
 		f.keyVaultSecretID = f.slug + "-isolated-client-secret"
 		res := h.call(f.admin, http.MethodPost, claimPath+app.Id.String()+"/bindings", api.CreateRotationBindingRequest{
-			ClientSecretId: f.clientSecretID, VaultUri: f.vaultURI, KeyVaultSecretName: f.keyVaultSecretID,
+			ClientSecretId: f.clientSecretID, VaultUri: new(f.vaultURI), KeyVaultSecretName: f.keyVaultSecretID,
 			Note: new(f.noteText()),
 		})
 		wantStatus(t, res, http.StatusCreated)

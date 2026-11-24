@@ -15,7 +15,10 @@ import (
 
 // The Registered vault handlers. Only Organization admins reach them
 // (authorize), and package keyvaults checks so again: they may name a
-// vault's connection.
+// vault's connection. The exception is ListTeamKeyVaults, which names none.
+
+const noTeamKeyVaults = "Only this Team's members and Organization admins can see the Key Vaults shared with it. " +
+	"Ask one of its Team owners to add you to the Team."
 
 const keyVaultNotFound = "This Organization has no Registered vault with this ID. Reload the list of Key Vaults."
 
@@ -123,6 +126,26 @@ func (s *Server) TestRegisteredVault(ctx context.Context, req api.TestRegistered
 		return keyVaultFailure(err)
 	}
 	return api.TestRegisteredVault200JSONResponse(vaultTestJSON(res)), nil
+}
+
+// ListTeamKeyVaults implements GET /api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults.
+func (s *Server) ListTeamKeyVaults(ctx context.Context, req api.ListTeamKeyVaultsRequestObject) (api.ListTeamKeyVaultsResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	vaults, err := s.KeyVaults.SharedWith(ctx, m, req.TeamId)
+	if errors.Is(err, tenancy.ErrTeamMemberRequired) {
+		return apiError{status: http.StatusForbidden, code: "team_member_required", message: noTeamKeyVaults}, nil
+	}
+	if err != nil {
+		return failure(err, teamNotFound)
+	}
+	out := api.TeamKeyVaultList{Vaults: make([]api.TeamKeyVault, len(vaults))}
+	for i, v := range vaults {
+		out.Vaults[i] = api.TeamKeyVault{Id: v.ID, Name: v.Name, VaultUri: v.VaultURI, AllTeams: v.AllTeams}
+	}
+	return api.ListTeamKeyVaults200JSONResponse(out), nil
 }
 
 func sharingFromJSON(sh api.SetRegisteredVaultSharing) keyvaults.Sharing {
@@ -243,3 +266,4 @@ func (e apiError) VisitGetRegisteredVaultResponse(w http.ResponseWriter) error  
 func (e apiError) VisitUpdateRegisteredVaultResponse(w http.ResponseWriter) error { return e.visit(w) }
 func (e apiError) VisitRemoveRegisteredVaultResponse(w http.ResponseWriter) error { return e.visit(w) }
 func (e apiError) VisitTestRegisteredVaultResponse(w http.ResponseWriter) error   { return e.visit(w) }
+func (e apiError) VisitListTeamKeyVaultsResponse(w http.ResponseWriter) error     { return e.visit(w) }

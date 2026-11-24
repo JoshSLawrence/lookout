@@ -1535,6 +1535,16 @@ type BindingOverrides struct {
 	RotationThresholdDays *int `json:"rotationThresholdDays,omitempty"`
 }
 
+// BindingRegisteredVault The Registered vault a Rotation binding writes to. It says nothing of its connection.
+type BindingRegisteredVault struct {
+	Id openapi_types.UUID `json:"id"`
+
+	// Name What Lookout calls the Registered vault.
+	//
+	// Example: Payments production
+	Name RegisteredVaultName `json:"name"`
+}
+
 // BindingState `active`: Lookout rotates it on schedule. `failing`: rotation has
 // failed repeatedly, or failed with the current client secret close to
 // expiry; Lookout keeps trying, and `lastError` says what to fix.
@@ -1546,6 +1556,9 @@ type BindingOverrides struct {
 // registration is restored within 30 days. When several apply, the
 // first of paused, broken and failing wins.
 type BindingState string
+
+// BindingVaultId A Registered vault shared with the Team that claims the app registration. Leave it out to send `vaultUri` instead.
+type BindingVaultId = openapi_types.UUID
 
 // Certificate defines model for Certificate.
 type Certificate struct {
@@ -1851,7 +1864,7 @@ type CreateOrganizationRequest struct {
 	Slug OrganizationSlug `json:"slug"`
 }
 
-// CreateRotationBindingRequest defines model for CreateRotationBindingRequest.
+// CreateRotationBindingRequest Exactly one of `registeredVaultId` and `vaultUri` names the vault.
 type CreateRotationBindingRequest struct {
 	// AdoptCurrentValue The vault already holds the selected client secret's value: adopt
 	// it as current, and write nothing. Otherwise Lookout rotates at
@@ -1885,13 +1898,16 @@ type CreateRotationBindingRequest struct {
 	// `key_vault_secret_exists`.
 	OverwriteExisting *OverwriteExisting `json:"overwriteExisting,omitempty"`
 
+	// RegisteredVaultId A Registered vault shared with the Team that claims the app registration. Leave it out to send `vaultUri` instead.
+	RegisteredVaultId *BindingVaultId `json:"registeredVaultId,omitempty"`
+
 	// VaultUri A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
 	// a DNS suffix the deployment allows for sovereign clouds. Lookout
 	// stores it lowercase, with a trailing slash.
 	//
 	//
 	// Example: https://contoso-prod.vault.azure.net/
-	VaultUri VaultUri `json:"vaultUri"`
+	VaultUri *VaultUri `json:"vaultUri,omitempty"`
 }
 
 // CreateTeamRequest defines model for CreateTeamRequest.
@@ -3137,6 +3153,9 @@ type RotationBinding struct {
 	// PausedAt When it was paused because its app registration was deleted in Entra, while it's paused.
 	PausedAt *time.Time `json:"pausedAt"`
 
+	// RegisteredVault The Registered vault it writes to. Null for an unregistered vault.
+	RegisteredVault *BindingRegisteredVault `json:"registeredVault"`
+
 	// RotationQueued Whether a rotation was asked for, on creation or forced, and hasn't succeeded yet.
 	RotationQueued bool `json:"rotationQueued"`
 
@@ -3783,6 +3802,24 @@ type TeamExtraAddressAdded struct {
 	NoticeSent bool `json:"noticeSent"`
 }
 
+// TeamKeyVault A Registered vault shared with a Team, as the Team sees it.
+type TeamKeyVault struct {
+	// AllTeams Whether it's shared with All Teams, rather than with this one as one of Selected Teams.
+	AllTeams bool               `json:"allTeams"`
+	Id       openapi_types.UUID `json:"id"`
+
+	// Name What Lookout calls the Registered vault.
+	//
+	// Example: Payments production
+	Name     RegisteredVaultName `json:"name"`
+	VaultUri string              `json:"vaultUri"`
+}
+
+// TeamKeyVaultList defines model for TeamKeyVaultList.
+type TeamKeyVaultList struct {
+	Vaults []TeamKeyVault `json:"vaults"`
+}
+
 // TeamList defines model for TeamList.
 type TeamList struct {
 	Teams []Team `json:"teams"`
@@ -3874,7 +3911,7 @@ type UpdateRegisteredVaultRequest struct {
 	Version int `json:"version"`
 }
 
-// UpdateRotationBindingRequest defines model for UpdateRotationBindingRequest.
+// UpdateRotationBindingRequest Exactly one of `registeredVaultId` and `vaultUri` names the vault.
 type UpdateRotationBindingRequest struct {
 	// ExtraRecipients Extra addresses that hear about the binding's events, besides the claiming Team's members.
 	ExtraRecipients *ExtraRecipients `json:"extraRecipients,omitempty"`
@@ -3897,13 +3934,16 @@ type UpdateRotationBindingRequest struct {
 	// `key_vault_secret_exists`.
 	OverwriteExisting *OverwriteExisting `json:"overwriteExisting,omitempty"`
 
+	// RegisteredVaultId A Registered vault shared with the Team that claims the app registration. Leave it out to send `vaultUri` instead.
+	RegisteredVaultId *BindingVaultId `json:"registeredVaultId,omitempty"`
+
 	// VaultUri A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
 	// a DNS suffix the deployment allows for sovereign clouds. Lookout
 	// stores it lowercase, with a trailing slash.
 	//
 	//
 	// Example: https://contoso-prod.vault.azure.net/
-	VaultUri VaultUri `json:"vaultUri"`
+	VaultUri *VaultUri `json:"vaultUri,omitempty"`
 }
 
 // ValidationError defines model for ValidationError.
@@ -4954,6 +4994,9 @@ type ServerInterface interface {
 	// SetMyTeamEmail Choose which of a Team's email you get
 	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me)
 	SetMyTeamEmail(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
+	// ListTeamKeyVaults List the Registered vaults shared with a Team
+	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults)
+	ListTeamKeyVaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
 	// ListTeamMembers List a Team's members
 	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members)
 	ListTeamMembers(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
@@ -9342,6 +9385,41 @@ func (siw *ServerInterfaceWrapper) SetMyTeamEmail(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// ListTeamKeyVaults operation middleware
+func (siw *ServerInterfaceWrapper) ListTeamKeyVaults(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId TeamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListTeamKeyVaults(w, r, orgSlug, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListTeamMembers operation middleware
 func (siw *ServerInterfaceWrapper) ListTeamMembers(w http.ResponseWriter, r *http.Request) {
 
@@ -9923,6 +10001,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", wrapper.RemoveRegisteredVault)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", wrapper.GetRegisteredVault)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", wrapper.UpdateRegisteredVault)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", wrapper.ListTeamKeyVaults)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test", wrapper.TestRegisteredVault)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations", wrapper.ListAppRegistrations)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registration-summary", wrapper.GetAppRegistrationSummary)
@@ -19216,6 +19295,85 @@ func (response SetMyTeamEmail413JSONResponse) VisitSetMyTeamEmailResponse(w http
 	return err
 }
 
+type ListTeamKeyVaultsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	TeamId  TeamId  `json:"teamId"`
+}
+
+type ListTeamKeyVaultsResponseObject interface {
+	VisitListTeamKeyVaultsResponse(w http.ResponseWriter) error
+}
+
+type ListTeamKeyVaults200JSONResponse TeamKeyVaultList
+
+func (response ListTeamKeyVaults200JSONResponse) VisitListTeamKeyVaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamKeyVaults400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListTeamKeyVaults400JSONResponse) VisitListTeamKeyVaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamKeyVaults401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListTeamKeyVaults401JSONResponse) VisitListTeamKeyVaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamKeyVaults403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListTeamKeyVaults403JSONResponse) VisitListTeamKeyVaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamKeyVaults404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListTeamKeyVaults404JSONResponse) VisitListTeamKeyVaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListTeamMembersRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 	TeamId  TeamId  `json:"teamId"`
@@ -20668,6 +20826,9 @@ type StrictServerInterface interface {
 	// SetMyTeamEmail Choose which of a Team's email you get
 	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me)
 	SetMyTeamEmail(ctx context.Context, request SetMyTeamEmailRequestObject) (SetMyTeamEmailResponseObject, error)
+	// ListTeamKeyVaults List the Registered vaults shared with a Team
+	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults)
+	ListTeamKeyVaults(ctx context.Context, request ListTeamKeyVaultsRequestObject) (ListTeamKeyVaultsResponseObject, error)
 	// ListTeamMembers List a Team's members
 	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/members)
 	ListTeamMembers(ctx context.Context, request ListTeamMembersRequestObject) (ListTeamMembersResponseObject, error)
@@ -23790,6 +23951,33 @@ func (sh *strictHandler) SetMyTeamEmail(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetMyTeamEmailResponseObject); ok {
 		if err := validResponse.VisitSetMyTeamEmailResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListTeamKeyVaults operation middleware
+func (sh *strictHandler) ListTeamKeyVaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId) {
+	var request ListTeamKeyVaultsRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TeamId = teamId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListTeamKeyVaults(ctx, request.(ListTeamKeyVaultsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTeamKeyVaults")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListTeamKeyVaultsResponseObject); ok {
+		if err := validResponse.VisitListTeamKeyVaultsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

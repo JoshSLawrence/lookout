@@ -234,7 +234,7 @@ func TestLiveRotation(t *testing.T) {
 
 	// Bind it, with a real Key Vault pre-check, and rotate.
 	res := h.call(avery, http.MethodPost, "/api/v1/orgs/live/app-registrations/"+app.Id.String()+"/bindings", api.CreateRotationBindingRequest{
-		ClientSecretId: old.Id, VaultUri: vaultURI.String(), KeyVaultSecretName: name,
+		ClientSecretId: old.Id, VaultUri: new(vaultURI.String()), KeyVaultSecretName: name,
 	})
 	wantStatus(t, res, http.StatusCreated)
 	binding := decode[api.RotationBinding](t, res)

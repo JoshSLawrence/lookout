@@ -215,7 +215,7 @@ func (e *KeyVaultError) AdviceFor(registeredVault string) string {
 	case KeyVaultForbidden:
 		return "Grant Lookout's Entra connection Key Vault Secrets Officer on this vault (scoped to the vault only), or, if the vault uses access policies, an access policy that grants it Get, List and Set secret permissions, then try again."
 	case KeyVaultWrongTenant:
-		return "This vault is not in the app registration's Entra tenant, so it doesn't accept the Entra connection's token. Lookout reaches a vault through the Entra connection of the app registration's own Entra tenant: use a vault in that tenant."
+		return "This vault is not in the app registration's Entra tenant, so it doesn't accept the Entra connection's token. Lookout reaches an unregistered vault through the Entra connection of the app registration's own Entra tenant: use a vault in that tenant, or a Registered vault. Ask an Organization admin to register it with a connection from the vault's own Entra tenant."
 	case KeyVaultConnection:
 		advice := "Key Vault rejected the Entra connection's token."
 		if e.Connection != "" && e.Connection != ProblemFailed {

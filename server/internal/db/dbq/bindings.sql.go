@@ -495,14 +495,14 @@ func (q *Queries) GetEntraTenantPolicy(ctx context.Context, arg GetEntraTenantPo
 
 const insertBinding = `-- name: InsertBinding :one
 INSERT INTO rotation_bindings (
-    organization_id, app_registration_id, vault_uri, key_vault_secret_name,
+    organization_id, app_registration_id, vault_uri, registered_vault_id, key_vault_secret_name,
     lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days,
     extra_recipients, rotation_requested_at, created_by
 ) VALUES (
-    $1, $2, $3, $4,
-    $5::integer, $6::integer,
-    $7::integer, $8::integer,
-    $9::text[], CASE WHEN $10::boolean THEN now() END, $11
+    $1, $2, $3, $4::uuid, $5,
+    $6::integer, $7::integer,
+    $8::integer, $9::integer,
+    $10::text[], CASE WHEN $11::boolean THEN now() END, $12
 )
 RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id
 `
@@ -511,6 +511,7 @@ type InsertBindingParams struct {
 	OrganizationID            uuid.UUID
 	AppRegistrationID         uuid.UUID
 	VaultUri                  string
+	RegisteredVaultID         *uuid.UUID
 	KeyVaultSecretName        string
 	LifetimeDays              *int32
 	RotationThresholdDays     *int32
@@ -521,11 +522,14 @@ type InsertBindingParams struct {
 	CreatedBy                 *uuid.UUID
 }
 
+// registered_vault_id is the Registered vault with this vault_uri, or NULL
+// for an unregistered vault.
 func (q *Queries) InsertBinding(ctx context.Context, arg InsertBindingParams) (RotationBinding, error) {
 	row := q.db.QueryRow(ctx, insertBinding,
 		arg.OrganizationID,
 		arg.AppRegistrationID,
 		arg.VaultUri,
+		arg.RegisteredVaultID,
 		arg.KeyVaultSecretName,
 		arg.LifetimeDays,
 		arg.RotationThresholdDays,
@@ -1723,24 +1727,24 @@ func (q *Queries) TrackSupersededClientSecret(ctx context.Context, arg TrackSupe
 const updateBinding = `-- name: UpdateBinding :one
 UPDATE rotation_bindings SET
     vault_uri = $1,
-    -- A Registered vault's URI never changes: another URI is another vault.
-    registered_vault_id = CASE WHEN vault_uri = $1 THEN registered_vault_id END,
-    key_vault_secret_name = $2,
-    lifetime_days = $3::integer,
-    rotation_threshold_days = $4::integer,
-    heads_up_offset_days = $5::integer,
-    deletion_warning_offset_days = $6::integer,
-    extra_recipients = $7::text[],
-    rotation_requested_at = CASE WHEN $8::boolean THEN now() ELSE rotation_requested_at END,
+    registered_vault_id = $2::uuid,
+    key_vault_secret_name = $3,
+    lifetime_days = $4::integer,
+    rotation_threshold_days = $5::integer,
+    heads_up_offset_days = $6::integer,
+    deletion_warning_offset_days = $7::integer,
+    extra_recipients = $8::text[],
+    rotation_requested_at = CASE WHEN $9::boolean THEN now() ELSE rotation_requested_at END,
     -- A new vault or name hasn't been written to yet.
-    vault_verified_at = CASE WHEN $8::boolean THEN NULL ELSE vault_verified_at END,
+    vault_verified_at = CASE WHEN $9::boolean THEN NULL ELSE vault_verified_at END,
     updated_at = now()
-WHERE id = $9
+WHERE id = $10
 RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id
 `
 
 type UpdateBindingParams struct {
 	VaultUri                  string
+	RegisteredVaultID         *uuid.UUID
 	KeyVaultSecretName        string
 	LifetimeDays              *int32
 	RotationThresholdDays     *int32
@@ -1751,9 +1755,13 @@ type UpdateBindingParams struct {
 	ID                        uuid.UUID
 }
 
+// A move, to another vault or Key Vault secret name, requests a rotation.
+// registered_vault_id is the Registered vault with this vault_uri, or NULL
+// for an unregistered vault.
 func (q *Queries) UpdateBinding(ctx context.Context, arg UpdateBindingParams) (RotationBinding, error) {
 	row := q.db.QueryRow(ctx, updateBinding,
 		arg.VaultUri,
+		arg.RegisteredVaultID,
 		arg.KeyVaultSecretName,
 		arg.LifetimeDays,
 		arg.RotationThresholdDays,

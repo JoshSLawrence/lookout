@@ -1,7 +1,8 @@
 // Package keyvaults manages Registered vaults (GLOSSARY.md, ADR-0013): the
 // Key Vaults an Organization admin registers, each with the connection
 // Lookout reaches it with and the Teams it's shared with. Only Organization
-// admins may use any of it, as only they may see a vault's connection.
+// admins may use any of it, as only they may see a vault's connection, but
+// SharedWith, which Teams choose their Rotation bindings' vaults from.
 //
 // Package vaultcreds decides which connection a Rotation binding's vault is
 // reached with, and package bindings says which Teams may bind to one.
@@ -249,6 +250,46 @@ func (s *Service) Get(ctx context.Context, m tenancy.Membership, id uuid.UUID) (
 		}
 		if len(out.BindingsAtURI) > 0 {
 			out.Total = out.BindingsAtURI[0].Total
+		}
+		return nil
+	})
+	return out, err
+}
+
+// SharedVault is a Registered vault as a Team it's shared with sees it. It
+// never says which connection reaches it, or who else it's shared with.
+type SharedVault struct {
+	ID       uuid.UUID
+	Name     string
+	VaultURI string
+	// AllTeams means it's shared with every Team.
+	AllTeams bool
+}
+
+// SharedWith returns the Registered vaults shared with one of the
+// Organization's Teams, by name. Its Team members and Organization admins
+// may list them: anyone else gets tenancy.ErrTeamMemberRequired, or
+// tenancy.ErrTeamNotFound if the Organization has no such Team.
+func (s *Service) SharedWith(ctx context.Context, m tenancy.Membership, teamID uuid.UUID) ([]SharedVault, error) {
+	var out []SharedVault
+	err := s.inSnapshot(ctx, func(q *dbq.Queries) error {
+		team, err := q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: teamID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return tenancy.ErrTeamNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read the Team: %w", err)
+		}
+		if team.MyRole == nil && !m.IsAdmin() {
+			return tenancy.ErrTeamMemberRequired
+		}
+		rows, err := q.ListVaultsForTeam(ctx, dbq.ListVaultsForTeamParams{OrganizationID: m.OrgID, TeamID: teamID})
+		if err != nil {
+			return fmt.Errorf("list the Registered vaults shared with the Team: %w", err)
+		}
+		out = make([]SharedVault, len(rows))
+		for i, r := range rows {
+			out[i] = SharedVault{ID: r.ID, Name: r.Name, VaultURI: r.VaultUri, AllTeams: r.SharedWithAllTeams}
 		}
 		return nil
 	})

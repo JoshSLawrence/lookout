@@ -107,14 +107,12 @@ func (o *bindingsOrg) updateVaultAt(id uuid.UUID, req api.UpdateRegisteredVaultR
 }
 
 // onVault is a binding of hr-portal, adopted so that it isn't due, on the
-// Registered vault.
+// Registered vault, which must be shared with Payments.
 func (o *bindingsOrg) onVault(v api.RegisteredVault) api.RotationBinding {
 	o.h.t.Helper()
-	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true), VaultUri: v.VaultUri})
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true), RegisteredVaultId: &v.Id})
 	wantStatus(o.h.t, res, http.StatusCreated)
-	b := decode[api.RotationBinding](o.h.t, res)
-	o.h.exec(`UPDATE rotation_bindings SET registered_vault_id = $2 WHERE id = $1`, b.Id, v.Id)
-	return b
+	return decode[api.RotationBinding](o.h.t, res)
 }
 
 func TestRegisterVault(t *testing.T) {
@@ -722,25 +720,29 @@ func TestRenameRegisteredVault(t *testing.T) {
 func TestRemoveRegisteredVault(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h
+	res := o.createBinding(o.blake, o.build, *o.build.ClientSecrets[0].DisplayName, api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	build := decode[api.RotationBinding](t, res)
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
 	remove := func(confirm string) *response {
 		return h.call(o.avery, http.MethodDelete, keyVaultPath(v.Id)+"?confirm="+url.QueryEscape(confirm), nil)
 	}
 	b := o.onVault(v)
-	wantStatus(t, o.createBinding(o.blake, o.build, *o.build.ClientSecrets[0].DisplayName, api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)}), http.StatusCreated)
 
 	wantError(t, remove("payments production"), http.StatusBadRequest, "confirmation_mismatch")
-	res := remove(v.Name)
+	res = remove(v.Name)
 	wantError(t, res, http.StatusConflict, "key_vault_in_use")
 	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "1 Rotation binding writes to this vault, the Payments Team's") {
 		t.Errorf("message = %q", msg)
 	}
-	h.exec(`UPDATE rotation_bindings SET registered_vault_id = $1`, v.Id)
+	wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(o.build.Id, build.Id),
+		api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id, KeyVaultSecretName: build.KeyVaultSecretName}), http.StatusOK)
+	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Sharing: new(selectedTeams(o.payments.Id, o.ops.Id))}), http.StatusOK)
 	wantStatus(t, h.claim(o.avery, o.fabrOrders.Id, o.ops.Id), http.StatusOK)
 	orders := o.detail(o.fabrOrders.Id).AppRegistration
-	res = o.createBinding(o.avery, orders, *orders.ClientSecrets[0].DisplayName, api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
-	wantStatus(t, res, http.StatusCreated)
-	h.exec(`UPDATE rotation_bindings SET registered_vault_id = $1`, v.Id)
+	wantStatus(t, o.createBinding(o.avery, orders, *orders.ClientSecrets[0].DisplayName, api.CreateRotationBindingRequest{
+		AdoptCurrentValue: new(true), RegisteredVaultId: &v.Id,
+	}), http.StatusCreated)
 	res = remove(v.Name)
 	wantError(t, res, http.StatusConflict, "key_vault_in_use")
 	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "3 Rotation bindings write to this vault: Payments 2, Operations 1.") {
@@ -960,6 +962,7 @@ func TestVaultCheckTimesOut(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams())
+	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Sharing: new(selectedTeams(o.payments.Id))}), http.StatusOK)
 	h.keyVaults.CheckTimeout, h.bindings.CheckTimeout = 50*time.Millisecond, 50*time.Millisecond
 	h.hooks.beforeCheck = func(ctx context.Context) { <-ctx.Done() }
 	res := h.call(o.avery, http.MethodPost, keyVaultsPath, api.RegisterKeyVaultRequest{
@@ -971,8 +974,12 @@ func TestVaultCheckTimesOut(t *testing.T) {
 	if got := decode[api.RegisteredVaultTest](t, res); got.Ok || *got.Problem != api.RegisteredVaultProblemUnreachable {
 		t.Errorf("tested %+v", got)
 	}
-	// As a binding's pre-check does.
-	wantError(t, o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{}), http.StatusBadGateway, "key_vault_unreachable")
+	// As a binding's pre-check does, of an unregistered vault or a
+	// Registered one.
+	wantError(t, o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{VaultUri: new("https://contoso-other.vault.azure.net/")}),
+		http.StatusBadGateway, "key_vault_unreachable")
+	wantError(t, o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{RegisteredVaultId: &v.Id}),
+		http.StatusBadGateway, "key_vault_unreachable")
 }
 
 // TestRegisteredVaultVersion covers a change made from a stale copy of the
@@ -1206,26 +1213,30 @@ func TestRemoveRegisteredVaultRechecksAdmin(t *testing.T) {
 func TestRegisteredVaultDetail(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h
-	v := o.paymentsVault(selectedTeams(o.ops.Id))
-	empty := o.vaultDetail(v.Id)
+	// It's registered once a binding already writes there.
+	res := o.createBinding(o.blake, o.build, *o.build.ClientSecrets[0].DisplayName, api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	unregistered := decode[api.RotationBinding](t, res)
+	v := o.paymentsVault(selectedTeams(o.payments.Id, o.ops.Id))
+	empty := o.vaultDetail(o.registerVault("Empty", "https://contoso-empty.vault.azure.net/", o.contoso))
 	if empty.BindingsTotal != 0 || len(empty.Bindings) != 0 || len(empty.TeamBindings) != 0 || empty.Vault.LastWrittenAt != nil {
 		t.Errorf("with no bindings: %+v", empty)
 	}
 	b := o.onVault(v)
-	res := o.createBinding(o.blake, o.build, *o.build.ClientSecrets[0].DisplayName, api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
-	wantStatus(t, res, http.StatusCreated)
-	unregistered := decode[api.RotationBinding](t, res)
 	wantStatus(t, h.claim(o.avery, o.fabrOrders.Id, o.ops.Id), http.StatusOK)
 	orders := o.detail(o.fabrOrders.Id).AppRegistration
-	res = o.createBinding(o.avery, orders, *orders.ClientSecrets[0].DisplayName, api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	res = o.createBinding(o.avery, orders, *orders.ClientSecrets[0].DisplayName, api.CreateRotationBindingRequest{VaultUri: new("https://contoso-old.vault.azure.net/")})
 	wantStatus(t, res, http.StatusCreated)
 	failing := decode[api.RotationBinding](t, res)
 	// It wrote to its vault before it was moved to this one, not since.
-	h.exec(`UPDATE rotation_bindings SET registered_vault_id = $2, failing_since = now(), last_rotated_at = now() WHERE id = $1`, failing.Id, v.Id)
+	o.mustRotate()
+	wantStatus(t, h.call(o.avery, http.MethodPut, bindingPath(orders.Id, failing.Id),
+		api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id, KeyVaultSecretName: failing.KeyVaultSecretName}), http.StatusOK)
+	h.exec(`UPDATE rotation_bindings SET failing_since = now() WHERE id = $1`, failing.Id)
 	// A binding on another vault isn't there.
 	wantStatus(t, h.claim(o.avery, o.payroll.Id, o.ops.Id), http.StatusOK)
 	wantStatus(t, o.createBinding(o.avery, o.payroll, *o.payroll.ClientSecrets[0].DisplayName, api.CreateRotationBindingRequest{
-		AdoptCurrentValue: new(true), VaultUri: "https://contoso-other.vault.azure.net/", KeyVaultSecretName: "elsewhere",
+		AdoptCurrentValue: new(true), VaultUri: new("https://contoso-other.vault.azure.net/"), KeyVaultSecretName: "elsewhere",
 	}), http.StatusCreated)
 
 	d := o.vaultDetail(v.Id)
