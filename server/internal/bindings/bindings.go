@@ -197,8 +197,13 @@ type Binding struct {
 	// are removed.
 	BlockedRecipients []string
 	// RegisteredVault is the Registered vault it's on, or nil for an
-	// unregistered vault.
+	// unregistered vault, or if the Account may not see it.
 	RegisteredVault *RegisteredVault
+	// SeesVault is whether the Account may see which Registered vault it's
+	// on, and that it's on one: a member of the Team that claims its app
+	// registration, or an Organization admin. For anyone else, LastError
+	// says only that there is one, whatever the vault, as it may name it.
+	SeesVault bool
 	// VaultConnectionChangedAt is when its Registered vault's connection
 	// last changed, if it's on one and it has. What changed, only
 	// Organization admins may see.
@@ -211,6 +216,11 @@ type RegisteredVault struct {
 	ID   uuid.UUID
 	Name string
 }
+
+// WithheldError is a binding's last error, for someone who may not see
+// which vault it's on. It's the same whatever the error and the vault are,
+// so it tells nothing of either.
+const WithheldError = "Its last rotation failed. Its Team members and Organization admins can see why."
 
 // VaultVerified reports whether a rotation has written to its vault and
 // Key Vault secret name, with the connection its vault is reached with now:
@@ -345,13 +355,26 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 	if err != nil {
 		return nil, err
 	}
+	seesVault, err := seesVaults(ctx, q, m, app)
+	if err != nil {
+		return nil, err
+	}
 	for i, r := range rows {
-		b := Binding{RotationBinding: r, Superseded: []ManagedClientSecret{}, BlockedRecipients: []string{}}
+		b := Binding{RotationBinding: r, SeesVault: seesVault, Superseded: []ManagedClientSecret{}, BlockedRecipients: []string{}}
 		if r.RegisteredVaultID != nil {
 			// The foreign key keeps it there.
 			v := vaults[*r.RegisteredVaultID]
-			b.RegisteredVault = &RegisteredVault{ID: *r.RegisteredVaultID, Name: v.Name}
 			b.VaultConnectionChangedAt = v.ConnectionChangedAt
+			if seesVault {
+				b.RegisteredVault = &RegisteredVault{ID: *r.RegisteredVaultID, Name: v.Name}
+			}
+		}
+		if !seesVault {
+			b.RegisteredVaultID = nil
+			if b.LastError != nil {
+				withheld := WithheldError
+				b.LastError = &withheld
+			}
 		}
 		if b.ExtraRecipients == nil {
 			b.ExtraRecipients = []string{}
@@ -389,6 +412,25 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 		out[i] = b
 	}
 	return out, nil
+}
+
+// seesVaults reports whether the Account may see which Registered vaults
+// app's bindings are on (Binding.SeesVault).
+func seesVaults(ctx context.Context, q *dbq.Queries, m tenancy.Membership, app dbq.AppRegistrationView) (bool, error) {
+	if m.IsAdmin() {
+		return true, nil
+	}
+	if app.TeamID == nil {
+		return false, nil
+	}
+	team, err := q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: *app.TeamID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the claiming Team: %w", err)
+	}
+	return team.MyRole != nil, nil
 }
 
 // registeredVaultsOf are the Registered vaults that rows are on.

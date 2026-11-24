@@ -74,3 +74,20 @@ const (
 // TargetRotationBinding is a Rotation binding, identified by Lookout's ID
 // for it.
 const TargetRotationBinding = "rotation_binding"
+
+// TeamDetails are the details of entries that only the members of the Team
+// each is related to, and Organization admins, see, by action: which
+// Registered vault a Rotation binding is on, and what would tell that it's
+// on one at all (ADR-0013). An app registration's Activity goes back over
+// the Teams that claimed it before (Filter.TeamDetailsSeenBy).
+//
+// A rotation's error names the vault, and so is left out whatever the vault
+// is. rotationQueued would show a move onto, or off, a Registered vault at
+// the vault URI the binding had, where nothing else differs.
+var TeamDetails = map[Action][]string{
+	BindingCreated: {"registeredVaultId", "registeredVault"},
+	BindingUpdated: {
+		"from.registeredVaultId", "from.registeredVault", "to.registeredVaultId", "to.registeredVault", "rotationQueued",
+	},
+	RotationFailed: {"error"},
+}

@@ -192,7 +192,14 @@ const unverifiedWarning = "Lookout hasn't written to this Key Vault secret yet. 
 // reverifyWarning is its warning when a rotation has, but not since an
 // Organization admin changed its Registered vault's connection, which it
 // doesn't name: its Team sees it.
+//
+// Only those who may see which vault it's on are told so.
 const reverifyWarning = "Lookout hasn't written to this Key Vault secret since an Organization admin changed how it reaches the vault. A test proved it can reach the vault and read it, but only a write proves it may write: that's verified at the next rotation."
+
+// withheldWarning is either, for someone who may not see which vault it's
+// on: it's the same for both, as reverifyWarning is only ever a Registered
+// vault's.
+const withheldWarning = "Lookout hasn't proved yet that it may write to this Key Vault secret as it's set up now. That's verified at the next rotation."
 
 func overridesFromJSON(o *api.BindingOverrides) rotationpolicy.Overrides {
 	if o == nil {
@@ -275,7 +282,10 @@ func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note
 	}
 	if !b.VaultVerified() {
 		w := unverifiedWarning
-		if b.VaultVerifiedAt != nil {
+		switch {
+		case !b.SeesVault:
+			w = withheldWarning
+		case b.VaultVerifiedAt != nil:
 			w = reverifyWarning
 		}
 		out.Warning = &w

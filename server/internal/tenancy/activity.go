@@ -58,7 +58,9 @@ func (s *Service) TeamActivity(ctx context.Context, m Membership, teamID uuid.UU
 // follows the claim. f applies as audit.ForAppRegistrationActivity says.
 // A member who isn't an Organization admin sees only the claim requests
 // they would see elsewhere: those of their own Teams and their own, not
-// another Team's request for the same app registration.
+// another Team's request for the same app registration; and of a former
+// Team's Rotation bindings, not which Registered vault they were on
+// (audit.TeamDetails).
 //
 // It fails with ErrNotFound if the Organization has no such app
 // registration, and ErrNoActivityAccess if the acting Account isn't on the
@@ -76,6 +78,7 @@ func (s *Service) AppRegistrationActivity(ctx context.Context, m Membership, app
 			return fmt.Errorf("list your Teams: %w", err)
 		}
 		f.ClaimRequestsSeenBy = &audit.Viewer{Account: m.AccountID, Teams: teams}
+		f.TeamDetailsSeenBy = f.ClaimRequestsSeenBy
 		return nil
 	})
 }

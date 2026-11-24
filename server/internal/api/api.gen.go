@@ -3134,7 +3134,9 @@ type RotationBinding struct {
 	KeyVaultSecretName string     `json:"keyVaultSecretName"`
 	LastAttemptAt      *time.Time `json:"lastAttemptAt"`
 
-	// LastError Why the last rotation failed, and what to do. Null once one succeeds.
+	// LastError Why the last rotation failed, and what to do. Null once one
+	// succeeds. To those who may not see `registeredVault`, it says
+	// only that the last rotation failed, whatever the vault.
 	LastError     *string    `json:"lastError"`
 	LastRotatedAt *time.Time `json:"lastRotatedAt"`
 
@@ -3153,7 +3155,10 @@ type RotationBinding struct {
 	// PausedAt When it was paused because its app registration was deleted in Entra, while it's paused.
 	PausedAt *time.Time `json:"pausedAt"`
 
-	// RegisteredVault The Registered vault it writes to. Null for an unregistered vault.
+	// RegisteredVault The Registered vault it writes to. Null for an unregistered
+	// vault, and null also when you may not see it: only Team members
+	// of the Team that claims the app registration, and Organization
+	// admins, do. Nothing else here tells anyone else that it's on one.
 	RegisteredVault *BindingRegisteredVault `json:"registeredVault"`
 
 	// RotationQueued Whether a rotation was asked for, on creation or forced, and hasn't succeeded yet.
@@ -3180,6 +3185,8 @@ type RotationBinding struct {
 	// and Key Vault secret name, with the connection its Registered
 	// vault, if it's on one, has now: the pre-check proves Lookout can
 	// reach and read the vault, but only a write proves it may write.
+	// To those who may not see `registeredVault`, it doesn't say which
+	// of those it's waiting for.
 	Warning *string `json:"warning"`
 }
 

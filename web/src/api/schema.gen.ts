@@ -1795,6 +1795,9 @@ export interface paths {
          *     Organization admins see every claim request's entries; a Team
          *     member, only those of their own Teams' claim requests and their
          *     own, as `GET /api/v1/orgs/{orgSlug}/claim-requests` lists them.
+         *     Of a Rotation binding from while a Team they aren't on claimed it, a
+         *     Team member sees no `registeredVault` or `registeredVaultId`, and no
+         *     rotation's `error`, which may name the vault.
          *
          *     The filters are the Organization audit log's, less the app
          *     registration and its Entra tenant, and combine in the same way. Ask
@@ -4609,7 +4612,12 @@ export interface components {
             id: string;
             /** Format: uuid */
             appRegistrationId: string;
-            /** @description The Registered vault it writes to. Null for an unregistered vault. */
+            /**
+             * @description The Registered vault it writes to. Null for an unregistered
+             *     vault, and null also when you may not see it: only Team members
+             *     of the Team that claims the app registration, and Organization
+             *     admins, do. Nothing else here tells anyone else that it's on one.
+             */
             registeredVault: components["schemas"]["BindingRegisteredVault"] | null;
             vaultUri: string;
             keyVaultSecretName: string;
@@ -4640,7 +4648,11 @@ export interface components {
              */
             pausedAt: string | null;
             consecutiveFailures: number;
-            /** @description Why the last rotation failed, and what to do. Null once one succeeds. */
+            /**
+             * @description Why the last rotation failed, and what to do. Null once one
+             *     succeeds. To those who may not see `registeredVault`, it says
+             *     only that the last rotation failed, whatever the vault.
+             */
             lastError: string | null;
             /** Format: date-time */
             lastAttemptAt: string | null;
@@ -4658,6 +4670,8 @@ export interface components {
              *     and Key Vault secret name, with the connection its Registered
              *     vault, if it's on one, has now: the pre-check proves Lookout can
              *     reach and read the vault, but only a write proves it may write.
+             *     To those who may not see `registeredVault`, it doesn't say which
+             *     of those it's waiting for.
              */
             warning: string | null;
             /** Format: date-time */

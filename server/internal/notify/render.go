@@ -651,6 +651,7 @@ func render(k Kind, raw []byte, to string, reason Reason, sc sendContext, now ti
 	if err := json.Unmarshal(raw, data); err != nil {
 		return mail.Message{}, fmt.Errorf("decode the %s notification: %w", k, err)
 	}
+	data = reason.withhold(data)
 	// Every kind's data names its Organization, which the frame shows, and
 	// a Rotation binding's kinds its app registration, which an extra
 	// address's List-Unsubscribe subject names.

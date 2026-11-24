@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -10,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
@@ -809,5 +812,73 @@ func TestTeamKeyVaults(t *testing.T) {
 	m := tenancy.Membership{OrgID: uuid.New(), AccountID: o.avery.accountID, Role: tenancy.RoleAdmin}
 	if _, err := h.keyVaults.SharedWith(t.Context(), m, o.payments.Id); err == nil {
 		t.Error("an admin of another Organization listed the Team's vaults")
+	}
+}
+
+// queryHook runs do just before the query that sqlc calls name, once.
+type queryHook struct {
+	name string
+	do   func()
+}
+
+func (q *queryHook) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if do := q.do; do != nil && strings.HasPrefix(d.SQL, "-- name: "+q.name+" ") {
+		q.do = nil
+		do()
+	}
+	return ctx
+}
+
+func (*queryHook) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// TestVaultRemovedBeforeCheck covers a vault removed once Lookout has found
+// it's shared with the Team, and before it reads the vault's connection: no
+// vault is called, by any connection.
+func TestVaultRemovedBeforeCheck(t *testing.T) {
+	for _, update := range []bool{false, true} {
+		for _, typed := range []bool{false, true} {
+			t.Run(fmt.Sprintf("update %v, typed %v", update, typed), func(t *testing.T) {
+				o := newBindingsOrg(t)
+				h := o.h
+				hook := &queryHook{name: "GetRegisteredVaultConnection"}
+				cfg := h.pool.Config()
+				cfg.MaxConns, cfg.ConnConfig.Tracer = 4, hook
+				pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(pool.Close)
+				svc := bindings.New(pool, h.keys, h.keyVault, h.jobs, nil, nil)
+
+				res := o.onHR(o.blake, api.CreateRotationBindingRequest{VaultUri: new(otherVault)})
+				wantStatus(t, res, http.StatusCreated)
+				b := decode[api.RotationBinding](t, res)
+				v := o.paymentsVault(selectedTeams(o.payments.Id))
+				set := bindings.Settings{RegisteredVaultID: &v.Id, KeyVaultSecretName: "moved"}
+				if typed {
+					set.RegisteredVaultID, set.VaultURI = nil, new(testVault)
+				}
+				m := tenancy.Membership{OrgID: o.orgID, AccountID: o.blake.accountID, Role: tenancy.RoleMember}
+				removed, checks := false, 0
+				hook.do = func() { removed = true; o.removeVault(v); checks = h.keyVault.Checks() }
+				if update {
+					_, err = svc.Update(t.Context(), m, o.hr.Id, b.Id, set)
+				} else {
+					_, err = svc.Create(t.Context(), m, o.build.Id, bindings.NewBinding{
+						Settings: set, ClientSecretID: o.build.ClientSecrets[0].Id, AdoptCurrentValue: true,
+					})
+				}
+				if !removed {
+					t.Fatal("the vault's connection wasn't read")
+				}
+				no, isNo := errors.AsType[*bindings.VaultNotAvailableError](err)
+				if typed != errors.Is(err, bindings.ErrVaultChanged) || typed == isNo || (isNo && no.Team != "Payments") {
+					t.Errorf("failed with %v", err)
+				}
+				if h.keyVault.Checks() != checks || h.count(`SELECT count(*) FROM rotation_bindings`) != 1 || h.count(`SELECT count(*) FROM rotation_bindings WHERE vault_uri = $1`, otherVault) != 1 {
+					t.Error("a vault was called, or something saved")
+				}
+			})
+		}
 	}
 }
