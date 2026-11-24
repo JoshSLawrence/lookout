@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
@@ -87,7 +88,7 @@ func (s *Server) UpdateRegisteredVault(ctx context.Context, req api.UpdateRegist
 		return nil, err
 	}
 	b := req.Body
-	u := keyvaults.Update{Name: b.Name, EntraTenantID: b.EntraTenantId}
+	u := keyvaults.Update{Name: b.Name, EntraTenantID: b.EntraTenantId, ExpectedEntraTenantID: b.ExpectedEntraTenantId}
 	if b.Sharing != nil {
 		sharing := sharingFromJSON(*b.Sharing)
 		u.Sharing = &sharing
@@ -170,6 +171,10 @@ func vaultTestJSON(res keyvaults.TestResult) api.RegisteredVaultTest {
 // response.
 func keyVaultFailure(err error) (apiError, error) {
 	if check, ok := errors.AsType[*keyvaults.CheckError](err); ok {
+		if check.Problem == keyvaults.ProblemClientSecretUnreadable {
+			return apiError{status: http.StatusBadGateway, code: "key_vault_connection",
+				message: "Lookout couldn't check the vault before saving. " + check.Advice}, nil
+		}
 		return vaultCheckFailed(check.Problem, check.Advice), nil
 	}
 	if inUse, ok := errors.AsType[*keyvaults.InUseError](err); ok {
@@ -181,6 +186,10 @@ func keyVaultFailure(err error) (apiError, error) {
 			message: fmt.Sprintf("Test vault runs at most once every %d seconds per vault. Try again in %d seconds.",
 				int(keyvaults.TestInterval.Seconds()), wait),
 			retryAfter: wait}, nil
+	}
+	if errors.Is(err, keyvaults.ErrVaultNotAllowed) {
+		return apiError{status: http.StatusBadRequest, code: "invalid_vault_uri", message: "Lookout no longer allows this vault URI. " +
+			"Ask whoever runs Lookout to check " + config.EnvKeyVaultSuffixes + ", or register the vault under another URI."}, nil
 	}
 	if errors.Is(err, keyvaults.ErrInvalidVaultURI) {
 		return invalidVaultURI(err), nil

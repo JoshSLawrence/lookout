@@ -38,7 +38,8 @@ WHERE v.organization_id = @organization_id
 ORDER BY lower(v.name), v.id;
 
 -- name: ListRegisteredVaultTeams :many
--- The Teams some Registered vaults are each shared with, by name.
+-- The Teams some Registered vaults are each shared with, or, for one shared
+-- with all Teams, only those last selected, by name.
 SELECT s.registered_vault_id, t.id, t.name
 FROM registered_vault_teams s
 JOIN teams t ON t.organization_id = s.organization_id AND t.id = s.team_id
@@ -90,8 +91,11 @@ SELECT EXISTS (SELECT 1 FROM registered_vaults v WHERE v.organization_id = @orga
 
 -- name: InsertRegisteredVault :one
 -- Registers a vault that a test has just reached.
-INSERT INTO registered_vaults (organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, last_tested_at)
-VALUES (@organization_id, @name, @vault_uri, @entra_tenant_id, @shared_with_all_teams, @created_by, now())
+INSERT INTO registered_vaults (
+    organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, last_tested_at, last_tested_client_id
+) VALUES (
+    @organization_id, @name, @vault_uri, @entra_tenant_id, @shared_with_all_teams, @created_by, clock_timestamp(), @tested_client_id::uuid
+)
 RETURNING *;
 
 -- name: GetRegisteredVault :one
@@ -102,7 +106,7 @@ SELECT * FROM registered_vaults WHERE organization_id = @organization_id AND id 
 
 -- name: UpdateRegisteredVault :exec
 -- Changes a Registered vault, but never its vault URI. A new connection is
--- one a test has just reached the vault with.
+-- one a test has just reached the vault with, using tested_client_id.
 --
 -- connection_changed_at is when the connection changed under the
 -- Organization's lock, not when the transaction began: a rotation that
@@ -113,6 +117,7 @@ UPDATE registered_vaults SET
     shared_with_all_teams = @shared_with_all_teams,
     connection_changed_at = CASE WHEN entra_tenant_id <> @entra_tenant_id THEN clock_timestamp() ELSE connection_changed_at END,
     last_tested_at = CASE WHEN entra_tenant_id <> @entra_tenant_id THEN clock_timestamp() ELSE last_tested_at END,
+    last_tested_client_id = CASE WHEN entra_tenant_id <> @entra_tenant_id THEN sqlc.narg(tested_client_id)::uuid ELSE last_tested_client_id END,
     last_test_problem = CASE WHEN entra_tenant_id <> @entra_tenant_id THEN NULL ELSE last_test_problem END,
     entra_tenant_id = @entra_tenant_id,
     updated_at = now()
@@ -138,11 +143,15 @@ ORDER BY lower(name), id;
 DELETE FROM registered_vaults WHERE organization_id = @organization_id AND id = @id;
 
 -- name: RecordRegisteredVaultTest :one
--- Stores a test with the connection of entra_tenant_id, unless the vault's
--- connection has changed since.
-UPDATE registered_vaults SET last_tested_at = now(), last_test_problem = sqlc.narg(problem)::text
-WHERE organization_id = @organization_id AND id = @id AND entra_tenant_id = @entra_tenant_id
-RETURNING last_tested_at;
+-- Stores a test with the connection of entra_tenant_id, when it had
+-- client_id, unless the vault's connection, or the Entra connection's client
+-- ID, has changed since.
+UPDATE registered_vaults v SET
+    last_tested_at = clock_timestamp(), last_tested_client_id = @client_id::uuid, last_test_problem = sqlc.narg(problem)::text
+FROM entra_tenants t
+WHERE v.organization_id = @organization_id AND v.id = @id AND v.entra_tenant_id = @entra_tenant_id
+  AND t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id AND t.client_id = @client_id::uuid
+RETURNING v.last_tested_at;
 
 -- name: ListRegisteredVaultsUsingTenant :many
 -- The names of the Registered vaults reached with an Entra tenant's Entra

@@ -1616,7 +1616,10 @@ export interface paths {
          *     one first, and answers 502 if it fails, changing nothing. Its Rotation
          *     bindings then show the not yet verified warning until each next writes.
          *     If the vault's connection, or the client ID of the new one, changed
-         *     meanwhile, it answers 409 `key_vault_changed`: reload and try again.
+         *     meanwhile, or its connection isn't `expectedEntraTenantId`, it answers
+         *     409 `key_vault_changed`: reload and try again. If the deployment no
+         *     longer allows its vault URI, changing the connection answers 400
+         *     `invalid_vault_uri`.
          *
          *     Unsharing the vault from a Team stops none of the Team's Rotation
          *     bindings. A name another Registered vault has, ignoring case, answers 409
@@ -1645,6 +1648,8 @@ export interface paths {
          *     is stored as the vault's last test. It runs at most once every 10
          *     seconds per vault; sooner answers 429. If the vault's connection changed
          *     while it ran, it stores nothing and answers 409 `key_vault_changed`.
+         *     If the deployment no longer allows its vault URI, it answers 400
+         *     `invalid_vault_uri`, calling nothing.
          */
         post: operations["testRegisteredVault"];
         delete?: never;
@@ -3975,7 +3980,7 @@ export interface components {
             failingBindingCount: number;
             /** @description How many Rotation bindings write to its vault URI without being on it, as an unregistered vault. */
             unregisteredBindingCount: number;
-            /** @description The last test of the vault with a connection, as when it was registered or its connection changed. Null if there wasn't one. */
+            /** @description The last test of the vault with its connection, as when it was registered or its connection changed. Null if there wasn't one with the client ID the connection has now. */
             lastTest: components["schemas"]["RegisteredVaultTest"] | null;
             /**
              * Format: date-time
@@ -4044,6 +4049,11 @@ export interface components {
              * @description The Entra tenant whose Entra connection Lookout reaches the vault with.
              */
             entraTenantId?: string;
+            /**
+             * Format: uuid
+             * @description The Entra tenant whose Entra connection the vault has now, as the Organization admin saw it. If it has another, nothing changes.
+             */
+            expectedEntraTenantId?: string;
             sharing?: components["schemas"]["SetRegisteredVaultSharing"];
         };
         /**

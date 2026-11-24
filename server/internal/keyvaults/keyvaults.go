@@ -42,6 +42,9 @@ var (
 	ErrNameTaken = errors.New("another Registered vault has this name")
 	// ErrInvalidVaultURI means Lookout doesn't call this vault URI.
 	ErrInvalidVaultURI = azure.ErrInvalidVaultURI
+	// ErrVaultNotAllowed means a Registered vault's URI is under a DNS suffix
+	// the deployment no longer allows.
+	ErrVaultNotAllowed = errors.New("the deployment no longer allows this vault URI")
 	// ErrRegistered means the Organization has already registered the vault
 	// URI.
 	ErrRegistered = errors.New("the vault URI is already registered")
@@ -63,9 +66,6 @@ const (
 	MaxBindings = 200
 	// TestInterval is how often Test may run for one vault.
 	TestInterval = 10 * time.Second
-	// checkTimeout bounds a check of a vault, which an Organization admin
-	// waits on.
-	checkTimeout = 30 * time.Second
 	// checkedSecret is the Key Vault secret a check lists the versions of.
 	// It needn't exist.
 	checkedSecret = "lookout-connection-test"
@@ -125,6 +125,9 @@ type Service struct {
 	log      *slog.Logger
 	// Now is the clock; tests replace it.
 	Now func() time.Time
+	// CheckTimeout bounds a check of a vault, which an Organization admin
+	// waits on: by default azure.RequestTimeout. Tests shorten it.
+	CheckTimeout time.Duration
 
 	mu         sync.Mutex
 	lastTested map[uuid.UUID]time.Time
@@ -136,7 +139,7 @@ type Service struct {
 func New(pool *pgxpool.Pool, keys *secretbox.Keyring, keyVault azure.KeyVault, extraSuffixes []string, log *slog.Logger) *Service {
 	return &Service{
 		pool: pool, q: dbq.New(pool), keys: keys, keyVault: keyVault, suffixes: extraSuffixes, log: log,
-		Now: time.Now, lastTested: map[uuid.UUID]time.Time{},
+		Now: time.Now, CheckTimeout: azure.RequestTimeout, lastTested: map[uuid.UUID]time.Time{},
 	}
 }
 
@@ -164,9 +167,10 @@ type Vault struct {
 	LastWrittenAt *time.Time
 }
 
-// LastTest is the vault's last test, or nil if there wasn't one.
+// LastTest is the vault's last test, or nil if there wasn't one of its
+// connection with the client ID it has now.
 func (v Vault) LastTest() *TestResult {
-	if v.LastTestedAt == nil {
+	if v.LastTestedAt == nil || v.LastTestedClientID == nil || *v.LastTestedClientID != v.ClientID {
 		return nil
 	}
 	res := TestResult{OK: v.LastTestProblem == nil, Message: passedMessage, TestedAt: *v.LastTestedAt}
@@ -282,8 +286,12 @@ func vaults(ctx context.Context, q *dbq.Queries, m tenancy.Membership, id *uuid.
 	out := make([]Vault, len(rows))
 	for i, r := range rows {
 		out[i] = Vault{
-			RegisteredVault: r.RegisteredVault, EntraTenantName: r.EntraTenantName, ClientID: r.ClientID, Teams: teams[r.RegisteredVault.ID],
+			RegisteredVault: r.RegisteredVault, EntraTenantName: r.EntraTenantName, ClientID: r.ClientID,
 			Bindings: r.Bindings, Failing: r.Failing, Unregistered: r.Unregistered, LastWrittenAt: r.LastWrittenAt,
+		}
+		// Shared with all Teams, it only remembers those last selected.
+		if !r.RegisteredVault.SharedWithAllTeams {
+			out[i].Teams = teams[r.RegisteredVault.ID]
 		}
 	}
 	return out, nil
@@ -329,7 +337,10 @@ type Registration struct {
 type Update struct {
 	Name          *string
 	EntraTenantID *uuid.UUID
-	Sharing       *Sharing
+	// ExpectedEntraTenantID is the connection the Organization admin saw
+	// it has. If it has another, nothing changes (ErrChanged).
+	ExpectedEntraTenantID *uuid.UUID
+	Sharing               *Sharing
 }
 
 func cleanName(name string) (string, error) {
@@ -383,7 +394,7 @@ func (s *Service) Register(ctx context.Context, m tenancy.Membership, r Registra
 		}
 		row, err := q.InsertRegisteredVault(ctx, dbq.InsertRegisteredVaultParams{
 			OrganizationID: m.OrgID, Name: name, VaultUri: uri.String(), EntraTenantID: checked.EntraTenantID,
-			SharedWithAllTeams: r.Sharing.AllTeams, CreatedBy: &m.AccountID,
+			SharedWithAllTeams: r.Sharing.AllTeams, CreatedBy: &m.AccountID, TestedClientID: checked.ClientID,
 		})
 		switch {
 		case isUniqueViolation(err, "registered_vaults_vault_uri_key"):
@@ -438,9 +449,12 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 	if err != nil {
 		return Vault{}, fmt.Errorf("read the Registered vault: %w", err)
 	}
+	if u.ExpectedEntraTenantID != nil && *u.ExpectedEntraTenantID != read.EntraTenantID {
+		return Vault{}, ErrChanged
+	}
 	var checked *vaultcreds.Connection
 	if u.EntraTenantID != nil && *u.EntraTenantID != read.EntraTenantID {
-		uri, err := azure.ParseVaultURI(read.VaultUri, s.suffixes)
+		uri, err := s.allowed(read)
 		if err != nil {
 			return Vault{}, err
 		}
@@ -463,7 +477,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 		if err != nil {
 			return fmt.Errorf("read the Registered vault: %w", err)
 		}
-		if u.EntraTenantID != nil && before.EntraTenantID != read.EntraTenantID {
+		if (u.EntraTenantID != nil || u.ExpectedEntraTenantID != nil) && before.EntraTenantID != read.EntraTenantID {
 			return ErrChanged
 		}
 		after := before
@@ -480,9 +494,13 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 			after.SharedWithAllTeams = u.Sharing.AllTeams
 		}
 		if after != before {
-			err := q.UpdateRegisteredVault(ctx, dbq.UpdateRegisteredVaultParams{
+			params := dbq.UpdateRegisteredVaultParams{
 				OrganizationID: m.OrgID, ID: id, Name: after.Name, EntraTenantID: after.EntraTenantID, SharedWithAllTeams: after.SharedWithAllTeams,
-			})
+			}
+			if checked != nil {
+				params.TestedClientID = &checked.ClientID
+			}
+			err := q.UpdateRegisteredVault(ctx, params)
 			if isUniqueViolation(err, "registered_vaults_name_key") {
 				return ErrNameTaken
 			}
@@ -530,11 +548,26 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 }
 
 // share makes v's sharing what sh says, from all Teams (wasAll) or those in
-// current, and audits each change. A Team selected before or after is
-// recorded against that Team, for its Activity, unless All Teams covers it
-// now: it keeps the vault, so nothing changed for it. All Teams turned on or
-// off is one entry, against no Team.
+// current, and audits each change: All Teams turned on or off as one entry,
+// against no Team, and each Team that's selected, or no longer is, against
+// that Team, for its Activity.
+//
+// Sharing with all Teams takes it from none, so it keeps the Teams selected
+// until then, who share it with nobody meanwhile. Once all Teams ends, those
+// not selected again have lost it, and those who are kept it all along.
 func share(ctx context.Context, q *dbq.Queries, m tenancy.Membership, v dbq.RegisteredVault, wasAll bool, current []dbq.ListRegisteredVaultTeamsRow, sh Sharing) error {
+	if wasAll != sh.AllTeams {
+		action := audit.KeyVaultUnshared
+		if sh.AllTeams {
+			action = audit.KeyVaultShared
+		}
+		if err := record(ctx, q, m, action, v, audit.Related{}, map[string]any{"allTeams": true}); err != nil {
+			return err
+		}
+	}
+	if sh.AllTeams {
+		return nil
+	}
 	teams, err := q.ListTeamsByID(ctx, dbq.ListTeamsByIDParams{OrganizationID: m.OrgID, Ids: sh.Teams})
 	if err != nil {
 		return fmt.Errorf("read the Teams to share with: %w", err)
@@ -547,43 +580,26 @@ func share(ctx context.Context, q *dbq.Queries, m tenancy.Membership, v dbq.Regi
 		return tenancy.ErrTeamNotFound
 	}
 	had := map[uuid.UUID]bool{}
-	var removed []uuid.UUID
-	var unshared []dbq.ListTeamsByIDRow
+	var unshared, shared []Team
 	for _, t := range current {
 		had[t.ID] = true
 		if !wanted[t.ID] {
-			removed = append(removed, t.ID)
-			unshared = append(unshared, dbq.ListTeamsByIDRow{ID: t.ID, Name: t.Name})
+			unshared = append(unshared, Team{ID: t.ID, Name: t.Name})
 		}
 	}
-	var added []uuid.UUID
-	var shared []dbq.ListTeamsByIDRow
 	for _, t := range teams {
 		if !had[t.ID] {
-			added = append(added, t.ID)
-			shared = append(shared, t)
+			shared = append(shared, Team{ID: t.ID, Name: t.Name})
 		}
 	}
-	if len(removed) > 0 {
-		if err := q.UnshareRegisteredVault(ctx, dbq.UnshareRegisteredVaultParams{OrganizationID: m.OrgID, RegisteredVaultID: v.ID, TeamIds: removed}); err != nil {
+	if len(unshared) > 0 {
+		if err := q.UnshareRegisteredVault(ctx, dbq.UnshareRegisteredVaultParams{OrganizationID: m.OrgID, RegisteredVaultID: v.ID, TeamIds: teamIDs(unshared)}); err != nil {
 			return fmt.Errorf("unshare the Registered vault: %w", err)
 		}
 	}
-	if len(added) > 0 {
-		if err := q.ShareRegisteredVault(ctx, dbq.ShareRegisteredVaultParams{OrganizationID: m.OrgID, RegisteredVaultID: v.ID, TeamIds: added}); err != nil {
+	if len(shared) > 0 {
+		if err := q.ShareRegisteredVault(ctx, dbq.ShareRegisteredVaultParams{OrganizationID: m.OrgID, RegisteredVaultID: v.ID, TeamIds: teamIDs(shared)}); err != nil {
 			return fmt.Errorf("share the Registered vault: %w", err)
-		}
-	}
-	if sh.AllTeams {
-		unshared = nil
-	}
-	if wasAll != sh.AllTeams {
-		action := audit.KeyVaultUnshared
-		if sh.AllTeams {
-			action = audit.KeyVaultShared
-		}
-		if err := record(ctx, q, m, action, v, audit.Related{}, map[string]any{"allTeams": true}); err != nil {
-			return err
 		}
 	}
 	if err := recordTeams(ctx, q, m, audit.KeyVaultUnshared, v, unshared); err != nil {
@@ -592,9 +608,17 @@ func share(ctx context.Context, q *dbq.Queries, m tenancy.Membership, v dbq.Regi
 	return recordTeams(ctx, q, m, audit.KeyVaultShared, v, shared)
 }
 
+func teamIDs(teams []Team) []uuid.UUID {
+	out := make([]uuid.UUID, len(teams))
+	for i, t := range teams {
+		out[i] = t.ID
+	}
+	return out
+}
+
 // recordTeams audits sharing v with, or unsharing it from, each Team. Teams
 // see these entries, so they never name v's connection.
-func recordTeams(ctx context.Context, q *dbq.Queries, m tenancy.Membership, action audit.Action, v dbq.RegisteredVault, teams []dbq.ListTeamsByIDRow) error {
+func recordTeams(ctx context.Context, q *dbq.Queries, m tenancy.Membership, action audit.Action, v dbq.RegisteredVault, teams []Team) error {
 	for _, t := range teams {
 		if err := record(ctx, q, m, action, v, audit.ForTeam(t.ID), map[string]any{"team": t.Name}); err != nil {
 			return err
@@ -653,10 +677,11 @@ func (s *Service) Remove(ctx context.Context, m tenancy.Membership, id uuid.UUID
 		if err != nil {
 			return fmt.Errorf("remove the Registered vault: %w", err)
 		}
-		// It's no longer shared with them, which their Activity says.
-		var unshared []dbq.ListTeamsByIDRow
+		// The Teams selected, or last selected before all Teams, no longer
+		// have it, which their Activity says.
+		var unshared []Team
 		for _, t := range shares {
-			unshared = append(unshared, dbq.ListTeamsByIDRow{ID: t.ID, Name: t.Name})
+			unshared = append(unshared, Team{ID: t.ID, Name: t.Name})
 		}
 		if err := recordTeams(ctx, q, m, audit.KeyVaultUnshared, row, unshared); err != nil {
 			return err
@@ -695,7 +720,7 @@ func (s *Service) Test(ctx context.Context, m tenancy.Membership, id uuid.UUID) 
 	if err := s.allowTest(id); err != nil {
 		return TestResult{}, err
 	}
-	uri, err := azure.ParseVaultURI(row.VaultUri, s.suffixes)
+	uri, err := s.allowed(row)
 	if err != nil {
 		return TestResult{}, err
 	}
@@ -720,7 +745,7 @@ func (s *Service) Test(ctx context.Context, m tenancy.Membership, id uuid.UUID) 
 			problem = &p
 		}
 		at, err := q.RecordRegisteredVaultTest(ctx, dbq.RecordRegisteredVaultTestParams{
-			OrganizationID: m.OrgID, ID: id, EntraTenantID: conn.EntraTenantID, Problem: problem,
+			OrganizationID: m.OrgID, ID: id, EntraTenantID: conn.EntraTenantID, ClientID: conn.ClientID, Problem: problem,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			if _, err := vault(ctx, q, m, id); err != nil {
@@ -738,6 +763,16 @@ func (s *Service) Test(ctx context.Context, m tenancy.Membership, id uuid.UUID) 
 		return TestResult{}, err
 	}
 	return res, nil
+}
+
+// allowed is v's vault URI, if Lookout still calls it: every use of a
+// stored vault URI parses it again.
+func (s *Service) allowed(v dbq.RegisteredVault) (azure.VaultURI, error) {
+	uri, err := azure.ParseVaultURI(v.VaultUri, s.suffixes)
+	if err != nil {
+		err = fmt.Errorf("%w: %w", ErrVaultNotAllowed, err)
+	}
+	return uri, err
 }
 
 // allowTest reports whether Test may run for the vault now, and records
@@ -803,19 +838,10 @@ func (s *Service) check(ctx context.Context, t vaultcreds.Target, uri azure.Vaul
 	if err != nil {
 		return conn, err
 	}
-	checkCtx, cancel := context.WithTimeout(ctx, checkTimeout)
-	defer cancel()
-	_, err = s.keyVault.Tenant(res.Credentials).Check(checkCtx, uri, checkedSecret)
-	if err == nil {
-		return conn, nil
-	}
+	_, err = azure.CheckWithin(ctx, s.keyVault.Tenant(res.Credentials), s.CheckTimeout, uri, checkedSecret)
 	var kv *azure.KeyVaultError
 	if !errors.As(err, &kv) {
-		if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
-			return conn, err
-		}
-		// It took too long to answer.
-		kv = &azure.KeyVaultError{Problem: azure.KeyVaultUnreachable, Err: err}
+		return conn, err
 	}
 	log.InfoContext(ctx, "a check of a vault failed", "problem", kv.Problem, "error", err)
 	return conn, &CheckError{Problem: kv.Problem, Advice: kv.AdviceForAdmin(conn.DisplayName, conn.ClientID.String()), err: err}

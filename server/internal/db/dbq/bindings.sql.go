@@ -1506,14 +1506,19 @@ UPDATE rotation_bindings SET
     failing_since = NULL, broken_at = NULL, consecutive_failures = 0, last_error = NULL,
     last_attempt_at = now(), last_rotated_at = now(),
     rotation_requested_at = CASE WHEN rotation_requested_at > rotation_started_at THEN rotation_requested_at END,
-    vault_verified_at = CASE WHEN $1::boolean THEN now() ELSE vault_verified_at END,
+    vault_verified_at = CASE
+        WHEN $1::boolean THEN now()
+        WHEN $2::boolean THEN greatest(vault_verified_at, rotation_started_at)
+        ELSE vault_verified_at
+    END,
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     updated_at = now()
-WHERE id = $2
+WHERE id = $3
 `
 
 type RecordRotationSucceededParams struct {
 	Verified bool
+	Wrote    bool
 	ID       uuid.UUID
 }
 
@@ -1521,8 +1526,15 @@ type RecordRotationSucceededParams struct {
 // the new client secret, and the binding is neither failing nor broken. A
 // rotation asked for after this one started, such as for a new vault,
 // stays asked for.
+//
+// vault_verified_at is when it last wrote to its vault and name (wrote):
+// now, if it's verified, with the connection the vault has now. If the
+// vault's connection changed while it rotated, it's when the rotation
+// started, which is before the change (connection_changed_at), so the new
+// connection shows as not yet verified, and the refusal to write over an
+// untagged version is armed all the same.
 func (q *Queries) RecordRotationSucceeded(ctx context.Context, arg RecordRotationSucceededParams) error {
-	_, err := q.db.Exec(ctx, recordRotationSucceeded, arg.Verified, arg.ID)
+	_, err := q.db.Exec(ctx, recordRotationSucceeded, arg.Verified, arg.Wrote, arg.ID)
 	return err
 }
 

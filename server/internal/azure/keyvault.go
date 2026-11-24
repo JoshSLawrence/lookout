@@ -26,6 +26,12 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
 
+// RequestTimeout bounds the calls to Azure that one API request makes while
+// someone waits on it: a check of a vault, or a test of a connection. The
+// api's write timeout must be longer, or the answer that says the call
+// timed out is never sent; a test in cmd/lookout checks it is.
+const RequestTimeout = 20 * time.Second
+
 // KeyVault writes Key Vault secrets, with a connection's credentials. That
 // connection's service principal is what an Azure admin
 // grants Key Vault Secrets Officer on each vault.
@@ -243,6 +249,19 @@ func (e *KeyVaultError) AdviceForAdmin(entraTenant, clientID string) string {
 	}
 	// The rest is about the vault, whichever connection reaches it.
 	return e.AdviceFor("")
+}
+
+// CheckWithin is kv's Check, for at most timeout. A vault that hasn't
+// answered by then is unreachable.
+func CheckWithin(ctx context.Context, kv TenantKeyVault, timeout time.Duration, vault VaultURI, name string) (SecretState, error) {
+	checkCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	state, err := kv.Check(checkCtx, vault, name)
+	var kvErr *KeyVaultError
+	if err != nil && !errors.As(err, &kvErr) && errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return SecretState{}, &KeyVaultError{Problem: KeyVaultUnreachable, Err: fmt.Errorf("no answer within %s: %w", timeout, err)}
+	}
+	return state, err
 }
 
 // KeyVaultOptions configure a KeyVaultClient. The zero value talks to the

@@ -647,8 +647,9 @@ type TestResult struct {
 	Granted   []string
 }
 
-// testTimeout bounds Test connection, which an Organization admin waits on.
-const testTimeout = 30 * time.Second
+// testTimeout bounds Test connection, and the check of a connection being
+// saved, which an Organization admin waits on.
+const testTimeout = azure.RequestTimeout
 
 // Test acquires a token through the Entra tenant's connection and reads
 // the permissions granted to it, then stores the write mode they give.

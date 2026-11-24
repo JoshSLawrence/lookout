@@ -2920,7 +2920,7 @@ type RegisteredVault struct {
 	FailingBindingCount int                `json:"failingBindingCount"`
 	Id                  openapi_types.UUID `json:"id"`
 
-	// LastTest The last test of the vault with a connection, as when it was registered or its connection changed. Null if there wasn't one.
+	// LastTest The last test of the vault with its connection, as when it was registered or its connection changed. Null if there wasn't one with the client ID the connection has now.
 	LastTest *RegisteredVaultTest `json:"lastTest"`
 
 	// LastWrittenAt When a rotation of a Rotation binding on it last wrote to it.
@@ -3856,6 +3856,9 @@ type UpdateEntraTenantRequest struct {
 type UpdateRegisteredVaultRequest struct {
 	// EntraTenantId The Entra tenant whose Entra connection Lookout reaches the vault with.
 	EntraTenantId *openapi_types.UUID `json:"entraTenantId,omitempty"`
+
+	// ExpectedEntraTenantId The Entra tenant whose Entra connection the vault has now, as the Organization admin saw it. If it has another, nothing changes.
+	ExpectedEntraTenantId *openapi_types.UUID `json:"expectedEntraTenantId,omitempty"`
 
 	// Name What Lookout calls the Registered vault.
 	//

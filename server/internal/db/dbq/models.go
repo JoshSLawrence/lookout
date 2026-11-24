@@ -502,6 +502,7 @@ type RegisteredVault struct {
 	UpdatedAt           time.Time
 	ConnectionChangedAt *time.Time
 	LastTestedAt        *time.Time
+	LastTestedClientID  *uuid.UUID
 	LastTestProblem     *string
 }
 

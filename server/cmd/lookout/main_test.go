@@ -21,6 +21,15 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
 
+// A call to Azure that times out must leave time to say so: past the write
+// timeout, the client gets no answer at all.
+func TestRequestsOutliveAzure(t *testing.T) {
+	const spare = 5 * time.Second
+	if azure.RequestTimeout+spare > writeTimeout {
+		t.Errorf("azure.RequestTimeout is %s: make it at least %s shorter than the write timeout, %s", azure.RequestTimeout, spare, writeTimeout)
+	}
+}
+
 func TestRunUsage(t *testing.T) {
 	noEnv := func(string) string { return "" }
 	for _, tc := range []struct {

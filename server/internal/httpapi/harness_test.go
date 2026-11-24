@@ -121,7 +121,9 @@ type harness struct {
 	// extraAddressService is the API's extra address service, whose clock
 	// starts the extra addresses' schedule.
 	extraAddressService *extraaddress.Service
-	// keyVaults is the API's Registered vault service.
+	// bindings is the API's Rotation binding service, and keyVaults its
+	// Registered vault service.
+	bindings  *bindings.Service
 	keyVaults *keyvaults.Service
 }
 
@@ -270,6 +272,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	// queue looks at self-rotations, which selfRotateQueued runs.
 	syncer.OnSynced = worker.AfterSync(pool, rotator, selfRotator)
 
+	bindingsSvc := bindings.New(pool, keys, vault, jobs, nil, log)
 	keyVaults := keyvaults.New(pool, keys, vault, []string{sovereignSuffix}, log)
 	digestSettings := digest.New(pool, recorder, base, log)
 	extraAddresses := extraaddress.New(pool, recorder)
@@ -290,7 +293,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		Notifications:   notify.NewService(pool, deliverer, conns),
 		Notes:           notes.New(pool, log),
 		Claims:          claimsSvc,
-		Bindings:        bindings.New(pool, keys, vault, jobs, nil, log),
+		Bindings:        bindingsSvc,
 		KeyVaults:       keyVaults,
 		SelfRotation:    selfrotation.New(pool),
 		Digests:         digestSettings,
@@ -328,7 +331,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		keyVault: fakeVault, rotator: rotator, hooks: hk, writes: writes,
 		recorder: recorder, lifecycle: lifecycle.New(pool, recorder, base, log),
 		digests: digest.NewScheduler(pool, recorder, base, log), digestSettings: digestSettings,
-		extraAddressService: extraAddresses, keyVaults: keyVaults,
+		extraAddressService: extraAddresses, bindings: bindingsSvc, keyVaults: keyVaults,
 	}
 }
 

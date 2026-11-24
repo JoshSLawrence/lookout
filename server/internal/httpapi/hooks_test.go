@@ -15,6 +15,9 @@ import (
 // names. Tests set them from the goroutine that then runs the rotation or
 // cleanup.
 type hooks struct {
+	// beforeCheck runs before each Key Vault check, with its context, from
+	// the API or the rotator.
+	beforeCheck func(ctx context.Context)
 	// afterCheck runs after each Key Vault check that succeeded, from the
 	// API or the rotator.
 	afterCheck func()
@@ -82,6 +85,9 @@ type hookTenantKeyVault struct {
 }
 
 func (t hookTenantKeyVault) Check(ctx context.Context, vault azure.VaultURI, name string) (azure.SecretState, error) {
+	if f := t.h.beforeCheck; f != nil {
+		f(ctx)
+	}
 	s, err := t.TenantKeyVault.Check(ctx, vault, name)
 	if f := t.h.afterCheck; f != nil && err == nil {
 		f()

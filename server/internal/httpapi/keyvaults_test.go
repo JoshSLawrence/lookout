@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
@@ -51,6 +53,42 @@ func (o *bindingsOrg) vaultDetail(id uuid.UUID) api.RegisteredVaultDetail {
 	res := o.h.get(o.avery.Client, keyVaultPath(id))
 	wantStatus(o.h.t, res, http.StatusOK)
 	return decode[api.RegisteredVaultDetail](o.h.t, res)
+}
+
+func (o *bindingsOrg) tenantName(id uuid.UUID) string {
+	o.h.t.Helper()
+	var name string
+	if err := o.h.pool.QueryRow(o.h.t.Context(), `SELECT display_name FROM entra_tenants WHERE tenant_id = $1`, id).Scan(&name); err != nil {
+		o.h.t.Fatal(err)
+	}
+	return name
+}
+
+func (o *bindingsOrg) vaultNamed(name string) uuid.UUID {
+	o.h.t.Helper()
+	var id uuid.UUID
+	if err := o.h.pool.QueryRow(o.h.t.Context(), `SELECT id FROM registered_vaults WHERE organization_id = $1 AND name = $2`, o.orgID, name).Scan(&id); err != nil {
+		o.h.t.Fatal(err)
+	}
+	return id
+}
+
+// waitForLock waits until a query is waiting for a lock.
+func (o *bindingsOrg) waitForLock(other *pgxpool.Pool) {
+	o.h.t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting int
+		if err := other.QueryRow(o.h.t.Context(), `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			o.h.t.Fatal(err)
+		}
+		if waiting > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			o.h.t.Fatal("nothing waited for a lock")
+		}
+	}
 }
 
 func (o *bindingsOrg) updateVault(id uuid.UUID, req api.UpdateRegisteredVaultRequest) *response {
@@ -179,8 +217,8 @@ func TestRegisterVaultCheckFails(t *testing.T) {
 	h.keyVault.FailVault(name, "")
 	h.exec(`UPDATE entra_tenants SET client_secret_ciphertext = '\x00' WHERE tenant_id = $1`, o.contoso)
 	res := h.call(o.avery, http.MethodPost, keyVaultsPath, req)
-	wantError(t, res, http.StatusBadGateway, "key_vault_failed")
-	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "can't decrypt") {
+	wantError(t, res, http.StatusBadGateway, "key_vault_connection")
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "can't decrypt") || strings.Contains(msg, "checked the vault") {
 		t.Errorf("unreadable: %q", msg)
 	}
 	if n := h.count(`SELECT (SELECT count(*) FROM registered_vaults) + (SELECT count(*) FROM registered_vault_teams)`); n != 0 {
@@ -286,9 +324,15 @@ func TestRegisteredVaultSharing(t *testing.T) {
 		// Payments still has it: only All Teams is recorded.
 		{api.SetRegisteredVaultSharing{AllTeams: true}, nil, []string{"key_vault.shared All Teams"}},
 		{api.SetRegisteredVaultSharing{AllTeams: true}, nil, nil},
-		{selectedTeams(o.ops.Id), []string{"Operations"}, []string{"key_vault.unshared All Teams", "key_vault.shared Operations"}},
+		// It's remembered, so it's recorded as losing it only now.
+		{selectedTeams(o.ops.Id), []string{"Operations"}, []string{"key_vault.unshared All Teams", "key_vault.unshared Payments", "key_vault.shared Operations"}},
+		{api.SetRegisteredVaultSharing{AllTeams: true}, nil, []string{"key_vault.shared All Teams"}},
+		// Operations had it all along.
+		{selectedTeams(o.ops.Id, o.payments.Id), []string{"Operations", "Payments"}, []string{"key_vault.unshared All Teams", "key_vault.shared Payments"}},
+		{selectedTeams(o.ops.Id), []string{"Operations"}, []string{"key_vault.unshared Payments"}},
 		{selectedTeams(), nil, []string{"key_vault.unshared Operations"}},
 		{selectedTeams(o.payments.Id), []string{"Payments"}, []string{"key_vault.shared Payments"}},
+		{api.SetRegisteredVaultSharing{AllTeams: true}, nil, []string{"key_vault.shared All Teams"}},
 	} {
 		res := o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Sharing: &tc.to})
 		wantStatus(t, res, http.StatusOK)
@@ -309,7 +353,8 @@ func TestRegisteredVaultSharing(t *testing.T) {
 		http.StatusBadRequest, "invalid_sharing")
 
 	// A Team's Activity shows sharing with that Team, and never the
-	// connection, whatever changes it.
+	// connection, whatever changes it. Removing it while it's shared with All
+	// Teams ends what Payments was last selected for.
 	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Name: new("Payments prod"), EntraTenantId: &o.fabr}), http.StatusOK)
 	wantStatus(t, h.call(o.avery, http.MethodDelete, keyVaultPath(v.Id)+"?confirm="+url.QueryEscape("Payments prod"), nil), http.StatusNoContent)
 	if got := entries(); !slices.Equal(got, []string{
@@ -344,7 +389,7 @@ func TestRegisteredVaultSharing(t *testing.T) {
 				t.Errorf("a Team's Activity shows %s", a)
 			}
 		}
-		if len(actions) != 5 {
+		if len(actions) != 8 {
 			t.Errorf("a Team's Activity shows %v", actions)
 		}
 	}
@@ -401,8 +446,14 @@ func TestRegisteredVaultConnectionChange(t *testing.T) {
 		t.Error("the same connection changed something")
 	}
 
+	// Its last test, with the old connection, failed.
 	h.keyVault.SetVaultTenant(vault.Name, o.fabr)
-	res := o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr})
+	res := h.call(o.avery, http.MethodPost, keyVaultPath(v.Id)+"/test", nil)
+	wantStatus(t, res, http.StatusOK)
+	if decode[api.RegisteredVaultTest](t, res).Ok {
+		t.Fatal("the test with the old connection passed")
+	}
+	res = o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr})
 	wantStatus(t, res, http.StatusOK)
 	if got := decode[api.RegisteredVault](t, res); got.Connection.EntraTenantId != o.fabr || got.LastTest == nil || !got.LastTest.Ok || !got.LastTest.TestedAt.After(v.LastTest.TestedAt) {
 		t.Errorf("changed to %+v", got)
@@ -422,6 +473,11 @@ func TestRegisteredVaultConnectionChange(t *testing.T) {
 	entries := h.auditEntriesAfter(before)
 	if len(entries) != 1 || entries[0].action != string(audit.KeyVaultConnectionChanged) || entries[0].tenant == nil || *entries[0].tenant != o.fabr || entries[0].team != nil {
 		t.Errorf("audited %+v", entries)
+	}
+	was, is := o.tenantName(o.contoso), o.tenantName(o.fabr)
+	if got := string(entries[0].details); !strings.Contains(got, fmt.Sprintf(`"connection": {"to": %q, "from": %q}`, is, was)) ||
+		!strings.Contains(got, fmt.Sprintf(`"clientId": {"to": %q, "from": %q}`, fabrikamSeed.ClientID, contosoSeed.ClientID)) {
+		t.Errorf("details = %s", got)
 	}
 
 	// So it still refuses to write over an untagged version.
@@ -461,9 +517,23 @@ func TestRegisteredVaultConnectionChangedDuringRotation(t *testing.T) {
 	if err := o.rotateNow(b.Id); err != nil {
 		t.Fatal(err)
 	}
-	if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE id = $1 AND vault_verified_at IS NULL AND last_rotated_at IS NOT NULL`, b.Id); n != 1 || !unverified() {
-		t.Error("a write with the old connection verified the new one")
+	// It wrote here, so the refusal to write over an untagged version is
+	// armed, but not with the new connection.
+	if n := h.count(`SELECT count(*) FROM rotation_bindings b JOIN registered_vaults v ON v.id = b.registered_vault_id
+		WHERE b.id = $1 AND b.vault_verified_at < v.connection_changed_at`, b.Id); n != 1 {
+		t.Error("a write with the old connection isn't recorded as one, before the new one")
 	}
+	if w := o.detail(o.hr.Id).Bindings[0].Warning; w == nil || !strings.Contains(*w, "since an Organization admin changed how it reaches the vault") {
+		t.Errorf("after a write with the old connection the warning is %v", w)
+	}
+	if o.vaultDetail(v.Id).Vault.LastWrittenAt == nil {
+		t.Error("a write with the old connection isn't the vault's last write")
+	}
+	h.keyVault.SeedSecret(vaultURI(t, testVault), b.KeyVaultSecretName, nil)
+	if err := o.rotateNow(b.Id); err == nil || !strings.Contains(o.lastError(o.hr.Id), "has no "+azure.TagAppID+" tag") {
+		t.Errorf("a rotation over an untagged version: %v", err)
+	}
+	h.keyVault.SeedSecret(vaultURI(t, testVault), b.KeyVaultSecretName, map[string]string{azure.TagAppID: o.hr.AppId.String()})
 	if err := o.rotateNow(b.Id); err != nil {
 		t.Fatal(err)
 	}
@@ -473,9 +543,21 @@ func TestRegisteredVaultConnectionChangedDuringRotation(t *testing.T) {
 
 	// And one already verified stays verified only for the connection it
 	// wrote with.
+	at := func() time.Time {
+		t.Helper()
+		var at time.Time
+		if err := h.pool.QueryRow(t.Context(), `SELECT vault_verified_at FROM rotation_bindings WHERE id = $1`, b.Id).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	before := at()
 	h.hooks.beforeSetSecret = change(o.contoso)
 	if err := o.rotateNow(b.Id); err != nil {
 		t.Fatal(err)
+	}
+	if at().Before(before) {
+		t.Error("a write with the old connection moved vault_verified_at back")
 	}
 	if !unverified() {
 		t.Error("a write with the old connection verified the new one")
@@ -533,19 +615,7 @@ func TestRegisteredVaultConnectionChangeWaitsForRotation(t *testing.T) {
 	}
 	done := make(chan *response, 1)
 	go func() { done <- o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr}) }()
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		var waiting int
-		if err := other.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
-			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the change never waited for the Organization's lock")
-		}
-	}
+	o.waitForLock(other)
 	if _, err := tx.Exec(t.Context(), `UPDATE rotation_bindings SET vault_verified_at = clock_timestamp() WHERE id = $1`, b.Id); err != nil {
 		t.Fatal(err)
 	}
@@ -594,7 +664,7 @@ func TestRegisteredVaultChangedWhileChecked(t *testing.T) {
 	// A test with a connection the vault no longer has isn't stored.
 	test := func() *response { return h.call(o.avery, http.MethodPost, keyVaultPath(v.Id)+"/test", nil) }
 	wantError(t, during(setConnection(o.fabr), test), http.StatusConflict, "key_vault_changed")
-	if got := o.vaultDetail(v.Id).Vault.LastTest; !got.TestedAt.Equal(v.LastTest.TestedAt) {
+	if n := h.count(`SELECT count(*) FROM registered_vaults WHERE last_tested_at = $1`, v.LastTest.TestedAt); n != 1 {
 		t.Error("a test with another connection was stored")
 	}
 	now := time.Now().Add(keyvaults.TestInterval)
@@ -782,10 +852,167 @@ func TestTestRegisteredVault(t *testing.T) {
 	// A vault under a suffix the deployment no longer allows isn't called.
 	checks := h.keyVault.Checks()
 	gone := o.registerVault("Elsewhere", "https://contoso-cn.vault.azure.cn/", o.contoso)
-	wantError(t, h.call(o.avery, http.MethodPost, keyVaultPath(gone)+"/test", nil), http.StatusBadRequest, "invalid_vault_uri")
-	wantError(t, o.updateVault(gone, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr}), http.StatusBadRequest, "invalid_vault_uri")
+	for _, res := range []*response{
+		h.call(o.avery, http.MethodPost, keyVaultPath(gone)+"/test", nil),
+		o.updateVault(gone, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr}),
+	} {
+		wantError(t, res, http.StatusBadRequest, "invalid_vault_uri")
+		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "no longer allows this vault URI") ||
+			!strings.Contains(msg, "LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES") || strings.Contains(msg, "Enter the vault's URI") {
+			t.Errorf("message = %q", msg)
+		}
+	}
 	if h.keyVault.Checks() != checks {
 		t.Error("Lookout called a vault it doesn't allow")
+	}
+}
+
+// TestRegisteredVaultTestIsOfItsConnection covers a last test once the
+// Entra connection it was made with has another client ID: it says nothing
+// of the new one.
+func TestRegisteredVaultTestIsOfItsConnection(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	now := time.Now()
+	h.keyVaults.Now = func() time.Time { return now }
+	newClient := func() {
+		h.hooks.afterCheck = nil
+		h.exec(`UPDATE entra_tenants SET client_id = gen_random_uuid() WHERE tenant_id = $1`, o.contoso)
+	}
+	test := func() *response {
+		now = now.Add(keyvaults.TestInterval)
+		return h.call(o.avery, http.MethodPost, keyVaultsPath+"/"+o.vaultNamed("Payments production").String()+"/test", nil)
+	}
+	v := o.paymentsVault(selectedTeams())
+	newClient()
+	if got := o.vaultDetail(v.Id).Vault.LastTest; got != nil {
+		t.Errorf("with another client ID, its last test is %+v", got)
+	}
+	wantStatus(t, test(), http.StatusOK)
+	if o.vaultDetail(v.Id).Vault.LastTest == nil {
+		t.Error("a test with the new client ID isn't its last test")
+	}
+	h.hooks.afterCheck = newClient
+	wantError(t, test(), http.StatusConflict, "key_vault_changed")
+	if got := o.vaultDetail(v.Id).Vault.LastTest; got != nil {
+		t.Errorf("a test with the old client ID was stored: %+v", got)
+	}
+	// Another connection's test is of its own client ID.
+	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr}), http.StatusOK)
+	if got := o.vaultDetail(v.Id).Vault.LastTest; got == nil || !got.Ok {
+		t.Errorf("after a connection change its last test is %+v", got)
+	}
+}
+
+// TestRegisteredVaultLastTestClock covers a test that waits for the
+// Organization's lock: it's stored as of when it's stored, after whatever it
+// waited for.
+func TestRegisteredVaultLastTestClock(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	v := o.paymentsVault(selectedTeams())
+	other := dbtest.OtherProcess(t, h.pool)
+	tx, err := other.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), `SELECT id FROM organizations WHERE id = $1 FOR KEY SHARE`, o.orgID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan *response, 1)
+	go func() { done <- h.call(o.avery, http.MethodPost, keyVaultPath(v.Id)+"/test", nil) }()
+	o.waitForLock(other)
+	var released time.Time
+	if err := tx.QueryRow(t.Context(), `SELECT clock_timestamp()`).Scan(&released); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	res := <-done
+	wantStatus(t, res, http.StatusOK)
+	if got := decode[api.RegisteredVaultTest](t, res); got.TestedAt.Before(released) {
+		t.Errorf("tested at %s, before the lock was released at %s", got.TestedAt, released)
+	}
+}
+
+// TestVaultCheckTimesOut covers a vault that never answers: the check ends
+// in time to say so.
+func TestVaultCheckTimesOut(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	v := o.paymentsVault(selectedTeams())
+	h.keyVaults.CheckTimeout, h.bindings.CheckTimeout = 50*time.Millisecond, 50*time.Millisecond
+	h.hooks.beforeCheck = func(ctx context.Context) { <-ctx.Done() }
+	res := h.call(o.avery, http.MethodPost, keyVaultsPath, api.RegisterKeyVaultRequest{
+		Name: "Other", VaultUri: "https://contoso-other.vault.azure.net/", EntraTenantId: o.contoso, Sharing: selectedTeams(),
+	})
+	wantError(t, res, http.StatusBadGateway, "key_vault_unreachable")
+	res = h.call(o.avery, http.MethodPost, keyVaultPath(v.Id)+"/test", nil)
+	wantStatus(t, res, http.StatusOK)
+	if got := decode[api.RegisteredVaultTest](t, res); got.Ok || *got.Problem != api.RegisteredVaultProblemUnreachable {
+		t.Errorf("tested %+v", got)
+	}
+	// As a binding's pre-check does.
+	wantError(t, o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{}), http.StatusBadGateway, "key_vault_unreachable")
+}
+
+// TestRegisteredVaultExpectedConnection covers an Organization admin who
+// changes a connection other than the one the vault has now.
+func TestRegisteredVaultExpectedConnection(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	v := o.paymentsVault(selectedTeams())
+	checks, before := h.keyVault.Checks(), h.lastAuditID()
+	wantError(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr, ExpectedEntraTenantId: &o.fabr}), http.StatusConflict, "key_vault_changed")
+	wantError(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.contoso, ExpectedEntraTenantId: &o.fabr}), http.StatusConflict, "key_vault_changed")
+	wantError(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Name: new("Renamed"), ExpectedEntraTenantId: &o.fabr}), http.StatusConflict, "key_vault_changed")
+	if got := o.vaultDetail(v.Id).Vault; got.Connection.EntraTenantId != o.contoso || got.Name != v.Name || h.lastAuditID() != before {
+		t.Errorf("changed to %+v", got)
+	}
+	if h.keyVault.Checks() != checks {
+		t.Error("Lookout called the vault for a change it was going to refuse")
+	}
+	// It's checked again under the lock, even for a change that checks
+	// nothing else.
+	other := dbtest.OtherProcess(t, h.pool)
+	tx, err := other.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	for _, sql := range []string{`SELECT id FROM organizations WHERE id = $1 FOR UPDATE`, `UPDATE registered_vaults SET entra_tenant_id = '` + o.fabr.String() + `' WHERE organization_id = $1`} {
+		if _, err := tx.Exec(t.Context(), sql, o.orgID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan *response, 1)
+	go func() {
+		done <- o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Name: new("Renamed"), ExpectedEntraTenantId: &o.contoso})
+	}()
+	o.waitForLock(other)
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	wantError(t, <-done, http.StatusConflict, "key_vault_changed")
+	h.exec(`UPDATE registered_vaults SET entra_tenant_id = $1`, o.contoso)
+	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr, ExpectedEntraTenantId: &o.contoso}), http.StatusOK)
+}
+
+// TestRemoveRegisteredVaultRechecksAdmin covers an Organization admin
+// demoted between asking to remove a vault and the lock.
+func TestRemoveRegisteredVaultRechecksAdmin(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	v := o.paymentsVault(selectedTeams())
+	// Blake is a member, whatever the membership read earlier said.
+	m := tenancy.Membership{OrgID: o.orgID, AccountID: o.blake.accountID, Role: tenancy.RoleAdmin}
+	if err := h.keyVaults.Remove(t.Context(), m, v.Id, v.Name); !errors.Is(err, tenancy.ErrForbidden) {
+		t.Errorf("removed as a member: %v, want ErrForbidden", err)
+	}
+	if n := h.count(`SELECT count(*) FROM registered_vaults`); n != 1 {
+		t.Error("a member removed it")
 	}
 }
 

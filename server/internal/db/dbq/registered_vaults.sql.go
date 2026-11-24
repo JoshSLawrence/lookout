@@ -72,7 +72,7 @@ func (q *Queries) DeleteRegisteredVault(ctx context.Context, arg DeleteRegistere
 }
 
 const getRegisteredVault = `-- name: GetRegisteredVault :one
-SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, connection_changed_at, last_tested_at, last_test_problem FROM registered_vaults WHERE organization_id = $1 AND id = $2
+SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem FROM registered_vaults WHERE organization_id = $1 AND id = $2
 `
 
 type GetRegisteredVaultParams struct {
@@ -95,6 +95,7 @@ func (q *Queries) GetRegisteredVault(ctx context.Context, arg GetRegisteredVault
 		&i.UpdatedAt,
 		&i.ConnectionChangedAt,
 		&i.LastTestedAt,
+		&i.LastTestedClientID,
 		&i.LastTestProblem,
 	)
 	return i, err
@@ -141,7 +142,7 @@ func (q *Queries) GetRegisteredVaultConnection(ctx context.Context, arg GetRegis
 }
 
 const getRegisteredVaultForUpdate = `-- name: GetRegisteredVaultForUpdate :one
-SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, connection_changed_at, last_tested_at, last_test_problem FROM registered_vaults WHERE organization_id = $1 AND id = $2 FOR UPDATE
+SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem FROM registered_vaults WHERE organization_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetRegisteredVaultForUpdateParams struct {
@@ -164,15 +165,19 @@ func (q *Queries) GetRegisteredVaultForUpdate(ctx context.Context, arg GetRegist
 		&i.UpdatedAt,
 		&i.ConnectionChangedAt,
 		&i.LastTestedAt,
+		&i.LastTestedClientID,
 		&i.LastTestProblem,
 	)
 	return i, err
 }
 
 const insertRegisteredVault = `-- name: InsertRegisteredVault :one
-INSERT INTO registered_vaults (organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, last_tested_at)
-VALUES ($1, $2, $3, $4, $5, $6, now())
-RETURNING id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, connection_changed_at, last_tested_at, last_test_problem
+INSERT INTO registered_vaults (
+    organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, last_tested_at, last_tested_client_id
+) VALUES (
+    $1, $2, $3, $4, $5, $6, clock_timestamp(), $7::uuid
+)
+RETURNING id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem
 `
 
 type InsertRegisteredVaultParams struct {
@@ -182,6 +187,7 @@ type InsertRegisteredVaultParams struct {
 	EntraTenantID      uuid.UUID
 	SharedWithAllTeams bool
 	CreatedBy          *uuid.UUID
+	TestedClientID     uuid.UUID
 }
 
 // Registers a vault that a test has just reached.
@@ -193,6 +199,7 @@ func (q *Queries) InsertRegisteredVault(ctx context.Context, arg InsertRegistere
 		arg.EntraTenantID,
 		arg.SharedWithAllTeams,
 		arg.CreatedBy,
+		arg.TestedClientID,
 	)
 	var i RegisteredVault
 	err := row.Scan(
@@ -207,6 +214,7 @@ func (q *Queries) InsertRegisteredVault(ctx context.Context, arg InsertRegistere
 		&i.UpdatedAt,
 		&i.ConnectionChangedAt,
 		&i.LastTestedAt,
+		&i.LastTestedClientID,
 		&i.LastTestProblem,
 	)
 	return i, err
@@ -341,7 +349,8 @@ type ListRegisteredVaultTeamsRow struct {
 	Name              string
 }
 
-// The Teams some Registered vaults are each shared with, by name.
+// The Teams some Registered vaults are each shared with, or, for one shared
+// with all Teams, only those last selected, by name.
 func (q *Queries) ListRegisteredVaultTeams(ctx context.Context, arg ListRegisteredVaultTeamsParams) ([]ListRegisteredVaultTeamsRow, error) {
 	rows, err := q.db.Query(ctx, listRegisteredVaultTeams, arg.OrganizationID, arg.Ids)
 	if err != nil {
@@ -363,7 +372,7 @@ func (q *Queries) ListRegisteredVaultTeams(ctx context.Context, arg ListRegister
 }
 
 const listRegisteredVaults = `-- name: ListRegisteredVaults :many
-SELECT v.id, v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.shared_with_all_teams, v.created_by, v.created_at, v.updated_at, v.connection_changed_at, v.last_tested_at, v.last_test_problem, t.display_name AS entra_tenant_name, t.client_id,
+SELECT v.id, v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.shared_with_all_teams, v.created_by, v.created_at, v.updated_at, v.connection_changed_at, v.last_tested_at, v.last_tested_client_id, v.last_test_problem, t.display_name AS entra_tenant_name, t.client_id,
     n.bindings, n.failing, n.unregistered, w.last_written_at
 FROM registered_vaults v
 JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
@@ -427,6 +436,7 @@ func (q *Queries) ListRegisteredVaults(ctx context.Context, arg ListRegisteredVa
 			&i.RegisteredVault.UpdatedAt,
 			&i.RegisteredVault.ConnectionChangedAt,
 			&i.RegisteredVault.LastTestedAt,
+			&i.RegisteredVault.LastTestedClientID,
 			&i.RegisteredVault.LastTestProblem,
 			&i.EntraTenantName,
 			&i.ClientID,
@@ -516,22 +526,28 @@ func (q *Queries) ListTeamsByID(ctx context.Context, arg ListTeamsByIDParams) ([
 }
 
 const recordRegisteredVaultTest = `-- name: RecordRegisteredVaultTest :one
-UPDATE registered_vaults SET last_tested_at = now(), last_test_problem = $1::text
-WHERE organization_id = $2 AND id = $3 AND entra_tenant_id = $4
-RETURNING last_tested_at
+UPDATE registered_vaults v SET
+    last_tested_at = clock_timestamp(), last_tested_client_id = $1::uuid, last_test_problem = $2::text
+FROM entra_tenants t
+WHERE v.organization_id = $3 AND v.id = $4 AND v.entra_tenant_id = $5
+  AND t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id AND t.client_id = $1::uuid
+RETURNING v.last_tested_at
 `
 
 type RecordRegisteredVaultTestParams struct {
+	ClientID       uuid.UUID
 	Problem        *string
 	OrganizationID uuid.UUID
 	ID             uuid.UUID
 	EntraTenantID  uuid.UUID
 }
 
-// Stores a test with the connection of entra_tenant_id, unless the vault's
-// connection has changed since.
+// Stores a test with the connection of entra_tenant_id, when it had
+// client_id, unless the vault's connection, or the Entra connection's client
+// ID, has changed since.
 func (q *Queries) RecordRegisteredVaultTest(ctx context.Context, arg RecordRegisteredVaultTestParams) (*time.Time, error) {
 	row := q.db.QueryRow(ctx, recordRegisteredVaultTest,
+		arg.ClientID,
 		arg.Problem,
 		arg.OrganizationID,
 		arg.ID,
@@ -605,22 +621,24 @@ UPDATE registered_vaults SET
     shared_with_all_teams = $2,
     connection_changed_at = CASE WHEN entra_tenant_id <> $3 THEN clock_timestamp() ELSE connection_changed_at END,
     last_tested_at = CASE WHEN entra_tenant_id <> $3 THEN clock_timestamp() ELSE last_tested_at END,
+    last_tested_client_id = CASE WHEN entra_tenant_id <> $3 THEN $4::uuid ELSE last_tested_client_id END,
     last_test_problem = CASE WHEN entra_tenant_id <> $3 THEN NULL ELSE last_test_problem END,
     entra_tenant_id = $3,
     updated_at = now()
-WHERE organization_id = $4 AND id = $5
+WHERE organization_id = $5 AND id = $6
 `
 
 type UpdateRegisteredVaultParams struct {
 	Name               string
 	SharedWithAllTeams bool
 	EntraTenantID      uuid.UUID
+	TestedClientID     *uuid.UUID
 	OrganizationID     uuid.UUID
 	ID                 uuid.UUID
 }
 
 // Changes a Registered vault, but never its vault URI. A new connection is
-// one a test has just reached the vault with.
+// one a test has just reached the vault with, using tested_client_id.
 //
 // connection_changed_at is when the connection changed under the
 // Organization's lock, not when the transaction began: a rotation that
@@ -631,6 +649,7 @@ func (q *Queries) UpdateRegisteredVault(ctx context.Context, arg UpdateRegistere
 		arg.Name,
 		arg.SharedWithAllTeams,
 		arg.EntraTenantID,
+		arg.TestedClientID,
 		arg.OrganizationID,
 		arg.ID,
 	)

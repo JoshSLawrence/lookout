@@ -779,13 +779,13 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 		}); err != nil {
 			return fmt.Errorf("mirror the new client secret: %w", err)
 		}
-		// The write proves Lookout may write to the binding's vault and
-		// name, unless they, the Registered vault it's on, or that vault's
-		// connection, changed while it rotated.
-		verified := cur.VaultUri == row.VaultUri && cur.KeyVaultSecretName == row.KeyVaultSecretName &&
-			sameVault(cur.RegisteredVaultID, row.RegisteredVaultID) &&
-			(cur.VaultEntraTenantID == nil || *cur.VaultEntraTenantID == wroteAs)
-		if err := q.RecordRotationSucceeded(ctx, dbq.RecordRotationSucceededParams{ID: cur.ID, Verified: verified}); err != nil {
+		// The write was to the binding's vault and name, unless they, or the
+		// Registered vault it's on, changed while it rotated. It proves
+		// Lookout may write there, unless that vault's connection did.
+		wrote := cur.VaultUri == row.VaultUri && cur.KeyVaultSecretName == row.KeyVaultSecretName &&
+			sameVault(cur.RegisteredVaultID, row.RegisteredVaultID)
+		verified := wrote && (cur.VaultEntraTenantID == nil || *cur.VaultEntraTenantID == wroteAs)
+		if err := q.RecordRotationSucceeded(ctx, dbq.RecordRotationSucceededParams{ID: cur.ID, Wrote: wrote, Verified: verified}); err != nil {
 			return fmt.Errorf("record the rotation: %w", err)
 		}
 		forced := cur.RotationRequestedAt != nil

@@ -315,6 +315,10 @@ func readiness(pool *pgxpool.Pool) ops.ReadyFunc {
 	return func(ctx context.Context) error { return db.Ping(ctx, pool) }
 }
 
+// writeTimeout is how long the server may take to answer a request, from
+// the end of its header. It's longer than azure.RequestTimeout.
+const writeTimeout = 30 * time.Second
+
 // serve runs an HTTP server on addr until ctx is cancelled, then shuts it
 // down gracefully.
 func serve(ctx context.Context, addr string, h http.Handler, log *slog.Logger) error {
@@ -323,7 +327,7 @@ func serve(ctx context.Context, addr string, h http.Handler, log *slog.Logger) e
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      writeTimeout,
 		IdleTimeout:       2 * time.Minute,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
