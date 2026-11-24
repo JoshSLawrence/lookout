@@ -101,7 +101,8 @@ var (
 // copy one migrated template database rather than migrate a new database
 // for each test. After the tests, or on an interrupt, it drops everything
 // the run still has on the test server. A package whose tests make only a
-// database or two needs no Main.
+// database or two needs no Main, and one whose tests vacuum tables to check
+// query plans or time queries mustn't call it (commitSettings).
 func Main(m *testing.M) {
 	mainRuns.Store(true)
 	interrupts := make(chan os.Signal, 1)
@@ -173,9 +174,10 @@ func startRun(adminURL string) (*run, error) {
 	r := &run{name: runPrefix + id, url: u, drops: make(chan struct{}, maxDrops)}
 	cfg.ConnConfig.RuntimeParams["application_name"] = r.name
 	// The roles' passwords are random and last as long as their test, so
-	// hashing them thousands of times only slows every connection.
+	// hashing them thousands of times only slows every connection. It
+	// changes the passwords that these connections set, and nothing else.
 	cfg.ConnConfig.RuntimeParams["scram_iterations"] = "1"
-	cfg.ConnConfig.RuntimeParams["synchronous_commit"] = "off"
+	commitSettings(cfg)
 	// Enough for the drops and making the next copy. At least two stay
 	// open, so that losing one doesn't make the run look dead.
 	cfg.MaxConns = maxDrops + 2
@@ -476,8 +478,8 @@ func execAll(ctx context.Context, pool *pgxpool.Pool, stmts ...string) error {
 	return nil
 }
 
-// connect opens a pool to the database as user. Its commits don't wait for
-// the disk: what they do is the same, unless the server crashes.
+// connect opens a pool to the database as user, with the server's settings
+// but for what commitSettings changes.
 func (r *run) connect(ctx context.Context, database string, user *url.Userinfo, configure func(*pgxpool.Config)) (*pgxpool.Pool, error) {
 	c := *r.url
 	c.User, c.Path = user, "/"+database
@@ -485,7 +487,7 @@ func (r *run) connect(ctx context.Context, database string, user *url.Userinfo, 
 	if err != nil {
 		return nil, fmt.Errorf("open test database: %w", err)
 	}
-	cfg.ConnConfig.RuntimeParams["synchronous_commit"] = "off"
+	commitSettings(cfg)
 	if configure != nil {
 		configure(cfg)
 	}
@@ -494,6 +496,19 @@ func (r *run) connect(ctx context.Context, database string, user *url.Userinfo, 
 		return nil, fmt.Errorf("open test database: %w", err)
 	}
 	return pool, nil
+}
+
+// commitSettings makes commits not wait for the disk, in a package whose
+// TestMain calls Main: its tests are many, and make short commits. What they
+// read back is the same, but VACUUM can't mark a page all-visible until the
+// commits that wrote it reach the disk, so a query plan that depends on that
+// may differ from one run to the next. Any other package's commits wait, as a
+// deployment's do, so it may seed tables, vacuum them, and check plans or time
+// queries.
+func commitSettings(cfg *pgxpool.Config) {
+	if mainRuns.Load() {
+		cfg.ConnConfig.RuntimeParams["synchronous_commit"] = "off"
+	}
 }
 
 func quote(name string) string { return pgx.Identifier{name}.Sanitize() }

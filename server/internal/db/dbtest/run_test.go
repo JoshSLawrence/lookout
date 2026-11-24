@@ -20,6 +20,36 @@ import (
 
 func TestMain(m *testing.M) { Main(m) }
 
+// TestMainSettings checks that with Main, a test's connections ask only that
+// commits don't wait for the disk, and the run's own only for that and to
+// hash passwords less.
+// TestConnectionsHaveTheServersSettings, in package entra, checks tests
+// without Main.
+func TestMainSettings(t *testing.T) {
+	d := Migrated(t)
+	for _, tc := range []struct {
+		name string
+		pool *pgxpool.Pool
+		want []string
+	}{
+		{"Owner", d.Owner, []string{"synchronous_commit=off"}},
+		{"App", d.App, []string{"synchronous_commit=off"}},
+		{"Admin", d.Admin, []string{"synchronous_commit=off"}},
+		{"the run", current.admin, []string{"scram_iterations=1", "synchronous_commit=off"}},
+	} {
+		rows, _ := tc.pool.Query(t.Context(), `SELECT name || '=' || setting FROM pg_settings
+			WHERE source IN ('client', 'session', 'user', 'database', 'database user')
+			  AND name NOT IN ('client_encoding', 'application_name') ORDER BY 1`)
+		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s's connections set %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 // catalogQueries read everything the migrations and Migrate's grants make,
 // with ACLs as Postgres stores them, so their order and grantors count too.
 // Each names objects rather than give their OIDs, which differ from one
