@@ -194,7 +194,10 @@ func startRun(adminURL string) (*run, error) {
 		r.admin.Close()
 		return nil, fmt.Errorf("look up the role %s connects as: %w", EnvURL, err)
 	}
-	dropDeadRuns(ctx, cfg.ConnConfig)
+	// The next run tries again, so this one needn't fail.
+	if err := dropDeadRuns(ctx, cfg.ConnConfig); err != nil {
+		fmt.Fprintf(os.Stderr, "dbtest: drop what earlier test runs left: %v\n", err)
+	}
 	current = r
 	return r, nil
 }
@@ -205,18 +208,31 @@ type querier interface {
 	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
 }
 
+// reapLockID is the advisory lock that whoever drops dead runs holds, in the
+// database EnvURL names: "lookoutr" in ASCII.
+const reapLockID int64 = 0x6c6f6f6b6f757472
+
 // dropDeadRuns drops what processes that were killed, or panicked, left on
-// the test server. Another process may be doing the same, and the next one
-// tries again, so it's best effort. It has a connection of its own, as
-// running out of time closes it.
-func dropDeadRuns(ctx context.Context, cfg *pgx.ConnConfig) {
+// the test server, unless another process is at it, as dropping what another
+// session is dropping can fail. It connects as cfg says, to the database
+// EnvURL names, with a connection of its own, as running out of time closes
+// it.
+func dropDeadRuns(ctx context.Context, cfg *pgx.ConnConfig) error {
 	ctx, cancel := context.WithTimeout(ctx, cleanupTimeout)
 	defer cancel()
 	conn, err := pgx.ConnectConfig(ctx, cfg.Copy())
 	if err != nil {
-		return
+		return fmt.Errorf("connect to %s: %w", EnvURL, err)
 	}
+	// Closing it gives up the lock.
 	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	var locked bool
+	if err := conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", reapLockID).Scan(&locked); err != nil {
+		return fmt.Errorf("lock the dead test runs: %w", err)
+	}
+	if !locked {
+		return nil
+	}
 	rows, _ := conn.Query(ctx, `
 		SELECT DISTINCT run FROM (
 			SELECT substring(name FROM '^`+runPrefix+`[0-9a-f]{12}') AS run
@@ -227,11 +243,13 @@ func dropDeadRuns(ctx context.Context, cfg *pgx.ConnConfig) {
 			WHERE application_name = run OR backend_type = 'client backend' AND starts_with(datname, run || '_'))`)
 	dead, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
-		return
+		return fmt.Errorf("list the dead test runs: %w", err)
 	}
+	var errs []error
 	for _, name := range dead {
-		_ = dropRun(ctx, conn, name)
+		errs = append(errs, dropRun(ctx, conn, name))
 	}
+	return errors.Join(errs...)
 }
 
 // dropRun drops every database and then every role of the run.

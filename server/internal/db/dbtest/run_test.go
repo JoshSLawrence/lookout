@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -337,7 +338,7 @@ func exists(t *testing.T, pool *pgxpool.Pool, name string) bool {
 // namesOf lists the run's databases and roles.
 func namesOf(t *testing.T, pool *pgxpool.Pool, r *run) []string {
 	t.Helper()
-	rows, _ := pool.Query(t.Context(), `
+	rows, _ := pool.Query(context.WithoutCancel(t.Context()), `
 		SELECT name FROM (SELECT datname AS name FROM pg_database UNION ALL SELECT rolname FROM pg_roles) n
 		WHERE starts_with(name, $1) ORDER BY name`, r.name+"_")
 	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
@@ -388,7 +389,9 @@ func TestFailedTestLeavesNothing(t *testing.T) {
 	}
 }
 
-// otherRun returns a run that's live, like another process's.
+// otherRun returns a run that's live, like another process's. Other
+// packages' processes drop dead runs as they start, so it stays live until
+// it's cleaned up, unless the test has it die.
 func otherRun(t *testing.T, d *DB) *run {
 	t.Helper()
 	id, err := randomHex()
@@ -396,19 +399,37 @@ func otherRun(t *testing.T, d *DB) *run {
 		t.Fatal(err)
 	}
 	r := &run{name: runPrefix + id, url: current.url, admin: current.admin, drops: make(chan struct{}, maxDrops)}
-	cfg := d.Admin.Config().ConnConfig.Copy()
-	cfg.RuntimeParams["application_name"] = r.name
-	alive, err := pgx.ConnectConfig(t.Context(), cfg)
+	connect := func(ctx context.Context, cfg *pgx.ConnConfig) (*pgx.Conn, error) {
+		cfg = cfg.Copy()
+		cfg.RuntimeParams["application_name"] = r.name
+		return pgx.ConnectConfig(ctx, cfg)
+	}
+	alive, err := connect(t.Context(), d.Admin.Config().ConnConfig)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+		ctx, cancel := context.WithTimeout(context.Background(), setUpTimeout)
 		defer cancel()
-		if err := dropRun(ctx, r.admin, r.name); err != nil {
+		defer func() { _ = alive.Close(ctx) }()
+		// If the run died, it's live again from here, and the lock waits
+		// for any process that found it dead before then.
+		conn, err := connect(ctx, current.admin.Config().ConnConfig)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = conn.Close(ctx) }()
+		if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock($1)", reapLockID); err != nil {
+			t.Error(err)
+			return
+		}
+		if err := dropRun(ctx, conn, r.name); err != nil {
 			t.Error(err)
 		}
-		_ = alive.Close(ctx)
+		if left := namesOf(t, current.admin, r); len(left) > 0 {
+			t.Errorf("left %v", left)
+		}
 	})
 	return r
 }
@@ -473,7 +494,9 @@ func TestDropDeadRuns(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("dropDeadRuns left the dead run's %v", namesOf(t, d.Admin, dead))
 		}
-		dropDeadRuns(ctx, d.Admin.Config().ConnConfig)
+		if err := dropDeadRuns(ctx, current.admin.Config().ConnConfig); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, r := range []*run{live, busy} {
 		b := made[r]
@@ -484,6 +507,45 @@ func TestDropDeadRuns(t *testing.T) {
 	for _, name := range []string{other, d.Name, d.AppRole} {
 		if !exists(t, d.Admin, name) {
 			t.Errorf("dropDeadRuns dropped %s, which isn't a dead run's", name)
+		}
+	}
+}
+
+// TestDropDeadRunsTogether checks that processes that start at once, and so
+// drop the same dead runs, don't fail or leave any of them.
+func TestDropDeadRunsTogether(t *testing.T) {
+	d := New(t)
+	var dead []*run
+	for range 4 {
+		r := otherRun(t, d)
+		dead = append(dead, r)
+		for range 2 {
+			if b := r.newDatabase(t.Context()); b.err != nil {
+				t.Fatal(b.err)
+			}
+		}
+	}
+	for _, r := range dead {
+		die(t, d, r)
+	}
+	left := func() (names []string) {
+		for _, r := range dead {
+			names = append(names, namesOf(t, d.Admin, r)...)
+		}
+		return names
+	}
+	for deadline := time.Now().Add(cleanupTimeout); len(left()) > 0; {
+		if time.Now().After(deadline) {
+			t.Fatalf("left %v", left())
+		}
+		errs := make([]error, 8)
+		var wg sync.WaitGroup
+		for i := range errs {
+			wg.Go(func() { errs[i] = dropDeadRuns(t.Context(), current.admin.Config().ConnConfig) })
+		}
+		wg.Wait()
+		if err := errors.Join(errs...); err != nil {
+			t.Fatal(err)
 		}
 	}
 }
