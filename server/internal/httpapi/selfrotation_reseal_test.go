@@ -40,7 +40,7 @@ func masterKeys(h *harness) (rotated, onlyNew *secretbox.Keyring) {
 func (h *harness) selfRotatorWithKeys(keys *secretbox.Keyring) *selfrotation.Rotator {
 	h.t.Helper()
 	r, err := selfrotation.NewRotator(h.pool, selfrotation.RotatorOptions{
-		Keys: keys, Graph: h.graph, Recorder: h.recorder, PublicBaseURL: h.base, Log: slog.New(slog.DiscardHandler),
+		Keys: keys, Graph: h.graph, KeyVault: h.keyVault, Recorder: h.recorder, PublicBaseURL: h.base, Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		h.t.Fatal(err)
@@ -327,10 +327,14 @@ func (h *harness) openSealed(keys *secretbox.Keyring) map[string]logging.Secret 
 	}
 	for _, r := range pending {
 		where := "connection_self_rotations " + r.ID.String()
-		if r.Connection == string(selfrotation.ConnectionMail) {
+		switch selfrotation.Connection(r.Connection) {
+		case selfrotation.ConnectionMail:
 			v, err := mailconn.OpenClientSecret(keys, r.OrganizationID, *r.PendingKeyVersion, r.PendingCiphertext)
 			open(where, v, err)
-		} else {
+		case selfrotation.ConnectionKeyVault:
+			c, err := kvconn.OpenCredentials(keys, *r.KeyVaultConnectionID, uuid.Nil, uuid.Nil, *r.PendingKeyVersion, r.PendingCiphertext)
+			open(where, c.ClientSecret, err)
+		default:
 			c, err := entra.OpenCredentials(keys, *r.EntraTenantID, uuid.Nil, *r.PendingKeyVersion, r.PendingCiphertext)
 			open(where, c.ClientSecret, err)
 		}
@@ -348,7 +352,7 @@ func TestResealSecretsResealsEverySealedColumn(t *testing.T) {
 	h := o.h
 	h.interruptEntraSelfRotation(h.entraSelfRotationID(o.contoso), o.contoso)
 	h.leaveMailPending(h.mailSelfRotationID(o.orgID), o.orgID)
-	h.addKeyVaultConnection(o.avery, "Vault writer", o.contoso, uuid.New(), "vault-writer-secret")
+	h.interruptKeyVaultSelfRotation(o.addKeyVaultApp(o.contoso, "Vault writer", 90))
 	rotated, onlyNew := masterKeys(h)
 
 	columns := h.sealedColumns()
@@ -358,6 +362,9 @@ func TestResealSecretsResealsEverySealedColumn(t *testing.T) {
 		}
 	}
 	before := h.openSealed(h.keys)
+	if n := h.count(`SELECT count(DISTINCT connection) FROM connection_self_rotations WHERE pending_ciphertext IS NOT NULL`); n != 3 {
+		t.Fatalf("%d kinds of connection have a pending client secret, want each of the 3", n)
+	}
 
 	if err := reseal.Secrets(t.Context(), h.pool, rotated, slog.New(slog.DiscardHandler)); err != nil {
 		t.Fatalf("reseal: %v", err)

@@ -145,7 +145,7 @@ func needsAttention(data notify.DigestData) bool {
 // Entra, under either Orphan handling, in t's Team or Organization (as
 // GetAppRegistrationSummary counts them all); and, in an
 // Organization admin's Organization digest, problems with its Entra
-// connections and Mail connection. All of them rank on one scale (each
+// connections, Mail connection and Key Vault connections. All of them rank on one scale (each
 // row's severity), most severe first, then soonest; it lists up to
 // notify.MaxAttentionItems and counts the rest, linking to where they are.
 func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now time.Time) (notify.DigestAttention, error) {
@@ -220,10 +220,12 @@ func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now
 	}
 	org := s.baseURL + "/o/" + t.orgSlug
 	switch {
-	case moreApps == 0 && moreConns["entra"] == 0:
-		out.MoreURL, out.MoreLabel = org+"/email", "Open the Mail connection"
-	case moreApps == 0:
+	case moreApps == 0 && moreConns["entra"] > 0:
 		out.MoreURL, out.MoreLabel = org+"/entra-tenants", "Open the Entra tenants page"
+	case moreApps == 0 && moreConns["key_vault"] > 0:
+		out.MoreURL, out.MoreLabel = org+keyVaultConnectionsPath, "Open the Key Vault connections"
+	case moreApps == 0:
+		out.MoreURL, out.MoreLabel = org+"/email", "Open the Mail connection"
 	default:
 		out.MoreURL = s.masterListURL(t.orgSlug, t.teamID, url.Values{"sort": {"nextExpiry"}})
 		out.MoreLabel = masterListLabel
@@ -233,6 +235,8 @@ func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now
 		switch {
 		case moreConns["entra"] > 0:
 			out.AlsoURL, out.AlsoLabel = org+"/entra-tenants", "the Entra tenants page, for connection problems"
+		case moreConns["key_vault"] > 0:
+			out.AlsoURL, out.AlsoLabel = org+keyVaultConnectionsPath, "the Key Vault connections, for their problems"
 		case moreConns["mail"] > 0:
 			out.AlsoURL, out.AlsoLabel = org+"/email", "the Mail connection, for its problems"
 		}
@@ -267,13 +271,20 @@ func (s *Scheduler) attentionItem(t target, r dbq.ListDigestAttentionRow) notify
 	return it
 }
 
+// keyVaultConnectionsPath is where Organization admins see the Key Vault
+// connections, under the Organization's.
+const keyVaultConnectionsPath = "/key-vaults/connections"
+
 // connectionItem is the line of Needs attention about a connection's
 // problem.
 func (s *Scheduler) connectionItem(t target, c dbq.ListConnectionAttentionRow) notify.DigestAttentionItem {
 	it := notify.DigestAttentionItem{Name: c.Name, Detail: "Entra connection", At: c.At, AtIs: notify.AttentionSince, Danger: true}
 	page := "/entra-tenants"
-	if c.Connection == "mail" {
+	switch {
+	case c.Connection == "mail":
 		it.Name, it.Detail, page = "Mail connection", "", "/email"
+	case c.KeyVaultConnectionID != nil:
+		it.Detail, page = "Key Vault connection", keyVaultConnectionsPath+"#"+c.KeyVaultConnectionID.String()
 	}
 	if s.baseURL != "" {
 		it.URL = s.baseURL + "/o/" + t.orgSlug + page

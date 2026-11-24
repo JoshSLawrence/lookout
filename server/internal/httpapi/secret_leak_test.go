@@ -591,7 +591,7 @@ func TestSelfRotationFailurePathsNeverLeakValues(t *testing.T) {
 	var days atomic.Int64
 	newRotator := func(keys *secretbox.Keyring) *selfrotation.Rotator {
 		r, err := selfrotation.NewRotator(h.pool, selfrotation.RotatorOptions{
-			Keys: keys, Graph: graph, Recorder: h.recorder, PublicBaseURL: h.base, Log: logging.New(h.logs, slog.LevelDebug),
+			Keys: keys, Graph: graph, KeyVault: h.keyVault, Recorder: h.recorder, PublicBaseURL: h.base, Log: logging.New(h.logs, slog.LevelDebug),
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -692,6 +692,62 @@ func TestSelfRotationFailurePathsNeverLeakValues(t *testing.T) {
 	}
 	values["Mail connection client secret"] = mailSecret
 	values["Contoso's first connection client secret"] = contosoSeed.ClientSecret
+	sw.check(values)
+}
+
+// TestKeyVaultSelfRotationFailurePathsNeverLeakValues is the same for a Key
+// Vault connection's, whose new client secret is checked against Key Vault and
+// sealed for its own row: a token check that never passes, with and without
+// removing the new client secret failing, a rotation finished later, and a
+// pending client secret that no longer decrypts.
+func TestKeyVaultSelfRotationFailurePathsNeverLeakValues(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	sw := newLeakSweep(h)
+	k := o.addKeyVaultApp(o.contoso, "Vault writer", 90)
+	graph := &selfRotationGraph{Graph: h.graph}
+	r, err := selfrotation.NewRotator(h.pool, selfrotation.RotatorOptions{
+		Keys: h.keys, Graph: graph, KeyVault: h.keyVault, Recorder: h.recorder, PublicBaseURL: h.base, Log: logging.New(h.logs, slog.LevelDebug),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.VerifyFor, r.VerifyEvery, r.VerifySpacing, r.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.VerifySpacing, h.selfRotator.RemoveWait
+	check := func(what, want string) {
+		t.Helper()
+		_, err := r.Check(t.Context(), k.rotation, true)
+		sw.err(what, err)
+		if (err == nil) != (want == "") || (err != nil && !strings.Contains(err.Error(), want)) {
+			t.Fatalf("%s: %v, want an error saying %q: the test didn't reach that path", what, err, want)
+		}
+	}
+	h.keyVault.RejectConnection(k.ClientId, azure.ProblemInvalidSecret)
+	check("token check", "kept the old one and removed the new one")
+	h.graph.FailNextRemovePasswords(o.contoso, 20)
+	check("token check and removal", "kept the old one. It couldn't remove")
+	h.graph.FailNextRemovePasswords(o.contoso, 0)
+	h.keyVault.RejectConnection(k.ClientId, "")
+	check("finished later", "")
+	tampered := h.interruptKeyVaultSelfRotation(k)
+	h.exec(`UPDATE connection_self_rotations SET pending_ciphertext = set_byte(pending_ciphertext, length(pending_ciphertext) - 1,
+		get_byte(pending_ciphertext, length(pending_ciphertext) - 1) # 1) WHERE id = $1`, k.rotation)
+	startup := &lockedBuffer{}
+	sw.log("the start-up reseal's logs", startup)
+	rotated, _ := masterKeys(h)
+	h.deliverAll()
+	sw.keep(h.get(o.avery.Client, keyVaultConnectionsPath))
+	sw.keep(h.get(o.avery.Client, "/api/v1/orgs/contoso/audit?limit=100"))
+	_, err = selfrotation.ResealPendingSecrets(t.Context(), h.pool, rotated, logging.New(startup, slog.LevelDebug))
+	sw.err("start-up reseal", err)
+	check("tampered pending", "interrupted rotation stored")
+	sw.keep(h.get(o.avery.Client, keyVaultConnectionPath(k.Id)))
+	values := generated(graph)
+	if len(values) != 2 {
+		t.Fatalf("Graph generated %d values for the self-rotator, want 2", len(values))
+	}
+	values["tampered"] = tampered.Reveal()
+	values["the first client secret"] = k.first.Value.Reveal()
 	sw.check(values)
 }
 

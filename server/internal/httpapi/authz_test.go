@@ -68,6 +68,7 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 		"GET /api/v1/orgs/{orgSlug}/key-vault-connections",
 		"GET /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}",
 		"POST /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test",
+		"PUT /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/self-rotation",
 	} {
 		if httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
 			httpapi.MembershipRequestRoutes[route] || httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] ||

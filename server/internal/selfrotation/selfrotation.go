@@ -1,7 +1,8 @@
 // Package selfrotation rotates Lookout's own connection client secrets
 // (ADR-0002, ADR-0003): each Entra connection's through that connection,
-// and each Mail connection's through the Entra connection of the same Entra
-// tenant. It's separate from Rotation bindings: a connection's app
+// and each Mail connection's and Key Vault connection's through the Entra
+// connection of the same Entra tenant, if it's registered to the same
+// Organization. It's separate from Rotation bindings: a connection's app
 // registration can never have one, and the new client secret goes into
 // Lookout's own credential store, sealed with the master key, rather than
 // into Key Vault.
@@ -47,8 +48,9 @@ type Connection string
 
 // Connections.
 const (
-	ConnectionEntra Connection = "entra"
-	ConnectionMail  Connection = "mail"
+	ConnectionEntra    Connection = "entra"
+	ConnectionMail     Connection = "mail"
+	ConnectionKeyVault Connection = "key_vault"
 )
 
 // Status is what Lookout is doing about a connection's client secret, as
@@ -96,7 +98,8 @@ type Blocked string
 // Reasons Lookout can't rotate.
 const (
 	// BlockedNoEntraConnection means no Entra connection of the
-	// Organization is in the Mail connection's Entra tenant.
+	// Organization is in the Mail connection's or Key Vault connection's
+	// Entra tenant. Another Organization's doesn't count.
 	BlockedNoEntraConnection Blocked = "no_entra_connection"
 	// BlockedNotMirrored means Lookout doesn't mirror the app registration.
 	BlockedNotMirrored Blocked = "not_mirrored"
@@ -124,10 +127,21 @@ type adviceContext struct {
 }
 
 func (c adviceContext) app() string {
-	if c.connection == ConnectionMail {
-		return "the Mail connection's app registration"
+	if c.connection == ConnectionEntra {
+		return "the Entra connection's own app registration"
 	}
-	return "the Entra connection's own app registration"
+	return c.name() + "'s app registration"
+}
+
+// name is the connection's kind, in a sentence.
+func (c adviceContext) name() string {
+	switch c.connection {
+	case ConnectionMail:
+		return "the Mail connection"
+	case ConnectionKeyVault:
+		return "the Key Vault connection"
+	}
+	return "the Entra connection"
 }
 
 // Advice says why Lookout can't rotate, and what to do.
@@ -135,8 +149,8 @@ func (b Blocked) advice(c adviceContext) string {
 	fallback := " Until then, Lookout emails Organization admins Expiry warnings before the client secret expires, or, while it can't see when it expires, a weekly reminder."
 	switch b {
 	case BlockedNoEntraConnection:
-		return fmt.Sprintf("Lookout rotates the Mail connection's client secret through the Entra connection of the same Entra tenant, and this Organization has no Entra tenant %s registered. "+
-			"Register it, with an Entra connection that may write to the Mail connection's app registration (Tenant-wide, or Owned-only and one of its Entra owners), to let Lookout rotate it.", c.tenantID) + fallback
+		return fmt.Sprintf("Lookout rotates %s's client secret through the Entra connection of the same Entra tenant, and this Organization has no Entra tenant %s registered. "+
+			"Register it, with an Entra connection that may write to %s (Tenant-wide, or Owned-only and one of its Entra owners), to let Lookout rotate it.", c.name(), c.tenantID, c.app()) + fallback
 	case BlockedNotMirrored:
 		return fmt.Sprintf("Lookout doesn't mirror %s (client ID %s) from the Entra tenant. Wait for the next sync, and check that the client ID is right.", c.app(), c.clientID) + fallback
 	case BlockedDeletedInEntra:
@@ -230,9 +244,9 @@ type Superseded struct {
 	ExpiresAt *time.Time
 }
 
-// pendingView is a connection's self-rotation before the worker has
-// created its row.
-func pendingView(c Connection) View {
+// Pending is a connection's self-rotation before the worker has created its
+// row.
+func Pending(c Connection) View {
 	return View{Connection: c, Enabled: true, Status: StatusPending, ExpiryStatus: ExpiryUnchecked, Superseded: []Superseded{}}
 }
 
@@ -298,7 +312,8 @@ func New(pool *pgxpool.Pool) *Service {
 // Organization, by its app registration, for the master list and the Entra
 // tenants page. Any Organization member can read it, but only Organization
 // admins, who alone may see the Mail connection, see what's wrong with
-// its self-rotation.
+// its self-rotation, and only they get the Key Vault connections', which
+// nobody else may learn anything of.
 func (s *Service) ForOrganization(ctx context.Context, m tenancy.Membership) (map[AppKey]View, error) {
 	orgID := m.OrgID
 	tenants, err := s.q.ListEntraTenants(ctx, orgID)
@@ -317,7 +332,7 @@ func (s *Service) ForOrganization(ctx context.Context, m tenancy.Membership) (ma
 	out := map[AppKey]View{}
 	for _, t := range tenants {
 		spOf[t.TenantID] = t.ServicePrincipalID
-		out[AppKey{t.TenantID, t.ClientID}] = pendingView(ConnectionEntra)
+		out[AppKey{t.TenantID, t.ClientID}] = Pending(ConnectionEntra)
 	}
 	mail, err := s.q.GetMailConnectionByOrganization(ctx, orgID)
 	hasMail := err == nil
@@ -325,7 +340,18 @@ func (s *Service) ForOrganization(ctx context.Context, m tenancy.Membership) (ma
 		return nil, fmt.Errorf("read the Mail connection: %w", err)
 	}
 	if hasMail {
-		out[AppKey{mail.TenantID, mail.ClientID}] = pendingView(ConnectionMail)
+		out[AppKey{mail.TenantID, mail.ClientID}] = Pending(ConnectionMail)
+	}
+	if m.IsAdmin() {
+		connections, err := s.q.ListKeyVaultConnections(ctx, dbq.ListKeyVaultConnectionsParams{OrganizationID: orgID})
+		if err != nil {
+			return nil, fmt.Errorf("list Key Vault connections: %w", err)
+		}
+		for _, k := range connections {
+			out[AppKey{k.TenantID, k.ClientID}] = keyVaultViewOf(k.ID, rows, superseded, adviceContext{
+				connection: ConnectionKeyVault, tenantID: k.TenantID, clientID: k.ClientID, servicePrincipalID: spOf[k.TenantID],
+			})
+		}
 	}
 	for _, t := range tenants {
 		for _, r := range rows {
@@ -369,7 +395,7 @@ func (s *Service) ForEntraTenant(ctx context.Context, m tenancy.Membership, tena
 func (s *Service) entraView(ctx context.Context, q *dbq.Queries, t dbq.EntraTenant) (View, error) {
 	row, err := q.GetEntraSelfRotation(ctx, dbq.GetEntraSelfRotationParams{OrganizationID: t.OrganizationID, TenantID: &t.TenantID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return pendingView(ConnectionEntra), nil
+		return Pending(ConnectionEntra), nil
 	}
 	if err != nil {
 		return View{}, fmt.Errorf("read the Entra connection's self-rotation: %w", err)
@@ -402,7 +428,7 @@ func (s *Service) mailView(ctx context.Context, q *dbq.Queries, orgID uuid.UUID)
 	}
 	row, err := q.GetMailSelfRotation(ctx, orgID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return pendingView(ConnectionMail), nil
+		return Pending(ConnectionMail), nil
 	}
 	if err != nil {
 		return View{}, fmt.Errorf("read the Mail connection's self-rotation: %w", err)
@@ -416,6 +442,88 @@ func (s *Service) mailView(ctx context.Context, q *dbq.Queries, orgID uuid.UUID)
 		c.servicePrincipalID = t.ServicePrincipalID
 	}
 	return viewOf(row, superseded, c), nil
+}
+
+// ForKeyVaultConnection returns a Key Vault connection's self-rotation, or
+// tenancy.ErrNotFound. Only Organization admins can read it.
+func (s *Service) ForKeyVaultConnection(ctx context.Context, m tenancy.Membership, id uuid.UUID) (View, error) {
+	if !m.IsAdmin() {
+		return View{}, tenancy.ErrForbidden
+	}
+	k, err := s.q.GetKeyVaultConnection(ctx, dbq.GetKeyVaultConnectionParams{OrganizationID: m.OrgID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return View{}, tenancy.ErrNotFound
+	}
+	if err != nil {
+		return View{}, fmt.Errorf("read the Key Vault connection: %w", err)
+	}
+	return s.keyVaultView(ctx, s.q, k)
+}
+
+func (s *Service) keyVaultView(ctx context.Context, q *dbq.Queries, k dbq.KeyVaultConnection) (View, error) {
+	row, err := q.GetKeyVaultSelfRotation(ctx, dbq.GetKeyVaultSelfRotationParams{OrganizationID: k.OrganizationID, KeyVaultConnectionID: k.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Pending(ConnectionKeyVault), nil
+	}
+	if err != nil {
+		return View{}, fmt.Errorf("read the Key Vault connection's self-rotation: %w", err)
+	}
+	superseded, err := q.ListSupersededConnectionSecretsOf(ctx, row.ID)
+	if err != nil {
+		return View{}, fmt.Errorf("list superseded connection client secrets: %w", err)
+	}
+	c := adviceContext{connection: ConnectionKeyVault, tenantID: k.TenantID, clientID: k.ClientID}
+	if t, err := q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: k.OrganizationID, TenantID: k.TenantID}); err == nil {
+		c.servicePrincipalID = t.ServicePrincipalID
+	}
+	return viewOf(row, superseded, c), nil
+}
+
+// ForKeyVaultConnections returns the self-rotation of each of the
+// Organization's Key Vault connections, by the connection's ID. Only
+// Organization admins can read it.
+func (s *Service) ForKeyVaultConnections(ctx context.Context, m tenancy.Membership) (map[uuid.UUID]View, error) {
+	if !m.IsAdmin() {
+		return nil, tenancy.ErrForbidden
+	}
+	tenants, err := s.q.ListEntraTenants(ctx, m.OrgID)
+	if err != nil {
+		return nil, fmt.Errorf("list Entra tenants: %w", err)
+	}
+	spOf := map[uuid.UUID]*uuid.UUID{}
+	for _, t := range tenants {
+		spOf[t.TenantID] = t.ServicePrincipalID
+	}
+	connections, err := s.q.ListKeyVaultConnections(ctx, dbq.ListKeyVaultConnectionsParams{OrganizationID: m.OrgID})
+	if err != nil {
+		return nil, fmt.Errorf("list Key Vault connections: %w", err)
+	}
+	rows, err := s.q.ListSelfRotationsOfOrganization(ctx, m.OrgID)
+	if err != nil {
+		return nil, fmt.Errorf("list self-rotations: %w", err)
+	}
+	superseded, err := s.q.ListSupersededConnectionSecrets(ctx, m.OrgID)
+	if err != nil {
+		return nil, fmt.Errorf("list superseded connection client secrets: %w", err)
+	}
+	out := map[uuid.UUID]View{}
+	for _, k := range connections {
+		out[k.ID] = keyVaultViewOf(k.ID, rows, superseded, adviceContext{
+			connection: ConnectionKeyVault, tenantID: k.TenantID, clientID: k.ClientID, servicePrincipalID: spOf[k.TenantID],
+		})
+	}
+	return out, nil
+}
+
+// keyVaultViewOf is the Key Vault connection's self-rotation, of the
+// Organization's.
+func keyVaultViewOf(id uuid.UUID, rows []dbq.ConnectionSelfRotation, superseded []dbq.ConnectionSupersededClientSecret, c adviceContext) View {
+	for _, r := range rows {
+		if r.KeyVaultConnectionID != nil && *r.KeyVaultConnectionID == id {
+			return viewOf(r, superseded, c)
+		}
+	}
+	return Pending(ConnectionKeyVault)
 }
 
 // SetEntraEnabled turns the Entra connection's self-rotation on or off.
@@ -480,6 +588,41 @@ func (s *Service) SetMailEnabled(ctx context.Context, m tenancy.Membership, enab
 			return err
 		}
 		view, err = s.mailView(ctx, q, m.OrgID)
+		return err
+	})
+	return view, err
+}
+
+// SetKeyVaultEnabled turns a Key Vault connection's self-rotation on or off,
+// or fails with tenancy.ErrNotFound. Only Organization admins can, and a
+// change is audited. It leaves the connection's version alone, as its display
+// name and client secret are unchanged.
+func (s *Service) SetKeyVaultEnabled(ctx context.Context, m tenancy.Membership, id uuid.UUID, enabled bool) (View, error) {
+	if !m.IsAdmin() {
+		return View{}, tenancy.ErrForbidden
+	}
+	var view View
+	err := s.inTx(ctx, func(q *dbq.Queries) error {
+		if err := tenancy.LockAsAdmin(ctx, q, m); err != nil {
+			return err
+		}
+		k, err := q.GetKeyVaultConnectionForUpdate(ctx, dbq.GetKeyVaultConnectionForUpdateParams{OrganizationID: m.OrgID, ID: id})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return tenancy.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read the Key Vault connection: %w", err)
+		}
+		row, err := q.EnsureKeyVaultSelfRotation(ctx, dbq.EnsureKeyVaultSelfRotationParams{OrganizationID: m.OrgID, KeyVaultConnectionID: id})
+		if err != nil {
+			return fmt.Errorf("create the Key Vault connection's self-rotation: %w", err)
+		}
+		if err := s.setEnabled(ctx, q, m, row, enabled, k.TenantID, audit.TargetKeyVaultConnection, id.String(), map[string]any{
+			"connection": string(ConnectionKeyVault), "displayName": k.DisplayName,
+		}); err != nil {
+			return err
+		}
+		view, err = s.keyVaultView(ctx, q, k)
 		return err
 	})
 	return view, err

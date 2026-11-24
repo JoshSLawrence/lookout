@@ -9,6 +9,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
 
 // The Key Vault connection handlers. Only Organization admins reach them
@@ -27,12 +28,21 @@ func (s *Server) ListKeyVaultConnections(ctx context.Context, _ api.ListKeyVault
 	if err != nil {
 		return keyVaultConnectionFailure(err)
 	}
+	views, err := s.SelfRotation.ForKeyVaultConnections(ctx, m)
+	if err != nil {
+		return keyVaultConnectionFailure(err)
+	}
 	out := api.KeyVaultConnectionList{
 		Connections:      make([]api.KeyVaultConnection, len(list.KeyVault)),
 		EntraConnections: make([]api.EntraVaultConnection, len(list.Entra)),
 	}
 	for i, c := range list.KeyVault {
-		out.Connections[i] = keyVaultConnectionJSON(c)
+		v, ok := views[c.ID]
+		if !ok {
+			// Removed between the two reads.
+			v = selfrotation.Pending(selfrotation.ConnectionKeyVault)
+		}
+		out.Connections[i] = keyVaultConnectionJSON(c, v)
 	}
 	for i, c := range list.Entra {
 		out.EntraConnections[i] = api.EntraVaultConnection{
@@ -58,7 +68,7 @@ func (s *Server) CreateKeyVaultConnection(ctx context.Context, req api.CreateKey
 	if err != nil {
 		return keyVaultConnectionFailure(err)
 	}
-	return api.CreateKeyVaultConnection201JSONResponse(keyVaultConnectionJSON(created)), nil
+	return api.CreateKeyVaultConnection201JSONResponse(keyVaultConnectionJSON(created, selfrotation.Pending(selfrotation.ConnectionKeyVault))), nil
 }
 
 // GetKeyVaultConnection implements GET /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}.
@@ -71,7 +81,11 @@ func (s *Server) GetKeyVaultConnection(ctx context.Context, req api.GetKeyVaultC
 	if err != nil {
 		return keyVaultConnectionFailure(err)
 	}
-	return api.GetKeyVaultConnection200JSONResponse(keyVaultConnectionJSON(c)), nil
+	v, err := s.SelfRotation.ForKeyVaultConnection(ctx, m, c.ID)
+	if err != nil {
+		return keyVaultConnectionFailure(err)
+	}
+	return api.GetKeyVaultConnection200JSONResponse(keyVaultConnectionJSON(c, v)), nil
 }
 
 // UpdateKeyVaultConnection implements PATCH /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}.
@@ -90,7 +104,11 @@ func (s *Server) UpdateKeyVaultConnection(ctx context.Context, req api.UpdateKey
 	if err != nil {
 		return keyVaultConnectionFailure(err)
 	}
-	return api.UpdateKeyVaultConnection200JSONResponse(keyVaultConnectionJSON(c)), nil
+	v, err := s.SelfRotation.ForKeyVaultConnection(ctx, m, c.ID)
+	if err != nil {
+		return keyVaultConnectionFailure(err)
+	}
+	return api.UpdateKeyVaultConnection200JSONResponse(keyVaultConnectionJSON(c, v)), nil
 }
 
 // RemoveKeyVaultConnection implements DELETE /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}.
@@ -123,11 +141,12 @@ func (s *Server) TestKeyVaultConnection(ctx context.Context, req api.TestKeyVaul
 	return api.TestKeyVaultConnection200JSONResponse(out), nil
 }
 
-func keyVaultConnectionJSON(c kvconn.Connection) api.KeyVaultConnection {
+func keyVaultConnectionJSON(c kvconn.Connection, v selfrotation.View) api.KeyVaultConnection {
 	return api.KeyVaultConnection{
 		Id: c.ID, Version: int(c.Version), DisplayName: c.DisplayName, TenantId: c.TenantID, EntraTenantName: c.EntraTenantName,
 		ClientId: c.ClientID, ClientSecretSetAt: c.ClientSecretSetAt,
 		ClientSecretUnreadable: clientSecretUnreadableJSON(c.ClientSecretUnreadableAt, c.ClientSecretUnreadableReason, c.ClientSecretKeyVersion),
+		SelfRotation:           selfRotationJSON(v),
 		Uses:                   vaultConnectionUsesJSON(c.Uses), CreatedAt: c.CreatedAt,
 	}
 }

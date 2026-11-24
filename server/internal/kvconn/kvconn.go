@@ -7,8 +7,8 @@
 //
 // The client secret is sealed with package secretbox, bound to the connection
 // with the AAD key-vault-connection:<ID>, as soon as it's been checked. Only
-// OpenCredentials opens it, for package vaultcreds and Test; nothing returns
-// it to the API.
+// OpenCredentials opens it, for package vaultcreds, package selfrotation and
+// Test; nothing returns it to the API.
 //
 // A connection's tenant ID and client ID never change. They're what each
 // vault's role is granted to, so with others it's another connection: a
@@ -479,7 +479,7 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, c Creation) 
 		return Connection{}, err
 	}
 	id := uuid.New()
-	version, ciphertext, err := seal(s.keys, id, secret)
+	version, ciphertext, err := SealClientSecret(s.keys, id, secret)
 	if err != nil {
 		return Connection{}, err
 	}
@@ -522,7 +522,12 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, c Creation) 
 // Organization admins can. A new client secret must first get a token for Key
 // Vault. It changes nothing of the vaults that use the connection: another
 // client secret of the same app registration is the same identity, with the
-// same roles on them.
+// same roles on them. What self-rotation knew about the old one no longer
+// holds, and it starts afresh.
+//
+// Its self-rotation changes no version: a change made while it rotates isn't
+// stale. A new client secret wins over one a rotation is switching to, and a
+// new display name leaves the one it switched to.
 //
 // It fails with ErrChanged unless u.Version is the version the connection is
 // at, so a change from a stale copy can't undo another Organization admin's.
@@ -566,7 +571,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 		if err := s.checkToken(ctx, azure.Credentials{TenantID: read.TenantID, ClientID: read.ClientID, ClientSecret: secret}); err != nil {
 			return Connection{}, err
 		}
-		version, ciphertext, err := seal(s.keys, id, secret)
+		version, ciphertext, err := SealClientSecret(s.keys, id, secret)
 		if err != nil {
 			return Connection{}, err
 		}
@@ -610,6 +615,11 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 			}
 		}
 		if u.ClientSecret != nil {
+			// What self-rotation knew about the old client secret no longer
+			// holds.
+			if err := q.ResetKeyVaultSelfRotation(ctx, dbq.ResetKeyVaultSelfRotationParams{OrganizationID: m.OrgID, KeyVaultConnectionID: id}); err != nil {
+				return fmt.Errorf("reset the Key Vault connection's self-rotation: %w", err)
+			}
 			if err := record(ctx, q, m, audit.KeyVaultConnectionRenewed, id, before.TenantID, map[string]any{
 				"displayName": name, "clientId": before.ClientID.String(),
 			}); err != nil {

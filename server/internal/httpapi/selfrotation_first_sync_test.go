@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/riverqueue/river/rivertest"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
@@ -162,41 +163,29 @@ func newFirstSyncOrg(t *testing.T) *firstSyncOrg {
 	return o
 }
 
-// setMail sets the Mail connection to clientID in Contoso, with value as
-// its client secret.
-func (o *firstSyncOrg) setMail(clientID uuid.UUID, value string) {
-	o.h.t.Helper()
-	wantStatus(o.h.t, o.h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/mail-connection", api.SetMailConnectionRequest{
-		TenantId: contosoSeed.TenantID, ClientId: clientID, SenderMailbox: "lookout@contoso.example", ClientSecret: &value,
-	}), http.StatusOK)
+// TestSelfRotationAfterItsEntraTenantIsRegistered: a Mail connection or Key
+// Vault connection set up before its Entra tenant is registered can't
+// self-rotate, since no Entra connection can write to its app registration.
+// Once the Entra tenant is registered, its first sync queues a look at once,
+// which finds it scheduled.
+func TestSelfRotationAfterItsEntraTenantIsRegistered(t *testing.T) {
+	eachDependentConnection(t, testEntraTenantRegisteredLater)
 }
 
-func (o *firstSyncOrg) mailSelfRotation() api.SelfRotation {
-	o.h.t.Helper()
-	res := o.h.get(o.avery.Client, "/api/v1/orgs/contoso/mail-connection")
-	wantStatus(o.h.t, res, http.StatusOK)
-	return decode[api.MailConnection](o.h.t, res).SelfRotation
-}
-
-// TestMailSelfRotationAfterItsEntraTenantIsRegistered: a Mail connection
-// set up before its Entra tenant is registered can't self-rotate, since
-// no Entra connection can write to its app registration. Once the Entra
-// tenant is registered, its first sync queues a look at once, which finds
-// it scheduled.
-func TestMailSelfRotationAfterItsEntraTenantIsRegistered(t *testing.T) {
+func testEntraTenantRegisteredLater(t *testing.T, k dependentConnection) {
 	o := newFirstSyncOrg(t)
 	h := o.h
 	contoso := contosoSeed.TenantID
-	mailApp := h.graph.AddApplication(contoso, azure.FakeApp{DisplayName: "Lookout mail"})
-	created, err := h.graph.Tenant(azure.FakeConnection(contoso)).AddPassword(t.Context(), mailApp.ObjectID, "mail", time.Now().AddDate(0, 0, 90))
+	app := h.graph.AddApplication(contoso, azure.FakeApp{DisplayName: k.app})
+	created, err := h.graph.Tenant(azure.FakeConnection(contoso)).AddPassword(t.Context(), app.ObjectID, "first", time.Now().AddDate(0, 0, 90))
 	if err != nil {
 		t.Fatal(err)
 	}
-	o.setMail(mailApp.AppID, created.Value.Reveal())
-	id := h.mailSelfRotationID(o.orgID)
+	k.save(h, o.avery, contoso, app.AppID, created.Value.Reveal())
+	id := k.id(h)
 	h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
-	if sr := o.mailSelfRotation(); sr.Status != api.SelfRotationStatusBlocked || sr.Problem == nil || !strings.Contains(*sr.Problem, "no Entra tenant") {
-		t.Fatalf("Mail connection self-rotation with no Entra connection = %+v", sr)
+	if sr := k.view(h, o.avery); sr.Status != api.SelfRotationStatusBlocked || sr.Problem == nil || !strings.Contains(*sr.Problem, "no Entra tenant") {
+		t.Fatalf("self-rotation with no Entra connection = %+v", sr)
 	}
 
 	h.registerFakeTenant(o.avery, "contoso", contosoSeed, "Contoso")
@@ -204,8 +193,8 @@ func TestMailSelfRotationAfterItsEntraTenantIsRegistered(t *testing.T) {
 	if looked := h.selfRotateQueued(); !slices.Contains(looked, id) {
 		t.Fatalf("the first sync queued looks at %v, want %s", looked, id)
 	}
-	if sr := o.mailSelfRotation(); sr.Status != api.SelfRotationStatusScheduled || sr.ClientSecretKeyId == nil || *sr.ClientSecretKeyId != created.KeyID {
-		t.Fatalf("Mail connection self-rotation after the first sync = %+v, want scheduled with %s", sr, created.KeyID)
+	if sr := k.view(h, o.avery); sr.Status != api.SelfRotationStatusScheduled || sr.ClientSecretKeyId == nil || *sr.ClientSecretKeyId != created.KeyID {
+		t.Fatalf("self-rotation after the first sync = %+v, want scheduled with %s", sr, created.KeyID)
 	}
 }
 
@@ -213,16 +202,21 @@ func TestMailSelfRotationAfterItsEntraTenantIsRegistered(t *testing.T) {
 // registration a sync doesn't mirror, such as one with a wrong client ID,
 // gets no extra look after each sync: the scheduler looks every CheckEvery.
 func TestSelfRotationNotMirroredIsNotRequeuedEverySync(t *testing.T) {
+	eachDependentConnection(t, testNotMirroredEverySync)
+}
+
+func testNotMirroredEverySync(t *testing.T, k dependentConnection) {
 	o := newFirstSyncOrg(t)
 	h := o.h
 	contoso := contosoSeed.TenantID
 	h.registerFakeTenant(o.avery, "contoso", contosoSeed, "Contoso")
 	h.sync(contoso)
-	o.setMail(uuid.New(), mailSecret)
-	id := h.mailSelfRotationID(o.orgID)
+	client := uuid.New()
+	k.save(h, o.avery, contoso, client, mailSecret)
+	id := k.id(h)
 	h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
 	if n := h.count(`SELECT count(*) FROM connection_self_rotations WHERE id = $1 AND blocked = 'not_mirrored'`, id); n != 1 {
-		t.Fatalf("the Mail connection's self-rotation isn't blocked as not mirrored: %+v", o.mailSelfRotation())
+		t.Fatalf("the self-rotation isn't blocked as not mirrored: %+v", k.view(h, o.avery))
 	}
 
 	for range 2 {
@@ -230,5 +224,13 @@ func TestSelfRotationNotMirroredIsNotRequeuedEverySync(t *testing.T) {
 		if looked := h.selfRotateQueued(); slices.Contains(looked, id) {
 			t.Fatalf("a sync that still doesn't mirror the app registration queued a look at %s", id)
 		}
+	}
+	// The sync that does mirror it queues one.
+	h.exec(`UPDATE app_registrations SET app_id = $1 WHERE display_name = 'Contoso HR Portal'`, client)
+	if err := selfrotation.QueueAfterSync(dbq.New(h.pool))(rivertest.WorkContext(t.Context(), h.jobs), contoso); err != nil {
+		t.Fatal(err)
+	}
+	if looked := h.selfRotateQueued(); !slices.Contains(looked, id) {
+		t.Fatalf("mirroring the app registration queued looks at %v, want %s", looked, id)
 	}
 }

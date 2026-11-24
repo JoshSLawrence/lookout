@@ -180,6 +180,7 @@ var auditRules = map[string]auditRule{
 	"PATCH /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId} (a new client secret)": writes(actsAsAdmin, audit.KeyVaultConnectionRenewed),
 	"DELETE /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}":                      writes(actsAsAdmin, audit.KeyVaultConnectionRemoved),
 	"POST /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test":                   writesNothing("gets a token and stores nothing"),
+	"PUT /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/self-rotation":           writes(actsAsAdmin, audit.SelfRotationChanged),
 	"POST /api/v1/orgs/{orgSlug}/key-vaults":                                                  writes(actsAsAdmin, audit.KeyVaultRegistered),
 	"PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId} (a new name)":                          writes(actsAsAdmin, audit.KeyVaultUpdated),
 	"PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId} (another connection)":                  writes(actsAsAdmin, audit.KeyVaultConnectionChanged),
@@ -678,6 +679,35 @@ func TestEveryWorkerChangeIsAudited(t *testing.T) {
 			t.Fatal("the self-rotation succeeded, want it to fail")
 		}
 		connection(t, h.auditEntriesAfter(last), audit.ConnectionRotationFailed)
+	})
+	t.Run("Key Vault connection self-rotation", func(t *testing.T) {
+		app := h.graph.AddApplication(o.tenant.TenantID, azure.FakeApp{DisplayName: "Audited writer"})
+		_, creds := h.entraConnection(o.tenant.TenantID)
+		created, err := h.graph.Tenant(creds).AddPassword(t.Context(), app.ObjectID, "first", time.Now().AddDate(0, 0, 90))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := o.keyVaultConnectionRequest()
+		req.TenantId, req.ClientId, req.ClientSecret = o.tenant.TenantID, app.AppID, ptr(created.Value.Reveal())
+		res := h.call(o.admin, http.MethodPost, o.path("/key-vault-connections"), req)
+		wantStatus(t, res, http.StatusCreated)
+		c := decode[api.KeyVaultConnection](t, res)
+		h.sync(o.tenant.TenantID)
+		id := h.keyVaultSelfRotationID(c.Id)
+		for _, want := range []audit.Action{audit.ConnectionRotated, audit.ConnectionRotationFailed} {
+			if want == audit.ConnectionRotationFailed {
+				h.keyVault.RejectConnection(c.ClientId, azure.ProblemInvalidSecret)
+			}
+			last := h.lastAuditID()
+			if _, err := h.selfRotate(id, true); (err != nil) != (want == audit.ConnectionRotationFailed) {
+				t.Fatalf("self-rotate: %v", err)
+			}
+			entries := h.auditEntriesAfter(last)
+			if len(entries) != 1 || audit.Action(entries[0].action) != want || entries[0].role != string(audit.RoleSystem) || entries[0].actor != nil ||
+				!sameID(entries[0].org, &o.id) || !sameID(entries[0].tenant, &o.tenant.TenantID) || entries[0].targetID != c.Id.String() {
+				t.Errorf("want only %s, by the system, in %s, on %s: %v", want, o.id, c.Id, entries)
+			}
+		}
 	})
 	checkAuditEntriesStayInTheirOrganization(t, h)
 }

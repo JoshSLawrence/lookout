@@ -245,7 +245,7 @@ func (h *harness) graphWriteScope(ctx context.Context, w graphWrite) string {
 // appWriteScope is graphWriteScope's check of the app registration.
 func (h *harness) appWriteScope(ctx context.Context, w graphWrite) string {
 	var s struct {
-		throughConnection, claimed, bound, entraConnection, mailConnection bool
+		throughConnection, claimed, bound, entraConnection, mailConnection, keyVaultConnection bool
 	}
 	err := h.pool.QueryRow(ctx, `
 		SELECT t.client_id = $2,
@@ -253,12 +253,14 @@ func (h *harness) appWriteScope(ctx context.Context, w graphWrite) string {
 			EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.app_registration_id = a.id AND b.organization_id = a.organization_id),
 			a.app_id = t.client_id,
 			EXISTS (SELECT 1 FROM mail_connections m WHERE m.organization_id = a.organization_id
-				AND m.tenant_id = a.entra_tenant_id AND m.client_id = a.app_id)
+				AND m.tenant_id = a.entra_tenant_id AND m.client_id = a.app_id),
+			EXISTS (SELECT 1 FROM key_vault_connections k WHERE k.organization_id = a.organization_id
+				AND k.tenant_id = a.entra_tenant_id AND k.client_id = a.app_id)
 		FROM app_registrations a
 		JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id AND t.organization_id = a.organization_id
 		WHERE a.entra_tenant_id = $1 AND a.object_id = $3`,
 		w.tenantID, w.clientID, w.objectID,
-	).Scan(&s.throughConnection, &s.claimed, &s.bound, &s.entraConnection, &s.mailConnection)
+	).Scan(&s.throughConnection, &s.claimed, &s.bound, &s.entraConnection, &s.mailConnection, &s.keyVaultConnection)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return "no Organization mirrors this app registration in a registered Entra tenant"
@@ -266,7 +268,7 @@ func (h *harness) appWriteScope(ctx context.Context, w graphWrite) string {
 		return "couldn't check: " + err.Error()
 	case !s.throughConnection:
 		return "not through the Entra connection of the app registration's own Entra tenant"
-	case s.entraConnection || s.mailConnection:
+	case s.entraConnection || s.mailConnection || s.keyVaultConnection:
 		return ""
 	case !s.claimed:
 		return "no Team claims the app registration"
@@ -463,6 +465,17 @@ func TestEveryGraphWriteIsOnAClaimedAppRegistration(t *testing.T) {
 		}), http.StatusOK)
 		h.sync(o.contoso)
 		h.mustSelfRotate(h.mailSelfRotationID(o.orgID), true, selfrotation.OutcomeRotated)
+	})
+	flow("Key Vault connection self-rotation, which calls no vault", true, func() {
+		k := o.addKeyVaultApp(o.contoso, "Vault writer", 90)
+		vaultCalls := len(h.writes.vaultCalls())
+		h.mustSelfRotate(k.rotation, true, selfrotation.OutcomeRotated)
+		h.shiftClock(100)
+		h.mustSelfRotate(k.rotation, false, selfrotation.OutcomeChecked)
+		h.selfRotator.Now = time.Now
+		if n := len(h.writes.vaultCalls()); n != vaultCalls {
+			t.Errorf("it called a vault %d times", n-vaultCalls)
+		}
 	})
 
 	// Each out-of-scope write was reported as it was made.

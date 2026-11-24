@@ -81,9 +81,9 @@ const (
 	// the owning Team's members, the binding's extra recipients and every
 	// Organization admin.
 	KindRotationFailed Kind = "rotation_failed"
-	// KindConnectionRotated is Lookout rotating an Entra connection's or
-	// Mail connection's own client secret (self-rotation). It goes to every
-	// Organization admin.
+	// KindConnectionRotated is Lookout rotating an Entra connection's, Mail
+	// connection's or Key Vault connection's own client secret
+	// (self-rotation). It goes to every Organization admin.
 	KindConnectionRotated Kind = "connection_rotated"
 	// KindConnectionRotationFailed is a connection's self-rotation failing
 	// repeatedly. It goes to every Organization admin.

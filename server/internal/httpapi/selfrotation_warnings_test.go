@@ -55,7 +55,7 @@ func (h *harness) selfRotatorWith(g azure.Graph) *selfrotation.Rotator {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	r, err := selfrotation.NewRotator(h.pool, selfrotation.RotatorOptions{Keys: h.keys, Graph: g, Recorder: notify.NewRecorder(jobs), PublicBaseURL: h.base})
+	r, err := selfrotation.NewRotator(h.pool, selfrotation.RotatorOptions{Keys: h.keys, Graph: g, KeyVault: h.keyVault, Recorder: notify.NewRecorder(jobs), PublicBaseURL: h.base})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -63,28 +63,95 @@ func (h *harness) selfRotatorWith(g azure.Graph) *selfrotation.Rotator {
 	return r
 }
 
-// mailApp adds the Mail connection's app registration to Contoso, with a
-// client secret expiring in days, and makes it the Mail connection.
-// mirror says whether Lookout syncs it before the Mail connection is saved.
-func (o *selfRotationOrg) mailApp(days int, mirror bool) (azure.Application, azure.NewClientSecret) {
+// dependentConnection is a kind of connection whose client secret Lookout
+// rotates through the Entra connection of the same Entra tenant, rather than
+// itself.
+type dependentConnection struct {
+	// name is what emails call the one that save sets up, and app its app
+	// registration's display name.
+	name, app string
+	// save sets it up, in an Entra tenant, with a client ID and client secret.
+	save func(h *harness, admin *browser, tenantID, clientID uuid.UUID, value string)
+	// id is its self-rotation, which it creates, as the scheduler would.
+	id func(h *harness) uuid.UUID
+	// view is its self-rotation as the API shows it.
+	view func(h *harness, admin *browser) api.SelfRotation
+}
+
+var mailKind = dependentConnection{
+	name: "the Mail connection", app: "Lookout mail",
+	save: func(h *harness, admin *browser, tenantID, clientID uuid.UUID, value string) {
+		h.t.Helper()
+		wantStatus(h.t, h.call(admin, http.MethodPut, "/api/v1/orgs/contoso/mail-connection", api.SetMailConnectionRequest{
+			TenantId: tenantID, ClientId: clientID, SenderMailbox: "lookout@contoso.example", ClientSecret: &value,
+		}), http.StatusOK)
+	},
+	id: func(h *harness) uuid.UUID {
+		h.t.Helper()
+		var org uuid.UUID
+		if err := h.pool.QueryRow(h.t.Context(), `SELECT id FROM organizations WHERE slug = 'contoso'`).Scan(&org); err != nil {
+			h.t.Fatal(err)
+		}
+		return h.mailSelfRotationID(org)
+	},
+	view: func(h *harness, admin *browser) api.SelfRotation { return h.mailSelfRotation(admin) },
+}
+
+var keyVaultKind = dependentConnection{
+	name: "the Key Vault connection Vault writer", app: "Lookout vault writer",
+	save: func(h *harness, admin *browser, tenantID, clientID uuid.UUID, value string) {
+		h.t.Helper()
+		h.addKeyVaultConnection(admin, "Vault writer", tenantID, clientID, value)
+	},
+	id: func(h *harness) uuid.UUID {
+		h.t.Helper()
+		return h.keyVaultSelfRotationID(h.keyVaultConnectionNamed("Vault writer"))
+	},
+	view: func(h *harness, admin *browser) api.SelfRotation {
+		h.t.Helper()
+		res := h.get(admin.Client, keyVaultConnectionPath(h.keyVaultConnectionNamed("Vault writer")))
+		wantStatus(h.t, res, http.StatusOK)
+		return decode[api.KeyVaultConnection](h.t, res).SelfRotation
+	},
+}
+
+// eachDependentConnection runs fn for each kind, alongside each other.
+func eachDependentConnection(t *testing.T, fn func(t *testing.T, k dependentConnection)) {
+	t.Helper()
+	t.Parallel()
+	for _, k := range []dependentConnection{mailKind, keyVaultKind} {
+		t.Run(k.name, func(t *testing.T) {
+			parallel(t)
+			fn(t, k)
+		})
+	}
+}
+
+// dependentApp adds k's app registration to Contoso, with a client secret
+// expiring in days, and sets k up with it. mirror says whether Lookout syncs
+// it before it's set up.
+func (o *selfRotationOrg) dependentApp(k dependentConnection, days int, mirror bool) (azure.Application, azure.NewClientSecret) {
 	h := o.h
 	h.t.Helper()
-	app := h.graph.AddApplication(o.contoso, azure.FakeApp{DisplayName: "Lookout mail"})
-	created, err := h.graph.Tenant(azure.FakeConnection(o.contoso)).AddPassword(h.t.Context(), app.ObjectID, "mail", time.Now().AddDate(0, 0, days))
+	app := h.graph.AddApplication(o.contoso, azure.FakeApp{DisplayName: k.app})
+	created, err := h.graph.Tenant(azure.FakeConnection(o.contoso)).AddPassword(h.t.Context(), app.ObjectID, "first", time.Now().AddDate(0, 0, days))
 	if err != nil {
 		h.t.Fatal(err)
 	}
 	if mirror {
 		h.sync(o.contoso)
 	}
-	value := created.Value.Reveal()
-	wantStatus(h.t, h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/mail-connection", api.SetMailConnectionRequest{
-		TenantId: o.contoso, ClientId: app.AppID, SenderMailbox: "lookout@contoso.example", ClientSecret: &value,
-	}), http.StatusOK)
+	k.save(h, o.avery, o.contoso, app.AppID, created.Value.Reveal())
 	if mirror {
 		h.sync(o.contoso)
 	}
 	return app, created
+}
+
+// mailApp is dependentApp for the Mail connection.
+func (o *selfRotationOrg) mailApp(days int, mirror bool) (azure.Application, azure.NewClientSecret) {
+	o.h.t.Helper()
+	return o.dependentApp(mailKind, days, mirror)
 }
 
 func (h *harness) mailSelfRotation(b *browser) api.SelfRotation {
@@ -94,48 +161,56 @@ func (h *harness) mailSelfRotation(b *browser) api.SelfRotation {
 	return decode[api.MailConnection](h.t, res).SelfRotation
 }
 
-// TestMailSelfRotationReadsUnmirroredAppRegistration covers a Mail
-// connection whose app registration Lookout doesn't mirror: it reads its
-// client secrets live through the Entra connection of the same Entra
+// TestSelfRotationReadsUnmirroredAppRegistration covers a Mail connection or
+// Key Vault connection whose app registration Lookout doesn't mirror: it reads
+// its client secrets live through the Entra connection of the same Entra
 // tenant, and warns before the stored one expires.
-func TestMailSelfRotationReadsUnmirroredAppRegistration(t *testing.T) {
-	o := newSelfRotationOrg(t)
-	h := o.h
-	_, created := o.mailApp(20, false)
-	id := h.mailSelfRotationID(o.orgID)
-	h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
+func TestSelfRotationReadsUnmirroredAppRegistration(t *testing.T) {
+	eachDependentConnection(t, func(t *testing.T, k dependentConnection) {
+		o := newSelfRotationOrg(t)
+		h := o.h
+		_, created := o.dependentApp(k, 20, false)
+		id := k.id(h)
+		h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
 
-	sr := h.mailSelfRotation(o.avery)
-	if sr.Status != api.SelfRotationStatusBlocked || sr.ExpiryStatus != api.SelfRotationExpiryStatusKnown ||
-		sr.ClientSecretKeyId == nil || *sr.ClientSecretKeyId != created.KeyID {
-		t.Fatalf("self-rotation of an unmirrored mail app registration = %+v", sr)
-	}
-	if got := h.mailTo("Expiry warning: the Mail connection"); len(got) != 1 {
-		t.Fatalf("%d Expiry warnings, want 1", len(got))
-	}
+		sr := k.view(h, o.avery)
+		if sr.Status != api.SelfRotationStatusBlocked || sr.ExpiryStatus != api.SelfRotationExpiryStatusKnown ||
+			sr.ClientSecretKeyId == nil || *sr.ClientSecretKeyId != created.KeyID || sr.Problem == nil || !strings.Contains(*sr.Problem, k.name[:len("the Key")]) {
+			t.Fatalf("self-rotation of an unmirrored app registration = %+v", sr)
+		}
+		if got := h.mailTo("Expiry warning: " + k.name); !slices.Equal(got, []string{"avery@contoso.example"}) {
+			t.Fatalf("Expiry warnings went to %v, want the Organization admin once", got)
+		}
+	})
 }
 
-// TestMailSelfRotationWithoutReaderRemindsWeekly covers a Mail connection
-// in an Entra tenant no Entra connection can read: Lookout can't see the
-// credential, so it reminds Organization admins every week.
-func TestMailSelfRotationWithoutReaderRemindsWeekly(t *testing.T) {
-	o := newSelfRotationOrg(t)
-	h := o.h
-	id := h.mailSelfRotationID(o.orgID)
-	h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
-	h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
-	sr := h.mailSelfRotation(o.avery)
-	if sr.ExpiryStatus != api.SelfRotationExpiryStatusUnseen || sr.Problem == nil || !strings.Contains(*sr.Problem, "can't see this credential") {
-		t.Fatalf("self-rotation of a Mail connection nobody can read = %+v", sr)
-	}
-	if got := h.mailTo("Expiry unknown: the Mail connection"); len(got) != 1 {
-		t.Fatalf("%d reminders, want 1", len(got))
-	}
-	h.exec(`UPDATE connection_self_rotations SET expiry_unknown_notified_at = now() - interval '8 days' WHERE id = $1`, id)
-	h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
-	if got := h.mailTo("Expiry unknown: the Mail connection"); len(got) != 2 {
-		t.Fatalf("%d reminders a week later, want 2", len(got))
-	}
+// TestSelfRotationWithoutReaderRemindsWeekly covers a Mail connection or Key
+// Vault connection in an Entra tenant no Entra connection can read: Lookout
+// can't see the credential, so it reminds Organization admins every week, and
+// says it can't rotate it either.
+func TestSelfRotationWithoutReaderRemindsWeekly(t *testing.T) {
+	eachDependentConnection(t, func(t *testing.T, k dependentConnection) {
+		o := newSelfRotationOrg(t)
+		h := o.h
+		tenant := uuid.New()
+		k.save(h, o.avery, tenant, uuid.New(), "nobody-can-read-it")
+		id := k.id(h)
+		h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
+		h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
+		sr := k.view(h, o.avery)
+		if sr.Status != api.SelfRotationStatusBlocked || sr.ExpiryStatus != api.SelfRotationExpiryStatusUnseen || sr.Problem == nil ||
+			!strings.Contains(*sr.Problem, "can't see this credential") || !strings.Contains(*sr.Problem, "no Entra tenant "+tenant.String()+" registered") {
+			t.Fatalf("self-rotation of a connection nobody can read = %+v", sr)
+		}
+		if got := h.mailTo("Expiry unknown: " + k.name); !slices.Equal(got, []string{"avery@contoso.example"}) {
+			t.Fatalf("reminders went to %v, want the Organization admin once", got)
+		}
+		h.exec(`UPDATE connection_self_rotations SET expiry_unknown_notified_at = now() - interval '8 days' WHERE id = $1`, id)
+		h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
+		if got := h.mailTo("Expiry unknown: " + k.name); len(got) != 2 {
+			t.Fatalf("%d reminders a week later, want 2", len(got))
+		}
+	})
 }
 
 // appReadHookGraph is a Graph whose reads of an app registration by its
@@ -164,16 +239,20 @@ func (t *appReadHookTenant) ApplicationByAppID(ctx context.Context, appID uuid.U
 	return t.TenantGraph.ApplicationByAppID(ctx, appID)
 }
 
-// TestMailSelfRotationKeepsExpiryThroughTemporaryGraphFailures covers a
-// Mail connection whose app registration Lookout reads live: a timeout,
-// throttling or a server error keeps the expiry status Lookout had and
-// emails nobody. A definite answer, such as a 403, makes it unseen, and so
-// do a day of such failures in a row.
-func TestMailSelfRotationKeepsExpiryThroughTemporaryGraphFailures(t *testing.T) {
+// TestSelfRotationKeepsExpiryThroughTemporaryGraphFailures covers a Mail
+// connection or Key Vault connection whose app registration Lookout reads
+// live: a timeout, throttling or a server error keeps the expiry status
+// Lookout had and emails nobody. A definite answer, such as a 403, makes it
+// unseen, and so do a day of such failures in a row.
+func TestSelfRotationKeepsExpiryThroughTemporaryGraphFailures(t *testing.T) {
+	eachDependentConnection(t, testTemporaryGraphFailures)
+}
+
+func testTemporaryGraphFailures(t *testing.T, k dependentConnection) {
 	o := newSelfRotationOrg(t)
 	h := o.h
-	_, created := o.mailApp(20, false)
-	id := h.mailSelfRotationID(o.orgID)
+	_, created := o.dependentApp(k, 20, false)
+	id := k.id(h)
 	var fail error
 	r := h.selfRotatorWith(&appReadHookGraph{Graph: h.graph, fail: func() error { return fail }})
 	check := func(want string) {
@@ -196,7 +275,7 @@ func TestMailSelfRotationKeepsExpiryThroughTemporaryGraphFailures(t *testing.T) 
 		h.deliverAll()
 		var texts []string
 		for _, s := range h.mail.Sent() {
-			if strings.Contains(s.Message.Subject, "Expiry unknown: the Mail connection") {
+			if strings.Contains(s.Message.Subject, "Expiry unknown: "+k.name) {
 				texts = append(texts, s.Message.Text)
 			}
 		}
@@ -222,7 +301,7 @@ func TestMailSelfRotationKeepsExpiryThroughTemporaryGraphFailures(t *testing.T) 
 	if text := flatText(texts[0]); !strings.Contains(text, "kept failing for more than 24 hours") || !strings.Contains(text, "throttling Lookout") {
 		t.Errorf("the Expiry unknown email doesn't say why or what to do:\n%s", texts[0])
 	}
-	if sr := h.mailSelfRotation(o.avery); sr.Problem == nil || !strings.Contains(*sr.Problem, "kept failing for more than 24 hours") {
+	if sr := k.view(h, o.avery); sr.Problem == nil || !strings.Contains(*sr.Problem, "kept failing for more than 24 hours") {
 		t.Errorf("self-rotation after a day of temporary Graph failures = %+v", sr)
 	}
 
@@ -233,7 +312,7 @@ func TestMailSelfRotationKeepsExpiryThroughTemporaryGraphFailures(t *testing.T) 
 	if n := h.count(`SELECT count(*) FROM connection_self_rotations WHERE id = $1 AND expiry_unsure_since IS NULL`, id); n != 1 {
 		t.Error("a definite answer didn't end the run of temporary failures")
 	}
-	if sr := h.mailSelfRotation(o.avery); sr.Problem == nil || !strings.Contains(*sr.Problem, "no Entra connection of this Organization can read") {
+	if sr := k.view(h, o.avery); sr.Problem == nil || !strings.Contains(*sr.Problem, "no Entra connection of this Organization can read") {
 		t.Errorf("self-rotation after a 403 = %+v", sr)
 	}
 	if got := unknownMail(); len(got) != 1 {
@@ -261,7 +340,7 @@ func TestMailSelfRotationKeepsExpiryThroughTemporaryGraphFailures(t *testing.T) 
 	// Once Graph answers, Lookout knows it.
 	fail = nil
 	check(selfrotation.ExpiryKnown)
-	if sr := h.mailSelfRotation(o.avery); sr.ClientSecretKeyId == nil || *sr.ClientSecretKeyId != created.KeyID {
+	if sr := k.view(h, o.avery); sr.ClientSecretKeyId == nil || *sr.ClientSecretKeyId != created.KeyID {
 		t.Fatalf("self-rotation once Graph answers = %+v", sr)
 	}
 
@@ -304,35 +383,37 @@ func TestMailSelfRotationProblemsAreForAdmins(t *testing.T) {
 // with the stored one's hint: Lookout doesn't rotate, and warns before the
 // soonest of them expires, saying it can't tell which is stored.
 func TestSelfRotationAmbiguousWarnsAboutSoonest(t *testing.T) {
+	eachDependentConnection(t, testAmbiguousSelfRotation)
+}
+
+func testAmbiguousSelfRotation(t *testing.T, k dependentConnection) {
 	o := newSelfRotationOrg(t)
 	h := o.h
-	app := h.graph.AddApplication(o.contoso, azure.FakeApp{DisplayName: "Lookout mail"})
+	app := h.graph.AddApplication(o.contoso, azure.FakeApp{DisplayName: k.app})
 	tg := h.graph.Tenant(azure.FakeConnection(o.contoso))
-	stored, err := tg.AddPassword(t.Context(), app.ObjectID, "mail", time.Now().AddDate(0, 0, 90))
+	stored, err := tg.AddPassword(t.Context(), app.ObjectID, "first", time.Now().AddDate(0, 0, 90))
 	if err != nil {
 		t.Fatal(err)
 	}
-	twin, err := tg.AddPassword(t.Context(), app.ObjectID, "mail twin", time.Now().AddDate(0, 0, 10))
+	twin, err := tg.AddPassword(t.Context(), app.ObjectID, "its twin", time.Now().AddDate(0, 0, 10))
 	if err != nil {
 		t.Fatal(err)
 	}
 	value := stored.Value.Reveal()
 	h.graph.SetClientSecretHint(o.contoso, app.ObjectID, twin.KeyID, value[:3])
-	wantStatus(t, h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/mail-connection", api.SetMailConnectionRequest{
-		TenantId: o.contoso, ClientId: app.AppID, SenderMailbox: "lookout@contoso.example", ClientSecret: &value,
-	}), http.StatusOK)
+	k.save(h, o.avery, o.contoso, app.AppID, value)
 	h.sync(o.contoso)
-	id := h.mailSelfRotationID(o.orgID)
+	id := k.id(h)
 	h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
 
-	sr := h.mailSelfRotation(o.avery)
+	sr := k.view(h, o.avery)
 	if sr.ExpiryStatus != api.SelfRotationExpiryStatusAmbiguous || sr.ExpiresAt == nil || !sr.ExpiresAt.Equal(*twin.End) {
 		t.Fatalf("ambiguous self-rotation = %+v, want expiring with the soonest, %s", sr, twin.End)
 	}
 	h.deliverAll()
 	warnings := 0
 	for _, s := range h.mail.Sent() {
-		if strings.Contains(s.Message.Subject, "Expiry warning: the Mail connection") {
+		if strings.Contains(s.Message.Subject, "Expiry warning: "+k.name) {
 			warnings++
 			if !strings.Contains(flatText(s.Message.Text), "soonest of them to expire") {
 				t.Errorf("the Expiry warning doesn't say it's ambiguous:\n%s", s.Message.Text)

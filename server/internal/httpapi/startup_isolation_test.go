@@ -15,6 +15,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keycheck"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/reseal"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
@@ -598,8 +599,8 @@ func (h *harness) sealedSnapshot() map[string]string {
 
 // TestSelfRotationClearsUnreadableMark covers a self-rotation switching a
 // connection to a new client secret, sealed afresh: it clears the
-// connection's unreadable mark, for the Entra connection and the Mail
-// connection.
+// connection's unreadable mark, for the Entra connection, the Mail
+// connection and a Key Vault connection, even one that doesn't decrypt.
 func TestSelfRotationClearsUnreadableMark(t *testing.T) {
 	o := newSelfRotationOrg(t)
 	h := o.h
@@ -632,5 +633,33 @@ func TestSelfRotationClearsUnreadableMark(t *testing.T) {
 	h.mustSelfRotate(mailID, true, selfrotation.OutcomeRotated)
 	if u := h.mailConnection(o.avery).ClientSecretUnreadable; u != nil {
 		t.Errorf("the Mail connection is still marked unreadable after its self-rotation: %+v", u)
+	}
+
+	// A Key Vault connection's that really doesn't decrypt, as a start finds.
+	// Lookout knew which client secret it is, so it rotates it when it's due.
+	k := o.addKeyVaultApp(o.contoso, "Vault writer", 90)
+	h.mustSelfRotate(k.rotation, false, selfrotation.OutcomeChecked)
+	h.exec(`UPDATE key_vault_connections SET `+tamper+` WHERE id = $1`, k.Id)
+	if _, err := kvconn.ResealSecrets(ctx, h.pool, h.keys, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	if u := o.keyVaultConnectionOf(k.Id).ClientSecretUnreadable; u == nil {
+		t.Fatal("the Key Vault connection isn't marked unreadable")
+	}
+	h.shiftClock(70)
+	h.mustSelfRotate(k.rotation, false, selfrotation.OutcomeRotated)
+	if u := o.keyVaultConnectionOf(k.Id).ClientSecretUnreadable; u != nil {
+		t.Errorf("the Key Vault connection is still marked unreadable after its self-rotation: %+v", u)
+	}
+	if _, creds := h.keyVaultCredentials(k.Id); h.graph.Tenant(creds).CheckToken(ctx) != nil {
+		t.Error("the Key Vault connection's new client secret doesn't work")
+	}
+	// One that's never been looked at can't be matched, so it isn't rotated,
+	// and nothing is told of its expiry.
+	unseen := o.addKeyVaultApp(o.contoso, "Unseen writer", 20)
+	h.exec(`UPDATE key_vault_connections SET `+tamper+` WHERE id = $1`, unseen.Id)
+	h.mustSelfRotate(unseen.rotation, false, selfrotation.OutcomeChecked)
+	if sr := o.keyVaultConnectionOf(unseen.Id).SelfRotation; sr.Status != api.SelfRotationStatusPending || sr.ExpiryStatus != api.SelfRotationExpiryStatusUnchecked {
+		t.Errorf("unreadable before its first look: %+v", sr)
 	}
 }

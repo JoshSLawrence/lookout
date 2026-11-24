@@ -36,6 +36,10 @@ func TestSelfRotationLocksTheOrganizationFirst(t *testing.T) {
 		}
 	}
 	entraID := func(o *bindingsOrg) uuid.UUID { return o.h.entraSelfRotationID(o.contoso) }
+	keyVaultID := func(o *bindingsOrg) uuid.UUID { return o.addKeyVaultApp(o.contoso, "Vault writer", 90).rotation }
+	keyVaultOff := func(o *bindingsOrg) *response {
+		return o.h.call(o.avery, http.MethodPut, keyVaultConnectionPath(o.h.keyVaultConnectionNamed("Vault writer"))+"/self-rotation", api.SetSelfRotationRequest{Enabled: false})
+	}
 	for _, tc := range []struct {
 		what string
 		// id is the self-rotation; prepare readies it once it's been looked
@@ -78,6 +82,20 @@ func TestSelfRotationLocksTheOrganizationFirst(t *testing.T) {
 		}, nil, func(o *bindingsOrg) *response {
 			return o.h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/mail-connection/self-rotation", api.SetSelfRotationRequest{Enabled: false})
 		}, true, selfrotation.OutcomeRotated},
+		{"a Key Vault connection rotated, and it's turned off", keyVaultID, nil, keyVaultOff, true, selfrotation.OutcomeRotated},
+		{"a Key Vault connection rotated, and its client secret is replaced", keyVaultID, nil, func(o *bindingsOrg) *response {
+			return o.patchKeyVaultConnection(o.h.keyVaultConnectionNamed("Vault writer"), api.UpdateKeyVaultConnectionRequest{Version: 1, ClientSecret: new("entered-by-hand")})
+		}, true, selfrotation.OutcomeRotated},
+		{"a Key Vault connection failed, and it's turned off", keyVaultID, func(o *bindingsOrg, id uuid.UUID) {
+			o.h.graph.FailNextAddPasswords(o.contoso, 1)
+			o.h.exec(`UPDATE connection_self_rotations SET consecutive_failures = $2 WHERE id = $1`, id, selfrotation.MaxFailures-1)
+		}, keyVaultOff, true, selfrotation.OutcomeFailed},
+		{"a Key Vault connection is stuck, and it's turned off", keyVaultID, func(o *bindingsOrg, id uuid.UUID) {
+			o.h.exec(`UPDATE connection_self_rotations SET pending_key_id = gen_random_uuid(), pending_key_version = 1, pending_ciphertext = '\x00' WHERE id = $1`, id)
+			o.h.graph.SetWriteMode(o.contoso, azure.WriteModeReadOnly)
+			o.h.exec(`UPDATE entra_tenants SET write_mode_checked_at = NULL WHERE tenant_id = $1`, o.contoso)
+			o.h.sync(o.contoso)
+		}, keyVaultOff, false, selfrotation.OutcomeChecked},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
 			parallel(t)
@@ -100,7 +118,7 @@ func TestSelfRotationLocksTheOrganizationFirst(t *testing.T) {
 			}
 			t.Cleanup(pool.Close)
 			rotator, err := selfrotation.NewRotator(pool, selfrotation.RotatorOptions{
-				Keys: h.keys, Graph: h.graph, Recorder: h.recorder, Log: slog.New(slog.DiscardHandler),
+				Keys: h.keys, Graph: h.graph, KeyVault: h.keyVault, Recorder: h.recorder, Log: slog.New(slog.DiscardHandler),
 			})
 			if err != nil {
 				t.Fatal(err)

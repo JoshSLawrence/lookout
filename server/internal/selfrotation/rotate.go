@@ -21,6 +21,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
@@ -122,14 +123,17 @@ var _ Recorder = (*notify.Recorder)(nil)
 
 // Rotator looks after connections' client secrets, for the worker.
 type Rotator struct {
-	pool     *pgxpool.Pool
-	q        *dbq.Queries
-	keys     *secretbox.Keyring
-	graph    azure.Graph
-	recorder Recorder
-	baseURL  string
-	log      *slog.Logger
-	outcomes *prometheus.CounterVec
+	pool  *pgxpool.Pool
+	q     *dbq.Queries
+	keys  *secretbox.Keyring
+	graph azure.Graph
+	// checkVaultToken checks that Entra gives c a token for Key Vault. It's
+	// all a self-rotation does with Key Vault: it calls no vault.
+	checkVaultToken func(ctx context.Context, c azure.Credentials) error
+	recorder        Recorder
+	baseURL         string
+	log             *slog.Logger
+	outcomes        *prometheus.CounterVec
 	// Now is the clock; tests replace it.
 	Now func() time.Time
 	// VerifyFor, VerifyEvery, VerifySpacing and RemoveWait are how long a
@@ -141,6 +145,9 @@ type Rotator struct {
 type RotatorOptions struct {
 	Keys  *secretbox.Keyring
 	Graph azure.Graph
+	// KeyVault gets the tokens that check a Key Vault connection's new client
+	// secret.
+	KeyVault azure.KeyVault
 	// Recorder records Rotated, Rotation failed, Expiry warning and expiry
 	// unknown events.
 	Recorder Recorder
@@ -156,14 +163,18 @@ func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
+	if o.KeyVault == nil {
+		return nil, errors.New("a self-rotator needs a KeyVault, to check Key Vault connections' new client secrets with")
+	}
 	r := &Rotator{
 		pool: pool, q: dbq.New(pool), keys: o.Keys, graph: o.Graph, recorder: o.Recorder, baseURL: o.PublicBaseURL, log: o.Log,
-		Now: time.Now, VerifyFor: VerifyFor, VerifyEvery: VerifyEvery, VerifySpacing: VerifySpacing, RemoveWait: 3 * time.Second,
+		checkVaultToken: func(ctx context.Context, c azure.Credentials) error { return o.KeyVault.Tenant(c).CheckToken(ctx) },
+		Now:             time.Now, VerifyFor: VerifyFor, VerifyEvery: VerifyEvery, VerifySpacing: VerifySpacing, RemoveWait: 3 * time.Second,
 	}
 	if o.Metrics != nil {
 		r.outcomes = prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "lookout_self_rotations_total",
-			Help: "Rotations of connection client secrets (self-rotation), by connection (entra or mail) and outcome (rotated or failed).",
+			Help: "Rotations of connection client secrets (self-rotation), by connection (entra, mail or key_vault) and outcome (rotated or failed).",
 		}, []string{"connection", "outcome"})
 		if err := o.Metrics.Register(r.outcomes); err != nil {
 			return nil, fmt.Errorf("register self-rotation metrics: %w", err)
@@ -180,11 +191,13 @@ type target struct {
 	// tenantID and clientID are the connection's; version and ciphertext
 	// its sealed client secret; savedAt when an Organization admin last
 	// saved one.
-	tenantID, clientID  uuid.UUID
-	version             int32
-	ciphertext          []byte
-	savedAt             time.Time
-	entraTenantName     string
+	tenantID, clientID uuid.UUID
+	version            int32
+	ciphertext         []byte
+	savedAt            time.Time
+	entraTenantName    string
+	// keyVaultName is a Key Vault connection's display name.
+	keyVaultName        string
 	writer              *dbq.EntraTenant
 	app                 *dbq.AppRegistrationView
 	secrets             []dbq.ClientSecretView
@@ -230,11 +243,19 @@ func (r *Rotator) load(ctx context.Context, id uuid.UUID) (target, error) {
 		t.tenantID, t.clientID, t.version, t.ciphertext, t.savedAt = m.TenantID, m.ClientID, m.ClientSecretKeyVersion, m.ClientSecretCiphertext, m.ClientSecretSetAt
 		t.label = "the Mail connection"
 		t.settingsPath = "/email"
-		e, err := r.q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: row.OrganizationID, TenantID: m.TenantID})
-		switch {
-		case err == nil:
-			t.writer, t.entraTenantName = &e, e.DisplayName
-		case !errors.Is(err, pgx.ErrNoRows):
+		if err := r.loadWriter(ctx, &t); err != nil {
+			return target{}, err
+		}
+	case ConnectionKeyVault:
+		k, err := r.q.GetKeyVaultConnection(ctx, dbq.GetKeyVaultConnectionParams{OrganizationID: row.OrganizationID, ID: *row.KeyVaultConnectionID})
+		if err != nil {
+			return target{}, err
+		}
+		t.tenantID, t.clientID, t.version, t.ciphertext, t.savedAt = k.TenantID, k.ClientID, k.ClientSecretKeyVersion, k.ClientSecretCiphertext, k.ClientSecretSetAt
+		t.keyVaultName = k.DisplayName
+		t.label = "the Key Vault connection " + k.DisplayName
+		t.settingsPath = "/key-vaults/connections#" + k.ID.String()
+		if err := r.loadWriter(ctx, &t); err != nil {
 			return target{}, err
 		}
 	default:
@@ -259,10 +280,29 @@ func (r *Rotator) load(ctx context.Context, id uuid.UUID) (target, error) {
 	return t, nil
 }
 
+// loadWriter reads the Entra connection of the connection's Entra tenant, if
+// it's registered to the same Organization. Another Organization's never
+// writes for this one.
+func (r *Rotator) loadWriter(ctx context.Context, t *target) error {
+	e, err := r.q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: t.row.OrganizationID, TenantID: t.tenantID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	t.writer, t.entraTenantName = &e, e.DisplayName
+	return nil
+}
+
 // open opens a client secret sealed for the connection.
 func (t target) open(keys *secretbox.Keyring, version int32, ciphertext []byte) (logging.Secret, error) {
-	if t.connection == ConnectionMail {
+	switch t.connection {
+	case ConnectionMail:
 		return mailconn.OpenClientSecret(keys, t.row.OrganizationID, version, ciphertext)
+	case ConnectionKeyVault:
+		c, err := kvconn.OpenCredentials(keys, *t.row.KeyVaultConnectionID, t.tenantID, t.clientID, version, ciphertext)
+		return c.ClientSecret, err
 	}
 	c, err := entra.OpenCredentials(keys, t.tenantID, t.clientID, version, ciphertext)
 	return c.ClientSecret, err
@@ -270,8 +310,11 @@ func (t target) open(keys *secretbox.Keyring, version int32, ciphertext []byte) 
 
 // seal seals a client secret for the connection.
 func (t target) seal(keys *secretbox.Keyring, secret logging.Secret) (int32, []byte, error) {
-	if t.connection == ConnectionMail {
+	switch t.connection {
+	case ConnectionMail:
 		return mailconn.SealClientSecret(keys, t.row.OrganizationID, secret)
+	case ConnectionKeyVault:
+		return kvconn.SealClientSecret(keys, *t.row.KeyVaultConnectionID, secret)
 	}
 	return entra.SealClientSecret(keys, t.tenantID, secret)
 }
@@ -787,9 +830,9 @@ func (r *Rotator) stuck(ctx context.Context, t target, b Blocked) error {
 //     first (orphans.DisplayName), and expiring after the Organization
 //     default Lifetime. The value stays in memory.
 //  3. It seals the value with the master key and stores it as pending.
-//  4. It asks Entra for tokens with the new client secret until it has
-//     issued VerifySuccesses in a row, for up to VerifyFor, since a new one
-//     can take a while to work everywhere.
+//  4. It asks Entra for tokens with the new client secret, for what the
+//     connection reaches, until it has issued VerifySuccesses in a row, for
+//     up to VerifyFor, since a new one can take a while to work everywhere.
 //  5. In one transaction it switches the connection to the new client
 //     secret, tracks the old one as superseded, mirrors the new one, and
 //     emits Rotated.
@@ -956,10 +999,14 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 	}
 
 	// Entra must issue a token for it before Lookout depends on it.
-	err = r.verify(ctx, azure.Credentials{TenantID: t.tenantID, ClientID: t.clientID, ClientSecret: value})
+	err = r.verify(ctx, t, value)
 	if err != nil {
+		advice := azure.ProblemOf(err).Advice()
+		if t.connection == ConnectionKeyVault {
+			advice = azure.ProblemOf(err).KeyVaultAdvice()
+		}
 		message := fmt.Sprintf("Entra didn't issue a token with the new client secret within %s, so Lookout kept the old one and removed the new one. It tries again later. %s",
-			r.VerifyFor, azure.ProblemOf(err).Advice())
+			r.VerifyFor, advice)
 		if !r.remove(ctx, log, tg, t, created.KeyID) {
 			message = fmt.Sprintf("Entra didn't issue a token with the new client secret within %s, so Lookout kept the old one. It couldn't remove the new one (key ID %s) either: "+
 				"it stays valid until it expires. Lookout tries again later.", r.VerifyFor, created.KeyID)
@@ -980,16 +1027,21 @@ func tenantPolicy(t dbq.EntraTenant) rotationpolicy.TenantPolicy {
 	return p
 }
 
-// verify asks Entra for a token with c until it has issued VerifySuccesses
-// in a row, VerifySpacing apart, or VerifyFor has passed. A refusal starts
-// the count again.
-func (r *Rotator) verify(ctx context.Context, c azure.Credentials) error {
+// verify asks Entra for a token with the connection's new client secret, for
+// Key Vault if it's a Key Vault connection's and otherwise for Microsoft
+// Graph, until it has issued VerifySuccesses in a row, VerifySpacing apart, or
+// VerifyFor has passed. A refusal starts the count again.
+func (r *Rotator) verify(ctx context.Context, t target, secret logging.Secret) error {
 	ctx, cancel := context.WithTimeout(ctx, r.VerifyFor)
 	defer cancel()
-	tg := r.graph.Tenant(c)
+	c := azure.Credentials{TenantID: t.tenantID, ClientID: t.clientID, ClientSecret: secret}
+	check := r.graph.Tenant(c).CheckToken
+	if t.connection == ConnectionKeyVault {
+		check = func(ctx context.Context) error { return r.checkVaultToken(ctx, c) }
+	}
 	successes := 0
 	for {
-		err := tg.CheckToken(ctx)
+		err := check(ctx)
 		wait := r.VerifySpacing
 		if err == nil {
 			if successes++; successes >= VerifySuccesses {
@@ -1183,6 +1235,13 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease
 			if err != nil || m.TenantID != t.tenantID || m.ClientID != t.clientID {
 				return errors.Join(errChanged, err)
 			}
+		case ConnectionKeyVault:
+			// Its tenant ID and client ID never change.
+			if _, err := q.GetKeyVaultConnectionForUpdate(ctx, dbq.GetKeyVaultConnectionForUpdateParams{
+				OrganizationID: t.row.OrganizationID, ID: *t.row.KeyVaultConnectionID,
+			}); err != nil {
+				return errors.Join(errChanged, err)
+			}
 		}
 		locked, err := q.LockSelfRotation(ctx, dbq.LockSelfRotationParams{ID: t.row.ID, LeaseSecs: int32(LeaseTimeout / time.Second)})
 		if err != nil {
@@ -1206,11 +1265,16 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease
 			}
 		}
 		var n int64
-		if t.connection == ConnectionEntra {
+		switch t.connection {
+		case ConnectionEntra:
 			n, err = q.SwitchEntraConnectionSecret(ctx, dbq.SwitchEntraConnectionSecretParams{
 				TenantID: t.tenantID, ClientID: t.clientID, KeyVersion: version, Ciphertext: ciphertext,
 			})
-		} else {
+		case ConnectionKeyVault:
+			n, err = q.SwitchKeyVaultConnectionSecret(ctx, dbq.SwitchKeyVaultConnectionSecretParams{
+				OrganizationID: t.row.OrganizationID, ID: *t.row.KeyVaultConnectionID, SavedAt: t.savedAt, KeyVersion: version, Ciphertext: ciphertext,
+			})
+		case ConnectionMail:
 			n, err = q.SwitchMailConnectionSecret(ctx, dbq.SwitchMailConnectionSecretParams{
 				OrganizationID: t.row.OrganizationID, TenantID: t.tenantID, ClientID: t.clientID,
 				KeyVersion: version, Ciphertext: ciphertext,
@@ -1354,27 +1418,37 @@ func (r *Rotator) count(c Connection, o Outcome) {
 
 // auditTarget is what an audit entry about the connection targets.
 func (r *Rotator) auditTarget(t target) (string, string) {
-	if t.connection == ConnectionMail {
+	switch t.connection {
+	case ConnectionMail:
 		return audit.TargetMailConnection, t.row.OrganizationID.String()
+	case ConnectionKeyVault:
+		return audit.TargetKeyVaultConnection, t.row.KeyVaultConnectionID.String()
 	}
 	return audit.TargetEntraTenant, t.tenantID.String()
 }
 
 // auditRelated is what an audit entry about the connection relates to: its
-// Entra tenant and, if Lookout mirrors it, its app registration.
+// Entra tenant and, if Lookout mirrors it, its app registration. A Key Vault
+// connection's entry names the connection, so it never relates to the app
+// registration: a Team that claims that once the connection's removed sees its
+// Activity.
 func auditRelated(t target) audit.Related {
-	if t.app != nil {
+	if t.app != nil && t.connection != ConnectionKeyVault {
 		return audit.ForAppRegistration(t.app.ID, t.app.EntraTenantID, nil)
 	}
 	return audit.ForEntraTenant(t.tenantID)
 }
 
 // auditDetails is d with what names the connection in an audit entry: its
-// kind and, for an Entra connection, its Entra tenant's display name.
+// kind and, for an Entra connection, its Entra tenant's display name, or a Key
+// Vault connection's own.
 func auditDetails(t target, d map[string]any) map[string]any {
 	d["connection"] = string(t.connection)
-	if t.connection == ConnectionEntra {
+	switch t.connection {
+	case ConnectionEntra:
 		d["displayName"] = t.entraTenantName
+	case ConnectionKeyVault:
+		d["displayName"] = t.keyVaultName
 	}
 	return d
 }

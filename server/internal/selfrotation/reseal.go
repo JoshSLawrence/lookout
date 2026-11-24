@@ -12,6 +12,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 )
 
@@ -76,14 +77,14 @@ func ResealPendingSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretb
 // logPendingUnreadable logs that a self-rotation's pending client secret
 // doesn't decrypt.
 func logPendingUnreadable(ctx context.Context, keys *secretbox.Keyring, log *slog.Logger, r dbq.ConnectionSelfRotation, openErr error) {
-	what := "the Mail connection"
-	if Connection(r.Connection) == ConnectionEntra {
-		what = "the Entra connection"
-	}
+	what := adviceContext{connection: Connection(r.Connection)}.name()
 	advice := fmt.Sprintf("Check that %s lists master key version %d, or enter %s's client secret again.", keys.Source(), *r.PendingKeyVersion, what)
 	attrs := []any{"organization_id", r.OrganizationID, "self_rotation_id", r.ID, "connection", r.Connection}
 	if r.EntraTenantID != nil {
 		attrs = append(attrs, "tenant_id", *r.EntraTenantID)
+	}
+	if r.KeyVaultConnectionID != nil {
+		attrs = append(attrs, "key_vault_connection_id", *r.KeyVaultConnectionID)
 	}
 	attrs = append(attrs, "key_version", *r.PendingKeyVersion, "error", openErr, "fix", advice)
 	log.ErrorContext(ctx, "can't decrypt the client secret an interrupted self-rotation stored: skipped it, and the rotation can't finish until it's fixed", attrs...)
@@ -104,9 +105,12 @@ func TallyPendingSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbo
 			return err
 		}
 		var opens bool
-		if t.connection == ConnectionMail {
+		switch t.connection {
+		case ConnectionMail:
 			opens = mailconn.OpensClientSecret(keys, r.OrganizationID, *r.PendingKeyVersion, r.PendingCiphertext)
-		} else {
+		case ConnectionKeyVault:
+			opens = kvconn.OpensClientSecret(keys, *r.KeyVaultConnectionID, *r.PendingKeyVersion, r.PendingCiphertext)
+		case ConnectionEntra:
 			opens = entra.OpensClientSecret(keys, t.tenantID, *r.PendingKeyVersion, r.PendingCiphertext)
 		}
 		tally.Add(int(*r.PendingKeyVersion), opens)
@@ -121,6 +125,7 @@ func resealTarget(r dbq.ConnectionSelfRotation) (target, error) {
 	case t.connection == ConnectionEntra && r.EntraTenantID != nil:
 		t.tenantID = *r.EntraTenantID
 	case t.connection == ConnectionMail:
+	case t.connection == ConnectionKeyVault && r.KeyVaultConnectionID != nil:
 	default:
 		return target{}, fmt.Errorf("self-rotation %s has unknown connection %q", r.ID, r.Connection)
 	}

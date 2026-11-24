@@ -2,7 +2,10 @@
 -- worker's queries take a row's ID; the API's take the Organization's.
 
 -- name: EnsureSelfRotations :execrows
--- Creates the self-rotation row of every connection that has none.
+-- Creates the self-rotation row of every connection that has none. A Key
+-- Vault connection's locks its Organization first, then the connection, as
+-- everything does, so one that's being removed is waited for and left out,
+-- rather than failing the rest.
 WITH entra AS (
     INSERT INTO connection_self_rotations (organization_id, connection, entra_tenant_id)
     SELECT t.organization_id, 'entra', t.tenant_id
@@ -10,6 +13,17 @@ WITH entra AS (
     WHERE NOT EXISTS (
         SELECT 1 FROM connection_self_rotations s WHERE s.connection = 'entra' AND s.entra_tenant_id = t.tenant_id
     )
+    ON CONFLICT DO NOTHING
+    RETURNING id
+), key_vault AS (
+    INSERT INTO connection_self_rotations (organization_id, connection, key_vault_connection_id)
+    SELECT k.organization_id, 'key_vault', k.id
+    FROM organizations o
+    JOIN key_vault_connections k ON k.organization_id = o.id
+    WHERE NOT EXISTS (
+        SELECT 1 FROM connection_self_rotations s WHERE s.connection = 'key_vault' AND s.key_vault_connection_id = k.id
+    )
+    FOR KEY SHARE OF o, k
     ON CONFLICT DO NOTHING
     RETURNING id
 )
@@ -53,6 +67,22 @@ SELECT s.id FROM connection_self_rotations s
 WHERE s.connection = 'mail' AND s.mail_organization_id = @organization_id
 LIMIT 1;
 
+-- name: EnsureKeyVaultSelfRotation :one
+-- The Key Vault connection's self-rotation row, created if it has none.
+WITH created AS (
+    INSERT INTO connection_self_rotations (organization_id, connection, key_vault_connection_id)
+    SELECT k.organization_id, 'key_vault', k.id
+    FROM key_vault_connections k
+    WHERE k.organization_id = @organization_id AND k.id = @key_vault_connection_id
+    ON CONFLICT DO NOTHING
+    RETURNING id
+)
+SELECT id FROM created
+UNION ALL
+SELECT s.id FROM connection_self_rotations s
+WHERE s.connection = 'key_vault' AND s.key_vault_connection_id = @key_vault_connection_id AND s.organization_id = @organization_id
+LIMIT 1;
+
 -- name: ListSelfRotationsDue :many
 -- The self-rotations the worker should look at now: never looked at, not
 -- for check_every_secs, or with a rotation left pending.
@@ -81,6 +111,10 @@ WHERE connection = 'entra' AND organization_id = @organization_id AND entra_tena
 -- name: GetMailSelfRotation :one
 SELECT * FROM connection_self_rotations
 WHERE connection = 'mail' AND organization_id = @organization_id;
+
+-- name: GetKeyVaultSelfRotation :one
+SELECT * FROM connection_self_rotations
+WHERE connection = 'key_vault' AND organization_id = @organization_id AND key_vault_connection_id = @key_vault_connection_id::uuid;
 
 -- name: ListSelfRotationsOfOrganization :many
 SELECT * FROM connection_self_rotations WHERE organization_id = @organization_id;
@@ -128,6 +162,17 @@ SET generation = generation + 1,
     consecutive_failures = 0, failing_since = NULL, last_error = NULL, last_checked_at = NULL, updated_at = now()
 WHERE connection = 'mail' AND mail_organization_id = @organization_id::uuid;
 
+-- name: ResetKeyVaultSelfRotation :exec
+-- An Organization admin entered a new client secret for the Key Vault
+-- connection: what Lookout knew about the old one no longer holds.
+UPDATE connection_self_rotations
+SET generation = generation + 1,
+    key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL, expiry_unsure_since = NULL, expiry_unseen_by_outage = false,
+    expiry_warned_offset = NULL, blocked = NULL,
+    pending_key_id = NULL, pending_end_at = NULL, pending_key_version = NULL, pending_ciphertext = NULL,
+    consecutive_failures = 0, failing_since = NULL, last_error = NULL, last_checked_at = NULL, updated_at = now()
+WHERE connection = 'key_vault' AND organization_id = @organization_id AND key_vault_connection_id = @key_vault_connection_id::uuid;
+
 -- name: RecordSelfRotationCheck :execrows
 -- Records what a look at the connection found, unless its client secret
 -- changed meanwhile, with when the run of looks that couldn't tell started,
@@ -153,19 +198,21 @@ WHERE id = @id AND generation = @generation;
 -- The self-rotations of the connections whose app registration is in the
 -- Entra tenant, that a sync of it may have just changed: those the worker
 -- hasn't looked at, or that wait for the Entra tenant's first sync; those
--- it found had no Entra connection, as a Mail connection set up before its
--- Entra tenant was registered does; and those whose app registration it
--- didn't mirror at the last look, once the mirror has it.
+-- it found had no Entra connection, as a Mail connection or Key Vault
+-- connection set up before its Entra tenant was registered does; and those
+-- whose app registration it didn't mirror at the last look, once the mirror
+-- has it.
 SELECT s.id FROM connection_self_rotations s
 JOIN entra_tenants t ON t.tenant_id = @tenant_id AND t.organization_id = s.organization_id
 LEFT JOIN mail_connections m ON s.connection = 'mail' AND m.organization_id = s.mail_organization_id
-WHERE (s.entra_tenant_id = t.tenant_id OR m.tenant_id = t.tenant_id)
+LEFT JOIN key_vault_connections k ON s.connection = 'key_vault' AND k.id = s.key_vault_connection_id
+WHERE (s.entra_tenant_id = t.tenant_id OR m.tenant_id = t.tenant_id OR k.tenant_id = t.tenant_id)
   AND (s.last_checked_at IS NULL
     OR s.blocked = 'no_entra_connection'
     OR (s.blocked = 'not_mirrored' AND EXISTS (
       SELECT 1 FROM app_registrations a
       WHERE a.entra_tenant_id = t.tenant_id
-        AND a.app_id = CASE WHEN s.connection = 'mail' THEN m.client_id ELSE t.client_id END
+        AND a.app_id = CASE s.connection WHEN 'mail' THEN m.client_id WHEN 'key_vault' THEN k.client_id ELSE t.client_id END
     )))
 ORDER BY s.id;
 
@@ -286,6 +333,18 @@ UPDATE mail_connections
 SET client_secret_key_version = @key_version, client_secret_ciphertext = @ciphertext,
     client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL
 WHERE organization_id = @organization_id AND tenant_id = @tenant_id AND client_id = @client_id;
+
+-- name: SwitchKeyVaultConnectionSecret :execrows
+-- Replaces the Key Vault connection's sealed client secret with the one a
+-- self-rotation created. It leaves version, client_secret_set_at and
+-- updated_at alone: those are an Organization admin's changes, and the
+-- connection is the same identity, so a change made meanwhile isn't stale. It
+-- changes nothing if an Organization admin has saved a client secret since
+-- saved_at, even one that an api that doesn't know self-rotation saved.
+UPDATE key_vault_connections
+SET client_secret_key_version = @key_version, client_secret_ciphertext = @ciphertext,
+    client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL
+WHERE organization_id = @organization_id AND id = @id AND client_secret_set_at = @saved_at;
 
 -- name: LockEntraConnection :one
 SELECT * FROM entra_tenants WHERE tenant_id = @tenant_id FOR UPDATE;
