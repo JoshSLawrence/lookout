@@ -86,6 +86,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/vaultcreds"
 )
 
 // Errors. tenancy.ErrNotFound and tenancy.ErrForbidden mean what they mean
@@ -116,12 +117,17 @@ var (
 )
 
 // PrecheckError means the Key Vault pre-check failed: Lookout can't reach
-// the vault, its firewall refuses Lookout, the Entra connection has no role
-// on it, or the connection itself fails. KeyVault.Advice says which, and
-// what to do.
+// the vault, its firewall refuses Lookout, the connection has no role on
+// it, or the connection itself fails. Advice says which, and what to do.
 type PrecheckError struct {
 	KeyVault *azure.KeyVaultError
+	// RegisteredVault is the Registered vault's name, or "" for an
+	// unregistered vault.
+	RegisteredVault string
 }
+
+// Advice says what's wrong and what to do about it, for people.
+func (e *PrecheckError) Advice() string { return e.KeyVault.AdviceFor(e.RegisteredVault) }
 
 func (e *PrecheckError) Error() string { return "Key Vault pre-check failed: " + e.KeyVault.Error() }
 
@@ -400,7 +406,7 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 	if err := extraaddress.CheckAddresses(ctx, s.q, m.OrgID, c.recipients); err != nil {
 		return Binding{}, err
 	}
-	if err := s.precheck(ctx, m, app, c); err != nil {
+	if err := s.precheck(ctx, m, app, nil, c); err != nil {
 		return Binding{}, err
 	}
 
@@ -507,9 +513,17 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 	if err := extraaddress.CheckAddresses(ctx, s.q, m.OrgID, extraaddress.NewOnes(before.ExtraRecipients, c.recipients)); err != nil {
 		return Binding{}, err
 	}
+	// registered is the Registered vault b ends up on: moving to another
+	// vault URI leaves it (UpdateBinding).
+	registered := func(b dbq.RotationBinding) *uuid.UUID {
+		if b.VaultUri != c.vault.String() {
+			return nil
+		}
+		return b.RegisteredVaultID
+	}
 	checked := moved(before)
 	if checked {
-		if err := s.precheck(ctx, m, app, c); err != nil {
+		if err := s.precheck(ctx, m, app, registered(before), c); err != nil {
 			return Binding{}, err
 		}
 	}
@@ -527,8 +541,9 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 			return fmt.Errorf("read the Rotation binding: %w", err)
 		}
 		move := moved(old)
-		if move && !checked {
-			// It moved meanwhile, unchecked; the person should look again.
+		if move && (!checked || !sameVault(registered(old), registered(before))) {
+			// It moved meanwhile, unchecked, or checked with another
+			// connection; the person should look again.
 			return ErrBindingChanged
 		}
 		if c.overrides, err = s.resolve(ctx, q, m, app, c.overrides); err != nil {
@@ -574,6 +589,12 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 		return Binding{}, err
 	}
 	return s.get(ctx, m, appRegistrationID, bindingID)
+}
+
+// sameVault reports whether two bindings are on the same Registered vault,
+// or both on an unregistered one.
+func sameVault(a, b *uuid.UUID) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
 }
 
 // ErrBindingChanged means the binding's vault or Key Vault secret name
@@ -849,32 +870,29 @@ func (s *Service) resolve(ctx context.Context, q *dbq.Queries, m tenancy.Members
 	return o.WithoutLocked(d.Defaults), nil
 }
 
-// precheck makes a real data-plane call to the vault with the Entra
-// connection's credentials, before a binding points at it. A Key Vault
+// precheck makes a real data-plane call to the vault with the connection a
+// rotation would write with, before a binding points at it. registered is
+// the Registered vault, or nil for an unregistered vault. A Key Vault
 // secret that already exists must be this app registration's, by the tags
 // on its latest version; one another app registration's rotation writes is
 // refused, and one Lookout didn't write needs overwrite, the person's
 // confirmation that it may be overwritten.
-func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.AppRegistrationView, c cleaned) error {
-	t, err := s.q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: m.OrgID, TenantID: app.EntraTenantID})
-	if errors.Is(err, pgx.ErrNoRows) {
+func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.AppRegistrationView, registered *uuid.UUID, c cleaned) error {
+	conn, err := vaultcreds.For(ctx, s.q, s.keys, vaultcreds.Target{OrganizationID: m.OrgID, EntraTenantID: app.EntraTenantID, RegisteredVaultID: registered})
+	if errors.Is(err, vaultcreds.ErrNotFound) {
 		return tenancy.ErrNotFound
 	}
-	if err != nil {
-		return fmt.Errorf("read the Entra tenant: %w", err)
-	}
-	creds, err := entra.OpenCredentials(s.keys, t.TenantID, t.ClientID, t.ClientSecretKeyVersion, t.ClientSecretCiphertext)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, precheckTimeout)
 	defer cancel()
-	state, err := s.keyVault.Tenant(creds).Check(ctx, c.vault, c.name)
+	state, err := s.keyVault.Tenant(conn.Credentials).Check(ctx, c.vault, c.name)
 	var kv *azure.KeyVaultError
 	if errors.As(err, &kv) {
 		s.log.InfoContext(ctx, "a Key Vault pre-check failed", "organization_id", m.OrgID, "app_registration_id", app.ID,
 			"vault", c.vault.String(), "problem", kv.Problem, "error", err)
-		return &PrecheckError{KeyVault: kv}
+		return &PrecheckError{KeyVault: kv, RegisteredVault: conn.RegisteredVault}
 	}
 	if err != nil || !state.Exists {
 		return err

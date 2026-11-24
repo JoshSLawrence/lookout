@@ -490,6 +490,24 @@ type RefreshBudget struct {
 	FullAt    time.Time
 }
 
+type RegisteredVault struct {
+	ID                 uuid.UUID
+	OrganizationID     uuid.UUID
+	Name               string
+	VaultUri           string
+	EntraTenantID      uuid.UUID
+	SharedWithAllTeams bool
+	CreatedBy          *uuid.UUID
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+}
+
+type RegisteredVaultTeam struct {
+	RegisteredVaultID uuid.UUID
+	TeamID            uuid.UUID
+	OrganizationID    uuid.UUID
+}
+
 type RotationBinding struct {
 	ID                        uuid.UUID
 	OrganizationID            uuid.UUID
@@ -518,6 +536,7 @@ type RotationBinding struct {
 	BrokenAt                  *time.Time
 	PausedAt                  *time.Time
 	State                     string
+	RegisteredVaultID         *uuid.UUID
 }
 
 type RotationPendingClientSecret struct {

@@ -47,6 +47,8 @@ RETURNING *;
 -- name: UpdateBinding :one
 UPDATE rotation_bindings SET
     vault_uri = @vault_uri,
+    -- A Registered vault's URI never changes: another URI is another vault.
+    registered_vault_id = CASE WHEN vault_uri = @vault_uri THEN registered_vault_id END,
     key_vault_secret_name = @key_vault_secret_name,
     lifetime_days = sqlc.narg(lifetime_days)::integer,
     rotation_threshold_days = sqlc.narg(rotation_threshold_days)::integer,

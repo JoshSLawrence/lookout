@@ -124,6 +124,7 @@ var classifiedColumns = map[string]string{
 	"membership_requests.reason":                   swept + "why a Membership request was decided, as a person wrote it",
 	"notes.body":                                   swept + "a Note, as a person wrote it",
 	"rotation_bindings.vault_uri":                  identifier + "the vault's URI",
+	"registered_vaults.vault_uri":                  identifier + "the Registered vault's URI",
 	"app_registration_rotation_defaults.vault_uri": identifier + "the default vault's URI",
 	"connection_self_rotations.connection":         notSecret + "which kind of connection: entra or mail",
 }

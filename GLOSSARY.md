@@ -27,7 +27,7 @@ A Microsoft Entra directory registered to an Organization so that Lookout can se
 _Avoid_: Tenant (unqualified), directory, Azure tenant
 
 **Entra connection**:
-The app registration and client secret that Lookout uses to read and manage one Entra tenant. Lookout rotates that client secret itself, and the app registration can't be claimed by a Team.
+The app registration and client secret that Lookout uses to read and manage one Entra tenant. It can also be the connection of a Registered vault in its Entra tenant. Lookout rotates that client secret itself, and the app registration can't be claimed by a Team.
 _Avoid_: Credential, service connection, integration
 
 **Write mode**:
@@ -109,8 +109,20 @@ _Avoid_: History, timeline, feed
 ## Rotation
 
 **Rotation binding**:
-A standing rotation arrangement on an app registration: which Key Vault secret to write, when to rotate, and who to notify. It outlives every client secret it manages and always has one current client secret. Each rotation replaces that current client secret with a new one.
+A standing rotation arrangement on an app registration: which vault (a Registered vault, or an unregistered one by its vault URI) and Key Vault secret to write, when to rotate, and who to notify. It outlives every client secret it manages and always has one current client secret. Each rotation replaces that current client secret with a new one.
 _Avoid_: Rotation config, policy, rule
+
+**Registered vault**:
+A Key Vault that an Organization admin has registered to the Organization: a name, its vault URI, the connection Lookout reaches it with, and the Teams it's shared with. A Rotation binding that writes to it uses that connection, whichever Entra tenant its app registration is in. A vault URI is registered at most once in an Organization and can't be changed.
+_Avoid_: Key Vault object, vault connection, target
+
+**Shared with** (a Registered vault):
+Which Teams may create a Rotation binding on a Registered vault, or move one to it: **All Teams**, or **Selected Teams**. It is checked for the Team that claims the app registration, never for a person, and never stops a binding that already exists.
+_Avoid_: Vault access, permissions, grant
+
+**Unregistered vault**:
+A vault that a Rotation binding writes to by vault URI alone. Lookout reaches it with the Entra connection of the app registration's own Entra tenant.
+_Avoid_: Raw vault, ad-hoc vault, FQDN
 
 **Current client secret**:
 The client secret that a Rotation binding most recently wrote to its Key Vault secret.

@@ -26,6 +26,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/vaultcreds"
 )
 
 // Rotation timing.
@@ -304,16 +305,25 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	ctx, cancel := context.WithTimeout(ctx, RotateTimeout)
 	defer cancel()
 	tg := r.graph.Tenant(creds)
-	kv := r.keyVault.Tenant(creds)
 	if interrupted != nil {
 		// Its value may be in the vault already, so it stays valid: it's
 		// tracked as superseded once this rotation succeeds.
 		r.findOrphans(ctx, log, tg, row, *interrupted, 1, false)
 	}
+	// Microsoft Graph is reached as the app registration's Entra tenant; the
+	// vault, as its Registered vault's connection says. An interrupted
+	// rotation's client secret is tracked by now, even if this fails.
+	conn, err := vaultcreds.For(ctx, r.q, r.keys, vaultcreds.Target{
+		OrganizationID: row.OrganizationID, EntraTenantID: row.EntraTenantID, RegisteredVaultID: row.RegisteredVaultID,
+	})
+	if err != nil {
+		return r.fail(ctx, log, row, lease, r.describeConnection(err, conn.RegisteredVault), err)
+	}
+	kv := r.keyVault.Tenant(conn.Credentials)
 	// The overwrite-tag check, before anything is created or recorded, so a
 	// refusal leaves nothing to remove.
 	if err := checkVaultSecret(ctx, kv, vault, row); err != nil {
-		return r.failCheck(ctx, log, row, lease, err, "")
+		return r.failCheck(ctx, log, row, lease, err, conn.RegisteredVault, "")
 	}
 	// Recorded just before Graph is asked, so whatever it creates is known
 	// to be this deployment's, even if its answer is lost, and no rotation
@@ -386,14 +396,14 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		if !r.remove(ctx, log, tg, row, newSecret.KeyID) {
 			removed = fmt.Sprintf(" Lookout couldn't remove the client secret it had just created (key ID %s): it stays valid until it expires, and the next successful rotation tracks it as superseded.", newSecret.KeyID)
 		}
-		return r.failCheck(ctx, log, row, lease, err, removed)
+		return r.failCheck(ctx, log, row, lease, err, conn.RegisteredVault, removed)
 	}
 	err = kv.SetSecret(ctx, vault, row.KeyVaultSecretName, created.Value, end, tags)
 	// The value is in the vault, or the write failed: either way Lookout is
 	// done with it.
 	created.Value = ""
 	if err != nil {
-		message := "Lookout couldn't write the new client secret to Key Vault. " + describeKeyVault(err)
+		message := "Lookout couldn't write the new client secret to Key Vault. " + describeKeyVault(err, conn.RegisteredVault)
 		if r.remove(ctx, log, tg, row, newSecret.KeyID) {
 			message += " Lookout removed the client secret it had just created, and tries again."
 		} else {
@@ -483,13 +493,14 @@ func (ref *refusal) cause() error {
 	return errVaultSecretTagNotAppID
 }
 
-// failCheck records a rotation that checkVaultSecret stopped. removed says
+// failCheck records a rotation that checkVaultSecret stopped, on the
+// Registered vault with this name, or "" for an unregistered one. removed says
 // what became of the client secret the rotation had already created, or is
 // "" if it hadn't created one. A refusal makes the binding failing at once.
-func (r *Rotator) failCheck(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, err error, removed string) (Outcome, error) {
+func (r *Rotator) failCheck(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, err error, registeredVault, removed string) (Outcome, error) {
 	ref := refusalOf(err)
 	if ref == nil {
-		return r.fail(ctx, log, row, lease, "Lookout couldn't read the Key Vault secret's tags before writing to it."+removed+" "+describeKeyVault(err), err)
+		return r.fail(ctx, log, row, lease, "Lookout couldn't read the Key Vault secret's tags before writing to it."+removed+" "+describeKeyVault(err, registeredVault), err)
 	}
 	var message string
 	switch {
@@ -768,8 +779,10 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 			return fmt.Errorf("mirror the new client secret: %w", err)
 		}
 		// The write proves Lookout may write to the binding's vault and
-		// name, unless they changed while it rotated.
-		verified := cur.VaultUri == row.VaultUri && cur.KeyVaultSecretName == row.KeyVaultSecretName
+		// name, unless they, or the Registered vault it's on, changed while
+		// it rotated.
+		verified := cur.VaultUri == row.VaultUri && cur.KeyVaultSecretName == row.KeyVaultSecretName &&
+			sameVault(cur.RegisteredVaultID, row.RegisteredVaultID)
 		if err := q.RecordRotationSucceeded(ctx, dbq.RecordRotationSucceededParams{ID: cur.ID, Verified: verified}); err != nil {
 			return fmt.Errorf("record the rotation: %w", err)
 		}
@@ -1045,11 +1058,27 @@ func describeGraph(err error) string {
 	return "Microsoft Graph didn't create the client secret. Lookout tries again; if it keeps failing, check Lookout's logs."
 }
 
-// describeKeyVault says why the Key Vault write failed.
-func describeKeyVault(err error) string {
+// describeConnection says why Lookout couldn't get the vault's connection,
+// of the Registered vault with this name, or "" for an unregistered one.
+func (r *Rotator) describeConnection(err error, registeredVault string) string {
+	switch {
+	case errors.Is(err, vaultcreds.ErrNotFound):
+		return "The connection Lookout reaches this vault with is gone. Edit the binding to use another vault."
+	case !errors.Is(err, entra.ErrConnectionUnavailable):
+		return "Lookout couldn't read, from its database, which connection it reaches this vault with. It tries again."
+	case registeredVault != "":
+		return fmt.Sprintf("Lookout can't open the client secret of the connection it reaches the Registered vault %q with, with its master key. Check that %s lists every key version in use.",
+			registeredVault, r.keys.Source())
+	}
+	return "Lookout can't open the Entra connection's client secret with its master key. Check that " + r.keys.Source() + " lists every key version in use."
+}
+
+// describeKeyVault says why the Key Vault call failed, on the Registered
+// vault with this name, or "" for an unregistered one.
+func describeKeyVault(err error, registeredVault string) string {
 	var kv *azure.KeyVaultError
 	if errors.As(err, &kv) {
-		return kv.Advice()
+		return kv.AdviceFor(registeredVault)
 	}
 	return "Lookout tries again; if it keeps failing, check Lookout's logs."
 }

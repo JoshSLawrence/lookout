@@ -1,0 +1,23 @@
+# A Rotation binding's vault credential comes from its Registered vault
+
+Until now, Lookout reached a binding's vault with the Entra connection of its app registration's own Entra tenant (ADR-0003). That fails for an Entra tenant that holds no vaults, such as an Azure AD B2C tenant: a vault only accepts tokens from its own Entra tenant. It also lets any Team owner aim a binding at any vault that connection can write to, guarded only by the overwrite-tag check and their own confirmation.
+
+So an Organization admin can register a vault: a **Registered vault** has a name, its vault URI, the connection Lookout reaches it with, and the Teams it's **shared with**. A Rotation binding on it reaches the vault with that connection. Microsoft Graph is still reached with the Entra connection of the app registration's own Entra tenant. Package `vaultcreds` is the one place that decides.
+
+## Consequences
+
+- Only Organization admins manage vaults and connections. Only vaults are shared, only with Teams: sharing a connection would let a Team write to every vault it reaches.
+- A Registered vault's connection is any of the Organization's Entra tenants' Entra connections, and later a **Key Vault connection**, which reaches vaults and nothing else. A Key Vault connection's app registration can't be claimed or bound, as other connections' can't (ADR-0003).
+- A vault URI is registered once in an Organization and never changes, and a binding's foreign key includes it, so a binding can't disagree with its Registered vault or point at another Organization's.
+- Sharing is checked when a binding is created or moved, never at a rotation: unsharing a vault stops a Team spreading further into it, and must not cause an outage when a client secret expires.
+- Every existing binding stays on an **unregistered vault**, reached as before. Registering a vault never attaches a binding to it.
+- Unregistered vaults stay, so existing Organizations don't break, behind an Organization setting that also chooses the connection they're reached with. New Organizations start with Registered vaults only. A binding keeps the connection it was made with, so changing the setting changes no existing binding. Until that setting exists, every Organization allows them, with the app registration's own Entra tenant's connection.
+- Advice that Teams see names the Registered vault, never its connection.
+- A vault in use, and a connection in use, can't be removed.
+
+## Considered Options
+
+- **Share connections with Teams**: rejected. "May use this connection" means "may write to every vault it can write to".
+- **Pick a connection for each binding**: rejected, for the same reason.
+- **Read the unregistered vaults' connection at each rotation**: rejected. Changing the setting would change the credential of every such binding at once, and break those whose vaults the new connection has no role on.
+- **Remove unregistered vaults**: rejected. It breaks every existing binding's Organization.

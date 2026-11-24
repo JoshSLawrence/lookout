@@ -26,16 +26,16 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
 
-// KeyVault writes Key Vault secrets, with an Entra connection's
-// credentials. That connection's service principal is what an Azure admin
+// KeyVault writes Key Vault secrets, with a connection's credentials. That
+// connection's service principal is what an Azure admin
 // grants Key Vault Secrets Officer on each vault.
 type KeyVault interface {
-	// Tenant returns a client that authenticates with the Entra connection
+	// Tenant returns a client that authenticates with the connection
 	// c. Nothing is fetched until a method is called.
 	Tenant(c Credentials) TenantKeyVault
 }
 
-// TenantKeyVault reaches Key Vaults through one Entra connection. Every
+// TenantKeyVault reaches Key Vaults through one connection. Every
 // method fails with a *KeyVaultError saying what's wrong. vault is a vault
 // URI that ParseVaultURI accepted.
 type TenantKeyVault interface {
@@ -141,11 +141,10 @@ const (
 	// KeyVaultFirewall is the vault's firewall or public network access
 	// setting refusing Lookout.
 	KeyVaultFirewall KeyVaultProblem = "firewall"
-	// KeyVaultForbidden is the Entra connection lacking a role on the
-	// vault.
+	// KeyVaultForbidden is the connection lacking a role on the vault.
 	KeyVaultForbidden KeyVaultProblem = "forbidden"
-	// KeyVaultConnection is the Entra connection itself failing: no token,
-	// or a token Key Vault rejects.
+	// KeyVaultConnection is the connection itself failing: no token, or a
+	// token Key Vault rejects.
 	KeyVaultConnection KeyVaultProblem = "connection"
 	// KeyVaultWrongTenant is a vault in another Entra tenant than the
 	// connection's, whose tokens it doesn't accept.
@@ -164,20 +163,43 @@ const (
 // KeyVaultError is a failed call to a Key Vault.
 type KeyVaultError struct {
 	Problem KeyVaultProblem
-	// Connection is the Entra connection's problem, for KeyVaultConnection.
+	// Connection is the connection's problem, for KeyVaultConnection.
 	Connection ConnectionProblem
 	// Err is what failed, for the log. It never holds a value.
 	Err error
 }
 
+// Error leaves out the advice, which depends on the vault (AdviceFor).
 func (e *KeyVaultError) Error() string {
-	return fmt.Sprintf("Key Vault %s: %s (%v)", e.Problem, e.Advice(), e.Err)
+	return fmt.Sprintf("Key Vault %s: %v", e.Problem, e.Err)
 }
 
 func (e *KeyVaultError) Unwrap() error { return e.Err }
 
-// Advice says what's wrong and what to do about it, for people.
-func (e *KeyVaultError) Advice() string {
+// Advice says what's wrong and what to do about it, for people, for an
+// unregistered vault: one reached with the Entra connection of the app
+// registration's own Entra tenant.
+func (e *KeyVaultError) Advice() string { return e.AdviceFor("") }
+
+// AdviceFor is Advice for the Registered vault with this name, or, if it's
+// "", for an unregistered vault. Teams see it, so it never names a
+// Registered vault's connection: only Organization admins may see that, and
+// only they can change it.
+func (e *KeyVaultError) AdviceFor(registeredVault string) string {
+	if registeredVault != "" {
+		switch e.Problem {
+		case KeyVaultForbidden:
+			return fmt.Sprintf("The connection Lookout reaches the Registered vault %q with has no role on it. Ask an Organization admin to have it granted Key Vault Secrets Officer on this vault (scoped to the vault only), or, if the vault uses access policies, an access policy that grants it Get, List and Set secret permissions, then try again.", registeredVault)
+		case KeyVaultWrongTenant:
+			return fmt.Sprintf("The Registered vault %q is not in the Entra tenant of the connection Lookout reaches it with, so it doesn't accept that connection's token. Ask an Organization admin to give it a connection from the vault's own Entra tenant.", registeredVault)
+		case KeyVaultConnection:
+			advice := fmt.Sprintf("Key Vault rejected the token of the connection Lookout reaches the Registered vault %q with.", registeredVault)
+			if e.Connection != "" && e.Connection != ProblemFailed {
+				advice = fmt.Sprintf("The connection Lookout reaches the Registered vault %q with couldn't get a token for Key Vault. ", registeredVault) + e.Connection.Advice()
+			}
+			return advice + " Ask an Organization admin to test that connection."
+		}
+	}
 	switch e.Problem {
 	case KeyVaultUnreachable:
 		return "Lookout can't reach this vault: check private endpoint/DNS line-of-sight from Lookout to the vault, then try again."
