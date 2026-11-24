@@ -35,6 +35,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keycheck"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
@@ -210,6 +211,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Notes:           notes.New(pool, log),
 		Claims:          claimsSvc,
 		Bindings:        bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log),
+		KeyVaults:       keyvaults.New(pool, cfg.MasterKey, set.Azure.KeyVault, cfg.KeyVaultSuffixes, log),
 		SelfRotation:    selfrotation.New(pool),
 		Digests:         digest.New(pool, recorder, cfg.PublicBaseURL, log),
 		Subscriptions:   subscriptions.New(pool, entraTenants),

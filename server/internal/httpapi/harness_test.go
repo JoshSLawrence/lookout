@@ -38,6 +38,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
@@ -120,6 +121,8 @@ type harness struct {
 	// extraAddressService is the API's extra address service, whose clock
 	// starts the extra addresses' schedule.
 	extraAddressService *extraaddress.Service
+	// keyVaults is the API's Registered vault service.
+	keyVaults *keyvaults.Service
 }
 
 // lockedBuffer is a bytes.Buffer that handlers can log to concurrently.
@@ -139,6 +142,10 @@ func (b *lockedBuffer) String() string {
 	defer b.mu.Unlock()
 	return b.buf.String()
 }
+
+// sovereignSuffix is the Key Vault DNS suffix that vaults may be registered
+// under besides vault.azure.net.
+const sovereignSuffix = "vault.usgovcloudapi.net"
 
 type harnessOptions struct {
 	tenants   signin.TenantPolicy
@@ -263,6 +270,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	// queue looks at self-rotations, which selfRotateQueued runs.
 	syncer.OnSynced = worker.AfterSync(pool, rotator, selfRotator)
 
+	keyVaults := keyvaults.New(pool, keys, vault, []string{sovereignSuffix}, log)
 	digestSettings := digest.New(pool, recorder, base, log)
 	extraAddresses := extraaddress.New(pool, recorder)
 	if opts.auditExports == nil {
@@ -283,6 +291,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		Notes:           notes.New(pool, log),
 		Claims:          claimsSvc,
 		Bindings:        bindings.New(pool, keys, vault, jobs, nil, log),
+		KeyVaults:       keyVaults,
 		SelfRotation:    selfrotation.New(pool),
 		Digests:         digestSettings,
 		Subscriptions:   subscriptions.New(pool, entraTenants),
@@ -319,7 +328,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		keyVault: fakeVault, rotator: rotator, hooks: hk, writes: writes,
 		recorder: recorder, lifecycle: lifecycle.New(pool, recorder, base, log),
 		digests: digest.NewScheduler(pool, recorder, base, log), digestSettings: digestSettings,
-		extraAddressService: extraAddresses,
+		extraAddressService: extraAddresses, keyVaults: keyVaults,
 	}
 }
 

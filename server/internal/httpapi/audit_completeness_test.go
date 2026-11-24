@@ -174,6 +174,13 @@ var auditRules = map[string]auditRule{
 	"POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test":                writesNothing("tests the connection: it reads Entra and changes nothing"),
 	"PUT /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation":        writes(actsAsAdmin, audit.SelfRotationChanged),
 
+	"POST /api/v1/orgs/{orgSlug}/key-vaults":                                 writes(actsAsAdmin, audit.KeyVaultRegistered),
+	"PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId} (a new name)":         writes(actsAsAdmin, audit.KeyVaultUpdated),
+	"PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId} (another connection)": writes(actsAsAdmin, audit.KeyVaultConnectionChanged),
+	"PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId} (shared with a Team)": writes(actsAsAdmin, audit.KeyVaultShared),
+	"DELETE /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}":                     writes(actsAsAdmin, audit.KeyVaultRemoved),
+	"POST /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test":                  writesNothing("tests the vault: it records only when, and what it found"),
+
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh": writesNothing(
 		"re-reads one app registration from Entra into the mirror; the sync's own changes (drops, broken bindings) are audited as the system"),
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note":                                     writes(actsAsNoteEditor, audit.NoteEdited),
@@ -232,8 +239,10 @@ var auditRules = map[string]auditRule{
 var auditedElsewhere = map[audit.Action]string{
 	audit.InvitationAccepted: "auditExtras",
 	// The role matrix's bindings have no extra addresses.
-	audit.BindingExtraAddressAdded:      "TestBindingExtraAddressGuardrails",
-	audit.InvitationDeclined:            "auditExtras",
+	audit.BindingExtraAddressAdded: "TestBindingExtraAddressGuardrails",
+	audit.InvitationDeclined:       "auditExtras",
+	// It names the Team the vault was shared with, which its request doesn't.
+	audit.KeyVaultUnshared:              "TestRegisteredVaultSharing",
 	audit.MailConnectionCreated:         "auditExtras",
 	audit.BindingRotated:                "TestEveryWorkerChangeIsAudited",
 	audit.ClientSecretCleanedUp:         "TestEveryWorkerChangeIsAudited",

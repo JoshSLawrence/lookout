@@ -425,3 +425,28 @@ func TestKeyVaultCheckReadsLatestTags(t *testing.T) {
 		t.Errorf("Check of a missing secret = %+v, %v", state, err)
 	}
 }
+
+// TestAdviceNamesTheConnectionOnlyForAdmins covers advice about a
+// Registered vault's connection: Teams see AdviceFor, which never names it.
+func TestAdviceNamesTheConnectionOnlyForAdmins(t *testing.T) {
+	const tenant, client = "Contoso workforce", "5a1e9c77-20b3-4d18-b6f2-000000000007"
+	for _, p := range []KeyVaultProblem{
+		KeyVaultUnreachable, KeyVaultFirewall, KeyVaultForbidden, KeyVaultConnection, KeyVaultWrongTenant, KeyVaultDeletedSecret,
+		KeyVaultTooManyVersions, KeyVaultFailed,
+	} {
+		for _, c := range []ConnectionProblem{"", ProblemInvalidSecret} {
+			err := &KeyVaultError{Problem: p, Connection: c, Err: errors.New("fake")}
+			if got := err.AdviceFor("Payments"); strings.Contains(got, tenant) || strings.Contains(got, client) {
+				t.Errorf("%s: a Team sees %q", p, got)
+			}
+			got := err.AdviceForAdmin(tenant, client)
+			named := strings.Contains(got, tenant) && strings.Contains(got, client)
+			if want := p == KeyVaultForbidden || p == KeyVaultConnection || p == KeyVaultWrongTenant; named != want {
+				t.Errorf("%s: an admin sees %q", p, got)
+			}
+			if strings.Contains(got, "Ask an Organization admin") {
+				t.Errorf("%s: an admin is told to ask one: %q", p, got)
+			}
+		}
+	}
+}

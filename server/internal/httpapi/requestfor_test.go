@@ -363,6 +363,37 @@ func (o *matrixOrg) freshTenant() api.EntraTenant {
 	return o.s.h.registerFakeTenant(o.admin, o.slug, seed, seed.DisplayName)
 }
 
+// freshVault is a new Registered vault, reached with the Organization's
+// Entra connection and shared with teams.
+func (o *matrixOrg) freshVault(teams ...uuid.UUID) api.RegisteredVault {
+	h := o.s.h
+	h.t.Helper()
+	res := h.call(o.admin, http.MethodPost, o.path("/key-vaults"), o.vaultRequest(teams...))
+	wantStatus(h.t, res, http.StatusCreated)
+	return decode[api.RegisteredVault](h.t, res)
+}
+
+// vaultRequest registers a new vault.
+func (o *matrixOrg) vaultRequest(teams ...uuid.UUID) api.RegisterKeyVaultRequest {
+	name := o.unique("Vault")
+	if teams == nil {
+		teams = []uuid.UUID{}
+	}
+	return api.RegisterKeyVaultRequest{
+		Name: name, VaultUri: "https://kv-" + strings.ToLower(strings.ReplaceAll(name, " ", "-")) + ".vault.azure.net/",
+		EntraTenantId: o.tenant.TenantID, Sharing: api.SetRegisteredVaultSharing{TeamIds: &teams},
+	}
+}
+
+func vaultPathOf(v api.RegisteredVault) string { return "/key-vaults/" + v.Id.String() }
+
+// patchVault changes a fresh Registered vault, shared with no Team.
+func patchVault(change func(o *matrixOrg) api.UpdateRegisteredVaultRequest) requestBuilder {
+	return func(tg target) opRequest {
+		return tg.at(http.MethodPatch, vaultPathOf(tg.o.freshVault()), change(tg.o))
+	}
+}
+
 // freshApp is a new, unclaimed app registration in the Organization's
 // Entra tenant, synced, with two client secrets. The Team owner persona, and
 // the owner of another Team, are Entra owners of it.
@@ -823,6 +854,23 @@ var requestBuilders = map[string]requestBuilder{
 	},
 	"PUT /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation": func(tg target) opRequest {
 		return tg.at(http.MethodPut, "/entra-tenants/"+tg.o.tenant.TenantID.String()+"/self-rotation", api.SetSelfRotationRequest{Enabled: true})
+	},
+
+	"GET /api/v1/orgs/{orgSlug}/key-vaults":  orgStatic(http.MethodGet, "/key-vaults", nil),
+	"POST /api/v1/orgs/{orgSlug}/key-vaults": orgStatic(http.MethodPost, "/key-vaults", func(o *matrixOrg) any { return o.vaultRequest() }),
+	"GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}": func(tg target) opRequest {
+		return tg.at(http.MethodGet, vaultPathOf(tg.o.freshVault()), nil)
+	},
+	"PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}": patchVault(func(o *matrixOrg) api.UpdateRegisteredVaultRequest {
+		return api.UpdateRegisteredVaultRequest{Name: new(o.unique("Renamed vault"))}
+	}),
+	"DELETE /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}": func(tg target) opRequest {
+		v := tg.o.freshVault()
+		return tg.at(http.MethodDelete, vaultPathOf(v)+"?confirm="+url.QueryEscape(v.Name), nil)
+	},
+	"POST /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test": func(tg target) opRequest {
+		// A fresh one, since a test is rate-limited per vault.
+		return tg.at(http.MethodPost, vaultPathOf(tg.o.freshVault())+"/test", nil)
 	},
 
 	"GET /api/v1/orgs/{orgSlug}/app-registrations": orgStatic(http.MethodGet, "/app-registrations", nil),

@@ -188,6 +188,11 @@ func settingsFromJSON(vault, name string, o *api.BindingOverrides, recipients *a
 // its vault and Key Vault secret name.
 const unverifiedWarning = "Lookout hasn't written to this Key Vault secret yet. The pre-check proved it can reach the vault and read the secret's versions, but only a write proves it may write: that's verified at the first rotation."
 
+// reverifyWarning is its warning when a rotation has, but not since an
+// Organization admin changed its Registered vault's connection, which it
+// doesn't name: its Team sees it.
+const reverifyWarning = "Lookout hasn't written to this Key Vault secret since an Organization admin changed how it reaches the vault. A test proved it can reach the vault and read it, but only a write proves it may write: that's verified at the next rotation."
+
 func overridesFromJSON(o *api.BindingOverrides) rotationpolicy.Overrides {
 	if o == nil {
 		return rotationpolicy.Overrides{}
@@ -264,8 +269,11 @@ func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note
 	if out.BlockedExtraRecipients == nil {
 		out.BlockedExtraRecipients = []string{}
 	}
-	if b.VaultVerifiedAt == nil {
+	if !b.VaultVerified() {
 		w := unverifiedWarning
+		if b.VaultVerifiedAt != nil {
+			w = reverifyWarning
+		}
 		out.Warning = &w
 	}
 	if b.Effective != nil {
@@ -296,23 +304,35 @@ func managedJSON(cs bindings.ManagedClientSecret) api.ManagedClientSecret {
 	}
 }
 
+// vaultCheckFailed refuses to save something whose check of the vault found
+// problem. advice says what to do.
+func vaultCheckFailed(problem azure.KeyVaultProblem, advice string) apiError {
+	code := map[azure.KeyVaultProblem]string{
+		azure.KeyVaultUnreachable:   "key_vault_unreachable",
+		azure.KeyVaultFirewall:      "key_vault_firewall",
+		azure.KeyVaultForbidden:     "key_vault_forbidden",
+		azure.KeyVaultConnection:    "key_vault_connection",
+		azure.KeyVaultWrongTenant:   "key_vault_wrong_tenant",
+		azure.KeyVaultDeletedSecret: "key_vault_deleted_secret",
+	}[problem]
+	if code == "" {
+		code = "key_vault_failed"
+	}
+	return apiError{status: http.StatusBadGateway, code: code,
+		message: "Lookout checked the vault before saving, and the check failed. " + advice}
+}
+
+// invalidVaultURI refuses a vault URI, for err, azure.ErrInvalidVaultURI.
+func invalidVaultURI(err error) apiError {
+	return apiError{status: http.StatusBadRequest, code: "invalid_vault_uri", message: fmt.Sprintf(
+		"The vault URI can't be used: %v. Enter the vault's URI from its Overview page, such as https://contoso-prod.vault.azure.net/.", err)}
+}
+
 // bindingFailure turns an error from package bindings into its error
 // response. notFound explains a tenancy.ErrNotFound.
 func bindingFailure(err error, notFound string) (apiError, error) {
 	if pre, ok := errors.AsType[*bindings.PrecheckError](err); ok {
-		code := map[azure.KeyVaultProblem]string{
-			azure.KeyVaultUnreachable:   "key_vault_unreachable",
-			azure.KeyVaultFirewall:      "key_vault_firewall",
-			azure.KeyVaultForbidden:     "key_vault_forbidden",
-			azure.KeyVaultConnection:    "key_vault_connection",
-			azure.KeyVaultWrongTenant:   "key_vault_wrong_tenant",
-			azure.KeyVaultDeletedSecret: "key_vault_deleted_secret",
-		}[pre.KeyVault.Problem]
-		if code == "" {
-			code = "key_vault_failed"
-		}
-		return apiError{status: http.StatusBadGateway, code: code,
-			message: "Lookout checked the vault before saving, and the check failed. " + pre.Advice()}, nil
+		return vaultCheckFailed(pre.KeyVault.Problem, pre.Advice()), nil
 	}
 	if inUse, ok := errors.AsType[*bindings.SecretInUseError](err); ok {
 		// AppID is an application ID or "", never the tag's text.
@@ -331,8 +351,7 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 	}
 	switch {
 	case errors.Is(err, bindings.ErrInvalidVaultURI):
-		return apiError{status: http.StatusBadRequest, code: "invalid_vault_uri", message: fmt.Sprintf(
-			"The vault URI can't be used: %v. Enter the vault's URI from its Overview page, such as https://contoso-prod.vault.azure.net/.", err)}, nil
+		return invalidVaultURI(err), nil
 	case errors.Is(err, bindings.ErrInvalidSecretName):
 		return apiError{status: http.StatusBadRequest, code: "invalid_key_vault_secret_name",
 			message: "The Key Vault secret name can't be used: Key Vault allows 1 to 127 letters, digits and hyphens. Change the name, such as contoso-payroll-api-client-secret."}, nil

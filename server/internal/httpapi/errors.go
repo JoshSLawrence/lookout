@@ -56,6 +56,9 @@ func failure(err error, notFound string) (apiError, error) {
 		return apiError{status: http.StatusBadRequest, code: "connection_failed",
 			message: "Entra wouldn't issue a token for this connection in this Entra tenant, so Lookout can't confirm it belongs there. " + rejected.Problem.Advice()}, nil
 	}
+	if inUse, ok := errors.AsType[*entra.ConnectionInUseError](err); ok {
+		return apiError{status: http.StatusConflict, code: "connection_in_use", message: connectionInUseMessage(inUse.Vaults)}, nil
+	}
 	if limited, ok := errors.AsType[*entra.RateLimitedError](err); ok {
 		wait := int(limited.RetryAfter.Seconds()) + 1
 		return apiError{status: http.StatusTooManyRequests, code: "rate_limited",
@@ -137,6 +140,20 @@ func failure(err error, notFound string) (apiError, error) {
 		}
 	}
 	return apiError{}, err
+}
+
+// connectionInUseMessage refuses to remove an Entra tenant whose Entra
+// connection these Registered vaults use.
+func connectionInUseMessage(vaults []string) string {
+	const next = "Give each another connection, or remove it, under Administration › Key Vaults. Then remove the Entra tenant."
+	switch len(vaults) {
+	case 0:
+		return "Registered vaults use this Entra tenant's Entra connection. " + next
+	case 1:
+		return "The Registered vault " + vaults[0] + " uses this Entra tenant's Entra connection. " +
+			"Give it another connection, or remove it, under Administration › Key Vaults. Then remove the Entra tenant."
+	}
+	return "Registered vaults use this Entra tenant's Entra connection: " + strings.Join(vaults, ", ") + ". " + next
 }
 
 // claimedConnectionApp refuses a connection whose client ID is that of an

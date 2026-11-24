@@ -491,15 +491,18 @@ type RefreshBudget struct {
 }
 
 type RegisteredVault struct {
-	ID                 uuid.UUID
-	OrganizationID     uuid.UUID
-	Name               string
-	VaultUri           string
-	EntraTenantID      uuid.UUID
-	SharedWithAllTeams bool
-	CreatedBy          *uuid.UUID
-	CreatedAt          time.Time
-	UpdatedAt          time.Time
+	ID                  uuid.UUID
+	OrganizationID      uuid.UUID
+	Name                string
+	VaultUri            string
+	EntraTenantID       uuid.UUID
+	SharedWithAllTeams  bool
+	CreatedBy           *uuid.UUID
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	ConnectionChangedAt *time.Time
+	LastTestedAt        *time.Time
+	LastTestProblem     *string
 }
 
 type RegisteredVaultTeam struct {

@@ -94,6 +94,17 @@ func (e *ClaimedAppError) Error() string {
 	return fmt.Sprintf("the app registration %s is claimed by the %s Team", e.AppRegistration, e.Team)
 }
 
+// ConnectionInUseError means the Entra tenant can't be removed while these
+// Registered vaults use its Entra connection.
+type ConnectionInUseError struct {
+	// Vaults are their names.
+	Vaults []string
+}
+
+func (e *ConnectionInUseError) Error() string {
+	return fmt.Sprintf("%d Registered vaults use the Entra connection", len(e.Vaults))
+}
+
 // RateLimitedError means Test connection ran too recently for the Entra
 // tenant.
 type RateLimitedError struct {
@@ -565,7 +576,8 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, tenantID uui
 
 // Remove deletes an Entra tenant and Lookout's mirror of it. It changes
 // nothing in Entra. confirm must be the Entra tenant's display name, as the
-// Organization admin typed it to confirm.
+// Organization admin typed it to confirm. It fails with a
+// *ConnectionInUseError while a Registered vault uses its Entra connection.
 func (s *Service) Remove(ctx context.Context, m tenancy.Membership, tenantID uuid.UUID, confirm string) error {
 	if !m.IsAdmin() {
 		return tenancy.ErrForbidden
@@ -584,6 +596,13 @@ func (s *Service) Remove(ctx context.Context, m tenancy.Membership, tenantID uui
 		if strings.TrimSpace(confirm) != row.DisplayName {
 			return ErrConfirmationMismatch
 		}
+		vaults, err := q.ListRegisteredVaultsUsingTenant(ctx, dbq.ListRegisteredVaultsUsingTenantParams{OrganizationID: m.OrgID, EntraTenantID: tenantID})
+		if err != nil {
+			return fmt.Errorf("list the Registered vaults that use the Entra connection: %w", err)
+		}
+		if len(vaults) > 0 {
+			return &ConnectionInUseError{Vaults: vaults}
+		}
 		counts, err := q.CountAppRegistrationsByEntraTenant(ctx, m.OrgID)
 		if err != nil {
 			return fmt.Errorf("count app registrations: %w", err)
@@ -594,7 +613,13 @@ func (s *Service) Remove(ctx context.Context, m tenancy.Membership, tenantID uui
 				mirrored = c.AppRegistrations
 			}
 		}
-		if _, err := q.DeleteEntraTenant(ctx, dbq.DeleteEntraTenantParams{OrganizationID: m.OrgID, TenantID: tenantID}); err != nil {
+		_, err = q.DeleteEntraTenant(ctx, dbq.DeleteEntraTenantParams{OrganizationID: m.OrgID, TenantID: tenantID})
+		if isViolation(err, foreignKeyViolation, "registered_vaults_entra_tenant_fkey") {
+			// Vaults are registered under the same lock, so the list above
+			// finds them first.
+			return &ConnectionInUseError{}
+		}
+		if err != nil {
 			return fmt.Errorf("remove Entra tenant: %w", err)
 		}
 		return audit.Record(ctx, q, audit.Entry{
@@ -771,6 +796,13 @@ func inTx(ctx context.Context, pool *pgxpool.Pool, q *dbq.Queries, fn func(q *db
 }
 
 func isUniqueViolation(err error, constraint string) bool {
+	return isViolation(err, "23505", constraint)
+}
+
+// foreignKeyViolation is Postgres's error code for one.
+const foreignKeyViolation = "23503"
+
+func isViolation(err error, code, constraint string) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == constraint
+	return errors.As(err, &pgErr) && pgErr.Code == code && pgErr.ConstraintName == constraint
 }

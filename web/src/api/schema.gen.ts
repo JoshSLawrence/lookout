@@ -1463,6 +1463,10 @@ export interface paths {
          *     connection and Lookout's mirror of its app registrations. It changes
          *     nothing in Entra. To confirm, `confirm` must be the Entra tenant's
          *     display name, exactly; otherwise it answers 400.
+         *
+         *     While a Registered vault uses its Entra connection, it answers 409
+         *     `connection_in_use`, naming the vaults: give each another
+         *     connection, or remove it, first.
          */
         delete: operations["removeEntraTenant"];
         options?: never;
@@ -1527,6 +1531,122 @@ export interface paths {
          */
         put: operations["setEntraSelfRotation"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/key-vaults": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the Organization's Registered vaults
+         * @description Organization admins only. Every Registered vault, by name, with its
+         *     connection, the Teams it's shared with, and how many Rotation bindings
+         *     write to it.
+         */
+        get: operations["listRegisteredVaults"];
+        put?: never;
+        /**
+         * Register a vault
+         * @description Organization admins only. Registers a Key Vault: a name, its vault URI,
+         *     the Entra tenant whose Entra connection Lookout reaches it with, and
+         *     the Teams it's shared with.
+         *
+         *     Lookout checks the vault with that connection before saving, writing
+         *     nothing, and answers 502 if the check fails. It saves nothing then. The
+         *     message may name the connection.
+         *
+         *     A vault URI is registered at most once in an Organization, and never
+         *     changes: registering it again answers 409 `key_vault_registered`. A name
+         *     another Registered vault has, ignoring case, answers 409
+         *     `key_vault_name_taken`. If the Entra connection's client ID changed while
+         *     Lookout checked the vault, it answers 409 `key_vault_changed`: try again.
+         *
+         *     Registering a vault attaches no Rotation binding to it, even one that
+         *     already writes to its vault URI.
+         */
+        post: operations["registerKeyVault"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a Registered vault
+         * @description Organization admins only. The Registered vault, and the Rotation
+         *     bindings that write to its vault URI: those on it, and those that still
+         *     reach it as an unregistered vault. At most 200, unregistered ones first,
+         *     then failing and Broken ones, then by app registration; `bindingsTotal`
+         *     counts them all.
+         */
+        get: operations["getRegisteredVault"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove a Registered vault
+         * @description Organization admins only. Removes the Registered vault from Lookout, and
+         *     its sharing. It changes nothing in Azure. To confirm, `confirm` must be
+         *     the vault's name, exactly; otherwise it answers 400. While a Rotation
+         *     binding is on it, it answers 409 `key_vault_in_use`, counting them per
+         *     Team.
+         */
+        delete: operations["removeRegisteredVault"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a Registered vault
+         * @description Organization admins only. Leave out what stays the same. Its vault URI
+         *     can't change.
+         *
+         *     Changing the connection needs a passing check of the vault with the new
+         *     one first, and answers 502 if it fails, changing nothing. Its Rotation
+         *     bindings then show the not yet verified warning until each next writes.
+         *     If the vault's connection, or the client ID of the new one, changed
+         *     meanwhile, it answers 409 `key_vault_changed`: reload and try again.
+         *
+         *     Unsharing the vault from a Team stops none of the Team's Rotation
+         *     bindings. A name another Registered vault has, ignoring case, answers 409
+         *     `key_vault_name_taken`.
+         */
+        patch: operations["updateRegisteredVault"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a Registered vault
+         * @description Organization admins only. Checks the vault with its connection, writing
+         *     nothing: it proves Lookout gets a token, reaches the vault through its
+         *     firewall and may read it, but only a rotation proves it may write. It
+         *     answers 200 whether or not the check passes: `ok` says which, and
+         *     `message` says what to do about a problem. That includes a client secret
+         *     Lookout can't decrypt, the problem `client_secret_unreadable`. The result
+         *     is stored as the vault's last test. It runs at most once every 10
+         *     seconds per vault; sooner answers 429. If the vault's connection changed
+         *     while it ran, it stores nothing and answers 409 `key_vault_changed`.
+         */
+        post: operations["testRegisteredVault"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3792,6 +3912,157 @@ export interface components {
             writeMode: components["schemas"]["WriteMode"];
             grantedPermissions: string[];
         };
+        /**
+         * @description What Lookout calls the Registered vault.
+         * @example Payments production
+         */
+        RegisteredVaultName: string;
+        /**
+         * @description The connection Lookout reaches the vault with: the Entra connection
+         *     of one of the Organization's Entra tenants. Only Organization admins
+         *     see it.
+         */
+        RegisteredVaultConnection: {
+            /** @enum {string} */
+            kind: "entra";
+            /**
+             * Format: uuid
+             * @description The Entra tenant's ID.
+             */
+            entraTenantId: string;
+            /** @description The Entra tenant's display name. */
+            displayName: string;
+            /**
+             * Format: uuid
+             * @description The client (application) ID of the connection's app registration, which needs Key Vault Secrets Officer on the vault.
+             */
+            clientId: string;
+        };
+        RegisteredVaultTeam: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+        };
+        /**
+         * @description Which Teams may use the vault. With `allTeams`, every Team, and
+         *     `teams` is empty; otherwise only `teams`, which may be empty.
+         */
+        RegisteredVaultSharing: {
+            allTeams: boolean;
+            /** @description By name. */
+            teams: components["schemas"]["RegisteredVaultTeam"][];
+        };
+        /**
+         * @description Share the vault with every Team, those created later included
+         *     (`allTeams`), or only with the Teams in `teamIds`, which may be
+         *     none. Not both.
+         */
+        SetRegisteredVaultSharing: {
+            allTeams: boolean;
+            teamIds?: string[];
+        };
+        /** @description A Key Vault registered to the Organization. */
+        RegisteredVault: {
+            /** Format: uuid */
+            id: string;
+            name: components["schemas"]["RegisteredVaultName"];
+            vaultUri: string;
+            connection: components["schemas"]["RegisteredVaultConnection"];
+            sharing: components["schemas"]["RegisteredVaultSharing"];
+            /** @description How many Rotation bindings are on it. */
+            bindingCount: number;
+            /** @description How many of those are failing. */
+            failingBindingCount: number;
+            /** @description How many Rotation bindings write to its vault URI without being on it, as an unregistered vault. */
+            unregisteredBindingCount: number;
+            /** @description The last test of the vault with a connection, as when it was registered or its connection changed. Null if there wasn't one. */
+            lastTest: components["schemas"]["RegisteredVaultTest"] | null;
+            /**
+             * Format: date-time
+             * @description When a rotation of a Rotation binding on it last wrote to it.
+             */
+            lastWrittenAt: string | null;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        RegisteredVaultList: {
+            vaults: components["schemas"]["RegisteredVault"][];
+        };
+        RegisteredVaultTeamBindings: {
+            /** Format: uuid */
+            teamId: string;
+            teamName: string;
+            bindings: number;
+        };
+        /** @description A Rotation binding that writes to a Registered vault's vault URI. */
+        RegisteredVaultBinding: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            appRegistrationId: string;
+            appRegistrationName: string;
+            /**
+             * Format: uuid
+             * @description The app registration's Entra tenant.
+             */
+            entraTenantId: string;
+            entraTenantName: string;
+            /**
+             * Format: uuid
+             * @description The Team that claims the app registration.
+             */
+            teamId: string | null;
+            teamName: string | null;
+            keyVaultSecretName: string;
+            state: components["schemas"]["BindingState"];
+            /** @description Whether it's on the Registered vault. If not, it writes to the same vault URI as an unregistered vault, and keeps the connection it has. */
+            registered: boolean;
+        };
+        RegisteredVaultDetail: {
+            vault: components["schemas"]["RegisteredVault"];
+            /** @description The Rotation bindings on it, counted per Team, most first. */
+            teamBindings: components["schemas"]["RegisteredVaultTeamBindings"][];
+            /** @description The Rotation bindings that write to its vault URI. */
+            bindings: components["schemas"]["RegisteredVaultBinding"][];
+            /** @description How many write to its vault URI, those not listed included. */
+            bindingsTotal: number;
+        };
+        RegisterKeyVaultRequest: {
+            name: components["schemas"]["RegisteredVaultName"];
+            vaultUri: components["schemas"]["VaultUri"];
+            /**
+             * Format: uuid
+             * @description The Entra tenant whose Entra connection Lookout reaches the vault with. It needn't be any app registration's.
+             */
+            entraTenantId: string;
+            sharing: components["schemas"]["SetRegisteredVaultSharing"];
+        };
+        UpdateRegisteredVaultRequest: {
+            name?: components["schemas"]["RegisteredVaultName"];
+            /**
+             * Format: uuid
+             * @description The Entra tenant whose Entra connection Lookout reaches the vault with.
+             */
+            entraTenantId?: string;
+            sharing?: components["schemas"]["SetRegisteredVaultSharing"];
+        };
+        /**
+         * @description Why the vault can't be used, or null if it can.
+         *     `client_secret_unreadable` means Lookout can't decrypt the
+         *     connection's stored client secret, so it didn't reach the vault at
+         *     all.
+         * @enum {string|null}
+         */
+        RegisteredVaultProblem: "unreachable" | "firewall" | "forbidden" | "connection" | "wrong_tenant" | "deleted_secret" | "too_many_versions" | "client_secret_unreadable" | "failed" | null;
+        RegisteredVaultTest: {
+            /** @description Whether Lookout reached the vault and may read it. */
+            ok: boolean;
+            problem: components["schemas"]["RegisteredVaultProblem"];
+            /** @description What the test found and, if something's wrong, what to do. It may name the connection. */
+            message: string;
+            /** Format: date-time */
+            testedAt: string;
+        };
         /** @description A client secret on an app registration, as Entra describes it. Lookout never sees its value. */
         ClientSecret: {
             /** Format: uuid */
@@ -4758,16 +5029,17 @@ export interface components {
             };
         };
         /**
-         * @description The Key Vault pre-check failed. The code says how:
+         * @description The check of the Key Vault failed, before anything was saved. The
+         *     code says how:
          *     `key_vault_unreachable` (DNS, TCP or TLS: check private endpoint
          *     and DNS line-of-sight), `key_vault_firewall` (the vault's firewall
          *     or public access setting blocks Lookout), `key_vault_forbidden`
-         *     (grant the Entra connection Key Vault Secrets Officer on the vault,
-         *     or Get, List and Set secret permissions on an access-policy vault),
-         *     `key_vault_wrong_tenant` (the vault isn't in the app registration's
-         *     Entra tenant), `key_vault_connection` (the Entra connection itself
-         *     fails), `key_vault_deleted_secret` or `key_vault_failed`. The
-         *     message says what to do.
+         *     (grant the connection Key Vault Secrets Officer on the vault, or
+         *     Get, List and Set secret permissions on an access-policy vault),
+         *     `key_vault_wrong_tenant` (the vault isn't in the connection's Entra
+         *     tenant), `key_vault_connection` (the connection itself fails),
+         *     `key_vault_deleted_secret` or `key_vault_failed`. The message says
+         *     what to do.
          */
         KeyVaultFailed: {
             headers: {
@@ -4794,6 +5066,8 @@ export interface components {
         InvitationId: string;
         /** @description The Entra tenant's ID (its directory ID). */
         EntraTenantId: string;
+        /** @description Lookout's ID for the Registered vault. */
+        RegisteredVaultId: string;
         /** @description Lookout's ID for the app registration. */
         AppRegistrationId: string;
         /** @description Lookout's ID for the client secret. */
@@ -6834,6 +7108,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     updateEntraTenant: {
@@ -6933,6 +7208,194 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    listRegisteredVaults: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Registered vaults. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisteredVaultList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    registerKeyVault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegisterKeyVaultRequest"];
+            };
+        };
+        responses: {
+            /** @description The Registered vault. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisteredVault"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            502: components["responses"]["KeyVaultFailed"];
+        };
+    };
+    getRegisteredVault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the Registered vault. */
+                vaultId: components["parameters"]["RegisteredVaultId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Registered vault and its Rotation bindings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisteredVaultDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    removeRegisteredVault: {
+        parameters: {
+            query: {
+                /** @description The Registered vault's name, as the Organization admin typed it to confirm. */
+                confirm: string;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the Registered vault. */
+                vaultId: components["parameters"]["RegisteredVaultId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    updateRegisteredVault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the Registered vault. */
+                vaultId: components["parameters"]["RegisteredVaultId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateRegisteredVaultRequest"];
+            };
+        };
+        responses: {
+            /** @description The Registered vault, changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisteredVault"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+            502: components["responses"]["KeyVaultFailed"];
+        };
+    };
+    testRegisteredVault: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the Registered vault. */
+                vaultId: components["parameters"]["RegisteredVaultId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the test found. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RegisteredVaultTest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     listAppRegistrations: {

@@ -26,6 +26,9 @@ type hooks struct {
 	// afterAddPassword runs after each addPassword Graph answered, with the
 	// display name asked for, before the rotation goes on.
 	afterAddPassword func(displayName string)
+	// beforeApplication runs before each read of an app registration, such
+	// as a rotation's when the one before was interrupted.
+	beforeApplication func()
 }
 
 type hookGraph struct {
@@ -47,6 +50,13 @@ func (t hookTenantGraph) RemovePassword(ctx context.Context, objectID, keyID uui
 		f(keyID)
 	}
 	return t.TenantGraph.RemovePassword(ctx, objectID, keyID)
+}
+
+func (t hookTenantGraph) Application(ctx context.Context, objectID uuid.UUID) (azure.Application, error) {
+	if f := t.h.beforeApplication; f != nil {
+		f()
+	}
+	return t.TenantGraph.Application(ctx, objectID)
 }
 
 func (t hookTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, displayName string, end time.Time) (azure.NewClientSecret, error) {

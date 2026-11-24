@@ -652,6 +652,60 @@ func (e PasswordLifetimeStatus) Valid() bool {
 	}
 }
 
+// Defines values for RegisteredVaultConnectionKind.
+const (
+	RegisteredVaultConnectionKindEntra RegisteredVaultConnectionKind = "entra"
+)
+
+// Valid indicates whether the value is a known member of the RegisteredVaultConnectionKind enum.
+func (e RegisteredVaultConnectionKind) Valid() bool {
+	switch e {
+	case RegisteredVaultConnectionKindEntra:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for RegisteredVaultProblem.
+const (
+	RegisteredVaultProblemClientSecretUnreadable RegisteredVaultProblem = "client_secret_unreadable"
+	RegisteredVaultProblemConnection             RegisteredVaultProblem = "connection"
+	RegisteredVaultProblemDeletedSecret          RegisteredVaultProblem = "deleted_secret"
+	RegisteredVaultProblemFailed                 RegisteredVaultProblem = "failed"
+	RegisteredVaultProblemFirewall               RegisteredVaultProblem = "firewall"
+	RegisteredVaultProblemForbidden              RegisteredVaultProblem = "forbidden"
+	RegisteredVaultProblemTooManyVersions        RegisteredVaultProblem = "too_many_versions"
+	RegisteredVaultProblemUnreachable            RegisteredVaultProblem = "unreachable"
+	RegisteredVaultProblemWrongTenant            RegisteredVaultProblem = "wrong_tenant"
+)
+
+// Valid indicates whether the value is a known member of the RegisteredVaultProblem enum.
+func (e RegisteredVaultProblem) Valid() bool {
+	switch e {
+	case RegisteredVaultProblemClientSecretUnreadable:
+		return true
+	case RegisteredVaultProblemConnection:
+		return true
+	case RegisteredVaultProblemDeletedSecret:
+		return true
+	case RegisteredVaultProblemFailed:
+		return true
+	case RegisteredVaultProblemFirewall:
+		return true
+	case RegisteredVaultProblemForbidden:
+		return true
+	case RegisteredVaultProblemTooManyVersions:
+		return true
+	case RegisteredVaultProblemUnreachable:
+		return true
+	case RegisteredVaultProblemWrongTenant:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for Role.
 const (
 	RoleAdmin  Role = "admin"
@@ -2827,6 +2881,183 @@ type RegisterEntraTenantRequest struct {
 	UsersMaySignIn *bool                  `json:"usersMaySignIn,omitempty"`
 }
 
+// RegisterKeyVaultRequest defines model for RegisterKeyVaultRequest.
+type RegisterKeyVaultRequest struct {
+	// EntraTenantId The Entra tenant whose Entra connection Lookout reaches the vault with. It needn't be any app registration's.
+	EntraTenantId openapi_types.UUID `json:"entraTenantId"`
+
+	// Name What Lookout calls the Registered vault.
+	//
+	// Example: Payments production
+	Name RegisteredVaultName `json:"name"`
+
+	// Sharing Share the vault with every Team, those created later included
+	// (`allTeams`), or only with the Teams in `teamIds`, which may be
+	// none. Not both.
+	Sharing SetRegisteredVaultSharing `json:"sharing"`
+
+	// VaultUri A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
+	// a DNS suffix the deployment allows for sovereign clouds. Lookout
+	// stores it lowercase, with a trailing slash.
+	//
+	//
+	// Example: https://contoso-prod.vault.azure.net/
+	VaultUri VaultUri `json:"vaultUri"`
+}
+
+// RegisteredVault A Key Vault registered to the Organization.
+type RegisteredVault struct {
+	// BindingCount How many Rotation bindings are on it.
+	BindingCount int `json:"bindingCount"`
+
+	// Connection The connection Lookout reaches the vault with: the Entra connection
+	// of one of the Organization's Entra tenants. Only Organization admins
+	// see it.
+	Connection RegisteredVaultConnection `json:"connection"`
+	CreatedAt  time.Time                 `json:"createdAt"`
+
+	// FailingBindingCount How many of those are failing.
+	FailingBindingCount int                `json:"failingBindingCount"`
+	Id                  openapi_types.UUID `json:"id"`
+
+	// LastTest The last test of the vault with a connection, as when it was registered or its connection changed. Null if there wasn't one.
+	LastTest *RegisteredVaultTest `json:"lastTest"`
+
+	// LastWrittenAt When a rotation of a Rotation binding on it last wrote to it.
+	LastWrittenAt *time.Time `json:"lastWrittenAt"`
+
+	// Name What Lookout calls the Registered vault.
+	//
+	// Example: Payments production
+	Name RegisteredVaultName `json:"name"`
+
+	// Sharing Which Teams may use the vault. With `allTeams`, every Team, and
+	// `teams` is empty; otherwise only `teams`, which may be empty.
+	Sharing RegisteredVaultSharing `json:"sharing"`
+
+	// UnregisteredBindingCount How many Rotation bindings write to its vault URI without being on it, as an unregistered vault.
+	UnregisteredBindingCount int    `json:"unregisteredBindingCount"`
+	VaultUri                 string `json:"vaultUri"`
+}
+
+// RegisteredVaultBinding A Rotation binding that writes to a Registered vault's vault URI.
+type RegisteredVaultBinding struct {
+	AppRegistrationId   openapi_types.UUID `json:"appRegistrationId"`
+	AppRegistrationName string             `json:"appRegistrationName"`
+
+	// EntraTenantId The app registration's Entra tenant.
+	EntraTenantId      openapi_types.UUID `json:"entraTenantId"`
+	EntraTenantName    string             `json:"entraTenantName"`
+	Id                 openapi_types.UUID `json:"id"`
+	KeyVaultSecretName string             `json:"keyVaultSecretName"`
+
+	// Registered Whether it's on the Registered vault. If not, it writes to the same vault URI as an unregistered vault, and keeps the connection it has.
+	Registered bool `json:"registered"`
+
+	// State `active`: Lookout rotates it on schedule. `failing`: rotation has
+	// failed repeatedly, or failed with the current client secret close to
+	// expiry; Lookout keeps trying, and `lastError` says what to fix.
+	// `broken`: its current client secret has gone from Entra, removed by
+	// something outside Lookout; scheduled rotation and cleanup stop until
+	// a Team owner repairs it, by forcing a rotation or by adopting
+	// another client secret. `paused`: its app registration is deleted in
+	// Entra; nothing rotates or is cleaned up, and it resumes if the app
+	// registration is restored within 30 days. When several apply, the
+	// first of paused, broken and failing wins.
+	State BindingState `json:"state"`
+
+	// TeamId The Team that claims the app registration.
+	TeamId   *openapi_types.UUID `json:"teamId"`
+	TeamName *string             `json:"teamName"`
+}
+
+// RegisteredVaultConnection The connection Lookout reaches the vault with: the Entra connection
+// of one of the Organization's Entra tenants. Only Organization admins
+// see it.
+type RegisteredVaultConnection struct {
+	// ClientId The client (application) ID of the connection's app registration, which needs Key Vault Secrets Officer on the vault.
+	ClientId openapi_types.UUID `json:"clientId"`
+
+	// DisplayName The Entra tenant's display name.
+	DisplayName string `json:"displayName"`
+
+	// EntraTenantId The Entra tenant's ID.
+	EntraTenantId openapi_types.UUID            `json:"entraTenantId"`
+	Kind          RegisteredVaultConnectionKind `json:"kind"`
+}
+
+// RegisteredVaultConnectionKind defines model for RegisteredVaultConnection.Kind.
+type RegisteredVaultConnectionKind string
+
+// RegisteredVaultDetail defines model for RegisteredVaultDetail.
+type RegisteredVaultDetail struct {
+	// Bindings The Rotation bindings that write to its vault URI.
+	Bindings []RegisteredVaultBinding `json:"bindings"`
+
+	// BindingsTotal How many write to its vault URI, those not listed included.
+	BindingsTotal int `json:"bindingsTotal"`
+
+	// TeamBindings The Rotation bindings on it, counted per Team, most first.
+	TeamBindings []RegisteredVaultTeamBindings `json:"teamBindings"`
+
+	// Vault A Key Vault registered to the Organization.
+	Vault RegisteredVault `json:"vault"`
+}
+
+// RegisteredVaultList defines model for RegisteredVaultList.
+type RegisteredVaultList struct {
+	Vaults []RegisteredVault `json:"vaults"`
+}
+
+// RegisteredVaultName What Lookout calls the Registered vault.
+//
+// Example: Payments production
+type RegisteredVaultName = string
+
+// RegisteredVaultProblem Why the vault can't be used, or null if it can.
+// `client_secret_unreadable` means Lookout can't decrypt the
+// connection's stored client secret, so it didn't reach the vault at
+// all.
+type RegisteredVaultProblem string
+
+// RegisteredVaultSharing Which Teams may use the vault. With `allTeams`, every Team, and
+// `teams` is empty; otherwise only `teams`, which may be empty.
+type RegisteredVaultSharing struct {
+	AllTeams bool `json:"allTeams"`
+
+	// Teams By name.
+	Teams []RegisteredVaultTeam `json:"teams"`
+}
+
+// RegisteredVaultTeam defines model for RegisteredVaultTeam.
+type RegisteredVaultTeam struct {
+	Id   openapi_types.UUID `json:"id"`
+	Name string             `json:"name"`
+}
+
+// RegisteredVaultTeamBindings defines model for RegisteredVaultTeamBindings.
+type RegisteredVaultTeamBindings struct {
+	Bindings int                `json:"bindings"`
+	TeamId   openapi_types.UUID `json:"teamId"`
+	TeamName string             `json:"teamName"`
+}
+
+// RegisteredVaultTest defines model for RegisteredVaultTest.
+type RegisteredVaultTest struct {
+	// Message What the test found and, if something's wrong, what to do. It may name the connection.
+	Message string `json:"message"`
+
+	// Ok Whether Lookout reached the vault and may read it.
+	Ok bool `json:"ok"`
+
+	// Problem Why the vault can't be used, or null if it can.
+	// `client_secret_unreadable` means Lookout can't decrypt the
+	// connection's stored client secret, so it didn't reach the vault at
+	// all.
+	Problem  *RegisteredVaultProblem `json:"problem"`
+	TestedAt time.Time               `json:"testedAt"`
+}
+
 // ReleaseResult defines model for ReleaseResult.
 type ReleaseResult struct {
 	AppRegistration AppRegistrationDetail `json:"appRegistration"`
@@ -3172,6 +3403,14 @@ type SetOrganizationDigestRequest struct {
 
 	// Weekday The day of the week a weekly digest goes out. A daily one ignores it.
 	Weekday DigestWeekday `json:"weekday"`
+}
+
+// SetRegisteredVaultSharing Share the vault with every Team, those created later included
+// (`allTeams`), or only with the Teams in `teamIds`, which may be
+// none. Not both.
+type SetRegisteredVaultSharing struct {
+	AllTeams bool                  `json:"allTeams"`
+	TeamIds  *[]openapi_types.UUID `json:"teamIds,omitempty"`
 }
 
 // SetSelfRotationRequest defines model for SetSelfRotationRequest.
@@ -3612,6 +3851,22 @@ type UpdateEntraTenantRequest struct {
 	UsersMaySignIn *bool                   `json:"usersMaySignIn,omitempty"`
 }
 
+// UpdateRegisteredVaultRequest defines model for UpdateRegisteredVaultRequest.
+type UpdateRegisteredVaultRequest struct {
+	// EntraTenantId The Entra tenant whose Entra connection Lookout reaches the vault with.
+	EntraTenantId *openapi_types.UUID `json:"entraTenantId,omitempty"`
+
+	// Name What Lookout calls the Registered vault.
+	//
+	// Example: Payments production
+	Name *RegisteredVaultName `json:"name,omitempty"`
+
+	// Sharing Share the vault with every Team, those created later included
+	// (`allTeams`), or only with the Teams in `teamIds`, which may be
+	// none. Not both.
+	Sharing *SetRegisteredVaultSharing `json:"sharing,omitempty"`
+}
+
 // UpdateRotationBindingRequest defines model for UpdateRotationBindingRequest.
 type UpdateRotationBindingRequest struct {
 	// ExtraRecipients Extra addresses that hear about the binding's events, besides the claiming Team's members.
@@ -3792,6 +4047,9 @@ type MembershipRequestId = openapi_types.UUID
 //
 // Example: contoso
 type OrgSlug = OrganizationSlug
+
+// RegisteredVaultId defines model for RegisteredVaultId.
+type RegisteredVaultId = openapi_types.UUID
 
 // ReplacementOwnerId defines model for ReplacementOwnerId.
 type ReplacementOwnerId = openapi_types.UUID
@@ -4118,6 +4376,12 @@ type RemoveEntraTenantParams struct {
 	Confirm string `form:"confirm" json:"confirm"`
 }
 
+// RemoveRegisteredVaultParams defines parameters for RemoveRegisteredVault.
+type RemoveRegisteredVaultParams struct {
+	// Confirm The Registered vault's name, as the Organization admin typed it to confirm.
+	Confirm string `form:"confirm" json:"confirm"`
+}
+
 // SearchMembersParams defines parameters for SearchMembers.
 type SearchMembersParams struct {
 	// Q What to look for: 2 to 100 characters, not counting spaces at
@@ -4278,6 +4542,12 @@ type SetExtraAddressSettingsJSONRequestBody = SetExtraAddressSettingsRequest
 
 // CreateInvitationJSONRequestBody defines body for CreateInvitation for application/json ContentType.
 type CreateInvitationJSONRequestBody = CreateInvitationRequest
+
+// RegisterKeyVaultJSONRequestBody defines body for RegisterKeyVault for application/json ContentType.
+type RegisterKeyVaultJSONRequestBody = RegisterKeyVaultRequest
+
+// UpdateRegisteredVaultJSONRequestBody defines body for UpdateRegisteredVault for application/json ContentType.
+type UpdateRegisteredVaultJSONRequestBody = UpdateRegisteredVaultRequest
 
 // SetMailConnectionJSONRequestBody defines body for SetMailConnection for application/json ContentType.
 type SetMailConnectionJSONRequestBody = SetMailConnectionRequest
@@ -4524,6 +4794,24 @@ type ServerInterface interface {
 	// RevokeInvitation Revoke an Invitation
 	// (POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke)
 	RevokeInvitation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, invitationId InvitationId)
+	// ListRegisteredVaults List the Organization's Registered vaults
+	// (GET /api/v1/orgs/{orgSlug}/key-vaults)
+	ListRegisteredVaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// RegisterKeyVault Register a vault
+	// (POST /api/v1/orgs/{orgSlug}/key-vaults)
+	RegisterKeyVault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// RemoveRegisteredVault Remove a Registered vault
+	// (DELETE /api/v1/orgs/{orgSlug}/key-vaults/{vaultId})
+	RemoveRegisteredVault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, vaultId RegisteredVaultId, params RemoveRegisteredVaultParams)
+	// GetRegisteredVault Get a Registered vault
+	// (GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId})
+	GetRegisteredVault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, vaultId RegisteredVaultId)
+	// UpdateRegisteredVault Change a Registered vault
+	// (PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId})
+	UpdateRegisteredVault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, vaultId RegisteredVaultId)
+	// TestRegisteredVault Test a Registered vault
+	// (POST /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test)
+	TestRegisteredVault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, vaultId RegisteredVaultId)
 	// GetMailConnection Get the Organization's Mail connection
 	// (GET /api/v1/orgs/{orgSlug}/mail-connection)
 	GetMailConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -7166,6 +7454,214 @@ func (siw *ServerInterfaceWrapper) RevokeInvitation(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// ListRegisteredVaults operation middleware
+func (siw *ServerInterfaceWrapper) ListRegisteredVaults(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListRegisteredVaults(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RegisterKeyVault operation middleware
+func (siw *ServerInterfaceWrapper) RegisterKeyVault(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RegisterKeyVault(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveRegisteredVault operation middleware
+func (siw *ServerInterfaceWrapper) RemoveRegisteredVault(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "vaultId" -------------
+	var vaultId RegisteredVaultId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "vaultId", r.PathValue("vaultId"), &vaultId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "vaultId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveRegisteredVaultParams
+
+	// ------------- Required query parameter "confirm" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "confirm", r.URL.Query(), &params.Confirm, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "confirm"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "confirm", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveRegisteredVault(w, r, orgSlug, vaultId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRegisteredVault operation middleware
+func (siw *ServerInterfaceWrapper) GetRegisteredVault(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "vaultId" -------------
+	var vaultId RegisteredVaultId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "vaultId", r.PathValue("vaultId"), &vaultId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "vaultId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRegisteredVault(w, r, orgSlug, vaultId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateRegisteredVault operation middleware
+func (siw *ServerInterfaceWrapper) UpdateRegisteredVault(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "vaultId" -------------
+	var vaultId RegisteredVaultId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "vaultId", r.PathValue("vaultId"), &vaultId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "vaultId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateRegisteredVault(w, r, orgSlug, vaultId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestRegisteredVault operation middleware
+func (siw *ServerInterfaceWrapper) TestRegisteredVault(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "vaultId" -------------
+	var vaultId RegisteredVaultId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "vaultId", r.PathValue("vaultId"), &vaultId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "vaultId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestRegisteredVault(w, r, orgSlug, vaultId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetMailConnection operation middleware
 func (siw *ServerInterfaceWrapper) GetMailConnection(w http.ResponseWriter, r *http.Request) {
 
@@ -9415,6 +9911,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", wrapper.UpdateEntraTenant)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", wrapper.TestEntraConnection)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation", wrapper.SetEntraSelfRotation)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults", wrapper.ListRegisteredVaults)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults", wrapper.RegisterKeyVault)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", wrapper.RemoveRegisteredVault)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", wrapper.GetRegisteredVault)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", wrapper.UpdateRegisteredVault)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test", wrapper.TestRegisteredVault)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations", wrapper.ListAppRegistrations)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registration-summary", wrapper.GetAppRegistrationSummary)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}", wrapper.GetAppRegistration)
@@ -13143,6 +13645,20 @@ func (response RemoveEntraTenant404JSONResponse) VisitRemoveEntraTenantResponse(
 	return err
 }
 
+type RemoveEntraTenant409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RemoveEntraTenant409JSONResponse) VisitRemoveEntraTenantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetEntraTenantRequestObject struct {
 	OrgSlug  OrgSlug       `json:"orgSlug"`
 	TenantId EntraTenantId `json:"tenantId"`
@@ -14058,6 +14574,604 @@ func (response RevokeInvitation409JSONResponse) VisitRevokeInvitationResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegisteredVaultsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type ListRegisteredVaultsResponseObject interface {
+	VisitListRegisteredVaultsResponse(w http.ResponseWriter) error
+}
+
+type ListRegisteredVaults200JSONResponse RegisteredVaultList
+
+func (response ListRegisteredVaults200JSONResponse) VisitListRegisteredVaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegisteredVaults400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListRegisteredVaults400JSONResponse) VisitListRegisteredVaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegisteredVaults401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListRegisteredVaults401JSONResponse) VisitListRegisteredVaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegisteredVaults403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListRegisteredVaults403JSONResponse) VisitListRegisteredVaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListRegisteredVaults404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListRegisteredVaults404JSONResponse) VisitListRegisteredVaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterKeyVaultRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *RegisterKeyVaultJSONRequestBody
+}
+
+type RegisterKeyVaultResponseObject interface {
+	VisitRegisterKeyVaultResponse(w http.ResponseWriter) error
+}
+
+type RegisterKeyVault201JSONResponse RegisteredVault
+
+func (response RegisterKeyVault201JSONResponse) VisitRegisterKeyVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterKeyVault400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RegisterKeyVault400JSONResponse) VisitRegisterKeyVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterKeyVault401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RegisterKeyVault401JSONResponse) VisitRegisterKeyVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterKeyVault403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RegisterKeyVault403JSONResponse) VisitRegisterKeyVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterKeyVault404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RegisterKeyVault404JSONResponse) VisitRegisterKeyVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterKeyVault409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RegisterKeyVault409JSONResponse) VisitRegisterKeyVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterKeyVault413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response RegisterKeyVault413JSONResponse) VisitRegisterKeyVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RegisterKeyVault502JSONResponse struct{ KeyVaultFailedJSONResponse }
+
+func (response RegisterKeyVault502JSONResponse) VisitRegisterKeyVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveRegisteredVaultRequestObject struct {
+	OrgSlug OrgSlug           `json:"orgSlug"`
+	VaultId RegisteredVaultId `json:"vaultId"`
+	Params  RemoveRegisteredVaultParams
+}
+
+type RemoveRegisteredVaultResponseObject interface {
+	VisitRemoveRegisteredVaultResponse(w http.ResponseWriter) error
+}
+
+type RemoveRegisteredVault204Response struct {
+}
+
+func (response RemoveRegisteredVault204Response) VisitRemoveRegisteredVaultResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveRegisteredVault400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RemoveRegisteredVault400JSONResponse) VisitRemoveRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveRegisteredVault401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveRegisteredVault401JSONResponse) VisitRemoveRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveRegisteredVault403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RemoveRegisteredVault403JSONResponse) VisitRemoveRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveRegisteredVault404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemoveRegisteredVault404JSONResponse) VisitRemoveRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveRegisteredVault409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RemoveRegisteredVault409JSONResponse) VisitRemoveRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRegisteredVaultRequestObject struct {
+	OrgSlug OrgSlug           `json:"orgSlug"`
+	VaultId RegisteredVaultId `json:"vaultId"`
+}
+
+type GetRegisteredVaultResponseObject interface {
+	VisitGetRegisteredVaultResponse(w http.ResponseWriter) error
+}
+
+type GetRegisteredVault200JSONResponse RegisteredVaultDetail
+
+func (response GetRegisteredVault200JSONResponse) VisitGetRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRegisteredVault400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetRegisteredVault400JSONResponse) VisitGetRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRegisteredVault401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetRegisteredVault401JSONResponse) VisitGetRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRegisteredVault403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetRegisteredVault403JSONResponse) VisitGetRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRegisteredVault404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetRegisteredVault404JSONResponse) VisitGetRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRegisteredVaultRequestObject struct {
+	OrgSlug OrgSlug           `json:"orgSlug"`
+	VaultId RegisteredVaultId `json:"vaultId"`
+	Body    *UpdateRegisteredVaultJSONRequestBody
+}
+
+type UpdateRegisteredVaultResponseObject interface {
+	VisitUpdateRegisteredVaultResponse(w http.ResponseWriter) error
+}
+
+type UpdateRegisteredVault200JSONResponse RegisteredVault
+
+func (response UpdateRegisteredVault200JSONResponse) VisitUpdateRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRegisteredVault400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateRegisteredVault400JSONResponse) VisitUpdateRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRegisteredVault401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UpdateRegisteredVault401JSONResponse) VisitUpdateRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRegisteredVault403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response UpdateRegisteredVault403JSONResponse) VisitUpdateRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRegisteredVault404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateRegisteredVault404JSONResponse) VisitUpdateRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRegisteredVault409JSONResponse struct{ ConflictJSONResponse }
+
+func (response UpdateRegisteredVault409JSONResponse) VisitUpdateRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRegisteredVault413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response UpdateRegisteredVault413JSONResponse) VisitUpdateRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateRegisteredVault502JSONResponse struct{ KeyVaultFailedJSONResponse }
+
+func (response UpdateRegisteredVault502JSONResponse) VisitUpdateRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestRegisteredVaultRequestObject struct {
+	OrgSlug OrgSlug           `json:"orgSlug"`
+	VaultId RegisteredVaultId `json:"vaultId"`
+}
+
+type TestRegisteredVaultResponseObject interface {
+	VisitTestRegisteredVaultResponse(w http.ResponseWriter) error
+}
+
+type TestRegisteredVault200JSONResponse RegisteredVaultTest
+
+func (response TestRegisteredVault200JSONResponse) VisitTestRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestRegisteredVault400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response TestRegisteredVault400JSONResponse) VisitTestRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestRegisteredVault401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response TestRegisteredVault401JSONResponse) VisitTestRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestRegisteredVault403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response TestRegisteredVault403JSONResponse) VisitTestRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestRegisteredVault404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response TestRegisteredVault404JSONResponse) VisitTestRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestRegisteredVault409JSONResponse struct{ ConflictJSONResponse }
+
+func (response TestRegisteredVault409JSONResponse) VisitTestRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestRegisteredVault429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response TestRegisteredVault429JSONResponse) VisitTestRegisteredVaultResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -19394,6 +20508,24 @@ type StrictServerInterface interface {
 	// RevokeInvitation Revoke an Invitation
 	// (POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke)
 	RevokeInvitation(ctx context.Context, request RevokeInvitationRequestObject) (RevokeInvitationResponseObject, error)
+	// ListRegisteredVaults List the Organization's Registered vaults
+	// (GET /api/v1/orgs/{orgSlug}/key-vaults)
+	ListRegisteredVaults(ctx context.Context, request ListRegisteredVaultsRequestObject) (ListRegisteredVaultsResponseObject, error)
+	// RegisterKeyVault Register a vault
+	// (POST /api/v1/orgs/{orgSlug}/key-vaults)
+	RegisterKeyVault(ctx context.Context, request RegisterKeyVaultRequestObject) (RegisterKeyVaultResponseObject, error)
+	// RemoveRegisteredVault Remove a Registered vault
+	// (DELETE /api/v1/orgs/{orgSlug}/key-vaults/{vaultId})
+	RemoveRegisteredVault(ctx context.Context, request RemoveRegisteredVaultRequestObject) (RemoveRegisteredVaultResponseObject, error)
+	// GetRegisteredVault Get a Registered vault
+	// (GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId})
+	GetRegisteredVault(ctx context.Context, request GetRegisteredVaultRequestObject) (GetRegisteredVaultResponseObject, error)
+	// UpdateRegisteredVault Change a Registered vault
+	// (PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId})
+	UpdateRegisteredVault(ctx context.Context, request UpdateRegisteredVaultRequestObject) (UpdateRegisteredVaultResponseObject, error)
+	// TestRegisteredVault Test a Registered vault
+	// (POST /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test)
+	TestRegisteredVault(ctx context.Context, request TestRegisteredVaultRequestObject) (TestRegisteredVaultResponseObject, error)
 	// GetMailConnection Get the Organization's Mail connection
 	// (GET /api/v1/orgs/{orgSlug}/mail-connection)
 	GetMailConnection(ctx context.Context, request GetMailConnectionRequestObject) (GetMailConnectionResponseObject, error)
@@ -21114,6 +22246,181 @@ func (sh *strictHandler) RevokeInvitation(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RevokeInvitationResponseObject); ok {
 		if err := validResponse.VisitRevokeInvitationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListRegisteredVaults operation middleware
+func (sh *strictHandler) ListRegisteredVaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request ListRegisteredVaultsRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListRegisteredVaults(ctx, request.(ListRegisteredVaultsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListRegisteredVaults")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListRegisteredVaultsResponseObject); ok {
+		if err := validResponse.VisitListRegisteredVaultsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RegisterKeyVault operation middleware
+func (sh *strictHandler) RegisterKeyVault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request RegisterKeyVaultRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body RegisterKeyVaultJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RegisterKeyVault(ctx, request.(RegisterKeyVaultRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RegisterKeyVault")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RegisterKeyVaultResponseObject); ok {
+		if err := validResponse.VisitRegisterKeyVaultResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveRegisteredVault operation middleware
+func (sh *strictHandler) RemoveRegisteredVault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, vaultId RegisteredVaultId, params RemoveRegisteredVaultParams) {
+	var request RemoveRegisteredVaultRequestObject
+
+	request.OrgSlug = orgSlug
+	request.VaultId = vaultId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveRegisteredVault(ctx, request.(RemoveRegisteredVaultRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveRegisteredVault")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveRegisteredVaultResponseObject); ok {
+		if err := validResponse.VisitRemoveRegisteredVaultResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRegisteredVault operation middleware
+func (sh *strictHandler) GetRegisteredVault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, vaultId RegisteredVaultId) {
+	var request GetRegisteredVaultRequestObject
+
+	request.OrgSlug = orgSlug
+	request.VaultId = vaultId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetRegisteredVault(ctx, request.(GetRegisteredVaultRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRegisteredVault")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRegisteredVaultResponseObject); ok {
+		if err := validResponse.VisitGetRegisteredVaultResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateRegisteredVault operation middleware
+func (sh *strictHandler) UpdateRegisteredVault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, vaultId RegisteredVaultId) {
+	var request UpdateRegisteredVaultRequestObject
+
+	request.OrgSlug = orgSlug
+	request.VaultId = vaultId
+
+	var body UpdateRegisteredVaultJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateRegisteredVault(ctx, request.(UpdateRegisteredVaultRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateRegisteredVault")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateRegisteredVaultResponseObject); ok {
+		if err := validResponse.VisitUpdateRegisteredVaultResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestRegisteredVault operation middleware
+func (sh *strictHandler) TestRegisteredVault(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, vaultId RegisteredVaultId) {
+	var request TestRegisteredVaultRequestObject
+
+	request.OrgSlug = orgSlug
+	request.VaultId = vaultId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.TestRegisteredVault(ctx, request.(TestRegisteredVaultRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestRegisteredVault")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestRegisteredVaultResponseObject); ok {
+		if err := validResponse.VisitTestRegisteredVaultResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

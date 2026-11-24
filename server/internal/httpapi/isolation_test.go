@@ -180,6 +180,47 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation", func(*orgFixture) any {
 		return api.SetSelfRotationRequest{Enabled: false}
 	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/key-vaults", nil),
+	{
+		// Registering a vault with another Organization's Entra connection,
+		// or sharing one with its Team, finds neither.
+		method: http.MethodPost, path: "/api/v1/orgs/{orgSlug}/key-vaults",
+		attacks: func(from, to *orgFixture) []attack {
+			body := func(tenant, team uuid.UUID) api.RegisterKeyVaultRequest {
+				return api.RegisterKeyVaultRequest{
+					Name: "Attacker", VaultUri: "https://kv-attacker.vault.azure.net/", EntraTenantId: tenant,
+					Sharing: api.SetRegisteredVaultSharing{TeamIds: &[]uuid.UUID{team}},
+				}
+			}
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + "/key-vaults", body: body(to.tenantID, to.teamID), want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + "/key-vaults", body: body(to.tenantID, from.teamID), want: []int{http.StatusNotFound, http.StatusForbidden}},
+				{path: "/api/v1/orgs/" + from.slug + "/key-vaults", body: body(from.tenantID, to.teamID), want: []int{http.StatusNotFound, http.StatusForbidden}},
+			}
+		},
+	},
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", nil),
+	orgScoped(http.MethodPatch, "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", func(*orgFixture) any {
+		return api.UpdateRegisteredVaultRequest{Name: new("Hijacked"), Sharing: &api.SetRegisteredVaultSharing{AllTeams: true}}
+	}).with(func(from, to *orgFixture) []attack {
+		own := "/api/v1/orgs/" + from.slug + "/key-vaults/" + from.vaultID.String()
+		return []attack{
+			{path: own, body: api.UpdateRegisteredVaultRequest{EntraTenantId: &to.tenantID}, want: []int{http.StatusNotFound, http.StatusForbidden}},
+			{path: own, body: api.UpdateRegisteredVaultRequest{Sharing: &api.SetRegisteredVaultSharing{TeamIds: &[]uuid.UUID{to.teamID}}},
+				want: []int{http.StatusNotFound, http.StatusForbidden}},
+		}
+	}),
+	{
+		method: http.MethodDelete, path: "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}",
+		attacks: func(from, to *orgFixture) []attack {
+			rest := "/key-vaults/" + to.vaultID.String() + "?confirm=" + url.QueryEscape(to.vaultName)
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + rest, want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + rest, want: []int{http.StatusNotFound, http.StatusForbidden}},
+			}
+		},
+	},
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test", nil),
 	{
 		// Filtering the mirror by another Organization's Entra tenant finds
 		// nothing.
@@ -634,6 +675,7 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 			"{keyId}", to.clientSecretKeyID.String(),
 			"{subscriptionId}", to.subscriptionID.String(),
 			"{addressId}", to.extraAddressID.String(),
+			"{vaultId}", to.vaultID.String(),
 		).Replace(target)
 	}
 	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}") ||
@@ -641,7 +683,8 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 		strings.Contains(path, "{appRegistrationId}") || strings.Contains(path, "{clientSecretId}") ||
 		strings.Contains(path, "{claimRequestId}") || strings.Contains(path, "{membershipRequestId}") ||
 		strings.Contains(path, "{bindingId}") || strings.Contains(path, "{keyId}") ||
-		strings.Contains(path, "{subscriptionId}") || strings.Contains(path, "{addressId}")
+		strings.Contains(path, "{subscriptionId}") || strings.Contains(path, "{addressId}") ||
+		strings.Contains(path, "{vaultId}")
 	return isolationEndpoint{method: method, path: path, attacks: func(from, to *orgFixture) []attack {
 		var b any
 		if body != nil {
@@ -696,6 +739,9 @@ type orgFixture struct {
 	// the app registration's default.
 	bindingID                  uuid.UUID
 	vaultURI, keyVaultSecretID string
+	// A Registered vault, at the binding's vault URI, shared with the Team.
+	vaultID   uuid.UUID
+	vaultName string
 	// The Organization admin's own Subscription, on the claimed app
 	// registration.
 	subscriptionID uuid.UUID
@@ -743,6 +789,7 @@ func (f *orgFixture) secrets() []string {
 		f.bindingID.String(), f.vaultURI, f.keyVaultSecretID, f.clientSecretKeyID.String(),
 		f.subscriptionID.String(), f.extraAddressID.String(), f.extraAddress,
 		f.orgExtraAddressID.String(), f.orgExtraAddress,
+		f.vaultID.String(), f.vaultName,
 	}
 }
 
@@ -879,6 +926,13 @@ func TestOrganizationIsolation(t *testing.T) {
 		})
 		wantStatus(t, res, http.StatusCreated)
 		f.bindingID = decode[api.RotationBinding](t, res).Id
+		// Its vault is registered, and shared with the Team.
+		f.vaultName = "Vault of " + f.teamName
+		res = h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/key-vaults", api.RegisterKeyVaultRequest{
+			Name: f.vaultName, VaultUri: f.vaultURI, EntraTenantId: f.tenantID, Sharing: api.SetRegisteredVaultSharing{TeamIds: &[]uuid.UUID{f.teamID}},
+		})
+		wantStatus(t, res, http.StatusCreated)
+		f.vaultID = decode[api.RegisteredVault](t, res).Id
 		wantStatus(t, h.call(f.admin, http.MethodPut, claimPath+app.Id.String()+"/rotation-default",
 			api.SetAppRegistrationDefaultRequest{VaultUri: &f.vaultURI}), http.StatusOK)
 		requested := findApp(h.appRegistrations(f.admin, f.slug, ""), reg.requested)
@@ -1097,6 +1151,9 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'organizationDigestExtraSchedule', (SELECT to_jsonb(s) FROM organization_digest_extra_schedule s WHERE s.organization_id = $1),
 		'teamEmailOptOuts', (SELECT jsonb_agg(o ORDER BY o.team_id, o.account_id, o.email_group) FROM team_email_opt_outs o
 			WHERE o.organization_id = $1),
+		'registeredVaults', (SELECT jsonb_agg(v ORDER BY v.id) FROM registered_vaults v WHERE v.organization_id = $1),
+		'registeredVaultTeams', (SELECT jsonb_agg(v ORDER BY v.registered_vault_id, v.team_id) FROM registered_vault_teams v
+			WHERE v.organization_id = $1),
 		'subscriptions', (SELECT jsonb_agg(s ORDER BY s.id) FROM subscriptions s WHERE s.organization_id = $1),
 		'connectionSelfRotations', (SELECT jsonb_agg(c ORDER BY c.id) FROM connection_self_rotations c WHERE c.organization_id = $1),
 		'rotationPendingClientSecrets', (SELECT jsonb_agg(p ORDER BY p.binding_id, p.key_id) FROM rotation_pending_client_secrets p

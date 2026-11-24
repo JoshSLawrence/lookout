@@ -224,6 +224,27 @@ func (e *KeyVaultError) AdviceFor(registeredVault string) string {
 	}
 }
 
+// AdviceForAdmin is AdviceFor for Organization admins, who may see a
+// Registered vault's connection: the Entra connection, with clientID, of
+// the Entra tenant with this display name. Never show it to anyone else.
+func (e *KeyVaultError) AdviceForAdmin(entraTenant, clientID string) string {
+	connection := fmt.Sprintf("%s's Entra connection (client ID %s)", entraTenant, clientID)
+	switch e.Problem {
+	case KeyVaultForbidden:
+		return fmt.Sprintf("Grant %s Key Vault Secrets Officer on this vault (scoped to the vault only), or, if the vault uses access policies, an access policy that grants it Get, List and Set secret permissions, then try again.", connection)
+	case KeyVaultWrongTenant:
+		return fmt.Sprintf("This vault is not in the Entra tenant %s, so it doesn't accept the token of %s. Choose the connection of the vault's own Entra tenant.", entraTenant, connection)
+	case KeyVaultConnection:
+		advice := fmt.Sprintf("Key Vault rejected the token of %s.", connection)
+		if e.Connection != "" && e.Connection != ProblemFailed {
+			advice = fmt.Sprintf("%s couldn't get a token for Key Vault. ", connection) + e.Connection.Advice()
+		}
+		return advice + " Test the connection on the Entra tenants page."
+	}
+	// The rest is about the vault, whichever connection reaches it.
+	return e.AdviceFor("")
+}
+
 // KeyVaultOptions configure a KeyVaultClient. The zero value talks to the
 // global Microsoft cloud's Entra.
 type KeyVaultOptions struct {
