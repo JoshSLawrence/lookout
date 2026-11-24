@@ -39,6 +39,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -75,8 +76,23 @@ const (
 	maxNamed = 5
 )
 
-// TestInterval is how often Test may run for one Key Vault connection.
-const TestInterval = 10 * time.Second
+// How often Lookout asks Entra for a token to check a connection. An
+// Organization admin chooses what each check sends, to a tenant ID and client
+// ID that needn't be theirs, so without a limit they could have Lookout try
+// client secrets against any app registration, as fast as it can.
+const (
+	// TestInterval is how far apart one Key Vault connection's checks are, by
+	// Test or by Update with a client secret.
+	TestInterval = 10 * time.Second
+	// CheckBurst is how many checks, by Create, Update and Test together, an
+	// Organization may make at once. One more comes back every CheckInterval.
+	CheckBurst    = 10
+	CheckInterval = 10 * time.Second
+	// checkKeys caps how many Organizations the limiter remembers at once. A
+	// bucket is forgotten once it's full again, 100 seconds after its last use
+	// at most.
+	checkKeys = 10_000
+)
 
 // RejectedError means Entra wouldn't give the connection being saved a token
 // for Key Vault, so nothing was saved.
@@ -129,13 +145,19 @@ func (e *InUseError) Error() string {
 		len(e.Vaults), e.Bindings.Bindings, e.Setting)
 }
 
-// RateLimitedError means Test ran too recently for the connection.
+// RateLimitedError means Lookout checked the connection less than TestInterval
+// ago or, if Organization is set, that the Organization has used up its checks.
+// RetryAfter is how long until it may check again.
 type RateLimitedError struct {
-	RetryAfter time.Duration
+	Organization bool
+	RetryAfter   time.Duration
 }
 
 func (e *RateLimitedError) Error() string {
-	return fmt.Sprintf("Test connection ran less than %s ago", TestInterval)
+	if e.Organization {
+		return fmt.Sprintf("the Organization's checks of Key Vault connections are spent: %d at once, then one every %s", CheckBurst, CheckInterval)
+	}
+	return fmt.Sprintf("Lookout checked the Key Vault connection less than %s ago", TestInterval)
 }
 
 // Service manages Key Vault connections for the API. It reaches Entra only to
@@ -153,16 +175,21 @@ type Service struct {
 	// waits on: by default azure.RequestTimeout. Tests shorten it.
 	CheckTimeout time.Duration
 
-	mu         sync.Mutex
-	lastTested map[uuid.UUID]time.Time
+	// checks is each Organization's budget of checks.
+	checks *ratelimit.Keyed
+
+	mu          sync.Mutex
+	lastChecked map[uuid.UUID]time.Time
 }
 
 // New returns a Service that seals client secrets with keys.
 func New(pool *pgxpool.Pool, keys *secretbox.Keyring, keyVault azure.KeyVault, log *slog.Logger) *Service {
-	return &Service{
+	s := &Service{
 		pool: pool, q: dbq.New(pool), keys: keys, keyVault: keyVault, log: log,
-		Now: time.Now, CheckTimeout: azure.RequestTimeout, lastTested: map[uuid.UUID]time.Time{},
+		Now: time.Now, CheckTimeout: azure.RequestTimeout, lastChecked: map[uuid.UUID]time.Time{},
 	}
+	s.checks = ratelimit.NewKeyed(ratelimit.Limit{Every: CheckInterval, Burst: CheckBurst}, checkKeys, func() time.Time { return s.Now() })
+	return s
 }
 
 // Vault is a Registered vault that a connection reaches.
@@ -410,7 +437,8 @@ func allowed(ctx context.Context, q *dbq.Queries, m tenancy.Membership, clientID
 // Create adds a Key Vault connection to the Organization, once Entra gives it
 // a token for Key Vault (*RejectedError otherwise). Only Organization admins
 // can. Its Entra tenant needn't be registered, and other Organizations may
-// have one with the same client ID, as it claims nothing.
+// have one with the same client ID, as it claims nothing. It fails with a
+// *RateLimitedError once the Organization has used up its checks.
 func (s *Service) Create(ctx context.Context, m tenancy.Membership, c Creation) (Connection, error) {
 	if !m.IsAdmin() {
 		return Connection{}, tenancy.ErrForbidden
@@ -442,6 +470,9 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, c Creation) 
 		return Connection{}, ErrNameTaken
 	}
 	if err := allowed(ctx, s.q, m, c.ClientID); err != nil {
+		return Connection{}, err
+	}
+	if err := s.allowCheck(ctx, m, nil); err != nil {
 		return Connection{}, err
 	}
 	if err := s.checkToken(ctx, azure.Credentials{TenantID: c.TenantID, ClientID: c.ClientID, ClientSecret: secret}); err != nil {
@@ -496,6 +527,7 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, c Creation) 
 // It fails with ErrChanged unless u.Version is the version the connection is
 // at, so a change from a stale copy can't undo another Organization admin's.
 // It's compared before the check, which costs more, and again under the lock.
+// A new client secret is limited as Test is, with a *RateLimitedError.
 func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID, u Update) (Connection, error) {
 	if !m.IsAdmin() {
 		return Connection{}, tenancy.ErrForbidden
@@ -526,6 +558,9 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 	}
 	var params dbq.UpdateKeyVaultConnectionParams
 	if u.ClientSecret != nil {
+		if err := s.allowCheck(ctx, m, &id); err != nil {
+			return Connection{}, err
+		}
 		// Its tenant ID and client ID never change, so this checks what's
 		// saved.
 		if err := s.checkToken(ctx, azure.Credentials{TenantID: read.TenantID, ClientID: read.ClientID, ClientSecret: secret}); err != nil {
@@ -692,7 +727,8 @@ const passedMessage = "The connection works: Lookout got a Key Vault token with 
 
 // Test gets a token for Key Vault with a Key Vault connection, which is all
 // that can be known without a vault, and stores nothing. Only Organization
-// admins can.
+// admins can, and no sooner than TestInterval after the connection's last
+// check, or past the Organization's budget, with a *RateLimitedError.
 func (s *Service) Test(ctx context.Context, m tenancy.Membership, id uuid.UUID) (TestResult, error) {
 	if !m.IsAdmin() {
 		return TestResult{}, tenancy.ErrForbidden
@@ -704,7 +740,7 @@ func (s *Service) Test(ctx context.Context, m tenancy.Membership, id uuid.UUID) 
 	if err != nil {
 		return TestResult{}, fmt.Errorf("read the Key Vault connection: %w", err)
 	}
-	if err := s.allowTest(id); err != nil {
+	if err := s.allowCheck(ctx, m, &id); err != nil {
 		return TestResult{}, err
 	}
 	creds, err := OpenCredentials(s.keys, row.ID, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
@@ -731,21 +767,39 @@ func (s *Service) Test(ctx context.Context, m tenancy.Membership, id uuid.UUID) 
 	return TestResult{OK: true, Message: passedMessage}, nil
 }
 
-// allowTest reports whether Test may run for the connection now, and records
-// that it did. The limit is per API process.
-func (s *Service) allowTest(id uuid.UUID) error {
+// allowCheck fails with a *RateLimitedError unless Lookout may ask Entra for a
+// token now: for the Key Vault connection with this ID, if it has one yet, and
+// for the Organization. It takes from both limits, or from neither. Each API
+// process has its own.
+func (s *Service) allowCheck(ctx context.Context, m tenancy.Membership, id *uuid.UUID) error {
+	err := s.takeCheck(m, id)
+	if limited, ok := errors.AsType[*RateLimitedError](err); ok {
+		s.log.InfoContext(ctx, "rate-limited a check of a Key Vault connection", "organization_id", m.OrgID, "account_id", m.AccountID,
+			"key_vault_connection_id", id, "organization_limit", limited.Organization, "retry_after", limited.RetryAfter)
+	}
+	return err
+}
+
+func (s *Service) takeCheck(m tenancy.Membership, id *uuid.UUID) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.Now()
-	if last, ok := s.lastTested[id]; ok && now.Sub(last) < TestInterval {
-		return &RateLimitedError{RetryAfter: TestInterval - now.Sub(last)}
-	}
-	for id, at := range s.lastTested {
+	for id, at := range s.lastChecked {
 		if now.Sub(at) >= TestInterval {
-			delete(s.lastTested, id)
+			delete(s.lastChecked, id)
 		}
 	}
-	s.lastTested[id] = now
+	if id != nil {
+		if last, ok := s.lastChecked[*id]; ok {
+			return &RateLimitedError{RetryAfter: TestInterval - now.Sub(last)}
+		}
+	}
+	if ok, wait := s.checks.Allow(m.OrgID.String()); !ok {
+		return &RateLimitedError{Organization: true, RetryAfter: wait}
+	}
+	if id != nil {
+		s.lastChecked[*id] = now
+	}
 	return nil
 }
 

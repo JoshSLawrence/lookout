@@ -15477,6 +15477,23 @@ func (response CreateKeyVaultConnection413JSONResponse) VisitCreateKeyVaultConne
 	return err
 }
 
+type CreateKeyVaultConnection429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response CreateKeyVaultConnection429JSONResponse) VisitCreateKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RemoveKeyVaultConnectionRequestObject struct {
 	OrgSlug      OrgSlug              `json:"orgSlug"`
 	ConnectionId KeyVaultConnectionId `json:"connectionId"`
@@ -15748,6 +15765,23 @@ func (response UpdateKeyVaultConnection413JSONResponse) VisitUpdateKeyVaultConne
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateKeyVaultConnection429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response UpdateKeyVaultConnection429JSONResponse) VisitUpdateKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }

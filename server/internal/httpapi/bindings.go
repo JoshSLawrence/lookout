@@ -353,6 +353,9 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 	if pre, ok := errors.AsType[*bindings.PrecheckError](err); ok {
 		return vaultCheckFailed(pre.KeyVault.Problem, pre.Advice()), nil
 	}
+	if unreadable, ok := errors.AsType[*bindings.ConnectionUnreadableError](err); ok {
+		return apiError{status: http.StatusBadGateway, code: "key_vault_connection", message: unreadable.Advice()}, nil
+	}
 	if inUse, ok := errors.AsType[*bindings.SecretInUseError](err); ok {
 		// AppID is an application ID or "", never the tag's text.
 		if inUse.AppID == "" {

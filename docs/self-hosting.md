@@ -1161,6 +1161,15 @@ Migration 00045 adds Key Vault connections
 ([Key Vault connections](setup/key-vault.md#key-vault-connections)). It
 changes nothing that exists.
 
+What the API takes changes. Registering a Registered vault, changing one
+(`PATCH`), and the setting for unregistered vaults name the connection as an
+object, `{"kind": "entra", "id": "<Entra tenant's ID>"}` or `{"kind":
+"key_vault", "id": "<Key Vault connection's ID>"}`. It's `connection` on a
+vault, in place of `entraTenantId`, and `unregisteredVaultConnection` in the
+setting, where `id` is in place of `entraTenantId`. A script that still sends the old fields gets 400 and changes nothing,
+as does a browser tab that was open before the upgrade: change the script, and
+reload the tab. A vault's connection, as the API returns it, gains `id`.
+
 Don't add one until no old `api` or `worker` is running. Neither knows them:
 an old `worker` fails the rotations of bindings on a Registered vault that's
 reached with one, and reaches the unregistered vault of a binding that

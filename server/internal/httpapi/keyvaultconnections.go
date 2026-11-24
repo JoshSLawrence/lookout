@@ -167,11 +167,14 @@ func keyVaultConnectionFailure(err error) (apiError, error) {
 			message: inUseMessage("this Key Vault connection", on, "the Key Vault connection", inUse.Vaults, inUse.Setting, inUse.Bindings)}, nil
 	}
 	if limited, ok := errors.AsType[*kvconn.RateLimitedError](err); ok {
-		wait := int(limited.RetryAfter.Seconds()) + 1
-		return apiError{status: http.StatusTooManyRequests, code: "rate_limited",
-			message: fmt.Sprintf("Test connection runs at most once every %d seconds per Key Vault connection. Try again in %d seconds.",
-				int(kvconn.TestInterval.Seconds()), wait),
-			retryAfter: wait}, nil
+		wait := retryAfterSeconds(limited.RetryAfter)
+		message := fmt.Sprintf("Lookout checks each Key Vault connection at most once every %d seconds, to test it or to save a new client secret. Try again in %d seconds.",
+			int(kvconn.TestInterval.Seconds()), wait)
+		if limited.Organization {
+			message = fmt.Sprintf("Your Organization has used up its %d checks of Key Vault connections for now, and gets another every %d seconds. Try again in %d seconds.",
+				kvconn.CheckBurst, int(kvconn.CheckInterval.Seconds()), wait)
+		}
+		return apiError{status: http.StatusTooManyRequests, code: "rate_limited", message: message, retryAfter: wait}, nil
 	}
 	for _, k := range []struct {
 		err     error

@@ -279,7 +279,11 @@ and the connection can do only what the roles you grant it allow. Only
 Organization admins see Key Vault connections; Teams never do.
 
 **Test connection** gets a new Key Vault token. Whether the connection has its
-role on a vault, only **Test vault**, on the vault's page, finds out.
+role on a vault, only **Test vault**, on the vault's page, finds out. Lookout
+asks Entra for a token to check one connection at most once every 10 seconds,
+to test it or to save a new client secret, and for all an Organization's,
+adding one included, 10 at once and then one every 10 seconds. Each `api`
+process counts on its own.
 
 **Replace its client secret by hand, before it expires.** Lookout doesn't
 rotate a Key Vault connection's client secret yet, and can't know when it

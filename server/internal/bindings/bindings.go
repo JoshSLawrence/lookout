@@ -133,6 +133,29 @@ func (e *PrecheckError) Error() string { return "Key Vault pre-check failed: " +
 
 func (e *PrecheckError) Unwrap() error { return e.KeyVault }
 
+// ConnectionUnreadableError means Lookout can't open the client secret of the
+// connection it reaches the vault with, so it called no vault.
+type ConnectionUnreadableError struct {
+	// connection says which, for people. It never names it.
+	connection string
+	// source is where the master key comes from.
+	source string
+	err    error
+}
+
+// Advice says what's wrong and what to do about it, for people. It never
+// names the connection, as Teams see it.
+func (e *ConnectionUnreadableError) Advice() string {
+	return fmt.Sprintf("Lookout couldn't check the vault before saving: it can't open, with its master key, the client secret of %s. "+
+		"Ask an Organization admin to enter it again, or whoever runs Lookout to check that %s lists every key version in use.", e.connection, e.source)
+}
+
+func (e *ConnectionUnreadableError) Error() string {
+	return "Key Vault pre-check: " + e.err.Error()
+}
+
+func (e *ConnectionUnreadableError) Unwrap() error { return e.err }
+
 // Service manages Rotation bindings and app registration defaults for the
 // API.
 type Service struct {
@@ -1041,6 +1064,19 @@ func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.Ap
 		default:
 			return notAvailable(app)
 		}
+	}
+	if errors.Is(err, entra.ErrConnectionUnavailable) {
+		s.log.WarnContext(ctx, "couldn't check a vault: can't decrypt the connection's client secret", "organization_id", m.OrgID, "app_registration_id", app.ID,
+			"vault", vault.uri.String(), "connection_kind", conn.Connection.Kind, "connection_id", conn.Connection.ID,
+			"key_version", conn.Connection.KeyVersion, "error", err)
+		unreadable := &ConnectionUnreadableError{connection: "the Entra connection of the app registration's own Entra tenant", source: s.keys.Source(), err: err}
+		switch {
+		case conn.RegisteredVault != "":
+			unreadable.connection = fmt.Sprintf("the connection it reaches the Registered vault %q with", conn.RegisteredVault)
+		case conn.Chosen:
+			unreadable.connection = "the " + azure.ChosenNow
+		}
+		return unreadable
 	}
 	if err != nil {
 		return err

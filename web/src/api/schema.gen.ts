@@ -1677,6 +1677,12 @@ export interface paths {
          *     Mail connection's, which stays separate; `app_registration_claimed`, a
          *     Team in the Organization claims the app registration. While the
          *     connection exists, no Team can claim it, or bind its client secrets.
+         *
+         *     Lookout checks at most 10 connections at once in an Organization, then
+         *     one every 10 seconds, counting each time it asks Entra for a token to
+         *     add a Key Vault connection, change its client secret or test it. Past
+         *     that it answers 429 `rate_limited`, with `Retry-After`, and saves
+         *     nothing.
          */
         post: operations["createKeyVaultConnection"];
         delete?: never;
@@ -1726,6 +1732,11 @@ export interface paths {
          *     `connection_failed`, changing nothing. A display name another Key Vault
          *     connection has, ignoring case, answers 409
          *     `key_vault_connection_name_taken`.
+         *
+         *     A new client secret counts as a test of the connection, and is limited
+         *     as one: at most once every 10 seconds per connection, and within the
+         *     Organization's checks, as when adding one. Sooner answers 429
+         *     `rate_limited`, with `Retry-After`, and changes nothing.
          */
         patch: operations["updateKeyVaultConnection"];
         trace?: never;
@@ -1747,7 +1758,9 @@ export interface paths {
          *     the connection works: `ok` says which, and `message` says what to do
          *     about a problem. That includes a client secret Lookout can't decrypt,
          *     the problem `client_secret_unreadable`. It stores nothing. It runs at
-         *     most once every 10 seconds per connection; sooner answers 429.
+         *     most once every 10 seconds per connection, counting a new client secret,
+         *     and within the Organization's checks, as when adding a connection;
+         *     sooner answers 429 `rate_limited`, with `Retry-After`.
          */
         post: operations["testKeyVaultConnection"];
         delete?: never;
@@ -5536,7 +5549,8 @@ export interface components {
          *     (grant the connection Key Vault Secrets Officer on the vault, or
          *     Get, List and Set secret permissions on an access-policy vault),
          *     `key_vault_wrong_tenant` (the vault isn't in the connection's Entra
-         *     tenant), `key_vault_connection` (the connection itself fails),
+         *     tenant), `key_vault_connection` (the connection itself fails, or
+         *     Lookout can't decrypt its client secret, so it called no vault),
          *     `key_vault_deleted_secret` or `key_vault_failed`. The message says
          *     what to do.
          */
@@ -7926,6 +7940,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     getKeyVaultConnection: {
@@ -8021,6 +8036,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             413: components["responses"]["PayloadTooLarge"];
+            429: components["responses"]["TooManyRequests"];
         };
     };
     testKeyVaultConnection: {

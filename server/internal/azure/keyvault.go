@@ -211,7 +211,7 @@ const ownTenantRefused = "This vault is not in the app registration's Entra tena
 // for a Rotation binding that's on one, the one chosen when it recorded it,
 // which may be another.
 const (
-	chosenNow  = "connection an Organization admin chose for unregistered vaults"
+	ChosenNow  = "connection an Organization admin chose for unregistered vaults"
 	ChosenThen = "connection an Organization admin had chosen for unregistered vaults when this Rotation binding was created or last moved"
 )
 
@@ -220,7 +220,7 @@ const (
 // Rotation binding that's already on it, and keeps the one chosen then. Teams
 // see it, so it never names the connection.
 func (e *KeyVaultError) AdviceForChosen(bound bool) string {
-	connection := chosenNow
+	connection := ChosenNow
 	if bound {
 		connection = ChosenThen
 	}

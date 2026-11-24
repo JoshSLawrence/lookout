@@ -208,6 +208,7 @@ func TestConnectionClientSecretsNeverLeak(t *testing.T) {
 	// A Key Vault connection: refused, added, entered again, tested while Entra
 	// takes it and while it doesn't, and a vault reached with it while it
 	// fails.
+	h.spaceKeyVaultChecks()
 	const writers = "/api/v1/orgs/contoso/key-vault-connections"
 	writer := api.CreateKeyVaultConnectionRequest{DisplayName: "Vault writer", TenantId: contoso, ClientId: uuid.New()}
 	for what, p := range map[string]azure.ConnectionProblem{

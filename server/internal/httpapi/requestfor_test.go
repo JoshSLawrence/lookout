@@ -110,6 +110,7 @@ func newMatrixScene(t *testing.T) *matrixScene {
 	// Member searches are rate-limited as in production. Each persona
 	// searches once per test, well within a burst.
 	h := newHarness(t, harnessOptions{memberSearches: httpapi.NewMemberSearchLimiter(nil)})
+	h.spaceKeyVaultChecks()
 	s := &matrixScene{h: h, as: map[persona]*browser{}}
 	avery := h.signedIn("operator")
 	s.as[asOperator] = avery

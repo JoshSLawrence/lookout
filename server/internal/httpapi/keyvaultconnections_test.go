@@ -18,18 +18,27 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/pressly/goose/v3"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/rivertest"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keycheck"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/reseal"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/vaultcreds"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
 )
 
 // Key Vault connections: the third kind of connection, which only reaches
@@ -44,6 +53,15 @@ const (
 
 func keyVaultConnectionPath(id uuid.UUID) string {
 	return keyVaultConnectionsPath + "/" + id.String()
+}
+
+// spaceKeyVaultChecks has each check of a Key Vault connection be long enough
+// after the one before for neither limit on them to apply, for a test that
+// checks them more often than people may.
+func (h *harness) spaceKeyVaultChecks() {
+	// The clock is read under the service's lock.
+	now := time.Now()
+	h.keyVaultConnections.Now = func() time.Time { now = now.Add(time.Hour); return now }
 }
 
 // addKeyVaultConnection adds a Key Vault connection to the Organization
@@ -145,11 +163,13 @@ func actions(entries []auditEntry) []audit.Action {
 // TestKeyVaultConnections covers adding, reading, changing and removing one,
 // what's checked, and what's recorded of each.
 func TestKeyVaultConnections(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	if got := o.connections(); len(got.Connections) != 0 || len(got.EntraConnections) != 2 {
 		t.Errorf("to start with: %+v", got)
 	}
+	h.spaceKeyVaultChecks()
 	tenant, client := uuid.New(), uuid.New()
 	last, graphCalls := h.lastAuditID(), len(h.writes.graphWrites())
 	res := h.call(o.avery, http.MethodPost, keyVaultConnectionsPath, api.CreateKeyVaultConnectionRequest{
@@ -261,6 +281,7 @@ func TestKeyVaultConnections(t *testing.T) {
 // nothing is saved or audited, and no token is asked for where Lookout knows
 // without one.
 func TestKeyVaultConnectionRefused(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	first := o.writer(o.contoso)
@@ -367,6 +388,7 @@ func TestKeyVaultConnectionRefused(t *testing.T) {
 // gets a token, outside any transaction: what it would refuse, it refuses
 // under the lock too, and saves nothing.
 func TestKeyVaultConnectionChangedWhileChecked(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		what string
 		// during happens once the token is got.
@@ -401,6 +423,8 @@ func TestKeyVaultConnectionChangedWhileChecked(t *testing.T) {
 			wantStatus(o.h.t, o.patchKeyVaultConnection(c.Id, api.UpdateKeyVaultConnectionRequest{Version: c.Version, DisplayName: new("Theirs")}), http.StatusOK)
 		}, true, http.StatusConflict, "key_vault_connection_changed"},
 		{"another admin replaces its client secret", func(o *bindingsOrg, c api.KeyVaultConnection, _ uuid.UUID) {
+			// A check of it takes long enough that it may be checked again.
+			o.h.keyVaultConnections.Now = func() time.Time { return time.Now().Add(kvconn.TestInterval) }
 			wantStatus(o.h.t, o.patchKeyVaultConnection(c.Id, api.UpdateKeyVaultConnectionRequest{Version: c.Version, ClientSecret: new("theirs")}), http.StatusOK)
 		}, true, http.StatusConflict, "key_vault_connection_changed"},
 		{"another admin removes it", func(o *bindingsOrg, c api.KeyVaultConnection, _ uuid.UUID) {
@@ -408,6 +432,7 @@ func TestKeyVaultConnectionChangedWhileChecked(t *testing.T) {
 		}, true, http.StatusNotFound, "not_found"},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
+			parallel(t)
 			o := newBindingsOrg(t)
 			h := o.h
 			c := o.writer(o.contoso)
@@ -437,6 +462,7 @@ func TestKeyVaultConnectionChangedWhileChecked(t *testing.T) {
 // TestKeyVaultConnectionsAreForAdmins covers package kvconn refusing on its
 // own, whatever the routes let through.
 func TestKeyVaultConnectionsAreForAdmins(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	s := o.h.keyVaultConnections
 	c := o.writer(o.contoso)
@@ -479,6 +505,7 @@ func TestKeyVaultConnectionsAreForAdmins(t *testing.T) {
 // TestKeyVaultConnectionTest covers Test connection: a token is all it gets,
 // and every problem, an unreadable client secret included, is a result.
 func TestKeyVaultConnectionTest(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	c := o.writer(uuid.New())
@@ -487,11 +514,16 @@ func TestKeyVaultConnectionTest(t *testing.T) {
 	test := func() api.KeyVaultConnectionTest {
 		t.Helper()
 		now = now.Add(kvconn.TestInterval)
+		// Whatever it finds, it stores nothing.
+		state := h.orgState(t, o.orgID)
 		res := h.call(o.avery, http.MethodPost, keyVaultConnectionPath(c.Id)+"/test", nil)
 		wantStatus(t, res, http.StatusOK)
+		if after := h.orgState(t, o.orgID); after != state {
+			t.Errorf("a test stored something:\nbefore %s\nafter  %s", state, after)
+		}
 		return decode[api.KeyVaultConnectionTest](t, res)
 	}
-	state, checks := h.orgState(t, o.orgID), len(h.keyVault.TokenChecks())
+	checks := len(h.keyVault.TokenChecks())
 	if got := test(); !got.Ok || got.Problem != nil || got.Message != "The connection works: Lookout got a Key Vault token with it. Test each vault to check its role there." {
 		t.Errorf("a working one: %+v", got)
 	}
@@ -560,16 +592,113 @@ func TestKeyVaultConnectionTest(t *testing.T) {
 	if len(h.keyVault.TokenChecks()) != checks {
 		t.Error("Entra was asked for a token with a client secret that doesn't open")
 	}
-	// It stores nothing.
-	if h.orgState(t, o.orgID) != state && h.count(`SELECT count(*) FROM key_vault_connections WHERE version = 1`) != 1 {
-		t.Error("a test stored something")
+}
+
+// TestKeyVaultConnectionCheckLimits covers how often Lookout asks Entra for a
+// token to check a connection: an Organization's checks, whichever connection
+// they're of and whoever asks, share one budget, and a connection's, by Test
+// connection or a new client secret, are TestInterval apart. A refusal asks
+// Entra for nothing, saves nothing and is audited nowhere.
+func TestKeyVaultConnectionCheckLimits(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	now := time.Now()
+	h.keyVaultConnections.Now = func() time.Time { return now }
+	add := func(b *browser, slug string, client uuid.UUID) *response {
+		return h.call(b, http.MethodPost, "/api/v1/orgs/"+slug+"/key-vault-connections", api.CreateKeyVaultConnectionRequest{
+			DisplayName: client.String(), TenantId: o.contoso, ClientId: client, ClientSecret: new("a-secret"),
+		})
 	}
+	test := func(id uuid.UUID) *response {
+		return h.call(o.avery, http.MethodPost, keyVaultConnectionPath(id)+"/test", nil)
+	}
+	renew := func(c api.KeyVaultConnection) *response {
+		return o.patchKeyVaultConnection(c.Id, api.UpdateKeyVaultConnectionRequest{Version: o.keyVaultConnection(c.Id).Version, ClientSecret: new("another-secret")})
+	}
+	limited := func(what string, do func() *response, retryAfter, says string) {
+		t.Helper()
+		state, checks := h.orgState(t, o.orgID), len(h.keyVault.TokenChecks())
+		res := do()
+		wantError(t, res, http.StatusTooManyRequests, "rate_limited")
+		if got := res.Header.Get("Retry-After"); got != retryAfter {
+			t.Errorf("%s: Retry-After %q, want %q", what, got, retryAfter)
+		}
+		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, says) || !strings.Contains(msg, "Try again in "+retryAfter+" seconds.") {
+			t.Errorf("%s: %q", what, msg)
+		}
+		if h.orgState(t, o.orgID) != state || len(h.keyVault.TokenChecks()) != checks {
+			t.Errorf("%s: Entra was asked, or something saved", what)
+		}
+	}
+	const perConnection, perOrganization = "each Key Vault connection at most once every 10 seconds", "10 checks"
+
+	res := add(o.avery, "contoso", uuid.New())
+	wantStatus(t, res, http.StatusCreated)
+	first := decode[api.KeyVaultConnection](t, res)
+	// A connection's checks are TestInterval apart, whichever way they're made.
+	wantStatus(t, test(first.Id), http.StatusOK)
+	limited("a test after a test", func() *response { return test(first.Id) }, "10", perConnection)
+	now = now.Add(4 * time.Second)
+	limited("a client secret after a test", func() *response { return renew(first) }, "6", perConnection)
+	// What checks nothing isn't limited.
+	wantStatus(t, o.patchKeyVaultConnection(first.Id, api.UpdateKeyVaultConnectionRequest{Version: first.Version, DisplayName: new("First")}), http.StatusOK)
+	now = now.Add(6 * time.Second)
+	wantStatus(t, renew(first), http.StatusOK)
+	limited("a client secret after a client secret", func() *response { return renew(first) }, "10", perConnection)
+	limited("a test after a client secret", func() *response { return test(first.Id) }, "10", perConnection)
+	// One Entra refuses counts too.
+	now = now.Add(kvconn.TestInterval)
+	h.keyVault.RejectConnection(first.ClientId, azure.ProblemInvalidSecret)
+	wantError(t, renew(first), http.StatusBadRequest, "connection_failed")
+	limited("after one Entra refused", func() *response { return renew(first) }, "10", perConnection)
+	h.keyVault.RejectConnection(first.ClientId, "")
+
+	// The Organization's are 10 at once, full again after 100 seconds, then one
+	// every 10. What's refused before Entra is asked takes none.
+	now = now.Add(10 * kvconn.TestInterval)
+	for range 15 {
+		wantError(t, add(o.avery, "contoso", first.ClientId), http.StatusConflict, "key_vault_connection_exists")
+	}
+	stale := o.patchKeyVaultConnection(first.Id, api.UpdateKeyVaultConnectionRequest{Version: 99, ClientSecret: new("another-secret")})
+	wantError(t, stale, http.StatusConflict, "key_vault_connection_changed")
+	// Nor does one the connection's own limit refuses.
+	wantStatus(t, test(first.Id), http.StatusOK)
+	for range 15 {
+		wantError(t, test(first.Id), http.StatusTooManyRequests, "rate_limited")
+	}
+	rejected := uuid.New()
+	h.keyVault.RejectConnection(rejected, azure.ProblemInvalidSecret)
+	for range 9 {
+		wantError(t, add(o.avery, "contoso", rejected), http.StatusBadRequest, "connection_failed")
+	}
+	second := uuid.New()
+	limited("the 11th", func() *response { return add(o.avery, "contoso", second) }, "10", perOrganization)
+	h.exec(`UPDATE organization_members SET role = 'admin' WHERE account_id = $1`, o.blake.accountID)
+	limited("the 11th, by another admin", func() *response { return add(o.blake, "contoso", second) }, "10", perOrganization)
+	now = now.Add(9 * time.Second)
+	limited("the 11th, later", func() *response { return add(o.avery, "contoso", second) }, "1", perOrganization)
+	now = now.Add(time.Second)
+	wantStatus(t, test(first.Id), http.StatusOK)
+	limited("and the next", func() *response { return add(o.avery, "contoso", second) }, "10", perOrganization)
+	// An Organization's budget refuses a connection's own checks too, and
+	// leaves its interval as it was.
+	now = now.Add(kvconn.TestInterval)
+	wantStatus(t, add(o.avery, "contoso", second), http.StatusCreated)
+	limited("a test, with the budget spent", func() *response { return test(first.Id) }, "10", perOrganization)
+	limited("a client secret, with the budget spent", func() *response { return renew(first) }, "10", perOrganization)
+	// Another Organization has its own.
+	h.createOrg(o.avery, "Fabrikam", "fabrikam-kvc")
+	wantStatus(t, add(o.avery, "fabrikam-kvc", second), http.StatusCreated)
+	now = now.Add(kvconn.TestInterval)
+	wantStatus(t, test(first.Id), http.StatusOK)
 }
 
 // TestKeyVaultConnectionAppRegistration covers the app registration of a Key
 // Vault connection: marked so, to anyone, never claimed, requested or bound,
 // and not counted among expired client secrets, until the connection's gone.
 func TestKeyVaultConnectionAppRegistration(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.onHR(o.blake, api.CreateRotationBindingRequest{})
@@ -685,6 +814,7 @@ func TestKeyVaultConnectionAppRegistration(t *testing.T) {
 // no Subscription's rule matches it, until the connection's removed, and then
 // only for what's still to pass.
 func TestKeyVaultConnectionAppFiresNothing(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	matches := func() int {
@@ -724,6 +854,7 @@ func TestKeyVaultConnectionAppFiresNothing(t *testing.T) {
 // Organization's app registration, which anyone can read in Entra: it marks
 // nothing there, and stops nobody claiming or binding it.
 func TestKeyVaultConnectionMarksOnlyItsOwnOrganizations(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	blake := h.createOrg(o.avery, "Fabrikam", "fabrikam-other")
@@ -764,8 +895,10 @@ func TestKeyVaultConnectionMarksOnlyItsOwnOrganizations(t *testing.T) {
 // vault as the Key Vault connection alone, in another Entra tenant or the
 // same one as an Entra connection.
 func TestKeyVaultConnectionReachesAVault(t *testing.T) {
+	t.Parallel()
 	for _, same := range []bool{false, true} {
 		t.Run(fmt.Sprintf("the app registration's Entra tenant %v", same), func(t *testing.T) {
+			parallel(t)
 			o := newBindingsOrg(t)
 			h := o.h
 			tenant := uuid.New()
@@ -851,6 +984,7 @@ func TestKeyVaultConnectionReachesAVault(t *testing.T) {
 // tenant: they're two identities, so the new one isn't verified until it
 // writes, whether the vault is switched between rotations or during one.
 func TestVaultSwitchedBetweenKindsInTheSameEntraTenant(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	c, d := o.writer(o.contoso), h.addKeyVaultConnection(o.avery, "Second writer", o.contoso, uuid.New(), "second")
@@ -934,10 +1068,88 @@ func TestVaultSwitchedBetweenKindsInTheSameEntraTenant(t *testing.T) {
 	}
 }
 
+// TestVaultSwitchedBetweenLeaseAndConnection covers a Registered vault switched
+// to a connection of the other kind, in the same Entra tenant, once a rotation
+// has taken its lease and before it asks which connection to use: it writes
+// with the new one, and that's the one the write verifies. Switched back before
+// it writes, it verifies neither.
+func TestVaultSwitchedBetweenLeaseAndConnection(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		what string
+		// from and to are of the two kinds; back switches it back.
+		toKeyVault, back bool
+	}{
+		{"to a Key Vault connection", true, false},
+		{"to an Entra connection", false, false},
+		{"to a Key Vault connection, and back", true, true},
+		{"to an Entra connection, and back", false, true},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			parallel(t)
+			o := newBindingsOrg(t)
+			h := o.h
+			c := o.writer(o.contoso)
+			from, to, writesAs := entraRef(o.contoso), keyVaultRef(c.Id), c.ClientId
+			if !tc.toKeyVault {
+				from, to, writesAs = to, from, contosoSeed.ClientID
+			}
+			v := o.registerOn("Payments production", testVault, from)
+			b := o.onVault(v)
+			if err := o.rotateNow(b.Id); err != nil {
+				t.Fatal(err)
+			}
+			// Switching it doesn't verify the binding, whichever it wrote with.
+			hook := &queryHook{name: "GetRegisteredVaultConnection"}
+			rotator, err := bindings.NewRotator(o.poolWith(hook), bindings.RotatorOptions{
+				Keys: h.keys, Graph: h.graph, KeyVault: hookKeyVault{KeyVault: h.keyVault, h: h.hooks}, Recorder: h.recorder,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			switchTo := func(ref *api.VaultConnectionRef) {
+				wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Connection: ref}), http.StatusOK)
+			}
+			switched := false
+			hook.do = func() {
+				if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE id = $1 AND rotation_lease IS NOT NULL`, b.Id); n != 1 {
+					t.Error("it hasn't taken its lease")
+				}
+				switched = true
+				switchTo(to)
+			}
+			if tc.back {
+				h.hooks.beforeSetSecret = func() { h.hooks.beforeSetSecret = nil; switchTo(from) }
+			}
+			h.exec(`UPDATE rotation_bindings SET rotation_requested_at = now() WHERE id = $1`, b.Id)
+			if outcome, err := rotator.Rotate(t.Context(), b.Id); err != nil || outcome != bindings.OutcomeRotated {
+				t.Fatalf("%s, %v", outcome, err)
+			}
+			if !switched {
+				t.Fatal("the vault wasn't switched")
+			}
+			writes := h.keyVault.Calls()
+			if got := writes[len(writes)-1]; got.ClientID != writesAs && !tc.back {
+				t.Errorf("it wrote as %s, want %s", got.ClientID, writesAs)
+			}
+			if w := o.detail(o.hr.Id).Bindings[0].Warning; (w != nil) != tc.back {
+				t.Errorf("the warning is %s", deref(w))
+			}
+			if err := o.rotateNow(b.Id); err != nil {
+				t.Fatal(err)
+			}
+			if w := o.detail(o.hr.Id).Bindings[0].Warning; w != nil {
+				t.Errorf("once it wrote with its own, the warning is %s", *w)
+			}
+		})
+	}
+}
+
 // TestVaultConnectionOfAnotherKindWhileChecked covers a vault given another
 // connection, of another kind or with the same client ID, while Lookout tests
 // it or changes it: what it checked isn't stored as the new one's.
 func TestVaultConnectionOfAnotherKindWhileChecked(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	// The same app registration, signed in to in two Entra tenants.
@@ -992,6 +1204,7 @@ func TestVaultConnectionOfAnotherKindWhileChecked(t *testing.T) {
 // is in the same Entra tenant too, which keeps it whatever the setting says
 // later, and its vault is reached with it alone.
 func TestKeyVaultConnectionForUnregisteredVaults(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	orders := o.orders()
@@ -1073,6 +1286,7 @@ func TestKeyVaultConnectionForUnregisteredVaults(t *testing.T) {
 // binding moved away and back between them while it rotates: each is another
 // connection, though both are in one Entra tenant.
 func TestSettingSwitchedBetweenKindsInTheSameEntraTenant(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	c, d := o.writer(o.contoso), h.addKeyVaultConnection(o.avery, "Second writer", o.contoso, uuid.New(), "second")
@@ -1143,6 +1357,7 @@ func TestSettingSwitchedBetweenKindsInTheSameEntraTenant(t *testing.T) {
 // TestKeyVaultConnectionInUse covers removing a Key Vault connection that
 // Lookout reaches vaults with: refused, saying each way and what to do.
 func TestKeyVaultConnectionInUse(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	c := o.writer(o.contoso)
@@ -1201,6 +1416,7 @@ func TestKeyVaultConnectionInUse(t *testing.T) {
 // vault with, so nothing refuses it, the bindings of its own app registrations
 // go with it, and the connection stays.
 func TestKeyVaultConnectionOutlivesItsEntraTenant(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	orders := o.orders()
@@ -1227,6 +1443,7 @@ func TestKeyVaultConnectionOutlivesItsEntraTenant(t *testing.T) {
 // remove a Key Vault connection whose use Lookout's own check missed: it
 // answers as it would have.
 func TestKeyVaultConnectionUsedSinceItWasChecked(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	c := o.writer(o.contoso)
@@ -1269,6 +1486,7 @@ func (o *bindingsOrg) poolWith(tracer pgx.QueryTracer) *pgxpool.Pool {
 // setting named being removed once Lookout has read the setting, and before
 // it reads the connection: no vault is called, by any connection.
 func TestKeyVaultConnectionGoneBeforeCheck(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	c := o.writer(o.contoso)
@@ -1294,71 +1512,193 @@ func TestKeyVaultConnectionGoneBeforeCheck(t *testing.T) {
 }
 
 // TestKeyVaultConnectionLocks covers changes that need a Key Vault connection's
-// row racing each other, the reseal and a rotation recording its outcome: each
-// waits for the other or doesn't need to, and none deadlocks.
+// row, or its app registration's, racing each other, the reseal, a rotation
+// recording its outcome, claims and a sync: each waits for the other or doesn't
+// need to, and none deadlocks. Each has its own connections to the database, as
+// it would in another process.
 func TestKeyVaultConnectionLocks(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
+	log := slog.New(slog.DiscardHandler)
 	c := o.writer(o.contoso)
+	o.setConnection(keyVaultRef(c.Id))
+	res := o.createBinding(o.blake, o.build, *o.build.ClientSecrets[0].DisplayName, api.CreateRotationBindingRequest{
+		AdoptCurrentValue: new(true), VaultUri: new(thirdVault), KeyVaultSecretName: "build",
+	})
+	// It records c, so c is always in use.
+	wantStatus(t, res, http.StatusCreated)
 	v := o.registerOn("Payments production", testVault, keyVaultRef(c.Id))
 	b := o.onVault(v)
 	rotated, _ := masterKeys(h)
-	log := slog.New(slog.DiscardHandler)
+	var keyVersion int32
+	var sealed []byte
+	if err := h.pool.QueryRow(t.Context(), `SELECT client_secret_key_version, client_secret_ciphertext FROM key_vault_connections WHERE id = $1`, c.Id).Scan(&keyVersion, &sealed); err != nil {
+		t.Fatal(err)
+	}
+	admin := tenancy.Membership{OrgID: o.orgID, AccountID: o.avery.accountID, Role: tenancy.RoleAdmin}
+	ctx, process := t.Context(), func() *pgxpool.Pool { return dbtest.OtherProcess(t, h.pool) }
+	connections := func(pool *pgxpool.Pool) *kvconn.Service {
+		svc := kvconn.New(pool, rotated, h.keyVault, log)
+		now := time.Now()
+		svc.Now = func() time.Time { now = now.Add(time.Hour); return now }
+		return svc
+	}
+
 	var done sync.WaitGroup
 	fail := make(chan error, 200)
-	run := func(n int, f func(i int) error) {
+	const rounds = 12
+	run := func(what string, f func(i int) error) {
 		done.Go(func() {
-			for i := range n {
+			for i := range rounds {
 				if err := f(i); err != nil {
-					fail <- err
+					fail <- fmt.Errorf("%s, round %d: %w", what, i, err)
 					return
 				}
 			}
 		})
 	}
-	ok := func(res *response, also ...int) error {
-		if res.StatusCode/100 == 2 || slices.Contains(also, res.StatusCode) {
-			return nil
+	ref := func(i int) *vaultcreds.Ref {
+		r := vaultcreds.KeyVaultRef(c.Id)
+		if i%2 == 0 {
+			r = vaultcreds.EntraRef(o.contoso)
 		}
-		return fmt.Errorf("status %d: %s", res.StatusCode, res.Body)
+		return &r
 	}
-	const rounds = 8
-	run(rounds, func(i int) error {
-		version := h.keyVaultSettings(o.avery, "contoso").Version
-		ref := keyVaultRef(c.Id)
-		if i%2 == 1 {
-			ref = nil
-		}
-		return ok(h.call(o.avery, http.MethodPatch, settingsPath, api.UpdateKeyVaultSettingsRequest{
-			UnregisteredVaults: api.UnregisteredVaultsAllowed, UnregisteredVaultConnection: ref, Version: version,
-		}))
-	})
-	run(rounds, func(i int) error {
-		var version int
-		if err := h.pool.QueryRow(t.Context(), `SELECT version FROM key_vault_connections WHERE id = $1`, c.Id).Scan(&version); err != nil {
+
+	settings := keyvaults.New(process(), rotated, h.keyVault, nil, log)
+	run("the setting", func(i int) error {
+		set, err := settings.Settings(ctx, admin)
+		if err != nil {
 			return err
 		}
-		return ok(o.patchKeyVaultConnection(c.Id, api.UpdateKeyVaultConnectionRequest{Version: version, DisplayName: new(fmt.Sprintf("Writer %d", i))}))
-	})
-	run(rounds, func(int) error { return ok(o.removeKeyVaultConnection(c), http.StatusBadRequest, http.StatusConflict) })
-	run(rounds, func(i int) error {
-		to := keyVaultRef(c.Id)
-		if i%2 == 0 {
-			to = entraRef(o.contoso)
-		}
-		return ok(o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Connection: to}))
-	})
-	run(rounds, func(int) error {
-		_, err := kvconn.ResealSecrets(context.WithoutCancel(t.Context()), h.pool, h.keys, log)
+		_, err = settings.UpdateSettings(ctx, admin, keyvaults.SettingsUpdate{Version: set.Version, UnregisteredAllowed: true, Connection: ref(i)})
 		return err
 	})
-	run(rounds, func(int) error { return o.rotateNow(b.Id) })
+	vaults := keyvaults.New(process(), rotated, h.keyVault, nil, log)
+	run("the vault's connection", func(i int) error {
+		d, err := vaults.Get(ctx, admin, v.Id)
+		if err != nil {
+			return err
+		}
+		_, err = vaults.Update(ctx, admin, v.Id, keyvaults.Update{Version: int(d.Version), Connection: ref(i)})
+		return err
+	})
+	renames := connections(process())
+	run("the connection's name and client secret", func(i int) error {
+		now, err := renames.Get(ctx, admin, c.Id)
+		if err != nil {
+			return err
+		}
+		_, err = renames.Update(ctx, admin, c.Id, kvconn.Update{
+			Version: int(now.Version), DisplayName: new(fmt.Sprintf("Writer %d", i)), ClientSecret: new(logging.Secret(fmt.Sprintf("secret %d", i))),
+		})
+		return err
+	})
+	removals := connections(process())
+	run("removing the connection", func(int) error {
+		now, err := removals.Get(ctx, admin, c.Id)
+		if err != nil {
+			return err
+		}
+		err = removals.Remove(ctx, admin, c.Id, now.DisplayName)
+		if _, inUse := errors.AsType[*kvconn.InUseError](err); inUse || errors.Is(err, kvconn.ErrConfirmationMismatch) {
+			return nil
+		}
+		return fmt.Errorf("in use, it answered %w", err)
+	})
+	resealing := process()
+	run("the reseal", func(int) error {
+		// Sealed again with the old key, so there's something to do.
+		if _, err := resealing.Exec(ctx, `UPDATE key_vault_connections SET client_secret_key_version = $2, client_secret_ciphertext = $3 WHERE id = $1`, c.Id, keyVersion, sealed); err != nil {
+			return err
+		}
+		_, err := kvconn.ResealSecrets(ctx, resealing, rotated, log)
+		return err
+	})
+	working := process()
+	jobs, err := river.NewClient(riverpgxv5.New(working), &river.Config{Logger: log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := notify.NewRecorder(jobs)
+	rotator, err := bindings.NewRotator(working, bindings.RotatorOptions{Keys: rotated, Graph: h.graph, KeyVault: h.keyVault, Recorder: recorder, Log: log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run("the rotation", func(int) error {
+		if _, err := working.Exec(ctx, `UPDATE rotation_bindings SET rotation_requested_at = now() WHERE id = $1`, b.Id); err != nil {
+			return err
+		}
+		outcome, err := rotator.Rotate(ctx, b.Id)
+		if err == nil && outcome != bindings.OutcomeRotated {
+			err = fmt.Errorf("it's %s", outcome)
+		}
+		return err
+	})
+
+	// Another connection, of an app registration that a Team claims and
+	// releases: whichever's first refuses the other. A sync meanwhile mirrors
+	// that app registration, which removing the connection writes to.
+	both := func(pool *pgxpool.Pool) error {
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM app_registration_view WHERE is_key_vault_connection AND team_id IS NOT NULL`).Scan(&n); err != nil || n == 0 {
+			return err
+		}
+		return errors.New("a connection's app registration is claimed")
+	}
+	adding := process()
+	added := connections(adding)
+	run("adding and removing another", func(int) error {
+		other, err := added.Create(ctx, admin, kvconn.Creation{DisplayName: "Other", TenantID: o.contoso, ClientID: o.export.AppId, ClientSecret: "other-secret"})
+		if _, claimed := errors.AsType[*kvconn.ClaimedAppError](err); claimed {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := both(adding); err != nil {
+			return err
+		}
+		return added.Remove(ctx, admin, other.ID, other.DisplayName)
+	})
+	claiming := process()
+	claimed := claims.New(claiming, entra.New(claiming, rotated, h.graph, log), recorder, h.base, log)
+	run("claiming and releasing", func(int) error {
+		_, err := claimed.Claim(ctx, admin, o.export.Id, o.ops.Id)
+		if errors.Is(err, claims.ErrConnectionApp) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if err := both(claiming); err != nil {
+			return err
+		}
+		_, err = claimed.Release(ctx, admin, o.export.Id)
+		return err
+	})
+	syncing := process()
+	syncer := entra.NewSyncer(syncing, rotated, h.graph, nil, log)
+	syncer.SignInClientID, syncer.OnSynced = h.syncer.SignInClientID, worker.AfterSync(syncing, rotator, h.selfRotator)
+	run("the sync", func(i int) error {
+		// A new client secret, so it writes the app registration's.
+		h.graph.AddClientSecret(o.contoso, o.export.ObjectId, azure.FakeCredential{DisplayName: fmt.Sprintf("sync %d", i), Lifetime: 90 * 24 * time.Hour})
+		_, err := syncer.Sync(rivertest.WorkContext(ctx, jobs), o.contoso)
+		return err
+	})
 	done.Wait()
 	close(fail)
 	for err := range fail {
 		t.Error(err)
 	}
-	if _, err := kvconn.ResealSecrets(t.Context(), h.pool, rotated, log); err != nil {
+	if err := both(h.pool); err != nil {
+		t.Error(err)
+	}
+	if _, err := kvconn.ResealSecrets(ctx, h.pool, rotated, log); err != nil {
+		t.Error(err)
+	}
+	if _, err := connections(h.pool).Test(ctx, admin, c.Id); err != nil {
 		t.Error(err)
 	}
 }
@@ -1368,6 +1708,7 @@ func TestKeyVaultConnectionLocks(t *testing.T) {
 // rotations fail, saying so without naming it; and it clears once it's
 // entered again, or it's used and decrypts.
 func TestKeyVaultConnectionUnreadable(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	c, fine := o.writer(o.contoso), h.addKeyVaultConnection(o.avery, "Fine", o.fabr, uuid.New(), "fine-secret")
@@ -1496,11 +1837,94 @@ func TestKeyVaultConnectionUnreadable(t *testing.T) {
 	_ = version
 }
 
+// TestBindingOnAnUnreadableConnection covers creating a Rotation binding on a
+// vault, and moving one to it, whose connection's client secret doesn't open:
+// no vault is called, nothing is saved, and Team owners are told so without
+// the connection being named.
+func TestBindingOnAnUnreadableConnection(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		what string
+		// set has thirdVault reached with the connection that doesn't open.
+		set func(o *bindingsOrg) (broken string, id uuid.UUID)
+		// says is which connection it is, as people are told.
+		says string
+	}{
+		{"a Registered vault's Key Vault connection", func(o *bindingsOrg) (string, uuid.UUID) {
+			c := o.writer(o.fabr)
+			o.registerOn("Third", thirdVault, keyVaultRef(c.Id))
+			return "key_vault_connections", c.Id
+		}, `the connection it reaches the Registered vault "Third" with`},
+		{"a Registered vault's Entra connection", func(o *bindingsOrg) (string, uuid.UUID) {
+			o.registerOn("Third", thirdVault, entraRef(o.fabr))
+			return "entra_tenants", o.fabr
+		}, `the connection it reaches the Registered vault "Third" with`},
+		{"the Key Vault connection for unregistered vaults", func(o *bindingsOrg) (string, uuid.UUID) {
+			c := o.writer(o.fabr)
+			o.setConnection(keyVaultRef(c.Id))
+			return "key_vault_connections", c.Id
+		}, "the " + azure.ChosenNow},
+		{"the Entra connection for unregistered vaults", func(o *bindingsOrg) (string, uuid.UUID) {
+			o.setConnection(entraRef(o.fabr))
+			return "entra_tenants", o.fabr
+		}, "the " + azure.ChosenNow},
+		{"the app registration's own Entra connection", func(o *bindingsOrg) (string, uuid.UUID) {
+			return "entra_tenants", o.contoso
+		}, "the Entra connection of the app registration's own Entra tenant"},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			parallel(t)
+			o := newBindingsOrg(t)
+			h := o.h
+			res := o.onHR(o.blake, api.CreateRotationBindingRequest{})
+			wantStatus(t, res, http.StatusCreated)
+			b := decode[api.RotationBinding](t, res)
+			table, id := tc.set(o)
+			key := "id"
+			if table == "entra_tenants" {
+				key = "tenant_id"
+			}
+			h.exec(`UPDATE `+table+` SET `+tamper+` WHERE `+key+` = $1`, id)
+			state, calls := h.orgState(t, o.orgID), len(h.keyVault.Calls())
+			for who, br := range map[string]*browser{"a Team owner": o.blake, "an Organization admin": o.avery} {
+				for what, do := range map[string]func() *response{
+					"create": func() *response {
+						return o.createBinding(br, o.build, *o.build.ClientSecrets[0].DisplayName, api.CreateRotationBindingRequest{
+							AdoptCurrentValue: new(true), VaultUri: new(thirdVault), KeyVaultSecretName: "build",
+						})
+					},
+					"move": func() *response {
+						return o.putHR(br, b, api.UpdateRotationBindingRequest{VaultUri: new(thirdVault)})
+					},
+				} {
+					res := do()
+					wantError(t, res, http.StatusBadGateway, "key_vault_connection")
+					msg := decode[api.Error](t, res).Message
+					want := "Lookout couldn't check the vault before saving: it can't open, with its master key, the client secret of " + tc.says +
+						". Ask an Organization admin to enter it again, or whoever runs Lookout to check that LOOKOUT_MASTER_KEY lists every key version in use."
+					if msg != want {
+						t.Errorf("%s, %s: %q, want %q", what, who, msg, want)
+					}
+					for _, leak := range []string{"Vault writer", o.tenantName(o.fabr), o.tenantName(o.contoso), id.String(), o.fabr.String(), o.contoso.String()} {
+						if strings.Contains(msg, leak) {
+							t.Errorf("%s, %s: %q names the connection: %q", what, who, msg, leak)
+						}
+					}
+				}
+			}
+			if h.orgState(t, o.orgID) != state || len(h.keyVault.Calls()) != calls {
+				t.Error("a vault was called, or something saved")
+			}
+		})
+	}
+}
+
 // TestKeyCheckCountsKeyVaultConnections covers the first start after
 // upgrading, before any key check value is recorded, in a deployment whose
 // only value sealed with a version is a Key Vault connection's: a wrong key
 // for that version stops it, and a version it lists nowhere does too.
 func TestKeyCheckCountsKeyVaultConnections(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	o.writer(o.contoso)
@@ -1533,6 +1957,7 @@ func TestKeyCheckCountsKeyVaultConnections(t *testing.T) {
 // TestKeyVaultConnectionIsForAdmins covers everywhere a Team could see which
 // Key Vault connection reaches its vault, Registered or not.
 func TestKeyVaultConnectionIsForAdmins(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	o.addDana()
@@ -1617,6 +2042,7 @@ func TestKeyVaultConnectionIsForAdmins(t *testing.T) {
 // TestKeyVaultConnectionConstraints covers what the database refuses, whatever
 // the code does.
 func TestKeyVaultConnectionConstraints(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	c := o.writer(o.contoso)
@@ -1685,12 +2111,25 @@ func TestKeyVaultConnectionConstraints(t *testing.T) {
 	h.exec(setting, o.orgID, c.Id)
 	h.exec(`DELETE FROM rotation_bindings WHERE organization_id = $1`, o.orgID)
 	h.exec(`DELETE FROM claims WHERE organization_id = $1`, o.orgID)
+	mine := `SELECT count(*) FROM key_vault_connections WHERE organization_id = $1`
+	if n := h.count(mine, o.orgID); n != 1 {
+		t.Fatalf("%d of its Key Vault connections before it's deleted", n)
+	}
+	h.exec(`DELETE FROM organizations WHERE id = $1`, o.orgID)
+	if n := h.count(`SELECT count(*) FROM organizations WHERE id = $1`, o.orgID) + h.count(mine, o.orgID); n != 0 {
+		t.Errorf("the Organization, or its Key Vault connection, is still there: %d rows", n)
+	}
+	// Another Organization's stay.
+	if n := h.count(mine, org); n != 2 {
+		t.Errorf("%d of another Organization's Key Vault connections left", n)
+	}
 }
 
 // TestKeyVaultConnectionsMigration covers migrating down past Key Vault
 // connections, and up again: nothing else changes, and while one is in use it
 // refuses, rather than have another connection reach its vaults.
 func TestKeyVaultConnectionsMigration(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	c := o.writer(o.contoso)
@@ -1699,7 +2138,7 @@ func TestKeyVaultConnectionsMigration(t *testing.T) {
 	wantStatus(t, res, http.StatusCreated)
 	hr := decode[api.RotationBinding](t, res)
 	apps := `SELECT count(*) FROM app_registration_view`
-	before := h.count(apps)
+	before, schema := h.count(apps), schemaOf(t, h.db.Owner)
 	for _, use := range []struct{ what, use, stop string }{
 		{"a vault", `UPDATE registered_vaults SET key_vault_connection_id = $1, entra_tenant_id = NULL`,
 			`UPDATE registered_vaults SET key_vault_connection_id = NULL, entra_tenant_id = '` + o.contoso.String() + `'`},
@@ -1714,11 +2153,16 @@ func TestKeyVaultConnectionsMigration(t *testing.T) {
 		h.exec(use.stop)
 	}
 	h.migrateTo(44)
-	if h.count(apps) != before || h.count(`SELECT count(*) FROM registered_vaults WHERE entra_tenant_id = $1`, o.contoso) != 1 ||
-		h.count(`SELECT count(*) FROM attention_client_secret_view`)+h.count(`SELECT count(*) FROM attention_orphaned_client_secret_view`) < 0 {
+	if h.count(apps) != before || h.count(`SELECT count(*) FROM registered_vaults WHERE entra_tenant_id = $1`, o.contoso) != 1 {
 		t.Error("migrating down changed something else")
 	}
+	// Down, the schema is what a database that never had them has; up again,
+	// what it was.
+	never := dbtest.New(t)
+	(&harness{t: t, db: never}).migrateTo(44)
+	wantSameSchema(t, "migrated down", schemaOf(t, h.db.Owner), schemaOf(t, never.Owner))
 	h.migrateToLatest()
+	wantSameSchema(t, "migrated up again", schemaOf(t, h.db.Owner), schema)
 	if n := h.count(`SELECT count(*) FROM key_vault_connections`); n != 0 {
 		t.Errorf("%d Key Vault connections after migrating up again", n)
 	}
@@ -1727,6 +2171,64 @@ func TestKeyVaultConnectionsMigration(t *testing.T) {
 	}
 	if got := o.vaultDetail(v.Id).Vault.Connection; got.Kind != api.VaultConnectionKindEntra || got.Id != o.contoso {
 		t.Errorf("the vault's connection: %+v", got)
+	}
+}
+
+// schemaOf is the definition of every view, constraint, index, trigger and
+// function in the database's public schema, and of each table's columns, by
+// what it is. River's own, which it migrates itself, are left out.
+func schemaOf(t *testing.T, owner *pgxpool.Pool) map[string]string {
+	t.Helper()
+	rows, err := owner.Query(t.Context(), `
+		SELECT 'view ' || c.relname, pg_get_viewdef(c.oid) || coalesce(array_to_string(c.reloptions, ', '), '')
+		FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'v'
+		UNION ALL
+		SELECT 'constraint ' || conrelid::regclass || '.' || conname, pg_get_constraintdef(oid)
+		FROM pg_constraint WHERE connamespace = 'public'::regnamespace
+		UNION ALL
+		SELECT 'index ' || indexrelid::regclass, pg_get_indexdef(indexrelid)
+		FROM pg_index JOIN pg_class c ON c.oid = indexrelid WHERE c.relnamespace = 'public'::regnamespace
+		UNION ALL
+		SELECT 'trigger ' || tgrelid::regclass || '.' || tgname, pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal
+		UNION ALL
+		SELECT 'function ' || p.oid::regprocedure, pg_get_functiondef(p.oid)
+		FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.prokind = 'f'
+		UNION ALL
+		SELECT 'column ' || table_name || '.' || column_name, concat_ws(' ', data_type, is_nullable, column_default)
+		FROM information_schema.columns WHERE table_schema = 'public'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for rows.Next() {
+		var what, def string
+		if err := rows.Scan(&what, &def); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(what, " river_") {
+			out[what] = def
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if out["view app_registration_view"] == "" || out["view attention_orphaned_client_secret_view"] == "" {
+		t.Fatal("no views")
+	}
+	return out
+}
+
+func wantSameSchema(t *testing.T, when string, got, want map[string]string) {
+	t.Helper()
+	for what, def := range want {
+		if got[what] != def {
+			t.Errorf("%s, %s is\n%s\nwant\n%s", when, what, got[what], def)
+		}
+	}
+	for what, def := range got {
+		if _, ok := want[what]; !ok {
+			t.Errorf("%s, there's %s:\n%s", when, what, def)
+		}
 	}
 }
 
@@ -1744,10 +2246,17 @@ func (h *harness) tryMigrateTo(version int64) error {
 // TestVaultConnectionBodies covers bodies the spec forbids: none is taken for
 // a connection nobody named, and an Entra tenant's old field isn't one.
 func TestVaultConnectionBodies(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
 	vault := uuid.New().String()
+	says := map[string]string{
+		"empty":     "connection: the body leaves out kind, id: send each of kind, id",
+		"no kind":   "connection: the body leaves out kind: send each of kind, id",
+		"no ID":     "connection: the body leaves out id: send each of kind, id",
+		"a null ID": "connection: the body leaves out id: send each of kind, id",
+	}
 	for what, connection := range map[string]any{
 		"null":         nil,
 		"empty":        map[string]any{},
@@ -1763,6 +2272,10 @@ func TestVaultConnectionBodies(t *testing.T) {
 		res := h.call(avery, http.MethodPost, keyVaultsPath, register)
 		if res.StatusCode != http.StatusBadRequest || decode[api.Error](t, res).Code != "bad_request" {
 			t.Errorf("registering with %s: status %d\n%s", what, res.StatusCode, res.Body)
+		}
+		// It's told what's missing, which is neither true nor false.
+		if msg := decode[api.Error](t, res).Message; says[what] != "" && !strings.Contains(msg, says[what]) || strings.Contains(msg, "true or false") {
+			t.Errorf("registering with %s: %q", what, msg)
 		}
 		if connection == nil {
 			continue
@@ -1787,6 +2300,7 @@ func TestVaultConnectionBodies(t *testing.T) {
 // Key Vault connection while its removal waits for the Organization's lock:
 // the removal then finds it in use.
 func TestRemovingKeyVaultConnectionWaitsForItsUse(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	c := o.writer(o.contoso)
