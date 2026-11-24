@@ -3155,8 +3155,9 @@ type RotationBinding struct {
 	VaultUri                string                `json:"vaultUri"`
 
 	// Warning Set until a rotation has written to the binding's current vault
-	// and Key Vault secret name: the pre-check proves Lookout can reach
-	// and read the vault, but only a write proves it may write.
+	// and Key Vault secret name, with the connection its Registered
+	// vault, if it's on one, has now: the pre-check proves Lookout can
+	// reach and read the vault, but only a write proves it may write.
 	Warning *string `json:"warning"`
 }
 

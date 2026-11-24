@@ -45,7 +45,7 @@ An Account that can create Organizations. Creating one makes that Account its fi
 _Avoid_: Super admin, root
 
 **Organization admin**:
-A user who can act as an owner of any Team in their Organization and who manages the Organization's Entra tenants, defaults and mail configuration.
+A user who can act as an owner of any Team in their Organization and who manages the Organization's Entra tenants, Key Vaults, defaults and mail configuration.
 _Avoid_: Admin (unqualified), global admin
 
 **Team**:

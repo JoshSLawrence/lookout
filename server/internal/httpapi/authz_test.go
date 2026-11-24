@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/google/uuid"
+
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 )
@@ -37,6 +39,8 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	// An Entra tenant to name in requests, so they're valid.
 	own.tenantID, own.tenantName = contosoSeed.TenantID, "Contoso"
 	own.connectionClientID, own.connectionSecret = contosoSeed.ClientID, contosoSeed.ClientSecret
+	// And a Registered vault.
+	own.vaultID, own.vaultName = uuid.New(), "Payments production"
 
 	if !httpapi.OrgMemberRoutes["GET /api/v1/orgs/{orgSlug}/defaults"] {
 		t.Error("OrgMemberRoutes is missing GET /api/v1/orgs/{orgSlug}/defaults: Team owners need the Organization defaults")
@@ -46,7 +50,8 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	}
 	// Only Organization admins decide claim requests, change the
 	// Organization's time zone and Orphan handling, read and download its
-	// whole audit log, and browse the member directory (ADR-0012).
+	// whole audit log, browse the member directory (ADR-0012), and see
+	// Registered vaults and their connections (ADR-0013).
 	for _, route := range []string{
 		"GET /api/v1/orgs/{orgSlug}/audit",
 		"GET /api/v1/orgs/{orgSlug}/audit/export",
@@ -56,6 +61,8 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 		"PUT /api/v1/orgs/{orgSlug}/orphan-handling",
 		"GET /api/v1/orgs/{orgSlug}/members",
 		"GET /api/v1/orgs/{orgSlug}/members/{accountId}",
+		"GET /api/v1/orgs/{orgSlug}/key-vaults",
+		"GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}",
 	} {
 		if httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
 			httpapi.MembershipRequestRoutes[route] || httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] ||

@@ -119,7 +119,7 @@ Platform operators get nothing new.
 | Vault unshared from a Team | Its bindings keep rotating. It can't create or move a binding there. The vault's page lists them as "no longer shared with" |
 | Team deleted, claim released, app re-claimed by another Team | Releasing a claim already deletes its bindings (`internal/claims/claims.go:695-700`), so nothing references the vault afterwards; share rows cascade with the Team. The new Team starts clean and needs its own sharing |
 | Team member leaves, or stops being Team owner | Nothing: sharing is per Team |
-| Vault's connection changed | Allowed after a passing Test with the new connection, with a confirmation naming the bindings and Teams affected. The vault records when (`connection_changed_at`), and a binding last written before then shows the existing "not yet verified by a write" warning until its next rotation. Its `vault_verified_at` is kept: it also arms the untagged-secret refusal, which must stay armed, as the vault and the secret are the same. A rotation that wrote with the old connection while it changed doesn't count as verifying |
+| Vault's connection changed | Allowed after a passing Test with the new connection, with a confirmation naming the bindings and Teams affected. The vault records when (`connection_changed_at`), and a binding last written before then shows a "not yet verified by a write" warning, which says an Organization admin changed how Lookout reaches the vault and not what to, until its next rotation. Its `vault_verified_at` is kept: it also arms the untagged-secret refusal, which must stay armed, as the vault and the secret are the same. A rotation that wrote with the old connection while it changed doesn't count as verifying |
 | Registered vault removed | Refused while any binding references it; the refusal counts them per Team |
 | Connection removed (Key Vault connection, or an Entra tenant) | Refused while a Registered vault uses it |
 | Connection breaks (expired secret, role removed) | Its bindings become **failing** through the existing path, with advice that names the vault |
@@ -182,7 +182,7 @@ Recommend offering both; deployments that don't want a second app registration n
 
 **Test connection** (Key Vault connection): obtain a Key Vault token. That is all that can be known without a vault.
 
-**Health shown on a vault**: last test and its result; last successful write (max `last_rotated_at` of its bindings); count of failing bindings. No scheduled probing in v1: a broken vault already surfaces as failing bindings, which are Needs attention and are emailed to the Team and Organization admins.
+**Health shown on a vault**: last test and its result; last successful write (max `last_rotated_at` of its bindings that have written to it, so not of one moved there that hasn't yet); count of failing bindings. No scheduled probing in v1: a broken vault already surfaces as failing bindings, which are Needs attention and are emailed to the Team and Organization admins.
 
 **Proof on creating a Key Vault connection** (Q from the brief): a token is enough. Unlike registering an Entra tenant (`entra.go:140-176`), it claims nothing: it maps no sign-ins, mirrors nothing, and can do only what the vault's own role assignments allow, which the credential's holder could already do outside Lookout. So no admin-consent check, no global uniqueness, and its tenant need not be a registered Entra tenant. Refused: a client ID that is already an Entra connection's or the Mail connection's in the Organization (pick the Entra connection directly; keep mail separate per ADR-0003).
 
@@ -290,14 +290,14 @@ type Resolved struct { Credentials azure.Credentials; RegisteredVault string /* 
 
 | Method and path under `/api/v1/orgs/{orgSlug}` | Who |
 |---|---|
-| `GET, POST /key-vaults` | admin; GET with `?teamId=` for a Team owner returns `{id, name, vaultUri}` of vaults shared with that Team |
-| `GET, PATCH, DELETE /key-vaults/{vaultId}` | admin; includes `bindings` counts per Team and `unregisteredBindings` |
+| `GET, POST /key-vaults` | admin; from slice 3, GET with `?teamId=` for a Team owner returns `{id, name, vaultUri}` of vaults shared with that Team |
+| `GET, PATCH, DELETE /key-vaults/{vaultId}` | admin; GET includes counts per Team and up to 200 of the bindings at its URI, unregistered ones first |
 | `POST /key-vaults/{vaultId}/test` | admin, rate-limited |
 | `GET, POST /key-vault-connections`, `GET, PATCH, DELETE /key-vault-connections/{id}`, `POST …/test`, `PUT …/self-rotation` | admin (slices 5, 6) |
 | `GET, PATCH /key-vault-settings` `{unregisteredVaults, unregisteredVaultConnection}` | admin |
 | Binding create and update (`openapi.yaml:3343`, `:3440`) | body takes `registeredVaultId` **or** `vaultUri`; response adds `registeredVault: {id, name} \| null` |
 
-New errors: `vault_not_available` (not shared, unknown, or a registered host typed as a URI: one code, one message), `unregistered_vaults_not_allowed`, `vault_in_use`, `connection_in_use`. A vault ID a non-admin's Teams aren't shared answers 404.
+New errors: `vault_not_available` (not shared, unknown, or a registered host typed as a URI: one code, one message), `unregistered_vaults_not_allowed`, `key_vault_registered`, `key_vault_name_taken`, `key_vault_changed` (its connection changed while it was checked), `key_vault_in_use`, `connection_in_use`. A vault ID a non-admin's Teams aren't shared answers 404.
 
 ### 9.4 Plug-in points for a Key Vault connection (slices 5, 6)
 
@@ -321,7 +321,7 @@ New errors: `vault_not_available` (not shared, unknown, or a registered host typ
 - **SSRF**: the host comes only from `ParseVaultURI`; `TestVaultURIOnlyFromParse` (`writescope_test.go:481`) keeps holding because Registered vaults store the parsed form and re-parse it. The authority is deployment config (`keyvault.go:208`), the tenant ID is a UUID that is path-escaped (`keyvault.go:286`), the scope derives from the allowed suffix (`keyvault.go:90`), and redirects are never followed (`keyvault.go:235-248`). A Key Vault connection adds no free-text host.
 - **Cross-Organization**: every new table carries `organization_id` with composite foreign keys.
 - **Credential never returned**: responses carry `clientSecretSetAt` only, as today.
-- **Audit**: `key_vault.registered / updated / shared / unshared / connection_changed / removed`, `key_vault_connection.created / updated / client_secret_replaced / removed`, `key_vault_settings.updated`; binding create and update record the Registered vault. Team Activity shows share and unshare for that Team, and never names the connection; the Organization audit log shows everything.
+- **Audit**: `key_vault.registered / updated / shared / unshared / connection_changed / removed`, `key_vault_connection.created / updated / client_secret_replaced / removed`, `key_vault_settings.updated`; binding create and update record the Registered vault. They're an action group of their own, Key Vaults. Team Activity shows share and unshare for that Team, and never names the connection; All Teams turned on or off is one entry in no Team's Activity, and a Team that had the vault as a selected one is recorded as losing it only if All Teams doesn't cover it. Removing a vault records an unshare for each Team it was shared with. The Organization audit log shows everything.
 - **Error leakage**: one message for not-shared, unknown and registered-host-as-URI. Failing-binding advice shown to a Team names the vault and says to ask an admin; the connection's name and client ID appear only for admins.
 - **Rate limiting**: Test vault and Test connection per object. *(Not verified: whether binding prechecks are rate-limited today.)*
 

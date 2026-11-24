@@ -4570,8 +4570,9 @@ export interface components {
             note: components["schemas"]["Note"];
             /**
              * @description Set until a rotation has written to the binding's current vault
-             *     and Key Vault secret name: the pre-check proves Lookout can reach
-             *     and read the vault, but only a write proves it may write.
+             *     and Key Vault secret name, with the connection its Registered
+             *     vault, if it's on one, has now: the pre-check proves Lookout can
+             *     reach and read the vault, but only a write proves it may write.
              */
             warning: string | null;
             /** Format: date-time */

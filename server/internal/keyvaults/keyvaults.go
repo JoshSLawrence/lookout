@@ -174,9 +174,14 @@ func (v Vault) LastTest() *TestResult {
 		return &res
 	}
 	res.Problem = azure.KeyVaultProblem(*v.LastTestProblem)
-	if res.Problem == ProblemClientSecretUnreadable {
+	switch res.Problem {
+	case ProblemClientSecretUnreadable:
 		res.Message = azure.ProblemClientSecretUnreadable.Advice()
-	} else {
+	case azure.KeyVaultConnection:
+		// Which of its problems it was isn't kept.
+		res.Message = fmt.Sprintf("%s's Entra connection (client ID %s) couldn't get a token that Key Vault accepts. Test the vault again to see why.",
+			v.EntraTenantName, v.ClientID)
+	default:
 		res.Message = (&azure.KeyVaultError{Problem: res.Problem}).AdviceForAdmin(v.EntraTenantName, v.ClientID.String())
 	}
 	return &res
