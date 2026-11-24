@@ -39,6 +39,7 @@ func newBindingsOrg(t *testing.T) *bindingsOrg {
 	t.Helper()
 	o := &bindingsOrg{claimsOrg: newClaimsOrg(t)}
 	h := o.h
+	h.allowUnregisteredVaults(o.avery, "contoso")
 	wantStatus(t, h.claim(o.blake, o.hr.Id, o.payments.Id), http.StatusOK)
 	wantStatus(t, h.claim(o.blake, o.build.Id, o.payments.Id), http.StatusOK)
 	return o

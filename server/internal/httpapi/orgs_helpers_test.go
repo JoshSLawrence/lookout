@@ -87,6 +87,36 @@ func (h *harness) createOrg(b *browser, name, slug string) api.Organization {
 	return decode[api.Organization](h.t, res)
 }
 
+// keyVaultSettings is the Organization's setting for unregistered vaults, as
+// b, an Organization admin, sees it.
+func (h *harness) keyVaultSettings(b *browser, slug string) api.KeyVaultSettings {
+	h.t.Helper()
+	res := h.call(b, http.MethodGet, "/api/v1/orgs/"+slug+"/key-vault-settings", nil)
+	wantStatus(h.t, res, http.StatusOK)
+	return decode[api.KeyVaultSettings](h.t, res)
+}
+
+// setKeyVaultSettings changes it to setting and, unless connection is nil,
+// the Entra connection of that Entra tenant, as an Organization admin would.
+func (h *harness) setKeyVaultSettings(b *browser, slug string, setting api.UnregisteredVaults, connection *uuid.UUID) api.KeyVaultSettings {
+	h.t.Helper()
+	req := api.UpdateKeyVaultSettingsRequest{UnregisteredVaults: setting, Version: h.keyVaultSettings(b, slug).Version}
+	if connection != nil {
+		req.UnregisteredVaultConnection = &api.VaultConnectionRef{Kind: api.VaultConnectionKindEntra, EntraTenantId: *connection}
+	}
+	res := h.call(b, http.MethodPatch, "/api/v1/orgs/"+slug+"/key-vault-settings", req)
+	wantStatus(h.t, res, http.StatusOK)
+	return decode[api.KeyVaultSettings](h.t, res)
+}
+
+// allowUnregisteredVaults lets the Organization's Rotation bindings use a
+// vault URI that isn't registered, reached with the Entra connection of the
+// app registration's own Entra tenant. A new Organization doesn't.
+func (h *harness) allowUnregisteredVaults(b *browser, slug string) {
+	h.t.Helper()
+	h.setKeyVaultSettings(b, slug, api.UnregisteredVaultsAllowed, nil)
+}
+
 func (h *harness) invite(b *browser, slug, email string) api.Invitation {
 	h.t.Helper()
 	res := h.call(b, http.MethodPost, "/api/v1/orgs/"+slug+"/invitations", api.CreateInvitationRequest{Email: email})

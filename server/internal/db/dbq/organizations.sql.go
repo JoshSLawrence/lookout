@@ -63,9 +63,9 @@ func (q *Queries) CountAdmins(ctx context.Context, organizationID uuid.UUID) (in
 
 const createOrganization = `-- name: CreateOrganization :one
 
-INSERT INTO organizations (slug, name, created_by)
-VALUES ($1, $2, $3)
-RETURNING id, slug, name, created_by, created_at, sync_interval_seconds, time_zone, orphan_handling, extra_address_any_domain, extra_address_domains, notification_contact, extra_address_settings_version
+INSERT INTO organizations (slug, name, created_by, unregistered_vaults)
+VALUES ($1, $2, $3, 'registered_only')
+RETURNING id, slug, name, created_by, created_at, sync_interval_seconds, time_zone, orphan_handling, extra_address_any_domain, extra_address_domains, notification_contact, extra_address_settings_version, unregistered_vaults, unregistered_vault_entra_tenant_id, unregistered_vaults_version
 `
 
 type CreateOrganizationParams struct {
@@ -77,6 +77,8 @@ type CreateOrganizationParams struct {
 // Every query about an Organization's data takes the Organization's ID, so
 // a handler can only reach the Organization that the authorization layer
 // resolved for the request.
+// A new Organization starts with Registered vaults only (ADR-0013). Those
+// that existed before the setting allow unregistered ones.
 func (q *Queries) CreateOrganization(ctx context.Context, arg CreateOrganizationParams) (Organization, error) {
 	row := q.db.QueryRow(ctx, createOrganization, arg.Slug, arg.Name, arg.CreatedBy)
 	var i Organization
@@ -93,6 +95,9 @@ func (q *Queries) CreateOrganization(ctx context.Context, arg CreateOrganization
 		&i.ExtraAddressDomains,
 		&i.NotificationContact,
 		&i.ExtraAddressSettingsVersion,
+		&i.UnregisteredVaults,
+		&i.UnregisteredVaultEntraTenantID,
+		&i.UnregisteredVaultsVersion,
 	)
 	return i, err
 }

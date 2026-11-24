@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { TeamKeyVault } from "./api/client";
-import { keptVault, startingVault, vaultRequest } from "./keyVaults";
+import { keptUnregistered, keptVault, startingVault, vaultRequest } from "./keyVaults";
 
 const production: TeamKeyVault = {
   id: "aaaa0000-0000-4000-8000-000000000001",
@@ -13,6 +13,11 @@ const binding = {
   registeredVault: { id: production.id, name: production.name },
   vaultUri: production.vaultUri,
 };
+
+const team = (vaults: TeamKeyVault[], unregisteredVaultsAllowed = true) => ({
+  vaults,
+  unregisteredVaultsAllowed,
+});
 
 describe("the vault a binding keeps", () => {
   it("is the one it's on, if that's no longer shared with the Team", () => {
@@ -33,8 +38,34 @@ describe("the vault a binding keeps", () => {
 
 describe("the vault a binding's dialog starts with", () => {
   it("is nothing for a new one, without a default", () => {
-    expect(startingVault([production], undefined, null)).toBeNull();
-    expect(startingVault([], undefined, null)).toEqual({ kind: "uri" });
+    expect(startingVault(team([production]), undefined, null)).toBeNull();
+    expect(startingVault(team([]), undefined, null)).toEqual({ kind: "uri" });
+  });
+
+  it("is never a URI for a new one, where only Registered vaults are allowed", () => {
+    expect(startingVault(team([], false), undefined, null)).toBeNull();
+    expect(startingVault(team([], false), undefined, production.vaultUri)).toBeNull();
+    expect(startingVault(team([production], false), undefined, null)).toBeNull();
+    expect(
+      startingVault(team([production], false), undefined, "https://kv-contoso-x.vault.azure.net/"),
+    ).toBeNull();
+    expect(startingVault(team([production], false), undefined, production.vaultUri)).toEqual({
+      kind: "registered",
+      id: production.id,
+    });
+    // One that's on a URI starts where it is.
+    const unregistered = { ...binding, registeredVault: null };
+    expect(startingVault(team([production], false), unregistered, null)).toEqual({ kind: "uri" });
+  });
+});
+
+describe("the unregistered vault a binding keeps", () => {
+  it("is the one it's on, where only Registered vaults are allowed", () => {
+    const unregistered = { ...binding, registeredVault: null };
+    expect(keptUnregistered(team([], false), unregistered)).toBe(production.vaultUri);
+    expect(keptUnregistered(team([], true), unregistered)).toBeUndefined();
+    expect(keptUnregistered(team([], false), binding)).toBeUndefined();
+    expect(keptUnregistered(team([], false), undefined)).toBeUndefined();
   });
 });
 

@@ -14,7 +14,7 @@ import {
   type ManagedClientSecret,
   type OrganizationDefaults,
   type RotationBinding,
-  type TeamKeyVault,
+  type TeamKeyVaultList,
 } from "../api/client";
 import {
   createRotationBinding,
@@ -37,7 +37,7 @@ import {
   whyNotRotatable,
 } from "../bindings";
 import { blockedNote } from "../extraAddresses";
-import { keptVault, startingVault, vaultRequest } from "../keyVaults";
+import { keptUnregistered, keptVault, startingVault, vaultRequest } from "../keyVaults";
 import {
   bindingStateLabel,
   bindingStateTone,
@@ -47,7 +47,7 @@ import {
 } from "../labels";
 import { resolve, type Overrides, type TenantPolicy } from "../rotationPolicy";
 import { ExpiryPill } from "./AppRegistrationParts";
-import { VaultPicker } from "./KeyVaults";
+import { NoVaultShared, VaultPicker } from "./KeyVaults";
 import { NOTE_MAX_LENGTH, NoteEditor } from "./NoteEditor";
 import {
   Button,
@@ -169,7 +169,9 @@ export function RotationBindings({
   });
   // An Organization that doesn't use Registered vaults has no use for the
   // word.
-  const usesRegisteredVaults = (vaults.data ?? []).length > 0;
+  const usesRegisteredVaults =
+    vaults.data !== undefined &&
+    (vaults.data.vaults.length > 0 || !vaults.data.unregisteredVaultsAllowed);
 
   return (
     <Section
@@ -255,8 +257,8 @@ function WithDefaults({
 }
 
 /**
- * What a binding's dialog shows until the Registered vaults shared with the
- * Team load. They're loaded as it opens, and what it opened with stays: the
+ * What a binding's dialog shows until the vaults the Team may choose from
+ * load. They're loaded as it opens, and what it opened with stays: the
  * list changing under it must not change what's chosen. Without the list,
  * there's no form, as it would be the form of a Team with none.
  */
@@ -267,13 +269,13 @@ function WithVaults({
 }: {
   orgSlug: string;
   app: AppRegistration;
-  children: (vaults: TeamKeyVault[]) => ReactNode;
+  children: (team: TeamKeyVaultList) => ReactNode;
 }) {
   const query = useQuery({
     ...teamKeyVaultsQuery(orgSlug, app.teamId ?? ""),
     refetchOnMount: "always",
   });
-  const [vaults, setVaults] = useState<TeamKeyVault[]>();
+  const [vaults, setVaults] = useState<TeamKeyVaultList>();
   if (vaults === undefined && query.isFetchedAfterMount && query.isSuccess) setVaults(query.data);
 
   // The dialog opened before it had a field to focus, or the button that
@@ -349,11 +351,11 @@ function CreateBindingDialog({
       <WithDefaults defaults={defaults}>
         {(d) => (
           <WithVaults orgSlug={orgSlug} app={detail.appRegistration}>
-            {(vaults) => (
+            {(team) => (
               <BindingForm
                 orgSlug={orgSlug}
                 app={detail.appRegistration}
-                vaults={vaults}
+                team={team}
                 isAdmin={isAdmin}
                 defaults={d}
                 appDefault={detail.appRegistrationDefault}
@@ -388,7 +390,7 @@ function BindingCard({
   canManage: boolean;
   canEditNotes: boolean;
   isAdmin: boolean;
-  /** Whether the Team has a Registered vault to bind to. */
+  /** Whether the Team has a Registered vault to bind to, or needs one. */
   usesRegisteredVaults: boolean;
   defaults: UseQueryResult<OrganizationDefaults>;
   policy: TenantPolicy;
@@ -1088,11 +1090,11 @@ function EditBindingDialog({
       <WithDefaults defaults={defaults}>
         {(d) => (
           <WithVaults orgSlug={orgSlug} app={app}>
-            {(vaults) => (
+            {(team) => (
               <BindingForm
                 orgSlug={orgSlug}
                 app={app}
-                vaults={vaults}
+                team={team}
                 isAdmin={isAdmin}
                 binding={b}
                 defaults={d}
@@ -1222,12 +1224,19 @@ function BindingVault({
 }
 
 /** The error codes about a binding's vault, which its field shows. */
-const vaultErrorCodes = ["vault_not_available", "key_vault_wrong_tenant"];
+const vaultErrorCodes = [
+  "vault_not_available",
+  "unregistered_vaults_not_allowed",
+  "key_vault_wrong_tenant",
+];
+
+/** Those that mean what the Team may choose from changed since it loaded. */
+const vaultsChangedCodes = ["vault_not_available", "unregistered_vaults_not_allowed"];
 
 function BindingForm({
   orgSlug,
   app,
-  vaults,
+  team,
   isAdmin,
   binding: current,
   defaults,
@@ -1237,8 +1246,8 @@ function BindingForm({
 }: {
   orgSlug: string;
   app: AppRegistration;
-  /** The Registered vaults shared with the Team that claims app, as the dialog opened. */
-  vaults: TeamKeyVault[];
+  /** The vaults that the Team that claims app may choose from, as the dialog opened. */
+  team: TeamKeyVaultList;
   isAdmin: boolean;
   /** The binding to edit; without one, the form creates one. */
   binding?: RotationBinding;
@@ -1251,7 +1260,13 @@ function BindingForm({
   const queryClient = useQueryClient();
   // As the dialog opened: the card behind it may load a newer one.
   const [binding] = useState(current);
+  const { vaults, unregisteredVaultsAllowed } = team;
+  const teamName = app.teamName ?? "the Team";
+  const orgName = useQuery(orgQuery(orgSlug)).data?.name ?? "This Organization";
   const kept = keptVault(vaults, binding);
+  const keptUri = keptUnregistered(team, binding);
+  // A new binding with no vault it may be created on.
+  const nowhere = !binding && vaults.length === 0 && !unregisteredVaultsAllowed;
   const org = orgValues(defaults);
   const unmanaged = app.clientSecrets.filter((s) => !s.managed);
   const start = (key: keyof Days, field: (typeof dayFields)[number][1]): string => {
@@ -1260,7 +1275,7 @@ function BindingForm({
     return String(own ?? org[key].days);
   };
   const [clientSecretId, setClientSecretId] = useState(unmanaged.at(0)?.id ?? "");
-  const [choice, setChoice] = useState(() => startingVault(vaults, binding, appDefault?.vaultUri));
+  const [choice, setChoice] = useState(() => startingVault(team, binding, appDefault?.vaultUri));
   // "Another vault…" starts empty beside a Registered vault: its URI would
   // mean that vault again.
   const [vaultUri, setVaultUri] = useState(
@@ -1316,7 +1331,7 @@ function BindingForm({
     },
     onError: (error) => {
       // The vaults shared with the Team may have changed since they loaded.
-      if (error instanceof ApiError && error.code === "vault_not_available") {
+      if (error instanceof ApiError && vaultsChangedCodes.includes(error.code)) {
         void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
       }
     },
@@ -1334,12 +1349,29 @@ function BindingForm({
     addViolations(errors, resolve(defaults, overrides, policy).violations);
   }
   if (choice === null) errors.vault = ["Choose a Key Vault."];
-  if (choice?.kind === "uri") {
+  if (choice?.kind === "uri" && keptUri === undefined) {
     const vaultProblem = vaultUriProblem(vaultUri);
     if (vaultProblem) errors.vaultUri = [vaultProblem];
   }
   const nameProblem = keyVaultSecretNameProblem(name);
   if (nameProblem) errors.keyVaultSecretName = [nameProblem];
+  // Another name moves it, onto the Registered vault at its URI if that's
+  // shared with the Team, and otherwise to a vault that isn't allowed.
+  if (
+    !nameProblem &&
+    binding &&
+    choice?.kind === "uri" &&
+    keptUri !== undefined &&
+    name.trim().toLowerCase() !== binding.keyVaultSecretName.toLowerCase() &&
+    !vaults.some((v) => v.vaultUri === keptUri)
+  ) {
+    errors.keyVaultSecretName = [
+      `Another name moves this Rotation binding, and ${orgName} only allows moving one to a Registered vault shared with ${teamName}. ` +
+        (vaults.length > 0
+          ? `Choose one, or keep ${binding.keyVaultSecretName}.`
+          : `None is: keep ${binding.keyVaultSecretName} until an Organization admin shares one.`),
+    ];
+  }
   const recipientProblem = recipientsProblem(parseRecipients(recipients));
   if (recipientProblem) errors.extraRecipients = [recipientProblem];
   if (!binding && !clientSecretId)
@@ -1385,6 +1417,28 @@ function BindingForm({
     </span>
   ) : undefined;
   const label = binding ? `Edit ${binding.keyVaultSecretName}` : "Create a Rotation binding";
+
+  if (nowhere) {
+    return (
+      <DialogForm
+        label={label}
+        onSubmit={() => undefined}
+        footer={
+          <>
+            <Cancel />
+            <Button type="submit" variant="primary" disabled>
+              Create and rotate
+            </Button>
+          </>
+        }
+      >
+        <NoVaultShared orgSlug={orgSlug} orgName={orgName} teamName={teamName} isAdmin={isAdmin} />
+        <Field label="Key Vault secret name">
+          <Input value={name} disabled readOnly />
+        </Field>
+      </DialogForm>
+    );
+  }
 
   return (
     <DialogForm
@@ -1434,9 +1488,11 @@ function BindingForm({
         ))}
       <div ref={picker} className="flex min-w-0 flex-col gap-3">
         <VaultPicker
-          teamName={app.teamName ?? "the Team"}
+          teamName={teamName}
           vaults={vaults}
           kept={kept}
+          anotherAllowed={unregisteredVaultsAllowed}
+          keptUri={keptUri}
           choice={choice}
           onChoose={(c) => {
             setChoice(c);
@@ -1447,11 +1503,14 @@ function BindingForm({
             setVaultUri(uri);
             moved();
           }}
-          error={errorOf(errors.vault) ?? (choice?.kind === "registered" ? vaultError : undefined)}
+          error={
+            errorOf(errors.vault) ??
+            (choice?.kind === "registered" || keptUri !== undefined ? vaultError : undefined)
+          }
           uriError={errorOf(errors.vaultUri) ?? (choice?.kind === "uri" ? vaultError : undefined)}
-          help={`The vaults shared with ${app.teamName ?? "the Team"}. Lookout checks it can reach ${
-            binding ? "a new vault" : "the vault"
-          } before saving.`}
+          help={`The vaults shared with ${teamName}. ${
+            unregisteredVaultsAllowed ? "" : `${orgName} only allows Registered vaults. `
+          }Lookout checks it can reach ${binding ? "a new vault" : "the vault"} before saving.`}
         />
       </div>
       <Field

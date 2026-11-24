@@ -287,7 +287,7 @@ describe("Entra tenants", () => {
     expect(screen.queryByText(/admin-consent/)).not.toBeInTheDocument();
   });
 
-  it("says which Registered vaults keep an Entra tenant, and links to them", async () => {
+  it("says what reaches vaults with its Entra connection, and links to Key Vaults", async () => {
     const message = "The Registered vault Payments production uses this Entra tenant's connection.";
     server.use(
       handlers.getMe(testMeWithOrgs),
@@ -302,6 +302,8 @@ describe("Entra tenants", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Remove Entra tenant" }));
     const alert = await within(dialog).findByRole("alert");
     expect(alert).toHaveTextContent(message);
+    // A Registered vault isn't the only thing that may.
+    expect(alert).toHaveTextContent("Lookout reaches vaults with its Entra connection");
     expect(within(alert).getByRole("link", { name: "Open Key Vaults" })).toHaveAttribute(
       "href",
       "/o/contoso/key-vaults",

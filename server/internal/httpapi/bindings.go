@@ -371,6 +371,12 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 		return apiError{status: http.StatusForbidden, code: "vault_not_available",
 			message: no.Team + " can't bind to this vault. Ask an Organization admin."}, nil
 	}
+	if no, ok := errors.AsType[*bindings.UnregisteredNotAllowedError](err); ok {
+		// The same whether or not the vault is registered.
+		return apiError{status: http.StatusForbidden, code: "unregistered_vaults_not_allowed", message: fmt.Sprintf(
+			"%s only allows Rotation bindings to be created on, or moved to, Registered vaults shared with the Team. "+
+				"Choose one shared with %s, or ask an Organization admin to register this vault or share it.", no.Organization, no.Team)}, nil
+	}
 	if wm, ok := errors.AsType[*bindings.WriteModeError](err); ok {
 		return apiError{status: http.StatusConflict, code: "no_write_access", message: bindings.WriteModeAdvice(wm.Mode)}, nil
 	}

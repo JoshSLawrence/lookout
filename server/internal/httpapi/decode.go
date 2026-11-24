@@ -20,7 +20,7 @@ import (
 // 400 rather than having that field silently ignored, which would let a
 // misspelt field look like it had been applied. So is a body with anything
 // but white space after its JSON value, and one that leaves out a field
-// presenceRequired lists.
+// presenceRequired or presenceRequiredOrNull lists.
 //
 // Only UnmarshalRead, which decodes whole request bodies, is strict.
 // Unmarshal stays encoding/json's, because the generated union and
@@ -80,6 +80,14 @@ var presenceRequired = map[reflect.Type][]string{
 	reflect.TypeFor[api.TeamEmailReceives](): {"digest", "routine", "attention"},
 }
 
+// presenceRequiredOrNull are the request bodies with a required field that
+// may be null, by the field. The generated types hold a pointer for it, which
+// is nil if a body leaves it out too: {"unregisteredVaults": "allowed"} would
+// otherwise clear the connection.
+var presenceRequiredOrNull = map[reflect.Type][]string{
+	reflect.TypeFor[api.UpdateKeyVaultSettingsRequest](): {"unregisteredVaultConnection"},
+}
+
 // presenceRequiredIfSent are the request bodies with an optional object
 // that, once sent, must name each of its fields: by the object's field,
 // and the fields it must name. {"receives": {"digest": true}} would
@@ -89,8 +97,8 @@ var presenceRequiredIfSent = map[reflect.Type]map[string][]string{
 }
 
 // requirePresent fails if raw, the body decoded into v, leaves out a field
-// presenceRequired or presenceRequiredIfSent says v's type must name, or
-// sends it as null.
+// presenceRequired, presenceRequiredOrNull or presenceRequiredIfSent says
+// v's type must name, or sends it as null where that isn't allowed.
 func requirePresent(raw json.RawMessage, v any) error {
 	t := reflect.TypeOf(v)
 	if t == nil || t.Kind() != reflect.Pointer {
@@ -108,6 +116,17 @@ func requirePresent(raw json.RawMessage, v any) error {
 			}
 			if err := requireFields(sent, fields); err != nil {
 				return fmt.Errorf("%s: %w", field, err)
+			}
+		}
+	}
+	if nullable := presenceRequiredOrNull[t.Elem()]; len(nullable) > 0 {
+		var present map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &present); err != nil {
+			return err
+		}
+		for _, f := range nullable {
+			if _, ok := present[f]; !ok {
+				return fmt.Errorf("the body leaves out %s: send it, or null", f)
 			}
 		}
 	}

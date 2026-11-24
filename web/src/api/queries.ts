@@ -29,6 +29,7 @@ import {
   type SubscriptionRequest,
   type SubscriptionRule,
   type UpdateEntraTenantRequest,
+  type UpdateKeyVaultSettingsRequest,
   type UpdateRegisteredVaultRequest,
   type TeamEmailReceives,
   type TeamRole,
@@ -818,8 +819,9 @@ export const registeredVaultQuery = (orgSlug: string, vaultId: string) =>
   });
 
 /**
- * The Registered vaults shared with a Team, without their connections. Its
- * Team members and Organization admins may load them. It's among the Key
+ * The Registered vaults shared with a Team, without their connections, and
+ * whether it may use unregistered ones. Its Team members and Organization
+ * admins may load them. It's among the Key
  * Vaults, so a change to a vault's sharing reloads it.
  */
 export const teamKeyVaultsQuery = (orgSlug: string, teamId: string) =>
@@ -831,7 +833,49 @@ export const teamKeyVaultsQuery = (orgSlug: string, teamId: string) =>
         await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", {
           params: { path: { orgSlug, teamId } },
         }),
-      ).vaults,
+      ),
+    retry: retryTransient,
+  });
+
+/**
+ * The Organization's setting for unregistered vaults, for Organization
+ * admins. It's under key-vaults so that whatever changes a vault, or the
+ * setting, loads both again, and what Teams may choose from.
+ */
+export const keyVaultSettingsQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "key-vaults", "settings"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the setting for unregistered vaults",
+        await api.GET("/api/v1/orgs/{orgSlug}/key-vault-settings", {
+          params: { path: { orgSlug } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+export async function updateKeyVaultSettings(orgSlug: string, body: UpdateKeyVaultSettingsRequest) {
+  return unwrap(
+    "Saving the setting for unregistered vaults",
+    await api.PATCH("/api/v1/orgs/{orgSlug}/key-vault-settings", {
+      params: { path: { orgSlug } },
+      body,
+    }),
+  );
+}
+
+/** The unregistered vaults that Rotation bindings write to, for Organization admins. */
+export const unregisteredVaultsQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "key-vaults", "unregistered"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the unregistered vaults",
+        await api.GET("/api/v1/orgs/{orgSlug}/unregistered-vaults", {
+          params: { path: { orgSlug } },
+        }),
+      ),
     retry: retryTransient,
   });
 

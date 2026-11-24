@@ -3,8 +3,10 @@
 -- resolved for the request.
 
 -- name: CreateOrganization :one
-INSERT INTO organizations (slug, name, created_by)
-VALUES ($1, $2, $3)
+-- A new Organization starts with Registered vaults only (ADR-0013). Those
+-- that existed before the setting allow unregistered ones.
+INSERT INTO organizations (slug, name, created_by, unregistered_vaults)
+VALUES ($1, $2, $3, 'registered_only')
 RETURNING *;
 
 -- name: ListOrganizations :many

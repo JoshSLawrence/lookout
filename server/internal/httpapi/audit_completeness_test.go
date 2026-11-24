@@ -174,6 +174,7 @@ var auditRules = map[string]auditRule{
 	"POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test":                writesNothing("tests the connection: it reads Entra and changes nothing"),
 	"PUT /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation":        writes(actsAsAdmin, audit.SelfRotationChanged),
 
+	"PATCH /api/v1/orgs/{orgSlug}/key-vault-settings":                        writes(actsAsAdmin, audit.KeyVaultSettingsUpdated),
 	"POST /api/v1/orgs/{orgSlug}/key-vaults":                                 writes(actsAsAdmin, audit.KeyVaultRegistered),
 	"PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId} (a new name)":         writes(actsAsAdmin, audit.KeyVaultUpdated),
 	"PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId} (another connection)": writes(actsAsAdmin, audit.KeyVaultConnectionChanged),

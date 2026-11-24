@@ -439,6 +439,19 @@ func TestAdviceNamesTheConnectionOnlyForAdmins(t *testing.T) {
 			if got := err.AdviceFor("Payments"); strings.Contains(got, tenant) || strings.Contains(got, client) {
 				t.Errorf("%s: a Team sees %q", p, got)
 			}
+			// Of an unregistered vault, they're told whose connection it is
+			// only by how it was chosen: the app registration's own Entra
+			// tenant's, or the one an Organization admin chose.
+			aboutConnection := p == KeyVaultForbidden || p == KeyVaultConnection || p == KeyVaultWrongTenant
+			const chosen = "connection an Organization admin chose for unregistered vaults"
+			forChosen := err.AdviceForChosen()
+			if strings.Contains(forChosen, chosen) != aboutConnection || strings.Contains(forChosen, tenant) || strings.Contains(forChosen, client) ||
+				strings.Contains(forChosen, "app registration's") || strings.Contains(forChosen, "Lookout's Entra connection") {
+				t.Errorf("%s: for a chosen connection, a Team sees %q", p, forChosen)
+			}
+			if got := err.Advice(); strings.Contains(got, chosen) || strings.Contains(got, "Registered vault \"") {
+				t.Errorf("%s: for its own Entra tenant's connection, a Team sees %q", p, got)
+			}
 			got := err.AdviceForAdmin(tenant, client)
 			named := strings.Contains(got, tenant) && strings.Contains(got, client)
 			if want := p == KeyVaultForbidden || p == KeyVaultConnection || p == KeyVaultWrongTenant; named != want {

@@ -12,6 +12,51 @@ import (
 	"github.com/google/uuid"
 )
 
+const countBindingsRecordingTenantByTeam = `-- name: CountBindingsRecordingTenantByTeam :many
+SELECT t.id, t.name, count(*)::bigint AS bindings
+FROM rotation_bindings b
+JOIN app_registrations a ON a.id = b.app_registration_id
+JOIN claims c ON c.app_registration_id = b.app_registration_id
+JOIN teams t ON t.id = c.team_id
+WHERE b.organization_id = $1 AND b.vault_entra_tenant_id = $2::uuid AND a.entra_tenant_id <> $2::uuid
+GROUP BY t.id, t.name
+ORDER BY count(*) DESC, lower(t.name), t.id
+`
+
+type CountBindingsRecordingTenantByTeamParams struct {
+	OrganizationID uuid.UUID
+	EntraTenantID  uuid.UUID
+}
+
+type CountBindingsRecordingTenantByTeamRow struct {
+	ID       uuid.UUID
+	Name     string
+	Bindings int64
+}
+
+// The Rotation bindings on unregistered vaults that an Entra tenant's Entra
+// connection reaches, and whose app registrations are in another, counted
+// per Team, most first. Removing the Entra tenant removes those in it.
+func (q *Queries) CountBindingsRecordingTenantByTeam(ctx context.Context, arg CountBindingsRecordingTenantByTeamParams) ([]CountBindingsRecordingTenantByTeamRow, error) {
+	rows, err := q.db.Query(ctx, countBindingsRecordingTenantByTeam, arg.OrganizationID, arg.EntraTenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountBindingsRecordingTenantByTeamRow
+	for rows.Next() {
+		var i CountBindingsRecordingTenantByTeamRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.Bindings); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countRegisteredVaultBindingsByTeam = `-- name: CountRegisteredVaultBindingsByTeam :many
 SELECT t.id, t.name, count(*)::bigint AS bindings
 FROM rotation_bindings b
@@ -55,6 +100,17 @@ func (q *Queries) CountRegisteredVaultBindingsByTeam(ctx context.Context, arg Co
 	return items, nil
 }
 
+const countUnregisteredBindings = `-- name: CountUnregisteredBindings :one
+SELECT count(*)::bigint FROM rotation_bindings WHERE organization_id = $1 AND registered_vault_id IS NULL
+`
+
+func (q *Queries) CountUnregisteredBindings(ctx context.Context, organizationID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countUnregisteredBindings, organizationID)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const deleteRegisteredVault = `-- name: DeleteRegisteredVault :exec
 DELETE FROM registered_vaults WHERE organization_id = $1 AND id = $2
 `
@@ -69,6 +125,39 @@ type DeleteRegisteredVaultParams struct {
 func (q *Queries) DeleteRegisteredVault(ctx context.Context, arg DeleteRegisteredVaultParams) error {
 	_, err := q.db.Exec(ctx, deleteRegisteredVault, arg.OrganizationID, arg.ID)
 	return err
+}
+
+const getKeyVaultSettings = `-- name: GetKeyVaultSettings :one
+
+SELECT o.unregistered_vaults, o.unregistered_vault_entra_tenant_id, o.unregistered_vaults_version,
+    t.display_name AS entra_tenant_name
+FROM organizations o
+LEFT JOIN entra_tenants t ON t.tenant_id = o.unregistered_vault_entra_tenant_id AND t.organization_id = o.id
+WHERE o.id = $1
+`
+
+type GetKeyVaultSettingsRow struct {
+	UnregisteredVaults             string
+	UnregisteredVaultEntraTenantID *uuid.UUID
+	UnregisteredVaultsVersion      int32
+	EntraTenantName                *string
+}
+
+// Unregistered vaults: what the Organization allows of them, and which its
+// Rotation bindings use.
+// The Organization's setting for unregistered vaults, and the connection it
+// names, if it names one rather than each app registration's own Entra
+// tenant's.
+func (q *Queries) GetKeyVaultSettings(ctx context.Context, organizationID uuid.UUID) (GetKeyVaultSettingsRow, error) {
+	row := q.db.QueryRow(ctx, getKeyVaultSettings, organizationID)
+	var i GetKeyVaultSettingsRow
+	err := row.Scan(
+		&i.UnregisteredVaults,
+		&i.UnregisteredVaultEntraTenantID,
+		&i.UnregisteredVaultsVersion,
+		&i.EntraTenantName,
+	)
+	return i, err
 }
 
 const getRegisteredVault = `-- name: GetRegisteredVault :one
@@ -575,6 +664,162 @@ func (q *Queries) ListTeamsByID(ctx context.Context, arg ListTeamsByIDParams) ([
 	return items, nil
 }
 
+const listUnregisteredVaultConnections = `-- name: ListUnregisteredVaultConnections :many
+SELECT DISTINCT b.vault_uri, t.tenant_id, t.display_name, lower(t.display_name) AS sort_name
+FROM rotation_bindings b
+JOIN app_registrations a ON a.id = b.app_registration_id
+JOIN entra_tenants t ON t.organization_id = b.organization_id AND t.tenant_id = coalesce(b.vault_entra_tenant_id, a.entra_tenant_id)
+WHERE b.organization_id = $1 AND b.registered_vault_id IS NULL AND b.vault_uri = ANY ($2::text[])
+ORDER BY b.vault_uri, sort_name, t.tenant_id
+`
+
+type ListUnregisteredVaultConnectionsParams struct {
+	OrganizationID uuid.UUID
+	VaultUris      []string
+}
+
+type ListUnregisteredVaultConnectionsRow struct {
+	VaultUri    string
+	TenantID    uuid.UUID
+	DisplayName string
+	SortName    string
+}
+
+// The connections that Rotation bindings reach some unregistered vaults
+// with, by name: the one each recorded, or its app registration's own Entra
+// tenant's.
+func (q *Queries) ListUnregisteredVaultConnections(ctx context.Context, arg ListUnregisteredVaultConnectionsParams) ([]ListUnregisteredVaultConnectionsRow, error) {
+	rows, err := q.db.Query(ctx, listUnregisteredVaultConnections, arg.OrganizationID, arg.VaultUris)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnregisteredVaultConnectionsRow
+	for rows.Next() {
+		var i ListUnregisteredVaultConnectionsRow
+		if err := rows.Scan(
+			&i.VaultUri,
+			&i.TenantID,
+			&i.DisplayName,
+			&i.SortName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnregisteredVaultTeams = `-- name: ListUnregisteredVaultTeams :many
+SELECT DISTINCT b.vault_uri, t.id, t.name, lower(t.name) AS sort_name
+FROM rotation_bindings b
+JOIN claims c ON c.app_registration_id = b.app_registration_id
+JOIN teams t ON t.id = c.team_id
+WHERE b.organization_id = $1 AND b.registered_vault_id IS NULL AND b.vault_uri = ANY ($2::text[])
+ORDER BY b.vault_uri, sort_name, t.id
+`
+
+type ListUnregisteredVaultTeamsParams struct {
+	OrganizationID uuid.UUID
+	VaultUris      []string
+}
+
+type ListUnregisteredVaultTeamsRow struct {
+	VaultUri string
+	ID       uuid.UUID
+	Name     string
+	SortName string
+}
+
+// The Teams whose Rotation bindings write to some unregistered vaults, by
+// name.
+func (q *Queries) ListUnregisteredVaultTeams(ctx context.Context, arg ListUnregisteredVaultTeamsParams) ([]ListUnregisteredVaultTeamsRow, error) {
+	rows, err := q.db.Query(ctx, listUnregisteredVaultTeams, arg.OrganizationID, arg.VaultUris)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnregisteredVaultTeamsRow
+	for rows.Next() {
+		var i ListUnregisteredVaultTeamsRow
+		if err := rows.Scan(
+			&i.VaultUri,
+			&i.ID,
+			&i.Name,
+			&i.SortName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnregisteredVaults = `-- name: ListUnregisteredVaults :many
+SELECT u.vault_uri, u.bindings, v.id AS registered_vault_id, v.name AS registered_vault_name,
+    count(*) OVER ()::bigint AS total, (sum(u.bindings) OVER ())::bigint AS total_bindings
+FROM (
+    SELECT b.vault_uri, count(*)::bigint AS bindings
+    FROM rotation_bindings b
+    WHERE b.organization_id = $1 AND b.registered_vault_id IS NULL
+    GROUP BY b.vault_uri
+) u
+LEFT JOIN registered_vaults v ON v.organization_id = $1 AND v.vault_uri = u.vault_uri
+ORDER BY u.bindings DESC, u.vault_uri
+LIMIT $2
+`
+
+type ListUnregisteredVaultsParams struct {
+	OrganizationID uuid.UUID
+	PageSize       int32
+}
+
+type ListUnregisteredVaultsRow struct {
+	VaultUri            string
+	Bindings            int64
+	RegisteredVaultID   *uuid.UUID
+	RegisteredVaultName *string
+	Total               int64
+	TotalBindings       int64
+}
+
+// The vault URIs that the Organization's Rotation bindings on unregistered
+// vaults write to, the most used first, each with the Registered vault that
+// has it, if one does. total counts them all, and total_bindings the
+// bindings on them, before the limit.
+func (q *Queries) ListUnregisteredVaults(ctx context.Context, arg ListUnregisteredVaultsParams) ([]ListUnregisteredVaultsRow, error) {
+	rows, err := q.db.Query(ctx, listUnregisteredVaults, arg.OrganizationID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnregisteredVaultsRow
+	for rows.Next() {
+		var i ListUnregisteredVaultsRow
+		if err := rows.Scan(
+			&i.VaultUri,
+			&i.Bindings,
+			&i.RegisteredVaultID,
+			&i.RegisteredVaultName,
+			&i.Total,
+			&i.TotalBindings,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listVaultsForTeam = `-- name: ListVaultsForTeam :many
 SELECT v.id, v.name, v.vault_uri, v.shared_with_all_teams
 FROM registered_vaults v
@@ -680,6 +925,26 @@ func (q *Queries) RegisteredVaultTaken(ctx context.Context, arg RegisteredVaultT
 	var i RegisteredVaultTakenRow
 	err := row.Scan(&i.UriTaken, &i.NameTaken)
 	return i, err
+}
+
+const setKeyVaultSettings = `-- name: SetKeyVaultSettings :exec
+UPDATE organizations SET
+    unregistered_vaults = $1,
+    unregistered_vault_entra_tenant_id = $2::uuid,
+    unregistered_vaults_version = unregistered_vaults_version + 1
+WHERE id = $3
+`
+
+type SetKeyVaultSettingsParams struct {
+	UnregisteredVaults             string
+	UnregisteredVaultEntraTenantID *uuid.UUID
+	OrganizationID                 uuid.UUID
+}
+
+// Changes no Rotation binding: each keeps the connection it recorded.
+func (q *Queries) SetKeyVaultSettings(ctx context.Context, arg SetKeyVaultSettingsParams) error {
+	_, err := q.db.Exec(ctx, setKeyVaultSettings, arg.UnregisteredVaults, arg.UnregisteredVaultEntraTenantID, arg.OrganizationID)
+	return err
 }
 
 const shareRegisteredVault = `-- name: ShareRegisteredVault :exec

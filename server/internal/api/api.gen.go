@@ -976,6 +976,39 @@ func (e TeamRole) Valid() bool {
 	}
 }
 
+// Defines values for UnregisteredVaults.
+const (
+	UnregisteredVaultsAllowed        UnregisteredVaults = "allowed"
+	UnregisteredVaultsRegisteredOnly UnregisteredVaults = "registered_only"
+)
+
+// Valid indicates whether the value is a known member of the UnregisteredVaults enum.
+func (e UnregisteredVaults) Valid() bool {
+	switch e {
+	case UnregisteredVaultsAllowed:
+		return true
+	case UnregisteredVaultsRegisteredOnly:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VaultConnectionKind.
+const (
+	VaultConnectionKindEntra VaultConnectionKind = "entra"
+)
+
+// Valid indicates whether the value is a known member of the VaultConnectionKind enum.
+func (e VaultConnectionKind) Valid() bool {
+	switch e {
+	case VaultConnectionKindEntra:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ViolationRule.
 const (
 	AllowedLifetimesExcludeDefault ViolationRule = "allowed_lifetimes_exclude_default"
@@ -2186,6 +2219,26 @@ type InvitationStatus string
 //
 // Example: contoso-payroll-api-client-secret
 type KeyVaultSecretName = string
+
+// KeyVaultSettings The Organization's setting for unregistered vaults, for Organization admins.
+type KeyVaultSettings struct {
+	// UnregisteredBindingCount How many Rotation bindings are on unregistered vaults. Changing the setting changes none of them.
+	UnregisteredBindingCount int `json:"unregisteredBindingCount"`
+
+	// UnregisteredVaultConnection The connection for Rotation bindings created on, or moved to, an
+	// unregistered vault from now on, whichever Entra tenant their app
+	// registration is in. Null means the Entra connection of each app
+	// registration's own Entra tenant.
+	UnregisteredVaultConnection *VaultConnection `json:"unregisteredVaultConnection"`
+
+	// UnregisteredVaults Whether a Rotation binding may be created on an unregistered vault,
+	// or moved to one: `allowed`, or `registered_only`, when every such
+	// binding needs a Registered vault shared with its Team.
+	UnregisteredVaults UnregisteredVaults `json:"unregisteredVaults"`
+
+	// Version Counts the changes to the setting. A change sends it back, and is refused if it has changed since.
+	Version int `json:"version"`
+}
 
 // LifetimeDays A Lifetime Lookout offers, in days. It's never more than 730 (24 months).
 type LifetimeDays int
@@ -3825,7 +3878,9 @@ type TeamKeyVault struct {
 
 // TeamKeyVaultList defines model for TeamKeyVaultList.
 type TeamKeyVaultList struct {
-	Vaults []TeamKeyVault `json:"vaults"`
+	// UnregisteredVaultsAllowed Whether a Rotation binding may be created on an unregistered vault, or moved to one. Those that are on one keep rotating either way.
+	UnregisteredVaultsAllowed bool           `json:"unregisteredVaultsAllowed"`
+	Vaults                    []TeamKeyVault `json:"vaults"`
 }
 
 // TeamList defines model for TeamList.
@@ -3885,6 +3940,39 @@ type TransferOwnershipRequest struct {
 	TeamIds []openapi_types.UUID `json:"teamIds"`
 }
 
+// UnregisteredVault A vault URI that Rotation bindings write to as an unregistered vault.
+type UnregisteredVault struct {
+	// Bindings How many Rotation bindings write to it as an unregistered vault.
+	Bindings int `json:"bindings"`
+
+	// Connections The connections those bindings reach it with, each once, by name:
+	// their app registrations' own Entra tenants', or those recorded
+	// for unregistered vaults when they were created or moved.
+	Connections []VaultConnection `json:"connections"`
+
+	// RegisteredVault The Registered vault at that URI, which those bindings aren't on.
+	RegisteredVault *BindingRegisteredVault `json:"registeredVault"`
+
+	// Teams The Teams whose bindings they are, by name.
+	Teams    []RegisteredVaultTeam `json:"teams"`
+	VaultUri string                `json:"vaultUri"`
+}
+
+// UnregisteredVaultList defines model for UnregisteredVaultList.
+type UnregisteredVaultList struct {
+	// BindingsTotal How many Rotation bindings are on them.
+	BindingsTotal int `json:"bindingsTotal"`
+
+	// Total How many unregistered vaults are in use, those not listed included.
+	Total  int                 `json:"total"`
+	Vaults []UnregisteredVault `json:"vaults"`
+}
+
+// UnregisteredVaults Whether a Rotation binding may be created on an unregistered vault,
+// or moved to one: `allowed`, or `registered_only`, when every such
+// binding needs a Registered vault shared with its Team.
+type UnregisteredVaults string
+
 // UpdateEntraTenantRequest defines model for UpdateEntraTenantRequest.
 type UpdateEntraTenantRequest struct {
 	ClientId *openapi_types.UUID `json:"clientId,omitempty"`
@@ -3898,6 +3986,20 @@ type UpdateEntraTenantRequest struct {
 	// Example: Contoso production
 	DisplayName    *EntraTenantDisplayName `json:"displayName,omitempty"`
 	UsersMaySignIn *bool                   `json:"usersMaySignIn,omitempty"`
+}
+
+// UpdateKeyVaultSettingsRequest defines model for UpdateKeyVaultSettingsRequest.
+type UpdateKeyVaultSettingsRequest struct {
+	// UnregisteredVaultConnection The connection, or null for the Entra connection of each app registration's own Entra tenant.
+	UnregisteredVaultConnection *VaultConnectionRef `json:"unregisteredVaultConnection"`
+
+	// UnregisteredVaults Whether a Rotation binding may be created on an unregistered vault,
+	// or moved to one: `allowed`, or `registered_only`, when every such
+	// binding needs a Registered vault shared with its Team.
+	UnregisteredVaults UnregisteredVaults `json:"unregisteredVaults"`
+
+	// Version The `version` of the setting the change was made from.
+	Version int `json:"version"`
 }
 
 // UpdateRegisteredVaultRequest defines model for UpdateRegisteredVaultRequest.
@@ -3962,6 +4064,28 @@ type ValidationError struct {
 	// Message Every violation's message, together.
 	Message    string      `json:"message"`
 	Violations []Violation `json:"violations"`
+}
+
+// VaultConnection A connection that Lookout reaches vaults with. Only Organization admins see it.
+type VaultConnection struct {
+	// DisplayName The Entra tenant's display name.
+	DisplayName   string             `json:"displayName"`
+	EntraTenantId openapi_types.UUID `json:"entraTenantId"`
+
+	// Kind What kind of connection it is. `entra` is the Entra connection of one of the Organization's Entra tenants.
+	Kind VaultConnectionKind `json:"kind"`
+}
+
+// VaultConnectionKind What kind of connection it is. `entra` is the Entra connection of one of the Organization's Entra tenants.
+type VaultConnectionKind string
+
+// VaultConnectionRef defines model for VaultConnectionRef.
+type VaultConnectionRef struct {
+	// EntraTenantId One of the Organization's Entra tenants.
+	EntraTenantId openapi_types.UUID `json:"entraTenantId"`
+
+	// Kind What kind of connection it is. `entra` is the Entra connection of one of the Organization's Entra tenants.
+	Kind VaultConnectionKind `json:"kind"`
 }
 
 // VaultUri A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
@@ -4598,6 +4722,9 @@ type SetExtraAddressSettingsJSONRequestBody = SetExtraAddressSettingsRequest
 // CreateInvitationJSONRequestBody defines body for CreateInvitation for application/json ContentType.
 type CreateInvitationJSONRequestBody = CreateInvitationRequest
 
+// UpdateKeyVaultSettingsJSONRequestBody defines body for UpdateKeyVaultSettings for application/json ContentType.
+type UpdateKeyVaultSettingsJSONRequestBody = UpdateKeyVaultSettingsRequest
+
 // RegisterKeyVaultJSONRequestBody defines body for RegisterKeyVault for application/json ContentType.
 type RegisterKeyVaultJSONRequestBody = RegisterKeyVaultRequest
 
@@ -4849,6 +4976,12 @@ type ServerInterface interface {
 	// RevokeInvitation Revoke an Invitation
 	// (POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke)
 	RevokeInvitation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, invitationId InvitationId)
+	// GetKeyVaultSettings Read the Organization's setting for unregistered vaults
+	// (GET /api/v1/orgs/{orgSlug}/key-vault-settings)
+	GetKeyVaultSettings(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// UpdateKeyVaultSettings Change the Organization's setting for unregistered vaults
+	// (PATCH /api/v1/orgs/{orgSlug}/key-vault-settings)
+	UpdateKeyVaultSettings(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// ListRegisteredVaults List the Organization's Registered vaults
 	// (GET /api/v1/orgs/{orgSlug}/key-vaults)
 	ListRegisteredVaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -5026,6 +5159,9 @@ type ServerInterface interface {
 	// SetOrganizationTimeZone Change the Organization's time zone
 	// (PUT /api/v1/orgs/{orgSlug}/time-zone)
 	SetOrganizationTimeZone(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// ListUnregisteredVaults List the unregistered vaults in use
+	// (GET /api/v1/orgs/{orgSlug}/unregistered-vaults)
+	ListUnregisteredVaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
 	// ListPlatformAudit Read the platform audit log
 	// (GET /api/v1/platform/audit)
 	ListPlatformAudit(w http.ResponseWriter, r *http.Request, params ListPlatformAuditParams)
@@ -7512,6 +7648,58 @@ func (siw *ServerInterfaceWrapper) RevokeInvitation(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// GetKeyVaultSettings operation middleware
+func (siw *ServerInterfaceWrapper) GetKeyVaultSettings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetKeyVaultSettings(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateKeyVaultSettings operation middleware
+func (siw *ServerInterfaceWrapper) UpdateKeyVaultSettings(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateKeyVaultSettings(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListRegisteredVaults operation middleware
 func (siw *ServerInterfaceWrapper) ListRegisteredVaults(w http.ResponseWriter, r *http.Request) {
 
@@ -9689,6 +9877,32 @@ func (siw *ServerInterfaceWrapper) SetOrganizationTimeZone(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// ListUnregisteredVaults operation middleware
+func (siw *ServerInterfaceWrapper) ListUnregisteredVaults(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListUnregisteredVaults(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListPlatformAudit operation middleware
 func (siw *ServerInterfaceWrapper) ListPlatformAudit(w http.ResponseWriter, r *http.Request) {
 
@@ -10009,6 +10223,9 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", wrapper.RemoveRegisteredVault)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", wrapper.GetRegisteredVault)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", wrapper.UpdateRegisteredVault)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vault-settings", wrapper.GetKeyVaultSettings)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vault-settings", wrapper.UpdateKeyVaultSettings)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/unregistered-vaults", wrapper.ListUnregisteredVaults)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", wrapper.ListTeamKeyVaults)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test", wrapper.TestRegisteredVault)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations", wrapper.ListAppRegistrations)
@@ -14668,6 +14885,191 @@ func (response RevokeInvitation409JSONResponse) VisitRevokeInvitationResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetKeyVaultSettingsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type GetKeyVaultSettingsResponseObject interface {
+	VisitGetKeyVaultSettingsResponse(w http.ResponseWriter) error
+}
+
+type GetKeyVaultSettings200JSONResponse KeyVaultSettings
+
+func (response GetKeyVaultSettings200JSONResponse) VisitGetKeyVaultSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetKeyVaultSettings400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetKeyVaultSettings400JSONResponse) VisitGetKeyVaultSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetKeyVaultSettings401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetKeyVaultSettings401JSONResponse) VisitGetKeyVaultSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetKeyVaultSettings403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetKeyVaultSettings403JSONResponse) VisitGetKeyVaultSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetKeyVaultSettings404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetKeyVaultSettings404JSONResponse) VisitGetKeyVaultSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateKeyVaultSettingsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *UpdateKeyVaultSettingsJSONRequestBody
+}
+
+type UpdateKeyVaultSettingsResponseObject interface {
+	VisitUpdateKeyVaultSettingsResponse(w http.ResponseWriter) error
+}
+
+type UpdateKeyVaultSettings200JSONResponse KeyVaultSettings
+
+func (response UpdateKeyVaultSettings200JSONResponse) VisitUpdateKeyVaultSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateKeyVaultSettings400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateKeyVaultSettings400JSONResponse) VisitUpdateKeyVaultSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateKeyVaultSettings401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UpdateKeyVaultSettings401JSONResponse) VisitUpdateKeyVaultSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateKeyVaultSettings403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response UpdateKeyVaultSettings403JSONResponse) VisitUpdateKeyVaultSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateKeyVaultSettings404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateKeyVaultSettings404JSONResponse) VisitUpdateKeyVaultSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateKeyVaultSettings409JSONResponse struct{ ConflictJSONResponse }
+
+func (response UpdateKeyVaultSettings409JSONResponse) VisitUpdateKeyVaultSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateKeyVaultSettings413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response UpdateKeyVaultSettings413JSONResponse) VisitUpdateKeyVaultSettingsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -20049,6 +20451,84 @@ func (response SetOrganizationTimeZone413JSONResponse) VisitSetOrganizationTimeZ
 	return err
 }
 
+type ListUnregisteredVaultsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type ListUnregisteredVaultsResponseObject interface {
+	VisitListUnregisteredVaultsResponse(w http.ResponseWriter) error
+}
+
+type ListUnregisteredVaults200JSONResponse UnregisteredVaultList
+
+func (response ListUnregisteredVaults200JSONResponse) VisitListUnregisteredVaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListUnregisteredVaults400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListUnregisteredVaults400JSONResponse) VisitListUnregisteredVaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListUnregisteredVaults401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListUnregisteredVaults401JSONResponse) VisitListUnregisteredVaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListUnregisteredVaults403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListUnregisteredVaults403JSONResponse) VisitListUnregisteredVaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListUnregisteredVaults404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListUnregisteredVaults404JSONResponse) VisitListUnregisteredVaultsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListPlatformAuditRequestObject struct {
 	Params ListPlatformAuditParams
 }
@@ -20681,6 +21161,12 @@ type StrictServerInterface interface {
 	// RevokeInvitation Revoke an Invitation
 	// (POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke)
 	RevokeInvitation(ctx context.Context, request RevokeInvitationRequestObject) (RevokeInvitationResponseObject, error)
+	// GetKeyVaultSettings Read the Organization's setting for unregistered vaults
+	// (GET /api/v1/orgs/{orgSlug}/key-vault-settings)
+	GetKeyVaultSettings(ctx context.Context, request GetKeyVaultSettingsRequestObject) (GetKeyVaultSettingsResponseObject, error)
+	// UpdateKeyVaultSettings Change the Organization's setting for unregistered vaults
+	// (PATCH /api/v1/orgs/{orgSlug}/key-vault-settings)
+	UpdateKeyVaultSettings(ctx context.Context, request UpdateKeyVaultSettingsRequestObject) (UpdateKeyVaultSettingsResponseObject, error)
 	// ListRegisteredVaults List the Organization's Registered vaults
 	// (GET /api/v1/orgs/{orgSlug}/key-vaults)
 	ListRegisteredVaults(ctx context.Context, request ListRegisteredVaultsRequestObject) (ListRegisteredVaultsResponseObject, error)
@@ -20858,6 +21344,9 @@ type StrictServerInterface interface {
 	// SetOrganizationTimeZone Change the Organization's time zone
 	// (PUT /api/v1/orgs/{orgSlug}/time-zone)
 	SetOrganizationTimeZone(ctx context.Context, request SetOrganizationTimeZoneRequestObject) (SetOrganizationTimeZoneResponseObject, error)
+	// ListUnregisteredVaults List the unregistered vaults in use
+	// (GET /api/v1/orgs/{orgSlug}/unregistered-vaults)
+	ListUnregisteredVaults(ctx context.Context, request ListUnregisteredVaultsRequestObject) (ListUnregisteredVaultsResponseObject, error)
 	// ListPlatformAudit Read the platform audit log
 	// (GET /api/v1/platform/audit)
 	ListPlatformAudit(ctx context.Context, request ListPlatformAuditRequestObject) (ListPlatformAuditResponseObject, error)
@@ -22422,6 +22911,65 @@ func (sh *strictHandler) RevokeInvitation(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RevokeInvitationResponseObject); ok {
 		if err := validResponse.VisitRevokeInvitationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetKeyVaultSettings operation middleware
+func (sh *strictHandler) GetKeyVaultSettings(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request GetKeyVaultSettingsRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetKeyVaultSettings(ctx, request.(GetKeyVaultSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetKeyVaultSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetKeyVaultSettingsResponseObject); ok {
+		if err := validResponse.VisitGetKeyVaultSettingsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateKeyVaultSettings operation middleware
+func (sh *strictHandler) UpdateKeyVaultSettings(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request UpdateKeyVaultSettingsRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body UpdateKeyVaultSettingsJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateKeyVaultSettings(ctx, request.(UpdateKeyVaultSettingsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateKeyVaultSettings")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateKeyVaultSettingsResponseObject); ok {
+		if err := validResponse.VisitUpdateKeyVaultSettingsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -24204,6 +24752,32 @@ func (sh *strictHandler) SetOrganizationTimeZone(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetOrganizationTimeZoneResponseObject); ok {
 		if err := validResponse.VisitSetOrganizationTimeZoneResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListUnregisteredVaults operation middleware
+func (sh *strictHandler) ListUnregisteredVaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request ListUnregisteredVaultsRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListUnregisteredVaults(ctx, request.(ListUnregisteredVaultsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListUnregisteredVaults")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListUnregisteredVaultsResponseObject); ok {
+		if err := validResponse.VisitListUnregisteredVaultsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

@@ -756,15 +756,16 @@ function RemoveDialog({ orgSlug, tenant }: { orgSlug: string; tenant: EntraTenan
 }
 
 /**
- * Why an Entra tenant couldn't be removed. Registered vaults that use its
- * Entra connection come first, so it links to them.
+ * Why an Entra tenant couldn't be removed. Whatever reaches a vault with its
+ * Entra connection comes first, so it links to the Key Vaults page, which
+ * has the setting and the vaults.
  */
 function RemoveError({ orgSlug, error }: { orgSlug: string; error: Error | null }) {
   if (!(error instanceof ApiError) || error.code !== "connection_in_use") {
     return <ErrorAlert error={error} />;
   }
   return (
-    <Callout tone="danger" title="Registered vaults use its Entra connection">
+    <Callout tone="danger" title="Lookout reaches vaults with its Entra connection">
       <p>{error.message}</p>
       <p className="mt-1.5">
         <Link to="/o/$orgSlug/key-vaults" params={{ orgSlug }} className={linkStyles}>

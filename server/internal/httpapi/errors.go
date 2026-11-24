@@ -57,7 +57,7 @@ func failure(err error, notFound string) (apiError, error) {
 			message: "Entra wouldn't issue a token for this connection in this Entra tenant, so Lookout can't confirm it belongs there. " + rejected.Problem.Advice()}, nil
 	}
 	if inUse, ok := errors.AsType[*entra.ConnectionInUseError](err); ok {
-		return apiError{status: http.StatusConflict, code: "connection_in_use", message: connectionInUseMessage(inUse.Vaults)}, nil
+		return apiError{status: http.StatusConflict, code: "connection_in_use", message: connectionInUseMessage(inUse)}, nil
 	}
 	if limited, ok := errors.AsType[*entra.RateLimitedError](err); ok {
 		wait := int(limited.RetryAfter.Seconds()) + 1
@@ -143,17 +143,40 @@ func failure(err error, notFound string) (apiError, error) {
 }
 
 // connectionInUseMessage refuses to remove an Entra tenant whose Entra
-// connection these Registered vaults use.
-func connectionInUseMessage(vaults []string) string {
-	const next = "Give each another connection, or remove it, under Administration › Key Vaults. Then remove the Entra tenant."
-	switch len(vaults) {
+// connection Lookout reaches vaults with, saying each way and what to do
+// about it.
+func connectionInUseMessage(e *entra.ConnectionInUseError) string {
+	const under = " under Administration › Key Vaults."
+	var out []string
+	switch len(e.Vaults) {
 	case 0:
-		return "Registered vaults use this Entra tenant's Entra connection. " + next
 	case 1:
-		return "The Registered vault " + vaults[0] + " uses this Entra tenant's Entra connection. " +
-			"Give it another connection, or remove it, under Administration › Key Vaults. Then remove the Entra tenant."
+		out = append(out, "The Registered vault "+e.Vaults[0]+" uses this Entra tenant's Entra connection. Give it another connection, or remove it,"+under)
+	default:
+		out = append(out, "Registered vaults use this Entra tenant's Entra connection: "+strings.Join(e.Vaults, ", ")+". Give each another connection, or remove it,"+under)
 	}
-	return "Registered vaults use this Entra tenant's Entra connection: " + strings.Join(vaults, ", ") + ". " + next
+	if e.Setting {
+		out = append(out, "The setting for unregistered vaults names this Entra tenant's Entra connection. Choose another connection for it"+under)
+	}
+	if len(e.Bindings) > 0 {
+		var total int64
+		teams := make([]string, len(e.Bindings))
+		for i, t := range e.Bindings {
+			total += t.Bindings
+			teams[i] = fmt.Sprintf("%s %d", t.TeamName, t.Bindings)
+		}
+		if total == 1 {
+			out = append(out, fmt.Sprintf("1 Rotation binding on an app registration in another Entra tenant, the %s Team's, reaches an unregistered vault with this Entra tenant's Entra connection. "+
+				"Move it to a Registered vault with another connection, or release its app registration, which deletes it.", e.Bindings[0].TeamName))
+		} else {
+			out = append(out, fmt.Sprintf("%d Rotation bindings on app registrations in other Entra tenants reach unregistered vaults with this Entra tenant's Entra connection: %s. "+
+				"Move each to a Registered vault with another connection, or release its app registration, which deletes it.", total, strings.Join(teams, ", ")))
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, "Lookout now reaches a vault with this Entra tenant's Entra connection. Reload the page and see which"+under)
+	}
+	return strings.Join(append(out, "Then remove the Entra tenant."), " ")
 }
 
 // claimedConnectionApp refuses a connection whose client ID is that of an

@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Plus, Vault } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import type { RegisteredVault } from "../../api/client";
 import {
@@ -34,13 +34,15 @@ import {
 import { sharingRequest, vaultHost, type SharingDraft } from "../../keyVaults";
 import { plural } from "../../labels";
 import { AdminsOnly } from "./MembersPage";
+import { UnregisteredVaults } from "./UnregisteredVaults";
 import { useOrgSlug } from "./useOrgSlug";
 
 const head: Column[] = ["Vault", "Connection", "Shared with", { label: "Bindings", kind: "num" }];
 
 /**
  * The Organization's Registered vaults, for Organization admins: who each is
- * shared with, and which connection Lookout reaches it with. Anyone else is
+ * shared with, and which connection Lookout reaches it with. Below them, the
+ * unregistered ones in use, and whether more are allowed. Anyone else is
  * told so, and the page asks the API for nothing it would refuse.
  */
 export function KeyVaultsPage() {
@@ -48,6 +50,17 @@ export function KeyVaultsPage() {
   const org = useQuery(orgQuery(orgSlug));
   const isAdmin = org.data?.role === "admin";
   const vaults = useQuery({ ...registeredVaultsQuery(orgSlug), enabled: isAdmin });
+  // The Register dialog: whether it's open, the unregistered vault's URI it
+  // starts with, if any, and a key, so it starts afresh each time it opens.
+  const [dialog, setDialog] = useState({ open: false, startUri: "", key: 0 });
+  // Where focus goes when it closes: what opened it, or, if registering the
+  // vault replaced that, the list it was in.
+  const opener = useRef<HTMLElement | null>(null);
+  const unregistered = useRef<HTMLHeadingElement>(null);
+  const register = (vaultUri: string, from: HTMLElement) => {
+    opener.current = from;
+    setDialog((d) => ({ open: true, startUri: vaultUri, key: d.key + 1 }));
+  };
 
   if (org.data && !isAdmin) return <KeyVaultsAdminsOnly />;
   return (
@@ -55,7 +68,20 @@ export function KeyVaultsPage() {
       <PageHeader
         title="Key Vaults"
         description="The Key Vaults that Rotation bindings write to. Register a vault once, choose the connection Lookout reaches it with, and share it with the Teams that may bind to it."
-        actions={isAdmin ? <RegisterDialog orgSlug={orgSlug} /> : undefined}
+        actions={
+          isAdmin ? (
+            <Button
+              variant="primary"
+              icon={Plus}
+              aria-haspopup="dialog"
+              onClick={(e) => {
+                register("", e.currentTarget);
+              }}
+            >
+              Register a vault
+            </Button>
+          ) : undefined
+        }
       />
       {!org.data && !org.isError && <Loading />}
       {isAdmin && vaults.isPending && (
@@ -75,6 +101,24 @@ export function KeyVaultsPage() {
       )}
       {vaults.data && vaults.data.length > 0 && (
         <VaultTable orgSlug={orgSlug} vaults={vaults.data} />
+      )}
+      {isAdmin && (
+        <>
+          <UnregisteredVaults orgSlug={orgSlug} heading={unregistered} onRegister={register} />
+          <RegisterDialog
+            key={dialog.key}
+            orgSlug={orgSlug}
+            open={dialog.open}
+            onOpenChange={(open) => {
+              setDialog((d) => ({ ...d, open }));
+            }}
+            startUri={dialog.startUri}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              (opener.current?.isConnected ? opener.current : unregistered.current)?.focus();
+            }}
+          />
+        </>
       )}
     </main>
   );
@@ -179,12 +223,23 @@ const noRegistration: Registration = {
   sharing: { allTeams: false, teams: [] },
 };
 
-/** The page's primary action, and the dialog it opens. */
-function RegisterDialog({ orgSlug }: { orgSlug: string }) {
+/** Registers a vault: any, or the unregistered one at startUri. */
+function RegisterDialog({
+  orgSlug,
+  open,
+  onOpenChange,
+  startUri,
+  onCloseAutoFocus,
+}: {
+  orgSlug: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  startUri: string;
+  onCloseAutoFocus: (event: Event) => void;
+}) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState(noRegistration);
+  const [draft, setDraft] = useState({ ...noRegistration, vaultUri: startUri });
   const tenants = useQuery({ ...entraTenantsQuery(orgSlug), enabled: open });
   const set = (change: Partial<Registration>) => {
     setDraft((d) => ({ ...d, ...change }));
@@ -199,26 +254,15 @@ function RegisterDialog({ orgSlug }: { orgSlug: string }) {
       }),
     onSuccess: async (v) => {
       await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
-      setOpen(false);
+      onOpenChange(false);
       toast.show({ title: `Registered ${v.name}`, tone: "success" });
     },
   });
   return (
     <Dialog
       open={open}
-      onOpenChange={(o) => {
-        // Each time it opens, it starts empty.
-        if (o) {
-          setDraft(noRegistration);
-          register.reset();
-        }
-        setOpen(o);
-      }}
-      trigger={
-        <Button variant="primary" icon={Plus}>
-          Register a vault
-        </Button>
-      }
+      onOpenChange={onOpenChange}
+      onCloseAutoFocus={onCloseAutoFocus}
       title="Register a vault"
       description="Lookout checks it can reach the vault with the connection before it saves. Nothing is written."
       form={{
