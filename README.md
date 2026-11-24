@@ -374,8 +374,10 @@ limited to `https://<name>.vault.azure.net/`, plus
 
 The vault is a **Registered vault** shared with the Team, which an
 Organization admin registers with the connection Lookout reaches it with, or
-an unregistered one, by its URI, reached with the Entra connection of the
-app registration's own Entra tenant
+an unregistered one, by its URI, where the Organization allows those,
+reached with the Entra connection of the app registration's own Entra
+tenant or one an Organization admin chose. A new Organization allows only
+Registered vaults
 ([ADR-0013](docs/adr/0013-vault-credential-from-registered-vault.md)).
 [`docs/setup/key-vault.md`](docs/setup/key-vault.md) explains the role and
 network access Lookout needs on each vault, and how to register one.

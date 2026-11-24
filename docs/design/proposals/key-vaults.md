@@ -135,11 +135,11 @@ Platform operators get nothing new.
 **With this design.**
 
 - The connection is never a choice a Team owner makes. A raw URI means the connection the Organization's setting names.
-- **A URI whose host is registered always resolves to that Registered vault.** So once an admin registers a sensitive vault and shares it with one Team, no other Team can newly bind to it by typing its URI. The refusal names no vault, connection or Team: "*{Team} can't bind to this vault. Ask an Organization admin.*" While unregistered vaults are allowed, a Team owner who types a host can still infer it's registered, because an unregistered one goes on to the pre-check. That is accepted: the host is one they already knew.
+- **A URI whose host is registered always resolves to that Registered vault.** So once an admin registers a sensitive vault and shares it with one Team, no other Team can newly bind to it by typing its URI. The refusal names no vault, connection or Team: "*{Team} can't bind to this vault. Ask an Organization admin.*" With `registered_only`, a typed URI that isn't a Registered vault's shared with the Team is refused with `unregistered_vaults_not_allowed`, the same whether or not it's registered. While unregistered vaults are allowed, a Team owner who types a host can still infer it's registered, because an unregistered one goes on to the pre-check. That is accepted: the host is one they already knew.
 - The Organization setting **Unregistered vaults**: `allowed` or `registered_only`. With `registered_only`, every new binding and every move goes to a Registered vault shared with the Team. Existing unregistered bindings keep rotating and are listed for the admin (mock tab 1). New Organizations start `registered_only`.
 - The setting's **connection for unregistered vaults**: the app registration's own tenant's Entra connection (the default), or one connection, an Entra connection from slice 4 and a Key Vault connection from slice 5. It's recorded on each binding when it's created, or its vault or secret name is changed, so neither changing the setting nor turning it off changes an existing binding. *Rejected*: reading the setting at each rotation. One click would then change the credential of every unregistered binding, and break those whose vaults the new connection has no role on.
 - Choosing one connection lets every Team owner write to any unregistered host that connection can write, whichever tenant the app registration is in. The setting says so when it's chosen. An admin who wants less registers the vaults.
-- A connection named by the setting, or recorded on a binding, can't be removed.
+- A connection named by the setting, or recorded on a binding, can't be removed. As built: the bindings of the Entra tenant's own app registrations don't count, as they're removed with it; and the settings dialog still shows the connection while it has no effect, if the setting names one, so it can be let go.
 - Options I rejected: a per-connection list of allowed hosts (that is a Registered vault by another name), and a connection chosen per binding, by anyone (an admin registers the vault instead, and it's then visible and audited).
 
 **Still open inside a shared vault**: a Team it's shared with can overwrite an untagged secret after confirming. A per-vault "never overwrite a secret Lookout didn't write" switch would close it. Cheap, but not needed for B2C; left out of v1.
@@ -151,6 +151,7 @@ Platform operators get nothing new.
 - Migration adds `rotation_bindings.registered_vault_id`, NULL for every existing row. NULL means: `vault_uri` with the Entra connection of the app registration's own tenant, which is exactly `rotate.go:299` today. **No existing binding changes credential, host, state or schedule.**
 - Nothing ever attaches a binding to a Registered vault implicitly, including registering a host that existing bindings already use. Those bindings stay unregistered until someone edits them; the vault's page shows them (mock tab 5).
 - `organizations.unregistered_vaults` is backfilled `allowed`, with the app registration's own tenant's connection (slice 4).
+- As built in slice 4: a binding records nothing (NULL) when the setting names its app registration's own Entra tenant. That means the same, and recording it would refuse the removal of that Entra tenant, which removes the binding.
 - The Entra connection stays a selectable connection for a Registered vault, chosen by an admin per vault. It is not shared with anyone.
 - The app registration default's `vault_uri` (`00015_rotation_bindings.sql`, `app_registration_rotation_defaults`) keeps pre-filling; if it matches a Registered vault shared with the Team, the picker selects that vault.
 - With no Registered vault shared and unregistered vaults allowed, the binding dialog is today's dialog, one Vault URI field. Deployments that don't adopt the feature see no change.
@@ -243,6 +244,7 @@ The three-column foreign key means a binding's `vault_uri` can never disagree wi
 ALTER TABLE organizations
     ADD COLUMN unregistered_vaults text NOT NULL DEFAULT 'allowed'
         CHECK (unregistered_vaults IN ('allowed', 'registered_only')),
+    ADD COLUMN unregistered_vaults_version integer NOT NULL DEFAULT 1,
     ADD COLUMN unregistered_vault_entra_tenant_id uuid,   -- NULL: the app registration's own tenant's
     ADD FOREIGN KEY (unregistered_vault_entra_tenant_id, id)
         REFERENCES entra_tenants (tenant_id, organization_id) ON DELETE NO ACTION;
@@ -293,14 +295,15 @@ type Resolved struct { Credentials azure.Credentials; RegisteredVault string /* 
 | Method and path under `/api/v1/orgs/{orgSlug}` | Who |
 |---|---|
 | `GET, POST /key-vaults` | admin |
-| `GET /teams/{teamId}/key-vaults` | that Team's members and Organization admins: `{id, name, vaultUri, allTeams}` of vaults shared with that Team. A route of its own rather than `GET /key-vaults?teamId=`, as that response names connections |
+| `GET /teams/{teamId}/key-vaults` | that Team's members and Organization admins: `{id, name, vaultUri, allTeams}` of vaults shared with that Team, and `unregisteredVaultsAllowed`. A route of its own rather than `GET /key-vaults?teamId=`, as that response names connections |
 | `GET, PATCH, DELETE /key-vaults/{vaultId}` | admin; GET includes counts per Team and up to 200 of the bindings at its URI, unregistered ones first |
 | `POST /key-vaults/{vaultId}/test` | admin, rate-limited |
 | `GET, POST /key-vault-connections`, `GET, PATCH, DELETE /key-vault-connections/{id}`, `POST …/test`, `PUT …/self-rotation` | admin (slices 5, 6) |
-| `GET, PATCH /key-vault-settings` `{unregisteredVaults, unregisteredVaultConnection}` | admin |
+| `GET, PATCH /key-vault-settings` `{unregisteredVaults, unregisteredVaultConnection, version}`; GET adds `unregisteredBindingCount` | admin |
+| `GET /unregistered-vaults`: up to 200 vault URIs that unregistered bindings use, most used first, with the totals. Not under `/key-vaults`, where `{vaultId}` would answer its other methods | admin |
 | Binding create and update (`openapi.yaml:3343`, `:3440`) | body takes `registeredVaultId` **or** `vaultUri`; response adds `registeredVault: {id, name} \| null` |
 
-New errors: `vault_not_available` (403: not shared, unknown, or a registered host typed as a URI: one code, one message), `invalid_vault` (400: both or neither of `registeredVaultId` and `vaultUri`), `binding_changed` (409, for a vault registered, or a typed one's registration removed, while it was checked, as for a binding moved meanwhile), `unregistered_vaults_not_allowed`, `key_vault_registered`, `key_vault_name_taken`, `key_vault_changed` (its `version`, which counts the changes to its name, connection and sharing and which every change sends back, isn't the one the admin saw, or the connection changed while it was checked), `key_vault_in_use`, `connection_in_use`. To a non-admin, `/key-vaults/{vaultId}` answers 403 whatever the ID.
+New errors: `vault_not_available` (403: not shared, unknown, or a registered host typed as a URI: one code, one message), `invalid_vault` (400: both or neither of `registeredVaultId` and `vaultUri`), `binding_changed` (409, for a vault registered, or a typed one's registration removed, while it was checked, as for a binding moved meanwhile), `unregistered_vaults_not_allowed`, `key_vault_registered`, `key_vault_name_taken`, `key_vault_changed` (its `version`, which counts the changes to its name, connection and sharing and which every change sends back, isn't the one the admin saw, or the connection changed while it was checked), `settings_changed` (409, the setting's `version`, as the Allowed domains'), `key_vault_in_use`, `connection_in_use`. To a non-admin, `/key-vaults/{vaultId}` answers 403 whatever the ID.
 
 ### 9.4 Plug-in points for a Key Vault connection (slices 5, 6)
 
