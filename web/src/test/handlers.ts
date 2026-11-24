@@ -470,8 +470,19 @@ export const handlers = {
     onRequest?: (r: Request, p: Record<string, string>) => void,
   ) => json("patch", "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", 200, body, onRequest),
 
-  updateRegisteredVaultFails: (status: 409 | 502, code: string, message: string) =>
-    json("patch", "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", status, { code, message }),
+  updateRegisteredVaultFails: (
+    status: 409 | 502,
+    code: string,
+    message: string,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "patch",
+      "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}",
+      status,
+      { code, message },
+      onRequest,
+    ),
 
   removeRegisteredVault: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
     noContent("delete", "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", onRequest),

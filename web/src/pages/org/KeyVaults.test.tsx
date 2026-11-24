@@ -61,6 +61,7 @@ const ref = (t: Team) => ({ id: t.id, name: t.name });
 
 const vault = (overrides: Partial<RegisteredVault> = {}): RegisteredVault => ({
   id: id(1),
+  version: 3,
   name: "Payments production",
   vaultUri: "https://kv-contoso-pay.vault.azure.net/",
   connection: {
@@ -493,7 +494,7 @@ describe("A Registered vault", () => {
     await userEvent.type(within(form).getByLabelText("Name"), "Payments");
     await userEvent.click(within(form).getByRole("button", { name: "Save" }));
     await waitFor(() => {
-      expect(sent).toEqual([{ name: "Payments" }]);
+      expect(sent).toEqual([{ version: 3, name: "Payments" }]);
     });
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -504,11 +505,30 @@ describe("A Registered vault", () => {
     await userEvent.click(within(again).getByRole("button", { name: "Remove Platform" }));
     await userEvent.click(within(again).getByRole("button", { name: "Save" }));
     await waitFor(() => {
-      expect(sent[1]).toEqual({ sharing: { allTeams: false, teamIds: [payments.id] } });
+      expect(sent[1]).toEqual({
+        version: 3,
+        sharing: { allTeams: false, teamIds: [payments.id] },
+      });
     });
   });
 
-  it("saves only what was edited, whatever another admin changes meanwhile", async () => {
+  // The vault as another admin left it, since the page loaded.
+  const changed = () =>
+    vault({
+      version: 4,
+      name: "Payments live",
+      connection: {
+        kind: "entra",
+        entraTenantId: b2c.tenantId,
+        displayName: b2c.displayName,
+        clientId: b2c.connection.clientId,
+      },
+      sharing: { allTeams: true, teams: [] },
+    });
+  const conflict =
+    "Another Organization admin changed this vault since you opened it. Reload it, check it, and make your change again.";
+
+  it("sends what was edited, and the version it was edited from, after a refetch", async () => {
     asAdmin();
     const { sent, record } = bodies();
     server.use(handlers.registeredVault(detail()), handlers.updateRegisteredVault(vault(), record));
@@ -517,59 +537,101 @@ describe("A Registered vault", () => {
     const form = screen.getByRole("form", { name: "Edit Payments production" });
     await within(form).findByRole("option", { name: "Contoso B2C" });
 
-    // Another admin renames it, gives it another connection and shares it.
-    server.use(
-      handlers.registeredVault(
-        detail({
-          vault: vault({
-            name: "Payments live",
-            connection: {
-              kind: "entra",
-              entraTenantId: b2c.tenantId,
-              displayName: b2c.displayName,
-              clientId: b2c.connection.clientId,
-            },
-            sharing: { allTeams: true, teams: [] },
-          }),
-        }),
-      ),
-    );
+    server.use(handlers.registeredVault(detail({ vault: changed() })));
     await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "key-vaults"] });
     expect(
       await screen.findByRole("heading", { level: 1, name: "Payments live", hidden: true }),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText("This changes how Lookout reaches the vault"),
+      within(form).queryByText("This changes how Lookout reaches the vault"),
     ).not.toBeInTheDocument();
-    const open = screen.getByRole("form");
-    await userEvent.click(within(open).getByRole("button", { name: "Remove Platform" }));
-    await userEvent.click(within(open).getByRole("button", { name: "Save" }));
+    await userEvent.type(within(form).getByLabelText("Name"), " EU");
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
     await waitFor(() => {
-      expect(sent).toEqual([{ sharing: { allTeams: false, teamIds: [payments.id] } }]);
+      expect(sent).toEqual([{ version: 3, name: "Payments production EU" }]);
     });
   });
 
-  it("changes only the connection that was shown", async () => {
+  it("refuses sharing edited from an old version, and reopens on the new one", async () => {
     asAdmin();
     const { sent, record } = bodies();
-    const message = "Someone changed this vault's connection. Reload, check it, and try again.";
     server.use(
       handlers.registeredVault(detail()),
-      handlers.updateRegisteredVaultFails(409, "key_vault_changed", message),
+      handlers.updateRegisteredVaultFails(409, "key_vault_changed", conflict, record),
     );
+    renderApp(path);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const form = screen.getByRole("form", { name: "Edit Payments production" });
+    await userEvent.click(within(form).getByRole("button", { name: "Remove Platform" }));
+    // Another admin shares it with All Teams first.
+    server.use(handlers.registeredVault(detail({ vault: changed() })));
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent(conflict);
+    // The dialog stays open as it was, while the page behind it catches up.
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Payments live", hidden: true }),
+    ).toBeInTheDocument();
+    expect(within(form).getByRole("radio", { name: "Selected Teams" })).toBeChecked();
+    expect(within(form).queryByRole("button", { name: "Remove Platform" })).not.toBeInTheDocument();
+    // Saving again is refused again: it's still from the old version.
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(2);
+    });
+    expect(sent[1]).toEqual({
+      version: 3,
+      sharing: { allTeams: false, teamIds: [payments.id] },
+    });
+
+    await userEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const again = screen.getByRole("form", { name: "Edit Payments live" });
+    expect(within(again).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(again).getByRole("radio", { name: "All Teams" })).toBeChecked();
+    server.use(handlers.updateRegisteredVault(changed(), record));
+    await userEvent.type(within(again).getByLabelText("Name"), " EU");
+    await userEvent.click(within(again).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent[2]).toEqual({ version: 4, name: "Payments live EU" });
+    });
+  });
+
+  it("edits from the saved vault the next time it opens", async () => {
+    asAdmin();
+    const { sent, record } = bodies();
+    const saved = vault({ version: 4, name: "Payments" });
+    server.use(handlers.registeredVault(detail()), handlers.updateRegisteredVault(saved, record));
+    renderApp(path);
+    for (const [name, version] of [
+      ["Payments production", 3],
+      ["Payments", 4],
+    ] as const) {
+      await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+      const form = screen.getByRole("form", { name: `Edit ${name}` });
+      server.use(handlers.registeredVault(detail({ vault: saved })));
+      await userEvent.type(within(form).getByLabelText("Name"), "!");
+      await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+      await waitFor(() => {
+        expect(sent.at(-1)).toEqual({ version, name: `${name}!` });
+      });
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      });
+    }
+  });
+
+  it("sends the version with a new connection", async () => {
+    asAdmin();
+    const { sent, record } = bodies();
+    server.use(handlers.registeredVault(detail()), handlers.updateRegisteredVault(vault(), record));
     renderApp(path);
     await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const form = screen.getByRole("form", { name: "Edit Payments production" });
     await within(form).findByRole("option", { name: "Contoso B2C" });
     await userEvent.selectOptions(within(form).getByLabelText("Connection"), "Contoso B2C");
     await userEvent.click(within(form).getByRole("button", { name: "Test and save" }));
-    expect(await within(form).findByRole("alert")).toHaveTextContent(message);
-    server.use(handlers.updateRegisteredVault(vault(), record));
-    await userEvent.click(within(form).getByRole("button", { name: "Test and save" }));
     await waitFor(() => {
-      expect(sent).toEqual([
-        { entraTenantId: b2c.tenantId, expectedEntraTenantId: workforce.tenantId },
-      ]);
+      expect(sent).toEqual([{ version: 3, entraTenantId: b2c.tenantId }]);
     });
   });
 

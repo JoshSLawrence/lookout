@@ -110,6 +110,7 @@ function settle(sr: SelfRotationState | null | undefined, secret: ConnectionSecr
 function registeredVault(overrides: object) {
   return {
     id: "1a2b3c4d-0000-4000-8000-000000000001",
+    version: 0,
     name: "Payments production",
     vaultUri: "https://kv-contoso-pay-prod.vault.azure.net/",
     connection: {

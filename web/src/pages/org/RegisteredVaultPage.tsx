@@ -421,8 +421,9 @@ function EditDialog({
   const queryClient = useQueryClient();
   const toast = useToast();
   const [open, setOpen] = useState(false);
-  // The vault as it was when the dialog opened: what the draft started from,
-  // and what it's compared with, however the vault changes meanwhile.
+  // The vault as it was when the dialog opened: what the draft started from
+  // and is compared with, and the version a save is made from, however the
+  // vault changes meanwhile.
   const [base, setBase] = useState(vault);
   const [draft, setDraft] = useState(() => editOf(vault));
   const tenants = useQuery({ ...entraTenantsQuery(orgSlug), enabled: open });
@@ -432,21 +433,25 @@ function EditDialog({
   const newConnection = draft.entraTenantId !== base.connection.entraTenantId;
   const save = useMutation({
     mutationFn: () =>
-      // Only what changed, so saving doesn't undo what someone else did.
+      // What was edited, and the version it was edited from: if another admin
+      // has changed the vault since, the API refuses it.
       updateRegisteredVault(orgSlug, vault.id, {
+        version: base.version,
         ...(draft.name.trim() !== base.name ? { name: draft.name.trim() } : {}),
-        ...(newConnection
-          ? {
-              entraTenantId: draft.entraTenantId,
-              expectedEntraTenantId: base.connection.entraTenantId,
-            }
-          : {}),
+        ...(newConnection ? { entraTenantId: draft.entraTenantId } : {}),
         ...(sameSharing(draft.sharing, base) ? {} : { sharing: sharingRequest(draft.sharing) }),
       }),
     onSuccess: async (v) => {
       await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
       setOpen(false);
       toast.show({ title: `Saved ${v.name}`, tone: "success" });
+    },
+    onError: async (error) => {
+      // The dialog stays as it is, saying why; reopened, it starts from the
+      // vault as it is now.
+      if (error instanceof ApiError && error.code === "key_vault_changed") {
+        await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
+      }
     },
   });
 
