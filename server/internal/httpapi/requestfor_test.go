@@ -923,8 +923,12 @@ var requestBuilders = map[string]requestBuilder{
 		return tg.at(http.MethodPut, "/entra-tenants/"+tg.o.tenant.TenantID.String()+"/self-rotation", api.SetSelfRotationRequest{Enabled: true})
 	},
 
-	"GET /api/v1/orgs/{orgSlug}/key-vault-connections":  orgStatic(http.MethodGet, "/key-vault-connections", nil),
-	"POST /api/v1/orgs/{orgSlug}/key-vault-connections": orgStatic(http.MethodPost, "/key-vault-connections", func(o *matrixOrg) any { return o.keyVaultConnectionRequest() }),
+	"GET /api/v1/orgs/{orgSlug}/key-vault-connections": orgStatic(http.MethodGet, "/key-vault-connections", nil),
+	"POST /api/v1/orgs/{orgSlug}/key-vault-connections": func(tg target) opRequest {
+		r := tg.at(http.MethodPost, "/key-vault-connections", tg.o.keyVaultConnectionRequest())
+		r.unscoped = true // its IDs are Entra's, not the Organization's
+		return r
+	},
 	"GET /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}": func(tg target) opRequest {
 		return tg.at(http.MethodGet, keyVaultConnectionPathOf(tg.o.freshKeyVaultConnection()), nil)
 	},

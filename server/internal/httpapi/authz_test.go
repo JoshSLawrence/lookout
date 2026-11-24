@@ -39,8 +39,9 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	// An Entra tenant to name in requests, so they're valid.
 	own.tenantID, own.tenantName = contosoSeed.TenantID, "Contoso"
 	own.connectionClientID, own.connectionSecret = contosoSeed.ClientID, contosoSeed.ClientSecret
-	// And a Registered vault.
+	// And a Registered vault, and a Key Vault connection.
 	own.vaultID, own.vaultName = uuid.New(), "Payments production"
+	own.keyVaultConnectionID, own.keyVaultConnectionName = uuid.New(), "Vault writer"
 
 	if !httpapi.OrgMemberRoutes["GET /api/v1/orgs/{orgSlug}/defaults"] {
 		t.Error("OrgMemberRoutes is missing GET /api/v1/orgs/{orgSlug}/defaults: Team owners need the Organization defaults")
