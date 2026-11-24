@@ -1337,3 +1337,43 @@ func TestKeyVaultSelfRotationUnderNewMasterKey(t *testing.T) {
 		})
 	}
 }
+
+// TestKeyVaultConnectionRemovedAsItIsScheduled covers the scheduler creating a
+// Key Vault connection's self-rotation while the connection's being removed: it
+// leaves that one out, and creates the others'.
+func TestKeyVaultConnectionRemovedAsItIsScheduled(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	gone, stays := o.writer(o.contoso), h.addKeyVaultConnection(o.avery, "Other writer", o.contoso, uuid.New(), "other")
+	process := dbtest.OtherProcess(t, h.pool)
+	tx, err := process.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	// As removing it does.
+	for _, q := range []string{`SELECT id FROM organizations WHERE id = $1 FOR UPDATE`, `DELETE FROM key_vault_connections WHERE organization_id = $1 AND display_name = 'Vault writer'`} {
+		if _, err := tx.Exec(t.Context(), q, o.orgID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := selfrotation.Due(t.Context(), dbqOf(h))
+		done <- err
+	}()
+	o.waitForLock(process)
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Errorf("the scheduler failed: %v", err)
+	}
+	if n := h.count(`SELECT count(*) FROM connection_self_rotations WHERE key_vault_connection_id = $1`, gone.Id); n != 0 {
+		t.Error("it has a self-rotation")
+	}
+	if n := h.count(`SELECT count(*) FROM connection_self_rotations WHERE key_vault_connection_id = $1 OR connection <> 'key_vault'`, stays.Id); n != 4 {
+		t.Errorf("%d self-rotations, want the other Key Vault connection's and the 3 other connections'", n)
+	}
+}
