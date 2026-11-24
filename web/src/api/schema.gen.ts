@@ -1434,7 +1434,8 @@ export interface paths {
          *     this Organization already has answers 409 `entra_tenant_registered`;
          *     one that can't be registered for any other reason answers 409
          *     `entra_tenant_unavailable`, which never says whether another
-         *     Organization has it.
+         *     Organization has it. A client ID that's one of the Organization's
+         *     Key Vault connections' answers 409 `client_id_in_use`.
          */
         post: operations["registerEntraTenant"];
         delete?: never;
@@ -1559,8 +1560,10 @@ export interface paths {
         /**
          * Register a vault
          * @description Organization admins only. Registers a Key Vault: a name, its vault URI,
-         *     the Entra tenant whose Entra connection Lookout reaches it with, and
-         *     the Teams it's shared with.
+         *     the connection Lookout reaches it with, an Entra tenant's Entra
+         *     connection or a Key Vault connection, and the Teams it's shared with.
+         *     A connection the Organization doesn't have answers 404
+         *     `connection_not_found`.
          *
          *     Lookout checks the vault with that connection before saving, writing
          *     nothing, and answers 502 if the check fails. It saves nothing then. The
@@ -1570,7 +1573,8 @@ export interface paths {
          *     changes: registering it again answers 409 `key_vault_registered`. A name
          *     another Registered vault has, ignoring case, answers 409
          *     `key_vault_name_taken`. If the Entra connection's client ID changed while
-         *     Lookout checked the vault, it answers 409 `key_vault_changed`: try again.
+         *     Lookout checked the vault, or the connection was removed, it answers 409
+         *     `key_vault_changed`: try again.
          *
          *     Registering a vault attaches no Rotation binding to it, even one that
          *     already writes to its vault URI.
@@ -1622,8 +1626,8 @@ export interface paths {
          *     Changing the connection needs a passing check of the vault with the new
          *     one first, and answers 502 if it fails, changing nothing. Its Rotation
          *     bindings then show the not yet verified warning until each next writes.
-         *     If the new connection's client ID changed meanwhile, it answers 409
-         *     `key_vault_changed` too: try again. If the deployment no longer allows
+         *     If the new connection's client ID changed meanwhile, or it was removed,
+         *     it answers 409 `key_vault_changed` too: try again. If the deployment no longer allows
          *     its vault URI, changing the connection answers 400
          *     `invalid_vault_uri`.
          *
@@ -1632,6 +1636,124 @@ export interface paths {
          *     `key_vault_name_taken`.
          */
         patch: operations["updateRegisteredVault"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/key-vault-connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the connections that may reach vaults
+         * @description Organization admins only. The Organization's Key Vault connections, by
+         *     display name, and, as each can reach vaults too, its Entra connections,
+         *     by their Entra tenants' display names: each with what uses it. Client
+         *     secrets are never returned.
+         */
+        get: operations["listKeyVaultConnections"];
+        put?: never;
+        /**
+         * Add a Key Vault connection
+         * @description Organization admins only. Adds a Key Vault connection: the client ID and
+         *     client secret of an app registration that Lookout uses only to reach
+         *     vaults. It needs no Microsoft Graph permission; its access is a role on
+         *     each vault. Lookout stores the client secret encrypted and never returns
+         *     it. Its tenant ID is that of the Entra tenant the vaults are in, which
+         *     needn't be registered to the Organization.
+         *
+         *     Entra must first give it a token for Key Vault, or it answers 400
+         *     `connection_failed` and saves nothing. Lookout calls neither Microsoft
+         *     Graph nor a vault, and needs no proof that the Organization controls the
+         *     Entra tenant: a Key Vault connection claims nothing, and another
+         *     Organization may add one for the same app registration.
+         *
+         *     409 says what stands in the way: `key_vault_connection_exists`, the
+         *     Organization has one with this tenant ID and client ID;
+         *     `key_vault_connection_name_taken`, or one with this display name,
+         *     ignoring case; `client_id_in_use`, the client ID is one of the
+         *     Organization's Entra connections', which can reach vaults itself, or its
+         *     Mail connection's, which stays separate; `app_registration_claimed`, a
+         *     Team in the Organization claims the app registration. While the
+         *     connection exists, no Team can claim it, or bind its client secrets.
+         */
+        post: operations["createKeyVaultConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a Key Vault connection
+         * @description Organization admins only. The Key Vault connection, with what uses it,
+         *     and never its client secret.
+         */
+        get: operations["getKeyVaultConnection"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove a Key Vault connection
+         * @description Organization admins only. Removes the Key Vault connection, and its
+         *     client secret, from Lookout. It changes nothing in Azure. To confirm,
+         *     `confirm` must be its display name, exactly; otherwise it answers 400.
+         *     While a Registered vault uses it, the setting for unregistered vaults
+         *     names it, or a Rotation binding on an unregistered vault recorded it, it
+         *     answers 409 `connection_in_use`, saying which.
+         */
+        delete: operations["removeKeyVaultConnection"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a Key Vault connection
+         * @description Organization admins only. Changes its display name, replaces its client
+         *     secret, or both; leave out what stays the same. Its tenant ID and client
+         *     ID never change: to use another app registration, add another Key Vault
+         *     connection and give the vaults that one.
+         *
+         *     Send the `version` the change was made from: if someone has changed the
+         *     connection since, it answers 409 `key_vault_connection_changed` and
+         *     changes nothing, so reload it and make the change again. Entra must
+         *     first give a new client secret a token for Key Vault, or it answers 400
+         *     `connection_failed`, changing nothing. A display name another Key Vault
+         *     connection has, ignoring case, answers 409
+         *     `key_vault_connection_name_taken`.
+         */
+        patch: operations["updateKeyVaultConnection"];
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a Key Vault connection
+         * @description Organization admins only. Gets a new token for Key Vault with the
+         *     connection, which is all that can be known without a vault: testing a
+         *     Registered vault checks its role there. It answers 200 whether or not
+         *     the connection works: `ok` says which, and `message` says what to do
+         *     about a problem. That includes a client secret Lookout can't decrypt,
+         *     the problem `client_secret_unreadable`. It stores nothing. It runs at
+         *     most once every 10 seconds per connection; sooner answers 429.
+         */
+        post: operations["testKeyVaultConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/orgs/{orgSlug}/key-vault-settings": {
@@ -1646,7 +1768,8 @@ export interface paths {
          * @description Organization admins only. Whether a Rotation binding may be created
          *     on an unregistered vault, or moved to one, and the connection Lookout
          *     then reaches it with: each app registration's own Entra tenant's
-         *     Entra connection, or one that an Organization admin chose.
+         *     Entra connection, or one that an Organization admin chose, an Entra
+         *     connection or a Key Vault connection.
          */
         get: operations["getKeyVaultSettings"];
         put?: never;
@@ -1668,7 +1791,7 @@ export interface paths {
          *     records nothing.
          *
          *     404 `connection_not_found`: the Organization has no such Entra
-         *     tenant.
+         *     tenant or Key Vault connection.
          */
         patch: operations["updateKeyVaultSettings"];
         trace?: never;
@@ -1799,8 +1922,8 @@ export interface paths {
          *
          *     Expired and expiring client secrets are unmanaged only: those no
          *     Rotation binding manages, that aren't superseded or orphaned, on
-         *     app registrations that still exist in Entra and aren't an Entra
-         *     connection's or the Mail connection's. A client secret has expired
+         *     app registrations that still exist in Entra and aren't a
+         *     connection's. A client secret has expired
          *     if its expiry is at or before now, and is expiring if it's after
          *     now and at most `expiringWithinDays` days on. The master list's
          *     `hasExpiredUnmanagedClientSecrets`, `unmanagedExpiringWithinDays`,
@@ -1987,11 +2110,11 @@ export interface paths {
          *     Account isn't an Entra owner, it answers 403 `not_entra_owner`:
          *     submit a claim request instead.
          *
-         *     Connection app registrations (`isEntraConnection` or
-         *     `isMailConnection`) can never be claimed, nor can one that's
-         *     already claimed or deleted in Entra: those answer 409. Claiming
-         *     decides the app registration's pending claim requests: the
-         *     claiming Team's own is cancelled and every other Team's denied.
+         *     Connection app registrations (`isEntraConnection`,
+         *     `isMailConnection` or `isKeyVaultConnection`) can never be claimed,
+         *     nor can one that's already claimed or deleted in Entra: those answer
+         *     409. Claiming decides the app registration's pending claim requests:
+         *     the claiming Team's own is cancelled and every other Team's denied.
          */
         post: operations["claimAppRegistration"];
         delete?: never;
@@ -2073,8 +2196,8 @@ export interface paths {
          *     can.
          *
          *     The app registration must be claimed, mustn't be a connection's
-         *     (`isEntraConnection` or `isMailConnection`), mustn't be deleted in
-         *     Entra, and its Entra tenant's write mode must let Lookout create
+         *     (`isEntraConnection`, `isMailConnection` or `isKeyVaultConnection`),
+         *     mustn't be deleted in Entra, and its Entra tenant's write mode must let Lookout create
          *     client secrets on it: Tenant-wide, or Owned-only with Lookout one of
          *     its Entra owners. Otherwise it answers 409 with a code saying which.
          *
@@ -2607,7 +2730,8 @@ export interface paths {
          *     master key before it's stored, and no response ever includes it.
          *     A Mail connection's app registration can never be claimed, so a
          *     client ID of an app registration a Team claims answers 409: release
-         *     it first.
+         *     it first. One of the Organization's Key Vault connections' answers 409
+         *     `client_id_in_use`, as the Mail connection stays separate.
          */
         put: operations["setMailConnection"];
         post?: never;
@@ -3818,7 +3942,7 @@ export interface components {
          */
         WriteMode: "tenant_wide" | "owned_only" | "read_only" | "insufficient" | null;
         /**
-         * @description Why an Entra connection doesn't work, or null if it does.
+         * @description Why a connection doesn't work, or null if it does.
          *     `client_secret_unreadable` means Lookout can't decrypt the stored
          *     client secret, so it didn't reach Entra at all; the message says
          *     what to do, as the connection's `clientSecretUnreadable` does.
@@ -3846,10 +3970,11 @@ export interface components {
          *     client secret was tampered with or corrupted, for example. (A wrong
          *     master key stops api and worker from starting instead.) The
          *     worker checks as it starts. Lookout clears this once the client
-         *     secret decrypts again, at a later start, sync or email, or once an
-         *     Organization admin enters a new one. Like the rest of an Entra
-         *     tenant, every member of the Organization sees it there; only
-         *     Organization admins see the Mail connection.
+         *     secret decrypts again, at a later start, sync, email, or use of a Key
+         *     Vault connection, or once an Organization admin enters a new one. Like
+         *     the rest of an Entra tenant, every member of the Organization sees it
+         *     there; only Organization admins see the Mail connection and Key Vault
+         *     connections.
          */
         ClientSecretUnreadable: {
             /**
@@ -4068,18 +4193,18 @@ export interface components {
         RegisteredVaultName: string;
         /**
          * @description The connection Lookout reaches the vault with: the Entra connection
-         *     of one of the Organization's Entra tenants. Only Organization admins
-         *     see it.
+         *     of one of the Organization's Entra tenants, or one of its Key Vault
+         *     connections. Only Organization admins see it.
          */
         RegisteredVaultConnection: {
-            /** @enum {string} */
-            kind: "entra";
+            kind: components["schemas"]["VaultConnectionKind"];
+            id: components["schemas"]["VaultConnectionId"];
             /**
              * Format: uuid
-             * @description The Entra tenant's ID.
+             * @description The ID of the Entra tenant it signs in to. A Key Vault connection's needn't be registered to the Organization.
              */
             entraTenantId: string;
-            /** @description The Entra tenant's display name. */
+            /** @description The Entra tenant's display name, or the Key Vault connection's. */
             displayName: string;
             /**
              * Format: uuid
@@ -4161,25 +4286,129 @@ export interface components {
          */
         UnregisteredVaults: "allowed" | "registered_only";
         /**
-         * @description What kind of connection it is. `entra` is the Entra connection of one of the Organization's Entra tenants.
+         * @description What kind of connection it is. `entra` is the Entra connection of one
+         *     of the Organization's Entra tenants, and `key_vault` one of its Key
+         *     Vault connections.
          * @enum {string}
          */
-        VaultConnectionKind: "entra";
+        VaultConnectionKind: "entra" | "key_vault";
+        /**
+         * Format: uuid
+         * @description Which of its kind it is: an Entra connection's Entra tenant's ID, or
+         *     Lookout's ID for a Key Vault connection.
+         */
+        VaultConnectionId: string;
+        /** @description One of the Organization's connections. */
         VaultConnectionRef: {
             kind: components["schemas"]["VaultConnectionKind"];
-            /**
-             * Format: uuid
-             * @description One of the Organization's Entra tenants.
-             */
-            entraTenantId: string;
+            id: components["schemas"]["VaultConnectionId"];
         };
         /** @description A connection that Lookout reaches vaults with. Only Organization admins see it. */
         VaultConnection: {
             kind: components["schemas"]["VaultConnectionKind"];
+            id: components["schemas"]["VaultConnectionId"];
+            /**
+             * Format: uuid
+             * @description The ID of the Entra tenant it signs in to. A Key Vault connection's needn't be registered to the Organization.
+             */
+            entraTenantId: string;
+            /** @description The Entra tenant's display name, or the Key Vault connection's. */
+            displayName: string;
+        };
+        /**
+         * @description What Lookout calls the Key Vault connection.
+         * @example Vault writer
+         */
+        KeyVaultConnectionDisplayName: string;
+        /** @description What Lookout reaches with a connection. */
+        VaultConnectionUses: {
+            /** @description The Registered vaults it reaches, by name. */
+            vaults: components["schemas"]["BindingRegisteredVault"][];
+            /** @description How many Rotation bindings are on those. */
+            vaultBindingCount: number;
+            /** @description Whether the setting for unregistered vaults names it. */
+            unregisteredVaults: boolean;
+            /** @description How many Rotation bindings on unregistered vaults it reaches. */
+            unregisteredBindingCount: number;
+        };
+        /**
+         * @description An app registration that Lookout uses only to reach vaults. Its client
+         *     secret is write-only. Only Organization admins see it.
+         */
+        KeyVaultConnection: {
+            /** Format: uuid */
+            id: string;
+            /** @description Counts the changes to its display name and client secret. A change sends it back, and is refused if it has changed since. */
+            version: number;
+            displayName: components["schemas"]["KeyVaultConnectionDisplayName"];
+            /**
+             * Format: uuid
+             * @description The ID of the Entra tenant it signs in to, which its vaults are in.
+             */
+            tenantId: string;
+            /** @description That Entra tenant's display name, if it's registered to the Organization. */
+            entraTenantName: string | null;
+            /**
+             * Format: uuid
+             * @description The client (application) ID of its app registration.
+             */
+            clientId: string;
+            /**
+             * Format: date-time
+             * @description When its client secret was last saved.
+             */
+            clientSecretSetAt: string;
+            /** @description Set while Lookout can't decrypt the stored client secret, so the connection doesn't work. */
+            clientSecretUnreadable: components["schemas"]["ClientSecretUnreadable"] | null;
+            uses: components["schemas"]["VaultConnectionUses"];
+            /** Format: date-time */
+            createdAt: string;
+        };
+        /** @description An Entra tenant's Entra connection, as what may reach vaults too. */
+        EntraVaultConnection: {
             /** Format: uuid */
             entraTenantId: string;
-            /** @description The Entra tenant's display name. */
-            displayName: string;
+            displayName: components["schemas"]["EntraTenantDisplayName"];
+            /**
+             * Format: uuid
+             * @description The client (application) ID of its app registration.
+             */
+            clientId: string;
+            writeMode: components["schemas"]["WriteMode"];
+            uses: components["schemas"]["VaultConnectionUses"];
+        };
+        KeyVaultConnectionList: {
+            /** @description The Key Vault connections, by display name. */
+            connections: components["schemas"]["KeyVaultConnection"][];
+            /** @description The Entra connections, by their Entra tenants' display names. */
+            entraConnections: components["schemas"]["EntraVaultConnection"][];
+        };
+        CreateKeyVaultConnectionRequest: {
+            displayName: components["schemas"]["KeyVaultConnectionDisplayName"];
+            /**
+             * Format: uuid
+             * @description The ID of the Entra tenant the vaults are in. It can't change later.
+             */
+            tenantId: string;
+            /**
+             * Format: uuid
+             * @description The client (application) ID of the app registration. It can't change later.
+             */
+            clientId: string;
+            clientSecret: components["schemas"]["ClientSecretValue"];
+        };
+        UpdateKeyVaultConnectionRequest: {
+            /** @description The `version` of the Key Vault connection the change was made from. */
+            version: number;
+            displayName?: components["schemas"]["KeyVaultConnectionDisplayName"];
+            clientSecret?: components["schemas"]["ClientSecretValue"];
+        };
+        KeyVaultConnectionTest: {
+            /** @description Whether Entra gave the connection a token for Key Vault. */
+            ok: boolean;
+            problem: components["schemas"]["ConnectionProblem"];
+            /** @description What the test found and, if something's wrong, what to do. */
+            message: string;
         };
         /** @description The Organization's setting for unregistered vaults, for Organization admins. */
         KeyVaultSettings: {
@@ -4268,22 +4497,14 @@ export interface components {
         RegisterKeyVaultRequest: {
             name: components["schemas"]["RegisteredVaultName"];
             vaultUri: components["schemas"]["VaultUri"];
-            /**
-             * Format: uuid
-             * @description The Entra tenant whose Entra connection Lookout reaches the vault with. It needn't be any app registration's.
-             */
-            entraTenantId: string;
+            connection: components["schemas"]["VaultConnectionRef"];
             sharing: components["schemas"]["SetRegisteredVaultSharing"];
         };
         UpdateRegisteredVaultRequest: {
             /** @description The `version` of the Registered vault the change was made from. */
             version: number;
             name?: components["schemas"]["RegisteredVaultName"];
-            /**
-             * Format: uuid
-             * @description The Entra tenant whose Entra connection Lookout reaches the vault with.
-             */
-            entraTenantId?: string;
+            connection?: components["schemas"]["VaultConnectionRef"];
             sharing?: components["schemas"]["SetRegisteredVaultSharing"];
         };
         /**
@@ -4388,7 +4609,7 @@ export interface components {
              * @description When the Team claimed it. Null while it's unclaimed.
              */
             claimedAt: string | null;
-            /** @description Whether it's managed, which is whether a Team claims it or, for a connection's, which no Team can claim, whether its self-rotation is on. */
+            /** @description Whether it's managed, which is whether a Team claims it or, for an Entra connection's or the Mail connection's, which no Team can claim, whether its self-rotation is on. */
             managed: boolean;
             /**
              * @description Whether this is the app registration of the Organization's Mail
@@ -4397,8 +4618,16 @@ export interface components {
              */
             isMailConnection: boolean;
             /**
-             * @description For a connection's app registration, how Lookout rotates its
-             *     client secret itself. Null for every other app registration.
+             * @description Whether this is the app registration of one of the Organization's
+             *     Key Vault connections, by client ID. Like an Entra connection's,
+             *     it can never be claimed. It doesn't say which: only Organization
+             *     admins see Key Vault connections.
+             */
+            isKeyVaultConnection: boolean;
+            /**
+             * @description For an Entra connection's or the Mail connection's app
+             *     registration, how Lookout rotates its client secret itself. Null
+             *     for every other app registration.
              */
             selfRotation: components["schemas"]["SelfRotation"] | null;
             /**
@@ -4485,7 +4714,7 @@ export interface components {
         ClientSecretCounts: {
             /**
              * @description Client secrets on app registrations that still exist in Entra
-             *     and aren't an Entra connection's or the Mail connection's,
+             *     and aren't a connection's,
              *     superseded ones left out: what `expiredUnmanaged` is a share of.
              */
             total: number;
@@ -5336,6 +5565,8 @@ export interface components {
         InvitationId: string;
         /** @description The Entra tenant's ID (its directory ID). */
         EntraTenantId: string;
+        /** @description Lookout's ID for the Key Vault connection. */
+        KeyVaultConnectionId: string;
         /** @description Lookout's ID for the Registered vault. */
         RegisteredVaultId: string;
         /** @description Lookout's ID for the app registration. */
@@ -7637,6 +7868,191 @@ export interface operations {
             502: components["responses"]["KeyVaultFailed"];
         };
     };
+    listKeyVaultConnections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connections. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyVaultConnectionList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    createKeyVaultConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateKeyVaultConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description The Key Vault connection. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyVaultConnection"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    getKeyVaultConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the Key Vault connection. */
+                connectionId: components["parameters"]["KeyVaultConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Key Vault connection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyVaultConnection"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    removeKeyVaultConnection: {
+        parameters: {
+            query: {
+                /** @description The Key Vault connection's display name, as the Organization admin typed it to confirm. */
+                confirm: string;
+            };
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the Key Vault connection. */
+                connectionId: components["parameters"]["KeyVaultConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    updateKeyVaultConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the Key Vault connection. */
+                connectionId: components["parameters"]["KeyVaultConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateKeyVaultConnectionRequest"];
+            };
+        };
+        responses: {
+            /** @description The Key Vault connection, changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyVaultConnection"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    testKeyVaultConnection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the Key Vault connection. */
+                connectionId: components["parameters"]["KeyVaultConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the test found. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyVaultConnectionTest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            429: components["responses"]["TooManyRequests"];
+        };
+    };
     getKeyVaultSettings: {
         parameters: {
             query?: never;
@@ -7812,8 +8228,8 @@ export interface operations {
                  * @description Only app registrations with (true), or without (false), an
                  *     expired client secret: an unmanaged one, not superseded or
                  *     orphaned, whose expiry is at or before now, on an app
-                 *     registration that still exists in Entra and isn't an Entra
-                 *     connection's or the Mail connection's. With `true`, it keeps
+                 *     registration that still exists in Entra and isn't a
+                 *     connection's. With `true`, it keeps
                  *     exactly the app registrations the summary's
                  *     `appRegistrations.withExpiredUnmanaged` counts.
                  */
@@ -7832,8 +8248,7 @@ export interface operations {
                  * @description Only app registrations with an unmanaged client secret, not
                  *     superseded or orphaned, that hasn't expired yet but will within
                  *     this many days, on an app registration that still exists in
-                 *     Entra and isn't an Entra connection's or the Mail connection's.
-                 *     It keeps exactly the app registrations the summary's
+                 *     Entra and isn't a connection's. It keeps exactly the app registrations the summary's
                  *     `appRegistrations.withExpiringUnmanaged` counts for the same
                  *     `expiringWithinDays`.
                  */

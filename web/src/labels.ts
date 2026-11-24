@@ -260,6 +260,10 @@ const auditActionLabels: Record<string, string> = {
   "key_vault.unshared": "Registered vault no longer shared",
   "key_vault.removed": "Registered vault removed",
   "key_vault_settings.updated": "Setting for unregistered vaults changed",
+  "key_vault_connection.created": "Key Vault connection added",
+  "key_vault_connection.updated": "Key Vault connection renamed",
+  "key_vault_connection.client_secret_replaced": "Key Vault connection’s client secret replaced",
+  "key_vault_connection.removed": "Key Vault connection removed",
   "mail_connection.created": "Mail connection set up",
   "mail_connection.updated": "Mail connection changed",
   "connection.self_rotation_changed": "Self-rotation turned on or off",
@@ -410,6 +414,14 @@ function changeOf(changes: unknown, field: string): { from: string; to: string }
 }
 
 /**
+ * A connection as an audit entry names it: by its Entra tenant's display name,
+ * or its own. Entries from before Key Vault connections have no kind.
+ */
+function auditedConnection(name: string, kind: string): string {
+  return kind === "key_vault" ? `the Key Vault connection ${name}` : `${name}’s Entra connection`;
+}
+
+/**
  * The setting for unregistered vaults, as an audit entry's from and to hold
  * it. The connection is named whether or not it has an effect.
  */
@@ -417,7 +429,10 @@ function unregisteredVaults(value: unknown): string {
   const d = (value ?? {}) as Record<string, unknown>;
   const connection =
     typeof d.connection === "string"
-      ? `${d.connection}’s Entra connection`
+      ? auditedConnection(
+          d.connection,
+          typeof d.keyVaultConnectionId === "string" ? "key_vault" : "entra",
+        )
       : "the app registration’s own Entra tenant’s connection";
   return d.unregisteredVaults === "allowed"
     ? `any vault URI, with ${connection}`
@@ -468,15 +483,31 @@ export function describeAuditEntry(e: AuditEntry): string {
     case "entra_tenant.removed":
       return `Removed the Entra tenant ${text(d, "displayName")}`;
     case "key_vault.registered":
-      return `Registered the vault ${text(d, "name")} (${text(d, "vaultUri")}), reached with ${text(d, "connection")}’s Entra connection`;
+      return `Registered the vault ${text(d, "name")} (${text(d, "vaultUri")}), reached with ${auditedConnection(text(d, "connection"), text(d, "connectionKind"))}`;
     case "key_vault.updated": {
       const name = changeOf(d.changes, "name");
       return `Renamed the Registered vault ${name.from} to ${name.to}`;
     }
     case "key_vault.connection_changed": {
       const connection = changeOf(d.changes, "connection");
-      return `Changed how Lookout reaches the Registered vault ${text(d, "name")}, from ${connection.from}’s Entra connection to ${connection.to}’s`;
+      const kind = changeOf(d.changes, "connectionKind");
+      // Two Entra connections need saying so only once.
+      const to =
+        kind.from !== "key_vault" && kind.to !== "key_vault"
+          ? `${connection.to}’s`
+          : auditedConnection(connection.to, kind.to);
+      return `Changed how Lookout reaches the Registered vault ${text(d, "name")}, from ${auditedConnection(connection.from, kind.from)} to ${to}`;
     }
+    case "key_vault_connection.created":
+      return `Added the Key Vault connection ${text(d, "displayName")} (client ID ${text(d, "clientId")})`;
+    case "key_vault_connection.updated": {
+      const name = changeOf(d.changes, "displayName");
+      return `Renamed the Key Vault connection ${name.from} to ${name.to}`;
+    }
+    case "key_vault_connection.client_secret_replaced":
+      return `Replaced the client secret of the Key Vault connection ${text(d, "displayName")}`;
+    case "key_vault_connection.removed":
+      return `Removed the Key Vault connection ${text(d, "displayName")}`;
     case "key_vault.shared":
       return `Shared the Registered vault ${text(d, "name")} with ${sharedWith(d)}`;
     case "key_vault.unshared":
@@ -734,6 +765,14 @@ export const writeModeLabel: Record<WriteMode, string> = {
 };
 
 /** What each write mode lets Lookout do. */
+/** How each write mode's pill is toned: what Lookout can do with it. */
+export const writeModeTone: Record<WriteMode, "success" | "info" | "warning" | "danger"> = {
+  tenant_wide: "success",
+  owned_only: "info",
+  read_only: "warning",
+  insufficient: "danger",
+};
+
 export const writeModeHelp: Record<WriteMode, string> = {
   tenant_wide:
     "Application.ReadWrite.All: Lookout can rotate client secrets on every app registration.",
@@ -804,11 +843,12 @@ export function nextRotation(
 
 /** Whether the app registration is one of Lookout's own connections. */
 export function isConnection(app: AppRegistration): boolean {
-  return app.isEntraConnection || app.isMailConnection;
+  return app.isEntraConnection || app.isMailConnection || app.isKeyVaultConnection;
 }
 
-/** Which of Lookout's connections the app registration is. */
+/** Which kind of Lookout's connections the app registration is. */
 export function connectionKind(app: AppRegistration): string {
+  if (app.isKeyVaultConnection) return "Key Vault connection";
   return app.isMailConnection ? "Mail connection" : "Entra connection";
 }
 

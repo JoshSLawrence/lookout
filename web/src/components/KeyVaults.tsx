@@ -2,8 +2,17 @@ import { Link } from "@tanstack/react-router";
 import { Vault } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
-import type { EntraTenant, RegisteredVault, TeamKeyVault } from "../api/client";
-import { vaultHost, type SharingDraft, type VaultChoice, type VaultTeam } from "../keyVaults";
+import type { RegisteredVault, TeamKeyVault, VaultConnectionRef } from "../api/client";
+import {
+  connectionKey,
+  connectionKindLabel,
+  vaultHost,
+  withKept,
+  type ConnectionOption,
+  type SharingDraft,
+  type VaultChoice,
+  type VaultTeam,
+} from "../keyVaults";
 import { PopoverButton } from "./AppRegistrationParts";
 import { TeamSearch } from "./TeamSearch";
 import {
@@ -21,28 +30,84 @@ import {
   moreStyles,
 } from "./ui";
 
+/**
+ * A connection's name, a link to where it's managed: its Entra tenant, or the
+ * Key Vault connection.
+ */
+export function ConnectionLink({
+  orgSlug,
+  connection: c,
+  className = dataLinkStyles,
+}: {
+  orgSlug: string;
+  connection: ConnectionOption;
+  className?: string;
+}) {
+  return c.kind === "entra" ? (
+    <Link to="/o/$orgSlug/entra-tenants" params={{ orgSlug }} className={className}>
+      {c.name}
+    </Link>
+  ) : (
+    <Link
+      to="/o/$orgSlug/key-vaults/connections"
+      params={{ orgSlug }}
+      hash={c.id}
+      className={className}
+    >
+      {c.name}
+    </Link>
+  );
+}
+
+/** A Select's options for some connections, grouped by kind, each by its connectionKey. */
+export function ConnectionOptions({ options }: { options: ConnectionOption[] }) {
+  return (["key_vault", "entra"] as const).map((kind) => {
+    const list = options.filter((c) => c.kind === kind);
+    return (
+      list.length > 0 && (
+        <optgroup key={kind} label={`${connectionKindLabel[kind]}s`}>
+          {list.map((c) => (
+            <option key={c.id} value={connectionKey(c)}>
+              {c.name}
+            </option>
+          ))}
+        </optgroup>
+      )
+    );
+  });
+}
+
 /** A dialog's choice of the connection Lookout reaches a vault with. */
 export function ConnectionField({
   orgSlug,
-  tenants,
+  options,
+  kept = null,
   value,
   onChange,
 }: {
   orgSlug: string;
   /** Undefined while they load. */
-  tenants: EntraTenant[] | undefined;
-  value: string;
-  onChange: (entraTenantId: string) => void;
+  options: ConnectionOption[] | undefined;
+  /** The one it has, listed even if it isn't among them. */
+  kept?: ConnectionOption | null;
+  value: VaultConnectionRef | null;
+  onChange: (connection: ConnectionOption) => void;
 }) {
-  if (tenants?.length === 0) {
+  const list = withKept(options, kept);
+  if (options !== undefined && list.length === 0) {
     return (
       <Callout tone="warning" title="There’s no connection to choose">
         <p>
-          A vault is reached with an Entra tenant’s Entra connection. Register one under{" "}
+          A vault is reached with a Key Vault connection or an Entra tenant’s Entra connection. Add
+          one under{" "}
+          <Link to="/o/$orgSlug/key-vaults/connections" params={{ orgSlug }} className={linkStyles}>
+            Connections
+          </Link>
+          , or register an Entra tenant under{" "}
           <Link to="/o/$orgSlug/entra-tenants" params={{ orgSlug }} className={linkStyles}>
             Entra tenants
-          </Link>{" "}
-          first.
+          </Link>
+          , first.
         </p>
       </Callout>
     );
@@ -54,23 +119,16 @@ export function ConnectionField({
     >
       <Select
         required
-        value={value}
+        value={value ? connectionKey(value) : ""}
         onChange={(e) => {
-          onChange(e.target.value);
+          const chosen = list.find((c) => connectionKey(c) === e.target.value);
+          if (chosen) onChange(chosen);
         }}
       >
         <option value="" disabled>
-          {tenants === undefined ? "Loading…" : "Choose a connection"}
+          {options === undefined ? "Loading…" : "Choose a connection"}
         </option>
-        {tenants && (
-          <optgroup label="Entra connections">
-            {tenants.map((t) => (
-              <option key={t.tenantId} value={t.tenantId}>
-                {t.displayName}
-              </option>
-            ))}
-          </optgroup>
-        )}
+        <ConnectionOptions options={list} />
       </Select>
     </Field>
   );

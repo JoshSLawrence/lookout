@@ -116,6 +116,7 @@ function registeredVault(overrides: object) {
     vaultUri: "https://kv-contoso-pay-prod.vault.azure.net/",
     connection: {
       kind: "entra",
+      id: tenantId,
       entraTenantId: tenantId,
       displayName: "Contoso workforce",
       clientId: "5a1e9c77-20b3-4d18-b6f2-000000000007",
@@ -502,6 +503,13 @@ test.describe("the key pages", { tag: "@visual" }, () => {
                   id: "1a2b3c4d-0000-4000-8000-000000000003",
                   name: "Storefront sign-in",
                   vaultUri: "https://kv-contoso-storefront.vault.azure.net/",
+                  connection: {
+                    kind: "key_vault",
+                    id: "3c4d5e6f-0000-4000-8000-000000000001",
+                    entraTenantId: "8f2c1e0a-5b7d-4c3e-9a1f-000000000001",
+                    displayName: "Vault writer",
+                    clientId: "3d9a7b62-11c4-4f0e-8a55-000000000042",
+                  },
                   sharing: {
                     allTeams: false,
                     teams: ["Identity", "Payments", "Platform", "Storefront"].map((name, i) =>
@@ -530,6 +538,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       );
       const reached = (displayName: string) => ({
         kind: "entra",
+        id: tenantId,
         entraTenantId: tenantId,
         displayName,
       });
@@ -569,6 +578,77 @@ test.describe("the key pages", { tag: "@visual" }, () => {
           "3 Registered vaults · 46 Rotation bindings",
         );
       });
+    });
+
+    test("Key Vault connections", async ({ page }) => {
+      const uses = (names: string[], vaultBindingCount: number) => ({
+        vaults: names.map((name, i) => ({
+          id: `1a2b3c4d-0000-4000-8000-00000000000${String(i + 1)}`,
+          name,
+        })),
+        vaultBindingCount,
+        unregisteredVaults: false,
+        unregisteredBindingCount: 0,
+      });
+      const writer = {
+        id: "3c4d5e6f-0000-4000-8000-000000000001",
+        version: 1,
+        displayName: "Vault writer",
+        tenantId: "8f2c1e0a-5b7d-4c3e-9a1f-000000000001",
+        entraTenantName: "Contoso workforce",
+        clientId: "3d9a7b62-11c4-4f0e-8a55-000000000042",
+        clientSecretSetAt: "2026-11-20T09:00:00Z",
+        clientSecretUnreadable: null,
+        uses: uses(["Storefront sign-in"], 12),
+        createdAt: "2026-11-20T09:00:00Z",
+      };
+      await page.route(
+        (url) => url.pathname.endsWith("/key-vault-connections"),
+        (route) =>
+          route.fulfill({
+            json: {
+              connections: [
+                writer,
+                {
+                  ...writer,
+                  id: "3c4d5e6f-0000-4000-8000-000000000002",
+                  displayName: "Fabrikam writer",
+                  tenantId: "8f2c1e0a-5b7d-4c3e-9a1f-000000000009",
+                  entraTenantName: null,
+                  clientSecretUnreadable: {
+                    since: "2026-11-22T09:00:00Z",
+                    keyVersion: 1,
+                    message:
+                      "Lookout can't decrypt this Key Vault connection's client secret, so it can't reach the vaults that use it. Enter the connection's client secret again.",
+                  },
+                  uses: { ...uses([], 0), unregisteredVaults: true, unregisteredBindingCount: 3 },
+                },
+              ],
+              entraConnections: [
+                {
+                  entraTenantId: tenantId,
+                  displayName: "Contoso workforce",
+                  clientId: "5a1e9c77-20b3-4d18-b6f2-000000000007",
+                  writeMode: "tenant_wide",
+                  uses: {
+                    ...uses(["Payments production", "Shared platform"], 46),
+                    unregisteredBindingCount: 19,
+                  },
+                },
+                {
+                  entraTenantId: "8f2c1e0a-5b7d-4c3e-9a1f-000000000002",
+                  displayName: "Contoso B2C",
+                  clientId: "5a1e9c77-20b3-4d18-b6f2-000000000008",
+                  writeMode: "owned_only",
+                  uses: uses([], 0),
+                },
+              ],
+            },
+          }),
+      );
+      await compare(page, "key-vault-connections", `${sample.keyVaults}/connections`, () =>
+        expect(page.getByRole("region", { name: "Fabrikam writer" })).toBeVisible(),
+      );
     });
 
     test("a Registered vault", async ({ page }) => {

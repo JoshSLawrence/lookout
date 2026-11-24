@@ -31,6 +31,8 @@ import { validateMasterListSearch, type MasterListSearch } from "./pages/org/mas
 import { DefaultsPage } from "./pages/org/DefaultsPage";
 import { EmailLayout } from "./pages/org/EmailLayout";
 import { ExtraAddressesPage } from "./pages/org/ExtraAddressesPage";
+import { KeyVaultConnectionsPage } from "./pages/org/KeyVaultConnectionsPage";
+import { KeyVaultsLayout } from "./pages/org/KeyVaultsLayout";
 import { KeyVaultsPage } from "./pages/org/KeyVaultsPage";
 import { MailConnectionPage } from "./pages/org/MailConnectionPage";
 import { MemberPage } from "./pages/org/MemberPage";
@@ -243,13 +245,26 @@ const entraTenantsRoute = createRoute({
   component: EntraTenantsPage,
 });
 
-// The Registered vaults and their connections, for Organization admins
-// (ADR-0013).
+// The Organization's Key Vaults, for Organization admins (ADR-0013), in two
+// routed tabs: the Registered vaults, and the connections that reach them.
 const keyVaultsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/key-vaults",
   staticData: { crumb: "Key Vaults" },
+  component: KeyVaultsLayout,
+});
+
+const vaultsRoute = createRoute({
+  getParentRoute: () => keyVaultsRoute,
+  path: "/",
   component: KeyVaultsPage,
+});
+
+const keyVaultConnectionsRoute = createRoute({
+  getParentRoute: () => keyVaultsRoute,
+  path: "/connections",
+  staticData: { crumb: "Connections" },
+  component: KeyVaultConnectionsPage,
 });
 
 const registeredVaultRoute = createRoute({
@@ -439,7 +454,7 @@ export const routeTree = rootRoute.addChildren([
       teamRoute,
       invitationsRoute,
       entraTenantsRoute,
-      keyVaultsRoute,
+      keyVaultsRoute.addChildren([vaultsRoute, keyVaultConnectionsRoute]),
       registeredVaultRoute,
       defaultsRoute,
       emailRoute.addChildren([mailConnectionRoute, deliveriesRoute, extraAddressesRoute]),

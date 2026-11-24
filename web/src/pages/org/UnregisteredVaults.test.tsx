@@ -4,9 +4,12 @@ import { describe, expect, it } from "vitest";
 
 import type {
   EntraTenant,
+  KeyVaultConnection,
+  KeyVaultConnectionList,
   KeyVaultSettings,
   UnregisteredVault,
   UnregisteredVaultList,
+  VaultConnectionUses,
 } from "../../api/client";
 import { contoso, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
@@ -43,8 +46,51 @@ const tenant = (n: number, displayName: string): EntraTenant => ({
 });
 const workforce = tenant(10, "Contoso workforce");
 const b2c = tenant(20, "Contoso B2C");
+const noUses: VaultConnectionUses = {
+  vaults: [],
+  vaultBindingCount: 0,
+  unregisteredVaults: false,
+  unregisteredBindingCount: 0,
+};
+const writer: KeyVaultConnection = {
+  id: id(50),
+  version: 2,
+  displayName: "Vault writer",
+  tenantId: workforce.tenantId,
+  entraTenantName: workforce.displayName,
+  clientId: id(51),
+  clientSecretSetAt: "2026-11-20T09:00:00Z",
+  clientSecretUnreadable: null,
+  uses: noUses,
+  createdAt: "2026-11-20T09:00:00Z",
+};
+/** The connections there are to choose: these Entra tenants', and Key Vault connections. */
+const connectionsOf = (
+  tenants: EntraTenant[],
+  keyVault: KeyVaultConnection[] = [],
+): KeyVaultConnectionList => ({
+  connections: keyVault,
+  entraConnections: tenants.map((t) => ({
+    entraTenantId: t.tenantId,
+    displayName: t.displayName,
+    clientId: t.connection.clientId,
+    writeMode: t.writeMode.mode,
+    uses: noUses,
+  })),
+});
 const ref = (t: EntraTenant) =>
-  ({ kind: "entra", entraTenantId: t.tenantId, displayName: t.displayName }) as const;
+  ({
+    kind: "entra",
+    id: t.tenantId,
+    entraTenantId: t.tenantId,
+    displayName: t.displayName,
+  }) as const;
+const writerRef = {
+  kind: "key_vault",
+  id: writer.id,
+  entraTenantId: writer.tenantId,
+  displayName: writer.displayName,
+} as const;
 
 const settings = (over: Partial<KeyVaultSettings> = {}): KeyVaultSettings => ({
   unregisteredVaults: "allowed",
@@ -87,7 +133,7 @@ function open(s: KeyVaultSettings = settings(), l: UnregisteredVaultList = list(
   server.use(
     handlers.getMe(testMeWithOrgs),
     handlers.getOrganization(contoso),
-    handlers.entraTenants({ entraTenants: [workforce, b2c] }),
+    handlers.keyVaultConnections(connectionsOf([workforce, b2c], [writer])),
     handlers.teams({ teams: [] }),
     handlers.registeredVaults([]),
     handlers.keyVaultSettings(s),
@@ -176,7 +222,7 @@ describe("the setting for unregistered vaults", () => {
       expect(sent).toEqual([
         {
           unregisteredVaults: "registered_only",
-          unregisteredVaultConnection: { kind: "entra", entraTenantId: workforce.tenantId },
+          unregisteredVaultConnection: { kind: "entra", id: workforce.tenantId },
           version: 4,
         },
       ]);
@@ -217,7 +263,7 @@ describe("the setting for unregistered vaults", () => {
       expect(sent).toEqual([
         {
           unregisteredVaults: "allowed",
-          unregisteredVaultConnection: { kind: "entra", entraTenantId: b2c.tenantId },
+          unregisteredVaultConnection: { kind: "entra", id: b2c.tenantId },
           version: 4,
         },
       ]);
@@ -254,16 +300,50 @@ describe("the setting for unregistered vaults", () => {
     );
   });
 
+  it("names a Key Vault connection, a link to it, and chooses one", async () => {
+    const { sent } = open(settings({ unregisteredVaultConnection: writerRef }));
+    const c = await card();
+    expect(c).toHaveTextContent(
+      "Connection for new bindings: the Key Vault connection Vault writer.",
+    );
+    expect(within(c).getByRole("link", { name: "Vault writer" })).toHaveAttribute(
+      "href",
+      `/o/contoso/key-vaults/connections#${writer.id}`,
+    );
+    const form = await openSettings();
+    await within(form).findByRole("option", { name: "Contoso B2C" });
+    expect(connection(form)).toHaveDisplayValue("Vault writer");
+    expect(
+      within(form).getByText(
+        "Any Team owner can then write to any vault the Key Vault connection Vault writer can write to",
+      ),
+    ).toBeInTheDocument();
+    await userEvent.selectOptions(connection(form), "Contoso workforce");
+    await userEvent.selectOptions(connection(form), "Vault writer");
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toEqual([
+        {
+          unregisteredVaults: "allowed",
+          unregisteredVaultConnection: { kind: "key_vault", id: writer.id },
+          version: 4,
+        },
+      ]);
+    });
+  });
+
   it("keeps the connection chosen while the list loads again without it, and one saved that isn't in it", async () => {
     const { sent, queryClient } = open(settings({ unregisteredVaultConnection: ref(workforce) }));
-    server.use(handlers.entraTenants({ entraTenants: [b2c] }));
+    server.use(handlers.keyVaultConnections(connectionsOf([b2c])));
     const form = await openSettings();
     await within(form).findByRole("option", { name: "Contoso B2C" });
     expect(connection(form)).toHaveDisplayValue("Contoso workforce");
     await userEvent.selectOptions(connection(form), "Contoso B2C");
     // Its Entra tenant is removed, and the list loads again.
-    server.use(handlers.entraTenants({ entraTenants: [tenant(40, "Contoso new")] }));
-    await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "entra-tenants"] });
+    server.use(handlers.keyVaultConnections(connectionsOf([tenant(40, "Contoso new")])));
+    await queryClient.invalidateQueries({
+      queryKey: ["orgs", "contoso", "key-vaults", "connections"],
+    });
     await within(form).findByRole("option", { name: "Contoso new" });
     expect(connection(form)).toHaveDisplayValue("Contoso B2C");
     expect(form).toHaveTextContent("any vault Contoso B2C’s Entra connection can write to");
@@ -272,7 +352,7 @@ describe("the setting for unregistered vaults", () => {
     await waitFor(() => {
       expect(sent).toEqual([
         expect.objectContaining({
-          unregisteredVaultConnection: { kind: "entra", entraTenantId: b2c.tenantId },
+          unregisteredVaultConnection: { kind: "entra", id: b2c.tenantId },
         }),
       ]);
     });

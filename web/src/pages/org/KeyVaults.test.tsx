@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import type {
   EntraTenant,
+  KeyVaultConnection,
+  KeyVaultConnectionList,
   KeyVaultSettings,
   RegisteredVault,
   RegisteredVaultBinding,
@@ -11,6 +13,7 @@ import type {
   Team,
   UnregisteredVault,
   UnregisteredVaultList,
+  VaultConnectionUses,
 } from "../../api/client";
 import { contoso, fabrikam, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
@@ -45,6 +48,38 @@ const tenant = (n: number, displayName: string): EntraTenant => ({
 });
 const workforce = tenant(10, "Contoso workforce");
 const b2c = tenant(20, "Contoso B2C");
+const noUses: VaultConnectionUses = {
+  vaults: [],
+  vaultBindingCount: 0,
+  unregisteredVaults: false,
+  unregisteredBindingCount: 0,
+};
+const writer: KeyVaultConnection = {
+  id: id(50),
+  version: 2,
+  displayName: "Vault writer",
+  tenantId: workforce.tenantId,
+  entraTenantName: workforce.displayName,
+  clientId: id(51),
+  clientSecretSetAt: "2026-11-20T09:00:00Z",
+  clientSecretUnreadable: null,
+  uses: noUses,
+  createdAt: "2026-11-20T09:00:00Z",
+};
+/** The connections there are to choose: these Entra tenants', and Key Vault connections. */
+const connectionsOf = (
+  tenants: EntraTenant[],
+  keyVault: KeyVaultConnection[] = [],
+): KeyVaultConnectionList => ({
+  connections: keyVault,
+  entraConnections: tenants.map((t) => ({
+    entraTenantId: t.tenantId,
+    displayName: t.displayName,
+    clientId: t.connection.clientId,
+    writeMode: t.writeMode.mode,
+    uses: noUses,
+  })),
+});
 
 const team = (n: number, name: string): Team => ({
   id: id(n),
@@ -69,6 +104,7 @@ const vault = (overrides: Partial<RegisteredVault> = {}): RegisteredVault => ({
   vaultUri: "https://kv-contoso-pay.vault.azure.net/",
   connection: {
     kind: "entra",
+    id: workforce.tenantId,
     entraTenantId: workforce.tenantId,
     displayName: workforce.displayName,
     clientId: workforce.connection.clientId,
@@ -140,6 +176,7 @@ const inUse = (
 function asAdmin() {
   server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(contoso));
   server.use(handlers.entraTenants({ entraTenants: [workforce, b2c] }));
+  server.use(handlers.keyVaultConnections(connectionsOf([workforce, b2c], [writer])));
   server.use(handlers.teams({ teams: [payments, platform, identity, storefront] }));
   server.use(handlers.keyVaultSettings(allowed), handlers.unregisteredVaults(inUse()));
 }
@@ -276,7 +313,7 @@ describe("Key Vaults", () => {
         {
           name: "Payments production",
           vaultUri: "https://kv-contoso-pay.vault.azure.net/",
-          entraTenantId: workforce.tenantId,
+          connection: { kind: "entra", id: workforce.tenantId },
           sharing: { allTeams: false, teamIds: [payments.id, identity.id] },
         },
       ]);
@@ -312,14 +349,87 @@ describe("Key Vaults", () => {
     await userEvent.click(within(form).getByRole("button", { name: "Test and register" }));
     await waitFor(() => {
       expect(sent).toEqual([
-        expect.objectContaining({ entraTenantId: b2c.tenantId, sharing: { allTeams: true } }),
+        expect.objectContaining({
+          connection: { kind: "entra", id: b2c.tenantId },
+          sharing: { allTeams: true },
+        }),
       ]);
     });
   });
 
-  it("says what to do with no Entra tenant to reach a vault with", async () => {
+  it("registers one reached with a Key Vault connection, chosen apart from an Entra connection", async () => {
     asAdmin();
-    server.use(handlers.registeredVaults([]), handlers.entraTenants({ entraTenants: [] }));
+    const { sent, record } = bodies();
+    server.use(handlers.registeredVaults([]), handlers.registerKeyVault(vault(), record));
+    renderApp("/o/contoso/key-vaults");
+    await userEvent.click(await screen.findByRole("button", { name: "Register a vault" }));
+    const form = screen.getByRole("form", { name: "Register a vault" });
+    await userEvent.type(within(form).getByLabelText("Name"), "Payments");
+    await userEvent.type(within(form).getByLabelText("Vault URI"), "https://kv.vault.azure.net/");
+    const own = await within(form).findByRole("group", { name: "Key Vault connections" });
+    expect(
+      within(own)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Vault writer"]);
+    const entra = within(form).getByRole("group", { name: "Entra connections" });
+    expect(
+      within(entra)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Contoso workforce", "Contoso B2C"]);
+    await userEvent.selectOptions(within(form).getByLabelText("Connection"), "Vault writer");
+    await userEvent.click(within(form).getByRole("button", { name: "Test and register" }));
+    await waitFor(() => {
+      expect(sent).toEqual([
+        expect.objectContaining({ connection: { kind: "key_vault", id: writer.id } }),
+      ]);
+    });
+  });
+
+  it("links a vault's Key Vault connection to the Connections tab", async () => {
+    asAdmin();
+    const connection = {
+      kind: "key_vault" as const,
+      id: writer.id,
+      entraTenantId: writer.tenantId,
+      displayName: "Vault writer",
+      clientId: writer.clientId,
+    };
+    server.use(handlers.registeredVaults([vault({ connection })]));
+    const { unmount } = renderApp("/o/contoso/key-vaults");
+    const href = `/o/contoso/key-vaults/connections#${writer.id}`;
+    expect(await screen.findByRole("link", { name: "Vault writer" })).toHaveAttribute("href", href);
+    const table = screen.getByRole("table", { name: "Registered vaults" });
+    expect(within(table).getByText("Key Vault connection")).toBeInTheDocument();
+    expect(within(table).queryByText("Entra connection")).not.toBeInTheDocument();
+    unmount();
+    server.use(handlers.registeredVault(detail({ vault: vault({ connection }) })));
+    renderApp(`/o/contoso/key-vaults/${id(1)}`);
+    expect(await screen.findByRole("link", { name: "Vault writer" })).toHaveAttribute("href", href);
+    expect(screen.getByText("Key Vault connection")).toBeInTheDocument();
+    expect(screen.getByText(writer.clientId)).toBeInTheDocument();
+    // Edited, it starts from it, even while the list loads without it, and
+    // another connection of the same Entra tenant is another connection.
+    const { sent, record } = bodies();
+    server.use(
+      handlers.keyVaultConnections(connectionsOf([workforce])),
+      handlers.updateRegisteredVault(vault(), record),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const form = screen.getByRole("form", { name: "Edit Payments production" });
+    await within(form).findByRole("option", { name: "Contoso workforce" });
+    expect(within(form).getByLabelText("Connection")).toHaveDisplayValue("Vault writer");
+    await userEvent.selectOptions(within(form).getByLabelText("Connection"), "Contoso workforce");
+    await userEvent.click(within(form).getByRole("button", { name: "Test and save" }));
+    await waitFor(() => {
+      expect(sent).toEqual([{ version: 3, connection: { kind: "entra", id: workforce.tenantId } }]);
+    });
+  });
+
+  it("says what to do with no connection to reach a vault with", async () => {
+    asAdmin();
+    server.use(handlers.registeredVaults([]), handlers.keyVaultConnections(connectionsOf([])));
     renderApp("/o/contoso/key-vaults");
     await userEvent.click(await screen.findByRole("button", { name: "Register a vault" }));
     expect(await screen.findByText("There’s no connection to choose")).toBeInTheDocument();
@@ -542,6 +652,7 @@ describe("A Registered vault", () => {
       name: "Payments live",
       connection: {
         kind: "entra",
+        id: b2c.tenantId,
         entraTenantId: b2c.tenantId,
         displayName: b2c.displayName,
         clientId: b2c.connection.clientId,
@@ -654,7 +765,7 @@ describe("A Registered vault", () => {
     await userEvent.selectOptions(within(form).getByLabelText("Connection"), "Contoso B2C");
     await userEvent.click(within(form).getByRole("button", { name: "Test and save" }));
     await waitFor(() => {
-      expect(sent).toEqual([{ version: 3, entraTenantId: b2c.tenantId }]);
+      expect(sent).toEqual([{ version: 3, connection: { kind: "entra", id: b2c.tenantId } }]);
     });
   });
 

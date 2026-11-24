@@ -10,14 +10,19 @@ import {
   type RegisteredVaultDetail,
 } from "../../api/client";
 import {
-  entraTenantsQuery,
+  keyVaultConnectionsQuery,
   orgQuery,
   registeredVaultQuery,
   removeRegisteredVault,
   testRegisteredVault,
   updateRegisteredVault,
 } from "../../api/queries";
-import { ConnectionField, SharedWith, SharingFields } from "../../components/KeyVaults";
+import {
+  ConnectionField,
+  ConnectionLink,
+  SharedWith,
+  SharingFields,
+} from "../../components/KeyVaults";
 import {
   Button,
   Callout,
@@ -42,9 +47,19 @@ import {
   useToast,
   type Column,
 } from "../../components/ui";
-import { sameSharing, sharingRequest, type SharingDraft } from "../../keyVaults";
+import {
+  connectionKindLabel,
+  connectionOption,
+  connectionOptions,
+  connectionRef,
+  sameConnection,
+  sameSharing,
+  sharingRequest,
+  type ConnectionOption,
+  type SharingDraft,
+} from "../../keyVaults";
 import { bindingStateLabel, bindingStateTone, plural } from "../../labels";
-import { KeyVaultsAdminsOnly } from "./KeyVaultsPage";
+import { KeyVaultsAdminsOnly } from "./KeyVaultsLayout";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -190,10 +205,8 @@ function Connection({ orgSlug, vault }: { orgSlug: string; vault: RegisteredVaul
   return (
     <>
       <span className="inline-flex flex-wrap items-center gap-2">
-        <Link to="/o/$orgSlug/entra-tenants" params={{ orgSlug }} className={dataLinkStyles}>
-          {vault.connection.displayName}
-        </Link>
-        <Pill tone="info">Entra connection</Pill>
+        <ConnectionLink orgSlug={orgSlug} connection={connectionOption(vault.connection)} />
+        <Pill tone="info">{connectionKindLabel[vault.connection.kind]}</Pill>
       </span>
       <span className="block text-xs text-fg-3">
         Client ID <code>{vault.connection.clientId}</code> needs Key Vault Secrets Officer on this
@@ -396,14 +409,14 @@ function BindingRow({ orgSlug, binding: b }: { orgSlug: string; binding: Registe
 
 interface Edit {
   name: string;
-  entraTenantId: string;
+  connection: ConnectionOption;
   sharing: SharingDraft;
 }
 
 function editOf(vault: RegisteredVault): Edit {
   return {
     name: vault.name,
-    entraTenantId: vault.connection.entraTenantId,
+    connection: connectionOption(vault.connection),
     sharing: { allTeams: vault.sharing.allTeams, teams: vault.sharing.teams },
   };
 }
@@ -426,11 +439,11 @@ function EditDialog({
   // vault changes meanwhile.
   const [base, setBase] = useState(vault);
   const [draft, setDraft] = useState(() => editOf(vault));
-  const tenants = useQuery({ ...entraTenantsQuery(orgSlug), enabled: open });
+  const connections = useQuery({ ...keyVaultConnectionsQuery(orgSlug), enabled: open });
   const set = (change: Partial<Edit>) => {
     setDraft((d) => ({ ...d, ...change }));
   };
-  const newConnection = draft.entraTenantId !== base.connection.entraTenantId;
+  const newConnection = !sameConnection(draft.connection, base.connection);
   const save = useMutation({
     mutationFn: () =>
       // What was edited, and the version it was edited from: if another admin
@@ -438,7 +451,7 @@ function EditDialog({
       updateRegisteredVault(orgSlug, vault.id, {
         version: base.version,
         ...(draft.name.trim() !== base.name ? { name: draft.name.trim() } : {}),
-        ...(newConnection ? { entraTenantId: draft.entraTenantId } : {}),
+        ...(newConnection ? { connection: connectionRef(draft.connection) } : {}),
         ...(sameSharing(draft.sharing, base) ? {} : { sharing: sharingRequest(draft.sharing) }),
       }),
     onSuccess: async (v) => {
@@ -510,10 +523,11 @@ function EditDialog({
         </Field>
         <ConnectionField
           orgSlug={orgSlug}
-          tenants={tenants.data}
-          value={draft.entraTenantId}
-          onChange={(entraTenantId) => {
-            set({ entraTenantId });
+          options={connections.data && connectionOptions(connections.data)}
+          kept={connectionOption(base.connection)}
+          value={draft.connection}
+          onChange={(connection) => {
+            set({ connection });
           }}
         />
         {newConnection && <ConnectionWarning detail={detail} />}
@@ -524,7 +538,7 @@ function EditDialog({
             set({ sharing });
           }}
         />
-        <ErrorAlert error={save.error ?? tenants.error} />
+        <ErrorAlert error={save.error ?? connections.error} />
       </div>
     </Dialog>
   );

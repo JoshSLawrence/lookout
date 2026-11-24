@@ -72,6 +72,7 @@ const payrollApi: AppRegistrationDetail = {
     ownerObjectIds: [],
     isEntraConnection: false,
     isMailConnection: false,
+    isKeyVaultConnection: false,
     selfRotation: null,
     lookoutIsOwner: false,
     writeAccess: true,

@@ -51,7 +51,7 @@ import {
   type Column,
 } from "../../components/ui";
 import { whyNotRotatable } from "../../bindings";
-import { writeAccessLabel, writeModeLabel } from "../../labels";
+import { isConnection, writeAccessLabel, writeModeLabel } from "../../labels";
 import { useWidth } from "../../useWidth";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -105,7 +105,7 @@ export function AppRegistrationPage() {
   const d = detail.data;
   const app = d.appRegistration;
   const tenant = tenants.data?.find((t) => t.tenantId === app.entraTenantId);
-  const connection = app.isEntraConnection || app.isMailConnection;
+  const connection = isConnection(app);
   // Refreshing too soon isn't a failure: say when to try again.
   const rateLimited =
     refresh.error instanceof ApiError && refresh.error.status === 429 ? refresh.error : null;
@@ -122,10 +122,14 @@ export function AppRegistrationPage() {
         }
         description={
           connection ? (
-            <>
-              This is the app registration of {app.isMailConnection ? "the Mail" : "an Entra"}{" "}
-              connection. Lookout rotates its client secret itself, so no Team can claim it.
-            </>
+            app.isKeyVaultConnection ? (
+              "This is the app registration of a Key Vault connection, which Lookout reaches vaults with, so no Team can claim it."
+            ) : (
+              <>
+                This is the app registration of {app.isMailConnection ? "the Mail" : "an Entra"}{" "}
+                connection. Lookout rotates its client secret itself, so no Team can claim it.
+              </>
+            )
           ) : tenant ? (
             <TenantLine tenant={tenant} />
           ) : undefined
@@ -296,6 +300,16 @@ function DetailsCard({
  * to a Key Vault.
  */
 function SelfRotationSection({ app }: { app: AppRegistration }) {
+  if (app.isKeyVaultConnection) {
+    return (
+      <Section
+        title="Client secret rotation"
+        description="Lookout keeps a client secret of this app registration for the Key Vault connection, so its client secrets can’t be bound to a Key Vault. Lookout doesn’t rotate that one yet, or know which it is: an Organization admin replaces it on the Key Vaults page’s Connections tab before it expires."
+      >
+        {null}
+      </Section>
+    );
+  }
   return (
     <Section
       title="Client secret rotation"

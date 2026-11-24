@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import type { TeamKeyVault } from "./api/client";
-import { keptUnregistered, keptVault, startingVault, vaultRequest } from "./keyVaults";
+import {
+  connectionInWords,
+  connectionKey,
+  keptUnregistered,
+  keptVault,
+  sameConnection,
+  startingVault,
+  vaultRequest,
+} from "./keyVaults";
 
 const production: TeamKeyVault = {
   id: "aaaa0000-0000-4000-8000-000000000001",
@@ -17,6 +25,27 @@ const binding = {
 const team = (vaults: TeamKeyVault[], unregisteredVaultsAllowed = true) => ({
   vaults,
   unregisteredVaultsAllowed,
+});
+
+describe("a connection", () => {
+  const entra = { kind: "entra" as const, id: "one" };
+  const keyVault = { kind: "key_vault" as const, id: "one" };
+
+  it("is told apart by its kind and its ID", () => {
+    expect(connectionKey(entra)).not.toBe(connectionKey(keyVault));
+    expect(sameConnection(entra, { ...entra })).toBe(true);
+    expect(sameConnection(entra, keyVault)).toBe(false);
+    expect(sameConnection(keyVault, { ...keyVault, id: "two" })).toBe(false);
+    expect(sameConnection(null, null)).toBe(true);
+    expect(sameConnection(entra, null)).toBe(false);
+  });
+
+  it("is named in a sentence by its kind", () => {
+    expect(connectionInWords({ ...entra, name: "Contoso" })).toBe("Contoso’s Entra connection");
+    expect(connectionInWords({ ...keyVault, name: "Vault writer" })).toBe(
+      "the Key Vault connection Vault writer",
+    );
+  });
 });
 
 describe("the vault a binding keeps", () => {

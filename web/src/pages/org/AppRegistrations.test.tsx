@@ -57,6 +57,7 @@ const payroll: AppRegistration = {
   claimedAt: null,
   managed: false,
   isMailConnection: false,
+  isKeyVaultConnection: false,
   selfRotation: null,
   deletedInEntraAt: "2026-11-14T00:00:00Z",
   lastSyncedAt: "2026-11-15T12:00:00Z",
