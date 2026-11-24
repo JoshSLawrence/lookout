@@ -1,6 +1,6 @@
 // Package secretbox encrypts the client secrets of Lookout's own
-// connections (Entra connections and Mail connections) for storage in
-// Postgres (ADR-0003). Nothing else is ever stored this way: client secrets
+// connections (Entra connections, Mail connections and Key Vault connections)
+// for storage in Postgres (ADR-0003). Nothing else is ever stored this way: client secrets
 // that rotations generate exist only in memory (ADR-0002).
 //
 // It uses AES-256-GCM under a master key from deployment config,

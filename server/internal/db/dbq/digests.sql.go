@@ -524,9 +524,11 @@ type ListConnectionAttentionRow struct {
 // anything, a connection whose client secret Lookout can't read, whose
 // self-rotation is failing, or whose client secret has expired or expires
 // before a time (until); and, under either Orphan handling, each orphaned
-// client secret still on a connection's app registration in Entra, which
-// attention_orphaned_client_secret_view leaves out with the rest of the
-// connections' client secrets. The admin's Organization digest lists them
+// client secret still on the app registration of an Entra connection or the
+// Mail connection in Entra, which attention_orphaned_client_secret_view leaves
+// out with the rest of their client secrets. A Key Vault connection has no
+// problems here, and that view keeps an orphaned client secret on its app
+// registration. The admin's Organization digest lists them
 // with until its next one; the Overview's connection callout, with until
 // now, so it shows only what's wrong already. tenant_id is the Entra
 // tenant's, NULL for the Mail connection; name is its display name, empty

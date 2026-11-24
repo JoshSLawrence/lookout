@@ -150,9 +150,9 @@ type Filter struct {
 	// app registration and key ID.
 	ClientSecret *ClientSecretRef
 	// WithoutConnectionApps leaves out connection app registrations, an
-	// Entra connection's or the Mail connection's: Lookout rotates their
-	// client secrets itself, and emails about them go to Organization
-	// admins, never to Subscriptions.
+	// Entra connection's, the Mail connection's or a Key Vault connection's:
+	// Lookout rotates the first two's client secrets itself, and what's wrong
+	// with any of them is for Organization admins, never for Subscriptions.
 	WithoutConnectionApps bool
 }
 

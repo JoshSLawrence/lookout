@@ -764,7 +764,6 @@ export const writeModeLabel: Record<WriteMode, string> = {
   insufficient: "Insufficient",
 };
 
-/** What each write mode lets Lookout do. */
 /** How each write mode's pill is toned: what Lookout can do with it. */
 export const writeModeTone: Record<WriteMode, "success" | "info" | "warning" | "danger"> = {
   tenant_wide: "success",
@@ -773,6 +772,7 @@ export const writeModeTone: Record<WriteMode, "success" | "info" | "warning" | "
   insufficient: "danger",
 };
 
+/** What each write mode lets Lookout do. */
 export const writeModeHelp: Record<WriteMode, string> = {
   tenant_wide:
     "Application.ReadWrite.All: Lookout can rotate client secrets on every app registration.",
