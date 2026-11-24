@@ -390,7 +390,9 @@ func vaultPathOf(v api.RegisteredVault) string { return "/key-vaults/" + v.Id.St
 // patchVault changes a fresh Registered vault, shared with no Team.
 func patchVault(change func(o *matrixOrg) api.UpdateRegisteredVaultRequest) requestBuilder {
 	return func(tg target) opRequest {
-		return tg.at(http.MethodPatch, vaultPathOf(tg.o.freshVault()), change(tg.o))
+		v, req := tg.o.freshVault(), change(tg.o)
+		req.Version = v.Version
+		return tg.at(http.MethodPatch, vaultPathOf(v), req)
 	}
 }
 

@@ -201,12 +201,12 @@ var isolationEndpoints = []isolationEndpoint{
 	},
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", nil),
 	orgScoped(http.MethodPatch, "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", func(*orgFixture) any {
-		return api.UpdateRegisteredVaultRequest{Name: new("Hijacked"), Sharing: &api.SetRegisteredVaultSharing{AllTeams: true}}
+		return api.UpdateRegisteredVaultRequest{Version: 1, Name: new("Hijacked"), Sharing: &api.SetRegisteredVaultSharing{AllTeams: true}}
 	}).with(func(from, to *orgFixture) []attack {
 		own := "/api/v1/orgs/" + from.slug + "/key-vaults/" + from.vaultID.String()
 		return []attack{
-			{path: own, body: api.UpdateRegisteredVaultRequest{EntraTenantId: &to.tenantID}, want: []int{http.StatusNotFound, http.StatusForbidden}},
-			{path: own, body: api.UpdateRegisteredVaultRequest{Sharing: &api.SetRegisteredVaultSharing{TeamIds: &[]uuid.UUID{to.teamID}}},
+			{path: own, body: api.UpdateRegisteredVaultRequest{Version: 1, EntraTenantId: &to.tenantID}, want: []int{http.StatusNotFound, http.StatusForbidden}},
+			{path: own, body: api.UpdateRegisteredVaultRequest{Version: 1, Sharing: &api.SetRegisteredVaultSharing{TeamIds: &[]uuid.UUID{to.teamID}}},
 				want: []int{http.StatusNotFound, http.StatusForbidden}},
 		}
 	}),
