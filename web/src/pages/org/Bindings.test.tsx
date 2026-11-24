@@ -376,15 +376,16 @@ describe("a Rotation binding", () => {
 
   it("says when it next rotates, and until when a superseded client secret works", async () => {
     useOrg();
+    const expiring = current(40);
     const card = await bindingCard({
-      currentClientSecret: current(40),
+      currentClientSecret: expiring,
       supersededClientSecrets: [{ ...superseded, endAt: days(20) }],
     });
     // 30 days before it expires.
     const rotation = said(card, "Rotation");
     expect(rotation).toHaveTextContent(/^Next .+ · last .+30 days before expiry/);
-    expect(rotation?.querySelector("time")?.getAttribute("datetime")?.slice(0, 16)).toBe(
-      days(10).slice(0, 16),
+    expect(rotation?.querySelector("time")?.getAttribute("datetime")).toBe(
+      new Date(Date.parse(expiring.endAt ?? "") - 30 * 24 * 60 * 60 * 1000).toISOString(),
     );
     const list = within(card).getByRole("list", { name: /^Superseded client secrets of/ });
     expect(list).toHaveTextContent(/Cleanup in 20 days/);
