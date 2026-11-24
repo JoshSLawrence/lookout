@@ -56,6 +56,8 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
 )
 
+func TestMain(m *testing.M) { dbtest.Main(m) }
+
 // harness is the API over TLS, in front of a fresh database, with the fake
 // identity provider and the fake Mailer. Every request and response is
 // validated against openapi.yaml.
