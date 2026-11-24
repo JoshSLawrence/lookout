@@ -415,6 +415,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
             {
               id: "4b3a2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c1d",
               appRegistrationId: app.id,
+              registeredVault: null,
               vaultUri: "https://contoso-payments.vault.azure.net/",
               keyVaultSecretName: kvName,
               overrides: {},

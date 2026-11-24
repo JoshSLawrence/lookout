@@ -308,6 +308,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       await expect(form.getByRole("alert")).toHaveText(
         `${teamName} can't bind to this vault. Ask an Organization admin.`,
       );
+      await expect(form.getByRole("alert")).toBeInViewport();
+      await expect(form.getByLabel("Vault URI")).toBeFocused();
       expect(await seriousAxeViolations(mallory)).toEqual([]);
 
       // With the keyboard, focus stays on the radios, and Enter saves nothing.
@@ -369,6 +371,8 @@ for (const colorScheme of ["light", "dark"] as const) {
       await form.getByLabel("Key Vault secret name").fill("renamed");
       await form.getByRole("button", { name: "Save" }).click();
       await expect(form.getByRole("alert")).toContainText("can't bind to this vault");
+      await expect(form.getByRole("alert")).toBeInViewport();
+      await expect(kept).toBeFocused();
       await form.getByLabel("Key Vault secret name").fill("contoso-hr-portal-client-secret");
       await form.getByLabel("Rotation threshold (days)").fill("21");
       await form.getByRole("button", { name: "Save" }).click();

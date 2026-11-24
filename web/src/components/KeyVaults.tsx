@@ -256,8 +256,9 @@ export function VaultPicker({
   );
   if (vaults.length === 0 && !kept) return uriField;
 
+  // --fg-3 has too little contrast on the chosen row's --accent-soft.
   const option =
-    "px-2.5 py-2 not-first:border-t not-first:border-border has-checked:bg-accent-soft";
+    "px-2.5 py-2 not-first:border-t not-first:border-border has-checked:bg-accent-soft has-checked:[&_p]:text-fg-2";
   const registered = (v: TeamKeyVault, notShared: boolean) => (
     <Radio
       key={v.id}

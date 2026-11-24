@@ -267,7 +267,10 @@ describe("choosing a new Rotation binding's vault", () => {
         },
       });
     open(d("https://KV-contoso-platform.vault.azure.net"), [production, platform]);
-    expect(option(await openCreate(), /Shared platform/)).toBeChecked();
+    const form = await openCreate();
+    expect(option(form, /Shared platform/)).toBeChecked();
+    await userEvent.click(option(form, another));
+    expect(uriField(form)).toHaveValue("");
   });
 
   it("starts with another vault at a default URI that isn't a shared vault's", async () => {
@@ -326,6 +329,8 @@ describe("choosing a new Rotation binding's vault", () => {
     expect(await within(form).findByRole("alert")).toHaveTextContent(message);
     expect(within(form).getAllByRole("alert")).toHaveLength(1);
     expect(group(form)).toHaveAccessibleDescription(/can't bind to this vault/);
+    // Focus goes back to it, as the button is far below.
+    expect(option(form, /Payments production/)).toHaveFocus();
     // It's for an Organization admin to put right, and then works as it is.
     expect(create).toBeEnabled();
     expect(within(form).queryByRole("link", { name: "Key Vaults" })).toBeNull();
@@ -373,6 +378,7 @@ describe("choosing a new Rotation binding's vault", () => {
       /not in the app registration's Entra tenant/,
     );
     expect(uriField(form)).toBeInvalid();
+    expect(uriField(form)).toHaveFocus();
     await userEvent.type(uriField(form), "y");
     expect(within(form).queryByRole("alert")).toBeNull();
   });
@@ -480,7 +486,7 @@ describe("editing a Rotation binding's vault", () => {
       handlers.teams({ teams: [] }),
       handlers.claimRequests([]),
       handlers.orgDefaults(builtinDefaults()),
-      handlers.teamKeyVaults([production, platform]),
+      handlers.teamKeyVaults([platform]),
       handlers.appRegistration(d),
       handlers.saveRotationBinding(registered, (r) => {
         void r
@@ -492,18 +498,23 @@ describe("editing a Rotation binding's vault", () => {
     const { queryClient } = renderApp(`/o/contoso/app-registrations/${app.id}`);
     const form = await openEdit();
     await userEvent.type(within(form).getByLabelText("Extra addresses"), "a@contoso.example");
-    // Someone moved it, and its vault was unshared.
+    expect(option(form, /Payments production/)).toBeChecked();
+    // Someone moved it, and the other vault was unshared too.
     server.use(
       handlers.appRegistration(
         detail({
           bindings: [{ ...registered, registeredVault: { id: platform.id, name: platform.name } }],
         }),
       ),
-      handlers.teamKeyVaultsFails("Lookout hit an error. Try again."),
+      handlers.teamKeyVaults([]),
     );
     await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "app-registrations"] });
     await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "key-vaults"] });
     expect(await screen.findByText("Shared platform", { ignore: "label *" })).toBeInTheDocument();
+    expect(option(form, /Payments production/)).toBeChecked();
+    expect(option(form, /Shared platform/)).toBeInTheDocument();
+    server.use(handlers.teamKeyVaultsFails("Lookout hit an error. Try again."));
+    await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "key-vaults"] });
     expect(form).toBeInTheDocument();
     expect(option(form, /Payments production/)).toBeChecked();
     expect(within(form).getByLabelText("Extra addresses")).toHaveValue("a@contoso.example");

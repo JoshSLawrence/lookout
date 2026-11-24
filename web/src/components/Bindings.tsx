@@ -422,7 +422,7 @@ function BindingCard({
               isAdmin={isAdmin}
               usesRegisteredVaults={usesRegisteredVaults}
             />
-            <span className="block font-mono text-xs [overflow-wrap:anywhere]">{b.vaultUri}</span>
+            <span className="font-mono text-xs [overflow-wrap:anywhere]">{b.vaultUri}</span>
           </>
         }
         footer={
@@ -1259,8 +1259,10 @@ function BindingForm({
   };
   const [clientSecretId, setClientSecretId] = useState(unmanaged.at(0)?.id ?? "");
   const [choice, setChoice] = useState(() => startingVault(vaults, binding, appDefault?.vaultUri));
+  // "Another vault…" starts empty beside a Registered vault: its URI would
+  // mean that vault again.
   const [vaultUri, setVaultUri] = useState(
-    binding?.registeredVault ? "" : (binding?.vaultUri ?? appDefault?.vaultUri ?? ""),
+    choice?.kind === "uri" ? (binding?.vaultUri ?? appDefault?.vaultUri ?? "") : "",
   );
   const [name, setName] = useState(
     binding?.keyVaultSecretName ?? defaultKeyVaultSecretName(app.displayName),
@@ -1354,23 +1356,32 @@ function BindingForm({
   const secretExists =
     save.error instanceof ApiError && save.error.code === "key_vault_secret_exists";
   // So does what it says about the vault. It can be tried again as it is,
-  // once an Organization admin has done something about it.
-  const vaultError =
-    save.error instanceof ApiError && vaultErrorCodes.includes(save.error.code) ? (
-      <span role="alert" className="block">
-        {save.error.message}
-        {isAdmin && (
-          <>
-            {" "}
-            Organization admins register and share vaults under{" "}
-            <Link to="/o/$orgSlug/key-vaults" params={{ orgSlug }} className={linkStyles}>
-              Key Vaults
-            </Link>
-            .
-          </>
-        )}
-      </span>
-    ) : undefined;
+  // once an Organization admin has done something about it. Focus goes back
+  // to the vault, which brings the refusal into view: Save is further down.
+  const vaultRefused = save.error instanceof ApiError && vaultErrorCodes.includes(save.error.code);
+  const picker = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!vaultRefused) return;
+    const chosen =
+      picker.current?.querySelector<HTMLElement>("input:not([type=radio])") ??
+      picker.current?.querySelector<HTMLElement>("input:checked");
+    chosen?.focus();
+  }, [vaultRefused, save.error]);
+  const vaultError = vaultRefused ? (
+    <span role="alert" className="block">
+      {save.error?.message}
+      {isAdmin && (
+        <>
+          {" "}
+          Organization admins register and share vaults under{" "}
+          <Link to="/o/$orgSlug/key-vaults" params={{ orgSlug }} className={linkStyles}>
+            Key Vaults
+          </Link>
+          .
+        </>
+      )}
+    </span>
+  ) : undefined;
   const label = binding ? `Edit ${binding.keyVaultSecretName}` : "Create a Rotation binding";
 
   return (
@@ -1419,26 +1430,28 @@ function BindingForm({
             </Select>
           </Field>
         ))}
-      <VaultPicker
-        teamName={app.teamName ?? "the Team"}
-        vaults={vaults}
-        kept={kept}
-        choice={choice}
-        onChoose={(c) => {
-          setChoice(c);
-          moved();
-        }}
-        uri={vaultUri}
-        onUriChange={(uri) => {
-          setVaultUri(uri);
-          moved();
-        }}
-        error={errorOf(errors.vault) ?? (choice?.kind === "registered" ? vaultError : undefined)}
-        uriError={errorOf(errors.vaultUri) ?? (choice?.kind === "uri" ? vaultError : undefined)}
-        help={`The vaults shared with ${app.teamName ?? "the Team"}. Lookout checks it can reach ${
-          binding ? "a new vault" : "the vault"
-        } before saving.`}
-      />
+      <div ref={picker} className="flex min-w-0 flex-col gap-3">
+        <VaultPicker
+          teamName={app.teamName ?? "the Team"}
+          vaults={vaults}
+          kept={kept}
+          choice={choice}
+          onChoose={(c) => {
+            setChoice(c);
+            moved();
+          }}
+          uri={vaultUri}
+          onUriChange={(uri) => {
+            setVaultUri(uri);
+            moved();
+          }}
+          error={errorOf(errors.vault) ?? (choice?.kind === "registered" ? vaultError : undefined)}
+          uriError={errorOf(errors.vaultUri) ?? (choice?.kind === "uri" ? vaultError : undefined)}
+          help={`The vaults shared with ${app.teamName ?? "the Team"}. Lookout checks it can reach ${
+            binding ? "a new vault" : "the vault"
+          } before saving.`}
+        />
+      </div>
       <Field
         label="Key Vault secret name"
         error={errorOf(errors.keyVaultSecretName)}
@@ -1572,7 +1585,7 @@ function BindingForm({
       {!(save.error instanceof ValidationFailedError) &&
         !secretExists &&
         !addressError &&
-        !vaultError && <ErrorAlert error={save.error} />}
+        !vaultRefused && <ErrorAlert error={save.error} />}
     </DialogForm>
   );
 }
