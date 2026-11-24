@@ -361,7 +361,9 @@ describe("The Connections tab", () => {
     expect(
       await within(form).findByText(/through Contoso workforce’s Entra connection/),
     ).toBeInTheDocument();
-    expect(form).toHaveTextContent("when that connection may write to this app registration");
+    expect(form).toHaveTextContent(
+      /when that connection may write to this app registration.*before the client secret expires or, if that connection can’t read the app registration, every week/,
+    );
     // Half of one is nobody's yet.
     await userEvent.type(tenant, "{Backspace}");
     expect(form).toHaveTextContent(/if the tenant is registered/);

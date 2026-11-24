@@ -531,7 +531,8 @@ function RotationNote({
         <p>
           It does so through {registered}’s Entra connection, as the tenant is registered, when that
           connection may write to this app registration. Otherwise it emails Organization admins
-          before the client secret expires.
+          before the client secret expires or, if that connection can’t read the app registration,
+          every week, as it can’t see when that is.
         </p>
       </Callout>
     );
