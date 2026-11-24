@@ -51,7 +51,7 @@ import {
   type Column,
 } from "../../components/ui";
 import { whyNotRotatable } from "../../bindings";
-import { isConnection, writeAccessLabel, writeModeLabel } from "../../labels";
+import { connectionKind, isConnection, writeAccessLabel, writeModeLabel } from "../../labels";
 import { useWidth } from "../../useWidth";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -300,26 +300,33 @@ function DetailsCard({
  * to a Key Vault.
  */
 function SelfRotationSection({ app }: { app: AppRegistration }) {
-  if (app.isKeyVaultConnection) {
+  // Only Organization admins see a Key Vault connection's, on the app
+  // registration in its own Entra tenant.
+  if (app.isKeyVaultConnection && !app.selfRotation) {
     return (
       <Section
         title="Client secret rotation"
-        description="Lookout keeps a client secret of this app registration for the Key Vault connection, so its client secrets can’t be bound to a Key Vault. Lookout doesn’t rotate that one yet, or know which it is: an Organization admin replaces it on the Key Vaults page’s Connections tab before it expires."
+        description="Lookout keeps a client secret of this app registration for a Key Vault connection, so its client secrets can’t be bound to a Key Vault. Organization admins manage it on the Key Vaults page’s Connections tab."
       >
         {null}
       </Section>
     );
   }
+  const managedOn = app.isMailConnection
+    ? "Mail connection page"
+    : app.isKeyVaultConnection
+      ? "Key Vaults page’s Connections tab"
+      : "Entra tenants page";
   return (
     <Section
       title="Client secret rotation"
-      description={`Lookout rotates this connection’s client secret itself and keeps it encrypted, so it can’t be bound to a Key Vault. Organization admins manage it on the ${app.isMailConnection ? "Mail connection" : "Entra tenants"} page.`}
+      description={`Lookout rotates this connection’s client secret itself and keeps it encrypted, so it can’t be bound to a Key Vault. Organization admins manage it on the ${managedOn}.`}
     >
       {app.selfRotation && (
         <Card bodyClassName="[&>[role=group]]:mt-0">
           <SelfRotationStatus
             selfRotation={app.selfRotation}
-            label={app.isMailConnection ? "the Mail connection" : "the Entra connection"}
+            label={`the ${connectionKind(app)}`}
           />
         </Card>
       )}

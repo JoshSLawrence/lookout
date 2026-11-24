@@ -358,6 +358,7 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     // In the same Entra tenant as the Entra connection.
     await form.getByLabel("Tenant ID").fill(entraTenantId);
     await expect(form).toContainText(`It’s registered here as ${tenant}.`);
+    await expect(form).toContainText(`through ${tenant}’s Entra connection`);
     await form.getByLabel("Client ID").fill(randomUUID());
     // One Entra refuses isn't saved.
     await form.getByLabel("Client secret").fill("lookout-fake-rejected-secret");
@@ -369,6 +370,12 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     await expect(form).toBeHidden();
     await expect(page.getByRole("button", { name: "Add a Key Vault connection" })).toBeFocused();
     const card = page.getByRole("region", { name: "Vault writer" });
+    await card
+      .getByRole("button", {
+        name: "Turn off self-rotation of the Key Vault connection Vault writer",
+      })
+      .click();
+    await expect(card).toContainText("Self-rotation: Off");
     await card.getByRole("button", { name: "Test connection Vault writer" }).click();
     await expect(card.getByRole("status")).toContainText("Lookout got a Key Vault token with it");
     expect(await axeInBothThemes(page)).toEqual([]);

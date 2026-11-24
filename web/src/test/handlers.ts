@@ -188,7 +188,13 @@ export function summary(
     entraTenants: { total: 0, ...counts.entraTenants },
     // Only an Organization admin's, when asked.
     ...(counts.connections && {
-      connections: { total: 0, withProblems: 0, mailHasProblems: false, ...counts.connections },
+      connections: {
+        total: 0,
+        withProblems: 0,
+        mailHasProblems: false,
+        keyVaultWithProblems: 0,
+        ...counts.connections,
+      },
     }),
   };
 }
@@ -411,6 +417,12 @@ export const handlers = {
   entraTenants: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/entra-tenants", 200, body),
 
+  entraTenantsFails: () =>
+    json("get", "/api/v1/orgs/{orgSlug}/entra-tenants", 404, {
+      code: "not_found",
+      message: "Loading the Entra tenants failed.",
+    }),
+
   registerEntraTenant: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants", "post", 201>,
     onRequest?: (r: Request, p: Record<string, string>) => void,
@@ -427,6 +439,22 @@ export const handlers = {
     json(
       "put",
       "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation",
+      200,
+      body,
+      onRequest,
+    ),
+
+  setKeyVaultConnectionSelfRotation: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/self-rotation",
+      "put",
+      200
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "put",
+      "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/self-rotation",
       200,
       body,
       onRequest,

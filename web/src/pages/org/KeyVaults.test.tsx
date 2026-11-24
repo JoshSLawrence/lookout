@@ -63,6 +63,7 @@ const writer: KeyVaultConnection = {
   clientId: id(51),
   clientSecretSetAt: "2026-11-20T09:00:00Z",
   clientSecretUnreadable: null,
+  selfRotation: selfRotation(),
   uses: noUses,
   createdAt: "2026-11-20T09:00:00Z",
 };

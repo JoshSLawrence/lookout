@@ -718,6 +718,7 @@ function clientSecretName(d: Record<string, unknown>): string {
 function connectionName(d: Record<string, unknown>): string {
   if (text(d, "connection") === "mail") return "the Mail connection";
   const name = text(d, "displayName");
+  if (text(d, "connection") === "key_vault") return `the Key Vault connection ${name}`;
   return name ? `the Entra connection of ${name}` : "an Entra connection";
 }
 
@@ -856,13 +857,16 @@ export function connectionKind(app: AppRegistration): string {
  * A client secret's badge: superseded; the one a connection's Self-rotation
  * keeps, which no Rotation binding manages but Lookout rotates all the same;
  * otherwise managed or unmanaged. Until Self-rotation has matched the
- * connection's client secret, a connection's are all Lookout's.
+ * connection's client secret, a connection's are all Lookout's, as a Key Vault
+ * connection's are to those who don't see its Self-rotation.
  */
 export function clientSecretBadge(secret: ClientSecret, app: AppRegistration): string {
   if (secret.superseded) return "Superseded";
   if (app.selfRotation) {
     if (app.selfRotation.clientSecretKeyId === secret.keyId) return "Self-rotated";
     if (app.selfRotation.clientSecretKeyId === null) return "Lookout connection";
+  } else if (app.isKeyVaultConnection) {
+    return "Lookout connection";
   }
   return secret.managed ? "Managed" : "Unmanaged";
 }

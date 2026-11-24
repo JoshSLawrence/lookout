@@ -104,6 +104,32 @@ function useOrg() {
 }
 
 describe("self-rotation", () => {
+  it("shows Organization admins a Key Vault connection's on its app registration", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(
+        detail({
+          appRegistration: {
+            ...connectionApp,
+            isEntraConnection: false,
+            isKeyVaultConnection: true,
+            selfRotation: selfRotation({ status: "blocked", problem: "Add it as an owner." }),
+          },
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${connectionApp.id}`);
+    const group = await screen.findByRole("group", {
+      name: "Self-rotation of the Key Vault connection",
+    });
+    expect(group).toHaveTextContent("Add it as an owner.");
+    // It's turned on and off with the connection.
+    expect(within(group).queryByRole("button")).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/manage it on the Key Vaults page’s Connections tab/),
+    ).toBeInTheDocument();
+  });
+
   it("shows an Entra connection's self-rotation, and lets an admin turn it off", async () => {
     const sent: { csrf: string | null; body: unknown; tenantId: string | undefined }[] = [];
     useOrg();
