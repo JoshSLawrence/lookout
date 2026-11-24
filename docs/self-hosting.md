@@ -1189,15 +1189,20 @@ it starts to email Organization admins that it can't, with Expiry warnings or
 weekly reminders. Turn self-rotation off on a connection's card to keep
 replacing its client secret by hand.
 
-Until the new `worker` runs, nothing changes: an old `worker` doesn't know the
-new kind, and creates and queues nothing for it. While both run, an old
-`worker` that picks up a look at a Key Vault connection fails it, with `unknown
-connection "key_vault"`, and it's tried again later. Don't change the master
+Once `migrate` has run, the connections' app registrations count as managed,
+though nothing rotates until the new `worker` runs: an old `worker` creates no
+self-rotation for a Key Vault connection. If one has a self-rotation, because
+the new `worker` created it, or someone turned it off or on through the new
+`api`, an old `worker` queues looks at it too, and fails those it picks up,
+with `unknown connection "key_vault"`, changing nothing; they're tried again,
+and work once the new `worker` picks one up. Don't change the master
 key until no old `worker` is running: one that starts while a Key Vault
 connection's new client secret is pending under another key refuses to start,
 with the same message, until a new one finishes it. A client secret entered
-through an old `api` is kept, but its card goes on showing the old one's
-expiry: enter it again once no old `api` is running.
+through an old `api` is kept, even in the middle of a rotation: at its next
+look, within 15 minutes, the new `worker` drops a new client secret that was
+pending, and starts afresh with the one entered. Until then the card shows the
+old one's expiry.
 
 ### Upgrading to separate database roles
 

@@ -310,7 +310,9 @@ until it expires and is then removed. The connection's card shows its
 self-rotation, and turns it off and on. Organization admins are emailed when
 it rotates, and if it keeps failing; their version of the Organization digest
 lists a connection whose client secret has expired or expires soon, can't be
-read, or whose self-rotation is failing. Nobody else hears of any of it.
+read, or whose self-rotation is failing. Nobody else is
+told of any of it: members see only whether the app registration is managed,
+which it is while self-rotation is on.
 
 Whenever Lookout won't rotate, it emails Organization admins instead:
 

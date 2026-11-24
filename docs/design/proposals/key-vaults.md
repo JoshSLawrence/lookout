@@ -197,9 +197,9 @@ Recommend offering both; deployments that don't want a second app registration n
 
 As built in slice 6, it follows the Mail connection's throughout, with these points:
 - The new client secret must get Key Vault tokens, three in a row, rather than Graph ones, before the connection switches to it. No vault is called.
-- A rotation changes no `version`, `client_secret_set_at` or `updated_at`: it isn't an Organization admin's change, so an edit open meanwhile isn't stale. A new name keeps the client secret it rotated to; a new client secret wins.
+- A rotation changes no `version`, `client_secret_set_at` or `updated_at`: it isn't an Organization admin's change, so an edit open meanwhile isn't stale. A new name keeps the client secret it rotated to; a new client secret wins, even one saved through an `api` from before self-rotation: the row keeps when the client secret it's about was saved, and the worker starts afresh when the connection's differs.
 - Its app registration is managed while its self-rotation is on, and its orphaned client secrets are listed with the connections' problems rather than the app registrations'.
-- Its self-rotation is shown to Organization admins only: unlike the Mail connection's, even its status is left out of the app registration for anyone else. Its audit entries relate to its Entra tenant and never its app registration, whose Activity a Team sees if it claims it once the connection's gone.
+- Its self-rotation is shown to Organization admins only: unlike the Mail connection's, even its status is left out of the app registration for anyone else. Members do see whether the app registration is managed, so whether self-rotation is on. Its audit entries relate to its Entra tenant and never its app registration, whose Activity a Team sees if it claims it once the connection's gone.
 - As for the other connections, a blocked self-rotation and an unknown expiry aren't lines of the digest, as they can be how a connection is meant to stay: they're on the connection's card, and in the weekly reminders and Expiry warnings. The digest lists what's expiring, expired, failing, unreadable or orphaned.
 
 No new Notification event and no change to the definition of Needs attention.
