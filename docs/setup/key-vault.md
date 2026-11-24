@@ -43,10 +43,10 @@ Grant the service principal of the vault's connection **Key Vault Secrets
 Officer**, scoped to the vault itself. For a Registered vault, that's the
 connection on its page, whose client ID is shown there, and no other
 connection needs a role. For an unregistered vault, it's the Entra connection
-of the Entra tenant of each app registration bound to it. Never the resource group or subscription: the
-role on the vault lets Lookout write, and so overwrite, every secret in it,
-so give Lookout vaults of its own, or vaults whose secrets are all rotated
-by Lookout.
+of the Entra tenant of each app registration bound to it. Never the resource
+group or subscription: the role on the vault lets Lookout write, and so
+overwrite, every secret in it, so give Lookout vaults of its own, or vaults
+whose secrets are all rotated by Lookout.
 
 ```sh
 vault_id=$(az keyvault show --name <vault-name> --query id -o tsv)
@@ -182,6 +182,12 @@ Organization admins have no way round it: share the vault with the Team
 first. Once a vault is registered, typing its URI means the Registered vault,
 so a Team it isn't shared with can't bind to it that way either.
 
+**Who sees it.** The members of the Team that claims an app registration, and
+Organization admins, see which Registered vault its Rotation bindings write
+to. Other Organization members see only the vault URI, and not why a rotation
+failed, as that may name the vault. Nor does a Team that claims the app
+registration later see it in the app registration's Activity.
+
 **Unsharing it** stops no Rotation binding. A binding that's already there
 keeps rotating, and its other settings can change, but the Team can't create
 another, or give one another Key Vault secret name. To stop a binding
@@ -271,7 +277,8 @@ then stays, unmanaged, until it expires.
 After 5 failures in a row, at the first failure once the current client
 secret expires within 3 days, or at once when the tag check refuses a
 rotation, the binding is **failing**: its page shows
-the last error and what to fix, and Rotation failed is emailed to the Team,
+the Team and Organization admins the last error and what to fix, and Rotation
+failed is emailed to the Team,
 the binding's extra addresses and every Organization admin. A failing
 binding is tried once an hour, a single attempt each time, or when someone
 forces a rotation. The current client secret stays valid meanwhile. Once

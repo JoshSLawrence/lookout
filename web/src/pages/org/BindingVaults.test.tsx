@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type {
   AppRegistration,
@@ -122,11 +122,7 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
 const member: MyOrganization = { ...contoso, role: "member" };
 
 /** The app registration's page, and what saving a binding sends. */
-function open(
-  d: AppRegistrationDetail,
-  vaults: TeamKeyVault[],
-  org: MyOrganization = member,
-): unknown[] {
+function open(d: AppRegistrationDetail, vaults: TeamKeyVault[], org: MyOrganization = member) {
   const sent: unknown[] = [];
   const record = (r: Request) => {
     void r
@@ -146,8 +142,8 @@ function open(
     handlers.createRotationBinding(registered, record),
     handlers.saveRotationBinding(registered, record),
   );
-  renderApp(`/o/contoso/app-registrations/${app.id}`);
-  return sent;
+  const { queryClient } = renderApp(`/o/contoso/app-registrations/${app.id}`);
+  return { sent, queryClient };
 }
 
 async function openCreate() {
@@ -168,7 +164,7 @@ const uriField = (form: HTMLElement) => within(form).getByLabelText("Vault URI")
 
 describe("choosing a new Rotation binding's vault", () => {
   it("lists the vaults shared with the Team, and sends only the one chosen", async () => {
-    const sent = open(detail(), [production, platform]);
+    const { sent } = open(detail(), [production, platform]);
     const form = await openCreate();
     const options = within(group(form)).getAllByRole("radio");
     expect(options).toHaveLength(3);
@@ -197,7 +193,7 @@ describe("choosing a new Rotation binding's vault", () => {
   });
 
   it("reveals the URI of another vault, and moves focus to it", async () => {
-    const sent = open(detail(), [production]);
+    const { sent } = open(detail(), [production]);
     const form = await openCreate();
     await userEvent.click(option(form, another));
     expect(uriField(form)).toHaveFocus();
@@ -212,7 +208,7 @@ describe("choosing a new Rotation binding's vault", () => {
   });
 
   it("never sends a URI left behind by choosing a vault after all", async () => {
-    const sent = open(detail(), [production]);
+    const { sent } = open(detail(), [production]);
     const form = await openCreate();
     await userEvent.click(option(form, another));
     await userEvent.type(uriField(form), "https://kv-contoso-x.vault.azure.net/");
@@ -227,7 +223,7 @@ describe("choosing a new Rotation binding's vault", () => {
   });
 
   it("leaves focus on the radios when they're chosen with the keyboard, and Enter there saves nothing", async () => {
-    const sent = open(
+    const { sent } = open(
       detail({
         appRegistrationDefault: {
           vaultUri: production.vaultUri,
@@ -308,6 +304,91 @@ describe("choosing a new Rotation binding's vault", () => {
     await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
     const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
     expect(option(form, /Payments production/)).toBeInTheDocument();
+    // The button that had focus has gone.
+    expect(within(form).getByLabelText("Client secret")).toHaveFocus();
+  });
+
+  it("loads the list as it opens, however fresh the page's copy is", async () => {
+    const { queryClient } = open(detail(), [production]);
+    queryClient.setDefaultOptions({ queries: { retry: false, staleTime: Infinity } });
+    const button = await screen.findByRole("button", { name: "Create a Rotation binding" });
+    await waitFor(() => {
+      const list = ["orgs", "contoso", "key-vaults", "shared-with", app.teamId];
+      expect(queryClient.getQueryState(list)?.status).toBe("success");
+    });
+    server.use(handlers.teamKeyVaults([platform]));
+    await userEvent.click(button);
+    const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
+    expect(option(form, /Shared platform/)).toBeInTheDocument();
+    expect(within(form).queryByRole("radio", { name: /Payments production/ })).toBeNull();
+  });
+
+  it("scrolls the vault it starts with into view", async () => {
+    // jsdom has no layout: each row is 60px tall, in a list that shows 288.
+    const rows = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: Element,
+    ) {
+      const group = this.closest("[role=radiogroup]");
+      if (!group) return new DOMRect();
+      if (this === group) return new DOMRect(0, 0, 400, 288);
+      const row = [...group.children].findIndex((c) => c.contains(this));
+      return new DOMRect(0, row * 60 - group.scrollTop, 400, 60);
+    });
+    const many = Array.from({ length: 12 }, (_, i) => ({
+      ...production,
+      id: `aaaa0000-0000-4000-8000-0000000001${String(i).padStart(2, "0")}`,
+      name: `Vault ${String(i)}`,
+      vaultUri: `https://kv-contoso-${String(i)}.vault.azure.net/`,
+    }));
+    open(
+      detail({
+        appRegistrationDefault: {
+          vaultUri: "https://kv-contoso-9.vault.azure.net/",
+          overrides: {},
+          extraRecipients: [],
+          updatedAt: "2026-11-15T00:00:00Z",
+        },
+      }),
+      many,
+    );
+    const form = await openCreate();
+    expect(option(form, /Vault 9/)).toBeChecked();
+    // Only as far as it takes: row 9 ends at 600.
+    expect(group(form).scrollTop).toBe(600 - 288);
+    rows.mockRestore();
+  });
+
+  it("leaves focus on the radios after a click chose one, too", async () => {
+    open(detail(), [production]);
+    const form = await openCreate();
+    await userEvent.click(option(form, /Payments production/));
+    await userEvent.keyboard("{ArrowDown}");
+    expect(option(form, another)).toBeChecked();
+    expect(option(form, another)).toHaveFocus();
+  });
+
+  it("reloads the vaults shared with the Team once one isn't available", async () => {
+    open(detail({ bindings: [unregistered] }), [production]);
+    const card = await screen.findByRole("listitem", { name: "Rotation binding storefront" });
+    expect(await within(card).findByText("Unregistered vault")).toBeInTheDocument();
+    const form = await openCreate();
+    await userEvent.click(option(form, /Payments production/));
+    server.use(
+      handlers.createRotationBindingFails(
+        403,
+        "vault_not_available",
+        "Payments can't bind to this vault. Ask an Organization admin.",
+      ),
+      handlers.teamKeyVaults([]),
+    );
+    await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
+    await within(form).findByRole("alert");
+    // None is shared now, so the page has no use for the word.
+    await waitFor(() => {
+      expect(within(card).queryByText("Unregistered vault")).toBeNull();
+    });
+    // The dialog's own list stays.
+    expect(option(form, /Payments production/)).toBeChecked();
   });
 
   it("focuses its first field once the list has loaded", async () => {
@@ -383,6 +464,31 @@ describe("choosing a new Rotation binding's vault", () => {
     expect(within(form).queryByRole("alert")).toBeNull();
   });
 
+  it("asks again to overwrite once the Vault URI changes", async () => {
+    const sent: unknown[] = [];
+    open(detail(), []);
+    server.use(
+      handlers.createRotationBindingOverExisting(registered, (b) => {
+        sent.push(b);
+      }),
+    );
+    const form = await openCreate();
+    await userEvent.type(uriField(form), "https://kv-contoso-x.vault.azure.net/");
+    const create = within(form).getByRole("button", { name: "Create and rotate" });
+    await userEvent.click(create);
+    const overwrite = "Overwrite the existing Key Vault secret";
+    await userEvent.click(await within(form).findByLabelText(overwrite));
+    // Another vault, whose Key Vault secret of that name nobody confirmed.
+    await userEvent.clear(uriField(form));
+    await userEvent.type(uriField(form), "https://kv-contoso-y.vault.azure.net/");
+    expect(within(form).queryByLabelText(overwrite)).toBeNull();
+    await userEvent.click(create);
+    expect(await within(form).findByLabelText(overwrite)).not.toBeChecked();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatchObject({ vaultUri: "https://kv-contoso-y.vault.azure.net/" });
+    expect(sent[1]).not.toHaveProperty("overwriteExisting");
+  });
+
   it("asks again to overwrite once another vault is chosen", async () => {
     open(detail(), [production, platform]);
     server.use(handlers.createRotationBindingOverExisting(registered, () => undefined));
@@ -399,7 +505,7 @@ describe("choosing a new Rotation binding's vault", () => {
 
 describe("editing a Rotation binding's vault", () => {
   it("keeps the Registered vault it's on", async () => {
-    const sent = open(detail({ bindings: [registered] }), [production, platform]);
+    const { sent } = open(detail({ bindings: [registered] }), [production, platform]);
     const form = await openEdit();
     const radio = option(form, /Payments production/);
     expect(radio).toBeChecked();
@@ -414,7 +520,7 @@ describe("editing a Rotation binding's vault", () => {
   });
 
   it("keeps one no longer shared with the Team, or moves to another", async () => {
-    const sent = open(detail({ bindings: [registered] }), [platform]);
+    const { sent } = open(detail({ bindings: [registered] }), [platform]);
     let form = await openEdit();
     const kept = option(form, /Payments production/);
     expect(kept).toBeChecked();
@@ -456,7 +562,7 @@ describe("editing a Rotation binding's vault", () => {
   });
 
   it("leaves an unregistered vault's URI as it is, or moves onto a Registered vault", async () => {
-    const sent = open(detail({ bindings: [unregistered] }), [production]);
+    const { sent } = open(detail({ bindings: [unregistered] }), [production]);
     let form = await openEdit();
     expect(option(form, another)).toBeChecked();
     expect(uriField(form)).toHaveValue(unregistered.vaultUri);

@@ -68,7 +68,10 @@ import {
   type CalloutTone,
   type PillTone,
 } from "../components/ui";
+import type { TeamKeyVault } from "../api/client";
 import { PopoverButton } from "../components/AppRegistrationParts";
+import { VaultPicker } from "../components/KeyVaults";
+import type { VaultChoice } from "../keyVaults";
 
 const variants: ButtonVariant[] = ["primary", "secondary", "ghost", "danger", "danger-solid"];
 const sizes: ButtonSize[] = ["md", "sm", "xs"];
@@ -87,7 +90,7 @@ export function ComponentGallery() {
       <PageHeader
         title="Component gallery"
         pills={<Pill tone="info">Development only</Pill>}
-        description="Every component in web/src/components/ui, in every variant. Switch the theme to check both."
+        description="Every component in web/src/components/ui, in every variant, and the binding dialogs’ VaultPicker. Switch the theme to check both."
         actions={<ThemeToggle />}
       />
       <Buttons />
@@ -105,6 +108,7 @@ export function ComponentGallery() {
       <Layouts />
       <Cards />
       <StatCards />
+      <VaultPickers />
     </main>
   );
 }
@@ -843,6 +847,114 @@ function StatCards() {
         <SeverityCount count={4} severity="some" share="5%" />
         <SeverityCount count={14} severity="many" share="19%" />
       </Demo>
+    </Section>
+  );
+}
+
+const productionVault: TeamKeyVault = {
+  id: "production",
+  name: "Payments production",
+  vaultUri: "https://kv-contoso-pay-prod.vault.azure.net/",
+  allTeams: false,
+};
+const platformVault: TeamKeyVault = {
+  id: "platform",
+  name: "Shared platform",
+  vaultUri: "https://kv-contoso-platform.vault.azure.net/",
+  allTeams: true,
+};
+const manyVaults: TeamKeyVault[] = Array.from({ length: 12 }, (_, i) => ({
+  id: `vault-${String(i + 1)}`,
+  name: `Vault ${String(i + 1)}`,
+  vaultUri: `https://kv-contoso-${String(i + 1)}.vault.azure.net/`,
+  allTeams: false,
+}));
+
+/** A VaultPicker in a dialog's width, which keeps its own choice. */
+function VaultPickerDemo({
+  label,
+  vaults,
+  kept,
+  start,
+  startUri = "",
+  error,
+  uriError,
+}: {
+  label: string;
+  vaults: TeamKeyVault[];
+  kept?: TeamKeyVault;
+  start: VaultChoice;
+  startUri?: string;
+  error?: string;
+  uriError?: string;
+}) {
+  const [choice, setChoice] = useState(start);
+  const [uri, setUri] = useState(startUri);
+  return (
+    <div role="group" aria-label={label} className="flex min-w-0 flex-col gap-3">
+      <p className="text-xs text-fg-3">{label}</p>
+      <VaultPicker
+        teamName="Payments"
+        vaults={vaults}
+        kept={kept}
+        choice={choice}
+        onChoose={setChoice}
+        uri={uri}
+        onUriChange={setUri}
+        error={error}
+        uriError={uriError}
+        help="The vaults shared with Payments. Lookout checks it can reach the vault before saving."
+      />
+    </div>
+  );
+}
+
+function VaultPickers() {
+  const refused = "Payments can’t bind to this vault. Ask an Organization admin.";
+  return (
+    <Section
+      title="Vault picker"
+      description="A Rotation binding’s vault, in its dialogs: those shared with its Team, or another by its URI."
+    >
+      <div className="grid items-start gap-6 min-[760px]:grid-cols-2">
+        <VaultPickerDemo
+          label="Nothing chosen"
+          vaults={[productionVault, platformVault]}
+          start={null}
+          error="Choose a Key Vault."
+        />
+        <VaultPickerDemo
+          label="A vault chosen"
+          vaults={[productionVault, platformVault]}
+          start={{ kind: "registered", id: platformVault.id }}
+        />
+        <VaultPickerDemo
+          label="Another vault"
+          vaults={[productionVault]}
+          start={{ kind: "uri" }}
+          startUri="https://kv-contoso-legacy.vault.azure.net/"
+        />
+        <VaultPickerDemo
+          label="Another vault, refused"
+          vaults={[productionVault]}
+          start={{ kind: "uri" }}
+          startUri="https://kv-contoso-x.vault.azure.net/"
+          uriError={refused}
+        />
+        <VaultPickerDemo
+          label="No longer shared, and refused"
+          vaults={[platformVault]}
+          kept={productionVault}
+          start={{ kind: "registered", id: productionVault.id }}
+          error={refused}
+        />
+        <VaultPickerDemo
+          label="Many, starting with one further down"
+          vaults={manyVaults}
+          start={{ kind: "registered", id: "vault-9" }}
+        />
+        <VaultPickerDemo label="Nothing shared" vaults={[]} start={{ kind: "uri" }} />
+      </div>
     </Section>
   );
 }

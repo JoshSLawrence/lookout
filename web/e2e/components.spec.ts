@@ -170,3 +170,24 @@ test("a data link is underlined at rest, and turns --link on hover", async ({ pa
     "dotted",
   );
 });
+
+test("a vault picker's list starts with the vault chosen in view, and the page doesn't move", async ({
+  page,
+}) => {
+  await openGallery(page);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  const list = page
+    .getByRole("group", { name: "Many, starting with one further down" })
+    .getByRole("radiogroup", { name: "Key Vault" });
+  const within = (name: string) =>
+    list.evaluate((el, label) => {
+      const row = [...el.children].find((c) => c.textContent.startsWith(`${label}kv-`));
+      if (!row) throw new Error(`There's no ${label}`);
+      const view = el.getBoundingClientRect();
+      const box = row.getBoundingClientRect();
+      return box.top >= view.top - 1 && box.bottom <= view.bottom + 1;
+    }, name);
+  await expect(list.getByRole("radio", { name: "Vault 9" })).toBeChecked();
+  expect(await within("Vault 9")).toBe(true);
+  expect(await within("Vault 1")).toBe(false);
+});

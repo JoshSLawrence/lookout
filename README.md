@@ -357,16 +357,16 @@ claimed app registration's client secrets to a **Key Vault secret**: a
 can reach the vault first, and by default rotates at once: Graph
 `addPassword` creates a new client secret, its value goes straight into the
 Key Vault secret, expiring with it and tagged with the app, tenant and key
-IDs, and the selected client secret is superseded. The value is only ever in the worker's memory. A
-scheduler queues a rotation when a current client secret comes within its
-rotation threshold; a River job, unique per binding and holding a lease,
-rotates it. If the Key Vault write fails, Lookout removes the new client
-secret from Entra and retries with backoff; if Graph's answer to
-`addPassword` is lost, Lookout finds what it created by name and expiry and
-removes it. After 5 failures in a row, or the first once the current client
-secret expires within 3 days, the binding is **failing**, tried once an
-hour, and Rotation failed goes to the Team, its extra addresses and every
-Organization admin. A Key Vault secret that holds another app
+IDs, and the selected client secret is superseded. The value is only ever in
+the worker's memory. A scheduler queues a rotation when a current client
+secret comes within its rotation threshold; a River job, unique per binding
+and holding a lease, rotates it. If the Key Vault write fails, Lookout
+removes the new client secret from Entra and retries with backoff; if Graph's
+answer to `addPassword` is lost, Lookout finds what it created by name and
+expiry and removes it. After 5 failures in a row, or the first once the
+current client secret expires within 3 days, the binding is **failing**,
+tried once an hour, and Rotation failed goes to the Team, its extra addresses
+and every Organization admin. A Key Vault secret that holds another app
 registration's client secret can't be bound, and one Lookout didn't write
 needs confirming. Releasing waits for a rotation in progress. Vault URIs are
 limited to `https://<name>.vault.azure.net/`, plus

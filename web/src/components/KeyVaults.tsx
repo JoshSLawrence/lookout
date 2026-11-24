@@ -197,7 +197,7 @@ export function SharedWith({
 }
 
 const vaultUriHelp =
-  "The Key Vault, such as https://contoso-prod.vault.azure.net/. Lookout checks it can reach the vault and write to it before saving.";
+  "The Key Vault, such as https://contoso-prod.vault.azure.net/. Lookout checks it can reach the vault and read it before saving: only a rotation proves it may write.";
 
 /**
  * A Rotation binding's choice of vault: the Registered vaults shared with
@@ -242,6 +242,18 @@ export function VaultPicker({
     if (another && byPointer.current) uriInput.current?.focus();
     byPointer.current = false;
   }, [another]);
+
+  // A long list scrolls, and starts with what's chosen in view. Only the list
+  // scrolls: scrollIntoView would scroll the page, or the dialog, too.
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const row = list.current?.querySelector("input:checked")?.parentElement;
+    if (!list.current || !row) return;
+    const view = list.current.getBoundingClientRect();
+    const { top, bottom } = row.getBoundingClientRect();
+    if (bottom > view.bottom) list.current.scrollTop += bottom - view.bottom;
+    else if (top < view.top) list.current.scrollTop -= view.top - top;
+  }, []);
 
   const uriField = (
     <Field label="Vault URI" error={uriError} help={vaultUriHelp}>
@@ -295,6 +307,7 @@ export function VaultPicker({
           Key Vault
         </span>
         <div
+          ref={list}
           role="radiogroup"
           aria-labelledby={`${id}-label`}
           aria-describedby={cx(`${id}-help`, error !== undefined && `${id}-error`)}

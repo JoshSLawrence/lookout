@@ -276,12 +276,14 @@ function WithVaults({
   const [vaults, setVaults] = useState<TeamKeyVault[]>();
   if (vaults === undefined && query.isFetchedAfterMount && query.isSuccess) setVaults(query.data);
 
-  // The dialog opened before it had a field to focus.
+  // The dialog opened before it had a field to focus, or the button that
+  // loaded the list again had it, and has gone.
   const form = useRef<HTMLDivElement>(null);
   const loaded = vaults !== undefined;
   useEffect(() => {
     const dialog = form.current?.closest("[role=dialog]");
-    if (!loaded || !dialog || dialog !== document.activeElement) return;
+    const focused = document.activeElement;
+    if (!loaded || !dialog || (focused !== dialog && focused !== document.body)) return;
     const first = form.current?.querySelector<HTMLElement>(
       "select:enabled, input:enabled:not([type=radio]), input[type=radio]:checked, textarea:enabled",
     );
