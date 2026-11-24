@@ -841,6 +841,23 @@ describe("where the Organization allows only Registered vaults", () => {
     expect(within(group(form)).getAllByRole("radio")).toHaveLength(1);
   });
 
+  it("loads what the Team may use again when it's refused, so the cards behind it say", async () => {
+    // It opened while a vault's URI was allowed, and no vault is shared.
+    open(detail({ bindings: [unregistered] }), []);
+    const form = await openCreate();
+    expect(screen.queryByText("Unregistered vault")).toBeNull();
+    server.use(
+      handlers.createRotationBindingFails(403, "unregistered_vaults_not_allowed", "Not allowed."),
+      handlers.teamKeyVaults([], false),
+    );
+    await userEvent.type(uriField(form), "https://kv-contoso-x.vault.azure.net/");
+    await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent("Not allowed.");
+    expect(await screen.findByText("Unregistered vault")).toBeInTheDocument();
+    // The dialog keeps what it opened with.
+    expect(uriField(form)).toHaveValue("https://kv-contoso-x.vault.azure.net/");
+  });
+
   it("shows a refusal of the vault it keeps by the vault", async () => {
     openOnly(detail({ bindings: [unregistered] }), [production]);
     const message = "Contoso only allows Rotation bindings to be created on Registered vaults.";

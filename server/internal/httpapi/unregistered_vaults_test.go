@@ -540,7 +540,7 @@ func TestRecordedConnection(t *testing.T) {
 		if n := len(h.keyVault.Versions(vault, "orders")); n != versions {
 			t.Errorf("%s: %d versions written, want %d", what, n, versions)
 		}
-		if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE id = $1 AND vault_verified_at IS NOT NULL AND last_error IS NULL`, b.Id); n != 1 {
+		if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE id = $1 AND vault_verified_at = last_rotated_at AND last_error IS NULL`, b.Id); n != 1 {
 			t.Errorf("%s: the write didn't verify its vault", what)
 		}
 		if got := o.detail(orders.Id).Bindings[0]; got.Warning != nil {
@@ -663,9 +663,10 @@ func TestEntraTenantUsedByUnregisteredVaults(t *testing.T) {
 	const (
 		setting = "The setting for unregistered vaults names this Entra tenant's Entra connection. Choose another connection for it under Administration › Key Vaults."
 		vault   = "The Registered vault Payments production uses this Entra tenant's Entra connection. Give it another connection, or remove it, under Administration › Key Vaults."
-		one     = "1 Rotation binding on an app registration in another Entra tenant, the Payments Team's, reaches an unregistered vault with this Entra tenant's Entra connection. " +
+		one     = "1 Rotation binding on an app registration in another Entra tenant, Contoso HR Portal, reaches an unregistered vault with this Entra tenant's Entra connection. " +
 			"Move it to a Registered vault with another connection, or release its app registration, which deletes it."
-		three = "3 Rotation bindings on app registrations in other Entra tenants reach unregistered vaults with this Entra tenant's Entra connection: Payments 2, Operations 1. " +
+		three = "3 Rotation bindings on app registrations in other Entra tenants, Contoso Build Pipeline, Contoso Data Export, Contoso HR Portal, " +
+			"reach unregistered vaults with this Entra tenant's Entra connection. By Team: Payments 2, Operations 1. " +
 			"Move each to a Registered vault with another connection, or release its app registration, which deletes it."
 	)
 	o.set(api.UnregisteredVaultsAllowed, &o.fabr)
@@ -699,6 +700,30 @@ func TestEntraTenantUsedByUnregisteredVaults(t *testing.T) {
 		api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)}), http.StatusCreated)
 	o.set(api.UnregisteredVaultsAllowed, nil)
 	refused("bindings of two Teams", three)
+
+	// Only the first few app registrations and Teams are named, and the rest
+	// counted. (These claim no app registration Entra has.)
+	h.exec(`WITH apps AS (
+			INSERT INTO app_registrations (organization_id, entra_tenant_id, object_id, app_id, display_name, last_synced_at)
+			SELECT $1, $2, gen_random_uuid(), gen_random_uuid(), 'Extra ' || chr(64 + n), now() FROM generate_series(1, 6) n
+			RETURNING id, display_name
+		), owned AS (
+			INSERT INTO teams (organization_id, name, created_by) SELECT $1, 'Team of ' || display_name, $3 FROM apps RETURNING id, name
+		), members AS (
+			INSERT INTO team_members (team_id, organization_id, account_id, role) SELECT id, $1, $3, 'owner' FROM owned
+		), claimed AS (
+			INSERT INTO claims (organization_id, app_registration_id, team_id, method, claimed_by)
+			SELECT $1, apps.id, owned.id, 'organization_admin', $3 FROM apps JOIN owned ON owned.name = 'Team of ' || apps.display_name
+		)
+		INSERT INTO rotation_bindings (organization_id, app_registration_id, vault_uri, vault_entra_tenant_id, key_vault_secret_name, extra_recipients, created_by)
+		SELECT $1, id, $4, $5, replace(display_name, ' ', '-'), '{}', $3 FROM apps`,
+		o.orgID, o.contoso, o.avery.accountID, thirdVault, o.fabr)
+	refused("bindings of many Teams", "9 Rotation bindings on app registrations in other Entra tenants, Contoso Build Pipeline, Contoso Data Export, Contoso HR Portal, Extra A, Extra B and 4 more, "+
+		"reach unregistered vaults with this Entra tenant's Entra connection. By Team: Payments 2, Operations 1, Team of Extra A 1, Team of Extra B 1, Team of Extra C 1 and 3 more. "+
+		"Move each to a Registered vault with another connection, or release its app registration, which deletes it.")
+	h.exec(`DELETE FROM rotation_bindings WHERE vault_uri = $1`, thirdVault)
+	h.exec(`DELETE FROM claims WHERE app_registration_id IN (SELECT id FROM app_registrations WHERE display_name LIKE 'Extra %')`)
+	h.exec(`DELETE FROM app_registrations WHERE display_name LIKE 'Extra %'`)
 
 	// What it says to do works: move them, or release their app
 	// registrations.
@@ -977,10 +1002,13 @@ func TestChosenConnectionAdvice(t *testing.T) {
 	wantStatus(t, res, http.StatusCreated)
 	b := decode[api.RotationBinding](t, res)
 	const chosen = "connection an Organization admin chose for unregistered vaults"
+	// The binding keeps the connection it recorded, whatever the setting names
+	// now.
+	const then = "connection an Organization admin had chosen for unregistered vaults when this Rotation binding was created or last moved"
 	leaks := []string{o.contoso.String(), contosoSeed.ClientID.String(), o.tenantName(o.contoso), "Contoso", "app registration's Entra tenant", "app registration's own"}
-	check := func(what, msg, says string) {
+	check := func(what, msg, connection, says string) {
 		t.Helper()
-		if !strings.Contains(msg, chosen) || !strings.Contains(msg, says) {
+		if !strings.Contains(msg, connection) || !strings.Contains(msg, says) {
 			t.Errorf("%s says %q", what, msg)
 		}
 		for _, leak := range leaks {
@@ -1000,12 +1028,12 @@ func TestChosenConnectionAdvice(t *testing.T) {
 		h.keyVault.FailVault(vault.Name, tc.problem)
 		res := h.call(o.blake, http.MethodPut, bindingPath(orders.Id, b.Id), api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: "again"})
 		wantStatus(t, res, http.StatusBadGateway)
-		check("the pre-check of "+string(tc.problem), decode[api.Error](t, res).Message, tc.says)
+		check("the pre-check of "+string(tc.problem), decode[api.Error](t, res).Message, chosen, tc.says)
 		// And from the first call of a rotation, or the last.
 		if o.rotateNow(b.Id) == nil {
 			t.Fatal("the rotation succeeded")
 		}
-		check("a rotation refused "+string(tc.problem), o.lastError(orders.Id), tc.says)
+		check("a rotation refused "+string(tc.problem), o.lastError(orders.Id), then, tc.says)
 		h.keyVault.FailVault(vault.Name, "")
 		h.hooks.afterAddPassword = func(string) { h.keyVault.FailWrites(vault.Name, tc.problem) }
 		if o.rotateNow(b.Id) == nil {
@@ -1013,13 +1041,28 @@ func TestChosenConnectionAdvice(t *testing.T) {
 		}
 		h.hooks.afterAddPassword = nil
 		h.keyVault.FailWrites(vault.Name, "")
-		check("a write refused "+string(tc.problem), o.lastError(orders.Id), tc.says)
+		check("a write refused "+string(tc.problem), o.lastError(orders.Id), then, tc.says)
 	}
+	// One reached with its own Entra tenant's connection is told to move to a
+	// Registered vault: it may not be able to move to another URI. Only the
+	// pre-check of a vault being chosen suggests one.
+	res = o.onHR(o.blake, api.CreateRotationBindingRequest{VaultUri: new(otherVault)})
+	wantStatus(t, res, http.StatusCreated)
+	o.set(api.UnregisteredVaultsRegisteredOnly, nil)
+	h.keyVault.FailVault(vaultURI(t, otherVault).Name, azure.KeyVaultWrongTenant)
+	if o.rotateNow(decode[api.RotationBinding](t, res).Id) == nil {
+		t.Fatal("the rotation succeeded")
+	}
+	if msg := o.lastError(o.hr.Id); !strings.Contains(msg, "Move this Rotation binding to a Registered vault. Ask an Organization admin to register this one with a connection from the vault's own Entra tenant.") ||
+		strings.Contains(msg, "se a vault in that tenant") {
+		t.Errorf("a rotation refused by its vault's Entra tenant says %q", msg)
+	}
+
 	h.exec(`UPDATE entra_tenants SET client_secret_ciphertext = '\x00' WHERE tenant_id = $1`, o.contoso)
 	if o.rotateNow(b.Id) == nil {
 		t.Fatal("the rotation succeeded")
 	}
-	check("a connection that doesn't open", o.lastError(orders.Id), "master key")
+	check("a connection that doesn't open", o.lastError(orders.Id), then, "master key")
 
 	// Someone who isn't the Team's sees only that there's an error, as for
 	// every vault.
@@ -1098,6 +1141,90 @@ func TestRecordedConnectionIsForAdmins(t *testing.T) {
 		}
 	}
 	t.Errorf("no entry names the connection: %s", res.Body)
+}
+
+// TestBindingConnectionAudit covers the connection that the audit log records
+// a binding's vault is reached with, as it's created and as it changes:
+// Organization admins see it wherever they read the entry, and nobody else
+// does, not even the Team's own members.
+func TestBindingConnectionAudit(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	o.addDana()
+	orders := o.orders()
+	put := func(req api.UpdateRotationBindingRequest, b api.RotationBinding) {
+		t.Helper()
+		req.KeyVaultSecretName = "orders"
+		wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(orders.Id, b.Id), req), http.StatusOK)
+	}
+	// Reached with its own Entra tenant's connection, then the one chosen,
+	// and then a Registered vault's.
+	res := o.onOrders(orders, api.CreateRotationBindingRequest{VaultUri: new(thirdVault), KeyVaultSecretName: "orders"})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	o.set(api.UnregisteredVaultsAllowed, &o.contoso)
+	put(api.UpdateRotationBindingRequest{VaultUri: new(otherVault)}, b)
+	v := o.registerVault("Payments production", testVault, o.fabr)
+	o.share(v, allTeams())
+	put(api.UpdateRotationBindingRequest{RegisteredVaultId: &v}, b)
+	// An edit that moves nothing records it too, unchanged.
+	put(api.UpdateRotationBindingRequest{RegisteredVaultId: &v}, b)
+
+	const id, name = "vaultConnectionEntraTenantId", "vaultConnection"
+	is := func(d any, tenant uuid.UUID) bool {
+		m, _ := d.(map[string]any)
+		return m[id] == tenant.String() && m[name] == o.tenantName(tenant)
+	}
+	read := func(br *browser, path string) (entries []api.AuditEntry, body string) {
+		t.Helper()
+		res := h.get(br.Client, path)
+		wantStatus(t, res, http.StatusOK)
+		for _, e := range decode[api.AuditPage](t, res).Entries {
+			if e.AppRegistrationId != nil && *e.AppRegistrationId == orders.Id &&
+				slices.Contains([]string{string(audit.BindingCreated), string(audit.BindingUpdated)}, e.Action) {
+				entries = append(entries, e)
+			}
+		}
+		j, err := json.Marshal(entries)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return entries, string(j)
+	}
+	activities := []string{teamPath("contoso", o.payments.Id) + "/activity?limit=100", appPath(orders.Id) + "/activity?limit=100"}
+	for _, path := range append(activities, "/api/v1/orgs/contoso/audit?limit=100") {
+		got, body := read(o.avery, path)
+		if len(got) != 4 || !is(got[3].Details, o.fabr) ||
+			!is(got[2].Details["from"], o.fabr) || !is(got[2].Details["to"], o.contoso) ||
+			!is(got[1].Details["from"], o.contoso) || !is(got[1].Details["to"], o.fabr) ||
+			!is(got[0].Details["from"], o.fabr) || !is(got[0].Details["to"], o.fabr) {
+			t.Errorf("an Organization admin reads, at %s, %s", path, body)
+		}
+	}
+	res = h.get(o.avery.Client, "/api/v1/orgs/contoso/audit/export?format=json")
+	wantStatus(t, res, http.StatusOK)
+	if !strings.Contains(string(res.Body), id) {
+		t.Error("the download doesn't have it")
+	}
+	for as, br := range map[string]*browser{"Team owner": o.blake, "Team member": o.dana} {
+		for _, path := range activities {
+			got, body := read(br, path)
+			if len(got) != 4 {
+				t.Errorf("a %s reads %d entries at %s", as, len(got), path)
+			}
+			for _, leak := range []string{id, name, o.contoso.String(), contosoSeed.ClientID.String()} {
+				if strings.Contains(body, leak) {
+					t.Errorf("a %s reads %q at %s: %s", as, leak, path, body)
+				}
+			}
+			// It's still told the rest.
+			if to, _ := got[0].Details["to"].(map[string]any); to["registeredVault"] != "Payments production" {
+				t.Errorf("a %s reads, at %s, %s", as, path, body)
+			}
+		}
+	}
+	// Nor can a filter find it: they read only their own Activity.
+	wantError(t, h.get(o.blake.Client, "/api/v1/orgs/contoso/audit"), http.StatusForbidden, "organization_admin_required")
 }
 
 // TestUnregisteredVaults covers the list of unregistered vaults in use.

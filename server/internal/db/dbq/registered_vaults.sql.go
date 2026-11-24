@@ -13,7 +13,7 @@ import (
 )
 
 const countBindingsRecordingTenantByTeam = `-- name: CountBindingsRecordingTenantByTeam :many
-SELECT t.id, t.name, count(*)::bigint AS bindings
+SELECT t.name, count(*)::bigint AS bindings, count(*) OVER ()::bigint AS teams
 FROM rotation_bindings b
 JOIN app_registrations a ON a.id = b.app_registration_id
 JOIN claims c ON c.app_registration_id = b.app_registration_id
@@ -21,24 +21,27 @@ JOIN teams t ON t.id = c.team_id
 WHERE b.organization_id = $1 AND b.vault_entra_tenant_id = $2::uuid AND a.entra_tenant_id <> $2::uuid
 GROUP BY t.id, t.name
 ORDER BY count(*) DESC, lower(t.name), t.id
+LIMIT $3
 `
 
 type CountBindingsRecordingTenantByTeamParams struct {
 	OrganizationID uuid.UUID
 	EntraTenantID  uuid.UUID
+	PageSize       int32
 }
 
 type CountBindingsRecordingTenantByTeamRow struct {
-	ID       uuid.UUID
 	Name     string
 	Bindings int64
+	Teams    int64
 }
 
 // The Rotation bindings on unregistered vaults that an Entra tenant's Entra
 // connection reaches, and whose app registrations are in another, counted
 // per Team, most first. Removing the Entra tenant removes those in it.
+// teams counts the Teams, before the limit.
 func (q *Queries) CountBindingsRecordingTenantByTeam(ctx context.Context, arg CountBindingsRecordingTenantByTeamParams) ([]CountBindingsRecordingTenantByTeamRow, error) {
-	rows, err := q.db.Query(ctx, countBindingsRecordingTenantByTeam, arg.OrganizationID, arg.EntraTenantID)
+	rows, err := q.db.Query(ctx, countBindingsRecordingTenantByTeam, arg.OrganizationID, arg.EntraTenantID, arg.PageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +49,7 @@ func (q *Queries) CountBindingsRecordingTenantByTeam(ctx context.Context, arg Co
 	var items []CountBindingsRecordingTenantByTeamRow
 	for rows.Next() {
 		var i CountBindingsRecordingTenantByTeamRow
-		if err := rows.Scan(&i.ID, &i.Name, &i.Bindings); err != nil {
+		if err := rows.Scan(&i.Name, &i.Bindings, &i.Teams); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -355,6 +358,50 @@ func (q *Queries) InsertRegisteredVault(ctx context.Context, arg InsertRegistere
 		&i.LastTestProblem,
 	)
 	return i, err
+}
+
+const listAppsRecordingTenant = `-- name: ListAppsRecordingTenant :many
+SELECT a.display_name, count(*) OVER ()::bigint AS apps, (sum(count(*)) OVER ())::bigint AS bindings
+FROM rotation_bindings b
+JOIN app_registrations a ON a.id = b.app_registration_id
+WHERE b.organization_id = $1 AND b.vault_entra_tenant_id = $2::uuid AND a.entra_tenant_id <> $2::uuid
+GROUP BY a.id, a.display_name
+ORDER BY lower(a.display_name), a.id
+LIMIT $3
+`
+
+type ListAppsRecordingTenantParams struct {
+	OrganizationID uuid.UUID
+	EntraTenantID  uuid.UUID
+	PageSize       int32
+}
+
+type ListAppsRecordingTenantRow struct {
+	DisplayName string
+	Apps        int64
+	Bindings    int64
+}
+
+// The app registrations of those bindings, by name. apps counts them, and
+// bindings the bindings, before the limit.
+func (q *Queries) ListAppsRecordingTenant(ctx context.Context, arg ListAppsRecordingTenantParams) ([]ListAppsRecordingTenantRow, error) {
+	rows, err := q.db.Query(ctx, listAppsRecordingTenant, arg.OrganizationID, arg.EntraTenantID, arg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAppsRecordingTenantRow
+	for rows.Next() {
+		var i ListAppsRecordingTenantRow
+		if err := rows.Scan(&i.DisplayName, &i.Apps, &i.Bindings); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listBindingsAtVaultURI = `-- name: ListBindingsAtVaultURI :many

@@ -479,17 +479,18 @@ type NewBinding struct {
 }
 
 // Create creates a Rotation binding on one of the Organization's app
-// registrations, from one of its client secrets. The Account must be a
-// Team owner of the claiming Team or an Organization admin. The app
-// registration must be claimed, not a connection's, exist in Entra, and be
-// writable in its Entra tenant's write mode. The overrides must resolve
-// against the Organization defaults and the Entra tenant's policy. Lookout
-// pre-checks the vault first, with a real data-plane call, and refuses if
-// it fails (*PrecheckError), but never one that isn't available to the Team
+// registrations, from one of its client secrets. The Account must be a Team
+// owner of the claiming Team or an Organization admin. The app registration
+// must be claimed, not a connection's, exist in Entra, and be writable in
+// its Entra tenant's write mode. The overrides must resolve against the
+// Organization defaults and the Entra tenant's policy. Lookout pre-checks
+// the vault first, with a real data-plane call, and refuses if it fails
+// (*PrecheckError), but never one that isn't available to the Team
 // (*VaultNotAvailableError), or unregistered where the Organization allows
 // only Registered vaults (*UnregisteredNotAllowedError): it refuses those
-// before calling any vault, and again under the lock. Unless the vault already holds the current
-// value, a rotation is queued in the same transaction (ADR-0006).
+// before calling any vault, and again under the lock. Unless the vault
+// already holds the current value, a rotation is queued in the same
+// transaction (ADR-0006).
 func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrationID uuid.UUID, n NewBinding) (Binding, error) {
 	c, err := n.clean(s.suffixes)
 	if err != nil {
@@ -579,6 +580,9 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		d["adopted"] = n.AdoptCurrentValue
 		if vault.registered != nil {
 			d["registeredVaultId"], d["registeredVault"] = vault.registered.ID.String(), vault.registered.Name
+		}
+		if err := connectionDetails(ctx, q, created, d); err != nil {
+			return err
 		}
 		d["noteLength"] = utf8.RuneCountInString(note)
 		if err := audit.Record(ctx, q, audit.Entry{
@@ -683,6 +687,10 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err := extraaddress.CheckBindingAdditions(ctx, q, m, added); err != nil {
 			return err
 		}
+		from, err := settingsDetails(ctx, q, m, old)
+		if err != nil {
+			return err
+		}
 		updated, err := q.UpdateBinding(ctx, dbq.UpdateBindingParams{
 			ID: old.ID, VaultUri: uri, RegisteredVaultID: registered, VaultEntraTenantID: connection, KeyVaultSecretName: c.name,
 			LifetimeDays: int32Ptr(c.overrides.LifetimeDays), RotationThresholdDays: int32Ptr(c.overrides.RotationThresholdDays),
@@ -696,9 +704,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 			return fmt.Errorf("update the Rotation binding: %w", err)
 		}
 		d := bindingDetails(app, updated)
-		if d["from"], err = settingsDetails(ctx, q, m, old); err != nil {
-			return err
-		}
+		d["from"] = from
 		if d["to"], err = settingsDetails(ctx, q, m, updated); err != nil {
 			return err
 		}
@@ -1005,11 +1011,11 @@ func (s *Service) resolve(ctx context.Context, q *dbq.Queries, m tenancy.Members
 
 // precheck makes a real data-plane call to the vault with the connection a
 // rotation would write with, before a binding points at it: for an
-// unregistered vault, the one that's then recorded. A Key Vault
-// secret that already exists must be this app registration's, by the tags
-// on its latest version; one another app registration's rotation writes is
-// refused, and one Lookout didn't write needs overwrite, the person's
-// confirmation that it may be overwritten.
+// unregistered vault, the one that's then recorded. A Key Vault secret that
+// already exists must be this app registration's, by the tags on its latest
+// version; one another app registration's rotation writes is refused, and
+// one Lookout didn't write needs overwrite, the person's confirmation that
+// it may be overwritten.
 func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.AppRegistrationView, vault resolvedVault, c cleaned) error {
 	conn, err := vaultcreds.For(ctx, s.q, s.keys, vaultcreds.Target{
 		OrganizationID: m.OrgID, EntraTenantID: app.EntraTenantID, RegisteredVaultID: vault.id(), VaultEntraTenantID: vault.connection,
@@ -1035,7 +1041,7 @@ func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.Ap
 	if errors.As(err, &kv) {
 		s.log.InfoContext(ctx, "a Key Vault pre-check failed", "organization_id", m.OrgID, "app_registration_id", app.ID,
 			"vault", vault.uri.String(), "problem", kv.Problem, "error", err)
-		return &PrecheckError{KeyVault: kv, advice: conn.Advice(kv)}
+		return &PrecheckError{KeyVault: kv, advice: conn.Advice(kv, false)}
 	}
 	if err != nil || !state.Exists {
 		return err
@@ -1153,9 +1159,23 @@ func bindingDetails(app dbq.AppRegistrationView, b dbq.RotationBinding) map[stri
 	return d
 }
 
-// settingsDetails are a binding's settings, as the audit log records a
-// change to them. Its Team sees them, so they name the Registered vault
-// it's on, if it's on one, and never the vault's connection.
+// connectionDetails adds the connection that reaches a binding's vault to d,
+// the details of an audit entry. Only Organization admins see it, as
+// audit.AdminDetails says by these names. Every binding has one, so that it's
+// there tells nothing.
+func connectionDetails(ctx context.Context, q *dbq.Queries, b dbq.RotationBinding, d map[string]any) error {
+	c, err := q.GetBindingVaultConnection(ctx, b.ID)
+	if err != nil {
+		return fmt.Errorf("read the connection of the binding's vault: %w", err)
+	}
+	d["vaultConnectionEntraTenantId"], d["vaultConnection"] = c.TenantID.String(), c.DisplayName
+	return nil
+}
+
+// settingsDetails are a binding's settings as it's stored now, as the audit
+// log records a change to them. Its Team sees them, so they name the
+// Registered vault it's on, if it's on one, and its vault's connection only
+// as connectionDetails does.
 func settingsDetails(ctx context.Context, q *dbq.Queries, m tenancy.Membership, b dbq.RotationBinding) (map[string]any, error) {
 	d := map[string]any{
 		"vaultUri":           b.VaultUri,
@@ -1172,7 +1192,7 @@ func settingsDetails(ctx context.Context, q *dbq.Queries, m tenancy.Membership, 
 		}
 		d["registeredVaultId"], d["registeredVault"] = v.ID.String(), v.Name
 	}
-	return d, nil
+	return d, connectionDetails(ctx, q, b, d)
 }
 
 func (s *Service) inTx(ctx context.Context, fn func(tx pgx.Tx, q *dbq.Queries) error) error {

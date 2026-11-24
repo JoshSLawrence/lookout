@@ -103,10 +103,24 @@ type ConnectionInUseError struct {
 	// Setting means the Organization's setting for unregistered vaults names
 	// it.
 	Setting bool
-	// Bindings are how many Rotation bindings on unregistered vaults use it,
-	// per Team, most first. Those of the Entra tenant's own app
-	// registrations don't count: they're removed with it.
-	Bindings []TeamBindings
+	// Bindings are the Rotation bindings on unregistered vaults that use it.
+	// Those of the Entra tenant's own app registrations don't count: they're
+	// removed with it.
+	Bindings BindingsInUse
+}
+
+// maxNamed is how many app registrations, and how many Teams, a
+// ConnectionInUseError names.
+const maxNamed = 5
+
+// BindingsInUse are Rotation bindings that use a connection.
+type BindingsInUse struct {
+	// Bindings, AppRegistrations and Teams count them all.
+	Bindings, AppRegistrations, Teams int64
+	// AppNames are the first of their app registrations, by name, and
+	// PerTeam the Teams with the most.
+	AppNames []string
+	PerTeam  []TeamBindings
 }
 
 // TeamBindings is how many Rotation bindings a Team has.
@@ -116,8 +130,8 @@ type TeamBindings struct {
 }
 
 func (e *ConnectionInUseError) Error() string {
-	return fmt.Sprintf("the Entra connection is used by %d Registered vaults and %d Teams' Rotation bindings on unregistered vaults; named by the setting for unregistered vaults: %t",
-		len(e.Vaults), len(e.Bindings), e.Setting)
+	return fmt.Sprintf("the Entra connection is used by %d Registered vaults and %d Rotation bindings on unregistered vaults; named by the setting for unregistered vaults: %t",
+		len(e.Vaults), e.Bindings.Bindings, e.Setting)
 }
 
 // RateLimitedError means Test connection ran too recently for the Entra
@@ -663,17 +677,26 @@ func connectionUnused(ctx context.Context, q *dbq.Queries, m tenancy.Membership,
 	if err != nil {
 		return fmt.Errorf("read the setting for unregistered vaults: %w", err)
 	}
-	teams, err := q.CountBindingsRecordingTenantByTeam(ctx, dbq.CountBindingsRecordingTenantByTeamParams{OrganizationID: m.OrgID, EntraTenantID: tenantID})
+	apps, err := q.ListAppsRecordingTenant(ctx, dbq.ListAppsRecordingTenantParams{OrganizationID: m.OrgID, EntraTenantID: tenantID, PageSize: maxNamed})
+	if err != nil {
+		return fmt.Errorf("list the app registrations whose Rotation bindings use the Entra connection: %w", err)
+	}
+	teams, err := q.CountBindingsRecordingTenantByTeam(ctx, dbq.CountBindingsRecordingTenantByTeamParams{OrganizationID: m.OrgID, EntraTenantID: tenantID, PageSize: maxNamed})
 	if err != nil {
 		return fmt.Errorf("count the Rotation bindings that use the Entra connection: %w", err)
 	}
 	inUse := &ConnectionInUseError{
 		Vaults: vaults, Setting: set.UnregisteredVaultEntraTenantID != nil && *set.UnregisteredVaultEntraTenantID == tenantID,
 	}
-	for _, t := range teams {
-		inUse.Bindings = append(inUse.Bindings, TeamBindings{TeamName: t.Name, Bindings: t.Bindings})
+	for _, a := range apps {
+		inUse.Bindings.Bindings, inUse.Bindings.AppRegistrations = a.Bindings, a.Apps
+		inUse.Bindings.AppNames = append(inUse.Bindings.AppNames, a.DisplayName)
 	}
-	if len(inUse.Vaults) == 0 && !inUse.Setting && len(inUse.Bindings) == 0 {
+	for _, t := range teams {
+		inUse.Bindings.Teams = t.Teams
+		inUse.Bindings.PerTeam = append(inUse.Bindings.PerTeam, TeamBindings{TeamName: t.Name, Bindings: t.Bindings})
+	}
+	if len(inUse.Vaults) == 0 && !inUse.Setting && inUse.Bindings.Bindings == 0 {
 		return nil
 	}
 	return inUse

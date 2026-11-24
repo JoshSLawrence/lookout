@@ -253,11 +253,24 @@ ORDER BY b.vault_uri, sort_name, t.id;
 -- The Rotation bindings on unregistered vaults that an Entra tenant's Entra
 -- connection reaches, and whose app registrations are in another, counted
 -- per Team, most first. Removing the Entra tenant removes those in it.
-SELECT t.id, t.name, count(*)::bigint AS bindings
+-- teams counts the Teams, before the limit.
+SELECT t.name, count(*)::bigint AS bindings, count(*) OVER ()::bigint AS teams
 FROM rotation_bindings b
 JOIN app_registrations a ON a.id = b.app_registration_id
 JOIN claims c ON c.app_registration_id = b.app_registration_id
 JOIN teams t ON t.id = c.team_id
 WHERE b.organization_id = @organization_id AND b.vault_entra_tenant_id = @entra_tenant_id::uuid AND a.entra_tenant_id <> @entra_tenant_id::uuid
 GROUP BY t.id, t.name
-ORDER BY count(*) DESC, lower(t.name), t.id;
+ORDER BY count(*) DESC, lower(t.name), t.id
+LIMIT sqlc.arg(page_size);
+
+-- name: ListAppsRecordingTenant :many
+-- The app registrations of those bindings, by name. apps counts them, and
+-- bindings the bindings, before the limit.
+SELECT a.display_name, count(*) OVER ()::bigint AS apps, (sum(count(*)) OVER ())::bigint AS bindings
+FROM rotation_bindings b
+JOIN app_registrations a ON a.id = b.app_registration_id
+WHERE b.organization_id = @organization_id AND b.vault_entra_tenant_id = @entra_tenant_id::uuid AND a.entra_tenant_id <> @entra_tenant_id::uuid
+GROUP BY a.id, a.display_name
+ORDER BY lower(a.display_name), a.id
+LIMIT sqlc.arg(page_size);

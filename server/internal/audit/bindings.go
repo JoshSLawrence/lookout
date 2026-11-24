@@ -91,3 +91,14 @@ var TeamDetails = map[Action][]string{
 	},
 	RotationFailed: {"error"},
 }
+
+// AdminDetails are the details of entries that only Organization admins see,
+// by action: the connection that reaches a Rotation binding's vault
+// (ADR-0013). Not even the members of the Team an entry is related to do, so
+// they're left out unless Filter.AdminDetails says the reader is one.
+var AdminDetails = map[Action][]string{
+	BindingCreated: {"vaultConnectionEntraTenantId", "vaultConnection"},
+	BindingUpdated: {
+		"from.vaultConnectionEntraTenantId", "from.vaultConnection", "to.vaultConnectionEntraTenantId", "to.vaultConnection",
+	},
+}

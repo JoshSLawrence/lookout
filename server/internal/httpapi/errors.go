@@ -158,25 +158,34 @@ func connectionInUseMessage(e *entra.ConnectionInUseError) string {
 	if e.Setting {
 		out = append(out, "The setting for unregistered vaults names this Entra tenant's Entra connection. Choose another connection for it"+under)
 	}
-	if len(e.Bindings) > 0 {
-		var total int64
-		teams := make([]string, len(e.Bindings))
-		for i, t := range e.Bindings {
-			total += t.Bindings
+	if b := e.Bindings; b.Bindings > 0 {
+		apps := named(b.AppNames, b.AppRegistrations)
+		teams := make([]string, len(b.PerTeam))
+		for i, t := range b.PerTeam {
 			teams[i] = fmt.Sprintf("%s %d", t.TeamName, t.Bindings)
 		}
-		if total == 1 {
-			out = append(out, fmt.Sprintf("1 Rotation binding on an app registration in another Entra tenant, the %s Team's, reaches an unregistered vault with this Entra tenant's Entra connection. "+
-				"Move it to a Registered vault with another connection, or release its app registration, which deletes it.", e.Bindings[0].TeamName))
+		if b.Bindings == 1 {
+			out = append(out, fmt.Sprintf("1 Rotation binding on an app registration in another Entra tenant, %s, reaches an unregistered vault with this Entra tenant's Entra connection. "+
+				"Move it to a Registered vault with another connection, or release its app registration, which deletes it.", apps))
 		} else {
-			out = append(out, fmt.Sprintf("%d Rotation bindings on app registrations in other Entra tenants reach unregistered vaults with this Entra tenant's Entra connection: %s. "+
-				"Move each to a Registered vault with another connection, or release its app registration, which deletes it.", total, strings.Join(teams, ", ")))
+			out = append(out, fmt.Sprintf("%d Rotation bindings on app registrations in other Entra tenants, %s, reach unregistered vaults with this Entra tenant's Entra connection. By Team: %s. "+
+				"Move each to a Registered vault with another connection, or release its app registration, which deletes it.", b.Bindings, apps, named(teams, b.Teams)))
 		}
 	}
 	if len(out) == 0 {
 		out = append(out, "Lookout now reaches a vault with this Entra tenant's Entra connection. Reload the page and see which"+under)
 	}
 	return strings.Join(append(out, "Then remove the Entra tenant."), " ")
+}
+
+// named lists the names there are of total things, and how many more there
+// are.
+func named(names []string, total int64) string {
+	list := strings.Join(names, ", ")
+	if more := total - int64(len(names)); more > 0 {
+		list += fmt.Sprintf(" and %d more", more)
+	}
+	return list
 }
 
 // claimedConnectionApp refuses a connection whose client ID is that of an

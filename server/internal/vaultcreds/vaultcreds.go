@@ -66,11 +66,15 @@ type Connection struct {
 }
 
 // Advice says what's wrong with the vault, as e found, and what to do about
-// it. Teams see it, so it never names the connection, unless it's the app
-// registration's own Entra tenant's.
-func (r Resolved) Advice(e *azure.KeyVaultError) string {
-	if r.Chosen {
-		return e.AdviceForChosen()
+// it: for a vault being chosen, or, if bound, for a Rotation binding that's
+// on it. Teams see it, so it never names the connection, unless it's the
+// app registration's own Entra tenant's.
+func (r Resolved) Advice(e *azure.KeyVaultError, bound bool) string {
+	switch {
+	case r.Chosen:
+		return e.AdviceForChosen(bound)
+	case r.RegisteredVault == "" && bound:
+		return e.AdviceForBound()
 	}
 	return e.AdviceFor(r.RegisteredVault)
 }

@@ -495,8 +495,9 @@ func (ref *refusal) cause() error {
 }
 
 // failCheck records a rotation that checkVaultSecret stopped, on a vault
-// reached with conn. removed says what became of the client secret the rotation had already created, or is
-// "" if it hadn't created one. A refusal makes the binding failing at once.
+// reached with conn. removed says what became of the client secret the
+// rotation had already created, or is "" if it hadn't created one. A refusal
+// makes the binding failing at once.
 func (r *Rotator) failCheck(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, err error, conn vaultcreds.Resolved, removed string) (Outcome, error) {
 	ref := refusalOf(err)
 	if ref == nil {
@@ -1074,7 +1075,7 @@ func (r *Rotator) describeConnection(err error, conn vaultcreds.Resolved) string
 		return fmt.Sprintf("Lookout can't open the client secret of the connection it reaches the Registered vault %q with, with its master key. Check that %s lists every key version in use.",
 			conn.RegisteredVault, r.keys.Source())
 	case conn.Chosen:
-		return "Lookout can't open the client secret of the connection an Organization admin chose for unregistered vaults, with its master key. Check that " + r.keys.Source() + " lists every key version in use."
+		return "Lookout can't open, with its master key, the client secret of the " + azure.ChosenThen + ". Check that " + r.keys.Source() + " lists every key version in use."
 	}
 	return "Lookout can't open the Entra connection's client secret with its master key. Check that " + r.keys.Source() + " lists every key version in use."
 }
@@ -1084,7 +1085,7 @@ func (r *Rotator) describeConnection(err error, conn vaultcreds.Resolved) string
 func describeKeyVault(err error, conn vaultcreds.Resolved) string {
 	var kv *azure.KeyVaultError
 	if errors.As(err, &kv) {
-		return conn.Advice(kv)
+		return conn.Advice(kv, true)
 	}
 	return "Lookout tries again; if it keeps failing, check Lookout's logs."
 }

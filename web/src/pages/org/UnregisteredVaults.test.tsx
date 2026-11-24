@@ -254,6 +254,47 @@ describe("the setting for unregistered vaults", () => {
     );
   });
 
+  it("keeps the connection chosen while the list loads again without it, and one saved that isn't in it", async () => {
+    const { sent, queryClient } = open(settings({ unregisteredVaultConnection: ref(workforce) }));
+    server.use(handlers.entraTenants({ entraTenants: [b2c] }));
+    const form = await openSettings();
+    await within(form).findByRole("option", { name: "Contoso B2C" });
+    expect(connection(form)).toHaveDisplayValue("Contoso workforce");
+    await userEvent.selectOptions(connection(form), "Contoso B2C");
+    // Its Entra tenant is removed, and the list loads again.
+    server.use(handlers.entraTenants({ entraTenants: [tenant(40, "Contoso new")] }));
+    await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "entra-tenants"] });
+    await within(form).findByRole("option", { name: "Contoso new" });
+    expect(connection(form)).toHaveDisplayValue("Contoso B2C");
+    expect(form).toHaveTextContent("any vault Contoso B2C’s Entra connection can write to");
+    expect(within(form).getByRole("option", { name: "Contoso workforce" })).toBeInTheDocument();
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toEqual([
+        expect.objectContaining({
+          unregisteredVaultConnection: { kind: "entra", entraTenantId: b2c.tenantId },
+        }),
+      ]);
+    });
+  });
+
+  it("loads the setting again when it's refused, so the page shows what it is now", async () => {
+    open();
+    const form = await openSettings();
+    server.use(
+      handlers.keyVaultSettings(settings({ unregisteredVaults: "registered_only", version: 5 })),
+      handlers.updateKeyVaultSettingsFails(409, "settings_changed", "It changed."),
+    );
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent("It changed.");
+    await waitFor(() => {
+      expect(
+        screen.getByText("A new Rotation binding, or one that moves, needs", { exact: false }),
+      ).toBeInTheDocument();
+    });
+    expect(any(form)).toBeChecked();
+  });
+
   it("keeps what it opened with while it changes behind it, and says so when it's refused", async () => {
     const { sent, queryClient } = open();
     const form = await openSettings();

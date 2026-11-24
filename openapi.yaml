@@ -3918,11 +3918,12 @@ paths:
         shared with the Team, or an unregistered one registered since or no
         longer allowed.
 
-        If the binding, the vault's registration, or the connection chosen
-        for unregistered vaults, changes while Lookout checks the vault, it
-        answers 409 `binding_changed` and saves nothing. Only the extra addresses it didn't have are checked
-        and get a first notice: one it had stays, even outside the Allowed
-        domains, and is listed in `blockedExtraRecipients`.
+        If the binding, the vault's registration, or the connection chosen for
+        unregistered vaults, changes while Lookout checks the vault, it
+        answers 409 `binding_changed` and saves nothing. Only the extra
+        addresses it didn't have are checked and get a first notice: one it
+        had stays, even outside the Allowed domains, and is listed in
+        `blockedExtraRecipients`.
       tags:
         - bindings
       security:

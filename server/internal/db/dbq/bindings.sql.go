@@ -395,6 +395,30 @@ func (q *Queries) GetBindingOrganization(ctx context.Context, id uuid.UUID) (uui
 	return organization_id, err
 }
 
+const getBindingVaultConnection = `-- name: GetBindingVaultConnection :one
+SELECT t.tenant_id, t.display_name
+FROM rotation_bindings b
+JOIN app_registrations a ON a.id = b.app_registration_id
+LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
+JOIN entra_tenants t ON t.organization_id = b.organization_id
+    AND t.tenant_id = coalesce(v.entra_tenant_id, b.vault_entra_tenant_id, a.entra_tenant_id)
+WHERE b.id = $1
+`
+
+type GetBindingVaultConnectionRow struct {
+	TenantID    uuid.UUID
+	DisplayName string
+}
+
+// The Entra tenant whose Entra connection reaches a binding's vault (package
+// vaultcreds), as it's stored now.
+func (q *Queries) GetBindingVaultConnection(ctx context.Context, id uuid.UUID) (GetBindingVaultConnectionRow, error) {
+	row := q.db.QueryRow(ctx, getBindingVaultConnection, id)
+	var i GetBindingVaultConnectionRow
+	err := row.Scan(&i.TenantID, &i.DisplayName)
+	return i, err
+}
+
 const getClientSecretByID = `-- name: GetClientSecretByID :one
 SELECT id, app_registration_id, key_id, display_name, hint, start_at, end_at, first_synced_at, superseded FROM client_secrets
 WHERE app_registration_id = $1 AND id = $2
