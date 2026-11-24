@@ -259,10 +259,11 @@ function UnregisteredCallout({
 }) {
   const { sharing, unregisteredBindingCount: n } = detail.vault;
   const one = n === 1;
-  // They're listed first, so these are all of them, or at least the first 200.
+  // They're listed first, but only the first of them when there are many.
+  const listed = detail.bindings.filter((b) => !b.registered);
   const teams = new Map<string, string>();
-  for (const b of detail.bindings) {
-    if (!b.registered && b.teamId !== null && b.teamName !== null) teams.set(b.teamId, b.teamName);
+  for (const b of listed) {
+    if (b.teamId !== null && b.teamName !== null) teams.set(b.teamId, b.teamName);
   }
   const shared = new Set(sharing.teams.map((t) => t.id));
   return (
@@ -274,6 +275,7 @@ function UnregisteredCallout({
         {teams.size > 0 && (
           <>
             {one ? "It belongs to " : "They belong to "}
+            {listed.length < n && "Teams including "}
             {[...teams].map(([id, name], i) => (
               <span key={id}>
                 {i > 0 && ", "}
@@ -419,19 +421,27 @@ function EditDialog({
   const queryClient = useQueryClient();
   const toast = useToast();
   const [open, setOpen] = useState(false);
+  // The vault as it was when the dialog opened: what the draft started from,
+  // and what it's compared with, however the vault changes meanwhile.
+  const [base, setBase] = useState(vault);
   const [draft, setDraft] = useState(() => editOf(vault));
   const tenants = useQuery({ ...entraTenantsQuery(orgSlug), enabled: open });
   const set = (change: Partial<Edit>) => {
     setDraft((d) => ({ ...d, ...change }));
   };
-  const newConnection = draft.entraTenantId !== vault.connection.entraTenantId;
+  const newConnection = draft.entraTenantId !== base.connection.entraTenantId;
   const save = useMutation({
     mutationFn: () =>
       // Only what changed, so saving doesn't undo what someone else did.
       updateRegisteredVault(orgSlug, vault.id, {
-        ...(draft.name.trim() !== vault.name ? { name: draft.name.trim() } : {}),
-        ...(newConnection ? { entraTenantId: draft.entraTenantId } : {}),
-        ...(sameSharing(draft.sharing, vault) ? {} : { sharing: sharingRequest(draft.sharing) }),
+        ...(draft.name.trim() !== base.name ? { name: draft.name.trim() } : {}),
+        ...(newConnection
+          ? {
+              entraTenantId: draft.entraTenantId,
+              expectedEntraTenantId: base.connection.entraTenantId,
+            }
+          : {}),
+        ...(sameSharing(draft.sharing, base) ? {} : { sharing: sharingRequest(draft.sharing) }),
       }),
     onSuccess: async (v) => {
       await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
@@ -446,6 +456,7 @@ function EditDialog({
       onOpenChange={(o) => {
         // Each time it opens, it starts from what's saved.
         if (o) {
+          setBase(vault);
           setDraft(editOf(vault));
           save.reset();
           onOpen();
@@ -457,10 +468,10 @@ function EditDialog({
           Edit
         </Button>
       }
-      title={`Edit ${vault.name}`}
+      title={`Edit ${base.name}`}
       description="Its vault URI can’t change. To use another vault, register it and move the Rotation bindings there."
       form={{
-        label: `Edit ${vault.name}`,
+        label: `Edit ${base.name}`,
         onSubmit: () => {
           save.mutate();
         },
@@ -552,7 +563,7 @@ function RemoveDialog({
   // Whether focus goes to the bindings as the dialog closes.
   const toBindings = useRef(false);
   const remove = useMutation({
-    mutationFn: () => removeRegisteredVault(orgSlug, vault.id, typed),
+    mutationFn: () => removeRegisteredVault(orgSlug, vault.id, typed.trim()),
     onSuccess: async () => {
       setOpen(false);
       toast.show({ title: `Removed ${vault.name}`, tone: "success" });

@@ -374,9 +374,33 @@ describe("A Registered vault", () => {
       "They belong to Identity (which it isn’t shared with). They keep the connection they have.",
     );
     expect(screen.getAllByText("Unregistered vault")).toHaveLength(2);
+    expect(screen.queryByText(/including/)).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Review these bindings" }));
     expect(scrolled).toHaveBeenCalled();
     expect(screen.getByRole("heading", { name: /Rotation bindings/ })).toHaveFocus();
+  });
+
+  it("doesn't claim to name every Team when it lists only some bindings", async () => {
+    asAdmin();
+    server.use(
+      handlers.registeredVault(
+        detail({
+          vault: vault({ unregisteredBindingCount: 250 }),
+          bindings: [
+            binding(3, "old-job", {
+              registered: false,
+              teamId: identity.id,
+              teamName: identity.name,
+            }),
+          ],
+          bindingsTotal: 291,
+        }),
+      ),
+    );
+    renderApp(path);
+    expect(await screen.findByText(/They belong to/)).toHaveTextContent(
+      "They belong to Teams including Identity (which it isn’t shared with). They keep",
+    );
   });
 
   it("tests the vault and says what it found", async () => {
@@ -484,6 +508,99 @@ describe("A Registered vault", () => {
     });
   });
 
+  it("saves only what was edited, whatever another admin changes meanwhile", async () => {
+    asAdmin();
+    const { sent, record } = bodies();
+    server.use(handlers.registeredVault(detail()), handlers.updateRegisteredVault(vault(), record));
+    const { queryClient } = renderApp(path);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const form = screen.getByRole("form", { name: "Edit Payments production" });
+    await within(form).findByRole("option", { name: "Contoso B2C" });
+
+    // Another admin renames it, gives it another connection and shares it.
+    server.use(
+      handlers.registeredVault(
+        detail({
+          vault: vault({
+            name: "Payments live",
+            connection: {
+              kind: "entra",
+              entraTenantId: b2c.tenantId,
+              displayName: b2c.displayName,
+              clientId: b2c.connection.clientId,
+            },
+            sharing: { allTeams: true, teams: [] },
+          }),
+        }),
+      ),
+    );
+    await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "key-vaults"] });
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Payments live", hidden: true }),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByText("This changes how Lookout reaches the vault"),
+    ).not.toBeInTheDocument();
+    const open = screen.getByRole("form");
+    await userEvent.click(within(open).getByRole("button", { name: "Remove Platform" }));
+    await userEvent.click(within(open).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toEqual([{ sharing: { allTeams: false, teamIds: [payments.id] } }]);
+    });
+  });
+
+  it("changes only the connection that was shown", async () => {
+    asAdmin();
+    const { sent, record } = bodies();
+    const message = "Someone changed this vault's connection. Reload, check it, and try again.";
+    server.use(
+      handlers.registeredVault(detail()),
+      handlers.updateRegisteredVaultFails(409, "key_vault_changed", message),
+    );
+    renderApp(path);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const form = screen.getByRole("form", { name: "Edit Payments production" });
+    await within(form).findByRole("option", { name: "Contoso B2C" });
+    await userEvent.selectOptions(within(form).getByLabelText("Connection"), "Contoso B2C");
+    await userEvent.click(within(form).getByRole("button", { name: "Test and save" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent(message);
+    server.use(handlers.updateRegisteredVault(vault(), record));
+    await userEvent.click(within(form).getByRole("button", { name: "Test and save" }));
+    await waitFor(() => {
+      expect(sent).toEqual([
+        { entraTenantId: b2c.tenantId, expectedEntraTenantId: workforce.tenantId },
+      ]);
+    });
+  });
+
+  it("keeps what's typed in the Team search when Enter picks nothing", async () => {
+    asAdmin();
+    const { sent, record } = bodies();
+    server.use(handlers.registeredVault(detail()), handlers.updateRegisteredVault(vault(), record));
+    renderApp(path);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const form = screen.getByRole("form", { name: "Edit Payments production" });
+    const search = within(form).getByRole("combobox", { name: "Add a Team" });
+    await userEvent.type(search, "Nobody{Enter}");
+    expect(search).toHaveValue("Nobody");
+    await userEvent.clear(search);
+    await userEvent.type(search, "Ident");
+    await within(form).findByRole("option", { name: "Identity" });
+    await userEvent.keyboard("{Enter}");
+    expect(search).toHaveValue("Ident");
+    expect(screen.getByRole("form")).toBeInTheDocument();
+    expect(sent).toEqual([]);
+    // Highlighted, it's picked.
+    await userEvent.keyboard("{ArrowDown}{Enter}");
+    expect(within(form).getByRole("button", { name: "Remove Identity" })).toBeInTheDocument();
+    expect(sent).toEqual([]);
+    // Elsewhere in the form, Enter still saves.
+    await userEvent.type(within(form).getByLabelText("Name"), "{Enter}");
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+  });
+
   it("can't be removed while bindings are on it", async () => {
     asAdmin();
     server.use(handlers.registeredVault(detail()));
@@ -525,7 +642,7 @@ describe("A Registered vault", () => {
     const confirm = within(dialog).getByRole("button", { name: "Remove vault" });
     await userEvent.type(within(dialog).getByLabelText(/to confirm/), "Payments");
     expect(confirm).toBeDisabled();
-    await userEvent.type(within(dialog).getByLabelText(/to confirm/), " production");
+    await userEvent.type(within(dialog).getByLabelText(/to confirm/), " production ");
     await userEvent.click(confirm);
     await waitFor(() => {
       expect(removed).toEqual(["Payments production"]);

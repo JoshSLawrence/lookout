@@ -46,7 +46,10 @@ export function TeamSearch({
   /** The Team picked, which stays listed while the search changes. */
   value?: TeamRef;
   onChange: (team: TeamRef) => void;
-  /** Empty the search box on picking, to pick another or to show the pick elsewhere. */
+  /**
+   * Empty the search box on picking, to pick another or to show the pick
+   * elsewhere. Enter then never submits the form around it.
+   */
   clearOnPick?: boolean;
   className?: string;
 }) {
@@ -130,6 +133,9 @@ export function TeamSearch({
       }
       return;
     }
+    // Where picks collect elsewhere, Enter only ever picks: submitting the
+    // form would drop what's typed here.
+    if (e.key === "Enter" && clearOnPick) e.preventDefault();
     if (options.length === 0) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
