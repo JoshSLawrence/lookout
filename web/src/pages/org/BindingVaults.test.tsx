@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -325,15 +325,27 @@ describe("choosing a new Rotation binding's vault", () => {
 
   it("scrolls the vault it starts with into view", async () => {
     // jsdom has no layout: each row is 60px tall, in a list that shows 288.
-    const rows = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
-      this: Element,
-    ) {
-      const group = this.closest("[role=radiogroup]");
-      if (!group) return new DOMRect();
-      if (this === group) return new DOMRect(0, 0, 400, 288);
-      const row = [...group.children].findIndex((c) => c.contains(this));
-      return new DOMRect(0, row * 60 - group.scrollTop, 400, 60);
-    });
+    // The dialog is mid-animation, so all of it is drawn smaller than that.
+    const listOf = (el: Element) => el.closest("[role=radiogroup]");
+    const rowOf = (el: Element) =>
+      [...(listOf(el)?.children ?? [])].findIndex((c) => c.contains(el));
+    const layout = [
+      vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (
+        this: HTMLElement,
+      ) {
+        return listOf(this) && listOf(this) !== this ? rowOf(this) * 60 : 0;
+      }),
+      vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(60),
+      vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(288),
+      vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
+        this: Element,
+      ) {
+        const list = listOf(this);
+        if (!list) return new DOMRect();
+        if (this === list) return new DOMRect(0, 0, 380, 288 * 0.95);
+        return new DOMRect(0, (rowOf(this) * 60 - list.scrollTop) * 0.95, 380, 60 * 0.95);
+      }),
+    ];
     const many = Array.from({ length: 12 }, (_, i) => ({
       ...production,
       id: `aaaa0000-0000-4000-8000-0000000001${String(i).padStart(2, "0")}`,
@@ -354,8 +366,10 @@ describe("choosing a new Rotation binding's vault", () => {
     const form = await openCreate();
     expect(option(form, /Vault 9/)).toBeChecked();
     // Only as far as it takes: row 9 ends at 600.
-    expect(group(form).scrollTop).toBe(600 - 288);
-    rows.mockRestore();
+    expect(within(form).getByRole("radiogroup").scrollTop).toBe(600 - 288);
+    // offsetTop is from the nearest positioned ancestor, so that's the list.
+    expect(within(form).getByRole("radiogroup")).toHaveClass("relative");
+    for (const spy of layout) spy.mockRestore();
   });
 
   it("leaves focus on the radios after a click chose one, too", async () => {
@@ -365,6 +379,20 @@ describe("choosing a new Rotation binding's vault", () => {
     await userEvent.keyboard("{ArrowDown}");
     expect(option(form, another)).toBeChecked();
     expect(option(form, another)).toHaveFocus();
+  });
+
+  it("leaves focus where it is when it's neither clicked nor typed, after a click", async () => {
+    open(detail(), [production]);
+    const form = await openCreate();
+    await userEvent.click(option(form, another));
+    expect(uriField(form)).toHaveFocus();
+    // As a screen reader chooses, with no pointer or key of its own.
+    const secret = within(form).getByLabelText("Client secret");
+    secret.focus();
+    fireEvent.click(option(form, /Payments production/));
+    fireEvent.click(option(form, another));
+    expect(uriField(form)).toBeInTheDocument();
+    expect(secret).toHaveFocus();
   });
 
   it("reloads the vaults shared with the Team once one isn't available", async () => {

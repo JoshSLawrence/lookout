@@ -244,15 +244,15 @@ export function VaultPicker({
   }, [another]);
 
   // A long list scrolls, and starts with what's chosen in view. Only the list
-  // scrolls: scrollIntoView would scroll the page, or the dialog, too.
+  // scrolls: scrollIntoView would scroll the page, or the dialog, too. It goes
+  // by layout, not by what's drawn, which the dialog's opening animation scales.
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const row = list.current?.querySelector("input:checked")?.parentElement;
-    if (!list.current || !row) return;
-    const view = list.current.getBoundingClientRect();
-    const { top, bottom } = row.getBoundingClientRect();
-    if (bottom > view.bottom) list.current.scrollTop += bottom - view.bottom;
-    else if (top < view.top) list.current.scrollTop -= view.top - top;
+    const view = list.current;
+    const row = view?.querySelector("input:checked")?.parentElement;
+    if (!view || !row) return;
+    const bottom = row.offsetTop + row.offsetHeight;
+    if (bottom > view.scrollTop + view.clientHeight) view.scrollTop = bottom - view.clientHeight;
   }, []);
 
   const uriField = (
@@ -313,7 +313,8 @@ export function VaultPicker({
           aria-describedby={cx(`${id}-help`, error !== undefined && `${id}-error`)}
           aria-invalid={error !== undefined ? true : undefined}
           className={cx(
-            "max-h-72 overflow-y-auto rounded-sm border bg-surface",
+            // Its rows' offsetTop is from here.
+            "relative max-h-72 overflow-y-auto rounded-sm border bg-surface",
             error === undefined ? "border-border-strong" : "border-danger",
           )}
           onPointerDown={() => {
