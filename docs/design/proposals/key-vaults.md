@@ -119,7 +119,7 @@ Platform operators get nothing new.
 | Vault unshared from a Team | Its bindings keep rotating. It can't create or move a binding there. The vault's page lists them as "no longer shared with" |
 | Team deleted, claim released, app re-claimed by another Team | Releasing a claim already deletes its bindings (`internal/claims/claims.go:695-700`), so nothing references the vault afterwards; share rows cascade with the Team. The new Team starts clean and needs its own sharing |
 | Team member leaves, or stops being Team owner | Nothing: sharing is per Team |
-| Vault's connection changed | Allowed after a passing Test with the new connection, with a confirmation naming the bindings and Teams affected. Each binding's `vault_verified_at` is cleared, so the existing "not yet verified by a write" warning shows until its next rotation |
+| Vault's connection changed | Allowed after a passing Test with the new connection, with a confirmation naming the bindings and Teams affected. The vault records when (`connection_changed_at`), and a binding last written before then shows the existing "not yet verified by a write" warning until its next rotation. Its `vault_verified_at` is kept: it also arms the untagged-secret refusal, which must stay armed, as the vault and the secret are the same. A rotation that wrote with the old connection while it changed doesn't count as verifying |
 | Registered vault removed | Refused while any binding references it; the refusal counts them per Team |
 | Connection removed (Key Vault connection, or an Entra tenant) | Refused while a Registered vault uses it |
 | Connection breaks (expired secret, role removed) | Its bindings become **failing** through the existing path, with advice that names the vault |
