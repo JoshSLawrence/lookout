@@ -18,23 +18,31 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
 )
 
 // Every database and role a test process makes is named after its run:
-// lookout_test_run<12 hex digits>_…. The run holds a connection open whose
-// application_name is that prefix, for as long as the process lives, so the
-// next process can tell what an interrupted one left behind from what's in
-// use, and drops it (dropDeadRuns).
+// lookout_test_run<12 hex digits>_…. While the process lives, so does at
+// least one connection whose application_name is that prefix, or that's to
+// one of those databases, so the next process can tell what an interrupted
+// one left behind from what's in use, and drops it (dropDeadRuns).
 const runPrefix = "lookout_test_run"
 
 const (
 	// setUpTimeout bounds making one database.
 	setUpTimeout = time.Minute
-	// cleanupTimeout bounds dropping one, or all that a run has left.
+	// cleanupTimeout bounds dropping one, and dropping dead runs.
 	cleanupTimeout = 10 * time.Second
+	// endTimeout bounds dropping all that a run has left.
+	endTimeout = 2 * time.Minute
+	// maxDrops is how many databases may be being dropped while later tests
+	// run. A test that ends when that many are waits its turn. Each drop
+	// makes the server write out a checkpoint, which takes longer the more
+	// databases there are, so drops that fell behind would fall further.
+	maxDrops = 4
 )
 
 // run is this test process's use of the test server.
@@ -42,11 +50,9 @@ type run struct {
 	// name is the run's prefix, which every database and role it makes has.
 	name string
 	url  *url.URL
-	// alive shows other runs that this one is in use. No test uses it, so
-	// no test's deadline can close it.
-	alive *pgx.Conn
 	// admin is the test server's administrator's connections, to the
-	// database EnvURL names.
+	// database EnvURL names. Each shows other runs that this one is alive,
+	// and it always has some, besides the tests' own.
 	admin *pgxpool.Pool
 	// superuser reports that the administrator is one, which giving the
 	// objects in a copy of the template to another role takes.
@@ -65,11 +71,9 @@ type run struct {
 	// holds mu with next made or nil, may use it.
 	template *database
 
-	// drops are the databases being dropped, one at a time, while later
-	// tests run, and dropErr what went wrong.
-	drops   sync.WaitGroup
-	dropMu  sync.Mutex
-	dropErr error
+	// drops has a token for each database being dropped while later tests
+	// run, so whoever fills it knows there are none (waitForDrops).
+	drops chan struct{}
 }
 
 // database is a test database and how its owner and app roles connect.
@@ -119,7 +123,7 @@ func Main(m *testing.M) {
 	os.Exit(code)
 }
 
-// endRun drops everything the run made, if it started, and disconnects it.
+// endRun ends the process's run, if it started.
 func endRun() error {
 	currentMu.Lock()
 	defer currentMu.Unlock()
@@ -128,23 +132,27 @@ func endRun() error {
 	}
 	r := current
 	current = nil
-	// Held from now on: after an interrupt, a test that's still running gets
-	// no more copies.
+	return r.end()
+}
+
+// end drops everything the run made, and reports what it can't drop.
+func (r *run) end() error {
+	// Both are held from now on: after an interrupt, a test that's still
+	// running gets no more copies, and no more drops start.
 	r.mu.Lock()
 	if r.next != nil {
 		<-r.next
 	}
-	r.drops.Wait()
-	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+	r.waitForDrops()
+	ctx, cancel := context.WithTimeout(context.Background(), endTimeout)
 	defer cancel()
-	err := errors.Join(r.dropErr, dropRun(ctx, r.alive, r.name))
-	_ = r.alive.Close(ctx)
-	return err
+	// This also drops what a test's own drop couldn't.
+	return dropRun(ctx, r.admin, r.name)
 }
 
 // startRun returns the process's run on the server at adminURL, starting it
 // if this is its first test to need one.
-func startRun(adminURL string) (_ *run, err error) {
+func startRun(adminURL string) (*run, error) {
 	currentMu.Lock()
 	defer currentMu.Unlock()
 	if current != nil {
@@ -162,45 +170,59 @@ func startRun(adminURL string) (_ *run, err error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &run{name: runPrefix + id, url: u}
+	r := &run{name: runPrefix + id, url: u, drops: make(chan struct{}, maxDrops)}
 	cfg.ConnConfig.RuntimeParams["application_name"] = r.name
 	// The roles' passwords are random and last as long as their test, so
 	// hashing them thousands of times only slows every connection.
 	cfg.ConnConfig.RuntimeParams["scram_iterations"] = "1"
 	cfg.ConnConfig.RuntimeParams["synchronous_commit"] = "off"
-	cfg.MaxConns = 2
+	// Enough for the drops and making the next copy. At least two stay
+	// open, so that losing one doesn't make the run look dead.
+	cfg.MaxConns = maxDrops + 2
+	cfg.MinConns = 2
+	cfg.MaxConnLifetime = 24 * time.Hour
+	cfg.MaxConnIdleTime = 24 * time.Hour
 
 	ctx, cancel := context.WithTimeout(context.Background(), setUpTimeout)
 	defer cancel()
-	if r.alive, err = pgx.ConnectConfig(ctx, cfg.ConnConfig.Copy()); err != nil {
-		return nil, fmt.Errorf("connect to %s: %w", EnvURL, err)
-	}
-	defer func() {
-		if err != nil {
-			_ = r.alive.Close(ctx)
-		}
-	}()
-	if err := r.alive.QueryRow(ctx, "SELECT rolsuper FROM pg_roles WHERE rolname = current_user").Scan(&r.superuser); err != nil {
-		return nil, fmt.Errorf("look up the role %s connects as: %w", EnvURL, err)
-	}
 	if r.admin, err = pgxpool.NewWithConfig(ctx, cfg); err != nil {
 		return nil, fmt.Errorf("connect to %s: %w", EnvURL, err)
 	}
-	dropDeadRuns(ctx, r.alive)
+	if err := r.admin.QueryRow(ctx, "SELECT rolsuper FROM pg_roles WHERE rolname = current_user").Scan(&r.superuser); err != nil {
+		r.admin.Close()
+		return nil, fmt.Errorf("look up the role %s connects as: %w", EnvURL, err)
+	}
+	dropDeadRuns(ctx, cfg.ConnConfig)
 	current = r
 	return r, nil
 }
 
+// querier is a connection or pool.
+type querier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+}
+
 // dropDeadRuns drops what processes that were killed, or panicked, left on
-// the test server. Another process may be doing the same, so it's best
-// effort.
-func dropDeadRuns(ctx context.Context, conn *pgx.Conn) {
+// the test server. Another process may be doing the same, and the next one
+// tries again, so it's best effort. It has a connection of its own, as
+// running out of time closes it.
+func dropDeadRuns(ctx context.Context, cfg *pgx.ConnConfig) {
+	ctx, cancel := context.WithTimeout(ctx, cleanupTimeout)
+	defer cancel()
+	conn, err := pgx.ConnectConfig(ctx, cfg.Copy())
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
 	rows, _ := conn.Query(ctx, `
 		SELECT DISTINCT run FROM (
 			SELECT substring(name FROM '^`+runPrefix+`[0-9a-f]{12}') AS run
 			FROM (SELECT datname AS name FROM pg_database UNION ALL SELECT rolname FROM pg_roles) names
 		) runs
-		WHERE run IS NOT NULL AND NOT EXISTS (SELECT 1 FROM pg_stat_activity WHERE application_name = run)`)
+		WHERE run IS NOT NULL AND NOT EXISTS (
+			SELECT 1 FROM pg_stat_activity
+			WHERE application_name = run OR backend_type = 'client backend' AND starts_with(datname, run || '_'))`)
 	dead, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		return
@@ -211,7 +233,7 @@ func dropDeadRuns(ctx context.Context, conn *pgx.Conn) {
 }
 
 // dropRun drops every database and then every role of the run.
-func dropRun(ctx context.Context, conn *pgx.Conn, name string) error {
+func dropRun(ctx context.Context, conn querier, name string) error {
 	var errs []error
 	for _, q := range []struct{ list, drop string }{
 		{"SELECT datname FROM pg_database WHERE starts_with(datname, $1)", "DROP DATABASE IF EXISTS %s WITH (FORCE)"},
@@ -382,8 +404,8 @@ func (r *run) migrate(ctx context.Context, b *database) error {
 	return nil
 }
 
-// clear waits for the databases being dropped, then drops the next copy and
-// the template, if there are any. The next test to need one makes another.
+// clear drops the next copy and the template, if there are any, and waits for
+// the databases being dropped. The next test to need one makes another.
 func (r *run) clear() error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -396,18 +418,33 @@ func (r *run) clear() error {
 		errs = append(errs, r.dropNow(context.Background(), r.template))
 		r.template = nil
 	}
-	r.drops.Wait()
+	r.waitForDrops()
+	for range maxDrops {
+		<-r.drops
+	}
 	return errors.Join(errs...)
 }
 
-// dropLater drops the database and its roles while later tests run, which
-// Main waits for.
+// dropLater drops the database and its roles while later tests run, once
+// fewer than maxDrops are being dropped. If it can't, endRun tries again, and
+// fails the package if it can't either.
 func (r *run) dropLater(b *database) {
-	r.drops.Go(func() {
-		r.dropMu.Lock()
-		defer r.dropMu.Unlock()
-		r.dropErr = errors.Join(r.dropErr, r.dropNow(context.Background(), b))
-	})
+	r.drops <- struct{}{}
+	go func() {
+		defer func() { <-r.drops }()
+		if err := r.dropNow(context.Background(), b); err != nil {
+			fmt.Fprintf(os.Stderr, "dbtest: %v; trying again after the tests\n", err)
+		}
+	}()
+}
+
+// waitForDrops waits until no database is being dropped by dropLater, and
+// takes every token, so none is until they're given back. Only whoever holds
+// mu may call it, as two callers could each hold some of the tokens.
+func (r *run) waitForDrops() {
+	for range maxDrops {
+		r.drops <- struct{}{}
+	}
 }
 
 // dropNow drops the database and its roles, even if ctx is done.

@@ -2,6 +2,7 @@ package dbtest
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -139,6 +140,24 @@ func describe(t *testing.T, d *DB) map[string][]string {
 		counts = append(counts, fmt.Sprintf("SELECT '%s' AS name, count(*) FROM %s", strings.ReplaceAll(table, "'", "''"), table))
 	}
 	query("row counts", strings.Join(counts, " UNION ALL "))
+
+	// What's in the migrations' own tables, but for what each database
+	// generates: the time, and an ID from a column's default. Whether those
+	// are null is compared. goose's and River's tables are among them.
+	rows, _ = d.Admin.Query(ctx, `
+		SELECT format('SELECT %L AS "table", jsonb_build_array(%s) AS row FROM %s', c.oid::regclass, string_agg(
+			CASE WHEN atttypid IN ('timestamptz'::regtype, 'timestamp'::regtype, 'date'::regtype, 'time'::regtype, 'timetz'::regtype)
+				OR atttypid = 'uuid'::regtype AND pg_get_expr(adbin, adrelid) ~ 'gen_random_uuid|uuidv7'
+			THEN format('%I IS NULL', attname) ELSE format('%I', attname) END, ', ' ORDER BY attnum), c.oid::regclass)
+		FROM pg_class c JOIN pg_attribute a ON attrelid = c.oid AND attnum > 0 AND NOT attisdropped
+		LEFT JOIN pg_attrdef ON adrelid = attrelid AND adnum = attnum
+		WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p')
+		GROUP BY c.oid`)
+	contents, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	query("rows", strings.Join(contents, " UNION ALL "))
 	return out
 }
 
@@ -165,6 +184,15 @@ func differences(a, b map[string][]string) []string {
 	return out
 }
 
+// needTemplate returns the template that Migrated made copies of.
+func needTemplate(t *testing.T) *database {
+	t.Helper()
+	if current.template == nil {
+		t.Fatalf("Migrated made no template, so this checks nothing: point %s at a server whose user is a superuser", EnvURL)
+	}
+	return current.template
+}
+
 // TestTemplateMatchesMigrating checks that a test's database and roles are
 // the same when Migrated copies the template as when it migrates an empty
 // database: the same objects, with the same definitions, owners and
@@ -175,9 +203,7 @@ func TestTemplateMatchesMigrating(t *testing.T) {
 		t.Fatal(err)
 	}
 	copied := Migrated(t)
-	if current.template == nil {
-		t.Fatal("Migrated made no template, so this compares nothing: LOOKOUT_TEST_DATABASE_URL's user must be a superuser")
-	}
+	tmpl := needTemplate(t)
 
 	want, got := describe(t, migrated), describe(t, copied)
 	for _, d := range differences(want, got) {
@@ -192,6 +218,7 @@ func TestTemplateMatchesMigrating(t *testing.T) {
 		"triggers":            "(audit_entries,",
 		"migrations":          "(1,0,t)",
 		"River's migrations":  "(main,1)",
+		"rows":                `(goose_db_version,"[1, 0, true, false]")`,
 	} {
 		if !slices.ContainsFunc(got[what], func(s string) bool { return strings.HasPrefix(s, row) }) {
 			t.Errorf("no row of %s starts %s, of:\n%s", what, row, strings.Join(got[what], "\n"))
@@ -201,7 +228,7 @@ func TestTemplateMatchesMigrating(t *testing.T) {
 	// The template's own roles mean nothing in the copy.
 	for what, rows := range got {
 		for _, row := range rows {
-			if strings.Contains(row, current.template.name) {
+			if strings.Contains(row, tmpl.name) {
 				t.Errorf("%s in the copy names one of the template's roles: %s", what, row)
 			}
 		}
@@ -213,7 +240,7 @@ func TestTemplateMatchesMigrating(t *testing.T) {
 // copying a template could make.
 func TestTemplateComparisonCatchesDifferences(t *testing.T) {
 	d := Migrated(t)
-	before := describe(t, d)
+	before, tmpl := describe(t, d), needTemplate(t)
 	owner, app := pgx.Identifier{d.Name + "_owner"}.Sanitize(), pgx.Identifier{d.AppRole}.Sanitize()
 	cases := []struct{ what, do, want string }{
 		{"a table's owner", "ALTER TABLE teams OWNER TO CURRENT_USER", "relations: only in the second: (teams,r,<admin>,"},
@@ -233,6 +260,8 @@ func TestTemplateComparisonCatchesDifferences(t *testing.T) {
 		{"an index", "CREATE INDEX extra ON teams (name)", "indexes: only in the second: (extra,teams,"},
 		{"a migration", "DELETE FROM goose_db_version WHERE version_id = 1", "migrations: only in the first: "},
 		{"a row", "INSERT INTO river_queue (name, created_at, updated_at) VALUES ('x', now(), now())", "row counts: only in the second: (river_queue,1)"},
+		// As a migration that stores current_user would leave it.
+		{"the template's owner in a row", "INSERT INTO river_migration (line, version) VALUES ('" + tmpl.ownerRole() + "', 1)", `rows: only in the second: (river_migration,"[""` + tmpl.ownerRole() + `"", 1`},
 	}
 	for _, tc := range cases {
 		if _, err := d.Admin.Exec(t.Context(), tc.do); err != nil {
@@ -275,12 +304,12 @@ func exists(t *testing.T, pool *pgxpool.Pool, name string) bool {
 	return found
 }
 
-// runsOwn lists the run's databases and roles.
-func runsOwn(t *testing.T, pool *pgxpool.Pool) []string {
+// namesOf lists the run's databases and roles.
+func namesOf(t *testing.T, pool *pgxpool.Pool, r *run) []string {
 	t.Helper()
 	rows, _ := pool.Query(t.Context(), `
 		SELECT name FROM (SELECT datname AS name FROM pg_database UNION ALL SELECT rolname FROM pg_roles) n
-		WHERE starts_with(name, $1) ORDER BY name`, current.name+"_")
+		WHERE starts_with(name, $1) ORDER BY name`, r.name+"_")
 	names, err := pgx.CollectRows(rows, pgx.RowTo[string])
 	if err != nil {
 		t.Fatal(err)
@@ -311,13 +340,14 @@ func TestFailedTestLeavesNothing(t *testing.T) {
 			watch := New(t)
 			failed := &cleanupTB{TB: t, failed: tc.failed}
 			d := Migrated(failed)
-			for _, name := range []string{d.Name, d.Name + "_owner", d.AppRole, current.template.name, current.template.ownerRole()} {
+			tmpl := needTemplate(t)
+			for _, name := range []string{d.Name, d.Name + "_owner", d.AppRole, tmpl.name, tmpl.ownerRole()} {
 				if !exists(t, watch.Admin, name) {
 					t.Errorf("%s doesn't exist while the test runs", name)
 				}
 			}
 			tc.end(failed)
-			left := runsOwn(t, watch.Admin)
+			left := namesOf(t, watch.Admin, current)
 			if want := []string{watch.Name, watch.AppRole, watch.Name + "_owner"}; !slices.Equal(left, want) {
 				t.Errorf("after the test, the run has %v, want only %v, which another test's using", left, want)
 			}
@@ -328,77 +358,168 @@ func TestFailedTestLeavesNothing(t *testing.T) {
 	}
 }
 
-// TestDropDeadRuns checks that a run drops what a process that's gone left
-// behind, and nothing of one that's still there, whichever database it's
-// connected to.
-func TestDropDeadRuns(t *testing.T) {
-	d := New(t)
-	ctx := t.Context()
-	id := func() string {
-		id, err := randomHex()
-		if err != nil {
-			t.Fatal(err)
-		}
-		return runPrefix + id
+// otherRun returns a run that's live, like another process's.
+func otherRun(t *testing.T, d *DB) *run {
+	t.Helper()
+	id, err := randomHex()
+	if err != nil {
+		t.Fatal(err)
 	}
-	connect := func(name string) *pgx.Conn {
-		cfg := d.Admin.Config().ConnConfig.Copy()
-		cfg.RuntimeParams["application_name"] = name
-		conn, err := pgx.ConnectConfig(ctx, cfg)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return conn
-	}
-	// Both are live while they're set up, as other packages' tests may be
-	// dropping dead runs too.
-	dead, live := id(), id()
-	dying, alive := connect(dead), connect(live)
-	for _, name := range []string{dead, live} {
-		for _, sql := range []string{
-			"CREATE ROLE " + name + "_1_owner",
-			"CREATE DATABASE " + name + "_1 OWNER " + name + "_1_owner",
-		} {
-			if err := current.exec(ctx, sql); err != nil {
-				t.Fatal(err)
-			}
-		}
-	}
-	// What tests from before runs had names left behind isn't a run's.
-	other := strings.Replace(id(), runPrefix, "lookout_test_", 1)
-	if err := current.exec(ctx, "CREATE ROLE "+other+"_owner"); err != nil {
+	r := &run{name: runPrefix + id, url: current.url, admin: current.admin, drops: make(chan struct{}, maxDrops)}
+	cfg := d.Admin.Config().ConnConfig.Copy()
+	cfg.RuntimeParams["application_name"] = r.name
+	alive, err := pgx.ConnectConfig(t.Context(), cfg)
+	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := current.exec(context.Background(), "DROP ROLE "+other+"_owner"); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+		defer cancel()
+		if err := dropRun(ctx, r.admin, r.name); err != nil {
+			t.Error(err)
+		}
+		_ = alive.Close(ctx)
+	})
+	return r
+}
+
+// die closes the connection that shows otherRun's run is live, as the
+// process's end does, and leaves what it made.
+func die(t *testing.T, d *DB, r *run) {
+	t.Helper()
+	for deadline := time.Now().Add(cleanupTimeout); ; time.Sleep(10 * time.Millisecond) {
+		var live bool
+		if err := d.Admin.QueryRow(t.Context(), `
+			SELECT count(pg_terminate_backend(pid)) > 0 FROM pg_stat_activity WHERE application_name = $1`, r.name).Scan(&live); err != nil {
+			t.Fatal(err)
+		}
+		if !live {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the run's connection is still there")
+		}
+	}
+}
+
+// TestDropDeadRuns checks that a run drops what a process that's gone left
+// behind, and nothing of one that's still there, whichever database it's
+// connected to, and whether by the run's own connections or only a test's.
+func TestDropDeadRuns(t *testing.T) {
+	d := New(t)
+	ctx := t.Context()
+	dead, live, busy := otherRun(t, d), otherRun(t, d), otherRun(t, d)
+	made := map[*run]*database{}
+	for _, r := range []*run{dead, live, busy} {
+		made[r] = r.newDatabase(ctx)
+		if err := made[r].err; err != nil {
+			t.Fatal(err)
+		}
+	}
+	// What tests from before runs had names left behind isn't a run's.
+	other := strings.Replace(dead.name, runPrefix, "lookout_test_", 1) + "_owner"
+	if err := current.exec(ctx, "CREATE ROLE "+other); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := current.exec(context.Background(), "DROP ROLE "+other); err != nil {
 			t.Error(err)
 		}
 	})
-	if err := dying.Close(ctx); err != nil {
-		t.Error(err)
+	// One of busy's tests still has a connection to its database.
+	test, err := busy.connect(ctx, made[busy].name, made[busy].owner, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer test.Close()
+	if err := test.Ping(ctx); err != nil {
+		t.Fatal(err)
+	}
+	die(t, d, busy)
+	die(t, d, dead)
 
-	// The server takes a moment to see that the connection's closed, and
-	// another process may be dropping the run.
-	for deadline := time.Now().Add(cleanupTimeout); exists(t, d.Admin, dead+"_1") || exists(t, d.Admin, dead+"_1_owner"); time.Sleep(10 * time.Millisecond) {
+	// Another process may be dropping the dead run too.
+	for deadline := time.Now().Add(cleanupTimeout); len(namesOf(t, d.Admin, dead)) > 0; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
-			t.Fatal("dropDeadRuns left the dead run's database or role")
+			t.Fatalf("dropDeadRuns left the dead run's %v", namesOf(t, d.Admin, dead))
 		}
-		dropDeadRuns(ctx, alive)
+		dropDeadRuns(ctx, d.Admin.Config().ConnConfig)
 	}
-	for _, name := range []string{live + "_1", live + "_1_owner", other + "_owner", d.Name, d.AppRole} {
+	for _, r := range []*run{live, busy} {
+		b := made[r]
+		if got, want := namesOf(t, d.Admin, r), []string{b.name, b.appRole(), b.ownerRole()}; !slices.Equal(got, want) {
+			t.Errorf("after dropDeadRuns, a live run has %v, want %v", got, want)
+		}
+	}
+	for _, name := range []string{other, d.Name, d.AppRole} {
 		if !exists(t, d.Admin, name) {
 			t.Errorf("dropDeadRuns dropped %s, which isn't a dead run's", name)
 		}
 	}
+}
 
-	if err := dropRun(ctx, alive, live); err != nil {
-		t.Error(err)
+// TestDropLater checks that a drop that fails is made up for at the run's
+// end, which fails only if something is left, and that no more than maxDrops
+// are under way.
+func TestDropLater(t *testing.T) {
+	d := New(t)
+	ctx := t.Context()
+	r := otherRun(t, d)
+	b, outlives := r.newDatabase(ctx), r.newDatabase(ctx)
+	if err := errors.Join(b.err, outlives.err); err != nil {
+		t.Fatal(err)
 	}
-	if err := alive.Close(ctx); err != nil {
-		t.Error(err)
+	// The role can't be dropped while it owns something in a database
+	// that's dropped later.
+	owns := func(database string) {
+		t.Helper()
+		admin, err := r.connect(ctx, database, r.url.User, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer admin.Close()
+		if err := execAll(ctx, admin, "CREATE SCHEMA held AUTHORIZATION "+quote(b.appRole())); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if exists(t, d.Admin, live+"_1") || exists(t, d.Admin, live+"_1_owner") {
-		t.Error("dropRun left the run's database or role")
+	owns(outlives.name)
+	r.dropLater(b)
+	if err := r.end(); err != nil {
+		t.Errorf("end, with nothing in its way: %v", err)
+	}
+	if left := namesOf(t, d.Admin, r); len(left) != 0 {
+		t.Errorf("end left %v", left)
+	}
+
+	// end holds every token, so no more drops start.
+	blocked := r.newDatabase(ctx)
+	if blocked.err != nil {
+		t.Fatal(blocked.err)
+	}
+	dropping := make(chan struct{})
+	go func() { r.dropLater(blocked); close(dropping) }()
+	select {
+	case <-dropping:
+		t.Errorf("a drop started with %d already under way", maxDrops)
+	case <-time.After(100 * time.Millisecond):
+	}
+	<-r.drops
+	<-dropping
+	for range maxDrops - 1 {
+		<-r.drops
+	}
+
+	// What end can't drop, it reports.
+	r.mu.Unlock()
+	if b = r.newDatabase(ctx); b.err != nil {
+		t.Fatal(b.err)
+	}
+	owns(d.Name)
+	r.dropLater(b)
+	if err := r.end(); err == nil || !strings.Contains(err.Error(), b.appRole()) {
+		t.Errorf("end = %v, want an error naming %s, which couldn't be dropped", err, b.appRole())
+	}
+	if err := execAll(ctx, d.Admin, "DROP SCHEMA held"); err != nil {
+		t.Fatal(err)
 	}
 }
