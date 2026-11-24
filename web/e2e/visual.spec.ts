@@ -590,6 +590,9 @@ test.describe("the key pages", { tag: "@visual" }, () => {
         unregisteredVaults: false,
         unregisteredBindingCount: 0,
       });
+      // How many days until each expires is on the page, so it's always the same.
+      const inDays = (days: number) =>
+        new Date(Date.now() + (days - 0.25) * 24 * 60 * 60 * 1000).toISOString();
       const writer = {
         id: "3c4d5e6f-0000-4000-8000-000000000001",
         version: 1,
@@ -604,7 +607,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
           status: "scheduled",
           expiryStatus: "known",
           clientSecretKeyId: "7c8d9e0f-0000-4000-8000-000000000002",
-          expiresAt: "2027-08-14T09:00:00Z",
+          expiresAt: inDays(263),
           lastRotatedAt: "2026-11-21T09:00:00Z",
           lastAttemptAt: "2026-11-21T09:00:00Z",
           consecutiveFailures: 0,
@@ -612,7 +615,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
           problem: null as string | null,
           lastError: null,
           supersededClientSecrets: [
-            { keyId: "7c8d9e0f-0000-4000-8000-000000000001", expiresAt: "2026-12-20T09:00:00Z" },
+            { keyId: "7c8d9e0f-0000-4000-8000-000000000001", expiresAt: inDays(26) },
           ],
         },
         uses: uses(["Storefront sign-in"], 12),
