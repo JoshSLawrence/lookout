@@ -41,6 +41,7 @@ import {
   Tooltip,
   buttonStyles,
   cx,
+  dataLinkStyles,
   linkStyles,
   pageWidth,
   type Column,
@@ -643,7 +644,7 @@ function YourTeamRow({
           <Link
             to="/o/$orgSlug/teams/$teamId"
             params={{ orgSlug, teamId: team.id }}
-            className="block max-w-48 truncate font-medium text-fg hover:text-link hover:underline"
+            className={cx("block max-w-48 truncate font-medium", dataLinkStyles)}
           >
             {team.name}
           </Link>
@@ -718,7 +719,7 @@ function ToDecide({
       to="/o/$orgSlug/requests"
       params={{ orgSlug }}
       search={{ tab: "decide", kind: "membership", teamId: team.id }}
-      className={cx("font-medium", linkStyles)}
+      className={cx("font-medium", dataLinkStyles)}
       // Out of the table, such as in a list of links, the number alone
       // says nothing. The name starts with it, as it shows.
       aria-label={`${shown} to decide for ${team.name}`}

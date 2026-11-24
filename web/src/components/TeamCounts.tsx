@@ -5,7 +5,7 @@ import type { AppRegistrationSummary } from "../api/client";
 import { expiringWithinDays } from "../api/queries";
 import { counted } from "../labels";
 import { formatShare, severity, severityWord } from "../severity";
-import { SeverityCount, Skeleton, cx, linkStyles } from "./ui";
+import { SeverityCount, Skeleton, cx, dataLinkStyles, pillLinkStyles } from "./ui";
 
 // A Team's expired and expiring client secrets, as Your Teams on the
 // Overview and the Team page's At a glance show them, each linking to the
@@ -54,10 +54,7 @@ export function CountValue({
  */
 function CountLink({ link, children }: { link: LinkProps; children: ReactNode }) {
   return (
-    <Link
-      {...link}
-      className="relative inline-flex rounded-pill underline-offset-2 hover:underline"
-    >
+    <Link {...link} className={pillLinkStyles}>
       {children}
     </Link>
   );
@@ -238,7 +235,7 @@ function PlainCountLink({
   link: LinkProps;
 }) {
   return (
-    <Link {...link} className={cx("relative font-semibold", linkStyles)}>
+    <Link {...link} className={cx("relative font-semibold", dataLinkStyles)}>
       <span aria-hidden>{count.toLocaleString()}</span>
       <span className="sr-only">{spoken}</span>
     </Link>

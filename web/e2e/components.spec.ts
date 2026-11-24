@@ -134,3 +134,39 @@ test("a link in running text is underlined", async ({ page }) => {
   const { violations } = await new AxeBuilder({ page }).withRules(["link-in-text-block"]).analyze();
   expect(violations).toEqual([]);
 });
+
+test("a data link is underlined at rest, and turns --link on hover", async ({ page }) => {
+  await openGallery(page);
+  const links = page.locator("section", {
+    has: page.getByRole("heading", { name: "Links", exact: true }),
+  });
+  const name = links.getByRole("link", { name: "Payroll API" });
+  const colour = (token: string) =>
+    page.evaluate((t) => {
+      const probe = document.createElement("span");
+      probe.style.color = `var(${t})`;
+      document.body.append(probe);
+      const { color } = getComputedStyle(probe);
+      probe.remove();
+      return color;
+    }, token);
+
+  await expect(name).toHaveCSS("text-decoration-line", "underline");
+  await expect(name).toHaveCSS("text-decoration-color", await colour("--fg-3"));
+  await expect(name).toHaveCSS("color", await colour("--fg"));
+
+  await name.hover();
+  await expect(name).toHaveCSS("color", await colour("--link"));
+  await expect(name).toHaveCSS("text-decoration-color", await colour("--link"));
+  await expect(name).toHaveCSS("text-decoration-thickness", "2px");
+
+  // A Pill link's underline is the Pill's, in the Pill's own colour.
+  const pill = links.getByRole("link", { name: /14, 19%, many/ }).locator(":scope > *");
+  await expect(pill).toHaveCSS("text-decoration-line", "underline");
+  await expect(pill).toHaveCSS("text-decoration-color", await colour("--danger-soft-fg"));
+  // A popover's trigger is dotted, so it isn't taken for a link.
+  await expect(links.getByRole("button", { name: "Yes: through" })).toHaveCSS(
+    "text-decoration-style",
+    "dotted",
+  );
+});

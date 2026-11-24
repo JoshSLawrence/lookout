@@ -8,7 +8,7 @@ A design system proposal for the Lookout web app (React 19, Tailwind v4, TanStac
 2. **Tables for lists, cards for objects.** The master list, client secrets, members, audit log and deliveries stay tables. A card is for one thing with internal structure: a Rotation binding, an Entra tenant, a Note, a summary rail.
 3. **One place for actions.** Everything you can do to the object on screen sits in one action group in its header, primary first. Rows get one nowrap action group. Forms that need input open a dialog; they never expand the page in place.
 4. **Meaning in colour, never colour alone.** Six pill tones carry status; the text says the same thing the colour does.
-5. **Warm and quiet.** Keep the watchtower's warm neutrals and the orange, but orange only for the primary action, the active nav item and links. Status colours are soft fills with dark text in light mode, and dark fills with light text in dark mode.
+5. **Warm and quiet.** Keep the watchtower's warm neutrals and the orange, but orange only for the primary action, the active nav item, links in a sentence, and a data link or a stat card's arrow on hover (§3). Status colours are soft fills with dark text in light mode, and dark fills with light text in dark mode.
 6. **Motion you only notice when it's missing.** 120–260ms, one easing curve, and nothing moves when `prefers-reduced-motion` is set.
 
 ## 2. Tokens
@@ -34,7 +34,7 @@ All pairs below were checked with the WCAG 2.x formula; every text-on-background
 | `--accent-fg` | `#ffffff` | `#1c0a00` | text on accent (5.2 / 8.5) |
 | `--accent-hover` | `#9a3412` | `#fdba74` | |
 | `--accent-soft` / `-fg` | `#fdeee3` / `#9a3412` | `#3a1f0f` / `#fdba74` | active nav item, accent pill, filter chips (6.4 / 9.0) |
-| `--link` | `#b43b0a` | `#fdba74` | links (5.9 / 10.5) |
+| `--link` | `#b43b0a` | `#fdba74` | links in a sentence, and data links on hover (5.9 / 10.5) |
 | `--ring` | `#ea580c` | `#fb923c` | focus ring (never used for text) |
 | `--danger` / `-fg` | `#b91c1c` / `#fff` | `#f87171` / `#1f0505` | danger text, solid danger button (6.5 / 6.4) |
 | `--danger-soft` / `-fg` | `#fdecec` / `#991b1b` | `#3b1414` / `#fca5a5` | critical pill, danger callout (7.3 / 8.5) |
@@ -110,6 +110,18 @@ The shadows are tokens too, darker in dark mode so they still read against `--bg
 - Destructive actions are never primary and never on the same visual weight as the primary: `Release` is a red ghost; `Delete Team` is a secondary with red text inside a danger-zone card.
 - Loading: the button keeps its width, swaps its icon for a 14px spinner and sets `aria-busy`; label becomes present-progressive (`Claiming…`). A button focus returns to as its action starts, such as a menu's trigger, stays focusable while loading (`keepFocus`: `aria-disabled` rather than `disabled`), so focus doesn't drop to the page.
 
+### Links
+
+Anything in the page that opens another page shows it before it's hovered, as a phone has no hover. For text, the sign is the underline, not the colour (WCAG 1.4.1): a **solid** underline opens a page, a **dotted** one shows more here, and text with neither isn't a link. Text that isn't clickable is never underlined.
+
+- **Text link** (`linkStyles`): a link in a sentence, or an action written as text, such as "Clear filters". `--link`, with a 1px underline offset 2px, 2px on hover.
+- **Data link** (`dataLinkStyles`): a link that is itself data, in a table, a list row or a definition list: an object's name, a Team in a column, a count. It keeps the data's colour, `--fg`, at the weight its place gives it (500 for a row's own name), with a 1px `--fg-3` underline offset 3px (5.5:1 on `--surface` in light, 5.0:1 in dark; 4.9 and 4.6 on `--surface-2`). On hover the text and the underline turn `--link`, and the underline 2px. So a row's only orange at rest is its primary button and its accent Pill, and a name is never the colour of the severity Pill beside it.
+- **Pill link** (`pillLinkStyles`): a Pill that opens the list behind it, such as a Team's expired count. The Pill's text is underlined in its own colour, 2px on hover. A Pill with no underline does nothing.
+- **More here** (`moreStyles`): a short answer that shows the rest in a popover, such as Write access "Yes" or "+2". A dotted underline.
+- Focus is the `--ring` outline, as everywhere. Links have no visited colour: they open views, not documents.
+- Buttons, tabs, sidebar items, menu items and breadcrumbs keep their own shapes and aren't underlined. A stat card has an arrow (below).
+- ESLint fails on an underline that only shows on hover (`hover:underline`), and on `text-link` outside these styles.
+
 ### Page header
 
 `[breadcrumb in top bar]` then `title + pills` on the left, `description` beneath (max 70ch), action group on the right, wrapping under the title on phones with the primary stretched. The header is not sticky; the top bar is.
@@ -120,7 +132,7 @@ The shadows are tokens too, darker in dark mode so they still read against `--bg
 
 ### Tables
 
-Container with border, lg radius, `--surface`; header row on `--surface-2`, sticky inside the scroll container; 12px/500 `--fg-3` header text; `tabular-nums` right-aligned numeric columns; row hover on `--surface-2` at 60%; the actions column right-aligned and `nowrap`; the expander a 24px icon button that rotates 90° when open; an optional `foot` (a `tfoot` on `--surface-2`, 12px `--fg-2`) for totals, such as how many Team members get each group of a Team's email; wide tables scroll inside the container, never the page. Row count and active filters live in a `role="status"` line above the table.
+Container with border, lg radius, `--surface`; header row on `--surface-2`, sticky inside the scroll container; 12px/500 `--fg-3` header text; `tabular-nums` right-aligned numeric columns; row hover on `--surface-2` at 60% (a reading aid across wide rows: a row itself is never clickable, its name is a data link); the actions column right-aligned and `nowrap`; the expander a 24px icon button that rotates 90° when open; an optional `foot` (a `tfoot` on `--surface-2`, 12px `--fg-2`) for totals, such as how many Team members get each group of a Team's email; wide tables scroll inside the container, never the page. Row count and active filters live in a `role="status"` line above the table.
 
 ### Forms and fields
 
@@ -166,7 +178,7 @@ Dashed border, lg radius, centred: 28px icon, 14px/600 title, one sentence, opti
 
 ### Stat cards
 
-`StatCard`: one count, or one share, that links to the list behind it, as on the Overview. A card is `--surface`, border, lg radius, 16px padding, `--surface-2` and `--border-strong` on hover: a 12px/500 `--fg-3` label, the count at 28/32 600 `tabular-nums`, and a 12px `--fg-2` detail line at the bottom. Four across from 1180px, two below.
+`StatCard`: one count, or one share, that links to the list behind it, as on the Overview. A card is `--surface`, border, lg radius, 16px padding, `--surface-2` and `--border-strong` on hover: a 12px/500 `--fg-3` label, the count at 28/32 600 `tabular-nums`, and a 12px `--fg-2` detail line at the bottom. A 14px right arrow ends the label row, `--fg-3` and `--link` on hover, so the whole card reads as something that opens before it's hovered; it's an arrow because a chevron means expand here, and the label isn't underlined because the whole card is the link. Four across from 1180px, two below.
 
 - **Plain** cards (coverage and workload: App registrations, Unmanaged app registrations, Unmanaged client secrets, Requests) are uncoloured. The two unmanaged cards show the share itself, "94%", with the counts and the managed side in the detail ("655 of 700 active client secrets. 45 have a Rotation binding"; "148 of 412. 264 managed by a Team or Lookout"), as the managed count moves long before a high share does. Unmanaged client secrets is of the active ones only, as expired ones have a card of their own. With nothing to measure they show 0, not 0%, which would read as full coverage.
 - **Severity** cards (Needs attention) colour the count by the proportion rule in `web/src/severity.ts`: **None** at 0 (success, circle-check), **Many** at 10% or more of the total and at least 3 (danger, octagon), and **Some** otherwise (warning, triangle). With no total, nothing is coloured. Some cards set their own: any Broken or failing Rotation binding is Many, with a Pill for each state ("1 Broken", "3 paused"), and orphaned client secrets are never more than Some, and have no share or bar, only the word: they may be active or expired, so neither total fits. Their bar's place is left empty, so the row lines up. The expired and expiring cards say "unmanaged" in their labels ("Expired, unmanaged", "Expiring in 30 days, unmanaged"), here and for a Team: Lookout rotates the others itself. Expiring is a share of the active client secrets, expired of all of them. Pills wrap onto more lines in a narrow card, and one still too wide is cut short, so none runs past the card. Under the count, a 4px bar of the share (`aria-hidden`, on a `--surface-3` track, at least 3% wide when above 0), then a dotted `Pill` with the word and the share ("Many · 31%", "<1%" under 1%, never "100%" unless it's all of them), then the total in the detail ("of 1,012 client secrets, on 97 app registrations"). Colour is never the only signal: the icon's shape, the word, the share and the total say it too, and the link's accessible name says it in one sentence, label first.
@@ -202,7 +214,7 @@ A Rotation binding's card lists its **Extra addresses** one a line, each outside
 ## 4. Motion
 
 - One easing: `cubic-bezier(0.2, 0, 0, 1)`. Durations 120ms (hover colour), 180ms (disclosure, screen fade, tab bar), 260ms (dialog, drawer, toast).
-- Hover/focus: colour and background only. Pressed: `translateY(0.5px)`.
+- Hover/focus: colour and background only; a link's underline may also thicken from 1px to 2px. Pressed: `translateY(0.5px)`.
 - Disclosure (More filters, expanded row): fade + 4px slide down.
 - Dialog: fade + 8px rise + 0.98 scale; backdrop fade.
 - Toast: 10px rise in, 6px fall out.

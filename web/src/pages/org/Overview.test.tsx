@@ -199,7 +199,7 @@ async function card(label: string): Promise<HTMLElement> {
 function cardLabels(title: string) {
   return within(section(title))
     .getAllByRole("listitem")
-    .map((li) => li.querySelector("a > span")?.firstChild?.textContent);
+    .map((li) => li.querySelector("a > span > span")?.firstChild?.textContent);
 }
 
 /** What an element shows on screen, leaving out what only screen readers get. */
@@ -215,6 +215,11 @@ function tone(card: HTMLElement) {
   if (card.querySelector(".bg-warning-soft")) return "warning";
   if (card.querySelector(".bg-success-soft")) return "success";
   return "none";
+}
+
+/** A card's severity icon, if it has one: its arrow says it's a link, whatever its severity. */
+function severityIcon(card: HTMLElement) {
+  return card.querySelector("svg:not(.lucide-arrow-right)");
 }
 
 /** Your Teams' table, once its rows have loaded in place of its skeleton. */
@@ -334,7 +339,7 @@ describe("the Overview", () => {
     );
     // On screen, the Pill's word and share, and the icon's shape.
     expect(visibleText(expired)).toContain("Many · 31%");
-    expect(expired.querySelector("svg")).not.toBeNull();
+    expect(severityIcon(expired)).not.toBeNull();
     expect(tone(expired)).toBe("danger");
     expect(expired).toHaveAttribute(
       "href",
@@ -396,7 +401,7 @@ describe("the Overview", () => {
     );
     for (const c of [all, unmanagedApps, unmanagedSecrets]) {
       expect(tone(c)).toBe("none");
-      expect(c.querySelector("svg")).toBeNull();
+      expect(severityIcon(c)).toBeNull();
     }
   });
 
@@ -501,7 +506,7 @@ describe("the Overview", () => {
     const expired = await card("Expired, unmanaged");
     expect(expired).toHaveAccessibleName("Expired, unmanaged: 0, No client secrets yet");
     expect(tone(expired)).toBe("none");
-    expect(expired.querySelector("svg")).toBeNull();
+    expect(severityIcon(expired)).toBeNull();
     expect(await card("Bindings needing attention")).toHaveAccessibleName(
       "Bindings needing attention: 0, No Rotation bindings yet",
     );

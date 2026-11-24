@@ -14,7 +14,7 @@ import {
   selfRotationTone,
 } from "../labels";
 import { SelfRotationBadge, SelfRotationSummary } from "./SelfRotation";
-import { Cell, Pill, Table, cx, type PillTone } from "./ui";
+import { Cell, Pill, Table, cx, moreStyles, type PillTone } from "./ui";
 import { controlMotion } from "./ui/styles";
 
 /** When something expires, as a pill whose tone says how soon. */
@@ -142,7 +142,10 @@ export function RowPills({ app }: { app: AppRegistration }) {
         <PopoverButton
           label={`${String(rest.length)} more: ${others}`}
           popoverLabel={`More about ${app.displayName}`}
-          className="h-[22px] shrink-0 rounded-pill bg-neutral-soft px-1.5 text-[11.5px] font-medium text-neutral-soft-fg hover:bg-surface-3"
+          className={cx(
+            "h-[22px] shrink-0 rounded-pill bg-neutral-soft px-1.5 text-[11.5px] font-medium text-neutral-soft-fg hover:bg-surface-3",
+            moreStyles,
+          )}
           content={rest.map((p) => (
             <Pill key={p.label} tone={p.tone} dot={p.dot}>
               {p.label}

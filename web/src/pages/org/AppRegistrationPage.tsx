@@ -43,7 +43,7 @@ import {
   Time,
   buttonStyles,
   cx,
-  linkStyles,
+  dataLinkStyles,
   pageWidth,
   stickyActions,
   stickyActionsHead,
@@ -262,7 +262,7 @@ function DetailsCard({
                 <Link
                   to="/o/$orgSlug/teams/$teamId"
                   params={{ orgSlug, teamId: app.teamId }}
-                  className={linkStyles}
+                  className={dataLinkStyles}
                 >
                   {app.teamName ?? "A Team"}
                 </Link>

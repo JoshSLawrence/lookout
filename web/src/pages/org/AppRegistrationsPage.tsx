@@ -29,7 +29,9 @@ import {
   Table,
   buttonStyles,
   cx,
+  dataLinkStyles,
   linkStyles,
+  moreStyles,
   pageWidth,
   stickyActions,
   stickyActionsHead,
@@ -954,10 +956,11 @@ function WriteAccess({ app, tenant }: { app: AppRegistration; tenant: EntraTenan
       popoverLabel={`Write access of ${app.displayName}`}
       className={
         app.writeAccess
-          ? "text-fg-2 underline decoration-dotted underline-offset-2 hover:text-fg"
+          ? cx("text-fg-2 hover:text-fg", moreStyles)
           : cx(
               "inline-flex h-[22px] items-center rounded-pill px-2 text-[11.5px] font-medium",
               toneStyles.warning,
+              moreStyles,
             )
       }
       content={<p>{label}</p>}
@@ -1016,7 +1019,7 @@ function Row({
               to="/o/$orgSlug/app-registrations/$appRegistrationId"
               params={{ orgSlug, appRegistrationId: app.id }}
               title={app.displayName}
-              className="mr-0.5 min-w-16 truncate font-medium text-fg hover:text-link hover:underline"
+              className={cx("mr-0.5 min-w-16 truncate font-medium", dataLinkStyles)}
             >
               {app.displayName}
             </Link>
@@ -1108,7 +1111,7 @@ function TeamLink({
       to="/o/$orgSlug/teams/$teamId"
       params={{ orgSlug, teamId: app.teamId }}
       title={app.teamName ?? undefined}
-      className={cx(className, linkStyles)}
+      className={cx(className, dataLinkStyles)}
     >
       {app.teamName ?? "A Team"}
     </Link>

@@ -80,11 +80,32 @@ export const inputStyles = cx(
 );
 
 /**
- * A link in running text. It's underlined, not only on hover, so it isn't
- * told apart by colour alone (WCAG 1.4.1). Links in navigation and buttons
- * don't use it.
+ * A link in a sentence, or an action written as text. It's underlined, not
+ * only on hover, so it isn't told apart by colour alone (WCAG 1.4.1). Links
+ * in navigation and buttons don't use it, and data links have their own.
  */
 export const linkStyles = "text-link underline decoration-1 underline-offset-2 hover:decoration-2";
+
+/**
+ * A link that is data: an object's name, a Team in a column, a count. It
+ * keeps the data's colour and is always underlined, so it's told from the
+ * text beside it without colour or a pointer. On hover it turns --link.
+ */
+export const dataLinkStyles =
+  "text-fg underline decoration-fg-3 decoration-1 underline-offset-[3px] transition-colors duration-[120ms] ease-out hover:text-link hover:decoration-link hover:decoration-2";
+
+/**
+ * A link around a Pill that opens the list behind it. The underline is on
+ * the Pill, not the link, so it takes the Pill's own text colour.
+ */
+export const pillLinkStyles =
+  "relative inline-flex rounded-pill *:underline *:decoration-1 *:underline-offset-2 hover:*:decoration-2";
+
+/**
+ * A short answer that shows more in a popover. Dotted, so it isn't taken
+ * for a link: a solid underline opens a page, a dotted one shows more here.
+ */
+export const moreStyles = "underline decoration-dotted decoration-1 underline-offset-2";
 
 /**
  * The column each page's content sits in, beside the sidebar: up to 1280px,
