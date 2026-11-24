@@ -142,7 +142,7 @@ WITH apps AS (
 SELECT apps.id, apps.organization_id, apps.entra_tenant_id, apps.object_id, apps.app_id, apps.display_name,
     apps.team_id, apps.team_name, apps.write_access,
     o.name AS organization_name, o.slug AS organization_slug, o.orphan_handling,
-    (apps.is_entra_connection OR apps.mail_app)::boolean AS connection,
+    (apps.is_entra_connection OR apps.mail_app OR apps.is_key_vault_connection)::boolean AS connection,
     ARRAY(
         SELECT DISTINCT r FROM rotation_bindings b, unnest(b.extra_recipients) r
         WHERE b.app_registration_id = apps.id ORDER BY r

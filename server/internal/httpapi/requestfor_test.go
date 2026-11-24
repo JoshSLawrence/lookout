@@ -382,7 +382,7 @@ func (o *matrixOrg) vaultRequest(teams ...uuid.UUID) api.RegisterKeyVaultRequest
 	}
 	return api.RegisterKeyVaultRequest{
 		Name: name, VaultUri: "https://kv-" + strings.ToLower(strings.ReplaceAll(name, " ", "-")) + ".vault.azure.net/",
-		EntraTenantId: o.tenant.TenantID, Sharing: api.SetRegisteredVaultSharing{TeamIds: &teams},
+		Connection: *entraRef(o.tenant.TenantID), Sharing: api.SetRegisteredVaultSharing{TeamIds: &teams},
 	}
 }
 
@@ -426,6 +426,35 @@ func patchVault(change func(o *matrixOrg) api.UpdateRegisteredVaultRequest) requ
 		v, req := tg.o.freshVault(), change(tg.o)
 		req.Version = v.Version
 		return tg.at(http.MethodPatch, vaultPathOf(v), req)
+	}
+}
+
+// freshKeyVaultConnection is a new Key Vault connection.
+func (o *matrixOrg) freshKeyVaultConnection() api.KeyVaultConnection {
+	h := o.s.h
+	h.t.Helper()
+	res := h.call(o.admin, http.MethodPost, o.path("/key-vault-connections"), o.keyVaultConnectionRequest())
+	wantStatus(h.t, res, http.StatusCreated)
+	return decode[api.KeyVaultConnection](h.t, res)
+}
+
+// keyVaultConnectionRequest adds a new Key Vault connection.
+func (o *matrixOrg) keyVaultConnectionRequest() api.CreateKeyVaultConnectionRequest {
+	return api.CreateKeyVaultConnectionRequest{
+		DisplayName: o.unique("Vault writer"), TenantId: o.tenant.TenantID, ClientId: uuid.New(), ClientSecret: new("vault-writer-secret"),
+	}
+}
+
+func keyVaultConnectionPathOf(c api.KeyVaultConnection) string {
+	return "/key-vault-connections/" + c.Id.String()
+}
+
+// patchKeyVaultConnection changes a fresh Key Vault connection.
+func patchKeyVaultConnection(req api.UpdateKeyVaultConnectionRequest) requestBuilder {
+	return func(tg target) opRequest {
+		c := tg.o.freshKeyVaultConnection()
+		req.Version = c.Version
+		return tg.at(http.MethodPatch, keyVaultConnectionPathOf(c), req)
 	}
 }
 
@@ -894,6 +923,22 @@ var requestBuilders = map[string]requestBuilder{
 		return tg.at(http.MethodPut, "/entra-tenants/"+tg.o.tenant.TenantID.String()+"/self-rotation", api.SetSelfRotationRequest{Enabled: true})
 	},
 
+	"GET /api/v1/orgs/{orgSlug}/key-vault-connections":  orgStatic(http.MethodGet, "/key-vault-connections", nil),
+	"POST /api/v1/orgs/{orgSlug}/key-vault-connections": orgStatic(http.MethodPost, "/key-vault-connections", func(o *matrixOrg) any { return o.keyVaultConnectionRequest() }),
+	"GET /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}": func(tg target) opRequest {
+		return tg.at(http.MethodGet, keyVaultConnectionPathOf(tg.o.freshKeyVaultConnection()), nil)
+	},
+	"PATCH /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}": func(tg target) opRequest {
+		return patchKeyVaultConnection(api.UpdateKeyVaultConnectionRequest{DisplayName: new(tg.o.unique("Renamed writer"))})(tg)
+	},
+	"DELETE /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}": func(tg target) opRequest {
+		c := tg.o.freshKeyVaultConnection()
+		return tg.at(http.MethodDelete, keyVaultConnectionPathOf(c)+"?confirm="+url.QueryEscape(c.DisplayName), nil)
+	},
+	"POST /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test": func(tg target) opRequest {
+		// A fresh one, since a test is rate-limited per connection.
+		return tg.at(http.MethodPost, keyVaultConnectionPathOf(tg.o.freshKeyVaultConnection())+"/test", nil)
+	},
 	"GET /api/v1/orgs/{orgSlug}/key-vaults":          orgStatic(http.MethodGet, "/key-vaults", nil),
 	"POST /api/v1/orgs/{orgSlug}/key-vaults":         orgStatic(http.MethodPost, "/key-vaults", func(o *matrixOrg) any { return o.vaultRequest() }),
 	"GET /api/v1/orgs/{orgSlug}/key-vault-settings":  orgStatic(http.MethodGet, "/key-vault-settings", nil),
@@ -904,7 +949,7 @@ var requestBuilders = map[string]requestBuilder{
 		o := tg.o
 		return tg.at(http.MethodPatch, "/key-vault-settings", api.UpdateKeyVaultSettingsRequest{
 			UnregisteredVaults:          api.UnregisteredVaultsAllowed,
-			UnregisteredVaultConnection: &api.VaultConnectionRef{Kind: api.VaultConnectionKindEntra, EntraTenantId: o.freshTenant().TenantId},
+			UnregisteredVaultConnection: &api.VaultConnectionRef{Kind: api.VaultConnectionKindEntra, Id: o.freshTenant().TenantId},
 			Version:                     o.s.h.keyVaultSettings(o.admin, o.slug).Version,
 		})
 	},

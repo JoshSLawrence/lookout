@@ -652,21 +652,6 @@ func (e PasswordLifetimeStatus) Valid() bool {
 	}
 }
 
-// Defines values for RegisteredVaultConnectionKind.
-const (
-	RegisteredVaultConnectionKindEntra RegisteredVaultConnectionKind = "entra"
-)
-
-// Valid indicates whether the value is a known member of the RegisteredVaultConnectionKind enum.
-func (e RegisteredVaultConnectionKind) Valid() bool {
-	switch e {
-	case RegisteredVaultConnectionKindEntra:
-		return true
-	default:
-		return false
-	}
-}
-
 // Defines values for RegisteredVaultProblem.
 const (
 	RegisteredVaultProblemClientSecretUnreadable RegisteredVaultProblem = "client_secret_unreadable"
@@ -996,13 +981,16 @@ func (e UnregisteredVaults) Valid() bool {
 
 // Defines values for VaultConnectionKind.
 const (
-	VaultConnectionKindEntra VaultConnectionKind = "entra"
+	VaultConnectionKindEntra    VaultConnectionKind = "entra"
+	VaultConnectionKindKeyVault VaultConnectionKind = "key_vault"
 )
 
 // Valid indicates whether the value is a known member of the VaultConnectionKind enum.
 func (e VaultConnectionKind) Valid() bool {
 	switch e {
 	case VaultConnectionKindEntra:
+		return true
+	case VaultConnectionKindKeyVault:
 		return true
 	default:
 		return false
@@ -1318,6 +1306,12 @@ type AppRegistration struct {
 	// IsEntraConnection Whether this is the app registration of the Entra tenant's Entra connection.
 	IsEntraConnection bool `json:"isEntraConnection"`
 
+	// IsKeyVaultConnection Whether this is the app registration of one of the Organization's
+	// Key Vault connections, by client ID. Like an Entra connection's,
+	// it can never be claimed. It doesn't say which: only Organization
+	// admins see Key Vault connections.
+	IsKeyVaultConnection bool `json:"isKeyVaultConnection"`
+
 	// IsMailConnection Whether this is the app registration of the Organization's Mail
 	// connection, by client ID. Like an Entra connection's, it can
 	// never be claimed.
@@ -1327,7 +1321,7 @@ type AppRegistration struct {
 	// LookoutIsOwner Whether the Entra connection is one of its Entra owners, which Owned-only mode needs to rotate its client secrets.
 	LookoutIsOwner bool `json:"lookoutIsOwner"`
 
-	// Managed Whether it's managed, which is whether a Team claims it or, for a connection's, which no Team can claim, whether its self-rotation is on.
+	// Managed Whether it's managed, which is whether a Team claims it or, for an Entra connection's or the Mail connection's, which no Team can claim, whether its self-rotation is on.
 	Managed bool `json:"managed"`
 
 	// NextExpiryAt When its next client secret expires, leaving out superseded client secrets, which are expected to expire. Null if none is still to expire.
@@ -1342,8 +1336,9 @@ type AppRegistration struct {
 	// RefreshedAt When someone last refreshed it from Entra. Null if nobody has.
 	RefreshedAt *time.Time `json:"refreshedAt"`
 
-	// SelfRotation For a connection's app registration, how Lookout rotates its
-	// client secret itself. Null for every other app registration.
+	// SelfRotation For an Entra connection's or the Mail connection's app
+	// registration, how Lookout rotates its client secret itself. Null
+	// for every other app registration.
 	SelfRotation *SelfRotation `json:"selfRotation"`
 
 	// TeamId The Team that claims it. Null while it's unclaimed.
@@ -1738,7 +1733,7 @@ type ClientSecretCounts struct {
 	Superseded int `json:"superseded"`
 
 	// Total Client secrets on app registrations that still exist in Entra
-	// and aren't an Entra connection's or the Mail connection's,
+	// and aren't a connection's,
 	// superseded ones left out: what `expiredUnmanaged` is a share of.
 	Total int `json:"total"`
 
@@ -1761,10 +1756,11 @@ type ClientSecretNote struct {
 // client secret was tampered with or corrupted, for example. (A wrong
 // master key stops api and worker from starting instead.) The
 // worker checks as it starts. Lookout clears this once the client
-// secret decrypts again, at a later start, sync or email, or once an
-// Organization admin enters a new one. Like the rest of an Entra
-// tenant, every member of the Organization sees it there; only
-// Organization admins see the Mail connection.
+// secret decrypts again, at a later start, sync, email, or use of a Key
+// Vault connection, or once an Organization admin enters a new one. Like
+// the rest of an Entra tenant, every member of the Organization sees it
+// there; only Organization admins see the Mail connection and Key Vault
+// connections.
 type ClientSecretUnreadable struct {
 	// KeyVersion The master key version the client secret was saved under.
 	KeyVersion int `json:"keyVersion"`
@@ -1825,7 +1821,7 @@ type ConnectionCounts struct {
 	WithProblems int `json:"withProblems"`
 }
 
-// ConnectionProblem Why an Entra connection doesn't work, or null if it does.
+// ConnectionProblem Why a connection doesn't work, or null if it does.
 // `client_secret_unreadable` means Lookout can't decrypt the stored
 // client secret, so it didn't reach Entra at all; the message says
 // what to do, as the connection's `clientSecretUnreadable` does.
@@ -1841,7 +1837,7 @@ type ConnectionTest struct {
 	// Ok Whether Lookout can sync the Entra tenant through the connection.
 	Ok bool `json:"ok"`
 
-	// Problem Why an Entra connection doesn't work, or null if it does.
+	// Problem Why a connection doesn't work, or null if it does.
 	// `client_secret_unreadable` means Lookout can't decrypt the stored
 	// client secret, so it didn't reach Entra at all; the message says
 	// what to do, as the connection's `clientSecretUnreadable` does.
@@ -1878,6 +1874,24 @@ type CreateInvitationRequest struct {
 	//
 	// Example: someone@contoso.example
 	Email string `json:"email"`
+}
+
+// CreateKeyVaultConnectionRequest defines model for CreateKeyVaultConnectionRequest.
+type CreateKeyVaultConnectionRequest struct {
+	// ClientId The client (application) ID of the app registration. It can't change later.
+	ClientId openapi_types.UUID `json:"clientId"`
+
+	// ClientSecret The value of a client secret of the connection's app registration.
+	// Lookout stores it encrypted and never returns it.
+	ClientSecret *ClientSecretValue `json:"clientSecret,omitempty"`
+
+	// DisplayName What Lookout calls the Key Vault connection.
+	//
+	// Example: Vault writer
+	DisplayName KeyVaultConnectionDisplayName `json:"displayName"`
+
+	// TenantId The ID of the Entra tenant the vaults are in. It can't change later.
+	TenantId openapi_types.UUID `json:"tenantId"`
 }
 
 // CreateMembershipRequestRequest defines model for CreateMembershipRequestRequest.
@@ -2093,6 +2107,36 @@ type EntraTenantSync struct {
 	LastSucceededAt *time.Time `json:"lastSucceededAt"`
 }
 
+// EntraVaultConnection An Entra tenant's Entra connection, as what may reach vaults too.
+type EntraVaultConnection struct {
+	// ClientId The client (application) ID of its app registration.
+	ClientId openapi_types.UUID `json:"clientId"`
+
+	// DisplayName What Lookout calls the Entra tenant.
+	//
+	// Example: Contoso production
+	DisplayName   EntraTenantDisplayName `json:"displayName"`
+	EntraTenantId openapi_types.UUID     `json:"entraTenantId"`
+
+	// Uses What Lookout reaches with a connection.
+	Uses VaultConnectionUses `json:"uses"`
+
+	// WriteMode What the Entra connection may change, detected from the Microsoft
+	// Graph application permissions granted to it, or null if that isn't
+	// known yet:
+	//
+	// - `tenant_wide`: `Application.ReadWrite.All`. Lookout can rotate
+	//   client secrets on every app registration.
+	// - `owned_only`: `Application.Read.All` and
+	//   `Application.ReadWrite.OwnedBy`. Lookout can rotate client secrets
+	//   only on app registrations it's an Entra owner of.
+	// - `read_only`: `Application.Read.All` alone. Lookout mirrors the
+	//   Entra tenant but can't rotate.
+	// - `insufficient`: Lookout can't read every app registration, so it
+	//   can't sync the Entra tenant.
+	WriteMode *WriteMode `json:"writeMode"`
+}
+
 // Error defines model for Error.
 type Error struct {
 	// Code A stable, machine-readable error code.
@@ -2214,6 +2258,67 @@ type InvitationList struct {
 
 // InvitationStatus A pending Invitation whose 14 days have passed is `expired`.
 type InvitationStatus string
+
+// KeyVaultConnection An app registration that Lookout uses only to reach vaults. Its client
+// secret is write-only. Only Organization admins see it.
+type KeyVaultConnection struct {
+	// ClientId The client (application) ID of its app registration.
+	ClientId openapi_types.UUID `json:"clientId"`
+
+	// ClientSecretSetAt When its client secret was last saved.
+	ClientSecretSetAt time.Time `json:"clientSecretSetAt"`
+
+	// ClientSecretUnreadable Set while Lookout can't decrypt the stored client secret, so the connection doesn't work.
+	ClientSecretUnreadable *ClientSecretUnreadable `json:"clientSecretUnreadable"`
+	CreatedAt              time.Time               `json:"createdAt"`
+
+	// DisplayName What Lookout calls the Key Vault connection.
+	//
+	// Example: Vault writer
+	DisplayName KeyVaultConnectionDisplayName `json:"displayName"`
+
+	// EntraTenantName That Entra tenant's display name, if it's registered to the Organization.
+	EntraTenantName *string            `json:"entraTenantName"`
+	Id              openapi_types.UUID `json:"id"`
+
+	// TenantId The ID of the Entra tenant it signs in to, which its vaults are in.
+	TenantId openapi_types.UUID `json:"tenantId"`
+
+	// Uses What Lookout reaches with a connection.
+	Uses VaultConnectionUses `json:"uses"`
+
+	// Version Counts the changes to its display name and client secret. A change sends it back, and is refused if it has changed since.
+	Version int `json:"version"`
+}
+
+// KeyVaultConnectionDisplayName What Lookout calls the Key Vault connection.
+//
+// Example: Vault writer
+type KeyVaultConnectionDisplayName = string
+
+// KeyVaultConnectionList defines model for KeyVaultConnectionList.
+type KeyVaultConnectionList struct {
+	// Connections The Key Vault connections, by display name.
+	Connections []KeyVaultConnection `json:"connections"`
+
+	// EntraConnections The Entra connections, by their Entra tenants' display names.
+	EntraConnections []EntraVaultConnection `json:"entraConnections"`
+}
+
+// KeyVaultConnectionTest defines model for KeyVaultConnectionTest.
+type KeyVaultConnectionTest struct {
+	// Message What the test found and, if something's wrong, what to do.
+	Message string `json:"message"`
+
+	// Ok Whether Entra gave the connection a token for Key Vault.
+	Ok bool `json:"ok"`
+
+	// Problem Why a connection doesn't work, or null if it does.
+	// `client_secret_unreadable` means Lookout can't decrypt the stored
+	// client secret, so it didn't reach Entra at all; the message says
+	// what to do, as the connection's `clientSecretUnreadable` does.
+	Problem *ConnectionProblem `json:"problem"`
+}
 
 // KeyVaultSecretName A Key Vault secret's name, 1 to 127 letters, digits and hyphens.
 //
@@ -2952,8 +3057,8 @@ type RegisterEntraTenantRequest struct {
 
 // RegisterKeyVaultRequest defines model for RegisterKeyVaultRequest.
 type RegisterKeyVaultRequest struct {
-	// EntraTenantId The Entra tenant whose Entra connection Lookout reaches the vault with. It needn't be any app registration's.
-	EntraTenantId openapi_types.UUID `json:"entraTenantId"`
+	// Connection One of the Organization's connections.
+	Connection VaultConnectionRef `json:"connection"`
 
 	// Name What Lookout calls the Registered vault.
 	//
@@ -2980,8 +3085,8 @@ type RegisteredVault struct {
 	BindingCount int `json:"bindingCount"`
 
 	// Connection The connection Lookout reaches the vault with: the Entra connection
-	// of one of the Organization's Entra tenants. Only Organization admins
-	// see it.
+	// of one of the Organization's Entra tenants, or one of its Key Vault
+	// connections. Only Organization admins see it.
 	Connection RegisteredVaultConnection `json:"connection"`
 	CreatedAt  time.Time                 `json:"createdAt"`
 
@@ -3044,22 +3149,27 @@ type RegisteredVaultBinding struct {
 }
 
 // RegisteredVaultConnection The connection Lookout reaches the vault with: the Entra connection
-// of one of the Organization's Entra tenants. Only Organization admins
-// see it.
+// of one of the Organization's Entra tenants, or one of its Key Vault
+// connections. Only Organization admins see it.
 type RegisteredVaultConnection struct {
 	// ClientId The client (application) ID of the connection's app registration, which needs Key Vault Secrets Officer on the vault.
 	ClientId openapi_types.UUID `json:"clientId"`
 
-	// DisplayName The Entra tenant's display name.
+	// DisplayName The Entra tenant's display name, or the Key Vault connection's.
 	DisplayName string `json:"displayName"`
 
-	// EntraTenantId The Entra tenant's ID.
-	EntraTenantId openapi_types.UUID            `json:"entraTenantId"`
-	Kind          RegisteredVaultConnectionKind `json:"kind"`
-}
+	// EntraTenantId The ID of the Entra tenant it signs in to. A Key Vault connection's needn't be registered to the Organization.
+	EntraTenantId openapi_types.UUID `json:"entraTenantId"`
 
-// RegisteredVaultConnectionKind defines model for RegisteredVaultConnection.Kind.
-type RegisteredVaultConnectionKind string
+	// Id Which of its kind it is: an Entra connection's Entra tenant's ID, or
+	// Lookout's ID for a Key Vault connection.
+	Id VaultConnectionId `json:"id"`
+
+	// Kind What kind of connection it is. `entra` is the Entra connection of one
+	// of the Organization's Entra tenants, and `key_vault` one of its Key
+	// Vault connections.
+	Kind VaultConnectionKind `json:"kind"`
+}
 
 // RegisteredVaultDetail defines model for RegisteredVaultDetail.
 type RegisteredVaultDetail struct {
@@ -3988,6 +4098,21 @@ type UpdateEntraTenantRequest struct {
 	UsersMaySignIn *bool                   `json:"usersMaySignIn,omitempty"`
 }
 
+// UpdateKeyVaultConnectionRequest defines model for UpdateKeyVaultConnectionRequest.
+type UpdateKeyVaultConnectionRequest struct {
+	// ClientSecret The value of a client secret of the connection's app registration.
+	// Lookout stores it encrypted and never returns it.
+	ClientSecret *ClientSecretValue `json:"clientSecret,omitempty"`
+
+	// DisplayName What Lookout calls the Key Vault connection.
+	//
+	// Example: Vault writer
+	DisplayName *KeyVaultConnectionDisplayName `json:"displayName,omitempty"`
+
+	// Version The `version` of the Key Vault connection the change was made from.
+	Version int `json:"version"`
+}
+
 // UpdateKeyVaultSettingsRequest defines model for UpdateKeyVaultSettingsRequest.
 type UpdateKeyVaultSettingsRequest struct {
 	// UnregisteredVaultConnection The connection, or null for the Entra connection of each app registration's own Entra tenant.
@@ -4004,8 +4129,8 @@ type UpdateKeyVaultSettingsRequest struct {
 
 // UpdateRegisteredVaultRequest defines model for UpdateRegisteredVaultRequest.
 type UpdateRegisteredVaultRequest struct {
-	// EntraTenantId The Entra tenant whose Entra connection Lookout reaches the vault with.
-	EntraTenantId *openapi_types.UUID `json:"entraTenantId,omitempty"`
+	// Connection One of the Organization's connections.
+	Connection *VaultConnectionRef `json:"connection,omitempty"`
 
 	// Name What Lookout calls the Registered vault.
 	//
@@ -4068,24 +4193,56 @@ type ValidationError struct {
 
 // VaultConnection A connection that Lookout reaches vaults with. Only Organization admins see it.
 type VaultConnection struct {
-	// DisplayName The Entra tenant's display name.
-	DisplayName   string             `json:"displayName"`
+	// DisplayName The Entra tenant's display name, or the Key Vault connection's.
+	DisplayName string `json:"displayName"`
+
+	// EntraTenantId The ID of the Entra tenant it signs in to. A Key Vault connection's needn't be registered to the Organization.
 	EntraTenantId openapi_types.UUID `json:"entraTenantId"`
 
-	// Kind What kind of connection it is. `entra` is the Entra connection of one of the Organization's Entra tenants.
+	// Id Which of its kind it is: an Entra connection's Entra tenant's ID, or
+	// Lookout's ID for a Key Vault connection.
+	Id VaultConnectionId `json:"id"`
+
+	// Kind What kind of connection it is. `entra` is the Entra connection of one
+	// of the Organization's Entra tenants, and `key_vault` one of its Key
+	// Vault connections.
 	Kind VaultConnectionKind `json:"kind"`
 }
 
-// VaultConnectionKind What kind of connection it is. `entra` is the Entra connection of one of the Organization's Entra tenants.
+// VaultConnectionId Which of its kind it is: an Entra connection's Entra tenant's ID, or
+// Lookout's ID for a Key Vault connection.
+type VaultConnectionId = openapi_types.UUID
+
+// VaultConnectionKind What kind of connection it is. `entra` is the Entra connection of one
+// of the Organization's Entra tenants, and `key_vault` one of its Key
+// Vault connections.
 type VaultConnectionKind string
 
-// VaultConnectionRef defines model for VaultConnectionRef.
+// VaultConnectionRef One of the Organization's connections.
 type VaultConnectionRef struct {
-	// EntraTenantId One of the Organization's Entra tenants.
-	EntraTenantId openapi_types.UUID `json:"entraTenantId"`
+	// Id Which of its kind it is: an Entra connection's Entra tenant's ID, or
+	// Lookout's ID for a Key Vault connection.
+	Id VaultConnectionId `json:"id"`
 
-	// Kind What kind of connection it is. `entra` is the Entra connection of one of the Organization's Entra tenants.
+	// Kind What kind of connection it is. `entra` is the Entra connection of one
+	// of the Organization's Entra tenants, and `key_vault` one of its Key
+	// Vault connections.
 	Kind VaultConnectionKind `json:"kind"`
+}
+
+// VaultConnectionUses What Lookout reaches with a connection.
+type VaultConnectionUses struct {
+	// UnregisteredBindingCount How many Rotation bindings on unregistered vaults it reaches.
+	UnregisteredBindingCount int `json:"unregisteredBindingCount"`
+
+	// UnregisteredVaults Whether the setting for unregistered vaults names it.
+	UnregisteredVaults bool `json:"unregisteredVaults"`
+
+	// VaultBindingCount How many Rotation bindings are on those.
+	VaultBindingCount int `json:"vaultBindingCount"`
+
+	// Vaults The Registered vaults it reaches, by name.
+	Vaults []BindingRegisteredVault `json:"vaults"`
 }
 
 // VaultUri A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
@@ -4218,6 +4375,9 @@ type InvitationId = openapi_types.UUID
 
 // KeyId defines model for KeyId.
 type KeyId = openapi_types.UUID
+
+// KeyVaultConnectionId defines model for KeyVaultConnectionId.
+type KeyVaultConnectionId = openapi_types.UUID
 
 // MembershipRequestId defines model for MembershipRequestId.
 type MembershipRequestId = openapi_types.UUID
@@ -4365,8 +4525,8 @@ type ListAppRegistrationsParams struct {
 	// HasExpiredUnmanagedClientSecrets Only app registrations with (true), or without (false), an
 	// expired client secret: an unmanaged one, not superseded or
 	// orphaned, whose expiry is at or before now, on an app
-	// registration that still exists in Entra and isn't an Entra
-	// connection's or the Mail connection's. With `true`, it keeps
+	// registration that still exists in Entra and isn't a
+	// connection's. With `true`, it keeps
 	// exactly the app registrations the summary's
 	// `appRegistrations.withExpiredUnmanaged` counts.
 	HasExpiredUnmanagedClientSecrets *bool `form:"hasExpiredUnmanagedClientSecrets,omitempty" json:"hasExpiredUnmanagedClientSecrets,omitempty"`
@@ -4383,8 +4543,7 @@ type ListAppRegistrationsParams struct {
 	// UnmanagedExpiringWithinDays Only app registrations with an unmanaged client secret, not
 	// superseded or orphaned, that hasn't expired yet but will within
 	// this many days, on an app registration that still exists in
-	// Entra and isn't an Entra connection's or the Mail connection's.
-	// It keeps exactly the app registrations the summary's
+	// Entra and isn't a connection's. It keeps exactly the app registrations the summary's
 	// `appRegistrations.withExpiringUnmanaged` counts for the same
 	// `expiringWithinDays`.
 	UnmanagedExpiringWithinDays *int `form:"unmanagedExpiringWithinDays,omitempty" json:"unmanagedExpiringWithinDays,omitempty"`
@@ -4555,6 +4714,12 @@ type RemoveEntraTenantParams struct {
 	Confirm string `form:"confirm" json:"confirm"`
 }
 
+// RemoveKeyVaultConnectionParams defines parameters for RemoveKeyVaultConnection.
+type RemoveKeyVaultConnectionParams struct {
+	// Confirm The Key Vault connection's display name, as the Organization admin typed it to confirm.
+	Confirm string `form:"confirm" json:"confirm"`
+}
+
 // RemoveRegisteredVaultParams defines parameters for RemoveRegisteredVault.
 type RemoveRegisteredVaultParams struct {
 	// Confirm The Registered vault's name, as the Organization admin typed it to confirm.
@@ -4721,6 +4886,12 @@ type SetExtraAddressSettingsJSONRequestBody = SetExtraAddressSettingsRequest
 
 // CreateInvitationJSONRequestBody defines body for CreateInvitation for application/json ContentType.
 type CreateInvitationJSONRequestBody = CreateInvitationRequest
+
+// CreateKeyVaultConnectionJSONRequestBody defines body for CreateKeyVaultConnection for application/json ContentType.
+type CreateKeyVaultConnectionJSONRequestBody = CreateKeyVaultConnectionRequest
+
+// UpdateKeyVaultConnectionJSONRequestBody defines body for UpdateKeyVaultConnection for application/json ContentType.
+type UpdateKeyVaultConnectionJSONRequestBody = UpdateKeyVaultConnectionRequest
 
 // UpdateKeyVaultSettingsJSONRequestBody defines body for UpdateKeyVaultSettings for application/json ContentType.
 type UpdateKeyVaultSettingsJSONRequestBody = UpdateKeyVaultSettingsRequest
@@ -4976,6 +5147,24 @@ type ServerInterface interface {
 	// RevokeInvitation Revoke an Invitation
 	// (POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke)
 	RevokeInvitation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, invitationId InvitationId)
+	// ListKeyVaultConnections List the connections that may reach vaults
+	// (GET /api/v1/orgs/{orgSlug}/key-vault-connections)
+	ListKeyVaultConnections(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// CreateKeyVaultConnection Add a Key Vault connection
+	// (POST /api/v1/orgs/{orgSlug}/key-vault-connections)
+	CreateKeyVaultConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
+	// RemoveKeyVaultConnection Remove a Key Vault connection
+	// (DELETE /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId})
+	RemoveKeyVaultConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, connectionId KeyVaultConnectionId, params RemoveKeyVaultConnectionParams)
+	// GetKeyVaultConnection Get a Key Vault connection
+	// (GET /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId})
+	GetKeyVaultConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, connectionId KeyVaultConnectionId)
+	// UpdateKeyVaultConnection Change a Key Vault connection
+	// (PATCH /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId})
+	UpdateKeyVaultConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, connectionId KeyVaultConnectionId)
+	// TestKeyVaultConnection Test a Key Vault connection
+	// (POST /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test)
+	TestKeyVaultConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, connectionId KeyVaultConnectionId)
 	// GetKeyVaultSettings Read the Organization's setting for unregistered vaults
 	// (GET /api/v1/orgs/{orgSlug}/key-vault-settings)
 	GetKeyVaultSettings(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -7648,6 +7837,214 @@ func (siw *ServerInterfaceWrapper) RevokeInvitation(w http.ResponseWriter, r *ht
 	handler.ServeHTTP(w, r)
 }
 
+// ListKeyVaultConnections operation middleware
+func (siw *ServerInterfaceWrapper) ListKeyVaultConnections(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListKeyVaultConnections(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateKeyVaultConnection operation middleware
+func (siw *ServerInterfaceWrapper) CreateKeyVaultConnection(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateKeyVaultConnection(w, r, orgSlug)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveKeyVaultConnection operation middleware
+func (siw *ServerInterfaceWrapper) RemoveKeyVaultConnection(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "connectionId" -------------
+	var connectionId KeyVaultConnectionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "connectionId", r.PathValue("connectionId"), &connectionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "connectionId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RemoveKeyVaultConnectionParams
+
+	// ------------- Required query parameter "confirm" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, true, "confirm", r.URL.Query(), &params.Confirm, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "confirm"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "confirm", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveKeyVaultConnection(w, r, orgSlug, connectionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetKeyVaultConnection operation middleware
+func (siw *ServerInterfaceWrapper) GetKeyVaultConnection(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "connectionId" -------------
+	var connectionId KeyVaultConnectionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "connectionId", r.PathValue("connectionId"), &connectionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "connectionId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetKeyVaultConnection(w, r, orgSlug, connectionId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateKeyVaultConnection operation middleware
+func (siw *ServerInterfaceWrapper) UpdateKeyVaultConnection(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "connectionId" -------------
+	var connectionId KeyVaultConnectionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "connectionId", r.PathValue("connectionId"), &connectionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "connectionId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateKeyVaultConnection(w, r, orgSlug, connectionId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// TestKeyVaultConnection operation middleware
+func (siw *ServerInterfaceWrapper) TestKeyVaultConnection(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "connectionId" -------------
+	var connectionId KeyVaultConnectionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "connectionId", r.PathValue("connectionId"), &connectionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "connectionId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.TestKeyVaultConnection(w, r, orgSlug, connectionId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetKeyVaultSettings operation middleware
 func (siw *ServerInterfaceWrapper) GetKeyVaultSettings(w http.ResponseWriter, r *http.Request) {
 
@@ -10223,6 +10620,12 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", wrapper.RemoveRegisteredVault)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", wrapper.GetRegisteredVault)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", wrapper.UpdateRegisteredVault)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vault-connections", wrapper.ListKeyVaultConnections)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vault-connections", wrapper.CreateKeyVaultConnection)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", wrapper.RemoveKeyVaultConnection)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", wrapper.GetKeyVaultConnection)
+	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", wrapper.UpdateKeyVaultConnection)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test", wrapper.TestKeyVaultConnection)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vault-settings", wrapper.GetKeyVaultSettings)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vault-settings", wrapper.UpdateKeyVaultSettings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/unregistered-vaults", wrapper.ListUnregisteredVaults)
@@ -14885,6 +15288,562 @@ func (response RevokeInvitation409JSONResponse) VisitRevokeInvitationResponse(w 
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListKeyVaultConnectionsRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+}
+
+type ListKeyVaultConnectionsResponseObject interface {
+	VisitListKeyVaultConnectionsResponse(w http.ResponseWriter) error
+}
+
+type ListKeyVaultConnections200JSONResponse KeyVaultConnectionList
+
+func (response ListKeyVaultConnections200JSONResponse) VisitListKeyVaultConnectionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListKeyVaultConnections400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListKeyVaultConnections400JSONResponse) VisitListKeyVaultConnectionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListKeyVaultConnections401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListKeyVaultConnections401JSONResponse) VisitListKeyVaultConnectionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListKeyVaultConnections403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListKeyVaultConnections403JSONResponse) VisitListKeyVaultConnectionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListKeyVaultConnections404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListKeyVaultConnections404JSONResponse) VisitListKeyVaultConnectionsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateKeyVaultConnectionRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	Body    *CreateKeyVaultConnectionJSONRequestBody
+}
+
+type CreateKeyVaultConnectionResponseObject interface {
+	VisitCreateKeyVaultConnectionResponse(w http.ResponseWriter) error
+}
+
+type CreateKeyVaultConnection201JSONResponse KeyVaultConnection
+
+func (response CreateKeyVaultConnection201JSONResponse) VisitCreateKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateKeyVaultConnection400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response CreateKeyVaultConnection400JSONResponse) VisitCreateKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateKeyVaultConnection401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response CreateKeyVaultConnection401JSONResponse) VisitCreateKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateKeyVaultConnection403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response CreateKeyVaultConnection403JSONResponse) VisitCreateKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateKeyVaultConnection404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response CreateKeyVaultConnection404JSONResponse) VisitCreateKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateKeyVaultConnection409JSONResponse struct{ ConflictJSONResponse }
+
+func (response CreateKeyVaultConnection409JSONResponse) VisitCreateKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateKeyVaultConnection413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response CreateKeyVaultConnection413JSONResponse) VisitCreateKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveKeyVaultConnectionRequestObject struct {
+	OrgSlug      OrgSlug              `json:"orgSlug"`
+	ConnectionId KeyVaultConnectionId `json:"connectionId"`
+	Params       RemoveKeyVaultConnectionParams
+}
+
+type RemoveKeyVaultConnectionResponseObject interface {
+	VisitRemoveKeyVaultConnectionResponse(w http.ResponseWriter) error
+}
+
+type RemoveKeyVaultConnection204Response struct {
+}
+
+func (response RemoveKeyVaultConnection204Response) VisitRemoveKeyVaultConnectionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveKeyVaultConnection400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RemoveKeyVaultConnection400JSONResponse) VisitRemoveKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveKeyVaultConnection401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveKeyVaultConnection401JSONResponse) VisitRemoveKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveKeyVaultConnection403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RemoveKeyVaultConnection403JSONResponse) VisitRemoveKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveKeyVaultConnection404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemoveKeyVaultConnection404JSONResponse) VisitRemoveKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveKeyVaultConnection409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RemoveKeyVaultConnection409JSONResponse) VisitRemoveKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetKeyVaultConnectionRequestObject struct {
+	OrgSlug      OrgSlug              `json:"orgSlug"`
+	ConnectionId KeyVaultConnectionId `json:"connectionId"`
+}
+
+type GetKeyVaultConnectionResponseObject interface {
+	VisitGetKeyVaultConnectionResponse(w http.ResponseWriter) error
+}
+
+type GetKeyVaultConnection200JSONResponse KeyVaultConnection
+
+func (response GetKeyVaultConnection200JSONResponse) VisitGetKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetKeyVaultConnection400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetKeyVaultConnection400JSONResponse) VisitGetKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetKeyVaultConnection401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetKeyVaultConnection401JSONResponse) VisitGetKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetKeyVaultConnection403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response GetKeyVaultConnection403JSONResponse) VisitGetKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetKeyVaultConnection404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetKeyVaultConnection404JSONResponse) VisitGetKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateKeyVaultConnectionRequestObject struct {
+	OrgSlug      OrgSlug              `json:"orgSlug"`
+	ConnectionId KeyVaultConnectionId `json:"connectionId"`
+	Body         *UpdateKeyVaultConnectionJSONRequestBody
+}
+
+type UpdateKeyVaultConnectionResponseObject interface {
+	VisitUpdateKeyVaultConnectionResponse(w http.ResponseWriter) error
+}
+
+type UpdateKeyVaultConnection200JSONResponse KeyVaultConnection
+
+func (response UpdateKeyVaultConnection200JSONResponse) VisitUpdateKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateKeyVaultConnection400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response UpdateKeyVaultConnection400JSONResponse) VisitUpdateKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateKeyVaultConnection401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response UpdateKeyVaultConnection401JSONResponse) VisitUpdateKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateKeyVaultConnection403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response UpdateKeyVaultConnection403JSONResponse) VisitUpdateKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateKeyVaultConnection404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response UpdateKeyVaultConnection404JSONResponse) VisitUpdateKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateKeyVaultConnection409JSONResponse struct{ ConflictJSONResponse }
+
+func (response UpdateKeyVaultConnection409JSONResponse) VisitUpdateKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateKeyVaultConnection413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response UpdateKeyVaultConnection413JSONResponse) VisitUpdateKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestKeyVaultConnectionRequestObject struct {
+	OrgSlug      OrgSlug              `json:"orgSlug"`
+	ConnectionId KeyVaultConnectionId `json:"connectionId"`
+}
+
+type TestKeyVaultConnectionResponseObject interface {
+	VisitTestKeyVaultConnectionResponse(w http.ResponseWriter) error
+}
+
+type TestKeyVaultConnection200JSONResponse KeyVaultConnectionTest
+
+func (response TestKeyVaultConnection200JSONResponse) VisitTestKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestKeyVaultConnection400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response TestKeyVaultConnection400JSONResponse) VisitTestKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestKeyVaultConnection401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response TestKeyVaultConnection401JSONResponse) VisitTestKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestKeyVaultConnection403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response TestKeyVaultConnection403JSONResponse) VisitTestKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestKeyVaultConnection404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response TestKeyVaultConnection404JSONResponse) VisitTestKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type TestKeyVaultConnection429JSONResponse struct{ TooManyRequestsJSONResponse }
+
+func (response TestKeyVaultConnection429JSONResponse) VisitTestKeyVaultConnectionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.RetryAfter != nil {
+		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
+	}
+	w.WriteHeader(429)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -21161,6 +22120,24 @@ type StrictServerInterface interface {
 	// RevokeInvitation Revoke an Invitation
 	// (POST /api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke)
 	RevokeInvitation(ctx context.Context, request RevokeInvitationRequestObject) (RevokeInvitationResponseObject, error)
+	// ListKeyVaultConnections List the connections that may reach vaults
+	// (GET /api/v1/orgs/{orgSlug}/key-vault-connections)
+	ListKeyVaultConnections(ctx context.Context, request ListKeyVaultConnectionsRequestObject) (ListKeyVaultConnectionsResponseObject, error)
+	// CreateKeyVaultConnection Add a Key Vault connection
+	// (POST /api/v1/orgs/{orgSlug}/key-vault-connections)
+	CreateKeyVaultConnection(ctx context.Context, request CreateKeyVaultConnectionRequestObject) (CreateKeyVaultConnectionResponseObject, error)
+	// RemoveKeyVaultConnection Remove a Key Vault connection
+	// (DELETE /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId})
+	RemoveKeyVaultConnection(ctx context.Context, request RemoveKeyVaultConnectionRequestObject) (RemoveKeyVaultConnectionResponseObject, error)
+	// GetKeyVaultConnection Get a Key Vault connection
+	// (GET /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId})
+	GetKeyVaultConnection(ctx context.Context, request GetKeyVaultConnectionRequestObject) (GetKeyVaultConnectionResponseObject, error)
+	// UpdateKeyVaultConnection Change a Key Vault connection
+	// (PATCH /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId})
+	UpdateKeyVaultConnection(ctx context.Context, request UpdateKeyVaultConnectionRequestObject) (UpdateKeyVaultConnectionResponseObject, error)
+	// TestKeyVaultConnection Test a Key Vault connection
+	// (POST /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test)
+	TestKeyVaultConnection(ctx context.Context, request TestKeyVaultConnectionRequestObject) (TestKeyVaultConnectionResponseObject, error)
 	// GetKeyVaultSettings Read the Organization's setting for unregistered vaults
 	// (GET /api/v1/orgs/{orgSlug}/key-vault-settings)
 	GetKeyVaultSettings(ctx context.Context, request GetKeyVaultSettingsRequestObject) (GetKeyVaultSettingsResponseObject, error)
@@ -22911,6 +23888,181 @@ func (sh *strictHandler) RevokeInvitation(w http.ResponseWriter, r *http.Request
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(RevokeInvitationResponseObject); ok {
 		if err := validResponse.VisitRevokeInvitationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListKeyVaultConnections operation middleware
+func (sh *strictHandler) ListKeyVaultConnections(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request ListKeyVaultConnectionsRequestObject
+
+	request.OrgSlug = orgSlug
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListKeyVaultConnections(ctx, request.(ListKeyVaultConnectionsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListKeyVaultConnections")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListKeyVaultConnectionsResponseObject); ok {
+		if err := validResponse.VisitListKeyVaultConnectionsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateKeyVaultConnection operation middleware
+func (sh *strictHandler) CreateKeyVaultConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug) {
+	var request CreateKeyVaultConnectionRequestObject
+
+	request.OrgSlug = orgSlug
+
+	var body CreateKeyVaultConnectionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateKeyVaultConnection(ctx, request.(CreateKeyVaultConnectionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateKeyVaultConnection")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateKeyVaultConnectionResponseObject); ok {
+		if err := validResponse.VisitCreateKeyVaultConnectionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveKeyVaultConnection operation middleware
+func (sh *strictHandler) RemoveKeyVaultConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, connectionId KeyVaultConnectionId, params RemoveKeyVaultConnectionParams) {
+	var request RemoveKeyVaultConnectionRequestObject
+
+	request.OrgSlug = orgSlug
+	request.ConnectionId = connectionId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveKeyVaultConnection(ctx, request.(RemoveKeyVaultConnectionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveKeyVaultConnection")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveKeyVaultConnectionResponseObject); ok {
+		if err := validResponse.VisitRemoveKeyVaultConnectionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetKeyVaultConnection operation middleware
+func (sh *strictHandler) GetKeyVaultConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, connectionId KeyVaultConnectionId) {
+	var request GetKeyVaultConnectionRequestObject
+
+	request.OrgSlug = orgSlug
+	request.ConnectionId = connectionId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetKeyVaultConnection(ctx, request.(GetKeyVaultConnectionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetKeyVaultConnection")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetKeyVaultConnectionResponseObject); ok {
+		if err := validResponse.VisitGetKeyVaultConnectionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateKeyVaultConnection operation middleware
+func (sh *strictHandler) UpdateKeyVaultConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, connectionId KeyVaultConnectionId) {
+	var request UpdateKeyVaultConnectionRequestObject
+
+	request.OrgSlug = orgSlug
+	request.ConnectionId = connectionId
+
+	var body UpdateKeyVaultConnectionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateKeyVaultConnection(ctx, request.(UpdateKeyVaultConnectionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateKeyVaultConnection")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateKeyVaultConnectionResponseObject); ok {
+		if err := validResponse.VisitUpdateKeyVaultConnectionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// TestKeyVaultConnection operation middleware
+func (sh *strictHandler) TestKeyVaultConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, connectionId KeyVaultConnectionId) {
+	var request TestKeyVaultConnectionRequestObject
+
+	request.OrgSlug = orgSlug
+	request.ConnectionId = connectionId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.TestKeyVaultConnection(ctx, request.(TestKeyVaultConnectionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "TestKeyVaultConnection")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(TestKeyVaultConnectionResponseObject); ok {
+		if err := validResponse.VisitTestKeyVaultConnectionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

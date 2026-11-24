@@ -24,6 +24,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
@@ -73,6 +74,8 @@ type Server struct {
 	Entra *entra.Service
 	// KeyVaults manages Registered vaults.
 	KeyVaults *keyvaults.Service
+	// KeyVaultConnections manages Key Vault connections.
+	KeyVaultConnections *kvconn.Service
 	// Notes reads and edits Notes on app registrations and client secrets.
 	Notes *notes.Service
 	// Claims manages claims, claim requests and releases.

@@ -13,13 +13,14 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keycheck"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
 
 // Secrets reseals every sealed value under the current master key: the
-// client secrets of Entra connections and Mail connections, and the pending
-// client secrets of self-rotations. A value that changed meanwhile is left
+// client secrets of Entra connections, Mail connections and Key Vault
+// connections, and the pending client secrets of self-rotations. A value that changed meanwhile is left
 // for the next run. A test seeds every sealed column it finds in the schema
 // and fails if a migration adds one that Secrets doesn't reseal.
 //
@@ -36,6 +37,7 @@ func Secrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, l
 	for _, reseal := range []func(context.Context, *pgxpool.Pool, *secretbox.Keyring, *slog.Logger) (int, error){
 		entra.ResealSecrets,
 		mailconn.ResealSecrets,
+		kvconn.ResealSecrets,
 		selfrotation.ResealPendingSecrets,
 	} {
 		if _, err := reseal(ctx, pool, keys, log); err != nil {

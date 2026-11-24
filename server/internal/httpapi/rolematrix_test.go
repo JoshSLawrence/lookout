@@ -244,13 +244,21 @@ var roleMatrix = []matrixRow{
 	{op: "GET /api/v1/orgs/{orgSlug}/key-vault-settings", expect: adminOnly},
 	{op: "PATCH /api/v1/orgs/{orgSlug}/key-vault-settings", expect: adminOnly},
 	{op: "GET /api/v1/orgs/{orgSlug}/unregistered-vaults", expect: adminOnly},
+	{op: "GET /api/v1/orgs/{orgSlug}/key-vault-connections", expect: adminOnly},
+	{op: "POST /api/v1/orgs/{orgSlug}/key-vault-connections", expect: adminOnly},
+	{op: "GET /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", expect: adminOnly},
+	{op: "PATCH /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", variant: "a new name", expect: adminOnly},
+	{op: "PATCH /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", variant: "a new client secret", expect: adminOnly,
+		build: patchKeyVaultConnection(api.UpdateKeyVaultConnectionRequest{ClientSecret: new("another-secret")})},
+	{op: "DELETE /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", expect: adminOnly},
+	{op: "POST /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test", expect: adminOnly},
 	{op: "GET /api/v1/orgs/{orgSlug}/key-vaults", expect: adminOnly},
 	{op: "POST /api/v1/orgs/{orgSlug}/key-vaults", expect: adminOnly},
 	{op: "GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", expect: adminOnly},
 	{op: "PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", variant: "a new name", expect: adminOnly},
 	{op: "PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", variant: "another connection", expect: adminOnly,
 		build: patchVault(func(o *matrixOrg) api.UpdateRegisteredVaultRequest {
-			return api.UpdateRegisteredVaultRequest{EntraTenantId: new(o.freshTenant().TenantId)}
+			return api.UpdateRegisteredVaultRequest{Connection: entraRef(o.freshTenant().TenantId)}
 		})},
 	{op: "PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", variant: "shared with a Team", expect: adminOnly,
 		build: patchVault(func(o *matrixOrg) api.UpdateRegisteredVaultRequest {

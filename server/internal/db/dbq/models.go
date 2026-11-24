@@ -55,27 +55,28 @@ type AppRegistrationRotationDefault struct {
 }
 
 type AppRegistrationView struct {
-	ID                uuid.UUID
-	OrganizationID    uuid.UUID
-	EntraTenantID     uuid.UUID
-	ObjectID          uuid.UUID
-	AppID             uuid.UUID
-	DisplayName       string
-	SortName          string
-	CreatedInEntraAt  *time.Time
-	OwnerObjectIds    []uuid.UUID
-	DeletedInEntraAt  *time.Time
-	FirstSyncedAt     time.Time
-	LastSyncedAt      time.Time
-	RefreshedAt       *time.Time
-	TeamID            *uuid.UUID
-	Managed           bool
-	IsEntraConnection bool
-	LookoutIsOwner    bool
-	WriteAccess       bool
-	TeamName          *string
-	ClaimedAt         *time.Time
-	IsMailConnection  bool
+	ID                   uuid.UUID
+	OrganizationID       uuid.UUID
+	EntraTenantID        uuid.UUID
+	ObjectID             uuid.UUID
+	AppID                uuid.UUID
+	DisplayName          string
+	SortName             string
+	CreatedInEntraAt     *time.Time
+	OwnerObjectIds       []uuid.UUID
+	DeletedInEntraAt     *time.Time
+	FirstSyncedAt        time.Time
+	LastSyncedAt         time.Time
+	RefreshedAt          *time.Time
+	TeamID               *uuid.UUID
+	Managed              bool
+	IsEntraConnection    bool
+	LookoutIsOwner       bool
+	WriteAccess          bool
+	TeamName             *string
+	ClaimedAt            *time.Time
+	IsMailConnection     bool
+	IsKeyVaultConnection bool
 }
 
 type AttentionClientSecretView struct {
@@ -306,6 +307,23 @@ type Invitation struct {
 	RespondedBy    *uuid.UUID
 }
 
+type KeyVaultConnection struct {
+	ID                           uuid.UUID
+	OrganizationID               uuid.UUID
+	DisplayName                  string
+	TenantID                     uuid.UUID
+	ClientID                     uuid.UUID
+	ClientSecretCiphertext       []byte
+	ClientSecretKeyVersion       int32
+	ClientSecretSetAt            time.Time
+	ClientSecretUnreadableAt     *time.Time
+	ClientSecretUnreadableReason *string
+	Version                      int32
+	CreatedBy                    *uuid.UUID
+	CreatedAt                    time.Time
+	UpdatedAt                    time.Time
+}
+
 type LifecycleOccurrence struct {
 	OrganizationID    uuid.UUID
 	AppRegistrationID uuid.UUID
@@ -401,21 +419,22 @@ type NotificationEvent struct {
 }
 
 type Organization struct {
-	ID                             uuid.UUID
-	Slug                           string
-	Name                           string
-	CreatedBy                      uuid.UUID
-	CreatedAt                      time.Time
-	SyncIntervalSeconds            int32
-	TimeZone                       string
-	OrphanHandling                 string
-	ExtraAddressAnyDomain          bool
-	ExtraAddressDomains            []string
-	NotificationContact            *string
-	ExtraAddressSettingsVersion    int32
-	UnregisteredVaults             string
-	UnregisteredVaultEntraTenantID *uuid.UUID
-	UnregisteredVaultsVersion      int32
+	ID                                    uuid.UUID
+	Slug                                  string
+	Name                                  string
+	CreatedBy                             uuid.UUID
+	CreatedAt                             time.Time
+	SyncIntervalSeconds                   int32
+	TimeZone                              string
+	OrphanHandling                        string
+	ExtraAddressAnyDomain                 bool
+	ExtraAddressDomains                   []string
+	NotificationContact                   *string
+	ExtraAddressSettingsVersion           int32
+	UnregisteredVaults                    string
+	UnregisteredVaultEntraTenantID        *uuid.UUID
+	UnregisteredVaultsVersion             int32
+	UnregisteredVaultKeyVaultConnectionID *uuid.UUID
 }
 
 type OrganizationDefault struct {
@@ -494,20 +513,21 @@ type RefreshBudget struct {
 }
 
 type RegisteredVault struct {
-	ID                  uuid.UUID
-	OrganizationID      uuid.UUID
-	Name                string
-	VaultUri            string
-	EntraTenantID       uuid.UUID
-	SharedWithAllTeams  bool
-	CreatedBy           *uuid.UUID
-	CreatedAt           time.Time
-	UpdatedAt           time.Time
-	Version             int32
-	ConnectionChangedAt *time.Time
-	LastTestedAt        *time.Time
-	LastTestedClientID  *uuid.UUID
-	LastTestProblem     *string
+	ID                   uuid.UUID
+	OrganizationID       uuid.UUID
+	Name                 string
+	VaultUri             string
+	EntraTenantID        *uuid.UUID
+	SharedWithAllTeams   bool
+	CreatedBy            *uuid.UUID
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	Version              int32
+	ConnectionChangedAt  *time.Time
+	LastTestedAt         *time.Time
+	LastTestedClientID   *uuid.UUID
+	LastTestProblem      *string
+	KeyVaultConnectionID *uuid.UUID
 }
 
 type RegisteredVaultTeam struct {
@@ -546,6 +566,7 @@ type RotationBinding struct {
 	State                     string
 	RegisteredVaultID         *uuid.UUID
 	VaultEntraTenantID        *uuid.UUID
+	VaultKeyVaultConnectionID *uuid.UUID
 }
 
 type RotationPendingClientSecret struct {

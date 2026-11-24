@@ -55,7 +55,7 @@ func (o *bindingsOrg) share(id uuid.UUID, sh api.SetRegisteredVaultSharing) {
 func (o *bindingsOrg) otherRegisteredVault(sharing api.SetRegisteredVaultSharing) api.RegisteredVault {
 	o.h.t.Helper()
 	res := o.h.call(o.avery, http.MethodPost, keyVaultsPath, api.RegisterKeyVaultRequest{
-		Name: "Other", VaultUri: otherVault, EntraTenantId: o.contoso, Sharing: sharing,
+		Name: "Other", VaultUri: otherVault, Connection: *entraRef(o.contoso), Sharing: sharing,
 	})
 	wantStatus(o.h.t, res, http.StatusCreated)
 	return decode[api.RegisteredVault](o.h.t, res)
@@ -632,7 +632,7 @@ func TestVaultConnectionChangedWhileBinding(t *testing.T) {
 		h.hooks.afterCheck = func() {
 			h.hooks.afterCheck = nil
 			h.keyVault.SetVaultTenant(vault.Name, tenant)
-			wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &tenant}), http.StatusOK)
+			wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Connection: entraRef(tenant)}), http.StatusOK)
 		}
 	}
 	unverified := func(what string) api.RotationBinding {

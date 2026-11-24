@@ -158,9 +158,9 @@ func TestKeyVaultSettings(t *testing.T) {
 		return h.call(o.avery, http.MethodPatch, settingsPath, req)
 	}
 	ref := func(id uuid.UUID) *api.VaultConnectionRef {
-		return &api.VaultConnectionRef{Kind: api.VaultConnectionKindEntra, EntraTenantId: id}
+		return &api.VaultConnectionRef{Kind: api.VaultConnectionKindEntra, Id: id}
 	}
-	contoso := &api.VaultConnection{Kind: api.VaultConnectionKindEntra, EntraTenantId: o.contoso, DisplayName: o.tenantName(o.contoso)}
+	contoso := &api.VaultConnection{Kind: api.VaultConnectionKindEntra, Id: o.contoso, EntraTenantId: o.contoso, DisplayName: o.tenantName(o.contoso)}
 	same := func(got, want api.KeyVaultSettings) bool {
 		a, b := got.UnregisteredVaultConnection, want.UnregisteredVaultConnection
 		got.UnregisteredVaultConnection, want.UnregisteredVaultConnection = nil, nil
@@ -247,9 +247,11 @@ func TestKeyVaultSettingsBody(t *testing.T) {
 		"no connection":           {"unregisteredVaults": "allowed", "version": 1},
 		"no setting":              {"unregisteredVaultConnection": nil, "version": 1},
 		"another setting":         {"unregisteredVaults": "maybe", "unregisteredVaultConnection": nil, "version": 1},
-		"another kind":            {"unregisteredVaults": "allowed", "version": 1, "unregisteredVaultConnection": map[string]any{"kind": "key_vault", "entraTenantId": uuid.New()}},
-		"no kind":                 {"unregisteredVaults": "allowed", "version": 1, "unregisteredVaultConnection": map[string]any{"entraTenantId": uuid.New()}},
-		"a connection not a UUID": {"unregisteredVaults": "allowed", "version": 1, "unregisteredVaultConnection": map[string]any{"kind": "entra", "entraTenantId": "contoso"}},
+		"another kind":            {"unregisteredVaults": "allowed", "version": 1, "unregisteredVaultConnection": map[string]any{"kind": "mail", "id": uuid.New()}},
+		"no kind":                 {"unregisteredVaults": "allowed", "version": 1, "unregisteredVaultConnection": map[string]any{"id": uuid.New()}},
+		"no ID":                   {"unregisteredVaults": "allowed", "version": 1, "unregisteredVaultConnection": map[string]any{"kind": "key_vault"}},
+		"a field of one kind":     {"unregisteredVaults": "allowed", "version": 1, "unregisteredVaultConnection": map[string]any{"kind": "entra", "id": uuid.New(), "entraTenantId": uuid.New()}},
+		"a connection not a UUID": {"unregisteredVaults": "allowed", "version": 1, "unregisteredVaultConnection": map[string]any{"kind": "entra", "id": "contoso"}},
 	} {
 		res := h.call(avery, http.MethodPatch, settingsPath, body)
 		if res.StatusCode != http.StatusBadRequest || decode[api.Error](t, res).Code != "bad_request" {
@@ -438,7 +440,7 @@ func TestUnregisteredVaultsSetting(t *testing.T) {
 				// Unless that has since been registered, and shared: it moves
 				// there.
 				reg := h.call(o.avery, http.MethodPost, keyVaultsPath, api.RegisterKeyVaultRequest{
-					Name: "Start", VaultUri: start, EntraTenantId: o.contoso, Sharing: selectedTeams(),
+					Name: "Start", VaultUri: start, Connection: *entraRef(o.contoso), Sharing: selectedTeams(),
 				})
 				wantStatus(t, reg, http.StatusCreated)
 				wantNotAllowed(t, o.putHR(o.blake, b, rename))

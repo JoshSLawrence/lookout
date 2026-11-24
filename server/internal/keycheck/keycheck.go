@@ -24,6 +24,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
@@ -167,6 +168,7 @@ func tally(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring) (se
 	for _, add := range []func(context.Context, *pgxpool.Pool, *secretbox.Keyring, secretbox.Tally) error{
 		entra.TallySecrets,
 		mailconn.TallySecrets,
+		kvconn.TallySecrets,
 		selfrotation.TallyPendingSecrets,
 	} {
 		if err := add(ctx, pool, keys, t); err != nil {

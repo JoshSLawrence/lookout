@@ -120,7 +120,7 @@ JOIN app_registrations ar ON ar.id = s.app_registration_id
 JOIN organizations o ON o.id = a.organization_id
 JOIN windows w ON w.organization_id = a.organization_id
 WHERE s.end_at IS NOT NULL
-  AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection
+  AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection AND NOT a.is_key_vault_connection
   AND s.end_at <= sqlc.arg(now)::timestamptz + make_interval(hours => w.days * 24)
   AND s.end_at > sqlc.arg(now)::timestamptz + make_interval(hours => w.next_days * 24)
   AND s.end_at - make_interval(hours => w.days * 24) >= greatest(s.first_synced_at, ar.connection_released_at) - make_interval(secs => sqlc.arg(catch_up_secs)::integer)
@@ -149,7 +149,7 @@ JOIN app_registration_view a ON a.id = s.app_registration_id
 JOIN app_registrations ar ON ar.id = s.app_registration_id
 JOIN organizations o ON o.id = a.organization_id
 WHERE s.end_at IS NOT NULL
-  AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection
+  AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection AND NOT a.is_key_vault_connection
   AND s.end_at <= sqlc.arg(now)::timestamptz
   AND s.end_at >= greatest(s.first_synced_at, ar.connection_released_at) - make_interval(secs => sqlc.arg(catch_up_secs)::integer)
   AND NOT EXISTS (

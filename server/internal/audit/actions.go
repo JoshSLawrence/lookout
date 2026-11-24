@@ -102,6 +102,12 @@ var specs = []spec{
 	{ConnectionRotated, GroupConnections, RelEntraTenant},
 	{ConnectionRotationFailed, GroupConnections, RelEntraTenant},
 	{ConnectionCleanedUp, GroupConnections, RelEntraTenant},
+	// A Key Vault connection's Entra tenant is the one it signs in to,
+	// whether or not it's registered to the Organization.
+	{KeyVaultConnectionCreated, GroupConnections, RelEntraTenant},
+	{KeyVaultConnectionUpdated, GroupConnections, RelEntraTenant},
+	{KeyVaultConnectionRenewed, GroupConnections, RelEntraTenant},
+	{KeyVaultConnectionRemoved, GroupConnections, RelEntraTenant},
 
 	{KeyVaultRegistered, GroupKeyVaults, RelEntraTenant},
 	{KeyVaultUpdated, GroupKeyVaults, 0},

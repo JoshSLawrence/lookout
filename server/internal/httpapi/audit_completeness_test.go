@@ -174,13 +174,18 @@ var auditRules = map[string]auditRule{
 	"POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test":                writesNothing("tests the connection: it reads Entra and changes nothing"),
 	"PUT /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation":        writes(actsAsAdmin, audit.SelfRotationChanged),
 
-	"PATCH /api/v1/orgs/{orgSlug}/key-vault-settings":                        writes(actsAsAdmin, audit.KeyVaultSettingsUpdated),
-	"POST /api/v1/orgs/{orgSlug}/key-vaults":                                 writes(actsAsAdmin, audit.KeyVaultRegistered),
-	"PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId} (a new name)":         writes(actsAsAdmin, audit.KeyVaultUpdated),
-	"PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId} (another connection)": writes(actsAsAdmin, audit.KeyVaultConnectionChanged),
-	"PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId} (shared with a Team)": writes(actsAsAdmin, audit.KeyVaultShared),
-	"DELETE /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}":                     writes(actsAsAdmin, audit.KeyVaultRemoved),
-	"POST /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test":                  writesNothing("tests the vault: it records only when, and what it found"),
+	"PATCH /api/v1/orgs/{orgSlug}/key-vault-settings":                                         writes(actsAsAdmin, audit.KeyVaultSettingsUpdated),
+	"POST /api/v1/orgs/{orgSlug}/key-vault-connections":                                       writes(actsAsAdmin, audit.KeyVaultConnectionCreated),
+	"PATCH /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId} (a new name)":          writes(actsAsAdmin, audit.KeyVaultConnectionUpdated),
+	"PATCH /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId} (a new client secret)": writes(actsAsAdmin, audit.KeyVaultConnectionRenewed),
+	"DELETE /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}":                      writes(actsAsAdmin, audit.KeyVaultConnectionRemoved),
+	"POST /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test":                   writesNothing("gets a token and stores nothing"),
+	"POST /api/v1/orgs/{orgSlug}/key-vaults":                                                  writes(actsAsAdmin, audit.KeyVaultRegistered),
+	"PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId} (a new name)":                          writes(actsAsAdmin, audit.KeyVaultUpdated),
+	"PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId} (another connection)":                  writes(actsAsAdmin, audit.KeyVaultConnectionChanged),
+	"PATCH /api/v1/orgs/{orgSlug}/key-vaults/{vaultId} (shared with a Team)":                  writes(actsAsAdmin, audit.KeyVaultShared),
+	"DELETE /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}":                                      writes(actsAsAdmin, audit.KeyVaultRemoved),
+	"POST /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test":                                   writesNothing("tests the vault: it records only when, and what it found"),
 
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh": writesNothing(
 		"re-reads one app registration from Entra into the mirror; the sync's own changes (drops, broken bindings) are audited as the system"),
@@ -869,7 +874,7 @@ func checkAuditEntriesStayInTheirOrganization(t *testing.T, h *harness) {
 					AND c.organization_id = e.organization_id AND c.team_id = e.team_id)
 				THEN 'names a Team its Organization never created' END),
 			(CASE WHEN e.entra_tenant_id IS NOT NULL AND NOT EXISTS (
-				SELECT 1 FROM audit_entries c WHERE c.action IN ('entra_tenant.registered', 'mail_connection.created')
+				SELECT 1 FROM audit_entries c WHERE c.action IN ('entra_tenant.registered', 'mail_connection.created', 'key_vault_connection.created')
 					AND c.organization_id = e.organization_id AND c.entra_tenant_id = e.entra_tenant_id)
 				AND NOT EXISTS (SELECT 1 FROM mail_connections m WHERE m.organization_id = e.organization_id AND m.tenant_id = e.entra_tenant_id)
 				THEN 'names an Entra tenant its Organization never registered' END)

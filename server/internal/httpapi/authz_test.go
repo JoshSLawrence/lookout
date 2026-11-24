@@ -51,7 +51,8 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	// Only Organization admins decide claim requests, change the
 	// Organization's time zone and Orphan handling, read and download its
 	// whole audit log, browse the member directory (ADR-0012), and see
-	// Registered vaults and their connections (ADR-0013).
+	// Registered vaults, their connections and Key Vault connections
+	// (ADR-0013).
 	for _, route := range []string{
 		"GET /api/v1/orgs/{orgSlug}/audit",
 		"GET /api/v1/orgs/{orgSlug}/audit/export",
@@ -63,6 +64,9 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 		"GET /api/v1/orgs/{orgSlug}/members/{accountId}",
 		"GET /api/v1/orgs/{orgSlug}/key-vaults",
 		"GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}",
+		"GET /api/v1/orgs/{orgSlug}/key-vault-connections",
+		"GET /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}",
+		"POST /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test",
 	} {
 		if httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
 			httpapi.MembershipRequestRoutes[route] || httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] ||

@@ -11,6 +11,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/vaultcreds"
 )
 
 // Unregistered vaults: whether an Organization's Rotation bindings may be
@@ -31,11 +32,12 @@ const (
 	registeredOnly      = "registered_only"
 )
 
-// SettingsConnection is the Entra connection of one of the Organization's
-// Entra tenants. Only Organization admins may see it.
+// SettingsConnection is one of the Organization's connections. Only
+// Organization admins may see it.
 type SettingsConnection struct {
-	EntraTenantID uuid.UUID
-	// DisplayName is the Entra tenant's.
+	vaultcreds.Ref
+	// TenantID and DisplayName are vaultcreds.Connection's.
+	TenantID    uuid.UUID
 	DisplayName string
 }
 
@@ -45,7 +47,8 @@ type Settings struct {
 	// unregistered vault, or moved to one.
 	UnregisteredAllowed bool
 	// Connection reaches the vault of one that is, or, if nil, the Entra
-	// connection of its app registration's own Entra tenant does. It's kept,
+	// connection of its app registration's own Entra tenant does. A Key Vault
+	// connection in that Entra tenant is still another connection. It's kept,
 	// with no effect, while they aren't allowed.
 	Connection *SettingsConnection
 	// Version counts the changes to them.
@@ -64,12 +67,16 @@ func ReadSettings(ctx context.Context, q *dbq.Queries, m tenancy.Membership) (Se
 		return Settings{}, fmt.Errorf("read the setting for unregistered vaults: %w", err)
 	}
 	out := Settings{UnregisteredAllowed: row.UnregisteredVaults == unregisteredAllowed, Version: int(row.UnregisteredVaultsVersion)}
-	if row.UnregisteredVaultEntraTenantID != nil {
-		out.Connection = &SettingsConnection{EntraTenantID: *row.UnregisteredVaultEntraTenantID}
-		if row.EntraTenantName != nil {
-			// The foreign key keeps it there.
-			out.Connection.DisplayName = *row.EntraTenantName
-		}
+	// The foreign keys keep each connection there.
+	ref := vaultcreds.RefOf(row.UnregisteredVaultEntraTenantID, row.UnregisteredVaultKeyVaultConnectionID)
+	switch {
+	case ref == nil:
+	case ref.Kind == vaultcreds.KindKeyVault && row.KeyVaultConnectionName != nil && row.KeyVaultConnectionTenantID != nil:
+		out.Connection = &SettingsConnection{Ref: *ref, TenantID: *row.KeyVaultConnectionTenantID, DisplayName: *row.KeyVaultConnectionName}
+	case ref.Kind == vaultcreds.KindEntra && row.EntraTenantName != nil:
+		out.Connection = &SettingsConnection{Ref: *ref, TenantID: ref.ID, DisplayName: *row.EntraTenantName}
+	default:
+		return Settings{}, errors.New("read the setting for unregistered vaults: its connection is gone")
 	}
 	return out, nil
 }
@@ -115,15 +122,14 @@ type SettingsUpdate struct {
 	// another, nothing changes (ErrSettingsChanged).
 	Version             int
 	UnregisteredAllowed bool
-	// EntraTenantID is the Entra tenant whose Entra connection it names, or
-	// nil for each app registration's own.
-	EntraTenantID *uuid.UUID
+	// Connection is the one it names, or nil for the Entra connection of each
+	// app registration's own Entra tenant.
+	Connection *vaultcreds.Ref
 }
 
 // UpdateSettings changes the Organization's setting for unregistered vaults.
 // Only Organization admins can. It changes no Rotation binding. The
-// connection must be one of the Organization's Entra tenants'
-// (ErrConnectionNotFound). A change is audited; saving the same again
+// connection must be one of the Organization's (ErrConnectionNotFound). A change is audited; saving the same again
 // records nothing.
 func (s *Service) UpdateSettings(ctx context.Context, m tenancy.Membership, u SettingsUpdate) (SettingsView, error) {
 	if !m.IsAdmin() {
@@ -142,23 +148,21 @@ func (s *Service) UpdateSettings(ctx context.Context, m tenancy.Membership, u Se
 			return ErrSettingsChanged
 		}
 		after := Settings{UnregisteredAllowed: u.UnregisteredAllowed}
-		if u.EntraTenantID != nil {
-			// Removing an Entra tenant takes the same lock, so it's still there
-			// when this commits.
-			t, err := q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: m.OrgID, TenantID: *u.EntraTenantID})
-			if errors.Is(err, pgx.ErrNoRows) {
+		if u.Connection != nil {
+			// Removing a connection takes the same lock, so it's still there when
+			// this commits.
+			c, err := vaultcreds.Read(ctx, q, m.OrgID, *u.Connection)
+			if errors.Is(err, vaultcreds.ErrNotFound) {
 				return ErrConnectionNotFound
 			}
 			if err != nil {
-				return fmt.Errorf("read the Entra connection: %w", err)
+				return err
 			}
-			after.Connection = &SettingsConnection{EntraTenantID: t.TenantID, DisplayName: t.DisplayName}
+			after.Connection = &SettingsConnection{Ref: c.Ref, TenantID: c.TenantID, DisplayName: c.DisplayName}
 		}
 		if !sameSettings(before, after) {
 			params := dbq.SetKeyVaultSettingsParams{OrganizationID: m.OrgID, UnregisteredVaults: after.setting()}
-			if after.Connection != nil {
-				params.UnregisteredVaultEntraTenantID = &after.Connection.EntraTenantID
-			}
+			params.UnregisteredVaultEntraTenantID, params.UnregisteredVaultKeyVaultConnectionID = after.Ref().Columns()
 			if err := q.SetKeyVaultSettings(ctx, params); err != nil {
 				return fmt.Errorf("save the setting for unregistered vaults: %w", err)
 			}
@@ -179,6 +183,15 @@ func (s *Service) UpdateSettings(ctx context.Context, m tenancy.Membership, u Se
 	return out, nil
 }
 
+// Ref is the connection set names, or nil for the Entra connection of each app
+// registration's own Entra tenant.
+func (set Settings) Ref() *vaultcreds.Ref {
+	if set.Connection == nil {
+		return nil
+	}
+	return &set.Connection.Ref
+}
+
 func (set Settings) setting() string {
 	if set.UnregisteredAllowed {
 		return unregisteredAllowed
@@ -189,18 +202,19 @@ func (set Settings) setting() string {
 // sameSettings reports whether a and b are the same setting, whatever their
 // versions.
 func sameSettings(a, b Settings) bool {
-	if a.UnregisteredAllowed != b.UnregisteredAllowed || (a.Connection == nil) != (b.Connection == nil) {
-		return false
-	}
-	return a.Connection == nil || a.Connection.EntraTenantID == b.Connection.EntraTenantID
+	return a.UnregisteredAllowed == b.UnregisteredAllowed && vaultcreds.SameRef(a.Ref(), b.Ref())
 }
 
 // details is set as the audit log records it, with its connection's name, so
-// the entry is never related to a Team.
+// the entry is never related to a Team. Only a Key Vault connection has a
+// keyVaultConnectionId.
 func (set Settings) details() map[string]any {
 	d := map[string]any{"unregisteredVaults": set.setting(), "connection": nil, "entraTenantId": nil}
-	if set.Connection != nil {
-		d["connection"], d["entraTenantId"] = set.Connection.DisplayName, set.Connection.EntraTenantID.String()
+	if c := set.Connection; c != nil {
+		d["connection"], d["entraTenantId"] = c.DisplayName, c.TenantID.String()
+		if c.Kind == vaultcreds.KindKeyVault {
+			d["keyVaultConnectionId"] = c.ID.String()
+		}
 	}
 	return d
 }
@@ -266,7 +280,11 @@ func (s *Service) Unregistered(ctx context.Context, m tenancy.Membership) (Unreg
 		}
 		for _, c := range conns {
 			v := at[c.VaultUri]
-			v.Connections = append(v.Connections, SettingsConnection{EntraTenantID: c.TenantID, DisplayName: c.DisplayName})
+			ref := vaultcreds.EntraRef(c.ConnectionTenantID)
+			if c.KeyVaultConnectionID != nil {
+				ref = vaultcreds.KeyVaultRef(*c.KeyVaultConnectionID)
+			}
+			v.Connections = append(v.Connections, SettingsConnection{Ref: ref, TenantID: c.ConnectionTenantID, DisplayName: c.DisplayName})
 		}
 		teams, err := q.ListUnregisteredVaultTeams(ctx, dbq.ListUnregisteredVaultTeamsParams{OrganizationID: m.OrgID, VaultUris: uris})
 		if err != nil {

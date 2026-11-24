@@ -205,11 +205,45 @@ func TestConnectionClientSecretsNeverLeak(t *testing.T) {
 	wantStatus(t, sw.keep(h.call(avery, http.MethodPost, mailPath+"/test", api.SendTestEmailRequest{To: "avery@contoso.example"})), http.StatusOK)
 	h.mail.SetFail(nil)
 
-	// Both client secrets stop decrypting: the start-up reseal marks them
+	// A Key Vault connection: refused, added, entered again, tested while Entra
+	// takes it and while it doesn't, and a vault reached with it while it
+	// fails.
+	const writers = "/api/v1/orgs/contoso/key-vault-connections"
+	writer := api.CreateKeyVaultConnectionRequest{DisplayName: "Vault writer", TenantId: contoso, ClientId: uuid.New()}
+	for what, p := range map[string]azure.ConnectionProblem{
+		"key vault wrong secret": azure.ProblemInvalidSecret, "key vault expired secret": azure.ProblemSecretExpired, "key vault unreachable": azure.ProblemUnreachable,
+	} {
+		h.keyVault.RejectConnection(writer.ClientId, p)
+		writer.ClientSecret = ptr(c.add(t, what))
+		wantError(t, sw.keep(h.call(avery, http.MethodPost, writers, writer)), http.StatusBadRequest, "connection_failed")
+	}
+	h.keyVault.RejectConnection(writer.ClientId, "")
+	writer.ClientSecret = ptr(c.add(t, "key vault two lines") + "\nx")
+	wantError(t, sw.keep(h.call(avery, http.MethodPost, writers, writer)), http.StatusBadRequest, "invalid_client_secret")
+	writer.ClientSecret = ptr(c.add(t, "key vault taken"))
+	writer.ClientId = contosoSeed.ClientID
+	wantError(t, sw.keep(h.call(avery, http.MethodPost, writers, writer)), http.StatusConflict, "client_id_in_use")
+	writer.ClientId, writer.ClientSecret = uuid.New(), ptr(c.add(t, "key vault first"))
+	created := sw.keep(h.call(avery, http.MethodPost, writers, writer))
+	wantStatus(t, created, http.StatusCreated)
+	kv := decode[api.KeyVaultConnection](t, created)
+	oneWriter := writers + "/" + kv.Id.String()
+	wantStatus(t, sw.keep(h.call(avery, http.MethodPatch, oneWriter, api.UpdateKeyVaultConnectionRequest{Version: 1, ClientSecret: ptr(c.add(t, "key vault second"))})), http.StatusOK)
+	wantError(t, sw.keep(h.call(avery, http.MethodPatch, oneWriter, api.UpdateKeyVaultConnectionRequest{Version: 1, ClientSecret: ptr(c.add(t, "key vault stale"))})),
+		http.StatusConflict, "key_vault_connection_changed")
+	wantStatus(t, sw.keep(h.call(avery, http.MethodPost, oneWriter+"/test", nil)), http.StatusOK)
+	vault := api.RegisterKeyVaultRequest{Name: "Payments", VaultUri: testVault, Connection: *keyVaultRef(kv.Id), Sharing: allTeams()}
+	h.keyVault.RejectConnection(kv.ClientId, azure.ProblemInvalidSecret)
+	wantStatus(t, sw.keep(h.call(avery, http.MethodPost, "/api/v1/orgs/contoso/key-vaults", vault)), http.StatusBadGateway)
+	h.keyVault.RejectConnection(kv.ClientId, "")
+	wantStatus(t, sw.keep(h.call(avery, http.MethodPost, "/api/v1/orgs/contoso/key-vaults", vault)), http.StatusCreated)
+
+	// The client secrets stop decrypting: the start-up reseal marks them
 	// unreadable and logs it, a sync and an email through them fail, and an
 	// Organization admin enters each again.
 	h.exec(tamperEntra, contoso)
 	h.exec(tamperMail, org.Id)
+	h.exec(`UPDATE key_vault_connections SET `+tamper+` WHERE id = $1`, kv.Id)
 	startup := &lockedBuffer{}
 	sw.log("the start-up reseal's logs", startup)
 	sw.err("start-up reseal", reseal.Secrets(ctx, h.pool, h.keys, logging.New(startup, slog.LevelDebug)))
@@ -221,6 +255,10 @@ func TestConnectionClientSecretsNeverLeak(t *testing.T) {
 	sw.keep(h.call(avery, http.MethodPost, mailPath+"/test", api.SendTestEmailRequest{To: "avery@contoso.example"}))
 	sw.keep(h.get(avery.Client, one))
 	sw.keep(h.get(avery.Client, mailPath))
+	if u := decode[api.KeyVaultConnection](t, sw.keep(h.get(avery.Client, oneWriter))).ClientSecretUnreadable; u == nil {
+		t.Fatal("the tampered Key Vault connection wasn't marked unreadable, so the test didn't reach that path")
+	}
+	wantStatus(t, sw.keep(h.call(avery, http.MethodPatch, oneWriter, api.UpdateKeyVaultConnectionRequest{Version: 2, ClientSecret: ptr(c.add(t, "key vault third"))})), http.StatusOK)
 	h.graph.SetClientSecret(contoso, c.add(t, "entra third"))
 	wantStatus(t, sw.keep(h.call(avery, http.MethodPatch, one, api.UpdateEntraTenantRequest{ClientSecret: ptr(c["entra third"])})), http.StatusOK)
 	wantStatus(t, sw.keep(h.call(avery, http.MethodPut, mailPath, mailSettings(ptr(c.add(t, "mail third"))))), http.StatusOK)
@@ -229,14 +267,18 @@ func TestConnectionClientSecretsNeverLeak(t *testing.T) {
 	// master key no longer opens the Mail connection.
 	h.deliverAll()
 
-	// The worker reseals both under a new master key version.
+	// The worker reseals them all under a new master key version.
 	rotated, _ := masterKeys(h)
 	sw.err("reseal under a new master key", reseal.Secrets(ctx, h.pool, rotated, logging.New(startup, slog.LevelDebug)))
 	if n := h.count(`SELECT count(*) FROM entra_tenants WHERE client_secret_key_version = 2`); n != 2 {
 		t.Fatal("the reseal didn't reseal the Entra connection, so the test didn't reach that path")
 	}
 
-	for _, path := range []string{base, one, mailPath, "/api/v1/orgs/contoso/audit", "/api/v1/orgs/contoso/notification-deliveries",
+	if n := h.count(`SELECT count(*) FROM key_vault_connections WHERE client_secret_key_version = 2`); n != 1 {
+		t.Fatal("the reseal didn't reseal the Key Vault connection, so the test didn't reach that path")
+	}
+
+	for _, path := range []string{base, one, mailPath, writers, oneWriter, "/api/v1/orgs/contoso/key-vaults", "/api/v1/orgs/contoso/audit", "/api/v1/orgs/contoso/notification-deliveries",
 		"/api/v1/orgs/contoso/app-registrations"} {
 		sw.keep(h.get(avery.Client, path))
 	}

@@ -46,19 +46,44 @@ func (g *credentialGraph) usedWith(tenantID uuid.UUID, secret string) bool {
 	return slices.Contains(g.used[tenantID], secret)
 }
 
+// credentialKeyVault is a Key Vault that records the client secrets each
+// connection's calls are made with, by client ID.
+type credentialKeyVault struct {
+	azure.KeyVault
+	mu   sync.Mutex
+	used map[uuid.UUID][]string
+}
+
+func (k *credentialKeyVault) Tenant(c azure.Credentials) azure.TenantKeyVault {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.used == nil {
+		k.used = map[uuid.UUID][]string{}
+	}
+	k.used[c.ClientID] = append(k.used[c.ClientID], c.ClientSecret.Reveal())
+	return k.KeyVault.Tenant(c)
+}
+
+func (k *credentialKeyVault) usedWith(clientID uuid.UUID, secret string) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return slices.Contains(k.used[clientID], secret)
+}
+
 // TestSwappedCiphertextIsRefused covers sealed client secrets moved, by
 // someone with write access to the database, onto another row: between
 // two Entra connections, from an Entra connection to a Mail connection and
-// back, and a self-rotation's pending client secret from one connection
-// to another. The AAD binds each value to its own row, so none opens
+// back, between two Key Vault connections and to and from the Entra
+// connection of the same Entra tenant, and a self-rotation's pending client
+// secret from one connection to another. The AAD binds each value to its own row, so none opens
 // there: every sync, rotation, self-rotation and email through the row
 // fails closed, Graph and the Mailer never see the other connection's
 // client secret, and the start-up reseal marks only the rows that were
 // changed as unreadable. Moving the values back makes them work again, so
 // it was the AAD, not damage, that refused them.
 //
-// The AADs are entra-connection:<tenant ID> and
-// mail-connection:<Organization ID>. A connection's pending and current
+// The AADs are entra-connection:<tenant ID>,
+// mail-connection:<Organization ID> and key-vault-connection:<ID>. A connection's pending and current
 // client secrets share its AAD by design, so they're interchangeable on
 // its own row; an Entra tenant belongs to one Organization (its primary
 // key), so the tenant ID alone pins the row.
@@ -72,9 +97,10 @@ func TestSwappedCiphertextIsRefused(t *testing.T) {
 	contoso, fabr := o.contoso, o.fabr
 	log := logging.New(h.logs, slog.LevelDebug)
 	graph := &credentialGraph{Graph: h.graph}
+	keyVault := &credentialKeyVault{KeyVault: h.keyVault}
 	syncer := entra.NewSyncer(h.pool, h.keys, graph, nil, log)
 	rotator, err := bindings.NewRotator(h.pool, bindings.RotatorOptions{
-		Keys: h.keys, Graph: graph, KeyVault: h.keyVault, Recorder: h.recorder, PublicBaseURL: h.base, Log: log,
+		Keys: h.keys, Graph: graph, KeyVault: keyVault, Recorder: h.recorder, PublicBaseURL: h.base, Log: log,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -118,7 +144,8 @@ func TestSwappedCiphertextIsRefused(t *testing.T) {
 		}
 		var out []string
 		rows, err := h.pool.Query(ctx, `SELECT tenant_id::text FROM entra_tenants WHERE client_secret_unreadable_at IS NOT NULL
-			UNION ALL SELECT 'mail' FROM mail_connections WHERE client_secret_unreadable_at IS NOT NULL ORDER BY 1`)
+			UNION ALL SELECT 'mail' FROM mail_connections WHERE client_secret_unreadable_at IS NOT NULL
+			UNION ALL SELECT display_name FROM key_vault_connections WHERE client_secret_unreadable_at IS NOT NULL ORDER BY 1`)
 		if err == nil {
 			out, err = pgx.CollectRows(rows, pgx.RowTo[string])
 		}
@@ -207,6 +234,63 @@ func TestSwappedCiphertextIsRefused(t *testing.T) {
 	if got := marked(); len(got) != 0 {
 		t.Fatalf("moved back, the reseal still marks %v", got)
 	}
+
+	// Two Key Vault connections of the Entra tenant Contoso swap client
+	// secrets, and one swaps with Contoso's Entra connection. The binding is on
+	// a vault reached with the first.
+	first := h.addKeyVaultConnection(o.avery, "First writer", contoso, uuid.New(), "first-writer-secret")
+	second := h.addKeyVaultConnection(o.avery, "Second writer", contoso, uuid.New(), "second-writer-secret")
+	vault := o.registerOn("Payments production", otherVault, keyVaultRef(first.Id))
+	wantStatus(t, o.putHR(o.blake, hr, api.UpdateRotationBindingRequest{RegisteredVaultId: &vault.Id, KeyVaultSecretName: "hr-portal"}), http.StatusOK)
+	rotateHR := func() bindings.Outcome {
+		t.Helper()
+		h.exec(`UPDATE rotation_bindings SET rotation_requested_at = now() WHERE id = $1`, hr.Id)
+		out, _ := rotator.Rotate(t.Context(), hr.Id)
+		return out
+	}
+	const swap = `UPDATE key_vault_connections a SET client_secret_ciphertext = b.client_secret_ciphertext FROM key_vault_connections b
+		WHERE (a.id, b.id) IN (($1::uuid, $2::uuid), ($2::uuid, $1::uuid))`
+	for range 2 {
+		h.exec(swap, first.Id, second.Id)
+		covered["key_vault_connections.client_secret_ciphertext"] = true
+		if out := rotateHR(); out == bindings.OutcomeRotated {
+			t.Error("a binding rotated through a Key Vault connection holding another's client secret")
+		}
+		if got := marked(); !slices.Equal(got, []string{"First writer", "Second writer"}) {
+			t.Errorf("after swapping the Key Vault connections, the reseal marked %v", got)
+		}
+		h.exec(swap, first.Id, second.Id)
+		if out := rotateHR(); out != bindings.OutcomeRotated {
+			t.Errorf("swapped back: %s", out)
+		}
+		if got := marked(); len(got) != 0 {
+			t.Fatalf("swapped back, the reseal still marks %v", got)
+		}
+	}
+	const swapEntra = `WITH k AS (SELECT client_secret_ciphertext AS c FROM key_vault_connections WHERE id = $1),
+		e AS (SELECT client_secret_ciphertext AS c FROM entra_tenants WHERE tenant_id = $2),
+		x AS (UPDATE key_vault_connections SET client_secret_ciphertext = e.c FROM e WHERE id = $1)
+		UPDATE entra_tenants SET client_secret_ciphertext = k.c FROM k WHERE tenant_id = $2`
+	h.exec(swapEntra, first.Id, contoso)
+	if out := rotateHR(); out == bindings.OutcomeRotated {
+		t.Error("a binding rotated through a Key Vault connection holding an Entra connection's client secret")
+	}
+	entraFailsClosed("Contoso with a Key Vault connection's client secret", contoso)
+	if got := marked(); !slices.Equal(got, []string{contoso.String(), "First writer"}) {
+		t.Errorf("after swapping with an Entra connection, the reseal marked %v", got)
+	}
+	h.exec(swapEntra, first.Id, contoso)
+	if got := marked(); len(got) != 0 {
+		t.Fatalf("swapped back, the reseal still marks %v", got)
+	}
+	if out := rotateHR(); out != bindings.OutcomeRotated {
+		t.Errorf("swapped back: %s", out)
+	}
+	if keyVault.usedWith(first.ClientId, "second-writer-secret") || keyVault.usedWith(first.ClientId, contosoSeed.ClientSecret) ||
+		graph.usedWith(contoso, "first-writer-secret") || !keyVault.usedWith(first.ClientId, "first-writer-secret") {
+		t.Error("a call was made with another connection's client secret, or none with its own")
+	}
+	h.exec(`DELETE FROM river_job`)
 
 	// Contoso's self-rotation is interrupted, leaving its new client
 	// secret pending; that pending value moves to Fabrikam's

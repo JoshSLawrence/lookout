@@ -94,6 +94,10 @@ var presenceRequiredOrNull = map[reflect.Type][]string{
 // otherwise turn off Routine updates and Needs attention.
 var presenceRequiredIfSent = map[reflect.Type]map[string][]string{
 	reflect.TypeFor[api.AddTeamExtraAddressRequest](): {"receives": {"digest", "routine", "attention"}},
+	// Left out, a connection's ID would otherwise read as the nil UUID.
+	reflect.TypeFor[api.RegisterKeyVaultRequest]():       {"connection": {"kind", "id"}},
+	reflect.TypeFor[api.UpdateRegisteredVaultRequest]():  {"connection": {"kind", "id"}},
+	reflect.TypeFor[api.UpdateKeyVaultSettingsRequest](): {"unregisteredVaultConnection": {"kind", "id"}},
 }
 
 // requirePresent fails if raw, the body decoded into v, leaves out a field

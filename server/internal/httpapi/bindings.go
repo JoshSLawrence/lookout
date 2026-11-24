@@ -408,7 +408,7 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 		message string
 	}{
 		{bindings.ErrNotClaimed, http.StatusConflict, "not_claimed", "Claim this app registration for a Team before binding its client secrets to a Key Vault: only the claiming Team's owners and Organization admins configure rotation. If it was just released or claimed by another Team, reload it."},
-		{bindings.ErrConnectionApp, http.StatusConflict, "connection_app_registration", "This is the app registration of an Entra connection or of the Mail connection. Lookout rotates its client secret itself, so it can't be bound to a Key Vault."},
+		{bindings.ErrConnectionApp, http.StatusConflict, "connection_app_registration", "This is the app registration of an Entra connection, the Mail connection or a Key Vault connection. Lookout keeps its client secret for itself, so it can't be bound to a Key Vault."},
 		{bindings.ErrDeletedInEntra, http.StatusConflict, "deleted_in_entra", "This app registration was deleted in Entra, so Lookout can't create client secrets on it. Restore it in Entra within 30 days of its deletion, refresh it, then try again."},
 		{bindings.ErrBindingNotFound, http.StatusNotFound, "binding_not_found", bindingNotFound},
 		{bindings.ErrClientSecretNotFound, http.StatusNotFound, "client_secret_not_found", "This app registration has no client secret with this ID. It may have been removed in Entra since; reload the app registration and choose another."},

@@ -50,8 +50,9 @@ var (
 	// ErrRegistered means the Organization has already registered the vault
 	// URI.
 	ErrRegistered = errors.New("the vault URI is already registered")
-	// ErrConnectionNotFound means the Organization has no such Entra tenant.
-	ErrConnectionNotFound = errors.New("the Organization has no such Entra tenant")
+	// ErrConnectionNotFound means the Organization has no such Entra tenant or
+	// Key Vault connection.
+	ErrConnectionNotFound = errors.New("the Organization has no such connection")
 	// ErrInvalidSharing means a vault shared with all Teams and with
 	// selected ones too.
 	ErrInvalidSharing = errors.New("a vault is shared with all Teams or with selected ones, not both")
@@ -60,7 +61,7 @@ var (
 	ErrChanged = errors.New("the Registered vault changed meanwhile")
 	// ErrConnectionChanged means the connection changed while Lookout
 	// checked the vault with it: the vault's, or the Entra connection's
-	// client ID.
+	// client ID, or it was removed.
 	ErrConnectionChanged    = errors.New("the connection changed while the vault was checked")
 	ErrConfirmationMismatch = errors.New("confirmation doesn't match the Registered vault's name")
 )
@@ -139,7 +140,7 @@ type Service struct {
 	lastTested map[uuid.UUID]time.Time
 }
 
-// New returns a Service. keys opens Entra connections' client secrets;
+// New returns a Service. keys opens connections' client secrets;
 // extraSuffixes are the Key Vault DNS suffixes allowed besides
 // vault.azure.net.
 func New(pool *pgxpool.Pool, keys *secretbox.Keyring, keyVault azure.KeyVault, extraSuffixes []string, log *slog.Logger) *Service {
@@ -158,9 +159,8 @@ type Team struct {
 // Vault is a Registered vault as Organization admins see it.
 type Vault struct {
 	dbq.RegisteredVault
-	// EntraTenantName and ClientID are its connection's.
-	EntraTenantName string
-	ClientID        uuid.UUID
+	// Connection reaches it.
+	Connection vaultcreds.Connection
 	// Teams are those it's shared with, if it isn't shared with them all.
 	Teams []Team
 	// Bindings counts the Rotation bindings on it, and Failing those of
@@ -176,7 +176,7 @@ type Vault struct {
 // LastTest is the vault's last test, or nil if there wasn't one of its
 // connection with the client ID it has now.
 func (v Vault) LastTest() *TestResult {
-	if v.LastTestedAt == nil || v.LastTestedClientID == nil || *v.LastTestedClientID != v.ClientID {
+	if v.LastTestedAt == nil || v.LastTestedClientID == nil || *v.LastTestedClientID != v.Connection.ClientID {
 		return nil
 	}
 	res := TestResult{OK: v.LastTestProblem == nil, Message: passedMessage, TestedAt: *v.LastTestedAt}
@@ -186,13 +186,12 @@ func (v Vault) LastTest() *TestResult {
 	res.Problem = azure.KeyVaultProblem(*v.LastTestProblem)
 	switch res.Problem {
 	case ProblemClientSecretUnreadable:
-		res.Message = azure.ProblemClientSecretUnreadable.Advice()
+		res.Message = azure.ProblemClientSecretUnreadable.KeyVaultAdvice()
 	case azure.KeyVaultConnection:
 		// Which of its problems it was isn't kept.
-		res.Message = fmt.Sprintf("%s's Entra connection (client ID %s) couldn't get a token that Key Vault accepts. Test the vault again to see why.",
-			v.EntraTenantName, v.ClientID)
+		res.Message = "Key Vault accepted no token of " + v.Connection.Name() + ". Test the vault again to see why."
 	default:
-		res.Message = (&azure.KeyVaultError{Problem: res.Problem}).AdviceForAdmin(v.EntraTenantName, v.ClientID.String())
+		res.Message = v.Connection.AdviceForAdmin(&azure.KeyVaultError{Problem: res.Problem})
 	}
 	return &res
 }
@@ -345,8 +344,15 @@ func vaults(ctx context.Context, q *dbq.Queries, m tenancy.Membership, id *uuid.
 	out := make([]Vault, len(rows))
 	for i, r := range rows {
 		out[i] = Vault{
-			RegisteredVault: r.RegisteredVault, EntraTenantName: r.EntraTenantName, ClientID: r.ClientID,
+			RegisteredVault: r.RegisteredVault,
+			Connection: vaultcreds.Connection{
+				TenantID: r.ConnectionTenantID, DisplayName: r.ConnectionName, ClientID: r.ClientID,
+			},
 			Bindings: r.Bindings, Failing: r.Failing, Unregistered: r.Unregistered, LastWrittenAt: r.LastWrittenAt,
+		}
+		if ref := refOf(r.RegisteredVault); ref != nil {
+			// The database keeps exactly one.
+			out[i].Connection.Ref = *ref
 		}
 		// Shared with all Teams, it only remembers those last selected.
 		if !r.RegisteredVault.SharedWithAllTeams {
@@ -354,6 +360,11 @@ func vaults(ctx context.Context, q *dbq.Queries, m tenancy.Membership, id *uuid.
 		}
 	}
 	return out, nil
+}
+
+// refOf is the connection that reaches v.
+func refOf(v dbq.RegisteredVault) *vaultcreds.Ref {
+	return vaultcreds.RefOf(v.EntraTenantID, v.KeyVaultConnectionID)
 }
 
 func teamBindings(ctx context.Context, q *dbq.Queries, m tenancy.Membership, id uuid.UUID) ([]TeamBindings, error) {
@@ -385,10 +396,10 @@ func (sh Sharing) validate() error {
 type Registration struct {
 	Name     string
 	VaultURI string
-	// EntraTenantID is the Entra tenant whose Entra connection Lookout
-	// reaches the vault with.
-	EntraTenantID uuid.UUID
-	Sharing       Sharing
+	// Connection is what Lookout reaches the vault with: one of the
+	// Organization's.
+	Connection vaultcreds.Ref
+	Sharing    Sharing
 }
 
 // Update changes a Registered vault. Nil fields stay as they are. Its vault
@@ -396,10 +407,10 @@ type Registration struct {
 type Update struct {
 	// Version is the vault's as the change was made from. If it has another,
 	// nothing changes (ErrChanged).
-	Version       int
-	Name          *string
-	EntraTenantID *uuid.UUID
-	Sharing       *Sharing
+	Version    int
+	Name       *string
+	Connection *vaultcreds.Ref
+	Sharing    *Sharing
 }
 
 func cleanName(name string) (string, error) {
@@ -438,7 +449,7 @@ func (s *Service) Register(ctx context.Context, m tenancy.Membership, r Registra
 	case taken.NameTaken:
 		return Vault{}, ErrNameTaken
 	}
-	checked, err := s.checkWith(ctx, m, r.EntraTenantID, uri)
+	checked, err := s.checkWith(ctx, m, r.Connection, uri)
 	if err != nil {
 		return Vault{}, err
 	}
@@ -451,8 +462,9 @@ func (s *Service) Register(ctx context.Context, m tenancy.Membership, r Registra
 		if err := stillConnection(ctx, q, m, checked); err != nil {
 			return err
 		}
+		entraTenant, keyVaultConnection := checked.Columns()
 		row, err := q.InsertRegisteredVault(ctx, dbq.InsertRegisteredVaultParams{
-			OrganizationID: m.OrgID, Name: name, VaultUri: uri.String(), EntraTenantID: checked.EntraTenantID,
+			OrganizationID: m.OrgID, Name: name, VaultUri: uri.String(), EntraTenantID: entraTenant, KeyVaultConnectionID: keyVaultConnection,
 			SharedWithAllTeams: r.Sharing.AllTeams, CreatedBy: &m.AccountID, TestedClientID: checked.ClientID,
 		})
 		switch {
@@ -463,8 +475,8 @@ func (s *Service) Register(ctx context.Context, m tenancy.Membership, r Registra
 		case err != nil:
 			return fmt.Errorf("register the vault: %w", err)
 		}
-		if err := record(ctx, q, m, audit.KeyVaultRegistered, row, audit.ForEntraTenant(checked.EntraTenantID), map[string]any{
-			"connection": checked.DisplayName, "clientId": checked.ClientID.String(),
+		if err := record(ctx, q, m, audit.KeyVaultRegistered, row, audit.ForEntraTenant(checked.TenantID), map[string]any{
+			"connection": checked.DisplayName, "connectionKind": string(checked.Kind), "clientId": checked.ClientID.String(),
 		}); err != nil {
 			return err
 		}
@@ -520,12 +532,12 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 		return Vault{}, ErrChanged
 	}
 	var checked *vaultcreds.Connection
-	if u.EntraTenantID != nil && *u.EntraTenantID != read.EntraTenantID {
+	if u.Connection != nil && !vaultcreds.SameRef(u.Connection, refOf(read)) {
 		uri, err := s.allowed(read)
 		if err != nil {
 			return Vault{}, err
 		}
-		c, err := s.checkWith(ctx, m, *u.EntraTenantID, uri)
+		c, err := s.checkWith(ctx, m, *u.Connection, uri)
 		if err != nil {
 			return Vault{}, err
 		}
@@ -535,6 +547,11 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 	var out Vault
 	err = s.inTx(ctx, func(q *dbq.Queries) error {
 		if err := tenancy.LockAsAdmin(ctx, q, m); err != nil {
+			return err
+		}
+		// Its connection, as it was.
+		old, err := vault(ctx, q, m, id)
+		if err != nil {
 			return err
 		}
 		before, err := q.GetRegisteredVaultForUpdate(ctx, dbq.GetRegisteredVaultForUpdateParams{OrganizationID: m.OrgID, ID: id})
@@ -555,7 +572,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 			if err := stillConnection(ctx, q, m, *checked); err != nil {
 				return err
 			}
-			after.EntraTenantID = checked.EntraTenantID
+			after.EntraTenantID, after.KeyVaultConnectionID = checked.Columns()
 		}
 		var shares sharesChange
 		if u.Sharing != nil {
@@ -566,7 +583,8 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 		}
 		if after != before || !shares.empty() {
 			params := dbq.UpdateRegisteredVaultParams{
-				OrganizationID: m.OrgID, ID: id, Name: after.Name, EntraTenantID: after.EntraTenantID, SharedWithAllTeams: after.SharedWithAllTeams,
+				OrganizationID: m.OrgID, ID: id, Name: after.Name, SharedWithAllTeams: after.SharedWithAllTeams,
+				EntraTenantID: after.EntraTenantID, KeyVaultConnectionID: after.KeyVaultConnectionID, ConnectionChanged: checked != nil,
 			}
 			if checked != nil {
 				params.TestedClientID = &checked.ClientID
@@ -587,14 +605,11 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 			}
 		}
 		if checked != nil {
-			old, err := q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: m.OrgID, TenantID: before.EntraTenantID})
-			if err != nil {
-				return fmt.Errorf("read the old connection: %w", err)
-			}
-			if err := record(ctx, q, m, audit.KeyVaultConnectionChanged, after, audit.ForEntraTenant(checked.EntraTenantID), map[string]any{
+			if err := record(ctx, q, m, audit.KeyVaultConnectionChanged, after, audit.ForEntraTenant(checked.TenantID), map[string]any{
 				"changes": map[string]any{
-					"connection": map[string]any{"from": old.DisplayName, "to": checked.DisplayName},
-					"clientId":   map[string]any{"from": old.ClientID.String(), "to": checked.ClientID.String()},
+					"connection":     map[string]any{"from": old.Connection.DisplayName, "to": checked.DisplayName},
+					"connectionKind": map[string]any{"from": string(old.Connection.Kind), "to": string(checked.Kind)},
+					"clientId":       map[string]any{"from": old.Connection.ClientID.String(), "to": checked.ClientID.String()},
 				},
 			}); err != nil {
 				return err
@@ -739,6 +754,10 @@ func (s *Service) Remove(ctx context.Context, m tenancy.Membership, id uuid.UUID
 		if strings.TrimSpace(confirm) != row.Name {
 			return ErrConfirmationMismatch
 		}
+		removed, err := vault(ctx, q, m, id)
+		if err != nil {
+			return err
+		}
 		teams, err := teamBindings(ctx, q, m, id)
 		if err != nil {
 			return err
@@ -768,7 +787,7 @@ func (s *Service) Remove(ctx context.Context, m tenancy.Membership, id uuid.UUID
 		if err := recordTeams(ctx, q, m, audit.KeyVaultUnshared, row, unshared); err != nil {
 			return err
 		}
-		return record(ctx, q, m, audit.KeyVaultRemoved, row, audit.ForEntraTenant(row.EntraTenantID), map[string]any{})
+		return record(ctx, q, m, audit.KeyVaultRemoved, row, audit.ForEntraTenant(removed.Connection.TenantID), map[string]any{})
 	})
 }
 
@@ -826,8 +845,10 @@ func (s *Service) Test(ctx context.Context, m tenancy.Membership, id uuid.UUID) 
 			p := string(res.Problem)
 			problem = &p
 		}
+		entraTenant, keyVaultConnection := conn.Columns()
 		at, err := q.RecordRegisteredVaultTest(ctx, dbq.RecordRegisteredVaultTestParams{
-			OrganizationID: m.OrgID, ID: id, EntraTenantID: conn.EntraTenantID, ClientID: conn.ClientID, Problem: problem,
+			OrganizationID: m.OrgID, ID: id, EntraTenantID: entraTenant, KeyVaultConnectionID: keyVaultConnection,
+			ClientID: conn.ClientID, Problem: problem,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			if _, err := vault(ctx, q, m, id); err != nil {
@@ -875,31 +896,31 @@ func (s *Service) allowTest(id uuid.UUID) error {
 	return nil
 }
 
-// checkWith checks the vault with the Entra connection of one of the
-// Organization's Entra tenants, and returns the connection it checked. It
-// runs outside any transaction: stillConnection checks, under the
+// checkWith checks the vault with one of the Organization's connections, and
+// returns the one it checked. It runs outside any transaction: stillConnection checks, under the
 // Organization's lock, that the connection is still the one it checked.
-func (s *Service) checkWith(ctx context.Context, m tenancy.Membership, entraTenant uuid.UUID, uri azure.VaultURI) (vaultcreds.Connection, error) {
-	conn, err := s.check(ctx, vaultcreds.Target{OrganizationID: m.OrgID, EntraTenantID: entraTenant}, uri)
+func (s *Service) checkWith(ctx context.Context, m tenancy.Membership, ref vaultcreds.Ref, uri azure.VaultURI) (vaultcreds.Connection, error) {
+	conn, err := s.check(ctx, vaultcreds.Target{OrganizationID: m.OrgID, Connection: &ref}, uri)
 	if errors.Is(err, vaultcreds.ErrNotFound) {
 		return conn, ErrConnectionNotFound
 	}
 	return conn, err
 }
 
-// stillConnection fails with ErrConnectionChanged if the Entra connection isn't the
-// one that was checked any more: its client ID changed, or it's gone.
+// stillConnection fails with ErrConnectionChanged if the connection isn't the
+// one that was checked any more: its client ID changed, as an Entra
+// connection's may, or it's gone.
 // Another client secret for the same client ID is the same identity, with
 // the same roles on the vault, so it needn't be checked again.
 func stillConnection(ctx context.Context, q *dbq.Queries, m tenancy.Membership, checked vaultcreds.Connection) error {
-	row, err := q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: m.OrgID, TenantID: checked.EntraTenantID})
-	if errors.Is(err, pgx.ErrNoRows) {
+	now, err := vaultcreds.Read(ctx, q, m.OrgID, checked.Ref)
+	if errors.Is(err, vaultcreds.ErrNotFound) {
 		return ErrConnectionChanged
 	}
 	if err != nil {
-		return fmt.Errorf("read the Entra connection: %w", err)
+		return err
 	}
-	if row.ClientID != checked.ClientID {
+	if now.ClientID != checked.ClientID {
 		return ErrConnectionChanged
 	}
 	return nil
@@ -912,10 +933,10 @@ func stillConnection(ctx context.Context, q *dbq.Queries, m tenancy.Membership, 
 func (s *Service) check(ctx context.Context, t vaultcreds.Target, uri azure.VaultURI) (vaultcreds.Connection, error) {
 	res, err := vaultcreds.For(ctx, s.q, s.keys, t)
 	conn := res.Connection
-	log := s.log.With("organization_id", t.OrganizationID, "vault", uri.String(), "tenant_id", conn.EntraTenantID)
+	log := s.log.With("organization_id", t.OrganizationID, "vault", uri.String(), "connection_kind", conn.Kind, "connection_id", conn.ID)
 	if errors.Is(err, entra.ErrConnectionUnavailable) {
 		log.WarnContext(ctx, "couldn't check a vault: can't decrypt the connection's client secret", "key_version", conn.KeyVersion, "error", err)
-		return conn, &CheckError{Problem: ProblemClientSecretUnreadable, Advice: entra.UnreadableAdvice(s.keys, conn.KeyVersion, err), err: err}
+		return conn, &CheckError{Problem: ProblemClientSecretUnreadable, Advice: conn.UnreadableAdvice(s.keys, err), err: err}
 	}
 	if err != nil {
 		return conn, err
@@ -926,7 +947,7 @@ func (s *Service) check(ctx context.Context, t vaultcreds.Target, uri azure.Vaul
 		return conn, err
 	}
 	log.InfoContext(ctx, "a check of a vault failed", "problem", kv.Problem, "error", err)
-	return conn, &CheckError{Problem: kv.Problem, Advice: kv.AdviceForAdmin(conn.DisplayName, conn.ClientID.String()), err: err}
+	return conn, &CheckError{Problem: kv.Problem, Advice: conn.AdviceForAdmin(kv), err: err}
 }
 
 // inSnapshot runs fn in a read-only transaction that reads one snapshot, so

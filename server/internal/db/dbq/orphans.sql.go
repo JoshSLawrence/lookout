@@ -129,7 +129,7 @@ func (q *Queries) ListAttemptKeys(ctx context.Context, appRegistrationID uuid.UU
 
 const listOrphanSweepTargets = `-- name: ListOrphanSweepTargets :many
 WITH apps AS (
-    SELECT a.id, a.organization_id, a.entra_tenant_id, a.object_id, a.app_id, a.display_name, a.sort_name, a.created_in_entra_at, a.owner_object_ids, a.deleted_in_entra_at, a.first_synced_at, a.last_synced_at, a.refreshed_at, a.team_id, a.managed, a.is_entra_connection, a.lookout_is_owner, a.write_access, a.team_name, a.claimed_at, a.is_mail_connection,
+    SELECT a.id, a.organization_id, a.entra_tenant_id, a.object_id, a.app_id, a.display_name, a.sort_name, a.created_in_entra_at, a.owner_object_ids, a.deleted_in_entra_at, a.first_synced_at, a.last_synced_at, a.refreshed_at, a.team_id, a.managed, a.is_entra_connection, a.lookout_is_owner, a.write_access, a.team_name, a.claimed_at, a.is_mail_connection, a.is_key_vault_connection,
         EXISTS (
             SELECT 1 FROM mail_connections mc
             WHERE mc.organization_id = a.organization_id AND mc.tenant_id = a.entra_tenant_id AND mc.client_id = a.app_id
@@ -146,7 +146,7 @@ WITH apps AS (
 SELECT apps.id, apps.organization_id, apps.entra_tenant_id, apps.object_id, apps.app_id, apps.display_name,
     apps.team_id, apps.team_name, apps.write_access,
     o.name AS organization_name, o.slug AS organization_slug, o.orphan_handling,
-    (apps.is_entra_connection OR apps.mail_app)::boolean AS connection,
+    (apps.is_entra_connection OR apps.mail_app OR apps.is_key_vault_connection)::boolean AS connection,
     ARRAY(
         SELECT DISTINCT r FROM rotation_bindings b, unnest(b.extra_recipients) r
         WHERE b.app_registration_id = apps.id ORDER BY r

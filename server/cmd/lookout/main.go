@@ -36,6 +36,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keycheck"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
@@ -205,23 +206,24 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		SignIn:         signIn,
 		Tenancy: tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc),
 			tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL})),
-		Entra:           entraTenants,
-		MailConnections: conns,
-		Notifications:   notify.NewService(pool, deliverer, conns),
-		Notes:           notes.New(pool, log),
-		Claims:          claimsSvc,
-		Bindings:        bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log),
-		KeyVaults:       keyvaults.New(pool, cfg.MasterKey, set.Azure.KeyVault, cfg.KeyVaultSuffixes, log),
-		SelfRotation:    selfrotation.New(pool),
-		Digests:         digest.New(pool, recorder, cfg.PublicBaseURL, log),
-		Subscriptions:   subscriptions.New(pool, entraTenants),
-		OptOuts:         optout.New(pool),
-		ExtraAddresses:  extraaddress.New(pool, recorder),
-		Orphans:         orphans.New(pool),
-		SignInStarts:    httpapi.NewSignInStartLimiter(nil),
-		MemberSearches:  httpapi.NewMemberSearchLimiter(nil),
-		AuditExports:    httpapi.NewAuditExportLimiter(pool.Config().MaxConns),
-		ClientIP:        clientip.Resolver{TrustedProxies: cfg.TrustedProxies},
+		Entra:               entraTenants,
+		MailConnections:     conns,
+		Notifications:       notify.NewService(pool, deliverer, conns),
+		Notes:               notes.New(pool, log),
+		Claims:              claimsSvc,
+		Bindings:            bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log),
+		KeyVaults:           keyvaults.New(pool, cfg.MasterKey, set.Azure.KeyVault, cfg.KeyVaultSuffixes, log),
+		KeyVaultConnections: kvconn.New(pool, cfg.MasterKey, set.Azure.KeyVault, log),
+		SelfRotation:        selfrotation.New(pool),
+		Digests:             digest.New(pool, recorder, cfg.PublicBaseURL, log),
+		Subscriptions:       subscriptions.New(pool, entraTenants),
+		OptOuts:             optout.New(pool),
+		ExtraAddresses:      extraaddress.New(pool, recorder),
+		Orphans:             orphans.New(pool),
+		SignInStarts:        httpapi.NewSignInStartLimiter(nil),
+		MemberSearches:      httpapi.NewMemberSearchLimiter(nil),
+		AuditExports:        httpapi.NewAuditExportLimiter(pool.Config().MaxConns),
+		ClientIP:            clientip.Resolver{TrustedProxies: cfg.TrustedProxies},
 	})
 	ops.Register(mux, reg, readiness(pool), log)
 	return serve(ctx, cfg.APIListenAddr, mux, log)

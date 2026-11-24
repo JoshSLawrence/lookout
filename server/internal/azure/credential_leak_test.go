@@ -41,9 +41,9 @@ func noCanaryIn(t *testing.T, what string, err error) {
 // TestTokenErrorsNeverEchoTheRequest covers a token endpoint whose error
 // answer echoes the form Lookout posted, client_secret included, in every
 // part of the answer Lookout might read: the error description, an error
-// URI, or a plain-text or HTML body. Neither the error CheckToken returns
-// nor the one a Graph call returns after its token request fails holds the
-// client secret.
+// URI, or a plain-text or HTML body. Neither the error CheckToken returns,
+// for Graph or Key Vault, nor the one a Graph or vault call returns after its
+// token request fails holds the client secret.
 func TestTokenErrorsNeverEchoTheRequest(t *testing.T) {
 	answers := map[string]func(w http.ResponseWriter, form string){
 		"a known AADSTS code": func(w http.ResponseWriter, form string) {
@@ -102,6 +102,17 @@ func TestTokenErrorsNeverEchoTheRequest(t *testing.T) {
 			noCanaryIn(t, "AddPassword", err)
 			if !echoed.Load() {
 				t.Fatal("the token endpoint never saw the client secret, so nothing was echoed")
+			}
+			// A Key Vault connection's token, or an Entra connection's for a
+			// vault.
+			echoed.Store(false)
+			kv := NewKeyVaultClient(KeyVaultOptions{AuthorityURL: srv.URL}).
+				Tenant(Credentials{TenantID: testTenant, ClientID: testClient, ClientSecret: logging.Secret(leakCanary)})
+			noCanaryIn(t, "Key Vault CheckToken", kv.CheckToken(t.Context()))
+			_, err = kv.Check(t.Context(), testVaultURI, "contoso-secret")
+			noCanaryIn(t, "Key Vault Check", err)
+			if !echoed.Load() {
+				t.Fatal("the token endpoint never saw the client secret for a Key Vault token")
 			}
 		})
 	}

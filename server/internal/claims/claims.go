@@ -284,7 +284,7 @@ func isEntraOwner(ctx context.Context, q *dbq.Queries, accountID uuid.UUID, app 
 // claimable fails unless a Team may claim, or request, app now.
 func claimable(app dbq.AppRegistrationView) error {
 	switch {
-	case app.IsEntraConnection || app.IsMailConnection:
+	case app.IsEntraConnection || app.IsMailConnection || app.IsKeyVaultConnection:
 		return ErrConnectionApp
 	case app.TeamID != nil:
 		return ErrAlreadyClaimed

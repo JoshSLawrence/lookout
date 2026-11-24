@@ -70,8 +70,8 @@ WHERE organization_id = sqlc.arg(organization_id)::uuid
 
 -- name: ListClaimedAppRegistrationsWithClientID :many
 -- The Organization's claimed app registrations with a client ID, and the
--- Teams that claim them: a Mail connection's app registration can't be
--- claimed, so one of these can't become the Mail connection.
+-- Teams that claim them: a connection's app registration can't be claimed, so
+-- one of these can't become a connection's.
 SELECT a.display_name, t.name AS team_name
 FROM app_registrations a
 JOIN claims c ON c.app_registration_id = a.id

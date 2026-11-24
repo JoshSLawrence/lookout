@@ -39,6 +39,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
@@ -127,6 +128,8 @@ type harness struct {
 	// Registered vault service.
 	bindings  *bindings.Service
 	keyVaults *keyvaults.Service
+	// keyVaultConnections is the API's Key Vault connection service.
+	keyVaultConnections *kvconn.Service
 }
 
 // lockedBuffer is a bytes.Buffer that handlers can log to concurrently.
@@ -276,6 +279,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 
 	bindingsSvc := bindings.New(pool, keys, vault, jobs, nil, log)
 	keyVaults := keyvaults.New(pool, keys, vault, []string{sovereignSuffix}, log)
+	keyVaultConnections := kvconn.New(pool, keys, vault, log)
 	digestSettings := digest.New(pool, recorder, base, log)
 	extraAddresses := extraaddress.New(pool, recorder)
 	if opts.auditExports == nil {
@@ -290,23 +294,24 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		Sessions:       sessions,
 		Tenancy: tenancy.New(pool, invitationMail, log, tenancy.WithTeamReleaser(claimsSvc),
 			tenancy.WithMembershipRequestMailer(notify.MembershipRequestMailer{Recorder: recorder, PublicBaseURL: base})),
-		Entra:           entraTenants,
-		MailConnections: conns,
-		Notifications:   notify.NewService(pool, deliverer, conns),
-		Notes:           notes.New(pool, log),
-		Claims:          claimsSvc,
-		Bindings:        bindingsSvc,
-		KeyVaults:       keyVaults,
-		SelfRotation:    selfrotation.New(pool),
-		Digests:         digestSettings,
-		Subscriptions:   subscriptions.New(pool, entraTenants),
-		OptOuts:         optout.New(pool),
-		ExtraAddresses:  extraAddresses,
-		Orphans:         orphans.New(pool),
-		SignInStarts:    opts.signInStarts,
-		MemberSearches:  opts.memberSearches,
-		AuditExports:    opts.auditExports,
-		ClientIP:        opts.clientIP,
+		Entra:               entraTenants,
+		MailConnections:     conns,
+		Notifications:       notify.NewService(pool, deliverer, conns),
+		Notes:               notes.New(pool, log),
+		Claims:              claimsSvc,
+		Bindings:            bindingsSvc,
+		KeyVaults:           keyVaults,
+		KeyVaultConnections: keyVaultConnections,
+		SelfRotation:        selfrotation.New(pool),
+		Digests:             digestSettings,
+		Subscriptions:       subscriptions.New(pool, entraTenants),
+		OptOuts:             optout.New(pool),
+		ExtraAddresses:      extraAddresses,
+		Orphans:             orphans.New(pool),
+		SignInStarts:        opts.signInStarts,
+		MemberSearches:      opts.memberSearches,
+		AuditExports:        opts.auditExports,
+		ClientIP:            opts.clientIP,
 		SignIn: signin.New(signin.Options{
 			Pool:              pool,
 			Identity:          idp,
@@ -333,7 +338,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		keyVault: fakeVault, rotator: rotator, hooks: hk, writes: writes,
 		recorder: recorder, lifecycle: lifecycle.New(pool, recorder, base, log),
 		digests: digest.NewScheduler(pool, recorder, base, log), digestSettings: digestSettings,
-		extraAddressService: extraAddresses, bindings: bindingsSvc, keyVaults: keyVaults,
+		extraAddressService: extraAddresses, bindings: bindingsSvc, keyVaults: keyVaults, keyVaultConnections: keyVaultConnections,
 	}
 }
 

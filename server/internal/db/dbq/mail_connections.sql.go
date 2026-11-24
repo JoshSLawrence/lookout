@@ -142,8 +142,8 @@ type ListClaimedAppRegistrationsWithClientIDRow struct {
 }
 
 // The Organization's claimed app registrations with a client ID, and the
-// Teams that claim them: a Mail connection's app registration can't be
-// claimed, so one of these can't become the Mail connection.
+// Teams that claim them: a connection's app registration can't be claimed, so
+// one of these can't become a connection's.
 func (q *Queries) ListClaimedAppRegistrationsWithClientID(ctx context.Context, arg ListClaimedAppRegistrationsWithClientIDParams) ([]ListClaimedAppRegistrationsWithClientIDRow, error) {
 	rows, err := q.db.Query(ctx, listClaimedAppRegistrationsWithClientID, arg.OrganizationID, arg.ClientID)
 	if err != nil {

@@ -33,15 +33,17 @@ ORDER BY m.binding_id, m.role, m.added_at DESC, m.key_id;
 
 -- name: InsertBinding :one
 -- registered_vault_id is the Registered vault with this vault_uri, or NULL
--- for an unregistered vault, reached with the Entra connection of
--- vault_entra_tenant_id, or, if that's NULL, of the app registration's own
--- Entra tenant.
+-- for an unregistered vault, reached with the Key Vault connection
+-- vault_key_vault_connection_id, the Entra connection of
+-- vault_entra_tenant_id, or, if both are NULL, that of the app
+-- registration's own Entra tenant.
 INSERT INTO rotation_bindings (
-    organization_id, app_registration_id, vault_uri, registered_vault_id, vault_entra_tenant_id, key_vault_secret_name,
+    organization_id, app_registration_id, vault_uri, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, key_vault_secret_name,
     lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days,
     extra_recipients, rotation_requested_at, created_by
 ) VALUES (
-    @organization_id, @app_registration_id, @vault_uri, sqlc.narg(registered_vault_id)::uuid, sqlc.narg(vault_entra_tenant_id)::uuid, @key_vault_secret_name,
+    @organization_id, @app_registration_id, @vault_uri, sqlc.narg(registered_vault_id)::uuid, sqlc.narg(vault_entra_tenant_id)::uuid,
+    sqlc.narg(vault_key_vault_connection_id)::uuid, @key_vault_secret_name,
     sqlc.narg(lifetime_days)::integer, sqlc.narg(rotation_threshold_days)::integer,
     sqlc.narg(heads_up_offset_days)::integer, sqlc.narg(deletion_warning_offset_days)::integer,
     @extra_recipients::text[], CASE WHEN @request_rotation::boolean THEN now() END, @created_by
@@ -50,11 +52,12 @@ RETURNING *;
 
 -- name: UpdateBinding :one
 -- A move, to another vault or Key Vault secret name, requests a rotation.
--- registered_vault_id and vault_entra_tenant_id are as for InsertBinding.
+-- registered_vault_id and the vault's connection are as for InsertBinding.
 UPDATE rotation_bindings SET
     vault_uri = @vault_uri,
     registered_vault_id = sqlc.narg(registered_vault_id)::uuid,
     vault_entra_tenant_id = sqlc.narg(vault_entra_tenant_id)::uuid,
+    vault_key_vault_connection_id = sqlc.narg(vault_key_vault_connection_id)::uuid,
     key_vault_secret_name = @key_vault_secret_name,
     lifetime_days = sqlc.narg(lifetime_days)::integer,
     rotation_threshold_days = sqlc.narg(rotation_threshold_days)::integer,
@@ -158,19 +161,22 @@ SELECT organization_id FROM rotation_bindings WHERE id = @id;
 -- Locks a binding for a rotation, with what the rotation needs to know of
 -- its app registration, Entra tenant and Organization. lease_active is
 -- whether another rotation's lease, younger than lease_secs by the
--- database's clock, is still held. vault_connection_tenant_id is the Entra
--- tenant whose Entra connection its vault is reached with (package
--- vaultcreds).
+-- database's clock, is still held. The connection its vault is reached with
+-- (package vaultcreds) is the Key Vault connection vault_connection_key_vault_id,
+-- or, only if that's NULL, the Entra connection of
+-- vault_connection_entra_tenant_id. A Key Vault connection may be in the same
+-- Entra tenant as an Entra connection, so a tenant alone says neither.
 SELECT b.*,
     (b.rotation_started_at IS NOT NULL
         AND b.rotation_started_at > now() - make_interval(secs => sqlc.arg(lease_secs)::integer))::boolean AS lease_active,
     a.object_id, a.app_id, a.display_name AS app_registration_name, a.entra_tenant_id,
-    a.deleted_in_entra_at, a.is_entra_connection, a.is_mail_connection, a.write_access, a.team_id, a.team_name,
+    a.deleted_in_entra_at, a.is_entra_connection, a.is_mail_connection, a.is_key_vault_connection, a.write_access, a.team_id, a.team_name,
     t.write_mode, t.password_lifetime_status, t.password_lifetime_days, t.display_name AS entra_tenant_name,
     t.client_id, t.client_secret_key_version, t.client_secret_ciphertext,
     o.name AS organization_name, o.slug AS organization_slug,
     c.key_id AS current_key_id, c.end_at AS current_end_at,
-    coalesce(v.entra_tenant_id, b.vault_entra_tenant_id, a.entra_tenant_id)::uuid AS vault_connection_tenant_id
+    coalesce(v.key_vault_connection_id, b.vault_key_vault_connection_id) AS vault_connection_key_vault_id,
+    coalesce(v.entra_tenant_id, b.vault_entra_tenant_id, a.entra_tenant_id)::uuid AS vault_connection_entra_tenant_id
 FROM rotation_bindings b
 JOIN app_registration_view a ON a.id = b.app_registration_id
 JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
@@ -181,13 +187,17 @@ WHERE b.id = sqlc.arg(id)::uuid
 FOR NO KEY UPDATE OF b;
 
 -- name: GetBindingVaultConnection :one
--- The Entra tenant whose Entra connection reaches a binding's vault (package
--- vaultcreds), as it's stored now.
-SELECT t.tenant_id, t.display_name
+-- The connection that reaches a binding's vault (package vaultcreds), as it's
+-- stored now: the Key Vault connection key_vault_connection_id, or, if that's
+-- NULL, the Entra connection of the Entra tenant tenant_id.
+SELECT k.id AS key_vault_connection_id, coalesce(k.tenant_id, t.tenant_id)::uuid AS tenant_id,
+    coalesce(k.display_name, t.display_name)::text AS display_name
 FROM rotation_bindings b
 JOIN app_registrations a ON a.id = b.app_registration_id
 LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
-JOIN entra_tenants t ON t.organization_id = b.organization_id
+LEFT JOIN key_vault_connections k ON k.organization_id = b.organization_id
+    AND k.id = coalesce(v.key_vault_connection_id, b.vault_key_vault_connection_id)
+LEFT JOIN entra_tenants t ON k.id IS NULL AND t.organization_id = b.organization_id
     AND t.tenant_id = coalesce(v.entra_tenant_id, b.vault_entra_tenant_id, a.entra_tenant_id)
 WHERE b.id = @id;
 

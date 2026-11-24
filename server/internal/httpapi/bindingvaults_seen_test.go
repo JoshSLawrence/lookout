@@ -121,7 +121,7 @@ func TestWhoSeesABindingsRegisteredVault(t *testing.T) {
 		}
 	}
 	check("verified", false, false, false)
-	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr}), http.StatusOK)
+	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Connection: entraRef(o.fabr)}), http.StatusOK)
 	check("its connection changed", false, true, false)
 	// Both fail, for the same reason.
 	o.failRotations(b.Id, 1)

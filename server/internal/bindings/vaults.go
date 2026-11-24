@@ -13,6 +13,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/vaultcreds"
 )
 
 // Which vault a Rotation binding may be created on, or moved to
@@ -74,10 +75,9 @@ type resolvedVault struct {
 	uri azure.VaultURI
 	// registered is the Registered vault, or nil for an unregistered one.
 	registered *RegisteredVault
-	// connection is the Entra tenant whose Entra connection the binding
-	// records for an unregistered vault, or nil for the app registration's
-	// own.
-	connection *uuid.UUID
+	// connection is the one the binding records for an unregistered vault, or
+	// nil for the Entra connection of the app registration's own Entra tenant.
+	connection *vaultcreds.Ref
 }
 
 func (v resolvedVault) id() *uuid.UUID {
@@ -93,7 +93,7 @@ func (v resolvedVault) id() *uuid.UUID {
 // same: a Registered vault's never changes, and an unregistered one's is the
 // choice's.
 func (v resolvedVault) same(w resolvedVault) bool {
-	return sameID(v.id(), w.id()) && sameID(v.connection, w.connection)
+	return sameID(v.id(), w.id()) && vaultcreds.SameRef(v.connection, w.connection)
 }
 
 // moves reports whether c moves a binding: to another vault, onto a
@@ -159,9 +159,11 @@ func unregisteredVault(ctx context.Context, q *dbq.Queries, m tenancy.Membership
 		return resolvedVault{}, notAvailable(app)
 	}
 	v := resolvedVault{uri: uri}
-	// The app registration's own Entra tenant is never recorded: nil means it.
-	if set.Connection != nil && set.Connection.EntraTenantID != app.EntraTenantID {
-		v.connection = &set.Connection.EntraTenantID
+	// The Entra connection of the app registration's own Entra tenant is never
+	// recorded: nil means it. A Key Vault connection always is, in that Entra
+	// tenant too.
+	if ref := set.Ref(); ref != nil && *ref != vaultcreds.EntraRef(app.EntraTenantID) {
+		v.connection = ref
 	}
 	return v, nil
 }
