@@ -179,15 +179,13 @@ test("a vault picker's list starts with the vault chosen in view, and the page d
   const list = page
     .getByRole("group", { name: "Many, starting with one further down" })
     .getByRole("radiogroup", { name: "Key Vault" });
-  const within = (name: string) =>
-    list.evaluate((el, label) => {
-      const row = [...el.children].find((c) => c.textContent.startsWith(`${label}kv-`));
-      if (!row) throw new Error(`There's no ${label}`);
-      const view = el.getBoundingClientRect();
-      const box = row.getBoundingClientRect();
-      return box.top >= view.top - 1 && box.bottom <= view.bottom + 1;
-    }, name);
+  const shown = async (name: string) => {
+    const view = await list.boundingBox();
+    const radio = await list.getByRole("radio", { name, exact: true }).boundingBox();
+    if (!view || !radio) throw new Error(`${name} isn't laid out`);
+    return radio.y >= view.y && radio.y + radio.height <= view.y + view.height;
+  };
   await expect(list.getByRole("radio", { name: "Vault 9" })).toBeChecked();
-  expect(await within("Vault 9")).toBe(true);
-  expect(await within("Vault 1")).toBe(false);
+  expect(await shown("Vault 9")).toBe(true);
+  expect(await shown("Vault 1")).toBe(false);
 });
