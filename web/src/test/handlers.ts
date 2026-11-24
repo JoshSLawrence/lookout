@@ -447,6 +447,17 @@ export const handlers = {
     vaults: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vaults", "get", 200>["vaults"],
   ) => json("get", "/api/v1/orgs/{orgSlug}/key-vaults", 200, { vaults }),
 
+  teamKeyVaults: (
+    vaults: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", "get", 200>["vaults"],
+  ) => json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", 200, { vaults }),
+
+  /** Answers 403, which isn't retried. */
+  teamKeyVaultsFails: (message: string) =>
+    json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", 403, {
+      code: "team_member_required",
+      message,
+    }),
+
   registerKeyVault: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vaults", "post", 201>,
     onRequest?: (r: Request, p: Record<string, string>) => void,
@@ -978,9 +989,31 @@ export const handlers = {
       onRequest,
     ),
 
-  createRotationBindingFails: (status: 400 | 409 | 502, code: string, message: string) =>
+  createRotationBindingFails: (status: 400 | 403 | 409 | 502, code: string, message: string) =>
     http.post(
       apiPath("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings"),
+      () => HttpResponse.json({ code, message }, { status }),
+    ),
+
+  saveRotationBinding: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}",
+      "put",
+      200
+    >,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "put",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}",
+      200,
+      body,
+      onRequest,
+    ),
+
+  saveRotationBindingFails: (status: 403 | 409 | 502, code: string, message: string) =>
+    http.put(
+      apiPath("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}"),
       () => HttpResponse.json({ code, message }, { status }),
     ),
 

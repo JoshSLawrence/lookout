@@ -14,8 +14,9 @@ import {
 } from "./helpers";
 
 // Organization admins register, share, test, change and remove vaults, and
-// the Key Vaults pages have no accessibility violations, with dialogs open
-// or not.
+// Team owners bind to those shared with their Team. The Key Vaults pages and
+// the binding dialogs have no accessibility violations, with dialogs open or
+// not.
 
 interface Me {
   csrfToken: string;
@@ -29,33 +30,48 @@ interface AppRegistrations {
   }[];
 }
 
-/**
- * Binds an app registration's client secret to a vault URI, for the Team,
- * through the API: as an unregistered vault, as every binding is today.
- */
-async function bind(page: Page, slug: string, team: string, app: string, vaultUri: string) {
-  const headers = {
+/** What a request that changes something through the API sends. */
+async function csrf(page: Page) {
+  return {
     "X-Lookout-CSRF": ((await (await page.request.get("/api/v1/me")).json()) as Me).csrfToken,
   };
+}
+
+/** Claims an app registration for the Team, through the API, and returns it. */
+async function claim(page: Page, slug: string, team: string, app: string) {
+  const headers = await csrf(page);
   const api = `/api/v1/orgs/${slug}/app-registrations`;
   const list = (await (await page.request.get(api)).json()) as AppRegistrations;
   const found = list.appRegistrations.find((a) => a.displayName === app);
-  const secret = found?.clientSecrets[0];
-  if (!found || !secret) throw new Error(`${app} has no client secret`);
+  if (!found) throw new Error(`There's no ${app}`);
   const claimed = await page.request.post(`${api}/${found.id}/claim`, {
     headers,
     data: { teamId: team.split("/").at(-1) },
   });
   expect(claimed.status()).toBe(200);
-  const bound = await page.request.post(`${api}/${found.id}/bindings`, {
-    headers,
-    data: {
-      clientSecretId: secret.id,
-      vaultUri,
-      keyVaultSecretName: "contoso-payroll",
-      adoptCurrentValue: true,
+  return found;
+}
+
+/**
+ * Binds an app registration's client secret to a vault URI that isn't
+ * registered, for the Team, through the API.
+ */
+async function bind(page: Page, slug: string, team: string, app: string, vaultUri: string) {
+  const found = await claim(page, slug, team, app);
+  const secret = found.clientSecrets[0];
+  if (!secret) throw new Error(`${app} has no client secret`);
+  const bound = await page.request.post(
+    `/api/v1/orgs/${slug}/app-registrations/${found.id}/bindings`,
+    {
+      headers: await csrf(page),
+      data: {
+        clientSecretId: secret.id,
+        vaultUri,
+        keyVaultSecretName: "contoso-payroll",
+        adoptCurrentValue: true,
+      },
     },
-  });
+  );
   expect(bound.status()).toBe(201);
 }
 
@@ -199,3 +215,166 @@ test("only Organization admins see Key Vaults", async ({ page, browser }) => {
   expect(await seriousAxeViolations(mallory)).toEqual([]);
   await mallory.context().close();
 });
+
+interface Vault {
+  id: string;
+  version: number;
+}
+
+/** Registers a vault through the API, as an Organization admin. */
+async function register(
+  page: Page,
+  slug: string,
+  vault: { name: string; vaultUri: string; entraTenantId: string; sharing: object },
+) {
+  const res = await page.request.post(`/api/v1/orgs/${slug}/key-vaults`, {
+    headers: await csrf(page),
+    data: vault,
+  });
+  expect(res.status()).toBe(201);
+  return (await res.json()) as Vault;
+}
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`a Team owner binds to a Registered vault shared with their Team in the ${colorScheme} theme`, async ({
+    page,
+    browser,
+  }) => {
+    test.setTimeout(150_000);
+    await page.emulateMedia({ colorScheme });
+    const org = unique(`E2E Bind Vault ${colorScheme}`);
+    const teamName = `Payments ${org.suffix.slice(-6)}`;
+    const entraTenantId = randomUUID();
+    const host = (prefix: string) =>
+      `${prefix}-${org.suffix}`.slice(0, 24).replace(/-$/, "") + ".vault.azure.net";
+    const appName = "Contoso HR Portal";
+
+    // Mallory is a plain Organization member who owns a Team. Avery, an
+    // Organization admin, claims an app registration for it and shares two
+    // of three vaults with it.
+    await signIn(page, /Avery Operator/);
+    await createOrganization(page, org);
+    const mallory = await inviteMallory(page, browser, org);
+    await mallory.emulateMedia({ colorScheme });
+    const teamPath = await createTeam(mallory, teamName);
+    const teamId = teamPath.split("/").at(-1);
+    await registerFakeContoso(page, {
+      tenantId: entraTenantId,
+      displayName: `Contoso ${org.suffix}`,
+    });
+    const app = await claim(page, org.slug, teamPath, appName);
+    const uri = (prefix: string) => `https://${host(prefix)}/`;
+    const production = await register(page, org.slug, {
+      name: "Payments production",
+      vaultUri: uri("kv-p"),
+      entraTenantId,
+      sharing: { allTeams: false, teamIds: [teamId] },
+    });
+    await register(page, org.slug, {
+      name: "Shared platform",
+      vaultUri: uri("kv-s"),
+      entraTenantId,
+      sharing: { allTeams: true },
+    });
+    await register(page, org.slug, {
+      name: "Executive vault",
+      vaultUri: uri("kv-x"),
+      entraTenantId,
+      sharing: { allTeams: false, teamIds: [] },
+    });
+
+    const appPath = `/o/${org.slug}/app-registrations/${app.id}`;
+    const card = (p: Page) =>
+      p.getByRole("listitem", { name: "Rotation binding contoso-hr-portal-client-secret" });
+
+    await test.step("choose a vault", async () => {
+      await mallory.goto(appPath);
+      await mallory.getByRole("button", { name: "Create a Rotation binding" }).click();
+      const form = mallory.getByRole("form", { name: "Create a Rotation binding" });
+      await expect(form.getByLabel("Client secret", { exact: true })).toBeFocused();
+      const group = form.getByRole("radiogroup", { name: "Key Vault" });
+      await expect(group.getByRole("radio")).toHaveCount(3);
+      await expect(group).toContainText(host("kv-p"));
+      await expect(group).toContainText("All Teams");
+      await expect(form).not.toContainText("Executive vault");
+      await expect(form.getByRole("button", { name: "Create and rotate" })).toBeDisabled();
+      expect(await seriousAxeViolations(mallory)).toEqual([]);
+
+      // A registered vault that isn't shared can't be typed either.
+      await group.getByText("Another vault…").click();
+      await expect(form.getByLabel("Vault URI")).toBeFocused();
+      await form.getByLabel("Vault URI").fill(uri("kv-x").toUpperCase().replace("HTTPS", "https"));
+      await form.getByRole("button", { name: "Create and rotate" }).click();
+      await expect(form.getByRole("alert")).toHaveText(
+        `${teamName} can't bind to this vault. Ask an Organization admin.`,
+      );
+      expect(await seriousAxeViolations(mallory)).toEqual([]);
+
+      // With the keyboard, focus stays on the radios, and Enter saves nothing.
+      await group.getByRole("radio", { name: "Another vault…" }).focus();
+      await mallory.keyboard.press("ArrowUp");
+      await mallory.keyboard.press("ArrowUp");
+      const radio = group.getByRole("radio", { name: "Payments production" });
+      await expect(radio).toBeChecked();
+      await expect(radio).toBeFocused();
+      await mallory.keyboard.press("Enter");
+      await expect(form).toBeVisible();
+      await expect(form.getByLabel("Vault URI")).toBeHidden();
+      expect(await seriousAxeViolations(mallory)).toEqual([]);
+      await form.getByRole("button", { name: "Create and rotate" }).click();
+      await expect(form).toBeHidden();
+    });
+
+    await test.step("it rotates there, and its card names the vault", async () => {
+      await expect(async () => {
+        await mallory.reload();
+        await expect(
+          card(mallory).getByRole("list", {
+            name: "Superseded client secrets of contoso-hr-portal-client-secret",
+          }),
+        ).toContainText("hr-portal", { timeout: 2_000 });
+      }).toPass({ timeout: 60_000 });
+      await expect(card(mallory)).toContainText("Payments production");
+      await expect(card(mallory)).toContainText(uri("kv-p"));
+      await expect(card(mallory).getByRole("link", { name: "Payments production" })).toHaveCount(0);
+      expect(await seriousAxeViolations(mallory)).toEqual([]);
+      // Only Organization admins may open the vault's page.
+      await page.goto(appPath);
+      await card(page).getByRole("link", { name: "Payments production" }).click();
+      await expect(
+        page.getByRole("heading", { name: "Payments production", level: 1 }),
+      ).toBeVisible();
+    });
+
+    await test.step("unshared, it stays, but can't move there", async () => {
+      const unshared = await page.request.patch(
+        `/api/v1/orgs/${org.slug}/key-vaults/${production.id}`,
+        {
+          headers: await csrf(page),
+          data: { version: production.version, sharing: { allTeams: false, teamIds: [] } },
+        },
+      );
+      expect(unshared.status()).toBe(200);
+      const edit = card(mallory).getByRole("button", {
+        name: "Edit contoso-hr-portal-client-secret",
+      });
+      const form = mallory.getByRole("form", { name: "Edit contoso-hr-portal-client-secret" });
+      const kept = form.getByRole("radio", {
+        name: `Payments production no longer shared with ${teamName}`,
+      });
+      await edit.click();
+      await expect(kept).toBeChecked();
+      await expect(kept).toBeFocused();
+      expect(await seriousAxeViolations(mallory)).toEqual([]);
+      await form.getByLabel("Key Vault secret name").fill("renamed");
+      await form.getByRole("button", { name: "Save" }).click();
+      await expect(form.getByRole("alert")).toContainText("can't bind to this vault");
+      await form.getByLabel("Key Vault secret name").fill("contoso-hr-portal-client-secret");
+      await form.getByLabel("Rotation threshold (days)").fill("21");
+      await form.getByRole("button", { name: "Save" }).click();
+      await expect(form).toBeHidden();
+      await expect(card(mallory)).toContainText("Payments production");
+    });
+    await mallory.context().close();
+  });
+}

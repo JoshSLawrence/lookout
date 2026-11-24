@@ -817,6 +817,24 @@ export const registeredVaultQuery = (orgSlug: string, vaultId: string) =>
     retry: retryTransient,
   });
 
+/**
+ * The Registered vaults shared with a Team, without their connections. Its
+ * Team members and Organization admins may load them. It's among the Key
+ * Vaults, so a change to a vault's sharing reloads it.
+ */
+export const teamKeyVaultsQuery = (orgSlug: string, teamId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "key-vaults", "shared-with", teamId],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Key Vaults shared with the Team",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", {
+          params: { path: { orgSlug, teamId } },
+        }),
+      ).vaults,
+    retry: retryTransient,
+  });
+
 export async function registerKeyVault(orgSlug: string, body: RegisterKeyVaultRequest) {
   return unwrap(
     "Registering the vault",
