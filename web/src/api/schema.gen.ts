@@ -1796,8 +1796,10 @@ export interface paths {
          *     member, only those of their own Teams' claim requests and their
          *     own, as `GET /api/v1/orgs/{orgSlug}/claim-requests` lists them.
          *     Of a Rotation binding from while a Team they aren't on claimed it, a
-         *     Team member sees no `registeredVault` or `registeredVaultId`, and no
-         *     rotation's `error`, which may name the vault.
+         *     Team member sees no `registeredVault` or `registeredVaultId`, no
+         *     rotation's `error`, which may name the vault, and no
+         *     `rotationQueued`, which would show a move onto a Registered vault
+         *     at the `vaultUri` it had.
          *
          *     The filters are the Organization audit log's, less the app
          *     registration and its Entra tenant, and combine in the same way. Ask
@@ -4651,7 +4653,7 @@ export interface components {
             /**
              * @description Why the last rotation failed, and what to do. Null once one
              *     succeeds. To those who may not see `registeredVault`, it says
-             *     only that the last rotation failed, whatever the vault.
+             *     only who can see why, whatever the vault.
              */
             lastError: string | null;
             /** Format: date-time */
@@ -4670,8 +4672,9 @@ export interface components {
              *     and Key Vault secret name, with the connection its Registered
              *     vault, if it's on one, has now: the pre-check proves Lookout can
              *     reach and read the vault, but only a write proves it may write.
-             *     To those who may not see `registeredVault`, it doesn't say which
-             *     of those it's waiting for.
+             *     To those who may not see `registeredVault`, it's set only until
+             *     its first rotation, whatever the vault: whether a later one has
+             *     proved it could tell that the binding is on a Registered vault.
              */
             warning: string | null;
             /** Format: date-time */

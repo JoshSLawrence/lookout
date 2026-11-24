@@ -185,8 +185,10 @@ so a Team it isn't shared with can't bind to it that way either.
 **Who sees it.** The members of the Team that claims an app registration, and
 Organization admins, see which Registered vault its Rotation bindings write
 to. Other Organization members see only the vault URI, and not why a rotation
-failed, as that may name the vault. Nor does a Team that claims the app
-registration later see it in the app registration's Activity.
+failed, as that may name the vault: a Subscriber who is neither gets Rotation
+failed without the reason, while the Team's extra addresses get it with. Nor
+does a Team that claims the app registration later see it in the app
+registration's Activity.
 
 **Unsharing it** stops no Rotation binding. A binding that's already there
 keeps rotating, and its other settings can change, but the Team can't create

@@ -1,10 +1,13 @@
 package httpapi_test
 
 import (
+	"fmt"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -74,7 +77,10 @@ func TestWhoSeesABindingsRegisteredVault(t *testing.T) {
 	insiders := []viewer{{"Organization admin", o.avery}, {"Team owner", o.blake}}
 	// Dana is a Team owner, of another Team.
 	outsider := viewer{"Organization member", o.dana}
-	check := func(state string, lastError, warning bool) {
+	// Whether it's warned about depends on the vault's connection only for
+	// insiders: an outsider is warned until its first rotation, whatever the
+	// vault is.
+	check := func(state string, lastError, warning, outsiderWarning bool) {
 		t.Helper()
 		for _, in := range insiders {
 			got, _ := see(in.br, o.hr.Id)
@@ -93,33 +99,37 @@ func TestWhoSeesABindingsRegisteredVault(t *testing.T) {
 			t.Errorf("%s: %s sees %+v at %s", state, outsider.what, got.RegisteredVault, got.VaultUri)
 		}
 		wantNoTells(t, state+": what an "+outsider.what+" sees", body, v)
-		if lastError != (got.LastError != nil) || warning != (got.Warning != nil) {
-			t.Errorf("%s: %s isn't told whether it fails, or is verified: %v, %v", state, outsider.what, got.LastError, got.Warning)
+		if lastError != (got.LastError != nil) || outsiderWarning != (got.Warning != nil) {
+			t.Errorf("%s: %s is told %v, %v", state, outsider.what, got.LastError, got.Warning)
 		}
-		// Nor does a difference from an unregistered one tell.
+		// Nor does a difference tell, from an unregistered one that's rotated
+		// and failed as it has.
 		other, _ := see(outsider.br, o.build.Id)
-		if got.Warning != nil && other.Warning != nil && *got.Warning != *other.Warning {
-			t.Errorf("%s: the warning differs from an unregistered vault's: %q, %q", state, *got.Warning, *other.Warning)
-		}
-		if got.LastError != nil && other.LastError != nil && *got.LastError != *other.LastError {
-			t.Errorf("%s: the error differs from an unregistered vault's: %q, %q", state, *got.LastError, *other.LastError)
+		for what, pair := range map[string][2]*string{
+			"warning": {got.Warning, other.Warning}, "error": {got.LastError, other.LastError},
+		} {
+			if fmt.Sprint(deref(pair[0])) != fmt.Sprint(deref(pair[1])) {
+				t.Errorf("%s: the %s differs from an unregistered vault's: %q, %q", state, what, deref(pair[0]), deref(pair[1]))
+			}
 		}
 	}
-	check("new", false, true)
-	if err := o.rotateNow(b.Id); err != nil {
-		t.Fatal(err)
-	}
-	check("verified", false, false)
-	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr}), http.StatusOK)
-	check("its connection changed", false, true)
-	o.failRotations(b.Id, 1)
-	// The unregistered one fails too, for the same reason.
-	h.keyVault.FailVault(vaultURI(t, otherVault).Name, azure.KeyVaultForbidden)
 	unregistered := o.detail(o.build.Id).Bindings[0]
+	check("new", false, true, true)
+	for _, id := range []uuid.UUID{b.Id, unregistered.Id} {
+		if err := o.rotateNow(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check("verified", false, false, false)
+	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr}), http.StatusOK)
+	check("its connection changed", false, true, false)
+	// Both fail, for the same reason.
+	o.failRotations(b.Id, 1)
+	h.keyVault.FailVault(vaultURI(t, otherVault).Name, azure.KeyVaultForbidden)
 	if o.rotateNow(unregistered.Id) == nil {
 		t.Fatal("the rotation succeeded")
 	}
-	check("failed", true, true)
+	check("failed", true, true, false)
 
 	// A Team member who isn't an owner is one of the Team; someone who was is
 	// not.
@@ -129,7 +139,7 @@ func TestWhoSeesABindingsRegisteredVault(t *testing.T) {
 		t.Errorf("a Team member sees %+v, %v", got.RegisteredVault, got.LastError)
 	}
 	wantStatus(t, h.call(o.blake, http.MethodDelete, teamPath("contoso", o.payments.Id)+"/members/"+o.dana.accountID.String(), nil), http.StatusNoContent)
-	check("a Team member left", true, true)
+	check("a Team member left", true, true, false)
 
 	// Refreshing it answers the same page.
 	h.exec(`UPDATE app_registrations SET refreshed_at = NULL`)
@@ -137,6 +147,58 @@ func TestWhoSeesABindingsRegisteredVault(t *testing.T) {
 	res = h.call(o.dana, http.MethodPost, appPath(o.hr.Id)+"/refresh", nil)
 	wantStatus(t, res, http.StatusOK)
 	wantNoTells(t, "a refresh", string(res.Body), v)
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return "(none)"
+	}
+	return *s
+}
+
+// TestMoveOntoVaultTellsOutsidersNothing covers a rotated binding moved onto
+// a Registered vault at the vault URI it has: it isn't verified there, which
+// only insiders are told. To an outsider it looks as a forced rotation does.
+func TestMoveOntoVaultTellsOutsidersNothing(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	res := o.onHR(o.blake, api.CreateRotationBindingRequest{})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	if err := o.rotateNow(b.Id); err != nil {
+		t.Fatal(err)
+	}
+	// What an outsider sees, less when it last changed.
+	outsider := func() api.RotationBinding {
+		t.Helper()
+		res := h.get(o.dana.Client, appPath(o.hr.Id))
+		wantStatus(t, res, http.StatusOK)
+		got := decode[api.AppRegistrationDetail](t, res).Bindings[0]
+		got.UpdatedAt = time.Time{}
+		return got
+	}
+	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil), http.StatusAccepted)
+	forced := outsider()
+	if !forced.RotationQueued || forced.Warning != nil {
+		t.Fatalf("forced: %+v", forced)
+	}
+	v := o.paymentsVault(selectedTeams(o.payments.Id))
+	wantStatus(t, o.putHR(o.blake, b, api.UpdateRotationBindingRequest{RegisteredVaultId: &v.Id}), http.StatusOK)
+	if w := o.hrBinding().Warning; w == nil {
+		t.Error("insiders aren't told it isn't verified")
+	}
+	if moved := outsider(); !reflect.DeepEqual(moved, forced) {
+		t.Errorf("moved onto the vault, an outsider sees %+v, and forced, %+v", moved, forced)
+	}
+	// Nor is an unregistered one that moved warned of, which a move onto a
+	// Registered vault could otherwise be told from.
+	wantStatus(t, o.putHR(o.blake, b, api.UpdateRotationBindingRequest{VaultUri: new(otherVault)}), http.StatusOK)
+	if w := outsider().Warning; w != nil {
+		t.Errorf("moved to an unregistered vault, an outsider is warned %q", *w)
+	}
+	if o.hrBinding().Warning == nil {
+		t.Error("insiders aren't told it isn't verified")
+	}
 }
 
 // TestLaterTeamDoesNotSeeTheVault covers an app registration's Activity once
@@ -214,6 +276,22 @@ func TestLaterTeamDoesNotSeeTheVault(t *testing.T) {
 	got, body = entries(o.blake, "")
 	if !strings.Contains(body, v.Name) || got[audit.RotationFailed][0]["error"] == nil {
 		t.Error("a member of the former Team isn't told the vault")
+	}
+	// One related to no Team, which nobody is a member of, is told only to
+	// Organization admins.
+	const orphan = "The Registered vault of no Team"
+	if err := audit.Record(t.Context(), dbqOf(h), audit.Entry{
+		Organization: &o.orgID, Actor: audit.System(), Action: audit.RotationFailed,
+		TargetType: audit.TargetRotationBinding, TargetID: b.Id.String(), Details: map[string]any{"error": orphan},
+		Related: audit.ForAppRegistration(o.hr.Id, o.contoso, nil),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for who, br := range map[string]*browser{"Organization admin": o.avery, "member of both Teams": o.blake, "later Team's owner": o.dana} {
+		got, body := entries(br, "")
+		if len(got[audit.RotationFailed]) != 2 || strings.Contains(body, orphan) != (br == o.avery) {
+			t.Errorf("%s: %d failures, the one of no Team told: %v", who, len(got[audit.RotationFailed]), strings.Contains(body, orphan))
+		}
 	}
 	// Its own Team Activity still says everything.
 	res = h.get(o.blake.Client, teamPath("contoso", o.payments.Id)+"/activity?limit=100")

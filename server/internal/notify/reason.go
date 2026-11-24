@@ -70,22 +70,6 @@ type Reason struct {
 	TeamName string
 }
 
-// withheldError is a Rotation failed email's error, for someone it reaches
-// only by their own Subscription. It's the same whatever the error is.
-const withheldError = "Its Team members and Organization admins can see why on the app registration’s page. Ask one of them."
-
-// withhold is an event's data, as render decoded it, without what this
-// reason's recipient may not see. Any Organization member may subscribe to a
-// rotation failing, but only the Team that claims the app registration, the
-// extra addresses it chose and Organization admins may see which Registered
-// vault its binding is on, which the error names.
-func (r Reason) withhold(data any) any {
-	if d, ok := data.(*RotationFailedData); ok && r.Kind == ReasonSubscription {
-		d.Error = withheldError
-	}
-	return data
-}
-
 // explicitReason is why the addresses an event of kind k, with data raw,
 // names (Event.Addresses) receive it. An Organization digest, and a first
 // notice, go to the Organization digest's extra addresses when its data

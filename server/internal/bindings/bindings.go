@@ -220,7 +220,9 @@ type RegisteredVault struct {
 // WithheldError is a binding's last error, for someone who may not see
 // which vault it's on. It's the same whatever the error and the vault are,
 // so it tells nothing of either.
-const WithheldError = "Its last rotation failed. Its Team members and Organization admins can see why."
+//
+// The page says which it is before it: "Last rotation failed: …".
+const WithheldError = "Its Team members and Organization admins can see why."
 
 // VaultVerified reports whether a rotation has written to its vault and
 // Key Vault secret name, with the connection its vault is reached with now:

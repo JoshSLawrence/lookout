@@ -92,7 +92,7 @@ New ADR-0013, "A Rotation binding's vault credential comes from its Registered v
 | Bind to a Registered vault | if shared with the claiming Team | if shared with the claiming Team | no |
 | Bind to an unregistered vault | if the Organization allows | if the Organization allows | no |
 
-On a binding, only the claiming Team's members and Organization admins see which vault it is, or that it's registered. So everyone else also gets one generic last error and unverified warning for every binding, whatever its vault; a Subscriber who is neither gets Rotation failed without its error; and a later Team's view of the app registration's Activity leaves out a former Team's vaults and rotation errors (slice 3).
+On a binding, only the claiming Team's members and Organization admins see which vault it is, or that it's registered. So everyone else also gets one generic last error for every binding, whatever its vault, and the unverified warning only until its first rotation; a recipient of Rotation failed who is neither, nor an extra address the Team's email goes to, gets it without its error, whichever path reaches them; and a later Team's view of the app registration's Activity leaves out a former Team's vaults and rotation errors (slice 3).
 
 Self-service against security: a Team that wants a new vault today needs someone in Azure to grant the Entra connection a role on it anyway (`docs/setup/key-vault.md` step 2), so an admin step in Lookout adds little friction. If Team-requested vaults are wanted later, the shape that fits is a **Request** an admin approves, like a Claim request. Not in v1.
 

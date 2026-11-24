@@ -351,6 +351,43 @@ func isExtraAddress(r Recipient) bool {
 	return false
 }
 
+// mayKnowVault is who, by address, may be told which vault a Rotation
+// binding is on, and so why its rotation failed, which may name its
+// Registered vault (ADR-0013): Organization admins, the members of the Team
+// the event goes to, and the extra addresses that Team chose, of those that
+// resolved found. Anyone else an event reaches, such as by a Subscription,
+// may not.
+//
+// It goes by who they are, not by the path their email takes: an Opt-out, or
+// the order of the paths, can leave a Team member only their own
+// Subscription. So it reads the paths of people with an Account before
+// Opt-outs (resolved), and extra addresses as they're emailed (reached): one
+// that gets nothing of the Team's isn't told by another path either.
+func mayKnowVault(resolved, reached []Recipient) map[string]bool {
+	accounts, keys := map[uuid.UUID]bool{}, map[string]bool{}
+	for _, r := range resolved {
+		switch r.Reason.Kind {
+		case ReasonOrganizationAdmin, ReasonTeamOwner, ReasonTeamMember:
+			keys[addressKey(r.Address)] = true
+			if r.AccountID != nil {
+				accounts[*r.AccountID] = true
+			}
+		}
+	}
+	for _, r := range reached {
+		if r.Reason.Kind == ReasonTeamRecipient || r.Reason.Kind == ReasonTeamAddress {
+			keys[addressKey(r.Address)] = true
+		}
+	}
+	// Whichever of an Account's addresses another path has.
+	for _, r := range resolved {
+		if r.AccountID != nil && accounts[*r.AccountID] {
+			keys[addressKey(r.Address)] = true
+		}
+	}
+	return keys
+}
+
 // Deliverer delivers recorded events.
 type Deliverer struct {
 	// PublicBaseURL is LOOKOUT_PUBLIC_BASE_URL. Every email's footer links
@@ -434,6 +471,7 @@ func (d *Deliverer) deliver(ctx context.Context, eventID uuid.UUID, final bool, 
 	// Opt-outs come out before Dedupe: Dedupe keeps one path for each
 	// person, and dropping that one afterwards would also drop the email
 	// another path, such as their own Subscription, asked for.
+	resolved := all
 	all, err = d.withoutOptOuts(ctx, ev, all)
 	if err != nil {
 		return err
@@ -471,7 +509,7 @@ func (d *Deliverer) deliver(ctx context.Context, eventID uuid.UUID, final bool, 
 		log.WarnContext(ctx, "an earlier attempt was interrupted while sending a notification email; not sending it again", "delivery_id", id)
 	}
 
-	retry, err := d.sendPending(ctx, log, ev, final, creds)
+	retry, err := d.sendPending(ctx, log, ev, mayKnowVault(resolved, all), final, creds)
 	if err != nil {
 		return err
 	}
@@ -490,9 +528,10 @@ func (d *Deliverer) deliver(ctx context.Context, eventID uuid.UUID, final bool, 
 	return nil
 }
 
-// sendPending claims and sends each pending delivery of ev. It reports
+// sendPending claims and sends each pending delivery of ev, telling only
+// those in knowVault why a rotation failed (mayKnowVault). It reports
 // whether any should be retried.
-func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.NotificationEvent, final bool, creds *credentials) (bool, error) {
+func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.NotificationEvent, knowVault map[string]bool, final bool, creds *credentials) (bool, error) {
 	pending, err := d.q.ListPendingDeliveries(ctx, ev.ID)
 	if err != nil {
 		return false, fmt.Errorf("list deliveries of notification event %s: %w", ev.ID, err)
@@ -546,7 +585,7 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 		} else if err != nil {
 			return false, fmt.Errorf("claim a delivery of notification event %s: %w", ev.ID, err)
 		}
-		subject, err := d.send(ctx, creds.conn, connErr, ev, org, dl)
+		subject, err := d.send(ctx, creds.conn, connErr, ev, org, dl, knowVault[dl.RecipientKey])
 		if err == nil {
 			if err := d.q.MarkDeliverySent(record, dbq.MarkDeliverySentParams{ID: dl.ID, Subject: subject}); err != nil {
 				return false, fmt.Errorf("record a sent notification email: %w", err)
@@ -574,10 +613,11 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 // sends it, returning the subject it rendered. Its Message-ID comes from
 // the delivery's ID, and its footer's reason from the delivery's. A Team
 // member's Needs attention email says whether they're a Team owner of the
-// Team, as they are now.
-func (d *Deliverer) send(ctx context.Context, conn mail.Connection, connErr error, ev dbq.NotificationEvent, org dbq.GetOrganizationFooterRow, dl dbq.NotificationDelivery) (string, error) {
+// Team, as they are now. knowsVault is whether they may be told why a
+// rotation failed, as of now too.
+func (d *Deliverer) send(ctx context.Context, conn mail.Connection, connErr error, ev dbq.NotificationEvent, org dbq.GetOrganizationFooterRow, dl dbq.NotificationDelivery, knowsVault bool) (string, error) {
 	reason := deliveryReason(dl)
-	sc := sendContext{BaseURL: d.PublicBaseURL, OrgSlug: org.Slug}
+	sc := sendContext{BaseURL: d.PublicBaseURL, OrgSlug: org.Slug, WithholdError: !knowsVault}
 	if org.NotificationContact != nil {
 		sc.Contact = *org.NotificationContact
 	}

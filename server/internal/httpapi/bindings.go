@@ -196,10 +196,24 @@ const unverifiedWarning = "Lookout hasn't written to this Key Vault secret yet. 
 // Only those who may see which vault it's on are told so.
 const reverifyWarning = "Lookout hasn't written to this Key Vault secret since an Organization admin changed how it reaches the vault. A test proved it can reach the vault and read it, but only a write proves it may write: that's verified at the next rotation."
 
-// withheldWarning is either, for someone who may not see which vault it's
-// on: it's the same for both, as reverifyWarning is only ever a Registered
-// vault's.
-const withheldWarning = "Lookout hasn't proved yet that it may write to this Key Vault secret as it's set up now. That's verified at the next rotation."
+// bindingWarning is a binding's warning, or nil.
+func bindingWarning(b bindings.Binding) *string {
+	w := unverifiedWarning
+	switch {
+	case !b.SeesVault:
+		// Whether it's verified since it moved, or since its connection
+		// changed, can tell that it's on a Registered vault. That it has
+		// never rotated can't.
+		if b.LastRotatedAt != nil {
+			return nil
+		}
+	case b.VaultVerified():
+		return nil
+	case b.VaultVerifiedAt != nil:
+		w = reverifyWarning
+	}
+	return &w
+}
 
 func overridesFromJSON(o *api.BindingOverrides) rotationpolicy.Overrides {
 	if o == nil {
@@ -280,16 +294,7 @@ func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note
 	if v := b.RegisteredVault; v != nil {
 		out.RegisteredVault = &api.BindingRegisteredVault{Id: v.ID, Name: v.Name}
 	}
-	if !b.VaultVerified() {
-		w := unverifiedWarning
-		switch {
-		case !b.SeesVault:
-			w = withheldWarning
-		case b.VaultVerifiedAt != nil:
-			w = reverifyWarning
-		}
-		out.Warning = &w
-	}
+	out.Warning = bindingWarning(b)
 	if b.Effective != nil {
 		out.Effective = &api.EffectiveValues{
 			LifetimeDays: b.Effective.LifetimeDays, RotationThresholdDays: b.Effective.RotationThresholdDays,

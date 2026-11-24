@@ -1,12 +1,15 @@
 package notify_test
 
 import (
+	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
 
@@ -248,5 +251,152 @@ func TestOptOutKeepsOtherPaths(t *testing.T) {
 				t.Errorf("reasons = %v, want %v", got, c.want)
 			}
 		})
+	}
+}
+
+// TestRotationFailedErrorByEntitlement: who a Rotation failed email tells
+// the error, which may name the Registered vault, is who may see it, not the
+// path that reached them. A person gets one email, by their first path, so
+// one who opted out of the Team's email, or whose Team extra address comes
+// after, is reached by their own Subscription and is still told.
+func TestRotationFailedErrorByEntitlement(t *testing.T) {
+	const secret = "The Registered vault Payments production refused Lookout."
+	e := newEnv(t)
+	e.setMailConnection()
+	e.setAllowed(false, "contoso.example")
+	ctx := t.Context()
+	org := e.admin.OrgID
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := e.pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE accounts SET email = 'avery@contoso.example' WHERE id = $1`, e.admin.AccountID)
+	blake := e.account(org, "member", "blake@contoso.example", "")
+	dana := e.account(org, "member", "dana@contoso.example", "")
+	// Frank's email isn't the UPN that the binding lists.
+	frank := e.account(org, "member", "frank@contoso.example", "frank.upn@contoso.example")
+	outsider := e.account(org, "member", "outsider@contoso.example", "")
+	// Members whose address is one of the Team's extra addresses: one that
+	// gets Needs attention, one that doesn't, and one outside the Allowed
+	// domains, which gets nothing of the Team's.
+	listed := e.account(org, "member", "listed@contoso.example", "")
+	digestOnly := e.account(org, "member", "digest-only@contoso.example", "")
+	blocked := e.account(org, "member", "blocked@fabrikam.example", "")
+	payments := e.team(org, blake)
+	e.member(payments, dana)
+	e.member(payments, frank)
+	e.member(payments, e.admin.AccountID)
+	// Another Team's owner, and member, is an outsider.
+	e.member(e.team(org, outsider), listed)
+	e.extraAddress(payments, "LISTED@contoso.example", false, false, true)
+	e.extraAddress(payments, "digest-only@contoso.example", true, true, false)
+	e.extraAddress(payments, "blocked@fabrikam.example", true, true, true)
+	e.extraAddress(payments, "vendor@contoso.example", true, true, true)
+	for _, a := range []uuid.UUID{dana, frank, e.admin.AccountID} {
+		e.optOut(payments, a, notify.Groups...)
+	}
+
+	tenant, app := uuid.New(), uuid.New()
+	exec(`INSERT INTO entra_tenants (tenant_id, organization_id, display_name, client_id, client_secret_key_version, client_secret_ciphertext)
+		VALUES ($1, $2, 'Contoso', gen_random_uuid(), 1, '\x00')`, tenant, org)
+	exec(`INSERT INTO app_registrations (id, organization_id, entra_tenant_id, object_id, app_id, display_name)
+		VALUES ($1, $2, $3, gen_random_uuid(), gen_random_uuid(), 'Payroll API')`, app, org, tenant)
+	exec(`INSERT INTO claims (app_registration_id, organization_id, team_id, method) VALUES ($1, $2, $3, 'organization_admin')`, app, org, payments)
+	for _, a := range []uuid.UUID{dana, frank, outsider, listed, digestOnly, blocked} {
+		exec(`INSERT INTO subscriptions (organization_id, account_id, event_kinds, app_registration_name_pattern)
+			VALUES ($1, $2, ARRAY['rotation_failed'], 'Payroll*')`, org, a)
+	}
+
+	name := e.teamName(payments)
+	id := e.record(notify.Event{
+		Kind: notify.KindRotationFailed, TeamMembersOf: &payments, AppRegistrationID: &app, OrganizationAdmins: true,
+		Addresses: []string{"service-desk@contoso.example", "FRANK.UPN@contoso.example"},
+		Data:      notify.RotationFailedData{OrganizationName: "Contoso", TeamName: name, AppRegistrationName: "Payroll API", Failures: 5, Error: secret},
+	})
+	if err := e.deliverer(notify.Resolvers(e.pool)...).Deliver(ctx, id, false); err != nil {
+		t.Fatal(err)
+	}
+	reasons := e.reasons(id)
+	for address, want := range map[string]struct {
+		reason string
+		told   bool
+	}{
+		"avery@contoso.example":        {"organization_admin", true},
+		"blake@contoso.example":        {"team_member/" + name, true},
+		"dana@contoso.example":         {"subscription", true},
+		"frank@contoso.example":        {"subscription", true},
+		"listed@contoso.example":       {"subscription", true},
+		"vendor@contoso.example":       {"team_address/" + name, true},
+		"service-desk@contoso.example": {"team_recipient/" + name, true},
+		"outsider@contoso.example":     {"subscription", false},
+		"digest-only@contoso.example":  {"subscription", false},
+		"blocked@fabrikam.example":     {"subscription", false},
+	} {
+		if reasons[address] != want.reason {
+			t.Errorf("%s got it for %q, want %q", address, reasons[address], want.reason)
+		}
+		delete(reasons, address)
+		sent := 0
+		for _, m := range e.mailer.Sent() {
+			if !strings.EqualFold(m.Message.To, address) {
+				continue
+			}
+			sent++
+			for what, body := range map[string]string{"text": m.Message.Text, "HTML": m.Message.HTML} {
+				body = strings.Join(strings.Fields(body), " ")
+				if strings.Contains(body, secret) != want.told {
+					t.Errorf("%s's %s tells the error: %v, want %v", address, what, !want.told, want.told)
+				}
+				if strings.Contains(body, "Its Team members and Organization admins can see why") == want.told {
+					t.Errorf("%s's %s says who knows: %v", address, what, want.told)
+				}
+			}
+		}
+		if sent != 1 {
+			t.Errorf("%s got %d emails", address, sent)
+		}
+	}
+	if len(reasons) != 0 {
+		t.Errorf("it also went to %v", reasons)
+	}
+}
+
+// TestRotationFailedErrorIsDecidedAsItSends: an email tried again after its
+// recipient left the Team doesn't tell them the error.
+func TestRotationFailedErrorIsDecidedAsItSends(t *testing.T) {
+	const secret = "The Registered vault Payments production refused Lookout."
+	e := newEnv(t)
+	e.setMailConnection()
+	org := e.admin.OrgID
+	blake := e.account(org, "member", "blake@contoso.example", "")
+	dana := e.account(org, "member", "dana@contoso.example", "")
+	payments := e.team(org, blake)
+	e.member(payments, dana)
+	id := e.record(notify.Event{
+		Kind: notify.KindRotationFailed, TeamMembersOf: &payments,
+		Data: notify.RotationFailedData{OrganizationName: "Contoso", TeamName: e.teamName(payments), AppRegistrationName: "Payroll API", Failures: 5, Error: secret},
+	})
+	e.mailer.Fail = func(mail.Connection, mail.Message) error { return errors.New("Graph answered HTTP 503") }
+	d := e.deliverer(notify.Resolvers(e.pool)...)
+	if err := d.Deliver(t.Context(), id, false); !errors.Is(err, notify.ErrRetry) {
+		t.Fatalf("Deliver: %v", err)
+	}
+	if _, err := e.pool.Exec(t.Context(), `DELETE FROM team_members WHERE account_id = $1`, dana); err != nil {
+		t.Fatal(err)
+	}
+	e.mailer.Fail = nil
+	if err := d.Deliver(t.Context(), id, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range e.mailer.Sent() {
+		told := strings.Contains(strings.Join(strings.Fields(m.Message.Text), " "), secret)
+		if want := strings.HasPrefix(m.Message.To, "blake@"); told != want {
+			t.Errorf("%s is told the error: %v, want %v", m.Message.To, told, want)
+		}
+	}
+	if n := len(e.mailer.Sent()); n != 2 {
+		t.Errorf("%d emails", n)
 	}
 }
