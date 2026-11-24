@@ -439,6 +439,50 @@ export const handlers = {
 
   removeEntraTenant: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
     noContent("delete", "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", onRequest),
+
+  removeEntraTenantFails: (code: string, message: string) =>
+    json("delete", "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", 409, { code, message }),
+
+  registeredVaults: (
+    vaults: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vaults", "get", 200>["vaults"],
+  ) => json("get", "/api/v1/orgs/{orgSlug}/key-vaults", 200, { vaults }),
+
+  registerKeyVault: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vaults", "post", 201>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/key-vaults", 201, body, onRequest),
+
+  registerKeyVaultFails: (code: string, message: string) =>
+    json("post", "/api/v1/orgs/{orgSlug}/key-vaults", 502, { code, message }),
+
+  registeredVault: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", "get", 200>,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", 200, body),
+
+  registeredVaultNotFound: () =>
+    json("get", "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", 404, {
+      code: "not_found",
+      message: "This Organization has no Registered vault with this ID.",
+    }),
+
+  updateRegisteredVault: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", "patch", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) => json("patch", "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", 200, body, onRequest),
+
+  updateRegisteredVaultFails: (status: 409 | 502, code: string, message: string) =>
+    json("patch", "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", status, { code, message }),
+
+  removeRegisteredVault: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
+    noContent("delete", "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", onRequest),
+
+  removeRegisteredVaultFails: (code: string, message: string) =>
+    json("delete", "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", 409, { code, message }),
+
+  testRegisteredVault: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test", "post", 200>,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test", 200, body),
+
   mailConnection: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/mail-connection", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/mail-connection", 200, body),
 

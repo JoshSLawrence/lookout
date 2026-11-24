@@ -20,6 +20,7 @@ import {
   Sun,
   User,
   Users,
+  Vault,
   type LucideIcon,
 } from "lucide-react";
 import { useId, type ReactNode } from "react";
@@ -210,6 +211,9 @@ function AdministrationGroup({ orgSlug }: { orgSlug: string }) {
       </NavItem>
       <NavItem to="/o/$orgSlug/entra-tenants" params={{ orgSlug }} icon={Building2}>
         Entra tenants
+      </NavItem>
+      <NavItem to="/o/$orgSlug/key-vaults" params={{ orgSlug }} icon={Vault}>
+        Key Vaults
       </NavItem>
       <NavItem to="/o/$orgSlug/defaults" params={{ orgSlug }} icon={SlidersHorizontal}>
         Defaults

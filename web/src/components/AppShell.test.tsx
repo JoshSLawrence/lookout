@@ -294,6 +294,7 @@ describe("the sidebar", () => {
       "Notifications",
       "Members",
       "Entra tenants",
+      "Key Vaults",
       "Defaults",
       "Email",
       "Audit log",

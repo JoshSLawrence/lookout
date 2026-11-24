@@ -1,0 +1,549 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import type {
+  EntraTenant,
+  RegisteredVault,
+  RegisteredVaultBinding,
+  RegisteredVaultDetail,
+  Team,
+} from "../../api/client";
+import { contoso, fabrikam, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
+import { renderApp } from "../../test/render";
+import { server } from "../../test/server";
+
+const id = (n: number) => `aaaaaaaa-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+const tenant = (n: number, displayName: string): EntraTenant => ({
+  tenantId: id(n),
+  displayName,
+  usersMaySignIn: false,
+  connection: {
+    clientId: id(n + 1),
+    clientSecretSetAt: "2026-11-10T09:00:00Z",
+    clientSecretUnreadable: null,
+  },
+  writeMode: { mode: "tenant_wide", grantedPermissions: [], checkedAt: null },
+  passwordLifetime: { status: "not_set", maxLifetime: null, days: null },
+  sync: {
+    inProgress: false,
+    lastStartedAt: null,
+    lastFinishedAt: null,
+    lastSucceededAt: null,
+    lastFullSyncAt: null,
+    lastError: null,
+    lastErrorAt: null,
+    lagSeconds: null,
+  },
+  selfRotation: selfRotation(),
+  appRegistrationCount: 3,
+  createdAt: "2026-11-10T09:00:00Z",
+});
+const workforce = tenant(10, "Contoso workforce");
+const b2c = tenant(20, "Contoso B2C");
+
+const team = (n: number, name: string): Team => ({
+  id: id(n),
+  name,
+  memberCount: 1,
+  myRole: null,
+  canManage: true,
+  owners: [],
+  createdAt: "2026-11-10T09:00:00Z",
+  myMembershipRequest: null,
+});
+const payments = team(31, "Payments");
+const platform = team(32, "Platform");
+const identity = team(33, "Identity");
+const storefront = team(34, "Storefront");
+const ref = (t: Team) => ({ id: t.id, name: t.name });
+
+const vault = (overrides: Partial<RegisteredVault> = {}): RegisteredVault => ({
+  id: id(1),
+  name: "Payments production",
+  vaultUri: "https://kv-contoso-pay.vault.azure.net/",
+  connection: {
+    kind: "entra",
+    entraTenantId: workforce.tenantId,
+    displayName: workforce.displayName,
+    clientId: workforce.connection.clientId,
+  },
+  sharing: { allTeams: false, teams: [ref(payments), ref(platform)] },
+  bindingCount: 41,
+  failingBindingCount: 0,
+  unregisteredBindingCount: 0,
+  lastTest: {
+    ok: true,
+    problem: null,
+    message: "Lookout reached the vault and may read it. Only a rotation proves it may write.",
+    testedAt: "2026-11-23T09:12:00Z",
+  },
+  lastWrittenAt: "2026-11-22T02:00:00Z",
+  createdAt: "2026-11-20T09:00:00Z",
+  ...overrides,
+});
+
+const binding = (
+  n: number,
+  name: string,
+  overrides: Partial<RegisteredVaultBinding> = {},
+): RegisteredVaultBinding => ({
+  id: id(100 + n),
+  appRegistrationId: id(200 + n),
+  appRegistrationName: name,
+  entraTenantId: workforce.tenantId,
+  entraTenantName: workforce.displayName,
+  teamId: payments.id,
+  teamName: payments.name,
+  keyVaultSecretName: `${name}-client-secret`,
+  state: "active",
+  registered: true,
+  ...overrides,
+});
+
+const detail = (overrides: Partial<RegisteredVaultDetail> = {}): RegisteredVaultDetail => ({
+  vault: vault(),
+  teamBindings: [
+    { teamId: payments.id, teamName: payments.name, bindings: 38 },
+    { teamId: platform.id, teamName: platform.name, bindings: 3 },
+  ],
+  bindings: [binding(1, "checkout-api"), binding(2, "ledger-sync", { state: "failing" })],
+  bindingsTotal: 41,
+  ...overrides,
+});
+
+/** Signs in to Contoso, as its Organization admin. */
+function asAdmin() {
+  server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(contoso));
+  server.use(handlers.entraTenants({ entraTenants: [workforce, b2c] }));
+  server.use(handlers.teams({ teams: [payments, platform, identity, storefront] }));
+}
+
+/** Collects the bodies a handler was sent. */
+function bodies() {
+  const sent: unknown[] = [];
+  return {
+    sent,
+    record: (request: Request) => {
+      void request
+        .clone()
+        .json()
+        .then((body: unknown) => sent.push(body));
+    },
+  };
+}
+
+describe("Key Vaults", () => {
+  it("lists the Registered vaults, with their connection, Teams and bindings", async () => {
+    asAdmin();
+    server.use(
+      handlers.registeredVaults([
+        vault(),
+        vault({
+          id: id(2),
+          name: "Shared platform",
+          vaultUri: "https://kv-contoso-platform.vault.azure.net/",
+          sharing: { allTeams: true, teams: [] },
+          bindingCount: 1,
+          failingBindingCount: 1,
+        }),
+        vault({
+          id: id(3),
+          name: "Storefront sign-in",
+          vaultUri: "https://kv-contoso-storefront.vault.azure.net/",
+          sharing: {
+            allTeams: false,
+            teams: [ref(identity), ref(payments), ref(platform), ref(storefront)],
+          },
+          bindingCount: 0,
+          unregisteredBindingCount: 2,
+        }),
+      ]),
+    );
+    renderApp("/o/contoso/key-vaults");
+
+    expect(await screen.findByText("3 Registered vaults · 42 Rotation bindings")).toHaveRole(
+      "status",
+    );
+    const rows = within(screen.getByRole("table", { name: "Registered vaults" })).getAllByRole(
+      "row",
+    );
+    const [, first, second, third] = rows as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+    expect(within(first).getByRole("link", { name: "Payments production" })).toHaveAttribute(
+      "href",
+      `/o/contoso/key-vaults/${id(1)}`,
+    );
+    expect(within(first).getByText("kv-contoso-pay.vault.azure.net")).toBeInTheDocument();
+    expect(within(first).getByRole("link", { name: "Contoso workforce" })).toHaveAttribute(
+      "href",
+      "/o/contoso/entra-tenants",
+    );
+    expect(within(first).getByRole("link", { name: "Platform" })).toHaveAttribute(
+      "href",
+      `/o/contoso/teams/${platform.id}`,
+    );
+    expect(
+      within(first).getByRole("link", { name: "41 Rotation bindings on Payments production" }),
+    ).toHaveAttribute("href", `/o/contoso/key-vaults/${id(1)}#bindings`);
+
+    expect(within(second).getByText("All Teams")).toBeInTheDocument();
+    expect(within(second).getByText("1 failing")).toBeInTheDocument();
+
+    // Two Teams, then the rest on request. No bindings is no link.
+    expect(within(third).queryByRole("link", { name: "Storefront" })).not.toBeInTheDocument();
+    expect(within(third).getByText("2 more as an unregistered vault")).toBeInTheDocument();
+    expect(within(third).queryByRole("link", { name: /Rotation binding/ })).not.toBeInTheDocument();
+    await userEvent.click(
+      within(third).getByRole("button", { name: "+2 more: Platform, Storefront" }),
+    );
+    const more = await screen.findByRole("dialog", {
+      name: "More Teams Storefront sign-in is shared with",
+    });
+    expect(within(more).getByRole("link", { name: "Storefront" })).toBeInTheDocument();
+  });
+
+  it("says when there are none", async () => {
+    asAdmin();
+    server.use(handlers.registeredVaults([]));
+    renderApp("/o/contoso/key-vaults");
+    expect(await screen.findByText("No Registered vaults yet")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Register a vault" })).toBeInTheDocument();
+  });
+
+  it("is in the sidebar, and open, for Organization admins only", async () => {
+    server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(fabrikam));
+    renderApp("/o/fabrikam/key-vaults");
+    expect(await screen.findByText(/Only Organization admins can see/)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Key Vaults" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Register a vault" })).not.toBeInTheDocument();
+  });
+
+  it("registers a vault shared with selected Teams", async () => {
+    asAdmin();
+    const { sent, record } = bodies();
+    server.use(handlers.registeredVaults([]), handlers.registerKeyVault(vault(), record));
+    renderApp("/o/contoso/key-vaults");
+    expect(await screen.findByRole("link", { name: "Key Vaults" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Register a vault" }));
+    const form = screen.getByRole("form", { name: "Register a vault" });
+    await userEvent.type(within(form).getByLabelText("Name"), " Payments production ");
+    await userEvent.type(
+      within(form).getByLabelText("Vault URI"),
+      "https://kv-contoso-pay.vault.azure.net/",
+    );
+    await within(form).findByRole("option", { name: "Contoso B2C" });
+    await userEvent.selectOptions(within(form).getByLabelText("Connection"), "Contoso workforce");
+    expect(within(form).getByRole("radio", { name: "Selected Teams" })).toBeChecked();
+    const search = within(form).getByRole("combobox", { name: "Add a Team" });
+    for (const name of ["Payments", "Platform", "Identity"]) {
+      await userEvent.type(search, name);
+      await userEvent.click(await within(form).findByRole("option", { name }));
+    }
+    const chips = within(form).getByRole("list", { name: "Teams this vault is shared with" });
+    await userEvent.click(within(chips).getByRole("button", { name: "Remove Platform" }));
+    await userEvent.click(within(form).getByRole("button", { name: "Test and register" }));
+
+    await waitFor(() => {
+      expect(sent).toEqual([
+        {
+          name: "Payments production",
+          vaultUri: "https://kv-contoso-pay.vault.azure.net/",
+          entraTenantId: workforce.tenantId,
+          sharing: { allTeams: false, teamIds: [payments.id, identity.id] },
+        },
+      ]);
+    });
+    expect(await screen.findByText("Registered Payments production")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+  });
+
+  it("shows why a vault failed its check, and shares it with All Teams", async () => {
+    asAdmin();
+    const { sent, record } = bodies();
+    const message =
+      "Lookout checked the vault before saving, and the check failed. Grant Contoso workforce's Entra connection Key Vault Secrets Officer on this vault.";
+    server.use(
+      handlers.registeredVaults([]),
+      handlers.registerKeyVaultFails("key_vault_forbidden", message),
+    );
+    renderApp("/o/contoso/key-vaults");
+    await userEvent.click(await screen.findByRole("button", { name: "Register a vault" }));
+    const form = screen.getByRole("form", { name: "Register a vault" });
+    await userEvent.type(within(form).getByLabelText("Name"), "Payments");
+    await userEvent.type(within(form).getByLabelText("Vault URI"), "https://kv.vault.azure.net/");
+    await within(form).findByRole("option", { name: "Contoso B2C" });
+    await userEvent.selectOptions(within(form).getByLabelText("Connection"), "Contoso B2C");
+    await userEvent.click(within(form).getByRole("radio", { name: "All Teams" }));
+    expect(within(form).queryByRole("combobox", { name: "Add a Team" })).not.toBeInTheDocument();
+    await userEvent.click(within(form).getByRole("button", { name: "Test and register" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent(message);
+
+    server.use(handlers.registerKeyVault(vault(), record));
+    await userEvent.click(within(form).getByRole("button", { name: "Test and register" }));
+    await waitFor(() => {
+      expect(sent).toEqual([
+        expect.objectContaining({ entraTenantId: b2c.tenantId, sharing: { allTeams: true } }),
+      ]);
+    });
+  });
+
+  it("says what to do with no Entra tenant to reach a vault with", async () => {
+    asAdmin();
+    server.use(handlers.registeredVaults([]), handlers.entraTenants({ entraTenants: [] }));
+    renderApp("/o/contoso/key-vaults");
+    await userEvent.click(await screen.findByRole("button", { name: "Register a vault" }));
+    expect(await screen.findByText("There’s no connection to choose")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Test and register" })).toBeDisabled();
+  });
+});
+
+describe("A Registered vault", () => {
+  const path = `/o/contoso/key-vaults/${id(1)}`;
+
+  it("shows what it is, who it's shared with and its bindings", async () => {
+    asAdmin();
+    server.use(
+      handlers.registeredVault(
+        detail({
+          vault: vault({ sharing: { allTeams: false, teams: [ref(payments)] } }),
+        }),
+      ),
+    );
+    renderApp(path);
+
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Payments production" }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Reachable")).toBeInTheDocument();
+    const main = within(screen.getByRole("main"));
+    expect(main.getByText("https://kv-contoso-pay.vault.azure.net/")).toBeInTheDocument();
+    expect(main.getByText(workforce.connection.clientId)).toBeInTheDocument();
+    expect(main.getByText(/No longer shared with Platform \(3 Rotation bindings\)/)).toBeVisible();
+    expect(main.getByText(/A rotation last wrote here/)).toBeVisible();
+    expect(main.queryByText(/without using it as a Registered vault/)).not.toBeInTheDocument();
+    const table = within(
+      main.getByRole("table", { name: "Rotation bindings on Payments production" }),
+    );
+    expect(table.getByRole("link", { name: "checkout-api" })).toHaveAttribute(
+      "href",
+      `/o/contoso/app-registrations/${id(201)}`,
+    );
+    expect(table.getByText("Failing")).toBeInTheDocument();
+    expect(table.getByText("Showing 2 of 41 · Payments 38 · Platform 3")).toBeInTheDocument();
+    expect(table.queryByText("Unregistered vault")).not.toBeInTheDocument();
+  });
+
+  it("points at the bindings that still reach it as an unregistered vault", async () => {
+    asAdmin();
+    server.use(
+      handlers.registeredVault(
+        detail({
+          vault: vault({ unregisteredBindingCount: 2 }),
+          bindings: [
+            binding(3, "old-job", {
+              registered: false,
+              teamId: identity.id,
+              teamName: identity.name,
+            }),
+            binding(4, "old-sync", {
+              registered: false,
+              teamId: identity.id,
+              teamName: identity.name,
+            }),
+            binding(1, "checkout-api"),
+          ],
+          bindingsTotal: 43,
+        }),
+      ),
+    );
+    renderApp(path);
+    const scrolled = vi.fn();
+    Element.prototype.scrollIntoView = scrolled;
+    expect(
+      await screen.findByText(
+        "2 Rotation bindings write to this vault without using it as a Registered vault",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/They belong to/)).toHaveTextContent(
+      "They belong to Identity (which it isn’t shared with). They keep the connection they have.",
+    );
+    expect(screen.getAllByText("Unregistered vault")).toHaveLength(2);
+    await userEvent.click(screen.getByRole("button", { name: "Review these bindings" }));
+    expect(scrolled).toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: /Rotation bindings/ })).toHaveFocus();
+  });
+
+  it("tests the vault and says what it found", async () => {
+    asAdmin();
+    const message = "Grant Contoso workforce's Entra connection Key Vault Secrets Officer.";
+    server.use(
+      handlers.registeredVault(detail()),
+      handlers.testRegisteredVault({
+        ok: false,
+        problem: "forbidden",
+        message,
+        testedAt: "2026-11-23T10:00:00Z",
+      }),
+    );
+    renderApp(path);
+    await userEvent.click(await screen.findByRole("button", { name: "Test vault" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(`The test failed. ${message}`);
+
+    server.use(
+      handlers.testRegisteredVault({
+        ok: true,
+        problem: null,
+        message: "Lookout reached the vault and may read it.",
+        testedAt: "2026-11-23T10:01:00Z",
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Test vault" }));
+    expect(await screen.findByText(/The test passed/)).toBeInTheDocument();
+  });
+
+  it("says a vault was never tested, or that its last test failed", async () => {
+    asAdmin();
+    server.use(handlers.registeredVault(detail({ vault: vault({ lastTest: null }) })));
+    const { unmount } = renderApp(path);
+    expect(await screen.findByText("Not tested")).toBeInTheDocument();
+    unmount();
+    server.use(
+      handlers.registeredVault(
+        detail({
+          vault: vault({
+            lastTest: {
+              ok: false,
+              problem: "firewall",
+              message: "The vault firewall blocks Lookout.",
+              testedAt: "2026-11-23T10:00:00Z",
+            },
+          }),
+        }),
+      ),
+    );
+    renderApp(path);
+    expect(await screen.findByText("Test failed")).toBeInTheDocument();
+    expect(
+      screen.getByText("The last test failed. The vault firewall blocks Lookout."),
+    ).toBeInTheDocument();
+  });
+
+  it("edits only what changed, and warns before changing the connection", async () => {
+    asAdmin();
+    const { sent, record } = bodies();
+    server.use(
+      handlers.registeredVault(detail()),
+      handlers.updateRegisteredVaultFails(
+        502,
+        "key_vault_wrong_tenant",
+        "This vault is not in the Entra tenant Contoso B2C.",
+      ),
+    );
+    renderApp(path);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const form = screen.getByRole("form", { name: "Edit Payments production" });
+    expect(within(form).queryByLabelText("Vault URI")).not.toBeInTheDocument();
+    expect(within(form).getByRole("button", { name: "Save" })).toBeInTheDocument();
+    await within(form).findByRole("option", { name: "Contoso B2C" });
+    expect(
+      within(form).queryByText("This changes how Lookout reaches the vault"),
+    ).not.toBeInTheDocument();
+    await userEvent.selectOptions(within(form).getByLabelText("Connection"), "Contoso B2C");
+    expect(within(form).getByRole("status")).toHaveTextContent(
+      "It affects 41 Rotation bindings of 2 Teams: Payments 38, Platform 3.",
+    );
+    await userEvent.click(within(form).getByRole("button", { name: "Test and save" }));
+    expect(await within(form).findByRole("alert")).toHaveTextContent(
+      "This vault is not in the Entra tenant Contoso B2C.",
+    );
+
+    server.use(handlers.updateRegisteredVault(vault({ name: "Payments" }), record));
+    await userEvent.selectOptions(within(form).getByLabelText("Connection"), "Contoso workforce");
+    await userEvent.clear(within(form).getByLabelText("Name"));
+    await userEvent.type(within(form).getByLabelText("Name"), "Payments");
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toEqual([{ name: "Payments" }]);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const again = screen.getByRole("form", { name: "Edit Payments production" });
+    await userEvent.click(within(again).getByRole("button", { name: "Remove Platform" }));
+    await userEvent.click(within(again).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent[1]).toEqual({ sharing: { allTeams: false, teamIds: [payments.id] } });
+    });
+  });
+
+  it("can't be removed while bindings are on it", async () => {
+    asAdmin();
+    server.use(handlers.registeredVault(detail()));
+    renderApp(path);
+    Element.prototype.scrollIntoView = vi.fn();
+    await userEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    const dialog = screen.getByRole("dialog", { name: "Payments production is in use" });
+    expect(dialog).toHaveTextContent(
+      "41 Rotation bindings write to it: Payments 38, Platform 3. Delete them, or move them to another vault",
+    );
+    expect(within(dialog).queryByRole("button", { name: "Remove vault" })).not.toBeInTheDocument();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Show its bindings" }));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: /Rotation bindings/ })).toHaveFocus();
+    });
+  });
+
+  it("is removed only once its name is typed", async () => {
+    asAdmin();
+    const removed: (string | null)[] = [];
+    server.use(
+      handlers.registeredVault(
+        detail({
+          vault: vault({ bindingCount: 0, lastWrittenAt: null }),
+          teamBindings: [],
+          bindings: [],
+          bindingsTotal: 0,
+        }),
+      ),
+      handlers.registeredVaults([]),
+      handlers.removeRegisteredVault((request) => {
+        removed.push(new URL(request.url).searchParams.get("confirm"));
+      }),
+    );
+    renderApp(path);
+    expect(await screen.findByText("No Rotation bindings yet")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove Payments production?" });
+    const confirm = within(dialog).getByRole("button", { name: "Remove vault" });
+    await userEvent.type(within(dialog).getByLabelText(/to confirm/), "Payments");
+    expect(confirm).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText(/to confirm/), " production");
+    await userEvent.click(confirm);
+    await waitFor(() => {
+      expect(removed).toEqual(["Payments production"]);
+    });
+    expect(await screen.findByRole("heading", { name: "Key Vaults" })).toBeInTheDocument();
+    expect(await screen.findByText("Removed Payments production")).toBeInTheDocument();
+  });
+
+  it("says when it isn't there, and to whom it isn't shown", async () => {
+    asAdmin();
+    server.use(handlers.registeredVaultNotFound());
+    const { unmount } = renderApp(path);
+    expect(
+      await screen.findByRole("heading", { name: "Registered vault not found" }),
+    ).toBeInTheDocument();
+    unmount();
+    server.use(handlers.getOrganization(fabrikam));
+    renderApp(`/o/fabrikam/key-vaults/${id(1)}`);
+    expect(await screen.findByText(/Only Organization admins can see/)).toBeInTheDocument();
+  });
+});

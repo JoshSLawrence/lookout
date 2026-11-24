@@ -180,6 +180,15 @@ export const bindingStateLabel: Record<RotationBinding["state"], string> = {
   paused: "Paused",
 };
 
+/** The tone of each Rotation binding state's pill. */
+export const bindingStateTone: Record<RotationBinding["state"], "success" | "warning" | "danger"> =
+  {
+    active: "success",
+    failing: "danger",
+    broken: "danger",
+    paused: "warning",
+  };
+
 export const actingRoleLabel: Record<AuditEntry["actingRole"], string> = {
   platform_operator: "Platform operator",
   organization_admin: "Organization admin",
@@ -201,6 +210,7 @@ const auditGroupLabels: Record<string, string> = {
   teams: "Teams",
   membership_requests: "Membership requests",
   connections: "Connections",
+  key_vaults: "Key Vaults",
   settings: "Settings",
   notifications: "Notifications",
   app_registrations: "App registrations",
@@ -243,6 +253,12 @@ const auditActionLabels: Record<string, string> = {
   "entra_tenant.registered": "Entra tenant registered",
   "entra_tenant.updated": "Entra tenant changed",
   "entra_tenant.removed": "Entra tenant removed",
+  "key_vault.registered": "Vault registered",
+  "key_vault.updated": "Registered vault renamed",
+  "key_vault.connection_changed": "Registered vault’s connection changed",
+  "key_vault.shared": "Registered vault shared",
+  "key_vault.unshared": "Registered vault no longer shared",
+  "key_vault.removed": "Registered vault removed",
   "mail_connection.created": "Mail connection set up",
   "mail_connection.updated": "Mail connection changed",
   "connection.self_rotation_changed": "Self-rotation turned on or off",
@@ -381,6 +397,22 @@ function describeExtraAddressSettingsChange(d: Record<string, unknown>): string 
   return `${sentence}, blocking ${String(blocked)} extra ${blocked === 1 ? "address" : "addresses"}`;
 }
 
+/** What an audit entry's details.changes say one field changed from and to. */
+function changeOf(changes: unknown, field: string): { from: string; to: string } {
+  const all = typeof changes === "object" && changes !== null ? changes : {};
+  const change = (all as Record<string, unknown>)[field];
+  const c = typeof change === "object" && change !== null ? change : {};
+  return {
+    from: text(c as Record<string, unknown>, "from"),
+    to: text(c as Record<string, unknown>, "to"),
+  };
+}
+
+/** Who an audit entry says a Registered vault is, or was, shared with. */
+function sharedWith(d: Record<string, unknown>): string {
+  return d.allTeams === true ? "All Teams" : text(d, "team");
+}
+
 /** Describes an audit entry in a sentence, from its action and details. */
 export function describeAuditEntry(e: AuditEntry): string {
   const d = e.details;
@@ -419,6 +451,22 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Changed the Entra tenant ${text(d, "displayName")}${describeEntraChanges(d.changes)}`;
     case "entra_tenant.removed":
       return `Removed the Entra tenant ${text(d, "displayName")}`;
+    case "key_vault.registered":
+      return `Registered the vault ${text(d, "name")} (${text(d, "vaultUri")}), reached with ${text(d, "connection")}’s Entra connection`;
+    case "key_vault.updated": {
+      const name = changeOf(d.changes, "name");
+      return `Renamed the Registered vault ${name.from} to ${name.to}`;
+    }
+    case "key_vault.connection_changed": {
+      const connection = changeOf(d.changes, "connection");
+      return `Changed how Lookout reaches the Registered vault ${text(d, "name")}, from ${connection.from}’s Entra connection to ${connection.to}’s`;
+    }
+    case "key_vault.shared":
+      return `Shared the Registered vault ${text(d, "name")} with ${sharedWith(d)}`;
+    case "key_vault.unshared":
+      return `Stopped sharing the Registered vault ${text(d, "name")} with ${sharedWith(d)}`;
+    case "key_vault.removed":
+      return `Removed the Registered vault ${text(d, "name")} (${text(d, "vaultUri")})`;
     case "team.created":
       return `Created the Team ${text(d, "team")}`;
     case "team.deleted":

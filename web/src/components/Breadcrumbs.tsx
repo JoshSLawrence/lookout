@@ -1,7 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useMatches, useParams } from "@tanstack/react-router";
 
-import { appRegistrationQuery, meQuery, memberQuery, orgQuery, teamQuery } from "../api/queries";
+import {
+  appRegistrationQuery,
+  meQuery,
+  memberQuery,
+  orgQuery,
+  registeredVaultQuery,
+  teamQuery,
+} from "../api/queries";
 import { cx } from "./ui";
 
 /**
@@ -108,4 +115,11 @@ export function MemberCrumb(): string {
   const { orgSlug = "", accountId = "" } = useParams({ strict: false });
   const member = useQuery({ ...memberQuery(orgSlug, accountId), enabled: false });
   return member.data?.member.account.displayName ?? "Member";
+}
+
+/** The Registered vault in the URL. */
+export function RegisteredVaultCrumb(): string {
+  const { orgSlug = "", vaultId = "" } = useParams({ strict: false });
+  const detail = useQuery({ ...registeredVaultQuery(orgSlug, vaultId), enabled: false });
+  return detail.data?.vault.name ?? "Registered vault";
 }

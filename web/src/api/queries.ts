@@ -20,6 +20,7 @@ import {
   type UpdateRotationBindingRequest,
   type MailConnection,
   type RegisterEntraTenantRequest,
+  type RegisterKeyVaultRequest,
   type OrganizationDefaults,
   type OrphanHandling,
   type OrganizationDigestExtraVersion,
@@ -28,6 +29,7 @@ import {
   type SubscriptionRequest,
   type SubscriptionRule,
   type UpdateEntraTenantRequest,
+  type UpdateRegisteredVaultRequest,
   type TeamEmailReceives,
   type TeamRole,
   type Violation,
@@ -783,6 +785,74 @@ export async function testEntraConnection(orgSlug: string, tenantId: string) {
     "Testing the connection",
     await api.POST("/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test", {
       params: { path: { orgSlug, tenantId } },
+    }),
+  );
+}
+
+// --- Key Vaults ---------------------------------------------------------------
+
+/** The Organization's Registered vaults. Only Organization admins may load them. */
+export const registeredVaultsQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "key-vaults"],
+    queryFn: async () =>
+      unwrap(
+        "Loading Key Vaults",
+        await api.GET("/api/v1/orgs/{orgSlug}/key-vaults", { params: { path: { orgSlug } } }),
+      ).vaults,
+    retry: retryTransient,
+  });
+
+/** A Registered vault, with the Rotation bindings that write to its vault URI. */
+export const registeredVaultQuery = (orgSlug: string, vaultId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "key-vaults", vaultId],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Registered vault",
+        await api.GET("/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", {
+          params: { path: { orgSlug, vaultId } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+export async function registerKeyVault(orgSlug: string, body: RegisterKeyVaultRequest) {
+  return unwrap(
+    "Registering the vault",
+    await api.POST("/api/v1/orgs/{orgSlug}/key-vaults", { params: { path: { orgSlug } }, body }),
+  );
+}
+
+export async function updateRegisteredVault(
+  orgSlug: string,
+  vaultId: string,
+  body: UpdateRegisteredVaultRequest,
+) {
+  return unwrap(
+    "Saving the Registered vault",
+    await api.PATCH("/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", {
+      params: { path: { orgSlug, vaultId } },
+      body,
+    }),
+  );
+}
+
+/** Removes a Registered vault. confirm is its name, as typed. */
+export async function removeRegisteredVault(orgSlug: string, vaultId: string, confirm: string) {
+  check(
+    "Removing the Registered vault",
+    await api.DELETE("/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", {
+      params: { path: { orgSlug, vaultId }, query: { confirm } },
+    }),
+  );
+}
+
+export async function testRegisteredVault(orgSlug: string, vaultId: string) {
+  return unwrap(
+    "Testing the vault",
+    await api.POST("/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test", {
+      params: { path: { orgSlug, vaultId } },
     }),
   );
 }
