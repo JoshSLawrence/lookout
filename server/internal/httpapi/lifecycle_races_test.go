@@ -22,6 +22,7 @@ import (
 // fires it: the scheduler waits for the binding's lock, sees the client
 // secret is no longer current, and fires nothing.
 func TestLifecycleHeadsUpNeverLandsAfterRotated(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -135,6 +136,7 @@ func (h *harness) migrate(step func(*goose.Provider) error) {
 // every offset and expiry that has passed, so the first run fires nothing,
 // though without that record it would fire a backlog.
 func TestLifecycleUpgradeFiresNothingRetroactively(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	// A binding whose current client secret will be in its Heads-up
@@ -179,6 +181,7 @@ func TestLifecycleUpgradeFiresNothingRetroactively(t *testing.T) {
 // being an Entra connection's: its client secrets count as first seen
 // then, so offsets and expiries that passed while it was one fire nothing.
 func TestLifecycleReleasedConnectionApp(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	// The connection's app registration has a client secret that expired a

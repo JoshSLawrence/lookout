@@ -29,6 +29,7 @@ func (h *harness) membership(slug string, b *browser) tenancy.Membership {
 
 // RefreshAppOwners reaches only the Organization's own app registrations.
 func TestRefreshAppOwnersStaysInTheOrganization(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -92,6 +93,7 @@ func TestSyncTimeoutIsRecorded(t *testing.T) {
 // Connection client secrets sealed with an old master key are resealed
 // with the current one, so the old one can be retired.
 func TestResealSecretsRetiresOldMasterKeys(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")

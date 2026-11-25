@@ -47,6 +47,7 @@ func sameDefaults(a, b api.OrganizationDefaults) bool {
 }
 
 func TestOrganizationDefaults(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	org := h.createOrg(avery, "Contoso", "contoso")
@@ -122,6 +123,7 @@ func TestOrganizationDefaults(t *testing.T) {
 }
 
 func TestOrganizationDefaultsValidation(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true})
 	avery := h.signedIn("operator")
 	org := h.createOrg(avery, "Contoso", "contoso")
@@ -190,6 +192,7 @@ func TestOrganizationDefaultsValidation(t *testing.T) {
 // for a Locked Lifetime that allows every Lifetime, and that only
 // Organization admins can unlock it.
 func TestLockedDefaultsCantBeOverridden(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -239,6 +242,7 @@ func TestLockedDefaultsCantBeOverridden(t *testing.T) {
 // TestSyncInterval covers the sync interval: its bounds, who can change
 // it, its audit entry, and that the worker's schedule follows it.
 func TestSyncInterval(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true})
 	avery := h.signedIn("operator")
 	org := h.createOrg(avery, "Contoso", "contoso")
@@ -353,6 +357,7 @@ func (h *harness) syncIntervalChanges(orgID uuid.UUID) [][2]int {
 // tenant, and against no other Organization's; and that a saved Lifetime
 // a policy has since tightened below blocks no other change.
 func TestOrganizationDefaultsMeetEntraTenantPolicies(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	org := h.createOrg(avery, "Contoso", "contoso")

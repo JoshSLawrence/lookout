@@ -19,6 +19,7 @@ import (
 // B's new client secret is pending, shown as managed, and adopting it is
 // refused, since B's failed Key Vault write then removes it from Entra.
 func TestRepairRefusesAPendingClientSecret(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	a := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
@@ -73,6 +74,7 @@ func TestRepairRefusesAPendingClientSecret(t *testing.T) {
 // client secret is in Entra after all: the next sync clears it, audited;
 // and a mirror that lost a client secret Graph still has never breaks one.
 func TestFalseBrokenClearsItself(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
@@ -110,6 +112,7 @@ func TestFalseBrokenClearsItself(t *testing.T) {
 // cleanup deletes a client secret from Entra: the deletion is still
 // audited, against the app registration, and dropped from the mirror.
 func TestCleanupOfADeletedBindingIsAudited(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})

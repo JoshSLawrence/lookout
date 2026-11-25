@@ -29,6 +29,7 @@ import (
 // activity_test.go covers, and package optout each of TeamEmailRoutes, as
 // teamemail_test.go covers.)
 func TestMembersUseOnlyMemberRoutes(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")

@@ -123,6 +123,7 @@ func newTeamOrg(t *testing.T) *teamOrg {
 }
 
 func TestAnyMemberCreatesATeamAndOwnsIt(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := o.h
 
@@ -170,6 +171,7 @@ func TestAnyMemberCreatesATeamAndOwnsIt(t *testing.T) {
 // TestMyTeams lists the signed-in Account's Teams across its Organizations,
 // for the Account page, and only its own.
 func TestMyTeams(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := o.h
 	payments := h.createTeam(o.blake, "contoso", "Payments")
@@ -198,6 +200,7 @@ func TestMyTeams(t *testing.T) {
 // TestListTeamsFilters filters the Teams list by name and by the
 // signed-in Account's own Teams, and bounds it, counting every match.
 func TestListTeamsFilters(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := o.h
 	h.createTeam(o.blake, "contoso", "Payments")
@@ -271,6 +274,7 @@ func TestListTeamsFilters(t *testing.T) {
 // and by ID, each saying whether the Account can manage it. Pickers rely on
 // these rather than on one list of every Team.
 func TestTeamsPastTheListLimit(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := o.h
 	// 600 Teams that Avery, the Organization admin, owns, written straight
@@ -343,6 +347,7 @@ func TestTeamsPastTheListLimit(t *testing.T) {
 // TestListTeamsValidation refuses filters out of bounds, with the spec's
 // error shape.
 func TestListTeamsValidation(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})
 	b := h.signedIn("member")
@@ -356,6 +361,7 @@ func TestListTeamsValidation(t *testing.T) {
 }
 
 func TestTeamNames(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})
 	b := h.signedIn("operator")
@@ -369,6 +375,7 @@ func TestTeamNames(t *testing.T) {
 }
 
 func TestTeamOwnersManageMembership(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := o.h
 	team := h.createTeam(o.blake, "contoso", "Payments").Id
@@ -430,6 +437,7 @@ func TestTeamOwnersManageMembership(t *testing.T) {
 }
 
 func TestLeavingATeam(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := o.h
 	team := h.createTeam(o.blake, "contoso", "Payments").Id
@@ -451,6 +459,7 @@ func TestLeavingATeam(t *testing.T) {
 // The last-owner rule: demoting, removing or leaving as the last Team owner
 // is refused, unless a replacement is named in the same action.
 func TestLastTeamOwner(t *testing.T) {
+	parallel(t)
 	for _, tc := range []struct {
 		name string
 		do   func(o *teamOrg, team uuid.UUID, replacement *uuid.UUID) *response
@@ -499,6 +508,7 @@ func TestLastTeamOwner(t *testing.T) {
 
 // A replacement who isn't on the Team joins it as a Team owner.
 func TestReplacementJoinsTheTeam(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := o.h
 	team := h.createTeam(o.blake, "contoso", "Payments").Id
@@ -511,6 +521,7 @@ func TestReplacementJoinsTheTeam(t *testing.T) {
 }
 
 func TestRemovingAMemberFromTheOrganizationReplacesTheirTeamOwnership(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := o.h
 	solo := h.createTeam(o.blake, "contoso", "Payments").Id
@@ -571,6 +582,7 @@ func TestRemovingAMemberFromTheOrganizationReplacesTheirTeamOwnership(t *testing
 
 // The replacementOwner values are parsed in full before anything changes.
 func TestRemoveMemberRejectsBadReplacements(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	team := o.h.createTeam(o.blake, "contoso", "Payments").Id
 	// These break the spec, so send them through a harness that allows it,
@@ -604,6 +616,7 @@ func TestRemoveMemberRejectsBadReplacements(t *testing.T) {
 // Removing a member is all or nothing: when the second replacement fails,
 // the first, already made inside the transaction, is undone too.
 func TestRemoveMemberIsAtomic(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := o.h
 	alpha := h.createTeam(o.blake, "contoso", "Alpha").Id
@@ -628,6 +641,7 @@ func TestRemoveMemberIsAtomic(t *testing.T) {
 }
 
 func TestDeleteTeam(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := o.h
 	team := h.createTeam(o.blake, "contoso", "Payments")
@@ -652,6 +666,7 @@ func TestDeleteTeam(t *testing.T) {
 }
 
 func TestTransferTeamOwnership(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := o.h
 	// Blake owns Payments, where Dana is a Team member; Billing, where Dana
@@ -730,6 +745,7 @@ func TestTransferTeamOwnership(t *testing.T) {
 }
 
 func TestTransferTeamOwnershipRemovingTheSource(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := o.h
 	payments := h.createTeam(o.blake, "contoso", "Payments").Id
@@ -750,6 +766,7 @@ func TestTransferTeamOwnershipRemovingTheSource(t *testing.T) {
 // A transfer is bound to its preview: if the Teams it would change differ,
 // it changes nothing.
 func TestTransferTeamOwnershipRefusesAChangedPlan(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := o.h
 	payments := h.createTeam(o.blake, "contoso", "Payments").Id
@@ -816,6 +833,7 @@ func teamManagementAttacks(teamID, victim, self, extraAddress uuid.UUID, name st
 // Within one Organization, being a Team owner of one Team, or a Team member
 // of another, gives no way to manage a Team you don't own.
 func TestTeamIsolationWithinAnOrganization(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := o.h
 	mallory := h.join(o.avery, "contoso", "spoofer")
@@ -907,6 +925,7 @@ var teamRoutesOpenToEveryMember = map[string]string{
 // TestTeamIsolationWithinAnOrganization or listed in
 // teamRoutesOpenToEveryMember.
 func TestTeamIsolationCoversEveryTeamChange(t *testing.T) {
+	t.Parallel()
 	spec, err := apitest.Spec()
 	if err != nil {
 		t.Fatal(err)

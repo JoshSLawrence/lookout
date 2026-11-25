@@ -97,6 +97,7 @@ func (h *harness) at(d time.Duration) {
 // client secret, one a rotation has created and not recorded (pending),
 // and unmanaged ones are never touched, even when they've expired too.
 func TestCleanupTouchesOnlySupersededExpiredClientSecrets(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
@@ -198,6 +199,7 @@ func lastMail(h *harness, subject string) string {
 // from Entra, which counts as deleted; and Graph failing, which leaves it
 // tracked with why, retried by the scheduler hourly or when forced.
 func TestCleanupRespectsLeasesAndFailures(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	b := o.rotatedBinding(o.build, "ci", api.CreateRotationBindingRequest{})
@@ -301,6 +303,7 @@ func TestCleanupRespectsLeasesAndFailures(t *testing.T) {
 // they may, and the typed confirmation: only a superseded one, never the
 // current or a pending one, and only with the app registration's name.
 func TestForcedCleanup(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
@@ -392,6 +395,7 @@ func (o *bindingsOrg) breakBinding(app api.AppRegistration, b api.RotationBindin
 // up on schedule and its recipients hear; and a Team owner repairs it by
 // adopting another client secret, or by rotating now.
 func TestBrokenBinding(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
@@ -517,6 +521,7 @@ func TestBrokenBinding(t *testing.T) {
 // bindings resume; and 30 days after its deletion it's dropped, with its
 // bindings and everything they tracked.
 func TestDeletedInEntraPausesBindings(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h

@@ -327,6 +327,7 @@ func wantRefused(t *testing.T, res *response) {
 // flow must make Graph writes, or, for the refused ones and those whose
 // binding went away, none at all.
 func TestEveryGraphWriteIsOnAClaimedAppRegistration(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	h.writes.judge = h.graphWriteScope
@@ -506,6 +507,7 @@ func TestEveryGraphWriteIsOnAClaimedAppRegistration(t *testing.T) {
 // everything: writes made past Lookout's services, straight through the
 // recorder, to app registrations outside the write scope, are each caught.
 func TestWriteScopeJudgeCatchesStrayWrites(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	h.writes.judge = h.graphWriteScope
@@ -589,6 +591,7 @@ func TestWriteScopeJudgeCatchesStrayWrites(t *testing.T) {
 // suffix is taken out of the config: its next rotation calls neither Graph
 // nor that vault.
 func TestRotationRechecksTheVaultAllowList(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -622,6 +625,7 @@ func TestRotationRechecksTheVaultAllowList(t *testing.T) {
 // created or moved (409 key_vault_secret_in_use), so the property is that
 // every write checks it, not only the first.
 func TestRotationRechecksKeyVaultTagsBeforeWriting(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	vault := vaultURI(t, testVault)
@@ -661,6 +665,7 @@ func (o *bindingsOrg) lookalike(objectID uuid.UUID, keyVaultSecretName string) a
 // Lookout didn't create: ordinary rotations and cleanups, scheduled or
 // forced, never touch them, even once they've expired.
 func TestRotationAndCleanupSpareLookalikes(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -707,6 +712,7 @@ func TestRotationAndCleanupSpareLookalikes(t *testing.T) {
 // matches the attempt's own display name, which names that one attempt
 // (orphans.DisplayName), never a name and an expiry alone.
 func TestOrphanHandlingSparesLookalikes(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -771,6 +777,7 @@ func TestOrphanHandlingSparesLookalikes(t *testing.T) {
 // never be tracked, and so never deleted: an interrupted rotation recovers
 // only what its own recorded attempt created.
 func TestInterruptedRotationSparesLookalikes(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -812,6 +819,7 @@ func TestInterruptedRotationSparesLookalikes(t *testing.T) {
 // registration was claimed by another Team, or deleted in Entra, or after
 // the requesting Team was deleted, claims nothing.
 func TestClaimRulesGateEveryWrite(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	h.writes.judge = h.graphWriteScope

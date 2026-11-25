@@ -32,6 +32,7 @@ func newServer(t *testing.T, projectLinks bool) *httptest.Server {
 // version is running: that would help someone looking for deployments of a
 // vulnerable release. Signed-in Accounts get it from GET /api/v1/me.
 func TestGetMetaLeavesOutTheVersion(t *testing.T) {
+	t.Parallel()
 	for _, projectLinks := range []bool{true, false} {
 		t.Run(fmt.Sprintf("projectLinks=%t", projectLinks), func(t *testing.T) {
 			srv := newServer(t, projectLinks)
@@ -80,6 +81,7 @@ func TestGetMetaLeavesOutTheVersion(t *testing.T) {
 // Methods the spec doesn't list get 405, before CSRF protection can answer
 // 403. The request isn't in the spec, so it bypasses apitest.
 func TestUnknownMethodsAreNotAllowed(t *testing.T) {
+	t.Parallel()
 	h := httpapi.NewHandler(&httpapi.Server{Version: "1.2.3", Log: slog.New(slog.DiscardHandler)})
 	for _, method := range []string{http.MethodTrace, http.MethodPost, http.MethodDelete} {
 		rec := httptest.NewRecorder()
