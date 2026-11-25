@@ -366,10 +366,13 @@ Entra.
 
 The **master list** shows every app registration in the Organization's Entra
 tenants to every Organization member, filtered, sorted and paged in Postgres,
-with the filters in the URL so a filtered list can be shared. Each app
-registration has a page with its Entra owners, client secrets, certificates
-and Notes, and any member can refresh it from Entra, once every 10 seconds.
-App registrations deleted in Entra are flagged, and dropped 30 days later.
+with the filters in the URL so a filtered list can be shared. Under its name
+it says how many Rotation bindings an app registration has, how many are
+rotating now and how many need attention, as any member can see on its page.
+Each app registration has a page with its Entra owners, client secrets,
+certificates and Notes, and any member can refresh it from Entra, once every 10
+seconds. App registrations deleted in Entra are flagged, and dropped 30 days
+later.
 
 ### Rotation bindings
 

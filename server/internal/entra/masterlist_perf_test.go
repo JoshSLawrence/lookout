@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/perftest"
@@ -23,8 +24,8 @@ const (
 	perfAppRegistrations = 5000
 	perfClientSecrets    = 20000
 	// perfBudget is how long one master list request may take: its count
-	// and page queries, and reading the page's client secrets and
-	// certificates.
+	// and page queries, reading the page's client secrets and
+	// certificates, and counting its Rotation bindings.
 	perfBudget = 200 * time.Millisecond
 )
 
@@ -169,6 +170,25 @@ func TestMasterListPerformance(t *testing.T) {
 	t.Logf("seeded %d app registrations with %d client secrets, and three times as many in another Organization", apps, secrets)
 
 	svc := entra.New(pool, nil, nil, slog.New(slog.DiscardHandler))
+	bindingsSvc := bindings.New(pool, nil, nil, nil, nil, nil)
+	// list is one master list request: its page and the Rotation bindings of
+	// each app registration on it.
+	list := func(o entra.ListOptions) (entra.AppRegistrationPage, map[uuid.UUID]bindings.Counts) {
+		t.Helper()
+		page, err := svc.AppRegistrations(ctx, m, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids := make([]uuid.UUID, len(page.Items))
+		for i, a := range page.Items {
+			ids[i] = a.ID
+		}
+		counts, err := bindingsSvc.Counts(ctx, m, ids)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page, counts
+	}
 	yes, no := true, false
 	days, five, zero := 30, 5, 0
 	var team uuid.UUID
@@ -228,10 +248,7 @@ func TestMasterListPerformance(t *testing.T) {
 			tc.o.Size = entra.DefaultPageSize
 			var page entra.AppRegistrationPage
 			elapsed := bestOf(3, func() {
-				var err error
-				if page, err = svc.AppRegistrations(ctx, m, tc.o); err != nil {
-					t.Fatal(err)
-				}
+				page, _ = list(tc.o)
 			})
 			t.Logf("%d of %d in %s", len(page.Items), page.Total, elapsed)
 			if populated[tc.name] && page.Total == 0 {
@@ -242,11 +259,7 @@ func TestMasterListPerformance(t *testing.T) {
 			if page.Next != "" {
 				next := tc.o
 				next.After = page.Next
-				elapsed := bestOf(3, func() {
-					if _, err := svc.AppRegistrations(ctx, m, next); err != nil {
-						t.Fatal(err)
-					}
-				})
+				elapsed := bestOf(3, func() { list(next) })
 				perftest.CheckBudget(t, "the second page", elapsed, perfBudget)
 			}
 
@@ -263,6 +276,25 @@ func TestMasterListPerformance(t *testing.T) {
 			}
 		})
 	}
+
+	// The largest page there is, of app registrations that each have a
+	// Rotation binding, is as quick.
+	t.Run("the largest page, all with Rotation bindings", func(t *testing.T) {
+		var page entra.AppRegistrationPage
+		var counts map[uuid.UUID]bindings.Counts
+		elapsed := bestOf(3, func() {
+			page, counts = list(entra.ListOptions{Filter: entra.Filter{Claimed: &yes}, Size: entra.MaxPageSize})
+		})
+		attention := 0
+		for _, c := range counts {
+			attention += c.NeedingAttention
+		}
+		t.Logf("%d of %d, %d with Rotation bindings and %d needing attention, in %s", len(page.Items), page.Total, len(counts), attention, elapsed)
+		if len(page.Items) != entra.MaxPageSize || len(counts) != entra.MaxPageSize || attention == 0 {
+			t.Error("it isn't a full page with Rotation bindings, some needing attention, so this times too little")
+		}
+		perftest.CheckBudget(t, "the page", elapsed, perfBudget)
+	})
 
 	// The Overview's summary, which counts every client secret, of the
 	// Organization and of its Team, answers within the same budget, with a

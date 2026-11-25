@@ -1,7 +1,9 @@
+import { Link } from "@tanstack/react-router";
 import { Popover } from "radix-ui";
 import type { ReactNode } from "react";
 
 import type { AppRegistration, ClientSecret } from "../api/client";
+import { needAttention } from "../bindings";
 import {
   clientSecretBadge,
   connectionKind,
@@ -9,12 +11,13 @@ import {
   describeExpiry,
   expiryTone,
   isConnection,
+  plural,
   selfRotationShortLabel,
   selfRotationStatusLabel,
   selfRotationTone,
 } from "../labels";
 import { SelfRotationBadge, SelfRotationSummary } from "./SelfRotation";
-import { Cell, Pill, Table, cx, moreStyles, type PillTone } from "./ui";
+import { Cell, Pill, Table, cx, dataLinkStyles, moreStyles, type PillTone } from "./ui";
 import { controlMotion } from "./ui/styles";
 
 /** When something expires, as a pill whose tone says how soon. */
@@ -156,6 +159,60 @@ export function RowPills({ app }: { app: AppRegistration }) {
         </PopoverButton>
       )}
     </>
+  );
+}
+
+/**
+ * How many Rotation bindings an app registration has, as a line under its
+ * name in a list: "6 Rotation bindings · 1 rotating", linking to them, or
+ * "No Rotation bindings" if a Team claims it. Nothing for one that's
+ * unclaimed and has none.
+ */
+export function BindingsHint({ orgSlug, app }: { orgSlug: string; app: AppRegistration }) {
+  const { total, needingAttention, rotating } = app.rotationBindings;
+  if (total === 0 && !app.teamId) return null;
+  const count = plural(total, "Rotation binding");
+  // The one link to them in the row, whose name says it all out of context.
+  const attention = needingAttention > 0 ? `, ${needAttention(needingAttention)}` : "";
+  return (
+    <span className="min-w-0 text-xs whitespace-normal text-fg-3">
+      {total === 0 ? (
+        "No Rotation bindings"
+      ) : (
+        // The count may wrap, on the narrowest phones; its "·" stays with it.
+        <span>
+          <Link
+            to="/o/$orgSlug/app-registrations/$appRegistrationId"
+            params={{ orgSlug, appRegistrationId: app.id }}
+            aria-label={`${count} of ${app.displayName}${attention}`}
+            className={dataLinkStyles}
+          >
+            {count}
+          </Link>
+          {rotating > 0 && "\u00a0·"}
+        </span>
+      )}
+      {rotating > 0 && (
+        <>
+          {" "}
+          <span className="whitespace-nowrap">{rotating} rotating</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+/**
+ * How many of an app registration's Rotation bindings need attention, as the
+ * Pill of its page's header. Nothing if none does. BindingsHint links to them.
+ */
+export function BindingsAttention({ app }: { app: AppRegistration }) {
+  const { needingAttention } = app.rotationBindings;
+  if (needingAttention === 0) return null;
+  return (
+    <Pill tone="danger" dot className="shrink-0">
+      {needAttention(needingAttention)}
+    </Pill>
   );
 }
 

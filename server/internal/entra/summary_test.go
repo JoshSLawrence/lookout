@@ -121,6 +121,7 @@ func (c *summaryCheck) compare(t *testing.T, what string, org uuid.UUID, team *u
 	t.Helper()
 	got, err := dbq.New(c.pool).GetAppRegistrationSummary(t.Context(), dbq.GetAppRegistrationSummaryParams{
 		OrganizationID: org, TeamID: team, Now: c.now, Until: c.until, BuiltinThresholdDays: 30,
+		AttentionStates: entra.AttentionBindingStates(),
 	})
 	if err != nil {
 		t.Fatal(err)

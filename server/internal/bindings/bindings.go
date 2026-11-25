@@ -66,6 +66,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -325,6 +326,49 @@ func (s *Service) ForApp(ctx context.Context, m tenancy.Membership, appRegistrat
 		return err
 	})
 	return out, err
+}
+
+// Counts are how many Rotation bindings an app registration has.
+type Counts struct {
+	Total int
+	// NeedingAttention is how many are in a state that needs attention
+	// (entra.AttentionBindingStates).
+	NeedingAttention int
+	// Rotating is how many have a rotation in progress.
+	Rotating int
+}
+
+// CountsOf counts bindings.
+func CountsOf(bindings []Binding) Counts {
+	out := Counts{Total: len(bindings)}
+	for _, b := range bindings {
+		if slices.Contains(entra.AttentionBindingStates(), b.State) {
+			out.NeedingAttention++
+		}
+		if b.Rotation != nil {
+			out.Rotating++
+		}
+	}
+	return out
+}
+
+// Counts counts the Rotation bindings of some of the Organization's app
+// registrations, by app registration, as CountsOf counts what ForApp
+// returns of each. One with none, or another Organization's, is left out.
+// Any member may read them, as they may the bindings.
+func (s *Service) Counts(ctx context.Context, m tenancy.Membership, appRegistrationIDs []uuid.UUID) (map[uuid.UUID]Counts, error) {
+	rows, err := s.q.CountBindingsOf(ctx, dbq.CountBindingsOfParams{
+		OrganizationID: m.OrgID, AppRegistrationIds: appRegistrationIDs,
+		AttentionStates: entra.AttentionBindingStates(), LeaseSecs: LeaseSecs(s.PropagationWait),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("count the Rotation bindings of app registrations: %w", err)
+	}
+	out := make(map[uuid.UUID]Counts, len(rows))
+	for _, r := range rows {
+		out[r.AppRegistrationID] = Counts{Total: int(r.Total), NeedingAttention: int(r.NeedingAttention), Rotating: int(r.Rotating)}
+	}
+	return out, nil
 }
 
 // inSnapshot runs fn in a read-only transaction that reads one snapshot,

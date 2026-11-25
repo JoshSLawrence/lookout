@@ -648,15 +648,15 @@ WITH items AS (
     JOIN app_registration_view a ON a.id = b.app_registration_id
     WHERE b.organization_id = $2 AND a.organization_id = $2
       AND ($3::uuid IS NULL OR a.team_id = $3::uuid)
-      AND b.state IN ('broken', 'failing', 'paused')
+      AND b.state = ANY ($4::text[])
     UNION ALL
-    SELECT CASE WHEN s.end_at <= $4::timestamptz THEN 3 ELSE 6 END,
-        CASE WHEN s.end_at <= $4::timestamptz THEN 'expired' ELSE 'expiring' END,
+    SELECT CASE WHEN s.end_at <= $5::timestamptz THEN 3 ELSE 6 END,
+        CASE WHEN s.end_at <= $5::timestamptz THEN 'expired' ELSE 'expiring' END,
         s.app_registration_id, s.app_registration_name, s.team_name, s.end_at, coalesce(s.display_name, s.key_id::text)
     FROM attention_client_secret_view s
     WHERE s.organization_id = $2
       AND ($3::uuid IS NULL OR s.team_id = $3::uuid)
-      AND s.end_at <= $5::timestamptz
+      AND s.end_at <= $6::timestamptz
     UNION ALL
     SELECT 5, 'orphaned', o.app_registration_id, o.app_registration_name, o.team_name, o.found_at,
         coalesce(o.display_name, o.key_id::text)
@@ -674,11 +674,12 @@ LIMIT $1::integer
 `
 
 type ListDigestAttentionParams struct {
-	MaxRows        int32
-	OrganizationID uuid.UUID
-	TeamID         *uuid.UUID
-	Now            time.Time
-	Until          time.Time
+	MaxRows         int32
+	OrganizationID  uuid.UUID
+	TeamID          *uuid.UUID
+	AttentionStates []string
+	Now             time.Time
+	Until           time.Time
 }
 
 type ListDigestAttentionRow struct {
@@ -693,8 +694,9 @@ type ListDigestAttentionRow struct {
 }
 
 // What needs someone now, in an Organization or, when team_id isn't NULL,
-// one Team's claimed app registrations, as the state is: Broken, failing
-// and paused Rotation bindings; unmanaged client secrets that have expired
+// one Team's claimed app registrations, as the state is: Rotation bindings
+// in a state that needs attention (entra.AttentionBindingStates), Broken,
+// failing and paused; unmanaged client secrets that have expired
 // or expire by a time (until), as attention_client_secret_view defines
 // them; and orphaned client secrets still in Entra, under either Orphan
 // handling, as attention_orphaned_client_secret_view defines them.
@@ -709,6 +711,7 @@ func (q *Queries) ListDigestAttention(ctx context.Context, arg ListDigestAttenti
 		arg.MaxRows,
 		arg.OrganizationID,
 		arg.TeamID,
+		arg.AttentionStates,
 		arg.Now,
 		arg.Until,
 	)

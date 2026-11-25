@@ -140,6 +140,64 @@ func (q *Queries) ClearWriteNow(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
+const countBindingsOf = `-- name: CountBindingsOf :many
+SELECT b.app_registration_id, count(*)::integer AS total,
+    (count(*) FILTER (WHERE b.state = ANY ($1::text[])))::integer AS needing_attention,
+    (count(*) FILTER (WHERE b.rotation_attempt_name IS NOT NULL
+        AND b.rotation_started_at > now() - make_interval(secs => $2::integer)))::integer AS rotating
+FROM rotation_bindings b
+WHERE b.organization_id = $3 AND b.app_registration_id = ANY ($4::uuid[])
+GROUP BY b.app_registration_id
+`
+
+type CountBindingsOfParams struct {
+	AttentionStates    []string
+	LeaseSecs          int32
+	OrganizationID     uuid.UUID
+	AppRegistrationIds []uuid.UUID
+}
+
+type CountBindingsOfRow struct {
+	AppRegistrationID uuid.UUID
+	Total             int32
+	NeedingAttention  int32
+	Rotating          int32
+}
+
+// How many Rotation bindings each of an Organization's app registrations
+// has, how many are in a state that needs attention, and how many are
+// rotating now, as ListRotationsInProgress says it. One with none has no
+// row.
+func (q *Queries) CountBindingsOf(ctx context.Context, arg CountBindingsOfParams) ([]CountBindingsOfRow, error) {
+	rows, err := q.db.Query(ctx, countBindingsOf,
+		arg.AttentionStates,
+		arg.LeaseSecs,
+		arg.OrganizationID,
+		arg.AppRegistrationIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountBindingsOfRow
+	for rows.Next() {
+		var i CountBindingsOfRow
+		if err := rows.Scan(
+			&i.AppRegistrationID,
+			&i.Total,
+			&i.NeedingAttention,
+			&i.Rotating,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteAppRegistrationRotationDefault = `-- name: DeleteAppRegistrationRotationDefault :execrows
 DELETE FROM app_registration_rotation_defaults
 WHERE organization_id = $1 AND app_registration_id = $2

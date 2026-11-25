@@ -171,10 +171,25 @@ const (
 
 // bindingStates are the rotation_bindings states each BindingState keeps.
 var bindingStates = map[BindingState][]string{
-	BindingStateAttention: {"broken", "failing", "paused"},
+	BindingStateAttention: AttentionBindingStates(),
 	BindingStateBroken:    {"broken"},
 	BindingStateFailing:   {"failing"},
 	BindingStatePaused:    {"paused"},
+}
+
+// AttentionBindingStates are the rotation_bindings states that need
+// attention (GLOSSARY). The master list's filter and its counts, the
+// Digest's Needs attention, and the summary's count of app registrations with
+// any read it. Where each state is counted by itself it's named again:
+// the summary's counts of Broken, failing and paused bindings, which the
+// Overview's card adds up, and the order the Digest lists them in. So it is in
+// needsAttention (web/src/bindings.ts), as the app registration's page counts
+// them. TestMasterListBindingCountsAddUp and
+// TestSummaryCountsWhatTheDigestNeedsAttentionFor tie the server's to each
+// other, and "needs attention" in bindings.test.ts the web app's to the
+// same states.
+func AttentionBindingStates() []string {
+	return []string{"broken", "failing", "paused"}
 }
 
 // ClientSecretRef names one client secret: its app registration's ID in
