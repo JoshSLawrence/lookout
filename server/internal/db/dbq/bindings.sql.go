@@ -595,6 +595,32 @@ func (q *Queries) GetEntraTenantPolicy(ctx context.Context, arg GetEntraTenantPo
 	return i, err
 }
 
+const getPendingClientSecret = `-- name: GetPendingClientSecret :one
+SELECT key_id, created_at FROM rotation_pending_client_secrets
+WHERE binding_id = $1 AND key_id = $2
+  AND created_at <= now() - make_interval(secs => $3::double precision)
+`
+
+type GetPendingClientSecretParams struct {
+	BindingID  uuid.UUID
+	KeyID      uuid.UUID
+	MinAgeSecs float64
+}
+
+type GetPendingClientSecretRow struct {
+	KeyID     uuid.UUID
+	CreatedAt time.Time
+}
+
+// A client secret that an earlier rotation of the binding left pending, if
+// it's at least min_age_secs old, by the database's clock.
+func (q *Queries) GetPendingClientSecret(ctx context.Context, arg GetPendingClientSecretParams) (GetPendingClientSecretRow, error) {
+	row := q.db.QueryRow(ctx, getPendingClientSecret, arg.BindingID, arg.KeyID, arg.MinAgeSecs)
+	var i GetPendingClientSecretRow
+	err := row.Scan(&i.KeyID, &i.CreatedAt)
+	return i, err
+}
+
 const insertBinding = `-- name: InsertBinding :one
 INSERT INTO rotation_bindings (
     organization_id, app_registration_id, vault_uri, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, key_vault_secret_name,
@@ -1657,6 +1683,40 @@ func (q *Queries) MarkBrokenBindings(ctx context.Context, arg MarkBrokenBindings
 	return items, nil
 }
 
+const mayRemoveWritten = `-- name: MayRemoveWritten :one
+SELECT (EXISTS (
+    SELECT 1 FROM rotation_bindings b
+    WHERE b.id = $1 AND b.rotation_lease = $2
+      AND b.rotation_started_at > now() - make_interval(secs => $3::double precision)
+) OR NOT EXISTS (
+    SELECT 1 FROM rotation_pending_client_secrets p WHERE p.binding_id = $1 AND p.key_id = $4
+    UNION ALL
+    SELECT 1 FROM binding_client_secrets m WHERE m.binding_id = $1 AND m.key_id = $4
+))::boolean
+`
+
+type MayRemoveWrittenParams struct {
+	BindingID uuid.UUID
+	Lease     *uuid.UUID
+	HeldSecs  float64
+	KeyID     uuid.UUID
+}
+
+// Whether a rotation may remove the client secret key_id, which it tried to
+// write: it holds lease, which began less than held_secs ago by the database's
+// clock, or no binding tracks the client secret.
+func (q *Queries) MayRemoveWritten(ctx context.Context, arg MayRemoveWrittenParams) (bool, error) {
+	row := q.db.QueryRow(ctx, mayRemoveWritten,
+		arg.BindingID,
+		arg.Lease,
+		arg.HeldSecs,
+		arg.KeyID,
+	)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const pauseBindingsOfDeletedApps = `-- name: PauseBindingsOfDeletedApps :many
 UPDATE rotation_bindings b SET paused_at = now(), rotation_write_now_at = NULL, rotation_write_now_by = NULL, updated_at = now()
 FROM app_registrations a
@@ -1818,24 +1878,33 @@ func (q *Queries) RecordRotationFailed(ctx context.Context, arg RecordRotationFa
 const recordRotationSucceeded = `-- name: RecordRotationSucceeded :exec
 UPDATE rotation_bindings b SET
     failing_since = NULL, broken_at = NULL, consecutive_failures = 0, last_error = NULL,
-    last_attempt_at = now(), last_rotated_at = now(),
-    rotation_requested_at = CASE WHEN rotation_requested_at > rotation_started_at THEN rotation_requested_at END,
+    last_attempt_at = now(), last_rotated_at = coalesce($1::timestamptz, now()),
+    rotation_requested_at = CASE
+        WHEN rotation_requested_at > coalesce($1::timestamptz, rotation_started_at) THEN rotation_requested_at
+    END,
     vault_verified_at = CASE
-        WHEN $1::boolean THEN now()
-        WHEN $2::boolean THEN greatest(vault_verified_at, least(rotation_started_at,
+        WHEN $2::boolean THEN now()
+        WHEN $3::boolean THEN greatest(vault_verified_at, least(coalesce($1::timestamptz, rotation_started_at),
             (SELECT v.connection_changed_at FROM registered_vaults v WHERE v.id = b.registered_vault_id)))
         ELSE vault_verified_at
     END,
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
-    rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_at = NULL, rotation_write_now_by = NULL,
+    rotation_created_at = NULL, rotation_writes_at = NULL,
+    rotation_write_now_at = CASE
+        WHEN rotation_requested_at > $1::timestamptz AND rotation_write_now_at >= rotation_requested_at THEN rotation_write_now_at
+    END,
+    rotation_write_now_by = CASE
+        WHEN rotation_requested_at > $1::timestamptz AND rotation_write_now_at >= rotation_requested_at THEN rotation_write_now_by
+    END,
     updated_at = now()
-WHERE b.id = $3
+WHERE b.id = $4
 `
 
 type RecordRotationSucceededParams struct {
-	Verified bool
-	Wrote    bool
-	ID       uuid.UUID
+	InterruptedAt *time.Time
+	Verified      bool
+	Wrote         bool
+	ID            uuid.UUID
 }
 
 // Ends a rotation that succeeded. The rotation threshold now counts from
@@ -1851,8 +1920,18 @@ type RecordRotationSucceededParams struct {
 // the old one. It's never after connection_changed_at, so the new connection
 // shows as not yet verified, and the refusal to write over an untagged
 // version is armed all the same.
+//
+// interrupted_at, if it isn't NULL, is when an earlier rotation created the
+// client secret, which it wrote and, interrupted, never recorded: what's
+// dated by the rotation counts from then. A request to write without waiting
+// stays if it was made with the request for the rotation that stays asked for.
 func (q *Queries) RecordRotationSucceeded(ctx context.Context, arg RecordRotationSucceededParams) error {
-	_, err := q.db.Exec(ctx, recordRotationSucceeded, arg.Verified, arg.Wrote, arg.ID)
+	_, err := q.db.Exec(ctx, recordRotationSucceeded,
+		arg.InterruptedAt,
+		arg.Verified,
+		arg.Wrote,
+		arg.ID,
+	)
 	return err
 }
 

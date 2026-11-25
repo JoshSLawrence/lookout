@@ -251,6 +251,27 @@ DELETE FROM rotation_pending_client_secrets WHERE binding_id = @binding_id AND k
 -- name: ListPendingClientSecrets :many
 SELECT * FROM rotation_pending_client_secrets WHERE binding_id = @binding_id ORDER BY created_at, key_id;
 
+-- name: GetPendingClientSecret :one
+-- A client secret that an earlier rotation of the binding left pending, if
+-- it's at least min_age_secs old, by the database's clock.
+SELECT key_id, created_at FROM rotation_pending_client_secrets
+WHERE binding_id = @binding_id AND key_id = @key_id
+  AND created_at <= now() - make_interval(secs => @min_age_secs::double precision);
+
+-- name: MayRemoveWritten :one
+-- Whether a rotation may remove the client secret key_id, which it tried to
+-- write: it holds lease, which began less than held_secs ago by the database's
+-- clock, or no binding tracks the client secret.
+SELECT (EXISTS (
+    SELECT 1 FROM rotation_bindings b
+    WHERE b.id = @binding_id AND b.rotation_lease = @lease
+      AND b.rotation_started_at > now() - make_interval(secs => @held_secs::double precision)
+) OR NOT EXISTS (
+    SELECT 1 FROM rotation_pending_client_secrets p WHERE p.binding_id = @binding_id AND p.key_id = @key_id
+    UNION ALL
+    SELECT 1 FROM binding_client_secrets m WHERE m.binding_id = @binding_id AND m.key_id = @key_id
+))::boolean;
+
 -- name: TakeRotationLease :exec
 -- Marks a rotation of the binding as in progress, under its row lock, with
 -- the client secret it will ask Graph for.
@@ -309,18 +330,31 @@ WHERE id = @id AND rotation_lease = @lease;
 -- the old one. It's never after connection_changed_at, so the new connection
 -- shows as not yet verified, and the refusal to write over an untagged
 -- version is armed all the same.
+--
+-- interrupted_at, if it isn't NULL, is when an earlier rotation created the
+-- client secret, which it wrote and, interrupted, never recorded: what's
+-- dated by the rotation counts from then. A request to write without waiting
+-- stays if it was made with the request for the rotation that stays asked for.
 UPDATE rotation_bindings b SET
     failing_since = NULL, broken_at = NULL, consecutive_failures = 0, last_error = NULL,
-    last_attempt_at = now(), last_rotated_at = now(),
-    rotation_requested_at = CASE WHEN rotation_requested_at > rotation_started_at THEN rotation_requested_at END,
+    last_attempt_at = now(), last_rotated_at = coalesce(sqlc.narg(interrupted_at)::timestamptz, now()),
+    rotation_requested_at = CASE
+        WHEN rotation_requested_at > coalesce(sqlc.narg(interrupted_at)::timestamptz, rotation_started_at) THEN rotation_requested_at
+    END,
     vault_verified_at = CASE
         WHEN @verified::boolean THEN now()
-        WHEN @wrote::boolean THEN greatest(vault_verified_at, least(rotation_started_at,
+        WHEN @wrote::boolean THEN greatest(vault_verified_at, least(coalesce(sqlc.narg(interrupted_at)::timestamptz, rotation_started_at),
             (SELECT v.connection_changed_at FROM registered_vaults v WHERE v.id = b.registered_vault_id)))
         ELSE vault_verified_at
     END,
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
-    rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_at = NULL, rotation_write_now_by = NULL,
+    rotation_created_at = NULL, rotation_writes_at = NULL,
+    rotation_write_now_at = CASE
+        WHEN rotation_requested_at > sqlc.narg(interrupted_at)::timestamptz AND rotation_write_now_at >= rotation_requested_at THEN rotation_write_now_at
+    END,
+    rotation_write_now_by = CASE
+        WHEN rotation_requested_at > sqlc.narg(interrupted_at)::timestamptz AND rotation_write_now_at >= rotation_requested_at THEN rotation_write_now_by
+    END,
     updated_at = now()
 WHERE b.id = @id;
 

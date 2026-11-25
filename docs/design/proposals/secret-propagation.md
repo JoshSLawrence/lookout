@@ -7,7 +7,7 @@ Design proposal, approved 24 Nov 2026, with these decisions. The Rotation bindin
 - One-hour fallback for connection client secrets (§6).
 - Show the Rotating pill and row on the binding card (§7).
 - **Not** adding a Previous client secret row or a `previousClientSecret` API field.
-- The resume rule after a hard crash is a **separate follow-up issue** (#235), not part of this one.
+- The resume rule after a hard crash is a **separate follow-up issue** (#235), not part of this one. Its first half has since been built: see [As built](#as-built).
 - **New requirement**: a person must be able to override the wait and have the value written to Key Vault right now, whatever the state (§4a). The Force rotation checkbox stays.
 - **New requirement**: the binding card updates itself while a rotation is queued or running, so its words don't ask anyone to reload.
 
@@ -90,7 +90,7 @@ Longer waits buy little and cost worker time; shorter ones trade away the margin
 ### Interruptions
 
 - **Graceful shutdown or `RotateTimeout`** during the wait (context cancelled): remove the client secret Lookout just created (its value went nowhere), forget it as pending, and **snooze** the job (`river.JobSnooze`) rather than fail it, so a deploy during a wait neither counts a failure nor emails anyone. Removal uses `context.WithoutCancel`, as `remove` already does.
-- **Hard stop** (crash, OOM, `kill -9`): the value is lost but the client secret is recorded as pending and the lease expires after `LeaseTimeout`. The next rotation tracks such a pending client secret as **superseded** until it expires, as today, because it can't tell whether the value reached the vault. Nothing is untracked. **Follow-up issue** (#235): a resume rule that reads the Key Vault secret's latest `lookout-key-id` tag, finishes the interrupted rotation if the value is there, and otherwise treats the pending client secret as orphaned under the Organization's Orphan handling, so a crash during the 12-minute window doesn't leave a valid, unused client secret on the customer's app until it expires.
+- **Hard stop** (crash, OOM, `kill -9`): the value is lost but the client secret is recorded as pending and the lease expires after `LeaseTimeout`. The next rotation reads the Key Vault secret's latest `lookout-key-id` tag (#235): it records the client secret as current if it's the one written, and otherwise tracks it as **superseded** until it expires. It isn't deleted sooner: a late write can't be ruled out. Nothing is untracked. [As built](#as-built) has the rule.
 
 ### Timeouts, leases, throughput
 
@@ -160,7 +160,7 @@ lock + lease ─► tag check (Exists?) ─► RecordAttempt ─► AddPassword 
 api: POST rotate {writeNow} ─► requested_at + write_now_at/by, audit, queue job
      POST write-now ─► lease active ∧ pending exists ? set write_now (if NULL), audit : 409 not_waiting
 
-resume after a crash (lease expired, pending exists): tracked as superseded, as today (resume rule: follow-up issue)
+resume after a crash (lease expired, pending exists): current if the tag names it, or tracked as superseded, as today (#235)
 ```
 
 ## 5. Options for self-rotation (Entra, Mail, Key Vault connections)
@@ -258,7 +258,7 @@ No notification or email changes. The Rotated audit entry's details gain `waited
 | Entra refuses the new secret for < wait | Value not yet in Key Vault; readers unaffected | Calls use the previous secret; nothing shown; metric +1 |
 | Entra refuses for > 12 min (beyond measurement) | Value published; readers may be refused until Entra catches up; docs say retry/fall back | Same fallback, up to 1 h; after that `invalid_secret` as today |
 | Graceful worker stop during the wait | Created secret removed, job snoozed, no failure counted | n/a (no wait) |
-| Crash during the wait | Pending recorded; next rotation tracks it as superseded, as today (resume rule: follow-up) | Pending stored sealed; finished by the next rotation, as today |
+| Crash during the wait | Pending recorded; the next rotation tracks it as superseded, as today, or as current if it was written after all (#235) | Pending stored sealed; finished by the next rotation, as today |
 | Write now pressed while waiting | Written within ~7 s; Rotated says who skipped the wait | n/a |
 | Write now pressed after the outcome | 409 `not_waiting`; the card shows the outcome | n/a |
 | Write now pressed, worker stops or crashes before writing | Request kept; the re-run or resumed rotation skips the wait, then clears it | n/a |
@@ -330,7 +330,7 @@ Slices 1–2 close the live incident (connections); slices 3–4 close the custo
 | Dedicated `rotations` queue (or a higher `MaxWorkers`) | **No** | Ten waiting rotations would block every sync, cleanup and digest for 12 minutes |
 | Fallback for connections (1 h) and the `secret_propagating` message | **No** | The live incident recurs on every self-rotation; the save-again advice stays wrong |
 | `LOOKOUT_ROTATION_PROPAGATION_WAIT` | **Decided: keep** (e2e needs a short wait) | A deployment can't shorten it (a demo, a tenant that measures differently) or lengthen it if Microsoft's TTL grows, without a release. Tests don't need it: they inject `Wait`. About 15 lines |
-| Resume rule (vault tag decides finish vs orphan) | **Decided: separate follow-up issue** | After a hard crash during a wait, a valid, unused client secret stays on the customer's app until it expires, tracked as superseded, as today. Nothing is untracked; it is only wasteful. Graceful stops already remove it |
+| Resume rule (vault tag decides finish vs orphan) | **Decided: separate follow-up issue** (#235), the finish half of which is built | After a hard crash during a wait, a valid, unused client secret stays on the customer's app until it expires, tracked as superseded, as today. Nothing is untracked; it is only wasteful. Graceful stops already remove it |
 | `RotationBinding.rotation` API object and the Rotating pill/row | **Decided: keep** (it also carries Write now's state) | For 12 minutes after Force rotation the card says "Rotation queued" with no explanation of the delay; the toast and the docs carry it. Support questions likely |
 | `SelfRotation.previousClientSecret` API field and its row | **Decided: drop** | Admins can't see that a fallback is active; only the log and metric show it. Nothing to act on anyway |
 
@@ -347,7 +347,7 @@ With the decisions above, the remaining optional piece is the checkbox.
 - A code guard on forced cleanup shortly after a rotation (documented instead).
 - Certificates, multi-version readers, and the Graph token refresh on 401/403 (#233).
 - A per-binding or per-Team "never wait" setting (§4a says why).
-- The resume rule after a hard crash (follow-up issue).
+- The resume rule after a hard crash (a follow-up issue, #235, whose first half has since been built).
 - Per-Organization or per-binding wait settings: one deployment-wide value is enough until someone asks.
 
 ## As built
@@ -360,5 +360,9 @@ The Rotation binding half differs from the sections above in these ways:
 - **Fake mode's default wait is 30 s**, so the demo and the end-to-end tests have a short one by configuration alone.
 - **After the wait, the binding is read again** under its row lock. If it's paused or deleted in Entra, its claim ended, its app registration became a connection's, it moved, its new client secret is no longer tracked, or the lease is lost or has expired, the client secret is removed and nothing is written, which is no failure. Moving or pausing it ends the wait early. The connections are opened again too, as their client secrets may have changed. Lost write access in Entra doesn't stop the write: the client secret couldn't be removed either.
 - **A request to write now is withdrawn** by a move and a pause, as it was for what the binding wrote to, and when the rotation it was for turns out not to be due.
+- **A hard stop (#235)**: a rotation with a client secret pending that the latest version's `lookout-key-id` names, by the tag check it makes anyway, records it as current exactly as a rotation records its own, with its expiry from Entra, and `last_rotated_at` and `vault_verified_at` when it was created. The Rotated audit entry says `interrupted`, and no `waited`. A request for a rotation made before it was created is done; one made since stays asked for, with a request to write now made with it, and the job goes on to it. If Graph can't be read, the rotation fails and tries again, rather than create a second one.
+  - **Not** if that version is disabled, so no application can read it; Entra no longer has the client secret, or it has expired; the binding moved since; or it's younger than `RotateTimeout` and two minutes, when the rotation that created it may still be removing it. The rotation then goes on as before.
+  - **Any other pending client secret** is superseded by the next success, and stays valid until it expires, as before. It's not handed to Orphan handling, the second half of #235: Key Vault has no conditional write, so a write of it can land after the tags were read, and deleting it would then break the application that reads it.
+  - **A write that fails without saying whether it happened** still has its client secret removed from Entra, but only by a rotation that holds its lease with at least two minutes left: otherwise another may have found the write and recorded that client secret as current, so it stays, unless nothing tracks it.
 - **The card's row**: while a rotation is in progress its Rotation row comes first and the usual one is called Schedule. Force rotation stays focusable, and Write now stays while it has focus or its dialog is open, so that the card updating itself never loses focus or closes a dialog.
 - **The card reloads every 3 s** while a rotation is queued or in progress, and 30 s if it's queued on a failing binding, which Lookout may leave for an hour; not while the tab is hidden, nor for a paused binding.

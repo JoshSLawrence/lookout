@@ -1,0 +1,113 @@
+package bindings
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+)
+
+// removeTime is the time that removing a client secret may take, and more: a
+// rotation that has less of its lease left doesn't remove one it may have
+// written (mayRemoveWritten).
+const removeTime = 2 * time.Minute
+
+// left is a client secret that an earlier rotation of a binding wrote to its
+// Key Vault secret and never recorded, as it was killed first.
+type left struct {
+	secret azure.ClientSecret
+	// createdAt is when it was created: the write was soon after.
+	createdAt time.Time
+}
+
+// findWritten finds, among the client secrets that earlier rotations of the
+// binding left pending, the one that's in the latest version of its Key Vault
+// secret, by the lookout-key-id tag the tag check just read (state). It's the
+// binding's current client secret, for succeed to record, with what Entra says
+// of it now. It's none if:
+//
+//   - The tag names another, or is missing or isn't a key ID. A pending one may
+//     still be in use, or be written late, so it stays valid until it expires:
+//     the next rotation that succeeds tracks it as superseded.
+//   - The latest version is disabled, so no application can read it: the
+//     rotation writes one they can.
+//   - Entra no longer has it, or it has expired: the application needs another.
+//   - The binding moved since it was created: the old vault was written to.
+//   - It's so recent that the rotation that created it may still be removing
+//     it.
+//
+// It only fails, saying why for people too, if it can't tell: creating another
+// would supersede the one in use.
+func (r *Rotator) findWritten(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, row dbq.LockBindingForRotationRow, state azure.SecretState) (*left, string, error) {
+	latest, ok := state.KeyID()
+	if !ok || state.Disabled {
+		return nil, "", nil
+	}
+	p, err := r.q.GetPendingClientSecret(ctx, dbq.GetPendingClientSecretParams{
+		BindingID: row.ID, KeyID: latest, MinAgeSecs: (RotateTimeout(r.propagationWait) + removeTime).Seconds(),
+	})
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil, "", nil
+	case err != nil:
+		return nil, "Lookout couldn't read from its database whether an earlier rotation was interrupted. It tries again.",
+			fmt.Errorf("look for the client secret an earlier rotation left pending: %w", err)
+	}
+	// Until its next write, a move leaves vault_verified_at unset, and asks for
+	// a rotation.
+	if row.VaultVerifiedAt == nil && row.RotationRequestedAt != nil && row.RotationRequestedAt.After(p.CreatedAt) {
+		return nil, "", nil
+	}
+	app, err := tg.Application(ctx, row.ObjectID)
+	if err != nil {
+		return nil, "An earlier rotation was interrupted after it wrote its client secret to Key Vault, and Lookout couldn't read the app registration " +
+			"from Microsoft Graph to record that client secret as current. " + describeGraphRead(err), err
+	}
+	i := slices.IndexFunc(app.ClientSecrets, func(s azure.ClientSecret) bool { return s.KeyID == latest })
+	if i < 0 || (app.ClientSecrets[i].End != nil && !app.ClientSecrets[i].End.After(r.Now())) {
+		log.WarnContext(ctx, "an interrupted rotation wrote its client secret to Key Vault, but it has expired or is gone from Entra, so another replaces it", "key_id", latest)
+		return nil, "", nil
+	}
+	return &left{secret: app.ClientSecrets[i], createdAt: p.CreatedAt}, "", nil
+}
+
+// describeGraphRead says why Graph wouldn't let an interrupted rotation's app
+// registration be read, and what to do.
+func describeGraphRead(err error) string {
+	var ce *azure.ConnectionError
+	switch {
+	case errors.Is(err, azure.ErrNotFound):
+		return "Microsoft Graph says it's gone from Entra."
+	case errors.As(err, &ce):
+		return ce.Problem.Advice()
+	}
+	return "Lookout tries again; if it keeps failing, check Lookout's logs."
+}
+
+// mayRemoveWritten reports whether a rotation that holds lease may remove the
+// client secret keyID from Entra after it tried to write it and Key Vault
+// failed, which doesn't say that the write didn't happen. It may while it
+// holds the lease, with time left to remove it in. Otherwise another rotation
+// may have found the write, and recorded the client secret as current, or be
+// about to (findWritten): it may only if nothing tracks it any more, as when
+// the binding is gone.
+func (r *Rotator) mayRemoveWritten(ctx context.Context, log *slog.Logger, id, lease, keyID uuid.UUID) bool {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	may, err := r.q.MayRemoveWritten(ctx, dbq.MayRemoveWrittenParams{
+		BindingID: id, Lease: &lease, KeyID: keyID, HeldSecs: (LeaseTimeout(r.propagationWait) - removeTime).Seconds(),
+	})
+	if err != nil {
+		log.WarnContext(ctx, "couldn't check whether a client secret that Key Vault may have is in use, so it stays", "key_id", keyID, "error", err)
+		return false
+	}
+	return may
+}

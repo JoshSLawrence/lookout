@@ -30,6 +30,8 @@ const (
 	// details.waited says whether it waited before it wrote the value to Key
 	// Vault; if someone's request kept it from waiting, or cut the wait short,
 	// details.writeNowAt says when, and details.writeNowBy is their Account.
+	// With details.interrupted, and no details.waited, the rotation that wrote
+	// it was interrupted before it was recorded, and a later one recorded it.
 	BindingRotated Action = "rotation_binding.rotated"
 	// RotationFailed is a rotation failing. details.failing says whether
 	// the binding is now failing.
