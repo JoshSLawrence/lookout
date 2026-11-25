@@ -49,7 +49,7 @@ for (const theme of ["light", "dark"] as const) {
 
       await page.getByRole("button", { name: "Toast: danger" }).click();
       await expect(page.getByRole("region", { name: "Notifications" })).toContainText(
-        "A danger toast",
+        "A danger toast.",
       );
       expect(await axeViolations(page, { withToasts: true })).toEqual([]);
     });

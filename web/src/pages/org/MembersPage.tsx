@@ -29,6 +29,7 @@ import {
   ErrorAlert,
   Field,
   Input,
+  ListStatus,
   Loading,
   PageHeader,
   Pill,
@@ -206,7 +207,7 @@ function MembersPanel({
     "Name",
     "Role",
     "Last sign-in",
-    { label: "Actions", kind: "actions", hidden: true, className: stickyActionsHead },
+    { label: "Actions", kind: "actions", className: stickyActionsHead },
   ];
   const all = members.data;
   const shown = all && (needle === "" ? all : all.filter((m) => matches(m, needle)));
@@ -221,44 +222,32 @@ function MembersPanel({
       <ErrorAlert error={members.error} />
       {!members.isError && (
         <>
-          <div className="mt-4 mb-2.5 flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-fg-2">
-            <div className="relative min-w-0 flex-[1_1_200px] sm:max-w-[280px]">
-              <Search
-                aria-hidden
-                size={15}
-                className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-fg-3"
-              />
-              <Input
-                type="search"
-                aria-label="Search members"
-                placeholder="Name, email or username…"
-                value={search}
-                maxLength={200}
-                autoComplete="off"
-                spellCheck={false}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                }}
-                className="pl-8"
-              />
-            </div>
-            {all && shown && (
-              <p role="status">
-                {needle === "" ? (
-                  <>
-                    <b className="font-semibold text-fg">{all.length}</b>
-                    {all.length === 1 ? " member." : " members."}
-                  </>
-                ) : (
-                  <>
-                    <b className="font-semibold text-fg">{shown.length}</b> of {all.length}
-                    {all.length === 1 ? " member" : " members"}
-                    {shown.length === 1 ? " matches" : " match"} “{search.trim()}”.
-                  </>
-                )}
-              </p>
-            )}
+          <div className="relative mt-4 mb-2.5 sm:max-w-[280px]">
+            <Search
+              aria-hidden
+              size={15}
+              className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-fg-3"
+            />
+            <Input
+              type="search"
+              aria-label="Search members"
+              placeholder="Name, email or username…"
+              value={search}
+              maxLength={200}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => {
+                setSearch(e.target.value);
+              }}
+              className="pl-8"
+            />
           </div>
+          <ListStatus
+            count={shown?.length}
+            of={needle === "" ? undefined : all?.length}
+            noun="member"
+            qualifiers={[needle !== "" && `“${search.trim()}”`]}
+          />
           {shown?.length === 0 ? (
             <EmptyState
               icon={SearchX}
@@ -456,7 +445,7 @@ const invitationsHead = [
   "Status",
   "Invited by",
   "Expires",
-  { label: "Actions", kind: "actions" as const, hidden: true },
+  { label: "Actions", kind: "actions" as const },
 ];
 
 /** The Invitations tab: each Invitation, with Resend and Revoke while it's open. */

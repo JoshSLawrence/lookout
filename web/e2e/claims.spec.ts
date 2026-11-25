@@ -81,7 +81,7 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     await orgTab(page, "App registrations").click();
     await expect(async () => {
       await page.reload();
-      await expect(page.getByRole("status")).toHaveText("3 app registrations.", {
+      await expect(page.getByRole("status")).toHaveText("3 app registrations", {
         timeout: 2_000,
       });
     }).toPass({ timeout: 45_000 });
@@ -114,7 +114,7 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     const claimWebsite = dana.getByRole("dialog", { name: "Claim Fabrikam Website" });
     await claimWebsite.getByRole("button", { name: "Claim for this Team" }).click();
     await expect(notifications(dana)).toContainText(
-      `Claimed Fabrikam Website for ${team} directly, as one of its Entra owners.`,
+      `Claimed Fabrikam Website for the ${team} Team directly, as one of its Entra owners.`,
     );
     await expect(claimWebsite).toBeHidden();
     await expect(website.getByRole("link", { name: team })).toBeVisible();
@@ -132,8 +132,10 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     await requestOrders
       .getByRole("textbox", { name: "Justification" })
       .fill("Payments runs the order export.");
-    await requestOrders.getByRole("button", { name: "Submit claim request" }).click();
-    await expect(notifications(dana)).toContainText(`Requested Fabrikam Orders for ${team}.`);
+    await requestOrders.getByRole("button", { name: "Send request" }).click();
+    await expect(notifications(dana)).toContainText(
+      `Requested Fabrikam Orders for the ${team} Team.`,
+    );
     await expect(requestOrders).toBeHidden();
 
     // Avery sees it waiting, and approves it.
@@ -141,15 +143,17 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     await expect(orgTab(page, "Requests, 1 to decide")).toBeVisible();
     await orgTab(page, "Requests").click();
     await page
-      .getByRole("button", { name: `Approve ${team}’s request for Fabrikam Orders` })
+      .getByRole("button", { name: `Approve the ${team} Team’s request for Fabrikam Orders` })
       .click();
     const approve = page.getByRole("dialog", {
-      name: `Approve ${team}’s request for Fabrikam Orders?`,
+      name: `Approve the ${team} Team’s request for Fabrikam Orders?`,
     });
     await expect(approve).toContainText("Payments runs the order export.");
     await approve.getByRole("textbox", { name: "Reason (optional)" }).fill("Payments owns it.");
     await approve.getByRole("button", { name: "Approve" }).click();
-    await expect(notifications(page)).toContainText(`Approved: ${team} claims Fabrikam Orders.`);
+    await expect(notifications(page)).toContainText(
+      `Approved: the ${team} Team claims Fabrikam Orders.`,
+    );
     await expect(page.getByText("Nothing to decide")).toBeVisible();
     await page.getByRole("tab", { name: /^Decided/ }).click();
     await expect(page.getByRole("row", { name: /Fabrikam Orders/ })).toContainText("Approved");
@@ -157,7 +161,7 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     // Dana's Team now claims both.
     await dana.getByRole("link", { name: team }).first().click();
     await dana.getByRole("tab", { name: "App registrations" }).click();
-    await expect(dana.getByRole("status")).toHaveText("2 app registrations.");
+    await expect(dana.getByRole("status")).toHaveText("2 app registrations");
     await expect(appRow(dana, "Fabrikam Orders")).toBeVisible();
 
     // She releases Website, after confirming.

@@ -24,7 +24,7 @@ import {
   Time,
 } from "../../components/ui";
 
-const head = ["Name", "Role from", { label: "Actions", kind: "actions" as const, hidden: true }];
+const head = ["Name", "Role from", { label: "Actions", kind: "actions" as const }];
 
 /** Who's a Platform operator, and granting and revoking the role. */
 export function PlatformOperatorsPage() {

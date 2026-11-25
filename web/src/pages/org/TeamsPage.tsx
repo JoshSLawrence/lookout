@@ -16,6 +16,7 @@ import {
   ErrorAlert,
   Field,
   Input,
+  ListStatus,
   PageHeader,
   Pill,
   SkeletonRows,
@@ -38,7 +39,7 @@ const head: Column[] = [
   "Team owners",
   { label: "Members", kind: "num" },
   "Your role",
-  { label: "Actions", kind: "actions", hidden: true, className: stickyActionsHead },
+  { label: "Actions", kind: "actions", className: stickyActionsHead },
 ];
 
 /** How long the search waits for typing to pause. */
@@ -95,15 +96,15 @@ export function TeamsPage() {
       />
       <Filters search={search} mine={mine} counts={counts} onChange={setSearch} />
       <ErrorAlert error={list.error} />
-      <div className="mt-4 mb-2.5 flex min-h-6 items-center text-[13px] text-fg-2">
-        {total !== undefined && (
-          <p role="status">
-            <b className="font-semibold text-fg">{total}</b>
-            {total === 1 ? " Team" : " Teams"}
-            {mine ? " · Your Teams" : " · All Teams"}
-            {search.q !== undefined && ` · “${search.q}”`}
-          </p>
-        )}
+      <div className="mt-4">
+        <ListStatus
+          count={total}
+          noun="Team"
+          qualifiers={[
+            mine ? "Your Teams" : "All Teams",
+            search.q !== undefined && `“${search.q}”`,
+          ]}
+        />
       </div>
       {list.data === undefined ? (
         !list.isError && (

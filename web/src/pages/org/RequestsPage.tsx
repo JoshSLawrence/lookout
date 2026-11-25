@@ -23,6 +23,7 @@ import {
   ErrorAlert,
   Expander,
   Field,
+  ListStatus,
   PageHeader,
   Section,
   Pill,
@@ -75,7 +76,6 @@ const expanderColumn: Column = { label: "Details", hidden: true, className: "w-9
 const actionsColumn: Column = {
   label: "Actions",
   kind: "actions",
-  hidden: true,
   className: stickyActionsHead,
 };
 
@@ -187,10 +187,10 @@ export function RequestsPage() {
   const panel = (t: RequestsTab, loading: boolean, error: Error | null) => (
     <>
       <ErrorAlert error={error} />
-      <StatusLine
+      <ListStatus
         count={loading ? undefined : shown[t].length}
-        kind={search.kind}
-        teamName={teamName}
+        noun="request"
+        qualifiers={[search.kind !== undefined && requestKindPlural[search.kind], teamName]}
       />
       {loading ? (
         <>
@@ -368,30 +368,6 @@ function Filters({
   );
 }
 
-/** How many requests a tab shows, and what it's filtered by. */
-function StatusLine({
-  count,
-  kind,
-  teamName,
-}: {
-  count: number | undefined;
-  kind: RequestKind | undefined;
-  teamName: string | undefined;
-}) {
-  return (
-    <p role="status" className="mb-2.5 min-h-5 text-[13px] text-fg-2">
-      {count !== undefined && (
-        <>
-          <b className="font-semibold text-fg">{count}</b>
-          {count === 1 ? " request" : " requests"}
-          {kind !== undefined && ` · ${requestKindPlural[kind]}`}
-          {teamName !== undefined && ` · ${teamName}`}
-        </>
-      )}
-    </p>
-  );
-}
-
 /** A tab with nothing on it, and no filter to blame. */
 function NothingYet({ orgSlug, tab }: { orgSlug: string; tab: RequestsTab }) {
   if (tab === "decide") {
@@ -503,6 +479,7 @@ function RequestsTable({
           label="Cancel"
           triggerLabel={`Cancel ${requestName(item)}`}
           confirmLabel="Cancel request"
+          dismissLabel="Keep request"
           title={`Cancel ${requestName(item)}?`}
           description={
             item.kind === "claim"
@@ -740,12 +717,12 @@ function consequence(item: RequestItem, decision: Decision): string {
     const team = item.request.team.name;
     const app = item.request.appRegistration.displayName;
     return decision === "approve"
-      ? `${team} claims ${app}, and every other Team’s pending request for it is denied. Each requesting Team’s owners are emailed the outcome, ${reason}.`
-      : `${team}’s owners are emailed that it was denied, ${reason}.`;
+      ? `The ${team} Team claims ${app}, and every other Team’s pending request for it is denied. Each requesting Team’s owners are emailed the outcome, ${reason}.`
+      : `The ${team} Team’s owners are emailed that it was denied, ${reason}.`;
   }
   const name = capitalize(requesterName(item));
   return decision === "approve"
-    ? `${name} becomes a Team member of ${item.request.team.name}: they can edit the Team’s Notes and receive its notification emails. They’re emailed, ${reason}.`
+    ? `${name} becomes a Team member of the ${item.request.team.name} Team: they can edit the Team’s Notes and receive its notification emails. They’re emailed, ${reason}.`
     : `${name} is emailed that it was denied, ${reason}.`;
 }
 
@@ -753,8 +730,8 @@ function consequence(item: RequestItem, decision: Decision): string {
 function decidedTitle(item: RequestItem, decision: Decision): string {
   if (decision === "deny") return `Denied ${requestName(item)}.`;
   return item.kind === "claim"
-    ? `Approved: ${item.request.team.name} claims ${item.request.appRegistration.displayName}.`
-    : `Approved: ${capitalize(requesterName(item))} joined ${item.request.team.name}.`;
+    ? `Approved: the ${item.request.team.name} Team claims ${item.request.appRegistration.displayName}.`
+    : `Approved: ${capitalize(requesterName(item))} joined the ${item.request.team.name} Team.`;
 }
 
 /**

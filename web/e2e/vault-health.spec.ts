@@ -137,7 +137,9 @@ test("Organization admins see how vaults and connections are doing", async ({ pa
 
   await test.step("a vault that's failing", async () => {
     await page.goto(`/o/${org.slug}/key-vaults`);
-    await expect(page.getByRole("status")).toContainText("· 1 failing");
+    await expect(page.getByRole("status").filter({ hasText: /Registered vault/ })).toContainText(
+      "· 1 failing",
+    );
     await expect(vaults.getByRole("row", { name: /Payments production/ })).toContainText(
       "FailingSince",
     );

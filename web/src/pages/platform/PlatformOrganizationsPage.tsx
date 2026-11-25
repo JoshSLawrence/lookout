@@ -21,12 +21,7 @@ import {
 } from "../../components/ui";
 import { slugify } from "../../labels";
 
-const head = [
-  "Name",
-  "Slug",
-  "Created",
-  { label: "Actions", kind: "actions" as const, hidden: true },
-];
+const head = ["Name", "Slug", "Created", { label: "Actions", kind: "actions" as const }];
 
 /** Every Organization, and a form to create one. */
 export function PlatformOrganizationsPage() {

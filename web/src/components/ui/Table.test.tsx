@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -42,6 +42,18 @@ describe("Table", () => {
     expect(screen.getByRole("columnheader", { name: "Expand" })).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Client secrets" })).toHaveClass("text-right");
     expect(screen.getByRole("cell", { name: "3" })).toHaveClass("tabular-nums");
+  });
+
+  it("always hides an actions column's heading, which still names the column", () => {
+    render(
+      <Table label="Vaults" head={["Name", { label: "Actions", kind: "actions" }]}>
+        <tr />
+      </Table>,
+    );
+    const heading = screen.getByRole("columnheader", { name: "Actions" });
+    expect(heading).toHaveClass("text-right");
+    expect(within(heading).getByText("Actions")).toHaveClass("sr-only");
+    expect(screen.getByText("Name")).not.toHaveClass("sr-only");
   });
 });
 

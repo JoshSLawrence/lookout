@@ -22,6 +22,7 @@ import {
   Expander,
   Field,
   Input,
+  ListStatus,
   PageHeader,
   Pill,
   Select,
@@ -193,7 +194,7 @@ function columnsFor(layout: Layout): Column[] {
       : []),
     ...(layout.expiry ? ["Next expiry"] : []),
     ...(layout.writeAccess ? [{ label: "Write access", className: "whitespace-normal!" }] : []),
-    { label: "Actions", hidden: true, kind: "actions", className: stickyActionsHead },
+    { label: "Actions", kind: "actions", className: stickyActionsHead },
   ];
 }
 
@@ -231,15 +232,14 @@ export function AppRegistrationList({
   return (
     <div ref={root}>
       <ErrorAlert error={list.error} />
-      <div className="mt-4 mb-2.5 flex min-h-6 flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-fg-2">
-        {total !== undefined && (
-          <p role="status">
-            <b className="font-semibold text-fg">{total}</b>
-            {total === 1 ? " app registration" : " app registrations"}
-            {filtered ? (total === 1 ? " matches" : " match") + " these filters." : "."}
-          </p>
-        )}
-        {filterChips}
+      <div className="mt-4">
+        <ListStatus
+          count={total}
+          noun="app registration"
+          qualifiers={[filtered && "matching these filters"]}
+        >
+          {filterChips}
+        </ListStatus>
       </div>
       {list.isPending && (
         <>

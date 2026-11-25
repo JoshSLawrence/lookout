@@ -237,7 +237,7 @@ describe("the setting for unregistered vaults", () => {
       ]);
     });
     expect(
-      await screen.findByText("Saved the setting for unregistered vaults"),
+      await screen.findByText("Saved the setting for unregistered vaults."),
     ).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -449,9 +449,9 @@ describe("the unregistered vaults in use", () => {
         }),
       ]),
     );
-    expect(
-      await screen.findByText("2 unregistered vaults · 19 Rotation bindings"),
-    ).toBeInTheDocument();
+    const status = await screen.findByText("unregistered vaults · 19 Rotation bindings");
+    expect(status).toHaveRole("status");
+    expect(status).toHaveTextContent(/^2 unregistered vaults · 19 Rotation bindings$/);
     const [first, second] = (await rows()) as [HTMLElement, HTMLElement];
     expect(first).toHaveTextContent("kv-contoso-legacy.vault.azure.net");
     expect(first).toHaveTextContent("Reached with Contoso workforce");
@@ -494,9 +494,9 @@ describe("the unregistered vaults in use", () => {
     open(settings(), list([vault()], { total: 252, bindingsTotal: 1254 }));
     expect(
       await screen.findByText(
-        "252 unregistered vaults · 1254 Rotation bindings. These are the 1 most used.",
+        "unregistered vaults · 1,254 Rotation bindings · the 1 most used shown",
       ),
-    ).toBeInTheDocument();
+    ).toHaveTextContent(/^252 unregistered/);
   });
 
   it("open the Register dialog with their URI, and go back to the list once it's registered", async () => {

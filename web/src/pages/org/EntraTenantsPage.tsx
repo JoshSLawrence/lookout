@@ -411,10 +411,10 @@ function SignInApprovalStatus({
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(approval.adminConsentUrl);
-      toast.show({ title: "Copied the admin-consent link", tone: "success" });
+      toast.show({ title: "Copied the admin-consent link.", tone: "success" });
     } catch {
       toast.show({
-        title: "Couldn’t copy the link",
+        title: "Couldn’t copy the link.",
         description: "Select the link and copy it yourself.",
         tone: "warning",
       });
@@ -516,7 +516,8 @@ function TestResult({ result }: { result: ConnectionTest }) {
       className="mt-4"
     >
       <p>
-        {result.ok ? "Connection works. " : propagating ? "" : "Connection failed. "}
+        {/* What the API says of a connection that works already says so. */}
+        {!result.ok && !propagating && "Connection failed. "}
         {result.message}
       </p>
     </Callout>
