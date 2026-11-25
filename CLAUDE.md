@@ -18,6 +18,10 @@ Uses the five default triage labels: `needs-triage`, `needs-info`, `ready-for-ag
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
+## Tests
+
+Run tests with the mise tasks, which give each worktree its own ports and limit how many suites run at once on this machine. While iterating, use `mise run test:go --changed` and `mise run test:e2e <spec>`; before a pull request, run the full ones. See "Run tests while you work" in `CONTRIBUTING.md`.
+
 ## Web UI
 
 `docs/design/direction.md` is the design system: colour, type, spacing, components and motion, for light and dark themes. Colours come only from its semantic tokens, such as `bg-surface`, `text-fg-2` and `--accent`. Never use raw palette classes (`bg-stone-100`, `text-orange-600`) or hex values in components. To add a colour, add a token for both themes in `web/src/index.css` and in `direction.md` in the same change; `web/src/tokens.test.ts` fails if the two disagree. ESLint fails on a raw palette class in any file.

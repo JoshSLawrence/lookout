@@ -12,6 +12,10 @@ install_traps
 cd "$(project_root)"
 load_env
 
+require_free_port LOOKOUT_WEB_PORT
+[[ -n "${LOOKOUT_API_LISTEN_ADDR:-}" ]] || require_free_port LOOKOUT_API_PORT
+[[ -n "${LOOKOUT_WORKER_LISTEN_ADDR:-}" ]] || require_free_port LOOKOUT_WORKER_PORT
+
 log_step "Starting Postgres and Mailpit"
 compose_up postgres mailpit
 
