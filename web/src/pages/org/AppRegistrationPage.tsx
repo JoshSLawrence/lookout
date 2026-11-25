@@ -53,6 +53,7 @@ import {
 import { whyNotRotatable } from "../../bindings";
 import { connectionKind, isConnection, writeAccessLabel, writeModeLabel } from "../../labels";
 import { useWidth } from "../../useWidth";
+import { rotationRefetchMs } from "../../rotation";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -70,7 +71,11 @@ export function AppRegistrationPage() {
   }
   const queryClient = useQueryClient();
   const toast = useToast();
-  const detail = useQuery(appRegistrationQuery(orgSlug, appRegistrationId));
+  const detail = useQuery({
+    ...appRegistrationQuery(orgSlug, appRegistrationId),
+    // Not while the tab is hidden: that's refetchInterval's default.
+    refetchInterval: (query) => rotationRefetchMs(query.state.data?.bindings ?? []),
+  });
   const tenants = useQuery(entraTenantsQuery(orgSlug));
   const refresh = useMutation({
     mutationFn: () => refreshAppRegistration(orgSlug, appRegistrationId),
@@ -90,8 +95,10 @@ export function AppRegistrationPage() {
       </main>
     );
   }
-  if (detail.isError) {
-    const notFound = detail.error instanceof ApiError && detail.error.status === 404;
+  const notFound = detail.error instanceof ApiError && detail.error.status === 404;
+  // A reload that fails for a moment, as one of many while a rotation runs may,
+  // leaves the page, and any dialog open on it, as it was.
+  if (detail.isError && (detail.data === undefined || notFound)) {
     return (
       <main className={`${pageWidth} py-8`}>
         <PageHeader

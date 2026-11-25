@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { KeyRound, Pencil, Plus, Wrench } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import {
   ApiError,
@@ -26,6 +26,7 @@ import {
   setAppRegistrationDefault,
   teamKeyVaultsQuery,
   updateRotationBinding,
+  writeRotationNow,
 } from "../api/queries";
 import {
   defaultKeyVaultSecretName,
@@ -45,6 +46,14 @@ import {
   describeExpiry,
   nextRotation,
 } from "../labels";
+import {
+  formatTimeOfDay,
+  rotationPhase,
+  waitAdjective,
+  waitLabel,
+  whyNotWait,
+  type RotationPhase,
+} from "../rotation";
 import { resolve, type Overrides, type TenantPolicy } from "../rotationPolicy";
 import { ExpiryPill } from "./AppRegistrationParts";
 import { NoVaultShared, VaultPicker } from "./KeyVaults";
@@ -223,6 +232,7 @@ export function RotationBindings({
                 canEditNotes={detail.canEditNotes}
                 isAdmin={org.data?.role === "admin"}
                 usesRegisteredVaults={usesRegisteredVaults}
+                waitSeconds={detail.rotationPropagationWaitSeconds}
                 defaults={defaults}
                 policy={policy}
               />
@@ -381,6 +391,7 @@ function BindingCard({
   canEditNotes,
   isAdmin,
   usesRegisteredVaults,
+  waitSeconds,
   defaults,
   policy,
 }: {
@@ -392,15 +403,25 @@ function BindingCard({
   isAdmin: boolean;
   /** Whether the Team has a Registered vault to bind to, or needs one. */
   usesRegisteredVaults: boolean;
+  /** How long a rotation waits before it writes to Key Vault. */
+  waitSeconds: number;
   defaults: UseQueryResult<OrganizationDefaults>;
   policy: TenantPolicy;
 }) {
   const [message, setMessage] = useState<string | null>(null);
+  // What a rotation's own message says is over once the rotation is.
+  const [rotationMessage, setRotationMessage] = useState<string | null>(null);
   const name = `${b.keyVaultSecretName} in ${b.vaultUri}`;
   const e = b.effective;
   const clear = () => {
     setMessage(null);
+    setRotationMessage(null);
   };
+  const announcement = useRotationNews(orgSlug, b, () => {
+    setRotationMessage(null);
+  });
+  // Where focus goes when Write now, which had it, has gone.
+  const forceButton = useRef<HTMLButtonElement>(null);
 
   return (
     <li aria-label={`Rotation binding ${b.keyVaultSecretName}`} className="@container">
@@ -411,9 +432,9 @@ function BindingCard({
             <Pill tone={bindingStateTone[b.state]} dot className="shrink-0">
               {bindingStateLabel[b.state]}
             </Pill>
-            {b.rotationQueued && (
+            {(b.rotation ?? b.rotationQueued) && (
               <Pill tone="info" dot className="shrink-0">
-                Rotation queued
+                {b.rotation ? "Rotating" : "Rotation queued"}
               </Pill>
             )}
           </>
@@ -436,8 +457,18 @@ function BindingCard({
                 orgSlug={orgSlug}
                 app={app}
                 binding={b}
+                waitSeconds={waitSeconds}
+                buttonRef={forceButton}
                 onOpen={clear}
-                onDone={setMessage}
+                onDone={setRotationMessage}
+              />
+              <WriteNowDialog
+                orgSlug={orgSlug}
+                app={app}
+                binding={b}
+                forceButton={forceButton}
+                onOpen={clear}
+                onDone={setRotationMessage}
               />
               <EditBindingDialog
                 orgSlug={orgSlug}
@@ -458,15 +489,25 @@ function BindingCard({
                   onDone={setMessage}
                 />
               )}
-              <Done message={message} />
+              <Done message={rotationMessage ?? message} />
             </>
           ) : undefined
         }
       >
+        {/* The card updates itself, so it says what changed. */}
+        <p aria-live="polite" className="sr-only">
+          {announcement}
+        </p>
         <BindingProblems binding={b} />
         <DefinitionList
           className="@max-[520px]:grid-cols-1 @max-[520px]:gap-y-0.5 @max-[520px]:[&>dd]:mb-2"
           items={[
+            // Null rather than left out, so the dialogs in the rows below stay
+            // mounted as a rotation starts and ends.
+            b.rotation && {
+              term: "Rotation",
+              detail: <RotationProgress binding={b} waitSeconds={waitSeconds} />,
+            },
             {
               term: "Current client secret",
               detail: b.currentClientSecret ? (
@@ -491,7 +532,7 @@ function BindingCard({
                           secret={s}
                           superseded
                           worksUntil={stillWorks(b, s)}
-                          restart={b.state === "active" && !b.rotationQueued}
+                          restart={b.state === "active" && !b.rotationQueued && !b.rotation}
                           actions={
                             <>
                               {s.cleanupQueued && (
@@ -523,7 +564,7 @@ function BindingCard({
                 ),
             },
             {
-              term: "Rotation",
+              term: b.rotation ? "Schedule" : "Rotation",
               detail: (
                 <>
                   <NextRotation binding={b} />
@@ -764,6 +805,139 @@ function NextRotation({ binding: b }: { binding: RotationBinding }) {
   );
 }
 
+/**
+ * What's new of a binding's rotation, for a screen reader, as the card updates
+ * itself: nothing until something changes. When a rotation ends, it reloads
+ * what else shows it, and calls onEnd.
+ */
+function useRotationNews(orgSlug: string, b: RotationBinding, onEnd: () => void): string {
+  const phase = rotationPhase(b);
+  const [seen, setSeen] = useState({
+    phase,
+    queued: b.rotationQueued,
+    rotatedAt: b.lastRotatedAt,
+    failures: b.consecutiveFailures,
+  });
+  const [news, setNews] = useState("");
+  const over = (seen.phase !== null || seen.queued) && phase === null && !b.rotationQueued;
+  if (
+    seen.phase !== phase ||
+    seen.queued !== b.rotationQueued ||
+    seen.rotatedAt !== b.lastRotatedAt ||
+    seen.failures !== b.consecutiveFailures
+  ) {
+    setSeen({
+      phase,
+      queued: b.rotationQueued,
+      rotatedAt: b.lastRotatedAt,
+      failures: b.consecutiveFailures,
+    });
+    const said = rotationNews(b, phase, {
+      rotated: seen.rotatedAt !== b.lastRotatedAt,
+      failed: b.consecutiveFailures > seen.failures,
+    });
+    if (said !== null) setNews(`${b.keyVaultSecretName}: ${said}`);
+    if (over) onEnd();
+  }
+
+  // The rest of the page, such as its Activity, says the rotation ended too.
+  const queryClient = useQueryClient();
+  const idle = phase === null && !b.rotationQueued;
+  const wasIdle = useRef(idle);
+  useEffect(() => {
+    if (idle && !wasIdle.current) {
+      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] });
+    }
+    wasIdle.current = idle;
+  }, [idle, orgSlug, queryClient]);
+  return news;
+}
+
+/** What a screen reader hears of a binding's rotation, or null for nothing new. */
+function rotationNews(
+  b: RotationBinding,
+  phase: RotationPhase | null,
+  { rotated, failed }: { rotated: boolean; failed: boolean },
+): string | null {
+  if (phase === null) {
+    if (failed) return `Rotation failed. ${b.lastError ?? ""}`.trim();
+    return rotated ? "Rotated." : null;
+  }
+  switch (phase) {
+    case "creating":
+      return "Rotating. Creating the new client secret.";
+    case "waiting":
+      return `Created the new client secret. Writes it to Key Vault at about ${formatTimeOfDay(b.rotation?.writesAt ?? "")}.`;
+    case "hurried":
+    case "writing":
+      return "Writing the new client secret to Key Vault now.";
+  }
+}
+
+/** What a rotation in progress has done, and what it does next, and when. */
+function RotationProgress({
+  binding: b,
+  waitSeconds,
+}: {
+  binding: RotationBinding;
+  waitSeconds: number;
+}) {
+  const r = b.rotation;
+  if (!r) return null;
+  const asked = r.writeNow && (
+    <>
+      , as {r.writeNow.by?.displayName ?? "someone"} asked at <Time at={r.writeNow.at} timeOnly />.
+    </>
+  );
+  if (r.createdAt === null) {
+    return (
+      <>
+        Started at <Time at={r.startedAt} />. Creating the new client secret
+        {asked ? <>; writes it to Key Vault at once{asked}</> : "."}
+      </>
+    );
+  }
+  const created = (
+    <>
+      Created the new client secret at <Time at={r.createdAt} />.{" "}
+    </>
+  );
+  if (asked) {
+    return (
+      <>
+        {created}Writing it to Key Vault now{asked}
+      </>
+    );
+  }
+  if (r.writesAt !== null) {
+    return (
+      <>
+        {created}Writes it to Key Vault at about <Time at={r.writesAt} timeOnly />, once Entra has
+        had time to accept it everywhere.
+      </>
+    );
+  }
+  const why = whyNotWait(b, waitSeconds, new Date(r.createdAt).getTime());
+  if (why === null) return <>{created}Writing it to Key Vault now.</>;
+  return (
+    <>
+      Writing the new client secret to Key Vault now: the current one{" "}
+      {why === "broken"
+        ? "is gone from Entra"
+        : why === "expired"
+          ? "has expired"
+          : `expires in ${minutesUntil(b.currentClientSecret?.endAt)}`}
+      , so waiting would be worse.
+    </>
+  );
+}
+
+/** How long until at, in minutes, at least one. */
+function minutesUntil(at: string | null | undefined): string {
+  const minutes = at ? Math.max(1, Math.round((new Date(at).getTime() - Date.now()) / 60_000)) : 1;
+  return `${String(minutes)} min`;
+}
+
 /** What each binding action's dialog takes. */
 interface ActionProps {
   orgSlug: string;
@@ -773,15 +947,40 @@ interface ActionProps {
   onDone: (message: string) => void;
 }
 
-/** Queues a rotation of a binding now, once confirmed. */
-function ForceRotationDialog({ orgSlug, app, binding: b, onOpen, onDone }: ActionProps) {
+/**
+ * What Entra may do with a client secret that's written without waiting, in the
+ * two places that offer it.
+ */
+const withoutWaiting =
+  "Entra may refuse the new client secret for some sign-ins for up to about 10 minutes. The current client secret keeps working for applications that still have it.";
+
+/**
+ * Queues a rotation of a binding now, once confirmed. While one is in progress
+ * its button says so, and does nothing.
+ */
+function ForceRotationDialog({
+  orgSlug,
+  app,
+  binding: b,
+  waitSeconds,
+  buttonRef,
+  onOpen,
+  onDone,
+}: ActionProps & { waitSeconds: number; buttonRef: RefObject<HTMLButtonElement | null> }) {
   const reload = useReload(orgSlug);
   const [open, setOpen] = useState(false);
+  const [writeNow, setWriteNow] = useState(false);
+  const rotating = b.rotation !== null;
+  const waits = waitSeconds > 0 && whyNotWait(b, waitSeconds) === null && !writeNow;
   const force = useMutation({
-    mutationFn: () => forceRotation(orgSlug, app.id, b.id),
+    mutationFn: () => forceRotation(orgSlug, app.id, b.id, writeNow),
     onSuccess: async () => {
       setOpen(false);
-      onDone("Rotation queued. Lookout rotates it within a minute; reload to see it.");
+      onDone(
+        waits
+          ? `Rotation queued. Lookout creates the client secret, waits about ${waitLabel(waitSeconds)} for Entra to accept it everywhere, then writes it to Key Vault.`
+          : "Rotation queued. Lookout creates the client secret and writes it to Key Vault at once.",
+      );
       await reload();
     },
   });
@@ -790,13 +989,26 @@ function ForceRotationDialog({ orgSlug, app, binding: b, onOpen, onDone }: Actio
       open={open}
       onOpenChange={(o) => {
         if (o) {
+          if (rotating) return;
           force.reset();
+          setWriteNow(false);
           onOpen();
         }
         setOpen(o);
       }}
       trigger={
-        <Button size="sm" aria-label={`Force rotation of ${b.keyVaultSecretName}`}>
+        <Button
+          ref={buttonRef}
+          size="sm"
+          aria-label={
+            rotating
+              ? `Rotating ${b.keyVaultSecretName}`
+              : `Force rotation of ${b.keyVaultSecretName}`
+          }
+          loading={rotating}
+          loadingLabel="Rotating…"
+          keepFocus
+        >
           Force rotation
         </Button>
       }
@@ -818,7 +1030,113 @@ function ForceRotationDialog({ orgSlug, app, binding: b, onOpen, onDone }: Actio
         </>
       }
     >
-      {force.error ? <ErrorAlert error={force.error} /> : undefined}
+      {waitSeconds > 0 || force.error ? (
+        <>
+          {waitSeconds > 0 && (
+            <Checkbox
+              label={`Write to Key Vault at once, without the ${waitAdjective(waitSeconds)} wait for Entra`}
+              help={withoutWaiting}
+              checked={writeNow}
+              onChange={(ev) => {
+                setWriteNow(ev.target.checked);
+              }}
+            />
+          )}
+          <ErrorAlert error={force.error} />
+        </>
+      ) : undefined}
+    </Dialog>
+  );
+}
+
+/**
+ * Has a rotation that's waiting for Entra write to Key Vault now, once
+ * confirmed. Its button is there only while one waits. But it never goes while
+ * it has focus, or its dialog is open, as the card updates itself: focus would
+ * be lost to the page, and the dialog closed unread.
+ */
+function WriteNowDialog({
+  orgSlug,
+  app,
+  binding: b,
+  forceButton,
+  onOpen,
+  onDone,
+}: ActionProps & { forceButton: RefObject<HTMLButtonElement | null> }) {
+  const reload = useReload(orgSlug);
+  const [open, setOpen] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const waiting = rotationPhase(b) === "waiting";
+  // What it waits until, as it was when the dialog opened.
+  const [until, setUntil] = useState("");
+  // Whether Lookout has been asked, so the button goes as the dialog closes.
+  const asked = useRef(false);
+  const write = useMutation({
+    mutationFn: () => writeRotationNow(orgSlug, app.id, b.id),
+    onSuccess: async () => {
+      asked.current = true;
+      await reload();
+      setOpen(false);
+      onDone("Writing now. Lookout writes it to Key Vault within a few seconds.");
+    },
+    // Someone else may have asked, or the rotation may be over: show it.
+    onError: () => reload(),
+  });
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        if (o) {
+          if (!waiting) return;
+          write.reset();
+          asked.current = false;
+          setUntil(formatTimeOfDay(b.rotation?.writesAt ?? ""));
+          onOpen();
+        }
+        setOpen(o);
+      }}
+      onCloseAutoFocus={(event) => {
+        if (waiting && !asked.current) return;
+        // Its button goes now, and the Force rotation button stays.
+        event.preventDefault();
+        forceButton.current?.focus();
+      }}
+      trigger={
+        waiting || open || focused ? (
+          <Button
+            size="sm"
+            aria-label={`Write ${b.keyVaultSecretName} to Key Vault now`}
+            aria-disabled={waiting ? undefined : true}
+            onFocus={() => {
+              setFocused(true);
+            }}
+            onBlur={() => {
+              setFocused(false);
+            }}
+          >
+            Write now
+          </Button>
+        ) : undefined
+      }
+      title="Write the new client secret to Key Vault now?"
+      description={`Lookout is waiting until about ${until} so that Entra accepts the new client secret everywhere. If you write it now, Entra may refuse it for some sign-ins for up to about 10 minutes. The current client secret keeps working for applications that still have it.`}
+      footer={
+        <>
+          <Cancel />
+          <Button
+            variant="primary"
+            loading={write.isPending}
+            loadingLabel="Asking…"
+            onClick={() => {
+              write.mutate();
+            }}
+          >
+            Write now
+          </Button>
+        </>
+      }
+    >
+      {write.error ? <ErrorAlert error={write.error} /> : undefined}
     </Dialog>
   );
 }
