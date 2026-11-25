@@ -2279,10 +2279,11 @@ export interface paths {
          *     Before creating it, Lookout pre-checks the vault with a real
          *     data-plane call through the connection it's reached with, and
          *     answers 502 if it fails: `key_vault_unreachable` (DNS, TCP or TLS),
-         *     `key_vault_firewall`, `key_vault_forbidden` (no Key Vault Secrets
-         *     Officer role), `key_vault_wrong_tenant` (the vault isn't in that
-         *     connection's Entra tenant), `key_vault_connection`,
-         *     `key_vault_deleted_secret` or `key_vault_failed`.
+         *     `key_vault_firewall`, `key_vault_forbidden` (the connection lacks
+         *     the permissions it needs on the vault), `key_vault_wrong_tenant`
+         *     (the vault isn't in that connection's Entra tenant),
+         *     `key_vault_connection`, `key_vault_deleted_secret` or
+         *     `key_vault_failed`.
          *
          *     By default creating it queues a rotation at once (ADR-0006): the
          *     selected client secret becomes superseded when the new one is in the

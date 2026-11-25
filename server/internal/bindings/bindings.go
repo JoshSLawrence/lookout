@@ -117,8 +117,9 @@ var (
 )
 
 // PrecheckError means the Key Vault pre-check failed: Lookout can't reach
-// the vault, its firewall refuses Lookout, the connection has no role on
-// it, or the connection itself fails. Advice says which, and what to do.
+// the vault, its firewall refuses Lookout, the connection lacks the
+// permissions it needs there, or the connection itself fails. Advice says
+// which, and what to do.
 type PrecheckError struct {
 	KeyVault *azure.KeyVaultError
 	// advice is what Advice says.
