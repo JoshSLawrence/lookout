@@ -303,7 +303,10 @@ describe("The Connections tab", () => {
   });
 
   it("says how a connection is doing, and when Lookout checks it", async () => {
-    const failedTest = (problem: "invalid_secret" | "unreachable", message: string) => ({
+    const failedTest = (
+      problem: "invalid_secret" | "unreachable" | "secret_propagating",
+      message: string,
+    ) => ({
       ok: false,
       problem,
       message,
@@ -356,6 +359,18 @@ describe("The Connections tab", () => {
           /^A check failed at/,
           /Lookout couldn't reach Entra\./,
           /This may pass by itself: Lookout checks again in about 10 minutes before it counts the connection as failing\./,
+        ],
+      ],
+      [
+        {
+          health: "retrying",
+          lastTest: failedTest("secret_propagating", "Entra refused the new client secret."),
+          uses: { ...noUses, vaults },
+        },
+        "Check failed, retrying",
+        [
+          /Entra refused the new client secret\./,
+          /Lookout checks again in about 10 minutes, and doesn’t count the connection as failing for this\./,
         ],
       ],
       [

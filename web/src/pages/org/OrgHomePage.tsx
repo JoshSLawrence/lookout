@@ -176,6 +176,10 @@ function connectionSentence({ name, checkProblem, vaultCount = 0 }: ConnectionAt
       return `The client secret of ${it} is refused by Entra${so}`;
     case "secret_expired":
       return `The client secret of ${it} has expired${so}`;
+    // Its vaults aren't out of reach, so it isn't listed for it, but they'd be
+    // said to be.
+    case "secret_propagating":
+      return `Entra may need a few minutes to accept the new client secret of ${it} everywhere. Lookout keeps trying, with the previous one as well.`;
     case "app_not_found":
     case "tenant_not_found":
     case "consent_missing":

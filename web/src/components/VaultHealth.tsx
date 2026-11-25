@@ -27,7 +27,7 @@ export function HealthPill({ health }: { health: VaultHealth }) {
 
 /** What has a health: a Registered vault, or a Key Vault connection. */
 type Checked = Pick<RegisteredVault, "health" | "failingSince"> & {
-  lastTest: { ok: boolean; message: string; testedAt: string } | null;
+  lastTest: { ok: boolean; problem: string | null; message: string; testedAt: string } | null;
 };
 
 /** A vault's health in a table: its Pill over when that was found. */
@@ -143,8 +143,10 @@ function FailedCheck({
     >
       <p>{lastTest.message}</p>
       <p className="mt-1">
-        This may pass by itself: Lookout checks again in about 10 minutes before it counts the{" "}
-        {what} as failing.
+        {lastTest.problem === "secret_propagating"
+          ? // Its vaults' own checks say whether the previous one works.
+            "Lookout checks again in about 10 minutes, and doesn’t count the connection as failing for this."
+          : `This may pass by itself: Lookout checks again in about 10 minutes before it counts the ${what} as failing.`}
       </p>
     </Callout>
   );

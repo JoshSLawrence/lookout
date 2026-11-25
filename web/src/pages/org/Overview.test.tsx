@@ -985,6 +985,11 @@ describe("the Overview's connection callout", () => {
       undefined,
       "Entra gives the Key Vault connection kv-rotator no Key Vault token.",
     ],
+    [
+      "secret_propagating",
+      2,
+      "Entra may need a few minutes to accept the new client secret of the Key Vault connection kv-rotator everywhere. Lookout keeps trying, with the previous one as well.",
+    ],
     ["unreachable", undefined, "The Key Vault connection kv-rotator gets no Key Vault token."],
   ])(
     "says why a Key Vault connection's checks fail: %s",
