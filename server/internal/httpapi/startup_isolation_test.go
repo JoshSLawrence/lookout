@@ -40,6 +40,7 @@ const (
 // starts; every other connection still syncs and rotates, and the broken
 // one's sync, rotations and email fail cleanly.
 func TestUndecryptableConnectionFailsOnlyItself(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	ctx := t.Context()
@@ -161,6 +162,7 @@ func TestUndecryptableConnectionFailsOnlyItself(t *testing.T) {
 // once its client secret works again: at the next start, on a successful
 // sync or email, and when an Organization admin enters a new client secret.
 func TestUnreadableMarkClears(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	log := slog.New(slog.DiscardHandler)
@@ -241,6 +243,7 @@ func TestUnreadableMarkClears(t *testing.T) {
 // naming the setting and what to do, so the worker doesn't start, and it
 // marks nothing and records no key check value for a wrong key.
 func TestWrongKeyringStopsTheWorker(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	_, onlyNew := masterKeys(h)
@@ -303,6 +306,7 @@ func TestWrongKeyringStopsTheWorker(t *testing.T) {
 // unreadable mark: like the rest of the Entra tenant, every member of its
 // Organization, and no one outside it.
 func TestUnreadableMarkVisibility(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	h.exec(tamperEntra, o.contoso)
@@ -335,6 +339,7 @@ func TestUnreadableMarkVisibility(t *testing.T) {
 // and skips it, and still reseals the other pending client secrets, and the
 // self-rotation fails cleanly, saying why, when it next tries to finish.
 func TestResealSkipsUndecryptablePendingClientSecret(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	id := h.entraSelfRotationID(o.contoso)
@@ -367,6 +372,7 @@ func TestResealSkipsUndecryptablePendingClientSecret(t *testing.T) {
 // any other connection that doesn't work, with what to do, rather than
 // failing with a 500.
 func TestTestConnectionWithUnreadableClientSecret(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -412,6 +418,7 @@ func (h *harness) mailConnection(b *browser) api.MailConnection {
 // decrypts, so the worker refuses to start, and marks and reseals nothing:
 // it must not reseal the version 1 values under its wrong version 2 key.
 func TestKeyringWithOneWrongKeyStopsTheWorker(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	apiKeys, _ := masterKeys(h)
@@ -453,6 +460,7 @@ func TestKeyringWithOneWrongKeyStopsTheWorker(t *testing.T) {
 // has 2:B,1:M. The worker refuses to start, rather than reseal everything
 // under B, and changes nothing.
 func TestWrongKeyForANewVersionStopsTheWorker(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	log := slog.New(slog.DiscardHandler)
@@ -493,6 +501,7 @@ func TestWrongKeyForANewVersionStopsTheWorker(t *testing.T) {
 // version 1's key is verified by its key check value, not by the values
 // sealed with it.
 func TestRotationWithATamperedValueKeepsStarting(t *testing.T) {
+	parallel(t)
 	for _, tc := range []struct {
 		name string
 		// tamper breaks one value, and returns the query that counts it as
@@ -543,6 +552,7 @@ func TestRotationWithATamperedValueKeepsStarting(t *testing.T) {
 // no key check value does. A wrong key records nothing and refuses to
 // start; the right one records one for each version it has.
 func TestUpgradeRecordsKeyCheckValues(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	log := slog.New(slog.DiscardHandler)
@@ -602,6 +612,7 @@ func (h *harness) sealedSnapshot() map[string]string {
 // connection's unreadable mark, for the Entra connection, the Mail
 // connection and a Key Vault connection, even one that doesn't decrypt.
 func TestSelfRotationClearsUnreadableMark(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	ctx := t.Context()

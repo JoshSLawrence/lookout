@@ -40,6 +40,7 @@ func checkAPISecurityHeaders(t *testing.T, what string, status int, header http.
 // no response can be sniffed, framed, leak a referrer, be read by another
 // origin's page as a resource, or be cached.
 func TestEveryAPIResponseCarriesTheSecurityHeaders(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	for _, res := range []*response{
@@ -62,6 +63,7 @@ func TestEveryAPIResponseCarriesTheSecurityHeaders(t *testing.T) {
 // Requests the router or validator refuses before any handler runs, and
 // the fake sign-in page, which keeps its own, stricter page CSP.
 func TestAPISecurityHeadersOnRefusedRequests(t *testing.T) {
+	parallel(t)
 	handler := httpapi.NewHandler(&httpapi.Server{Version: "1.2.3", Log: slog.New(slog.DiscardHandler), PublicBaseURL: "https://lookout.contoso.example"})
 	for _, tc := range []struct {
 		method, target string

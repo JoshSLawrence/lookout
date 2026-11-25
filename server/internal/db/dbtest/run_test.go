@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db"
@@ -489,8 +490,8 @@ func TestDropDeadRuns(t *testing.T) {
 	die(t, d, busy)
 	die(t, d, dead)
 
-	// Another process may be dropping the dead run too.
-	for deadline := time.Now().Add(cleanupTimeout); len(namesOf(t, d.Admin, dead)) > 0; time.Sleep(10 * time.Millisecond) {
+	// Another process may be dropping the dead run too, after others.
+	for deadline := time.Now().Add(setUpTimeout); len(namesOf(t, d.Admin, dead)) > 0; time.Sleep(10 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("dropDeadRuns left the dead run's %v", namesOf(t, d.Admin, dead))
 		}
@@ -534,7 +535,8 @@ func TestDropDeadRunsTogether(t *testing.T) {
 		}
 		return names
 	}
-	for deadline := time.Now().Add(cleanupTimeout); len(left()) > 0; {
+	// Another process may be dropping them, after others.
+	for deadline := time.Now().Add(setUpTimeout); len(left()) > 0; {
 		if time.Now().After(deadline) {
 			t.Fatalf("left %v", left())
 		}
@@ -547,6 +549,64 @@ func TestDropDeadRunsTogether(t *testing.T) {
 		if err := errors.Join(errs...); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// timesOut is a connection whose drops run out of time, which closes it.
+type timesOut struct {
+	querier
+	closed bool
+}
+
+func (c *timesOut) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
+	c.closed = true
+	return pgconn.CommandTag{}, context.DeadlineExceeded
+}
+
+func (c *timesOut) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if c.closed {
+		return nil, errors.New("conn closed")
+	}
+	return c.querier.Query(ctx, sql, args...)
+}
+
+// TestDropRunSaysWhyItFailed checks that when a drop runs out of time, which
+// closes the connection, dropRun reports that, not only that it's closed.
+func TestDropRunSaysWhyItFailed(t *testing.T) {
+	d := New(t)
+	r := otherRun(t, d)
+	b := r.newDatabase(t.Context())
+	if b.err != nil {
+		t.Fatal(b.err)
+	}
+	err := dropRun(t.Context(), &timesOut{querier: current.admin}, r.name)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), b.name) {
+		t.Errorf("dropRun = %v, want an error saying that dropping %s ran out of time", err, b.name)
+	}
+}
+
+// TestDropDeadRunsTimesEachStatement checks that each statement that drops
+// dead runs has its own time, so that how many there are doesn't matter.
+func TestDropDeadRunsTimesEachStatement(t *testing.T) {
+	cfg := New(t).Admin.Config().ConnConfig
+	c, err := pgx.ConnectConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close(context.WithoutCancel(t.Context())) }()
+	const timeout = 2 * time.Second
+	conn := timedConn{conn: c, timeout: timeout}
+	began := time.Now()
+	for time.Since(began) < timeout+timeout/2 {
+		if _, err := conn.Exec(t.Context(), "SELECT pg_sleep(0.5)"); err != nil {
+			t.Fatalf("after %s: %v", time.Since(began), err)
+		}
+		if _, err := queryRows[string](t.Context(), conn, "SELECT pg_sleep(0.1)::text"); err != nil {
+			t.Fatalf("after %s: %v", time.Since(began), err)
+		}
+	}
+	if _, err := conn.Exec(t.Context(), "SELECT pg_sleep(60)"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a statement that takes longer than its time: %v, want it to run out of time", err)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 )
 
 func TestGetMeWithoutSessionIsUnauthorized(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	res := h.get(h.client, "/api/v1/me")
 	wantStatus(t, res, http.StatusUnauthorized)
@@ -27,6 +28,7 @@ func TestGetMeWithoutSessionIsUnauthorized(t *testing.T) {
 // The running version is for signed-in Accounts only; GET /api/v1/meta,
 // which anyone may call, leaves it out.
 func TestGetMeReportsTheVersion(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	wantStatus(t, h.signIn(h.client, "operator"), http.StatusFound)
 	me, res := h.me(h.client)
@@ -37,6 +39,7 @@ func TestGetMeReportsTheVersion(t *testing.T) {
 }
 
 func TestSignOutRequiresTheCSRFToken(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	wantStatus(t, h.signIn(h.client, "operator"), http.StatusFound)
 	me, _ := h.me(h.client)
@@ -68,6 +71,7 @@ func TestSignOutRequiresTheCSRFToken(t *testing.T) {
 }
 
 func TestSignedOutSessionCookieStopsWorking(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	cb := h.signIn(h.client, "operator")
 	wantStatus(t, cb, http.StatusFound)
@@ -86,12 +90,14 @@ func TestSignedOutSessionCookieStopsWorking(t *testing.T) {
 }
 
 func TestSignOutWithoutSession(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	wantStatus(t, h.do(h.client, http.MethodPost, "/api/v1/auth/logout", nil), http.StatusForbidden)
 	wantStatus(t, h.do(h.client, http.MethodPost, "/api/v1/auth/logout", http.Header{session.CSRFHeader: {"anything"}}), http.StatusUnauthorized)
 }
 
 func TestSessionRevocation(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	wantStatus(t, h.signIn(h.client, "operator"), http.StatusFound)
 	laptop := newBrowser(t, h.srv)
@@ -113,6 +119,7 @@ func TestSessionRevocation(t *testing.T) {
 }
 
 func TestSessionExpiry(t *testing.T) {
+	parallel(t)
 	for name, update := range map[string]string{
 		"absolute lifetime": `UPDATE sessions SET expires_at = now() - interval '1 second'`,
 		"idle timeout":      `UPDATE sessions SET last_seen_at = now() - interval '2 hours 1 second'`,
@@ -130,6 +137,7 @@ func TestSessionExpiry(t *testing.T) {
 }
 
 func TestSessionUseIsRecorded(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	wantStatus(t, h.signIn(h.client, "operator"), http.StatusFound)
 	h.exec(`UPDATE sessions SET last_seen_at = now() - interval '1 hour'`)
@@ -141,6 +149,7 @@ func TestSessionUseIsRecorded(t *testing.T) {
 }
 
 func TestAPIResponsesAreNotCached(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	if got := h.get(h.client, "/api/v1/meta").Header.Get("Cache-Control"); got != "no-store" {
 		t.Errorf("Cache-Control = %q, want no-store", got)
@@ -164,6 +173,7 @@ func checkClearedCookie(t *testing.T, c *http.Cookie, what string) {
 // Clearing the session cookie, at sign-out or when it no longer works,
 // meets the __Host- prefix's rules, or browsers would keep it.
 func TestSessionCookieClearsMeetTheHostPrefixRules(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	if !strings.HasPrefix(session.CookieName, "__Host-") {
 		t.Fatalf("the session cookie is %q, want the __Host- prefix", session.CookieName)
@@ -185,6 +195,7 @@ func TestSessionCookieClearsMeetTheHostPrefixRules(t *testing.T) {
 // such as the attacker's own, never becomes the signed-in session. Signing
 // in sets a new session token and ends the planted session.
 func TestSignInNeverKeepsAPlantedSession(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{tenants: allowTenant(member.TenantID)})
 	attacker := newBrowser(t, h.srv)
 	cb := h.signIn(attacker, "member")
@@ -216,6 +227,7 @@ func TestSignInNeverKeepsAPlantedSession(t *testing.T) {
 // Using a session moves its idle timeout, never its absolute lifetime, and
 // requests never re-issue the cookie with a later expiry.
 func TestUsingASessionNeverExtendsItsLifetime(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	cb := h.signIn(h.client, "operator")
 	wantStatus(t, cb, http.StatusFound)

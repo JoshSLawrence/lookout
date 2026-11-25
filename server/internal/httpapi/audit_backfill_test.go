@@ -43,6 +43,7 @@ func (h *harness) relatedColumns() map[int64]relatedRow {
 // that an entry's target, details or still-existing binding or claim
 // request names, and the audit log is append-only again afterwards.
 func TestAuditBackfill(t *testing.T) {
+	parallel(t)
 	f := newAuditFixture(t)
 	h := f.h
 	live := h.relatedColumns()

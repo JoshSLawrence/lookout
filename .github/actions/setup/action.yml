@@ -10,6 +10,9 @@ inputs:
   go:
     description: Restore and save the Go module and build caches.
     default: "false"
+  go-part:
+    description: Which part of a job that runs in parts this is, so that each keeps Go caches of what it builds.
+    default: ""
   web:
     description: Install the web dependencies, with a cached pnpm store.
     default: "false"
@@ -28,8 +31,10 @@ runs:
           ~/go/pkg/mod
           ~/.cache/go-build
           ~/.cache/golangci-lint
-        key: go-${{ runner.os }}-${{ github.job }}-${{ hashFiles('server/go.sum', 'mise.lock') }}
+        key: go-${{ runner.os }}-${{ github.job }}-${{ inputs.go-part && format('{0}-', inputs.go-part) }}${{ hashFiles('server/go.sum', 'mise.lock') }}
+        # This part's, or else another's.
         restore-keys: |
+          go-${{ runner.os }}-${{ github.job }}-${{ inputs.go-part && format('{0}-', inputs.go-part) }}
           go-${{ runner.os }}-${{ github.job }}-
 
     - if: inputs.web == 'true'

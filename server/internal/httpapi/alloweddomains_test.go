@@ -20,6 +20,7 @@ import (
 // another change has been saved since, so a stale page can't bring back a
 // domain another Organization admin removed. A dry run checks it too.
 func TestExtraAddressSettingsVersion(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	s := h.extraSettings(o.avery)
@@ -65,6 +66,7 @@ func TestExtraAddressSettingsVersion(t *testing.T) {
 // address in an allowed domain other than the sender's is counted and
 // emailed, and counted no more once its domain is removed.
 func TestDigestCountsFollowAllowedDomains(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	payments := o.payments.Id
@@ -128,6 +130,7 @@ func TestDigestCountsFollowAllowedDomains(t *testing.T) {
 // allowed domain that isn't the sender's, and, with Any domain, to one in
 // a domain that isn't listed at all.
 func TestScheduledOrganizationDigestReachesAllowedDomain(t *testing.T) {
+	parallel(t)
 	for _, c := range []struct {
 		name    string
 		allowed api.SetExtraAddressSettingsRequest
@@ -165,6 +168,7 @@ func TestScheduledOrganizationDigestReachesAllowedDomain(t *testing.T) {
 // limit says to wait until enough of the Account's additions leave the
 // hour for all its new addresses, not just until the oldest one does.
 func TestBindingExtraAddressRetryAfter(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	for i := range extraaddress.AdditionsPerWindow - 1 {

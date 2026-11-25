@@ -164,6 +164,7 @@ func flatText(s string) string {
 // default's, which only pre-fill new bindings. Nothing fires twice when the
 // scheduler runs again, restarts, or runs on several workers at once.
 func TestLifecycleEventsOfABinding(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
@@ -310,6 +311,7 @@ func TestLifecycleEventsOfABinding(t *testing.T) {
 // before Lookout first saw a client secret, a warning whose whole window
 // the worker missed is skipped, and nothing fires twice.
 func TestLifecycleEventsOfUnmanagedClientSecrets(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
@@ -415,6 +417,7 @@ func TestLifecycleEventsOfUnmanagedClientSecrets(t *testing.T) {
 // a Deletion warning held back while the binding is paused or broken, and
 // a client secret that a binding manages getting no unmanaged events.
 func TestLifecycleSkipsBindingsThatWontRotateOnSchedule(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})

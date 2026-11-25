@@ -18,6 +18,7 @@ const nonASCIISender = "lookout@FABRİKAM.example"
 // one that is: neither the first save nor migration 00040 checks it only
 // after lower-casing.
 func TestNonASCIISenderSeedsNoAllowedDomain(t *testing.T) {
+	parallel(t)
 	o := newMasterListOrg(t)
 	h := o.h
 	secret := mailSecret
@@ -48,6 +49,7 @@ func TestNonASCIISenderSeedsNoAllowedDomain(t *testing.T) {
 // as the Deliverer leaves it out, though its address_key folds to an
 // allowed domain, and even with Any domain.
 func TestDigestCountsSkipNonASCIIDomains(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	h.exec(`INSERT INTO team_extra_addresses (organization_id, team_id, address, address_key) VALUES ($1, $2, $3, 'it@fabrikam.example')`,
@@ -86,6 +88,7 @@ func TestDigestCountsSkipNonASCIIDomains(t *testing.T) {
 // domains in extra_address_domains: labels of letters, digits and hyphens,
 // none starting or ending with one, joined by dots.
 func TestAllowedDomainsCheck(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	set := func(domains []string) error {
