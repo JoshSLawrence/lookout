@@ -693,6 +693,41 @@ describe("Teams", () => {
     await waitFor(() => {
       expect(screen.getByRole("status")).toHaveTextContent(/^0 app registrations$/);
     });
+    expectMasterListLink();
+  });
+
+  /** The link to the Team's app registrations, beside their count and not part of it. */
+  function expectMasterListLink() {
+    const panel = screen.getByRole("tabpanel", { name: /^App registrations/ });
+    const link = within(panel).getByRole("link", { name: "Open in the master list" });
+    const href = new URL(link.getAttribute("href") ?? "", window.location.origin);
+    expect(href.pathname).toBe("/o/contoso/app-registrations");
+    expect([...href.searchParams]).toEqual([["teamId", payments.id]]);
+    expect(within(panel).getByRole("status")).not.toContainElement(link);
+  }
+
+  it("links to the master list though the Team's app registrations fail to load", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      handlers.entraTenants({ entraTenants: [] }),
+      ...teamPageExtras(),
+    );
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/app-registrations", () =>
+        HttpResponse.json(
+          { code: "organization_role_required", message: "You can’t list them." },
+          { status: 403 },
+        ),
+      ),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}?tab=app-registrations`);
+    const panel = await screen.findByRole("tabpanel", { name: /^App registrations/ });
+    expect(await within(panel).findByText("You can’t list them.")).toBeVisible();
+    expect(within(panel).getByRole("status")).toBeEmptyDOMElement();
+    expectMasterListLink();
   });
 
   /** Serves Payments' Team page, with its counts from the handler given. */

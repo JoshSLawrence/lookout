@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import type { EntraTenant, Subscription, Team } from "../../api/client";
@@ -302,6 +303,51 @@ describe("choosing Teams for a Subscription", () => {
 });
 
 describe("My Subscriptions", () => {
+  it("keeps the focus on New Subscription after the first, as it moves above the list", async () => {
+    useOrg();
+    let created: Subscription[] = [];
+    // The list loads again slowly, so that were the form to close first, the
+    // empty list would show again, take the focus, and go with it.
+    let load: () => void = () => undefined;
+    const loaded = new Promise<void>((resolve) => {
+      load = resolve;
+    });
+    let reloading = false;
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/subscriptions", async () => {
+        if (created.length > 0) {
+          reloading = true;
+          await loaded;
+        }
+        return HttpResponse.json({ subscriptions: created });
+      }),
+      handlers.createMySubscription(subscription(), () => {
+        created = [subscription()];
+      }),
+    );
+    renderApp("/o/contoso/notifications");
+    const none = (await screen.findByText("No Subscriptions yet")).parentElement;
+    if (!none) throw new Error("no empty state");
+    await userEvent.click(within(none).getByRole("button", { name: "New Subscription" }));
+    const form = screen.getByRole("form", { name: "New Subscription" });
+    expect(form).toContainElement(document.activeElement as HTMLElement);
+
+    await userEvent.click(within(form).getByRole("button", { name: "Subscribe" }));
+    await waitFor(() => {
+      expect(reloading).toBe(true);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    load();
+    expect(await screen.findByRole("listitem", { name: "Subscription 1" })).toBeInTheDocument();
+    expect(await screen.findByText("Subscribed.")).toBeInTheDocument();
+    expect(form).not.toBeInTheDocument();
+    const heading = screen.getByRole("heading", { name: "Your Subscriptions" });
+    const create = within(heading.parentElement as HTMLElement).getByRole("button", {
+      name: "New Subscription",
+    });
+    expect(create).toHaveFocus();
+  });
+
   it("lists each Subscription with its rule and what it matches now", async () => {
     useOrg();
     server.use(
@@ -338,6 +384,24 @@ describe("My Subscriptions", () => {
     const second = screen.getByRole("listitem", { name: "Subscription 2" });
     expect(second).toHaveTextContent("Client secret payroll-prod of Payroll API");
     expect(second).toHaveTextContent("Matches 1 client secret now.");
+
+    // Creating another is the section's action, above the list.
+    const heading = screen.getByRole("heading", { name: "Your Subscriptions" });
+    const create = within(heading.parentElement as HTMLElement).getByRole("button", {
+      name: "New Subscription",
+    });
+    await userEvent.click(create);
+
+    // Its form opens above the list, with the focus in it.
+    const form = screen.getByRole("form", { name: "New Subscription" });
+    expect(form.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(form).toContainElement(document.activeElement as HTMLElement);
+    expect(screen.queryByRole("button", { name: "New Subscription" })).toBeNull();
+
+    // Cancelled, focus goes back to the button.
+    await userEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(form).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New Subscription" })).toHaveFocus();
   });
 
   it("opens a Subscribe shortcut's old link, to the Subscriptions page, pre-filled on Notifications", async () => {

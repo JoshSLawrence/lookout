@@ -38,11 +38,6 @@ export function MailConnectionPage() {
 
   return (
     <>
-      <p className="mb-4 max-w-[70ch] text-sm text-fg-2">
-        Lookout sends notification email, such as Invitations, as a shared mailbox, through an app
-        registration that has <code>Mail.Send</code> for that mailbox only. Keep it separate from
-        every Entra connection. The setup guide is <code>docs/setup/mail-connection.md</code>.
-      </p>
       {connection.isPending && <CardSkeleton />}
       <ErrorAlert error={connection.error} />
       {connection.data && (
@@ -167,7 +162,10 @@ function ConnectionCard({ current }: { current: MailConnection | null }) {
               className="font-mono"
             />
           </Field>
-          <Field label="Client ID" help="The application (client) ID of the mail app registration.">
+          <Field
+            label="Client ID"
+            help="The application (client) ID of the mail app registration: one that has Mail.Send for the shared mailbox only, and isn’t an Entra connection’s."
+          >
             <Input
               required
               value={clientId}

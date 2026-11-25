@@ -21,6 +21,7 @@ import {
 import { ClientSecretUnreadableAlert } from "../../components/ClientSecretUnreadable";
 import { LinkedNames } from "../../components/KeyVaults";
 import { SelfRotationBadge, SelfRotationStatus } from "../../components/SelfRotation";
+import { PageAction } from "../../components/TabbedPage";
 import { ConnectionFailedCheck, HealthPill, LastTested } from "../../components/VaultHealth";
 import {
   Button,
@@ -46,7 +47,6 @@ import {
   type Column,
 } from "../../components/ui";
 import { plural, writeModeLabel, writeModeTone } from "../../labels";
-import { PageAction } from "./KeyVaultsLayout";
 import { useOrgSlug } from "./useOrgSlug";
 
 /** Loads again whatever a Key Vault connection's change changes. */

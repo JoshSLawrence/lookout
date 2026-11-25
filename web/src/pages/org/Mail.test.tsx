@@ -234,6 +234,7 @@ describe("Email deliveries", () => {
     await userEvent.click(email);
     expect(await screen.findByRole("heading", { name: "Email", level: 1 })).toBeInTheDocument();
     const tabs = screen.getByRole("navigation", { name: "Email" });
+    expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
     const connection = within(tabs).getByRole("link", { name: "Mail connection" });
     const deliveries = within(tabs).getByRole("link", { name: "Deliveries" });
     expect(connection).toHaveAttribute("aria-current", "page");
@@ -248,6 +249,9 @@ describe("Email deliveries", () => {
     expect(await screen.findByText("No emails yet")).toBeInTheDocument();
     expect(window.location.pathname).toBe("/o/contoso/email/deliveries");
     expect(deliveries).toHaveAttribute("aria-current", "page");
+    // The tab's own action is in the page's header.
+    const header = screen.getByRole("heading", { name: "Email", level: 1 }).closest("header");
+    expect(header).toContainElement(screen.getByRole("button", { name: "Refresh" }));
     expect(connection).not.toHaveAttribute("aria-current");
     expect(email).toHaveAttribute("aria-current", "page");
   });

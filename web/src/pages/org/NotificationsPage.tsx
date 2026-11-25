@@ -4,9 +4,9 @@ import { useEffect, useMemo, useRef } from "react";
 
 import { meQuery, orgQuery } from "../../api/queries";
 import { OrganizationDigestCard } from "../../components/Digests";
-import { SubscriptionsPanel, type NewSubscription } from "../../components/Subscriptions";
+import { SubscriptionsSection, type NewSubscription } from "../../components/Subscriptions";
 import { YourTeamsEmail } from "../../components/TeamEmail";
-import { PageHeader, Section, linkStyles, pageWidth } from "../../components/ui";
+import { PageHeader, linkStyles, pageWidth } from "../../components/ui";
 import {
   defaultEventKinds,
   isDraft,
@@ -78,25 +78,20 @@ export function NotificationsPage() {
         />
       </div>
       <div ref={subscriptions} id="subscriptions" className="scroll-mt-16">
-        <Section
-          title="Your Subscriptions"
-          description="Subscriptions email you about notification events as they happen, by Entra tenant, Team, app registration, client secret and whether something is managed."
-        >
-          <SubscriptionsPanel
-            orgSlug={orgSlug}
-            start={start}
-            onStarted={() => {
-              if (start) {
-                void navigate({
-                  to: "/o/$orgSlug/notifications",
-                  params: { orgSlug },
-                  search: {},
-                  replace: true,
-                });
-              }
-            }}
-          />
-        </Section>
+        <SubscriptionsSection
+          orgSlug={orgSlug}
+          start={start}
+          onStarted={() => {
+            if (start) {
+              void navigate({
+                to: "/o/$orgSlug/notifications",
+                params: { orgSlug },
+                search: {},
+                replace: true,
+              });
+            }
+          }}
+        />
       </div>
       {org.data?.role === "admin" && (
         <p className="mt-8 border-t border-border pt-4 text-sm text-fg-2">

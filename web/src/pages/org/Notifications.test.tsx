@@ -175,8 +175,11 @@ describe("the Notifications page", () => {
 
     // Your Subscriptions.
     expect(screen.getByRole("heading", { name: "Your Subscriptions", level: 2 })).toBeVisible();
-    expect(await screen.findByText("No Subscriptions yet")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "New Subscription" })).toBeInTheDocument();
+    const none = (await screen.findByText("No Subscriptions yet")).parentElement;
+    if (!none) throw new Error("no empty state");
+    // With none, the empty list offers it rather than the section.
+    expect(within(none).getByRole("button", { name: "New Subscription" })).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "New Subscription" })).toHaveLength(1);
   });
 
   it("says when you're on no Team, and where to find one", async () => {

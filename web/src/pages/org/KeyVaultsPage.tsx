@@ -15,6 +15,7 @@ import {
   SharedWith,
   SharingFields,
 } from "../../components/KeyVaults";
+import { PageAction } from "../../components/TabbedPage";
 import { HealthSummary } from "../../components/VaultHealth";
 import {
   Button,
@@ -45,7 +46,6 @@ import {
   type SharingDraft,
 } from "../../keyVaults";
 import { counted, plural } from "../../labels";
-import { PageAction } from "./KeyVaultsLayout";
 import { UnregisteredVaults } from "./UnregisteredVaults";
 import { useOrgSlug } from "./useOrgSlug";
 

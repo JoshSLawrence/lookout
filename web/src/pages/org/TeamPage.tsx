@@ -295,24 +295,23 @@ export function TeamPage() {
               content: panel(
                 "app-registrations",
                 <>
-                  <p className="text-sm text-fg-2">
-                    The app registrations {t.name} claims.{" "}
-                    <Link
-                      to="/o/$orgSlug/app-registrations"
-                      params={{ orgSlug }}
-                      search={{ teamId }}
-                      className={linkStyles}
-                    >
-                      Filter them in the master list
-                    </Link>
-                  </p>
                   <AppRegistrationList
                     orgSlug={orgSlug}
                     filters={{ teamId }}
                     filtered={false}
+                    besideCount={
+                      <Link
+                        to="/o/$orgSlug/app-registrations"
+                        params={{ orgSlug }}
+                        search={{ teamId }}
+                        className={linkStyles}
+                      >
+                        Open in the master list
+                      </Link>
+                    }
                     empty={
                       <EmptyState title="No app registrations yet">
-                        {t.name} hasn’t claimed any. Claim them from the master list.
+                        The {t.name} Team hasn’t claimed any. Claim them from the master list.
                       </EmptyState>
                     }
                   />

@@ -2,11 +2,11 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet } from "@tanstack/react-router";
 
 import { orgQuery } from "../../api/queries";
+import { TabbedPage } from "../../components/TabbedPage";
 import {
   ErrorAlert,
   Loading,
   PageHeader,
-  TabNav,
   linkStyles,
   pageWidth,
   tabStyles,
@@ -50,14 +50,11 @@ export function EmailLayout() {
     );
   }
   return (
-    <main className={`${pageWidth} py-8`}>
-      <PageHeader
-        title="Email"
-        description={`How ${org.data.name} sends notification email, what it sent, and who else gets the Organization digest.`}
-        className="mb-0"
-      />
-      <div className="border-b border-border">
-        <TabNav label="Email">
+    <TabbedPage
+      title="Email"
+      description={`How ${org.data.name} sends notification email, what it sent, and who else gets the Organization digest.`}
+      tabs={
+        <>
           <Link
             to="/o/$orgSlug/email"
             params={{ orgSlug }}
@@ -72,11 +69,10 @@ export function EmailLayout() {
           <Link to="/o/$orgSlug/email/extra-addresses" params={{ orgSlug }} className={tabStyles}>
             Extra addresses
           </Link>
-        </TabNav>
-      </div>
-      <div className="pt-5">
-        <Outlet />
-      </div>
-    </main>
+        </>
+      }
+    >
+      <Outlet />
+    </TabbedPage>
   );
 }

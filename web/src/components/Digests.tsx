@@ -368,7 +368,7 @@ export function TeamDigestPanel({ orgSlug, teamId }: { orgSlug: string; teamId: 
     <Card
       region
       title="Team digest"
-      description="A summary email to every Team member who hasn’t turned it off: what needs attention in this Team’s claimed app registrations, then how much happened to them since the last one and how much is due before the next, each count linking to Lookout. It counts everything, even what people were already emailed about. It isn’t sent when there’s nothing to count and nothing needs attention."
+      description="A summary of this Team’s app registrations, emailed to every Team member who hasn’t turned it off."
     >
       {digest.isPending && <Loading />}
       <ErrorAlert error={digest.error} />
