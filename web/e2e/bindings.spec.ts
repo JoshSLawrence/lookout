@@ -623,7 +623,7 @@ test("the master list and the Team's list say how many Rotation bindings an app 
       await page.goto(path);
       await expect(row).toContainText("1 Rotation binding");
       await expect(row).not.toContainText(/attention|rotating/);
-      await row.getByRole("link", { name: "1 Rotation binding", exact: true }).click();
+      await row.getByRole("link", { name: `1 Rotation binding of ${name}`, exact: true }).click();
       await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
       await expect(page.getByRole("tab", { name: "Rotation bindings, 1" })).toHaveAttribute(
         "aria-selected",
@@ -662,7 +662,13 @@ test("the master list and the Team's list say how many Rotation bindings an app 
       displayName = name;
       await page.goto(path);
       await expect(row).toContainText("6 Rotation bindings · 1 rotating");
-      await row.getByRole("link", { name: "3 need attention", exact: true }).click();
+      await expect(row.getByText("3 need attention", { exact: true })).toBeVisible();
+      await row
+        .getByRole("link", {
+          name: `6 Rotation bindings of ${name}, 3 need attention`,
+          exact: true,
+        })
+        .click();
       await expect(page.getByRole("tab", { name: /^Rotation bindings/ })).toHaveAttribute(
         "aria-selected",
         "true",
@@ -675,7 +681,7 @@ test("the master list and the Team's list say how many Rotation bindings an app 
       await page.setViewportSize({ width: 1440, height: 1600 });
       await page.goto(path);
       await expect(row).toContainText("128 Rotation bindings · 16 rotating");
-      const pill = row.getByRole("link", { name: "112 need attention" });
+      const pill = row.getByText("112 need attention", { exact: true });
       for (const theme of themes) {
         await page.emulateMedia({ colorScheme: theme });
         for (const width of [1440, 1280, 1024, 800, 390]) {

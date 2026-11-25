@@ -178,9 +178,16 @@ var bindingStates = map[BindingState][]string{
 }
 
 // AttentionBindingStates are the rotation_bindings states that need
-// attention (GLOSSARY). It's the one definition of them: the master list's
-// filter and its counts, the Overview's summary and the Digest's Needs
-// attention all read it.
+// attention (GLOSSARY). The master list's filter and its counts, the
+// Digest's Needs attention, and the summary's count of app registrations with
+// any read it. Where each state is counted by itself it's named again:
+// the summary's counts of Broken, failing and paused bindings, which the
+// Overview's card adds up, and the order the Digest lists them in. So it is in
+// needsAttention (web/src/bindings.ts), as the app registration's page counts
+// them. TestMasterListBindingCountsAddUp and
+// TestSummaryCountsWhatTheDigestNeedsAttentionFor tie the server's to each
+// other, and "needs attention" in bindings.test.ts the web app's to the
+// same states.
 func AttentionBindingStates() []string {
 	return []string{"broken", "failing", "paused"}
 }

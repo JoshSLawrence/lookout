@@ -466,18 +466,20 @@ describe("the master list", () => {
       const cell = within(row).getByRole("link", { name: "Payroll API" }).closest("td");
       expect(cell?.lastElementChild).toHaveTextContent(new RegExp(`^${line}$`));
       expect(within(row).getByText("Managed")).toBeInTheDocument();
-      // Both open the app registration's page, on its Rotation bindings.
+      // The name and the count, and nothing else, open the app registration's
+      // page, on its Rotation bindings.
       const page = `/o/contoso/app-registrations/${app.id}`;
       const links = within(row)
         .getAllByRole("link")
         .filter((a) => a.getAttribute("href") === page)
-        .map((a) => a.textContent);
+        .map((a) => a.getAttribute("aria-label") ?? a.textContent);
+      const count = `${line.split(" · ")[0] ?? ""} of Payroll API`;
       expect(links).toEqual([
         "Payroll API",
-        ...(attention ? [attention] : []),
-        ...(counts.total > 0 ? [line.split(" · ")[0]] : []),
+        ...(counts.total > 0 ? [attention ? `${count}, ${attention}` : count] : []),
       ]);
-      if (!attention) expect(within(row).queryByText(/attention/)).toBeNull();
+      const pills = within(row).queryAllByText(/attention/);
+      expect(pills.map((p) => p.textContent)).toEqual(attention ? [attention] : []);
     },
   );
 
@@ -511,8 +513,12 @@ describe("the master list", () => {
     );
     renderApp("/o/contoso/app-registrations");
     const row = await screen.findByRole("row", { name: /Payroll API/ });
-    expect(within(row).getByRole("link", { name: "1 Rotation binding" })).toBeInTheDocument();
-    expect(within(row).getByRole("link", { name: "1 needs attention" })).toBeInTheDocument();
+    expect(
+      within(row).getByRole("link", {
+        name: "1 Rotation binding of Payroll API, 1 needs attention",
+      }),
+    ).toBeInTheDocument();
+    expect(within(row).getByText("1 needs attention")).toBeInTheDocument();
   });
 
   it.each([
@@ -530,7 +536,7 @@ describe("the master list", () => {
       );
       renderApp("/o/contoso/app-registrations");
       const row = await screen.findByRole("row", { name: /Payroll API/ });
-      const pill = within(row).getByRole("link", { name: "3 need attention" });
+      const pill = within(row).getByText("3 need attention");
       expect(pill.parentElement?.firstElementChild).toHaveTextContent(beside);
     } finally {
       vi.unstubAllGlobals();

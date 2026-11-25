@@ -145,6 +145,31 @@ func TestMasterListBindingCountsAddUp(t *testing.T) {
 	}
 }
 
+// TestMasterListBindingCountsDeletedInEntra: an app registration deleted in
+// Entra, whose bindings the sync pauses, still counts them, all needing
+// attention.
+func TestMasterListBindingCountsDeletedInEntra(t *testing.T) {
+	parallel(t)
+	sc := newSummaryScene(t)
+	o, h := sc.bindingsOrg, sc.h
+	sc.addActiveBinding(o.hr.Id, "hr-portal-reports")
+	if got, want := o.listed(o.blake, o.hr.Id).RotationBindings, (api.AppRegistrationBindingCounts{Total: 2}); got != want {
+		t.Fatalf("before it's deleted: %+v, want %+v", got, want)
+	}
+	h.graph.RemoveApplication(o.contoso, o.hr.ObjectId)
+	h.sync(o.contoso)
+	a := o.listed(o.blake, o.hr.Id)
+	if want := (api.AppRegistrationBindingCounts{Total: 2, NeedingAttention: 2}); a.DeletedInEntraAt == nil || a.RotationBindings != want {
+		t.Errorf("deleted in Entra at %v: %+v, want %+v", a.DeletedInEntraAt, a.RotationBindings, want)
+	}
+	if got := o.detail(o.hr.Id).AppRegistration.RotationBindings; got != a.RotationBindings {
+		t.Errorf("the page counts %+v, the list %+v", got, a.RotationBindings)
+	}
+	if s := sc.summary(o.blake, "").RotationBindings; s.Paused != 2 {
+		t.Errorf("the summary counts %+v, want 2 paused", s)
+	}
+}
+
 // TestMasterListBindingCountsRoles: any Organization member sees the counts,
 // as any may see the bindings on the app registration's page, whatever the
 // Team that claims it; nobody else sees either.

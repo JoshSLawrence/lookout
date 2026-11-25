@@ -994,7 +994,7 @@ function Row({
   const [open, setOpen] = useState(false);
   const detailId = useId();
   const phone = !layout.expiry;
-  const attention = <BindingsAttention orgSlug={orgSlug} app={app} />;
+  const attention = <BindingsAttention app={app} />;
   // What the row has no column for, the expanded row shows. The Entra
   // tenant goes under the name instead, so the same name in two tenants
   // reads as two rows.

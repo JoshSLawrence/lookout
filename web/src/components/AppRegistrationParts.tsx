@@ -1,4 +1,4 @@
-import { Link, type LinkProps } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { Popover } from "radix-ui";
 import type { ReactNode } from "react";
 
@@ -17,16 +17,7 @@ import {
   selfRotationTone,
 } from "../labels";
 import { SelfRotationBadge, SelfRotationSummary } from "./SelfRotation";
-import {
-  Cell,
-  Pill,
-  Table,
-  cx,
-  dataLinkStyles,
-  moreStyles,
-  pillLinkStyles,
-  type PillTone,
-} from "./ui";
+import { Cell, Pill, Table, cx, dataLinkStyles, moreStyles, type PillTone } from "./ui";
 import { controlMotion } from "./ui/styles";
 
 /** When something expires, as a pill whose tone says how soon. */
@@ -171,14 +162,6 @@ export function RowPills({ app }: { app: AppRegistration }) {
   );
 }
 
-/** The app registration's page, which opens on its Rotation bindings. */
-function toBindings(orgSlug: string, app: AppRegistration): LinkProps {
-  return {
-    to: "/o/$orgSlug/app-registrations/$appRegistrationId",
-    params: { orgSlug, appRegistrationId: app.id },
-  };
-}
-
 /**
  * How many Rotation bindings an app registration has, as a line under its
  * name in a list: "6 Rotation bindings · 1 rotating", linking to them, or
@@ -186,16 +169,24 @@ function toBindings(orgSlug: string, app: AppRegistration): LinkProps {
  * unclaimed and has none.
  */
 export function BindingsHint({ orgSlug, app }: { orgSlug: string; app: AppRegistration }) {
-  const { total, rotating } = app.rotationBindings;
+  const { total, needingAttention, rotating } = app.rotationBindings;
   if (total === 0 && !app.teamId) return null;
+  const count = plural(total, "Rotation binding");
+  // The one link to them in the row, whose name says it all out of context.
+  const attention = needingAttention > 0 ? `, ${needAttention(needingAttention)}` : "";
   return (
     <span className="min-w-0 text-xs whitespace-normal text-fg-3">
       {total === 0 ? (
         "No Rotation bindings"
       ) : (
         <span className="whitespace-nowrap">
-          <Link {...toBindings(orgSlug, app)} className={dataLinkStyles}>
-            {plural(total, "Rotation binding")}
+          <Link
+            to="/o/$orgSlug/app-registrations/$appRegistrationId"
+            params={{ orgSlug, appRegistrationId: app.id }}
+            aria-label={`${count} of ${app.displayName}${attention}`}
+            className={dataLinkStyles}
+          >
+            {count}
           </Link>
           {rotating > 0 && " ·"}
         </span>
@@ -212,17 +203,15 @@ export function BindingsHint({ orgSlug, app }: { orgSlug: string; app: AppRegist
 
 /**
  * How many of an app registration's Rotation bindings need attention, as the
- * Pill of its page's header, linking to them. Nothing if none does.
+ * Pill of its page's header. Nothing if none does. BindingsHint links to them.
  */
-export function BindingsAttention({ orgSlug, app }: { orgSlug: string; app: AppRegistration }) {
+export function BindingsAttention({ app }: { app: AppRegistration }) {
   const { needingAttention } = app.rotationBindings;
   if (needingAttention === 0) return null;
   return (
-    <Link {...toBindings(orgSlug, app)} className={cx(pillLinkStyles, "shrink-0")}>
-      <Pill tone="danger" dot>
-        {needAttention(needingAttention)}
-      </Pill>
-    </Link>
+    <Pill tone="danger" dot className="shrink-0">
+      {needAttention(needingAttention)}
+    </Pill>
   );
 }
 
