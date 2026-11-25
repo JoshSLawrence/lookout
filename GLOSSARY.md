@@ -121,7 +121,7 @@ A Key Vault that an Organization admin has registered to the Organization: a nam
 _Avoid_: Key Vault object, vault connection, target
 
 **Health check**:
-Lookout's own scheduled test of a Registered vault (listing the versions of a Key Vault secret that needn't exist, without reading a value) or of a Key Vault connection (getting a Key Vault token). It runs every 6 hours, 10 minutes after a first failure that may pass, and hourly while the vault or connection is **Failing**: a check found a problem a person has to fix, or two in a row one that may pass. The same test runs when an Organization admin presses Test, and counts as one. Only Organization admins see what it finds.
+Lookout's own scheduled test of a Registered vault (listing the versions of a Key Vault secret that needn't exist, without reading a value) or of a Key Vault connection (getting a Key Vault token). It runs every 6 hours, 10 minutes after a first failure that may pass, and hourly while the vault or connection is **Failing**: a check found a problem a person has to fix, or one that may pass, 10 minutes or more after the first failure. A connection is never failing for a client secret that Lookout has just rotated to and Entra doesn't accept everywhere yet. A self-rotation that switches a connection counts as a check that passed. The same test runs when an Organization admin presses Test, and counts as one. Only Organization admins see what it finds.
 _Avoid_: Probe, ping, monitor
 
 **Shared with** (a Registered vault):

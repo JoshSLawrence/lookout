@@ -284,7 +284,7 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 			return nil, fmt.Errorf("register Key Vault connection check worker: %w", err)
 		}
 		periodic = append(periodic, river.NewPeriodicJob(
-			river.PeriodicInterval(vaulthealth.ScheduleInterval),
+			VaultCheckSchedule,
 			func() (river.JobArgs, *river.InsertOpts) { return ScheduleVaultChecksArgs{}, nil },
 			&river.PeriodicJobOpts{RunOnStart: true},
 		))

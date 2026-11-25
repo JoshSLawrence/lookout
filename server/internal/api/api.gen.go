@@ -2374,9 +2374,11 @@ type KeyVaultConnection struct {
 
 	// Health How a Registered vault, or a Key Vault connection, is doing, by its last
 	// test, which Lookout also runs itself. `healthy`: it passed. `failing`:
-	// it found a problem that a person has to fix, or, twice in a row, one that
-	// may pass. `retrying`: it found, for the first time, a problem that may
-	// pass, so Lookout tests again before counting it as failing.
+	// it found a problem that a person has to fix, or one that may pass, 10
+	// minutes or more after the first test that failed. `retrying`: it found a
+	// problem that may pass, so Lookout tests again before counting it as
+	// failing, or a connection's new client secret that Entra doesn't accept
+	// everywhere yet, which never counts.
 	// `not_tested`: there's no test of it as its connection is now. `unknown`:
 	// it passed, but too long ago to go by.
 	Health VaultHealth        `json:"health"`
@@ -3215,9 +3217,11 @@ type RegisteredVault struct {
 
 	// Health How a Registered vault, or a Key Vault connection, is doing, by its last
 	// test, which Lookout also runs itself. `healthy`: it passed. `failing`:
-	// it found a problem that a person has to fix, or, twice in a row, one that
-	// may pass. `retrying`: it found, for the first time, a problem that may
-	// pass, so Lookout tests again before counting it as failing.
+	// it found a problem that a person has to fix, or one that may pass, 10
+	// minutes or more after the first test that failed. `retrying`: it found a
+	// problem that may pass, so Lookout tests again before counting it as
+	// failing, or a connection's new client secret that Entra doesn't accept
+	// everywhere yet, which never counts.
 	// `not_tested`: there's no test of it as its connection is now. `unknown`:
 	// it passed, but too long ago to go by.
 	Health VaultHealth        `json:"health"`
@@ -4400,9 +4404,11 @@ type VaultConnectionUses struct {
 
 // VaultHealth How a Registered vault, or a Key Vault connection, is doing, by its last
 // test, which Lookout also runs itself. `healthy`: it passed. `failing`:
-// it found a problem that a person has to fix, or, twice in a row, one that
-// may pass. `retrying`: it found, for the first time, a problem that may
-// pass, so Lookout tests again before counting it as failing.
+// it found a problem that a person has to fix, or one that may pass, 10
+// minutes or more after the first test that failed. `retrying`: it found a
+// problem that may pass, so Lookout tests again before counting it as
+// failing, or a connection's new client secret that Entra doesn't accept
+// everywhere yet, which never counts.
 // `not_tested`: there's no test of it as its connection is now. `unknown`:
 // it passed, but too long ago to go by.
 type VaultHealth string

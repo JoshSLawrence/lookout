@@ -390,6 +390,16 @@ func TestVaultCheckTimeouts(t *testing.T) {
 	}
 }
 
+// TestVaultCheckSchedule covers how often the worker looks for what's due: every
+// minute, or a check 10 minutes after another would be up to 20.
+func TestVaultCheckSchedule(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	if next := worker.VaultCheckSchedule.Next(now); !next.Equal(now.Add(time.Minute)) {
+		t.Errorf("%s after a look", next.Sub(now))
+	}
+}
+
 // TestCheckOfAVaultThatIsGone covers a job queued before its vault or connection
 // was removed: it's no failure.
 func TestCheckOfAVaultThatIsGone(t *testing.T) {

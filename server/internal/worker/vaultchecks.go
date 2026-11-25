@@ -19,6 +19,9 @@ import (
 // bounded by azure.RequestTimeout.
 const VaultCheckTimeout = time.Minute
 
+// VaultCheckSchedule is when the worker looks for what's due a check.
+var VaultCheckSchedule = river.PeriodicInterval(vaulthealth.ScheduleInterval)
+
 // VaultChecks makes the health checks.
 type VaultChecks struct {
 	Vaults      *keyvaults.Service

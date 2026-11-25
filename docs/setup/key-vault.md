@@ -482,14 +482,15 @@ those show when a rotation fails. An Entra connection is checked by each sync.
 | It's shown as | Which means | Lookout checks again |
 | --- | --- | --- |
 | **Healthy** | The last check, or test, passed | After 6 hours |
-| **Check failed, retrying** | It failed for a reason that may pass: no answer, an unexpected one, or a client secret Lookout has just rotated to | After 10 minutes |
-| **Failing** | Two in a row failed, or one did for a reason that needs someone: no role, the firewall, another Entra tenant, or a client secret that's invalid, expired or unreadable | After an hour, so it's Healthy within the hour of being fixed, or at once if you press Test |
+| **Check failed, retrying** | It failed for a reason that may pass: no answer, an unexpected one, or a client secret Lookout has just rotated to, which a connection is only ever shown as this for | After 10 minutes |
+| **Failing** | It failed for a reason that may pass, 10 minutes or more after it first did, however often it was tested in between; or for one that needs someone: no role, the firewall, another Entra tenant, or a client secret that's invalid, expired or unreadable | After an hour, so it's Healthy within the hour of being fixed, or at once if you press Test |
 | **Not checked yet** | It hasn't been tested as it is now, such as once its connection's client ID has changed | Within minutes |
 | **Unknown** | It last passed more than 12 hours ago, so the worker may not be running | |
 
 A rotation that finds a vault working, or not, when its last check found
-otherwise has it checked at once, and so does a connection that works again for
-the vaults that were failing without it. Checks aren't in the audit log.
+otherwise has it checked at once, and so does a connection that works again,
+such as once its client secret is rotated, for the vaults that were failing
+without it. Checks aren't in the audit log.
 
 What's failing is on the Overview, for Organization admins, and in the Admin
 version of the Organization digest, until it isn't. One cause is listed once: a
