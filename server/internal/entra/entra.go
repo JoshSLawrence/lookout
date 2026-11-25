@@ -33,6 +33,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/prevsecret"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -769,7 +770,7 @@ func (s *Service) Test(ctx context.Context, m tenancy.Membership, tenantID uuid.
 	if err := s.allowTest(tenantID); err != nil {
 		return TestResult{}, err
 	}
-	creds, err := credentials(s.keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+	creds, err := OpenCredentials(s.q, s.keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 	if errors.Is(err, secretbox.ErrOpen) {
 		s.log.WarnContext(ctx, "Test connection: can't decrypt the connection's client secret", "tenant_id", tenantID,
 			"key_version", row.ClientSecretKeyVersion, "error", err)
@@ -864,17 +865,30 @@ func SealClientSecret(keys *secretbox.Keyring, tenantID uuid.UUID, secret loggin
 // stored on its entra_tenants row, for the packages that reach Azure
 // through the connection: package bindings, for Graph and Key Vault, and
 // package selfrotation.
-func OpenCredentials(keys *secretbox.Keyring, tenantID, clientID uuid.UUID, version int32, ciphertext []byte) (azure.Credentials, error) {
-	return credentials(keys, tenantID, clientID, version, ciphertext)
+//
+// Their fallback reads the previous client secret with q, when Entra refuses
+// this one, so q mustn't be in a transaction.
+func OpenCredentials(q *dbq.Queries, keys *secretbox.Keyring, tenantID, clientID uuid.UUID, version int32, ciphertext []byte) (azure.Credentials, error) {
+	secret, err := OpenClientSecret(keys, tenantID, version, ciphertext)
+	if err != nil {
+		return azure.Credentials{}, err
+	}
+	return azure.Credentials{
+		TenantID: tenantID, ClientID: clientID, ClientSecret: secret,
+		Fallback: prevsecret.ForEntra(q, tenantID, func(version int32, ciphertext []byte) (logging.Secret, error) {
+			return OpenClientSecret(keys, tenantID, version, ciphertext)
+		}),
+	}, nil
 }
 
-// credentials opens a connection's sealed client secret.
-func credentials(keys *secretbox.Keyring, tenantID, clientID uuid.UUID, version int32, ciphertext []byte) (azure.Credentials, error) {
+// OpenClientSecret opens a client secret sealed for the Entra tenant's Entra
+// connection: its current or previous one, or a self-rotation's pending one.
+func OpenClientSecret(keys *secretbox.Keyring, tenantID uuid.UUID, version int32, ciphertext []byte) (logging.Secret, error) {
 	plain, err := keys.Open(secretbox.Sealed{KeyVersion: int(version), Ciphertext: ciphertext}, aad(tenantID))
 	if err != nil {
-		return azure.Credentials{}, fmt.Errorf("%w for Entra tenant %s: %w", ErrConnectionUnavailable, tenantID, err)
+		return "", fmt.Errorf("%w for Entra tenant %s: %w", ErrConnectionUnavailable, tenantID, err)
 	}
-	return azure.Credentials{TenantID: tenantID, ClientID: clientID, ClientSecret: logging.Secret(plain)}, nil
+	return logging.Secret(plain), nil
 }
 
 func (s *Service) inTx(ctx context.Context, fn func(q *dbq.Queries) error) error {

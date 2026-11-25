@@ -171,8 +171,9 @@ func (r Resolved) Advice(e *azure.KeyVaultError, bound bool) string {
 }
 
 // For returns the connection to reach t's vault with, with its client
-// secret opened. All but Resolved.Credentials is set even if opening it
-// fails, with entra.ErrConnectionUnavailable.
+// secret opened. q mustn't be in a transaction (entra.OpenCredentials). All
+// but Resolved.Credentials is set even if opening it fails, with
+// entra.ErrConnectionUnavailable.
 func For(ctx context.Context, q *dbq.Queries, keys *secretbox.Keyring, t Target) (Resolved, error) {
 	if t.RegisteredVaultID == nil {
 		ref := EntraRef(t.EntraTenantID)
@@ -251,9 +252,9 @@ func read(ctx context.Context, q *dbq.Queries, org uuid.UUID, ref Ref) (sealed, 
 // clears an Entra connection's.
 func (c sealed) open(ctx context.Context, q *dbq.Queries, keys *secretbox.Keyring) (azure.Credentials, error) {
 	if c.Kind != KindKeyVault {
-		return entra.OpenCredentials(keys, c.TenantID, c.ClientID, c.KeyVersion, c.ciphertext)
+		return entra.OpenCredentials(q, keys, c.TenantID, c.ClientID, c.KeyVersion, c.ciphertext)
 	}
-	creds, err := kvconn.OpenCredentials(keys, c.ID, c.TenantID, c.ClientID, c.KeyVersion, c.ciphertext)
+	creds, err := kvconn.OpenCredentials(q, keys, c.ID, c.TenantID, c.ClientID, c.KeyVersion, c.ciphertext)
 	if err == nil && c.unreadable {
 		err = kvconn.ClearUnreadable(ctx, q, c.ID, c.KeyVersion, c.ciphertext)
 	}

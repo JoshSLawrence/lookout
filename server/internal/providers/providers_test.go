@@ -14,7 +14,7 @@ import (
 )
 
 func TestFakeModeSelectsFakes(t *testing.T) {
-	set, err := providers.New(config.Config{Azure: config.AzureFake, PublicBaseURL: "http://localhost:8080", SignInClientID: config.FakeSignInClientID}, prometheus.NewRegistry())
+	set, err := providers.New(config.Config{Azure: config.AzureFake, PublicBaseURL: "http://localhost:8080", SignInClientID: config.FakeSignInClientID}, prometheus.NewRegistry(), nil)
 	if err != nil {
 		t.Fatalf("New(fake): %v", err)
 	}
@@ -33,7 +33,7 @@ func TestFakeModeSelectsFakes(t *testing.T) {
 }
 
 func TestRealModeSelectsRealImplementations(t *testing.T) {
-	set, err := providers.New(config.Config{Azure: config.AzureReal, PublicBaseURL: "https://lookout.contoso.example", SignInClientID: config.FakeSignInClientID}, prometheus.NewRegistry())
+	set, err := providers.New(config.Config{Azure: config.AzureReal, PublicBaseURL: "https://lookout.contoso.example", SignInClientID: config.FakeSignInClientID}, prometheus.NewRegistry(), nil)
 	if err != nil {
 		t.Fatalf("New(real): %v", err)
 	}
@@ -49,7 +49,7 @@ func TestRealModeSelectsRealImplementations(t *testing.T) {
 }
 
 func TestUnknownModeTellsTheOperatorWhatToSet(t *testing.T) {
-	_, err := providers.New(config.Config{Azure: "bogus"}, nil)
+	_, err := providers.New(config.Config{Azure: "bogus"}, nil, nil)
 	if err == nil {
 		t.Fatal("New(bogus) succeeded, want an error")
 	}

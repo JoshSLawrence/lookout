@@ -262,6 +262,19 @@ describe("The Connections tab", () => {
     expect(await within(first).findByRole("alert")).toHaveTextContent(
       "Connection failed. The client secret has expired.",
     );
+    // Not a failure: calls go on with the previous client secret.
+    server.use(
+      handlers.testKeyVaultConnection({
+        ok: false,
+        problem: "secret_propagating",
+        message: "Entra refused the client secret Lookout rotated to less than an hour ago.",
+      }),
+    );
+    await userEvent.click(test);
+    expect(await within(first).findByRole("status")).toHaveTextContent(
+      /^Entra refused the client secret Lookout rotated to/,
+    );
+    expect(within(first).queryByRole("alert")).not.toBeInTheDocument();
     server.use(
       handlers.testKeyVaultConnection({
         ok: true,
@@ -270,7 +283,9 @@ describe("The Connections tab", () => {
       }),
     );
     await userEvent.click(test);
-    expect(await within(first).findByRole("status")).toHaveTextContent(/^The connection works/);
+    await waitFor(() => {
+      expect(within(first).getByRole("status")).toHaveTextContent(/^The connection works/);
+    });
     // Editing it makes that out of date.
     await userEvent.click(within(first).getByRole("button", { name: "Edit Vault writer" }));
     expect(screen.queryByText(/^The connection works/)).not.toBeInTheDocument();

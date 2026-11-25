@@ -2,6 +2,7 @@ package azure
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -21,6 +22,32 @@ type Credentials struct {
 	TenantID     uuid.UUID
 	ClientID     uuid.UUID
 	ClientSecret logging.Secret
+	// Fallback finds the client secret it had before its last self-rotation,
+	// for token requests that Entra refuses ClientSecret for. Nil, as for
+	// credentials that are still to be saved or switched to, means those just
+	// fail.
+	Fallback *Fallback
+}
+
+// cacheKey identifies, in the clients' caches, what's cached for c and scope,
+// by a hash, so the caches hold no client secret.
+//
+// A connection switched to a new client secret starts afresh. A token got with
+// the previous one is cached under the current one that Entra refused, for the
+// same identity, and only for FallbackTokenFor. Credentials without a fallback
+// have a place of their own, so a token got by falling back is never taken for
+// proof that a client secret about to be saved or switched to works.
+func (c Credentials) cacheKey(scope string) [32]byte {
+	key := c.TenantID.String() + "\x00" + c.ClientID.String() + "\x00" + c.ClientSecret.Reveal() + "\x00" + scope
+	if c.Fallback != nil {
+		key += "\x00fallback"
+	}
+	return sha256.Sum256([]byte(key))
+}
+
+// tokenRequest is a token request with c's identity.
+func (c Credentials) tokenRequest() TokenRequest {
+	return TokenRequest{TenantID: c.TenantID.String(), ClientID: c.ClientID.String(), Current: c.ClientSecret, Fallback: c.Fallback}
 }
 
 // Graph reaches Entra tenants through Microsoft Graph.
@@ -38,7 +65,8 @@ type TenantGraph interface {
 	// CheckToken asks Entra for a new access token for Microsoft Graph,
 	// within ctx, ignoring any cached one, which the new one replaces.
 	// Getting one proves the
-	// connection's credentials belong to an app registration in the tenant.
+	// connection's credentials belong to an app registration in the tenant:
+	// it never falls back to the previous client secret.
 	CheckToken(ctx context.Context) error
 	// Permissions reads the Microsoft Graph app roles granted to the
 	// connection's service principal, and the write mode they give.
@@ -253,13 +281,17 @@ type ConnectionProblem string
 
 // Connection problems.
 const (
-	ProblemInvalidSecret  ConnectionProblem = "invalid_secret"
-	ProblemSecretExpired  ConnectionProblem = "secret_expired"
-	ProblemTenantNotFound ConnectionProblem = "tenant_not_found"
-	ProblemAppNotFound    ConnectionProblem = "app_not_found"
-	ProblemConsentMissing ConnectionProblem = "consent_missing"
-	ProblemUnreachable    ConnectionProblem = "unreachable"
-	ProblemFailed         ConnectionProblem = "failed"
+	ProblemInvalidSecret ConnectionProblem = "invalid_secret"
+	// ProblemSecretPropagating is Entra refusing, as invalid, a client secret
+	// that a self-rotation switched to less than FallbackFor ago, which it may
+	// not accept everywhere yet.
+	ProblemSecretPropagating ConnectionProblem = "secret_propagating"
+	ProblemSecretExpired     ConnectionProblem = "secret_expired"
+	ProblemTenantNotFound    ConnectionProblem = "tenant_not_found"
+	ProblemAppNotFound       ConnectionProblem = "app_not_found"
+	ProblemConsentMissing    ConnectionProblem = "consent_missing"
+	ProblemUnreachable       ConnectionProblem = "unreachable"
+	ProblemFailed            ConnectionProblem = "failed"
 	// ProblemClientSecretUnreadable is found by Lookout, not Entra: it
 	// can't decrypt the connection's stored client secret, so it never
 	// reached Entra.
@@ -271,6 +303,8 @@ func (p ConnectionProblem) Advice() string {
 	switch p {
 	case ProblemInvalidSecret:
 		return "Entra rejected the client secret. Check that you copied the client secret's value, not its ID, and that it belongs to this client ID, then save it again."
+	case ProblemSecretPropagating:
+		return "Entra refused the client secret Lookout rotated to less than an hour ago. A new client secret can take a few minutes to be accepted everywhere; Lookout keeps trying, with the previous one as well. If this is still shown after an hour, test the connection."
 	case ProblemSecretExpired:
 		return "The client secret has expired. Create a new client secret on the connection's app registration and save it here."
 	case ProblemTenantNotFound:
@@ -304,6 +338,16 @@ func (p ConnectionProblem) KeyVaultAdvice() string {
 	return p.Advice()
 }
 
+// teamAdvice is KeyVaultAdvice for Teams, about a connection that isn't their
+// app registration's own Entra tenant's: only Organization admins are told of a
+// Key Vault connection's self-rotation (ADR-0013).
+func (p ConnectionProblem) teamAdvice() string {
+	if p == ProblemSecretPropagating {
+		return "Entra doesn't accept the connection's client secret everywhere yet, which can take a few minutes. Lookout keeps trying."
+	}
+	return p.KeyVaultAdvice()
+}
+
 // AddPasswordMayHaveActed reports whether an AddPassword failure leaves it
 // unclear whether Graph created the client secret: a server error, a
 // timeout or a lost answer, rather than a refusal or a token failure. The
@@ -322,7 +366,7 @@ func AddPasswordMayHaveActed(err error) bool {
 			return false
 		}
 		switch ce.Problem {
-		case ProblemInvalidSecret, ProblemSecretExpired, ProblemTenantNotFound, ProblemAppNotFound, ProblemConsentMissing:
+		case ProblemInvalidSecret, ProblemSecretPropagating, ProblemSecretExpired, ProblemTenantNotFound, ProblemAppNotFound, ProblemConsentMissing:
 			return false
 		}
 	}
@@ -371,7 +415,7 @@ const throttledAdvice = "Entra or Microsoft Graph is throttling Lookout, or aske
 // advice of its own, and anything else its connection problem's.
 func Advice(err error) string {
 	var ce *ConnectionError
-	if errors.As(err, &ce) && (ce.Retryable || ce.Status == http.StatusTooManyRequests) {
+	if errors.As(err, &ce) && ce.Problem != ProblemSecretPropagating && (ce.Retryable || ce.Status == http.StatusTooManyRequests) {
 		return throttledAdvice
 	}
 	var ge *GraphError
@@ -394,8 +438,9 @@ type ConnectionError struct {
 	// Status is the HTTP status Entra answered a token request it refused
 	// with, or 0 if it didn't answer one.
 	Status int
-	// Retryable means Entra said to try the token request again later,
-	// whatever Status says (retryableTokenCodes).
+	// Retryable means Entra said to try the token request again later
+	// (retryableTokenCodes), or it refused a client secret that it may not
+	// accept everywhere yet (ProblemSecretPropagating), whatever Status says.
 	Retryable bool
 	// TokenRequest means a token request failed, so the call it was for
 	// wasn't made. If it was made before, it was refused or throttled, and

@@ -51,7 +51,7 @@ func TestRequestsOutliveAzure(t *testing.T) {
 func TestServicesHaveThePropagationWait(t *testing.T) {
 	const wait = 7 * time.Minute
 	cfg := config.Config{Azure: config.AzureFake, PropagationWait: wait}
-	set, err := providers.New(cfg, prometheus.NewRegistry())
+	set, err := providers.New(cfg, prometheus.NewRegistry(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

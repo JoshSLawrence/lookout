@@ -123,10 +123,21 @@ and once it's within the Organization default rotation threshold, creates a
 new one named `Lookout: self-rotation <date> · <attempt>`, where
 `<attempt>` is 8 hex digits that name that one attempt, with the Organization default
 Lifetime. It keeps the new value encrypted, and switches to it only once Entra
-has issued tokens for it three times in a row, a few seconds apart, within two
-minutes; otherwise it removes it again and keeps the old one. The old client
+has issued a token for it, within two minutes; otherwise it removes it again,
+keeps the old one, and tries again later. The old client
 secret stays valid until it expires, and Lookout then removes it. The Entra
 tenants page shows each connection's self-rotation and anything stopping it.
+
+Even then, Entra can refuse a new client secret now and again for about 10
+minutes. So for an hour after a self-rotation, Lookout keeps the previous one,
+encrypted, and gets its tokens with that if Entra refuses the new one
+(`AADSTS7000215`): nothing fails, and nothing is shown.
+`lookout_connection_secret_fallbacks_total` and the log count it. **Test
+connection** tests the new one, so it can say that it's still being accepted
+(`secret_propagating`) while the connection works: nothing needs saving. If
+both are refused, the sync status says the same, and Lookout keeps trying. If
+it's still shown after an hour, test the connection. Entering a client secret,
+or turning self-rotation off, deletes the previous one at once.
 
 Whenever Lookout won't rotate, it says so by email to Organization admins:
 

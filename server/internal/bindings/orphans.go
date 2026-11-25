@@ -73,7 +73,7 @@ func (r *Rotator) SweepOrphans(ctx context.Context, tenantID uuid.UUID, live []e
 	if err != nil {
 		return res, fmt.Errorf("read the Entra tenant: %w", err)
 	}
-	creds, err := entra.OpenCredentials(r.keys, t.TenantID, t.ClientID, t.ClientSecretKeyVersion, t.ClientSecretCiphertext)
+	creds, err := entra.OpenCredentials(r.q, r.keys, t.TenantID, t.ClientID, t.ClientSecretKeyVersion, t.ClientSecretCiphertext)
 	if err != nil {
 		return res, fmt.Errorf("open the Entra connection: %w", err)
 	}

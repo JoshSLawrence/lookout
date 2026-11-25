@@ -15,6 +15,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/prevsecret"
 )
 
 // aad binds a sealed client secret to its own Key Vault connection, so it
@@ -37,15 +38,29 @@ func SealClientSecret(keys *secretbox.Keyring, id uuid.UUID, secret logging.Secr
 
 // OpenCredentials opens a Key Vault connection's sealed client secret, as
 // stored on its key_vault_connections row, for package vaultcreds, which
-// reaches vaults with it, and package selfrotation, which opens the one it has
-// pending too. It fails with entra.ErrConnectionUnavailable, as opening an
-// Entra connection's does.
-func OpenCredentials(keys *secretbox.Keyring, id, tenantID, clientID uuid.UUID, version int32, ciphertext []byte) (azure.Credentials, error) {
+// reaches vaults with it. It fails with entra.ErrConnectionUnavailable, and
+// falls back, with q, as opening an Entra connection's does.
+func OpenCredentials(q *dbq.Queries, keys *secretbox.Keyring, id, tenantID, clientID uuid.UUID, version int32, ciphertext []byte) (azure.Credentials, error) {
+	secret, err := OpenClientSecret(keys, id, version, ciphertext)
+	if err != nil {
+		return azure.Credentials{}, err
+	}
+	return azure.Credentials{
+		TenantID: tenantID, ClientID: clientID, ClientSecret: secret,
+		Fallback: prevsecret.ForKeyVault(q, id, func(version int32, ciphertext []byte) (logging.Secret, error) {
+			return OpenClientSecret(keys, id, version, ciphertext)
+		}),
+	}, nil
+}
+
+// OpenClientSecret opens a client secret sealed for the Key Vault connection:
+// its current or previous one, or a self-rotation's pending one.
+func OpenClientSecret(keys *secretbox.Keyring, id uuid.UUID, version int32, ciphertext []byte) (logging.Secret, error) {
 	plain, err := keys.Open(secretbox.Sealed{KeyVersion: int(version), Ciphertext: ciphertext}, aad(id))
 	if err != nil {
-		return azure.Credentials{}, fmt.Errorf("%w for Key Vault connection %s: %w", entra.ErrConnectionUnavailable, id, err)
+		return "", fmt.Errorf("%w for Key Vault connection %s: %w", entra.ErrConnectionUnavailable, id, err)
 	}
-	return azure.Credentials{TenantID: tenantID, ClientID: clientID, ClientSecret: logging.Secret(plain)}, nil
+	return logging.Secret(plain), nil
 }
 
 // ResealSecrets checks that every Key Vault connection's client secret

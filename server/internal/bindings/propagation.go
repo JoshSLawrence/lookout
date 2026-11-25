@@ -269,7 +269,7 @@ func sameTarget(row, cur dbq.LockBindingForRotationRow) error {
 // stored after the wait: their client secrets may have changed meanwhile. It
 // fails with what went wrong, for people, and why.
 func (r *Rotator) reconnect(ctx context.Context, row dbq.LockBindingForRotationRow) (azure.TenantGraph, vaultcreds.Resolved, string, error) {
-	creds, err := entra.OpenCredentials(r.keys, row.EntraTenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+	creds, err := entra.OpenCredentials(r.q, r.keys, row.EntraTenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 	if err != nil {
 		return nil, vaultcreds.Resolved{}, r.describeMasterKey(), err
 	}

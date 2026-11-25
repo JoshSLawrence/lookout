@@ -119,7 +119,7 @@ func (s *Service) Refresh(ctx context.Context, m tenancy.Membership, id uuid.UUI
 	if err != nil {
 		return fmt.Errorf("read Entra tenant: %w", err)
 	}
-	creds, err := credentials(s.keys, tenant.TenantID, tenant.ClientID, tenant.ClientSecretKeyVersion, tenant.ClientSecretCiphertext)
+	creds, err := OpenCredentials(s.q, s.keys, tenant.TenantID, tenant.ClientID, tenant.ClientSecretKeyVersion, tenant.ClientSecretCiphertext)
 	if err != nil {
 		return err
 	}

@@ -9,14 +9,16 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Metrics count how often Microsoft Graph throttles Lookout. A nil
-// *Metrics counts nothing.
+// Metrics count how often Microsoft Graph throttles Lookout, and how often
+// Lookout falls back to a connection's previous client secret. A nil *Metrics
+// counts nothing.
 type Metrics struct {
 	throttles *prometheus.CounterVec
 	waited    *prometheus.CounterVec
+	fallbacks *prometheus.CounterVec
 }
 
-// NewMetrics registers Lookout's Graph metrics with reg.
+// NewMetrics registers Lookout's Azure metrics with reg.
 func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	m := &Metrics{
 		throttles: prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -27,12 +29,16 @@ func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 			Name: "lookout_graph_throttle_wait_seconds_total",
 			Help: "Time spent waiting before retrying throttled Microsoft Graph requests, by Entra tenant.",
 		}, []string{"tenant_id"}),
+		fallbacks: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Name: "lookout_connection_secret_fallbacks_total",
+			Help: "Tokens got with a connection's previous client secret, because Entra refused the one a self-rotation had just switched to, by connection (entra, mail or key_vault).",
+		}, []string{"connection"}),
 	}
-	for _, c := range []prometheus.Collector{m.throttles, m.waited} {
+	for _, c := range []prometheus.Collector{m.throttles, m.waited, m.fallbacks} {
 		if err := reg.Register(c); err != nil {
 			var already prometheus.AlreadyRegisteredError
 			if !errors.As(err, &already) {
-				return nil, fmt.Errorf("register Graph metrics: %w", err)
+				return nil, fmt.Errorf("register Azure metrics: %w", err)
 			}
 		}
 	}
@@ -45,4 +51,11 @@ func (m *Metrics) throttled(tenantID uuid.UUID, wait time.Duration) {
 	}
 	m.throttles.WithLabelValues(tenantID.String()).Inc()
 	m.waited.WithLabelValues(tenantID.String()).Add(wait.Seconds())
+}
+
+func (m *Metrics) fellBack(connection string) {
+	if m == nil {
+		return
+	}
+	m.fallbacks.WithLabelValues(connection).Inc()
 }

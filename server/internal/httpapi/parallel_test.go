@@ -18,6 +18,7 @@ var serialTests = paralleltest.Serial{
 	"TestLiveRotation":                liveWhy,
 	"TestLiveCleanupAndBrokenBinding": liveWhy,
 	"TestLiveSelfRotation":            liveWhy,
+	"TestLiveSecretFallback":          liveWhy,
 	"TestLiveLongestDisplayName":      liveWhy,
 }
 

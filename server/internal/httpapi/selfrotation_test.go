@@ -107,7 +107,7 @@ func (h *harness) entraConnection(tenantID uuid.UUID) (dbq.EntraTenant, azure.Cr
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	creds, err := entra.OpenCredentials(h.keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+	creds, err := entra.OpenCredentials(dbqOf(h), h.keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestSelfRotationFailedTokenCheckKeepsOldCredential(t *testing.T) {
 		if got != selfrotation.OutcomeFailed || !errors.As(err, &failure) {
 			t.Fatalf("rotation %d: %s, %v; want a failed rotation", i, got, err)
 		}
-		if !strings.Contains(failure.Message, "kept the old one and removed the new one") {
+		if !strings.Contains(failure.Message, "Lookout removed it and keeps the current one, and will try again") {
 			t.Errorf("rotation %d failed with %q", i, failure.Message)
 		}
 		if failure.Failing != (i == selfrotation.MaxFailures) {
@@ -706,7 +706,7 @@ func TestSelfRotationValuesNeverLeak(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rotator.VerifyFor, rotator.VerifyEvery, rotator.VerifySpacing, rotator.RemoveWait = 300*time.Millisecond, 50*time.Millisecond, 5*time.Millisecond, 10*time.Millisecond
+	rotator.VerifyFor, rotator.VerifyEvery, rotator.RemoveWait = 300*time.Millisecond, 50*time.Millisecond, 10*time.Millisecond
 	rotator.Now = func() time.Time { return time.Now().AddDate(0, 0, 160) }
 	workers := river.NewWorkers()
 	river.AddWorker(workers, &selfrotation.CheckWorker{Rotator: rotator})
@@ -830,7 +830,7 @@ func TestSelfRotationValuesNeverLeak(t *testing.T) {
 		FROM river_job WHERE kind = 'self_rotate_connection'`).Scan(&jobsDump); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(dump, id.String()) || !strings.Contains(jobsDump, id.String()) || !strings.Contains(jobsDump, "kept the old one and removed the new one") {
+	if !strings.Contains(dump, id.String()) || !strings.Contains(jobsDump, id.String()) || !strings.Contains(jobsDump, "Lookout removed it and keeps the current one, and will try again") {
 		t.Fatalf("the dump doesn't hold the self-rotation, or its jobs and their errors: it isn't reading every table\n%s", jobsDump)
 	}
 	if !strings.Contains(logs.String(), "rotated a connection's client secret") || !strings.Contains(logs.String(), "self-rotation failed") {

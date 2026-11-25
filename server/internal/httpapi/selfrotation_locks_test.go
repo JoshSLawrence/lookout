@@ -124,7 +124,7 @@ func TestSelfRotationLocksTheOrganizationFirst(t *testing.T) {
 				t.Fatal(err)
 			}
 			rotator.Now = h.selfRotator.Now
-			rotator.VerifyFor, rotator.VerifyEvery, rotator.VerifySpacing, rotator.RemoveWait = 300*time.Millisecond, 50*time.Millisecond, 5*time.Millisecond, 10*time.Millisecond
+			rotator.VerifyFor, rotator.VerifyEvery, rotator.RemoveWait = 300*time.Millisecond, 50*time.Millisecond, 10*time.Millisecond
 			var changed *response
 			var done sync.WaitGroup
 			hook.do = func() {

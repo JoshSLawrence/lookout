@@ -151,7 +151,7 @@ func (r *Rotator) Cleanup(ctx context.Context, bindingID uuid.UUID) (CleanupResu
 	cause := rotatableRow(row)
 	var tg azure.TenantGraph
 	if cause == nil {
-		creds, err := entra.OpenCredentials(r.keys, row.EntraTenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+		creds, err := entra.OpenCredentials(r.q, r.keys, row.EntraTenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 		if err != nil {
 			cause = fmt.Errorf("%w: %w", errMasterKey, err)
 		} else {
