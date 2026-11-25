@@ -195,6 +195,10 @@ export function AppRegistrationPage() {
         </Notice>
       )}
 
+      <div className="mt-5 empty:hidden">
+        <PendingClaimRequests orgSlug={orgSlug} requests={d.claimRequests} />
+      </div>
+
       <div className="mt-5 grid items-start gap-6 min-[1024px]:grid-cols-[minmax(0,1fr)_300px]">
         {/* Each part of the main column is a Section, one after the other. */}
         <div className="min-w-0 [&>section:first-child]:mt-0">
@@ -221,7 +225,6 @@ export function AppRegistrationPage() {
             canEdit={d.canEditNotes}
             label={`Note on ${app.displayName}`}
           />
-          <PendingClaimRequests orgSlug={orgSlug} requests={d.claimRequests} />
         </aside>
       </div>
     </main>

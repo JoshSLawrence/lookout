@@ -71,6 +71,31 @@ function teamPageExtras() {
   ];
 }
 
+/** Answers one operation with a 409, once refuse is called, and records each request to it. */
+function refusedLater(method: "post" | "delete", path: string) {
+  const attempts: string[] = [];
+  let refuse: () => void = () => undefined;
+  const refused = new Promise<void>((resolve) => {
+    refuse = resolve;
+  });
+  server.use(
+    http[method](path, async ({ request }) => {
+      attempts.push(request.url);
+      await refused;
+      return HttpResponse.json(
+        { code: "conflict", message: "Something changed meanwhile. Reload and try again." },
+        { status: 409 },
+      );
+    }),
+  );
+  return {
+    attempts,
+    refuse: () => {
+      refuse();
+    },
+  };
+}
+
 describe("The Teams list", () => {
   const billing: Team = {
     ...payments,
@@ -563,6 +588,41 @@ describe("Teams", () => {
     expect(deleted).toEqual([{ confirmName: "Payments" }]);
   });
 
+  it("keeps the delete dialog open while deleting, and shows why it failed", async () => {
+    const { attempts, refuse } = refusedLater("post", "*/api/v1/orgs/contoso/teams/:teamId/delete");
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Delete Team…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Payments?" });
+    const name = within(dialog).getByRole("textbox", { name: "Team name" });
+    await userEvent.type(name, "Payments{Enter}");
+    await waitFor(() => {
+      expect(attempts).toHaveLength(1);
+    });
+    // Nothing closes it, or sends a second one.
+    await userEvent.type(name, "{Enter}{Escape}");
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+
+    refuse();
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Reload and try again.");
+    expect(name).toHaveValue("Payments");
+    expect(attempts).toHaveLength(1);
+
+    // Cancel forgets the error and what was typed.
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete Team…" }));
+    const again = await screen.findByRole("dialog", { name: "Delete Payments?" });
+    expect(within(again).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(again).getByRole("textbox", { name: "Team name" })).toHaveValue("");
+  });
+
   it("has local tabs with counts, aria-controls and arrow keys", async () => {
     server.use(
       handlers.getMe(testMeWithOrgs),
@@ -850,6 +910,71 @@ describe("Teams", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe("/o/contoso/members");
     });
+  });
+
+  it("asks for nothing but a confirmation when no Team needs a Team owner", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.member({ member: orgMember(blake, "member"), teams: [] }),
+    );
+    renderApp(`/o/contoso/members/${blake.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Remove from Organization…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove Blake Member?" });
+    expect(within(dialog).queryByRole("combobox")).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Remove Blake Member" })).toBeEnabled();
+    // Its title and consequence, then its buttons, with no empty body between.
+    expect(dialog.children).toHaveLength(2);
+  });
+
+  it("removes nobody on Enter in the search, nor twice, and shows why it failed", async () => {
+    const { attempts, refuse } = refusedLater("delete", "*/api/v1/orgs/contoso/members/:accountId");
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.searchMembers(everyone),
+      handlers.member({
+        member: orgMember(blake, "member"),
+        teams: [
+          { team: { id: payments.id, name: "Payments" }, role: "owner", lastTeamOwner: true },
+        ],
+      }),
+    );
+    renderApp(`/o/contoso/members/${blake.id}`);
+    const trigger = await screen.findByRole("button", { name: "Remove from Organization…" });
+    await userEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Remove Blake Member?" });
+    const search = within(dialog).getByRole("combobox", { name: "Team owner of Payments" });
+    const verb = within(dialog).getByRole("button", { name: "Remove Blake Member" });
+    await userEvent.type(search, "av");
+    await userEvent.click(await within(dialog).findByRole("option", { name: "Avery Operator" }));
+    // Another name half typed, with Avery still picked.
+    await userEvent.clear(search);
+    await userEvent.type(search, "dan{Enter}");
+    expect(verb).toBeEnabled();
+    expect(attempts).toEqual([]);
+
+    await userEvent.click(verb);
+    await waitFor(() => {
+      expect(attempts).toHaveLength(1);
+    });
+    // Nothing closes it, or sends a second one.
+    expect(verb).toHaveFocus();
+    await userEvent.keyboard("{Enter}{Escape}");
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+
+    refuse();
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Reload and try again.");
+    expect(attempts).toHaveLength(1);
+
+    // Cancel forgets the error and who was picked.
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(trigger).toHaveFocus();
+    await userEvent.click(trigger);
+    const again = await screen.findByRole("dialog", { name: "Remove Blake Member?" });
+    expect(within(again).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(again).getByRole("button", { name: "Remove Blake Member" })).toBeDisabled();
   });
 });
 

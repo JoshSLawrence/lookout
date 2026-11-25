@@ -207,9 +207,9 @@ export function TeamPage() {
           )
         }
         description={
-          <>
+          <span className="[overflow-wrap:anywhere]">
             {ownersLine(t.owners.map((o) => o.displayName))}created <Time at={t.createdAt} />
-          </>
+          </span>
         }
         actions={
           <>
@@ -851,6 +851,7 @@ function DeleteTeamDialog({ orgSlug, team }: { orgSlug: string; team: Team }) {
   const formId = useId();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
   const remove = useMutation({
     mutationFn: () => deleteTeam(orgSlug, team.id, typed),
@@ -862,7 +863,11 @@ function DeleteTeamDialog({ orgSlug, team }: { orgSlug: string; team: Team }) {
   });
   return (
     <Dialog
+      open={open}
       onOpenChange={(o) => {
+        // Not while deleting, whose answer, such as an error, it shows.
+        if (remove.isPending) return;
+        setOpen(o);
         if (!o) {
           setTyped("");
           remove.reset();
@@ -874,7 +879,7 @@ function DeleteTeamDialog({ orgSlug, team }: { orgSlug: string; team: Team }) {
       footer={
         <>
           <DialogClose>
-            <Button>Cancel</Button>
+            <Button disabled={remove.isPending}>Cancel</Button>
           </DialogClose>
           <Button
             type="submit"
@@ -895,7 +900,7 @@ function DeleteTeamDialog({ orgSlug, team }: { orgSlug: string; team: Team }) {
         className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();
-          if (typed === team.name) remove.mutate();
+          if (typed === team.name && !remove.isPending) remove.mutate();
         }}
       >
         <Field

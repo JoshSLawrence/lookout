@@ -238,7 +238,7 @@ Members see Your Teams first; Organization admins see Organization first (their 
 
 - `MembersPage.tsx` + `InvitationsPage.tsx` → `MembersPage.tsx` with `Tabs`; `InviteDialog` moves to the header; add the search `Input`. Sidebar: Members moves to Administration; Invitations item removed. `direction.md` §3 App shell updated.
 - `MemberPage.tsx`: unchanged, now reached only by admins.
-- `TeamPage.tsx`: non-members see Members tab content replaced by "Team owners" (the `owners` from `Team`) and the **Request to join** action (§1/§4); members see the roster. `AddMemberDialog` and the replacement-owner picker use the search picker. The `Delete this Team` card and promotion/demotion are unchanged.
+- `TeamPage.tsx`: non-members see Members tab content replaced by "Team owners" (the `owners` from `Team`) and the **Request to join** action (§1/§4); members see the roster. `AddMemberDialog` and the replacement-owner picker use the search picker. Promotion and demotion are unchanged; `Delete Team…` is the last action in the page header ([`direction.md`](direction.md)).
 - New `MemberSearch` UI component (Field + Input + listbox of results with avatar, name, email), reused by `MemberPage` transfer and removal pickers.
 
 ### 3.4 Security and privacy

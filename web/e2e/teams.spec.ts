@@ -302,9 +302,22 @@ test("removing a member and deleting a Team are each the last action in the page
     await orgTab(page, "Teams").click();
     await page.getByRole("link", { name: team }).click();
     await expect(page.getByText("Team owner: Avery Operator · created")).toBeVisible();
+    // A long Team owner's name wraps, rather than widening a phone's page.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const teamPath = new URL(page.url()).pathname;
+    await page.route(`**/api/v1${teamPath.replace(/^\/o\//, "/orgs/")}`, async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { owners: { displayName: string }[] };
+      for (const o of body.owners) o.displayName = "Avery".repeat(20);
+      await route.fulfill({ response, json: body });
+    });
+    await page.reload();
+    await expect(page.getByText(`Team owner: ${"Avery".repeat(20)} · created`)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await page.unrouteAll({ behavior: "wait" });
+    await page.reload();
     // On every tab, and within a phone's width.
     await page.getByRole("tab", { name: "Activity" }).click();
-    await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     const remove = page.locator("main > header").getByRole("button").last();
     await expect(remove).toHaveText("Delete Team…");

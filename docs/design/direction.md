@@ -209,7 +209,7 @@ Skeleton rows (3) with the table header visible; skeleton blocks for cards; neve
 
 ### Detail page layout
 
-Two columns above 1024px: main `minmax(0,1fr)`, rail 300px sticky. Rail holds Details (definition list), Note, pending Claim requests, digest/summary. Below 1024px the rail follows the main column. A page whose main content is a wide table has no rail: Details is a tab.
+Two columns above 1024px: main `minmax(0,1fr)`, rail 300px sticky. Rail holds Details (definition list), Note, digest/summary. Below 1024px the rail follows the main column. What waits on a decision, such as pending Claim requests, comes before both, at every width. A page whose main content is a wide table has no rail: Details is a tab.
 
 Tabs when the page has two or more collections or long content; stacked sections only when every section fits one screen (a member's page). A tab is routed or in the URL (`?tab=`), so a link can open it. Activity is the last tab; at Organization and Platform level, the audit log is a page of its own.
 

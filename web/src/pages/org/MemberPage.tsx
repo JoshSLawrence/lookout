@@ -320,6 +320,7 @@ function RemoveDialog({
   const accountId = detail.member.account.id;
   const name = detail.member.account.displayName;
   const needOwner = detail.teams.filter((t) => t.lastTeamOwner);
+  const [open, setOpen] = useState(false);
   const [replacements, setReplacements] = useState<Record<string, AccountSummary>>({});
   const ready = needOwner.every((t) => replacements[t.team.id]);
 
@@ -341,7 +342,11 @@ function RemoveDialog({
 
   return (
     <Dialog
+      open={open}
       onOpenChange={(o) => {
+        // Not while removing, whose answer, such as an error, it shows.
+        if (remove.isPending) return;
+        setOpen(o);
         if (!o) {
           setReplacements({});
           remove.reset();
@@ -350,53 +355,55 @@ function RemoveDialog({
       trigger={<Button variant="danger">Remove from Organization…</Button>}
       title={`Remove ${name}?`}
       description={`${name} loses access to this Organization and leaves every Team they’re on.`}
-      form={{
-        label: `Remove ${name}`,
-        onSubmit: () => {
-          if (ready && !remove.isPending) remove.mutate();
-        },
-      }}
+      // Not a form: Enter in a search, over a name half typed, must not
+      // remove them with whoever was picked before.
       footer={
         <>
           <DialogClose>
-            <Button>Cancel</Button>
+            <Button disabled={remove.isPending}>Cancel</Button>
           </DialogClose>
           <Button
-            type="submit"
             variant="danger-solid"
             disabled={!ready}
             loading={remove.isPending}
             loadingLabel="Removing…"
+            keepFocus
+            onClick={() => {
+              if (!remove.isPending) remove.mutate();
+            }}
           >
             Remove {name}
           </Button>
         </>
       }
     >
-      <div className="flex flex-col gap-3">
-        {needOwner.length > 0 && (
-          <Callout tone="warning">
-            <p>
-              {name} is the last Team owner of{" "}
-              {needOwner.length === 1 ? "this Team" : "these Teams"}. Choose who takes over each
-              one; they join the Team if they aren’t on it.
-            </p>
-          </Callout>
-        )}
-        {needOwner.map((t) => (
-          <MemberSearch
-            key={t.team.id}
-            orgSlug={orgSlug}
-            label={`Team owner of ${t.team.name}`}
-            exclude={exclude}
-            value={replacements[t.team.id]}
-            onChange={(a) => {
-              setReplacements((r) => ({ ...r, [t.team.id]: a }));
-            }}
-          />
-        ))}
-        <ErrorAlert error={remove.error} />
-      </div>
+      {/* No body, and so no gap, when there's nothing to say or ask. */}
+      {needOwner.length === 0 && !remove.error ? undefined : (
+        <div className="flex flex-col gap-3">
+          {needOwner.length > 0 && (
+            <Callout tone="warning">
+              <p>
+                {name} is the last Team owner of{" "}
+                {needOwner.length === 1 ? "this Team" : "these Teams"}. Choose who takes over each
+                one; they join the Team if they aren’t on it.
+              </p>
+            </Callout>
+          )}
+          {needOwner.map((t) => (
+            <MemberSearch
+              key={t.team.id}
+              orgSlug={orgSlug}
+              label={`Team owner of ${t.team.name}`}
+              exclude={exclude}
+              value={replacements[t.team.id]}
+              onChange={(a) => {
+                setReplacements((r) => ({ ...r, [t.team.id]: a }));
+              }}
+            />
+          ))}
+          <ErrorAlert error={remove.error} />
+        </div>
+      )}
     </Dialog>
   );
 }
