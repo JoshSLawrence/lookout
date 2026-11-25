@@ -83,9 +83,14 @@ RETURNING *;
 
 -- name: RequestWriteNow :execrows
 -- Asks for the next value written to Key Vault to be written without the
--- propagation wait, unless someone already has.
+-- propagation wait, unless someone already has. With forced, for a rotation
+-- forced now, a request made for the rotation in progress, or for one that
+-- was, is replaced if that rotation has begun to write since: it was for that
+-- one.
 UPDATE rotation_bindings SET rotation_write_now_at = now(), rotation_write_now_by = @account_id, updated_at = now()
-WHERE id = @id AND rotation_write_now_at IS NULL;
+WHERE id = @id AND (rotation_write_now_at IS NULL OR (@forced::boolean AND (
+    rotation_write_now_at < rotation_started_at OR (rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL)
+)));
 
 -- name: ClearWriteNow :exec
 -- Withdraws a request to write without waiting that has no rotation left to
@@ -261,12 +266,15 @@ WHERE binding_id = @binding_id AND key_id = @key_id
 -- name: MayRemoveWritten :one
 -- Whether a rotation may remove the client secret key_id, which it tried to
 -- write: it holds lease, which began less than held_secs ago by the database's
--- clock, or no binding tracks the client secret.
-SELECT (EXISTS (
-    SELECT 1 FROM rotation_bindings b
+-- clock, and which this renews, so that it lasts while the client secret is
+-- removed; or no binding tracks the client secret.
+WITH renewed AS (
+    UPDATE rotation_bindings b SET rotation_started_at = now()
     WHERE b.id = @binding_id AND b.rotation_lease = @lease
       AND b.rotation_started_at > now() - make_interval(secs => @held_secs::double precision)
-) OR NOT EXISTS (
+    RETURNING b.id
+)
+SELECT (EXISTS (SELECT 1 FROM renewed) OR NOT EXISTS (
     SELECT 1 FROM rotation_pending_client_secrets p WHERE p.binding_id = @binding_id AND p.key_id = @key_id
     UNION ALL
     SELECT 1 FROM binding_client_secrets m WHERE m.binding_id = @binding_id AND m.key_id = @key_id

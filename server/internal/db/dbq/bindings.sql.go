@@ -1684,33 +1684,36 @@ func (q *Queries) MarkBrokenBindings(ctx context.Context, arg MarkBrokenBindings
 }
 
 const mayRemoveWritten = `-- name: MayRemoveWritten :one
-SELECT (EXISTS (
-    SELECT 1 FROM rotation_bindings b
-    WHERE b.id = $1 AND b.rotation_lease = $2
-      AND b.rotation_started_at > now() - make_interval(secs => $3::double precision)
-) OR NOT EXISTS (
-    SELECT 1 FROM rotation_pending_client_secrets p WHERE p.binding_id = $1 AND p.key_id = $4
+WITH renewed AS (
+    UPDATE rotation_bindings b SET rotation_started_at = now()
+    WHERE b.id = $1 AND b.rotation_lease = $3
+      AND b.rotation_started_at > now() - make_interval(secs => $4::double precision)
+    RETURNING b.id
+)
+SELECT (EXISTS (SELECT 1 FROM renewed) OR NOT EXISTS (
+    SELECT 1 FROM rotation_pending_client_secrets p WHERE p.binding_id = $1 AND p.key_id = $2
     UNION ALL
-    SELECT 1 FROM binding_client_secrets m WHERE m.binding_id = $1 AND m.key_id = $4
+    SELECT 1 FROM binding_client_secrets m WHERE m.binding_id = $1 AND m.key_id = $2
 ))::boolean
 `
 
 type MayRemoveWrittenParams struct {
 	BindingID uuid.UUID
+	KeyID     uuid.UUID
 	Lease     *uuid.UUID
 	HeldSecs  float64
-	KeyID     uuid.UUID
 }
 
 // Whether a rotation may remove the client secret key_id, which it tried to
 // write: it holds lease, which began less than held_secs ago by the database's
-// clock, or no binding tracks the client secret.
+// clock, and which this renews, so that it lasts while the client secret is
+// removed; or no binding tracks the client secret.
 func (q *Queries) MayRemoveWritten(ctx context.Context, arg MayRemoveWrittenParams) (bool, error) {
 	row := q.db.QueryRow(ctx, mayRemoveWritten,
 		arg.BindingID,
+		arg.KeyID,
 		arg.Lease,
 		arg.HeldSecs,
-		arg.KeyID,
 	)
 	var column_1 bool
 	err := row.Scan(&column_1)
@@ -2006,18 +2009,24 @@ func (q *Queries) RequestRotation(ctx context.Context, id uuid.UUID) (RotationBi
 
 const requestWriteNow = `-- name: RequestWriteNow :execrows
 UPDATE rotation_bindings SET rotation_write_now_at = now(), rotation_write_now_by = $1, updated_at = now()
-WHERE id = $2 AND rotation_write_now_at IS NULL
+WHERE id = $2 AND (rotation_write_now_at IS NULL OR ($3::boolean AND (
+    rotation_write_now_at < rotation_started_at OR (rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL)
+)))
 `
 
 type RequestWriteNowParams struct {
 	AccountID *uuid.UUID
 	ID        uuid.UUID
+	Forced    bool
 }
 
 // Asks for the next value written to Key Vault to be written without the
-// propagation wait, unless someone already has.
+// propagation wait, unless someone already has. With forced, for a rotation
+// forced now, a request made for the rotation in progress, or for one that
+// was, is replaced if that rotation has begun to write since: it was for that
+// one.
 func (q *Queries) RequestWriteNow(ctx context.Context, arg RequestWriteNowParams) (int64, error) {
-	result, err := q.db.Exec(ctx, requestWriteNow, arg.AccountID, arg.ID)
+	result, err := q.db.Exec(ctx, requestWriteNow, arg.AccountID, arg.ID, arg.Forced)
 	if err != nil {
 		return 0, err
 	}

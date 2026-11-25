@@ -1004,3 +1004,98 @@ func TestWrittenClientSecretThatCouldNotBeRemoved(t *testing.T) {
 		})
 	}
 }
+
+// TestForcedWithWriteNowAfterAnInterruptedOnesWriteNow covers a request to
+// write now that the rotation in progress acted on, and wrote, before it died:
+// Force rotation with Write now, while its lease is held, is for the rotation
+// it forces, which then doesn't wait, and is audited.
+func TestForcedWithWriteNowAfterAnInterruptedOnesWriteNow(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	o.requestRotation()
+	key := o.crashAfterWriteNow()
+	asked := o.asked()
+	wantStatus(t, o.h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, o.b.Id)+"/rotate", api.ForceRotationRequest{WriteNow: new(true)}), http.StatusAccepted)
+	if o.asked() != asked+1 {
+		t.Error("the request to write now isn't audited")
+	}
+	o.later(crashedFor)
+	o.waits = nil
+	added := o.added()
+	o.next(bindings.OutcomeRotated)
+	if !o.recorded(key) || o.added() != added+1 || o.leftover() != 0 {
+		t.Fatalf("recorded %v, %d created, left over %d", o.recorded(key), o.added()-added, o.leftover())
+	}
+	if len(o.waits) != 0 {
+		t.Errorf("the rotation forced with Write now waited %v", o.waits)
+	}
+	if d := o.rotated(); d["writeNowBy"] != o.blake.accountID.String() || d["interrupted"] != nil {
+		t.Errorf("Rotated says %v", d)
+	}
+}
+
+// TestForcedWithWriteNowWhileOneWaits covers Force rotation with Write now
+// while another request to write now waits with its rotation: that one stands,
+// and isn't audited again.
+func TestForcedWithWriteNowWhileOneWaits(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	var at time.Time
+	o.during = func(poll func() bool) bool {
+		wantStatus(t, o.writeNow(o.avery), http.StatusAccepted)
+		if err := o.h.pool.QueryRow(t.Context(), `SELECT rotation_write_now_at FROM rotation_bindings`).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		asked := o.asked()
+		wantStatus(t, o.h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, o.b.Id)+"/rotate", api.ForceRotationRequest{WriteNow: new(true)}), http.StatusAccepted)
+		if o.asked() != asked || o.h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_write_now_at = $1`, at) != 1 {
+			t.Error("the waiting rotation's request was replaced")
+		}
+		return poll()
+	}
+	o.rotate(bindings.OutcomeRotated)
+	if d := o.rotated(); d["writeNowBy"] != o.avery.accountID.String() {
+		t.Errorf("Rotated says %v", d)
+	}
+}
+
+// TestFrozenBetweenTheCheckAndTheRemoval covers a rotation whose write failed
+// without saying whether it happened, which stalls once it has checked that it
+// may remove its client secret, with little of its lease left: the check
+// renewed the lease, so no other rotation takes it over meanwhile, and the
+// removal is of a client secret nothing records.
+func TestFrozenBetweenTheCheckAndTheRemoval(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	old := o.binding().CurrentClientSecret.KeyId
+	h.hooks.beforeRemovePassword = func(uuid.UUID) {
+		h.hooks.beforeRemovePassword = nil
+		o.later(5 * time.Minute)
+		o.next(bindings.OutcomeSkipped)
+	}
+	key, _ := o.stalled(errAnswerLost, func(uuid.UUID) { o.later(bindings.LeaseTimeout(propagationWait) - 3*time.Minute) })
+	if o.recorded(key) || o.exists(key) || o.binding().CurrentClientSecret.KeyId != old || o.leftover() != 0 {
+		t.Errorf("recorded %v, in Entra %v, left over %d", o.recorded(key), o.exists(key), o.leftover())
+	}
+}
+
+// TestFrozenBetweenTheCheckAndTheRemovalForALease documents what's left: a
+// rotation that stalls there for longer than a whole lease removes the client
+// secret that another has recorded as current since, and the binding is
+// Broken until it's repaired. Key Vault and Graph have no conditional write to
+// close it with.
+func TestFrozenBetweenTheCheckAndTheRemovalForALease(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	h.hooks.beforeRemovePassword = func(uuid.UUID) {
+		h.hooks.beforeRemovePassword = nil
+		o.later(bindings.LeaseTimeout(propagationWait) + time.Minute)
+		o.next(bindings.OutcomeRotated)
+	}
+	key, _ := o.stalled(errAnswerLost, func(uuid.UUID) {})
+	if !o.recorded(key) || o.binding().CurrentClientSecret.KeyId != key || o.exists(key) {
+		t.Errorf("recorded %v, in Entra %v: the test no longer shows what's left, so update the docs that describe it", o.recorded(key), o.exists(key))
+	}
+}

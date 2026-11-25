@@ -95,10 +95,12 @@ func describeGraphRead(err error) string {
 // mayRemoveWritten reports whether a rotation that holds lease may remove the
 // client secret keyID from Entra after it tried to write it and Key Vault
 // failed, which doesn't say that the write didn't happen. It may while it
-// holds the lease, with time left to remove it in. Otherwise another rotation
-// may have found the write, and recorded the client secret as current, or be
-// about to (findWritten): it may only if nothing tracks it any more, as when
-// the binding is gone.
+// holds the lease, with time left to remove it in, and then renews the lease,
+// so that no other rotation takes it over unless this one stalls for a whole
+// lease. Otherwise another rotation may have found the write, and recorded
+// the client secret as current, or be about to (findWritten): it may only if
+// nothing tracks it any more, as when the binding is gone. The lease is
+// renewed once only, as this rotation then fails.
 func (r *Rotator) mayRemoveWritten(ctx context.Context, log *slog.Logger, id, lease, keyID uuid.UUID) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
