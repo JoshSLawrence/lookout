@@ -112,6 +112,35 @@ func (q *Queries) EnsureEntraSelfRotation(ctx context.Context, arg EnsureEntraSe
 	return id, err
 }
 
+const ensureKeyVaultSelfRotation = `-- name: EnsureKeyVaultSelfRotation :one
+WITH created AS (
+    INSERT INTO connection_self_rotations (organization_id, connection, key_vault_connection_id, client_secret_saved_at)
+    SELECT k.organization_id, 'key_vault', k.id, k.client_secret_set_at
+    FROM key_vault_connections k
+    WHERE k.organization_id = $1 AND k.id = $2
+    ON CONFLICT DO NOTHING
+    RETURNING id
+)
+SELECT id FROM created
+UNION ALL
+SELECT s.id FROM connection_self_rotations s
+WHERE s.connection = 'key_vault' AND s.key_vault_connection_id = $2 AND s.organization_id = $1
+LIMIT 1
+`
+
+type EnsureKeyVaultSelfRotationParams struct {
+	OrganizationID       uuid.UUID
+	KeyVaultConnectionID uuid.UUID
+}
+
+// The Key Vault connection's self-rotation row, created if it has none.
+func (q *Queries) EnsureKeyVaultSelfRotation(ctx context.Context, arg EnsureKeyVaultSelfRotationParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, ensureKeyVaultSelfRotation, arg.OrganizationID, arg.KeyVaultConnectionID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const ensureMailSelfRotation = `-- name: EnsureMailSelfRotation :one
 WITH created AS (
     INSERT INTO connection_self_rotations (organization_id, connection, mail_organization_id)
@@ -147,6 +176,17 @@ WITH entra AS (
     )
     ON CONFLICT DO NOTHING
     RETURNING id
+), key_vault AS (
+    INSERT INTO connection_self_rotations (organization_id, connection, key_vault_connection_id, client_secret_saved_at)
+    SELECT k.organization_id, 'key_vault', k.id, k.client_secret_set_at
+    FROM organizations o
+    JOIN key_vault_connections k ON k.organization_id = o.id
+    WHERE NOT EXISTS (
+        SELECT 1 FROM connection_self_rotations s WHERE s.connection = 'key_vault' AND s.key_vault_connection_id = k.id
+    )
+    FOR KEY SHARE OF o, k
+    ON CONFLICT DO NOTHING
+    RETURNING id
 )
 INSERT INTO connection_self_rotations (organization_id, connection, mail_organization_id)
 SELECT m.organization_id, 'mail', m.organization_id
@@ -159,7 +199,10 @@ ON CONFLICT DO NOTHING
 
 // Self-rotation of connection client secrets (package selfrotation). The
 // worker's queries take a row's ID; the API's take the Organization's.
-// Creates the self-rotation row of every connection that has none.
+// Creates the self-rotation row of every connection that has none. A Key
+// Vault connection's locks its Organization first, then the connection, as
+// everything does, so one that's being removed is waited for and left out,
+// rather than failing the rest.
 func (q *Queries) EnsureSelfRotations(ctx context.Context) (int64, error) {
 	result, err := q.db.Exec(ctx, ensureSelfRotations)
 	if err != nil {
@@ -275,7 +318,7 @@ func (q *Queries) GetEntraConnection(ctx context.Context, tenantID uuid.UUID) (E
 }
 
 const getEntraSelfRotation = `-- name: GetEntraSelfRotation :one
-SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage FROM connection_self_rotations
+SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage, key_vault_connection_id, client_secret_saved_at FROM connection_self_rotations
 WHERE connection = 'entra' AND organization_id = $1 AND entra_tenant_id = $2
 `
 
@@ -318,6 +361,58 @@ func (q *Queries) GetEntraSelfRotation(ctx context.Context, arg GetEntraSelfRota
 		&i.UpdatedAt,
 		&i.ExpiryUnsureSince,
 		&i.ExpiryUnseenByOutage,
+		&i.KeyVaultConnectionID,
+		&i.ClientSecretSavedAt,
+	)
+	return i, err
+}
+
+const getKeyVaultSelfRotation = `-- name: GetKeyVaultSelfRotation :one
+SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage, key_vault_connection_id, client_secret_saved_at FROM connection_self_rotations
+WHERE connection = 'key_vault' AND organization_id = $1 AND key_vault_connection_id = $2::uuid
+`
+
+type GetKeyVaultSelfRotationParams struct {
+	OrganizationID       uuid.UUID
+	KeyVaultConnectionID uuid.UUID
+}
+
+func (q *Queries) GetKeyVaultSelfRotation(ctx context.Context, arg GetKeyVaultSelfRotationParams) (ConnectionSelfRotation, error) {
+	row := q.db.QueryRow(ctx, getKeyVaultSelfRotation, arg.OrganizationID, arg.KeyVaultConnectionID)
+	var i ConnectionSelfRotation
+	err := row.Scan(
+		&i.ID,
+		&i.OrganizationID,
+		&i.Connection,
+		&i.EntraTenantID,
+		&i.MailOrganizationID,
+		&i.Enabled,
+		&i.Generation,
+		&i.KeyID,
+		&i.EndAt,
+		&i.ExpiryStatus,
+		&i.ExpiryUnknownNotifiedAt,
+		&i.ExpiryWarnedOffset,
+		&i.Blocked,
+		&i.PendingKeyID,
+		&i.PendingEndAt,
+		&i.PendingKeyVersion,
+		&i.PendingCiphertext,
+		&i.Lease,
+		&i.StartedAt,
+		&i.AttemptName,
+		&i.AttemptEnd,
+		&i.ConsecutiveFailures,
+		&i.FailingSince,
+		&i.LastError,
+		&i.LastAttemptAt,
+		&i.LastRotatedAt,
+		&i.LastCheckedAt,
+		&i.UpdatedAt,
+		&i.ExpiryUnsureSince,
+		&i.ExpiryUnseenByOutage,
+		&i.KeyVaultConnectionID,
+		&i.ClientSecretSavedAt,
 	)
 	return i, err
 }
@@ -347,7 +442,7 @@ func (q *Queries) GetMailConnectionByOrganization(ctx context.Context, organizat
 }
 
 const getMailSelfRotation = `-- name: GetMailSelfRotation :one
-SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage FROM connection_self_rotations
+SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage, key_vault_connection_id, client_secret_saved_at FROM connection_self_rotations
 WHERE connection = 'mail' AND organization_id = $1
 `
 
@@ -385,6 +480,8 @@ func (q *Queries) GetMailSelfRotation(ctx context.Context, organizationID uuid.U
 		&i.UpdatedAt,
 		&i.ExpiryUnsureSince,
 		&i.ExpiryUnseenByOutage,
+		&i.KeyVaultConnectionID,
+		&i.ClientSecretSavedAt,
 	)
 	return i, err
 }
@@ -406,7 +503,7 @@ func (q *Queries) GetOrganizationName(ctx context.Context, id uuid.UUID) (GetOrg
 }
 
 const getSelfRotation = `-- name: GetSelfRotation :one
-SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage FROM connection_self_rotations WHERE id = $1
+SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage, key_vault_connection_id, client_secret_saved_at FROM connection_self_rotations WHERE id = $1
 `
 
 func (q *Queries) GetSelfRotation(ctx context.Context, id uuid.UUID) (ConnectionSelfRotation, error) {
@@ -443,12 +540,14 @@ func (q *Queries) GetSelfRotation(ctx context.Context, id uuid.UUID) (Connection
 		&i.UpdatedAt,
 		&i.ExpiryUnsureSince,
 		&i.ExpiryUnseenByOutage,
+		&i.KeyVaultConnectionID,
+		&i.ClientSecretSavedAt,
 	)
 	return i, err
 }
 
 const listPendingClientSecretsToReseal = `-- name: ListPendingClientSecretsToReseal :many
-SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage FROM connection_self_rotations
+SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage, key_vault_connection_id, client_secret_saved_at FROM connection_self_rotations
 WHERE pending_key_version IS NOT NULL
   AND pending_key_version <> $1::integer
 `
@@ -495,6 +594,8 @@ func (q *Queries) ListPendingClientSecretsToReseal(ctx context.Context, currentV
 			&i.UpdatedAt,
 			&i.ExpiryUnsureSince,
 			&i.ExpiryUnseenByOutage,
+			&i.KeyVaultConnectionID,
+			&i.ClientSecretSavedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -542,7 +643,7 @@ func (q *Queries) ListSelfRotationsDue(ctx context.Context, arg ListSelfRotation
 }
 
 const listSelfRotationsOfOrganization = `-- name: ListSelfRotationsOfOrganization :many
-SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage FROM connection_self_rotations WHERE organization_id = $1
+SELECT id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage, key_vault_connection_id, client_secret_saved_at FROM connection_self_rotations WHERE organization_id = $1
 `
 
 func (q *Queries) ListSelfRotationsOfOrganization(ctx context.Context, organizationID uuid.UUID) ([]ConnectionSelfRotation, error) {
@@ -585,6 +686,8 @@ func (q *Queries) ListSelfRotationsOfOrganization(ctx context.Context, organizat
 			&i.UpdatedAt,
 			&i.ExpiryUnsureSince,
 			&i.ExpiryUnseenByOutage,
+			&i.KeyVaultConnectionID,
+			&i.ClientSecretSavedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -600,13 +703,14 @@ const listSelfRotationsToLookAtAfterSync = `-- name: ListSelfRotationsToLookAtAf
 SELECT s.id FROM connection_self_rotations s
 JOIN entra_tenants t ON t.tenant_id = $1 AND t.organization_id = s.organization_id
 LEFT JOIN mail_connections m ON s.connection = 'mail' AND m.organization_id = s.mail_organization_id
-WHERE (s.entra_tenant_id = t.tenant_id OR m.tenant_id = t.tenant_id)
+LEFT JOIN key_vault_connections k ON s.connection = 'key_vault' AND k.id = s.key_vault_connection_id
+WHERE (s.entra_tenant_id = t.tenant_id OR m.tenant_id = t.tenant_id OR k.tenant_id = t.tenant_id)
   AND (s.last_checked_at IS NULL
     OR s.blocked = 'no_entra_connection'
     OR (s.blocked = 'not_mirrored' AND EXISTS (
       SELECT 1 FROM app_registrations a
       WHERE a.entra_tenant_id = t.tenant_id
-        AND a.app_id = CASE WHEN s.connection = 'mail' THEN m.client_id ELSE t.client_id END
+        AND a.app_id = CASE s.connection WHEN 'mail' THEN m.client_id WHEN 'key_vault' THEN k.client_id ELSE t.client_id END
     )))
 ORDER BY s.id
 `
@@ -614,9 +718,10 @@ ORDER BY s.id
 // The self-rotations of the connections whose app registration is in the
 // Entra tenant, that a sync of it may have just changed: those the worker
 // hasn't looked at, or that wait for the Entra tenant's first sync; those
-// it found had no Entra connection, as a Mail connection set up before its
-// Entra tenant was registered does; and those whose app registration it
-// didn't mirror at the last look, once the mirror has it.
+// it found had no Entra connection, as a Mail connection or Key Vault
+// connection set up before its Entra tenant was registered does; and those
+// whose app registration it didn't mirror at the last look, once the mirror
+// has it.
 func (q *Queries) ListSelfRotationsToLookAtAfterSync(ctx context.Context, tenantID uuid.UUID) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, listSelfRotationsToLookAtAfterSync, tenantID)
 	if err != nil {
@@ -750,7 +855,7 @@ func (q *Queries) LockEntraConnection(ctx context.Context, tenantID uuid.UUID) (
 }
 
 const lockSelfRotation = `-- name: LockSelfRotation :one
-SELECT s.id, s.organization_id, s.connection, s.entra_tenant_id, s.mail_organization_id, s.enabled, s.generation, s.key_id, s.end_at, s.expiry_status, s.expiry_unknown_notified_at, s.expiry_warned_offset, s.blocked, s.pending_key_id, s.pending_end_at, s.pending_key_version, s.pending_ciphertext, s.lease, s.started_at, s.attempt_name, s.attempt_end, s.consecutive_failures, s.failing_since, s.last_error, s.last_attempt_at, s.last_rotated_at, s.last_checked_at, s.updated_at, s.expiry_unsure_since, s.expiry_unseen_by_outage,
+SELECT s.id, s.organization_id, s.connection, s.entra_tenant_id, s.mail_organization_id, s.enabled, s.generation, s.key_id, s.end_at, s.expiry_status, s.expiry_unknown_notified_at, s.expiry_warned_offset, s.blocked, s.pending_key_id, s.pending_end_at, s.pending_key_version, s.pending_ciphertext, s.lease, s.started_at, s.attempt_name, s.attempt_end, s.consecutive_failures, s.failing_since, s.last_error, s.last_attempt_at, s.last_rotated_at, s.last_checked_at, s.updated_at, s.expiry_unsure_since, s.expiry_unseen_by_outage, s.key_vault_connection_id, s.client_secret_saved_at,
     (s.lease IS NOT NULL AND s.started_at > now() - make_interval(secs => $1::integer))::boolean AS lease_active
 FROM connection_self_rotations s
 WHERE s.id = $2
@@ -803,6 +908,8 @@ func (q *Queries) LockSelfRotation(ctx context.Context, arg LockSelfRotationPara
 		&i.ConnectionSelfRotation.UpdatedAt,
 		&i.ConnectionSelfRotation.ExpiryUnsureSince,
 		&i.ConnectionSelfRotation.ExpiryUnseenByOutage,
+		&i.ConnectionSelfRotation.KeyVaultConnectionID,
+		&i.ConnectionSelfRotation.ClientSecretSavedAt,
 		&i.LeaseActive,
 	)
 	return i, err
@@ -927,7 +1034,7 @@ SET consecutive_failures = consecutive_failures + 1,
     last_error = $2, lease = NULL, started_at = NULL, attempt_name = NULL, attempt_end = NULL,
     updated_at = now()
 WHERE id = $3 AND lease = $4
-RETURNING id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage
+RETURNING id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage, key_vault_connection_id, client_secret_saved_at
 `
 
 type RecordSelfRotationFailedParams struct {
@@ -977,6 +1084,8 @@ func (q *Queries) RecordSelfRotationFailed(ctx context.Context, arg RecordSelfRo
 		&i.UpdatedAt,
 		&i.ExpiryUnsureSince,
 		&i.ExpiryUnseenByOutage,
+		&i.KeyVaultConnectionID,
+		&i.ClientSecretSavedAt,
 	)
 	return i, err
 }
@@ -1082,6 +1191,30 @@ func (q *Queries) ResetEntraSelfRotation(ctx context.Context, tenantID uuid.UUID
 	return err
 }
 
+const resetKeyVaultSelfRotation = `-- name: ResetKeyVaultSelfRotation :exec
+UPDATE connection_self_rotations s
+SET generation = s.generation + 1,
+    client_secret_saved_at = (SELECT k.client_secret_set_at FROM key_vault_connections k WHERE k.id = s.key_vault_connection_id),
+    key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL, expiry_unsure_since = NULL, expiry_unseen_by_outage = false,
+    expiry_warned_offset = NULL, blocked = NULL,
+    pending_key_id = NULL, pending_end_at = NULL, pending_key_version = NULL, pending_ciphertext = NULL,
+    consecutive_failures = 0, failing_since = NULL, last_error = NULL, last_checked_at = NULL, updated_at = now()
+WHERE s.connection = 'key_vault' AND s.organization_id = $1 AND s.key_vault_connection_id = $2::uuid
+`
+
+type ResetKeyVaultSelfRotationParams struct {
+	OrganizationID       uuid.UUID
+	KeyVaultConnectionID uuid.UUID
+}
+
+// An Organization admin entered a new client secret for the Key Vault
+// connection: what Lookout knew about the old one no longer holds. Call it
+// once it's saved.
+func (q *Queries) ResetKeyVaultSelfRotation(ctx context.Context, arg ResetKeyVaultSelfRotationParams) error {
+	_, err := q.db.Exec(ctx, resetKeyVaultSelfRotation, arg.OrganizationID, arg.KeyVaultConnectionID)
+	return err
+}
+
 const resetMailSelfRotation = `-- name: ResetMailSelfRotation :exec
 UPDATE connection_self_rotations
 SET generation = generation + 1,
@@ -1104,7 +1237,7 @@ const setSelfRotationEnabled = `-- name: SetSelfRotationEnabled :one
 UPDATE connection_self_rotations
 SET enabled = $1, last_checked_at = NULL, updated_at = now()
 WHERE id = $2
-RETURNING id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage
+RETURNING id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage, key_vault_connection_id, client_secret_saved_at
 `
 
 type SetSelfRotationEnabledParams struct {
@@ -1147,6 +1280,8 @@ func (q *Queries) SetSelfRotationEnabled(ctx context.Context, arg SetSelfRotatio
 		&i.UpdatedAt,
 		&i.ExpiryUnsureSince,
 		&i.ExpiryUnseenByOutage,
+		&i.KeyVaultConnectionID,
+		&i.ClientSecretSavedAt,
 	)
 	return i, err
 }
@@ -1209,6 +1344,42 @@ func (q *Queries) SwitchEntraConnectionSecret(ctx context.Context, arg SwitchEnt
 		arg.Ciphertext,
 		arg.TenantID,
 		arg.ClientID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const switchKeyVaultConnectionSecret = `-- name: SwitchKeyVaultConnectionSecret :execrows
+UPDATE key_vault_connections
+SET client_secret_key_version = $1, client_secret_ciphertext = $2,
+    client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL
+WHERE organization_id = $3 AND id = $4 AND client_secret_set_at = $5
+`
+
+type SwitchKeyVaultConnectionSecretParams struct {
+	KeyVersion     int32
+	Ciphertext     []byte
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+	SavedAt        time.Time
+}
+
+// Replaces the Key Vault connection's sealed client secret with the one a
+// self-rotation created. It leaves version, client_secret_set_at and
+// updated_at alone: those are an Organization admin's changes, and the
+// connection is the same identity, so a change made meanwhile isn't stale. It
+// changes nothing if an Organization admin has saved a client secret since
+// saved_at, when the one the rotation started from was saved, even through an
+// api that doesn't know self-rotation.
+func (q *Queries) SwitchKeyVaultConnectionSecret(ctx context.Context, arg SwitchKeyVaultConnectionSecretParams) (int64, error) {
+	result, err := q.db.Exec(ctx, switchKeyVaultConnectionSecret,
+		arg.KeyVersion,
+		arg.Ciphertext,
+		arg.OrganizationID,
+		arg.ID,
+		arg.SavedAt,
 	)
 	if err != nil {
 		return 0, err

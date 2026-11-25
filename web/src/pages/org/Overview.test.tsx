@@ -745,6 +745,7 @@ describe("the Overview's connection callout", () => {
           total: 3,
           withProblems: 1,
           mailHasProblems: false,
+          keyVaultWithProblems: 0,
           first: { connection: "entra", name: "Contoso Dev", problem: "sync_failed", at },
         },
       },
@@ -783,6 +784,7 @@ describe("the Overview's connection callout", () => {
           total: 2,
           withProblems: 1,
           mailHasProblems: true,
+          keyVaultWithProblems: 0,
           first: { connection: "mail", name: "", problem: "client_secret_expired", at },
         },
       }),
@@ -809,6 +811,7 @@ describe("the Overview's connection callout", () => {
           total: 4,
           withProblems: 3,
           mailHasProblems: true,
+          keyVaultWithProblems: 0,
           first: { connection: "mail", name: "", problem: "client_secret_unreadable", at },
         },
       }),
@@ -826,6 +829,61 @@ describe("the Overview's connection callout", () => {
         .getAllByRole("link")
         .map((l) => l.textContent),
     ).toEqual(["Open the Mail connection", "Open Entra tenants"]);
+  });
+
+  it("names a Key Vault connection by its own name, and links to the Connections tab", async () => {
+    const problem = {
+      connection: "key_vault",
+      name: "Vault writer",
+      keyVaultConnectionId: "bbbbbbbb-0000-4000-8000-000000000001",
+      problem: "self_rotation_failing",
+      at,
+    } as const;
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        connections: {
+          total: 5,
+          withProblems: 2,
+          mailHasProblems: false,
+          keyVaultWithProblems: 2,
+          first: problem,
+        },
+      }),
+    });
+    renderApp("/o/contoso");
+    const c = await shownCallout();
+    expect(c).toHaveTextContent(
+      "Self-rotation of the Key Vault connection Vault writer is failing. 1 more connection has a problem too.",
+    );
+    // Both are Key Vault connections, so nothing else is linked to.
+    const links = within(c).getAllByRole("link");
+    expect(links.map((l) => l.textContent)).toEqual(["Open the Key Vault connections"]);
+    expect(links[0]).toHaveAttribute("href", "/o/contoso/key-vaults/connections");
+  });
+
+  it("links to every page with a problem, a Key Vault connection's last unless it's first", async () => {
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        connections: {
+          total: 5,
+          withProblems: 3,
+          mailHasProblems: true,
+          keyVaultWithProblems: 1,
+          first: { connection: "mail", name: "", problem: "client_secret_expired", at },
+        },
+      }),
+    });
+    renderApp("/o/contoso");
+    const c = await shownCallout();
+    expect(
+      within(c)
+        .getAllByRole("link")
+        .map((l) => l.textContent),
+    ).toEqual(["Open the Mail connection", "Open Entra tenants", "Open the Key Vault connections"]);
   });
 
   it.each([
@@ -879,7 +937,10 @@ describe("the Overview's connection callout", () => {
     serve({
       org: contoso,
       teams: [],
-      counts: { ...orgSummary, connections: { total: 3, withProblems: 0, mailHasProblems: false } },
+      counts: {
+        ...orgSummary,
+        connections: { total: 3, withProblems: 0, mailHasProblems: false, keyVaultWithProblems: 0 },
+      },
     });
     renderApp("/o/contoso");
 

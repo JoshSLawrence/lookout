@@ -590,6 +590,9 @@ test.describe("the key pages", { tag: "@visual" }, () => {
         unregisteredVaults: false,
         unregisteredBindingCount: 0,
       });
+      // How many days until each expires is on the page, so it's always the same.
+      const inDays = (days: number) =>
+        new Date(Date.now() + (days - 0.25) * 24 * 60 * 60 * 1000).toISOString();
       const writer = {
         id: "3c4d5e6f-0000-4000-8000-000000000001",
         version: 1,
@@ -599,6 +602,22 @@ test.describe("the key pages", { tag: "@visual" }, () => {
         clientId: "3d9a7b62-11c4-4f0e-8a55-000000000042",
         clientSecretSetAt: "2026-11-20T09:00:00Z",
         clientSecretUnreadable: null,
+        selfRotation: {
+          enabled: true,
+          status: "scheduled",
+          expiryStatus: "known",
+          clientSecretKeyId: "7c8d9e0f-0000-4000-8000-000000000002",
+          expiresAt: inDays(263),
+          lastRotatedAt: "2026-11-21T09:00:00Z",
+          lastAttemptAt: "2026-11-21T09:00:00Z",
+          consecutiveFailures: 0,
+          failingSince: null,
+          problem: null as string | null,
+          lastError: null,
+          supersededClientSecrets: [
+            { keyId: "7c8d9e0f-0000-4000-8000-000000000001", expiresAt: inDays(26) },
+          ],
+        },
         uses: uses(["Storefront sign-in"], 12),
         createdAt: "2026-11-20T09:00:00Z",
       };
@@ -620,6 +639,17 @@ test.describe("the key pages", { tag: "@visual" }, () => {
                     keyVersion: 1,
                     message:
                       "Lookout can't decrypt this Key Vault connection's client secret, so it can't reach the vaults that use it. Enter the connection's client secret again.",
+                  },
+                  selfRotation: {
+                    ...writer.selfRotation,
+                    status: "blocked",
+                    expiryStatus: "unseen",
+                    clientSecretKeyId: null,
+                    expiresAt: null,
+                    lastRotatedAt: null,
+                    supersededClientSecrets: [],
+                    problem:
+                      "Lookout rotates the Key Vault connection's client secret through the Entra connection of the same Entra tenant, and this Organization has no Entra tenant 8f2c1e0a-5b7d-4c3e-9a1f-000000000009 registered. Register it to let Lookout rotate it.",
                   },
                   uses: { ...uses([], 0), unregisteredVaults: true, unregisteredBindingCount: 3 },
                 },

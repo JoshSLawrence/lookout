@@ -267,7 +267,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	syncer.SignInClientID = uuid.MustParse(cfg.SignInClientID)
 
 	selfRotator, err := selfrotation.NewRotator(pool, selfrotation.RotatorOptions{
-		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, Recorder: recorder, PublicBaseURL: base, Log: log,
+		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, KeyVault: vault, Recorder: recorder, PublicBaseURL: base, Log: log,
 	})
 	if err != nil {
 		t.Fatal(err)

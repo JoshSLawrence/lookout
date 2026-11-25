@@ -981,6 +981,21 @@ export async function removeKeyVaultConnection(
   );
 }
 
+/** Turns self-rotation of a Key Vault connection on or off. */
+export async function setKeyVaultConnectionSelfRotation(
+  orgSlug: string,
+  connectionId: string,
+  enabled: boolean,
+) {
+  return unwrap(
+    enabled ? "Turning self-rotation on" : "Turning self-rotation off",
+    await api.PUT("/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/self-rotation", {
+      params: { path: { orgSlug, connectionId } },
+      body: { enabled },
+    }),
+  );
+}
+
 export async function testKeyVaultConnection(orgSlug: string, connectionId: string) {
   return unwrap(
     "Testing the Key Vault connection",

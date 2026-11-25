@@ -944,6 +944,9 @@ var requestBuilders = map[string]requestBuilder{
 		// A fresh one, since a test is rate-limited per connection.
 		return tg.at(http.MethodPost, keyVaultConnectionPathOf(tg.o.freshKeyVaultConnection())+"/test", nil)
 	},
+	"PUT /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/self-rotation": func(tg target) opRequest {
+		return tg.at(http.MethodPut, keyVaultConnectionPathOf(tg.o.freshKeyVaultConnection())+"/self-rotation", api.SetSelfRotationRequest{Enabled: false})
+	},
 	"GET /api/v1/orgs/{orgSlug}/key-vaults":          orgStatic(http.MethodGet, "/key-vaults", nil),
 	"POST /api/v1/orgs/{orgSlug}/key-vaults":         orgStatic(http.MethodPost, "/key-vaults", func(o *matrixOrg) any { return o.vaultRequest() }),
 	"GET /api/v1/orgs/{orgSlug}/key-vault-settings":  orgStatic(http.MethodGet, "/key-vault-settings", nil),

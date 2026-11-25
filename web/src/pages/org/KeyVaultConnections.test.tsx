@@ -8,7 +8,7 @@ import type {
   KeyVaultConnectionList,
   VaultConnectionUses,
 } from "../../api/client";
-import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
+import { contoso, fabrikam, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -32,6 +32,7 @@ const writer = (over: Partial<KeyVaultConnection> = {}): KeyVaultConnection => (
   clientId: id(11),
   clientSecretSetAt: "2026-11-20T09:00:00Z",
   clientSecretUnreadable: null,
+  selfRotation: selfRotation(),
   uses: noUses,
   createdAt: "2026-11-20T09:00:00Z",
   ...over,
@@ -128,6 +129,13 @@ describe("The Connections tab", () => {
           tenantId: id(30),
           clientId: id(31),
           entraTenantName: null,
+          selfRotation: selfRotation({
+            status: "blocked",
+            expiryStatus: "unseen",
+            expiresAt: null,
+            clientSecretKeyId: null,
+            problem: "This Organization has no Entra tenant registered. Register it.",
+          }),
         }),
       ],
     });
@@ -140,8 +148,13 @@ describe("The Connections tab", () => {
     expect(within(first).getByText(id(10))).toBeInTheDocument();
     expect(within(first).getByText(id(11))).toBeInTheDocument();
     expect(first).toHaveTextContent(
-      "Lookout doesn’t rotate it yet, and can’t know when it expires: replace it before then.",
+      "Lookout rotates it through Contoso workforce’s Entra connection.",
     );
+    expect(within(first).getByText("Self-rotation: On")).toBeInTheDocument();
+    const rotation = within(first).getByRole("group", {
+      name: "Self-rotation of the Key Vault connection Vault writer",
+    });
+    expect(rotation).toHaveTextContent(/Client secret expires.*Last rotated by Lookout.*Never/);
     expect(within(first).getByRole("link", { name: "Payments production" })).toHaveAttribute(
       "href",
       `/o/contoso/key-vaults/${id(21)}`,
@@ -159,9 +172,11 @@ describe("The Connections tab", () => {
     const other = await card("Elsewhere");
     expect(other).toHaveTextContent("Not registered in Lookout");
     expect(other).toHaveTextContent("No vaults");
-    // No client secret, or anything for one, is on the page, and nothing
-    // claims it's rotated.
-    expect(screen.queryByText(/Self-rotation/)).not.toBeInTheDocument();
+    // Nothing claims it's rotated, and it says why not.
+    expect(other).not.toHaveTextContent(/Lookout rotates it/);
+    expect(within(other).getByText("Self-rotation: Can’t rotate")).toBeInTheDocument();
+    expect(other).toHaveTextContent("Expiry unknown");
+    expect(other).toHaveTextContent("This Organization has no Entra tenant registered.");
   });
 
   it("lists the Entra connections, which are managed elsewhere", async () => {
@@ -274,7 +289,9 @@ describe("The Connections tab", () => {
       await screen.findByRole("button", { name: "Add a Key Vault connection" }),
     );
     let form = screen.getByRole("form", { name: "Add a Key Vault connection" });
-    expect(form).toHaveTextContent("You replace this client secret by hand");
+    expect(form).toHaveTextContent(
+      /Lookout can rotate this client secret itself.*if the tenant is registered.*you replace it by hand/,
+    );
     const secret = within(form).getByLabelText("Client secret");
     expect(secret).toHaveAttribute("type", "password");
     expect(secret).toHaveAttribute("autocomplete", "off");
@@ -300,6 +317,125 @@ describe("The Connections tab", () => {
     expect(within(form).getByLabelText("Client secret")).toHaveValue("");
     expect(within(form).getByLabelText("Display name")).toHaveValue("");
     expect(within(form).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says who'll rotate the client secret of the Entra tenant that's entered", async () => {
+    open({ connections: [] });
+    server.use(
+      handlers.entraTenants({
+        entraTenants: [
+          {
+            tenantId: id(10),
+            displayName: "Contoso workforce",
+            usersMaySignIn: false,
+            connection: {
+              clientId: id(12),
+              clientSecretSetAt: "2026-11-20T09:00:00Z",
+              clientSecretUnreadable: null,
+            },
+            writeMode: { mode: "tenant_wide", grantedPermissions: [], checkedAt: null },
+            passwordLifetime: { status: "not_set", maxLifetime: null, days: null },
+            sync: {
+              inProgress: false,
+              lastStartedAt: null,
+              lastFinishedAt: null,
+              lastSucceededAt: null,
+              lastFullSyncAt: null,
+              lastError: null,
+              lastErrorAt: null,
+              lagSeconds: null,
+            },
+            selfRotation: selfRotation(),
+            appRegistrationCount: 0,
+            createdAt: "2026-11-20T09:00:00Z",
+          },
+        ],
+      }),
+    );
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Add a Key Vault connection" }),
+    );
+    const form = screen.getByRole("form", { name: "Add a Key Vault connection" });
+    const tenant = within(form).getByLabelText("Tenant ID");
+    await userEvent.type(tenant, id(10).toUpperCase());
+    expect(
+      await within(form).findByText(/through Contoso workforce’s Entra connection/),
+    ).toBeInTheDocument();
+    expect(form).toHaveTextContent(
+      /when that connection may write to this app registration.*before the client secret expires or, if that connection can’t read the app registration, every week/,
+    );
+    // Half of one is nobody's yet.
+    await userEvent.type(tenant, "{Backspace}");
+    expect(form).toHaveTextContent(/if the tenant is registered/);
+    expect(form).not.toHaveTextContent("Contoso workforce");
+    await userEvent.type(tenant, "9");
+    expect(form).toHaveTextContent(
+      /You replace this client secret by hand.*isn’t registered, so Lookout can’t rotate the client secret, or warn you before it expires.*reminds Organization admins every week/,
+    );
+    expect(form).not.toHaveTextContent("Lookout can rotate this client secret itself");
+  });
+
+  it("claims nothing of an Entra tenant while it doesn't know which are registered", async () => {
+    open({ connections: [] });
+    server.use(handlers.entraTenantsFails());
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Add a Key Vault connection" }),
+    );
+    const form = screen.getByRole("form", { name: "Add a Key Vault connection" });
+    await userEvent.type(within(form).getByLabelText("Tenant ID"), id(10));
+    expect(form).toHaveTextContent(/if the tenant is registered/);
+    expect(form).not.toHaveTextContent(/The tenant isn’t registered/);
+  });
+
+  it("turns self-rotation off", async () => {
+    const { sent, record } = open();
+    const off = selfRotation({ enabled: false, status: "disabled" });
+    let connectionId: string | undefined;
+    server.use(
+      handlers.setKeyVaultConnectionSelfRotation(off, (request, params) => {
+        connectionId = params.connectionId;
+        record(request);
+      }),
+    );
+    const button = within(await card()).getByRole("button", {
+      name: "Turn off self-rotation of the Key Vault connection Vault writer",
+    });
+    server.use(
+      handlers.keyVaultConnections({
+        connections: [writer({ selfRotation: off })],
+        entraConnections: [],
+      }),
+    );
+    await userEvent.click(button);
+    expect(
+      await within(await card()).findByRole("button", {
+        name: "Turn on self-rotation of the Key Vault connection Vault writer",
+      }),
+    ).toBeInTheDocument();
+    expect(sent).toEqual([{ enabled: false }]);
+    expect(connectionId).toBe(id(1));
+    expect(await card()).toHaveTextContent("Self-rotation: Off");
+    expect(await card()).not.toHaveTextContent(/Lookout rotates it through/);
+  });
+
+  it("shows why the last self-rotation failed, and the client secrets it replaced", async () => {
+    open({
+      connections: [
+        writer({
+          selfRotation: selfRotation({
+            status: "rotation_failing",
+            consecutiveFailures: 5,
+            lastError: "Entra didn't issue a token with the new client secret.",
+            supersededClientSecrets: [{ keyId: id(60), expiresAt: "2027-01-01T00:00:00Z" }],
+          }),
+        }),
+      ],
+    });
+    const first = await card();
+    expect(first).toHaveTextContent(
+      "The last self-rotation failed (5 in a row): Entra didn't issue a token",
+    );
+    expect(within(first).getByText(id(60))).toBeInTheDocument();
   });
 
   it("edits only what changed, from what it opened with", async () => {

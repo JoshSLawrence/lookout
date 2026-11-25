@@ -96,6 +96,8 @@ var classifiedColumns = map[string]string{
 	"rotation_pending_client_secrets.key_id":                   identifier + "a client secret's key ID in Entra; never its value (ADR-0002)",
 	"connection_self_rotations.key_id":                         identifier + "the connection's current client secret's key ID",
 	"connection_self_rotations.pending_key_id":                 identifier + "the pending client secret's key ID",
+	"connection_self_rotations.client_secret_saved_at":         notSecret + "when the client secret it's about was entered",
+	"connection_self_rotations.key_vault_connection_id":        identifier + "Lookout's ID of the Key Vault connection",
 	"connection_superseded_client_secrets.key_id":              identifier + "a superseded connection client secret's key ID",
 	"notification_events.key_ids":                              identifier + "the key IDs of the client secrets an event is about",
 	"lifecycle_occurrences.key_id":                             identifier + "a client secret's key ID in Entra",
@@ -134,7 +136,7 @@ var classifiedColumns = map[string]string{
 	"rotation_bindings.vault_uri":                  identifier + "the vault's URI",
 	"registered_vaults.vault_uri":                  identifier + "the Registered vault's URI",
 	"app_registration_rotation_defaults.vault_uri": identifier + "the default vault's URI",
-	"connection_self_rotations.connection":         notSecret + "which kind of connection: entra or mail",
+	"connection_self_rotations.connection":         notSecret + "which kind of connection: entra, mail or key_vault",
 }
 
 // TestCredentialColumnsAreClassified fails when a column that may hold a

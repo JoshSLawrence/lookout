@@ -21,14 +21,37 @@ import (
 // under either Orphan handling, while it's still orphaned and in Entra. A
 // member's Organization digest doesn't.
 func TestDigestNeedsAttentionForConnectionOrphans(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"Entra connection", "Key Vault connection"} {
+		t.Run(kind, func(t *testing.T) {
+			parallel(t)
+			testConnectionOrphanDigest(t, kind)
+		})
+	}
+}
+
+func testConnectionOrphanDigest(t *testing.T, kind string) {
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
+	app, name, link := o.conn, "Contoso", h.base+"/o/contoso/entra-tenants"
+	if kind == "Key Vault connection" {
+		c := h.addKeyVaultConnection(o.avery, "Vault writer", o.contoso, o.export.AppId, "writer")
+		// Another with its client ID, which doesn't make it two lines.
+		h.addKeyVaultConnection(o.avery, "A writer elsewhere", uuid.New(), o.export.AppId, "writer")
+		// Nor is it another Organization's, of the same app registration, in the
+		// same Entra tenant, whose name comes first.
+		h.createOrg(o.avery, "Fabrikam Holdings", "holdings")
+		wantStatus(t, h.call(o.avery, http.MethodPost, "/api/v1/orgs/holdings/key-vault-connections", api.CreateKeyVaultConnectionRequest{
+			DisplayName: "A holdings writer", TenantId: o.contoso, ClientId: o.export.AppId, ClientSecret: new("writer"),
+		}), http.StatusCreated)
+		app, name, link = o.export, "Vault writer", h.base+"/o/contoso/key-vaults/connections#"+c.Id.String()
+	}
 	key := uuid.New()
 	h.exec(`INSERT INTO client_secrets (app_registration_id, key_id, display_name, end_at)
-		VALUES ($1, $2, 'Lookout: contoso-connection 2026-11-14', now() + interval '180 days')`, o.conn.Id, key)
+		VALUES ($1, $2, 'Lookout: contoso-connection 2026-11-14', now() + interval '180 days')`, app.Id, key)
 	h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id, found_at)
-		VALUES ($1, $2, $3, now() - interval '1 day')`, o.conn.Id, o.orgID, key)
-	const line = "Orphaned client secret: Contoso (Entra connection, Lookout: contoso-connection 2026-11-14, still in Entra)"
+		VALUES ($1, $2, $3, now() - interval '1 day')`, app.Id, o.orgID, key)
+	line := "Orphaned client secret: " + name + " (" + kind + ", Lookout: contoso-connection 2026-11-14, still in Entra)"
 	orgAttention := func(b *browser) notify.DigestData {
 		t.Helper()
 		wantStatus(t, h.sendOrganizationDigest(b, api.Self), http.StatusOK)
@@ -40,11 +63,11 @@ func TestDigestNeedsAttentionForConnectionOrphans(t *testing.T) {
 		h.setOrphanHandling(o.avery, handling)
 		d := orgAttention(o.avery)
 		got := attentionOf(d)
-		if !slices.Contains(got, line) {
+		if n := len(slices.DeleteFunc(slices.Clone(got), func(s string) bool { return s != line })); n != 1 {
 			t.Errorf("under %s, Avery's Organization digest needs attention for %v, want %q", handling, got, line)
 		}
 		for _, it := range d.Attention.Items {
-			if isOrphan(it.What) && (it.Danger || it.URL != h.base+"/o/contoso/entra-tenants") {
+			if isOrphan(it.What) && (it.Danger || it.URL != link) {
 				t.Errorf("under %s, the connection's orphan: %+v", handling, it)
 			}
 		}
@@ -56,26 +79,26 @@ func TestDigestNeedsAttentionForConnectionOrphans(t *testing.T) {
 	// A second on the same connection reads apart, by its key ID when it
 	// has no display name.
 	nameless := uuid.New()
-	h.exec(`INSERT INTO client_secrets (app_registration_id, key_id, end_at) VALUES ($1, $2, now() + interval '180 days')`, o.conn.Id, nameless)
-	h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id) VALUES ($1, $2, $3)`, o.conn.Id, o.orgID, nameless)
-	second := "Orphaned client secret: Contoso (Entra connection, " + nameless.String() + ", still in Entra)"
+	h.exec(`INSERT INTO client_secrets (app_registration_id, key_id, end_at) VALUES ($1, $2, now() + interval '180 days')`, app.Id, nameless)
+	h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id) VALUES ($1, $2, $3)`, app.Id, o.orgID, nameless)
+	second := "Orphaned client secret: " + name + " (" + kind + ", " + nameless.String() + ", still in Entra)"
 	if got := attentionOf(orgAttention(o.avery)); !slices.Contains(got, line) || !slices.Contains(got, second) {
 		t.Errorf("with two orphans on the connection, Avery's needs attention for %v, want %q and %q", got, line, second)
 	}
-	h.exec(`DELETE FROM client_secrets WHERE app_registration_id = $1 AND key_id = $2`, o.conn.Id, nameless)
+	h.exec(`DELETE FROM client_secrets WHERE app_registration_id = $1 AND key_id = $2`, app.Id, nameless)
 
 	// Once it's no longer orphaned, as once a self-rotation has superseded
 	// it, it isn't listed.
-	h.exec(`UPDATE client_secrets SET superseded = true WHERE app_registration_id = $1 AND key_id = $2`, o.conn.Id, key)
+	h.exec(`UPDATE client_secrets SET superseded = true WHERE app_registration_id = $1 AND key_id = $2`, app.Id, key)
 	if got := attentionOf(orgAttention(o.avery)); slices.ContainsFunc(got, isOrphan) {
 		t.Errorf("no longer orphaned, it's still listed: %v", got)
 	}
 	// Nor once it's gone from Entra, though Lookout hasn't forgotten it.
-	h.exec(`UPDATE client_secrets SET superseded = false WHERE app_registration_id = $1 AND key_id = $2`, o.conn.Id, key)
+	h.exec(`UPDATE client_secrets SET superseded = false WHERE app_registration_id = $1 AND key_id = $2`, app.Id, key)
 	if got := attentionOf(orgAttention(o.avery)); !slices.Contains(got, line) {
 		t.Fatalf("orphaned again, it isn't listed: %v", got)
 	}
-	h.exec(`DELETE FROM client_secrets WHERE app_registration_id = $1 AND key_id = $2`, o.conn.Id, key)
+	h.exec(`DELETE FROM client_secrets WHERE app_registration_id = $1 AND key_id = $2`, app.Id, key)
 	if got := attentionOf(orgAttention(o.avery)); slices.ContainsFunc(got, isOrphan) {
 		t.Errorf("gone from Entra, it's still listed: %v", got)
 	}

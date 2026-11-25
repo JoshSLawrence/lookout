@@ -654,8 +654,9 @@ func (t *selfRotationTenant) AddPassword(ctx context.Context, objectID uuid.UUID
 }
 
 // TestSelfRotationValuesNeverLeak runs self-rotations through a real River
-// client, as the worker does: an Entra connection's and the Mail
-// connection's that succeed, and one whose token check fails. Then it
+// client, as the worker does: an Entra connection's, the Mail connection's
+// and a Key Vault connection's that succeed, and an Entra connection's and the
+// Key Vault connection's whose token checks fail. Then it
 // captures every row of every table (River's jobs, with their arguments
 // and errors, included), every log line, River's own included, and every
 // HTTP response and email, and checks that no generated client secret
@@ -678,6 +679,8 @@ func TestSelfRotationValuesNeverLeak(t *testing.T) {
 	keep(h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/mail-connection",
 		api.SetMailConnectionRequest{TenantId: contoso, ClientId: mailApp.AppID, SenderMailbox: "lookout@contoso.example", ClientSecret: &mailValue}))
 	h.sync(contoso)
+	// And a Key Vault connection.
+	k := o.addKeyVaultApp(contoso, "Vault writer", 20)
 
 	// The worker's River client and self-rotator, logging to buffers of
 	// their own.
@@ -689,7 +692,7 @@ func TestSelfRotationValuesNeverLeak(t *testing.T) {
 		t.Fatal(err)
 	}
 	rotator, err := selfrotation.NewRotator(h.pool, selfrotation.RotatorOptions{
-		Keys: h.keys, Graph: graph, Recorder: notify.NewRecorder(jobs), PublicBaseURL: h.base, Log: log,
+		Keys: h.keys, Graph: graph, KeyVault: h.keyVault, Recorder: notify.NewRecorder(jobs), PublicBaseURL: h.base, Log: log,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -734,16 +737,17 @@ func TestSelfRotationValuesNeverLeak(t *testing.T) {
 		}
 	}
 
-	// The scheduler queues a look at each connection; all three, Contoso's
-	// and Fabrikam's Entra connections and the Mail connection, are due,
-	// so all three rotate.
+	// The scheduler queues a look at each connection; all four, Contoso's
+	// and Fabrikam's Entra connections, the Mail connection and the Key Vault
+	// connection, are due, so all four rotate.
 	if _, err := worker.Insert(ctx, selfrotation.ScheduleArgs{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	waitFor("three self-rotations", `SELECT (count(*) = 3)::int FROM connection_self_rotations WHERE last_rotated_at IS NOT NULL`)
-	waitFor("their jobs to complete", `SELECT (count(*) = 3)::int FROM river_job WHERE kind = 'self_rotate_connection' AND state = 'completed'`)
+	waitFor("four self-rotations", `SELECT (count(*) = 4)::int FROM connection_self_rotations WHERE last_rotated_at IS NOT NULL`)
+	waitFor("their jobs to complete", `SELECT (count(*) = 4)::int FROM river_job WHERE kind = 'self_rotate_connection' AND state = 'completed'`)
 	keep(h.get(o.avery.Client, "/api/v1/orgs/contoso/entra-tenants"))
 	keep(h.get(o.avery.Client, "/api/v1/orgs/contoso/mail-connection"))
+	keep(h.get(o.avery.Client, keyVaultConnectionsPath))
 
 	// A forced look whose token check fails: River records its error on
 	// the job, and retries it later.
@@ -755,7 +759,16 @@ func TestSelfRotationValuesNeverLeak(t *testing.T) {
 	}
 	waitFor("the failed rotation's error on its job",
 		`SELECT count(*) FROM river_job WHERE kind = 'self_rotate_connection' AND jsonb_array_length(to_jsonb(errors)) > 0`)
+	// And the Key Vault connection's.
+	h.keyVault.RejectConnection(k.ClientId, azure.ProblemInvalidSecret)
+	h.exec(`UPDATE connection_self_rotations SET end_at = now() + interval '1 day' WHERE id = $1`, k.rotation)
+	if _, err := worker.Insert(ctx, selfrotation.CheckArgs{SelfRotationID: k.rotation}, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("the Key Vault connection's failed rotation's error on its job",
+		`SELECT (count(*) > 1)::int FROM river_job WHERE kind = 'self_rotate_connection' AND jsonb_array_length(to_jsonb(errors)) > 0`)
 	stop()
+	keep(h.get(o.avery.Client, keyVaultConnectionPath(k.Id)))
 	keep(h.get(o.avery.Client, "/api/v1/orgs/contoso/entra-tenants/"+contoso.String()))
 	keep(h.get(o.avery.Client, "/api/v1/orgs/contoso/audit"))
 	keep(h.get(o.avery.Client, "/api/v1/orgs/contoso/app-registrations"))
@@ -768,8 +781,8 @@ func TestSelfRotationValuesNeverLeak(t *testing.T) {
 	graph.mu.Lock()
 	values := slices.Clone(graph.values)
 	graph.mu.Unlock()
-	if len(values) != 4 {
-		t.Fatalf("%d client secrets created, want 4: three rotations and one whose token check failed", len(values))
+	if len(values) != 6 {
+		t.Fatalf("%d client secrets created, want 6: four rotations and two whose token checks failed", len(values))
 	}
 	for _, v := range values {
 		if len(v) < 20 {
@@ -777,14 +790,17 @@ func TestSelfRotationValuesNeverLeak(t *testing.T) {
 		}
 	}
 
-	// The database holds the new values only sealed: the Entra connection's
-	// and the Mail connection's open to two of them.
+	// The database holds the new values only sealed: the Entra connection's,
+	// the Mail connection's and the Key Vault connection's open to three of
+	// them.
 	e, entraCreds := h.entraConnection(contoso)
 	mailCreds, err := mailconn.New(h.pool, h.keys).Credentials(ctx, o.orgID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(values, entraCreds.ClientSecret.Reveal()) || !slices.Contains(values, mailCreds.ClientSecret.Reveal()) {
+	_, keyVaultCreds := h.keyVaultCredentials(k.Id)
+	if !slices.Contains(values, entraCreds.ClientSecret.Reveal()) || !slices.Contains(values, mailCreds.ClientSecret.Reveal()) ||
+		!slices.Contains(values, keyVaultCreds.ClientSecret.Reveal()) {
 		t.Fatal("the connections don't hold the rotated client secrets")
 	}
 	if _, err := h.keys.Open(secretbox.Sealed{KeyVersion: int(e.ClientSecretKeyVersion), Ciphertext: e.ClientSecretCiphertext}, []byte("entra-connection:"+contoso.String())); err != nil {

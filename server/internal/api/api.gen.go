@@ -141,14 +141,17 @@ func (e ClaimRequestStatus) Valid() bool {
 
 // Defines values for ConnectionAttentionConnection.
 const (
-	Entra ConnectionAttentionConnection = "entra"
-	Mail  ConnectionAttentionConnection = "mail"
+	Entra    ConnectionAttentionConnection = "entra"
+	KeyVault ConnectionAttentionConnection = "key_vault"
+	Mail     ConnectionAttentionConnection = "mail"
 )
 
 // Valid indicates whether the value is a known member of the ConnectionAttentionConnection enum.
 func (e ConnectionAttentionConnection) Valid() bool {
 	switch e {
 	case Entra:
+		return true
+	case KeyVault:
 		return true
 	case Mail:
 		return true
@@ -1321,7 +1324,7 @@ type AppRegistration struct {
 	// LookoutIsOwner Whether the Entra connection is one of its Entra owners, which Owned-only mode needs to rotate its client secrets.
 	LookoutIsOwner bool `json:"lookoutIsOwner"`
 
-	// Managed Whether it's managed, which is whether a Team claims it or, for an Entra connection's or the Mail connection's, which no Team can claim, whether its self-rotation is on.
+	// Managed Whether it's managed, which is whether a Team claims it or, for a connection's, which no Team can claim, whether its self-rotation is on.
 	Managed bool `json:"managed"`
 
 	// NextExpiryAt When its next client secret expires, leaving out superseded client secrets, which are expected to expire. Null if none is still to expire.
@@ -1336,9 +1339,10 @@ type AppRegistration struct {
 	// RefreshedAt When someone last refreshed it from Entra. Null if nobody has.
 	RefreshedAt *time.Time `json:"refreshedAt"`
 
-	// SelfRotation For an Entra connection's or the Mail connection's app
-	// registration, how Lookout rotates its client secret itself. Null
-	// for every other app registration.
+	// SelfRotation For a connection's app registration, how Lookout rotates its
+	// client secret itself. A Key Vault connection's is for Organization
+	// admins, and for the app registration in its own Entra tenant. Null
+	// for every other app registration, and to anyone else.
 	SelfRotation *SelfRotation `json:"selfRotation"`
 
 	// TeamId The Team that claims it. Null while it's unclaimed.
@@ -1452,8 +1456,8 @@ type AppRegistrationSummary struct {
 	AppRegistrations AppRegistrationCounts `json:"appRegistrations"`
 	ClientSecrets    ClientSecretCounts    `json:"clientSecrets"`
 
-	// Connections What stops the Organization's Entra connections and Mail connection
-	// now, for its Organization admins: of the problems an Organization
+	// Connections What stops the Organization's Entra connections, Mail connection and
+	// Key Vault connections now, for its Organization admins: of the problems an Organization
 	// admin's Organization digest lists, as of now, those it marks as
 	// danger. An Entra tenant whose last sync failed, or whose Entra
 	// connection's Write mode is Insufficient; and a connection whose
@@ -1783,7 +1787,10 @@ type ConnectionAttention struct {
 	At         time.Time                     `json:"at"`
 	Connection ConnectionAttentionConnection `json:"connection"`
 
-	// Name The Entra tenant's display name for an Entra connection, and empty for the Mail connection.
+	// KeyVaultConnectionId The Key Vault connection's ID, for one only.
+	KeyVaultConnectionId *openapi_types.UUID `json:"keyVaultConnectionId,omitempty"`
+
+	// Name The Entra tenant's display name for an Entra connection, a Key Vault connection's own, and empty for the Mail connection.
 	Name    string                     `json:"name"`
 	Problem ConnectionAttentionProblem `json:"problem"`
 
@@ -1797,8 +1804,8 @@ type ConnectionAttentionConnection string
 // ConnectionAttentionProblem defines model for ConnectionAttention.Problem.
 type ConnectionAttentionProblem string
 
-// ConnectionCounts What stops the Organization's Entra connections and Mail connection
-// now, for its Organization admins: of the problems an Organization
+// ConnectionCounts What stops the Organization's Entra connections, Mail connection and
+// Key Vault connections now, for its Organization admins: of the problems an Organization
 // admin's Organization digest lists, as of now, those it marks as
 // danger. An Entra tenant whose last sync failed, or whose Entra
 // connection's Write mode is Insufficient; and a connection whose
@@ -1811,10 +1818,13 @@ type ConnectionCounts struct {
 	// there's none.
 	First *ConnectionAttention `json:"first,omitempty"`
 
+	// KeyVaultWithProblems How many of `withProblems` are Key Vault connections.
+	KeyVaultWithProblems int `json:"keyVaultWithProblems"`
+
 	// MailHasProblems Whether the Mail connection is one of `withProblems`.
 	MailHasProblems bool `json:"mailHasProblems"`
 
-	// Total The connections there are, an Entra connection for each Entra tenant and the Mail connection if there is one.
+	// Total The connections there are, an Entra connection for each Entra tenant, the Mail connection if there is one, and the Key Vault connections.
 	Total int `json:"total"`
 
 	// WithProblems Of `total`, those with at least one problem.
@@ -2056,7 +2066,8 @@ type EntraTenant struct {
 
 	// SelfRotation How Lookout rotates a connection's own client secret (self-rotation):
 	// an Entra connection's through the connection itself, and the Mail
-	// connection's through the Entra connection of the same Entra tenant.
+	// connection's and a Key Vault connection's through the Entra connection
+	// of the same Entra tenant, if it's registered to the Organization.
 	// Never the client secret's value.
 	SelfRotation SelfRotation `json:"selfRotation"`
 
@@ -2265,7 +2276,7 @@ type KeyVaultConnection struct {
 	// ClientId The client (application) ID of its app registration.
 	ClientId openapi_types.UUID `json:"clientId"`
 
-	// ClientSecretSetAt When its client secret was last saved.
+	// ClientSecretSetAt When an Organization admin last saved its client secret.
 	ClientSecretSetAt time.Time `json:"clientSecretSetAt"`
 
 	// ClientSecretUnreadable Set while Lookout can't decrypt the stored client secret, so the connection doesn't work.
@@ -2281,13 +2292,20 @@ type KeyVaultConnection struct {
 	EntraTenantName *string            `json:"entraTenantName"`
 	Id              openapi_types.UUID `json:"id"`
 
+	// SelfRotation How Lookout rotates a connection's own client secret (self-rotation):
+	// an Entra connection's through the connection itself, and the Mail
+	// connection's and a Key Vault connection's through the Entra connection
+	// of the same Entra tenant, if it's registered to the Organization.
+	// Never the client secret's value.
+	SelfRotation SelfRotation `json:"selfRotation"`
+
 	// TenantId The ID of the Entra tenant it signs in to, which its vaults are in.
 	TenantId openapi_types.UUID `json:"tenantId"`
 
 	// Uses What Lookout reaches with a connection.
 	Uses VaultConnectionUses `json:"uses"`
 
-	// Version Counts the changes to its display name and client secret. A change sends it back, and is refused if it has changed since.
+	// Version Counts an Organization admin's changes to its display name and client secret, and not the client secrets Lookout rotates to. A change sends it back, and is refused if it has changed since.
 	Version int `json:"version"`
 }
 
@@ -2375,7 +2393,8 @@ type MailConnection struct {
 
 	// SelfRotation How Lookout rotates a connection's own client secret (self-rotation):
 	// an Entra connection's through the connection itself, and the Mail
-	// connection's through the Entra connection of the same Entra tenant.
+	// connection's and a Key Vault connection's through the Entra connection
+	// of the same Entra tenant, if it's registered to the Organization.
 	// Never the client secret's value.
 	SelfRotation SelfRotation `json:"selfRotation"`
 
@@ -3403,7 +3422,8 @@ type RotationOverrides struct {
 
 // SelfRotation How Lookout rotates a connection's own client secret (self-rotation):
 // an Entra connection's through the connection itself, and the Mail
-// connection's through the Entra connection of the same Entra tenant.
+// connection's and a Key Vault connection's through the Entra connection
+// of the same Entra tenant, if it's registered to the Organization.
 // Never the client secret's value.
 type SelfRotation struct {
 	// ClientSecretKeyId The key ID of the stored client secret, once known.
@@ -4893,6 +4913,9 @@ type CreateKeyVaultConnectionJSONRequestBody = CreateKeyVaultConnectionRequest
 // UpdateKeyVaultConnectionJSONRequestBody defines body for UpdateKeyVaultConnection for application/json ContentType.
 type UpdateKeyVaultConnectionJSONRequestBody = UpdateKeyVaultConnectionRequest
 
+// SetKeyVaultConnectionSelfRotationJSONRequestBody defines body for SetKeyVaultConnectionSelfRotation for application/json ContentType.
+type SetKeyVaultConnectionSelfRotationJSONRequestBody = SetSelfRotationRequest
+
 // UpdateKeyVaultSettingsJSONRequestBody defines body for UpdateKeyVaultSettings for application/json ContentType.
 type UpdateKeyVaultSettingsJSONRequestBody = UpdateKeyVaultSettingsRequest
 
@@ -5162,6 +5185,9 @@ type ServerInterface interface {
 	// UpdateKeyVaultConnection Change a Key Vault connection
 	// (PATCH /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId})
 	UpdateKeyVaultConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, connectionId KeyVaultConnectionId)
+	// SetKeyVaultConnectionSelfRotation Turn self-rotation of a Key Vault connection on or off
+	// (PUT /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/self-rotation)
+	SetKeyVaultConnectionSelfRotation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, connectionId KeyVaultConnectionId)
 	// TestKeyVaultConnection Test a Key Vault connection
 	// (POST /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test)
 	TestKeyVaultConnection(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, connectionId KeyVaultConnectionId)
@@ -8010,6 +8036,41 @@ func (siw *ServerInterfaceWrapper) UpdateKeyVaultConnection(w http.ResponseWrite
 	handler.ServeHTTP(w, r)
 }
 
+// SetKeyVaultConnectionSelfRotation operation middleware
+func (siw *ServerInterfaceWrapper) SetKeyVaultConnectionSelfRotation(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "connectionId" -------------
+	var connectionId KeyVaultConnectionId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "connectionId", r.PathValue("connectionId"), &connectionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "connectionId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetKeyVaultConnectionSelfRotation(w, r, orgSlug, connectionId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // TestKeyVaultConnection operation middleware
 func (siw *ServerInterfaceWrapper) TestKeyVaultConnection(w http.ResponseWriter, r *http.Request) {
 
@@ -10626,6 +10687,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", wrapper.GetKeyVaultConnection)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", wrapper.UpdateKeyVaultConnection)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test", wrapper.TestKeyVaultConnection)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/self-rotation", wrapper.SetKeyVaultConnectionSelfRotation)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vault-settings", wrapper.GetKeyVaultSettings)
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/key-vault-settings", wrapper.UpdateKeyVaultSettings)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/unregistered-vaults", wrapper.ListUnregisteredVaults)
@@ -15782,6 +15844,100 @@ func (response UpdateKeyVaultConnection429JSONResponse) VisitUpdateKeyVaultConne
 		w.Header().Set("Retry-After", fmt.Sprint(*response.Headers.RetryAfter))
 	}
 	w.WriteHeader(429)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetKeyVaultConnectionSelfRotationRequestObject struct {
+	OrgSlug      OrgSlug              `json:"orgSlug"`
+	ConnectionId KeyVaultConnectionId `json:"connectionId"`
+	Body         *SetKeyVaultConnectionSelfRotationJSONRequestBody
+}
+
+type SetKeyVaultConnectionSelfRotationResponseObject interface {
+	VisitSetKeyVaultConnectionSelfRotationResponse(w http.ResponseWriter) error
+}
+
+type SetKeyVaultConnectionSelfRotation200JSONResponse SelfRotation
+
+func (response SetKeyVaultConnectionSelfRotation200JSONResponse) VisitSetKeyVaultConnectionSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetKeyVaultConnectionSelfRotation400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetKeyVaultConnectionSelfRotation400JSONResponse) VisitSetKeyVaultConnectionSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetKeyVaultConnectionSelfRotation401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetKeyVaultConnectionSelfRotation401JSONResponse) VisitSetKeyVaultConnectionSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetKeyVaultConnectionSelfRotation403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetKeyVaultConnectionSelfRotation403JSONResponse) VisitSetKeyVaultConnectionSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetKeyVaultConnectionSelfRotation404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetKeyVaultConnectionSelfRotation404JSONResponse) VisitSetKeyVaultConnectionSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetKeyVaultConnectionSelfRotation413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetKeyVaultConnectionSelfRotation413JSONResponse) VisitSetKeyVaultConnectionSelfRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -22169,6 +22325,9 @@ type StrictServerInterface interface {
 	// UpdateKeyVaultConnection Change a Key Vault connection
 	// (PATCH /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId})
 	UpdateKeyVaultConnection(ctx context.Context, request UpdateKeyVaultConnectionRequestObject) (UpdateKeyVaultConnectionResponseObject, error)
+	// SetKeyVaultConnectionSelfRotation Turn self-rotation of a Key Vault connection on or off
+	// (PUT /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/self-rotation)
+	SetKeyVaultConnectionSelfRotation(ctx context.Context, request SetKeyVaultConnectionSelfRotationRequestObject) (SetKeyVaultConnectionSelfRotationResponseObject, error)
 	// TestKeyVaultConnection Test a Key Vault connection
 	// (POST /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test)
 	TestKeyVaultConnection(ctx context.Context, request TestKeyVaultConnectionRequestObject) (TestKeyVaultConnectionResponseObject, error)
@@ -24070,6 +24229,40 @@ func (sh *strictHandler) UpdateKeyVaultConnection(w http.ResponseWriter, r *http
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(UpdateKeyVaultConnectionResponseObject); ok {
 		if err := validResponse.VisitUpdateKeyVaultConnectionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetKeyVaultConnectionSelfRotation operation middleware
+func (sh *strictHandler) SetKeyVaultConnectionSelfRotation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, connectionId KeyVaultConnectionId) {
+	var request SetKeyVaultConnectionSelfRotationRequestObject
+
+	request.OrgSlug = orgSlug
+	request.ConnectionId = connectionId
+
+	var body SetKeyVaultConnectionSelfRotationJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetKeyVaultConnectionSelfRotation(ctx, request.(SetKeyVaultConnectionSelfRotationRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetKeyVaultConnectionSelfRotation")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetKeyVaultConnectionSelfRotationResponseObject); ok {
+		if err := validResponse.VisitSetKeyVaultConnectionSelfRotationResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

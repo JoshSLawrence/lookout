@@ -1727,8 +1727,10 @@ export interface paths {
          *
          *     Send the `version` the change was made from: if someone has changed the
          *     connection since, it answers 409 `key_vault_connection_changed` and
-         *     changes nothing, so reload it and make the change again. Entra must
-         *     first give a new client secret a token for Key Vault, or it answers 400
+         *     changes nothing, so reload it and make the change again. Lookout
+         *     rotating the client secret itself doesn't count: a new display name
+         *     leaves the one it rotated to, and a new client secret replaces it, and
+         *     starts self-rotation afresh. Entra must first give a new client secret a token for Key Vault, or it answers 400
          *     `connection_failed`, changing nothing. A display name another Key Vault
          *     connection has, ignoring case, answers 409
          *     `key_vault_connection_name_taken`.
@@ -1763,6 +1765,33 @@ export interface paths {
          *     sooner answers 429 `rate_limited`, with `Retry-After`.
          */
         post: operations["testKeyVaultConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/self-rotation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn self-rotation of a Key Vault connection on or off
+         * @description Organization admins only. Self-rotation is on by default: Lookout
+         *     rotates the Key Vault connection's client secret through the Entra
+         *     connection of the same Entra tenant, when that's registered to the
+         *     Organization and that connection may write to the app registration.
+         *     Turned off, or when it may not, Lookout sends Organization admins
+         *     Expiry warnings instead or, when it can't see the client secret's
+         *     expiry, weekly reminders. The change is audited, and changes nothing
+         *     else of the connection, so not its `version`.
+         */
+        put: operations["setKeyVaultConnectionSelfRotation"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4044,7 +4073,8 @@ export interface components {
         /**
          * @description How Lookout rotates a connection's own client secret (self-rotation):
          *     an Entra connection's through the connection itself, and the Mail
-         *     connection's through the Entra connection of the same Entra tenant.
+         *     connection's and a Key Vault connection's through the Entra connection
+         *     of the same Entra tenant, if it's registered to the Organization.
          *     Never the client secret's value.
          */
         SelfRotation: {
@@ -4351,7 +4381,7 @@ export interface components {
         KeyVaultConnection: {
             /** Format: uuid */
             id: string;
-            /** @description Counts the changes to its display name and client secret. A change sends it back, and is refused if it has changed since. */
+            /** @description Counts an Organization admin's changes to its display name and client secret, and not the client secrets Lookout rotates to. A change sends it back, and is refused if it has changed since. */
             version: number;
             displayName: components["schemas"]["KeyVaultConnectionDisplayName"];
             /**
@@ -4368,11 +4398,12 @@ export interface components {
             clientId: string;
             /**
              * Format: date-time
-             * @description When its client secret was last saved.
+             * @description When an Organization admin last saved its client secret.
              */
             clientSecretSetAt: string;
             /** @description Set while Lookout can't decrypt the stored client secret, so the connection doesn't work. */
             clientSecretUnreadable: components["schemas"]["ClientSecretUnreadable"] | null;
+            selfRotation: components["schemas"]["SelfRotation"];
             uses: components["schemas"]["VaultConnectionUses"];
             /** Format: date-time */
             createdAt: string;
@@ -4622,7 +4653,7 @@ export interface components {
              * @description When the Team claimed it. Null while it's unclaimed.
              */
             claimedAt: string | null;
-            /** @description Whether it's managed, which is whether a Team claims it or, for an Entra connection's or the Mail connection's, which no Team can claim, whether its self-rotation is on. */
+            /** @description Whether it's managed, which is whether a Team claims it or, for a connection's, which no Team can claim, whether its self-rotation is on. */
             managed: boolean;
             /**
              * @description Whether this is the app registration of the Organization's Mail
@@ -4638,9 +4669,10 @@ export interface components {
              */
             isKeyVaultConnection: boolean;
             /**
-             * @description For an Entra connection's or the Mail connection's app
-             *     registration, how Lookout rotates its client secret itself. Null
-             *     for every other app registration.
+             * @description For a connection's app registration, how Lookout rotates its
+             *     client secret itself. A Key Vault connection's is for Organization
+             *     admins, and for the app registration in its own Entra tenant. Null
+             *     for every other app registration, and to anyone else.
              */
             selfRotation: components["schemas"]["SelfRotation"] | null;
             /**
@@ -4683,8 +4715,8 @@ export interface components {
             connections?: components["schemas"]["ConnectionCounts"];
         };
         /**
-         * @description What stops the Organization's Entra connections and Mail connection
-         *     now, for its Organization admins: of the problems an Organization
+         * @description What stops the Organization's Entra connections, Mail connection and
+         *     Key Vault connections now, for its Organization admins: of the problems an Organization
          *     admin's Organization digest lists, as of now, those it marks as
          *     danger. An Entra tenant whose last sync failed, or whose Entra
          *     connection's Write mode is Insufficient; and a connection whose
@@ -4694,12 +4726,14 @@ export interface components {
          *     expires soon, aren't counted.
          */
         ConnectionCounts: {
-            /** @description The connections there are, an Entra connection for each Entra tenant and the Mail connection if there is one. */
+            /** @description The connections there are, an Entra connection for each Entra tenant, the Mail connection if there is one, and the Key Vault connections. */
             total: number;
             /** @description Of `total`, those with at least one problem. */
             withProblems: number;
             /** @description Whether the Mail connection is one of `withProblems`. */
             mailHasProblems: boolean;
+            /** @description How many of `withProblems` are Key Vault connections. */
+            keyVaultWithProblems: number;
             first?: components["schemas"]["ConnectionAttention"];
         };
         /**
@@ -4708,14 +4742,19 @@ export interface components {
          */
         ConnectionAttention: {
             /** @enum {string} */
-            connection: "entra" | "mail";
-            /** @description The Entra tenant's display name for an Entra connection, and empty for the Mail connection. */
+            connection: "entra" | "mail" | "key_vault";
+            /** @description The Entra tenant's display name for an Entra connection, a Key Vault connection's own, and empty for the Mail connection. */
             name: string;
             /**
              * Format: uuid
              * @description The Entra tenant's ID, for an Entra connection only.
              */
             tenantId?: string;
+            /**
+             * Format: uuid
+             * @description The Key Vault connection's ID, for one only.
+             */
+            keyVaultConnectionId?: string;
             /** @enum {string} */
             problem: "sync_failed" | "write_insufficient" | "client_secret_unreadable" | "self_rotation_failing" | "client_secret_expired";
             /**
@@ -8067,6 +8106,40 @@ export interface operations {
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
             429: components["responses"]["TooManyRequests"];
+        };
+    };
+    setKeyVaultConnectionSelfRotation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the Key Vault connection. */
+                connectionId: components["parameters"]["KeyVaultConnectionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetSelfRotationRequest"];
+            };
+        };
+        responses: {
+            /** @description The Key Vault connection's self-rotation, changed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SelfRotation"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            413: components["responses"]["PayloadTooLarge"];
         };
     };
     getKeyVaultSettings: {

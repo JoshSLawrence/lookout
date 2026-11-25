@@ -14,11 +14,13 @@ import {
   entraTenantsQuery,
   keyVaultConnectionsQuery,
   removeKeyVaultConnection,
+  setKeyVaultConnectionSelfRotation,
   testKeyVaultConnection,
   updateKeyVaultConnection,
 } from "../../api/queries";
 import { ClientSecretUnreadableAlert } from "../../components/ClientSecretUnreadable";
 import { LinkedNames } from "../../components/KeyVaults";
+import { SelfRotationBadge, SelfRotationStatus } from "../../components/SelfRotation";
 import {
   Button,
   Callout,
@@ -119,9 +121,6 @@ function ConnectionSkeleton() {
   );
 }
 
-const noRotation =
-  "Lookout doesn’t rotate it yet, and can’t know when it expires: replace it before then.";
-
 function ConnectionCard({
   orgSlug,
   connection: c,
@@ -132,6 +131,7 @@ function ConnectionCard({
   onRemoved: () => void;
 }) {
   const reload = useReload(orgSlug);
+  const queryClient = useQueryClient();
   const test = useMutation({
     mutationFn: () => testKeyVaultConnection(orgSlug, c.id),
     onSuccess: reload,
@@ -147,7 +147,12 @@ function ConnectionCard({
       <Card
         region
         title={c.displayName}
-        pills={<Pill tone="info">Key Vault connection</Pill>}
+        pills={
+          <>
+            <Pill tone="info">Key Vault connection</Pill>
+            <SelfRotationBadge selfRotation={c.selfRotation} />
+          </>
+        }
         actions={
           <>
             <Button
@@ -202,7 +207,11 @@ function ConnectionCard({
               detail: (
                 <>
                   Set <Time at={c.clientSecretSetAt} />
-                  <span className="block text-xs text-fg-3">{noRotation}</span>
+                  {c.selfRotation.status === "scheduled" && c.entraTenantName !== null && (
+                    <span className="block text-xs text-fg-3">
+                      Lookout rotates it through {c.entraTenantName}’s Entra connection.
+                    </span>
+                  )}
                 </>
               ),
             },
@@ -230,6 +239,20 @@ function ConnectionCard({
           </Callout>
         )}
         <ErrorAlert error={test.error} />
+        <div className="mt-4 border-t border-border pt-1">
+          <SelfRotationStatus
+            selfRotation={c.selfRotation}
+            label={`the Key Vault connection ${c.displayName}`}
+            onToggle={async (enabled) => {
+              await setKeyVaultConnectionSelfRotation(orgSlug, c.id, enabled);
+              // It's what its app registration is managed by.
+              void queryClient.invalidateQueries({
+                queryKey: ["orgs", orgSlug, "app-registrations"],
+              });
+              await reload();
+            }}
+          />
+        </div>
       </Card>
     </div>
   );
@@ -480,15 +503,58 @@ function AddDialog({ orgSlug }: { orgSlug: string }) {
             }}
           />
         </Field>
-        <Callout tone="info" title="You replace this client secret by hand">
-          <p>
-            Lookout doesn’t rotate a Key Vault connection’s client secret yet, and can’t know when
-            it expires or warn you. Replace it here before it does.
-          </p>
-        </Callout>
+        <RotationNote
+          registered={registered}
+          unregistered={tenants.isSuccess && tenantIdPattern.test(draft.tenantId.trim())}
+        />
         <ErrorAlert error={add.error} />
       </div>
     </Dialog>
+  );
+}
+
+const tenantIdPattern = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Who'll rotate the client secret of the connection being added. */
+function RotationNote({
+  registered,
+  unregistered,
+}: {
+  /** The Entra tenant's display name, if it's registered. */
+  registered: string | undefined;
+  /** Whether an Entra tenant's been entered that, if it isn't that one, isn't registered. */
+  unregistered: boolean;
+}) {
+  if (registered !== undefined) {
+    return (
+      <Callout tone="info" title="Lookout can rotate this client secret itself">
+        <p>
+          It does so through {registered}’s Entra connection, as the tenant is registered, when that
+          connection may write to this app registration. Otherwise it emails Organization admins
+          before the client secret expires or, if that connection can’t read the app registration,
+          every week, as it can’t see when that is.
+        </p>
+      </Callout>
+    );
+  }
+  if (unregistered) {
+    return (
+      <Callout tone="info" title="You replace this client secret by hand">
+        <p>
+          The tenant isn’t registered, so Lookout can’t rotate the client secret, or warn you before
+          it expires, as it can’t see when that is. It reminds Organization admins every week. Once
+          the tenant is registered, Lookout can rotate it.
+        </p>
+      </Callout>
+    );
+  }
+  return (
+    <Callout tone="info" title="Lookout can rotate this client secret itself">
+      <p>
+        It does so through the tenant’s Entra connection, if the tenant is registered. For a tenant
+        that isn’t registered, you replace it by hand and Lookout can’t warn you before it expires.
+      </p>
+    </Callout>
   );
 }
 

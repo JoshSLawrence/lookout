@@ -230,6 +230,9 @@ var isolationEndpoints = []isolationEndpoint{
 		},
 	},
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/self-rotation", func(*orgFixture) any {
+		return api.SetSelfRotationRequest{Enabled: false}
+	}),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/key-vaults", nil),
 	{
 		// Registering a vault with another Organization's Entra connection or

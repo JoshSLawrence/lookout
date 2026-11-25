@@ -235,6 +235,8 @@ type ConnectionSelfRotation struct {
 	UpdatedAt               time.Time
 	ExpiryUnsureSince       *time.Time
 	ExpiryUnseenByOutage    bool
+	KeyVaultConnectionID    *uuid.UUID
+	ClientSecretSavedAt     *time.Time
 }
 
 type ConnectionSupersededClientSecret struct {

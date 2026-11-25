@@ -252,6 +252,7 @@ var roleMatrix = []matrixRow{
 		build: patchKeyVaultConnection(api.UpdateKeyVaultConnectionRequest{ClientSecret: new("another-secret")})},
 	{op: "DELETE /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", expect: adminOnly},
 	{op: "POST /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test", expect: adminOnly},
+	{op: "PUT /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/self-rotation", expect: adminOnly},
 	{op: "GET /api/v1/orgs/{orgSlug}/key-vaults", expect: adminOnly},
 	{op: "POST /api/v1/orgs/{orgSlug}/key-vaults", expect: adminOnly},
 	{op: "GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", expect: adminOnly},

@@ -106,7 +106,7 @@ func TestSwappedCiphertextIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	selfRotator, err := selfrotation.NewRotator(h.pool, selfrotation.RotatorOptions{
-		Keys: h.keys, Graph: graph, Recorder: h.recorder, PublicBaseURL: h.base, Log: log,
+		Keys: h.keys, Graph: graph, KeyVault: keyVault, Recorder: h.recorder, PublicBaseURL: h.base, Log: log,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -294,7 +294,12 @@ func TestSwappedCiphertextIsRefused(t *testing.T) {
 
 	// Contoso's self-rotation is interrupted, leaving its new client
 	// secret pending; that pending value moves to Fabrikam's
-	// self-rotation and the Mail connection's.
+	// self-rotation, the Mail connection's and a Key Vault connection's. A
+	// Key Vault connection's own moves to another one's, and to Fabrikam's.
+	writer, other := o.addKeyVaultApp(contoso, "Third writer", 90), o.addKeyVaultApp(contoso, "Fourth writer", 90)
+	h.mustSelfRotate(writer.rotation, false, selfrotation.OutcomeChecked)
+	h.mustSelfRotate(other.rotation, false, selfrotation.OutcomeChecked)
+	h.exec(`DELETE FROM river_job`)
 	pending := h.interruptEntraSelfRotation(contosoSR, contoso)
 	// By design, a connection's pending and current client secrets share
 	// its AAD, so the pending one opens as the connection's own.
@@ -307,24 +312,30 @@ func TestSwappedCiphertextIsRefused(t *testing.T) {
 	if c, err := entra.OpenCredentials(h.keys, contoso, contosoSeed.ClientID, pendingVersion, pendingCiphertext); err != nil || c.ClientSecret.Reveal() != pending.Reveal() {
 		t.Errorf("Contoso's pending client secret doesn't open as Contoso's: %v", err)
 	}
+	writersPending := h.interruptKeyVaultSelfRotation(writer)
 	for _, target := range []struct {
 		name   string
 		id     uuid.UUID
 		tenant uuid.UUID
+		// from is the self-rotation whose pending client secret moves.
+		from uuid.UUID
 	}{
-		{"Fabrikam's self-rotation", fabrikamSR, fabr},
-		{"the Mail connection's self-rotation", mailSR, uuid.Nil},
+		{"Fabrikam's self-rotation", fabrikamSR, fabr, contosoSR},
+		{"the Mail connection's self-rotation", mailSR, uuid.Nil, contosoSR},
+		{"a Key Vault connection's self-rotation", other.rotation, uuid.Nil, contosoSR},
+		{"another Key Vault connection's self-rotation", other.rotation, uuid.Nil, writer.rotation},
+		{"Fabrikam's self-rotation, with a Key Vault connection's", fabrikamSR, fabr, writer.rotation},
 	} {
 		h.exec(`UPDATE connection_self_rotations t SET pending_key_id = s.pending_key_id, pending_end_at = s.pending_end_at,
 			pending_key_version = s.pending_key_version, pending_ciphertext = s.pending_ciphertext,
 			lease = gen_random_uuid(), started_at = now() - interval '1 day', attempt_name = s.attempt_name, attempt_end = s.attempt_end
-			FROM connection_self_rotations s WHERE t.id = $1 AND s.id = $2`, target.id, contosoSR)
+			FROM connection_self_rotations s WHERE t.id = $1 AND s.id = $2`, target.id, target.from)
 		out, err := selfRotator.Check(ctx, target.id, true)
 		if out == selfrotation.OutcomeRotated || err == nil || !strings.Contains(err.Error(), "interrupted rotation stored") {
-			t.Errorf("%s with Contoso's pending client secret: %s, %v; want a failure saying the stored one doesn't open", target.name, out, err)
+			t.Errorf("%s with another's pending client secret: %s, %v; want a failure saying the stored one doesn't open", target.name, out, err)
 		}
-		if target.tenant != uuid.Nil && graph.usedWith(target.tenant, pending.Reveal()) {
-			t.Errorf("Graph was called with Contoso's pending client secret for %s", target.name)
+		if target.tenant != uuid.Nil && (graph.usedWith(target.tenant, pending.Reveal()) || graph.usedWith(target.tenant, writersPending.Reveal())) {
+			t.Errorf("Graph was called with another's pending client secret for %s", target.name)
 		}
 		h.exec(`UPDATE connection_self_rotations SET pending_key_id = NULL, pending_end_at = NULL, pending_key_version = NULL,
 			pending_ciphertext = NULL, lease = NULL, started_at = NULL WHERE id = $1`, target.id)
@@ -332,6 +343,13 @@ func TestSwappedCiphertextIsRefused(t *testing.T) {
 	covered["connection_self_rotations.pending_ciphertext"] = true
 	if graph.usedWith(fabr, pending.Reveal()) {
 		t.Error("Graph was called with Contoso's pending client secret for Fabrikam")
+	}
+	if keyVault.usedWith(other.ClientId, pending.Reveal()) || keyVault.usedWith(other.ClientId, writersPending.Reveal()) {
+		t.Error("Key Vault was called with another's pending client secret for the Fourth writer")
+	}
+	// The Key Vault connection's own opens, and finishes, as Contoso's own does.
+	if out, err := selfRotator.Check(ctx, writer.rotation, true); err != nil || out != selfrotation.OutcomeRotated || !keyVault.usedWith(writer.ClientId, writersPending.Reveal()) {
+		t.Errorf("the Third writer's own interrupted rotation: %s, %v", out, err)
 	}
 	// Contoso's own still finishes.
 	if out, err := selfRotator.Check(ctx, contosoSR, true); err != nil || out == selfrotation.OutcomeFailed {

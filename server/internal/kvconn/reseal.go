@@ -21,7 +21,10 @@ import (
 // can't be copied onto another one, or onto a connection of another kind.
 func aad(id uuid.UUID) []byte { return []byte("key-vault-connection:" + id.String()) }
 
-func seal(keys *secretbox.Keyring, id uuid.UUID, secret logging.Secret) (version int32, ciphertext []byte, err error) {
+// SealClientSecret seals a client secret of a Key Vault connection, as it's
+// stored on its key_vault_connections row, for Service and for package
+// selfrotation, which seals the client secrets it creates.
+func SealClientSecret(keys *secretbox.Keyring, id uuid.UUID, secret logging.Secret) (version int32, ciphertext []byte, err error) {
 	sealed, err := keys.Seal([]byte(secret.Reveal()), aad(id))
 	if err != nil {
 		return 0, nil, fmt.Errorf("seal the client secret: %w", err)
@@ -34,8 +37,9 @@ func seal(keys *secretbox.Keyring, id uuid.UUID, secret logging.Secret) (version
 
 // OpenCredentials opens a Key Vault connection's sealed client secret, as
 // stored on its key_vault_connections row, for package vaultcreds, which
-// reaches vaults with it. It fails with entra.ErrConnectionUnavailable, as
-// opening an Entra connection's does.
+// reaches vaults with it, and package selfrotation, which opens the one it has
+// pending too. It fails with entra.ErrConnectionUnavailable, as opening an
+// Entra connection's does.
 func OpenCredentials(keys *secretbox.Keyring, id, tenantID, clientID uuid.UUID, version int32, ciphertext []byte) (azure.Credentials, error) {
 	plain, err := keys.Open(secretbox.Sealed{KeyVersion: int(version), Ciphertext: ciphertext}, aad(id))
 	if err != nil {
@@ -163,9 +167,16 @@ func TallySecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyri
 		return fmt.Errorf("list Key Vault connection client secrets to check: %w", err)
 	}
 	for _, r := range rows {
-		plain, err := keys.Open(secretbox.Sealed{KeyVersion: int(r.ClientSecretKeyVersion), Ciphertext: r.ClientSecretCiphertext}, aad(r.ID))
-		clear(plain)
-		tally.Add(int(r.ClientSecretKeyVersion), err == nil)
+		tally.Add(int(r.ClientSecretKeyVersion), OpensClientSecret(keys, r.ID, r.ClientSecretKeyVersion, r.ClientSecretCiphertext))
 	}
 	return nil
+}
+
+// OpensClientSecret reports whether keys open a client secret sealed for the
+// Key Vault connection, as stored on its key_vault_connections row or as a
+// self-rotation's pending one. It clears what it opened.
+func OpensClientSecret(keys *secretbox.Keyring, id uuid.UUID, version int32, ciphertext []byte) bool {
+	plain, err := keys.Open(secretbox.Sealed{KeyVersion: int(version), Ciphertext: ciphertext}, aad(id))
+	clear(plain)
+	return err == nil
 }

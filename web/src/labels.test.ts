@@ -94,6 +94,9 @@ describe("clientSecretBadge", () => {
 
   it("says managed or unmanaged otherwise", () => {
     expect(clientSecretBadge(secret, app(null))).toBe("Unmanaged");
+    expect(clientSecretBadge(secret, { ...app(null), isKeyVaultConnection: true })).toBe(
+      "Lookout connection",
+    );
     expect(clientSecretBadge({ ...secret, managed: true }, app(null))).toBe("Managed");
   });
 });
@@ -453,6 +456,26 @@ describe("Registered vault labels", () => {
     ]) {
       expect(auditActionLabel(`key_vault.${action}`)).not.toContain("key_vault");
       expect(describeAuditEntry(entry(`key_vault.${action}`, vault))).not.toContain("key_vault");
+    }
+  });
+
+  it("names the connection a self-rotation is of", () => {
+    for (const [details, name] of [
+      [{ connection: "mail" }, "the Mail connection"],
+      [{ connection: "entra", displayName: "Contoso" }, "the Entra connection of Contoso"],
+      [
+        { connection: "key_vault", displayName: "Vault writer" },
+        "the Key Vault connection Vault writer",
+      ],
+    ] as const) {
+      expect(describeAuditEntry(entry("connection.rotated", details))).toBe(
+        `Rotated the client secret of ${name}`,
+      );
+      expect(
+        describeAuditEntry(
+          entry("connection.self_rotation_changed", { ...details, enabled: false }),
+        ),
+      ).toBe(`Turned self-rotation off for ${name}`);
     }
   });
 

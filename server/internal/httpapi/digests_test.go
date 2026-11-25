@@ -1299,6 +1299,25 @@ func TestDigestAttentionRanksConnections(t *testing.T) {
 		t.Errorf("the rest link to %q and %q", a.MoreURL, a.AlsoURL)
 	}
 
+	// Left out, a Key Vault connection's link there, the Entra connections'
+	// first.
+	c := h.addKeyVaultConnection(o.avery, "Vault writer", uuid.New(), uuid.New(), "writer")
+	h.exec(`INSERT INTO connection_self_rotations (organization_id, connection, key_vault_connection_id, end_at)
+		VALUES ($1, 'key_vault', $2, now() + interval '20 minutes')`, o.orgID, c.Id)
+	wantStatus(t, h.sendOrganizationDigest(o.avery, api.Self), http.StatusOK)
+	if a := h.lastDigest(notify.KindOrganizationDigest).Attention; a.AlsoURL != h.base+"/o/contoso/entra-tenants" {
+		t.Errorf("with both left out, the rest link to %q", a.AlsoURL)
+	}
+	h.exec(`DELETE FROM connection_self_rotations WHERE connection = 'entra'`)
+	wantStatus(t, h.sendOrganizationDigest(o.avery, api.Self), http.StatusOK)
+	if a := h.lastDigest(notify.KindOrganizationDigest).Attention; a.AlsoURL != h.base+"/o/contoso/key-vaults/connections" ||
+		a.AlsoLabel != "the Key Vault connections, for their problems" {
+		t.Errorf("with only a Key Vault connection's left out, the rest link to %q (%s)", a.AlsoURL, a.AlsoLabel)
+	}
+	h.exec(`DELETE FROM connection_self_rotations`)
+	h.exec(`INSERT INTO connection_self_rotations (organization_id, connection, entra_tenant_id, end_at)
+		SELECT organization_id, 'entra', tenant_id, now() + interval '20 minutes' FROM entra_tenants WHERE organization_id = $1`, o.orgID)
+
 	// Once the binding is repaired and the client secrets deleted, the
 	// connections' client secrets are listed after the expired one, ahead
 	// of other client secrets that only expire too, not as failures.

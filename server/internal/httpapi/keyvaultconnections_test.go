@@ -28,6 +28,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keycheck"
@@ -36,6 +37,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/reseal"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaultcreds"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
@@ -714,7 +716,8 @@ func TestKeyVaultConnectionAppRegistration(t *testing.T) {
 		return h.appRegistration(as, "contoso", id).AppRegistration
 	}
 	got := app(o.blake, o.export.Id)
-	if !got.IsKeyVaultConnection || got.IsEntraConnection || got.IsMailConnection || got.Managed || got.SelfRotation != nil {
+	// Managed, as its self-rotation is on, which a member sees nothing more of.
+	if !got.IsKeyVaultConnection || got.IsEntraConnection || got.IsMailConnection || !got.Managed || got.SelfRotation != nil {
 		t.Errorf("its app registration, to a member: %+v", got)
 	}
 	if o.conn.IsKeyVaultConnection || app(o.blake, o.crm.Id).IsKeyVaultConnection {
@@ -767,12 +770,17 @@ func TestKeyVaultConnectionAppRegistration(t *testing.T) {
 		return h.count(`SELECT count(*) FROM attention_client_secret_view WHERE app_registration_id = $1`, o.export.Id),
 			len(slices.DeleteFunc(h.appRegistrations(o.avery, "contoso", "hasExpiredUnmanagedClientSecrets=true"), func(a api.AppRegistration) bool { return a.Id != o.export.Id }))
 	}
-	// An orphaned one still counts, as the connections' own problems don't list
-	// Key Vault connections; an orphan sweep counts it a connection's.
+	// Nor is an orphaned one, which is listed with the connections' own
+	// problems; an orphan sweep counts it a connection's.
 	h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, key_id, organization_id, found_at)
 		SELECT app_registration_id, key_id, $2, now() FROM client_secrets WHERE app_registration_id = $1 LIMIT 1`, o.export.Id, o.orgID)
-	if n := h.count(`SELECT count(*) FROM attention_orphaned_client_secret_view WHERE app_registration_id = $1`, o.export.Id); n != 1 {
-		t.Errorf("%d of its orphaned client secrets need attention, want 1", n)
+	if n := h.count(`SELECT count(*) FROM attention_orphaned_client_secret_view WHERE app_registration_id = $1`, o.export.Id); n != 0 {
+		t.Errorf("%d of its orphaned client secrets need attention with the app registrations', want 0", n)
+	}
+	problems, err := dbqOf(h).ListConnectionAttention(t.Context(), dbq.ListConnectionAttentionParams{OrganizationID: o.orgID, Now: time.Now(), Until: time.Now()})
+	if err != nil || len(problems) != 1 || problems[0].Problem != "orphaned_client_secret" || problems[0].Connection != "key_vault" || problems[0].Name != "Export" ||
+		problems[0].KeyVaultConnectionID == nil || *problems[0].KeyVaultConnectionID != writer.Id || problems[0].TenantID != nil {
+		t.Errorf("the connections' problems: %+v, %v", problems, err)
 	}
 	h.exec(`DELETE FROM orphaned_client_secrets`)
 	targets, err := dbqOf(h).ListOrphanSweepTargets(t.Context(), []uuid.UUID{o.export.Id, o.crm.Id})
@@ -1521,7 +1529,8 @@ func TestKeyVaultConnectionLocks(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h
 	log := slog.New(slog.DiscardHandler)
-	c := o.writer(o.contoso)
+	k := o.addKeyVaultApp(o.contoso, "Vault writer", 90)
+	c := k.KeyVaultConnection
 	o.setConnection(keyVaultRef(c.Id))
 	res := o.createBinding(o.blake, o.build, *o.build.ClientSecrets[0].DisplayName, api.CreateRotationBindingRequest{
 		AdoptCurrentValue: new(true), VaultUri: new(thirdVault), KeyVaultSecretName: "build",
@@ -1637,6 +1646,31 @@ func TestKeyVaultConnectionLocks(t *testing.T) {
 		return err
 	})
 
+	// Its own client secret rotates, through Contoso's Entra connection, and
+	// its self-rotation is turned off and on, while all of that goes on. Its
+	// client secret being replaced meanwhile is why a rotation may come to
+	// nothing, and turned off, none starts.
+	self, err := selfrotation.NewRotator(working, selfrotation.RotatorOptions{Keys: rotated, Graph: h.graph, KeyVault: h.keyVault, Recorder: recorder, Log: log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	self.VerifyFor, self.VerifyEvery, self.VerifySpacing, self.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, time.Millisecond, h.selfRotator.RemoveWait
+	run("the self-rotation", func(int) error {
+		if _, err := selfrotation.Due(ctx, dbq.New(working)); err != nil {
+			return err
+		}
+		outcome, err := self.Check(ctx, k.rotation, true)
+		if err == nil && outcome == selfrotation.OutcomeFailed {
+			err = errors.New("it failed")
+		}
+		return err
+	})
+	toggling := selfrotation.New(process())
+	run("turning it off and on", func(i int) error {
+		_, err := toggling.SetKeyVaultEnabled(ctx, admin, c.Id, i%2 == 1)
+		return err
+	})
+
 	// Another connection, of an app registration that a Team claims and
 	// releases: whichever's first refuses the other. A sync meanwhile mirrors
 	// that app registration, which removing the connection writes to.
@@ -1700,6 +1734,13 @@ func TestKeyVaultConnectionLocks(t *testing.T) {
 	}
 	if _, err := connections(h.pool).Test(ctx, admin, c.Id); err != nil {
 		t.Error(err)
+	}
+	// Once it's quiet, it rotates.
+	if _, err := toggling.SetKeyVaultEnabled(ctx, admin, c.Id, true); err != nil {
+		t.Error(err)
+	}
+	if outcome, err := self.Check(ctx, k.rotation, true); err != nil || outcome != selfrotation.OutcomeRotated {
+		t.Errorf("a self-rotation afterwards: %s, %v", outcome, err)
 	}
 }
 

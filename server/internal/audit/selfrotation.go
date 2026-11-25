@@ -2,9 +2,10 @@ package audit
 
 // Actions on the self-rotation of connection client secrets. An Entra
 // connection's entries target its Entra tenant (TargetEntraTenant); a Mail
-// connection's target the Mail connection (TargetMailConnection).
-// details.connection is "entra" or "mail". None records a client secret's
-// value, only key IDs.
+// connection's target the Mail connection (TargetMailConnection); a Key Vault
+// connection's target it (TargetKeyVaultConnection), and never relate to its
+// app registration, as they name it. details.connection is "entra", "mail" or
+// "key_vault". None records a client secret's value, only key IDs.
 const (
 	// SelfRotationChanged is an Organization admin turning a connection's
 	// self-rotation on or off. details.enabled is the new setting.

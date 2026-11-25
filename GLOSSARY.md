@@ -39,7 +39,7 @@ The app registration, client secret and shared mailbox that an Organization send
 _Avoid_: Mailer, SMTP settings
 
 **Key Vault connection**:
-An app registration and client secret that Lookout uses only to reach vaults: a Registered vault's, or those an Organization admin chose it for as unregistered vaults. It needs no Microsoft Graph permission, belongs to one Organization, is never shared with or shown to Teams, and its app registration can't be claimed by a Team. Its Entra tenant and client ID never change, and its Entra tenant needn't be registered.
+An app registration and client secret that Lookout uses only to reach vaults: a Registered vault's, or those an Organization admin chose it for as unregistered vaults. It needs no Microsoft Graph permission, belongs to one Organization, is never shared with or shown to Teams, and its app registration can't be claimed by a Team. Its Entra tenant and client ID never change, and its Entra tenant needn't be registered: if it is, to the same Organization, the client secret is rotated through that Entra tenant's Entra connection.
 _Avoid_: Vault credential, service principal, Key Vault credential
 
 ## People and roles
@@ -99,7 +99,7 @@ A Claim request or a Membership request. The Requests view lists the ones a pers
 To end a Team's claim on an app registration so that it becomes unclaimed.
 
 **Managed**:
-Describes an app registration that a Team has claimed, a connection's app registration while its Self-rotation is on (a Key Vault connection has none), or a client secret that belongs to a Rotation binding. Anything else is **Unmanaged**.
+Describes an app registration that a Team has claimed, a connection's app registration while its Self-rotation is on, or a client secret that belongs to a Rotation binding. Anything else is **Unmanaged**.
 _Avoid_: Tracked, bound
 
 **Note**:
@@ -160,7 +160,7 @@ A Rotation binding whose rotations keep failing: five in a row, one once its cur
 _Avoid_: Failed binding, broken (for this)
 
 **Self-rotation**:
-Lookout rotating the client secret of its own Entra connection or Mail connection: the Entra connection's through itself, the Mail connection's through the Entra connection of the same Entra tenant. The new value goes into Lookout's own encrypted store, not a Key Vault, so a connection's app registration never has a Rotation binding. It's on unless an Organization admin turns it off.
+Lookout rotating the client secret of its own Entra connection, Mail connection or Key Vault connection: the Entra connection's through itself, the others' through the Entra connection of the same Entra tenant, if it's registered to the same Organization. The new value goes into Lookout's own encrypted store, not a Key Vault, so a connection's app registration never has a Rotation binding. It's on unless an Organization admin turns it off.
 _Avoid_: Auto-rotation, connection rotation binding
 
 **Rotation threshold**:

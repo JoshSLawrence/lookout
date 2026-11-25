@@ -194,19 +194,22 @@ describe("claiming an app registration", () => {
     expect(screen.queryByRole("button", { name: /Claim|Request/ })).toBeNull();
   });
 
-  it("offers no claim or binding on a Key Vault connection's, and says Lookout doesn't rotate it", async () => {
+  it("offers no claim or binding on a Key Vault connection's, and shows members nothing of its self-rotation", async () => {
     useOrg();
     server.use(
       handlers.appRegistration(
-        detail({ appRegistration: { ...app, isKeyVaultConnection: true, managed: false } }),
+        detail({ appRegistration: { ...app, isKeyVaultConnection: true, managed: true } }),
       ),
     );
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
     expect(
       await screen.findByText(/app registration of a Key Vault connection/),
     ).toBeInTheDocument();
-    expect(screen.getByText("Lookout connection")).toBeInTheDocument();
-    expect(screen.getByText(/Lookout doesn’t rotate that one yet/)).toBeInTheDocument();
+    expect(screen.getAllByText("Lookout connection")[0]).toBeInTheDocument();
+    expect(
+      screen.getByText(/Lookout keeps a client secret of this app registration for a Key Vault/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Self-rotation/)).toBeNull();
     expect(screen.queryByText(/Lookout rotates/)).toBeNull();
     expect(screen.queryByRole("button", { name: /Claim|Request|Bind/ })).toBeNull();
   });

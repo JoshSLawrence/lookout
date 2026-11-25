@@ -137,7 +137,10 @@ WITH apps AS (
     FROM apps
     JOIN connection_self_rotations r ON r.organization_id = apps.organization_id
         AND ((r.connection = 'entra' AND apps.is_entra_connection AND r.entra_tenant_id = apps.entra_tenant_id)
-            OR (r.connection = 'mail' AND apps.mail_app))
+            OR (r.connection = 'mail' AND apps.mail_app)
+            OR (r.connection = 'key_vault' AND EXISTS (
+                SELECT 1 FROM key_vault_connections k
+                WHERE k.id = r.key_vault_connection_id AND k.tenant_id = apps.entra_tenant_id AND k.client_id = apps.app_id)))
 )
 SELECT apps.id, apps.organization_id, apps.entra_tenant_id, apps.object_id, apps.app_id, apps.display_name,
     apps.team_id, apps.team_name, apps.write_access,

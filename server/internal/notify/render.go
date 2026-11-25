@@ -147,7 +147,8 @@ type RotationFailedData struct {
 type ConnectionData struct {
 	OrganizationName string `json:"organizationName"`
 	// Connection is how the email names the connection, such as "the Entra
-	// connection of Contoso" or "the Mail connection".
+	// connection of Contoso", "the Mail connection" or "the Key Vault
+	// connection Vault writer".
 	Connection string `json:"connection"`
 	// AppRegistrationName is the connection's app registration's display
 	// name, if Lookout mirrors it.
@@ -306,7 +307,8 @@ type OrphanData struct {
 	CreatedAt *time.Time `json:"createdAt,omitempty"`
 	ExpiresAt *time.Time `json:"expiresAt,omitempty"`
 	// Connection is whether the app registration is a connection's own:
-	// the Entra connection's or the Mail connection's.
+	// an Entra connection's, the Mail connection's or a Key Vault
+	// connection's.
 	Connection bool `json:"connection"`
 	// AppRegistrationURL is the app registration's page.
 	AppRegistrationURL string `json:"appRegistrationUrl"`

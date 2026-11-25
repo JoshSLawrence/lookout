@@ -114,16 +114,19 @@ export function OrgHomePage() {
 
 /**
  * What stops a connection, in a sentence, naming it: an Entra connection by
- * its Entra tenant's display name, or its tenant ID if that's empty.
+ * its Entra tenant's display name, or its tenant ID if that's empty, and a Key
+ * Vault connection by its own.
  */
 function problemSentence({ connection, name, tenantId, problem }: ConnectionAttention): string {
   const tenant = name || tenantId;
   const it =
     connection === "mail"
       ? "the Mail connection"
-      : tenant
-        ? `the Entra connection of ${tenant}`
-        : "an Entra connection";
+      : connection === "key_vault"
+        ? `the Key Vault connection ${name}`
+        : tenant
+          ? `the Entra connection of ${tenant}`
+          : "an Entra connection";
   const It = it.charAt(0).toUpperCase() + it.slice(1);
   switch (problem) {
     case "sync_failed":
@@ -141,7 +144,7 @@ function problemSentence({ connection, name, tenantId, problem }: ConnectionAtte
 
 /**
  * For an Organization admin, what stops the Organization's Entra
- * connections and Mail connection now, as its Organization digest lists it
+ * connections, Mail connection and Key Vault connections now, as its Organization digest lists it
  * as danger: the longest-standing problem, how many more connections have
  * one, and where to act on them. Nothing when there's no such problem, or
  * the counts didn't load, which the cards say.
@@ -154,9 +157,9 @@ function ConnectionsCallout({
   connections: ConnectionCounts | undefined;
 }) {
   if (!connections?.first) return null;
-  const { total, withProblems, mailHasProblems, first } = connections;
+  const { total, withProblems, mailHasProblems, keyVaultWithProblems, first } = connections;
   const more = withProblems - 1;
-  const entra = withProblems > (mailHasProblems ? 1 : 0) && (
+  const entra = withProblems > (mailHasProblems ? 1 : 0) + keyVaultWithProblems && (
     <Link
       key="entra"
       to="/o/$orgSlug/entra-tenants"
@@ -176,6 +179,17 @@ function ConnectionsCallout({
       Open the Mail connection
     </Link>
   );
+  const keyVault = keyVaultWithProblems > 0 && (
+    <Link
+      key="key_vault"
+      to="/o/$orgSlug/key-vaults/connections"
+      params={{ orgSlug }}
+      className={`font-medium ${linkStyles}`}
+    >
+      Open the Key Vault connections
+    </Link>
+  );
+  const links = { entra, mail, key_vault: keyVault };
 
   return (
     <Callout
@@ -190,7 +204,10 @@ function ConnectionsCallout({
       </p>
       {/* The first problem's page first. */}
       <p className="mt-1 flex flex-wrap gap-x-4">
-        {first.connection === "mail" ? [mail, entra] : [entra, mail]}
+        {links[first.connection]}
+        {(["entra", "mail", "key_vault"] as const)
+          .filter((c) => c !== first.connection)
+          .map((c) => links[c])}
       </p>
     </Callout>
   );

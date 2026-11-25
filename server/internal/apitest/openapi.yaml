@@ -3069,8 +3069,10 @@ paths:
 
         Send the `version` the change was made from: if someone has changed the
         connection since, it answers 409 `key_vault_connection_changed` and
-        changes nothing, so reload it and make the change again. Entra must
-        first give a new client secret a token for Key Vault, or it answers 400
+        changes nothing, so reload it and make the change again. Lookout
+        rotating the client secret itself doesn't count: a new display name
+        leaves the one it rotated to, and a new client secret replaces it, and
+        starts self-rotation afresh. Entra must first give a new client secret a token for Key Vault, or it answers 400
         `connection_failed`, changing nothing. A display name another Key Vault
         connection has, ignoring case, answers 409
         `key_vault_connection_name_taken`.
@@ -3192,6 +3194,50 @@ paths:
           $ref: "#/components/responses/NotFound"
         "429":
           $ref: "#/components/responses/TooManyRequests"
+  /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/self-rotation:
+    put:
+      operationId: setKeyVaultConnectionSelfRotation
+      summary: Turn self-rotation of a Key Vault connection on or off
+      description: |
+        Organization admins only. Self-rotation is on by default: Lookout
+        rotates the Key Vault connection's client secret through the Entra
+        connection of the same Entra tenant, when that's registered to the
+        Organization and that connection may write to the app registration.
+        Turned off, or when it may not, Lookout sends Organization admins
+        Expiry warnings instead or, when it can't see the client secret's
+        expiry, weekly reminders. The change is audited, and changes nothing
+        else of the connection, so not its `version`.
+      tags:
+        - key-vaults
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/KeyVaultConnectionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SetSelfRotationRequest"
+      responses:
+        "200":
+          description: The Key Vault connection's self-rotation, changed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SelfRotation"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
   /api/v1/orgs/{orgSlug}/key-vault-settings:
     get:
       operationId: getKeyVaultSettings
@@ -7774,7 +7820,8 @@ components:
       description: |
         How Lookout rotates a connection's own client secret (self-rotation):
         an Entra connection's through the connection itself, and the Mail
-        connection's through the Entra connection of the same Entra tenant.
+        connection's and a Key Vault connection's through the Entra connection
+        of the same Entra tenant, if it's registered to the Organization.
         Never the client secret's value.
       required:
         - enabled
@@ -8348,6 +8395,7 @@ components:
         - clientId
         - clientSecretSetAt
         - clientSecretUnreadable
+        - selfRotation
         - uses
         - createdAt
       properties:
@@ -8357,7 +8405,7 @@ components:
         version:
           type: integer
           minimum: 0
-          description: Counts the changes to its display name and client secret. A change sends it back, and is refused if it has changed since.
+          description: Counts an Organization admin's changes to its display name and client secret, and not the client secrets Lookout rotates to. A change sends it back, and is refused if it has changed since.
         displayName:
           $ref: "#/components/schemas/KeyVaultConnectionDisplayName"
         tenantId:
@@ -8375,13 +8423,15 @@ components:
         clientSecretSetAt:
           type: string
           format: date-time
-          description: When its client secret was last saved.
+          description: When an Organization admin last saved its client secret.
         clientSecretUnreadable:
           type: object
           allOf:
             - $ref: "#/components/schemas/ClientSecretUnreadable"
           nullable: true
           description: Set while Lookout can't decrypt the stored client secret, so the connection doesn't work.
+        selfRotation:
+          $ref: "#/components/schemas/SelfRotation"
         uses:
           $ref: "#/components/schemas/VaultConnectionUses"
         createdAt:
@@ -8916,7 +8966,7 @@ components:
           description: When the Team claimed it. Null while it's unclaimed.
         managed:
           type: boolean
-          description: Whether it's managed, which is whether a Team claims it or, for an Entra connection's or the Mail connection's, which no Team can claim, whether its self-rotation is on.
+          description: Whether it's managed, which is whether a Team claims it or, for a connection's, which no Team can claim, whether its self-rotation is on.
         isMailConnection:
           type: boolean
           description: |
@@ -8936,9 +8986,10 @@ components:
             - $ref: "#/components/schemas/SelfRotation"
           nullable: true
           description: |
-            For an Entra connection's or the Mail connection's app
-            registration, how Lookout rotates its client secret itself. Null
-            for every other app registration.
+            For a connection's app registration, how Lookout rotates its
+            client secret itself. A Key Vault connection's is for Organization
+            admins, and for the app registration in its own Entra tenant. Null
+            for every other app registration, and to anyone else.
         deletedInEntraAt:
           type: string
           format: date-time
@@ -9016,8 +9067,8 @@ components:
       type: object
       additionalProperties: false
       description: |
-        What stops the Organization's Entra connections and Mail connection
-        now, for its Organization admins: of the problems an Organization
+        What stops the Organization's Entra connections, Mail connection and
+        Key Vault connections now, for its Organization admins: of the problems an Organization
         admin's Organization digest lists, as of now, those it marks as
         danger. An Entra tenant whose last sync failed, or whose Entra
         connection's Write mode is Insufficient; and a connection whose
@@ -9029,11 +9080,12 @@ components:
         - total
         - withProblems
         - mailHasProblems
+        - keyVaultWithProblems
       properties:
         total:
           type: integer
           minimum: 0
-          description: The connections there are, an Entra connection for each Entra tenant and the Mail connection if there is one.
+          description: The connections there are, an Entra connection for each Entra tenant, the Mail connection if there is one, and the Key Vault connections.
         withProblems:
           type: integer
           minimum: 0
@@ -9041,6 +9093,10 @@ components:
         mailHasProblems:
           type: boolean
           description: Whether the Mail connection is one of `withProblems`.
+        keyVaultWithProblems:
+          type: integer
+          minimum: 0
+          description: How many of `withProblems` are Key Vault connections.
         first:
           $ref: "#/components/schemas/ConnectionAttention"
     ConnectionAttention:
@@ -9057,14 +9113,18 @@ components:
       properties:
         connection:
           type: string
-          enum: [entra, mail]
+          enum: [entra, mail, key_vault]
         name:
           type: string
-          description: The Entra tenant's display name for an Entra connection, and empty for the Mail connection.
+          description: The Entra tenant's display name for an Entra connection, a Key Vault connection's own, and empty for the Mail connection.
         tenantId:
           type: string
           format: uuid
           description: The Entra tenant's ID, for an Entra connection only.
+        keyVaultConnectionId:
+          type: string
+          format: uuid
+          description: The Key Vault connection's ID, for one only.
         problem:
           type: string
           enum:

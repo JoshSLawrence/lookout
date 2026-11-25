@@ -54,23 +54,31 @@ func (sc *summaryScene) wantConnectionParity(what string, got *api.ConnectionCou
 	_, rows := sc.stopperRows()
 	type key struct {
 		connection string
-		tenant     uuid.UUID
+		id         uuid.UUID
 	}
-	with, mail := map[key]bool{}, false
+	with, mail, keyVault := map[key]bool{}, false, 0
 	for _, r := range rows {
 		k := key{connection: r.Connection}
-		if r.Connection == "entra" {
-			k.tenant = *r.TenantID
+		switch r.Connection {
+		case "entra":
+			k.id = *r.TenantID
+		case "key_vault":
+			k.id = *r.KeyVaultConnectionID
+			if !with[k] {
+				keyVault++
+			}
 		}
 		with[k], mail = true, mail || r.Connection == "mail"
 	}
-	if got == nil || got.WithProblems != len(with) || got.MailHasProblems != mail || (got.First == nil) != (len(rows) == 0) {
+	if got == nil || got.WithProblems != len(with) || got.KeyVaultWithProblems != keyVault || got.MailHasProblems != mail || (got.First == nil) != (len(rows) == 0) {
 		t.Fatalf("%s: connections %+v, want %d with problems (mail %t) from %+v", what, got, len(with), mail, rows)
 	}
 	if len(rows) > 0 {
 		r := rows[0]
 		if string(got.First.Connection) != r.Connection || string(got.First.Problem) != r.Problem || !got.First.At.Equal(r.At) ||
-			(r.Connection == "entra") != (got.First.TenantId != nil) || (got.First.TenantId != nil && *got.First.TenantId != *r.TenantID) {
+			(r.Connection == "entra") != (got.First.TenantId != nil) || (got.First.TenantId != nil && *got.First.TenantId != *r.TenantID) ||
+			(r.Connection == "key_vault") != (got.First.KeyVaultConnectionId != nil) ||
+			(got.First.KeyVaultConnectionId != nil && *got.First.KeyVaultConnectionId != *r.KeyVaultConnectionID) {
 			t.Errorf("%s: first %+v, want %+v", what, *got.First, r)
 		}
 	}
@@ -90,9 +98,12 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Two Entra connections and the Mail connection, none with a problem.
+	// Two Entra connections, the Mail connection and two Key Vault
+	// connections, none with a problem.
+	writer := h.addKeyVaultConnection(o.avery, "Vault writer", o.contoso, o.export.AppId, "writer")
+	h.addKeyVaultConnection(o.avery, "Another writer", uuid.New(), uuid.New(), "another")
 	got, _ := sc.connectionsOf(o.avery, "contoso", "")
-	if got == nil || *got != (api.ConnectionCounts{Total: 3}) {
+	if got == nil || *got != (api.ConnectionCounts{Total: 5}) {
 		t.Fatalf("with no problems: %+v", got)
 	}
 	sc.wantConnectionParity("with no problems", got)
@@ -157,17 +168,43 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 			clear:      `DELETE FROM connection_self_rotations WHERE organization_id = @org`,
 			connection: api.Mail, problem: api.ConnectionAttentionProblemClientSecretExpired,
 		},
+		{
+			name: "a Key Vault connection's client secret is unreadable",
+			set: `UPDATE key_vault_connections SET client_secret_unreadable_at = @at, client_secret_unreadable_reason = 'unreadable'
+				WHERE id = @writer`,
+			clear:      `UPDATE key_vault_connections SET client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL WHERE id = @writer`,
+			connection: api.KeyVault, problem: api.ConnectionAttentionProblemClientSecretUnreadable,
+		},
+		{
+			name: "a Key Vault connection's self-rotation is failing",
+			set: `INSERT INTO connection_self_rotations (organization_id, connection, key_vault_connection_id, failing_since)
+				VALUES (@org, 'key_vault', @writer, @at)`,
+			clear:      `DELETE FROM connection_self_rotations WHERE organization_id = @org`,
+			connection: api.KeyVault, problem: api.ConnectionAttentionProblemSelfRotationFailing,
+		},
+		{
+			name: "a Key Vault connection's client secret has expired",
+			set: `INSERT INTO connection_self_rotations (organization_id, connection, key_vault_connection_id, end_at)
+				VALUES (@org, 'key_vault', @writer, @at)`,
+			clear:      `DELETE FROM connection_self_rotations WHERE organization_id = @org`,
+			connection: api.KeyVault, problem: api.ConnectionAttentionProblemClientSecretExpired,
+		},
 	} {
 		// An hour ago: since then, or when the client secret expired.
 		at := now.Add(-time.Hour)
-		args := pgx.NamedArgs{"at": at, "tenant": o.contoso, "org": o.orgID}
+		args := pgx.NamedArgs{"at": at, "tenant": o.contoso, "org": o.orgID, "writer": writer.Id}
 		h.exec(tc.set, args)
 		got, _ := sc.connectionsOf(o.avery, "contoso", "")
-		mail := tc.connection == api.Mail
-		if got == nil || got.Total != 3 || got.WithProblems != 1 || got.MailHasProblems != mail || got.First == nil ||
-			got.First.Connection != tc.connection || got.First.Name != tc.tenantName || got.First.Problem != tc.problem || !got.First.At.Equal(at) ||
-			mail != (got.First.TenantId == nil) || (!mail && *got.First.TenantId != o.contoso) {
-			t.Errorf("%s: %+v, want 1 of 3 with a problem (mail %t), first %s %q %s at %s", tc.name, got, mail, tc.connection, tc.tenantName, tc.problem, at)
+		mail, keyVault := tc.connection == api.Mail, tc.connection == api.KeyVault
+		name, keyVaults := tc.tenantName, 0
+		if keyVault {
+			name, keyVaults = "Vault writer", 1
+		}
+		if got == nil || got.Total != 5 || got.WithProblems != 1 || got.MailHasProblems != mail || got.KeyVaultWithProblems != keyVaults || got.First == nil ||
+			got.First.Connection != tc.connection || got.First.Name != name || got.First.Problem != tc.problem || !got.First.At.Equal(at) ||
+			(tc.connection == api.Entra) != (got.First.TenantId != nil) || (got.First.TenantId != nil && *got.First.TenantId != o.contoso) ||
+			keyVault != (got.First.KeyVaultConnectionId != nil) || (keyVault && *got.First.KeyVaultConnectionId != writer.Id) {
+			t.Errorf("%s: %+v, want 1 of 5 with a problem (mail %t), first %s %q %s at %s", tc.name, got, mail, tc.connection, name, tc.problem, at)
 		}
 		sc.wantConnectionParity(tc.name, got)
 		// Never for a member, even when asked.
@@ -186,20 +223,30 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 	}
 
 	// Orphaned client secrets on the connections' app registrations, the
-	// Entra connection's and the Mail connection's, though the digest
-	// lists them, stop neither connection, as a self-rotation's leftover
-	// under Report only doesn't: no problem, and nothing to call out.
-	h.exec(`UPDATE mail_connections SET tenant_id = $2, client_id = $3 WHERE organization_id = $1`, o.orgID, o.contoso, o.export.AppId)
-	for _, app := range []uuid.UUID{o.conn.Id, o.export.Id} {
+	// Entra connection's, the Mail connection's and a Key Vault connection's,
+	// though the digest lists them, stop none of them, as a self-rotation's
+	// leftover under Report only doesn't: no problem, and nothing to call out.
+	h.exec(`UPDATE mail_connections SET tenant_id = $2, client_id = $3 WHERE organization_id = $1`, o.orgID, o.contoso, o.payroll.AppId)
+	for _, app := range []uuid.UUID{o.conn.Id, o.export.Id, o.payroll.Id} {
 		h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id, found_at)
 			SELECT app_registration_id, $2, key_id, $3 FROM client_secrets WHERE app_registration_id = $1`, app, o.orgID, now.Add(-24*time.Hour))
 	}
 	h.setOrphanHandling(o.avery, api.ReportOnly)
-	if all, _ := sc.stopperRows(); len(all) != 2 || all[0].Problem != "orphaned_client_secret" || all[1].Problem != "orphaned_client_secret" {
-		t.Fatalf("the digest lists %+v, want the two orphans", all)
+	all, _ := sc.stopperRows()
+	orphans := map[string]int{}
+	for _, r := range all {
+		orphans[r.Connection+" "+r.Problem]++
+	}
+	for _, connection := range []string{"entra", "mail", "key_vault"} {
+		if orphans[connection+" orphaned_client_secret"] == 0 {
+			t.Fatalf("the digest lists %+v, want an orphan of each kind of connection", all)
+		}
+	}
+	if len(orphans) != 3 {
+		t.Fatalf("the digest lists %+v, want only orphans", all)
 	}
 	got, _ = sc.connectionsOf(o.avery, "contoso", "")
-	if got == nil || *got != (api.ConnectionCounts{Total: 3}) {
+	if got == nil || *got != (api.ConnectionCounts{Total: 5}) {
 		t.Errorf("with only the connections' orphaned client secrets: %+v", got)
 	}
 	sc.wantConnectionParity("with only the connections' orphaned client secrets", got)
@@ -212,11 +259,23 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 	h.exec(`UPDATE entra_tenants SET client_secret_unreadable_at = $2, client_secret_unreadable_reason = 'unreadable' WHERE tenant_id = $1`,
 		o.contoso, now.Add(-30*time.Second))
 	got, _ = sc.connectionsOf(o.avery, "contoso", "")
-	if got == nil || got.Total != 3 || got.WithProblems != 2 || got.MailHasProblems || got.First == nil ||
+	if got == nil || got.Total != 5 || got.WithProblems != 2 || got.MailHasProblems || got.First == nil ||
 		got.First.Problem != api.ConnectionAttentionProblemWriteInsufficient || got.First.Connection != api.Entra {
 		t.Errorf("with several problems: %+v (first %+v)", got, got.First)
 	}
 	sc.wantConnectionParity("with several problems", got)
+
+	// Two Key Vault connections, each counted once, and the others.
+	h.exec(`UPDATE key_vault_connections SET client_secret_unreadable_at = $1, client_secret_unreadable_reason = 'unreadable'`, now.Add(-time.Hour))
+	h.exec(`INSERT INTO connection_self_rotations (organization_id, connection, key_vault_connection_id, failing_since, end_at)
+		VALUES ($1, 'key_vault', $2, $3, $3)`, o.orgID, writer.Id, now.Add(-time.Hour))
+	got, _ = sc.connectionsOf(o.avery, "contoso", "")
+	if got == nil || got.WithProblems != 4 || got.KeyVaultWithProblems != 2 || got.First == nil || got.First.Connection != api.KeyVault {
+		t.Errorf("with Key Vault connections too: %+v", got)
+	}
+	sc.wantConnectionParity("with Key Vault connections too", got)
+	h.exec(`DELETE FROM connection_self_rotations`)
+	h.exec(`UPDATE key_vault_connections SET client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL`)
 
 	// Another Organization's connection problems never show in this one's.
 	h.createOrg(o.avery, "Northwind", "northwind")
@@ -228,7 +287,7 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 	h.exec(`DELETE FROM orphaned_client_secrets WHERE organization_id = $1`, o.orgID)
 	h.exec(`DELETE FROM connection_self_rotations WHERE organization_id = $1`, o.orgID)
 	got, _ = sc.connectionsOf(o.avery, "contoso", "")
-	if got == nil || *got != (api.ConnectionCounts{Total: 3}) {
+	if got == nil || *got != (api.ConnectionCounts{Total: 5}) {
 		t.Errorf("Contoso, with Northwind's sync failing: %+v", got)
 	}
 	northwind, _ := sc.connectionsOf(o.avery, "northwind", "")
