@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -69,6 +70,7 @@ Configuration comes from LOOKOUT_* environment variables; see .env.example.
 const shutdownTimeout = 20 * time.Second
 
 func main() {
+	log.SetOutput(logging.StdLog(os.Stderr))
 	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
 }
 
