@@ -29,7 +29,7 @@ import (
 // With every key verified, a value that doesn't decrypt was tampered with
 // or corrupted: it fails only its own connection, which is logged and
 // marked as unreadable, and the rest are still resealed, so the worker
-// starts. A previous client secret that doesn't open is deleted.
+// starts. A previous client secret it can't reseal is deleted.
 func Secrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, log *slog.Logger) error {
 	if err := keycheck.Verify(ctx, pool, keys, log); err != nil {
 		return err

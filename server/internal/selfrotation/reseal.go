@@ -79,10 +79,11 @@ func ResealPendingSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretb
 // an hour (ADR-0014), again under the current master key, if an older one
 // sealed it, for package reseal, as ResealPendingSecrets does the pending ones.
 //
-// One that doesn't open, or whose master key version the keyring doesn't have,
-// is deleted: only the fallback is lost, and never worth stopping the worker
-// for. So they aren't among the values package keycheck checks the keyring
-// against.
+// One of those that doesn't open, or whose master key version the keyring
+// doesn't have, is deleted: only the fallback is lost, and never worth stopping
+// the worker for. So they aren't among the values package keycheck checks the
+// keyring against. One already under the current version isn't opened, so it's
+// left until its hour is over, whether or not it opens.
 func ResealPreviousSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, log *slog.Logger) (int, error) {
 	current := keys.CurrentVersion()
 	if current < 1 || current > math.MaxInt32 {

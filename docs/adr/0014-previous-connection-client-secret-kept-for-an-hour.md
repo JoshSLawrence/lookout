@@ -13,7 +13,7 @@ So a self-rotation keeps the client secret it replaced, sealed as the current on
 - A token got with it is used for 5 minutes at most, and never past the hour. So Lookout is back on the new client secret minutes after Entra accepts it everywhere, and a new client secret that never works shows as soon as the hour is over. `lookout_connection_secret_fallbacks_total` and the log say so until then; nothing in the API or the UI does.
 - Refused with both, a connection's problem is `secret_propagating`, which may pass, instead of `invalid_secret`, whose advice is to save the client secret again. Teams whose vault another connection reaches are told only that Entra doesn't accept its client secret everywhere yet, as they're never told of its self-rotation (ADR-0013).
 - A self-rotation's check of its new client secret, Test connection, a test email and the check of a client secret being saved ask with that client secret only, and never with a token a fallback got. For up to about 8 minutes after a self-rotation, Test connection can fail with `secret_propagating` while the connection works.
-- One that the start-up reseal can't open is deleted, with a warning, and its master key version isn't checked at start: only the fallback is lost.
+- The start-up reseal opens only those that another master key version than the current one sealed, and deletes, with a warning, one it can't open. One under the current version that doesn't open is left until its hour is over, and can't be used. Their master key versions aren't checked at start. Either way, only the fallback is lost.
 
 ## Considered Options
 

@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -11,8 +12,10 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	"github.com/riverqueue/river/rivertest"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
@@ -634,31 +637,73 @@ func TestPreviousClientSecretIsKeptUnderTheCurrentKey(t *testing.T) {
 // is gone, costs only the fallback: the worker starts, the connection works, and
 // it's deleted, with a warning.
 func TestUnreadablePreviousClientSecretIsDropped(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		what, spoil string
+		left        int
+	}{
+		{"tampered with", `UPDATE connection_previous_client_secrets SET ciphertext = '\x00'::bytea`, 0},
+		{"its master key gone", `UPDATE connection_previous_client_secrets SET key_version = 99`, 0},
+		// The reseal opens only what another key sealed. It's never used either,
+		// and goes with its hour.
+		{"tampered with, under the current key", `UPDATE connection_previous_client_secrets SET ciphertext = '\x00'::bytea, key_version = 2`, 1},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			parallel(t)
+			o := newSelfRotationOrg(t)
+			h := o.h
+			rotated, _ := masterKeys(h)
+			h.mustSelfRotate(h.entraSelfRotationID(o.contoso), true, selfrotation.OutcomeRotated)
+			h.exec(tc.spoil)
+			if err := reseal.Secrets(t.Context(), h.pool, rotated, logging.New(h.logs, slog.LevelDebug)); err != nil {
+				t.Fatalf("the worker doesn't start: %v", err)
+			}
+			if n := h.count(`SELECT count(*) FROM connection_previous_client_secrets`); n != tc.left {
+				t.Errorf("%d rows, want %d", n, tc.left)
+			}
+			if n := h.count(`SELECT count(*) FROM entra_tenants WHERE client_secret_unreadable_at IS NOT NULL`); n != 0 {
+				t.Error("the connection is marked unreadable")
+			}
+			if logged := strings.Contains(h.logs.String(), "can't decrypt a connection's previous client secret: deleted it"); logged != (tc.left == 0) {
+				t.Errorf("logged: %t", logged)
+			}
+			if tc.left == 0 {
+				return
+			}
+			h.keys = rotated
+			_, creds := h.entraConnection(o.contoso)
+			if p, err := creds.Fallback.Find(t.Context()); !errors.Is(err, secretbox.ErrOpen) || p == nil || p.ClientSecret != "" {
+				t.Errorf("it's used, or isn't found: %v", err)
+			}
+		})
+	}
+}
+
+// failingDelete is a database whose deletes of previous client secrets fail.
+type failingDelete struct{ dbq.DBTX }
+
+func (d failingDelete) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if strings.Contains(sql, "DELETE FROM connection_previous_client_secrets") {
+		return pgconn.CommandTag{}, errors.New("the delete failed")
+	}
+	return d.DBTX.Exec(ctx, sql, args...)
+}
+
+// The scheduler queues its looks though deleting previous client secrets fails,
+// and reports the failure.
+func TestSchedulerCarriesOnWhenForgettingFails(t *testing.T) {
 	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
-	id := h.entraSelfRotationID(o.contoso)
-	rotated, _ := masterKeys(h)
-	for what, spoil := range map[string]string{
-		"tampered with":       `UPDATE connection_previous_client_secrets SET ciphertext = '\x00'::bytea`,
-		"its master key gone": `UPDATE connection_previous_client_secrets SET key_version = 99`,
-	} {
-		h.mustSelfRotate(id, true, selfrotation.OutcomeRotated)
-		h.exec(spoil)
-		if err := reseal.Secrets(t.Context(), h.pool, rotated, logging.New(h.logs, slog.LevelDebug)); err != nil {
-			t.Fatalf("%s: the worker doesn't start: %v", what, err)
-		}
-		if n := h.count(`SELECT count(*) FROM connection_previous_client_secrets`); n != 0 {
-			t.Errorf("%s: it's still there", what)
-		}
-		if n := h.count(`SELECT count(*) FROM entra_tenants WHERE client_secret_unreadable_at IS NOT NULL`); n != 0 {
-			t.Errorf("%s: the connection is marked unreadable", what)
-		}
-		if !strings.Contains(h.logs.String(), "can't decrypt a connection's previous client secret: deleted it") {
-			t.Errorf("%s: not logged", what)
-		}
-		h.keys = rotated
-		h.selfRotator = h.selfRotatorWithKeys(rotated)
+	h.exec(`DELETE FROM connection_self_rotations`)
+	h.exec(`DELETE FROM river_job`)
+	w := &selfrotation.ScheduleWorker{Queries: dbq.New(failingDelete{h.pool}), Log: slog.New(slog.DiscardHandler)}
+	if err := w.Work(rivertest.WorkContext(t.Context(), h.jobs), nil); err == nil || !strings.Contains(err.Error(), "the delete failed") {
+		t.Errorf("err = %v", err)
+	}
+	// Contoso's, Fabrikam's and the Mail connection's.
+	if n := h.count(`SELECT count(*) FROM river_job WHERE kind = 'self_rotate_connection'`); n != 3 {
+		t.Errorf("queued %d looks, want 3", n)
 	}
 }
 
