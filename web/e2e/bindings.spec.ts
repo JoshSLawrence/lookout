@@ -186,7 +186,7 @@ test("bind a client secret to Key Vault, see it rotated, and force a rotation th
   const confirm = page.getByRole("dialog", {
     name: "Write the new client secret to Key Vault now?",
   });
-  expect(await axeViolations(page)).toEqual([]);
+  expect(await pageAxeViolations(page)).toEqual([]);
   await confirm.getByRole("button", { name: "Write now" }).click();
   await expect(confirm).toHaveCount(0);
   await expect(superseded.getByRole("listitem")).toHaveCount(2, { timeout: 20_000 });

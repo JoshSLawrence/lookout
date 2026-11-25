@@ -20,6 +20,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
 
 // propagationWait is the propagation wait these tests' rotations have. None
@@ -1208,4 +1209,49 @@ func TestLeaseOutlastsTheWait(t *testing.T) {
 	reconcile(api.Active, 1)
 	set(free)
 	reconcile(api.Broken, 1)
+}
+
+// TestWaitOutlastsARefusedClientSecret covers the Entra connection rotating its
+// own client secret while a binding's rotation waits, to one that Entra doesn't
+// accept everywhere yet: the rotation goes on with the previous one
+// (ADR-0014), for the vault it writes to and for Graph, where it removes the
+// client secret it created if the write fails.
+func TestWaitOutlastsARefusedClientSecret(t *testing.T) {
+	t.Parallel()
+	for name, writeFails := range map[string]bool{"it writes": false, "its write fails, so it removes the client secret": true} {
+		t.Run(name, func(t *testing.T) {
+			parallel(t)
+			o := newWaitingOrg(t)
+			h := o.h
+			id := h.entraSelfRotationID(o.contoso)
+			h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
+			_, before := h.entraConnection(o.contoso)
+			o.during = func(func() bool) bool {
+				h.mustSelfRotate(id, true, selfrotation.OutcomeRotated)
+				_, switched := h.entraConnection(o.contoso)
+				h.graph.RefuseSecret(o.contoso, switched.ClientSecret, true)
+				h.keyVault.RefuseSecret(switched.ClientSecret, true)
+				return false
+			}
+			want := bindings.OutcomeRotated
+			if writeFails {
+				want = bindings.OutcomeFailed
+				h.keyVault.FailWrites(vaultURI(t, testVault).Name, azure.KeyVaultFailed)
+			}
+			o.rotate(want)
+			_, after := h.entraConnection(o.contoso)
+			if n := len(o.vaultSecrets); after.ClientSecret == before.ClientSecret || n != 2 || o.vaultSecrets[1] != after.ClientSecret.Reveal() {
+				t.Fatal("the vault wasn't opened again with the new client secret, so this proves nothing")
+			}
+			if writeFails {
+				if o.leftover() != 0 || o.versions() != 1 {
+					t.Errorf("%d client secrets left over, %d versions", o.leftover(), o.versions())
+				}
+				return
+			}
+			if o.versions() != 2 {
+				t.Errorf("%d versions", o.versions())
+			}
+		})
+	}
 }
