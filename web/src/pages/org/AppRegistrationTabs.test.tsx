@@ -772,6 +772,27 @@ describe("a binding whose last rotation failed, though it isn't failing", () => 
     expect(row("payroll-api")).toHaveTextContent("Last rotation failed, 3 in a row");
   });
 
+  it.each([
+    ["its values don't resolve", { effective: null }, "Can’t rotate until its values are fixed"],
+    [
+      "its values don't resolve, though it's asked to rotate",
+      { effective: null, rotationQueued: true },
+      "Can’t rotate until its values are fixed",
+    ],
+    [
+      "it has no current client secret",
+      { currentClientSecret: null },
+      "Not scheduled: no current client secret",
+    ],
+  ] as [string, Partial<RotationBinding>, string][])(
+    "says first why it won't be tried again, when %s",
+    async (_, over, why) => {
+      await show([retrying(2, over)]);
+      const text = row("payroll-api").cells[1]?.textContent ?? "";
+      expect(text).toContain(`${why}Last rotation failed, 2 in a row`);
+    },
+  );
+
   it("isn't what needs attention", async () => {
     await show([retrying(4, { rotationQueued: true }), failing, onFailingVault]);
     expect(header().getByText("1 needs attention")).toBeInTheDocument();

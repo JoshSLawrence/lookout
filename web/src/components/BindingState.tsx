@@ -49,8 +49,8 @@ export function BindingStateLine({ binding: b }: { binding: BindingState }) {
   const failed = lastRotationFailed(b);
   const idle = b.state === "active" && !b.rotation;
   // The Rotation queued Pill says it already, and a failure says more than
-  // when it's next tried.
-  const line = !(idle && (b.rotationQueued || failed));
+  // when it's next tried, but not than why it won't be.
+  const line = !idle || whyNotScheduled(b) || !(b.rotationQueued || failed);
   const danger = !b.rotation && (b.state === "failing" || b.state === "broken");
   const unverified = b.warning && (
     <span title={b.warning} className="text-warning-soft-fg">
@@ -73,7 +73,10 @@ export function BindingStateLine({ binding: b }: { binding: BindingState }) {
         </span>
       )}
       {failed && (
-        <span title={b.lastError ?? undefined} className="line-clamp-1 text-warning-soft-fg">
+        <span
+          title={b.lastError ?? undefined}
+          className="line-clamp-2 [overflow-wrap:anywhere] text-warning-soft-fg"
+        >
           Last rotation failed
           {b.consecutiveFailures > 1 && `, ${String(b.consecutiveFailures)} in a row`}
           {b.lastError && `: ${b.lastError}`}
@@ -124,6 +127,13 @@ function Line({ binding: b }: { binding: BindingState }) {
       Next <Time at={at} dateOnly />
     </>
   ) : (
-    label
+    (whyNotScheduled(b) ?? label)
   );
+}
+
+/** Why an active binding won't rotate as it is, if it won't. */
+function whyNotScheduled(b: BindingState): string | undefined {
+  // Not even if it's asked to, without values that resolve.
+  const { label } = nextRotation(b.effective ? b : { ...b, rotationQueued: false });
+  return label === "Queued" || label === "Due now" ? undefined : label;
 }

@@ -521,17 +521,19 @@ function ConnectionRotation({ app }: { app: AppRegistration }) {
         Lookout rotates its client secret itself and keeps it encrypted, so it can’t be bound to a
         Key Vault.
       </p>
-      <Card
-        bodyClassName="[&>[role=group]]:mt-0"
-        footer={<p className="text-[12.5px] text-fg-2">{manage}</p>}
-      >
-        {app.selfRotation ? (
+      {app.selfRotation ? (
+        <Card
+          bodyClassName="[&>[role=group]]:mt-0"
+          footer={<p className="text-[12.5px] text-fg-2">{manage}</p>}
+        >
           <SelfRotationStatus
             selfRotation={app.selfRotation}
             label={`the ${connectionKind(app)}`}
           />
-        ) : undefined}
-      </Card>
+        </Card>
+      ) : (
+        <p className="text-sm text-fg-2">{manage}</p>
+      )}
     </>
   );
 }

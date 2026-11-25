@@ -609,6 +609,7 @@ describe("A Registered vault", () => {
             // Not failing yet.
             binding(11, "failed", { consecutiveFailures: 1 }),
             binding(12, "failed-again", { consecutiveFailures: 3, rotationQueued: true }),
+            binding(13, "stuck", { consecutiveFailures: 2, effective: null, rotationQueued: true }),
           ],
         }),
       ),
@@ -640,6 +641,9 @@ describe("A Registered vault", () => {
     expect(state("failed")).toHaveTextContent(/^ActiveLast rotation failed$/);
     expect(state("failed-again")).toHaveTextContent(
       /^ActiveRotation queuedLast rotation failed, 3 in a row$/,
+    );
+    expect(state("stuck")).toHaveTextContent(
+      /^ActiveRotation queuedCan’t rotate until its values are fixedLast rotation failed, 2 in a row$/,
     );
   });
 

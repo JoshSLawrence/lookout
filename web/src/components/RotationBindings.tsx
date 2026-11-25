@@ -62,7 +62,7 @@ import {
 /** Below this width, the table puts each binding's state and expiry under its name. */
 const COMPACT_WIDTH = 680;
 
-/** Below this width, the State column gets more of it, and the name less. */
+/** Below this width, the name gets what the other columns leave, and wraps. */
 const NARROW_WIDTH = 860;
 
 /** A Callout of one line above the table, with less padding than a paragraph's. */
@@ -501,12 +501,12 @@ function BindingRow({
         marked > 0 && "bg-surface-2 [&>td:first-child]:shadow-[inset_3px_0_0_var(--accent)]",
       )}
     >
-      {/* A width of its own, so a long name is cut rather than widening it. */}
+      {/* A width of its own, or what the rest leaves, so a long name doesn't widen it. */}
       <Cell
         className={cx(
           "align-top",
           layout === "wide" && "w-[42%] max-w-0",
-          layout === "narrow" && "w-[28%] max-w-0",
+          layout === "narrow" && "w-full max-w-0",
         )}
       >
         <Link
@@ -515,8 +515,12 @@ function BindingRow({
           title={name}
           className={cx(
             dataLinkStyles,
-            "font-mono text-[13px]",
-            compact ? "[overflow-wrap:anywhere]" : "block w-fit max-w-full truncate",
+            "font-mono",
+            layout === "narrow" ? "text-xs" : "text-[13px]",
+            layout === "wide" && "block w-fit max-w-full truncate",
+            // Names may differ only at their ends, and there's less room.
+            layout === "narrow" && "line-clamp-3 w-fit [overflow-wrap:anywhere]",
+            compact && "[overflow-wrap:anywhere]",
           )}
         >
           {name}
@@ -532,7 +536,9 @@ function BindingRow({
               {pills}
               <BindingStateLine binding={b} />
             </div>
-            <CurrentExpiry binding={b} compact />
+            <div>
+              <CurrentExpiry binding={b} compact />
+            </div>
           </div>
         )}
       </Cell>
@@ -550,7 +556,13 @@ function BindingRow({
       )}
       {canManage && (
         <Cell actions className={cx("align-top", stickyActions, marked > 0 && "bg-surface-2!")}>
-          <span className="inline-flex items-center gap-1">
+          <span
+            className={cx(
+              "inline-flex gap-1",
+              // One over the other leaves the name more room.
+              layout === "narrow" ? "flex-col items-end" : "items-center",
+            )}
+          >
             <WriteNowDialog {...action} returnFocus={menu} onDone={rotationDone} />
             <DropdownMenu
               align="end"
@@ -689,7 +701,6 @@ function CurrentExpiry({
 }) {
   const current = currentIsGone(b) ? null : b.currentClientSecret;
   if (!current) {
-    if (compact) return <Pill tone="outline">No current client secret</Pill>;
     return (
       <>
         <Pill tone="outline">None</Pill>

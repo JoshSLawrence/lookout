@@ -215,6 +215,14 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     await expect(page.getByRole("row", { name: /Contoso Payroll API/ })).toContainText(
       "Unregistered vault",
     );
+    // Its State column has room for its line, ahead of the others.
+    await page.setViewportSize({ width: 1024, height: 800 });
+    const state = page
+      .getByRole("row", { name: /Contoso Payroll API/ })
+      .getByRole("cell")
+      .last();
+    expect((await state.boundingBox())?.width).toBeGreaterThanOrEqual(248);
+    await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole("button", { name: "Test vault" }).click();
     await expect(page.getByRole("status").getByText("The test passed.")).toBeVisible();
     expect(await axeInBothThemes(page)).toEqual([]);

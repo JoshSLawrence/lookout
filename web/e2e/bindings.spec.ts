@@ -935,7 +935,8 @@ test("a person lands on the Rotation bindings: they're in the first screen, a ro
     await expect(page.getByRole("tab", { name: "Rotation bindings, 12" })).toBeVisible();
     const rows = await rowBoxes(page);
     expect(rows.filter((r) => r.bottom <= 800).length).toBeGreaterThanOrEqual(3);
-    for (const r of rows) expect(r.height).toBeLessThanOrEqual(68);
+    // The seventh's last rotation failed, which takes a second line to say.
+    for (const [n, r] of rows.entries()) expect(r.height).toBeLessThanOrEqual(n === 6 ? 80 : 68);
     const link = page.getByRole("link", { name: /^contoso-payroll-eu-west.*-0-client-secret$/ });
     expect(await link.evaluate((a) => a.scrollWidth > a.clientWidth)).toBe(true);
     await expect(link).toHaveAttribute("title", /-0-client-secret$/);
@@ -945,23 +946,98 @@ test("a person lands on the Rotation bindings: they're in the first screen, a ro
     await expect(page.getByRole("region", { name: /^Rotation bindings of/ })).toHaveCount(0);
   });
 
-  await test.step("at 1024x800 too, with two lines of State at most", async () => {
-    await page.setViewportSize({ width: 1024, height: 800 });
-    for (const state of ["mixed", "many, with long names"]) {
-      shown = bindings[state] ?? [];
+  await test.step("at 1024 and 820, no taller than its name and its State need", async () => {
+    for (const width of [1024, 820]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const state of ["mixed", "many, with long names"]) {
+        shown = bindings[state] ?? [];
+        await page.goto(path);
+        await expect(
+          page.getByRole("tab", { name: `Rotation bindings, ${String(shown.length)}` }),
+        ).toBeVisible();
+        await expect(page.getByText("Vault failing", { exact: true }).first()).toBeVisible();
+        // Not the phone's layout.
+        await expect(page.getByRole("columnheader", { name: "State" })).toBeVisible();
+        const rows = await rowBoxes(page);
+        // A line of name more than at 1280, or two for a very long one.
+        const tallest = state === "mixed" ? 86 : 106;
+        for (const r of rows) expect(r.height).toBeLessThanOrEqual(tallest);
+        // The State column adds nothing to them, but with three Pills.
+        const lines = await page
+          .getByRole("table", { name: /^Rotation bindings of/ })
+          .locator("tbody > tr > td:nth-child(2) > span")
+          .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+        expect(lines.filter((h) => h > 34)).toEqual([]);
+        await expect(page.getByRole("region", { name: /^Rotation bindings of/ })).toHaveCount(0);
+      }
+    }
+  });
+
+  await test.step("names that differ only at their ends are told apart at any width", async () => {
+    const base = bindings.mixed?.[1] ?? {};
+    const envs = ["development", "staging", "production", "production-eu"];
+    // One of them rotating, so the actions take the most room they do.
+    shown = envs.map((env, n) => ({
+      ...base,
+      ...(n === 0 ? {} : { rotation: null, rotationQueued: false }),
+      id: `00000000-0000-4000-8000-00000000010${String(n)}`,
+      keyVaultSecretName: `contoso-payroll-reporting-service-${env}`,
+    }));
+    for (const width of [1280, 1024, 820, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
       await page.goto(path);
-      await expect(
-        page.getByRole("tab", { name: `Rotation bindings, ${String(shown.length)}` }),
-      ).toBeVisible();
-      await expect(page.getByText("Vault failing", { exact: true }).first()).toBeVisible();
-      // Not the phone's layout.
-      await expect(page.getByRole("columnheader", { name: "State" })).toBeVisible();
-      const rows = await rowBoxes(page);
-      // As at 1280, but for three Pills, which take two lines.
-      for (const r of rows) expect(r.height).toBeLessThanOrEqual(92);
-      const tall = rows.filter((r) => r.height > 68).length;
-      expect(tall).toBe(state === "mixed" ? 0 : 1);
+      const links = page.getByRole("link", { name: /^contoso-payroll-reporting-service-/ });
+      await expect(links).toHaveCount(4);
+      await expect(page.getByRole("button", { name: /^Write now to/ })).toBeVisible();
+      // The end of each is drawn inside its link, which hides what's outside.
+      const ends = await links.evaluateAll((as) =>
+        as.map((a) => {
+          const text = a.firstChild as Text;
+          const range = document.createRange();
+          range.setStart(text, text.length - 3);
+          range.setEnd(text, text.length);
+          const end = range.getBoundingClientRect();
+          const box = a.getBoundingClientRect();
+          return end.right <= box.right + 1 && end.bottom <= box.bottom + 1;
+        }),
+      );
+      expect(ends, `at ${String(width)}px`).toEqual([true, true, true, true]);
+    }
+  });
+
+  await test.step("a long unbroken word in an error widens nothing, nor does a Pill at 320", async () => {
+    const host = `${"kvcontosopayrollproduction".repeat(4)}.vault.azure.net`;
+    const [first, ...rest] = bindings.mixed ?? [];
+    shown = [
+      {
+        ...first,
+        consecutiveFailures: 3,
+        lastError: `${host} refused Lookout. Grant it Key Vault Secrets Officer, then try again.`,
+        vaultUri: `https://${host}/`,
+      },
+      ...rest,
+    ];
+    for (const width of [1280, 1024, 820, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(path);
+      const line = page.getByText(/^Last rotation failed, 3 in a row/);
+      await expect(line).toBeVisible();
+      // Two lines of it at most.
+      expect((await line.boundingBox())?.height).toBeLessThanOrEqual(33);
       await expect(page.getByRole("region", { name: /^Rotation bindings of/ })).toHaveCount(0);
+      await expect.poll(() => pageWidth(page)).toBe(width);
+      const over = await page
+        .getByRole("table", { name: /^Rotation bindings of/ })
+        .locator(".rounded-pill")
+        .evaluateAll((pills) =>
+          pills
+            .filter((p) => {
+              const cell = p.closest("td")?.getBoundingClientRect();
+              return cell && p.getBoundingClientRect().right > cell.right;
+            })
+            .map((p) => p.textContent),
+        );
+      expect(over).toEqual([]);
     }
   });
 
