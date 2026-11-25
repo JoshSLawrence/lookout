@@ -4,9 +4,9 @@
 # base images, one for the Compose services'. Major versions are left to a
 # person. A golang or node bump should move mise.toml's version with it.
 #
-# Dependabot can't see the Postgres service image in
-# .github/workflows/ci.yml or charts/lookout/values.yaml: when it bumps
-# compose.yaml's Postgres, move those two to the same tag and digest.
+# Dependabot can't see the Postgres image in charts/lookout/values.yaml: when it
+# bumps compose.yaml's and compose.go-test.yaml's Postgres, move that one to the
+# same tag and digest.
 version: 2
 updates:
   - package-ecosystem: docker
