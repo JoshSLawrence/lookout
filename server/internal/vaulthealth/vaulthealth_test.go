@@ -78,11 +78,11 @@ func TestEveryProblemIsClassified(t *testing.T) {
 		if _, ok := vaultProblems[azure.KeyVaultProblem(p)]; !ok {
 			t.Errorf("the Key Vault problem %s has no class: say whether it may pass on its own", p)
 		}
-		if got, want := OfVault(azure.KeyVaultProblem(p), ""), (Outcome{Problem: p, MayPass: slices.Contains(mayPassVault, p)}); got != want {
+		if got, want := OfVault(azure.KeyVaultProblem(p), ""), classed(p, mayPassVault, ""); got != want {
 			t.Errorf("%s: %+v, want %+v", p, got, want)
 		}
 	}
-	mayPassConnection := []string{"failed", "secret_propagating", "unreachable"}
+	mayPassConnection := []string{"failed", "unreachable"}
 	problems = azureProblems(t, "ConnectionProblem")
 	if len(problems) < 9 {
 		t.Fatalf("found %v", problems)
@@ -91,60 +91,110 @@ func TestEveryProblemIsClassified(t *testing.T) {
 		if _, ok := connectionProblems[azure.ConnectionProblem(p)]; !ok {
 			t.Errorf("the connection problem %s has no class: say whether it may pass on its own", p)
 		}
-		want := Outcome{Problem: p, MayPass: slices.Contains(mayPassConnection, p)}
+		want := classed(p, mayPassConnection, "secret_propagating")
 		if got := OfConnection(azure.ConnectionProblem(p)); got != want {
 			t.Errorf("%s: %+v, want %+v", p, got, want)
 		}
-		// A vault's check keeps only that it was its connection's.
+		// A vault's check keeps only that it was its connection's. One that's
+		// propagating got no token with the previous client secret either.
 		want.Problem = "connection"
+		if want.Class == Passes {
+			want.Class = MayPass
+		}
 		if got := OfVault(azure.KeyVaultConnection, azure.ConnectionProblem(p)); got != want {
 			t.Errorf("a vault whose connection's problem is %s: %+v, want %+v", p, got, want)
 		}
 	}
 	// A vault that refused the token, and what nothing knows.
-	if !OfVault(azure.KeyVaultConnection, "").MayPass || !OfVault("new", "").MayPass || !OfConnection("new").MayPass {
+	if OfVault(azure.KeyVaultConnection, "").Class != MayPass || OfVault("new", "").Class != MayPass || OfConnection("new").Class != MayPass {
 		t.Error("what Lookout can't tell is definite may pass")
 	}
 }
 
+// classed is the outcome that's p, with its class.
+func classed(p string, mayPass []string, passes string) Outcome {
+	switch {
+	case p == passes:
+		return Outcome{Problem: p, Class: Passes}
+	case slices.Contains(mayPass, p):
+		return Outcome{Problem: p, Class: MayPass}
+	}
+	return Outcome{Problem: p, Class: Definite}
+}
+
 func TestNext(t *testing.T) {
 	t.Parallel()
-	at, since := time.Now(), time.Now().Add(-time.Hour)
-	blip, broken := Outcome{Problem: "unreachable", MayPass: true}, Outcome{Problem: "forbidden"}
+	now := time.Now()
+	ago := func(d time.Duration) *time.Time { at := now.Add(-d); return &at }
+	blip, broken := Outcome{Problem: "unreachable", Class: MayPass}, Outcome{Problem: "forbidden"}
+	passing := Outcome{Problem: "secret_propagating", Class: Passes}
 	problem := "failed"
-	never, passed := State{}, State{TestedAt: &at}
-	retrying, failing := State{TestedAt: &at, Problem: &problem}, State{TestedAt: &at, Problem: &problem, Since: &since}
+	// failed is what's known once the first failure was first ago, the last last
+	// ago, and it's been failing since since, if it isn't nil.
+	failed := func(first, last time.Duration, since *time.Time) State {
+		return State{TestedAt: ago(last), Problem: &problem, FirstFailure: ago(first), Since: since}
+	}
+	never, passed := State{}, State{TestedAt: ago(time.Hour)}
+	since := ago(2 * time.Hour)
 	// As an api from before failing_since leaves it: the test passed.
-	leftover := State{TestedAt: &at, Since: &since}
+	leftover := State{TestedAt: ago(time.Hour), FirstFailure: ago(3 * time.Hour), Since: since}
 	for _, tc := range []struct {
-		what       string
-		prev       State
-		o          Outcome
-		overlapped bool
-		failing    bool
-		since      *time.Time
+		what         string
+		prev         State
+		o            Outcome
+		first, since *time.Time
 	}{
-		{"a pass, at first", never, Passed, false, false, nil},
-		{"a pass, again", passed, Passed, false, false, nil},
-		{"a pass, retrying", retrying, Passed, false, false, nil},
-		{"a pass, failing", failing, Passed, false, false, nil},
-		{"a blip, at first", never, blip, false, false, nil},
-		{"a blip, healthy", passed, blip, false, false, nil},
-		{"a blip after a leftover since", leftover, blip, false, false, nil},
-		{"a second blip", retrying, blip, false, true, nil},
-		{"the same blip, met by two checks", retrying, blip, true, false, nil},
-		{"a blip, failing", failing, blip, false, true, &since},
-		{"a blip met by two checks, failing", failing, blip, true, true, &since},
-		{"broken, at first", never, broken, false, true, nil},
-		{"broken, healthy", passed, broken, false, true, nil},
-		{"broken, after a leftover since", leftover, broken, false, true, nil},
-		{"broken, retrying", retrying, broken, false, true, nil},
-		{"broken, while another was checking", retrying, broken, true, true, nil},
-		{"broken, failing for another reason", failing, broken, false, true, &since},
+		{"a pass, at first", never, Passed, nil, nil},
+		{"a pass, again", passed, Passed, nil, nil},
+		{"a pass, retrying", failed(time.Minute, time.Minute, nil), Passed, nil, nil},
+		{"a pass, failing", failed(3*time.Hour, time.Hour, since), Passed, nil, nil},
+		{"a blip, at first", never, blip, &now, nil},
+		{"a blip, healthy", passed, blip, &now, nil},
+		{"a blip after a leftover since", leftover, blip, &now, nil},
+		{"the same blip, seconds later", failed(3*time.Second, 3*time.Second, nil), blip, ago(3 * time.Second), nil},
+		{"the same blip, a third time", failed(9*time.Minute, time.Second, nil), blip, ago(9 * time.Minute), nil},
+		{"just too soon", failed(RetryAfterFailure-time.Microsecond, time.Minute, nil), blip, ago(RetryAfterFailure - time.Microsecond), nil},
+		{"long enough after", failed(RetryAfterFailure, RetryAfterFailure, nil), blip, ago(RetryAfterFailure), &now},
+		{"long enough after the first, if not after the last", failed(RetryAfterFailure, time.Second, nil), blip, ago(RetryAfterFailure), &now},
+		{"a blip, failing", failed(3*time.Hour, time.Hour, since), blip, ago(3 * time.Hour), since},
+		{"broken, at first", never, broken, &now, &now},
+		{"broken, healthy", passed, broken, &now, &now},
+		{"broken, after a leftover since", leftover, broken, &now, &now},
+		{"broken, retrying", failed(time.Minute, time.Minute, nil), broken, ago(time.Minute), &now},
+		{"broken, failing for another reason", failed(3*time.Hour, time.Hour, since), broken, ago(3 * time.Hour), since},
+		{"propagating, healthy", passed, passing, nil, nil},
+		{"propagating, for long", State{TestedAt: ago(time.Hour), Problem: &passing.Problem}, passing, nil, nil},
+		{"propagating, failing for another reason", failed(3*time.Hour, time.Hour, since), passing, nil, nil},
+		{"a blip, after propagating for long", State{TestedAt: ago(time.Hour), Problem: &passing.Problem}, blip, &now, nil},
 	} {
-		if got, s := Next(tc.prev, tc.o, tc.overlapped); got != tc.failing || s != tc.since {
-			t.Errorf("%s: failing %t since %v, want %t since %v", tc.what, got, s, tc.failing, tc.since)
+		got := Next(tc.prev, tc.o, now)
+		if !got.TestedAt.Equal(now) || (got.Problem == nil) != (tc.o.Problem == "") || (got.Problem != nil && *got.Problem != tc.o.Problem) ||
+			!same(got.FirstFailure, tc.first) || !same(got.Since, tc.since) {
+			t.Errorf("%s: %+v, want its first failure at %v, failing since %v", tc.what, got, tc.first, tc.since)
 		}
+	}
+}
+
+func same(a, b *time.Time) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && a.Equal(*b))
+}
+
+func TestNoToken(t *testing.T) {
+	t.Parallel()
+	for p, want := range map[string]bool{
+		"connection": true, "client_secret_unreadable": true, "forbidden": false, "unreachable": false, "not_allowed": false, "": false,
+	} {
+		if NoToken(p) != want {
+			t.Errorf("%q: %t", p, !want)
+		}
+	}
+}
+
+// TestCadence pins how often Lookout checks, as decided (#230).
+func TestCadence(t *testing.T) {
+	t.Parallel()
+	if CheckEvery != 6*time.Hour || RetryAfterFailure != 10*time.Minute || RecheckFailingEvery != time.Hour || ScheduleInterval != time.Minute {
+		t.Error("the intervals aren't 6 hours, 10 minutes, an hour and a minute")
 	}
 }
 
@@ -186,13 +236,13 @@ func TestOfRow(t *testing.T) {
 	t.Parallel()
 	at, client, other := time.Now(), uuid.New(), uuid.New()
 	problem := "forbidden"
-	if got := OfRow(&at, &client, client, &problem, &at); got.Health(at) != Failing {
+	if got := OfRow(&at, &client, client, &problem, &at, &at); got.Health(at) != Failing {
 		t.Errorf("a test of its connection: %+v", got)
 	}
 	for what, got := range map[string]State{
-		"a test of another client ID": OfRow(&at, &other, client, &problem, &at),
-		"no test":                     OfRow(nil, nil, client, nil, nil),
-		"a test of no client ID":      OfRow(&at, nil, client, &problem, &at),
+		"a test of another client ID": OfRow(&at, &other, client, &problem, &at, &at),
+		"no test":                     OfRow(nil, nil, client, nil, nil, nil),
+		"a test of no client ID":      OfRow(&at, nil, client, &problem, &at, &at),
 	} {
 		if got != (State{}) {
 			t.Errorf("%s: %+v", what, got)

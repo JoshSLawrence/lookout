@@ -460,6 +460,12 @@ WITH expired AS (
     SELECT r.entra_tenant_id, r.key_vault_connection_id, r.connection
     FROM connection_self_rotations r
     WHERE r.organization_id = $1 AND r.end_at < $2::timestamptz
+), failing_connections AS (
+    SELECT k.id, k.organization_id, k.display_name, k.tenant_id, k.client_id, k.client_secret_ciphertext, k.client_secret_key_version, k.client_secret_set_at, k.client_secret_unreadable_at, k.client_secret_unreadable_reason, k.version, k.created_by, k.created_at, k.updated_at, k.last_checked_at, k.last_check_problem, k.first_failure_at, k.failing_since
+    FROM key_vault_connections k
+    WHERE k.organization_id = $1 AND k.failing_since IS NOT NULL
+      AND k.client_secret_unreadable_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM expired x WHERE x.key_vault_connection_id = k.id)
 ), problems AS (
     SELECT 'mail'::text AS connection, NULL::uuid AS tenant_id, NULL::uuid AS key_vault_connection_id, ''::text AS name,
         'client_secret_unreadable'::text AS problem, m.client_secret_unreadable_at::timestamptz AS at, ''::text AS subject,
@@ -490,6 +496,7 @@ WITH expired AS (
     LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id AND t.organization_id = r.organization_id
     LEFT JOIN key_vault_connections k ON k.id = r.key_vault_connection_id AND k.organization_id = r.organization_id
     WHERE r.organization_id = $1 AND r.failing_since IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM failing_connections f WHERE f.id = r.key_vault_connection_id)
     UNION ALL
     SELECT r.connection, CASE WHEN r.connection = 'entra' THEN r.entra_tenant_id END, r.key_vault_connection_id,
         coalesce(t.display_name, k.display_name, ''),
@@ -523,10 +530,7 @@ WITH expired AS (
     UNION ALL
     SELECT 'key_vault', NULL, k.id, k.display_name, 'check_failing', k.failing_since, '', NULL, k.last_check_problem,
         (SELECT count(*) FROM registered_vaults v WHERE v.organization_id = k.organization_id AND v.key_vault_connection_id = k.id)
-    FROM key_vault_connections k
-    WHERE k.organization_id = $1 AND k.failing_since IS NOT NULL
-      AND k.client_secret_unreadable_at IS NULL
-      AND NOT EXISTS (SELECT 1 FROM expired x WHERE x.key_vault_connection_id = k.id)
+    FROM failing_connections k
     UNION ALL
     SELECT 'vault', NULL, NULL, v.name, 'check_failing', v.failing_since, '', v.id, v.last_test_problem, 0
     FROM registered_vaults v
@@ -580,7 +584,8 @@ type ListConnectionAttentionRow struct {
 // client secrets; and a Key Vault connection, or a Registered vault, whose
 // health checks are failing (package vaulthealth). One cause is listed once: a
 // connection whose client secret is listed as unreadable or expired has no
-// failing checks besides, and a vault whose checks fail because its connection
+// failing checks besides, one whose checks are failing has no failing
+// self-rotation besides, and a vault whose checks fail because its connection
 // gets no token isn't listed while that connection is, for a problem that
 // explains it. The admin's Organization digest lists them
 // with until its next one; the Overview's connection callout, with until

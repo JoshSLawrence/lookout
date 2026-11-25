@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -205,6 +206,10 @@ func TestWorkerChecksVaults(t *testing.T) {
 	done := map[string]bool{}
 	await(t, events, "the checks", func(ev *river.Event) bool {
 		done[ev.Job.Kind] = true
+		// What the scheduler queues is checked only if it's still due.
+		if ev.Job.Queue == vaulthealth.Queue && !strings.Contains(string(ev.Job.EncodedArgs), `"ifDue": true`) {
+			t.Errorf("the scheduler queued %s with %s", ev.Job.Kind, ev.Job.EncodedArgs)
+		}
 		return done[vaulthealth.CheckVaultArgs{}.Kind()] && done[vaulthealth.CheckConnectionArgs{}.Kind()]
 	})
 	var healthy int

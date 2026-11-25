@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
@@ -202,34 +203,38 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, q *dbq.Queries, read db
 	if !bytes.Equal(cur.ClientSecretCiphertext, read.ClientSecretCiphertext) || (overlapped && scheduled) {
 		return time.Time{}, errSuperseded
 	}
-	prev := vaulthealth.State{TestedAt: cur.LastCheckedAt, Problem: cur.LastCheckProblem, Since: cur.FailingSince}
-	failing, since := vaulthealth.Next(prev, o, overlapped)
-	at, err := q.RecordKeyVaultConnectionCheck(ctx, dbq.RecordKeyVaultConnectionCheckParams{
-		OrganizationID: read.OrganizationID, ID: read.ID, Problem: o.Stored(), Failing: failing, Since: since,
-	})
+	at, err := q.GetClock(ctx)
 	if err != nil {
+		return time.Time{}, fmt.Errorf("read the clock: %w", err)
+	}
+	prev := vaulthealth.State{TestedAt: cur.LastCheckedAt, Problem: cur.LastCheckProblem, FirstFailure: cur.FirstFailureAt, Since: cur.FailingSince}
+	next := vaulthealth.Next(prev, o, at)
+	if err := q.RecordKeyVaultConnectionCheck(ctx, dbq.RecordKeyVaultConnectionCheckParams{
+		OrganizationID: read.OrganizationID, ID: read.ID, CheckedAt: at,
+		Problem: next.Problem, FirstFailureAt: next.FirstFailure, FailingSince: next.Since,
+	}); err != nil {
 		return time.Time{}, fmt.Errorf("store the check: %w", err)
 	}
 	if o == vaulthealth.Passed {
-		if err := s.lift(ctx, tx, q, read.OrganizationID, read.ID); err != nil {
+		if err := Lift(ctx, s.jobs, tx, q, read.OrganizationID, read.ID); err != nil {
 			return time.Time{}, err
 		}
 	}
-	return *at, nil
+	return at, nil
 }
 
-// lift asks for a check of each Registered vault that's failing for want of a
-// token from the connection, which has just got one: otherwise they'd show as
-// failing for up to an hour more.
-func (s *Service) lift(ctx context.Context, tx pgx.Tx, q *dbq.Queries, org, id uuid.UUID) error {
-	if s.jobs == nil {
+// Lift asks, with jobs, for a check of each Registered vault that's failing for
+// want of a token from a Key Vault connection, which has just got one: otherwise
+// they'd show as failing for up to an hour more. With no client, it does nothing.
+func Lift(ctx context.Context, jobs *river.Client[pgx.Tx], tx pgx.Tx, q *dbq.Queries, org, id uuid.UUID) error {
+	if jobs == nil {
 		return nil
 	}
 	vaults, err := q.ListVaultsFailingForConnection(ctx, dbq.ListVaultsFailingForConnectionParams{OrganizationID: org, KeyVaultConnectionID: id})
 	if err != nil {
 		return fmt.Errorf("list the Registered vaults failing for want of a token: %w", err)
 	}
-	return vaulthealth.QueueVaults(ctx, s.jobs, tx, vaults...)
+	return vaulthealth.QueueVaults(ctx, jobs, tx, vaults...)
 }
 
 func sameTime(a, b *time.Time) bool {

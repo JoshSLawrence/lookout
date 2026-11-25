@@ -519,7 +519,7 @@ func (r *Rotator) vaultEvidence(ctx context.Context, log *slog.Logger, row dbq.L
 		return
 	}
 	if err == nil {
-		state := vaulthealth.OfRow(v.LastTestedAt, v.LastTestedClientID, v.ClientID, v.LastTestProblem, v.FailingSince)
+		state := vaulthealth.OfRow(v.LastTestedAt, v.LastTestedClientID, v.ClientID, v.LastTestProblem, v.FirstFailureAt, v.FailingSince)
 		if !state.Health(r.Now()).Disagrees(works) {
 			return
 		}

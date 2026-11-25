@@ -160,6 +160,7 @@ UPDATE registered_vaults SET
     last_tested_at = CASE WHEN @connection_changed::boolean THEN clock_timestamp() ELSE last_tested_at END,
     last_tested_client_id = CASE WHEN @connection_changed::boolean THEN sqlc.narg(tested_client_id)::uuid ELSE last_tested_client_id END,
     last_test_problem = CASE WHEN @connection_changed::boolean THEN NULL ELSE last_test_problem END,
+    first_failure_at = CASE WHEN @connection_changed::boolean THEN NULL ELSE first_failure_at END,
     failing_since = CASE WHEN @connection_changed::boolean THEN NULL ELSE failing_since END,
     entra_tenant_id = sqlc.narg(entra_tenant_id)::uuid,
     key_vault_connection_id = sqlc.narg(key_vault_connection_id)::uuid,
@@ -191,7 +192,7 @@ DELETE FROM registered_vaults WHERE organization_id = @organization_id AND id = 
 -- connection, if that's what it is, was last checked.
 SELECT v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
-    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.failing_since,
+    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since,
     k.last_checked_at AS connection_checked_at
 FROM registered_vaults v
 LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
@@ -207,7 +208,7 @@ SELECT organization_id FROM registered_vaults WHERE id = @id;
 -- the one before it.
 SELECT v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
-    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.failing_since,
+    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since,
     k.last_checked_at AS connection_checked_at
 FROM registered_vaults v
 LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
@@ -215,22 +216,25 @@ LEFT JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_
 WHERE v.organization_id = @organization_id AND v.id = @id
 FOR NO KEY UPDATE OF v;
 
--- name: RecordRegisteredVaultTest :one
--- Stores a test of a vault with its connection, when that had client_id. With
--- failing, the vault is failing since since, or, if that's NULL, since now.
--- The caller has locked the vault (GetRegisteredVaultHealthForUpdate).
-UPDATE registered_vaults v SET
-    last_tested_at = c.at, last_tested_client_id = @client_id::uuid, last_test_problem = sqlc.narg(problem)::text,
-    failing_since = CASE WHEN @failing::boolean THEN coalesce(sqlc.narg(since)::timestamptz, c.at) END
-FROM (SELECT clock_timestamp() AS at) c
-WHERE v.organization_id = @organization_id AND v.id = @id
-RETURNING v.last_tested_at;
+-- name: GetClock :one
+-- Now, by the database's clock, which every process that records a test shares.
+SELECT clock_timestamp()::timestamptz AS now;
+
+-- name: RecordRegisteredVaultTest :exec
+-- Stores a test of a vault with its connection, when that had client_id. The
+-- caller has locked the vault (GetRegisteredVaultHealthForUpdate), and then read
+-- tested_at (GetClock).
+UPDATE registered_vaults SET
+    last_tested_at = @tested_at::timestamptz, last_tested_client_id = @client_id::uuid, last_test_problem = sqlc.narg(problem)::text,
+    first_failure_at = sqlc.narg(first_failure_at)::timestamptz, failing_since = sqlc.narg(failing_since)::timestamptz
+WHERE organization_id = @organization_id AND id = @id;
 
 -- name: ListRegisteredVaultsDueCheck :many
 -- The Registered vaults, of every Organization, that are due a check at now,
 -- or only the one with this id: those never tested with the client ID their
--- connection has now, and those whose last test is older than its outcome
--- allows. Longest ago first.
+-- connection has now, those whose last test is older than its outcome allows,
+-- and those not tested since the first failure was old enough for another to
+-- count, however often they were before. Longest ago first.
 SELECT v.id
 FROM registered_vaults v
 LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
@@ -241,7 +245,10 @@ WHERE (sqlc.narg(id)::uuid IS NULL OR v.id = sqlc.narg(id)::uuid)
     OR v.last_tested_at <= sqlc.arg(now)::timestamptz - make_interval(secs => CASE
         WHEN v.last_test_problem IS NULL THEN sqlc.arg(check_every_secs)::double precision
         WHEN v.failing_since IS NULL THEN sqlc.arg(retry_secs)::double precision
-        ELSE sqlc.arg(recheck_failing_secs)::double precision END))
+        ELSE sqlc.arg(recheck_failing_secs)::double precision END)
+    OR (v.last_test_problem IS NOT NULL AND v.failing_since IS NULL
+        AND v.first_failure_at <= sqlc.arg(now)::timestamptz - make_interval(secs => sqlc.arg(retry_secs)::double precision)
+        AND v.last_tested_at < v.first_failure_at + make_interval(secs => sqlc.arg(retry_secs)::double precision)))
 ORDER BY v.last_tested_at NULLS FIRST, v.id
 LIMIT sqlc.arg(max_rows);
 

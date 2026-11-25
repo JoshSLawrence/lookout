@@ -347,7 +347,7 @@ func connections(ctx context.Context, q *dbq.Queries, m tenancy.Membership, id *
 			ClientSecretSetAt: r.ClientSecretSetAt, ClientSecretKeyVersion: r.ClientSecretKeyVersion,
 			ClientSecretUnreadableAt: r.ClientSecretUnreadableAt, ClientSecretUnreadableReason: r.ClientSecretUnreadableReason,
 			Version: r.Version, CreatedAt: r.CreatedAt, Uses: vaults.keyVault[r.ID],
-			State: vaulthealth.State{TestedAt: r.LastCheckedAt, Problem: r.LastCheckProblem, Since: r.FailingSince},
+			State: vaulthealth.State{TestedAt: r.LastCheckedAt, Problem: r.LastCheckProblem, FirstFailure: r.FirstFailureAt, Since: r.FailingSince},
 		}
 		out[i].Uses.Setting, out[i].Uses.UnregisteredBindings = r.Setting, r.UnregisteredBindings
 	}
@@ -649,7 +649,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 			}); err != nil {
 				return err
 			}
-			if err := s.lift(ctx, tx, q, m.OrgID, id); err != nil {
+			if err := Lift(ctx, s.jobs, tx, q, m.OrgID, id); err != nil {
 				return err
 			}
 		}

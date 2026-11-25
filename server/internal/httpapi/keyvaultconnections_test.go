@@ -518,7 +518,7 @@ func TestKeyVaultConnectionTest(t *testing.T) {
 		now = now.Add(kvconn.TestInterval)
 		// Whatever it finds, it stores that, and nothing else.
 		forget := func() {
-			h.exec(`UPDATE key_vault_connections SET last_checked_at = NULL, last_check_problem = NULL, failing_since = NULL WHERE id = $1`, c.Id)
+			h.exec(`UPDATE key_vault_connections SET last_checked_at = NULL, last_check_problem = NULL, first_failure_at = NULL, failing_since = NULL WHERE id = $1`, c.Id)
 		}
 		forget()
 		state := h.orgState(t, o.orgID)

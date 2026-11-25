@@ -187,7 +187,7 @@ type Vault struct {
 // State is what the vault's last check found, of its connection with the client
 // ID it has now.
 func (v Vault) State() vaulthealth.State {
-	return vaulthealth.OfRow(v.LastTestedAt, v.LastTestedClientID, v.Connection.ClientID, v.LastTestProblem, v.FailingSince)
+	return vaulthealth.OfRow(v.LastTestedAt, v.LastTestedClientID, v.Connection.ClientID, v.LastTestProblem, v.FirstFailureAt, v.FailingSince)
 }
 
 // LastTest is the vault's last test, or nil if there wasn't one of its

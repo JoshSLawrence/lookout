@@ -97,7 +97,7 @@ func (q *Queries) DeleteKeyVaultConnection(ctx context.Context, arg DeleteKeyVau
 }
 
 const getKeyVaultConnection = `-- name: GetKeyVaultConnection :one
-SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, failing_since FROM key_vault_connections WHERE organization_id = $1 AND id = $2
+SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, first_failure_at, failing_since FROM key_vault_connections WHERE organization_id = $1 AND id = $2
 `
 
 type GetKeyVaultConnectionParams struct {
@@ -125,13 +125,14 @@ func (q *Queries) GetKeyVaultConnection(ctx context.Context, arg GetKeyVaultConn
 		&i.UpdatedAt,
 		&i.LastCheckedAt,
 		&i.LastCheckProblem,
+		&i.FirstFailureAt,
 		&i.FailingSince,
 	)
 	return i, err
 }
 
 const getKeyVaultConnectionForUpdate = `-- name: GetKeyVaultConnectionForUpdate :one
-SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, failing_since FROM key_vault_connections WHERE organization_id = $1 AND id = $2 FOR NO KEY UPDATE
+SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, first_failure_at, failing_since FROM key_vault_connections WHERE organization_id = $1 AND id = $2 FOR NO KEY UPDATE
 `
 
 type GetKeyVaultConnectionForUpdateParams struct {
@@ -161,6 +162,7 @@ func (q *Queries) GetKeyVaultConnectionForUpdate(ctx context.Context, arg GetKey
 		&i.UpdatedAt,
 		&i.LastCheckedAt,
 		&i.LastCheckProblem,
+		&i.FirstFailureAt,
 		&i.FailingSince,
 	)
 	return i, err
@@ -440,7 +442,7 @@ const listKeyVaultConnections = `-- name: ListKeyVaultConnections :many
 
 SELECT k.id, k.display_name, k.tenant_id, k.client_id, k.client_secret_key_version, k.client_secret_set_at,
     k.client_secret_unreadable_at, k.client_secret_unreadable_reason, k.version, k.created_at,
-    k.last_checked_at, k.last_check_problem, k.failing_since,
+    k.last_checked_at, k.last_check_problem, k.first_failure_at, k.failing_since,
     t.display_name AS entra_tenant_name,
     coalesce(o.unregistered_vault_key_vault_connection_id = k.id, false)::boolean AS setting,
     (SELECT count(*) FROM rotation_bindings b
@@ -471,6 +473,7 @@ type ListKeyVaultConnectionsRow struct {
 	CreatedAt                    time.Time
 	LastCheckedAt                *time.Time
 	LastCheckProblem             *string
+	FirstFailureAt               *time.Time
 	FailingSince                 *time.Time
 	EntraTenantName              *string
 	Setting                      bool
@@ -509,6 +512,7 @@ func (q *Queries) ListKeyVaultConnections(ctx context.Context, arg ListKeyVaultC
 			&i.CreatedAt,
 			&i.LastCheckedAt,
 			&i.LastCheckProblem,
+			&i.FirstFailureAt,
 			&i.FailingSince,
 			&i.EntraTenantName,
 			&i.Setting,
@@ -533,7 +537,10 @@ WHERE ($1::uuid IS NULL OR k.id = $1::uuid)
     OR k.last_checked_at <= $2::timestamptz - make_interval(secs => CASE
         WHEN k.last_check_problem IS NULL THEN $3::double precision
         WHEN k.failing_since IS NULL THEN $4::double precision
-        ELSE $5::double precision END))
+        ELSE $5::double precision END)
+    OR (k.last_check_problem IS NOT NULL AND k.failing_since IS NULL
+        AND k.first_failure_at <= $2::timestamptz - make_interval(secs => $4::double precision)
+        AND k.last_checked_at < k.first_failure_at + make_interval(secs => $4::double precision)))
 ORDER BY k.last_checked_at NULLS FIRST, k.id
 LIMIT $6
 `
@@ -717,37 +724,35 @@ func (q *Queries) MarkKeyVaultConnectionUnreadable(ctx context.Context, arg Mark
 	return result.RowsAffected(), nil
 }
 
-const recordKeyVaultConnectionCheck = `-- name: RecordKeyVaultConnectionCheck :one
-UPDATE key_vault_connections k SET
-    last_checked_at = c.at, last_check_problem = $1::text,
-    failing_since = CASE WHEN $2::boolean THEN coalesce($3::timestamptz, c.at) END
-FROM (SELECT clock_timestamp() AS at) c
-WHERE k.organization_id = $4 AND k.id = $5
-RETURNING k.last_checked_at
+const recordKeyVaultConnectionCheck = `-- name: RecordKeyVaultConnectionCheck :exec
+UPDATE key_vault_connections SET
+    last_checked_at = $1::timestamptz, last_check_problem = $2::text,
+    first_failure_at = $3::timestamptz, failing_since = $4::timestamptz
+WHERE organization_id = $5 AND id = $6
 `
 
 type RecordKeyVaultConnectionCheckParams struct {
+	CheckedAt      time.Time
 	Problem        *string
-	Failing        bool
-	Since          *time.Time
+	FirstFailureAt *time.Time
+	FailingSince   *time.Time
 	OrganizationID uuid.UUID
 	ID             uuid.UUID
 }
 
-// Stores a check of a Key Vault connection. With failing, it's failing since
-// since, or, if that's NULL, since now. It changes no version: a change made
-// meanwhile isn't stale. The caller has locked the connection.
-func (q *Queries) RecordKeyVaultConnectionCheck(ctx context.Context, arg RecordKeyVaultConnectionCheckParams) (*time.Time, error) {
-	row := q.db.QueryRow(ctx, recordKeyVaultConnectionCheck,
+// Stores a check of a Key Vault connection. It changes no version: a change made
+// meanwhile isn't stale. The caller has locked the connection, and then read
+// checked_at (GetClock).
+func (q *Queries) RecordKeyVaultConnectionCheck(ctx context.Context, arg RecordKeyVaultConnectionCheckParams) error {
+	_, err := q.db.Exec(ctx, recordKeyVaultConnectionCheck,
+		arg.CheckedAt,
 		arg.Problem,
-		arg.Failing,
-		arg.Since,
+		arg.FirstFailureAt,
+		arg.FailingSince,
 		arg.OrganizationID,
 		arg.ID,
 	)
-	var last_checked_at *time.Time
-	err := row.Scan(&last_checked_at)
-	return last_checked_at, err
+	return err
 }
 
 const resealKeyVaultConnectionSecret = `-- name: ResealKeyVaultConnectionSecret :execrows
@@ -796,6 +801,7 @@ UPDATE key_vault_connections SET
     client_secret_unreadable_reason = CASE WHEN $3::bytea IS NULL THEN client_secret_unreadable_reason END,
     last_checked_at = CASE WHEN $3::bytea IS NULL THEN last_checked_at ELSE clock_timestamp() END,
     last_check_problem = CASE WHEN $3::bytea IS NULL THEN last_check_problem END,
+    first_failure_at = CASE WHEN $3::bytea IS NULL THEN first_failure_at END,
     failing_since = CASE WHEN $3::bytea IS NULL THEN failing_since END,
     updated_at = now()
 WHERE organization_id = $4 AND id = $5

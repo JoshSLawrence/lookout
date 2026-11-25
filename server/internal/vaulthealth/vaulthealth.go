@@ -7,8 +7,9 @@
 // and record them by these rules. Nothing here calls Azure or the database.
 //
 // A problem that a person has to fix makes what was checked failing at once. One
-// that may pass, such as a lost answer, makes it failing only when the check
-// before it failed too. A pass clears everything.
+// that may pass, such as a lost answer, makes it failing only once it's found
+// again RetryAfterFailure after the first failure, however many checks met it
+// meanwhile. A pass clears everything.
 package vaulthealth
 
 import (
@@ -23,7 +24,8 @@ import (
 const (
 	// CheckEvery is how long after a check that passed the next one is due.
 	CheckEvery = 6 * time.Hour
-	// RetryAfterFailure is how long after a first failure that may pass.
+	// RetryAfterFailure is how long after a first failure that may pass, and so
+	// how long after it another makes what was checked failing.
 	RetryAfterFailure = 10 * time.Minute
 	// RecheckFailingEvery is how long while failing, so that recovery shows
 	// within the hour.
@@ -55,11 +57,11 @@ type Health string
 const (
 	// Healthy means the last check passed, less than StaleAfter ago.
 	Healthy Health = "healthy"
-	// Failing means a check found a problem a person has to fix, or two in a
-	// row one that may pass.
+	// Failing means a check found a problem a person has to fix, or one that
+	// may pass that hasn't.
 	Failing Health = "failing"
-	// Retrying means the last check found, for the first time, a problem that
-	// may pass.
+	// Retrying means the last check found a problem that may pass, and it's too
+	// soon to say that it hasn't.
 	Retrying Health = "retrying"
 	// NotTested means it was never checked as the connection is now.
 	NotTested Health = "not_tested"
@@ -73,18 +75,20 @@ type State struct {
 	TestedAt *time.Time
 	// Problem is nil if it passed.
 	Problem *string
-	// Since is since when it's failing. It means nothing without Problem.
-	Since *time.Time
+	// FirstFailure is when the first of the checks that have failed in a row
+	// did, but for those that found a problem that Passes, and Since since when that has counted as failing. They mean nothing
+	// without Problem.
+	FirstFailure, Since *time.Time
 }
 
 // OfRow is what a Registered vault's row says of its last check, of its
 // connection with the client ID tested, now that it has clientID: nothing, if
 // they differ.
-func OfRow(testedAt *time.Time, tested *uuid.UUID, clientID uuid.UUID, problem *string, since *time.Time) State {
+func OfRow(testedAt *time.Time, tested *uuid.UUID, clientID uuid.UUID, problem *string, firstFailure, since *time.Time) State {
 	if testedAt == nil || tested == nil || *tested != clientID {
 		return State{}
 	}
-	return State{TestedAt: testedAt, Problem: problem, Since: since}
+	return State{TestedAt: testedAt, Problem: problem, FirstFailure: firstFailure, Since: since}
 }
 
 // FailingSince is since when it's failing, or nil if it isn't.
@@ -110,94 +114,103 @@ func (s State) Health(now time.Time) Health {
 	return Healthy
 }
 
+// Class is what becomes of a problem by itself.
+type Class int
+
+// The classes of problem.
+const (
+	// Definite problems stay until a person fixes them.
+	Definite Class = iota
+	// MayPass problems may pass on their own.
+	MayPass
+	// Passes problems do, or become Definite ones, and stop nothing meanwhile,
+	// so they never make anything failing.
+	Passes
+)
+
 // Outcome is what one check found.
 type Outcome struct {
 	// Problem is "" if it passed.
 	Problem string
-	// MayPass means the problem may pass on its own.
-	MayPass bool
+	Class   Class
 }
 
 // Passed is the outcome of a check that found nothing wrong.
 var Passed = Outcome{}
 
-// Stored is the problem as it's stored: nil if there's none.
-func (o Outcome) Stored() *string {
+// Next is what's known once o is recorded at at, after prev.
+func Next(prev State, o Outcome, at time.Time) State {
+	next := State{TestedAt: &at}
 	if o.Problem == "" {
-		return nil
+		return next
 	}
-	return &o.Problem
+	next.Problem = &o.Problem
+	if o.Class == Passes {
+		// Not the first of two, either.
+		return next
+	}
+	next.FirstFailure, next.Since = &at, prev.FailingSince()
+	if prev.Problem != nil && prev.FirstFailure != nil {
+		next.FirstFailure = prev.FirstFailure
+	}
+	if next.Since == nil && (o.Class == Definite || !at.Before(next.FirstFailure.Add(RetryAfterFailure))) {
+		next.Since = &at
+	}
+	return next
 }
-
-// Next is whether what prev says is failing once o is recorded, and since when,
-// or nil for since now. overlapped means that another check was recorded while
-// this one was made: both may have met the same blip, so they don't count as two
-// failures in a row.
-func Next(prev State, o Outcome, overlapped bool) (failing bool, since *time.Time) {
-	if o.Problem == "" {
-		return false, nil
-	}
-	if since := prev.FailingSince(); since != nil {
-		return true, since
-	}
-	return !o.MayPass || (prev.Problem != nil && !overlapped), nil
-}
-
-// class is whether a problem may pass on its own.
-type class bool
-
-const (
-	definite class = false
-	mayPass  class = true
-)
 
 // vaultProblems is every problem a check of a vault can find but
 // azure.KeyVaultConnection, which is as its connection's.
-var vaultProblems = map[azure.KeyVaultProblem]class{
-	azure.KeyVaultForbidden:       definite,
-	azure.KeyVaultFirewall:        definite,
-	azure.KeyVaultWrongTenant:     definite,
-	ProblemNotAllowed:             definite,
-	ProblemClientSecretUnreadable: definite,
+var vaultProblems = map[azure.KeyVaultProblem]Class{
+	azure.KeyVaultForbidden:       Definite,
+	azure.KeyVaultFirewall:        Definite,
+	azure.KeyVaultWrongTenant:     Definite,
+	ProblemNotAllowed:             Definite,
+	ProblemClientSecretUnreadable: Definite,
 	// A deleted vault, whose name no longer resolves, is unreachable too.
-	azure.KeyVaultUnreachable:     mayPass,
-	azure.KeyVaultDeletedSecret:   mayPass,
-	azure.KeyVaultTooManyVersions: mayPass,
-	azure.KeyVaultFailed:          mayPass,
+	azure.KeyVaultUnreachable:     MayPass,
+	azure.KeyVaultDeletedSecret:   MayPass,
+	azure.KeyVaultTooManyVersions: MayPass,
+	azure.KeyVaultFailed:          MayPass,
 }
 
 // connectionProblems is every problem a connection can have.
-var connectionProblems = map[azure.ConnectionProblem]class{
-	azure.ProblemInvalidSecret:          definite,
-	azure.ProblemSecretExpired:          definite,
-	azure.ProblemTenantNotFound:         definite,
-	azure.ProblemAppNotFound:            definite,
-	azure.ProblemConsentMissing:         definite,
-	azure.ProblemClientSecretUnreadable: definite,
-	// Once it's an hour since the self-rotation, it's ProblemInvalidSecret.
-	azure.ProblemSecretPropagating: mayPass,
-	azure.ProblemUnreachable:       mayPass,
-	azure.ProblemFailed:            mayPass,
+var connectionProblems = map[azure.ConnectionProblem]Class{
+	azure.ProblemInvalidSecret:          Definite,
+	azure.ProblemSecretExpired:          Definite,
+	azure.ProblemTenantNotFound:         Definite,
+	azure.ProblemAppNotFound:            Definite,
+	azure.ProblemConsentMissing:         Definite,
+	azure.ProblemClientSecretUnreadable: Definite,
+	// A check of a connection asks with its current client secret alone, so this
+	// says nothing of its vaults, which Lookout reaches with the previous one
+	// meanwhile. An hour after the self-rotation, it's ProblemInvalidSecret.
+	azure.ProblemSecretPropagating: Passes,
+	azure.ProblemUnreachable:       MayPass,
+	azure.ProblemFailed:            MayPass,
 }
 
 // OfVault is the outcome of a check of a vault that found p, with, for
 // azure.KeyVaultConnection, what's wrong with its connection, or "" if it got a
 // token that the vault didn't accept.
 func OfVault(p azure.KeyVaultProblem, connection azure.ConnectionProblem) Outcome {
-	o := Outcome{Problem: string(p), MayPass: true}
-	if p == azure.KeyVaultConnection {
-		o.MayPass = OfConnection(connection).MayPass
-	} else if c, ok := vaultProblems[p]; ok {
-		o.MayPass = bool(c)
+	o := Outcome{Problem: string(p), Class: MayPass}
+	switch c, ok := vaultProblems[p]; {
+	case ok:
+		o.Class = c
+	case p == azure.KeyVaultConnection && OfConnection(connection).Class == Definite:
+		// Propagating, it got no token with the previous client secret
+		// either, which may pass.
+		o.Class = Definite
 	}
 	return o
 }
 
 // OfConnection is the outcome of a check of a Key Vault connection that found p.
 func OfConnection(p azure.ConnectionProblem) Outcome {
-	o := Outcome{Problem: string(p), MayPass: true}
+	o := Outcome{Problem: string(p), Class: MayPass}
 	if c, ok := connectionProblems[p]; ok {
-		o.MayPass = bool(c)
+		o.Class = c
 	}
 	return o
 }

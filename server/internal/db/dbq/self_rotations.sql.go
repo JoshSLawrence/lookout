@@ -1372,7 +1372,8 @@ func (q *Queries) SwitchEntraConnectionSecret(ctx context.Context, arg SwitchEnt
 const switchKeyVaultConnectionSecret = `-- name: SwitchKeyVaultConnectionSecret :execrows
 UPDATE key_vault_connections
 SET client_secret_key_version = $1, client_secret_ciphertext = $2,
-    client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL
+    client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL,
+    last_checked_at = clock_timestamp(), last_check_problem = NULL, first_failure_at = NULL, failing_since = NULL
 WHERE organization_id = $3 AND id = $4 AND client_secret_set_at = $5
 `
 
@@ -1390,7 +1391,8 @@ type SwitchKeyVaultConnectionSecretParams struct {
 // connection is the same identity, so a change made meanwhile isn't stale. It
 // changes nothing if an Organization admin has saved a client secret since
 // saved_at, when the one the rotation started from was saved, even through an
-// api that doesn't know self-rotation.
+// api that doesn't know self-rotation. The rotation has got a token with it, so
+// it's checked.
 func (q *Queries) SwitchKeyVaultConnectionSecret(ctx context.Context, arg SwitchKeyVaultConnectionSecretParams) (int64, error) {
 	result, err := q.db.Exec(ctx, switchKeyVaultConnectionSecret,
 		arg.KeyVersion,

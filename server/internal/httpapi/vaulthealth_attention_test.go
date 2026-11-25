@@ -34,8 +34,8 @@ func newAttentionScene(t *testing.T) *attentionScene {
 // self-rotations' own problems away.
 func (a *attentionScene) reset() {
 	a.h.t.Helper()
-	a.h.exec(`UPDATE registered_vaults SET last_tested_at = now(), last_test_problem = NULL, failing_since = NULL`)
-	a.h.exec(`UPDATE key_vault_connections SET last_checked_at = now(), last_check_problem = NULL, failing_since = NULL,
+	a.h.exec(`UPDATE registered_vaults SET last_tested_at = now(), last_test_problem = NULL, first_failure_at = NULL, failing_since = NULL`)
+	a.h.exec(`UPDATE key_vault_connections SET last_checked_at = now(), last_check_problem = NULL, first_failure_at = NULL, failing_since = NULL,
 		client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL`)
 	a.h.exec(`UPDATE entra_tenants SET last_sync_error = NULL, last_sync_error_at = NULL, client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL`)
 	a.h.exec(`DELETE FROM connection_self_rotations`)
@@ -97,6 +97,10 @@ func TestVaultHealthNeedsAttention(t *testing.T) {
 			return !strings.Contains(s, "Registered vault") && !strings.Contains(s, "connection)")
 		})
 	}
+	failRotation := func() {
+		h.exec(`INSERT INTO connection_self_rotations (organization_id, connection, key_vault_connection_id, failing_since) VALUES ($1, 'key_vault', $2, $3)`,
+			a.orgID, a.writer.Id, a.sum.now.Add(-time.Hour))
+	}
 	expire := `INSERT INTO connection_self_rotations (organization_id, connection, key_vault_connection_id, end_at) VALUES (@org, 'key_vault', @writer, @past)`
 	for _, tc := range []struct {
 		what string
@@ -150,6 +154,23 @@ func TestVaultHealthNeedsAttention(t *testing.T) {
 			a.failVault(a.first.Id, "client_secret_unreadable", 2*time.Hour)
 			h.exec(`UPDATE key_vault_connections SET client_secret_unreadable_at = $2, client_secret_unreadable_reason = 'x' WHERE id = $1`, a.writer.Id, a.sum.now.Add(-time.Minute))
 		}, []string{"Client secret unreadable: Vault writer (Key Vault connection)"}},
+		{"one whose client secret is unreadable, before its own check finds it", func() {
+			a.failVault(a.first.Id, "client_secret_unreadable", 2*time.Hour)
+			h.exec(`UPDATE key_vault_connections SET client_secret_unreadable_at = $2, client_secret_unreadable_reason = 'x' WHERE id = $1`, a.writer.Id, a.sum.now.Add(-time.Minute))
+		}, []string{"Client secret unreadable: Vault writer (Key Vault connection)"}},
+		{"a connection whose self-rotation is failing", func() { failRotation() }, []string{"Self-rotation failing: Vault writer (Key Vault connection)"}},
+		{"and its checks too", func() {
+			a.failWriter("invalid_secret", time.Hour)
+			failRotation()
+		}, []string{writer}},
+		{"another connection's checks", func() {
+			a.failWriter("invalid_secret", time.Hour)
+			h.exec(`INSERT INTO connection_self_rotations (organization_id, connection, entra_tenant_id, failing_since) VALUES ($1, 'entra', $2, $3)`, a.orgID, a.contoso, a.sum.now.Add(-2*time.Hour))
+		}, []string{"Self-rotation failing: Contoso (Entra connection)", writer}},
+		{"an Entra connection that could not sync, and can again", func() {
+			a.failVault(a.vault.Id, "connection", 2*time.Hour)
+			h.exec(`UPDATE entra_tenants SET last_sync_error = 'x', last_sync_error_at = $2, last_sync_succeeded_at = $2::timestamptz + interval '1 minute' WHERE tenant_id = $1`, a.contoso, a.sum.now.Add(-time.Hour))
+		}, []string{"Checks failing (no token): Payments production (Registered vault)"}},
 		{"an Entra connection that can't sync", func() {
 			a.failVault(a.vault.Id, "connection", 2*time.Hour)
 			h.exec(`UPDATE entra_tenants SET last_sync_error = 'x', last_sync_error_at = $2, last_sync_succeeded_at = $2::timestamptz - interval '1 day' WHERE tenant_id = $1`, a.contoso, a.sum.now.Add(-time.Minute))

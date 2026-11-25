@@ -335,6 +335,7 @@ type KeyVaultConnection struct {
 	UpdatedAt                    time.Time
 	LastCheckedAt                *time.Time
 	LastCheckProblem             *string
+	FirstFailureAt               *time.Time
 	FailingSince                 *time.Time
 }
 
@@ -542,6 +543,7 @@ type RegisteredVault struct {
 	LastTestedClientID   *uuid.UUID
 	LastTestProblem      *string
 	KeyVaultConnectionID *uuid.UUID
+	FirstFailureAt       *time.Time
 	FailingSince         *time.Time
 }
 

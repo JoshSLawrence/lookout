@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -14,8 +15,11 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
 )
 
@@ -57,8 +61,10 @@ func (sc *healthScene) register(name, uri string) api.RegisteredVault {
 // age makes what Lookout knows of the vault or connection this much older.
 func (sc *healthScene) age(id uuid.UUID, by time.Duration) {
 	sc.h.t.Helper()
-	sc.h.exec(`UPDATE registered_vaults SET last_tested_at = last_tested_at - $2::interval, failing_since = failing_since - $2::interval WHERE id = $1`, id, by)
-	sc.h.exec(`UPDATE key_vault_connections SET last_checked_at = last_checked_at - $2::interval, failing_since = failing_since - $2::interval WHERE id = $1`, id, by)
+	sc.h.exec(`UPDATE registered_vaults SET last_tested_at = last_tested_at - $2::interval,
+		first_failure_at = first_failure_at - $2::interval, failing_since = failing_since - $2::interval WHERE id = $1`, id, by)
+	sc.h.exec(`UPDATE key_vault_connections SET last_checked_at = last_checked_at - $2::interval,
+		first_failure_at = first_failure_at - $2::interval, failing_since = failing_since - $2::interval WHERE id = $1`, id, by)
 }
 
 // check runs a check of the vault, as one the worker was asked for.
@@ -187,6 +193,9 @@ func TestVaultHealthTransitions(t *testing.T) {
 		for i, s := range steps {
 			what := fmt.Sprintf("%+v, step %d", steps, i+1)
 			h.keyVault.FailVault(name, s.find)
+			if i > 0 && steps[i-1].want == retrying {
+				sc.age(id, vaulthealth.RetryAfterFailure)
+			}
 			run[s.how]()
 			v := sc.wantHealth(what, id, s.want)
 			if v.LastTest == nil || v.LastTest.Ok != (s.find == "") || (s.find != "" && string(*v.LastTest.Problem) != string(s.find)) {
@@ -254,6 +263,7 @@ func TestVaultHealthTransitions(t *testing.T) {
 	sc.wantHealth("the first failure with a client ID", id, retrying)
 
 	// Another connection is checked as it's chosen, so nothing's failing.
+	sc.age(id, vaulthealth.RetryAfterFailure)
 	sc.check(id)
 	sc.wantHealth("failing", id, failing)
 	h.keyVault.FailVault(name, "")
@@ -318,8 +328,15 @@ func TestConnectionHealth(t *testing.T) {
 			t.Errorf("%s: %+v", p, c.LastTest)
 		}
 		since := c.FailingSince
+		if since == nil {
+			sc.age(id, vaulthealth.RetryAfterFailure)
+		}
 		sc.checkWriter()
-		if c := sc.wantWriter(string(p)+", again", failing); since != nil && !c.FailingSince.Equal(*since) {
+		again := failing
+		if p == azure.ProblemSecretPropagating {
+			again = retrying
+		}
+		if c := sc.wantWriter(string(p)+", again", again); since != nil && !c.FailingSince.Equal(*since) {
 			t.Errorf("%s: failing since %s, then %s", p, since, c.FailingSince)
 		}
 		h.keyVault.RejectConnection(sc.writer.ClientId, "")
@@ -431,6 +448,30 @@ func TestConnectionCheckIsOfItsCurrentSecret(t *testing.T) {
 	if c := sc.wantWriter("propagating", api.VaultHealthRetrying); *c.LastTest.Problem != api.ConnectionProblemSecretPropagating {
 		t.Errorf("propagating: %+v", c.LastTest)
 	}
+	// However long it takes, it's never failing while calls go on.
+	for range 3 {
+		sc.age(id, vaulthealth.RetryAfterFailure)
+		sc.checkWriter()
+		sc.wantWriter("still propagating", api.VaultHealthRetrying)
+		sc.check(sc.first.Id)
+		sc.wantHealth("its vault, still", sc.first.Id, api.VaultHealthHealthy)
+	}
+	// Its vault does fail if Entra refuses the previous one too.
+	h.keyVault.RefuseSecret(vaultWriterSecret, true)
+	sc.check(sc.first.Id)
+	sc.wantHealth("neither accepted", sc.first.Id, api.VaultHealthRetrying)
+	sc.age(sc.first.Id, vaulthealth.RetryAfterFailure)
+	sc.check(sc.first.Id)
+	sc.wantHealth("neither accepted, for long", sc.first.Id, api.VaultHealthFailing)
+	h.keyVault.RefuseSecret(vaultWriterSecret, false)
+	sc.check(sc.first.Id)
+	sc.wantHealth("the previous one accepted", sc.first.Id, api.VaultHealthHealthy)
+	// A blip of Entra's after it isn't the second of two.
+	sc.age(id, vaulthealth.RetryAfterFailure)
+	h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemUnreachable)
+	sc.checkWriter()
+	sc.wantWriter("a blip after it", api.VaultHealthRetrying)
+	h.keyVault.RejectConnection(sc.writer.ClientId, "")
 	// Accepted by the next check.
 	h.keyVault.RefuseSecret("propagating", false)
 	sc.checkWriter()
@@ -475,7 +516,8 @@ func TestChecksThatOverlap(t *testing.T) {
 	during(func() { sc.check(id) })
 	sc.test(id)
 	sc.wantHealth("a check during a test", id, api.VaultHealthRetrying)
-	// The next one does count.
+	// The next one does count, once it's long enough after.
+	sc.age(id, vaulthealth.RetryAfterFailure)
 	sc.check(id)
 	sc.wantHealth("a check after both", id, api.VaultHealthFailing)
 	// And one that overlaps another leaves it failing, since when it was.
@@ -566,12 +608,28 @@ func TestCheckWhileItChanges(t *testing.T) {
 	// queued beside the one that's running.
 	vault := sc.first.Id
 	h.keyVault.RefuseSecret(vaultWriterSecret, true)
+	sc.check(vault)
+	sc.wantHealth("its connection refused", vault, api.VaultHealthFailing)
+	calls := h.keyVault.Checks()
 	before(func() {
 		sc.unlimit()
 		wantStatus(t, sc.patchKeyVaultConnection(sc.writer.Id, api.UpdateKeyVaultConnectionRequest{Version: sc.writer.Version, ClientSecret: new("renewed")}), http.StatusOK)
 	})
 	sc.check(vault)
 	sc.wantHealth("its connection renewed", vault, api.VaultHealthHealthy)
+	if got := h.keyVault.Checks() - calls; got != 2 {
+		t.Errorf("%d checks of it, want 2", got)
+	}
+	// Only then: a vault of its own problem isn't checked twice.
+	h.keyVault.FailVault(vaultURI(t, firstVault).Name, azure.KeyVaultForbidden)
+	calls = h.keyVault.Checks()
+	before(func() { sc.testWriter() })
+	sc.check(vault)
+	sc.wantHealth("its own problem", vault, api.VaultHealthFailing)
+	if got := h.keyVault.Checks() - calls; got != 1 {
+		t.Errorf("%d checks of it, want 1", got)
+	}
+	h.keyVault.FailVault(vaultURI(t, firstVault).Name, "")
 
 	// The connection's own check, with the old client secret, isn't recorded
 	// against the new one, nor a test of it.
@@ -687,8 +745,12 @@ func TestDueChecks(t *testing.T) {
 		if tc.failing {
 			since = &base
 		}
-		h.exec(`UPDATE registered_vaults SET last_tested_at = $2, last_test_problem = $3, failing_since = $4 WHERE id = $1`, sc.vault.Id, base, tc.problem, since)
-		h.exec(`UPDATE key_vault_connections SET last_checked_at = $2, last_check_problem = $3, failing_since = $4 WHERE id = $1`, sc.writer.Id, base, tc.problem, since)
+		first := &base
+		if tc.problem == nil {
+			first = nil
+		}
+		h.exec(`UPDATE registered_vaults SET last_tested_at = $2, last_test_problem = $3, failing_since = $4, first_failure_at = $5 WHERE id = $1`, sc.vault.Id, base, tc.problem, since, first)
+		h.exec(`UPDATE key_vault_connections SET last_checked_at = $2, last_check_problem = $3, failing_since = $4, first_failure_at = $5 WHERE id = $1`, sc.writer.Id, base, tc.problem, since, first)
 		for _, at := range []struct {
 			d    time.Duration
 			want bool
@@ -700,6 +762,25 @@ func TestDueChecks(t *testing.T) {
 			if got := slices.Contains(dueConnections(), sc.writer.Id); got != at.want {
 				t.Errorf("a %s connection checked %s ago is due: %t", tc.what, at.d, got)
 			}
+		}
+	}
+	// Tests in between don't put off the one that tells: it's due once the first
+	// failure is old enough, and, once there's been one, a while after that.
+	for _, tc := range []struct {
+		tested, at time.Duration
+		want       bool
+	}{
+		{9 * time.Minute, 10*time.Minute - time.Second, false}, {9 * time.Minute, 10 * time.Minute, true},
+		{10 * time.Minute, 11 * time.Minute, false}, {10 * time.Minute, 20 * time.Minute, true},
+	} {
+		h.exec(`UPDATE registered_vaults SET last_tested_at = $2, last_test_problem = 'unreachable', first_failure_at = $3, failing_since = NULL WHERE id = $1`, sc.vault.Id, base.Add(tc.tested), base)
+		h.exec(`UPDATE key_vault_connections SET last_checked_at = $2, last_check_problem = 'unreachable', first_failure_at = $3, failing_since = NULL WHERE id = $1`, sc.writer.Id, base.Add(tc.tested), base)
+		now = base.Add(tc.at)
+		if got := slices.Contains(dueVaults(), sc.vault.Id); got != tc.want {
+			t.Errorf("a vault tested %s after its first failure is due %s after it: %t", tc.tested, tc.at, got)
+		}
+		if got := slices.Contains(dueConnections(), sc.writer.Id); got != tc.want {
+			t.Errorf("a connection tested %s after its first failure is due %s after it: %t", tc.tested, tc.at, got)
 		}
 	}
 	// A pass from an api that doesn't clear failing_since is a pass.
@@ -728,7 +809,7 @@ func TestDueChecks(t *testing.T) {
 		t.Errorf("%d checks of vaults due, want 1", got)
 	}
 	tokens := len(h.keyVault.TokenChecks())
-	h.exec(`UPDATE key_vault_connections SET last_checked_at = NULL, last_check_problem = NULL, failing_since = NULL`)
+	h.exec(`UPDATE key_vault_connections SET last_checked_at = NULL, last_check_problem = NULL, first_failure_at = NULL, failing_since = NULL`)
 	for range 2 {
 		if err := h.keyVaultConnections.Check(t.Context(), sc.writer.Id, true); err != nil {
 			t.Fatal(err)
@@ -742,8 +823,27 @@ func TestDueChecks(t *testing.T) {
 	h.exec(`INSERT INTO registered_vaults (organization_id, name, vault_uri, entra_tenant_id, last_tested_at, last_tested_client_id)
 		SELECT $1, 'Many ' || n, 'https://many-' || n || '.vault.azure.net/', $2, now() - interval '30 days' + n * interval '1 second', $4
 		FROM generate_series(1, $3::integer) n`, sc.orgID, sc.contoso, vaulthealth.MaxPerRun+5, contosoSeed.ClientID)
-	if got := dueVaults(); len(got) != vaulthealth.MaxPerRun {
-		t.Errorf("%d due at once, want %d", len(got), vaulthealth.MaxPerRun)
+	h.exec(`INSERT INTO key_vault_connections (organization_id, display_name, tenant_id, client_id, client_secret_key_version, client_secret_ciphertext, last_checked_at)
+		SELECT $1, 'Many ' || n, gen_random_uuid(), gen_random_uuid(), 1, '\x00', now() - interval '30 days' + n * interval '1 second'
+		FROM generate_series(1, $2::integer) n`, sc.orgID, vaulthealth.MaxPerRun+5)
+	for table, got := range map[string][]uuid.UUID{"registered_vaults": dueVaults(), "key_vault_connections": dueConnections()} {
+		column, name := "last_tested_at", "name"
+		if table == "key_vault_connections" {
+			column, name = "last_checked_at", "display_name"
+		}
+		var want []uuid.UUID
+		if err := h.pool.QueryRow(t.Context(), `SELECT array_agg(id ORDER BY `+column+`) FROM `+table+` WHERE `+name+` ~ '^Many (\d{1,2}|1\d\d|200)$'`).Scan(&want); err != nil {
+			t.Fatal(err)
+		}
+		if len(want) != vaulthealth.MaxPerRun || !slices.Equal(got, want) {
+			t.Errorf("%s: %d due at once, want the %d longest ago, in order", table, len(got), len(want))
+		}
+	}
+	// One never checked comes before them all.
+	h.exec(`UPDATE registered_vaults SET last_tested_at = NULL, last_tested_client_id = NULL WHERE id = $1`, sc.second.Id)
+	h.exec(`UPDATE key_vault_connections SET last_checked_at = NULL WHERE id = $1`, sc.writer.Id)
+	if v, c := dueVaults(), dueConnections(); v[0] != sc.second.Id || c[0] != sc.writer.Id {
+		t.Error("one never checked isn't first")
 	}
 }
 
@@ -882,8 +982,13 @@ func TestConnectionLiftsItsVaults(t *testing.T) {
 	sc.wantQueued("a connection that's failing")
 
 	h.keyVault.RejectConnection(sc.writer.ClientId, "")
+	// Not one that's only being tried again, which is checked soon anyway.
+	h.exec(`UPDATE registered_vaults SET last_test_problem = 'connection', failing_since = NULL WHERE id = $1`, sc.second.Id)
 	sc.checkWriter()
-	sc.wantQueued("a check that passed", sc.first.Id, sc.second.Id)
+	sc.wantQueued("a check that passed", sc.first.Id)
+	h.exec(`UPDATE registered_vaults SET last_test_problem = 'client_secret_unreadable', failing_since = now() WHERE id = $1`, sc.second.Id)
+	sc.checkWriter()
+	sc.wantQueued("a check that passed, with an unreadable one", sc.first.Id, sc.second.Id)
 	sc.testWriter()
 	sc.wantQueued("a test that passed", sc.first.Id, sc.second.Id)
 	sc.unlimit()
@@ -908,6 +1013,161 @@ func TestConnectionLiftsItsVaults(t *testing.T) {
 	sc.wantHealth("lifted", sc.second.Id, api.VaultHealthHealthy)
 	sc.checkWriter()
 	sc.wantQueued("once one's lifted", sc.first.Id)
+}
+
+// TestOneBlipIsNotFailing covers Entra or a vault that doesn't answer for a
+// moment, however many checks meet it: it's failing only if a check finds it 10
+// minutes after the first failure, and the ones between don't put that off.
+func TestOneBlipIsNotFailing(t *testing.T) {
+	parallel(t)
+	sc := newHealthScene(t)
+	h := sc.h
+	const retrying, failing = api.VaultHealthRetrying, api.VaultHealthFailing
+	h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemUnreachable)
+	// Two of its vaults get no token, so each asks for a check of it, and someone
+	// presses Test twice.
+	sc.check(sc.first.Id)
+	sc.wantQueued("the first vault", sc.writer.Id)
+	sc.checkWriter()
+	sc.check(sc.second.Id)
+	sc.wantQueued("the second vault", sc.writer.Id)
+	sc.checkWriter()
+	sc.testWriter()
+	sc.testWriter()
+	sc.test(sc.first.Id)
+	sc.wantWriter("seconds later", retrying)
+	sc.wantHealth("seconds later", sc.first.Id, retrying)
+	for _, id := range []uuid.UUID{sc.first.Id, sc.writer.Id} {
+		sc.age(id, vaulthealth.RetryAfterFailure-time.Minute)
+	}
+	sc.testWriter()
+	sc.test(sc.first.Id)
+	sc.wantWriter("9 minutes later", retrying)
+	sc.wantHealth("9 minutes later", sc.first.Id, retrying)
+	for _, id := range []uuid.UUID{sc.first.Id, sc.writer.Id} {
+		sc.age(id, time.Minute)
+	}
+	sc.checkWriter()
+	sc.check(sc.first.Id)
+	sc.wantWriter("10 minutes after the first", failing)
+	sc.wantHealth("10 minutes after the first", sc.first.Id, failing)
+	// A pass starts it again.
+	h.keyVault.RejectConnection(sc.writer.ClientId, "")
+	sc.testWriter()
+	sc.test(sc.first.Id)
+	h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemUnreachable)
+	sc.checkWriter()
+	sc.check(sc.first.Id)
+	sc.wantWriter("after a pass", retrying)
+	sc.wantHealth("after a pass", sc.first.Id, retrying)
+}
+
+// TestCheckWaitsForTheVault covers a check that's recorded while another is
+// being: it's after it, and, as that's as new, not recorded.
+func TestCheckWaitsForTheVault(t *testing.T) {
+	parallel(t)
+	sc := newHealthScene(t)
+	h, id := sc.h, sc.vault.Id
+	other := dbtest.OtherProcess(t, h.pool)
+	tx, err := other.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(t.Context()) }()
+	if _, err := tx.Exec(t.Context(), `UPDATE registered_vaults SET last_tested_at = clock_timestamp() WHERE id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	h.keyVault.FailVault(vaultURI(t, testVault).Name, azure.KeyVaultForbidden)
+	done := make(chan error, 1)
+	go func() { done <- h.keyVaults.CheckVault(t.Context(), id, false) }()
+	sc.waitForLock(other)
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	sc.wantHealth("a pass recorded first", id, api.VaultHealthHealthy)
+}
+
+// TestConnectionTestIsForAdmins covers the two checks that Test makes of who's
+// asking, whatever the API has checked: of the membership it's given, before it
+// asks Entra for anything, and, as it may have changed since, of what it is as
+// the result is stored.
+func TestConnectionTestIsForAdmins(t *testing.T) {
+	parallel(t)
+	sc := newHealthScene(t)
+	h := sc.h
+	tested, tokens := sc.keyVaultConnection(sc.writer.Id).LastTest.TestedAt, len(h.keyVault.TokenChecks())
+	m := tenancy.Membership{AccountID: sc.dana.accountID, OrgID: sc.orgID, Slug: "contoso", Role: tenancy.RoleMember}
+	if _, err := h.keyVaultConnections.Test(t.Context(), m, sc.writer.Id); !errors.Is(err, tenancy.ErrForbidden) {
+		t.Errorf("a member: %v", err)
+	}
+	if len(h.keyVault.TokenChecks()) != tokens {
+		t.Error("Entra was asked for a token")
+	}
+	m.Role = tenancy.RoleAdmin
+	if _, err := h.keyVaultConnections.Test(t.Context(), m, sc.writer.Id); !errors.Is(err, tenancy.ErrForbidden) {
+		t.Errorf("an Organization admin who no longer is: %v", err)
+	}
+	if got := sc.keyVaultConnection(sc.writer.Id).LastTest.TestedAt; !got.Equal(tested) {
+		t.Error("their test was stored")
+	}
+}
+
+// TestUnreadableVaultChecksItsConnection covers a vault that comes to get no
+// token as its connection's client secret doesn't open: that's checked too.
+func TestUnreadableVaultChecksItsConnection(t *testing.T) {
+	parallel(t)
+	sc := newHealthScene(t)
+	sc.h.exec(`UPDATE key_vault_connections SET client_secret_ciphertext = '\x00' WHERE id = $1`, sc.writer.Id)
+	sc.check(sc.first.Id)
+	sc.wantHealth("unreadable", sc.first.Id, api.VaultHealthFailing)
+	sc.wantQueued("unreadable", sc.writer.Id)
+	sc.checkWriter()
+	sc.wantWriter("unreadable", api.VaultHealthFailing)
+}
+
+// TestSelfRotationIsACheck covers a failing connection that a self-rotation gives
+// a working client secret: the token it got is a check that passed, which lifts
+// its vaults, and asks for no other. One that fails changes nothing.
+func TestSelfRotationIsACheck(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	k := o.addKeyVaultApp(o.contoso, "Vault writer", 90)
+	sc := &healthScene{bindingsOrg: o, writer: k.KeyVaultConnection}
+	sc.first, sc.second = sc.register("First", firstVault), sc.register("Second", secondVault)
+	r, kv := h.keyVaultSelfRotator()
+	if _, err := r.Check(t.Context(), k.rotation, false); err != nil {
+		t.Fatal(err)
+	}
+	h.keyVault.RejectConnection(k.ClientId, azure.ProblemSecretExpired)
+	sc.check(sc.first.Id)
+	sc.checkWriter()
+	was := sc.wantWriter("expired", api.VaultHealthFailing)
+	sc.queued()
+	h.keyVault.RejectConnection(k.ClientId, "")
+
+	r.Now = func() time.Time { return time.Now().AddDate(0, 0, 70) }
+	kv.onToken = func(azure.Credentials) error { return errors.New("no answer") }
+	if _, err := r.Check(t.Context(), k.rotation, false); err == nil {
+		t.Fatal("the rotation succeeded")
+	}
+	if c := sc.wantWriter("a rotation that failed", api.VaultHealthFailing); !c.LastTest.TestedAt.Equal(was.LastTest.TestedAt) {
+		t.Errorf("a rotation that failed was a check: %+v", c.LastTest)
+	}
+	sc.wantQueued("a rotation that failed")
+
+	kv.onToken = nil
+	if got, err := r.Check(t.Context(), k.rotation, false); err != nil || got != selfrotation.OutcomeRotated {
+		t.Fatalf("%s, %v", got, err)
+	}
+	c := sc.wantWriter("rotated", api.VaultHealthHealthy)
+	if !c.LastTest.Ok || !c.LastTest.TestedAt.After(was.LastTest.TestedAt) || c.Version != was.Version {
+		t.Errorf("rotated: %+v, version %d", c.LastTest, c.Version)
+	}
+	sc.wantQueued("rotated", sc.first.Id)
 }
 
 // TestVaultHealthIsForAdmins covers who sees health, and whose: only
@@ -1002,6 +1262,7 @@ func TestVaultHealthMigration(t *testing.T) {
 	h.keyVault.FailVault(vaultURI(t, testVault).Name, azure.KeyVaultUnreachable)
 	sc.check(sc.vault.Id)
 	sc.wantHealth("a blip after that", sc.vault.Id, api.VaultHealthRetrying)
+	sc.age(sc.vault.Id, vaulthealth.RetryAfterFailure)
 	sc.check(sc.vault.Id)
 	sc.wantHealth("and another", sc.vault.Id, api.VaultHealthFailing)
 	// A client secret it saves leaves the connection as it was, until its next
@@ -1015,7 +1276,7 @@ func TestVaultHealthMigration(t *testing.T) {
 	before := h.columns()
 	h.migrateTo(vaultHealthMigration - 1)
 	down := h.columns()
-	for _, c := range []string{"registered_vaults.failing_since", "key_vault_connections.failing_since", "key_vault_connections.last_checked_at", "key_vault_connections.last_check_problem"} {
+	for _, c := range []string{"registered_vaults.failing_since", "registered_vaults.first_failure_at", "key_vault_connections.failing_since", "key_vault_connections.first_failure_at", "key_vault_connections.last_checked_at", "key_vault_connections.last_check_problem"} {
 		if !slices.Contains(before, c) || slices.Contains(down, c) {
 			t.Errorf("%s: before %t, down %t", c, slices.Contains(before, c), slices.Contains(down, c))
 		}

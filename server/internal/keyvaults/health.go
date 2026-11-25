@@ -224,12 +224,16 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid
 	if scheduled && (overlapped || renewed) {
 		return time.Time{}, errSuperseded
 	}
-	prev := vaulthealth.OfRow(cur.LastTestedAt, cur.LastTestedClientID, cur.ClientID, cur.LastTestProblem, cur.FailingSince)
-	failing, since := vaulthealth.Next(prev, o, overlapped)
-	at, err := q.RecordRegisteredVaultTest(ctx, dbq.RecordRegisteredVaultTestParams{
-		OrganizationID: cur.OrganizationID, ID: id, ClientID: conn.ClientID, Problem: o.Stored(), Failing: failing, Since: since,
-	})
+	at, err := q.GetClock(ctx)
 	if err != nil {
+		return time.Time{}, fmt.Errorf("read the clock: %w", err)
+	}
+	prev := vaulthealth.OfRow(cur.LastTestedAt, cur.LastTestedClientID, cur.ClientID, cur.LastTestProblem, cur.FirstFailureAt, cur.FailingSince)
+	next := vaulthealth.Next(prev, o, at)
+	if err := q.RecordRegisteredVaultTest(ctx, dbq.RecordRegisteredVaultTestParams{
+		OrganizationID: cur.OrganizationID, ID: id, ClientID: conn.ClientID, TestedAt: at,
+		Problem: next.Problem, FirstFailureAt: next.FirstFailure, FailingSince: next.Since,
+	}); err != nil {
 		return time.Time{}, fmt.Errorf("store the test: %w", err)
 	}
 	if cur.KeyVaultConnectionID != nil && vaulthealth.NoToken(o.Problem) && (prev.Problem == nil || !vaulthealth.NoToken(*prev.Problem)) {
@@ -237,7 +241,7 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid
 			return time.Time{}, err
 		}
 	}
-	return *at, nil
+	return at, nil
 }
 
 func sameTime(a, b *time.Time) bool {
