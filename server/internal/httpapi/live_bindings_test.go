@@ -72,7 +72,7 @@ func (g *recordingGraph) addPasswords() int {
 // needs at its start, for its waits for Entra and then cleaning up.
 const (
 	cleanUpTimeout = 5 * time.Minute
-	liveTestTime   = 25 * time.Minute
+	liveTestTime   = 28 * time.Minute
 )
 
 // needTimeToCleanUp fails a live test that writes, before it has, if go test

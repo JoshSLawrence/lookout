@@ -104,10 +104,17 @@ func TestLiveCleanupAndBrokenBinding(t *testing.T) {
 		if !waitForEntra(t, tg, app.ObjectId, func(a azure.Application) bool { return len(a.ClientSecrets) > 0 }) {
 			t.Fatal("the client secret to start from never showed up in Entra")
 		}
-		wantStatus(t, h.call(avery, http.MethodPost, "/api/v1/orgs/live/app-registrations/"+app.Id.String()+"/refresh", nil), http.StatusOK)
-		app = findApp(h.appRegistrations(avery, "live", "name="+liveCleanupApp), liveCleanupApp)
-		if app == nil || len(app.ClientSecrets) == 0 {
-			t.Fatal("Lookout doesn't have the client secret to start from after a refresh")
+		// Graph's next read may not list it yet, though the last one did.
+		for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(5 * time.Second) {
+			h.exec(`UPDATE entra_tenants SET delta_link = NULL WHERE tenant_id = $1`, tenantID)
+			h.sync(tenantID)
+			app = findApp(h.appRegistrations(avery, "live", "name="+liveCleanupApp), liveCleanupApp)
+			if app != nil && slices.ContainsFunc(app.ClientSecrets, func(c api.ClientSecret) bool { return c.KeyId == s.KeyID }) {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("syncs never found the client secret to start from")
+			}
 		}
 		t.Logf("%s had no client secret: added %s to start from", liveCleanupApp, s.KeyID)
 	}
