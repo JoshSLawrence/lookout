@@ -229,9 +229,15 @@ Organization admin can skip the wait for one rotation
 - **Let `worker` stop in its own time.** When it's told to stop, it removes the
   client secret of each rotation that's waiting from Entra, and queues the
   rotation again, which counts as no failure. It takes up to 20 seconds:
-  `compose.yaml` and Kubernetes' default allow 30. Killed sooner, it leaves the
-  client secret valid, and tracked: once its lease expires (30 minutes with the
-  default wait), the next rotation supersedes it.
+  `compose.yaml` and Kubernetes' default allow 30.
+- **Killed sooner, or crashed**, it leaves the client secret valid in Entra, and
+  tracked; its value is lost, and Key Vault keeps the one before. The binding
+  doesn't rotate again for about an hour: the job queue still counts the
+  rotation as running until it rescues it, an hour after it began, and that's
+  what forcing a rotation, or the schedule, waits for too. The card says
+  Rotating until the lease expires (30 minutes with the default wait). The
+  next rotation that succeeds then supersedes the client secret. Nothing needs
+  doing, unless the current client secret expires within the hour.
 - While a rotation waits, its app registration can't be released.
 
 ### Web image settings
@@ -1242,6 +1248,20 @@ binding waits 10 minutes before it writes to Key Vault
 set `LOOKOUT_ROTATION_PROPAGATION_WAIT` for `api` and `worker` first to choose
 another time. The new `api` and `worker` queue rotations on the `rotations`
 queue, which an old `worker` doesn't run: they run once the new `worker` does.
+
+If you go back to an older release, restore the backup, as
+[above](#upgrading): that takes the jobs with it. If you run an older release
+against the upgraded database instead, which isn't supported, it never runs the
+jobs left on the `rotations` queue, and those stop it queueing other rotations
+of the same bindings. Move them to the queue it runs, with both `worker`s
+stopped, as a role that may write to `river_job`:
+
+```sql
+UPDATE river_job SET queue = 'default'
+WHERE queue = 'rotations' AND state IN ('available', 'pending', 'retryable', 'scheduled');
+```
+
+The new release runs the jobs of both queues, so moving them back isn't needed.
 
 ### Upgrading to separate database roles
 
