@@ -17,6 +17,7 @@ import {
   testRegisteredVault,
   updateRegisteredVault,
 } from "../../api/queries";
+import { BindingStateLine, BindingStatePills } from "../../components/BindingState";
 import {
   ConnectionField,
   ConnectionLink,
@@ -59,7 +60,7 @@ import {
   type ConnectionOption,
   type SharingDraft,
 } from "../../keyVaults";
-import { bindingStateLabel, bindingStateTone, plural } from "../../labels";
+import { plural } from "../../labels";
 import { KeyVaultsAdminsOnly } from "./KeyVaultsLayout";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -360,7 +361,13 @@ function BindingRow({ orgSlug, binding: b }: { orgSlug: string; binding: Registe
         <span className="block text-xs text-fg-3">{b.entraTenantName}</span>
       </Cell>
       <Cell className="min-w-40 font-mono text-xs [overflow-wrap:anywhere]">
-        {b.keyVaultSecretName}
+        <Link
+          to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
+          params={{ orgSlug, appRegistrationId: b.appRegistrationId, bindingId: b.id }}
+          className={dataLinkStyles}
+        >
+          {b.keyVaultSecretName}
+        </Link>
       </Cell>
       <Cell>
         {b.teamId !== null && b.teamName !== null && (
@@ -373,13 +380,12 @@ function BindingRow({ orgSlug, binding: b }: { orgSlug: string; binding: Registe
           </Link>
         )}
       </Cell>
-      <Cell>
+      <Cell className="min-w-48">
         <span className="flex flex-wrap gap-1.5">
-          <Pill tone={bindingStateTone[b.state]} dot>
-            {bindingStateLabel[b.state]}
-          </Pill>
+          <BindingStatePills binding={b} />
           {!b.registered && <Pill tone="outline">Unregistered vault</Pill>}
         </span>
+        <BindingStateLine binding={b} />
       </Cell>
     </tr>
   );

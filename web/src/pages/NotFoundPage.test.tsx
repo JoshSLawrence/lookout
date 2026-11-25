@@ -11,6 +11,7 @@ describe("an address Lookout has no page at", () => {
     "/o/contoso/nowhere",
     "/o/contoso/nowhere/at/all",
     "/o/contoso/teams/7e7e7e7e-0000-4000-8000-000000000001/nowhere",
+    "/o/contoso/app-registrations/c1c1c1c1-0000-4000-8000-000000000001/bindings/b1/nowhere",
     // Under pages that frame others, so it's never inside their layouts.
     "/o/contoso/email/nowhere",
     "/o/contoso/key-vaults/connections/nowhere",

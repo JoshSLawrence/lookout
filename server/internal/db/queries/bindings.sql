@@ -93,6 +93,18 @@ WHERE id = @id AND rotation_write_now_at IS NULL;
 UPDATE rotation_bindings SET rotation_write_now_at = NULL, rotation_write_now_by = NULL
 WHERE id = @id AND rotation_write_now_at IS NOT NULL;
 
+-- name: ListBindingSchedules :many
+-- Some of an Organization's Rotation bindings, on any of its app
+-- registrations: their overrides and how their rotations go, with the
+-- policy of each one's Entra tenant, as GetEntraTenantPolicy reads it.
+SELECT b.id, b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days,
+    b.failing_since, b.consecutive_failures, b.rotation_requested_at,
+    e.display_name AS entra_tenant_name, e.password_lifetime_status, e.password_lifetime_days
+FROM rotation_bindings b
+JOIN app_registrations a ON a.id = b.app_registration_id
+JOIN entra_tenants e ON e.tenant_id = a.entra_tenant_id
+WHERE b.organization_id = @organization_id AND b.id = ANY (@ids::uuid[]);
+
 -- name: ListRotationsInProgress :many
 -- The rotations that hold some bindings' leases, younger than lease_secs by
 -- the database's clock, as people see them. A cleanup, which holds the same
