@@ -18,8 +18,12 @@
 -- last_test_no_token is whether a test of a vault whose problem is that it got no
 -- token got none from Entra at all, rather than one that the vault refused, and
 -- failing_own whether its first failure, or what it's failing since, was the
--- vault's own, rather than that. working_since and sync_working_since are when a
--- connection last came to get a token, after it got none.
+-- vault's own, rather than that. working_since is when a Key Vault connection's
+-- check last passed after it was failing. sync_working_since is when an Entra
+-- connection's sync last passed after they had failed for 10 minutes or more,
+-- since sync_failing_from, which a sync that passes clears. Either is the epoch
+-- once this Lookout has checked or synced the connection, so NULL says that an
+-- older one did, and how it went since isn't known.
 --
 -- One that's failing already is emailed about at its next check.
 ALTER TABLE registered_vaults
@@ -38,10 +42,10 @@ ALTER TABLE key_vault_connections
     ADD COLUMN working_since timestamptz,
     ADD CONSTRAINT key_vault_connections_failing_notified_check CHECK ((failing_notified_at IS NULL) = (notified_failing_since IS NULL));
 
-ALTER TABLE entra_tenants ADD COLUMN sync_working_since timestamptz;
+ALTER TABLE entra_tenants ADD COLUMN sync_failing_from timestamptz, ADD COLUMN sync_working_since timestamptz;
 
 -- +goose Down
-ALTER TABLE entra_tenants DROP COLUMN sync_working_since;
+ALTER TABLE entra_tenants DROP COLUMN sync_working_since, DROP COLUMN sync_failing_from;
 ALTER TABLE key_vault_connections
     DROP CONSTRAINT key_vault_connections_failing_notified_check,
     DROP COLUMN working_since,

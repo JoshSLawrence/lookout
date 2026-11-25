@@ -275,7 +275,7 @@ func (q *Queries) ForgetSupersededConnectionSecret(ctx context.Context, arg Forg
 }
 
 const getEntraConnection = `-- name: GetEntraConnection :one
-SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, sync_working_since FROM entra_tenants WHERE tenant_id = $1
+SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, sync_failing_from, sync_working_since FROM entra_tenants WHERE tenant_id = $1
 `
 
 func (q *Queries) GetEntraConnection(ctx context.Context, tenantID uuid.UUID) (EntraTenant, error) {
@@ -313,6 +313,7 @@ func (q *Queries) GetEntraConnection(ctx context.Context, tenantID uuid.UUID) (E
 		&i.SignInApproval,
 		&i.SignInApprovalClientID,
 		&i.SignInApprovalCheckedAt,
+		&i.SyncFailingFrom,
 		&i.SyncWorkingSince,
 	)
 	return i, err
@@ -813,7 +814,7 @@ func (q *Queries) ListSupersededConnectionSecretsOf(ctx context.Context, selfRot
 }
 
 const lockEntraConnection = `-- name: LockEntraConnection :one
-SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, sync_working_since FROM entra_tenants WHERE tenant_id = $1 FOR UPDATE
+SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, sync_failing_from, sync_working_since FROM entra_tenants WHERE tenant_id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockEntraConnection(ctx context.Context, tenantID uuid.UUID) (EntraTenant, error) {
@@ -851,6 +852,7 @@ func (q *Queries) LockEntraConnection(ctx context.Context, tenantID uuid.UUID) (
 		&i.SignInApproval,
 		&i.SignInApprovalClientID,
 		&i.SignInApprovalCheckedAt,
+		&i.SyncFailingFrom,
 		&i.SyncWorkingSince,
 	)
 	return i, err

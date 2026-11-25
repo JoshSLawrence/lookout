@@ -303,6 +303,7 @@ type EntraTenant struct {
 	SignInApproval               string
 	SignInApprovalClientID       *uuid.UUID
 	SignInApprovalCheckedAt      *time.Time
+	SyncFailingFrom              *time.Time
 	SyncWorkingSince             *time.Time
 }
 

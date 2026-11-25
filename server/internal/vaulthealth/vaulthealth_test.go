@@ -212,11 +212,12 @@ func TestNextOfVault(t *testing.T) {
 		first, since *time.Time
 		doubted      bool
 	}{
-		// What it was failing for before isn't over, whatever is found first.
+		// What it was failing for before, which a person has to fix, isn't over if
+		// that's what's found. A blip says nothing of it.
 		{"its own hidden, then that", hidden, broken, time.Minute, ago(6 * time.Hour), since, false},
-		{"its own hidden, then a blip", hidden, blip, time.Minute, ago(6 * time.Hour), since, false},
+		{"its own hidden, then a blip", hidden, blip, time.Minute, &now, nil, false},
 		{"its own hidden, and none after it worked", hidden, noToken(azure.ProblemUnreachable), time.Minute, ago(6 * time.Hour), since, true},
-		{"its own hidden, then a token refused", hidden, noToken(""), time.Minute, ago(6 * time.Hour), since, true},
+		{"its own hidden, then a token refused", hidden, noToken(""), time.Minute, &now, nil, true},
 		{"its own hidden, and none still", hidden, noToken(azure.ProblemUnreachable), before, ago(6 * time.Hour), since, false},
 		// Its own problem is found with a token, however that came.
 		{"no token, then a blip", none, blip, before, &now, nil, false},
@@ -225,20 +226,21 @@ func TestNextOfVault(t *testing.T) {
 		{"a token refused, then a blip", refused, blip, 0, ago(6 * time.Hour), since, false},
 		{"a token refused, then broken", refused, broken, 0, ago(6 * time.Hour), since, false},
 		{"its own, then a blip", own, blip, 0, ago(6 * time.Hour), since, false},
-		// Refusing the token is the vault's own, too.
-		{"no token, then one refused", none, noToken(""), before, &now, nil, true},
-		{"a token refused again", refused, noToken(""), 0, ago(6 * time.Hour), since, false},
-		// Still none, which is new if Entra has given the connection one since.
+		// Refusing the token is the vault's own, too: it got one.
+		{"no token, then one refused", none, noToken(""), before, &now, nil, false},
+		{"a token refused again", refused, noToken(""), old, ago(6 * time.Hour), since, false},
+		// Still none: failing since it was, as nothing reached it since. But that's to
+		// check, if the connection has come to work since.
 		{"none again", none, noToken(azure.ProblemAppNotFound), before, ago(6 * time.Hour), since, false},
 		{"none again, though it may pass", none, noToken(azure.ProblemUnreachable), before, ago(6 * time.Hour), since, false},
-		{"none, after it worked", none, noToken(azure.ProblemAppNotFound), time.Minute, &now, &now, true},
-		{"none, after it worked, which may pass", none, noToken(azure.ProblemUnreachable), time.Minute, &now, nil, true},
-		{"propagating, after a switch", none, noToken(azure.ProblemSecretPropagating), time.Minute, &now, nil, true},
+		{"none, after it worked", none, noToken(azure.ProblemAppNotFound), time.Minute, ago(6 * time.Hour), since, true},
+		{"none, after it worked, which may pass", none, noToken(azure.ProblemUnreachable), time.Minute, ago(6 * time.Hour), since, true},
+		{"propagating, after a switch", none, noToken(azure.ProblemSecretPropagating), time.Minute, ago(6 * time.Hour), since, true},
 		{"none, as it worked when it was tested", none, noToken(azure.ProblemUnreachable), time.Hour, ago(6 * time.Hour), since, false},
 		{"refused before, none after it worked", refused, noToken(azure.ProblemUnreachable), time.Minute, ago(6 * time.Hour), since, true},
 		{"refused, then none", refused, noToken(azure.ProblemUnreachable), old, ago(6 * time.Hour), since, true},
-		// Long enough after the first, but not yet after it worked.
-		{"propagating for 10 minutes", retrying(10*time.Minute, true), noToken(azure.ProblemSecretPropagating), 11 * time.Minute, ago(10 * time.Minute), nil, false},
+		// Long enough after the first, whenever the connection came to work.
+		{"propagating for 10 minutes", retrying(10*time.Minute, true), noToken(azure.ProblemSecretPropagating), 11 * time.Minute, ago(10 * time.Minute), &now, true},
 		{"propagating for longer", retrying(10*time.Minute, true), noToken(azure.ProblemSecretPropagating), JustSavedFor, ago(10 * time.Minute), &now, true},
 		{"a token refused for 10 minutes", retrying(10*time.Minute, false), noToken(""), 11 * time.Minute, ago(10 * time.Minute), &now, true},
 		// The first.

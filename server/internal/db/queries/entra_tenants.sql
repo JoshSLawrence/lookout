@@ -145,7 +145,11 @@ UPDATE entra_tenants
 SET delta_link = @delta_link,
     last_sync_finished_at = now(),
     last_sync_succeeded_at = now(),
-    sync_working_since = CASE WHEN last_sync_error_at IS NOT NULL THEN clock_timestamp() ELSE sync_working_since END,
+    -- After failing for 10 minutes or more (vaulthealth.RetryAfterFailure),
+    -- as only that says something of its vaults. The epoch, rather than NULL,
+    -- says that this Lookout, which keeps it, has synced.
+    sync_working_since = CASE WHEN sync_failing_from <= now() - interval '10 minutes' THEN clock_timestamp() ELSE coalesce(sync_working_since, 'epoch') END,
+    sync_failing_from = NULL,
     last_full_sync_at = CASE WHEN sqlc.arg(full_sync)::boolean THEN sqlc.arg(started_at)::timestamptz ELSE last_full_sync_at END,
     owners_refreshed_at = CASE WHEN sqlc.arg(owners_refreshed)::boolean THEN sqlc.arg(started_at)::timestamptz ELSE owners_refreshed_at END,
     last_sync_error = NULL,
@@ -162,6 +166,7 @@ UPDATE entra_tenants
 SET last_sync_finished_at = now(),
     last_sync_error = @error,
     last_sync_error_at = now(),
+    sync_failing_from = coalesce(sync_failing_from, now()),
     delta_link = CASE WHEN @forget_delta_link::boolean THEN NULL ELSE delta_link END
 WHERE tenant_id = @tenant_id;
 

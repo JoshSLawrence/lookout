@@ -792,7 +792,9 @@ func (q *Queries) MarkKeyVaultConnectionUnreadable(ctx context.Context, arg Mark
 const recordKeyVaultConnectionCheck = `-- name: RecordKeyVaultConnectionCheck :exec
 UPDATE key_vault_connections SET
     last_checked_at = $1::timestamptz, last_check_problem = $2::text,
-    working_since = CASE WHEN $2::text IS NULL AND last_check_problem IS NOT NULL THEN $1::timestamptz ELSE working_since END,
+    -- The epoch, rather than NULL, says that this Lookout, which keeps it, has.
+    working_since = CASE WHEN $2::text IS NULL AND failing_since IS NOT NULL THEN $1::timestamptz
+        ELSE coalesce(working_since, 'epoch') END,
     first_failure_at = $3::timestamptz, failing_since = $4::timestamptz
 WHERE organization_id = $5 AND id = $6
 `

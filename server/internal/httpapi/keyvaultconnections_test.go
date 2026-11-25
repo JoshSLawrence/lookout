@@ -520,7 +520,7 @@ func TestKeyVaultConnectionTest(t *testing.T) {
 		// admins of it, and nothing else.
 		forget := func() {
 			h.exec(`UPDATE key_vault_connections SET last_checked_at = NULL, last_check_problem = NULL, first_failure_at = NULL, failing_since = NULL,
-				failing_notified_at = NULL, notified_failing_since = NULL, recovered_notified_at = NULL WHERE id = $1`, c.Id)
+				failing_notified_at = NULL, notified_failing_since = NULL, recovered_notified_at = NULL, working_since = NULL WHERE id = $1`, c.Id)
 			h.exec(`DELETE FROM notification_events WHERE kind IN ('check_failing', 'check_recovered')`)
 		}
 		forget()

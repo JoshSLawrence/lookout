@@ -518,9 +518,10 @@ Entra connection's failing sync is on the Overview. After an email that
 something works again, the next one that it's failing waits for 24 hours, and
 then for the hourly check, so about 25 at most: one that comes and goes sends a
 pair a day.
-A vault that Lookout gets a token for, and that still refuses it, is emailed
-about on its own; one that Entra gives no token for, though it gives its
-connection one, once that's lasted a day. These emails go out
+A vault that refuses the token Lookout gets for it is emailed about on its own.
+One that Entra gives no token for, though it gives its connection one, is
+emailed about a day after Lookout first found that, or after its connection
+last came to work again if that's later. These emails go out
 through the Mail connection: if that's down too, **Email › Deliveries** has
 them, with why they weren't sent. A rotation that fails is emailed as ever.
 

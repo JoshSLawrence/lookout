@@ -159,7 +159,9 @@ SELECT organization_id FROM key_vault_connections WHERE id = @id;
 -- checked_at (GetClock).
 UPDATE key_vault_connections SET
     last_checked_at = @checked_at::timestamptz, last_check_problem = sqlc.narg(problem)::text,
-    working_since = CASE WHEN sqlc.narg(problem)::text IS NULL AND last_check_problem IS NOT NULL THEN @checked_at::timestamptz ELSE working_since END,
+    -- The epoch, rather than NULL, says that this Lookout, which keeps it, has.
+    working_since = CASE WHEN sqlc.narg(problem)::text IS NULL AND failing_since IS NOT NULL THEN @checked_at::timestamptz
+        ELSE coalesce(working_since, 'epoch') END,
     first_failure_at = sqlc.narg(first_failure_at)::timestamptz, failing_since = sqlc.narg(failing_since)::timestamptz
 WHERE organization_id = @organization_id AND id = @id;
 

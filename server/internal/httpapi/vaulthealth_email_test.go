@@ -132,7 +132,7 @@ func (sc *emailScene) pass(by time.Duration) {
 		notified_failing_since = notified_failing_since - $1::interval, recovered_notified_at = recovered_notified_at - $1::interval,
 		client_secret_unreadable_at = client_secret_unreadable_at - $1::interval, working_since = working_since - $1::interval`, by)
 	sc.h.exec(`UPDATE entra_tenants SET last_sync_succeeded_at = last_sync_succeeded_at - $1::interval, last_sync_error_at = last_sync_error_at - $1::interval,
-		sync_working_since = sync_working_since - $1::interval`, by)
+		sync_working_since = sync_working_since - $1::interval, sync_failing_from = sync_failing_from - $1::interval`, by)
 }
 
 // work runs the checks that are due, and those queued, until there are none, as
@@ -563,7 +563,7 @@ func TestHealthEmailOfAVaultsOwnCause(t *testing.T) {
 	sc.checkWriter()
 	sc.work(true)
 	sc.wantEmails("only the connection", "works again: Vault writer")
-	// A blip as it's lifted isn't its own cause again, nor over.
+	// A blip as it's lifted says nothing of its own cause, nor that it's over.
 	sc.failURI(firstVault, azure.KeyVaultUnreachable)
 	h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemAppNotFound)
 	sc.check(sc.first.Id)
@@ -571,7 +571,7 @@ func TestHealthEmailOfAVaultsOwnCause(t *testing.T) {
 	h.keyVault.RejectConnection(sc.writer.ClientId, "")
 	sc.checkWriter()
 	sc.work(true)
-	sc.wantHealth("a blip", sc.first.Id, api.VaultHealthFailing)
+	sc.wantHealth("a blip", sc.first.Id, api.VaultHealthRetrying)
 	sc.wantEmails("a blip of one that was emailed")
 	sc.failURI(firstVault, "")
 	sc.check(sc.first.Id)
@@ -712,7 +712,8 @@ func TestHealthEmailsOfLiftedVaults(t *testing.T) {
 		sc.saveWriter("new")
 		sc.h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemUnreachable)
 		sc.work(false)
-		want(t, sc, "no answer", retrying)
+		// They're failing since they were: nothing has reached them since.
+		want(t, sc, "no answer", failing)
 		sc.wantEmails("no answer", "works again: Vault writer")
 		sc.h.keyVault.RejectConnection(sc.writer.ClientId, "")
 		sc.pass(vaulthealth.RetryAfterFailure)
@@ -728,8 +729,9 @@ func TestHealthEmailsOfLiftedVaults(t *testing.T) {
 		sc.wantEmails("a lucky check", "works again: Vault writer")
 		sc.h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemUnreachable)
 		sc.work(false)
-		want(t, sc, "down again", retrying)
-		if got := listed(sc); len(got) != 0 {
+		want(t, sc, "down again", failing)
+		// As the connection is only being tried again.
+		if got := listed(sc); !slices.Equal(got, []string{"First", "Second"}) {
 			t.Errorf("listed %q", got)
 		}
 		for range 30 {
@@ -819,15 +821,11 @@ func TestHealthEmailsOfLiftedVaults(t *testing.T) {
 		o.h.keyVault.RejectConnection(k.ClientId, azure.ProblemSecretPropagating)
 		sc.check(sc.first.Id)
 		sc.check(sc.second.Id)
-		want(t, sc, "propagating", retrying)
-		// For as long as Entra has been seen to refuse a new one.
+		want(t, sc, "propagating", failing)
 		sc.pass(vaulthealth.RetryAfterFailure)
 		sc.work(true)
-		want(t, sc, "for 10 minutes", retrying)
-		sc.pass(vaulthealth.JustSavedFor - vaulthealth.RetryAfterFailure - time.Minute)
-		sc.check(sc.first.Id)
-		sc.check(sc.second.Id)
-		want(t, sc, "for 11 minutes", retrying)
+		want(t, sc, "for 10 minutes", failing)
+		sc.wantEmails("for 10 minutes")
 		o.h.keyVault.RejectConnection(k.ClientId, "")
 		sc.pass(vaulthealth.RetryAfterFailure)
 		sc.work(true)
@@ -884,7 +882,7 @@ func TestHealthEmailsOfLiftedVaults(t *testing.T) {
 			}
 			sc.h.keyVault.RejectConnection(contosoSeed.ClientID, azure.ProblemUnreachable)
 			sc.check(sc.vault.Id)
-			sc.wantHealth("Entra's blip", sc.vault.Id, retrying)
+			sc.wantHealth("Entra's blip", sc.vault.Id, failing)
 			sc.h.keyVault.RejectConnection(contosoSeed.ClientID, "")
 			sc.check(sc.vault.Id)
 			sc.wantHealth("over", sc.vault.Id, api.VaultHealthHealthy)
@@ -902,6 +900,184 @@ func TestHealthEmailsOfLiftedVaults(t *testing.T) {
 			t.Errorf("since %s", e.FailingSince)
 		}
 	})
+}
+
+// TestConnectionsComeToWork covers when a connection counts as having come to get
+// a token, so that what its vaults got none with is to be checked again: once it
+// had been failing, not after a check or a sync that failed once; or once it's
+// given a client secret; and, before this Lookout has checked or synced it, at
+// each.
+func TestConnectionsComeToWork(t *testing.T) {
+	parallel(t)
+	sc := newEmailScene(t)
+	h := sc.h
+	ctx := t.Context()
+	q := dbqOf(h)
+	var set time.Time
+	if err := h.pool.QueryRow(ctx, `SELECT client_secret_set_at FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&set); err != nil {
+		t.Fatal(err)
+	}
+	sync := func(ok bool) {
+		t.Helper()
+		var err error
+		if ok {
+			// Passing time makes it saved longer ago.
+			if err := h.pool.QueryRow(ctx, `SELECT client_secret_set_at FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&set); err != nil {
+				t.Fatal(err)
+			}
+			var n int64
+			n, err = q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{TenantID: sc.contoso, ConnectionSetAt: set, DeltaLink: new("x")})
+			if n != 1 {
+				t.Fatalf("recorded %d syncs", n)
+			}
+		} else {
+			err = q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{TenantID: sc.contoso, Error: new("x")})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	worked := func() time.Time {
+		t.Helper()
+		row, err := q.GetRegisteredVaultHealthForUpdate(ctx, dbq.GetRegisteredVaultHealthForUpdateParams{OrganizationID: sc.orgID, ID: sc.vault.Id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.ConnectionWorkedAt
+	}
+	syncWorked := func() *time.Time {
+		t.Helper()
+		var at *time.Time
+		if err := h.pool.QueryRow(ctx, `SELECT sync_working_since FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	// The epoch, or what passing time made of it.
+	epoch := func(at *time.Time) bool { return at != nil && at.Before(time.Unix(24*60*60, 0)) }
+
+	// Before this Lookout synced it: whenever a sync passed.
+	h.exec(`UPDATE entra_tenants SET sync_working_since = NULL, sync_failing_from = NULL, last_sync_succeeded_at = now() + interval '1 hour'`)
+	if got := worked(); time.Until(got) < 59*time.Minute {
+		t.Errorf("before this Lookout synced it: %s", got)
+	}
+	sync(true)
+	if got := syncWorked(); !epoch(got) {
+		t.Errorf("synced: %v", got)
+	}
+	// A sync that fails once, for less than 10 minutes, isn't an outage.
+	sync(false)
+	sc.pass(vaulthealth.RetryAfterFailure - time.Second)
+	sync(true)
+	if got := syncWorked(); !epoch(got) {
+		t.Errorf("after a sync that failed once: %v", got)
+	}
+	sync(false)
+	sc.pass(vaulthealth.RetryAfterFailure)
+	sync(false)
+	sync(true)
+	if got := syncWorked(); got == nil || time.Since(*got) > time.Minute || !worked().Equal(*got) {
+		t.Errorf("after 10 minutes of failing: %v", got)
+	}
+	// A self-rotation's switch, too.
+	sc.pass(time.Hour)
+	if _, err := q.SwitchEntraConnectionSecret(ctx, dbq.SwitchEntraConnectionSecretParams{TenantID: sc.contoso, ClientID: contosoSeed.ClientID, KeyVersion: 1, Ciphertext: []byte{0}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := syncWorked(); got == nil || time.Since(*got) > time.Minute {
+		t.Errorf("after a switch: %v", got)
+	}
+
+	// A Key Vault connection's: once it was failing, not retrying.
+	writerWorked := func() *time.Time {
+		t.Helper()
+		var at *time.Time
+		if err := h.pool.QueryRow(ctx, `SELECT working_since FROM key_vault_connections WHERE id = $1`, sc.writer.Id).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	h.exec(`UPDATE key_vault_connections SET working_since = NULL, last_checked_at = now() + interval '1 hour'`)
+	row, err := q.GetRegisteredVaultHealthForUpdate(ctx, dbq.GetRegisteredVaultHealthForUpdateParams{OrganizationID: sc.orgID, ID: sc.first.Id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Until(row.ConnectionWorkedAt) < 59*time.Minute {
+		t.Errorf("before this Lookout checked it: %s", row.ConnectionWorkedAt)
+	}
+	h.exec(`UPDATE key_vault_connections SET last_checked_at = now() - interval '1 hour'`)
+	sc.checkWriter()
+	if got := writerWorked(); !epoch(got) {
+		t.Errorf("checked: %v", got)
+	}
+	h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemUnreachable)
+	sc.checkWriter()
+	h.keyVault.RejectConnection(sc.writer.ClientId, "")
+	sc.checkWriter()
+	if got := writerWorked(); !epoch(got) {
+		t.Errorf("after one that failed once: %v", got)
+	}
+	h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemAppNotFound)
+	sc.checkWriter()
+	h.keyVault.RejectConnection(sc.writer.ClientId, "")
+	sc.checkWriter()
+	if got := writerWorked(); got == nil || time.Since(*got) > time.Minute {
+		t.Errorf("after it was failing: %v", got)
+	}
+}
+
+// TestHealthEmailThroughFailedSyncs covers a vault that Entra gives no token for,
+// though it gives its connection one, whose syncs fail now and again: emailed
+// once that's lasted a day, however often.
+func TestHealthEmailThroughFailedSyncs(t *testing.T) {
+	t.Parallel()
+	for _, every := range []int{0, 1, 20, 23} {
+		t.Run(fmt.Sprintf("a sync fails every %d hours", every), func(t *testing.T) {
+			parallel(t)
+			sc := newEmailScene(t)
+			q := dbqOf(sc.h)
+			ctx := t.Context()
+			var set time.Time
+			if err := sc.h.pool.QueryRow(ctx, `SELECT client_secret_set_at FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&set); err != nil {
+				t.Fatal(err)
+			}
+			synced := func() {
+				t.Helper()
+				if err := sc.h.pool.QueryRow(ctx, `SELECT client_secret_set_at FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&set); err != nil {
+					t.Fatal(err)
+				}
+				if n, err := q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{TenantID: sc.contoso, ConnectionSetAt: set, DeltaLink: new("x")}); err != nil || n != 1 {
+					t.Fatalf("recorded %d syncs: %v", n, err)
+				}
+			}
+			synced()
+			sc.failURI(testVault, azure.KeyVaultConnection)
+			sc.check(sc.vault.Id)
+			since := *sc.vaultDetail(sc.vault.Id).Vault.FailingSince
+			for hour := 1; hour <= 26; hour++ {
+				sc.pass(time.Hour)
+				since = since.Add(-time.Hour)
+				if every > 0 && hour%every == 0 {
+					if err := q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{TenantID: sc.contoso, Error: new("x")}); err != nil {
+						t.Fatal(err)
+					}
+					sc.pass(time.Minute)
+					since = since.Add(-time.Minute)
+				}
+				synced()
+				sc.check(sc.vault.Id)
+				v := sc.wantHealth(fmt.Sprintf("hour %d", hour), sc.vault.Id, api.VaultHealthFailing)
+				if !v.FailingSince.Equal(since) {
+					t.Errorf("hour %d: failing since %s, want %s", hour, v.FailingSince, since)
+				}
+				if hour == 24 {
+					sc.wantEmails("a day", "failing: Payments production")
+				} else {
+					sc.wantEmails(fmt.Sprintf("hour %d", hour))
+				}
+			}
+		})
+	}
 }
 
 // TestHealthEmailOfAnotherCloud covers a vault that Entra gives its connection no
@@ -1405,7 +1581,7 @@ func TestHealthEmailUnreadable(t *testing.T) {
 	row := func() string {
 		t.Helper()
 		var s string
-		if err := h.pool.QueryRow(ctx, `SELECT to_jsonb(k) - '{last_checked_at,last_check_problem,first_failure_at,failing_since,failing_notified_at,notified_failing_since}'::text[]
+		if err := h.pool.QueryRow(ctx, `SELECT to_jsonb(k) - '{last_checked_at,last_check_problem,first_failure_at,failing_since,failing_notified_at,notified_failing_since,working_since}'::text[]
 			FROM key_vault_connections k WHERE id = $1`, sc.writer.Id).Scan(&s); err != nil {
 			t.Fatal(err)
 		}
@@ -1893,7 +2069,7 @@ func TestHealthEmailUpgrade(t *testing.T) {
 	sc.work(true)
 	sc.emails()
 	sc.failURI(secondVault, azure.KeyVaultConnection)
-	h.exec(`UPDATE key_vault_connections SET working_since = NULL, client_secret_set_at = ` + old + ` - interval '1 day'`)
+	h.exec(`UPDATE key_vault_connections SET working_since = 'epoch', client_secret_set_at = ` + old + ` - interval '1 day'`)
 	h.exec(`UPDATE registered_vaults SET last_tested_at = `+old+`, last_test_problem = 'connection', first_failure_at = `+old+`, failing_since = `+old+`,
 		connection_check_asked_at = NULL, last_test_no_token = NULL, failing_own = NULL WHERE id = $1`, sc.second.Id)
 	sc.check(sc.second.Id)

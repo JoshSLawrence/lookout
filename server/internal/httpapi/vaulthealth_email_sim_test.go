@@ -10,12 +10,17 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
 )
+
+// simNone is a vault's own problem that Entra gives its connection no token for
+// it, though it gives it one.
+const simNone = azure.KeyVaultProblem("none")
 
 // simObject is a vault or connection as it truly is.
 type simObject struct {
@@ -37,6 +42,10 @@ type simObject struct {
 	found time.Duration
 	// wasCertain means that one of them found one that a person has to fix.
 	wasCertain bool
+	// worked is when a check last found a vault working, or -1, and seen what the
+	// last check whose connection worked found it to be.
+	worked time.Duration
+	seen   azure.KeyVaultProblem
 }
 
 // simulation plays the worker, Organization admins, Entra and Key Vault for days,
@@ -92,6 +101,14 @@ func (s *simulation) change() {
 		s.setConnection(o, p)
 		return
 	}
+	// Entra gives no token for the vault alone, as when it's of another cloud.
+	if s.chance(0.2) {
+		o.own, o.since = simNone, s.now
+		s.h.keyVault.RefuseTokens(vaultURI(s.t, o.uri).Name, false)
+		s.failURI(o.uri, azure.KeyVaultConnection)
+		s.note("%s gets no token", o.name)
+		return
+	}
 	p := azure.KeyVaultProblem("")
 	if o.own == "" || s.chance(0.3) {
 		p = pick(s, azure.KeyVaultForbidden, azure.KeyVaultFirewall, azure.KeyVaultUnreachable, azure.KeyVaultFailed, azure.KeyVaultConnection)
@@ -137,12 +154,13 @@ func (s *simulation) nextTest() {
 func (s *simulation) check(o *simObject) {
 	s.t.Helper()
 	if o.via != nil && o.via.problem == "" {
+		o.seen = o.own
 		if o.own == "" {
-			o.found, o.wasCertain = -1, false
+			o.found, o.wasCertain, o.worked = -1, false, s.now
 		} else if o.found < 0 {
 			o.found = s.now
 		}
-		o.wasCertain = o.wasCertain || o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall
+		o.wasCertain = o.wasCertain || o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall || o.own == simNone
 	}
 	switch {
 	case o == s.writer && s.chance(0.2):
@@ -182,21 +200,29 @@ func (s *simulation) read(o *simObject, checked bool) {
 			switch {
 			case o.via == nil && o.problem == "":
 				s.fail("%s works, and is emailed as failing", o.name)
-			case o.via != nil && dead:
+			// Lookout last saw it get no token with a connection that works, which
+			// may have changed unseen since.
+			case o.via != nil && o.seen == simNone && e.Summary == vaulthealth.CauseOfVault("connection").Is:
+			case o.via != nil && dead && o.own != simNone:
 				s.fail("%s is emailed for its connection, which gets no token (%s): %s", o.name, o.via.problem, e.Summary)
 			case o.via != nil && o.own == "":
 				s.fail("%s works, and is emailed as failing: %s", o.name, e.Summary)
-			case o.via != nil && e.Summary != vaulthealth.CauseOfVault(string(o.own)).Is:
+			case o.via != nil && o.own != simNone && e.Summary != vaulthealth.CauseOfVault(string(o.own)).Is:
 				s.fail("%s is %s, and is emailed as: %s", o.name, o.own, e.Summary)
 			case o.via == nil && (e.Summary != vaulthealth.CauseOfConnection(string(o.problem)).Is || o.problem == azure.ProblemSecretPropagating):
 				s.fail("%s is %s, and is emailed as: %s", o.name, o.problem, e.Summary)
 			}
 			if o.via != nil && !dead && o.own != "" {
 				// The times of a run of checks are a moment apart.
-				if since := time.Since(e.FailingSince); since > s.now-o.found+time.Minute {
-					s.fail("%s is emailed as failing since %s ago, and was first found to %s ago", o.name, since, s.now-o.found)
+				// Getting no token, it was failing since it last worked.
+				found := o.found
+				if o.own == simNone {
+					found = o.worked
 				}
-				certain := o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall
+				if since := time.Since(e.FailingSince); found >= 0 && since > s.now-found+time.Minute {
+					s.fail("%s is emailed as failing since %s ago, and was first found to %s ago", o.name, since, s.now-found)
+				}
+				certain := o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall || o.own == simNone
 				if !certain && !o.wasCertain && s.now-o.found < vaulthealth.RetryAfterFailure {
 					s.fail("%s is emailed for %s, %s after it was first found, which may pass", o.name, o.own, s.now-o.found)
 				}
@@ -263,6 +289,16 @@ func (s *simulation) sync() {
 	s.t.Helper()
 	ctx, q := s.t.Context(), dbqOf(s.h)
 	var err error
+	// A sync that fails once, though Entra works: throttled, or its worker stopped.
+	if s.entra.problem == "" && s.chance(0.05) {
+		s.note("a sync fails")
+		if err = q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{TenantID: s.contoso, Error: new("x")}); err != nil {
+			s.t.Fatal(err)
+		}
+		// The next, a minute later, passes.
+		s.now += time.Minute
+		s.pass(time.Minute)
+	}
 	if s.entra.problem != "" && s.entra.problem != azure.ProblemSecretPropagating && s.now-s.entra.since > 50*time.Minute {
 		err = q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{TenantID: s.contoso, Error: new("x")})
 	} else {
@@ -321,14 +357,41 @@ func (s *simulation) overdue() {
 	s.t.Helper()
 	// A day's quiet, and an hour until the next check.
 	const long = vaulthealth.QuietAfterRecovery + vaulthealth.RecheckFailingEvery + vaulthealth.CheckEvery
+	// Or, for no token from Entra, a day after it's first found, which may take a
+	// check that's due 6 hours later, and the simulation's longest step.
+	const none = vaulthealth.NoTokenFor + vaulthealth.CheckEvery + vaulthealth.RecheckFailingEvery + 3*time.Hour
 	for _, o := range s.objects {
-		certain := o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall
+		certain := o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall || o.own == simNone
 		if o.via == nil {
 			certain = slices.Contains([]azure.ConnectionProblem{azure.ProblemInvalidSecret, azure.ProblemSecretExpired, azure.ProblemAppNotFound, azure.ProblemConsentMissing}, o.problem)
 		} else if o.via.problem != "" {
 			continue
 		}
-		if certain && s.now-o.since > long && !o.emailed {
+		limit, bound := long, long+time.Hour
+		if o.own == simNone {
+			limit, bound = none, none
+		}
+		if o.via != nil && o.own != "" && !o.emailed && s.now-o.since > bound {
+			s.fail("%s has been %s for %s, and wasn't emailed", o.name, o.own, s.now-o.since)
+			o.since = s.now
+		}
+		works := o.own == "" && o.problem == "" && (o.via == nil || o.via.problem == "")
+		if works && o.emailed && s.now-o.since > 16*time.Hour {
+			s.fail("%s has worked for %s, and was last emailed as failing", o.name, s.now-o.since)
+		}
+		// The pages, too.
+		if o.via != nil && o.via.problem == "" && s.now-o.since > 16*time.Hour {
+			v := s.vaultDetail(o.id).Vault
+			switch {
+			case works && v.Health != api.VaultHealthHealthy:
+				s.fail("%s has worked for %s, and is %s", o.name, s.now-o.since, v.Health)
+			case !works && v.Health != api.VaultHealthFailing:
+				s.fail("%s has been %s for %s, and is %s", o.name, o.own, s.now-o.since, v.Health)
+			case v.FailingSince != nil && !works && s.now-o.since-time.Since(*v.FailingSince) > 16*time.Hour:
+				s.fail("%s has been %s for %s, and is failing since %s ago", o.name, o.own, s.now-o.since, time.Since(*v.FailingSince))
+			}
+		}
+		if certain && s.now-o.since > limit && !o.emailed {
 			s.fail("%s has been %s%s for %s, and wasn't emailed", o.name, o.own, o.problem, s.now-o.since)
 			o.since = s.now
 		}
@@ -344,13 +407,13 @@ func TestHealthEmailSimulation(t *testing.T) {
 			parallel(t)
 			sc := newEmailScene(t)
 			s := &simulation{emailScene: sc, t: t, rng: simRand(seed * 1_000_003)}
-			s.writer = &simObject{id: sc.writer.Id, name: "Vault writer", recoveredAt: -1, found: -1}
-			s.entra = &simObject{name: "Contoso", recoveredAt: -1, found: -1}
+			s.writer = &simObject{id: sc.writer.Id, name: "Vault writer", recoveredAt: -1, found: -1, worked: -1}
+			s.entra = &simObject{name: "Contoso", recoveredAt: -1, found: -1, worked: -1}
 			s.objects = []*simObject{
 				s.writer,
-				{id: sc.first.Id, name: "First", uri: firstVault, via: s.writer, recoveredAt: -1, found: -1},
-				{id: sc.second.Id, name: "Second", uri: secondVault, via: s.writer, recoveredAt: -1, found: -1},
-				{id: sc.vault.Id, name: "Payments production", uri: testVault, via: s.entra, recoveredAt: -1, found: -1},
+				{id: sc.first.Id, name: "First", uri: firstVault, via: s.writer, recoveredAt: -1, found: -1, worked: -1},
+				{id: sc.second.Id, name: "Second", uri: secondVault, via: s.writer, recoveredAt: -1, found: -1, worked: -1},
+				{id: sc.vault.Id, name: "Payments production", uri: testVault, via: s.entra, recoveredAt: -1, found: -1, worked: -1},
 			}
 			for s.now < 12*24*time.Hour && !t.Failed() {
 				step := pick(s, time.Minute, time.Minute, 5*time.Minute, 10*time.Minute, 20*time.Minute, time.Hour, 3*time.Hour)

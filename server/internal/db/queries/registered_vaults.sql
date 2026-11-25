@@ -210,13 +210,15 @@ SELECT organization_id FROM registered_vaults WHERE id = @id;
 -- name: GetRegisteredVaultHealthForUpdate :one
 -- GetRegisteredVaultHealth, locking the vault so that a test is recorded after
 -- the one before it. connection_worked_at is when its connection last came to get
--- a token, or was given a client secret that got one.
+-- a token after it was failing, or was given a client secret that got one; or,
+-- until this Lookout has checked or synced it, when it last did get one.
 SELECT v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
     v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since, v.connection_check_asked_at, v.last_test_no_token, v.failing_own,
     k.last_checked_at AS connection_checked_at,
     coalesce(k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS client_secret_set_at,
-    greatest(k.working_since, t.sync_working_since, k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS connection_worked_at
+    greatest(coalesce(k.working_since, k.last_checked_at), coalesce(t.sync_working_since, t.last_sync_succeeded_at),
+        k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS connection_worked_at
 FROM registered_vaults v
 LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
 LEFT JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
