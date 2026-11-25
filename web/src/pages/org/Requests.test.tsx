@@ -155,7 +155,9 @@ describe("the Requests view", () => {
     });
     expect(screen.getByRole("tab", { name: /^To decide, ?1$/ })).toBeInTheDocument();
     const panel = screen.getByRole("tabpanel", { name: /To decide/ });
-    expect(within(panel).getByRole("status")).toHaveTextContent("1 request · Membership requests");
+    expect(within(panel).getByRole("status")).toHaveTextContent(
+      /^1 request · Membership requests$/,
+    );
     expect(within(panel).queryByText("Data Export")).toBeNull();
   });
 
@@ -401,13 +403,15 @@ describe("the Requests view", () => {
     const panel = await screen.findByRole("tabpanel", { name: /To decide/ });
     await waitFor(() => {
       expect(within(panel).getByRole("status")).toHaveTextContent(
-        "1 request · Membership requests · Payments",
+        /^1 request · Membership requests · Payments$/,
       );
     });
     expect(within(panel).getAllByRole("row")).toHaveLength(2);
 
     await userEvent.click(screen.getByRole("button", { name: "Remove filter: Team: Payments" }));
-    expect(within(panel).getByRole("status")).toHaveTextContent("2 requests · Membership requests");
+    expect(within(panel).getByRole("status")).toHaveTextContent(
+      /^2 requests · Membership requests$/,
+    );
   });
 
   it("offers to clear filters when nothing matches them", async () => {
