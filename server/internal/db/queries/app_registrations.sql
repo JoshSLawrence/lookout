@@ -253,42 +253,62 @@ WHERE id = @id;
 --     registrations with any.
 --   - The Entra tenants the app registrations are in.
 -- team_found is false if team_id isn't one of the Organization's Teams.
+--
+-- It restates what the views say, rather than reading their columns, where
+-- those are EXISTS subqueries, correlated with each row. Postgres charges
+-- the query for running them for every row, even when it doesn't, so an
+-- Organization of thousands of app registrations crossed jit_above_cost,
+-- and compiling the query took longer than running it; and where a filter
+-- needs one, it runs it for every Organization's rows. As joins and
+-- uncorrelated INs, each is read once, and the client secrets are counted
+-- in one pass. TestSummaryMatchesViews holds it to:
+--   - app_registration_view's managed, is_mail_connection and
+--     is_key_vault_connection;
+--   - client_secret_view's managed;
+--   - attention_client_secret_view and
+--     attention_orphaned_client_secret_view, which
+--     TestAttentionViewsMatchClientSecretView holds to client_secret_view's
+--     orphaned.
 WITH apps AS (
-    SELECT a.id, a.entra_tenant_id, a.managed,
-        (a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection AND NOT a.is_key_vault_connection) AS in_entra
+    SELECT a.id, a.entra_tenant_id,
+        (a.team_id IS NOT NULL OR a.app_id IN (
+            SELECT r.client_id FROM self_rotated_client_view r WHERE r.organization_id = @organization_id
+        ))::boolean AS managed,
+        (a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.app_id IN (
+            SELECT mc.client_id FROM mail_connections mc WHERE mc.organization_id = @organization_id
+            UNION ALL
+            SELECT k.client_id FROM key_vault_connections k WHERE k.organization_id = @organization_id
+        )) AS in_entra
     FROM app_registration_view a
     WHERE a.organization_id = @organization_id
       AND (sqlc.narg(team_id)::uuid IS NULL OR a.team_id = sqlc.narg(team_id)::uuid)
 ), secrets AS (
-    SELECT s.managed, s.end_at
-    FROM client_secret_view s
+    -- Each client secret matches at most one row of each table it's joined
+    -- to, which are unique by app registration and key ID. Pending ones
+    -- aren't, so they're an IN.
+    SELECT s.app_registration_id, s.end_at, s.superseded,
+        (m.key_id IS NOT NULL OR (s.app_registration_id, s.key_id) IN (
+            SELECT p.app_registration_id, p.key_id FROM rotation_pending_client_secrets p
+        ))::boolean AS managed,
+        coalesce(m.role = 'superseded', false)::boolean AS replaced,
+        (o.key_id IS NOT NULL)::boolean AS found_orphaned
+    FROM client_secrets s
     JOIN apps a ON a.id = s.app_registration_id
-    WHERE a.in_entra AND NOT s.superseded
+    LEFT JOIN binding_client_secrets m ON m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id
+    LEFT JOIN orphaned_client_secrets o ON o.app_registration_id = s.app_registration_id AND o.key_id = s.key_id
+    WHERE a.in_entra
 ), attention AS (
-    SELECT c.app_registration_id, c.end_at <= sqlc.arg(now)::timestamptz AS expired
-    FROM attention_client_secret_view c
-    WHERE c.organization_id = @organization_id
-      AND (sqlc.narg(team_id)::uuid IS NULL OR c.team_id = sqlc.narg(team_id)::uuid)
-      AND c.end_at <= sqlc.arg(until)::timestamptz
+    SELECT s.app_registration_id, s.end_at <= sqlc.arg(now)::timestamptz AS expired
+    FROM secrets s
+    WHERE NOT s.managed AND NOT s.superseded AND NOT s.found_orphaned AND s.end_at <= sqlc.arg(until)::timestamptz
 ), orphans AS (
-    SELECT o.app_registration_id
-    FROM attention_orphaned_client_secret_view o
-    WHERE o.organization_id = @organization_id
-      AND (sqlc.narg(team_id)::uuid IS NULL OR o.team_id = sqlc.narg(team_id)::uuid)
+    SELECT s.app_registration_id
+    FROM secrets s
+    WHERE s.found_orphaned AND NOT s.managed AND NOT s.superseded
 ), superseded AS (
-    -- OFFSET 0 keeps Postgres from turning the EXISTS into a join, whose
-    -- matches by app registration and key ID together it judges at about
-    -- one row: it would then scan every app registration for each client
-    -- secret. As it is, it looks each one up through its index.
-    SELECT c.app_registration_id
-    FROM binding_client_secrets c
-    JOIN apps a ON a.id = c.app_registration_id
-    WHERE a.in_entra AND c.role = 'superseded'
-      AND EXISTS (
-          SELECT 1 FROM client_secrets s
-          WHERE s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
-            AND (s.end_at IS NULL OR s.end_at > sqlc.arg(now)::timestamptz)
-          OFFSET 0)
+    SELECT s.app_registration_id
+    FROM secrets s
+    WHERE s.replaced AND (s.end_at IS NULL OR s.end_at > sqlc.arg(now)::timestamptz)
 ), rotating AS (
     SELECT b.app_registration_id
     FROM rotation_bindings b
@@ -307,13 +327,13 @@ WITH apps AS (
     WHERE b.organization_id = @organization_id
 )
 SELECT
-    (SELECT count(*) FROM secrets)::integer AS client_secrets,
+    (SELECT count(*) FROM secrets WHERE NOT superseded)::integer AS client_secrets,
     (SELECT count(*) FROM attention WHERE expired)::integer AS expired_unmanaged,
     (SELECT count(*) FROM attention WHERE NOT expired)::integer AS expiring_unmanaged,
     (SELECT count(*) FROM secrets
-        WHERE end_at IS NULL OR end_at > sqlc.arg(now)::timestamptz)::integer AS active,
+        WHERE NOT superseded AND (end_at IS NULL OR end_at > sqlc.arg(now)::timestamptz))::integer AS active,
     (SELECT count(*) FROM secrets
-        WHERE NOT managed AND (end_at IS NULL OR end_at > sqlc.arg(now)::timestamptz))::integer AS unmanaged_active,
+        WHERE NOT superseded AND NOT managed AND (end_at IS NULL OR end_at > sqlc.arg(now)::timestamptz))::integer AS unmanaged_active,
     (SELECT count(*) FROM orphans)::integer AS orphaned,
     (SELECT count(*) FROM superseded)::integer AS superseded,
     (SELECT count(*) FROM apps)::integer AS app_registrations,

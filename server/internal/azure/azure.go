@@ -8,6 +8,7 @@ package azure
 
 import (
 	"fmt"
+	"log/slog"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 )
@@ -19,15 +20,21 @@ type Clients struct {
 }
 
 // New returns the Azure clients for mode. metrics, if set, counts Graph
-// throttling.
-func New(mode config.AzureMode, metrics *Metrics) (Clients, error) {
+// throttling, and falling back to a connection's previous client secret, which
+// log, if set, records too.
+func New(mode config.AzureMode, metrics *Metrics, log *slog.Logger) (Clients, error) {
 	switch mode {
 	case config.AzureFake:
 		g := NewFakeGraph()
-		g.Metrics = metrics
-		return Clients{Graph: g, KeyVault: NewFakeKeyVault()}, nil
+		g.Metrics, g.Log = metrics, log
+		k := NewFakeKeyVault()
+		k.Metrics, k.Log = metrics, log
+		return Clients{Graph: g, KeyVault: k}, nil
 	case config.AzureReal:
-		return Clients{Graph: NewGraphClient(GraphOptions{Metrics: metrics}), KeyVault: NewKeyVaultClient(KeyVaultOptions{})}, nil
+		return Clients{
+			Graph:    NewGraphClient(GraphOptions{Metrics: metrics, Log: log}),
+			KeyVault: NewKeyVaultClient(KeyVaultOptions{Metrics: metrics, Log: log}),
+		}, nil
 	default:
 		return Clients{}, fmt.Errorf("unknown %s mode %q: set it to %q or %q", config.EnvAzure, mode, config.AzureReal, config.AzureFake)
 	}

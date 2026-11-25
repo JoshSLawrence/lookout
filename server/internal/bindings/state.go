@@ -195,7 +195,7 @@ func (r *Rotator) confirmBroken(ctx context.Context, tenantID uuid.UUID) ([]dbq.
 	if err != nil {
 		return nil, fmt.Errorf("read the Entra tenant: %w", err)
 	}
-	creds, err := entra.OpenCredentials(r.keys, t.TenantID, t.ClientID, t.ClientSecretKeyVersion, t.ClientSecretCiphertext)
+	creds, err := entra.OpenCredentials(r.q, r.keys, t.TenantID, t.ClientID, t.ClientSecretKeyVersion, t.ClientSecretCiphertext)
 	if err != nil {
 		return nil, err
 	}

@@ -110,7 +110,7 @@ func (s *Syncer) RereadClientSecrets(ctx context.Context, tenantID uuid.UUID) (R
 	if err != nil {
 		return res, fmt.Errorf("read the Entra tenant: %w", err)
 	}
-	creds, err := credentials(s.keys, t.TenantID, t.ClientID, t.ClientSecretKeyVersion, t.ClientSecretCiphertext)
+	creds, err := OpenCredentials(s.q, s.keys, t.TenantID, t.ClientID, t.ClientSecretKeyVersion, t.ClientSecretCiphertext)
 	if err != nil {
 		return res, err
 	}
@@ -232,7 +232,7 @@ func readOne(ctx, gctx context.Context, stop context.CancelCauseFunc, tg azure.T
 // which it's granted for the whole Entra tenant or not at all.
 func connectionFailing(err error) bool {
 	switch azure.ProblemOf(err) {
-	case azure.ProblemInvalidSecret, azure.ProblemSecretExpired, azure.ProblemTenantNotFound, azure.ProblemAppNotFound,
+	case azure.ProblemInvalidSecret, azure.ProblemSecretPropagating, azure.ProblemSecretExpired, azure.ProblemTenantNotFound, azure.ProblemAppNotFound,
 		azure.ProblemConsentMissing:
 		return true
 	}

@@ -15,6 +15,7 @@ import {
   SharedWith,
   SharingFields,
 } from "../../components/KeyVaults";
+import { HealthSummary } from "../../components/VaultHealth";
 import {
   Button,
   Cell,
@@ -47,7 +48,13 @@ import { PageAction } from "./KeyVaultsLayout";
 import { UnregisteredVaults } from "./UnregisteredVaults";
 import { useOrgSlug } from "./useOrgSlug";
 
-const head: Column[] = ["Vault", "Connection", "Shared with", { label: "Bindings", kind: "num" }];
+const head: Column[] = [
+  "Vault",
+  "Connection",
+  "Shared with",
+  "Health",
+  { label: "Bindings", kind: "num" },
+];
 
 /**
  * The Key Vaults page's Vaults tab, for Organization admins: the Registered
@@ -122,10 +129,12 @@ export function KeyVaultsPage() {
 
 function VaultTable({ orgSlug, vaults }: { orgSlug: string; vaults: RegisteredVault[] }) {
   const bindings = vaults.reduce((n, v) => n + v.bindingCount, 0);
+  const failing = vaults.filter((v) => v.health === "failing").length;
   return (
     <>
       <p role="status" className="mb-2.5 text-[13px] text-fg-2">
         {plural(vaults.length, "Registered vault")} · {plural(bindings, "Rotation binding")}
+        {failing > 0 && ` · ${failing.toLocaleString()} failing`}
       </p>
       <Table head={head} label="Registered vaults">
         {vaults.map((v) => (
@@ -148,6 +157,9 @@ function VaultTable({ orgSlug, vaults }: { orgSlug: string; vaults: RegisteredVa
             </Cell>
             <Cell className="min-w-40">
               <SharedWith orgSlug={orgSlug} vault={v} />
+            </Cell>
+            <Cell className="whitespace-nowrap">
+              <HealthSummary of={v} />
             </Cell>
             <Cell num className="whitespace-nowrap">
               <BindingCount orgSlug={orgSlug} vault={v} />

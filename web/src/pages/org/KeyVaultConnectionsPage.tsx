@@ -21,6 +21,7 @@ import {
 import { ClientSecretUnreadableAlert } from "../../components/ClientSecretUnreadable";
 import { LinkedNames } from "../../components/KeyVaults";
 import { SelfRotationBadge, SelfRotationStatus } from "../../components/SelfRotation";
+import { ConnectionFailedCheck, HealthPill, LastTested } from "../../components/VaultHealth";
 import {
   Button,
   Callout,
@@ -136,6 +137,8 @@ function ConnectionCard({
     mutationFn: () => testKeyVaultConnection(orgSlug, c.id),
     onSuccess: reload,
   });
+  // Not a failure to fix: calls go on with the previous client secret.
+  const propagating = test.data?.problem === "secret_propagating";
   // A link to it, such as a vault's.
   const card = useRef<HTMLDivElement>(null);
   const { hash } = useLocation();
@@ -151,6 +154,7 @@ function ConnectionCard({
           <>
             <Pill tone="info">Key Vault connection</Pill>
             <SelfRotationBadge selfRotation={c.selfRotation} />
+            <HealthPill health={c.health} />
           </>
         }
         actions={
@@ -216,6 +220,19 @@ function ConnectionCard({
               ),
             },
             {
+              term: "Last tested",
+              detail: c.clientSecretUnreadable ? (
+                <>
+                  {c.lastTest ? <Time at={c.lastTest.testedAt} /> : "Not tested yet"}
+                  <span className="block text-xs text-fg-3">
+                    Lookout can’t check this connection until its client secret is entered again.
+                  </span>
+                </>
+              ) : (
+                <LastTested of={c} what="connection" />
+              ),
+            },
+            {
               term: "Used by",
               detail: <UsedBy orgSlug={orgSlug} uses={c.uses} what={c.displayName} />,
             },
@@ -226,14 +243,15 @@ function ConnectionCard({
           label={`the Key Vault connection ${c.displayName}`}
           className="mt-4"
         />
+        {!test.data && <ConnectionFailedCheck connection={c} />}
         {test.data && (
           <Callout
-            tone={test.data.ok ? "success" : "danger"}
-            role={test.data.ok ? "status" : "alert"}
+            tone={test.data.ok ? "success" : propagating ? "warning" : "danger"}
+            role={test.data.ok || propagating ? "status" : "alert"}
             className="mt-4"
           >
             <p>
-              {test.data.ok ? "" : "Connection failed. "}
+              {test.data.ok || propagating ? "" : "Connection failed. "}
               {test.data.message}
             </p>
           </Callout>

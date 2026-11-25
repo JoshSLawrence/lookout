@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -15,7 +16,9 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
 )
 
 const (
@@ -122,7 +125,7 @@ func (e *Entra) fetchDiscovery(ctx context.Context) (*entraEndpoints, error) {
 	defer cancel()
 	p, err := oidc.NewProvider(dctx, e.authority)
 	if err != nil {
-		return nil, fmt.Errorf("%w: read the OpenID configuration of %s: check that this server can reach login.microsoftonline.com: %w", ErrUnavailable, e.authority, err)
+		return nil, fmt.Errorf("%w: read the OpenID configuration of %s: check that this server can reach login.microsoftonline.com: %w", ErrUnavailable, e.authority, discoveryError(err))
 	}
 	var meta struct {
 		JWKSURI string `json:"jwks_uri"`
@@ -141,6 +144,22 @@ func (e *Entra) fetchDiscovery(ctx context.Context) (*entraEndpoints, error) {
 		},
 		verifier: newVerifier(oidc.NewRemoteKeySet(pctx, meta.JWKSURI), e.clientID, e.verifierCfg),
 	}, nil
+}
+
+// answered finds the status at the start of what package oidc says when the
+// OpenID configuration can't be read, before the whole answer.
+var answered = regexp.MustCompile(`^(\d{3})\b`)
+
+// discoveryError is why the OpenID configuration couldn't be read, bounded, and
+// without what was answered.
+func discoveryError(err error) error {
+	if cause := tokenerr.Cause(err); errors.Unwrap(cause) != nil {
+		return cause
+	}
+	if m := answered.FindStringSubmatch(err.Error()); m != nil {
+		return errors.New("HTTP " + m[1])
+	}
+	return errors.New(tokenerr.Bound(quotedText.ReplaceAllString(err.Error(), "…")))
 }
 
 // AuthCodeURL implements IdentityProvider.
@@ -163,15 +182,18 @@ func (e *Entra) Exchange(ctx context.Context, code, codeVerifier, nonce string) 
 	if err != nil {
 		return Identity{}, err
 	}
-	tctx, cancel := context.WithTimeout(context.WithValue(ctx, oauth2.HTTPClient, e.httpClient), entraHTTPTimeout)
+	tctx, cancel := context.WithTimeout(context.WithValue(ctx, oauth2.HTTPClient, azure.SecretClient(e.httpClient)), entraHTTPTimeout)
 	defer cancel()
 	tok, err := oc.Exchange(tctx, code, oauth2.VerifierOption(codeVerifier))
 	if err != nil {
-		var re *oauth2.RetrieveError
-		if errors.As(err, &re) {
+		// What answered may hold the client secret, the code, its verifier or
+		// the tokens, so nothing of it is kept but codes and causes.
+		err = tokenerr.Sanitize(err)
+		var refusal *tokenerr.Refusal
+		if errors.As(err, &refusal) {
 			// Entra refused the code: expired, reused, or the verifier or
-			// client secret is wrong. Only the error code is safe to log.
-			return Identity{}, fmt.Errorf("%w: Entra refused the authorization code: %s %s", ErrInvalidIDToken, re.ErrorCode, re.ErrorDescription)
+			// client secret is wrong.
+			return Identity{}, fmt.Errorf("%w: Entra refused the authorization code: %w", ErrInvalidIDToken, err)
 		}
 		return Identity{}, fmt.Errorf("%w: redeem the authorization code: %w", ErrUnavailable, err)
 	}

@@ -12,6 +12,7 @@
 -- on unregistered vaults record it.
 SELECT k.id, k.display_name, k.tenant_id, k.client_id, k.client_secret_key_version, k.client_secret_set_at,
     k.client_secret_unreadable_at, k.client_secret_unreadable_reason, k.version, k.created_at,
+    k.last_checked_at, k.last_check_problem, k.first_failure_at, k.failing_since,
     t.display_name AS entra_tenant_name,
     coalesce(o.unregistered_vault_key_vault_connection_id = k.id, false)::boolean AS setting,
     (SELECT count(*) FROM rotation_bindings b
@@ -88,13 +89,15 @@ WHERE organization_id = @organization_id AND client_id = @client_id
 ORDER BY lower(display_name), id;
 
 -- name: InsertKeyVaultConnection :exec
--- The ID is chosen beforehand, as the client secret's AAD holds it.
+-- The ID is chosen beforehand, as the client secret's AAD holds it. Entra has
+-- just issued a token with it, so it's checked.
 INSERT INTO key_vault_connections (
-    id, organization_id, display_name, tenant_id, client_id, client_secret_key_version, client_secret_ciphertext, created_by
-) VALUES (@id, @organization_id, @display_name, @tenant_id, @client_id, @client_secret_key_version, @client_secret_ciphertext, @created_by);
+    id, organization_id, display_name, tenant_id, client_id, client_secret_key_version, client_secret_ciphertext, created_by, last_checked_at
+) VALUES (@id, @organization_id, @display_name, @tenant_id, @client_id, @client_secret_key_version, @client_secret_ciphertext, @created_by, clock_timestamp());
 
 -- name: UpdateKeyVaultConnection :exec
--- Changes its display name, and its client secret unless ciphertext is NULL.
+-- Changes its display name, and its client secret unless ciphertext is NULL:
+-- one that Entra has just issued a token with, so it's checked.
 UPDATE key_vault_connections SET
     version = version + 1,
     display_name = @display_name,
@@ -103,6 +106,10 @@ UPDATE key_vault_connections SET
     client_secret_set_at = CASE WHEN sqlc.narg(ciphertext)::bytea IS NULL THEN client_secret_set_at ELSE now() END,
     client_secret_unreadable_at = CASE WHEN sqlc.narg(ciphertext)::bytea IS NULL THEN client_secret_unreadable_at END,
     client_secret_unreadable_reason = CASE WHEN sqlc.narg(ciphertext)::bytea IS NULL THEN client_secret_unreadable_reason END,
+    last_checked_at = CASE WHEN sqlc.narg(ciphertext)::bytea IS NULL THEN last_checked_at ELSE clock_timestamp() END,
+    last_check_problem = CASE WHEN sqlc.narg(ciphertext)::bytea IS NULL THEN last_check_problem END,
+    first_failure_at = CASE WHEN sqlc.narg(ciphertext)::bytea IS NULL THEN first_failure_at END,
+    failing_since = CASE WHEN sqlc.narg(ciphertext)::bytea IS NULL THEN failing_since END,
     updated_at = now()
 WHERE organization_id = @organization_id AND id = @id;
 
@@ -139,6 +146,40 @@ WHERE b.organization_id = @organization_id AND b.vault_key_vault_connection_id =
 GROUP BY a.id, a.display_name
 ORDER BY lower(a.display_name), a.id
 LIMIT sqlc.arg(page_size);
+
+-- Health checks (package vaulthealth).
+
+-- name: GetKeyVaultConnectionOrganization :one
+-- For the worker, whose checks of connections name only the connection.
+SELECT organization_id FROM key_vault_connections WHERE id = @id;
+
+-- name: RecordKeyVaultConnectionCheck :exec
+-- Stores a check of a Key Vault connection. It changes no version: a change made
+-- meanwhile isn't stale. The caller has locked the connection, and then read
+-- checked_at (GetClock).
+UPDATE key_vault_connections SET
+    last_checked_at = @checked_at::timestamptz, last_check_problem = sqlc.narg(problem)::text,
+    first_failure_at = sqlc.narg(first_failure_at)::timestamptz, failing_since = sqlc.narg(failing_since)::timestamptz
+WHERE organization_id = @organization_id AND id = @id;
+
+-- name: ListKeyVaultConnectionsDueCheck :many
+-- The Key Vault connections, of every Organization, that are due a check at
+-- now, or only the one with this id, as ListRegisteredVaultsDueCheck. One whose
+-- client secret Lookout can't read isn't: there's nothing to check it with.
+SELECT k.id
+FROM key_vault_connections k
+WHERE (sqlc.narg(id)::uuid IS NULL OR k.id = sqlc.narg(id)::uuid)
+  AND k.client_secret_unreadable_at IS NULL
+  AND (k.last_checked_at IS NULL
+    OR k.last_checked_at <= sqlc.arg(now)::timestamptz - make_interval(secs => CASE
+        WHEN k.last_check_problem IS NULL THEN sqlc.arg(check_every_secs)::double precision
+        WHEN k.failing_since IS NULL THEN sqlc.arg(retry_secs)::double precision
+        ELSE sqlc.arg(recheck_failing_secs)::double precision END)
+    OR (k.last_check_problem IS NOT NULL AND k.failing_since IS NULL
+        AND k.first_failure_at <= sqlc.arg(now)::timestamptz - make_interval(secs => sqlc.arg(retry_secs)::double precision)
+        AND k.last_checked_at < k.first_failure_at + make_interval(secs => sqlc.arg(retry_secs)::double precision)))
+ORDER BY k.last_checked_at NULLS FIRST, k.id
+LIMIT sqlc.arg(max_rows);
 
 -- Resealing, by the worker.
 

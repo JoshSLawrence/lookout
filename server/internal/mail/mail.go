@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
@@ -24,6 +25,13 @@ type Connection struct {
 	TenantID     string
 	ClientID     string
 	ClientSecret logging.Secret
+	// Fallback finds the client secret it had before its last self-rotation,
+	// for token requests that Entra refuses ClientSecret for. Nil means those
+	// just fail.
+	Fallback *azure.Fallback
+	// CurrentSecretOnly sends with a token got with ClientSecret, and never
+	// with the previous one, to test that it works.
+	CurrentSecretOnly bool
 	// Sender is the shared mailbox's address.
 	Sender string
 	// DisplayName is the name on the From address, such as Lookout in
@@ -111,13 +119,15 @@ func IsPermanent(err error) bool {
 	return errors.As(err, &p)
 }
 
-// New returns the Mailer that cfg selects.
-func New(cfg config.Config) (Mailer, error) {
+// New returns the Mailer that cfg selects. metrics, if set, counts falling back
+// to a Mail connection's previous client secret, which log, if set, records
+// too.
+func New(cfg config.Config, metrics *azure.Metrics, log *slog.Logger) (Mailer, error) {
 	switch cfg.Azure {
 	case config.AzureFake:
 		return &Fake{SMTPAddr: cfg.FakeMailSMTPAddr}, nil
 	case config.AzureReal:
-		return &Graph{}, nil
+		return &Graph{Metrics: metrics, Log: log}, nil
 	default:
 		return nil, fmt.Errorf("unknown %s mode %q: set it to %q or %q", config.EnvAzure, cfg.Azure, config.AzureReal, config.AzureFake)
 	}

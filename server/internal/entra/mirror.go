@@ -29,7 +29,7 @@ func (s *Service) RefreshAppOwners(ctx context.Context, m tenancy.Membership, te
 	if err != nil {
 		return nil, fmt.Errorf("read Entra tenant: %w", err)
 	}
-	creds, err := credentials(s.keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+	creds, err := OpenCredentials(s.q, s.keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 	if err != nil {
 		return nil, err
 	}

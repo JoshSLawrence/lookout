@@ -193,6 +193,7 @@ export function summary(
         withProblems: 0,
         mailHasProblems: false,
         keyVaultWithProblems: 0,
+        vaultsWithProblems: 0,
         ...counts.connections,
       },
     }),

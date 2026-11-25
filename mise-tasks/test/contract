@@ -18,6 +18,8 @@ use_worktree_image_tag
 export COMPOSE_FILE="compose.yaml:compose.test.yaml"
 api_url="http://localhost:${LOOKOUT_API_PORT}"
 
+limit_tests "test:contract"
+
 if [[ "${usage_no_build:-false}" == "true" ]]; then
   stack_up --no-build
 else

@@ -5,6 +5,7 @@ package providers
 
 import (
 	"errors"
+	"log/slog"
 
 	"github.com/prometheus/client_golang/prometheus"
 
@@ -22,15 +23,16 @@ type Set struct {
 }
 
 // New builds the Set that cfg selects, reporting every service it can't
-// build. reg, if set, receives the Graph throttling metrics.
-func New(cfg config.Config, reg prometheus.Registerer) (Set, error) {
+// build. reg, if set, receives the Azure metrics, and log, if set, records
+// falling back to a connection's previous client secret.
+func New(cfg config.Config, reg prometheus.Registerer, log *slog.Logger) (Set, error) {
 	var metrics *azure.Metrics
 	var metricsErr error
 	if reg != nil {
 		metrics, metricsErr = azure.NewMetrics(reg)
 	}
-	az, azErr := azure.New(cfg.Azure, metrics)
-	m, mailErr := mail.New(cfg)
+	az, azErr := azure.New(cfg.Azure, metrics, log)
+	m, mailErr := mail.New(cfg, metrics, log)
 	id, idErr := auth.New(cfg)
 	if err := errors.Join(metricsErr, azErr, mailErr, idErr); err != nil {
 		return Set{}, err

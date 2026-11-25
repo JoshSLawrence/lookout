@@ -51,7 +51,7 @@ outputs = ["node_modules/.modules.yaml"]
 # --- Development ------------------------------------------------------------
 
 [tasks.dev]
-description = "Run the stack from source: Postgres and Mailpit in Compose, the API, worker and Vite dev server on http://localhost:8080"
+description = "Run the stack from source: Postgres and Mailpit in Compose, the API, worker and Vite dev server on http://localhost:8080, or a linked worktree's own port"
 depends = ["deps"]
 run = [
   { task = "dev:infra" },

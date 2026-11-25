@@ -258,7 +258,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	vault = hookKeyVault{KeyVault: vault, h: hk}
 	rotator, err := bindings.NewRotator(pool, bindings.RotatorOptions{
 		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, KeyVault: vault,
-		Recorder: recorder, PublicBaseURL: base, Log: log,
+		Recorder: recorder, Jobs: jobs, PublicBaseURL: base, Log: log,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -267,19 +267,19 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	syncer.SignInClientID = uuid.MustParse(cfg.SignInClientID)
 
 	selfRotator, err := selfrotation.NewRotator(pool, selfrotation.RotatorOptions{
-		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, KeyVault: vault, Recorder: recorder, PublicBaseURL: base, Log: log,
+		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, KeyVault: vault, Recorder: recorder, Jobs: jobs, PublicBaseURL: base, Log: log,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	selfRotator.VerifyFor, selfRotator.VerifyEvery, selfRotator.VerifySpacing, selfRotator.RemoveWait = 300*time.Millisecond, 50*time.Millisecond, 5*time.Millisecond, 10*time.Millisecond
+	selfRotator.VerifyFor, selfRotator.VerifyEvery, selfRotator.RemoveWait = 300*time.Millisecond, 50*time.Millisecond, 10*time.Millisecond
 	// After each sync, what the worker does: reconcile binding states, and
 	// queue looks at self-rotations, which selfRotateQueued runs.
 	syncer.OnSynced = worker.AfterSync(pool, rotator, selfRotator)
 
 	bindingsSvc := bindings.New(pool, keys, vault, jobs, nil, log)
-	keyVaults := keyvaults.New(pool, keys, vault, []string{sovereignSuffix}, log)
-	keyVaultConnections := kvconn.New(pool, keys, vault, log)
+	keyVaults := keyvaults.New(pool, keys, vault, jobs, []string{sovereignSuffix}, log)
+	keyVaultConnections := kvconn.New(pool, keys, vault, jobs, log)
 	digestSettings := digest.New(pool, recorder, base, log)
 	extraAddresses := extraaddress.New(pool, recorder)
 	if opts.auditExports == nil {

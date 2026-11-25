@@ -156,6 +156,16 @@ func kvDeletedSecret(w http.ResponseWriter, _ *http.Request) {
 		`"innererror":{"code":"ObjectIsDeletedButRecoverable"}}}`))
 }
 
+// kvDeletedVault answers as a vault that was deleted and not purged does, for
+// minutes, until its name no longer resolves, and for as long as a connection to
+// it is kept alive.
+func kvDeletedVault(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = w.Write([]byte(`{"error":{"code":"VaultNotFound","message":"Azure Key Vault 'contoso-prod' has been soft deleted. ` +
+		`Operations on this vault can be performed only after recovering it."}}`))
+}
+
 // TestKeyVaultCheckClassifiesFailures covers each way the pre-check's
 // data-plane call fails over HTTP, and its advice.
 func TestKeyVaultCheckClassifiesFailures(t *testing.T) {
@@ -166,6 +176,8 @@ func TestKeyVaultCheckClassifiesFailures(t *testing.T) {
 	}{
 		"exists":            {func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"value":[]}`)) }, "", ""},
 		"not found yet":     {kvError(404, "SecretNotFound", ""), "", ""},
+		"not found, unsaid": {kvError(404, "", ""), "", ""},
+		"a deleted vault":   {kvDeletedVault, KeyVaultUnreachable, "whether the vault still exists"},
 		"deleted":           {kvDeletedSecret, KeyVaultDeletedSecret, "recover it or purge it in the vault, or choose another Key Vault secret name"},
 		"another conflict":  {kvError(409, "Conflict", ""), KeyVaultFailed, "unexpected error"},
 		"firewall":          {kvError(403, "Forbidden", "ForbiddenByFirewall"), KeyVaultFirewall, "vault firewall/public access blocks Lookout"},
@@ -240,7 +252,7 @@ func TestKeyVaultTransportFailures(t *testing.T) {
 			_, err := kv.Check(t.Context(), testVaultURI, "contoso-secret")
 			var ke *KeyVaultError
 			if !errors.As(err, &ke) || ke.Problem != KeyVaultUnreachable || !strings.Contains(err.Error(), tc.kind) ||
-				!strings.Contains(ke.Advice(), "private endpoint/DNS line-of-sight") {
+				!strings.Contains(ke.Advice(), "DNS and private endpoint line-of-sight") || !strings.Contains(ke.Advice(), "a deleted vault's name no longer resolves") {
 				t.Errorf("Check = %v, want unreachable (%s)", err, tc.kind)
 			}
 		})
@@ -313,6 +325,8 @@ func TestKeyVaultSetSecret(t *testing.T) {
 	}{
 		"a deleted secret":                          {kvDeletedSecret, KeyVaultDeletedSecret},
 		"a deleted secret, named by the outer code": {kvError(409, "ObjectIsDeletedButRecoverable", ""), KeyVaultDeletedSecret},
+		"a deleted vault":                           {kvDeletedVault, KeyVaultUnreachable},
+		"not found":                                 {kvError(404, "SecretNotFound", ""), KeyVaultFailed},
 		"another conflict":                          {kvError(409, "Conflict", ""), KeyVaultFailed},
 		"a secret being deleted":                    {kvError(409, "Conflict", "ObjectIsBeingDeleted"), KeyVaultFailed},
 		"a conflict for another reason":             {kvError(409, "Conflict", "VersionConflict"), KeyVaultFailed},

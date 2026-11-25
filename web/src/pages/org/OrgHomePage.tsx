@@ -1,7 +1,7 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Link, type LinkProps } from "@tanstack/react-router";
 import { Users } from "lucide-react";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 
 import type {
   AppRegistrationSummary,
@@ -115,9 +115,10 @@ export function OrgHomePage() {
 /**
  * What stops a connection, in a sentence, naming it: an Entra connection by
  * its Entra tenant's display name, or its tenant ID if that's empty, and a Key
- * Vault connection by its own.
+ * Vault connection, or a Registered vault, by its own.
  */
-function problemSentence({ connection, name, tenantId, problem }: ConnectionAttention): string {
+function problemSentence(attention: ConnectionAttention): string {
+  const { connection, name, tenantId, problem } = attention;
   const tenant = name || tenantId;
   const it =
     connection === "mail"
@@ -139,14 +140,61 @@ function problemSentence({ connection, name, tenantId, problem }: ConnectionAtte
       return `Self-rotation of ${it} is failing.`;
     case "client_secret_expired":
       return `The client secret of ${it} has expired, so it doesn’t work.`;
+    case "check_failing":
+      return connection === "vault" ? vaultSentence(attention) : connectionSentence(attention);
+  }
+}
+
+/** Why a Registered vault's checks are failing. */
+function vaultSentence({ name, checkProblem }: ConnectionAttention): string {
+  const it = `the Registered vault ${name}`;
+  switch (checkProblem) {
+    case "unreachable":
+      return `Lookout can’t reach ${it}: check DNS and the private endpoint, or the vault was deleted.`;
+    case "firewall":
+      return `The firewall of ${it} blocks Lookout.`;
+    case "forbidden":
+      return `The connection Lookout reaches ${it} with lacks permissions on it.`;
+    case "wrong_tenant":
+      return `The Registered vault ${name} isn’t in its connection’s Entra tenant.`;
+    case "connection":
+      return `The connection Lookout reaches ${it} with gets no Key Vault token.`;
+    default:
+      return `Lookout’s checks of ${it} are failing.`;
+  }
+}
+
+/** Why a Key Vault connection's checks are failing, and what that stops. */
+function connectionSentence({ name, checkProblem, vaultCount = 0 }: ConnectionAttention): string {
+  const it = `the Key Vault connection ${name}`;
+  const so =
+    vaultCount === 0
+      ? "."
+      : `, so its ${vaultCount === 1 ? "vault is" : `${counted(vaultCount, "vault")} are`} out of reach.`;
+  switch (checkProblem) {
+    case "invalid_secret":
+      return `The client secret of ${it} is refused by Entra${so}`;
+    case "secret_expired":
+      return `The client secret of ${it} has expired${so}`;
+    // Its vaults aren't out of reach, so it isn't listed for it, but they'd be
+    // said to be.
+    case "secret_propagating":
+      return `Entra may need a few minutes to accept the new client secret of ${it} everywhere. Lookout keeps trying, with the previous one as well.`;
+    case "app_not_found":
+    case "tenant_not_found":
+    case "consent_missing":
+      return `Entra gives ${it} no Key Vault token${so}`;
+    default:
+      return `The Key Vault connection ${name} gets no Key Vault token${so}`;
   }
 }
 
 /**
  * For an Organization admin, what stops the Organization's Entra
- * connections, Mail connection and Key Vault connections now, as its Organization digest lists it
- * as danger: the longest-standing problem, how many more connections have
- * one, and where to act on them. Nothing when there's no such problem, or
+ * connections, Mail connection, Key Vault connections and Registered vaults now,
+ * as its Organization digest lists it
+ * as danger: the longest-standing problem, how many more connections and vaults
+ * have one, and where to act on them. Nothing when there's no such problem, or
  * the counts didn't load, which the cards say.
  */
 function ConnectionsCallout({
@@ -157,9 +205,16 @@ function ConnectionsCallout({
   connections: ConnectionCounts | undefined;
 }) {
   if (!connections?.first) return null;
-  const { total, withProblems, mailHasProblems, keyVaultWithProblems, first } = connections;
-  const more = withProblems - 1;
-  const entra = withProblems > (mailHasProblems ? 1 : 0) + keyVaultWithProblems && (
+  const { total, withProblems, mailHasProblems, keyVaultWithProblems, vaultsWithProblems, first } =
+    connections;
+  const moreVaults = vaultsWithProblems - (first.connection === "vault" ? 1 : 0);
+  const moreConnections = withProblems - 1 - moreVaults;
+  const more = [
+    moreConnections > 0 && counted(moreConnections, "more connection"),
+    moreVaults > 0 && counted(moreVaults, "more vault"),
+  ].filter((m) => m !== false);
+  const entra = withProblems >
+    (mailHasProblems ? 1 : 0) + keyVaultWithProblems + vaultsWithProblems && (
     <Link
       key="entra"
       to="/o/$orgSlug/entra-tenants"
@@ -189,23 +244,46 @@ function ConnectionsCallout({
       Open the Key Vault connections
     </Link>
   );
-  const links = { entra, mail, key_vault: keyVault };
+  const firstVault = first.registeredVaultId;
+  const vault = vaultsWithProblems > 0 && (
+    <Fragment key="vault">
+      {firstVault !== undefined && (
+        <Link
+          to="/o/$orgSlug/key-vaults/$vaultId"
+          params={{ orgSlug, vaultId: firstVault }}
+          className={`font-medium ${linkStyles}`}
+        >
+          Open {first.name}
+        </Link>
+      )}
+      {moreVaults > 0 && (
+        <Link
+          to="/o/$orgSlug/key-vaults"
+          params={{ orgSlug }}
+          className={`font-medium ${linkStyles}`}
+        >
+          Open Key Vaults
+        </Link>
+      )}
+    </Fragment>
+  );
+  const links = { entra, mail, key_vault: keyVault, vault };
 
   return (
     <Callout
       tone="danger"
-      title={`${String(withProblems)} of ${counted(total, "connection")} ${withProblems === 1 ? "has a problem" : "have problems"}`}
+      title={`${String(withProblems)} of ${total.toLocaleString()} connections and vaults ${withProblems === 1 ? "has a problem" : "have problems"}`}
       className="mb-5"
     >
       <p>
         {problemSentence(first)}
-        {more > 0 &&
-          ` ${more === 1 ? "1 more connection has a problem" : `${String(more)} more connections have problems`} too.`}
+        {more.length > 0 &&
+          ` ${more.join(" and ")} ${moreConnections + moreVaults === 1 ? "has a problem" : "have problems"} too.`}
       </p>
       {/* The first problem's page first. */}
       <p className="mt-1 flex flex-wrap gap-x-4">
         {links[first.connection]}
-        {(["entra", "mail", "key_vault"] as const)
+        {(["entra", "mail", "key_vault", "vault"] as const)
           .filter((c) => c !== first.connection)
           .map((c) => links[c])}
       </p>

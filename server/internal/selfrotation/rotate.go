@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/riverqueue/river"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
@@ -47,18 +48,11 @@ const (
 	// LeaseTimeout is how long a rotation's lease lasts.
 	LeaseTimeout = 2 * RotateTimeout
 	// VerifyFor is how long a rotation keeps asking Entra for a token with
-	// the new client secret: a new client secret can take a while to work
-	// everywhere in Entra.
+	// the new client secret, until it gets one: a new client secret can take a
+	// while to work everywhere in Entra.
 	VerifyFor = 2 * time.Minute
 	// VerifyEvery is how long it waits after a refused ask.
 	VerifyEvery = 10 * time.Second
-	// VerifySuccesses is how many tokens in a row Entra must issue for the
-	// new client secret, VerifySpacing apart, before Lookout switches to it:
-	// one token may come from an Entra replica that already has it while
-	// others don't yet.
-	VerifySuccesses = 3
-	// VerifySpacing is how long it waits between successful asks.
-	VerifySpacing = 5 * time.Second
 	// RemindUnknownEvery is how often Organization admins are reminded that
 	// Lookout can't tell when a connection's client secret expires.
 	RemindUnknownEvery = 7 * 24 * time.Hour
@@ -131,14 +125,16 @@ type Rotator struct {
 	// all a self-rotation does with Key Vault: it calls no vault.
 	checkVaultToken func(ctx context.Context, c azure.Credentials) error
 	recorder        Recorder
-	baseURL         string
-	log             *slog.Logger
-	outcomes        *prometheus.CounterVec
+	// jobs, if set, asks for checks of the vaults of a Key Vault connection.
+	jobs     *river.Client[pgx.Tx]
+	baseURL  string
+	log      *slog.Logger
+	outcomes *prometheus.CounterVec
 	// Now is the clock; tests replace it.
 	Now func() time.Time
-	// VerifyFor, VerifyEvery, VerifySpacing and RemoveWait are how long a
+	// VerifyFor, VerifyEvery and RemoveWait are how long a
 	// rotation waits for Entra; tests shorten them.
-	VerifyFor, VerifyEvery, VerifySpacing, RemoveWait time.Duration
+	VerifyFor, VerifyEvery, RemoveWait time.Duration
 }
 
 // RotatorOptions configure a Rotator.
@@ -151,6 +147,9 @@ type RotatorOptions struct {
 	// Recorder records Rotated, Rotation failed, Expiry warning and expiry
 	// unknown events.
 	Recorder Recorder
+	// Jobs, if set, asks for a health check of the Registered vaults that were
+	// failing for want of a token from a Key Vault connection it rotates.
+	Jobs *river.Client[pgx.Tx]
 	// PublicBaseURL is LOOKOUT_PUBLIC_BASE_URL, which emails link under.
 	PublicBaseURL string
 	// Metrics, if set, receives lookout_self_rotations_total.
@@ -167,9 +166,9 @@ func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
 		return nil, errors.New("a self-rotator needs a KeyVault, to check Key Vault connections' new client secrets with")
 	}
 	r := &Rotator{
-		pool: pool, q: dbq.New(pool), keys: o.Keys, graph: o.Graph, recorder: o.Recorder, baseURL: o.PublicBaseURL, log: o.Log,
+		pool: pool, q: dbq.New(pool), keys: o.Keys, graph: o.Graph, recorder: o.Recorder, jobs: o.Jobs, baseURL: o.PublicBaseURL, log: o.Log,
 		checkVaultToken: func(ctx context.Context, c azure.Credentials) error { return o.KeyVault.Tenant(c).CheckToken(ctx) },
-		Now:             time.Now, VerifyFor: VerifyFor, VerifyEvery: VerifyEvery, VerifySpacing: VerifySpacing, RemoveWait: 3 * time.Second,
+		Now:             time.Now, VerifyFor: VerifyFor, VerifyEvery: VerifyEvery, RemoveWait: 3 * time.Second,
 	}
 	if o.Metrics != nil {
 		r.outcomes = prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -301,11 +300,9 @@ func (t target) open(keys *secretbox.Keyring, version int32, ciphertext []byte) 
 	case ConnectionMail:
 		return mailconn.OpenClientSecret(keys, t.row.OrganizationID, version, ciphertext)
 	case ConnectionKeyVault:
-		c, err := kvconn.OpenCredentials(keys, *t.row.KeyVaultConnectionID, t.tenantID, t.clientID, version, ciphertext)
-		return c.ClientSecret, err
+		return kvconn.OpenClientSecret(keys, *t.row.KeyVaultConnectionID, version, ciphertext)
 	}
-	c, err := entra.OpenCredentials(keys, t.tenantID, t.clientID, version, ciphertext)
-	return c.ClientSecret, err
+	return entra.OpenClientSecret(keys, t.tenantID, version, ciphertext)
 }
 
 // seal seals a client secret for the connection.
@@ -446,7 +443,7 @@ func (r *Rotator) candidates(ctx context.Context, log *slog.Logger, t target, si
 	if t.writer == nil || (t.writer.WriteMode != nil && *t.writer.WriteMode == string(azure.WriteModeInsufficient)) {
 		return nil, unseen, nil
 	}
-	creds, err := entra.OpenCredentials(r.keys, t.writer.TenantID, t.writer.ClientID, t.writer.ClientSecretKeyVersion, t.writer.ClientSecretCiphertext)
+	creds, err := entra.OpenCredentials(r.q, r.keys, t.writer.TenantID, t.writer.ClientID, t.writer.ClientSecretKeyVersion, t.writer.ClientSecretCiphertext)
 	if err != nil {
 		log.WarnContext(ctx, "couldn't open the Entra connection to read the connection's app registration", "error", err)
 		return nil, unseen, nil
@@ -735,7 +732,7 @@ func (r *Rotator) cleanUp(ctx context.Context, log *slog.Logger, t target, super
 			log.WarnContext(ctx, "couldn't read the Entra connection to clean up a superseded connection client secret", "error", err)
 			continue
 		}
-		creds, err := entra.OpenCredentials(r.keys, writer.TenantID, writer.ClientID, writer.ClientSecretKeyVersion, writer.ClientSecretCiphertext)
+		creds, err := entra.OpenCredentials(r.q, r.keys, writer.TenantID, writer.ClientID, writer.ClientSecretKeyVersion, writer.ClientSecretCiphertext)
 		if err != nil {
 			log.WarnContext(ctx, "couldn't open the Entra connection to clean up a superseded connection client secret", "error", err)
 			continue
@@ -784,7 +781,7 @@ func (r *Rotator) dropPending(ctx context.Context, log *slog.Logger, t target) {
 	if t.row.Lease != nil && t.row.StartedAt != nil && t.row.StartedAt.After(time.Now().Add(-LeaseTimeout)) {
 		return
 	}
-	creds, err := entra.OpenCredentials(r.keys, t.writer.TenantID, t.writer.ClientID, t.writer.ClientSecretKeyVersion, t.writer.ClientSecretCiphertext)
+	creds, err := entra.OpenCredentials(r.q, r.keys, t.writer.TenantID, t.writer.ClientID, t.writer.ClientSecretKeyVersion, t.writer.ClientSecretCiphertext)
 	if err != nil {
 		log.WarnContext(ctx, "couldn't open the Entra connection to remove a pending client secret", "error", err)
 		return
@@ -890,12 +887,13 @@ func (r *Rotator) stuck(ctx context.Context, t target, b Blocked) error {
 //     first (orphans.DisplayName), and expiring after the Organization
 //     default Lifetime. The value stays in memory.
 //  3. It seals the value with the master key and stores it as pending.
-//  4. It asks Entra for tokens with the new client secret, for what the
-//     connection reaches, until it has issued VerifySuccesses in a row, for
-//     up to VerifyFor, since a new one can take a while to work everywhere.
+//  4. It asks Entra for a token with the new client secret, for what the
+//     connection reaches, until it has issued one, for up to VerifyFor,
+//     since a new one can take a while to work everywhere.
 //  5. In one transaction it switches the connection to the new client
-//     secret, tracks the old one as superseded, mirrors the new one, and
-//     emits Rotated.
+//     secret, keeps the old one, sealed, to fall back to for an hour
+//     (keepPrevious), tracks it as superseded, mirrors the new one, and emits
+//     Rotated.
 //
 // If the token never comes, it removes the new client secret from Entra,
 // keeps the old one, and fails; the job tries again later. A rotation that
@@ -959,7 +957,7 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 		return r.fail(ctx, log, t, lease, "The Organization default Lifetime doesn't fit the Entra tenant's policy, so Lookout can't choose when the new client secret expires: "+
 			policyErr.Error()+" Change the Organization defaults so it does.", policyErr)
 	}
-	writerCreds, err := entra.OpenCredentials(r.keys, t.writer.TenantID, t.writer.ClientID, t.writer.ClientSecretKeyVersion, t.writer.ClientSecretCiphertext)
+	writerCreds, err := entra.OpenCredentials(r.q, r.keys, t.writer.TenantID, t.writer.ClientID, t.writer.ClientSecretKeyVersion, t.writer.ClientSecretCiphertext)
 	if err != nil {
 		return r.fail(ctx, log, t, lease, "Lookout can't open the Entra connection's client secret with its master key. Check that "+r.keys.Source()+" lists every key version in use.", err)
 	}
@@ -1061,19 +1059,32 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 	// Entra must issue a token for it before Lookout depends on it.
 	err = r.verify(ctx, t, value)
 	if err != nil {
-		advice := azure.ProblemOf(err).Advice()
-		if t.connection == ConnectionKeyVault {
-			advice = azure.ProblemOf(err).KeyVaultAdvice()
-		}
-		message := fmt.Sprintf("Entra didn't issue a token with the new client secret within %s, so Lookout kept the old one and removed the new one. It tries again later. %s",
-			r.VerifyFor, advice)
+		message := fmt.Sprintf("Entra didn't accept the new client secret yet: it issued no token with it within %s. Lookout removed it and keeps the current one, and will try again.", r.VerifyFor)
 		if !r.remove(ctx, log, tg, t, created.KeyID) {
-			message = fmt.Sprintf("Entra didn't issue a token with the new client secret within %s, so Lookout kept the old one. It couldn't remove the new one (key ID %s) either: "+
-				"it stays valid until it expires. Lookout tries again later.", r.VerifyFor, created.KeyID)
+			message = fmt.Sprintf("Entra didn't accept the new client secret yet: it issued no token with it within %s. Lookout keeps the current one, and will try again. "+
+				"It couldn't remove the new one (key ID %s): it stays valid until it expires.", r.VerifyFor, created.KeyID)
+		}
+		if advice := verifyAdvice(t.connection, azure.ProblemOf(err)); advice != "" {
+			message += " " + advice
 		}
 		return r.fail(ctx, log, t, lease, message, err)
 	}
 	return r.succeed(ctx, log, t, lease, tg, created)
+}
+
+// verifyAdvice is what to do about a problem that kept Entra from issuing a token
+// with a connection's new client secret, if it's one that people can do something
+// about. A client secret that Entra refuses isn't: Lookout created it, and nobody
+// has it to save.
+func verifyAdvice(c Connection, p azure.ConnectionProblem) string {
+	switch p {
+	case azure.ProblemInvalidSecret, azure.ProblemSecretPropagating, azure.ProblemSecretExpired:
+		return ""
+	}
+	if c == ConnectionKeyVault {
+		return p.KeyVaultAdvice()
+	}
+	return p.Advice()
 }
 
 // tenantPolicy is the Entra tenant's passwordLifetime policy, as
@@ -1088,9 +1099,17 @@ func tenantPolicy(t dbq.EntraTenant) rotationpolicy.TenantPolicy {
 }
 
 // verify asks Entra for a token with the connection's new client secret, for
-// Key Vault if it's a Key Vault connection's and otherwise for Microsoft
-// Graph, until it has issued VerifySuccesses in a row, VerifySpacing apart, or
-// VerifyFor has passed. A refusal starts the count again.
+// Key Vault if it's a Key Vault connection's and otherwise for Microsoft Graph,
+// until it has issued one, or VerifyFor has passed.
+//
+// One is enough. A wrong value never gets a token, so one proves this is a client
+// secret of the app registration, and that the tenant ID and client ID are right.
+// It doesn't prove that Entra accepts it everywhere, and nor would any number:
+// while a new one propagates, refusals are mixed with successes until the last
+// (#228), so waiting for several in a row only keeps a connection that's signing
+// in from ever switching. What's refused after the switch falls back to the old
+// client secret. This check never does: its credentials have no fallback, and
+// CheckToken uses none.
 func (r *Rotator) verify(ctx context.Context, t target, secret logging.Secret) error {
 	ctx, cancel := context.WithTimeout(ctx, r.VerifyFor)
 	defer cancel()
@@ -1099,24 +1118,20 @@ func (r *Rotator) verify(ctx context.Context, t target, secret logging.Secret) e
 	if t.connection == ConnectionKeyVault {
 		check = func(ctx context.Context) error { return r.checkVaultToken(ctx, c) }
 	}
-	successes := 0
+	var refused error
 	for {
 		err := check(ctx)
-		wait := r.VerifySpacing
 		if err == nil {
-			if successes++; successes >= VerifySuccesses {
-				return nil
-			}
-		} else {
-			successes, wait = 0, r.VerifyEvery
+			return nil
+		}
+		// Running out of time while it asks says less than what Entra answered.
+		if refused == nil || ctx.Err() == nil {
+			refused = err
 		}
 		select {
 		case <-ctx.Done():
-			if err == nil {
-				err = fmt.Errorf("entra issued only %d of the %d tokens in a row Lookout needs: %w", successes, VerifySuccesses, ctx.Err())
-			}
-			return err
-		case <-time.After(wait):
+			return refused
+		case <-time.After(r.VerifyEvery):
 		}
 	}
 }
@@ -1271,9 +1286,9 @@ var (
 	errTurnedOff = fmt.Errorf("%w: self-rotation was turned off", errChanged)
 )
 
-// succeed switches the connection to the pending client secret, tracks the
-// old one as superseded, mirrors the new one, and emits Rotated, in one
-// transaction. If the connection changed meanwhile, it removes the new
+// succeed switches the connection to the pending client secret, keeps the old
+// one to fall back to, tracks it as superseded, mirrors the new one, and emits
+// Rotated, in one transaction. If the connection changed meanwhile, it removes the new
 // client secret from Entra again instead.
 func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease uuid.UUID, tg azure.TenantGraph, secret azure.ClientSecret) (Outcome, error) {
 	// Record it even if the job's context ends now: Entra accepts the new
@@ -1283,25 +1298,31 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease
 	var old dbq.ConnectionSelfRotation
 	err := r.inOrgTx(ctx, t.row.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
 		// The connection's row next, as an Organization admin's change locks
-		// it, then the self-rotation's.
+		// it, then the self-rotation's. Its client secret, as it is now, is
+		// about to be the previous one.
+		var replaced sealedSecret
 		switch t.connection {
 		case ConnectionEntra:
 			e, err := q.LockEntraConnection(ctx, t.tenantID)
 			if err != nil || e.ClientID != t.clientID {
 				return errors.Join(errChanged, err)
 			}
+			replaced = sealedSecret{e.ClientSecretKeyVersion, e.ClientSecretCiphertext}
 		case ConnectionMail:
 			m, err := q.LockMailConnection(ctx, t.row.OrganizationID)
 			if err != nil || m.TenantID != t.tenantID || m.ClientID != t.clientID {
 				return errors.Join(errChanged, err)
 			}
+			replaced = sealedSecret{m.ClientSecretKeyVersion, m.ClientSecretCiphertext}
 		case ConnectionKeyVault:
 			// Its tenant ID and client ID never change.
-			if _, err := q.GetKeyVaultConnectionForUpdate(ctx, dbq.GetKeyVaultConnectionForUpdateParams{
+			k, err := q.GetKeyVaultConnectionForUpdate(ctx, dbq.GetKeyVaultConnectionForUpdateParams{
 				OrganizationID: t.row.OrganizationID, ID: *t.row.KeyVaultConnectionID,
-			}); err != nil {
+			})
+			if err != nil {
 				return errors.Join(errChanged, err)
 			}
+			replaced = sealedSecret{k.ClientSecretKeyVersion, k.ClientSecretCiphertext}
 		}
 		locked, err := q.LockSelfRotation(ctx, dbq.LockSelfRotationParams{ID: t.row.ID, LeaseSecs: int32(LeaseTimeout / time.Second)})
 		if err != nil {
@@ -1346,6 +1367,12 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease
 		if n != 1 {
 			return errChanged
 		}
+		if t.connection == ConnectionKeyVault {
+			// It's got a token, as a check of it that passes has.
+			if err := kvconn.Lift(ctx, r.jobs, tx, q, t.row.OrganizationID, *t.row.KeyVaultConnectionID); err != nil {
+				return err
+			}
+		}
 		if row.KeyID != nil {
 			if err := q.TrackSupersededConnectionSecret(ctx, dbq.TrackSupersededConnectionSecretParams{
 				SelfRotationID: row.ID, EntraTenantID: t.writer.TenantID, ObjectID: t.app.ObjectID, KeyID: *row.KeyID, EndAt: row.EndAt,
@@ -1355,6 +1382,9 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease
 		}
 		if err := q.RecordSelfRotationSucceeded(ctx, dbq.RecordSelfRotationSucceededParams{ID: row.ID, Lease: &lease}); err != nil {
 			return fmt.Errorf("record the rotation: %w", err)
+		}
+		if err := r.keepPrevious(ctx, log, q, t, replaced); err != nil {
+			return err
 		}
 		// Anything Lookout writes to Entra goes into the mirror at once.
 		if err := q.UpsertClientSecret(ctx, dbq.UpsertClientSecretParams{
@@ -1398,6 +1428,37 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease
 	r.count(t.connection, OutcomeRotated)
 	log.InfoContext(ctx, "rotated a connection's client secret", "key_id", secret.KeyID, "superseded_key_id", old.KeyID)
 	return OutcomeRotated, nil
+}
+
+// sealedSecret is a sealed client secret.
+type sealedSecret struct {
+	version    int32
+	ciphertext []byte
+}
+
+// keepPrevious keeps the client secret the connection was just switched from,
+// sealed, for azure.FallbackFor: Lookout falls back to it while Entra refuses
+// the new one (ADR-0014). One that doesn't open, as after it was tampered with,
+// is no use, and isn't kept: the switch fixes the connection.
+func (r *Rotator) keepPrevious(ctx context.Context, log *slog.Logger, q *dbq.Queries, t target, s sealedSecret) error {
+	if int(s.version) < r.keys.CurrentVersion() {
+		// As the new one, it's never kept under a master key that may be
+		// retired.
+		var err error
+		if s.version, s.ciphertext, err = t.reseal(r.keys, s.version, s.ciphertext); err != nil {
+			log.WarnContext(ctx, "couldn't reseal the client secret a self-rotation replaced, so Lookout can't fall back to it", "error", err)
+			return nil
+		}
+	} else if _, err := t.open(r.keys, s.version, s.ciphertext); err != nil {
+		log.WarnContext(ctx, "couldn't open the client secret a self-rotation replaced, so Lookout can't fall back to it", "error", err)
+		return nil
+	}
+	if err := q.KeepPreviousClientSecret(ctx, dbq.KeepPreviousClientSecretParams{
+		SelfRotationID: t.row.ID, KeyVersion: s.version, Ciphertext: s.ciphertext, UsableSecs: int32(azure.FallbackFor / time.Second),
+	}); err != nil {
+		return fmt.Errorf("keep the previous client secret: %w", err)
+	}
+	return nil
 }
 
 // fail records a failed rotation, ending its lease, and returns the

@@ -27,6 +27,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaultcreds"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
 )
 
 // Rotation timing.
@@ -136,6 +137,8 @@ type Rotator struct {
 	baseURL  string
 	log      *slog.Logger
 	outcomes *prometheus.CounterVec
+	// jobs, if set, asks for health checks of Registered vaults.
+	jobs *river.Client[pgx.Tx]
 	// propagationWait is how long a rotation waits before it writes to Key
 	// Vault.
 	propagationWait time.Duration
@@ -157,6 +160,9 @@ type RotatorOptions struct {
 	// Recorder records Rotated, Rotation failed, Deleted, Broken binding
 	// and Deleted in Entra events.
 	Recorder Recorder
+	// Jobs, if set, asks for a health check of a Registered vault that a
+	// rotation finds working, or not, when its last one found otherwise.
+	Jobs *river.Client[pgx.Tx]
 	// ExtraSuffixes are the Key Vault DNS suffixes allowed besides
 	// vault.azure.net.
 	ExtraSuffixes []string
@@ -177,7 +183,7 @@ func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
 		o.Log = slog.New(slog.DiscardHandler)
 	}
 	r := &Rotator{
-		pool: pool, q: dbq.New(pool), keys: o.Keys, graph: o.Graph, keyVault: o.KeyVault, recorder: o.Recorder,
+		pool: pool, q: dbq.New(pool), keys: o.Keys, graph: o.Graph, keyVault: o.KeyVault, recorder: o.Recorder, jobs: o.Jobs,
 		suffixes: o.ExtraSuffixes, baseURL: o.PublicBaseURL, log: o.Log, propagationWait: o.PropagationWait,
 		Wait: waitPolling, Now: time.Now, RemoveWait: removeWait,
 	}
@@ -328,7 +334,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		return r.fail(ctx, log, row, lease, "Lookout no longer allows this vault URI: "+err.Error()+
 			" Check "+"LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES"+", or edit the binding to use another vault.", err)
 	}
-	creds, err := entra.OpenCredentials(r.keys, row.EntraTenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+	creds, err := entra.OpenCredentials(r.q, r.keys, row.EntraTenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 	if err != nil {
 		return r.fail(ctx, log, row, lease, r.describeMasterKey(), err)
 	}
@@ -353,6 +359,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	// refusal leaves nothing to remove.
 	exists, err := checkVaultSecret(ctx, kv, vault, row)
 	if err != nil {
+		r.vaultEvidence(ctx, log, row, err)
 		return r.failCheck(ctx, log, row, lease, err, conn, "")
 	}
 	// Recorded just before Graph is asked, so whatever it creates is known
@@ -469,6 +476,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 			// Stopped, rather than refused: the value went nowhere.
 			return r.interrupt(ctx, log, tg, row, lease, newSecret.KeyID)
 		}
+		r.vaultEvidence(ctx, log, row, err)
 		removed := " Lookout removed the client secret it had just created."
 		if !r.remove(ctx, log, tg, row, newSecret.KeyID) {
 			removed = fmt.Sprintf(" Lookout couldn't remove the client secret it had just created (key ID %s): it stays valid until it expires, and the next successful rotation tracks it as superseded.", newSecret.KeyID)
@@ -479,6 +487,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	// The value is in the vault, or the write failed: either way Lookout is
 	// done with it.
 	created.Value = ""
+	r.vaultEvidence(ctx, log, row, err)
 	if err != nil {
 		return r.failRemoving(ctx, log, tg, row, lease, newSecret.KeyID, "Lookout couldn't write the new client secret to Key Vault. "+describeKeyVault(err, conn), err)
 	}
@@ -491,6 +500,35 @@ func (r *Rotator) vaultConnection(ctx context.Context, row dbq.LockBindingForRot
 		OrganizationID: row.OrganizationID, EntraTenantID: row.EntraTenantID, RegisteredVaultID: row.RegisteredVaultID,
 		Connection: vaultcreds.RefOf(row.VaultEntraTenantID, row.VaultKeyVaultConnectionID),
 	})
+}
+
+// vaultEvidence asks for a check of the binding's Registered vault, if a
+// rotation's call to it, which failed with err, or worked if that's nil, says
+// something its recorded health doesn't. The check, which is what's recorded,
+// runs within seconds; whatever keeps it from being asked for is no reason for
+// the rotation to fail.
+func (r *Rotator) vaultEvidence(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, err error) {
+	works, ok := vaulthealth.FromRotation(err)
+	if !ok || row.RegisteredVaultID == nil || r.jobs == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	v, err := r.q.GetRegisteredVaultHealth(ctx, dbq.GetRegisteredVaultHealthParams{OrganizationID: row.OrganizationID, ID: *row.RegisteredVaultID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return
+	}
+	if err == nil {
+		state := vaulthealth.OfRow(v.LastTestedAt, v.LastTestedClientID, v.ClientID, v.LastTestProblem, v.FirstFailureAt, v.FailingSince)
+		if !state.Health(r.Now()).Disagrees(works) {
+			return
+		}
+		_, err = r.jobs.Insert(ctx, vaulthealth.CheckVaultArgs{VaultID: *row.RegisteredVaultID}, nil)
+	}
+	if err != nil {
+		log.WarnContext(ctx, "couldn't ask for a health check of a vault that a rotation found working, or not, when its last one found otherwise",
+			"registered_vault_id", *row.RegisteredVaultID, "error", err)
+	}
 }
 
 // failRemoving fails a rotation after it created the client secret keyID,

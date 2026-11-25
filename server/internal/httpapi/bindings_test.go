@@ -404,7 +404,7 @@ func TestBindingPrecheckFailures(t *testing.T) {
 		code    string
 		says    []string
 	}{
-		{azure.KeyVaultUnreachable, "key_vault_unreachable", []string{"can't reach this vault", "private endpoint/DNS line-of-sight"}},
+		{azure.KeyVaultUnreachable, "key_vault_unreachable", []string{"can't reach this vault", "DNS and private endpoint line-of-sight", "a deleted vault's name no longer resolves"}},
 		{azure.KeyVaultFirewall, "key_vault_firewall", []string{"vault firewall/public access blocks Lookout"}},
 		{azure.KeyVaultForbidden, "key_vault_forbidden", []string{"Key Vault Secrets Officer on this vault", "Get, List and Set secret permissions"}},
 		{azure.KeyVaultConnection, "key_vault_connection", []string{"Entra connection"}},

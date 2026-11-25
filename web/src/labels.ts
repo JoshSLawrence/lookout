@@ -918,6 +918,12 @@ export function formatLag(seconds: number): string {
   return `${String(Math.floor(seconds / 86400))} days`;
 }
 
+/** How long ago it was, such as "just now", "45 min ago" or "3 days ago". */
+export function describeAgo(at: string, now = Date.now()): string {
+  const seconds = Math.max(0, Math.floor((now - new Date(at).getTime()) / 1000));
+  return seconds < 60 ? "just now" : `${formatLag(seconds)} ago`;
+}
+
 const defaultNames: Record<string, string> = {
   lifetime: "Lifetime",
   rotationThreshold: "rotation threshold",

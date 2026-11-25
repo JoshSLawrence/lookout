@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -15,8 +16,10 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/reseal"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
@@ -75,7 +78,8 @@ func (k *credentialKeyVault) usedWith(clientID uuid.UUID, secret string) bool {
 // two Entra connections, from an Entra connection to a Mail connection and
 // back, between two Key Vault connections and to and from the Entra
 // connection of the same Entra tenant, and a self-rotation's pending client
-// secret from one connection to another. The AAD binds each value to its own row, so none opens
+// secret, or the previous one it falls back to, from one connection to
+// another. The AAD binds each value to its own row, so none opens
 // there: every sync, rotation, self-rotation and email through the row
 // fails closed, Graph and the Mailer never see the other connection's
 // client secret, and the start-up reseal marks only the rows that were
@@ -83,8 +87,9 @@ func (k *credentialKeyVault) usedWith(clientID uuid.UUID, secret string) bool {
 // it was the AAD, not damage, that refused them.
 //
 // The AADs are entra-connection:<tenant ID>,
-// mail-connection:<Organization ID> and key-vault-connection:<ID>. A connection's pending and current
-// client secrets share its AAD by design, so they're interchangeable on
+// mail-connection:<Organization ID> and key-vault-connection:<ID>. A
+// connection's pending, current and previous client secrets share its AAD by
+// design, so they're interchangeable on
 // its own row; an Entra tenant belongs to one Organization (its primary
 // key), so the tenant ID alone pins the row.
 //
@@ -112,7 +117,7 @@ func TestSwappedCiphertextIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	selfRotator.VerifyFor, selfRotator.VerifyEvery, selfRotator.VerifySpacing, selfRotator.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.VerifySpacing, h.selfRotator.RemoveWait
+	selfRotator.VerifyFor, selfRotator.VerifyEvery, selfRotator.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.RemoveWait
 	covered := map[string]bool{}
 
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -310,7 +315,7 @@ func TestSwappedCiphertextIsRefused(t *testing.T) {
 		Scan(&pendingVersion, &pendingCiphertext); err != nil {
 		t.Fatal(err)
 	}
-	if c, err := entra.OpenCredentials(h.keys, contoso, contosoSeed.ClientID, pendingVersion, pendingCiphertext); err != nil || c.ClientSecret.Reveal() != pending.Reveal() {
+	if c, err := entra.OpenCredentials(dbqOf(h), h.keys, contoso, contosoSeed.ClientID, pendingVersion, pendingCiphertext); err != nil || c.ClientSecret.Reveal() != pending.Reveal() {
 		t.Errorf("Contoso's pending client secret doesn't open as Contoso's: %v", err)
 	}
 	writersPending := h.interruptKeyVaultSelfRotation(writer)
@@ -356,6 +361,46 @@ func TestSwappedCiphertextIsRefused(t *testing.T) {
 	if out, err := selfRotator.Check(ctx, contosoSR, true); err != nil || out == selfrotation.OutcomeFailed {
 		t.Errorf("Contoso's own interrupted rotation: %s, %v", out, err)
 	}
+
+	// A previous client secret, which its connection falls back to, moves onto
+	// the other connections' rows. None opens there.
+	h.exec(`DELETE FROM connection_previous_client_secrets`)
+	h.leavePrevious()
+	_, contosoCreds := h.entraConnection(contoso)
+	_, fabrikamCreds := h.entraConnection(fabr)
+	_, writerCreds := h.keyVaultCredentials(writer.Id)
+	_, otherCreds := h.keyVaultCredentials(other.Id)
+	mailNow, err := mailconn.New(h.pool, h.keys).Credentials(ctx, o.orgID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := []struct {
+		name string
+		id   uuid.UUID
+		f    *azure.Fallback
+	}{
+		{"Contoso's Entra connection", contosoSR, contosoCreds.Fallback},
+		{"Fabrikam's Entra connection", fabrikamSR, fabrikamCreds.Fallback},
+		{"the Mail connection", mailSR, mailNow.Fallback},
+		{"the Third writer", writer.rotation, writerCreds.Fallback},
+		{"the Fourth writer", other.rotation, otherCreds.Fallback},
+	}
+	for _, from := range rows {
+		for _, to := range rows {
+			h.exec(`UPDATE connection_previous_client_secrets t SET key_version = s.key_version, ciphertext = s.ciphertext
+				FROM connection_previous_client_secrets s WHERE t.self_rotation_id = $1 AND s.self_rotation_id = $2`, to.id, from.id)
+			p, err := to.f.Find(ctx)
+			switch {
+			case from.id == to.id && (err != nil || p == nil || p.ClientSecret.Reveal() != "previous value "+from.id.String()):
+				t.Errorf("%s's own previous client secret: %v", from.name, err)
+			case from.id != to.id && (!errors.Is(err, secretbox.ErrOpen) || p == nil || p.ClientSecret != ""):
+				t.Errorf("%s's previous client secret opens for %s, or isn't found: %v", from.name, to.name, err)
+			}
+			h.exec(`DELETE FROM connection_previous_client_secrets`)
+			h.leavePrevious()
+		}
+	}
+	covered["connection_previous_client_secrets.ciphertext"] = true
 
 	for _, c := range h.sealedColumns() {
 		if !covered[c.table+"."+c.ciphertext] {

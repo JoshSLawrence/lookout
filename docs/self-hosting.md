@@ -257,11 +257,12 @@ Postgres's passwords `POSTGRES_PASSWORD` (its superuser, `lookout`),
 `POSTGRES_OWNER_PASSWORD` and `POSTGRES_APP_PASSWORD` (see
 [Database roles](#database-roles)), the host ports `LOOKOUT_WEB_PORT`,
 `LOOKOUT_POSTGRES_PORT`, `LOOKOUT_MAILPIT_UI_PORT`,
-`LOOKOUT_MAILPIT_SMTP_PORT` and `LOOKOUT_API_PORT`, the image tag `LOOKOUT_IMAGE_TAG` and build version
+`LOOKOUT_MAILPIT_SMTP_PORT`, `LOOKOUT_API_PORT` and `LOOKOUT_WORKER_PORT`, the image tag `LOOKOUT_IMAGE_TAG` and build version
 `LOOKOUT_VERSION`, the Compose network's subnet `LOOKOUT_COMPOSE_SUBNET`
-(the `mise` tasks pick one per linked Git worktree, so stacks run side by
-side don't clash), and the opt-in test variables `LOOKOUT_TEST_*`,
-`LOOKOUT_DEV_*` and `LOOKOUT_E2E_*` that the [README](../README.md) describes.
+(the `mise` tasks pick it and the ports per linked Git worktree, so stacks run
+side by side don't clash), and the opt-in test variables `LOOKOUT_TEST_*`,
+`LOOKOUT_DEV_*` and `LOOKOUT_E2E_*` that the [README](../README.md) and
+[CONTRIBUTING.md](../CONTRIBUTING.md) describe.
 The `mise` tasks also refuse to start a Compose project whose containers
 another checkout started, as happens when worktrees share a
 `COMPOSE_PROJECT_NAME`, because Compose would otherwise recreate them and
@@ -1108,7 +1109,9 @@ give a new key a version higher than any you've used before.
    ```
 
    If a count isn't zero after a self-rotation finishes, restart `worker`
-   again to reseal it.
+   again to reseal it. `connection_previous_client_secrets` doesn't matter: it
+   holds what a connection falls back to for an hour after a self-rotation, and
+   `worker` deletes what it can't reseal.
 5. Set the value to `2:<new key>` alone, and restart `api` and `worker`.
 
 Keep the old key's backup until you've confirmed the new one works and a
@@ -1264,6 +1267,16 @@ WHERE queue = 'rotations' AND state IN ('available', 'pending', 'retryable', 'ru
 `running` takes in those a `worker` was killed in the middle of, which are
 rescued into the queue they were on, about an hour after they began. The new
 release runs the jobs of both queues, so moving them back isn't needed.
+
+### Upgrading to the fallback to a connection's previous client secret
+
+Migration 00048 lets Lookout keep a connection's previous client secret,
+encrypted, for an hour after a self-rotation, and use it while Entra doesn't
+accept the new one everywhere
+([ADR-0014](adr/0014-previous-connection-client-secret-kept-for-an-hour.md)).
+There's nothing to do. Until the new `api` and `worker` run, a self-rotation
+keeps none, and calls from an old one don't fall back. A client secret entered
+through an old `api` ends the fallback, as through a new one.
 
 ### Upgrading to separate database roles
 
@@ -1581,6 +1594,8 @@ has a table of the messages Lookout shows and what to do:
 
 **Metrics.** `worker`'s `/metrics` exports `lookout_entra_sync_lag_seconds`
 (seconds since each Entra tenant last synced), `lookout_rotations_total` and
-`lookout_self_rotations_total` by outcome, and the Graph throttling counters
+`lookout_self_rotations_total` by outcome, `lookout_vault_checks_total` by
+`kind` (`vault` or `connection`) and `outcome` (`passed` or `failed`), and the
+Graph throttling counters
 `lookout_graph_throttled_total` and `lookout_graph_throttle_wait_seconds_total`.
 Alert on growing sync lag and on failed rotations.

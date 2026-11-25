@@ -69,7 +69,7 @@ func (h *harness) keyVaultCredentials(id uuid.UUID) (dbq.KeyVaultConnection, azu
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	creds, err := kvconn.OpenCredentials(h.keys, row.ID, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+	creds, err := kvconn.OpenCredentials(dbqOf(h), h.keys, row.ID, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -158,19 +158,19 @@ func (h *harness) keyVaultSelfRotator() (*selfrotation.Rotator, *entraKeyVault) 
 		return nil
 	}}
 	r, err := selfrotation.NewRotator(h.pool, selfrotation.RotatorOptions{
-		Keys: h.keys, Graph: graph, KeyVault: kv, Recorder: h.recorder, PublicBaseURL: h.base, Log: slog.New(slog.DiscardHandler),
+		Keys: h.keys, Graph: graph, KeyVault: kv, Recorder: h.recorder, Jobs: h.jobs, PublicBaseURL: h.base, Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	r.VerifyFor, r.VerifyEvery, r.VerifySpacing, r.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.VerifySpacing, h.selfRotator.RemoveWait
+	r.VerifyFor, r.VerifyEvery, r.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.RemoveWait
 	return r, kv
 }
 
 // TestKeyVaultConnectionSelfRotation covers the whole of a Key Vault
 // connection's self-rotation: through the Entra connection of its Entra
-// tenant, within the threshold, to a client secret that Entra gives Key Vault
-// tokens for, three in a row. The vaults that use it go on, as does a rotation
+// tenant, within the threshold, to a client secret that Entra gives a Key Vault
+// token for. The vaults that use it go on, as does a rotation
 // under way with the old client secret, which stays valid until it expires and
 // is then removed. It's no change of identity, nor one an Organization admin's
 // edit is stale by.
@@ -227,8 +227,8 @@ func TestKeyVaultConnectionSelfRotation(t *testing.T) {
 	if newCreds.ClientSecret == oldCreds.ClientSecret {
 		t.Fatal("the connection's client secret didn't change")
 	}
-	if !slices.Equal(kv.asked, []logging.Secret{newCreds.ClientSecret, newCreds.ClientSecret, newCreds.ClientSecret}) {
-		t.Errorf("%d Key Vault tokens were asked for, want 3 with the new client secret", len(kv.asked))
+	if !slices.Equal(kv.asked, []logging.Secret{newCreds.ClientSecret}) {
+		t.Errorf("%d Key Vault tokens were asked for, want 1 with the new client secret", len(kv.asked))
 	}
 	if err := h.graph.Tenant(oldCreds).CheckToken(t.Context()); err != nil {
 		t.Errorf("the old client secret stopped working: %v", err)
@@ -358,8 +358,8 @@ func (o *masterListOrg) lastAudit(action audit.Action) api.AuditEntry {
 	return entries[0]
 }
 
-// TestKeyVaultSelfRotationChecksTheNewClientSecret covers Entra not giving Key
-// Vault tokens for the new client secret, at all or three in a row: Lookout
+// TestKeyVaultSelfRotationChecksTheNewClientSecret covers Entra giving no Key
+// Vault token for the new client secret: Lookout
 // keeps the old one, which its vaults go on using, removes the new one, and
 // tries again; after repeated failures Organization admins hear once, with
 // Key Vault's advice. What Microsoft Graph's token would say doesn't matter.
@@ -376,24 +376,20 @@ func TestKeyVaultSelfRotationChecksTheNewClientSecret(t *testing.T) {
 	keys := clientSecretKeyIDs(h.fakeApp(o.contoso, k.app.ObjectID))
 	added := h.graph.PasswordsAdded(o.contoso)
 
-	// Never three in a row, for a reason that's Key Vault's.
-	calls := 0
+	// None, for a reason that's Key Vault's.
 	kv.onToken = func(azure.Credentials) error {
-		if calls++; calls%3 == 0 {
-			return &azure.ConnectionError{Problem: azure.ProblemConsentMissing, Err: errors.New("fake")}
-		}
-		return nil
+		return &azure.ConnectionError{Problem: azure.ProblemConsentMissing, Err: errors.New("fake")}
 	}
 	for i := 1; i <= selfrotation.MaxFailures; i++ {
 		got, err := r.Check(t.Context(), k.rotation, true)
 		var failure *selfrotation.RotationError
-		if got != selfrotation.OutcomeFailed || !errors.As(err, &failure) || !strings.Contains(failure.Message, "kept the old one and removed the new one") ||
+		if got != selfrotation.OutcomeFailed || !errors.As(err, &failure) || !strings.Contains(failure.Message, "Lookout removed it and keeps the current one, and will try again") ||
 			failure.Failing != (i == selfrotation.MaxFailures) {
 			t.Fatalf("rotation %d: %s, %v", i, got, err)
 		}
 	}
 	if _, now := h.keyVaultCredentials(k.Id); now.ClientSecret != old.ClientSecret {
-		t.Fatal("it switched without three tokens in a row")
+		t.Fatal("it switched without a token")
 	}
 	if got := clientSecretKeyIDs(h.fakeApp(o.contoso, k.app.ObjectID)); !slices.Equal(got, keys) || h.graph.PasswordsAdded(o.contoso) != added+selfrotation.MaxFailures {
 		t.Errorf("the app registration has %v, want only %v", got, keys)
@@ -407,10 +403,7 @@ func TestKeyVaultSelfRotationChecksTheNewClientSecret(t *testing.T) {
 	if sr := o.keyVaultConnectionOf(k.Id).SelfRotation; sr.Status != api.SelfRotationStatusRotationFailing || sr.LastError == nil || sr.FailingSince == nil {
 		t.Errorf("failing: %+v", sr)
 	}
-	// The advice is Key Vault's, whichever token of them was refused.
-	kv.onToken = func(azure.Credentials) error {
-		return &azure.ConnectionError{Problem: azure.ProblemConsentMissing, Err: errors.New("fake")}
-	}
+	// The advice is Key Vault's.
 	if _, err := r.Check(t.Context(), k.rotation, true); err == nil || !strings.Contains(err.Error(), azure.ProblemConsentMissing.KeyVaultAdvice()) {
 		t.Errorf("failed with %v, want Key Vault's advice", err)
 	}
@@ -419,17 +412,27 @@ func TestKeyVaultSelfRotationChecksTheNewClientSecret(t *testing.T) {
 		t.Errorf("audited %+v", e)
 	}
 
-	// Refused once, then three in a row: it switches.
-	calls = 0
+	// A client secret Entra refuses gets none: nobody has it to save.
+	kv.onToken = func(azure.Credentials) error {
+		return &azure.ConnectionError{Problem: azure.ProblemInvalidSecret, Err: errors.New("fake")}
+	}
+	var refused *selfrotation.RotationError
+	if _, err := r.Check(t.Context(), k.rotation, true); !errors.As(err, &refused) || !strings.HasPrefix(refused.Message, "Entra didn't accept the new client secret yet") ||
+		strings.Contains(refused.Message, "save") || strings.Contains(refused.Message, "copied") {
+		t.Errorf("refused, it failed with %v", err)
+	}
+
+	// Refused twice, then accepted once: it switches.
+	calls := 0
 	kv.asked = nil
 	kv.onToken = func(azure.Credentials) error {
-		if calls++; calls == 2 {
+		if calls++; calls <= 2 {
 			return &azure.ConnectionError{Problem: azure.ProblemInvalidSecret, Err: errors.New("fake")}
 		}
 		return nil
 	}
-	if got, err := r.Check(t.Context(), k.rotation, true); got != selfrotation.OutcomeRotated || err != nil || len(kv.asked) != 5 {
-		t.Fatalf("once it's accepted: %s, %v, after %d tokens; want 5", got, err, len(kv.asked))
+	if got, err := r.Check(t.Context(), k.rotation, true); got != selfrotation.OutcomeRotated || err != nil || len(kv.asked) != 3 {
+		t.Fatalf("once it's accepted: %s, %v, after %d tokens; want 3", got, err, len(kv.asked))
 	}
 	if sr := o.keyVaultConnectionOf(k.Id).SelfRotation; sr.Status != api.SelfRotationStatusScheduled || sr.LastError != nil || sr.ConsecutiveFailures != 0 {
 		t.Errorf("recovered: %+v", sr)
@@ -666,7 +669,7 @@ func TestKeyVaultSelfRotationPending(t *testing.T) {
 			t.Fatalf("no client secret left pending: %v", err)
 		}
 		// It's sealed for this connection, and opens as its own.
-		c, err := kvconn.OpenCredentials(h.keys, k.Id, k.TenantId, k.ClientId, *row.PendingKeyVersion, row.PendingCiphertext)
+		c, err := kvconn.OpenCredentials(dbqOf(h), h.keys, k.Id, k.TenantId, k.ClientId, *row.PendingKeyVersion, row.PendingCiphertext)
 		if err != nil || c.ClientSecret == old.ClientSecret || kvconn.OpensClientSecret(h.keys, uuid.New(), *row.PendingKeyVersion, row.PendingCiphertext) {
 			t.Fatalf("the pending client secret isn't the connection's: %v", err)
 		}
@@ -1407,7 +1410,7 @@ func TestKeyVaultSelfRotationUnderNewMasterKey(t *testing.T) {
 			if err != nil || row.ClientSecretKeyVersion != 2 {
 				t.Fatalf("it's sealed under version %d: %v", row.ClientSecretKeyVersion, err)
 			}
-			c, err := kvconn.OpenCredentials(onlyNew, row.ID, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+			c, err := kvconn.OpenCredentials(dbqOf(h), onlyNew, row.ID, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 			if err != nil || c.ClientSecret != value {
 				t.Errorf("it doesn't open with only the new master key: %v", err)
 			}

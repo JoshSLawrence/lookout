@@ -133,15 +133,24 @@ WHERE self_rotation_id = @self_rotation_id
 ORDER BY end_at NULLS LAST, key_id;
 
 -- name: SetSelfRotationEnabled :one
--- Turns self-rotation on or off. The worker looks at it again at once.
+-- Turns self-rotation on or off. The worker looks at it again at once. Turning
+-- it off deletes the previous client secret.
+WITH forgotten AS (
+    DELETE FROM connection_previous_client_secrets p WHERE p.self_rotation_id = @id AND NOT @enabled::boolean
+)
 UPDATE connection_self_rotations
-SET enabled = @enabled, last_checked_at = NULL, updated_at = now()
+SET enabled = @enabled::boolean, last_checked_at = NULL, updated_at = now()
 WHERE id = @id
 RETURNING *;
 
 -- name: ResetEntraSelfRotation :exec
 -- An Organization admin entered a new client secret for the Entra
--- connection: what Lookout knew about the old one no longer holds.
+-- connection: what Lookout knew about the old one no longer holds, and the
+-- previous one is deleted.
+WITH forgotten AS (
+    DELETE FROM connection_previous_client_secrets p USING connection_self_rotations o
+    WHERE o.id = p.self_rotation_id AND o.connection = 'entra' AND o.entra_tenant_id = @tenant_id::uuid
+)
 UPDATE connection_self_rotations
 SET generation = generation + 1,
     key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL, expiry_unsure_since = NULL, expiry_unseen_by_outage = false,
@@ -153,7 +162,11 @@ WHERE connection = 'entra' AND entra_tenant_id = @tenant_id::uuid;
 -- name: ResetMailSelfRotation :exec
 -- An Organization admin changed the Mail connection's app registration or
 -- entered a new client secret: what Lookout knew about the old one no
--- longer holds.
+-- longer holds, and the previous one is deleted.
+WITH forgotten AS (
+    DELETE FROM connection_previous_client_secrets p USING connection_self_rotations o
+    WHERE o.id = p.self_rotation_id AND o.connection = 'mail' AND o.mail_organization_id = @organization_id::uuid
+)
 UPDATE connection_self_rotations
 SET generation = generation + 1,
     key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL, expiry_unsure_since = NULL, expiry_unseen_by_outage = false,
@@ -164,8 +177,13 @@ WHERE connection = 'mail' AND mail_organization_id = @organization_id::uuid;
 
 -- name: ResetKeyVaultSelfRotation :exec
 -- An Organization admin entered a new client secret for the Key Vault
--- connection: what Lookout knew about the old one no longer holds. Call it
--- once it's saved.
+-- connection: what Lookout knew about the old one no longer holds, and the
+-- previous one is deleted. Call it once it's saved.
+WITH forgotten AS (
+    DELETE FROM connection_previous_client_secrets p USING connection_self_rotations o
+    WHERE o.id = p.self_rotation_id AND o.connection = 'key_vault' AND o.organization_id = @organization_id
+      AND o.key_vault_connection_id = @key_vault_connection_id::uuid
+)
 UPDATE connection_self_rotations s
 SET generation = s.generation + 1,
     client_secret_saved_at = (SELECT k.client_secret_set_at FROM key_vault_connections k WHERE k.id = s.key_vault_connection_id),
@@ -343,10 +361,12 @@ WHERE organization_id = @organization_id AND tenant_id = @tenant_id AND client_i
 -- connection is the same identity, so a change made meanwhile isn't stale. It
 -- changes nothing if an Organization admin has saved a client secret since
 -- saved_at, when the one the rotation started from was saved, even through an
--- api that doesn't know self-rotation.
+-- api that doesn't know self-rotation. The rotation has got a token with it, so
+-- it's checked.
 UPDATE key_vault_connections
 SET client_secret_key_version = @key_version, client_secret_ciphertext = @ciphertext,
-    client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL
+    client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL,
+    last_checked_at = clock_timestamp(), last_check_problem = NULL, first_failure_at = NULL, failing_since = NULL
 WHERE organization_id = @organization_id AND id = @id AND client_secret_set_at = @saved_at;
 
 -- name: LockEntraConnection :one

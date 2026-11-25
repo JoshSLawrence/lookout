@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"log"
 	"log/slog"
 	"strings"
 	"testing"
@@ -36,8 +37,8 @@ func TestRequestsOutliveAzure(t *testing.T) {
 		"entra.TestTimeout":       entra.TestTimeout,
 		"entra.RefreshTimeout":    entra.RefreshTimeout,
 		"bindings.CheckTimeout":   bindings.New(nil, nil, nil, nil, nil, nil).CheckTimeout,
-		"keyvaults.CheckTimeout":  keyvaults.New(nil, nil, nil, nil, nil).CheckTimeout,
-		"kvconn.CheckTimeout":     kvconn.New(nil, nil, nil, nil).CheckTimeout,
+		"keyvaults.CheckTimeout":  keyvaults.New(nil, nil, nil, nil, nil, nil).CheckTimeout,
+		"kvconn.CheckTimeout":     kvconn.New(nil, nil, nil, nil, nil).CheckTimeout,
 		"notify.TestEmailTimeout": notify.NewService(nil, nil, nil).TestEmailTimeout,
 	} {
 		if timeout <= 0 || timeout+spare > writeTimeout {
@@ -51,7 +52,7 @@ func TestRequestsOutliveAzure(t *testing.T) {
 func TestServicesHaveThePropagationWait(t *testing.T) {
 	const wait = 7 * time.Minute
 	cfg := config.Config{Azure: config.AzureFake, PropagationWait: wait}
-	set, err := providers.New(cfg, prometheus.NewRegistry())
+	set, err := providers.New(cfg, prometheus.NewRegistry(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +63,7 @@ func TestServicesHaveThePropagationWait(t *testing.T) {
 	if got := newBindings(cfg, nil, set, nil, log).PropagationWait; got != wait {
 		t.Errorf("Rotation bindings: %s, want %s", got, wait)
 	}
-	rotator, err := newRotator(cfg, nil, set, nil, nil, log)
+	rotator, err := newRotator(cfg, nil, set, nil, nil, nil, log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -349,5 +350,21 @@ func TestOnlyAPINeedsSignInConfig(t *testing.T) {
 		if out := stdout.String() + stderr.String(); strings.Contains(out, "LOOKOUT_SIGNIN") || strings.Contains(out, "LOOKOUT_PUBLIC_BASE_URL") {
 			t.Errorf("lookout %s asked for sign-in config:\n%s", cmd, out)
 		}
+	}
+}
+
+// The standard logger, which net/http uses, is on stderr, without what net/http
+// quotes of what it received. Not parallel: it's the process's.
+func TestStartSanitizesTheStandardLog(t *testing.T) {
+	was := log.Writer()
+	t.Cleanup(func() { log.SetOutput(was) })
+	var stdout, stderr bytes.Buffer
+	if code := start(nil, func(string) string { return "" }, &stdout, &stderr); code != 2 {
+		t.Fatalf("exit code %d", code)
+	}
+	stderr.Reset()
+	log.Printf("Unsolicited response received on idle HTTP channel starting with %q; err=<nil>", "canary")
+	if got := stderr.String(); !strings.Contains(got, "Unsolicited response") || strings.Contains(got, "canary") {
+		t.Errorf("stderr = %q", got)
 	}
 }

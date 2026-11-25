@@ -204,7 +204,7 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     await expect(
       page.getByRole("heading", { name: "Payments production", level: 1 }),
     ).toBeVisible();
-    await expect(page.getByText("Reachable")).toBeVisible();
+    await expect(page.getByText("Healthy")).toBeVisible();
     await expect(
       page.getByText(
         "1 Rotation binding writes to this vault without using it as a Registered vault",
