@@ -421,6 +421,18 @@ type keyVaultTenant struct {
 // token returns a token for the vault's cloud: the one cached for the
 // connection and cloud until it nears expiry, or a new one, fetched within
 // ctx.
+//
+// Unlike a Microsoft Graph token (graphTokens), it isn't renewed when a vault
+// refuses it. A Graph token carries its permissions, but the connection's
+// role or access policy is kept with the vault, which authenticates and
+// authorizes every request as it's made: a 403 ends without a new token once
+// the grant reaches the vault. The exception is access through an Entra
+// group, whose members only a new token shows, so adding the connection to
+// one can take until the cached token expires, 60 to 90 minutes after it was
+// issued. Lookout's setup grants the connection itself access, never a group
+// (docs/setup/key-vault.md). A 401 that a new token could change is a token
+// about to expire, which is renewed a minute early here; the rest, such as a
+// vault in another Entra tenant, stay refused.
 func (t *keyVaultTenant) token(ctx context.Context, v VaultURI) (*oauth2.Token, error) {
 	key := sha256.Sum256([]byte(t.creds.TenantID.String() + "\x00" + t.creds.ClientID.String() + "\x00" +
 		t.creds.ClientSecret.Reveal() + "\x00" + v.scope()))

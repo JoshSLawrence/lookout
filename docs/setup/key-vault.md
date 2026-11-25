@@ -58,7 +58,10 @@ az role assignment create --role "Key Vault Secrets Officer" \
   --scope "$vault_id"
 ```
 
-Role assignments can take a few minutes to apply. Lookout needs nothing on
+Role assignments can take a few minutes to apply. Assign the role to the
+connection's service principal itself, as above, rather than to an Entra group
+it's in: adding it to a group can take until the token Lookout holds expires,
+60 to 90 minutes after Entra issued it. Lookout needs nothing on
 the vault's control plane: no Contributor and no Key Vault Administrator.
 
 A vault that still uses the **access policy** permission model works too:
