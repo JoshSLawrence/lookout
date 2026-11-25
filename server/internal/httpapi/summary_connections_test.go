@@ -103,7 +103,7 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 	// Two Entra connections, the Mail connection and two Key Vault
 	// connections, none with a problem.
 	writer := h.addKeyVaultConnection(o.avery, "Vault writer", o.contoso, o.export.AppId, "writer")
-	h.addKeyVaultConnection(o.avery, "Another writer", uuid.New(), uuid.New(), "another")
+	h.addKeyVaultConnection(o.avery, "Another writer", o.contoso, uuid.New(), "another")
 	got, _ := sc.connectionsOf(o.avery, "contoso", "")
 	if got == nil || *got != (api.ConnectionCounts{Total: 5}) {
 		t.Fatalf("with no problems: %+v", got)
