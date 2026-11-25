@@ -501,6 +501,7 @@ What to do about each is what the vault's page, or the connection's card, says;
 the table [above](#what-each-pre-check-failure-means) has the causes. A vault
 that was **deleted** is shown as one Lookout can't reach, as its name no longer
 resolves: telling the two apart would take permissions Lookout doesn't ask for.
+A vault that's recovered has lost its role assignments: grant the role again.
 
 ## When a rotation fails
 
