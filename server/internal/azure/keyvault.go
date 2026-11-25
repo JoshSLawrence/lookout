@@ -481,7 +481,9 @@ func (t *keyVaultTenant) CheckToken(ctx context.Context) error {
 }
 
 // Check implements TenantKeyVault. It lists the secret's versions, which
-// carry no values: a 404 means the secret doesn't exist yet, which is fine.
+// carry no values: a 404, or none, means the secret doesn't exist yet, which
+// is fine. A vault also lists none for a secret that was deleted and not
+// purged, so only SetSecret finds that out.
 func (t *keyVaultTenant) Check(ctx context.Context, v VaultURI, name string) (SecretState, error) {
 	if !ValidKeyVaultSecretName(name) {
 		return SecretState{}, fmt.Errorf("%q isn't a Key Vault secret name", name)
@@ -615,10 +617,17 @@ func (r kvResponse) err(tenantID string) error {
 		return &KeyVaultError{Problem: KeyVaultFirewall, Err: detail}
 	case r.status == http.StatusForbidden:
 		return &KeyVaultError{Problem: KeyVaultForbidden, Err: detail}
-	case r.status == http.StatusConflict && strings.EqualFold(r.code, "ObjectIsDeletedButRecoverable"):
+	case r.status == http.StatusConflict && (isDeletedCode(r.inner) || isDeletedCode(r.code)):
 		return &KeyVaultError{Problem: KeyVaultDeletedSecret, Err: detail}
 	}
 	return &KeyVaultError{Problem: KeyVaultFailed, Err: detail}
+}
+
+// isDeletedCode reports whether a 409's error code means a secret of that
+// name was deleted and not purged. Key Vault gives it as the inner code, with
+// Conflict as the outer one.
+func isDeletedCode(code string) bool {
+	return strings.EqualFold(code, "ObjectIsDeletedButRecoverable")
 }
 
 // isFirewallCode reports whether a 403's inner error code means the

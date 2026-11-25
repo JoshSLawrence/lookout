@@ -4132,8 +4132,11 @@ paths:
         `key_vault_firewall`, `key_vault_forbidden` (the connection lacks
         the permissions it needs on the vault), `key_vault_wrong_tenant`
         (the vault isn't in that connection's Entra tenant),
-        `key_vault_connection`, `key_vault_deleted_secret` or
-        `key_vault_failed`.
+        `key_vault_connection` or `key_vault_failed`. It can't see a Key
+        Vault secret that was deleted and not purged, which the vault lists
+        as if it didn't exist: the binding is saved, and its first rotation
+        fails, with a `lastError` that says to recover or purge it, or to
+        choose another Key Vault secret name.
 
         By default creating it queues a rotation at once (ADR-0006): the
         selected client secret becomes superseded when the new one is in the
@@ -5799,8 +5802,11 @@ components:
         `key_vault_wrong_tenant` (the vault isn't in the connection's Entra
         tenant), `key_vault_connection` (the connection itself fails, or
         Lookout can't decrypt its client secret, so it called no vault),
-        `key_vault_deleted_secret` or `key_vault_failed`. The message says
-        what to do.
+        or `key_vault_failed`. The message says what to do.
+        `key_vault_deleted_secret` means a Key Vault secret of that name was
+        deleted and not purged, but Key Vault says so only of a write, so
+        expect it in no check: a binding's first rotation reports it, in its
+        `lastError`.
       content:
         application/json:
           schema:
