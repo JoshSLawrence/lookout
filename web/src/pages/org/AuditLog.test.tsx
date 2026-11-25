@@ -100,7 +100,7 @@ describe("the Organization audit log", () => {
     const failure = screen.getByRole("row", { name: /Rotation of Payroll API/ });
     expect(within(failure).getByText("Lookout")).toBeInTheDocument();
     expect(within(failure).getByText("Failed")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("2 entries.");
+    expect(screen.getByRole("status")).toHaveTextContent("2 entries");
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
@@ -144,7 +144,7 @@ describe("the Organization audit log", () => {
 
     await screen.findByRole("row", { name: /Claimed Payroll API/ });
     expect(screen.getByRole("status")).toHaveTextContent(
-      "The newest 1 entry that match these filters.",
+      "1 entry · matching these filters · the newest, with older ones below",
     );
     const first = asked[0];
     expect(first?.get("group")).toBe("claims");
@@ -169,7 +169,7 @@ describe("the Organization audit log", () => {
     expect(asked[1]?.get("cursor")).toBe("1");
     expect(asked[1]?.get("group")).toBe("claims");
     expect(asked[1]?.get("teamId")).toBe(payments.id);
-    expect(screen.getByRole("status")).toHaveTextContent("2 entries match these filters.");
+    expect(screen.getByRole("status")).toHaveTextContent(/^2 entries · matching these filters$/);
   });
 
   it("changes the URL as filters change, and removes them one at a time", async () => {

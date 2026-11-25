@@ -174,6 +174,28 @@ describe("Entra tenants", () => {
     );
   });
 
+  it("says once that a connection works, as the API puts it", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.entraTenants({ entraTenants: [synced] }),
+      handlers.testEntraConnection({
+        ok: true,
+        problem: null,
+        message: "The connection works. It has Application.ReadWrite.All.",
+        writeMode: "tenant_wide",
+        grantedPermissions: ["Application.ReadWrite.All"],
+      }),
+    );
+    renderApp("/o/contoso/entra-tenants");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Test the connection to Contoso production" }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /^The connection works\. It has Application\.ReadWrite\.All\.$/,
+    );
+  });
+
   it("doesn't call a new client secret that Entra doesn't accept everywhere yet a failure", async () => {
     server.use(
       handlers.getMe(testMeWithOrgs),
@@ -273,7 +295,7 @@ describe("Entra tenants", () => {
       }),
     );
     expect(writeText).toHaveBeenCalledWith(adminConsentUrl);
-    expect(await screen.findByText("Copied the admin-consent link")).toBeInTheDocument();
+    expect(await screen.findByText("Copied the admin-consent link.")).toBeInTheDocument();
 
     const fabrikamGroup = screen.getByRole("group", { name: "Sign-in approval of Fabrikam" });
     expect(within(fabrikamGroup).getByText("Not yet approved")).toBeInTheDocument();

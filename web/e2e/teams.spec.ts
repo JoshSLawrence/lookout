@@ -176,7 +176,7 @@ test("request to join a Team from the Teams page, and join once a Team owner app
   await dana.goto(`/o/${org.slug}/teams`);
   const row = dana.getByRole("main").getByRole("row", { name: /Payments/ });
   await row.getByRole("button", { name: "Request to join Payments", exact: true }).click();
-  const dialog = dana.getByRole("dialog", { name: "Request to join Payments" });
+  const dialog = dana.getByRole("dialog", { name: "Request to join the Payments Team" });
   await dialog
     .getByRole("textbox", { name: "Message (optional)" })
     .fill("I'm on call for the payments services.");
@@ -187,7 +187,7 @@ test("request to join a Team from the Teams page, and join once a Team owner app
   await dialog.getByRole("button", { name: "Send request" }).click();
   await expect(dialog).toBeHidden();
   await expect(dana.getByRole("region", { name: "Notifications" })).toContainText(
-    "Asked to join Payments",
+    "Asked to join the Payments Team.",
   );
   await expect(row.getByText("Request pending")).toBeVisible();
   await expect(row.getByRole("button", { name: "Cancel request to join Payments" })).toBeFocused();
@@ -324,7 +324,7 @@ test("removing a member and deleting a Team are each the last action in the page
     expect(await axeInEachTheme(page, { include: "main > header" })).toEqual([]);
     await remove.focus();
     await page.keyboard.press("Enter");
-    const dialog = page.getByRole("dialog", { name: `Delete ${team}?` });
+    const dialog = page.getByRole("dialog", { name: `Delete the ${team} Team?` });
     await expect(dialog.getByRole("textbox", { name: "Team name" })).toBeFocused();
     expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
     await page.keyboard.press("Escape");

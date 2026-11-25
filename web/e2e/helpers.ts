@@ -219,7 +219,7 @@ export async function registerFakeContoso(
   await orgTab(page, "App registrations").click();
   await expect(async () => {
     await page.reload();
-    await expect(page.getByRole("status")).toHaveText("6 app registrations.", { timeout: 2_000 });
+    await expect(page.getByRole("status")).toHaveText("6 app registrations", { timeout: 2_000 });
   }).toPass({ timeout: 45_000 });
 }
 

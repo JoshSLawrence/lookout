@@ -24,6 +24,7 @@ import {
   DialogClose,
   ErrorAlert,
   Field,
+  ListStatus,
   Pill,
   Radio,
   Select,
@@ -45,7 +46,7 @@ import {
   withKept,
   type ConnectionOption,
 } from "../../keyVaults";
-import { plural } from "../../labels";
+import { counted, plural } from "../../labels";
 
 /**
  * The Key Vaults page's unregistered vaults, for Organization admins:
@@ -200,10 +201,14 @@ function VaultsInUse({
   }
   return (
     <div>
-      <p className="mb-2.5 text-[13px] text-fg-2">
-        {plural(total, "unregistered vault")} · {plural(bindingsTotal, "Rotation binding")}
-        {total > vaults.length && `. These are the ${String(vaults.length)} most used.`}
-      </p>
+      <ListStatus
+        count={total}
+        noun="unregistered vault"
+        qualifiers={[
+          counted(bindingsTotal, "Rotation binding"),
+          total > vaults.length && `the ${vaults.length.toLocaleString()} most used shown`,
+        ]}
+      />
       <Table head={head} label="Unregistered vaults">
         {vaults.map((v) => (
           <tr key={v.vaultUri}>
@@ -319,7 +324,7 @@ function SettingsDialog({ orgSlug, settings }: { orgSlug: string; settings: KeyV
     onSuccess: async () => {
       await reload();
       setOpen(false);
-      toast.show({ title: "Saved the setting for unregistered vaults", tone: "success" });
+      toast.show({ title: "Saved the setting for unregistered vaults.", tone: "success" });
     },
     onError: async (error) => {
       // The dialog stays as it is, saying why; reopened, it starts from the

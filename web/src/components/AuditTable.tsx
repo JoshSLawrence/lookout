@@ -8,6 +8,7 @@ import {
   Cell,
   EmptyState,
   ErrorAlert,
+  ListStatus,
   Pill,
   SkeletonRows,
   Table,
@@ -69,14 +70,17 @@ export function AuditTable({
       </EmptyState>
     );
   }
-  const count = `${String(entries.length)} ${entries.length === 1 ? "entry" : "entries"}`;
   return (
     <>
-      <p role="status" className="mb-2.5 text-[13px] text-fg-2">
-        {query.hasNextPage
-          ? `The newest ${count}${filtered ? " that match these filters" : ""}. Load older ones below.`
-          : `${count}${filtered ? (entries.length === 1 ? " matches" : " match") + " these filters" : ""}.`}
-      </p>
+      <ListStatus
+        count={entries.length}
+        noun="entry"
+        plural="entries"
+        qualifiers={[
+          filtered && "matching these filters",
+          query.hasNextPage && "the newest, with older ones below",
+        ]}
+      />
       <Table head={columns} label={label}>
         {entries.map((e) => {
           const outcome = auditOutcome(e.action);

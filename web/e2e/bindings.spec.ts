@@ -45,7 +45,7 @@ async function claimHrPortal(page: Page, prefix: string) {
   await orgTab(page, "App registrations").click();
   await expect(async () => {
     await page.reload();
-    await expect(page.getByRole("status")).toHaveText("6 app registrations.", { timeout: 2_000 });
+    await expect(page.getByRole("status")).toHaveText("6 app registrations", { timeout: 2_000 });
   }).toPass({ timeout: 45_000 });
   await page.getByRole("link", { name: "Contoso HR Portal" }).click();
   await page.getByRole("button", { name: "Claim Contoso HR Portal" }).click();

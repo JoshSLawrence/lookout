@@ -160,14 +160,14 @@ describe("Request to join on the Teams list", () => {
     );
     renderApp("/o/fabrikam/teams?mine=false");
     await userEvent.click(await screen.findByRole("button", { name: "Request to join Billing" }));
-    const dialog = screen.getByRole("dialog", { name: "Request to join Billing" });
+    const dialog = screen.getByRole("dialog", { name: "Request to join the Billing Team" });
     await userEvent.type(
       within(dialog).getByRole("textbox", { name: "Message (optional)" }),
       "I'm on call for billing-api.",
     );
     await userEvent.click(within(dialog).getByRole("button", { name: "Send request" }));
 
-    expect(await notifications()).toHaveTextContent("Asked to join Billing");
+    expect(await notifications()).toHaveTextContent("Asked to join the Billing Team.");
     expect(sent).toEqual([{ message: "I'm on call for billing-api." }]);
     expect(dialog).not.toBeInTheDocument();
     expect(within(row("Billing")).getByText("Request pending")).toBeInTheDocument();
@@ -187,7 +187,7 @@ describe("Request to join on the Teams list", () => {
     );
     renderApp("/o/fabrikam/teams?mine=false");
     await userEvent.click(await screen.findByRole("button", { name: "Request to join Billing" }));
-    const dialog = screen.getByRole("dialog", { name: "Request to join Billing" });
+    const dialog = screen.getByRole("dialog", { name: "Request to join the Billing Team" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Send request" }));
     await waitFor(() => {
       expect(sent).toEqual([{}]);
@@ -208,7 +208,9 @@ describe("Request to join on the Teams list", () => {
     await userEvent.click(
       await screen.findByRole("button", { name: "Cancel request to join Payroll" }),
     );
-    expect(await notifications()).toHaveTextContent("Cancelled your request to join Payroll");
+    expect(await notifications()).toHaveTextContent(
+      "Cancelled your request to join the Payroll Team.",
+    );
     expect(cancelled).toEqual([payroll.myMembershipRequest?.id]);
     const ask = within(row("Payroll")).getByRole("button", { name: "Request to join Payroll" });
     expect(ask).toHaveFocus();
@@ -222,7 +224,7 @@ describe("Request to join on the Teams list", () => {
     server.use(handlers.createMembershipRequestFails(409, "membership_request_pending", message));
     renderApp("/o/fabrikam/teams?mine=false");
     await userEvent.click(await screen.findByRole("button", { name: "Request to join Billing" }));
-    const dialog = screen.getByRole("dialog", { name: "Request to join Billing" });
+    const dialog = screen.getByRole("dialog", { name: "Request to join the Billing Team" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Send request" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(message);
   });
@@ -236,7 +238,7 @@ describe("Request to join on the Teams list", () => {
     );
     renderApp("/o/fabrikam/teams?mine=false");
     await userEvent.click(await screen.findByRole("button", { name: "Request to join Billing" }));
-    const dialog = screen.getByRole("dialog", { name: "Request to join Billing" });
+    const dialog = screen.getByRole("dialog", { name: "Request to join the Billing Team" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Send request" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(message);
     // The dialog stays open, so the message can be sent later.

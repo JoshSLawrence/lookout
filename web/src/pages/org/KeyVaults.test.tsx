@@ -276,8 +276,8 @@ describe("Key Vaults", () => {
     );
     renderApp("/o/contoso/key-vaults");
 
-    expect(await screen.findByText("3 Registered vaults · 42 Rotation bindings")).toHaveRole(
-      "status",
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /^3 Registered vaults · 42 Rotation bindings$/,
     );
     const rows = within(screen.getByRole("table", { name: "Registered vaults" })).getAllByRole(
       "row",
@@ -370,7 +370,7 @@ describe("Key Vaults", () => {
         },
       ]);
     });
-    expect(await screen.findByText("Registered Payments production")).toBeInTheDocument();
+    expect(await screen.findByText("Registered Payments production.")).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
@@ -953,7 +953,7 @@ describe("A Registered vault", () => {
       expect(removed).toEqual(["Payments production"]);
     });
     expect(await screen.findByRole("heading", { name: "Key Vaults" })).toBeInTheDocument();
-    expect(await screen.findByText("Removed Payments production")).toBeInTheDocument();
+    expect(await screen.findByText("Removed Payments production.")).toBeInTheDocument();
   });
 
   it("says when it isn't there, and to whom it isn't shown", async () => {

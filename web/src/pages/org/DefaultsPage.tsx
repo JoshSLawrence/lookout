@@ -594,7 +594,8 @@ function capitalize(s: string): string {
 /**
  * The page's one save bar. It sticks to the bottom of the window, so Save
  * defaults is in reach from every setting, and says whether anything is
- * waiting to be saved, and what the last save did.
+ * waiting to be saved, and what the last save did. On a phone it's the end
+ * of the form instead, where it covers none of the settings.
  */
 function SaveBar({
   changed,
@@ -610,7 +611,7 @@ function SaveBar({
   const saved = outcome !== null && outcome.every((h) => !h.error);
   const failure = outcome && describeFailure(outcome);
   return (
-    <div className="sticky bottom-4 z-20 mt-5 rounded-lg border border-border bg-surface px-4 py-3 shadow-md">
+    <div className="mt-5 rounded-lg border border-border bg-surface px-4 py-3 shadow-sm sm:sticky sm:bottom-4 sm:z-20 sm:shadow-md">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <Button
           type="submit"

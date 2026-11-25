@@ -25,6 +25,7 @@ import {
   ErrorAlert,
   Field,
   Input,
+  ListStatus,
   Pill,
   SkeletonRows,
   Table,
@@ -43,7 +44,7 @@ import {
   type ConnectionOption,
   type SharingDraft,
 } from "../../keyVaults";
-import { plural } from "../../labels";
+import { counted, plural } from "../../labels";
 import { PageAction } from "./KeyVaultsLayout";
 import { UnregisteredVaults } from "./UnregisteredVaults";
 import { useOrgSlug } from "./useOrgSlug";
@@ -132,10 +133,14 @@ function VaultTable({ orgSlug, vaults }: { orgSlug: string; vaults: RegisteredVa
   const failing = vaults.filter((v) => v.health === "failing").length;
   return (
     <>
-      <p role="status" className="mb-2.5 text-[13px] text-fg-2">
-        {plural(vaults.length, "Registered vault")} · {plural(bindings, "Rotation binding")}
-        {failing > 0 && ` · ${failing.toLocaleString()} failing`}
-      </p>
+      <ListStatus
+        count={vaults.length}
+        noun="Registered vault"
+        qualifiers={[
+          counted(bindings, "Rotation binding"),
+          failing > 0 && `${failing.toLocaleString()} failing`,
+        ]}
+      />
       <Table head={head} label="Registered vaults">
         {vaults.map((v) => (
           <tr key={v.id}>
@@ -254,7 +259,7 @@ function RegisterDialog({
     onSuccess: async (v) => {
       await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
       onOpenChange(false);
-      toast.show({ title: `Registered ${v.name}`, tone: "success" });
+      toast.show({ title: `Registered ${v.name}.`, tone: "success" });
     },
   });
   return (

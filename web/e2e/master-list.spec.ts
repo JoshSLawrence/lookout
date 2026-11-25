@@ -66,7 +66,7 @@ async function registerFakeTenant(
   await orgTab(page, "App registrations").click();
   await expect(async () => {
     await page.reload();
-    await expect(page.getByRole("status")).toHaveText(`${String(total)} app registrations.`, {
+    await expect(page.getByRole("status")).toHaveText(`${String(total)} app registrations`, {
       timeout: 2_000,
     });
   }).toPass({ timeout: 45_000 });
@@ -89,7 +89,7 @@ test("filter the master list, open an app registration, edit its Note and refres
   // Filter: only the payroll API has an expired client secret.
   await page.getByRole("button", { name: "More filters" }).click();
   await page.getByRole("combobox", { name: "Expired client secrets" }).selectOption("yes");
-  await expect(status).toHaveText("1 app registration matches these filters.");
+  await expect(status).toHaveText("1 app registration · matching these filters");
   await expect(page).toHaveURL(/hasExpiredClientSecrets=true/);
   const row = page.getByRole("row", { name: /Contoso Payroll API/ });
   await expect(row).toContainText("Unclaimed");
@@ -98,7 +98,7 @@ test("filter the master list, open an app registration, edit its Note and refres
 
   // The filter survives a reload, so it can be shared.
   await page.reload();
-  await expect(status).toHaveText("1 app registration matches these filters.");
+  await expect(status).toHaveText("1 app registration · matching these filters");
 
   // Open it and write its Note.
   await row.getByRole("link", { name: "Contoso Payroll API" }).click();

@@ -360,7 +360,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
 
     test("the master list", async ({ page }) => {
       await compare(page, "master-list", sample.masterList, async () => {
-        await expect(page.getByRole("status")).toHaveText("6 app registrations.");
+        await expect(page.getByRole("status")).toHaveText("6 app registrations");
         // The Entra tenant filter sizes to its options, which load on
         // their own. The Team filter lists no Teams: one is found by
         // searching under More filters (#108).
@@ -592,7 +592,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       await compare(page, "key-vaults", sample.keyVaults, async () => {
         await expect(page.getByText("2 unregistered vaults · 19 Rotation bindings")).toBeVisible();
         await expect(page.getByText("Allowed", { exact: true })).toBeVisible();
-        await expect(page.getByRole("status")).toHaveText(
+        await expect(page.getByRole("status").filter({ hasText: /Registered vault/ })).toHaveText(
           "3 Registered vaults · 46 Rotation bindings · 1 failing",
         );
       });

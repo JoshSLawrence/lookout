@@ -280,7 +280,7 @@ function StopLinkNote({ outcome }: { outcome: Exclude<StopOutcome, { kind: "conf
         <Callout
           tone="info"
           role="status"
-          title={`You’ve already turned off ${groupInSentence[outcome.group]} from ${outcome.team.team.name}`}
+          title={`You’ve already turned off ${groupInSentence[outcome.group]} from the ${outcome.team.team.name} Team`}
         >
           <p>Nothing changed. Its switch is below, if you want them back.</p>
         </Callout>
@@ -289,8 +289,8 @@ function StopLinkNote({ outcome }: { outcome: Exclude<StopOutcome, { kind: "conf
       return (
         <Callout tone="info" role="status" title="Team owners always get these">
           <p>
-            You’re a Team owner of {outcome.team.team.name}, so its Needs attention emails always
-            come to you: someone who can act on them has to see them. Nothing was turned off.
+            You’re a Team owner of the {outcome.team.team.name} Team, so its Needs attention emails
+            always come to you: someone who can act on them has to see them. Nothing was turned off.
           </p>
         </Callout>
       );
@@ -363,7 +363,7 @@ function TeamEmailRow({
     },
     onSuccess: (_saved, { group, receives }) => {
       toast.show({
-        title: `${teamEmailGroupLabel[group]} from ${team.team.name} turned ${receives[group] ? "on" : "off"}.`,
+        title: `${teamEmailGroupLabel[group]} from the ${team.team.name} Team turned ${receives[group] ? "on" : "off"}.`,
         tone: "success",
       });
     },
@@ -406,7 +406,7 @@ function TeamEmailRow({
             if (!open) onStopClosed?.();
           }}
           onCloseAutoFocus={focusSwitch}
-          title={`Turn off ${groupInSentence[confirmStop]} from ${name}?`}
+          title={`Turn off ${groupInSentence[confirmStop]} from the ${name} Team?`}
           description={stopDescription(team, confirmStop)}
           footer={
             <>

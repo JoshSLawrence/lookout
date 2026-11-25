@@ -478,7 +478,7 @@ describe("The Connections tab", () => {
       handlers.keyVaultConnections({ connections: [writer()], entraConnections: [] }),
     );
     await userEvent.click(within(form).getByRole("button", { name: "Add connection" }));
-    expect(await screen.findByText("Added Vault writer")).toBeInTheDocument();
+    expect(await screen.findByText("Added Vault writer.")).toBeInTheDocument();
     expect(sent).toEqual([
       { displayName: "Vault writer", tenantId: id(10), clientId: id(11), clientSecret: "a-secret" },
     ]);
@@ -647,7 +647,7 @@ describe("The Connections tab", () => {
     await waitFor(() => {
       expect(sent[1]).toEqual({ version: 4, displayName: "Vault writer" });
     });
-    expect(await screen.findByText("Saved Vault writer")).toBeInTheDocument();
+    expect(await screen.findByText("Saved Vault writer.")).toBeInTheDocument();
   });
 
   it("can't be removed while it's in use, and says by what", async () => {
@@ -697,7 +697,7 @@ describe("The Connections tab", () => {
       handlers.keyVaultConnections({ connections: [], entraConnections: [] }),
     );
     await userEvent.click(confirm);
-    expect(await screen.findByText("Removed Vault writer")).toBeInTheDocument();
+    expect(await screen.findByText("Removed Vault writer.")).toBeInTheDocument();
     expect(removed).toEqual(["Vault writer"]);
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Key Vault connections" })).toHaveFocus();

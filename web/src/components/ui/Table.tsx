@@ -15,9 +15,12 @@ export type Column =
   | string
   | {
       label: ReactNode;
-      /** num: right-aligned tabular numbers. actions: right-aligned, nowrap. */
+      /**
+       * num: right-aligned tabular numbers. actions: right-aligned, nowrap,
+       * its heading always visually hidden.
+       */
       kind?: "num" | "actions";
-      /** Visually hidden, for a column of expanders or actions. */
+      /** Visually hidden, for a column of expanders. */
       hidden?: boolean;
       className?: string;
     };
@@ -128,7 +131,11 @@ export function Table({
                     c.className,
                   )}
                 >
-                  {c.hidden ? <span className="sr-only">{c.label}</span> : c.label}
+                  {c.hidden || c.kind === "actions" ? (
+                    <span className="sr-only">{c.label}</span>
+                  ) : (
+                    c.label
+                  )}
                 </th>
               );
             })}

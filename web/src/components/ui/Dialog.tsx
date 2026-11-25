@@ -139,6 +139,7 @@ function stableFocusTarget(el: HTMLElement | null): HTMLElement | null {
 export function ConfirmDialog({
   label,
   confirmLabel,
+  dismissLabel = "Cancel",
   title,
   description,
   onConfirm,
@@ -152,6 +153,8 @@ export function ConfirmDialog({
   label: string;
   /** The dialog's verb, naming what it acts on, such as "Remove Blake Member". */
   confirmLabel: string;
+  /** The other button, when Cancel could be read as the verb, such as "Keep request". */
+  dismissLabel?: string;
   /** Defaults to confirmLabel as a question. */
   title?: ReactNode;
   /** One paragraph of consequence. */
@@ -198,7 +201,7 @@ export function ConfirmDialog({
       footer={
         <>
           <DialogClose>
-            <Button>Cancel</Button>
+            <Button>{dismissLabel}</Button>
           </DialogClose>
           <Button
             variant="danger-solid"

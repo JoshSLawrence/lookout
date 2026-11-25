@@ -88,7 +88,7 @@ function memberColumns(showSignIns: boolean): Column[] {
     "Name",
     "Team role",
     ...(showSignIns ? ["Last sign-in"] : []),
-    { label: "Actions", kind: "actions", hidden: true, className: stickyActionsHead },
+    { label: "Actions", kind: "actions", className: stickyActionsHead },
   ];
 }
 
@@ -685,10 +685,10 @@ function MemberChangeDialog({
         : `Remove ${name}`;
   const consequence =
     action === "demote"
-      ? `${name} stays on ${team.name} as a Team member.`
+      ? `${name} stays on the ${team.name} Team as a Team member.`
       : self
-        ? `You leave ${team.name}. A Team owner can add you back.`
-        : `${name} leaves ${team.name}. You can add them back.`;
+        ? `You leave the ${team.name} Team. A Team owner can add you back.`
+        : `${name} leaves the ${team.name} Team. You can add them back.`;
 
   return (
     <Dialog
@@ -773,7 +773,7 @@ function AddMemberDialog({
     onSuccess: async (_, a) => {
       await onAdded();
       toast.show({
-        title: `Added ${a.displayName} to ${team.name}`,
+        title: `Added ${a.displayName} to the ${team.name} Team.`,
         description: `As ${teamRoleLabel[role]}.`,
       });
       setOpen(false);
@@ -794,7 +794,7 @@ function AddMemberDialog({
           Add a member
         </Button>
       }
-      title={`Add a member to ${team.name}`}
+      title={`Add a member to the ${team.name} Team`}
       description="Anyone in this Organization can join its Teams. Invite people to the Organization first."
       footer={
         <>
@@ -874,7 +874,7 @@ function DeleteTeamDialog({ orgSlug, team }: { orgSlug: string; team: Team }) {
         }
       }}
       trigger={<Button variant="danger">Delete Team…</Button>}
-      title={`Delete ${team.name}?`}
+      title={`Delete the ${team.name} Team?`}
       description="This ends every membership of the Team, releases every app registration it claims and cancels its pending Claim requests. It can’t be undone."
       footer={
         <>
@@ -896,7 +896,7 @@ function DeleteTeamDialog({ orgSlug, team }: { orgSlug: string; team: Team }) {
     >
       <form
         id={formId}
-        aria-label={`Delete ${team.name}`}
+        aria-label={`Delete the ${team.name} Team`}
         className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();

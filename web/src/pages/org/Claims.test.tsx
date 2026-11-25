@@ -147,8 +147,8 @@ describe("claiming an app registration", () => {
       within(form).getByRole("textbox", { name: "Justification" }),
       "Payments runs the nightly export.",
     );
-    await userEvent.click(within(form).getByRole("button", { name: "Submit claim request" }));
-    expect(await notifications()).toHaveTextContent("Requested Data Export for Payments.");
+    await userEvent.click(within(form).getByRole("button", { name: "Send request" }));
+    expect(await notifications()).toHaveTextContent("Requested Data Export for the Payments Team.");
     expect(form).not.toBeInTheDocument();
     expect(sent).toEqual([
       { teamId: payments.id, justification: "Payments runs the nightly export." },
@@ -176,7 +176,7 @@ describe("claiming an app registration", () => {
     await userEvent.click(within(dialog).getByRole("button", { name: "Claim for this Team" }));
     const toast = await notifications();
     expect(toast).toHaveTextContent(
-      "Claimed Data Export for Payments directly, as one of its Entra owners.",
+      "Claimed Data Export for the Payments Team directly, as one of its Entra owners.",
     );
     expect(toast).toHaveTextContent(
       "Lookout checked the Entra owners it last mirrored rather than asking Entra.",
@@ -307,7 +307,9 @@ describe("claiming in an Organization with more Teams than the API lists at once
       "true",
     );
     await userEvent.click(within(dialog).getByRole("button", { name: "Claim for this Team" }));
-    expect(await notifications()).toHaveTextContent("Claimed Data Export for Zeta directly");
+    expect(await notifications()).toHaveTextContent(
+      "Claimed Data Export for the Zeta Team directly",
+    );
     expect(sent).toEqual([{ teamId: last.id }]);
   });
 
@@ -323,7 +325,7 @@ describe("claiming in an Organization with more Teams than the API lists at once
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
     await userEvent.click(await screen.findByRole("button", { name: "Release Data Export" }));
     expect(screen.getByRole("dialog", { name: "Release Data Export" })).toHaveTextContent(
-      "Release Data Export from Zeta?",
+      "Release Data Export from the Zeta Team?",
     );
   });
 
@@ -356,7 +358,9 @@ describe("claiming in an Organization with more Teams than the API lists at once
       "true",
     );
     await userEvent.click(within(dialog).getByRole("button", { name: "Claim for this Team" }));
-    expect(await notifications()).toHaveTextContent("Claimed Data Export for Team 0599 directly");
+    expect(await notifications()).toHaveTextContent(
+      "Claimed Data Export for the Team 0599 Team directly",
+    );
     expect(sent).toEqual([{ teamId: target.id }]);
     // An admin's Teams aren't only their own, and no list asks past the API's limit.
     expect(asked.some((q) => q.get("q") === "0599" && q.get("mine") !== "true")).toBe(true);

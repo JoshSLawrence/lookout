@@ -26,7 +26,7 @@ test("a member asks to join a Team, and its Team owner approves it in Requests",
   test.setTimeout(90_000);
   const org = unique("E2E Requests");
   const team = `Payments ${org.slug.slice(-6)}`;
-  const request = `Mallory Spoofer’s request to join ${team}`;
+  const request = `Mallory Spoofer’s request to join the ${team} Team`;
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
   await inviteDana(page, browser, org);
@@ -130,7 +130,9 @@ test("a member asks to join a Team, and its Team owner approves it in Requests",
   await approve.getByRole("textbox", { name: "Reason (optional)" }).fill("Welcome aboard.");
   expect(await axeViolations(dana, '[role="dialog"]')).toEqual([]);
   await approve.getByRole("button", { name: "Approve" }).click();
-  await expect(notifications(dana)).toContainText(`Approved: Mallory Spoofer joined ${team}.`);
+  await expect(notifications(dana)).toContainText(
+    `Approved: Mallory Spoofer joined the ${team} Team.`,
+  );
   await expect(approve).toBeHidden();
   // Still filtered to her Team's Membership requests, where none is left.
   await expect(
