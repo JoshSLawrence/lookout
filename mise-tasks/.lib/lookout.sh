@@ -7,8 +7,12 @@
 [[ -n "${_LOOKOUT_LIB_LOADED:-}" ]] && return 0
 _LOOKOUT_LIB_LOADED=1
 
+# shellcheck source=mise-tasks/.lib/limit.sh
+source "${BASH_SOURCE[0]%/*}/limit.sh"
+
 # load_env -> export the variables in .env, if it exists, then fill in the
-# defaults the dev tasks need. Values already in the environment win over
+# defaults the dev tasks need, which are a linked worktree's own for its ports
+# and its Compose subnet. Values already in the environment win over
 # .env, so CI and one-off overrides work.
 load_env() {
   local root env_file line name value
@@ -34,11 +38,7 @@ load_env() {
   export POSTGRES_PASSWORD="${POSTGRES_PASSWORD:-lookout}"
   export POSTGRES_OWNER_PASSWORD="${POSTGRES_OWNER_PASSWORD:-lookout}"
   export POSTGRES_APP_PASSWORD="${POSTGRES_APP_PASSWORD:-lookout}"
-  export LOOKOUT_POSTGRES_PORT="${LOOKOUT_POSTGRES_PORT:-54329}"
-  export LOOKOUT_WEB_PORT="${LOOKOUT_WEB_PORT:-8080}"
-  export LOOKOUT_API_PORT="${LOOKOUT_API_PORT:-8081}"
-  export LOOKOUT_MAILPIT_UI_PORT="${LOOKOUT_MAILPIT_UI_PORT:-8025}"
-  export LOOKOUT_MAILPIT_SMTP_PORT="${LOOKOUT_MAILPIT_SMTP_PORT:-1025}"
+  use_worktree_ports_and_subnet
   export LOOKOUT_FAKE_MAIL_SMTP_ADDR="${LOOKOUT_FAKE_MAIL_SMTP_ADDR:-localhost:${LOOKOUT_MAILPIT_SMTP_PORT}}"
   export LOOKOUT_AZURE="${LOOKOUT_AZURE:-fake}"
   export LOOKOUT_PUBLIC_BASE_URL="${LOOKOUT_PUBLIC_BASE_URL:-http://localhost:${LOOKOUT_WEB_PORT}}"
@@ -52,28 +52,71 @@ load_env() {
   if [[ -z "${LOOKOUT_MIGRATE_DATABASE_URL_FILE:-}" ]]; then
     export LOOKOUT_MIGRATE_DATABASE_URL="${LOOKOUT_MIGRATE_DATABASE_URL:-postgres://lookout_owner:${POSTGRES_OWNER_PASSWORD}@${db}}"
   fi
-  use_worktree_compose_subnet
 }
 
-# use_worktree_compose_subnet -> in a linked git worktree, export
-# LOOKOUT_COMPOSE_SUBNET as 172.16.<n>.0/24, with n taken from the checkout
-# directory's name, unless it's already set, so Compose stacks in parallel
-# worktrees don't claim the same subnet. The main checkout and CI keep
-# compose.yaml's default, 172.16.123.0/24.
-use_worktree_compose_subnet() {
-  local root git_dir common_dir n
-  if [[ -n "${LOOKOUT_COMPOSE_SUBNET:-}" || -n "${CI:-}" ]]; then
-    return 0
+# use_worktree_ports_and_subnet -> export the host ports and the Compose
+# network's subnet, LOOKOUT_COMPOSE_SUBNET, that aren't set yet. A linked git
+# worktree gets its own, from its number, so its stack runs beside the others'.
+# The main checkout and CI get the ports and subnet that are compose.yaml's
+# defaults.
+use_worktree_ports_and_subnet() {
+  local number="" base name default offset derived=false
+  worktree_number number
+  # Below the ports that systems hand out (from 32768 on Linux and 49152 on
+  # macOS), and above those that services have by convention. 16 each, as the
+  # component gallery's is 15 above web's (web/playwright.config.ts).
+  [[ -z "$number" ]] || base="$((20000 + number * 16))"
+  while read -r name default offset; do
+    [[ -z "${!name:-}" ]] || continue
+    if [[ -n "$number" ]]; then
+      export "$name=$((base + offset))"
+      derived=true
+    else
+      export "$name=$default"
+    fi
+  done <<'PORTS'
+LOOKOUT_WEB_PORT 8080 0
+LOOKOUT_POSTGRES_PORT 54329 1
+LOOKOUT_API_PORT 8081 2
+LOOKOUT_WORKER_PORT 8082 3
+LOOKOUT_MAILPIT_UI_PORT 8025 4
+LOOKOUT_MAILPIT_SMTP_PORT 1025 5
+PORTS
+  [[ -n "$number" ]] || return 0
+  if [[ "$derived" == true ]]; then
+    log_info "Using this worktree's ports: web $LOOKOUT_WEB_PORT, Postgres $LOOKOUT_POSTGRES_PORT, API $LOOKOUT_API_PORT, worker $LOOKOUT_WORKER_PORT, Mailpit $LOOKOUT_MAILPIT_UI_PORT and $LOOKOUT_MAILPIT_SMTP_PORT (SMTP)"
   fi
+  if [[ -z "${LOOKOUT_COMPOSE_SUBNET:-}" ]]; then
+    export LOOKOUT_COMPOSE_SUBNET="172.16.${number}.0/24"
+    log_info "Using the Compose subnet ${LOOKOUT_COMPOSE_SUBNET}"
+  fi
+}
+
+# worktree_number VARNAME -> assign to VARNAME a number from 1 to 254 that no
+# other linked git worktree on this machine has, 123 aside, or nothing in the
+# main checkout and in CI. A worktree keeps its number for as long as it
+# exists: it's a file in what this machine's checkouts share (machine.pl). It
+# starts from one that the directory's name gives.
+worktree_number() {
+  local root git_dir common_dir n state="" status=0
+  [[ -z "${CI:-}" ]] || return 0
   root="$(project_root)"
   git_dir="$(git -C "$root" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 0
   common_dir="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 0
   [[ "$git_dir" != "$common_dir" ]] || return 0
   n="$(basename "$root" | cksum | cut -d ' ' -f 1)"
   n=$((n % 254 + 1))
-  [[ "$n" -ne 123 ]] || n=124
-  export LOOKOUT_COMPOSE_SUBNET="172.16.${n}.0/24"
-  log_info "Using the Compose subnet ${LOOKOUT_COMPOSE_SUBNET}"
+  # Without 123, whose subnet is compose.yaml's default, there are 253.
+  [[ "$n" -le 123 ]] || n=$((n - 1))
+  if machine_state_dir state worktrees; then
+    n="$(machine_pl number "$state" "$git_dir" 1 253 "$n")" || status=$?
+    [[ "$status" -eq 0 ]] ||
+      die "Couldn't choose ports for this worktree (see the error above). If its numbers are all taken, remove worktrees that you no longer need with 'git worktree remove'. Or set LOOKOUT_WEB_PORT, LOOKOUT_POSTGRES_PORT, LOOKOUT_API_PORT, LOOKOUT_MAILPIT_UI_PORT, LOOKOUT_MAILPIT_SMTP_PORT and LOOKOUT_COMPOSE_SUBNET yourself."
+  else
+    log_warn "This worktree's ports and subnet may be another's too. If they clash, set them in .env."
+  fi
+  [[ "$n" -lt 123 ]] || n=$((n + 1))
+  printf -v "$1" '%s' "$n"
 }
 
 # use_worktree_image_tag -> export LOOKOUT_IMAGE_TAG as dev-<checkout
@@ -117,11 +160,55 @@ require_own_compose_project() {
   done < <(printf '%s\n' "$containers" | sort -u)
 }
 
+# require_free_port NAME -> die if something on this machine listens on the
+# port that the variable NAME says.
+require_free_port() {
+  local port="${!1}" holder
+  (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null || return 0
+  holder="$(docker ps --filter "publish=$port" --format '{{.Names}}' 2>/dev/null | paste -sd ' ' -)" || holder=""
+  if [[ -n "$holder" ]]; then
+    holder="the container $holder. Stop it"
+  else
+    holder="another program ('lsof -nP -iTCP:$port -sTCP:LISTEN' shows which). Stop it"
+  fi
+  die "Port $port, which is $1, is taken by $holder, or set $1 to a free port, in .env or the environment."
+}
+
+# require_free_ports SERVICES... -> die if a port that compose.yaml's SERVICES,
+# or all of them, would publish is taken, unless by this project's own.
+require_free_ports() {
+  local enabled service target name wanted=" $* "
+  [[ "${COMPOSE_FILE:-}" != compose.go-test.yaml ]] || return 0
+  enabled=" $(docker compose config --services | paste -sd ' ' -) " ||
+    die "Couldn't read the Compose configuration (see the error above)."
+  while read -r service target name; do
+    [[ "$enabled" == *" $service "* ]] || continue
+    [[ $# -eq 0 || "$wanted" == *" $service "* ]] || continue
+    # Only the tests publish the API.
+    [[ "$service" != api || "${COMPOSE_FILE:-}" == *compose.test.yaml* ]] || continue
+    [[ "$(docker compose port "$service" "$target" 2>/dev/null </dev/null || true)" != *":${!name}" ]] || continue
+    require_free_port "$name"
+  done <<'PORTS'
+web 8080 LOOKOUT_WEB_PORT
+postgres 5432 LOOKOUT_POSTGRES_PORT
+api 8081 LOOKOUT_API_PORT
+mailpit 8025 LOOKOUT_MAILPIT_UI_PORT
+mailpit 1025 LOOKOUT_MAILPIT_SMTP_PORT
+PORTS
+}
+
 # compose_up ARGS... -> `docker compose up --detach --wait ARGS...`, after
-# checking that the Compose project belongs to this checkout.
+# checking that the Compose project belongs to this checkout, and that its
+# ports are free.
 compose_up() {
+  local arg
+  local services=()
   require_cmd docker "Install Docker Desktop or Docker Engine with the Compose plugin."
   require_own_compose_project
+  for arg in "$@"; do
+    [[ "$arg" == -* ]] || services+=("$arg")
+  done
+  require_free_ports "${services[@]+"${services[@]}"}"
   run docker compose up --detach --wait "$@"
 }
 

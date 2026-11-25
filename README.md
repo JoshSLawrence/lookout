@@ -39,7 +39,9 @@ Then run the stack, in fake mode, for development, either way:
   Stop it with `docker compose down`.
 
 Either way, open <http://localhost:8080>. Mailpit's inbox is at
-<http://localhost:8025>.
+<http://localhost:8025>. In a linked Git worktree, `mise run dev` uses ports of
+the worktree's own, and prints them
+([several checkouts at once](CONTRIBUTING.md#several-checkouts-at-once)).
 
 ## Layout
 
@@ -86,7 +88,8 @@ Postgres running, for the next time: stop it with
 `docker compose --file compose.go-test.yaml down`, as `docker compose down` doesn't. CI runs it in
 parts, as `mise run test:go --shard 1/3` and so on does locally; each part checks
 that together they run every test once. Packages, and `go test`'s flags after
-`--`, run only what they name.
+`--`, run only what they name, and `--changed` only what your changes could
+affect ([run tests while you work](CONTRIBUTING.md#run-tests-while-you-work)).
 
 `mise run test:emails` renders the email samples, runs axe on every one,
 and compares a representative set, at 600 and 375 px in light and dark,
@@ -105,7 +108,8 @@ committing them.
 
 CI runs the Playwright tests in three shards, each with a stack of its own.
 `mise run test:e2e --shard 2/3` runs the second one, and `--workers` sets how
-many tests run at once. `web/e2e/shard-seconds.json` says how long each spec
+many tests run at once. Spec files, as in `mise run test:e2e key-vaults`, or
+`--grep` run only what they match. `web/e2e/shard-seconds.json` says how long each spec
 file takes, in seconds, to balance the shards. A file that isn't in it counts
 by its number of tests, so it's safe to leave out, and no entry decides whether
 a test runs: the e2e check fails unless the shards ran every test between them.

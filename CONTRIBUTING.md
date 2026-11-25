@@ -41,6 +41,62 @@ mise run test:e2e   # Playwright against the Compose stack, then the email check
 - After a deliberate UI change, run `mise run test:e2e:update-snapshots`
   and review the changed screenshots before committing them.
 
+## Run tests while you work
+
+While iterating, run only what your change could break. None of these replaces
+the full checks above, which you still run before opening a pull request.
+
+```sh
+mise run test:go --changed           # the Go packages that your change could affect
+mise run test:go ./internal/httpapi  # packages you name
+mise run test:e2e key-vaults         # spec files whose paths match
+mise run test:e2e --no-build --grep 'rotation' # tests whose titles match, with the images there are
+```
+
+- `test:go --changed` compares with where your branch left `origin/main`
+  (`--base` names another), uncommitted and untracked files included. It runs
+  the packages that changed and those whose tests are built from them, and the
+  tests that read files outside their own package. When it can't place a change
+  for certain, such as one to `go.mod`, `openapi.yaml` or `mise.toml`, it runs
+  every package and says why.
+- `--no-build` tests the images as they were last built, so leave it out after
+  changing `server/` or `web/src`. Naming specs or `--grep` leaves out the email
+  samples.
+- The full runs never skip a test or take a result from a cache.
+
+### Several checkouts at once
+
+Worktrees and agents can run suites side by side, on one machine, with no set-up.
+
+- **Ports.** In a linked Git worktree, the mise tasks use host ports and a
+  Compose subnet of that worktree's own (ports 20016 to 24079), and say which. They
+  stay the same for as long as the worktree exists. The main checkout and CI
+  use the usual ones (8080 and so on). What you set in `.env` or the environment
+  wins. If a port is taken, the task fails and names the variable to set.
+  `docker compose up`, run directly, reads only `.env`, so in a worktree start
+  the stack with a mise task, or set the ports it prints in `.env`.
+- **Load.** Two heavy suites (`test:go` in full, `test:e2e`, `test:contract`
+  and `test:emails`) run at once on a machine; on 18 cores or more, one for every
+  6. Another waits, and says for which. How many tests a suite runs at
+  once depends on how many suites there are when it starts: alone, it gets the
+  whole machine. A suite that's killed never leaves a lock behind. CI has no limit.
+
+| Variable | What it does |
+| --- | --- |
+| `LOOKOUT_TEST_LIMIT=off` | Run now, without waiting or sharing |
+| `LOOKOUT_TEST_SUITES` | How many heavy suites run at once |
+| `LOOKOUT_TEST_JOBS` | How many cores a suite may use, whatever else runs. Playwright gets half as many workers |
+| `LOOKOUT_TEST_WAIT` | How many seconds to wait before failing (3600) |
+| `LOOKOUT_TEST_STATE_DIR` | Where the locks and the worktrees' numbers are (`~/.cache/lookout`) |
+
+**Agents:** use the mise tasks rather than `go test`, `playwright` or
+`docker compose up`, so that the limit counts your run. Don't set ports, a
+`COMPOSE_PROJECT_NAME` or `LOOKOUT_TEST_LIMIT=off` unless you're told to. A suite
+that's waiting for another isn't stuck: it prints a line each minute, so run it in the
+background if your commands time out. Stop your worktree's stacks when you've
+finished: `docker compose down --volumes`, and
+`docker compose --file compose.go-test.yaml down`.
+
 ## Web UI
 
 [`docs/design/direction.md`](docs/design/direction.md) is the design system:
