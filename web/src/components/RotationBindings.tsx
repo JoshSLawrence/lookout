@@ -559,8 +559,9 @@ function BindingRow({
           <span
             className={cx(
               "inline-flex gap-1",
-              // One over the other leaves the name more room.
-              layout === "narrow" ? "flex-col items-end" : "items-center",
+              // One over the other leaves the name more room, which a Pill
+              // under it needs on a phone.
+              layout === "wide" ? "items-center" : "flex-col items-end",
             )}
           >
             <WriteNowDialog {...action} returnFocus={menu} onDone={rotationDone} />
