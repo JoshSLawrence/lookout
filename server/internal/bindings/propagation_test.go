@@ -14,6 +14,13 @@ import (
 func TestWaitPolling(t *testing.T) {
 	// Not a multiple of writeNowPoll, so no poll is due as the wait ends.
 	const wait = 10*time.Minute + 2*time.Second
+	for d, want := range map[time.Duration]time.Duration{
+		30 * time.Minute: writeNowPoll, 10 * time.Minute: writeNowPoll, 30 * time.Second: time.Second, time.Nanosecond: time.Millisecond,
+	} {
+		if got := pollEvery(d); got != want {
+			t.Errorf("a wait of %s polls every %s, want %s", d, got, want)
+		}
+	}
 	for _, tc := range []struct {
 		what string
 		// stopAt is when polls start saying to stop, and cancelAt when the

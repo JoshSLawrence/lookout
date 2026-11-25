@@ -438,6 +438,9 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		newGraph, newConn, message, err := r.reconnect(ctx, row)
 		if err != nil {
 			created.Value = ""
+			if ctx.Err() != nil {
+				return r.interrupt(ctx, log, tg, row, lease, newSecret.KeyID)
+			}
 			return r.failRemoving(ctx, log, tg, row, lease, newSecret.KeyID, message, err)
 		}
 		tg, conn = newGraph, newConn

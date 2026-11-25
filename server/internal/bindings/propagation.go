@@ -33,7 +33,8 @@ const (
 	// doesn't wait.
 	deadlineMargin = time.Minute
 	// writeNowPoll is how often a rotation that's waiting looks for a
-	// request to write without waiting.
+	// request to write without waiting, at most: more often in a short wait
+	// (pollEvery).
 	writeNowPoll = 5 * time.Second
 	// interruptTimeout bounds removing an interrupted rotation's client
 	// secret and recording that: the worker stops within its shutdown
@@ -72,12 +73,19 @@ func LeaseSecs(wait time.Duration) int32 {
 // stop. It reports whether poll stopped it, and fails once ctx is done.
 type WaitFunc func(ctx context.Context, d time.Duration, poll func(context.Context) bool) (stopped bool, err error)
 
-// waitPolling is the WaitFunc rotations use: it polls every writeNowPoll. It
+// pollEvery is how often a rotation that waits for d looks for a request to
+// write without waiting: every writeNowPoll, or thirty times in a wait too short
+// for that.
+func pollEvery(d time.Duration) time.Duration {
+	return max(min(writeNowPoll, d/30), time.Millisecond)
+}
+
+// waitPolling is the WaitFunc rotations use: it polls every pollEvery. It
 // holds nothing, such as a database connection, between polls.
 func waitPolling(ctx context.Context, d time.Duration, poll func(context.Context) bool) (bool, error) {
 	done := time.NewTimer(d)
 	defer done.Stop()
-	tick := time.NewTicker(writeNowPoll)
+	tick := time.NewTicker(pollEvery(d))
 	defer tick.Stop()
 	for {
 		select {
