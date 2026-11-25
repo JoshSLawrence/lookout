@@ -412,9 +412,11 @@ type GetAppRegistrationSummaryRow struct {
 // in one pass. TestSummaryMatchesViews holds it to:
 //   - app_registration_view's managed, is_mail_connection and
 //     is_key_vault_connection;
-//   - client_secret_view's managed and orphaned;
+//   - client_secret_view's managed;
 //   - attention_client_secret_view and
-//     attention_orphaned_client_secret_view.
+//     attention_orphaned_client_secret_view, which
+//     TestAttentionViewsMatchClientSecretView holds to client_secret_view's
+//     orphaned.
 func (q *Queries) GetAppRegistrationSummary(ctx context.Context, arg GetAppRegistrationSummaryParams) (GetAppRegistrationSummaryRow, error) {
 	row := q.db.QueryRow(ctx, getAppRegistrationSummary,
 		arg.Now,

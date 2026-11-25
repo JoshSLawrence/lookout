@@ -252,10 +252,8 @@ func (s *summarySeed) app(org, tenant, appID uuid.UUID, deleted bool, team *uuid
 	return id, objectID
 }
 
-func (s *summarySeed) clientSecret(app uuid.UUID, end *time.Time) uuid.UUID {
-	key := uuid.New()
+func (s *summarySeed) clientSecret(app, key uuid.UUID, end *time.Time) {
 	s.add(`INSERT INTO client_secrets (app_registration_id, key_id, display_name, end_at) VALUES ($1, $2, 'secret', $3)`, app, key, end)
-	return key
 }
 
 func (s *summarySeed) binding(org, app uuid.UUID) uuid.UUID {
@@ -287,8 +285,10 @@ func (s *summarySeed) setSuperseded(app, key uuid.UUID, superseded bool) {
 // TestSummaryMatchesViews: GetAppRegistrationSummary restates what the views
 // define, so that Postgres plans it well, and must keep their meaning: every
 // column is what summaryFromViews counts through the views. It's what fails
-// if a view's definition of managed, superseded, orphaned, in Entra or a
-// connection's app registration changes and the summary's doesn't.
+// if what those views say is managed, superseded, in Entra, a connection's
+// app registration or in need of attention changes and the summary doesn't.
+// Neither reads client_secret_view's orphaned:
+// TestAttentionViewsMatchClientSecretView holds the attention views to it.
 func TestSummaryMatchesViews(t *testing.T) {
 	// Every state a client secret can be in, by itself: one per Team, so
 	// no two mistakes cancel out.
@@ -310,7 +310,7 @@ func TestSummaryMatchesViews(t *testing.T) {
 		otherTenant := s.entraTenant(other, uuid.New(), nil)
 		for _, id := range []uuid.UUID{entraApp, mailApp, vaultApp} {
 			app, _ := s.app(other, otherTenant, id, false, nil)
-			s.clientSecret(app, &now)
+			s.clientSecret(app, uuid.New(), &now)
 		}
 		type scope struct {
 			what string
@@ -348,7 +348,8 @@ func TestSummaryMatchesViews(t *testing.T) {
 									appID = uuid.New()
 								}
 								id, _ := s.app(org, tenant, appID, app.deleted, &team)
-								key := s.clientSecret(id, end.at)
+								key := uuid.New()
+								s.clientSecret(id, key, end.at)
 								if role != "" {
 									s.bound(s.binding(org, id), id, key, role, end.at)
 								}
@@ -383,7 +384,8 @@ func TestSummaryMatchesViews(t *testing.T) {
 	})
 
 	// Organizations of any shape side by side, sharing connections' client
-	// IDs, with what a sync, rotation or cleanup may leave half done.
+	// IDs and client secrets' key IDs, with what a sync, rotation or cleanup
+	// may leave half done.
 	t.Run("generated Organizations", func(t *testing.T) {
 		db := dbtest.Migrated(t)
 		pool := db.App
@@ -451,9 +453,11 @@ type generatedOrganization struct {
 }
 
 // generateOrganizations adds three Organizations that share a few client IDs
-// between them, for their connections and app registrations.
+// between them, for their connections and app registrations, and a few key
+// IDs, for their client secrets.
 func generateOrganizations(s *summarySeed, d *dice, now, until time.Time) []generatedOrganization {
 	shared := []uuid.UUID{uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()}
+	sharedKeys := []uuid.UUID{uuid.New(), uuid.New(), uuid.New()}
 	clientID := func() uuid.UUID {
 		if d.in(3) {
 			return uuid.New()
@@ -521,12 +525,19 @@ func generateOrganizations(s *summarySeed, d *dice, now, until time.Time) []gene
 				}
 			}
 			hasCurrent := map[uuid.UUID]bool{}
+			// Key IDs that other app registrations have too, here and in the
+			// other Organizations: only with its app registration does one
+			// name a client secret.
+			keys := slices.Clone(sharedKeys)
 			for range d.roll(6) {
 				at := end()
 				key := uuid.New()
+				if d.in(2) && len(keys) > 0 {
+					key, keys = keys[0], keys[1:]
+				}
 				// Gone from Entra, or not mirrored yet, one time in six.
 				if !d.in(6) {
-					key = s.clientSecret(app, at)
+					s.clientSecret(app, key, at)
 				}
 				if len(bindings) > 0 && d.in(2) {
 					b := pick(d, bindings...)
@@ -547,7 +558,8 @@ func generateOrganizations(s *summarySeed, d *dice, now, until time.Time) []gene
 				}
 				if appID == tenant.clientID && d.in(3) {
 					s.add(`INSERT INTO connection_superseded_client_secrets (self_rotation_id, entra_tenant_id, object_id, key_id)
-						SELECT id, $1, $2, $3 FROM connection_self_rotations WHERE entra_tenant_id = $1`, tenant.id, objectID, key)
+						SELECT id, $1, $2, $3 FROM connection_self_rotations WHERE entra_tenant_id = $1
+						ON CONFLICT DO NOTHING`, tenant.id, objectID, key)
 				}
 				// Superseded without a binding, as once a connection's
 				// released, or out of step with one.

@@ -264,9 +264,11 @@ WHERE id = @id;
 -- in one pass. TestSummaryMatchesViews holds it to:
 --   - app_registration_view's managed, is_mail_connection and
 --     is_key_vault_connection;
---   - client_secret_view's managed and orphaned;
+--   - client_secret_view's managed;
 --   - attention_client_secret_view and
---     attention_orphaned_client_secret_view.
+--     attention_orphaned_client_secret_view, which
+--     TestAttentionViewsMatchClientSecretView holds to client_secret_view's
+--     orphaned.
 WITH apps AS (
     SELECT a.id, a.entra_tenant_id,
         (a.team_id IS NOT NULL OR a.app_id IN (
