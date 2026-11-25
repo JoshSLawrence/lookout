@@ -1594,6 +1594,8 @@ has a table of the messages Lookout shows and what to do:
 
 **Metrics.** `worker`'s `/metrics` exports `lookout_entra_sync_lag_seconds`
 (seconds since each Entra tenant last synced), `lookout_rotations_total` and
-`lookout_self_rotations_total` by outcome, and the Graph throttling counters
+`lookout_self_rotations_total` by outcome, `lookout_vault_checks_total` by
+`kind` (`vault` or `connection`) and `outcome` (`passed` or `failed`), and the
+Graph throttling counters
 `lookout_graph_throttled_total` and `lookout_graph_throttle_wait_seconds_total`.
 Alert on growing sync lag and on failed rotations.

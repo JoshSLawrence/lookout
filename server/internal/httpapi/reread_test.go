@@ -343,7 +343,7 @@ func TestWorkerRereadsOnCleanupRuns(t *testing.T) {
 	h.sync(o.contoso)
 
 	log := slog.New(slog.DiscardHandler)
-	client, err := worker.New(h.pool, log, prometheus.NewRegistry(), h.deliverer, h.syncer, h.rotator, nil, nil, nil)
+	client, err := worker.New(h.pool, log, prometheus.NewRegistry(), h.deliverer, h.syncer, h.rotator, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

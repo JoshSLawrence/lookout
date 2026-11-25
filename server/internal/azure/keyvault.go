@@ -146,7 +146,8 @@ type KeyVaultProblem string
 
 // Key Vault problems.
 const (
-	// KeyVaultUnreachable is a DNS, TCP or TLS failure.
+	// KeyVaultUnreachable is a DNS, TCP or TLS failure, or a vault that was
+	// deleted.
 	KeyVaultUnreachable KeyVaultProblem = "unreachable"
 	// KeyVaultFirewall is the vault's firewall or public network access
 	// setting refusing Lookout.
@@ -262,7 +263,7 @@ func (e *KeyVaultError) AdviceFor(registeredVault string) string {
 	}
 	switch e.Problem {
 	case KeyVaultUnreachable:
-		return "Lookout can't reach this vault: check private endpoint/DNS line-of-sight from Lookout to the vault, then try again."
+		return "Lookout can't reach this vault. Check DNS and private endpoint line-of-sight from Lookout to the vault, or whether the vault still exists: a deleted vault's name no longer resolves. Then try again."
 	case KeyVaultFirewall:
 		return "The vault firewall/public access blocks Lookout: allow Lookout's network in the vault's networking settings, or reach the vault through a private endpoint, then try again."
 	case KeyVaultForbidden:
@@ -483,7 +484,7 @@ func (t *keyVaultTenant) CheckToken(ctx context.Context) error {
 
 // Check implements TenantKeyVault. It lists the secret's versions, which
 // carry no values: a 404, or none, means the secret doesn't exist yet, which
-// is fine. A vault also lists none for a secret that was deleted and not
+// is fine, unless it says that the vault doesn't (vaultNotFound). A vault also lists none for a secret that was deleted and not
 // purged, so only SetSecret finds that out.
 func (t *keyVaultTenant) Check(ctx context.Context, v VaultURI, name string) (SecretState, error) {
 	if !ValidKeyVaultSecretName(name) {
@@ -497,7 +498,7 @@ func (t *keyVaultTenant) Check(ctx context.Context, v VaultURI, name string) (Se
 		if err != nil {
 			return SecretState{}, err
 		}
-		if res.status == http.StatusNotFound {
+		if res.status == http.StatusNotFound && !res.vaultNotFound() {
 			return SecretState{}, nil
 		}
 		if res.status >= 300 {
@@ -626,8 +627,17 @@ func (r kvResponse) err(tenantID string) error {
 		return &KeyVaultError{Problem: KeyVaultForbidden, Err: detail}
 	case r.status == http.StatusConflict && (isDeletedCode(r.inner) || isDeletedCode(r.code)):
 		return &KeyVaultError{Problem: KeyVaultDeletedSecret, Err: detail}
+	case r.vaultNotFound():
+		return &KeyVaultError{Problem: KeyVaultUnreachable, Err: detail}
 	}
 	return &KeyVaultError{Problem: KeyVaultFailed, Err: detail}
+}
+
+// vaultNotFound reports whether the vault itself was deleted. Azure answers for
+// it until its name no longer resolves, a few minutes later (seen on a real
+// vault, 2026-11-25), and it's unreachable from then on.
+func (r kvResponse) vaultNotFound() bool {
+	return r.status == http.StatusNotFound && strings.EqualFold(r.code, "VaultNotFound")
 }
 
 // isDeletedCode reports whether a 409's error code means a secret of that

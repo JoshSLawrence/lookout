@@ -333,6 +333,10 @@ type KeyVaultConnection struct {
 	CreatedBy                    *uuid.UUID
 	CreatedAt                    time.Time
 	UpdatedAt                    time.Time
+	LastCheckedAt                *time.Time
+	LastCheckProblem             *string
+	FirstFailureAt               *time.Time
+	FailingSince                 *time.Time
 }
 
 type LifecycleOccurrence struct {
@@ -539,6 +543,8 @@ type RegisteredVault struct {
 	LastTestedClientID   *uuid.UUID
 	LastTestProblem      *string
 	KeyVaultConnectionID *uuid.UUID
+	FirstFailureAt       *time.Time
+	FailingSince         *time.Time
 }
 
 type RegisteredVaultTeam struct {

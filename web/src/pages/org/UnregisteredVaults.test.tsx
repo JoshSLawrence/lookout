@@ -63,6 +63,14 @@ const writer: KeyVaultConnection = {
   clientSecretUnreadable: null,
   selfRotation: selfRotation(),
   uses: noUses,
+  health: "healthy",
+  failingSince: null,
+  lastTest: {
+    ok: true,
+    problem: null,
+    message: "Lookout got a Key Vault token with it.",
+    testedAt: "2026-11-23T09:12:00Z",
+  },
   createdAt: "2026-11-20T09:00:00Z",
 };
 /** The connections there are to choose: these Entra tenants', and Key Vault connections. */
@@ -506,6 +514,8 @@ describe("the unregistered vaults in use", () => {
           bindingCount: 0,
           failingBindingCount: 0,
           unregisteredBindingCount: 17,
+          health: "not_tested",
+          failingSince: null,
           lastTest: null,
           lastWrittenAt: null,
           createdAt: "2026-11-24T09:00:00Z",

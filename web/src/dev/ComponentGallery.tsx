@@ -68,13 +68,16 @@ import {
   type CalloutTone,
   type PillTone,
 } from "../components/ui";
-import type { TeamKeyVault } from "../api/client";
+import type { TeamKeyVault, VaultHealth } from "../api/client";
 import { PopoverButton } from "../components/AppRegistrationParts";
 import { NoVaultShared, VaultPicker } from "../components/KeyVaults";
+import { HealthPill } from "../components/VaultHealth";
 import type { VaultChoice } from "../keyVaults";
 
 const variants: ButtonVariant[] = ["primary", "secondary", "ghost", "danger", "danger-solid"];
 const sizes: ButtonSize[] = ["md", "sm", "xs"];
+const healths: VaultHealth[] = ["healthy", "failing", "retrying", "not_tested", "unknown"];
+const loadedAt = new Date().toISOString();
 const pillTones: PillTone[] = ["neutral", "accent", "danger", "warning", "success", "info"];
 const calloutTones: CalloutTone[] = ["info", "warning", "danger", "success"];
 
@@ -266,6 +269,11 @@ function Pills() {
           <Pill key={t} tone={t} dot>
             {t}
           </Pill>
+        ))}
+      </Demo>
+      <Demo label="a vault’s or connection’s health">
+        {healths.map((h) => (
+          <HealthPill key={h} health={h} />
         ))}
       </Demo>
     </Section>
@@ -711,6 +719,7 @@ function Layouts() {
               term: "Next digest, in its time zone",
               detail: <Time at="2026-11-23T08:00:00Z" timeZone="Europe/London" />,
             },
+            { term: "Checked, as how long ago", detail: <Time at={loadedAt} ago /> },
           ]}
         />
       </div>

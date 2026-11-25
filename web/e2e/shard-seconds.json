@@ -29,6 +29,7 @@
   "team-email.spec.ts": 29,
   "teams.spec.ts": 27,
   "theme.spec.ts": 2,
+  "vault-health.spec.ts": 12,
   "visual.spec.ts": 53,
   "xss.spec.ts": 8
 }

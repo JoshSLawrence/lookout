@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 
+import { describeAgo } from "../../labels";
 import { cx, pageWidth } from "./styles";
 
 /**
@@ -162,16 +163,20 @@ function inZone(date: Date, timeZone: string): string {
  * timeZone, it's in that IANA time zone instead, and names it, such as
  * 23 Nov 2026, 08:00 GMT, so it reads beside a schedule set in that zone;
  * the hover still says it in the browser's. With timeOnly, it's the time of
- * day, such as 09:46, for a moment within minutes of one beside it.
+ * day, such as 09:46, for a moment within minutes of one beside it. With ago,
+ * it's how long ago it was, such as 2 h ago, for something that's soon out of
+ * date.
  */
 export function Time({
   at,
   timeOnly = false,
+  ago = false,
   timeZone,
   className,
 }: {
   at: string;
   timeOnly?: boolean;
+  ago?: boolean;
   /** An IANA time zone to show it in, such as a digest's. */
   timeZone?: string;
   className?: string;
@@ -179,11 +184,13 @@ export function Time({
   const date = new Date(at);
   return (
     <time dateTime={at} title={fullDate.format(date)} className={className}>
-      {timeOnly
-        ? timeOfDay.format(date)
-        : timeZone === undefined
-          ? shortDate.format(date)
-          : inZone(date, timeZone)}
+      {ago
+        ? describeAgo(at)
+        : timeOnly
+          ? timeOfDay.format(date)
+          : timeZone === undefined
+            ? shortDate.format(date)
+            : inZone(date, timeZone)}
     </time>
   );
 }

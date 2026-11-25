@@ -746,6 +746,7 @@ describe("the Overview's connection callout", () => {
           withProblems: 1,
           mailHasProblems: false,
           keyVaultWithProblems: 0,
+          vaultsWithProblems: 0,
           first: { connection: "entra", name: "Contoso Dev", problem: "sync_failed", at },
         },
       },
@@ -754,7 +755,7 @@ describe("the Overview's connection callout", () => {
 
     const c = await shownCallout();
     expect(visibleText(c)).toBe(
-      "1 of 3 connections has a problemThe Entra connection of Contoso Dev can’t sync, so its numbers below may be out of date.Open Entra tenants",
+      "1 of 3 connections and vaults has a problemThe Entra connection of Contoso Dev can’t sync, so its numbers below may be out of date.Open Entra tenants",
     );
     expect(within(c).getByRole("link", { name: "Open Entra tenants" })).toHaveAttribute(
       "href",
@@ -785,6 +786,7 @@ describe("the Overview's connection callout", () => {
           withProblems: 1,
           mailHasProblems: true,
           keyVaultWithProblems: 0,
+          vaultsWithProblems: 0,
           first: { connection: "mail", name: "", problem: "client_secret_expired", at },
         },
       }),
@@ -812,6 +814,7 @@ describe("the Overview's connection callout", () => {
           withProblems: 3,
           mailHasProblems: true,
           keyVaultWithProblems: 0,
+          vaultsWithProblems: 0,
           first: { connection: "mail", name: "", problem: "client_secret_unreadable", at },
         },
       }),
@@ -819,7 +822,7 @@ describe("the Overview's connection callout", () => {
     renderApp("/o/contoso");
 
     const c = await shownCallout();
-    expect(c).toHaveTextContent("3 of 4 connections have problems");
+    expect(c).toHaveTextContent("3 of 4 connections and vaults have problems");
     expect(c).toHaveTextContent(
       "Lookout can’t read the client secret of the Mail connection, so it doesn’t work. 2 more connections have problems too.",
     );
@@ -848,6 +851,7 @@ describe("the Overview's connection callout", () => {
           withProblems: 2,
           mailHasProblems: false,
           keyVaultWithProblems: 2,
+          vaultsWithProblems: 0,
           first: problem,
         },
       }),
@@ -873,6 +877,7 @@ describe("the Overview's connection callout", () => {
           withProblems: 3,
           mailHasProblems: true,
           keyVaultWithProblems: 1,
+          vaultsWithProblems: 0,
           first: { connection: "mail", name: "", problem: "client_secret_expired", at },
         },
       }),
@@ -900,6 +905,9 @@ describe("the Overview's connection callout", () => {
         connections: {
           total: 1,
           withProblems: 1,
+          mailHasProblems: false,
+          keyVaultWithProblems: 0,
+          vaultsWithProblems: 0,
           first: { connection: "entra", name: "Contoso Dev", problem, at },
         },
       }),
@@ -907,9 +915,114 @@ describe("the Overview's connection callout", () => {
     renderApp("/o/contoso");
 
     expect(await shownCallout()).toHaveTextContent(
-      `1 of 1 connection has a problem${sentence}Open Entra tenants`,
+      `1 of 1 connections and vaults has a problem${sentence}Open Entra tenants`,
     );
   });
+
+  it.each([
+    [
+      "unreachable",
+      "Lookout can’t reach the Registered vault Payments prod: check DNS and the private endpoint, or the vault was deleted.",
+    ],
+    ["firewall", "The firewall of the Registered vault Payments prod blocks Lookout."],
+    [
+      "forbidden",
+      "The connection Lookout reaches the Registered vault Payments prod with lacks permissions on it.",
+    ],
+    ["wrong_tenant", "The Registered vault Payments prod isn’t in its connection’s Entra tenant."],
+    [
+      "connection",
+      "The connection Lookout reaches the Registered vault Payments prod with gets no Key Vault token.",
+    ],
+    ["failed", "Lookout’s checks of the Registered vault Payments prod are failing."],
+  ])("says why a Registered vault's checks fail, and opens it: %s", async (checkProblem, says) => {
+    const registeredVaultId = "cccccccc-0000-4000-8000-000000000001";
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        connections: {
+          total: 9,
+          withProblems: 1,
+          mailHasProblems: false,
+          keyVaultWithProblems: 0,
+          vaultsWithProblems: 1,
+          first: {
+            connection: "vault",
+            name: "Payments prod",
+            registeredVaultId,
+            problem: "check_failing",
+            checkProblem,
+            at,
+          },
+        },
+      }),
+    });
+    renderApp("/o/contoso");
+    const c = await shownCallout();
+    expect(visibleText(c)).toBe(
+      `1 of 9 connections and vaults has a problem${says}Open Payments prod`,
+    );
+    expect(within(c).getByRole("link")).toHaveAttribute(
+      "href",
+      `/o/contoso/key-vaults/${registeredVaultId}`,
+    );
+  });
+
+  it.each([
+    [
+      "invalid_secret",
+      2,
+      "The client secret of the Key Vault connection kv-rotator is refused by Entra, so its 2 vaults are out of reach.",
+    ],
+    [
+      "secret_expired",
+      1,
+      "The client secret of the Key Vault connection kv-rotator has expired, so its vault is out of reach.",
+    ],
+    [
+      "consent_missing",
+      undefined,
+      "Entra gives the Key Vault connection kv-rotator no Key Vault token.",
+    ],
+    [
+      "secret_propagating",
+      2,
+      "Entra may need a few minutes to accept the new client secret of the Key Vault connection kv-rotator everywhere. Lookout keeps trying, with the previous one as well.",
+    ],
+    ["unreachable", undefined, "The Key Vault connection kv-rotator gets no Key Vault token."],
+  ])(
+    "says why a Key Vault connection's checks fail: %s",
+    async (checkProblem, vaultCount, says) => {
+      serve({
+        org: contoso,
+        teams: [],
+        counts: summary({
+          connections: {
+            total: 9,
+            withProblems: 4,
+            mailHasProblems: false,
+            keyVaultWithProblems: 1,
+            vaultsWithProblems: 2,
+            first: {
+              connection: "key_vault",
+              name: "kv-rotator",
+              keyVaultConnectionId: "bbbbbbbb-0000-4000-8000-000000000001",
+              problem: "check_failing",
+              checkProblem,
+              vaultCount,
+              at,
+            },
+          },
+        }),
+      });
+      renderApp("/o/contoso");
+      const c = await shownCallout();
+      expect(visibleText(c)).toBe(
+        `4 of 9 connections and vaults have problems${says} 1 more connection and 2 more vaults have problems too.Open the Key Vault connectionsOpen Entra tenantsOpen Key Vaults`,
+      );
+    },
+  );
 
   it("names an Entra connection by its tenant ID when its tenant has no display name", async () => {
     const tenantId = "aaaaaaaa-1111-4111-8111-111111111111";
@@ -920,6 +1033,9 @@ describe("the Overview's connection callout", () => {
         connections: {
           total: 1,
           withProblems: 1,
+          mailHasProblems: false,
+          keyVaultWithProblems: 0,
+          vaultsWithProblems: 0,
           first: { connection: "entra", name: "", tenantId, problem: "sync_failed", at },
         },
       }),
@@ -939,14 +1055,20 @@ describe("the Overview's connection callout", () => {
       teams: [],
       counts: {
         ...orgSummary,
-        connections: { total: 3, withProblems: 0, mailHasProblems: false, keyVaultWithProblems: 0 },
+        connections: {
+          total: 3,
+          withProblems: 0,
+          mailHasProblems: false,
+          keyVaultWithProblems: 0,
+          vaultsWithProblems: 0,
+        },
       },
     });
     renderApp("/o/contoso");
 
     await card("Expired, unmanaged");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.queryByText(/connections? (has|have) a problem/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/connections and vaults (has|have)/)).not.toBeInTheDocument();
   });
 
   it("never asks for it for a member, nor shows it if it came", async () => {
@@ -959,6 +1081,9 @@ describe("the Overview's connection callout", () => {
         connections: {
           total: 1,
           withProblems: 1,
+          mailHasProblems: false,
+          keyVaultWithProblems: 0,
+          vaultsWithProblems: 0,
           first: { connection: "entra", name: "Contoso Dev", problem: "sync_failed", at },
         },
       }),

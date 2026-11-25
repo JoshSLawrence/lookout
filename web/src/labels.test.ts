@@ -6,6 +6,7 @@ import {
   auditGroupLabel,
   clientSecretBadge,
   describeAuditEntry,
+  describeAgo,
   describeCleanup,
   describeExpiry,
   eventKindLabel,
@@ -17,6 +18,21 @@ const now = Date.parse("2026-11-16T12:00:00Z");
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
 const at = (ms: number) => new Date(now + ms).toISOString();
+
+describe("describeAgo", () => {
+  it.each([
+    [1000, "just now"],
+    [0, "just now"],
+    [-59_000, "just now"],
+    [-90_000, "90 s ago"],
+    [-5 * 60_000, "5 min ago"],
+    [-2 * HOUR, "2 h ago"],
+    [-13 * HOUR, "13 h ago"],
+    [-3 * DAY, "3 days ago"],
+  ])("%d ms from now is %s", (ms, says) => {
+    expect(describeAgo(at(ms), now)).toBe(says);
+  });
+});
 
 describe("describeExpiry", () => {
   it("rounds to the nearest day beyond two days", () => {

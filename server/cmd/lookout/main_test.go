@@ -37,8 +37,8 @@ func TestRequestsOutliveAzure(t *testing.T) {
 		"entra.TestTimeout":       entra.TestTimeout,
 		"entra.RefreshTimeout":    entra.RefreshTimeout,
 		"bindings.CheckTimeout":   bindings.New(nil, nil, nil, nil, nil, nil).CheckTimeout,
-		"keyvaults.CheckTimeout":  keyvaults.New(nil, nil, nil, nil, nil).CheckTimeout,
-		"kvconn.CheckTimeout":     kvconn.New(nil, nil, nil, nil).CheckTimeout,
+		"keyvaults.CheckTimeout":  keyvaults.New(nil, nil, nil, nil, nil, nil).CheckTimeout,
+		"kvconn.CheckTimeout":     kvconn.New(nil, nil, nil, nil, nil).CheckTimeout,
 		"notify.TestEmailTimeout": notify.NewService(nil, nil, nil).TestEmailTimeout,
 	} {
 		if timeout <= 0 || timeout+spare > writeTimeout {
@@ -63,7 +63,7 @@ func TestServicesHaveThePropagationWait(t *testing.T) {
 	if got := newBindings(cfg, nil, set, nil, log).PropagationWait; got != wait {
 		t.Errorf("Rotation bindings: %s, want %s", got, wait)
 	}
-	rotator, err := newRotator(cfg, nil, set, nil, nil, log)
+	rotator, err := newRotator(cfg, nil, set, nil, nil, nil, log)
 	if err != nil {
 		t.Fatal(err)
 	}

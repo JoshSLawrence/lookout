@@ -147,8 +147,9 @@ must reach the vault over HTTPS (TCP 443).
   ```
 
 When Lookout can't resolve the vault, connect to it, or complete TLS with
-it, it says **"Lookout can't reach this vault: check private endpoint/DNS
-line-of-sight"**. It never follows a redirect from a vault, and it calls only
+it, it says **"Lookout can't reach this vault. Check DNS and private endpoint
+line-of-sight from Lookout to the vault, or whether the vault still exists"**:
+a deleted vault's name no longer resolves. It never follows a redirect from a vault, and it calls only
 `https://<name>.vault.azure.net/` hosts, plus any DNS suffixes the
 deployment lists in `LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES` for sovereign clouds,
 such as `vault.azure.cn` or `vault.usgovcloudapi.net`.
@@ -297,7 +298,8 @@ role on a vault, only **Test vault**, on the vault's page, finds out. Lookout
 asks Entra for a token to check one connection at most once every 10 seconds,
 to test it or to save a new client secret, and for all an Organization's,
 adding one included, 10 at once and then one every 10 seconds. Each `api`
-process counts on its own.
+process counts on its own. Lookout also
+[checks it on a schedule](#how-lookout-checks-vaults-and-connections).
 
 ### Its client secret's rotation
 
@@ -404,7 +406,7 @@ reach them and the Teams whose bindings they are. **Register** registers one;
 
 | Lookout says                                                               | Cause                                                                 | Fix                                                                                     |
 | -------------------------------------------------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Lookout can't reach this vault: check private endpoint/DNS line-of-sight   | DNS, TCP or TLS failure                                               | Step 3; check the vault URI                                                             |
+| Lookout can't reach this vault. Check DNS and private endpoint line-of-sight, or whether the vault still exists | DNS, TCP or TLS failure, or the vault was deleted | Step 3; check the vault URI, and that the vault still exists |
 | The vault firewall/public access blocks Lookout                            | 403 `ForbiddenByFirewall` or `ForbiddenByConnection`                  | Step 4                                                                                  |
 | Grant Lookout's Entra connection Key Vault Secrets Officer on this vault, or Get, List and Set secret permissions | 403 from RBAC or the access policies | Step 2, then wait a few minutes                                                         |
 | The connection Lookout reaches the Registered vault with lacks the permissions Lookout needs on it | 403 from RBAC or the access policies                                  | Step 2, for the connection on the vault's page, then wait a few minutes                 |
@@ -460,6 +462,47 @@ itself. The value is in the Lookout worker's memory alone until then. If the
 worker stops meanwhile, it removes the new client secret from Entra and starts
 again, and if someone moves the binding, or its app registration is deleted in
 Entra, it removes it and writes nothing.
+
+## How Lookout checks vaults and connections
+
+Lookout's worker makes the same tests by itself that **Test vault** and **Test
+connection** do, so that one that stops working shows without anyone testing
+it, and before a rotation needs it. Only Organization admins see it.
+
+- **A Registered vault**: it lists the versions of a Key Vault secret,
+  `lookout-connection-test`, that needn't exist, with the vault's connection. It
+  reads no value and writes nothing, and needs no more than the role the vault
+  already grants. Only a rotation proves Lookout may write.
+- **A Key Vault connection**: it gets a new Key Vault token with the connection's
+  current client secret, and calls no vault.
+
+It checks no unregistered vault, and no Key Vault secret of a Rotation binding:
+those show when a rotation fails. An Entra connection is checked by each sync.
+
+| It's shown as | Which means | Lookout checks again |
+| --- | --- | --- |
+| **Healthy** | The last check, or test, passed | After 6 hours |
+| **Check failed, retrying** | It failed for a reason that may pass: no answer, an unexpected one, or a client secret Lookout has just rotated to, which a connection is only ever shown as this for | After 10 minutes |
+| **Failing** | It failed for a reason that may pass, 10 minutes or more after it first did, however often it was tested in between; or for one that needs someone: no role, the firewall, another Entra tenant, or a client secret that's invalid, expired or unreadable | After an hour, so it's Healthy within the hour of being fixed, or at once if you press Test |
+| **Not checked yet** | It hasn't been tested as it is now, such as once its connection's client ID has changed | Within minutes |
+| **Unknown** | It last passed more than 12 hours ago, so the worker may not be running | |
+
+A rotation that finds a vault working, or not, when its last check found
+otherwise has it checked at once, and so does a connection that works again,
+such as once its client secret is rotated, for the vaults that were failing
+without it. Checks aren't in the audit log.
+
+What's failing is on the Overview, for Organization admins, and in the Admin
+version of the Organization digest, until it isn't. One cause is listed once: a
+vault that fails only because its connection gets no token is listed as that
+connection. Lookout sends no other email about it, though a rotation that fails
+for it still does.
+
+What to do about each is what the vault's page, or the connection's card, says;
+the table [above](#what-each-pre-check-failure-means) has the causes. A vault
+that was **deleted** is shown as one Lookout can't reach, as its name no longer
+resolves: telling the two apart would take permissions Lookout doesn't ask for.
+A vault that's recovered has lost its role assignments: grant the role again.
 
 ## When a rotation fails
 

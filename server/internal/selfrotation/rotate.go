@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/riverqueue/river"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
@@ -124,9 +125,11 @@ type Rotator struct {
 	// all a self-rotation does with Key Vault: it calls no vault.
 	checkVaultToken func(ctx context.Context, c azure.Credentials) error
 	recorder        Recorder
-	baseURL         string
-	log             *slog.Logger
-	outcomes        *prometheus.CounterVec
+	// jobs, if set, asks for checks of the vaults of a Key Vault connection.
+	jobs     *river.Client[pgx.Tx]
+	baseURL  string
+	log      *slog.Logger
+	outcomes *prometheus.CounterVec
 	// Now is the clock; tests replace it.
 	Now func() time.Time
 	// VerifyFor, VerifyEvery and RemoveWait are how long a
@@ -144,6 +147,9 @@ type RotatorOptions struct {
 	// Recorder records Rotated, Rotation failed, Expiry warning and expiry
 	// unknown events.
 	Recorder Recorder
+	// Jobs, if set, asks for a health check of the Registered vaults that were
+	// failing for want of a token from a Key Vault connection it rotates.
+	Jobs *river.Client[pgx.Tx]
 	// PublicBaseURL is LOOKOUT_PUBLIC_BASE_URL, which emails link under.
 	PublicBaseURL string
 	// Metrics, if set, receives lookout_self_rotations_total.
@@ -160,7 +166,7 @@ func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
 		return nil, errors.New("a self-rotator needs a KeyVault, to check Key Vault connections' new client secrets with")
 	}
 	r := &Rotator{
-		pool: pool, q: dbq.New(pool), keys: o.Keys, graph: o.Graph, recorder: o.Recorder, baseURL: o.PublicBaseURL, log: o.Log,
+		pool: pool, q: dbq.New(pool), keys: o.Keys, graph: o.Graph, recorder: o.Recorder, jobs: o.Jobs, baseURL: o.PublicBaseURL, log: o.Log,
 		checkVaultToken: func(ctx context.Context, c azure.Credentials) error { return o.KeyVault.Tenant(c).CheckToken(ctx) },
 		Now:             time.Now, VerifyFor: VerifyFor, VerifyEvery: VerifyEvery, RemoveWait: 3 * time.Second,
 	}
@@ -1360,6 +1366,12 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease
 		}
 		if n != 1 {
 			return errChanged
+		}
+		if t.connection == ConnectionKeyVault {
+			// It's got a token, as a check of it that passes has.
+			if err := kvconn.Lift(ctx, r.jobs, tx, q, t.row.OrganizationID, *t.row.KeyVaultConnectionID); err != nil {
+				return err
+			}
 		}
 		if row.KeyID != nil {
 			if err := q.TrackSupersededConnectionSecret(ctx, dbq.TrackSupersededConnectionSecretParams{

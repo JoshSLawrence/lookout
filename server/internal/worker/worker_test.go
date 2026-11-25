@@ -42,7 +42,7 @@ func start(t *testing.T, pool *pgxpool.Pool, mailer mail.Mailer) *river.Client[p
 	t.Helper()
 	log := slog.New(slog.DiscardHandler)
 	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, testKeys(t)), mailer, log)
-	client, err := worker.New(pool, log, prometheus.NewRegistry(), deliverer, nil, nil, nil, nil, nil)
+	client, err := worker.New(pool, log, prometheus.NewRegistry(), deliverer, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestRotationsHaveTheirOwnQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	client, err := worker.New(pool, log, prometheus.NewRegistry(), notify.NewDeliverer(pool, mailconn.New(pool, testKeys(t)), &mail.Fake{}, log),
-		nil, rotator, nil, nil, nil)
+		nil, rotator, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

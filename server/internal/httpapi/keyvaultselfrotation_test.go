@@ -158,7 +158,7 @@ func (h *harness) keyVaultSelfRotator() (*selfrotation.Rotator, *entraKeyVault) 
 		return nil
 	}}
 	r, err := selfrotation.NewRotator(h.pool, selfrotation.RotatorOptions{
-		Keys: h.keys, Graph: graph, KeyVault: kv, Recorder: h.recorder, PublicBaseURL: h.base, Log: slog.New(slog.DiscardHandler),
+		Keys: h.keys, Graph: graph, KeyVault: kv, Recorder: h.recorder, Jobs: h.jobs, PublicBaseURL: h.base, Log: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		h.t.Fatal(err)
