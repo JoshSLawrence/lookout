@@ -21,6 +21,7 @@ import (
 // refused, naming it, rather than read as false. It walks the spec, so it
 // covers a schema added later too.
 func TestRequestBodiesNeedEveryRequiredBoolean(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -204,6 +205,7 @@ func sampleBody(t *testing.T, ref *openapi3.SchemaRef, requiredOnly bool) any {
 // Shapes of body that no request in openapi.yaml has yet, or that its
 // schemas forbid, are checked for their required booleans too.
 func TestDecodingNeedsRequiredBooleans(t *testing.T) {
+	t.Parallel()
 	type rule struct {
 		On   bool    `json:"on"`
 		Name *string `json:"name,omitempty"`
