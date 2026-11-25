@@ -262,7 +262,7 @@ func (e *KeyVaultError) AdviceFor(registeredVault string) string {
 	}
 	switch e.Problem {
 	case KeyVaultUnreachable:
-		return "Lookout can't reach this vault: check private endpoint/DNS line-of-sight from Lookout to the vault, then try again."
+		return "Lookout can't reach this vault. Check DNS and private endpoint line-of-sight from Lookout to the vault, or whether the vault still exists: a deleted vault's name no longer resolves. Then try again."
 	case KeyVaultFirewall:
 		return "The vault firewall/public access blocks Lookout: allow Lookout's network in the vault's networking settings, or reach the vault through a private endpoint, then try again."
 	case KeyVaultForbidden:

@@ -240,7 +240,7 @@ func TestKeyVaultTransportFailures(t *testing.T) {
 			_, err := kv.Check(t.Context(), testVaultURI, "contoso-secret")
 			var ke *KeyVaultError
 			if !errors.As(err, &ke) || ke.Problem != KeyVaultUnreachable || !strings.Contains(err.Error(), tc.kind) ||
-				!strings.Contains(ke.Advice(), "private endpoint/DNS line-of-sight") {
+				!strings.Contains(ke.Advice(), "DNS and private endpoint line-of-sight") || !strings.Contains(ke.Advice(), "a deleted vault's name no longer resolves") {
 				t.Errorf("Check = %v, want unreachable (%s)", err, tc.kind)
 			}
 		})
