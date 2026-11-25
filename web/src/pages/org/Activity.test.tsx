@@ -170,6 +170,7 @@ describe("a Team's Activity", () => {
     renderApp(`/o/fabrikam/teams/${payments.id}`);
 
     await userEvent.click(await screen.findByRole("tab", { name: "Activity" }));
+    expect(screen.getByText(/^What happened to the Payments Team: its members/)).toBeVisible();
     const table = await screen.findByRole("table", { name: "Activity of Payments" });
     expect(within(table).getByRole("row", { name: /Claimed Payroll API/ })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Load older entries" }));
