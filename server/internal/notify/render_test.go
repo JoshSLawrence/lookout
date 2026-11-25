@@ -104,6 +104,54 @@ func TestLifecycleTemplates(t *testing.T) {
 	}
 }
 
+// TestSelfRotationFailedPreheader: Self-rotation failed's subject names the
+// connection, and its preheader gives the verdict and then what happened,
+// without naming the connection again.
+func TestSelfRotationFailedPreheader(t *testing.T) {
+	const (
+		failed = " · Lookout couldn’t rotate its client secret and still uses the one it has."
+		stuck  = " · Lookout couldn’t finish rotating its client secret or remove the new one, and still uses the one it has."
+	)
+	later, today, past := sampleNow.Add(16*24*time.Hour), sampleNow.Add(6*time.Hour), sampleNow.Add(-2*24*time.Hour)
+	for _, c := range []struct {
+		name    string
+		expires *time.Time
+		stuck   bool
+		want    string
+	}{
+		{"expires", &later, false, "Fix before 2 Dec 2026, when the connection stops working" + failed},
+		{"expires today", &today, false, "Fix before 16 Nov 2026, 15:46 UTC, when the connection stops working" + failed},
+		{"expiry unknown", nil, false, "Fix it; Lookout keeps trying" + failed},
+		{"expired", &past, false, "Fix now: the connection stopped working on 14 Nov 2026 · Its client secret expired, and Lookout couldn’t rotate it."},
+		{"expires this instant", &sampleNow, false, "Fix now: the connection stopped working on 16 Nov 2026 · Its client secret expired, and Lookout couldn’t rotate it."},
+		{"stuck", &later, true, "Fix before 2 Dec 2026, when the connection stops working" + stuck},
+		{"stuck, expiry unknown", nil, true, "Fix it; Lookout can’t rotate its client secret until you do" + stuck},
+		{"stuck, expired", &past, true, "Fix now: the connection stopped working on 14 Nov 2026 · Its client secret expired, and Lookout couldn’t finish rotating it or remove the new one."},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			for _, connection := range []string{"the Key Vault connection Vault writer", "the Entra connection of Contoso", "the Mail connection"} {
+				raw, err := json.Marshal(ConnectionRotationFailedData{
+					ConnectionData: ConnectionData{OrganizationName: "Contoso", Connection: connection},
+					Failures:       2, Error: "x", CurrentExpiresAt: c.expires, Stuck: c.stuck,
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				msg, err := render(KindConnectionRotationFailed, raw, "blake@contoso.example", Reason{}, sendContext{}, sampleNow)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := "Self-rotation failed: " + connection; msg.Subject != want {
+					t.Errorf("subject %q, want %q", msg.Subject, want)
+				}
+				if want := `line-height:1px;">` + c.want + string(preheaderFill); !strings.Contains(msg.HTML, want) {
+					t.Errorf("no preheader %q:\n%s", c.want, msg.HTML)
+				}
+			}
+		})
+	}
+}
+
 // TestRotationFailedSaysWhy: Rotation failed says which rule made the
 // binding failing: FailingAfter failures in a row, or a failure once its
 // current client secret expires within three days.

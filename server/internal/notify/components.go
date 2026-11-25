@@ -293,6 +293,24 @@ func clockFuncs(now time.Time) map[string]any {
 			}
 			return daysUntil(now, t), nil
 		},
+		// expired is whether t has passed, as expiryPill counts it.
+		"expired": func(t time.Time) (bool, error) {
+			if !set {
+				return false, errClockUnset
+			}
+			return !t.After(now), nil
+		},
+		// deadline is t to fix something before: its day, or with the time
+		// too if that's today, when the day alone is no deadline.
+		"deadline": func(t time.Time) (string, error) {
+			if !set {
+				return "", errClockUnset
+			}
+			if formatDay(t) == formatDay(now) {
+				return formatDate(t), nil
+			}
+			return formatDay(t), nil
+		},
 		// expiryPill is the pill of something that expires at t.
 		"expiryPill": func(t time.Time) (pillView, error) {
 			if !set {

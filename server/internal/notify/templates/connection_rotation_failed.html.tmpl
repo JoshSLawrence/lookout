@@ -1,4 +1,11 @@
-{{define "preheader"}}Lookout couldn’t rotate the client secret of {{.Connection}}. It still uses the one it has, which keeps working until it expires.{{end}}
+{{define "preheader"}}
+{{- if and .CurrentExpiresAt (expired .CurrentExpiresAt)}}Fix now: the connection stopped working on {{day .CurrentExpiresAt}} · Its client secret expired, and Lookout couldn’t {{if .Stuck}}finish rotating it or remove the new one{{else}}rotate it{{end}}.
+{{- else -}}
+{{- if .CurrentExpiresAt}}Fix before {{deadline .CurrentExpiresAt}}, when the connection stops working
+{{- else if .Stuck}}Fix it; Lookout can’t rotate its client secret until you do
+{{- else}}Fix it; Lookout keeps trying
+{{- end}} · Lookout couldn’t {{if .Stuck}}finish rotating its client secret or remove the new one,{{else}}rotate its client secret{{end}} and still uses the one it has.
+{{- end}}{{end}}
 
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "danger" (printf "Failing · %s" (plural .Failures "attempt"))) (withoutArticle .Connection))}}

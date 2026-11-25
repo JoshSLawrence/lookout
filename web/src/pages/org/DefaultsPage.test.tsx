@@ -107,7 +107,9 @@ describe("Organization defaults", () => {
       await screen.findByRole("heading", { level: 1, name: "Organization defaults" }),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/^Only Organization admins can see and change Fabrikam’s defaults here\./),
+      screen.getByText(
+        /^Only Organization admins can see and change Fabrikam’s defaults here\. Ask an Organization admin to change one\./,
+      ),
     ).toBeInTheDocument();
     expect(within(screen.getByRole("main")).queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save defaults" })).not.toBeInTheDocument();

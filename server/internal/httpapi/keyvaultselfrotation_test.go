@@ -397,8 +397,8 @@ func TestKeyVaultSelfRotationChecksTheNewClientSecret(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM connection_self_rotations WHERE id = $1 AND pending_key_id IS NULL AND lease IS NULL`, k.rotation); n != 1 {
 		t.Error("a failed rotation left a pending client secret or its lease")
 	}
-	if got := h.mailTo("Rotation failed: the Key Vault connection Vault writer"); !slices.Equal(got, []string{"avery@contoso.example"}) {
-		t.Errorf("Rotation failed went to %v, want the Organization admin once", got)
+	if got := h.mailTo("Self-rotation failed: the Key Vault connection Vault writer"); !slices.Equal(got, []string{"avery@contoso.example"}) {
+		t.Errorf("Self-rotation failed went to %v, want the Organization admin once", got)
 	}
 	if sr := o.keyVaultConnectionOf(k.Id).SelfRotation; sr.Status != api.SelfRotationStatusRotationFailing || sr.LastError == nil || sr.FailingSince == nil {
 		t.Errorf("failing: %+v", sr)
@@ -643,7 +643,7 @@ func TestKeyVaultSelfRotationMeanwhile(t *testing.T) {
 // its new client secret pending. The next look finishes it; turned off, it
 // removes it unused; and when Lookout may no longer write to the app
 // registration, or its Entra tenant is removed, Organization admins hear
-// Rotation failed, once, and the old client secret goes on.
+// Self-rotation failed, once, and the old client secret goes on.
 func TestKeyVaultSelfRotationPending(t *testing.T) {
 	t.Parallel()
 	pending := func(t *testing.T) (*bindingsOrg, keyVaultApp, uuid.UUID, azure.Credentials) {
@@ -724,8 +724,8 @@ func TestKeyVaultSelfRotationPending(t *testing.T) {
 		h.exec(`UPDATE entra_tenants SET write_mode_checked_at = NULL WHERE tenant_id = $1`, o.contoso)
 		h.sync(o.contoso)
 		stuck(t, o, k, key, selfrotation.BlockedReadOnly, "owner of the Key Vault connection's app registration")
-		if got := h.mailTo("Rotation failed: the Key Vault connection Vault writer"); len(got) != 1 {
-			t.Errorf("%d Rotation failed emails, want 1", len(got))
+		if got := h.mailTo("Self-rotation failed: the Key Vault connection Vault writer"); len(got) != 1 {
+			t.Errorf("%d Self-rotation failed emails, want 1", len(got))
 		}
 		wantOld(t, h, k, old)
 	})

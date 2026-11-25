@@ -119,7 +119,9 @@ describe("the Organization audit log", () => {
     renderApp("/o/fabrikam/audit");
     expect(await screen.findByRole("heading", { level: 1, name: "Audit log" })).toBeInTheDocument();
     expect(
-      screen.getByText(/^Only Organization admins can see Fabrikam’s audit log\./),
+      screen.getByText(
+        /^Only Organization admins can see Fabrikam’s audit log\. Ask an Organization admin what changed\./,
+      ),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Export" })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();

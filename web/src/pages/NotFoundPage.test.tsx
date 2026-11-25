@@ -50,6 +50,23 @@ describe("an address Lookout has no page at", () => {
     },
   );
 
+  // No route matches an address that can't be decoded.
+  it.each(["/o/contoso/%FF", "/o/%FF", "/%FF", "/o/contoso/teams/%FF/x"])(
+    "says so in the shell at %s, which can't be decoded",
+    async (path) => {
+      server.use(handlers.getMe(testMeWithOrgs));
+      renderApp(path);
+      expect(
+        await screen.findByRole("heading", { level: 1, name: "Page not found" }),
+      ).toBeInTheDocument();
+      expect(screen.getAllByRole("main")).toHaveLength(1);
+      expect(screen.getAllByRole("navigation", { name: "Main" })).toHaveLength(1);
+      expect(
+        within(screen.getByRole("main")).getByRole("link", { name: "Overview" }),
+      ).toHaveAttribute("href", "/o/contoso");
+    },
+  );
+
   it("points someone with no Organization to the home page", async () => {
     server.use(handlers.getMe(testMe));
     renderApp("/nowhere");
@@ -59,12 +76,12 @@ describe("an address Lookout has no page at", () => {
     );
   });
 
-  it("is found out only once signed in, as any page is", async () => {
+  it.each(["/nowhere", "/%FF"])("is found out only once signed in, at %s", async (path) => {
     server.use(handlers.getMeUnauthorized(), handlers.getMeta());
-    renderApp("/nowhere");
+    renderApp(path);
     await waitFor(() => {
       expect(browser.replace).toHaveBeenCalledExactlyOnceWith(
-        "/api/v1/auth/login?returnTo=%2Fnowhere",
+        `/api/v1/auth/login?returnTo=${encodeURIComponent(path)}`,
       );
     });
     expect(screen.queryByText("Page not found")).not.toBeInTheDocument();
