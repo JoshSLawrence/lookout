@@ -65,6 +65,8 @@ func textTemplateFuncs() map[string]any {
 		"bindingRows":    c["bindingRows"],
 		"plural":         c["plural"],
 		"withoutArticle": c["withoutArticle"],
+		"sentence":       c["sentence"],
+		"elapsed":        c["elapsed"],
 	}
 	maps.Copy(m, textFuncs())
 	return m

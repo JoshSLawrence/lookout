@@ -1,9 +1,9 @@
 # Vault health: scheduled checks of Registered vaults and Key Vault connections (#230)
 
-Design proposal, approved 25 Nov 2026, with these decisions. Slices 1 to 4 (§11) are built. What was built differently is under [As built](#as-built).
+Design proposal, approved 25 Nov 2026, with these decisions. Slices 1 to 5 (§11) are built, slice 5 as [health-emails.md](health-emails.md) designs it. What was built differently is under [As built](#as-built).
 
 - Checks every 6 hours, 10 minutes after a first failure that may pass, and hourly while failing: constants (D1).
-- No email on a change of state (D2, slice 5), and nothing for Teams (D3, slice 6).
+- No email on a change of state at first (D2); slice 5, approved later (#255), sends one. Nothing for Teams (D3, slice 6).
 - A rotation that disagrees with the recorded health queues one check (D4), and a connection that works again lifts its vaults.
 - The unreachable advice says the vault may have been deleted (D5).
 - No binding-level detection of deleted Key Vault secrets.
@@ -215,7 +215,7 @@ The row gains `registered_vault_id` and `check_problem` (the coarse code, for th
 
 **Teams** (D3): nothing new in v1. A Team's bindings on a Failing vault keep rotating on schedule and fail with the advice they get today, which names the vault and says to ask an Organization admin. Slice 6, optional: in the `VaultPicker` (`components/KeyVaults.tsx`), a warning Pill "Failing" beside a vault whose health is `failing`, and on a binding card one line, "Lookout's last check of this vault failed. Organization admins have been told." That exposes only that the vault is unwell, never why or through what, which ADR-0013 allows (Teams already see a vault's name). `GET /teams/{teamId}/key-vaults` would add `health: healthy | failing` only, collapsing the other states to `healthy`.
 
-**Notification** (D2): none in v1. If wanted, slice 5: `KindVaultCheckFailing` and `KindVaultCheckRecovered`, `OrganizationAdmins: true`, recorded in the same transaction as the transition into or out of `failing_since IS NOT NULL` (so exactly once per state change, never per check), modelled on `ConnectionRotationFailed` (`selfrotation/rotate.go:876`). Not `retrying`: that's the whole point of the damping. The Organization digest counts it in "Since the last digest" for free once the kind exists.
+**Notification** (D2): none in v1. If wanted, slice 5: `KindVaultCheckFailing` and `KindVaultCheckRecovered`, `OrganizationAdmins: true`, recorded in the same transaction as the transition into or out of `failing_since IS NOT NULL` (so exactly once per state change, never per check), modelled on `ConnectionRotationFailed` (`selfrotation/rotate.go:876`). Not `retrying`: that's the whole point of the damping. The Organization digest doesn't count it in "Since the last digest", which counts kinds it knows, about app registrations; it lists what's failing in Needs attention.
 
 **Permission and tenancy.** Worker checks run as the system, each inside the vault's or connection's Organization; `vaultcreds.For` already scopes by `OrganizationID`. Only Organization admins see health, the vault list and detail, the Connections tab, the Overview callout and the Admin digest, as today. No new endpoint; no new actor.
 
@@ -375,3 +375,4 @@ It differs from the sections above in these ways:
 - **`ConnectionAttention.vaultCount`**, for the Overview's "so its 2 vaults are out of reach".
 - **`Time` has `ago`** (§8), for "Checked 2 h ago". The callout on load has no alert role, as the one it replaces had none. A connection whose client secret is unreadable says so once, and that Lookout can't check it.
 - **The vault page has no Registered row**, which the mock drew, as nothing keeps who registered a vault where the page reads it.
+- **Slice 5** is its own design, [health-emails.md](health-emails.md), with its own As built. It changes one thing here: a connection whose client secret is unreadable is checked too (§3 skipped it), as any other that's failing.

@@ -119,6 +119,11 @@ func (s *Service) Check(ctx context.Context, id uuid.UUID, ifDue bool) error {
 	}
 	outcome := res.outcome()
 	err = s.inPgxTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+		// Before the connection's, as an Organization admin's Test takes them:
+		// recording an email locks the Organization too.
+		if err := q.LockOrganizationForKeyShare(ctx, org); err != nil {
+			return fmt.Errorf("lock the Organization: %w", err)
+		}
 		_, err := s.record(ctx, tx, q, read, outcome, true)
 		return err
 	})
@@ -207,7 +212,7 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, q *dbq.Queries, read db
 	if err != nil {
 		return time.Time{}, fmt.Errorf("read the clock: %w", err)
 	}
-	prev := vaulthealth.State{TestedAt: cur.LastCheckedAt, Problem: cur.LastCheckProblem, FirstFailure: cur.FirstFailureAt, Since: cur.FailingSince}
+	prev := StateOf(cur)
 	next := vaulthealth.Next(prev, o, cur.ClientSecretSetAt, at)
 	if err := q.RecordKeyVaultConnectionCheck(ctx, dbq.RecordKeyVaultConnectionCheckParams{
 		OrganizationID: read.OrganizationID, ID: read.ID, CheckedAt: at,
@@ -220,7 +225,12 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, q *dbq.Queries, read db
 			return time.Time{}, err
 		}
 	}
-	return at, nil
+	return at, s.Email.Connection(ctx, tx, q, read.OrganizationID, read.ID, prev, "")
+}
+
+// StateOf is what a Key Vault connection's row says of its last check.
+func StateOf(k dbq.KeyVaultConnection) vaulthealth.State {
+	return vaulthealth.State{TestedAt: k.LastCheckedAt, Problem: k.LastCheckProblem, FirstFailure: k.FirstFailureAt, Since: k.FailingSince}
 }
 
 // Lift asks, with jobs, for a check of each Registered vault that's failing for

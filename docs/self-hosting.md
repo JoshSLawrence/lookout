@@ -70,7 +70,9 @@ Lookout's features, briefly: it mirrors each registered Entra tenant's app
 registrations into Postgres, lets Teams claim them, rotates their client
 secrets into Key Vault through Rotation bindings, rotates its own connections'
 client secrets (self-rotation), emails Teams and Subscribers about expiring,
-rotated and failing client secrets, and sends Team and Organization digests.
+rotated and failing client secrets, and Organization admins about vaults and Key
+Vault connections that fail and work again, and sends Team and Organization
+digests.
 The [README](../README.md) describes each in more detail, and
 [`GLOSSARY.md`](../GLOSSARY.md) defines the terms.
 

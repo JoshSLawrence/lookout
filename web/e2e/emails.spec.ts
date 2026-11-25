@@ -60,6 +60,8 @@ const screenshotted = [
   "deleted_in_entra", // warning pill, a row per Rotation binding
   "expiry_warning_soon", // the expiry pill under 7 days
   "connection_expiry_unknown", // warning callout
+  "check_failing_connection", // every row of a failing check's table, a long callout
+  "check_recovered_connection", // success pill, two ledes
   "claim_request_submitted_long", // accent pill, a long neutral callout
   "membership_request_denied", // neutral pill and callout
   "invitation_long_name", // long names in the header, title and table

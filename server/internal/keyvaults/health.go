@@ -139,6 +139,11 @@ func (s *Service) checkAndRecord(ctx context.Context, id uuid.UUID, read dbq.Get
 		return outcome, err
 	}
 	return outcome, s.inPgxTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+		// Before the vault's, as an Organization admin's Test takes them:
+		// recording an email locks the Organization too.
+		if err := q.LockOrganizationForKeyShare(ctx, read.OrganizationID); err != nil {
+			return fmt.Errorf("lock the Organization: %w", err)
+		}
 		_, err := s.record(ctx, tx, q, id, read, conn, outcome, true)
 		return err
 	})
@@ -205,6 +210,8 @@ func outcomeOf(err error) (o vaulthealth.Outcome, advice string, ok bool) {
 // connection is listed once, and not as each of its vaults. Only when it has
 // just: a connection that passes has its failing vaults checked again (package
 // kvconn), and one whose vaults refuse its token must not go round and round.
+//
+// The email that the vault's health is due, if any, is recorded with it.
 func (s *Service) record(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid.UUID, read dbq.GetRegisteredVaultHealthRow,
 	conn vaultcreds.Connection, o vaulthealth.Outcome, scheduled bool,
 ) (time.Time, error) {
@@ -233,20 +240,44 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid
 	}
 	prev := vaulthealth.OfRow(cur.LastTestedAt, cur.LastTestedClientID, cur.ClientID, cur.LastTestProblem, cur.FirstFailureAt, cur.FailingSince)
 	next := vaulthealth.Next(prev, o, cur.ClientSecretSetAt, at)
+	asked := connectionDoubted(cur, prev, next)
 	if err := q.RecordRegisteredVaultTest(ctx, dbq.RecordRegisteredVaultTestParams{
 		OrganizationID: cur.OrganizationID, ID: id, ClientID: conn.ClientID, TestedAt: at,
-		Problem: next.Problem, FirstFailureAt: next.FirstFailure, FailingSince: next.Since,
+		Problem: next.Problem, FirstFailureAt: next.FirstFailure, FailingSince: next.Since, ConnectionCheckAskedAt: asked,
 	}); err != nil {
 		return time.Time{}, fmt.Errorf("store the test: %w", err)
 	}
-	justNoToken := prev.Problem == nil || !vaulthealth.NoToken(*prev.Problem) || prev.TestedAt.Before(cur.ClientSecretSetAt)
-	justFailing := next.FailingSince() != nil && prev.FailingSince() == nil
-	if cur.KeyVaultConnectionID != nil && vaulthealth.NoToken(o.Problem) && (justNoToken || justFailing) {
+	// Asked for just now, or 10 minutes ago, and not made since, as when the
+	// worker that was making it stopped: the vault's email waits for it.
+	if cur.KeyVaultConnectionID != nil && asked != nil && (asked.Equal(at) ||
+		(!at.Before(asked.Add(vaulthealth.RetryAfterFailure)) && (cur.ConnectionCheckedAt == nil || cur.ConnectionCheckedAt.Before(*asked)))) {
 		if err := vaulthealth.QueueConnection(ctx, s.jobs, tx, *cur.KeyVaultConnectionID); err != nil {
 			return time.Time{}, err
 		}
 	}
-	return at, nil
+	return at, s.email(ctx, tx, q, cur.OrganizationID, id, prev, "")
+}
+
+// connectionDoubted is when a check of a vault, next, after prev, or the one
+// that first did, doubted its connection: as it came to get no token that the
+// vault accepts with the connection's client secret, or to be failing for that.
+// It's nil if it got one.
+func connectionDoubted(cur dbq.GetRegisteredVaultHealthForUpdateRow, prev, next vaulthealth.State) *time.Time {
+	if next.Problem == nil || !vaulthealth.NoToken(*next.Problem) {
+		return nil
+	}
+	justNoToken := prev.Problem == nil || !vaulthealth.NoToken(*prev.Problem) || prev.TestedAt.Before(cur.ClientSecretSetAt)
+	justFailing := next.FailingSince() != nil && prev.FailingSince() == nil
+	switch {
+	case justNoToken || justFailing:
+		return next.TestedAt
+	case cur.ConnectionCheckAskedAt != nil:
+		return cur.ConnectionCheckAskedAt
+	case prev.FirstFailure != nil:
+		// Stored by a Lookout from before it was.
+		return prev.FirstFailure
+	}
+	return next.TestedAt
 }
 
 func sameTime(a, b *time.Time) bool {

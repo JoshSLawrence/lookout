@@ -1,10 +1,12 @@
 // Package vaulthealth is how Lookout tells whether a Registered vault or a Key
 // Vault connection works (GLOSSARY.md, Health check): the rules that tests by
-// Organization admins and the worker's scheduled checks share, and the jobs
-// that ask for a check.
+// Organization admins and the worker's scheduled checks share, the jobs that
+// ask for a check, and when Organization admins are emailed about one, and in
+// what words (email.go).
 //
 // Packages keyvaults and kvconn make the checks, of vaults and of connections,
-// and record them by these rules. Nothing here calls Azure or the database.
+// and record them, and the emails, by these rules. Nothing here calls Azure or
+// the database.
 //
 // A problem that a person has to fix makes what was checked failing at once. One
 // that may pass, such as a lost answer, makes it failing only once it's found

@@ -1,0 +1,27 @@
+Lookout · Contoso
+
+The Key Vault connection Vault writer works again
+=================================================
+
+Lookout’s check passed at 16 Nov 2026, 09:40 UTC. The connection had
+been failing for 3 days, since 13 Nov 2026, 17:05 UTC. Entra was
+refusing the connection’s client secret. An Organization admin saved a
+new client secret.
+
+If rotations into the connection’s vaults failed meanwhile, Lookout
+retries them on its own. Each writes a new value, so anything that reads
+a Key Vault secret only when it starts may need a restart.
+
+  Connection     Vault writer
+  Failing from   13 Nov 2026, 17:05 UTC
+  Working since  16 Nov 2026, 09:40 UTC
+
+Open the connection’s settings:
+https://lookout.contoso.example/o/contoso/key-vaults/connections#7c1d0000-0000-4000-8000-000000000004
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re an Organization admin of Contoso.
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example

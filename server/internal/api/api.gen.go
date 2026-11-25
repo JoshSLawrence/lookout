@@ -388,6 +388,8 @@ func (e LifetimeDays) Valid() bool {
 // Defines values for NotificationDeliveryEventKind.
 const (
 	NotificationDeliveryEventKindBrokenBinding              NotificationDeliveryEventKind = "broken_binding"
+	NotificationDeliveryEventKindCheckFailing               NotificationDeliveryEventKind = "check_failing"
+	NotificationDeliveryEventKindCheckRecovered             NotificationDeliveryEventKind = "check_recovered"
 	NotificationDeliveryEventKindClaimRequestDecided        NotificationDeliveryEventKind = "claim_request_decided"
 	NotificationDeliveryEventKindClaimRequestSubmitted      NotificationDeliveryEventKind = "claim_request_submitted"
 	NotificationDeliveryEventKindConnectionExpiryUnknown    NotificationDeliveryEventKind = "connection_expiry_unknown"
@@ -413,6 +415,10 @@ const (
 func (e NotificationDeliveryEventKind) Valid() bool {
 	switch e {
 	case NotificationDeliveryEventKindBrokenBinding:
+		return true
+	case NotificationDeliveryEventKindCheckFailing:
+		return true
+	case NotificationDeliveryEventKindCheckRecovered:
 		return true
 	case NotificationDeliveryEventKindClaimRequestDecided:
 		return true

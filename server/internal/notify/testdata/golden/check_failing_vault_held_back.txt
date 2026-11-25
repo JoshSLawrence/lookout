@@ -1,0 +1,32 @@
+Lookout · Contoso
+
+The Registered vault HR archive is failing
+==========================================
+
+Lookout’s connection lacks permissions on this vault. Rotations into the
+vault fail until this is fixed. Lookout keeps checking, and emails you
+once the vault works again. Lookout last reported the vault working
+again at 15 Nov 2026, 09:46 UTC.
+
+  Vault              HR archive
+  Vault URI          https://contoso-hr-archive.vault.azure.net/
+  Connection         Key Vault connection Vault writer
+  Rotation bindings  1 · a rotation is due now
+  Failing since      16 Nov 2026, 06:46 UTC
+
+What to do:
+Grant the Key Vault connection Vault writer (client ID
+2b9e0000-0000-4000-8000-000000000005) Key Vault Secrets Officer on this
+vault (scoped to the vault only), or, if the vault uses access policies,
+an access policy that grants it Get, List and Set secret permissions,
+then try again.
+
+Open the vault’s page:
+https://lookout.contoso.example/o/contoso/key-vaults/3f2a0000-0000-4000-8000-000000000003
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re an Organization admin of Contoso.
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example

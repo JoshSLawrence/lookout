@@ -481,3 +481,85 @@ func TestManageNotificationsPath(t *testing.T) {
 		}
 	}
 }
+
+// TestCheckTemplates renders the emails about health checks, with what's optional
+// in them and without it.
+func TestCheckTemplates(t *testing.T) {
+	later := sampleNow.Add(2 * 24 * time.Hour)
+	says := func(k Kind, d any, want, never []string) {
+		t.Helper()
+		msg := renderSample(t, sample{"check", k, d})
+		for _, s := range want {
+			if !strings.Contains(flatText(msg.Text), s) || !strings.Contains(msg.HTML, s) {
+				t.Errorf("%s doesn't say %q:\n%s", k, s, msg.Text)
+			}
+		}
+		for _, s := range never {
+			if strings.Contains(flatText(msg.Text), s) || strings.Contains(msg.HTML, s) {
+				t.Errorf("%s says %q:\n%s", k, s, msg.Text)
+			}
+		}
+	}
+	data := CheckData{
+		OrganizationName: "Contoso", Kind: "Registered vault", Label: "Vault", Name: "Payments", Object: "the Registered vault Payments", Noun: "the vault",
+		Summary: "The summary.", Verdict: "Fix it", Open: "Open the vault’s page",
+	}
+	failing := CheckFailingData{CheckData: data, Stops: "What stops.", Advice: "What to do about it.", FailingSince: sampleNow}
+	never := []string{"Vault URI", "Client ID", "Registered vaults", "Rotation bindings", "last reported", "<no value>", "every"}
+	says(KindCheckFailing, failing, []string{"The Registered vault Payments is failing", "The summary. What stops. Lookout keeps checking, and emails you once the vault works again.", "16 Nov 2026, 09:46 UTC"}, never)
+	failing.LastRecoveredAt, failing.Bindings, failing.RotationDue = &later, 1, true
+	says(KindCheckFailing, failing, []string{"1 · a rotation is due now", "once the vault works again. Lookout last reported the vault working again at 18 Nov 2026, 09:46 UTC."}, nil)
+	recovered := CheckRecoveredData{CheckData: data, FailingSince: sampleNow, RecoveredAt: later}
+	recovered.Summary = ""
+	const lede = "Lookout’s check passed at 18 Nov 2026, 09:46 UTC. The vault had been failing for 2 days, since 16 Nov 2026, 09:46 UTC."
+	says(KindCheckRecovered, recovered, []string{"The Registered vault Payments works again", lede}, []string{"restart", "<no value>"})
+	recovered.Summary, recovered.How, recovered.Resume = "What was.", "How.", "What resumes."
+	says(KindCheckRecovered, recovered, []string{lede + " What was. How.", "What resumes."}, nil)
+}
+
+// TestHealthEmailsEscape covers a vault whose name is markup, and Lookout not
+// knowing its own address.
+func TestHealthEmailsEscape(t *testing.T) {
+	data := CheckData{
+		OrganizationName: hostileText, Kind: "Registered vault", Label: "Vault", Name: hostileText, Object: "the Registered vault " + hostileText, Noun: "the vault",
+		VaultURI: hostileText, Connection: "the Key Vault connection " + hostileText, Summary: hostileText, Verdict: "Fix it", Open: "Open the vault’s page",
+	}
+	for k, d := range map[Kind]any{
+		KindCheckFailing:   CheckFailingData{CheckData: data, Stops: hostileText, Advice: hostileText, Vaults: hostileText, Writes: hostileText, Bindings: 2},
+		KindCheckRecovered: CheckRecoveredData{CheckData: data, How: hostileText, Resume: hostileText},
+	} {
+		msg := renderSample(t, sample{"hostile_check", k, d})
+		if strings.Contains(msg.HTML, "<script") || !strings.Contains(msg.HTML, "&lt;script&gt;") {
+			t.Errorf("%s: not escaped:\n%s", k, msg.HTML)
+		}
+		if strings.Contains(msg.HTML, "If the button doesn’t open") || strings.Contains(msg.Text, "Open the vault’s page") {
+			t.Errorf("%s: a button that opens nothing", k)
+		}
+	}
+}
+
+// TestElapsed covers how long something took, as emails say it.
+func TestElapsed(t *testing.T) {
+	for d, want := range map[time.Duration]string{
+		-time.Second: "less than a minute", 59 * time.Second: "less than a minute", time.Minute: "1 minute", 49 * time.Minute: "49 minutes",
+		50 * time.Minute: "about an hour", 89 * time.Minute: "about an hour", 90 * time.Minute: "about 2 hours", 35 * time.Hour: "about 35 hours",
+		36 * time.Hour: "2 days", 64 * time.Hour: "3 days", 30 * 24 * time.Hour: "30 days",
+	} {
+		if got := elapsed(sampleNow, sampleNow.Add(d)); got != want {
+			t.Errorf("%s: %q, want %q", d, got, want)
+		}
+	}
+}
+
+// TestRotationBindings covers the Rotation bindings behind what's failing.
+func TestRotationBindings(t *testing.T) {
+	at := sampleNow
+	for want, d := range map[string]CheckFailingData{
+		"": {}, "2": {Bindings: 2}, "1 · a rotation is due now": {Bindings: 1, RotationDue: true},
+		"3 · next rotation due 16 Nov 2026, 09:46 UTC": {Bindings: 3, NextRotationAt: &at},
+	} {
+		if got := d.RotationBindings(); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}

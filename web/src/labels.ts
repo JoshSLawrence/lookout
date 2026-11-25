@@ -129,6 +129,8 @@ export const eventKindLabel: Record<NotificationDelivery["eventKind"], string> =
   connection_rotation_failed: "Connection rotation failed",
   connection_expiry_warning: "Connection expiry warning",
   connection_expiry_unknown: "Connection expiry unknown",
+  check_failing: "Check failing",
+  check_recovered: "Check recovered",
   heads_up: "Heads-up",
   deletion_warning: "Deletion warning",
   expiry_warning: "Expiry warning",

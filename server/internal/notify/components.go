@@ -276,7 +276,33 @@ func componentFuncs() map[string]any {
 		// withoutArticle drops a connection name's leading "the ", for an
 		// eyebrow or a table: "the Mail connection" is "Mail connection".
 		"withoutArticle": func(s string) string { return strings.TrimPrefix(s, "the ") },
+		// sentence starts a sentence with a connection's name, or a vault's:
+		// "The Mail connection".
+		"sentence": func(s string) string {
+			if rest, ok := strings.CutPrefix(s, "the "); ok {
+				return "The " + rest
+			}
+			return s
+		},
+		// elapsed is how long something took, roughly: "about an hour".
+		"elapsed": elapsed,
 	}
+}
+
+// elapsed is roughly how long it was from since until until.
+func elapsed(since, until time.Time) string {
+	d := until.Sub(since)
+	switch {
+	case d < time.Minute:
+		return "less than a minute"
+	case d < 50*time.Minute:
+		return plural(int(math.Round(d.Minutes())), "minute")
+	case d < 90*time.Minute:
+		return "about an hour"
+	case d < 36*time.Hour:
+		return "about " + plural(int(math.Round(d.Hours())), "hour")
+	}
+	return plural(int(math.Round(float64(d)/float64(day))), "day")
 }
 
 // clockFuncs are the funcs that read render's clock, now. parse declares

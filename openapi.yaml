@@ -10533,6 +10533,8 @@ components:
             - connection_rotation_failed
             - connection_expiry_warning
             - connection_expiry_unknown
+            - check_failing
+            - check_recovered
             - deleted
             - broken_binding
             - deleted_in_entra

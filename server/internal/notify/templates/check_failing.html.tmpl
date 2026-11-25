@@ -1,0 +1,19 @@
+{{define "preheader"}}{{.Verdict}} · {{.Name}} · {{.Summary}}{{if .Writes}} {{.Writes}}{{end}}{{end}}
+
+{{- define "content" -}}
+{{template "eyebrow" (eyebrow (pill "danger" "Failing") (printf "%s · %s" .Kind .Name))}}
+{{template "title" (printf "%s is failing" (sentence .Object))}}
+{{template "lede" (rich (printf "%s %s Lookout keeps checking, and emails you once %s works again." .Summary .Stops .Noun) (or (and .LastRecoveredAt (printf " Lookout last reported %s working again at %s." .Noun (date .LastRecoveredAt))) ""))}}
+{{template "deftable" (deftable .Kind
+  (row .Label "text" .Name)
+  (and .VaultURI (row "Vault URI" "mono" .VaultURI))
+  (and .Connection (row "Connection" "text" (withoutArticle .Connection)))
+  (and .ClientID (row "Client ID" "mono" .ClientID))
+  (and .Vaults (row "Registered vaults" "text" .Vaults))
+  (and .Bindings (row "Rotation bindings" "text" .RotationBindings))
+  (row "Failing since" "text" (date .FailingSince)))}}
+{{template "callout" (callout "danger" "What to do" .Advice)}}
+{{- if .URL}}
+{{template "button" (button .Open .URL)}}
+{{- end}}
+{{- end}}
