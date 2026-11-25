@@ -87,13 +87,20 @@ func needTimeToCleanUp(t *testing.T) {
 
 // sweepLive removes the client secrets that earlier runs left on app: those
 // Lookout created over an hour ago, so that they aren't a concurrent run's,
-// whose name ours matches. It returns app as Lookout has it afterwards.
+// whose name ours matches. It returns app as Lookout has it afterwards, with
+// no client secret that's gone from Entra: those it removed, or that an
+// earlier run did, which a sync of a list that lagged can still find.
 func (h *harness) sweepLive(b *browser, tg azure.TenantGraph, app *api.AppRegistration, ours func(name string) bool) *api.AppRegistration {
 	h.t.Helper()
-	a, err := tg.Application(h.t.Context(), app.ObjectId)
-	if err != nil {
-		h.t.Fatalf("read %s: %v", app.DisplayName, err)
+	read := func() azure.Application {
+		h.t.Helper()
+		a, err := tg.Application(h.t.Context(), app.ObjectId)
+		if err != nil {
+			h.t.Fatalf("read %s: %v", app.DisplayName, err)
+		}
+		return a
 	}
+	a := read()
 	var left []uuid.UUID
 	for _, s := range a.ClientSecrets {
 		if s.DisplayName == nil || !ours(*s.DisplayName) || s.Start == nil || time.Since(*s.Start) < time.Hour {
@@ -104,18 +111,33 @@ func (h *harness) sweepLive(b *browser, tg azure.TenantGraph, app *api.AppRegist
 		}
 		left = append(left, s.KeyID)
 	}
-	if len(left) == 0 {
+	if len(left) > 0 {
+		if !waitForEntra(h.t, tg, app.ObjectId, func(a azure.Application) bool {
+			return !slices.ContainsFunc(a.ClientSecrets, func(s azure.ClientSecret) bool { return slices.Contains(left, s.KeyID) })
+		}) {
+			h.t.Fatalf("%s still has some of the client secrets an earlier run left on it: %v", app.DisplayName, left)
+		}
+		h.t.Logf("removed the client secrets an earlier run left on %s: %v", app.DisplayName, left)
+	}
+	live := func(a azure.Application, keys []uuid.UUID) bool {
+		return !slices.ContainsFunc(keys, func(k uuid.UUID) bool {
+			return slices.Contains(left, k) || !slices.ContainsFunc(a.ClientSecrets, func(s azure.ClientSecret) bool { return s.KeyID == k })
+		})
+	}
+	if live(a, keyIDs(app)) {
 		return app
 	}
-	if !waitForEntra(h.t, tg, app.ObjectId, func(a azure.Application) bool {
-		return !slices.ContainsFunc(a.ClientSecrets, func(s azure.ClientSecret) bool { return slices.Contains(left, s.KeyID) })
-	}) {
-		h.t.Fatalf("%s still has some of the client secrets an earlier run left on it: %v", app.DisplayName, left)
+	h.t.Logf("Lookout has client secrets of %s that are gone from Entra: syncing until it doesn't", app.DisplayName)
+	return h.syncUntil(b, app, "syncs still found client secrets that are gone from Entra", func(keys []uuid.UUID) bool { return live(read(), keys) })
+}
+
+// keyIDs are the key IDs of the client secrets Lookout has for app.
+func keyIDs(app *api.AppRegistration) []uuid.UUID {
+	var out []uuid.UUID
+	for _, s := range app.ClientSecrets {
+		out = append(out, s.KeyId)
 	}
-	h.t.Logf("removed the client secrets an earlier run left on %s: %v", app.DisplayName, left)
-	return h.syncUntil(b, app, "syncs still found client secrets that were removed", func(keys []uuid.UUID) bool {
-		return !slices.ContainsFunc(keys, func(k uuid.UUID) bool { return slices.Contains(left, k) })
-	})
+	return out
 }
 
 // syncUntil syncs app's Entra tenant in full until ok takes the key IDs of
@@ -130,10 +152,7 @@ func (h *harness) syncUntil(b *browser, app *api.AppRegistration, otherwise stri
 		var keys []uuid.UUID
 		got := findApp(h.appRegistrations(b, "live", "name="+app.DisplayName), app.DisplayName)
 		if got != nil {
-			for _, s := range got.ClientSecrets {
-				keys = append(keys, s.KeyId)
-			}
-			if ok(keys) {
+			if keys = keyIDs(got); ok(keys) {
 				return got
 			}
 		}
