@@ -299,17 +299,16 @@ export function TeamPage() {
                     orgSlug={orgSlug}
                     filters={{ teamId }}
                     filtered={false}
-                    qualifiers={[
+                    besideCount={
                       <Link
-                        key="master-list"
                         to="/o/$orgSlug/app-registrations"
                         params={{ orgSlug }}
                         search={{ teamId }}
                         className={linkStyles}
                       >
                         Open in the master list
-                      </Link>,
-                    ]}
+                      </Link>
+                    }
                     empty={
                       <EmptyState title="No app registrations yet">
                         The {t.name} Team hasn’t claimed any. Claim them from the master list.

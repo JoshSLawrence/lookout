@@ -882,6 +882,7 @@ describe("an app registration", () => {
             clientSecrets: [],
             certificates: [],
             ownerObjectIds: [],
+            deletedInEntraAt: null,
           },
         }),
       ),
@@ -890,13 +891,36 @@ describe("an app registration", () => {
     for (const [heading, title, text] of [
       ["Client secrets", "No client secrets", /Once it has one in Entra/],
       ["Certificates", "No certificates", /shows when a certificate expires but never changes it/],
-      ["Entra owners", "No Entra owners", /Add one in the Entra admin center/],
+      [
+        "Entra owners",
+        "No Entra owners",
+        /Add one in the Entra admin center.* can claim it directly/,
+      ],
     ] as const) {
       const section = (await screen.findByRole("heading", { name: heading })).closest("section");
       if (!section) throw new Error(`no ${heading} section`);
       expect(within(section).getByText(title)).toBeVisible();
       expect(within(section).getByText(text)).toBeVisible();
     }
+  });
+
+  it.each<[string, Partial<AppRegistration>]>([
+    ["claimed", { teamId: "7a7a7a7a-0000-4000-8000-000000000001", teamName: "Payments" }],
+    ["deleted in Entra", { deletedInEntraAt: "2026-11-15T12:00:00Z" }],
+    ["one of Lookout's connections", { isEntraConnection: true }],
+  ])("doesn't offer to claim through an Entra owner one that's %s", async (_, over) => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(
+        detail({
+          appRegistration: { ...payroll, ownerObjectIds: [], deletedInEntraAt: null, ...over },
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
+    expect(await screen.findByText("No Entra owners")).toBeVisible();
+    expect(screen.getByText("Entra listed none when Lookout last synced it.")).toBeVisible();
+    expect(screen.queryByText(/can claim it directly/)).toBeNull();
   });
 
   it("renders Notes as Markdown, without any HTML", async () => {

@@ -220,6 +220,24 @@ describe("Organizations", () => {
 });
 
 describe("the Members page", () => {
+  it("says in the Remove dialog how to replace a last Team owner", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.members(members),
+      handlers.invitations({ invitations: [] }),
+    );
+    renderApp("/o/contoso/members");
+    const name = members.members[1]?.account.displayName ?? "";
+    await userEvent.click(await screen.findByRole("button", { name: `More actions for ${name}` }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    expect(
+      await screen.findByRole("dialog", { name: `Remove ${name}?` }),
+    ).toHaveAccessibleDescription(
+      /If they’re the last Team owner of one, open them from the list instead, to choose who replaces them\.$/,
+    );
+  });
+
   const invitations = {
     invitations: [
       invitation(1, "blake@contoso.example", "pending"),

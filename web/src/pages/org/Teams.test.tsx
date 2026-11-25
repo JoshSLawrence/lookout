@@ -691,9 +691,7 @@ describe("Teams", () => {
     expect(apps).toHaveFocus();
     expect(apps).toHaveAttribute("aria-selected", "true");
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "0 app registrations · Open in the master list",
-      );
+      expect(screen.getByRole("status")).toHaveTextContent(/^0 app registrations$/);
     });
   });
 
