@@ -24,7 +24,7 @@ import {
 import { AccountPage } from "./pages/AccountPage";
 import { ErrorCallout, ErrorPage } from "./pages/ErrorPage";
 import { HomePage } from "./pages/HomePage";
-import { NotFoundPage } from "./pages/NotFoundPage";
+import { NotFoundPage, UnmatchedNotFoundPage } from "./pages/NotFoundPage";
 import { AppRegistrationPage } from "./pages/org/AppRegistrationPage";
 import { AppRegistrationsPage } from "./pages/org/AppRegistrationsPage";
 import { DeliveriesPage } from "./pages/org/DeliveriesPage";
@@ -503,6 +503,9 @@ export function createAppRouter(queryClient: QueryClient) {
     routeTree,
     context: { queryClient },
     defaultErrorComponent: ErrorPage,
+    // An address no route matches, as it can't be decoded. It's found at the
+    // root, outside the shell.
+    defaultNotFoundComponent: UnmatchedNotFoundPage,
   });
 }
 

@@ -126,8 +126,14 @@ test("an unknown address says so in the shell, and points to the Overview", asyn
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
 
-  // Under a page that frames others too, and outside any Organization.
-  for (const path of [`/o/${org.slug}/nowhere`, `/o/${org.slug}/email/nowhere`, "/nowhere"]) {
+  // Under a page that frames others too, outside any Organization, and at
+  // an address that can't be decoded.
+  for (const path of [
+    `/o/${org.slug}/nowhere`,
+    `/o/${org.slug}/email/nowhere`,
+    "/nowhere",
+    `/o/${org.slug}/%FF`,
+  ]) {
     await test.step(path, async () => {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("Page not found");

@@ -110,7 +110,7 @@ They're defaults. If a feature truly needs something different, its pull request
 
 - Variants: `primary` (accent fill), `secondary` (surface + strong border; the default), `ghost` (no border, `--fg-2`), `danger` (ghost in red; confirm in a dialog), `danger-solid` (the dialog's confirm button only).
 - Sizes: `md` 34px, `sm` 28px, `xs` 24px. Optional leading icon (15px).
-- An **action group** is `inline-flex gap-1.5 whitespace-nowrap`, primary first, then secondary, then red ghost, then a divider, then ghost utilities (Subscribe, Refresh). The action that removes the object is always the last, so on its page, after the utilities (below). Rows use `sm`; cards `sm`/`xs`; headers `md`.
+- An **action group** is `inline-flex gap-1.5 whitespace-nowrap`, primary first, then secondary, then red ghost, then a divider, then ghost utilities (Subscribe, Refresh). The action that removes the object is always last, so after the utilities too, with a divider between them (`Subscribe`, divider, `Delete Team…`). Rows use `sm`; cards `sm`/`xs`; headers `md`.
 - One primary per view. In the master list the row's `Claim` is primary because it is the row's main verb; the page header then has no primary (`Subscribe to this filter` is secondary).
 - Destructive actions are never primary and never on the same visual weight as the primary: they're red ghosts. The one that removes the object, such as `Delete Team…`, is last in its header's action group and is confirmed in a dialog (§Dialogs); it never gets a card of its own.
 - Loading: the button keeps its width, swaps its icon for a 14px spinner and sets `aria-busy`; label becomes present-progressive (`Claiming…`). A button focus returns to as its action starts, such as a menu's trigger, stays focusable while loading (`keepFocus`: `aria-disabled` rather than `disabled`), so focus doesn't drop to the page.
@@ -133,7 +133,8 @@ Anything in the page that opens another page shows it before it's hovered, as a 
 
 - Every page has one header and one action group. Everything you can do to the object is in it, and so is a tab's own primary (Register a vault), which shows only while its tab is open.
 - The description, like a section's intro, is one line about the object, or nothing. What Lookout does belongs in the empty state, the field help or the docs.
-- A page that can't show its content keeps its header: an unknown address is "Page not found" and a page that fails is "Something went wrong", each over a danger `Callout` saying what to do next, in the shell when the session is known. Neither ever shows an error's own text. A tab that fails shows the `Callout` in its panel. A page for Organization admins shows anyone else only `AdminsOnly`, an info `Callout` saying so and whom to ask, and asks the API for nothing.
+- A page that can't show its content still has a header. An unknown address is "Page not found", and a page that fails to render, or can't read the session, is "Something went wrong": each is over a danger `Callout` saying what to do next, in the shell when the session is known, and neither shows an error's own text. A routed tab that fails to render shows that `Callout` in its panel, under the page's header and tabs; a local tab that does takes the whole page with it. A query that fails isn't a failed page: the page keeps its title, or says what it couldn't load ("Couldn’t load the Team"), over an `ErrorAlert` with the error's message: when the API answered, its own, which says what to do.
+- A page for Organization admins shows anyone else only `AdminsOnly`: an info `Callout` saying "Only Organization admins can see …" and "Ask an Organization admin …", and then where they can find what's theirs. It asks the API for nothing.
 
 ### Pills (badges, status)
 
@@ -183,7 +184,7 @@ Inline notice with tone (`info`, `warning`, `danger`, `success`), 16px icon, md 
 
 ### Empty states
 
-Dashed border, lg radius, centred: 28px icon, 14px/600 title, one sentence, optional primary-small action. Variants for "nothing yet" (with action) and "nothing matches" (with Clear filters). Every empty collection shows one, naming what it is and what to do; only a definition list's row says "None", in `--fg-3`.
+Dashed border, lg radius, centred: 28px icon, 14px/600 title, one sentence, optional primary-small action. Variants for "nothing yet" (with action) and "nothing matches" (with Clear filters). Every empty collection shows one, naming what it is and what to do; only a definition list's row says "None", in `--fg-3`, and a list inside a card with its own Add button says so in a line ("No extra addresses.").
 
 ### Stat cards
 

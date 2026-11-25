@@ -113,8 +113,8 @@ test("a Team owner who isn't an Organization admin never sees or asks for the Me
 
   // So do Defaults and the audit log, which would have asked for the members.
   for (const [path, title, explanation] of [
-    ["defaults", "Organization defaults", "can see and change"],
-    ["audit", "Audit log", "audit log. To find out what changed, ask one of them."],
+    ["defaults", "Organization defaults", "Ask an Organization admin to change one."],
+    ["audit", "Audit log", "audit log. Ask an Organization admin what changed."],
   ] as const) {
     await test.step(path, async () => {
       await dana.goto(`/o/${org.slug}/${path}`);

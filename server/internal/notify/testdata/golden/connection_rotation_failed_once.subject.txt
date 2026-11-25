@@ -1,1 +1,1 @@
-Rotation failed: the Entra connection of Contoso
+Self-rotation failed: the Entra connection of Contoso

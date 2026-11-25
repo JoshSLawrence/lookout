@@ -2,8 +2,8 @@ import { Button, Callout, PageHeader, pageWidth } from "../components/ui";
 import { browser } from "../signIn";
 
 /**
- * What a page that failed to load or render shows instead, in the shell when
- * the session is known. It never shows the error itself, which can be any
+ * What a page that failed to render, or whose session couldn't be read, shows
+ * instead, in the shell when the session is known. It never shows the error itself, which can be any
  * exception's text: the browser's console has that.
  */
 export function ErrorPage() {

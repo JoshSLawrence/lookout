@@ -298,8 +298,11 @@ func TestSelfRotationFailedTokenCheckKeepsOldCredential(t *testing.T) {
 	if sr.Status != api.SelfRotationStatusRotationFailing || sr.ConsecutiveFailures != selfrotation.MaxFailures || sr.LastError == nil || sr.FailingSince == nil {
 		t.Fatalf("self-rotation after failures = %+v", sr)
 	}
-	if got := h.mailTo("Rotation failed: the Entra connection of Contoso"); !slices.Equal(got, []string{"avery@contoso.example"}) {
-		t.Fatalf("Rotation failed went to %v, want the Organization admin once", got)
+	if got := h.mailTo("Self-rotation failed: the Entra connection of Contoso"); !slices.Equal(got, []string{"avery@contoso.example"}) {
+		t.Fatalf("Self-rotation failed went to %v, want the Organization admin once", got)
+	}
+	if n := h.count(`SELECT count(*) FROM notification_events WHERE kind = $1 AND data->>'stuck' = 'true'`, string(notify.KindConnectionRotationFailed)); n != 0 {
+		t.Errorf("%d Self-rotation failed events say it's stuck, want 0", n)
 	}
 	// Still failing, the scheduler's look doesn't try again within the
 	// hour, even once it's due.

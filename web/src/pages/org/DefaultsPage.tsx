@@ -66,8 +66,9 @@ export function DefaultsPage() {
     return (
       <AdminsOnly title="Organization defaults">
         <p>
-          Only Organization admins can see and change {org.data.name}’s defaults here. An app
-          registration’s page shows what each of its Rotation bindings uses.
+          Only Organization admins can see and change {org.data.name}’s defaults here. Ask an
+          Organization admin to change one. An app registration’s page shows what each of its
+          Rotation bindings uses.
         </p>
       </AdminsOnly>
     );

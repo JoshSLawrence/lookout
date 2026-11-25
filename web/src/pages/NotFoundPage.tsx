@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
 
+import { UnauthorizedError } from "../api/client";
 import { meQuery } from "../api/queries";
-import { Callout, PageHeader, linkStyles, pageWidth } from "../components/ui";
+import { AppShell } from "../components/AppShell";
+import { Callout, Loading, PageHeader, linkStyles, pageWidth } from "../components/ui";
 
 /**
  * An address Lookout has no page at, in the shell. It points to the open
@@ -37,4 +39,29 @@ export function NotFoundPage() {
       </Callout>
     </main>
   );
+}
+
+/**
+ * NotFoundPage for an address that matches no route at all, such as one that
+ * can't be decoded (/o/contoso/%FF): the router renders it outside the
+ * signed-in routes, so it adds the shell itself, once the session is known.
+ * Without a session, the app goes to the sign-in page, as it does anywhere.
+ */
+export function UnmatchedNotFoundPage() {
+  const me = useQuery(meQuery);
+  if (me.data) {
+    return (
+      <AppShell>
+        <NotFoundPage />
+      </AppShell>
+    );
+  }
+  if (me.isPending || me.error instanceof UnauthorizedError) {
+    return (
+      <main className={`${pageWidth} py-8`}>
+        <Loading />
+      </main>
+    );
+  }
+  return <NotFoundPage />;
 }
