@@ -103,7 +103,7 @@ func NewGraphClient(opts GraphOptions) *GraphClient {
 }
 
 // Tenant implements Graph. Clients are cached per connection, so each keeps
-// its token (graphTokens) until it expires, Graph refuses it or CheckToken
+// its token (tokenCache) until it expires, Graph refuses it or CheckToken
 // replaces it.
 func (g *GraphClient) Tenant(c Credentials) TenantGraph {
 	key := sha256.Sum256([]byte(c.TenantID.String() + "\x00" + c.ClientID.String() + "\x00" + c.ClientSecret.Reveal()))
@@ -119,7 +119,7 @@ func (g *GraphClient) Tenant(c Credentials) TenantGraph {
 		Scopes:       []string{g.graph.Scheme + "://" + g.graph.Host + "/.default"},
 		AuthStyle:    oauth2.AuthStyleInParams,
 	}
-	t := &graphTenant{g: g, creds: c, tokens: &graphTokens{now: g.opts.Now, fetch: func(ctx context.Context) (*oauth2.Token, error) {
+	t := &graphTenant{g: g, creds: c, tokens: &tokenCache{now: g.opts.Now, margin: graphTokenMargin, fetch: func(ctx context.Context) (*oauth2.Token, error) {
 		tok, err := cc.Token(context.WithValue(ctx, oauth2.HTTPClient, g.opts.HTTPClient))
 		return tok, tokenError(err)
 	}}}
@@ -132,13 +132,17 @@ func (g *GraphClient) Tenant(c Credentials) TenantGraph {
 	return t
 }
 
-// maxCachedConnections bounds GraphClient's cache of connections.
+// graphTokenMargin is how long before it expires a Graph token is renewed.
+const graphTokenMargin = 10 * time.Second
+
+// maxCachedConnections bounds GraphClient's cache of connections, and
+// KeyVaultClient's of their tokens.
 const maxCachedConnections = 1000
 
 type graphTenant struct {
 	g      *GraphClient
 	creds  Credentials
-	tokens *graphTokens
+	tokens *tokenCache
 
 	mu      sync.Mutex
 	graphSP *graphServicePrincipal
@@ -249,7 +253,7 @@ func (e *GraphError) Error() string {
 
 // get fetches a Graph URL into out, retrying when Graph throttles or is
 // briefly unavailable, and once, with a new token, when it refuses an old
-// one (graphTokens.refuse). rawURL is relative to GraphURL, or absolute, as in a
+// one (tokenCache.refuse). rawURL is relative to GraphURL, or absolute, as in a
 // nextLink, in which case it must point at GraphURL's host.
 func (t *graphTenant) get(ctx context.Context, rawURL string, out any) error {
 	target := rawURL
@@ -330,7 +334,7 @@ func didntAct(status int, body []byte) bool {
 // answer into out, if out isn't nil. A POST may change something, so it's
 // retried only when Graph says it didn't act (didntAct), or refused it for
 // want of permission (refused), so it didn't act either: once, with a new
-// token, if the refused one is old (graphTokens.refuse). Any other failure is
+// token, if the refused one is old (tokenCache.refuse). Any other failure is
 // returned, and the caller decides.
 func (t *graphTenant) post(ctx context.Context, path string, body, out any) error {
 	raw, err := json.Marshal(body)

@@ -629,7 +629,7 @@ func TestTokenFailureMeansAddPasswordDidntAct(t *testing.T) {
 func TestAbandonedTokenRequestIsNeverShared(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var release []chan struct{}
-		tokens := &graphTokens{now: time.Now, fetch: func(context.Context) (*oauth2.Token, error) {
+		tokens := &tokenCache{now: time.Now, fetch: func(context.Context) (*oauth2.Token, error) {
 			// It ignores its context, as one already answered does.
 			n := len(release)
 			release = append(release, make(chan struct{}))
@@ -672,13 +672,30 @@ func TestAbandonedTokenRequestIsNeverShared(t *testing.T) {
 	})
 }
 
+// A token Entra gives no expiry isn't used again.
+func TestTokenWithoutAnExpiryIsNotReused(t *testing.T) {
+	asked := 0
+	tokens := &tokenCache{now: time.Now, fetch: func(context.Context) (*oauth2.Token, error) {
+		asked++
+		return &oauth2.Token{AccessToken: "token"}, nil
+	}}
+	for range 2 {
+		if tok, err := tokens.get(t.Context()); err != nil || tok.accessToken != "token" {
+			t.Fatal(tok, err)
+		}
+	}
+	if asked != 2 {
+		t.Errorf("token requests = %d, want 2", asked)
+	}
+}
+
 // Calls that share a token request stop waiting when their own contexts end,
 // without failing the others.
 func TestTokenRequestOutlivesOneCaller(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		asked := 0
-		tokens := &graphTokens{now: time.Now, fetch: func(ctx context.Context) (*oauth2.Token, error) {
+		tokens := &tokenCache{now: time.Now, fetch: func(ctx context.Context) (*oauth2.Token, error) {
 			asked++
 			select {
 			case <-release:
@@ -718,12 +735,12 @@ func TestConcurrentRefusalsShareOneFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		asked := 0
-		tokens := &graphTokens{now: time.Now, fetch: func(context.Context) (*oauth2.Token, error) {
+		tokens := &tokenCache{now: time.Now, fetch: func(context.Context) (*oauth2.Token, error) {
 			asked++
 			<-release
 			return nil, &ConnectionError{Problem: ProblemUnreachable}
 		}}
-		old := &graphToken{fetchedAt: time.Now().Add(-time.Hour)}
+		old := &cachedToken{fetchedAt: time.Now().Add(-time.Hour)}
 		tokens.cached = old
 		errs := make(chan error)
 		for range 5 {
