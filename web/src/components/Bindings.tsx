@@ -33,29 +33,21 @@ import {
   extraAddressCodes,
   keyVaultSecretNameProblem,
   parseRecipients,
+  policyOf,
   recipientsProblem,
+  secretName,
+  stillWorks,
   vaultUriProblem,
   whyNotRotatable,
 } from "../bindings";
 import { blockedNote } from "../extraAddresses";
 import { keptUnregistered, keptVault, startingVault, vaultRequest } from "../keyVaults";
-import {
-  bindingStateLabel,
-  bindingStateTone,
-  describeCleanup,
-  describeExpiry,
-  nextRotation,
-} from "../labels";
-import {
-  formatTimeOfDay,
-  rotationPhase,
-  waitAdjective,
-  waitLabel,
-  whyNotWait,
-  type RotationPhase,
-} from "../rotation";
+import { describeCleanup, describeExpiry, nextRotation } from "../labels";
+import { formatTimeOfDay, rotationPhase, waitAdjective, waitLabel, whyNotWait } from "../rotation";
 import { resolve, type Overrides, type TenantPolicy } from "../rotationPolicy";
+import { useRotationNews } from "../useRotationNews";
 import { ExpiryPill } from "./AppRegistrationParts";
+import { BindingStatePills } from "./BindingState";
 import { NoVaultShared, VaultPicker } from "./KeyVaults";
 import { NOTE_MAX_LENGTH, NoteEditor } from "./NoteEditor";
 import {
@@ -79,15 +71,9 @@ import {
   Time,
   dataLinkStyles,
   linkStyles,
+  type ButtonSize,
+  type ButtonVariant,
 } from "./ui";
-
-/** The Entra tenant's passwordLifetime policy, as resolve takes it. */
-function policyOf(tenant?: EntraTenant): TenantPolicy {
-  const p = tenant?.passwordLifetime;
-  return p?.status === "set" && p.days !== null
-    ? { entraTenant: tenant?.displayName, maxPasswordLifetimeDays: p.days }
-    : {};
-}
 
 /** After a change, reload what shows bindings. */
 function useReload(orgSlug: string) {
@@ -426,19 +412,16 @@ function BindingCard({
   return (
     <li aria-label={`Rotation binding ${b.keyVaultSecretName}`} className="@container">
       <Card
-        title={<code className="text-[13px]">{b.keyVaultSecretName}</code>}
-        pills={
-          <>
-            <Pill tone={bindingStateTone[b.state]} dot className="shrink-0">
-              {bindingStateLabel[b.state]}
-            </Pill>
-            {(b.rotation ?? b.rotationQueued) && (
-              <Pill tone="info" dot className="shrink-0">
-                {b.rotation ? "Rotating" : "Rotation queued"}
-              </Pill>
-            )}
-          </>
+        title={
+          <Link
+            to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
+            params={{ orgSlug, appRegistrationId: app.id, bindingId: b.id }}
+            className={dataLinkStyles}
+          >
+            <code className="text-[13px]">{b.keyVaultSecretName}</code>
+          </Link>
         }
+        pills={<BindingStatePills binding={b} />}
         description={
           <>
             <BindingVault
@@ -611,7 +594,7 @@ function BindingCard({
  * A binding's extra addresses, one a line, each outside the Allowed
  * domains marked Blocked: it stays on the binding and gets nothing.
  */
-function ExtraAddressList({ binding: b }: { binding: RotationBinding }) {
+export function ExtraAddressList({ binding: b }: { binding: RotationBinding }) {
   const blocked = (a: string) => b.blockedExtraRecipients.includes(a);
   return (
     <>
@@ -629,7 +612,7 @@ function ExtraAddressList({ binding: b }: { binding: RotationBinding }) {
 }
 
 /** Why a binding isn't rotating as it should, if it isn't. */
-function BindingProblems({ binding: b }: { binding: RotationBinding }) {
+export function BindingProblems({ binding: b }: { binding: RotationBinding }) {
   const problems: ReactNode[] = [];
   if (b.state === "failing" && b.lastError) {
     problems.push(
@@ -706,11 +689,6 @@ function BindingProblems({ binding: b }: { binding: RotationBinding }) {
   return <div className="mb-3 flex flex-col gap-2">{problems}</div>;
 }
 
-/** How a managed client secret is named: its display name, or its key ID. */
-function secretName(s: ManagedClientSecret): string {
-  return s.displayName ?? s.keyId;
-}
-
 /**
  * A binding's client secret: its name, hint and expiry, with its key ID
  * beneath. A superseded one says when it's cleaned up, which is when it
@@ -762,21 +740,6 @@ function ClientSecretLine({
 }
 
 /**
- * Whether a binding's superseded client secret still works, until a time
- * that's known: it's in Entra, on an app registration that is too, hasn't
- * expired, and isn't about to be cleaned up.
- */
-function stillWorks(b: RotationBinding, s: ManagedClientSecret): boolean {
-  return (
-    b.state !== "paused" &&
-    s.clientSecretId !== null &&
-    !s.cleanupQueued &&
-    s.endAt !== null &&
-    new Date(s.endAt).getTime() > Date.now()
-  );
-}
-
-/**
  * When a binding next rotates on schedule, or why it doesn't, and when it
  * last did.
  */
@@ -805,77 +768,8 @@ function NextRotation({ binding: b }: { binding: RotationBinding }) {
   );
 }
 
-/**
- * What's new of a binding's rotation, for a screen reader, as the card updates
- * itself: nothing until something changes. When a rotation ends, it reloads
- * what else shows it, and calls onEnd.
- */
-function useRotationNews(orgSlug: string, b: RotationBinding, onEnd: () => void): string {
-  const phase = rotationPhase(b);
-  const [seen, setSeen] = useState({
-    phase,
-    queued: b.rotationQueued,
-    rotatedAt: b.lastRotatedAt,
-    failures: b.consecutiveFailures,
-  });
-  const [news, setNews] = useState("");
-  const over = (seen.phase !== null || seen.queued) && phase === null && !b.rotationQueued;
-  if (
-    seen.phase !== phase ||
-    seen.queued !== b.rotationQueued ||
-    seen.rotatedAt !== b.lastRotatedAt ||
-    seen.failures !== b.consecutiveFailures
-  ) {
-    setSeen({
-      phase,
-      queued: b.rotationQueued,
-      rotatedAt: b.lastRotatedAt,
-      failures: b.consecutiveFailures,
-    });
-    const said = rotationNews(b, phase, {
-      rotated: seen.rotatedAt !== b.lastRotatedAt,
-      failed: b.consecutiveFailures > seen.failures,
-    });
-    if (said !== null) setNews(`${b.keyVaultSecretName}: ${said}`);
-    if (over) onEnd();
-  }
-
-  // The rest of the page, such as its Activity, says the rotation ended too.
-  const queryClient = useQueryClient();
-  const idle = phase === null && !b.rotationQueued;
-  const wasIdle = useRef(idle);
-  useEffect(() => {
-    if (idle && !wasIdle.current) {
-      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] });
-    }
-    wasIdle.current = idle;
-  }, [idle, orgSlug, queryClient]);
-  return news;
-}
-
-/** What a screen reader hears of a binding's rotation, or null for nothing new. */
-function rotationNews(
-  b: RotationBinding,
-  phase: RotationPhase | null,
-  { rotated, failed }: { rotated: boolean; failed: boolean },
-): string | null {
-  if (phase === null) {
-    if (failed) return `Rotation failed. ${b.lastError ?? ""}`.trim();
-    return rotated ? "Rotated." : null;
-  }
-  switch (phase) {
-    case "creating":
-      return "Rotating. Creating the new client secret.";
-    case "waiting":
-      return `Created the new client secret. Writes it to Key Vault at about ${formatTimeOfDay(b.rotation?.writesAt ?? "")}.`;
-    case "hurried":
-    case "writing":
-      return "Writing the new client secret to Key Vault now.";
-  }
-}
-
 /** What a rotation in progress has done, and what it does next, and when. */
-function RotationProgress({
+export function RotationProgress({
   binding: b,
   waitSeconds,
 }: {
@@ -945,6 +839,8 @@ interface ActionProps {
   binding: RotationBinding;
   onOpen: () => void;
   onDone: (message: string) => void;
+  /** The size of the button that opens it: small on a card, medium in a page's header. */
+  size?: ButtonSize;
 }
 
 /**
@@ -958,12 +854,13 @@ const duringThatTime =
  * Queues a rotation of a binding now, once confirmed. While one is in progress
  * its button says so, and does nothing.
  */
-function ForceRotationDialog({
+export function ForceRotationDialog({
   orgSlug,
   app,
   binding: b,
   waitSeconds,
   buttonRef,
+  size = "sm",
   onOpen,
   onDone,
 }: ActionProps & { waitSeconds: number; buttonRef: RefObject<HTMLButtonElement | null> }) {
@@ -999,7 +896,7 @@ function ForceRotationDialog({
       trigger={
         <Button
           ref={buttonRef}
-          size="sm"
+          size={size}
           aria-label={
             rotating
               ? `Rotating ${b.keyVaultSecretName}`
@@ -1055,14 +952,19 @@ function ForceRotationDialog({
  * it has focus, or its dialog is open, as the card updates itself: focus would
  * be lost to the page, and the dialog closed unread.
  */
-function WriteNowDialog({
+export function WriteNowDialog({
   orgSlug,
   app,
   binding: b,
   forceButton,
+  size = "sm",
+  variant,
   onOpen,
   onDone,
-}: ActionProps & { forceButton: RefObject<HTMLButtonElement | null> }) {
+}: ActionProps & {
+  forceButton: RefObject<HTMLButtonElement | null>;
+  variant?: ButtonVariant;
+}) {
   const reload = useReload(orgSlug);
   const [open, setOpen] = useState(false);
   const [focused, setFocused] = useState(false);
@@ -1104,8 +1006,9 @@ function WriteNowDialog({
       trigger={
         waiting || open || focused ? (
           <Button
-            size="sm"
-            aria-label={`Write ${b.keyVaultSecretName} to Key Vault now`}
+            size={size}
+            variant={variant}
+            aria-label={`Write now to ${b.keyVaultSecretName}`}
             aria-disabled={waiting ? undefined : true}
             onFocus={() => {
               setFocused(true);
@@ -1256,7 +1159,14 @@ export function CleanupDialog({
  * vault, or adopt another client secret whose value the vault already
  * holds.
  */
-function RepairDialog({ orgSlug, app, binding: b, onOpen, onDone }: ActionProps) {
+export function RepairDialog({
+  orgSlug,
+  app,
+  binding: b,
+  onOpen,
+  onDone,
+  size = "sm",
+}: ActionProps) {
   const [open, setOpen] = useState(false);
   return (
     <Dialog
@@ -1268,7 +1178,7 @@ function RepairDialog({ orgSlug, app, binding: b, onOpen, onDone }: ActionProps)
       trigger={
         <Button
           variant="primary"
-          size="sm"
+          size={size}
           icon={Wrench}
           aria-label={`Repair ${b.keyVaultSecretName}`}
         >
@@ -1291,7 +1201,7 @@ function RepairDialog({ orgSlug, app, binding: b, onOpen, onDone }: ActionProps)
   );
 }
 
-function RepairForm({ orgSlug, app, binding: b, onDone }: Omit<ActionProps, "onOpen">) {
+function RepairForm({ orgSlug, app, binding: b, onDone }: Omit<ActionProps, "onOpen" | "size">) {
   const reload = useReload(orgSlug);
   // Only unmanaged client secrets: never one a binding tracks, or one a
   // rotation has created and may yet remove.
@@ -1378,7 +1288,7 @@ function RepairForm({ orgSlug, app, binding: b, onDone }: Omit<ActionProps, "onO
   );
 }
 
-function EditBindingDialog({
+export function EditBindingDialog({
   orgSlug,
   app,
   binding: b,
@@ -1387,6 +1297,7 @@ function EditBindingDialog({
   isAdmin,
   onOpen,
   onDone,
+  size = "sm",
 }: ActionProps & {
   defaults: UseQueryResult<OrganizationDefaults>;
   policy: TenantPolicy;
@@ -1401,7 +1312,12 @@ function EditBindingDialog({
         setOpen(o);
       }}
       trigger={
-        <Button size="sm" variant="ghost" icon={Pencil} aria-label={`Edit ${b.keyVaultSecretName}`}>
+        <Button
+          size={size}
+          variant="ghost"
+          icon={Pencil}
+          aria-label={`Edit ${b.keyVaultSecretName}`}
+        >
           Edit
         </Button>
       }
@@ -1506,7 +1422,7 @@ function errorOf(list: string[] | undefined): ReactNode {
 const lockedHelp = "Locked by the Organization defaults.";
 
 /** Which vault a binding's card says it writes to, above its URI. */
-function BindingVault({
+export function BindingVault({
   orgSlug,
   binding: b,
   isAdmin,

@@ -1,0 +1,644 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link, useParams } from "@tanstack/react-router";
+import { KeyRound } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+
+import {
+  ApiError,
+  type AppRegistration,
+  type AppRegistrationDetail,
+  type EntraTenant,
+  type ManagedClientSecret,
+  type RotationBinding,
+  type VaultHealth,
+} from "../../api/client";
+import {
+  appRegistrationQuery,
+  entraTenantsQuery,
+  orgDefaultsQuery,
+  orgQuery,
+  registeredVaultQuery,
+  rotationBindingQuery,
+  teamKeyVaultsQuery,
+} from "../../api/queries";
+import { policyOf, stillWorks, whyNotRotatable } from "../../bindings";
+import { ExpiryPill } from "../../components/AppRegistrationParts";
+import { BindingStatePills } from "../../components/BindingState";
+import {
+  BindingProblems,
+  BindingVault,
+  CleanupDialog,
+  EditBindingDialog,
+  ExtraAddressList,
+  ForceRotationDialog,
+  RepairDialog,
+  RotationProgress,
+  WriteNowDialog,
+} from "../../components/Bindings";
+import { NoteCard } from "../../components/NoteEditor";
+import { HealthPill } from "../../components/VaultHealth";
+import {
+  Callout,
+  Card,
+  Cell,
+  DefinitionList,
+  EmptyState,
+  ErrorAlert,
+  Loading,
+  PageHeader,
+  Pill,
+  Section,
+  Table,
+  Time,
+  dataLinkStyles,
+  pageWidth,
+  stickyActions,
+  stickyActionsHead,
+  type Column,
+} from "../../components/ui";
+import { describeCleanup, nextRotation } from "../../labels";
+import { rotationRefetchMs } from "../../rotation";
+import { useRotationNews } from "../../useRotationNews";
+import { useWidth } from "../../useWidth";
+import { useOrgSlug } from "./useOrgSlug";
+
+/**
+ * One Rotation binding: what's wrong with it, its rotation and its client
+ * secrets, beside a rail of its details and its Note, with everything that
+ * can be done to it in the header. It updates itself while it rotates.
+ */
+export function BindingPage() {
+  const orgSlug = useOrgSlug();
+  const { appRegistrationId, bindingId } = useParams({ strict: false });
+  if (appRegistrationId === undefined || bindingId === undefined) {
+    throw new Error(
+      "BindingPage is only for /o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId",
+    );
+  }
+  // Only the binding is reloaded while it rotates, not its app registration.
+  const binding = useQuery({
+    ...rotationBindingQuery(orgSlug, appRegistrationId, bindingId),
+    // Not while the tab is hidden: that's refetchInterval's default.
+    refetchInterval: ({ state }) => (state.data ? rotationRefetchMs([state.data]) : false),
+  });
+  const detail = useQuery(appRegistrationQuery(orgSlug, appRegistrationId));
+  const tenants = useQuery(entraTenantsQuery(orgSlug));
+
+  // A reload that fails for a moment, as one of many while a rotation runs may,
+  // leaves the page, and any dialog open on it, as it was.
+  const failed = [binding, detail].find(
+    (q) => q.isError && (q.data === undefined || isNotFound(q.error)),
+  );
+  if (failed) {
+    return (
+      <main className={`${pageWidth} py-8`}>
+        <PageHeader
+          title={
+            isNotFound(failed.error)
+              ? "Rotation binding not found"
+              : "Couldn’t load the Rotation binding"
+          }
+        />
+        <ErrorAlert error={failed.error} />
+      </main>
+    );
+  }
+  if (!binding.data || !detail.data) {
+    return (
+      <main className={`${pageWidth} py-8`}>
+        <Loading label="Loading the Rotation binding…" />
+      </main>
+    );
+  }
+  const { entraTenantId } = detail.data.appRegistration;
+  return (
+    <BindingView
+      key={bindingId}
+      orgSlug={orgSlug}
+      binding={binding.data}
+      detail={detail.data}
+      tenant={tenants.data?.find((t) => t.tenantId === entraTenantId)}
+      error={binding.error ?? detail.error}
+    />
+  );
+}
+
+function isNotFound(error: Error | null): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+function BindingView({
+  orgSlug,
+  binding: b,
+  detail,
+  tenant,
+  error,
+}: {
+  orgSlug: string;
+  binding: RotationBinding;
+  detail: AppRegistrationDetail;
+  tenant?: EntraTenant;
+  /** Why it can't be reloaded: what's shown is what last loaded. */
+  error: Error | null;
+}) {
+  const app = detail.appRegistration;
+  const org = useQuery(orgQuery(orgSlug));
+  const isAdmin = org.data?.role === "admin";
+  // Only Organization admins see what Lookout's checks of a vault find.
+  const vault = useQuery({
+    ...registeredVaultQuery(orgSlug, b.registeredVault?.id ?? ""),
+    enabled: isAdmin && b.registeredVault !== null,
+  }).data?.vault;
+  const defaults = useQuery(orgDefaultsQuery(orgSlug));
+  const blocked = whyNotRotatable(app, tenant);
+  const canManage = detail.canManageBindings && !blocked;
+  const [message, setMessage] = useState<string | null>(null);
+  // What a rotation's own message says is over once the rotation is.
+  const [rotationMessage, setRotationMessage] = useState<string | null>(null);
+  const clear = () => {
+    setMessage(null);
+    setRotationMessage(null);
+  };
+  const announcement = useRotationNews(orgSlug, b, () => {
+    setRotationMessage(null);
+  });
+  // Where focus goes when Write now, which had it, has gone.
+  const forceButton = useRef<HTMLButtonElement>(null);
+  const done = rotationMessage ?? message;
+  const action = { orgSlug, app, binding: b, size: "md", onOpen: clear } as const;
+
+  return (
+    <main className={`${pageWidth} py-8`}>
+      <PageHeader
+        title={<span className="[overflow-wrap:anywhere]">{b.keyVaultSecretName}</span>}
+        pills={
+          <>
+            <BindingStatePills binding={b} />
+            {vault?.health === "failing" && (
+              <Pill tone="warning" dot className="shrink-0">
+                Vault failing
+              </Pill>
+            )}
+          </>
+        }
+        description={
+          <span className="[overflow-wrap:anywhere]">
+            Rotation binding on <AppLink orgSlug={orgSlug} app={app} />, writing to{" "}
+            {b.registeredVault?.name ?? (
+              <span className="font-mono text-[0.92em]">{vaultHost(b.vaultUri)}</span>
+            )}
+            .
+          </span>
+        }
+        actions={
+          canManage ? (
+            <>
+              {b.state === "broken" && <RepairDialog {...action} onDone={setMessage} />}
+              <WriteNowDialog
+                {...action}
+                variant="primary"
+                forceButton={forceButton}
+                onDone={setRotationMessage}
+              />
+              <ForceRotationDialog
+                {...action}
+                waitSeconds={detail.rotationPropagationWaitSeconds}
+                buttonRef={forceButton}
+                onDone={setRotationMessage}
+              />
+              <EditBindingDialog
+                {...action}
+                defaults={defaults}
+                policy={policyOf(tenant)}
+                isAdmin={isAdmin}
+                onDone={setMessage}
+              />
+            </>
+          ) : undefined
+        }
+      />
+      {/* The page updates itself, so it says what changed. */}
+      <p aria-live="polite" className="sr-only">
+        {announcement}
+      </p>
+      {done && (
+        <Callout tone="success" role="status" className="mb-3">
+          <p>{done}</p>
+        </Callout>
+      )}
+      <ErrorAlert error={error} />
+
+      <div className="mt-5 grid items-start gap-6 min-[1024px]:grid-cols-[minmax(0,1fr)_300px]">
+        <div className="min-w-0">
+          {/* A paused one says the app registration was deleted itself. */}
+          {blocked && b.state !== "paused" && (
+            <Callout className="mb-3">
+              <p>{blocked}</p>
+            </Callout>
+          )}
+          <BindingProblems binding={b} />
+          {vault?.health === "failing" && (
+            <Callout tone="warning" className="mb-3">
+              <p>
+                Lookout’s checks of{" "}
+                <Link
+                  to="/o/$orgSlug/key-vaults/$vaultId"
+                  params={{ orgSlug, vaultId: vault.id }}
+                  className={dataLinkStyles}
+                >
+                  {vault.name}
+                </Link>{" "}
+                have been failing
+                {vault.failingSince && (
+                  <>
+                    {" "}
+                    since <Time at={vault.failingSince} />
+                  </>
+                )}
+                . Rotations into this vault fail until one passes.
+              </p>
+            </Callout>
+          )}
+          <RotationCard
+            binding={b}
+            teamName={app.teamName}
+            waitSeconds={detail.rotationPropagationWaitSeconds}
+          />
+          <ClientSecretsSection
+            orgSlug={orgSlug}
+            app={app}
+            binding={b}
+            canManage={canManage}
+            onOpen={clear}
+            onDone={setMessage}
+          />
+        </div>
+
+        <aside
+          aria-label={`About ${b.keyVaultSecretName}`}
+          className="grid min-w-0 items-start gap-4 min-[640px]:max-[1024px]:grid-cols-2 min-[1024px]:sticky min-[1024px]:top-16"
+        >
+          <DetailsCard
+            orgSlug={orgSlug}
+            binding={b}
+            detail={detail}
+            isAdmin={isAdmin}
+            health={vault?.health}
+          />
+          <NoteCard
+            orgSlug={orgSlug}
+            appRegistrationId={app.id}
+            bindingId={b.id}
+            note={b.note}
+            canEdit={detail.canEditNotes}
+            label={`Note on the Rotation binding ${b.keyVaultSecretName}`}
+          />
+        </aside>
+      </div>
+    </main>
+  );
+}
+
+function AppLink({ orgSlug, app }: { orgSlug: string; app: AppRegistration }) {
+  return (
+    <Link
+      to="/o/$orgSlug/app-registrations/$appRegistrationId"
+      params={{ orgSlug, appRegistrationId: app.id }}
+      className={dataLinkStyles}
+    >
+      {app.displayName}
+    </Link>
+  );
+}
+
+/** A vault URI's host, such as contoso-prod.vault.azure.net. */
+function vaultHost(uri: string): string {
+  return uri.replace(/^https:\/\//, "").replace(/\/$/, "");
+}
+
+/** When it rotates, how far one in progress is, and who hears of it. */
+function RotationCard({
+  binding: b,
+  teamName,
+  waitSeconds,
+}: {
+  binding: RotationBinding;
+  teamName: string | null;
+  waitSeconds: number;
+}) {
+  const e = b.effective;
+  const { at, label } = nextRotation(b);
+  // A Blocked extra address gets nothing.
+  const extra = b.extraRecipients.length - b.blockedExtraRecipients.length;
+  return (
+    <Card title="Rotation" className="@container">
+      <DefinitionList
+        className="@max-[520px]:grid-cols-1 @max-[520px]:gap-y-0.5 @max-[520px]:[&>dd]:mb-2"
+        items={[
+          b.rotation && {
+            term: "Status",
+            detail: (
+              <>
+                <RotationProgress binding={b} waitSeconds={waitSeconds} />
+                <Detail>This page updates itself.</Detail>
+              </>
+            ),
+          },
+          {
+            term: "Next rotation",
+            detail: (
+              <>
+                {at ? <Time at={at} /> : b.rotation && b.state !== "paused" ? "—" : label}
+                {e && (
+                  <Detail>
+                    {e.rotationThresholdDays} days before expiry, to a client secret valid for{" "}
+                    {e.lifetimeDays} days.
+                  </Detail>
+                )}
+              </>
+            ),
+          },
+          {
+            term: "Last rotated",
+            detail: b.lastRotatedAt ? (
+              <Time at={b.lastRotatedAt} />
+            ) : (
+              <span className="text-fg-3">Not yet rotated</span>
+            ),
+          },
+          e && {
+            term: "Notifications",
+            detail: (
+              <>
+                Heads-up {e.headsUpOffsetDays} days, Deletion warning {e.deletionWarningOffsetDays}{" "}
+                days before expiry, to {teamName === null ? "its Team" : `the ${teamName} Team`}
+                {extra > 0 && ` and ${String(extra)} extra address${extra === 1 ? "" : "es"}`}.
+              </>
+            ),
+          },
+        ]}
+      />
+    </Card>
+  );
+}
+
+/** A second line of a definition list's row. */
+function Detail({ children }: { children: ReactNode }) {
+  return <span className="mt-0.5 block text-xs text-fg-2">{children}</span>;
+}
+
+/** Below this width, the table puts each client secret's pills under its name. */
+const COMPACT_WIDTH = 520;
+
+/**
+ * Its current client secret, then the superseded ones, newest first, a row
+ * each. Those who manage it can clean up a superseded one.
+ */
+function ClientSecretsSection({
+  orgSlug,
+  app,
+  binding: b,
+  canManage,
+  onOpen,
+  onDone,
+}: {
+  orgSlug: string;
+  app: AppRegistration;
+  binding: RotationBinding;
+  canManage: boolean;
+  onOpen: () => void;
+  onDone: (message: string) => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const width = useWidth(root);
+  // Unmeasured, such as before the first layout, assume room for all.
+  const compact = width !== 0 && width < COMPACT_WIDTH;
+  const secrets = [
+    ...(b.currentClientSecret ? [b.currentClientSecret] : []),
+    ...b.supersededClientSecrets,
+  ];
+  const actions = canManage && b.supersededClientSecrets.length > 0;
+  const columns: Column[] = [
+    "Client secret",
+    ...(compact ? [] : ["Role", "Expires"]),
+    ...(actions
+      ? [
+          {
+            label: "Actions",
+            kind: "actions" as const,
+            hidden: true,
+            className: stickyActionsHead,
+          },
+        ]
+      : []),
+  ];
+  return (
+    <Section title="Client secrets of this binding">
+      <div ref={root}>
+        {secrets.length === 0 ? (
+          <EmptyState icon={KeyRound} title="No current client secret">
+            {b.state === "broken"
+              ? canManage
+                ? "Repair the binding to give it one."
+                : "Its Team owners and Organization admins can repair the binding to give it one."
+              : undefined}
+          </EmptyState>
+        ) : (
+          <Table head={columns} label={`Client secrets of ${b.keyVaultSecretName}`}>
+            {secrets.map((s) => {
+              const superseded = s !== b.currentClientSecret;
+              return (
+                <tr key={s.keyId}>
+                  <Cell className="min-w-40 align-top">
+                    <SecretName binding={b} secret={s} superseded={superseded} />
+                    {compact && (
+                      <div className="mt-2 flex flex-col items-start gap-1.5">
+                        <SecretRole secret={s} superseded={superseded} />
+                        <div>
+                          <SecretExpiry secret={s} superseded={superseded} />
+                        </div>
+                      </div>
+                    )}
+                  </Cell>
+                  {!compact && (
+                    <>
+                      <Cell className="align-top">
+                        <SecretRole secret={s} superseded={superseded} />
+                      </Cell>
+                      <Cell className="align-top">
+                        <SecretExpiry secret={s} superseded={superseded} />
+                      </Cell>
+                    </>
+                  )}
+                  {actions && (
+                    <Cell actions className={`align-top ${stickyActions}`}>
+                      {superseded && (
+                        <CleanupDialog
+                          orgSlug={orgSlug}
+                          app={app}
+                          binding={b}
+                          secret={s}
+                          onOpen={onOpen}
+                          onDone={onDone}
+                        />
+                      )}
+                    </Cell>
+                  )}
+                </tr>
+              );
+            })}
+          </Table>
+        )}
+      </div>
+    </Section>
+  );
+}
+
+interface SecretProps {
+  secret: ManagedClientSecret;
+  superseded: boolean;
+}
+
+function SecretName({
+  binding: b,
+  secret: s,
+  superseded,
+}: SecretProps & { binding: RotationBinding }) {
+  return (
+    <>
+      <div className="flex flex-wrap items-baseline gap-x-2">
+        <span className="font-medium [overflow-wrap:anywhere]">
+          {s.displayName ?? "A client secret Lookout hasn’t synced yet"}
+        </span>
+        {s.hint && <code className="text-fg-3">{s.hint}…</code>}
+      </div>
+      <div className="mt-0.5 text-xs text-fg-3 [overflow-wrap:anywhere]">
+        Key ID <code>{s.keyId}</code>
+      </div>
+      {superseded && s.endAt && stillWorks(b, s) && (
+        <div className="mt-0.5 text-xs text-fg-2">
+          Works until <Time at={s.endAt} />
+          {b.state === "active" &&
+            !b.rotationQueued &&
+            !b.rotation &&
+            "; restart apps reading the vault at startup."}
+        </div>
+      )}
+      {s.cleanupError && (
+        <p className="mt-0.5 text-xs text-danger">Last cleanup failed: {s.cleanupError}</p>
+      )}
+    </>
+  );
+}
+
+function SecretRole({ secret: s, superseded }: SecretProps) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Pill tone={superseded ? "warning" : "success"} className="shrink-0">
+        {superseded ? "Superseded" : "Current"}
+      </Pill>
+      {s.cleanupQueued && (
+        <Pill tone="info" dot className="shrink-0">
+          Cleanup queued
+        </Pill>
+      )}
+    </div>
+  );
+}
+
+/** When it expires, which for a superseded one is when it's cleaned up. */
+function SecretExpiry({ secret: s, superseded }: SecretProps) {
+  return (
+    <>
+      {superseded ? (
+        <Pill tone="outline">{describeCleanup(s.endAt)}</Pill>
+      ) : (
+        <ExpiryPill endAt={s.endAt} />
+      )}
+      {s.endAt && (
+        <div className="mt-0.5 text-xs whitespace-nowrap text-fg-3">
+          <Time at={s.endAt} />
+        </div>
+      )}
+    </>
+  );
+}
+
+/** Where it writes, and what it belongs to, for the rail. */
+function DetailsCard({
+  orgSlug,
+  binding: b,
+  detail,
+  isAdmin,
+  health,
+}: {
+  orgSlug: string;
+  binding: RotationBinding;
+  detail: AppRegistrationDetail;
+  isAdmin: boolean;
+  /** How its Registered vault is doing, for those who may see it. */
+  health?: VaultHealth;
+}) {
+  const app = detail.appRegistration;
+  const teamId = app.teamId ?? "";
+  // Only the Team's members and Organization admins may list them.
+  const vaults = useQuery({
+    ...teamKeyVaultsQuery(orgSlug, teamId),
+    enabled: teamId !== "" && (detail.canManageBindings || detail.canSeeActivity),
+  });
+  // An Organization that doesn't use Registered vaults has no use for the
+  // word.
+  const usesRegisteredVaults =
+    vaults.data !== undefined &&
+    (vaults.data.vaults.length > 0 || !vaults.data.unregisteredVaultsAllowed);
+  return (
+    <Card title="Details">
+      <DefinitionList
+        layout="stack"
+        items={[
+          { term: "Key Vault secret", detail: <code>{b.keyVaultSecretName}</code> },
+          {
+            term: "Vault",
+            detail: (
+              <>
+                <BindingVault
+                  orgSlug={orgSlug}
+                  binding={b}
+                  isAdmin={isAdmin}
+                  usesRegisteredVaults={usesRegisteredVaults}
+                />
+                {health && (
+                  <span className="my-1 block">
+                    <HealthPill health={health} />
+                  </span>
+                )}
+                <span className="block font-mono text-xs [overflow-wrap:anywhere]">
+                  {b.vaultUri}
+                </span>
+              </>
+            ),
+          },
+          {
+            term: "App registration",
+            detail: (
+              <>
+                <AppLink orgSlug={orgSlug} app={app} />
+                {app.teamName !== null && <span className="text-fg-3"> · {app.teamName}</span>}
+              </>
+            ),
+          },
+          {
+            term: "Extra addresses",
+            detail:
+              b.extraRecipients.length === 0 ? (
+                <span className="text-fg-3">None</span>
+              ) : (
+                <ExtraAddressList binding={b} />
+              ),
+          },
+          { term: "Created", detail: <Time at={b.createdAt} /> },
+        ]}
+      />
+    </Card>
+  );
+}

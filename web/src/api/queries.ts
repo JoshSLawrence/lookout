@@ -1155,6 +1155,25 @@ export async function setNote(
 
 // --- Rotation bindings --------------------------------------------------------
 
+/** One Rotation binding, under its app registration's key, so what reloads that reloads it. */
+export const rotationBindingQuery = (
+  orgSlug: string,
+  appRegistrationId: string,
+  bindingId: string,
+) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "app-registrations", appRegistrationId, "bindings", bindingId],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Rotation binding",
+        await api.GET(
+          "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}",
+          { params: { path: { orgSlug, appRegistrationId, bindingId } } },
+        ),
+      ),
+    retry: retryTransient,
+  });
+
 /**
  * Creates a Rotation binding. Broken rules throw ValidationFailedError; a
  * failed Key Vault pre-check throws a 502 ApiError saying what to fix.

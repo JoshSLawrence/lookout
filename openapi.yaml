@@ -4208,6 +4208,33 @@ paths:
         "502":
           $ref: "#/components/responses/KeyVaultFailed"
   /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}:
+    get:
+      operationId: getRotationBinding
+      summary: Get a Rotation binding
+      description: |
+        One of an app registration's Rotation bindings, as the app
+        registration lists it. Any member can read it; `registeredVault`,
+        `lastError` and `warning` say less to those who may not see which
+        Registered vault it's on.
+      tags:
+        - bindings
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+        - $ref: "#/components/parameters/BindingId"
+      responses:
+        "200":
+          description: The Rotation binding.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotationBinding"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
     put:
       operationId: updateRotationBinding
       summary: Edit a Rotation binding
@@ -8764,6 +8791,12 @@ components:
         - teamName
         - keyVaultSecretName
         - state
+        - failingSince
+        - consecutiveFailures
+        - rotationQueued
+        - rotation
+        - effective
+        - currentClientSecret
         - registered
       properties:
         id:
@@ -8792,6 +8825,34 @@ components:
           type: string
         state:
           $ref: "#/components/schemas/BindingState"
+        failingSince:
+          type: string
+          format: date-time
+          nullable: true
+        consecutiveFailures:
+          type: integer
+          minimum: 0
+        rotationQueued:
+          type: boolean
+          description: Whether a rotation was asked for, on creation or forced, and hasn't succeeded yet.
+        rotation:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/RotationInProgress"
+          nullable: true
+          description: The rotation of it that's in progress, scheduled or forced. Null if none is.
+        effective:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/EffectiveValues"
+          nullable: true
+          description: The values it rotates with now. Null if they no longer resolve.
+        currentClientSecret:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/ManagedClientSecret"
+          nullable: true
+          description: Its current client secret, the one most recently written to its Key Vault secret.
         registered:
           type: boolean
           description: Whether it's on the Registered vault. If not, it writes to the same vault URI as an unregistered vault, and keeps the connection it has.
