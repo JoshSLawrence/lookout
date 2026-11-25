@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/go-jose/go-jose/v4"
@@ -197,7 +198,7 @@ func TestEntraQuotesNothing(t *testing.T) {
 	stub := newEntraStub(t)
 	e := newTestEntra(stub)
 	e.authority = "http://127.0.0.1:1"
-	if _, err := e.AuthCodeURL(t.Context(), AuthRequest{}); !errors.Is(err, ErrUnavailable) || !strings.Contains(err.Error(), "dial tcp 127.0.0.1:1:") {
+	if _, err := e.AuthCodeURL(t.Context(), AuthRequest{}); !errors.Is(err, ErrUnavailable) || !errors.Is(err, syscall.ECONNREFUSED) || !strings.Contains(err.Error(), "dial tcp 127.0.0.1:1:") {
 		t.Errorf("%v, want unavailable, saying why", err)
 	}
 }
