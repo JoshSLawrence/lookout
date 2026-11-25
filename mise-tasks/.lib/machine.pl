@@ -148,7 +148,7 @@ sub number {
         if ($has eq $key) { print "$n\n"; return }
         $free //= $n unless $has ne '' && -e $has;
     }
-    defined $free or die "all $count are taken\n";
+    defined $free or die "all $count numbers are taken: remove worktrees that you no longer need with 'git worktree remove'\n";
     open my $file, '>', "$dir/$free" or die "can't write $dir/$free: $!\n";
     print {$file} "$key\n";
     close $file or die "can't write $dir/$free: $!\n";

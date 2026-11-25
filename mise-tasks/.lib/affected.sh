@@ -19,7 +19,7 @@ AFFECTED_PACKAGES=()
 # be affected by what's different here, committed or not, from where this
 # branch left BASE.
 affected_go_packages() {
-  local base="$1" root work="" from file line status=0
+  local base="$1" root work="" from file line
   AFFECTED_ALL=false
   AFFECTED_PACKAGES=()
   root="$(project_root)"
@@ -60,14 +60,20 @@ affected_go_packages() {
   done <"$work/ignored"
   if [[ ! -s "$work/changed" && ! -s "$work/packages" && ! -s "$work/tests" ]]; then return 0; fi
 
-  # What's read through paths that leave a package's directory, or through
-  # other programs, is anyone's guess, so any change could affect those tests.
-  # A ".." on its own counts unless it's only compared with something.
-  try status grep -rlE --null --include='*.go' \
-    "[\"\`]\\.\\./|(^|[^=!])[=(,+{][[:space:]]*[\"\`]\\.\\.[\"\`]|^[[:space:]]*[\"\`]\\.\\.[\"\`]|os\\.Getwd|runtime\\.Caller\\(|exec\\.Command.*\"(go|git|mise)\"" \
-    "$root/server" >"$work/outsiders"
-  if [[ "$status" -gt 1 ]]; then
-    all_affected "grep couldn't search the Go code (see the error above)"
+  # What's read through paths that leave a package's directory, that are made
+  # absolute, or through other programs, is anyone's guess. So any change could
+  # affect the packages with code that does so, and what's built from them.
+  # A ".." on its own counts unless it's only compared with something, and the
+  # Azure CLI reads nothing here.
+  if ! find "$root/server" -name '*.go' -exec awk '
+    /["\140\/]\.\.\// ||
+      /\/\.\.["\140]/ ||
+      /(^|[^=!])[=(,+{][ \t]*["\140]\.\.["\140]/ ||
+      /^[ \t]*["\140]\.\.["\140]/ ||
+      /(os\.(Getwd|Chdir|Executable|StartProcess)|\.Chdir|filepath\.(Abs|EvalSymlinks)|runtime\.Caller|packages\.Load|build\.Import(Dir)?)\(/ ||
+      (/exec\.(Command|CommandContext)/ && !/exec\.Command(Context)?\([^"]*"az",/) { printf "%s%c", FILENAME, 0 }
+    ' {} + >"$work/outsiders"; then
+    all_affected "the Go code couldn't be searched (see the error above)"
     return 0
   fi
   while IFS= read -r -d '' file; do
@@ -135,7 +141,7 @@ embedder() {
 # place_change FILE WORK -> add the packages that FILE, by its path in the
 # repository, is part of to WORK's packages or tests.
 place_change() {
-  local file="$1" work="$2" package which embeds
+  local file="$1" work="$2" package which embeds dir
   case "$file" in
   server/*)
     embeds="$(embedder "$file" "$work")"
@@ -143,26 +149,37 @@ place_change() {
       while IFS=$'\t' read -r package which; do
         printf '%s\n' "$package" >>"$work/$which"
       done <<<"$embeds"
-      return 0
     fi
+    package=""
+    dir="${file%/*}"
     case "$file" in
     */testdata/*)
-      # Other packages' tests that read it have a path that says so.
-      package="$(package_in "${file%%/testdata/*}" "$work")"
+      dir="${file%%/testdata/*}"
+      package="$(package_in "$dir" "$work")"
       which=tests
       ;;
     *.go)
-      package="$(package_in "${file%/*}" "$work")"
+      package="$(package_in "$dir" "$work")"
       which=packages
       [[ "$file" != *_test.go ]] || which=tests
       ;;
-    *) package="" which="" ;;
     esac
-    if [[ -z "$package" ]]; then
+    if [[ -n "$package" ]]; then
+      printf '%s\n' "$package" >>"$work/$which"
+    elif [[ -z "$embeds" ]]; then
       all_affected "$file changed, which isn't part of one package"
       return 0
     fi
-    printf '%s\n' "$package" >>"$work/$which"
+    # Nothing in a path shows that a package in a directory above reads it, or
+    # embedded it before it was deleted.
+    while [[ "$dir" == */* ]]; do
+      if [[ ! -e "$(project_root)/$file" ]] && embeds_below "$dir" "$file" "$work"; then
+        all_affected "$file was deleted, which a package that embeds files in $dir may have embedded"
+        return 0
+      fi
+      dir="${dir%/*}"
+      package_in "$dir" "$work" >>"$work/tests"
+    done
     ;;
   # Only tests that read it, which affected_go_packages looks for.
   web/* | docs/* | charts/* | assets/* | .github/*) ;;
@@ -170,4 +187,14 @@ place_change() {
   *.md) ;;
   *) all_affected "$file changed, which any test could rely on" ;;
   esac
+}
+
+# embeds_below DIR FILE WORK -> whether the package in DIR embeds files from a
+# directory below DIR, and FILE is in one.
+embeds_below() {
+  [[ "${2#"$1/"}" == */* ]] || return 1
+  DIR="$1" awk -F '\t' '
+    FILENAME == ARGV[1] { if ($1 == ENVIRON["DIR"]) package = $2; next }
+    package != "" && $2 == package { found = 1 }
+    END { exit !found }' "$3/dirs" "$3/embeds"
 }

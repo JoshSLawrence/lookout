@@ -38,7 +38,7 @@ expect "a worktree keeps its number" "$all_numbers" \
 got=0
 mkdir "$work/keys/one-more"
 output="$(number "$work/numbers" "$work/keys/one-more" 1 253 5 2>&1)" || got=$?
-expect_match "no number left: says so" "all 253 are taken" "$output"
+expect_match "no number left: says so" "all 253 numbers are taken.*git worktree remove" "$output"
 expect "no number left: fails" true "$([[ "$got" != 0 ]] && echo true || echo false)"
 freed="$(cat "$work/keys/17/got")"
 rm -r "$work/keys/17"
@@ -90,6 +90,16 @@ expect_match "the environment wins over .env" "^$web 18002 " "$(settings "$tree"
 rm "$tree/.env"
 expect_match "nowhere to keep numbers: still ports of its own" "^2[0-4][0-9]{3} " \
   "$(settings "$tree" LOOKOUT_TEST_STATE_DIR=/dev/null/none)"
+# A state directory that's there but can't be written, as in a sandbox.
+mkdir -p "$work/unwritable/worktrees/lock"
+line="$(settings "$tree" LOOKOUT_TEST_STATE_DIR=/dev/null/none)"
+expect "numbers can't be written: the same ports as with nowhere to keep them" "$line" \
+  "$(settings "$tree" LOOKOUT_TEST_STATE_DIR="$work/unwritable")"
+set_all=(LOOKOUT_WEB_PORT=1 LOOKOUT_POSTGRES_PORT=2 LOOKOUT_API_PORT=3 LOOKOUT_WORKER_PORT=4
+  LOOKOUT_MAILPIT_UI_PORT=5 LOOKOUT_MAILPIT_SMTP_PORT=6 LOOKOUT_COMPOSE_SUBNET=172.16.9.0/24)
+expect "everything is set" "1 2 3 4 5 6 172.16.9.0/24 http://localhost:1" \
+  "$(settings "$tree" "${set_all[@]}" LOOKOUT_TEST_STATE_DIR="$work/unused")"
+expect "everything is set: no number is taken" false "$([[ -e "$work/unused" ]] && echo true || echo false)"
 throwaway_git -C "$main" worktree move "$tree" "$work/trees/moved"
 expect_match "a worktree that moves keeps its ports" "^$web $postgres " "$(settings "$work/trees/moved")"
 
@@ -147,9 +157,9 @@ ports() {
   [[ -z "$pattern" ]] || expect_match "$name: message" "$pattern" "$output"
 }
 ports "free ports" 0 "" ""
-ports "a port taken by a program" 1 "Port $used, which is LOOKOUT_WEB_PORT, is taken by another program.*lsof.*set LOOKOUT_WEB_PORT" \
+ports "a port taken by a program" 1 "Port $used, which is LOOKOUT_WEB_PORT, is taken\. Set LOOKOUT_WEB_PORT to a free port.*another program.*lsof.*stop that only if it's yours" \
   "" LOOKOUT_WEB_PORT="$used"
-ports "a port taken by a container" 1 "taken by the container other-web-1" "" LOOKOUT_MAILPIT_SMTP_PORT="$used" FAKE_HOLDER=other-web-1
+ports "a port taken by a container" 1 "is taken\. Set LOOKOUT_MAILPIT_SMTP_PORT to a free port.*the container other-web-1: stop that only if it's yours" "" LOOKOUT_MAILPIT_SMTP_PORT="$used" FAKE_HOLDER=other-web-1
 ports "the port of this checkout's own stack" 0 "" "" LOOKOUT_WEB_PORT="$used" FAKE_OWN_PORT="$used"
 ports "the port of a service that isn't starting" 0 "" postgres LOOKOUT_WEB_PORT="$used"
 ports "the port of a service that the stack doesn't have" 0 "" "" LOOKOUT_MAILPIT_UI_PORT="$used" FAKE_SERVICES="web postgres"

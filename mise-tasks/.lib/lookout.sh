@@ -61,7 +61,12 @@ load_env() {
 # defaults.
 use_worktree_ports_and_subnet() {
   local number="" base name default offset derived=false
-  worktree_number number
+  for name in LOOKOUT_WEB_PORT LOOKOUT_POSTGRES_PORT LOOKOUT_API_PORT LOOKOUT_WORKER_PORT \
+    LOOKOUT_MAILPIT_UI_PORT LOOKOUT_MAILPIT_SMTP_PORT LOOKOUT_COMPOSE_SUBNET; do
+    [[ -z "${!name:-}" ]] || continue
+    worktree_number number
+    break
+  done
   # Below the ports that systems hand out (from 32768 on Linux and 49152 on
   # macOS), and above those that services have by convention. 16 each, as the
   # component gallery's is 15 above web's (web/playwright.config.ts).
@@ -98,7 +103,7 @@ PORTS
 # exists: it's a file in what this machine's checkouts share (machine.pl). It
 # starts from one that the directory's name gives.
 worktree_number() {
-  local root git_dir common_dir n state="" status=0
+  local root git_dir common_dir n own state=""
   [[ -z "${CI:-}" ]] || return 0
   root="$(project_root)"
   git_dir="$(git -C "$root" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 0
@@ -108,12 +113,10 @@ worktree_number() {
   n=$((n % 254 + 1))
   # Without 123, whose subnet is compose.yaml's default, there are 253.
   [[ "$n" -le 123 ]] || n=$((n - 1))
-  if machine_state_dir state worktrees; then
-    n="$(machine_pl number "$state" "$git_dir" 1 253 "$n")" || status=$?
-    [[ "$status" -eq 0 ]] ||
-      die "Couldn't choose ports for this worktree (see the error above). If its numbers are all taken, remove worktrees that you no longer need with 'git worktree remove'. Or set LOOKOUT_WEB_PORT, LOOKOUT_POSTGRES_PORT, LOOKOUT_API_PORT, LOOKOUT_MAILPIT_UI_PORT, LOOKOUT_MAILPIT_SMTP_PORT and LOOKOUT_COMPOSE_SUBNET yourself."
+  if machine_state_dir state worktrees && own="$(machine_pl number "$state" "$git_dir" 1 253 "$n")"; then
+    n="$own"
   else
-    log_warn "This worktree's ports and subnet may be another's too. If they clash, set them in .env."
+    log_warn "This worktree's ports and subnet may be another's too (see above for why). If they clash, set them in .env."
   fi
   [[ "$n" -lt 123 ]] || n=$((n + 1))
   printf -v "$1" '%s' "$n"
@@ -167,11 +170,11 @@ require_free_port() {
   (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null || return 0
   holder="$(docker ps --filter "publish=$port" --format '{{.Names}}' 2>/dev/null | paste -sd ' ' -)" || holder=""
   if [[ -n "$holder" ]]; then
-    holder="the container $holder. Stop it"
+    holder="the container $holder"
   else
-    holder="another program ('lsof -nP -iTCP:$port -sTCP:LISTEN' shows which). Stop it"
+    holder="another program ('lsof -nP -iTCP:$port -sTCP:LISTEN' shows which)"
   fi
-  die "Port $port, which is $1, is taken by $holder, or set $1 to a free port, in .env or the environment."
+  die "Port $port, which is $1, is taken. Set $1 to a free port, in .env or the environment. What has it is $holder: stop that only if it's yours."
 }
 
 # require_free_ports SERVICES... -> die if a port that compose.yaml's SERVICES,

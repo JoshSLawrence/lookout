@@ -65,6 +65,28 @@ limit_tests() {
   fi
 }
 
+# light_go_packages ARGS... -> whether go test's ARGS, its packages and then any
+# flags, name only packages that are quick together: not httpapi, at most 8, and
+# at most one whose tests use Postgres (dbtest). What can't be told isn't. Run it
+# in the module's directory.
+light_go_packages() {
+  local packages=() list
+  while [[ $# -gt 0 && "$1" != -* ]]; do
+    packages+=("$1")
+    shift
+  done
+  [[ ${#packages[@]} -gt 0 ]] || return 1
+  list="$(go list -test -f '{{.ImportPath}}{{"\t"}}{{join .Deps "\t"}}' "${packages[@]}" 2>/dev/null)" || return 1
+  awk -F '\t' '
+    $1 ~ / / { next }
+    !sub(/\.test$/, "", $1) { packages++; next }
+    {
+      if ($1 ~ /\/httpapi$/) heavy = 1
+      for (i = 2; i <= NF; i++) if ($i ~ /\/dbtest( |$)/) { postgres++; break }
+    }
+    END { exit heavy || packages > 8 || postgres > 1 || packages == 0 }' <<<"$list"
+}
+
 # use_job_limit VARNAME -> unless the variable says how many Playwright workers
 # to run, or TEST_JOBS sets no limit, set it to half of TEST_JOBS, as Playwright
 # takes half of the cores.

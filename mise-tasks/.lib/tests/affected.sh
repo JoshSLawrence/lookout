@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests affected.sh on a throwaway Go module and repository.
+# Tests affected.sh, and limit.sh's light_go_packages, on a throwaway Go module and repository.
 # `mise run test:shell` runs it.
 set -euo pipefail
 
@@ -7,6 +7,8 @@ set -euo pipefail
 source "${MISE_PROJECT_ROOT:?run via 'mise run test:shell'}/mise-tasks/.lib/common.sh"
 # shellcheck source=mise-tasks/.lib/tests/helpers.sh
 source "$MISE_PROJECT_ROOT/mise-tasks/.lib/tests/helpers.sh"
+# shellcheck source=mise-tasks/.lib/limit.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/limit.sh"
 install_traps
 
 root="$(project_root)"
@@ -106,7 +108,7 @@ affected "a deleted embedded file" "all"
 change server/embeds/testdata/golden.txt
 affected "a file in testdata" "embeds outside"
 rm "$repo/server/embeds/testdata/golden.txt"
-affected "a deleted file in testdata" "embeds outside"
+affected "a deleted file in testdata, of a package that embeds files from below" "all"
 package alone new.go
 affected "an untracked file" "alone outside"
 package alone 'with spaces_test.go'
@@ -156,6 +158,50 @@ throwaway_git -C "$repo" commit --quiet --all --message compares
 throwaway_git -C "$repo" update-ref refs/remotes/origin/main HEAD
 change server/alone/alone.go
 affected "code that only compares with .. is no such path" "alone outside"
+# reads NAME LINE -> check that whatever changes affects a package with LINE in
+# it, and those that are built from it.
+reads() {
+  printf '%b\n' "$2" >>"$repo/server/base/base.go"
+  throwaway_git -C "$repo" commit --quiet --all --message reads
+  throwaway_git -C "$repo" update-ref refs/remotes/origin/reads HEAD
+  change web/app.ts
+  affected "$1" "base middle outside top" origin/reads
+}
+reads "code that makes a path absolute" 'var p, _ = filepath.Abs("x")'
+reads "code that runs a program" 'var c = exec.Command("cat", "x")'
+reads "code that runs a program, over lines" 'var c = exec.Command(\n\t"go",\n)'
+reads "code that runs a program it has the name of" 'var c = exec.CommandContext(ctx, name, "x")'
+reads "code with a path up from below" 'var p = "x/../../y"'
+reads "code that changes its directory" 'var _ = t.Chdir("x")'
+echo 'var c = exec.CommandContext(t.Context(), "az", "login")' >>"$repo/server/base/base.go"
+throwaway_git -C "$repo" commit --quiet --all --message az
+throwaway_git -C "$repo" update-ref refs/remotes/origin/az HEAD
+change web/app.ts
+affected "code that only runs the Azure CLI" "outside" origin/az
+
+mkdir -p "$repo"/server/base/{child,child/testdata}
+package base/child child.go
+package base/child child_test.go testing
+echo x >"$repo/server/base/child/testdata/x.txt"
+printf 'package middle\n\nimport "embed"\n\n//go:embed all:below\nvar files embed.FS\n' >"$repo/server/middle/embeds.go"
+mkdir -p "$repo/server/middle/below"
+package middle/below below.go
+package middle/below below_test.go testing
+throwaway_git -C "$repo" add --all
+throwaway_git -C "$repo" commit --quiet --message nested
+throwaway_git -C "$repo" update-ref refs/remotes/origin/main HEAD
+change server/base/child/testdata/x.txt
+affected "a child's testdata, which its parent may read" "base child outside"
+rm "$repo/server/base/child/testdata/x.txt"
+affected "a child's testdata, deleted" "base child outside"
+change server/base/child/child_test.go
+affected "a child's code, which its parent may read" "base child outside"
+change server/middle/below/below_test.go
+affected "a test file that a parent embeds" "middle below outside top"
+rm "$repo/server/middle/below/below_test.go"
+affected "a deleted file that a parent embedded" "all"
+rm "$repo/server/base/child/child_test.go"
+affected "a deleted file, with no parent that embeds any" "base child outside"
 for file in server/go.mod server/go.sum server/Dockerfile openapi.yaml mise.toml unknown compose/init.sh server/alone/x.txt server/alone/x.s; do
   change "$file"
   affected "$file" "all"
@@ -168,6 +214,38 @@ affected "an ignored Go file" "alone outside"
 change server/alone/alone.go
 affected "a base that isn't there" "all" origin/gone
 expect_match "a base that isn't there: says what to do" "'origin/gone' isn't here.*git fetch origin" "$(cat "$work/affected.log")"
+
+log_step "light_go_packages"
+for dir in internal/{httpapi,quick,dbtest,one,two,tail}; do mkdir -p "$repo/server/$dir"; done
+package internal/dbtest dbtest.go
+package internal/httpapi httpapi.go
+package internal/httpapi httpapi_test.go testing
+package internal/quick quick_test.go testing
+package internal/tail tail.go example.com/m/internal/dbtest
+package internal/one one_test.go testing example.com/m/internal/dbtest
+# Through another package.
+package internal/two two_test.go testing example.com/m/internal/tail
+# light NAME WANT ARGS... -> check whether light_go_packages takes ARGS as light.
+light() {
+  local name="$1" want="$2" got=heavy
+  shift 2
+  if (cd "$repo/server" && light_go_packages "$@"); then got=light; fi
+  expect "$name" "$want" "$got"
+}
+light "a quick package" light ./internal/quick
+light "a quick package, by its import path, with flags" light example.com/m/internal/quick -run httpapi
+light "one package that uses Postgres" light ./internal/quick ./internal/one
+light "two packages that use Postgres" heavy ./internal/one ./internal/two
+light "httpapi" heavy ./internal/httpapi
+light "httpapi, by its import path, with flags" heavy ./internal/quick example.com/m/internal/httpapi/ -run One
+light "httpapi, by a pattern" heavy ./internal/h...
+light "more than 8 packages" heavy ./base ./alone ./middle ./top ./outside ./helper ./embeds ./base/child ./internal/quick
+light "every package" heavy ./...
+light "a package that isn't there" heavy ./nonesuch
+light "flags alone" heavy -run One
+throwaway_git -C "$repo" clean --quiet -fdx
+
+log_step "affected_go_packages, with nothing in common"
 throwaway_git -C "$repo" checkout --quiet --orphan unrelated
 throwaway_git -C "$repo" commit --quiet --message unrelated
 affected "a base with nothing in common" "all"

@@ -56,7 +56,7 @@ mise run test:e2e --no-build --grep 'rotation' # tests whose titles match, with 
 - `test:go --changed` compares with where your branch left `origin/main`
   (`--base` names another), uncommitted and untracked files included. It runs
   the packages that changed and those whose tests are built from them, and the
-  tests that read files outside their own package. When it can't place a change
+  tests that could read files outside their own package. When it can't place a change
   for certain, such as one to `go.mod`, `openapi.yaml` or `mise.toml`, it runs
   every package and says why.
 - `--no-build` tests the images as they were last built, so leave it out after
@@ -75,8 +75,8 @@ Worktrees and agents can run suites side by side, on one machine, with no set-up
   wins. If a port is taken, the task fails and names the variable to set.
   `docker compose up`, run directly, reads only `.env`, so in a worktree start
   the stack with a mise task, or set the ports it prints in `.env`.
-- **Load.** Two heavy suites (`test:go` in full, `test:e2e`, `test:contract`
-  and `test:emails`) run at once on a machine; on 18 cores or more, one for every
+- **Load.** Two heavy suites (`test:go` in full, with `httpapi` or
+  with more than a few quick packages, `test:e2e`, `test:contract` and `test:emails`) run at once on a machine; on 18 cores or more, one for every
   6. Another waits, and says for which. How many tests a suite runs at
   once depends on how many suites there are when it starts: alone, it gets the
   whole machine. A suite that's killed never leaves a lock behind. CI has no limit.

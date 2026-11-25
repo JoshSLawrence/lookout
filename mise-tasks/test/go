@@ -43,9 +43,11 @@ if [[ "${usage_changed:-false}" == true ]]; then
   fi
 fi
 
-# A run of a few named packages is over too soon to wait for.
+# A run of a few quick packages is over too soon to wait for.
 wait=()
-if [[ "$all" != true && "${packages[*]}" != *...* && ${#packages[@]} -le 8 ]]; then wait=(--no-wait); fi
+cd server
+if [[ -z "$shard" ]] && light_go_packages "${packages[@]}"; then wait=(--no-wait); fi
+cd ..
 limit_tests "test:go" "${wait[@]+"${wait[@]}"}"
 
 # Set to test against another Postgres, whose user can create databases and
