@@ -81,7 +81,9 @@ image builds generate them, so they always match what's inside.
 
 `mise run test:go` runs every Go test under the race detector, against a
 Postgres of its own (`compose.go-test.yaml`) that doesn't wait for the disk, then
-the performance tests again without it, when their budgets count. CI runs it in
+the performance tests again without it, when their budgets count. It leaves that
+Postgres running, for the next time: stop it with
+`docker compose --file compose.go-test.yaml down`, as `docker compose down` doesn't. CI runs it in
 parts, as `mise run test:go --shard 1/3` and so on does locally; each part checks
 that together they run every test once. Packages, and `go test`'s flags after
 `--`, run only what they name.
