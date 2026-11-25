@@ -1654,7 +1654,7 @@ func TestKeyVaultConnectionLocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	self.VerifyFor, self.VerifyEvery, self.VerifySpacing, self.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, time.Millisecond, h.selfRotator.RemoveWait
+	self.VerifyFor, self.VerifyEvery, self.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.RemoveWait
 	run("the self-rotation", func(int) error {
 		if _, err := selfrotation.Due(ctx, dbq.New(working)); err != nil {
 			return err

@@ -211,7 +211,7 @@ through the Entra connection of the same Entra tenant (from its mirror, or
 live if it doesn't mirror the mail app registration). Once it's within the
 Organization default rotation threshold, Lookout creates a new client secret
 with the Organization default Lifetime, and switches to it only once Entra has
-issued tokens for it three times in a row. For an hour, it also keeps the old
+issued a token for it. For an hour, it also keeps the old
 one, encrypted, and sends with that if Entra refuses the new one, as it can now
 and again for about 10 minutes
 ([as for an Entra connection](entra-connection.md#3-make-the-connection-an-owner-of-its-own-app-registration)).

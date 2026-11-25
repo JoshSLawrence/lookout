@@ -123,8 +123,8 @@ and once it's within the Organization default rotation threshold, creates a
 new one named `Lookout: self-rotation <date> · <attempt>`, where
 `<attempt>` is 8 hex digits that name that one attempt, with the Organization default
 Lifetime. It keeps the new value encrypted, and switches to it only once Entra
-has issued tokens for it three times in a row, a few seconds apart, within two
-minutes; otherwise it removes it again and keeps the old one. The old client
+has issued a token for it, within two minutes; otherwise it removes it again,
+keeps the old one, and tries again later. The old client
 secret stays valid until it expires, and Lookout then removes it. The Entra
 tenants page shows each connection's self-rotation and anything stopping it.
 

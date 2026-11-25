@@ -116,7 +116,7 @@ func TestSwappedCiphertextIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	selfRotator.VerifyFor, selfRotator.VerifyEvery, selfRotator.VerifySpacing, selfRotator.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.VerifySpacing, h.selfRotator.RemoveWait
+	selfRotator.VerifyFor, selfRotator.VerifyEvery, selfRotator.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.RemoveWait
 	covered := map[string]bool{}
 
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})

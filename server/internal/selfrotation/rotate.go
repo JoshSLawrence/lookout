@@ -47,18 +47,11 @@ const (
 	// LeaseTimeout is how long a rotation's lease lasts.
 	LeaseTimeout = 2 * RotateTimeout
 	// VerifyFor is how long a rotation keeps asking Entra for a token with
-	// the new client secret: a new client secret can take a while to work
-	// everywhere in Entra.
+	// the new client secret, until it gets one: a new client secret can take a
+	// while to work everywhere in Entra.
 	VerifyFor = 2 * time.Minute
 	// VerifyEvery is how long it waits after a refused ask.
 	VerifyEvery = 10 * time.Second
-	// VerifySuccesses is how many tokens in a row Entra must issue for the
-	// new client secret, VerifySpacing apart, before Lookout switches to it:
-	// one token may come from an Entra replica that already has it while
-	// others don't yet.
-	VerifySuccesses = 3
-	// VerifySpacing is how long it waits between successful asks.
-	VerifySpacing = 5 * time.Second
 	// RemindUnknownEvery is how often Organization admins are reminded that
 	// Lookout can't tell when a connection's client secret expires.
 	RemindUnknownEvery = 7 * 24 * time.Hour
@@ -136,9 +129,9 @@ type Rotator struct {
 	outcomes        *prometheus.CounterVec
 	// Now is the clock; tests replace it.
 	Now func() time.Time
-	// VerifyFor, VerifyEvery, VerifySpacing and RemoveWait are how long a
+	// VerifyFor, VerifyEvery and RemoveWait are how long a
 	// rotation waits for Entra; tests shorten them.
-	VerifyFor, VerifyEvery, VerifySpacing, RemoveWait time.Duration
+	VerifyFor, VerifyEvery, RemoveWait time.Duration
 }
 
 // RotatorOptions configure a Rotator.
@@ -169,7 +162,7 @@ func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
 	r := &Rotator{
 		pool: pool, q: dbq.New(pool), keys: o.Keys, graph: o.Graph, recorder: o.Recorder, baseURL: o.PublicBaseURL, log: o.Log,
 		checkVaultToken: func(ctx context.Context, c azure.Credentials) error { return o.KeyVault.Tenant(c).CheckToken(ctx) },
-		Now:             time.Now, VerifyFor: VerifyFor, VerifyEvery: VerifyEvery, VerifySpacing: VerifySpacing, RemoveWait: 3 * time.Second,
+		Now:             time.Now, VerifyFor: VerifyFor, VerifyEvery: VerifyEvery, RemoveWait: 3 * time.Second,
 	}
 	if o.Metrics != nil {
 		r.outcomes = prometheus.NewCounterVec(prometheus.CounterOpts{
@@ -888,9 +881,9 @@ func (r *Rotator) stuck(ctx context.Context, t target, b Blocked) error {
 //     first (orphans.DisplayName), and expiring after the Organization
 //     default Lifetime. The value stays in memory.
 //  3. It seals the value with the master key and stores it as pending.
-//  4. It asks Entra for tokens with the new client secret, for what the
-//     connection reaches, until it has issued VerifySuccesses in a row, for
-//     up to VerifyFor, since a new one can take a while to work everywhere.
+//  4. It asks Entra for a token with the new client secret, for what the
+//     connection reaches, until it has issued one, for up to VerifyFor,
+//     since a new one can take a while to work everywhere.
 //  5. In one transaction it switches the connection to the new client
 //     secret, keeps the old one, sealed, to fall back to for an hour
 //     (keepPrevious), tracks it as superseded, mirrors the new one, and emits
@@ -1060,19 +1053,32 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 	// Entra must issue a token for it before Lookout depends on it.
 	err = r.verify(ctx, t, value)
 	if err != nil {
-		advice := azure.ProblemOf(err).Advice()
-		if t.connection == ConnectionKeyVault {
-			advice = azure.ProblemOf(err).KeyVaultAdvice()
-		}
-		message := fmt.Sprintf("Entra didn't issue a token with the new client secret within %s, so Lookout kept the old one and removed the new one. It tries again later. %s",
-			r.VerifyFor, advice)
+		message := fmt.Sprintf("Entra didn't accept the new client secret yet: it issued no token with it within %s. Lookout removed it and keeps the current one, and will try again.", r.VerifyFor)
 		if !r.remove(ctx, log, tg, t, created.KeyID) {
-			message = fmt.Sprintf("Entra didn't issue a token with the new client secret within %s, so Lookout kept the old one. It couldn't remove the new one (key ID %s) either: "+
-				"it stays valid until it expires. Lookout tries again later.", r.VerifyFor, created.KeyID)
+			message = fmt.Sprintf("Entra didn't accept the new client secret yet: it issued no token with it within %s. Lookout keeps the current one, and will try again. "+
+				"It couldn't remove the new one (key ID %s): it stays valid until it expires.", r.VerifyFor, created.KeyID)
+		}
+		if advice := verifyAdvice(t.connection, azure.ProblemOf(err)); advice != "" {
+			message += " " + advice
 		}
 		return r.fail(ctx, log, t, lease, message, err)
 	}
 	return r.succeed(ctx, log, t, lease, tg, created)
+}
+
+// verifyAdvice is what to do about a problem that kept Entra from issuing a token
+// with a connection's new client secret, if it's one that people can do something
+// about. A client secret that Entra refuses isn't: Lookout created it, and nobody
+// has it to save.
+func verifyAdvice(c Connection, p azure.ConnectionProblem) string {
+	switch p {
+	case azure.ProblemInvalidSecret, azure.ProblemSecretPropagating, azure.ProblemSecretExpired:
+		return ""
+	}
+	if c == ConnectionKeyVault {
+		return p.KeyVaultAdvice()
+	}
+	return p.Advice()
 }
 
 // tenantPolicy is the Entra tenant's passwordLifetime policy, as
@@ -1087,12 +1093,17 @@ func tenantPolicy(t dbq.EntraTenant) rotationpolicy.TenantPolicy {
 }
 
 // verify asks Entra for a token with the connection's new client secret, for
-// Key Vault if it's a Key Vault connection's and otherwise for Microsoft
-// Graph, until it has issued VerifySuccesses in a row, VerifySpacing apart, or
-// VerifyFor has passed. A refusal starts the count again. It proves the client
-// secret is one of the app registration's, rather than that Entra accepts it
-// everywhere, which the fallback is for; its credentials have no fallback of
-// their own.
+// Key Vault if it's a Key Vault connection's and otherwise for Microsoft Graph,
+// until it has issued one, or VerifyFor has passed.
+//
+// One is enough. A wrong value never gets a token, so one proves this is a client
+// secret of the app registration, and that the tenant ID and client ID are right.
+// It doesn't prove that Entra accepts it everywhere, and nor would any number:
+// while a new one propagates, refusals are mixed with successes until the last
+// (#228), so waiting for several in a row only keeps a connection that's signing
+// in from ever switching. What's refused after the switch falls back to the old
+// client secret. This check never does: its credentials have no fallback, and
+// CheckToken uses none.
 func (r *Rotator) verify(ctx context.Context, t target, secret logging.Secret) error {
 	ctx, cancel := context.WithTimeout(ctx, r.VerifyFor)
 	defer cancel()
@@ -1101,24 +1112,20 @@ func (r *Rotator) verify(ctx context.Context, t target, secret logging.Secret) e
 	if t.connection == ConnectionKeyVault {
 		check = func(ctx context.Context) error { return r.checkVaultToken(ctx, c) }
 	}
-	successes := 0
+	var refused error
 	for {
 		err := check(ctx)
-		wait := r.VerifySpacing
 		if err == nil {
-			if successes++; successes >= VerifySuccesses {
-				return nil
-			}
-		} else {
-			successes, wait = 0, r.VerifyEvery
+			return nil
+		}
+		// Running out of time while it asks says less than what Entra answered.
+		if refused == nil || ctx.Err() == nil {
+			refused = err
 		}
 		select {
 		case <-ctx.Done():
-			if err == nil {
-				err = fmt.Errorf("entra issued only %d of the %d tokens in a row Lookout needs: %w", successes, VerifySuccesses, ctx.Err())
-			}
-			return err
-		case <-time.After(wait):
+			return refused
+		case <-time.After(r.VerifyEvery):
 		}
 	}
 }

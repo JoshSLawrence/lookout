@@ -311,7 +311,7 @@ Lookout finds out which of the app registration's client secrets you entered
 by its hint, the first three characters Entra shows. Once it's within the
 Organization default rotation threshold, Lookout creates a new client secret
 with the Organization default Lifetime, and switches to it only once Entra has
-issued Key Vault tokens for it three times in a row. It calls no vault. The
+issued a Key Vault token for it. It calls no vault. The
 vaults that use the connection carry on, with nothing to verify again, and a
 rotation under way finishes with the old client secret, which stays valid
 until it expires and is then removed. For an hour, Lookout also keeps the old

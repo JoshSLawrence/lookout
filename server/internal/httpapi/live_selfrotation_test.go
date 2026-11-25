@@ -205,14 +205,14 @@ func TestLiveSelfRotation(t *testing.T) {
 }
 
 // envLiveSecretFallback opts in to the live test of the fallback to a
-// connection's previous client secret, which takes 10 minutes and more: run it
-// with -timeout 45m. What envLiveSelfRotation says of its app registration holds
+// connection's previous client secret, which takes over 20 minutes: run it with
+// -timeout 58m. What envLiveSelfRotation says of its app registration holds
 // here too.
 const envLiveSecretFallback = "LOOKOUT_TEST_LIVE_SECRET_FALLBACK"
 
 // TestLiveSecretFallback self-rotates a real Entra connection that's signing in,
-// and keeps using it for the 10 minutes in which Entra may refuse its new client
-// secret: every token request gets a token, for Microsoft Graph and for Key
+// twice. Each time it switches at the first try, and goes on being used for the 10
+// minutes in which Entra may refuse its new client secret: every token request gets a token, for Microsoft Graph and for Key
 // Vault, though none is cached, and syncs work. If Entra refused one, some fell
 // back; that it refuses any is up to Entra.
 func TestLiveSecretFallback(t *testing.T) {
@@ -249,36 +249,41 @@ func TestLiveSecretFallback(t *testing.T) {
 	if fellBack.Load() != 0 {
 		t.Fatal("fell back before rotating")
 	}
-	c.rotate(t)
-	start, asked, failed, refused := time.Now(), 0, 0, 0
-	var lastRefused time.Duration
-	for time.Since(start) < 10*time.Minute+30*time.Second {
-		before := fellBack.Load()
-		g, v := ask()
-		for what, err := range map[string]error{"Graph": g, "Key Vault": v} {
-			asked++
-			if err != nil {
-				failed++
-				t.Errorf("%s after the switch, %s: %v", time.Since(start).Round(time.Second), what, err)
+	for n := 1; n <= 2; n++ {
+		if tries := c.rotate(t); tries != 1 {
+			t.Errorf("self-rotation %d: switched at try %d", n, tries)
+		}
+		start, asked, syncs, failed, refused := time.Now(), 0, 0, 0, 0
+		var lastRefused time.Duration
+		for time.Since(start) < 10*time.Minute+30*time.Second {
+			before := fellBack.Load()
+			g, v := ask()
+			for what, err := range map[string]error{"Graph": g, "Key Vault": v} {
+				asked++
+				if err != nil {
+					failed++
+					t.Errorf("self-rotation %d, %s after the switch, %s: %v", n, time.Since(start).Round(time.Second), what, err)
+				}
 			}
+			syncs++
+			if _, err := h.syncer.Sync(t.Context(), c.tenantID); err != nil {
+				failed++
+				t.Errorf("self-rotation %d, %s after the switch, a sync: %v", n, time.Since(start).Round(time.Second), err)
+			}
+			if fell := fellBack.Load() - before; fell > 0 {
+				refused += int(fell)
+				lastRefused = time.Since(start).Round(time.Second)
+			}
+			time.Sleep(5 * time.Second)
 		}
-		if n := fellBack.Load() - before; n > 0 {
-			refused += int(n)
-			lastRefused = time.Since(start).Round(time.Second)
+		if e := h.entraTenant(c.avery, "live", c.tenantID).Sync.LastError; e != nil {
+			t.Errorf("self-rotation %d: the Entra tenant shows %q", n, *e)
 		}
-		if _, err := h.syncer.Sync(t.Context(), c.tenantID); err != nil {
-			failed++
-			t.Errorf("%s after the switch, a sync: %v", time.Since(start).Round(time.Second), err)
+		t.Logf("self-rotation %d: %d fresh token requests and %d syncs in %s: %d fell back, the last %s after the switch, and %d failed",
+			n, asked, syncs, time.Since(start).Round(time.Second), refused, lastRefused, failed)
+		if asked < 100 {
+			t.Errorf("self-rotation %d: only %d token requests", n, asked)
 		}
-		time.Sleep(5 * time.Second)
-	}
-	if e := h.entraTenant(c.avery, "live", c.tenantID).Sync.LastError; e != nil {
-		t.Errorf("the Entra tenant shows %q", *e)
-	}
-	t.Logf("%d fresh token requests in %s: %d fell back, the last %s after the switch, and %d failed",
-		asked, time.Since(start).Round(time.Second), refused, lastRefused, failed)
-	if asked < 100 {
-		t.Errorf("only %d token requests", asked)
 	}
 	if strings.Contains(h.logs.String(), c.old.ClientSecret.Reveal()) {
 		t.Error("the log holds a client secret")
@@ -402,7 +407,7 @@ func newLiveConnection(t *testing.T, env, prefix string, live azure.Graph) *live
 	}
 	old := azure.Credentials{TenantID: tenantID, ClientID: app.AppID, ClientSecret: cred.SecretText}
 	h := newHarness(t, harnessOptions{liveGraph: live})
-	h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.VerifySpacing, h.selfRotator.RemoveWait = selfrotation.VerifyFor, selfrotation.VerifyEvery, selfrotation.VerifySpacing, 3*time.Second
+	h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.RemoveWait = selfrotation.VerifyFor, selfrotation.VerifyEvery, 3*time.Second
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Live", "live")
 	secret := cred.SecretText.Reveal()
@@ -437,13 +442,14 @@ func newLiveConnection(t *testing.T, env, prefix string, live azure.Graph) *live
 }
 
 // rotate forces a self-rotation. Until the grant reaches the tokens Entra
-// issues, Graph refuses addPassword: the rotation fails, and is tried again. So
-// it is while Entra refuses the new client secret too often for its check, which
-// it has done several times in a row for an app registration that's signing in.
-func (c *liveConnection) rotate(t *testing.T) {
+// issues, Graph refuses addPassword: the rotation fails, and is tried again. It
+// returns how many tries it took.
+func (c *liveConnection) rotate(t *testing.T) int {
 	t.Helper()
 	h, id := c.h, c.rotation
+	tries := 0
 	retry(t, "self-rotate", 30*time.Second, 25*time.Minute, func() error {
+		tries++
 		h.exec(`UPDATE connection_self_rotations SET failing_since = NULL, consecutive_failures = 0 WHERE id = $1`, id)
 		out, err := h.selfRotate(id, true)
 		if err != nil {
@@ -454,4 +460,5 @@ func (c *liveConnection) rotate(t *testing.T) {
 		}
 		return nil
 	})
+	return tries
 }

@@ -45,7 +45,7 @@ func (h *harness) selfRotatorWithKeys(keys *secretbox.Keyring) *selfrotation.Rot
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	r.VerifyFor, r.VerifyEvery, r.VerifySpacing, r.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.VerifySpacing, h.selfRotator.RemoveWait
+	r.VerifyFor, r.VerifyEvery, r.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.RemoveWait
 	return r
 }
 

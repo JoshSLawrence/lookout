@@ -59,7 +59,7 @@ func (h *harness) selfRotatorWith(g azure.Graph) *selfrotation.Rotator {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	r.VerifyFor, r.VerifyEvery, r.VerifySpacing, r.RemoveWait = 300*time.Millisecond, 20*time.Millisecond, 5*time.Millisecond, 10*time.Millisecond
+	r.VerifyFor, r.VerifyEvery, r.RemoveWait = 300*time.Millisecond, 20*time.Millisecond, 10*time.Millisecond
 	return r
 }
 
@@ -516,53 +516,52 @@ func TestSelfRotationBlockedWithPendingFails(t *testing.T) {
 	}
 }
 
-// TestSelfRotationNeedsTokensInARow covers propagation: Lookout switches
-// only once Entra has issued tokens for the new client secret three times
-// in a row.
-func TestSelfRotationNeedsTokensInARow(t *testing.T) {
+// TestSelfRotationSwitchesOnOneToken covers Entra accepting a new client secret
+// only now and again, as it does on an app registration that's signing in:
+// Lookout switches as soon as Entra has issued one token with it, however many
+// refusals came first, within VerifyFor. With none, it keeps the old one. What it
+// says doesn't tell anyone to save a client secret.
+func TestSelfRotationSwitchesOnOneToken(t *testing.T) {
 	o := newSelfRotationOrg(t)
 	h := o.h
 	contoso := o.contoso
 	id := h.entraSelfRotationID(contoso)
 	h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
-	_, oldCreds := h.entraConnection(contoso)
-	refused := errors.New("fake: not everywhere in Entra yet")
-
-	// Refused once among the first, then three in a row: it switches.
-	calls := 0
-	r := h.selfRotatorWith(&tokenHookGraph{Graph: h.graph, onToken: func(c azure.Credentials) error {
-		if c.ClientSecret == oldCreds.ClientSecret {
-			return nil
-		}
-		calls++
-		if calls == 2 {
-			return &azure.ConnectionError{Problem: azure.ProblemInvalidSecret, Err: refused}
-		}
-		return nil
-	}})
-	if out, err := r.Check(t.Context(), id, true); out != selfrotation.OutcomeRotated || err != nil {
-		t.Fatalf("rotation: %s, %v", out, err)
-	}
-	if calls != 5 {
-		t.Fatalf("%d token requests, want 5: one, a refusal, then three in a row", calls)
-	}
-
-	// Never three in a row: it keeps the old client secret.
 	_, current := h.entraConnection(contoso)
-	calls = 0
-	r = h.selfRotatorWith(&tokenHookGraph{Graph: h.graph, onToken: func(c azure.Credentials) error {
-		if c.ClientSecret == current.ClientSecret {
-			return nil
-		}
-		if calls++; calls%3 == 0 {
-			return &azure.ConnectionError{Problem: azure.ProblemInvalidSecret, Err: refused}
+	calls, accept := 0, 4
+	r := h.selfRotatorWith(&tokenHookGraph{Graph: h.graph, onToken: func(azure.Credentials) error {
+		if calls++; calls != accept {
+			return &azure.ConnectionError{Problem: azure.ProblemInvalidSecret, Err: errors.New("fake: not everywhere in Entra yet")}
 		}
 		return nil
 	}})
-	if out, _ := r.Check(t.Context(), id, true); out != selfrotation.OutcomeFailed {
-		t.Fatalf("rotation with flaky tokens: %s, want failed", out)
+	if out, err := r.Check(t.Context(), id, true); out != selfrotation.OutcomeRotated || err != nil || calls != accept {
+		t.Fatalf("rotation: %s, %v, after %d token requests; want %d", out, err, calls, accept)
 	}
-	if _, now := h.entraConnection(contoso); now.ClientSecret != current.ClientSecret {
-		t.Fatal("Lookout switched without three tokens in a row")
+	_, switched := h.entraConnection(contoso)
+	if switched.ClientSecret == current.ClientSecret {
+		t.Fatal("it didn't switch")
+	}
+
+	// The first one accepted is enough.
+	calls, accept = 0, 1
+	if out, err := r.Check(t.Context(), id, true); out != selfrotation.OutcomeRotated || err != nil || calls != 1 {
+		t.Fatalf("rotation: %s, %v, after %d token requests; want 1", out, err, calls)
+	}
+
+	_, switched = h.entraConnection(contoso)
+	calls, accept = 0, -1
+	out, err := r.Check(t.Context(), id, true)
+	var failure *selfrotation.RotationError
+	if out != selfrotation.OutcomeFailed || !errors.As(err, &failure) || calls < 2 {
+		t.Fatalf("never accepted: %s, %v, after %d token requests", out, err, calls)
+	}
+	want := "Entra didn't accept the new client secret yet: it issued no token with it within " + r.VerifyFor.String() +
+		". Lookout removed it and keeps the current one, and will try again."
+	if failure.Message != want {
+		t.Errorf("it says %q, want %q", failure.Message, want)
+	}
+	if _, now := h.entraConnection(contoso); now.ClientSecret != switched.ClientSecret {
+		t.Fatal("Lookout switched without a token")
 	}
 }

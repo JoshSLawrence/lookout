@@ -272,7 +272,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	selfRotator.VerifyFor, selfRotator.VerifyEvery, selfRotator.VerifySpacing, selfRotator.RemoveWait = 300*time.Millisecond, 50*time.Millisecond, 5*time.Millisecond, 10*time.Millisecond
+	selfRotator.VerifyFor, selfRotator.VerifyEvery, selfRotator.RemoveWait = 300*time.Millisecond, 50*time.Millisecond, 10*time.Millisecond
 	// After each sync, what the worker does: reconcile binding states, and
 	// queue looks at self-rotations, which selfRotateQueued runs.
 	syncer.OnSynced = worker.AfterSync(pool, rotator, selfRotator)
