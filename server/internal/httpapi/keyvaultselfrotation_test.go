@@ -169,8 +169,8 @@ func (h *harness) keyVaultSelfRotator() (*selfrotation.Rotator, *entraKeyVault) 
 
 // TestKeyVaultConnectionSelfRotation covers the whole of a Key Vault
 // connection's self-rotation: through the Entra connection of its Entra
-// tenant, within the threshold, to a client secret that Entra gives Key Vault
-// tokens for, three in a row. The vaults that use it go on, as does a rotation
+// tenant, within the threshold, to a client secret that Entra gives a Key Vault
+// token for. The vaults that use it go on, as does a rotation
 // under way with the old client secret, which stays valid until it expires and
 // is then removed. It's no change of identity, nor one an Organization admin's
 // edit is stale by.
