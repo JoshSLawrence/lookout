@@ -69,7 +69,7 @@ func (h *harness) keyVaultCredentials(id uuid.UUID) (dbq.KeyVaultConnection, azu
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	creds, err := kvconn.OpenCredentials(h.keys, row.ID, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+	creds, err := kvconn.OpenCredentials(dbqOf(h), h.keys, row.ID, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -666,7 +666,7 @@ func TestKeyVaultSelfRotationPending(t *testing.T) {
 			t.Fatalf("no client secret left pending: %v", err)
 		}
 		// It's sealed for this connection, and opens as its own.
-		c, err := kvconn.OpenCredentials(h.keys, k.Id, k.TenantId, k.ClientId, *row.PendingKeyVersion, row.PendingCiphertext)
+		c, err := kvconn.OpenCredentials(dbqOf(h), h.keys, k.Id, k.TenantId, k.ClientId, *row.PendingKeyVersion, row.PendingCiphertext)
 		if err != nil || c.ClientSecret == old.ClientSecret || kvconn.OpensClientSecret(h.keys, uuid.New(), *row.PendingKeyVersion, row.PendingCiphertext) {
 			t.Fatalf("the pending client secret isn't the connection's: %v", err)
 		}
@@ -1407,7 +1407,7 @@ func TestKeyVaultSelfRotationUnderNewMasterKey(t *testing.T) {
 			if err != nil || row.ClientSecretKeyVersion != 2 {
 				t.Fatalf("it's sealed under version %d: %v", row.ClientSecretKeyVersion, err)
 			}
-			c, err := kvconn.OpenCredentials(onlyNew, row.ID, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+			c, err := kvconn.OpenCredentials(dbqOf(h), onlyNew, row.ID, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 			if err != nil || c.ClientSecret != value {
 				t.Errorf("it doesn't open with only the new master key: %v", err)
 			}

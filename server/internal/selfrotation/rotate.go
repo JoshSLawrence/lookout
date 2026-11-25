@@ -301,11 +301,9 @@ func (t target) open(keys *secretbox.Keyring, version int32, ciphertext []byte) 
 	case ConnectionMail:
 		return mailconn.OpenClientSecret(keys, t.row.OrganizationID, version, ciphertext)
 	case ConnectionKeyVault:
-		c, err := kvconn.OpenCredentials(keys, *t.row.KeyVaultConnectionID, t.tenantID, t.clientID, version, ciphertext)
-		return c.ClientSecret, err
+		return kvconn.OpenClientSecret(keys, *t.row.KeyVaultConnectionID, version, ciphertext)
 	}
-	c, err := entra.OpenCredentials(keys, t.tenantID, t.clientID, version, ciphertext)
-	return c.ClientSecret, err
+	return entra.OpenClientSecret(keys, t.tenantID, version, ciphertext)
 }
 
 // seal seals a client secret for the connection.
@@ -446,7 +444,7 @@ func (r *Rotator) candidates(ctx context.Context, log *slog.Logger, t target, si
 	if t.writer == nil || (t.writer.WriteMode != nil && *t.writer.WriteMode == string(azure.WriteModeInsufficient)) {
 		return nil, unseen, nil
 	}
-	creds, err := entra.OpenCredentials(r.keys, t.writer.TenantID, t.writer.ClientID, t.writer.ClientSecretKeyVersion, t.writer.ClientSecretCiphertext)
+	creds, err := entra.OpenCredentials(r.q, r.keys, t.writer.TenantID, t.writer.ClientID, t.writer.ClientSecretKeyVersion, t.writer.ClientSecretCiphertext)
 	if err != nil {
 		log.WarnContext(ctx, "couldn't open the Entra connection to read the connection's app registration", "error", err)
 		return nil, unseen, nil
@@ -735,7 +733,7 @@ func (r *Rotator) cleanUp(ctx context.Context, log *slog.Logger, t target, super
 			log.WarnContext(ctx, "couldn't read the Entra connection to clean up a superseded connection client secret", "error", err)
 			continue
 		}
-		creds, err := entra.OpenCredentials(r.keys, writer.TenantID, writer.ClientID, writer.ClientSecretKeyVersion, writer.ClientSecretCiphertext)
+		creds, err := entra.OpenCredentials(r.q, r.keys, writer.TenantID, writer.ClientID, writer.ClientSecretKeyVersion, writer.ClientSecretCiphertext)
 		if err != nil {
 			log.WarnContext(ctx, "couldn't open the Entra connection to clean up a superseded connection client secret", "error", err)
 			continue
@@ -784,7 +782,7 @@ func (r *Rotator) dropPending(ctx context.Context, log *slog.Logger, t target) {
 	if t.row.Lease != nil && t.row.StartedAt != nil && t.row.StartedAt.After(time.Now().Add(-LeaseTimeout)) {
 		return
 	}
-	creds, err := entra.OpenCredentials(r.keys, t.writer.TenantID, t.writer.ClientID, t.writer.ClientSecretKeyVersion, t.writer.ClientSecretCiphertext)
+	creds, err := entra.OpenCredentials(r.q, r.keys, t.writer.TenantID, t.writer.ClientID, t.writer.ClientSecretKeyVersion, t.writer.ClientSecretCiphertext)
 	if err != nil {
 		log.WarnContext(ctx, "couldn't open the Entra connection to remove a pending client secret", "error", err)
 		return
@@ -894,8 +892,9 @@ func (r *Rotator) stuck(ctx context.Context, t target, b Blocked) error {
 //     connection reaches, until it has issued VerifySuccesses in a row, for
 //     up to VerifyFor, since a new one can take a while to work everywhere.
 //  5. In one transaction it switches the connection to the new client
-//     secret, tracks the old one as superseded, mirrors the new one, and
-//     emits Rotated.
+//     secret, keeps the old one, sealed, to fall back to for an hour
+//     (keepPrevious), tracks it as superseded, mirrors the new one, and emits
+//     Rotated.
 //
 // If the token never comes, it removes the new client secret from Entra,
 // keeps the old one, and fails; the job tries again later. A rotation that
@@ -959,7 +958,7 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 		return r.fail(ctx, log, t, lease, "The Organization default Lifetime doesn't fit the Entra tenant's policy, so Lookout can't choose when the new client secret expires: "+
 			policyErr.Error()+" Change the Organization defaults so it does.", policyErr)
 	}
-	writerCreds, err := entra.OpenCredentials(r.keys, t.writer.TenantID, t.writer.ClientID, t.writer.ClientSecretKeyVersion, t.writer.ClientSecretCiphertext)
+	writerCreds, err := entra.OpenCredentials(r.q, r.keys, t.writer.TenantID, t.writer.ClientID, t.writer.ClientSecretKeyVersion, t.writer.ClientSecretCiphertext)
 	if err != nil {
 		return r.fail(ctx, log, t, lease, "Lookout can't open the Entra connection's client secret with its master key. Check that "+r.keys.Source()+" lists every key version in use.", err)
 	}
@@ -1090,7 +1089,10 @@ func tenantPolicy(t dbq.EntraTenant) rotationpolicy.TenantPolicy {
 // verify asks Entra for a token with the connection's new client secret, for
 // Key Vault if it's a Key Vault connection's and otherwise for Microsoft
 // Graph, until it has issued VerifySuccesses in a row, VerifySpacing apart, or
-// VerifyFor has passed. A refusal starts the count again.
+// VerifyFor has passed. A refusal starts the count again. It proves the client
+// secret is one of the app registration's, rather than that Entra accepts it
+// everywhere, which the fallback is for; its credentials have no fallback of
+// their own.
 func (r *Rotator) verify(ctx context.Context, t target, secret logging.Secret) error {
 	ctx, cancel := context.WithTimeout(ctx, r.VerifyFor)
 	defer cancel()
@@ -1271,9 +1273,9 @@ var (
 	errTurnedOff = fmt.Errorf("%w: self-rotation was turned off", errChanged)
 )
 
-// succeed switches the connection to the pending client secret, tracks the
-// old one as superseded, mirrors the new one, and emits Rotated, in one
-// transaction. If the connection changed meanwhile, it removes the new
+// succeed switches the connection to the pending client secret, keeps the old
+// one to fall back to, tracks it as superseded, mirrors the new one, and emits
+// Rotated, in one transaction. If the connection changed meanwhile, it removes the new
 // client secret from Entra again instead.
 func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease uuid.UUID, tg azure.TenantGraph, secret azure.ClientSecret) (Outcome, error) {
 	// Record it even if the job's context ends now: Entra accepts the new
@@ -1283,25 +1285,31 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease
 	var old dbq.ConnectionSelfRotation
 	err := r.inOrgTx(ctx, t.row.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
 		// The connection's row next, as an Organization admin's change locks
-		// it, then the self-rotation's.
+		// it, then the self-rotation's. Its client secret, as it is now, is
+		// about to be the previous one.
+		var replaced sealedSecret
 		switch t.connection {
 		case ConnectionEntra:
 			e, err := q.LockEntraConnection(ctx, t.tenantID)
 			if err != nil || e.ClientID != t.clientID {
 				return errors.Join(errChanged, err)
 			}
+			replaced = sealedSecret{e.ClientSecretKeyVersion, e.ClientSecretCiphertext}
 		case ConnectionMail:
 			m, err := q.LockMailConnection(ctx, t.row.OrganizationID)
 			if err != nil || m.TenantID != t.tenantID || m.ClientID != t.clientID {
 				return errors.Join(errChanged, err)
 			}
+			replaced = sealedSecret{m.ClientSecretKeyVersion, m.ClientSecretCiphertext}
 		case ConnectionKeyVault:
 			// Its tenant ID and client ID never change.
-			if _, err := q.GetKeyVaultConnectionForUpdate(ctx, dbq.GetKeyVaultConnectionForUpdateParams{
+			k, err := q.GetKeyVaultConnectionForUpdate(ctx, dbq.GetKeyVaultConnectionForUpdateParams{
 				OrganizationID: t.row.OrganizationID, ID: *t.row.KeyVaultConnectionID,
-			}); err != nil {
+			})
+			if err != nil {
 				return errors.Join(errChanged, err)
 			}
+			replaced = sealedSecret{k.ClientSecretKeyVersion, k.ClientSecretCiphertext}
 		}
 		locked, err := q.LockSelfRotation(ctx, dbq.LockSelfRotationParams{ID: t.row.ID, LeaseSecs: int32(LeaseTimeout / time.Second)})
 		if err != nil {
@@ -1356,6 +1364,9 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease
 		if err := q.RecordSelfRotationSucceeded(ctx, dbq.RecordSelfRotationSucceededParams{ID: row.ID, Lease: &lease}); err != nil {
 			return fmt.Errorf("record the rotation: %w", err)
 		}
+		if err := r.keepPrevious(ctx, log, q, t, replaced); err != nil {
+			return err
+		}
 		// Anything Lookout writes to Entra goes into the mirror at once.
 		if err := q.UpsertClientSecret(ctx, dbq.UpsertClientSecretParams{
 			AppRegistrationID: t.app.ID, KeyID: secret.KeyID, DisplayName: secret.DisplayName, Hint: secret.Hint,
@@ -1398,6 +1409,37 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease
 	r.count(t.connection, OutcomeRotated)
 	log.InfoContext(ctx, "rotated a connection's client secret", "key_id", secret.KeyID, "superseded_key_id", old.KeyID)
 	return OutcomeRotated, nil
+}
+
+// sealedSecret is a sealed client secret.
+type sealedSecret struct {
+	version    int32
+	ciphertext []byte
+}
+
+// keepPrevious keeps the client secret the connection was just switched from,
+// sealed, for azure.FallbackFor: Lookout falls back to it while Entra refuses
+// the new one (ADR-0014). One that doesn't open, as after it was tampered with,
+// is no use, and isn't kept: the switch fixes the connection.
+func (r *Rotator) keepPrevious(ctx context.Context, log *slog.Logger, q *dbq.Queries, t target, s sealedSecret) error {
+	if int(s.version) < r.keys.CurrentVersion() {
+		// As the new one, it's never kept under a master key that may be
+		// retired.
+		var err error
+		if s.version, s.ciphertext, err = t.reseal(r.keys, s.version, s.ciphertext); err != nil {
+			log.WarnContext(ctx, "couldn't reseal the client secret a self-rotation replaced, so Lookout can't fall back to it", "error", err)
+			return nil
+		}
+	} else if _, err := t.open(r.keys, s.version, s.ciphertext); err != nil {
+		log.WarnContext(ctx, "couldn't open the client secret a self-rotation replaced, so Lookout can't fall back to it", "error", err)
+		return nil
+	}
+	if err := q.KeepPreviousClientSecret(ctx, dbq.KeepPreviousClientSecretParams{
+		SelfRotationID: t.row.ID, KeyVersion: s.version, Ciphertext: s.ciphertext, UsableSecs: int32(azure.FallbackFor / time.Second),
+	}); err != nil {
+		return fmt.Errorf("keep the previous client secret: %w", err)
+	}
+	return nil
 }
 
 // fail records a failed rotation, ending its lease, and returns the

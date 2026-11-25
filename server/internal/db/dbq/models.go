@@ -204,6 +204,15 @@ type ClientSecretView struct {
 	Orphaned          *bool
 }
 
+type ConnectionPreviousClientSecret struct {
+	SelfRotationID uuid.UUID
+	Generation     int32
+	KeyVersion     int32
+	Ciphertext     []byte
+	SwitchedAt     time.Time
+	UsableUntil    time.Time
+}
+
 type ConnectionSelfRotation struct {
 	ID                      uuid.UUID
 	OrganizationID          uuid.UUID

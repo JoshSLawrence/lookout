@@ -74,6 +74,56 @@ func ResealPendingSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretb
 	return n, nil
 }
 
+// ResealPreviousSecrets seals every previous client secret, the one a
+// connection had before its last self-rotation, which Lookout falls back to for
+// an hour (ADR-0014), again under the current master key, if an older one
+// sealed it, for package reseal, as ResealPendingSecrets does the pending ones.
+//
+// One that doesn't open, or whose master key version the keyring doesn't have,
+// is deleted: only the fallback is lost, and never worth stopping the worker
+// for. So they aren't among the values package keycheck checks the keyring
+// against.
+func ResealPreviousSecrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, log *slog.Logger) (int, error) {
+	current := keys.CurrentVersion()
+	if current < 1 || current > math.MaxInt32 {
+		return 0, fmt.Errorf("master key version %d is out of range: use versions from 1 to %d", current, math.MaxInt32)
+	}
+	q := dbq.New(pool)
+	rows, err := q.ListPreviousClientSecretsToReseal(ctx, int32(current))
+	if err != nil {
+		return 0, fmt.Errorf("list previous connection client secrets to reseal: %w", err)
+	}
+	n := 0
+	for _, r := range rows {
+		t, err := resealTarget(r.ConnectionSelfRotation)
+		if err != nil {
+			return n, err
+		}
+		version, ciphertext, err := t.reseal(keys, r.KeyVersion, r.Ciphertext)
+		if err != nil {
+			log.WarnContext(ctx, "can't decrypt a connection's previous client secret: deleted it, so Lookout can't fall back to it",
+				"organization_id", t.row.OrganizationID, "self_rotation_id", r.SelfRotationID, "connection", t.connection, "key_version", r.KeyVersion, "error", err)
+			if err := q.DropUnreadablePreviousClientSecret(ctx, dbq.DropUnreadablePreviousClientSecretParams{
+				SelfRotationID: r.SelfRotationID, KeyVersion: r.KeyVersion, Ciphertext: r.Ciphertext,
+			}); err != nil {
+				return n, fmt.Errorf("delete the previous client secret of self-rotation %s: %w", r.SelfRotationID, err)
+			}
+			continue
+		}
+		changed, err := q.ResealPreviousClientSecret(ctx, dbq.ResealPreviousClientSecretParams{
+			SelfRotationID: r.SelfRotationID, OldVersion: r.KeyVersion, OldCiphertext: r.Ciphertext, NewVersion: version, NewCiphertext: ciphertext,
+		})
+		if err != nil {
+			return n, fmt.Errorf("store the resealed previous client secret of self-rotation %s: %w", r.SelfRotationID, err)
+		}
+		n += int(changed)
+	}
+	if n > 0 {
+		log.InfoContext(ctx, "resealed previous connection client secrets under the current master key", "resealed", n, "key_version", current)
+	}
+	return n, nil
+}
+
 // logPendingUnreadable logs that a self-rotation's pending client secret
 // doesn't decrypt.
 func logPendingUnreadable(ctx context.Context, keys *secretbox.Keyring, log *slog.Logger, r dbq.ConnectionSelfRotation, openErr error) {

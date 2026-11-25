@@ -107,7 +107,7 @@ func (h *harness) entraConnection(tenantID uuid.UUID) (dbq.EntraTenant, azure.Cr
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	creds, err := entra.OpenCredentials(h.keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+	creds, err := entra.OpenCredentials(dbqOf(h), h.keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 	if err != nil {
 		h.t.Fatal(err)
 	}
