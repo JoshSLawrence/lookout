@@ -34,6 +34,14 @@ const writer = (over: Partial<KeyVaultConnection> = {}): KeyVaultConnection => (
   clientSecretUnreadable: null,
   selfRotation: selfRotation(),
   uses: noUses,
+  health: "healthy",
+  failingSince: null,
+  lastTest: {
+    ok: true,
+    problem: null,
+    message: "Lookout got a Key Vault token with it.",
+    testedAt: "2026-11-23T09:12:00Z",
+  },
   createdAt: "2026-11-20T09:00:00Z",
   ...over,
 });
@@ -254,6 +262,7 @@ describe("The Connections tab", () => {
         ok: false,
         problem: "secret_expired",
         message: "The client secret has expired.",
+        testedAt: "2026-11-23T10:00:00Z",
       }),
     );
     const first = await card();
@@ -268,6 +277,7 @@ describe("The Connections tab", () => {
         ok: false,
         problem: "secret_propagating",
         message: "Entra refused the client secret Lookout rotated to less than an hour ago.",
+        testedAt: "2026-11-23T10:00:00Z",
       }),
     );
     await userEvent.click(test);
@@ -280,6 +290,7 @@ describe("The Connections tab", () => {
         ok: true,
         problem: null,
         message: "The connection works: Lookout got a Key Vault token with it.",
+        testedAt: "2026-11-23T10:00:00Z",
       }),
     );
     await userEvent.click(test);
@@ -289,6 +300,122 @@ describe("The Connections tab", () => {
     // Editing it makes that out of date.
     await userEvent.click(within(first).getByRole("button", { name: "Edit Vault writer" }));
     expect(screen.queryByText(/^The connection works/)).not.toBeInTheDocument();
+  });
+
+  it("says how a connection is doing, and when Lookout checks it", async () => {
+    const failedTest = (problem: "invalid_secret" | "unreachable", message: string) => ({
+      ok: false,
+      problem,
+      message,
+      testedAt: "2026-11-23T10:30:00Z",
+    });
+    const refused = failedTest("invalid_secret", "Entra rejected the client secret.");
+    const cases: [Partial<KeyVaultConnection>, string, RegExp[]][] = [
+      [
+        {},
+        "Healthy",
+        [/Lookout got a Key Vault token with it\. Lookout checks this connection every 6 hours\./],
+      ],
+      [
+        {
+          health: "failing",
+          failingSince: "2026-11-22T10:00:00Z",
+          lastTest: refused,
+          uses: { ...noUses, vaults },
+        },
+        "Failing",
+        [
+          /^Failing since/,
+          /Lookout’s last check failed at .*\. Entra rejected the client secret\./,
+          /every hour while it’s failing\. Its 3 vaults fail with it and are listed once, under this connection, on the Overview and in the Organization digest\./,
+          /Lookout checks this connection every 6 hours, and every hour while it’s failing\./,
+        ],
+      ],
+      [
+        {
+          health: "failing",
+          failingSince: "2026-11-22T10:00:00Z",
+          lastTest: refused,
+          uses: { ...noUses, vaults: vaults.slice(0, 1) },
+        },
+        "Failing",
+        [/Its vault fails with it and is listed once/],
+      ],
+      [
+        { health: "failing", failingSince: "2026-11-22T10:00:00Z", lastTest: refused },
+        "Failing",
+        [/^Lookout checks again every hour while it’s failing\.$/],
+      ],
+      [
+        {
+          health: "retrying",
+          lastTest: failedTest("unreachable", "Lookout couldn't reach Entra."),
+        },
+        "Check failed, retrying",
+        [
+          /^A check failed at/,
+          /Lookout couldn't reach Entra\./,
+          /This may pass by itself: Lookout checks again in about 10 minutes before it counts the connection as failing\./,
+        ],
+      ],
+      [
+        { health: "not_tested", lastTest: null },
+        "Not checked yet",
+        [/^Not tested yet/, /or press Test connection/],
+      ],
+      [
+        {
+          health: "unknown",
+          lastTest: {
+            ok: true,
+            problem: null,
+            message: "It works.",
+            testedAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+          },
+        },
+        "Unknown",
+        [
+          /It passed, but that was 3 days ago: Lookout checks every 6 hours, so its worker may not be running\./,
+        ],
+      ],
+    ];
+    for (const [over, label, says] of cases) {
+      const { unmount } = open({ connections: [writer(over)] });
+      const c = await card();
+      expect(within(c).getByText(label, { exact: true })).toBeInTheDocument();
+      for (const text of says)
+        expect(c).toHaveTextContent(new RegExp(text.source.replace(/^\^|\$$/g, "")));
+      // It was so when the page loaded, so nothing is read out.
+      expect(within(c).queryByRole("alert")).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it("leaves an unreadable client secret's checks to what it says of that", async () => {
+    open({
+      connections: [
+        writer({
+          clientSecretUnreadable: {
+            since: "2026-11-22T09:00:00Z",
+            keyVersion: 1,
+            message: "Lookout can't decrypt this Key Vault connection's client secret.",
+          },
+          health: "failing",
+          failingSince: "2026-11-22T10:00:00Z",
+          lastTest: {
+            ok: false,
+            problem: "client_secret_unreadable",
+            message: "Lookout can't decrypt it.",
+            testedAt: "2026-11-22T10:00:00Z",
+          },
+        }),
+      ],
+    });
+    const c = await card();
+    expect(within(c).queryByText(/^Failing since/)).not.toBeInTheDocument();
+    expect(c).toHaveTextContent(
+      "Lookout can’t check this connection until its client secret is entered again.",
+    );
   });
 
   it("adds a connection, and keeps no client secret once it's closed", async () => {

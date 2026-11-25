@@ -65,6 +65,14 @@ const writer: KeyVaultConnection = {
   clientSecretUnreadable: null,
   selfRotation: selfRotation(),
   uses: noUses,
+  health: "healthy",
+  failingSince: null,
+  lastTest: {
+    ok: true,
+    problem: null,
+    message: "Lookout got a Key Vault token with it.",
+    testedAt: "2026-11-23T09:12:00Z",
+  },
   createdAt: "2026-11-20T09:00:00Z",
 };
 /** The connections there are to choose: these Entra tenants', and Key Vault connections. */
@@ -114,6 +122,8 @@ const vault = (overrides: Partial<RegisteredVault> = {}): RegisteredVault => ({
   bindingCount: 41,
   failingBindingCount: 0,
   unregisteredBindingCount: 0,
+  health: "healthy",
+  failingSince: null,
   lastTest: {
     ok: true,
     problem: null,
@@ -197,6 +207,47 @@ function bodies() {
 }
 
 describe("Key Vaults", () => {
+  it("lists how each Registered vault is doing, and counts those failing", async () => {
+    asAdmin();
+    const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    const tested = (ok: boolean, minutes: number) => ({
+      ok,
+      problem: ok ? null : ("unreachable" as const),
+      message: "What it found.",
+      testedAt: ago(minutes),
+    });
+    server.use(
+      handlers.registeredVaults([
+        vault({ lastTest: tested(true, 121) }),
+        vault({
+          id: id(2),
+          name: "B",
+          health: "failing",
+          failingSince: "2026-11-24T21:40:00Z",
+          lastTest: tested(false, 5),
+        }),
+        vault({ id: id(3), name: "C", health: "retrying", lastTest: tested(false, 4) }),
+        vault({ id: id(4), name: "D", health: "unknown", lastTest: tested(true, 3 * 24 * 60 + 1) }),
+        vault({ id: id(5), name: "E", health: "not_tested", lastTest: null }),
+      ]),
+    );
+    renderApp("/o/contoso/key-vaults");
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "5 Registered vaults · 205 Rotation bindings · 1 failing",
+    );
+    const rows = within(screen.getByRole("table", { name: "Registered vaults" }))
+      .getAllByRole("row")
+      .slice(1);
+    const health = rows.map((r) => within(r).getAllByRole("cell")[3]?.textContent);
+    expect(health[0]).toBe("HealthyChecked 2 h ago");
+    expect(health[1]).toMatch(/^FailingSince .*2026/);
+    expect(health.slice(2)).toEqual([
+      "Check failed, retryingChecked 4 min ago",
+      "UnknownLast checked 3 days ago",
+      "Not checked yet",
+    ]);
+  });
+
   it("lists the Registered vaults, with their connection, Teams and bindings", async () => {
     asAdmin();
     server.use(
@@ -455,7 +506,7 @@ describe("A Registered vault", () => {
     expect(
       await screen.findByRole("heading", { level: 1, name: "Payments production" }),
     ).toBeInTheDocument();
-    expect(screen.getByText("Reachable")).toBeInTheDocument();
+    expect(screen.getByText("Healthy")).toBeInTheDocument();
     const main = within(screen.getByRole("main"));
     expect(main.getByText("https://kv-contoso-pay.vault.azure.net/")).toBeInTheDocument();
     expect(main.getByText(workforce.connection.clientId)).toBeInTheDocument();
@@ -566,31 +617,88 @@ describe("A Registered vault", () => {
     expect(await screen.findByText(/The test passed/)).toBeInTheDocument();
   });
 
-  it("says a vault was never tested, or that its last test failed", async () => {
+  it.each<[string, Partial<RegisteredVault>, string, string[]]>([
+    [
+      "healthy",
+      {},
+      "Healthy",
+      [
+        "Only a rotation proves it may write. Lookout checks this vault every 6 hours. A rotation last wrote here",
+      ],
+    ],
+    [
+      "failing",
+      {
+        health: "failing",
+        failingSince: "2026-11-22T21:40:00Z",
+        lastTest: {
+          ok: false,
+          problem: "firewall",
+          message: "The vault firewall blocks Lookout.",
+          testedAt: "2026-11-23T10:00:00Z",
+        },
+      },
+      "Failing",
+      [
+        "Failing since",
+        "Lookout’s last check failed at",
+        "The vault firewall blocks Lookout.",
+        "Lookout checks again every hour while it’s failing. Rotations into this vault fail until it passes.",
+        "Lookout checks this vault every 6 hours, and every hour while it’s failing.",
+      ],
+    ],
+    [
+      "retrying",
+      {
+        health: "retrying",
+        lastTest: {
+          ok: false,
+          problem: "unreachable",
+          message: "Lookout can't reach this vault.",
+          testedAt: "2026-11-23T10:00:00Z",
+        },
+      },
+      "Check failed, retrying",
+      [
+        "A check failed at",
+        "Lookout can't reach this vault.",
+        "This may pass by itself: Lookout checks again in about 10 minutes before it counts the vault as failing.",
+      ],
+    ],
+    [
+      "unknown",
+      {
+        health: "unknown",
+        lastTest: {
+          ok: true,
+          problem: null,
+          message: "Lookout reached the vault.",
+          testedAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+        },
+        lastWrittenAt: null,
+      },
+      "Unknown",
+      [
+        "It passed, but that was 3 days ago: Lookout checks every 6 hours, so its worker may not be running. No rotation has written here yet.",
+      ],
+    ],
+    [
+      "never tested",
+      { health: "not_tested", lastTest: null },
+      "Not checked yet",
+      ["Not tested yet", "Lookout checks within 10 minutes, or press Test vault."],
+    ],
+  ])("says how a vault is doing: %s", async (_, over, label, says) => {
     asAdmin();
-    server.use(handlers.registeredVault(detail({ vault: vault({ lastTest: null }) })));
-    const { unmount } = renderApp(path);
-    expect(await screen.findByText("Not tested")).toBeInTheDocument();
-    unmount();
-    server.use(
-      handlers.registeredVault(
-        detail({
-          vault: vault({
-            lastTest: {
-              ok: false,
-              problem: "firewall",
-              message: "The vault firewall blocks Lookout.",
-              testedAt: "2026-11-23T10:00:00Z",
-            },
-          }),
-        }),
-      ),
-    );
+    server.use(handlers.registeredVault(detail({ vault: vault(over) })));
     renderApp(path);
-    expect(await screen.findByText("Test failed")).toBeInTheDocument();
-    expect(
-      screen.getByText("The last test failed. The vault firewall blocks Lookout."),
-    ).toBeInTheDocument();
+    // Beside the name, rather than a Rotation binding's state.
+    const name = await screen.findByRole("heading", { level: 1, name: "Payments production" });
+    expect(name.parentElement).toHaveTextContent(label);
+    const main = screen.getByRole("main");
+    for (const text of says) expect(main).toHaveTextContent(text);
+    // It was so when the page loaded, so nothing is read out.
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("edits only what changed, and warns before changing the connection", async () => {
