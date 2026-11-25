@@ -19,7 +19,7 @@ import (
 // FallbackFor is how long after a self-rotation switches a connection to a new
 // client secret the previous one may be used instead, if Entra refuses the new
 // one (ADR-0014). Entra has been seen to refuse a new one, at random, for a
-// little over 9 minutes.
+// little over 9 minutes after the switch.
 const FallbackFor = time.Hour
 
 // FallbackTokenFor is the longest a token got with the previous client secret

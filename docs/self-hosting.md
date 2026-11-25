@@ -1252,6 +1252,10 @@ set `LOOKOUT_ROTATION_PROPAGATION_WAIT` for `api` and `worker` first to choose
 another time. The new `api` and `worker` queue rotations on the `rotations`
 queue, which an old `worker` doesn't run: they run once the new `worker` does.
 
+A deployment built from `main` that already runs with the default wait has it
+rise from 10 to 12 minutes: set `LOOKOUT_ROTATION_PROPAGATION_WAIT=10m` for
+`api` and `worker` to keep the old one.
+
 If you go back to an older release, restore the backup, as
 [above](#upgrading): that takes the jobs with it. If you run an older release
 against the upgraded database instead, which isn't supported, it never runs the

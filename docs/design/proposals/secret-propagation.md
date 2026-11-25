@@ -81,9 +81,9 @@ A **forced rotation still waits by default**. Forcing doesn't revoke the old cli
 
 ### Why 12 minutes
 
-The longest refusal measured so far came **9 m 1 s** after the switch, in a connection's self-rotation run live for #248 (§2). Twelve minutes is that plus a margin of about 33%.
+The longest refusal measured so far came **9 m 1 s** after the switch, in a connection's self-rotation run live for #248 (§2). Twelve minutes is that plus a margin of at most about a third. The wait runs from creation, and the switch comes up to two minutes (`VerifyFor`) after it, so counted from creation the margin is less: down to about 9% if the switch took its full two minutes.
 
-The default was first 10 minutes. Three of three rotation-case samples in §2 saw their last refusal between 8 m 16 s and 8 m 21 s (the issue's earlier 3 m 13 s was a shorter poll of the same window), and ten minutes was that bound plus a 20% margin. Against 9 m 1 s it left only about 11%, so it was raised on 25 Nov 2026.
+The default was first 10 minutes. Three of three rotation-case samples in §2 saw their last refusal between 8 m 16 s and 8 m 21 s (the issue's earlier 3 m 13 s was a shorter poll of the same window), and ten minutes was that bound plus a 20% margin. Against 9 m 1 s it left at most about 11%, and less counted from creation, so it was raised on 25 Nov 2026.
 
 Longer waits buy little and cost worker time; shorter ones trade away the margin. Configurable because a deployment can observe its own tenant and because the default may need to move if Microsoft's behaviour changes.
 

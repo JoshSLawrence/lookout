@@ -438,7 +438,7 @@ This is for whoever owns the application whose client secret Lookout rotates.
 - **Lookout waits before it writes a new version.** Entra accepts a new client
   secret at some of its sign-in nodes minutes before others: on an app
   registration that's signing in, it has been seen to refuse one at random for
-  up to about 9 minutes. Lookout writes it about 12 minutes after it creates it
+  up to about 10 minutes. Lookout writes it about 12 minutes after it creates it
   (`LOOKOUT_ROTATION_PROPAGATION_WAIT`), so by the time your application reads
   it, Entra should accept it. Microsoft documents no bound, so treat the wait as
   a margin, not a promise.
