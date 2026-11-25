@@ -60,8 +60,14 @@ function runsComponents(argv: string[]) {
 
 export default defineConfig({
   testDir: "e2e",
+  // Tests in one file run side by side too, unless their project says not
+  // to: each makes the Organizations and addresses it uses.
+  fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 1 : 0,
+  // GitHub's runners have 2 cores, of which Playwright would use half.
+  // Elsewhere, half of the cores.
+  workers: process.env.CI ? 2 : undefined,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   // The baselines render in the same pinned container they're compared in,
   // so the comparison can be strict: Playwright's default per-pixel
@@ -72,6 +78,18 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   projects: [
+    // First, as its tests take longest one after another, and the rest can
+    // run beside them.
+    {
+      name: "visual",
+      testIgnore: "components.spec.ts",
+      grep: /@visual/,
+      // The key pages' tests share an Organization, whose Entra tenant, with
+      // its fixed ID, can only be registered once.
+      fullyParallel: false,
+      snapshotPathTemplate: visualSnapshots,
+      use: visual,
+    },
     {
       name: "chromium",
       testIgnore: ["components.spec.ts", "emails.spec.ts"],
@@ -101,13 +119,6 @@ export default defineConfig({
           },
         ]
       : []),
-    {
-      name: "visual",
-      testIgnore: "components.spec.ts",
-      grep: /@visual/,
-      snapshotPathTemplate: visualSnapshots,
-      use: visual,
-    },
     {
       name: "components-visual",
       testMatch: "components.spec.ts",

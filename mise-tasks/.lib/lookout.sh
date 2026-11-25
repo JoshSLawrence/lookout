@@ -146,6 +146,21 @@ wait_for_url() {
 # 'mise run test:e2e:update-snapshots'.
 LOOKOUT_PLAYWRIGHT_IMAGE="mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579"
 
+# pull_screenshot_browser -> start pulling LOOKOUT_PLAYWRIGHT_IMAGE in the
+# background, unless it's there already, so that start_screenshot_browser,
+# which waits for it, needn't. It's large; a task has other work to do while
+# it downloads. A failed pull isn't reported here: start_screenshot_browser's
+# `docker run` pulls again.
+pull_screenshot_browser() {
+  require_cmd docker "Install Docker Desktop or Docker Engine."
+  if docker image inspect "$LOOKOUT_PLAYWRIGHT_IMAGE" >/dev/null 2>&1; then
+    return 0
+  fi
+  log_info "Pulling $LOOKOUT_PLAYWRIGHT_IMAGE in the background"
+  (docker pull --quiet --platform linux/amd64 "$LOOKOUT_PLAYWRIGHT_IMAGE" >/dev/null 2>&1 || true) &
+  _SCREENSHOT_BROWSER_PULL=$!
+}
+
 # start_screenshot_browser -> run the browser server from
 # LOOKOUT_PLAYWRIGHT_IMAGE in a container, removed when the task exits, and
 # export LOOKOUT_E2E_BROWSER_WS, its WebSocket endpoint, for
@@ -167,6 +182,11 @@ start_screenshot_browser() {
     die "@playwright/test is $have, but LOOKOUT_PLAYWRIGHT_IMAGE in mise-tasks/.lib/lookout.sh is for $want. Pin the image for $have, by its tag and the index digest that 'docker buildx imagetools inspect mcr.microsoft.com/playwright:v$have-noble' shows, then run 'mise run test:e2e:update-snapshots'."
   fi
 
+  if [[ -n "${_SCREENSHOT_BROWSER_PULL:-}" ]]; then
+    wait "$_SCREENSHOT_BROWSER_PULL" || true
+    _SCREENSHOT_BROWSER_PULL=""
+  fi
+
   name="lookout-e2e-browser-$$-$RANDOM"
   log_step "Starting the screenshot browser in $LOOKOUT_PLAYWRIGHT_IMAGE"
   on_exit "docker rm --force $(printf '%q' "$name") >/dev/null 2>&1"
@@ -186,6 +206,31 @@ start_screenshot_browser() {
   endpoint="$(docker port "$name" 3000/tcp | head -n 1)"
   export LOOKOUT_E2E_BROWSER_WS="ws://127.0.0.1:${endpoint##*:}/"
   log_ok "The screenshot browser is listening on $LOOKOUT_E2E_BROWSER_WS"
+}
+
+# playwright_results DIR ARGS... -> have the Playwright run that follows write
+# its results to DIR, for e2e-shards.ts (web/scripts) to check: list.json,
+# every test that `playwright test ARGS...` lists, and run.json, those it ran.
+# Adds what makes it do so to the caller's array playwright_args. Run it from
+# web/.
+playwright_results() {
+  local dir="$1"
+  shift
+  mkdir -p "$dir"
+  dir="$(cd "$dir" && pwd)"
+  # Results of an earlier run must never pass for this one's.
+  rm -f "$dir/list.json" "$dir/run.json"
+  list_tests "$dir/list.json" "$@"
+  export PLAYWRIGHT_JSON_OUTPUT_FILE="$dir/run.json"
+  playwright_args+=(--add-reporter json)
+}
+
+# list_tests FILE ARGS... -> write the tests `playwright test ARGS...` would
+# run to FILE, as a JSON report. Run it from web/.
+list_tests() {
+  local file="$1"
+  shift
+  PLAYWRIGHT_JSON_OUTPUT_FILE="$file" pnpm exec playwright test --list --reporter json "$@"
 }
 
 # stack_up [--no-build] -> start the Compose stack and wait until the web
