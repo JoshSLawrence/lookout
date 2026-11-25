@@ -144,7 +144,7 @@ services:
 
   # Catches email in development: UI on http://localhost:8025, SMTP on 1025.
   mailpit:
-    image: axllent/mailpit:v1.33.1@sha256:aef2aacc11f075ec0fb6874275ee4a421e688e11a96ebb296134d1735c7761ce
+    image: axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
     ports:
       - "127.0.0.1:${LOOKOUT_MAILPIT_UI_PORT:-8025}:8025"
       - "127.0.0.1:${LOOKOUT_MAILPIT_SMTP_PORT:-1025}:1025"
