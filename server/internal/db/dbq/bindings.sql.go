@@ -2009,9 +2009,7 @@ func (q *Queries) RequestRotation(ctx context.Context, id uuid.UUID) (RotationBi
 
 const requestWriteNow = `-- name: RequestWriteNow :execrows
 UPDATE rotation_bindings SET rotation_write_now_at = now(), rotation_write_now_by = $1, updated_at = now()
-WHERE id = $2 AND (rotation_write_now_at IS NULL OR ($3::boolean AND (
-    rotation_write_now_at < rotation_started_at OR (rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL)
-)))
+WHERE id = $2 AND (rotation_write_now_at IS NULL OR ($3::boolean AND rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL))
 `
 
 type RequestWriteNowParams struct {
@@ -2022,9 +2020,8 @@ type RequestWriteNowParams struct {
 
 // Asks for the next value written to Key Vault to be written without the
 // propagation wait, unless someone already has. With forced, for a rotation
-// forced now, a request made for the rotation in progress, or for one that
-// was, is replaced if that rotation has begun to write since: it was for that
-// one.
+// forced now, a request is replaced once the rotation in progress, or the last
+// one, has begun to write: it was for that one.
 func (q *Queries) RequestWriteNow(ctx context.Context, arg RequestWriteNowParams) (int64, error) {
 	result, err := q.db.Exec(ctx, requestWriteNow, arg.AccountID, arg.ID, arg.Forced)
 	if err != nil {

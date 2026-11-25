@@ -84,13 +84,10 @@ RETURNING *;
 -- name: RequestWriteNow :execrows
 -- Asks for the next value written to Key Vault to be written without the
 -- propagation wait, unless someone already has. With forced, for a rotation
--- forced now, a request made for the rotation in progress, or for one that
--- was, is replaced if that rotation has begun to write since: it was for that
--- one.
+-- forced now, a request is replaced once the rotation in progress, or the last
+-- one, has begun to write: it was for that one.
 UPDATE rotation_bindings SET rotation_write_now_at = now(), rotation_write_now_by = @account_id, updated_at = now()
-WHERE id = @id AND (rotation_write_now_at IS NULL OR (@forced::boolean AND (
-    rotation_write_now_at < rotation_started_at OR (rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL)
-)));
+WHERE id = @id AND (rotation_write_now_at IS NULL OR (@forced::boolean AND rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL));
 
 -- name: ClearWriteNow :exec
 -- Withdraws a request to write without waiting that has no rotation left to
