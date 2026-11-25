@@ -1254,14 +1254,16 @@ If you go back to an older release, restore the backup, as
 against the upgraded database instead, which isn't supported, it never runs the
 jobs left on the `rotations` queue, and those stop it queueing other rotations
 of the same bindings. Move them to the queue it runs, with both `worker`s
-stopped, as a role that may write to `river_job`:
+stopped, as the app role:
 
 ```sql
 UPDATE river_job SET queue = 'default'
-WHERE queue = 'rotations' AND state IN ('available', 'pending', 'retryable', 'scheduled');
+WHERE queue = 'rotations' AND state IN ('available', 'pending', 'retryable', 'running', 'scheduled');
 ```
 
-The new release runs the jobs of both queues, so moving them back isn't needed.
+`running` takes in those a `worker` was killed in the middle of, which are
+rescued into the queue they were on, about an hour after they began. The new
+release runs the jobs of both queues, so moving them back isn't needed.
 
 ### Upgrading to separate database roles
 

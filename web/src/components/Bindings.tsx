@@ -979,7 +979,7 @@ function ForceRotationDialog({
       onDone(
         waits
           ? `Rotation queued. Lookout creates the client secret, waits about ${waitLabel(waitSeconds)} for Entra to accept it everywhere, then writes it to Key Vault.`
-          : "Rotation queued. Lookout creates the client secret and writes it to Key Vault at once.",
+          : "Rotation queued. Lookout creates the client secret and writes it to Key Vault immediately.",
       );
       await reload();
     },

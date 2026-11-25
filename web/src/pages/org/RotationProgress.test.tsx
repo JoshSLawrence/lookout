@@ -550,7 +550,7 @@ describe("forcing a rotation", () => {
     const card = await show(idle);
     expect(JSON.parse((await forceIt(card, true)) ?? "")).toEqual({ writeNow: true });
     expect(within(card).getByRole("status")).toHaveTextContent(
-      /^Rotation queued\. Lookout creates the client secret and writes it to Key Vault at once\.$/,
+      /^Rotation queued\. Lookout creates the client secret and writes it to Key Vault immediately\.$/,
     );
     now(done);
     await poll();
@@ -569,7 +569,7 @@ describe("forcing a rotation", () => {
     await userEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Force rotation" }),
     );
-    expect(await within(card).findByRole("status")).toHaveTextContent(/at once\.$/);
+    expect(await within(card).findByRole("status")).toHaveTextContent(/immediately\.$/);
   });
 
   it.each([
