@@ -13,6 +13,7 @@
 - [ ] Tests cover the change, and none were skipped or loosened to pass
 - [ ] Generated code is up to date (`mise run gen`) if `openapi.yaml` or a SQL query changed
 - [ ] UI changes use the design tokens and `web/src/components/ui/` components ([`docs/design/direction.md`](../docs/design/direction.md)), and new or changed components are on `/dev/components`
+- [ ] UI changes follow the page rules in [`direction.md`](../docs/design/direction.md), with any exception explained above
 - [ ] Docs are updated where the change affects them
 - [ ] No secrets, real organization names or tenant IDs
 

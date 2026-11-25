@@ -89,6 +89,33 @@ describe("Organization defaults", () => {
     expect(screen.queryByRole("link", { name: "Defaults" })).not.toBeInTheDocument();
   });
 
+  it("tells someone who isn't an Organization admin so, and asks the API for nothing", async () => {
+    const asked: string[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.entraTenants({ entraTenants: [] }),
+      ...["defaults", "time-zone", "orphan-handling", "defaults/overrides"].map((path) =>
+        http.get(`*/api/v1/orgs/fabrikam/${path}`, ({ request }) => {
+          asked.push(new URL(request.url).pathname);
+          return new HttpResponse(null, { status: 403 });
+        }),
+      ),
+    );
+    renderApp("/o/fabrikam/defaults");
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Organization defaults" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /^Only Organization admins can see and change Fabrikam’s defaults here\. Ask an Organization admin to change one\./,
+      ),
+    ).toBeInTheDocument();
+    expect(within(screen.getByRole("main")).queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save defaults" })).not.toBeInTheDocument();
+    expect(asked).toEqual([]);
+  });
+
   it("checks the rules as you type", async () => {
     useDefaults();
     renderApp("/o/contoso/defaults");

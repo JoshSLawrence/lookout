@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Outlet, useNavigate, useParams } from "@tanstack/react-router";
 import { Menu, RefreshCw, TriangleAlert } from "lucide-react";
 import { Dialog as RadixDialog } from "radix-ui";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { entraTenantsQuery, signOut } from "../api/queries";
 import { formatLag } from "../labels";
@@ -20,7 +20,12 @@ const drawerQuery = "(width < 860px)";
  * the breadcrumbs, the last sync and the Help menu. On a phone the sidebar is a drawer
  * that the top bar's menu button opens.
  */
-export function AppShell() {
+export function AppShell({
+  children = <Outlet />,
+}: {
+  /** The page, when it isn't a route's. */
+  children?: ReactNode;
+}) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -86,7 +91,7 @@ export function AppShell() {
               {signOutMutation.error.message}
             </p>
           )}
-          <Outlet />
+          {children}
         </div>
         <RadixDialog.Portal>
           <RadixDialog.Overlay

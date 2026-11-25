@@ -40,7 +40,7 @@ export function EmailLayout() {
       <AdminsOnly title="Email">
         <p>
           Only Organization admins can see how {org.data.name} sends notification email, and what it
-          sent. What Lookout emails you is on your{" "}
+          sent. Ask an Organization admin to change it. What Lookout emails you is on your{" "}
           <Link to="/o/$orgSlug/notifications" params={{ orgSlug }} className={linkStyles}>
             Notifications
           </Link>{" "}
