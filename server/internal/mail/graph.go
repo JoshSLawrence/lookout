@@ -112,10 +112,12 @@ const (
 )
 
 func (g *Graph) client() *http.Client {
-	if g.HTTPClient != nil {
-		return g.HTTPClient
+	c := g.HTTPClient
+	if c == nil {
+		c = &http.Client{Timeout: graphTimeout}
 	}
-	return &http.Client{Timeout: graphTimeout}
+	// A redirect would take the email, and, within the host, the token with it.
+	return azure.RefuseRedirects(c)
 }
 
 // Send implements Mailer. It retries only what Graph refused, which it didn't
@@ -172,6 +174,11 @@ func (g *Graph) sendMail(ctx context.Context, conn Connection, endpoint, body st
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 	res, err := g.client().Do(req)
 	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			// Of a redirect, it names where to.
+			err = ue.Err
+		}
 		return false, fmt.Errorf("call Graph sendMail: %w", err)
 	}
 	defer func() { _ = res.Body.Close() }()

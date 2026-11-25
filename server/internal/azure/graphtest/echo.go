@@ -5,9 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
+	"testing"
 )
 
 // EchoAnswer is how a token endpoint, or a proxy before it, answers a token
@@ -21,8 +24,24 @@ type EchoAnswer struct {
 var padding = strings.Repeat(" padding", 25_000)
 
 // EchoAnswers are such answers, in each part that Lookout, or the packages it
-// uses, might read or quote.
-func EchoAnswers() []EchoAnswer {
+// uses, might read or quote. Some redirect to another server, which fails the
+// test if it gets any request.
+func EchoAnswers(t testing.TB) []EchoAnswer {
+	t.Helper()
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		t.Errorf("a redirect was followed: %s %s, with %d bytes", r.Method, r.URL, len(body))
+	}))
+	t.Cleanup(elsewhere.Close)
+	redirect := func(status int, location string) func(http.ResponseWriter, string) {
+		return func(w http.ResponseWriter, form string) {
+			// What a host may hold of the client secret.
+			_, secret, _ := strings.Cut(form, "client_secret=")
+			secret, _, _ = strings.Cut(secret, "%")
+			w.Header()["Location"] = []string{strings.NewReplacer("FORM", form, "SECRET", secret).Replace(location)}
+			w.WriteHeader(status)
+		}
+	}
 	answer := func(status int, contentType, format string, encode func(string) string) func(http.ResponseWriter, string) {
 		return func(w http.ResponseWriter, form string) {
 			w.Header().Set("Content-Type", contentType)
@@ -55,14 +74,19 @@ func EchoAnswers() []EchoAnswer {
 		{"a 200 with mistyped JSON", answer(http.StatusOK, "application/json", `{"access_token":"t","expires_in":"FORM"}`, decoded)},
 		{"a 200 with no token", answer(http.StatusOK, "application/json", `{"echo":"FORM"}`, decoded)},
 		{"a 200 with an error", answer(http.StatusOK, "application/json", `{"error":"FORM"}`, decoded)},
-		{"a redirect nowhere", func(w http.ResponseWriter, form string) {
-			w.Header()["Location"] = []string{"http://[" + form}
-			w.WriteHeader(http.StatusFound)
-		}},
-		{"a redirect to a closed port", func(w http.ResponseWriter, form string) {
-			w.Header().Set("Location", "http://127.0.0.1:1/?"+form)
-			w.WriteHeader(http.StatusFound)
-		}},
+		{"a redirect nowhere", redirect(http.StatusFound, "http://[FORM")},
+		{"a redirect to a closed port", redirect(http.StatusFound, "http://127.0.0.1:1/?FORM")},
+		{"a redirect to its name", redirect(http.StatusFound, "http://SECRET.invalid/")},
+		{"a 307 to its name", redirect(http.StatusTemporaryRedirect, "http://SECRET.invalid/")},
+		{"a redirect to its zone", redirect(http.StatusFound, "http://[::1%25SECRET]:1/")},
+		{"a 307 to its zone", redirect(http.StatusTemporaryRedirect, "http://[::1%25SECRET]:1/")},
+		{"a redirect with it as the scheme", redirect(http.StatusFound, "SECRET://x/")},
+		{"a redirect with it as the user", redirect(http.StatusFound, "http://SECRET@127.0.0.1:1/")},
+		{"a 301 elsewhere", redirect(http.StatusMovedPermanently, elsewhere.URL+"/?FORM")},
+		{"a 302 elsewhere", redirect(http.StatusFound, elsewhere.URL+"/?FORM")},
+		{"a 303 elsewhere", redirect(http.StatusSeeOther, elsewhere.URL+"/?FORM")},
+		{"a 307 elsewhere", redirect(http.StatusTemporaryRedirect, elsewhere.URL+"/?FORM")},
+		{"a 308 elsewhere", redirect(http.StatusPermanentRedirect, elsewhere.URL+"/?FORM")},
 		{"an answer that isn't HTTP", hijacked("FORM\r\n\r\n")},
 		{"a malformed header", hijacked("HTTP/1.1 400 Bad Request\r\nFORM\r\n\r\n")},
 		{"a malformed status", hijacked("HTTP/1.1 FORM\r\n\r\n")},

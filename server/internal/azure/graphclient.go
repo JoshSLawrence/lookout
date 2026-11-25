@@ -2,18 +2,14 @@ package azure
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"math"
-	"net"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -21,9 +17,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"golang.org/x/oauth2"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
 )
 
 // The Microsoft Graph application, whose service principal holds the app
@@ -87,6 +83,9 @@ func NewGraphClient(opts GraphOptions) *GraphClient {
 	if opts.HTTPClient == nil {
 		opts.HTTPClient = &http.Client{Timeout: time.Minute}
 	}
+	// Graph never redirects these calls, and Go sends the token on to another
+	// port, scheme or subdomain of the host that does.
+	opts.HTTPClient = RefuseRedirects(opts.HTTPClient)
 	if opts.MaxRetries == 0 {
 		opts.MaxRetries = 5
 	}
@@ -155,17 +154,6 @@ func (t *graphTenant) token() TokenRequest {
 	return r
 }
 
-// aadsts finds the AADSTS error code in an Entra error description.
-var aadsts = regexp.MustCompile(`AADSTS(\d{1,10})\b`)
-
-// aadstsCode is the AADSTS error code of a token request Entra refused, or "".
-func aadstsCode(re *oauth2.RetrieveError) string {
-	if m := aadsts.FindStringSubmatch(re.ErrorDescription); m != nil {
-		return m[1]
-	}
-	return ""
-}
-
 // CheckToken implements TenantGraph. It always asks Entra for a new token,
 // within ctx: it never uses the cached one, nor one another call is already
 // asking for. The token it gets replaces the cached one, so the calls after it
@@ -198,8 +186,7 @@ var retryableTokenCodes = map[string]string{
 
 // tokenError turns a failed token request into a *ConnectionError that holds
 // nothing of the answer but codes Lookout knows, and the cause of one that never
-// came (requestCause): whatever answers, such as a proxy's error page, may echo
-// the request, client secret included, at any length.
+// came (package tokenerr).
 func tokenError(err error) *ConnectionError {
 	var ce *ConnectionError
 	switch {
@@ -214,62 +201,19 @@ func tokenError(err error) *ConnectionError {
 	return ce
 }
 
-// oauthErrors are the OAuth error codes Entra answers token requests with.
-var oauthErrors = []string{
-	"invalid_request", "invalid_client", "invalid_grant", "unauthorized_client", "unsupported_grant_type", "invalid_scope",
-	"invalid_resource", "access_denied", "consent_required", "interaction_required", "login_required", "temporarily_unavailable", "server_error",
-}
-
-// aadstsMeanings say what Entra means by the AADSTS codes people look up.
-var aadstsMeanings = map[string]string{
-	"7000215": "Invalid client secret provided.",
-	"7000222": "The client secret has expired.",
-	"700016":  "The client ID isn't an app registration of this tenant.",
-	"90002":   "The tenant isn't found.",
-}
-
-// tokenRefusal says what a token endpoint that refused a token request answered:
-// the OAuth error code and AADSTS code it gave, if Lookout knows them, what that
-// means, or else the status.
-type tokenRefusal struct {
-	status      int
-	oauth, code string
-}
-
-func (r tokenRefusal) Error() string {
-	out := fmt.Sprintf("token request: HTTP %d", r.status)
-	if r.oauth != "" {
-		out = "token request: " + r.oauth
-	}
-	if r.code == "" {
-		return out
-	}
-	out += ": AADSTS" + r.code
-	if m := aadstsMeanings[r.code]; m != "" {
-		out += ": " + m
-	}
-	return out
-}
-
 func classifyTokenError(err error) *ConnectionError {
-	var re *oauth2.RetrieveError
-	if !errors.As(err, &re) {
-		return &ConnectionError{Problem: ProblemUnreachable, Err: requestCause(err)}
+	err = tokenerr.Sanitize(err)
+	var refusal *tokenerr.Refusal
+	if !errors.As(err, &refusal) {
+		return &ConnectionError{Problem: ProblemUnreachable, Err: err}
 	}
-	detail := tokenRefusal{code: aadstsCode(re)}
-	if slices.Contains(oauthErrors, re.ErrorCode) {
-		detail.oauth = re.ErrorCode
-	}
-	if re.Response != nil {
-		detail.status = re.Response.StatusCode
-	}
-	ce := &ConnectionError{Problem: ProblemFailed, Err: detail, Status: detail.status}
-	if _, ok := retryableTokenCodes[detail.code]; ok || detail.oauth == "temporarily_unavailable" {
+	ce := &ConnectionError{Problem: ProblemFailed, Err: refusal, Status: refusal.Status}
+	if _, ok := retryableTokenCodes[refusal.AADSTS]; ok || refusal.OAuth == "temporarily_unavailable" {
 		// Entra says to try again later, often with a 400.
 		ce.Retryable = true
 		return ce
 	}
-	switch detail.code {
+	switch refusal.AADSTS {
 	case "7000215":
 		ce.Problem = ProblemInvalidSecret
 	case "7000222":
@@ -283,71 +227,12 @@ func classifyTokenError(err error) *ConnectionError {
 	default:
 		// A refusal Lookout doesn't know, such as Conditional Access blocking
 		// the connection: Status tells whether it may pass.
-		if detail.status >= 500 {
+		if refusal.Status >= 500 {
 			ce.Problem = ProblemUnreachable
 		}
 	}
 	return ce
 }
-
-// maxCauseLength bounds what requestCause says, in bytes.
-const maxCauseLength = 300
-
-// requestCause is why a token request got no usable answer, for the log and
-// errors.Is. Causes that are about the network, TLS, or giving up are kept. Any
-// other, such as a malformed answer's, may quote what was received, so it keeps
-// only its type.
-func requestCause(err error) error {
-	err = unwrapURLError(err)
-	var (
-		op       *net.OpError
-		dns      *net.DNSError
-		cert     *tls.CertificateVerificationError
-		authFail x509.UnknownAuthorityError
-		alert    tls.AlertError
-		timeout  interface{ Timeout() bool }
-	)
-	var cause error
-	switch {
-	case errors.Is(err, context.Canceled):
-		cause = context.Canceled
-	case errors.As(err, &dns):
-		cause = dns
-	case errors.As(err, &op):
-		cause = op
-	case errors.As(err, &cert):
-		cause = cert
-	case errors.As(err, &authFail):
-		cause = authFail
-	case errors.As(err, &alert):
-		cause = alert
-	case errors.Is(err, errNoRedirects):
-		cause = errNoRedirects
-	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &timeout) && timeout.Timeout():
-		cause = context.DeadlineExceeded
-	case errors.Is(err, io.ErrUnexpectedEOF):
-		cause = io.ErrUnexpectedEOF
-	case errors.Is(err, io.EOF):
-		cause = io.EOF
-	default:
-		return fmt.Errorf("token request: no usable answer (%T)", err)
-	}
-	text := cause.Error()
-	if len(text) > maxCauseLength {
-		text = text[:maxCauseLength] + "…"
-	}
-	return &boundedCause{text: "token request: " + text, err: cause}
-}
-
-// boundedCause is a cause with a bounded text.
-type boundedCause struct {
-	text string
-	err  error
-}
-
-func (c *boundedCause) Error() string { return c.text }
-
-func (c *boundedCause) Unwrap() error { return c.err }
 
 // unwrapURLError drops the URL from a *url.Error, which for token requests
 // names the tenant.

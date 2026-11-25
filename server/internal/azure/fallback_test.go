@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"reflect"
 	"strings"
@@ -247,6 +248,10 @@ func TestFallsBackToThePreviousClientSecret(t *testing.T) {
 		if log := r.logs.String(); !strings.Contains(log, "got a token with the previous one") || !strings.Contains(log, r.connection) || !strings.Contains(log, "conn-1") {
 			t.Errorf("the log doesn't say it fell back: %s", log)
 		}
+		// What Entra answered, without advice that's wrong here.
+		if log := r.logs.String(); !strings.Contains(log, "invalid_client: AADSTS7000215") || strings.Contains(log, "save it again") {
+			t.Errorf("the log's error: %s", log)
+		}
 		if holds(r.caches(), "", newValue, map[uintptr]bool{}) || holds(r.caches(), "", oldValue, map[uintptr]bool{}) {
 			t.Error("the cache holds a client secret, or a function that may")
 		}
@@ -374,6 +379,9 @@ func TestBothClientSecretsRefused(t *testing.T) {
 				}
 				if got := r.entra.take(); got != "new old" {
 					t.Errorf("asked with %q", got)
+				}
+				if log := r.logs.String(); !strings.Contains(log, "AADSTS7000215") || !strings.Contains(log, `"previous_error":"token request: invalid_client: AADSTS`+code) || strings.Contains(log, "save it") {
+					t.Errorf("the log's errors: %s", log)
 				}
 				if r.fellBack() != 0 || !strings.Contains(r.logs.String(), "no token with the previous one either") {
 					t.Errorf("counted %v fallbacks; log: %s", r.fellBack(), r.logs)
@@ -566,6 +574,10 @@ func TestRandomRefusalsNeverShow(t *testing.T) {
 func TestPropagatingAdvice(t *testing.T) {
 	e := &KeyVaultError{Problem: KeyVaultConnection, Connection: ProblemSecretPropagating}
 	const told = "Lookout rotated to less than an hour ago"
+	if got := ProblemSecretPropagating.Advice(); got != "Entra refused the client secret Lookout rotated to less than an hour ago. A new client secret can take a few minutes to be accepted everywhere; "+
+		"Lookout keeps trying, with the previous one as well. If this is still shown after an hour, test the connection." || ProblemSecretPropagating.KeyVaultAdvice() != got {
+		t.Errorf("advice = %q", got)
+	}
 	for who, advice := range map[string]string{
 		"admins, of an Entra connection":     e.AdviceForAdmin("Contoso", "client"),
 		"admins, of a Key Vault connection":  e.AdviceForAdminOfKeyVaultConnection("Writer", "tenant", "client"),
@@ -593,7 +605,7 @@ func TestPropagatingAdvice(t *testing.T) {
 // neither, in any form, and are short.
 func TestEchoedRequestsNeverLeak(t *testing.T) {
 	const current, previous = "canary.cur~a+b/c=d&e%f<g", "canary.prv~a+b/c=d&e%f<g"
-	for _, echo := range graphtest.EchoAnswers() {
+	for _, echo := range graphtest.EchoAnswers(t) {
 		// The previous one is asked with only once the current one is refused.
 		for _, which := range []string{current, previous} {
 			t.Run(echo.Name+", of "+which[:10], func(t *testing.T) {
@@ -706,5 +718,29 @@ func TestFallbackTokensUseEndsByTheWallClock(t *testing.T) {
 	}
 	if tok.UseBefore.IsZero() || strings.Contains(tok.UseBefore.String(), "m=") {
 		t.Errorf("UseBefore = %s", tok.UseBefore)
+	}
+}
+
+// Graph's answers never take a call, or its token, anywhere else: not to another
+// host, nor to another port of the same one, which Go would send the token to.
+func TestGraphRedirectsArentFollowed(t *testing.T) {
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("a redirect was followed: %s %s, with a token: %t", r.Method, r.URL, r.Header.Get("Authorization") != "")
+	}))
+	t.Cleanup(elsewhere.Close)
+	for _, status := range []int{301, 302, 303, 307, 308} {
+		s := graphtest.New(t, graphtest.ReadWriteAll)
+		s.OnGraph(func(w http.ResponseWriter, r *http.Request) bool {
+			http.Redirect(w, r, elsewhere.URL+"/canary", status)
+			return true
+		})
+		tg := NewGraphClient(GraphOptions{AuthorityURL: s.URL, GraphURL: s.URL + "/v1.0"}).Tenant(Credentials{TenantID: graphtest.TenantID, ClientID: graphtest.ClientID, ClientSecret: "x"})
+		_, err := tg.Application(t.Context(), graphtest.Other)
+		_, postErr := tg.AddPassword(t.Context(), graphtest.Other, "Lookout", time.Now().Add(time.Hour))
+		for _, err := range []error{err, postErr} {
+			if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("a redirect (HTTP %d)", status)) || strings.Contains(err.Error(), "canary") {
+				t.Errorf("%d: %v", status, err)
+			}
+		}
 	}
 }

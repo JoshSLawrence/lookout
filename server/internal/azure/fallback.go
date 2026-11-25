@@ -13,6 +13,7 @@ import (
 	"golang.org/x/oauth2/clientcredentials"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
 )
 
 // FallbackFor is how long after a self-rotation switches a connection to a new
@@ -79,7 +80,7 @@ type TokenRequest struct {
 	// https://login.microsoftonline.com, and TenantID and ClientID whose token
 	// it is, for Scope.
 	Authority, TenantID, ClientID, Scope string
-	// Client makes the requests.
+	// Client makes the requests. No redirect is followed, whatever it would do.
 	Client *http.Client
 	// Current is the connection's client secret.
 	Current logging.Secret
@@ -106,8 +107,19 @@ func (r TokenRequest) ask(ctx context.Context, secret logging.Secret) (*oauth2.T
 		Scopes:       []string{r.Scope},
 		AuthStyle:    oauth2.AuthStyleInParams,
 	}
-	tok, err := cc.Token(context.WithValue(ctx, oauth2.HTTPClient, r.Client))
+	tok, err := cc.Token(context.WithValue(ctx, oauth2.HTTPClient, RefuseRedirects(r.Client)))
 	return tok, tokenError(err)
+}
+
+// RefuseRedirects is a copy of c, or of the default client, that follows no
+// redirect (tokenerr.RefuseRedirect).
+func RefuseRedirects(c *http.Client) *http.Client {
+	out := http.Client{}
+	if c != nil {
+		out = *c
+	}
+	out.CheckRedirect = tokenerr.RefuseRedirect
+	return &out
 }
 
 // IssuedToken is a token Entra issued.

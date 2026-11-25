@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"sync"
@@ -231,7 +232,8 @@ func TestMailRefusalsThatDontFallBack(t *testing.T) {
 		t.Fatalf("no previous: %v", err)
 	}
 	r.err = errors.New("the database is down")
-	if err := r.send(t); err == nil || lmail.IsPermanent(err) {
+	if err := r.send(t); err == nil || lmail.IsPermanent(err) || err.Error() !=
+		"get a Graph token from Entra: token request: Entra refused the client secret, and looking for the previous one failed: the database is down" {
 		t.Fatalf("can't tell: %v", err)
 	}
 	if got := r.m.take(); got != "new new new" {
@@ -310,7 +312,7 @@ func TestMailConcurrentEmailsFallBackOnce(t *testing.T) {
 // which the Deliveries tab shows, hold neither, in any form, and are short.
 func TestMailEchoedRequestsNeverLeak(t *testing.T) {
 	const current, previous = "canary.cur~a+b/c=d&e%f<g", "canary.prv~a+b/c=d&e%f<g"
-	for _, echo := range graphtest.EchoAnswers() {
+	for _, echo := range graphtest.EchoAnswers(t) {
 		for _, which := range []string{current, previous} {
 			for _, test := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%s, of %s, test email %t", echo.Name, which[:10], test), func(t *testing.T) {
@@ -357,6 +359,34 @@ func TestMailEchoedRequestsNeverLeak(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// With no answer, the error says why, and the email is tried again.
+func TestMailTokenRequestWithNoAnswer(t *testing.T) {
+	g := &lmail.Graph{LoginBaseURL: "http://127.0.0.1:1"}
+	err := g.Send(t.Context(), conn, msg)
+	if err == nil || lmail.IsPermanent(err) || !strings.HasPrefix(err.Error(), "get a Graph token from Entra: token request: dial tcp 127.0.0.1:1:") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// A redirect takes neither the email nor the token anywhere.
+func TestMailRedirectsArentFollowed(t *testing.T) {
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("a redirect was followed: %s %s, with a token: %t", r.Method, r.URL, r.Header.Get("Authorization") != "")
+	}))
+	t.Cleanup(elsewhere.Close)
+	for _, status := range []int{301, 302, 303, 307, 308} {
+		s := graphtest.New(t)
+		s.OnGraph(func(w http.ResponseWriter, r *http.Request) bool {
+			http.Redirect(w, r, elsewhere.URL+"/canary", status)
+			return true
+		})
+		g := &lmail.Graph{LoginBaseURL: s.URL, GraphBaseURL: s.URL + "/v1.0"}
+		if err := g.Send(t.Context(), conn, msg); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("a redirect (HTTP %d)", status)) || strings.Contains(err.Error(), "canary") {
+			t.Errorf("%d: %v", status, err)
 		}
 	}
 }
