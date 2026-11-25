@@ -53,7 +53,7 @@ export function whyNotWait(
 /** What a binding's rotation is at, if one is in progress. */
 export type RotationPhase = "creating" | "waiting" | "hurried" | "writing";
 
-export function rotationPhase(b: RotationBinding): RotationPhase | null {
+export function rotationPhase(b: Pick<RotationBinding, "rotation">): RotationPhase | null {
   const r = b.rotation;
   if (!r) return null;
   if (r.createdAt === null) return "creating";
