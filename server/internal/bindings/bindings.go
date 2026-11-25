@@ -452,30 +452,119 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 			if cs.BindingID != r.ID {
 				continue
 			}
-			mcs := ManagedClientSecret{
-				KeyID: cs.KeyID, ClientSecretID: cs.ClientSecretID, DisplayName: cs.DisplayName, Hint: cs.Hint,
-				EndAt: cs.EndAt, AddedAt: cs.AddedAt, SupersededAt: cs.SupersededAt,
-				CleanupRequestedAt: cs.CleanupRequestedAt, CleanupError: cs.CleanupError,
-			}
+			mcs := managedClientSecret(cs)
 			if cs.Role == roleCurrent {
 				b.Current = &mcs
 			} else {
 				b.Superseded = append(b.Superseded, mcs)
 			}
 		}
-		e, err := rotationpolicy.Resolve(d.Defaults, overridesOf(r.LifetimeDays, r.RotationThresholdDays, r.HeadsUpOffsetDays, r.DeletionWarningOffsetDays), policy)
-		var v rotationpolicy.Violations
-		switch {
-		case errors.As(err, &v):
-			b.Invalid = v
-		case err != nil:
+		b.Effective, b.Invalid, err = resolveEffective(d.Defaults, overridesOf(r.LifetimeDays, r.RotationThresholdDays, r.HeadsUpOffsetDays, r.DeletionWarningOffsetDays), policy)
+		if err != nil {
 			return nil, err
-		default:
-			b.Effective = &e
 		}
 		out[i] = b
 	}
 	return out, nil
+}
+
+// Schedule is when a Rotation binding next rotates, and how its rotations
+// go, as a list of bindings across app registrations says it.
+type Schedule struct {
+	FailingSince        *time.Time
+	ConsecutiveFailures int
+	// RotationQueued is whether a rotation was asked for and hasn't
+	// succeeded yet.
+	RotationQueued bool
+	// Rotation is the rotation of it that's in progress, or nil.
+	Rotation *RotationInProgress
+	// Effective are the values it rotates with, or nil if they no longer
+	// resolve (Binding.Effective).
+	Effective *rotationpolicy.Effective
+	// Current is its current client secret.
+	Current *ManagedClientSecret
+}
+
+// Schedules returns the schedules of some of the Organization's Rotation
+// bindings, by binding, on any of its app registrations. Only Organization
+// admins may: it's what a Registered vault's page lists. A binding that's
+// gone, or another Organization's, is left out.
+func (s *Service) Schedules(ctx context.Context, m tenancy.Membership, ids []uuid.UUID) (map[uuid.UUID]Schedule, error) {
+	if !m.IsAdmin() {
+		return nil, tenancy.ErrForbidden
+	}
+	out := map[uuid.UUID]Schedule{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	err := s.inSnapshot(ctx, func(q *dbq.Queries) error {
+		rows, err := q.ListBindingSchedules(ctx, dbq.ListBindingSchedulesParams{OrganizationID: m.OrgID, Ids: ids})
+		if err != nil {
+			return fmt.Errorf("list the schedules of Rotation bindings: %w", err)
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		// Only the Organization's own.
+		own := make([]uuid.UUID, len(rows))
+		for i, r := range rows {
+			own[i] = r.ID
+		}
+		d, err := tenancy.LoadDefaults(ctx, q, m.OrgID)
+		if err != nil {
+			return err
+		}
+		secrets, err := q.ListBindingClientSecretsOf(ctx, own)
+		if err != nil {
+			return fmt.Errorf("list the client secrets of Rotation bindings: %w", err)
+		}
+		current := map[uuid.UUID]*ManagedClientSecret{}
+		for _, cs := range secrets {
+			if cs.Role == roleCurrent {
+				mcs := managedClientSecret(cs)
+				current[cs.BindingID] = &mcs
+			}
+		}
+		rotations, err := s.rotationsInProgress(ctx, q, own)
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			policy := tenantPolicy(r.EntraTenantName, r.PasswordLifetimeStatus, r.PasswordLifetimeDays)
+			effective, _, err := resolveEffective(d.Defaults, overridesOf(r.LifetimeDays, r.RotationThresholdDays, r.HeadsUpOffsetDays, r.DeletionWarningOffsetDays), policy)
+			if err != nil {
+				return err
+			}
+			out[r.ID] = Schedule{
+				FailingSince: r.FailingSince, ConsecutiveFailures: int(r.ConsecutiveFailures), RotationQueued: r.RotationRequestedAt != nil,
+				Rotation: rotations[r.ID], Effective: effective, Current: current[r.ID],
+			}
+		}
+		return nil
+	})
+	return out, err
+}
+
+// resolveEffective returns the values a binding's overrides resolve to, or
+// nil and why they don't.
+func resolveEffective(d rotationpolicy.Defaults, o rotationpolicy.Overrides, policy rotationpolicy.TenantPolicy) (*rotationpolicy.Effective, rotationpolicy.Violations, error) {
+	e, err := rotationpolicy.Resolve(d, o, policy)
+	var v rotationpolicy.Violations
+	switch {
+	case errors.As(err, &v):
+		return nil, v, nil
+	case err != nil:
+		return nil, nil, err
+	}
+	return &e, nil, nil
+}
+
+func managedClientSecret(cs dbq.ListBindingClientSecretsOfRow) ManagedClientSecret {
+	return ManagedClientSecret{
+		KeyID: cs.KeyID, ClientSecretID: cs.ClientSecretID, DisplayName: cs.DisplayName, Hint: cs.Hint,
+		EndAt: cs.EndAt, AddedAt: cs.AddedAt, SupersededAt: cs.SupersededAt,
+		CleanupRequestedAt: cs.CleanupRequestedAt, CleanupError: cs.CleanupError,
+	}
 }
 
 // rotationsInProgress are the rotations in progress of the bindings ids, by
@@ -692,7 +781,7 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 	}
 	s.log.InfoContext(ctx, "created a Rotation binding", "organization_id", m.OrgID, "app_registration_id", appRegistrationID,
 		"binding_id", created.ID, "adopted", n.AdoptCurrentValue)
-	return s.get(ctx, m, appRegistrationID, created.ID)
+	return s.Get(ctx, m, appRegistrationID, created.ID)
 }
 
 // Update changes a Rotation binding's settings. As for Create, the
@@ -816,7 +905,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 	if err != nil {
 		return Binding{}, err
 	}
-	return s.get(ctx, m, appRegistrationID, bindingID)
+	return s.Get(ctx, m, appRegistrationID, bindingID)
 }
 
 // sameID reports whether two IDs, such as of the Registered vaults two
@@ -885,7 +974,7 @@ func (s *Service) RequestRotation(ctx context.Context, m tenancy.Membership, app
 		return Binding{}, err
 	}
 	s.log.InfoContext(ctx, "forced a rotation", "organization_id", m.OrgID, "binding_id", bindingID, "write_now", now)
-	return s.get(ctx, m, appRegistrationID, bindingID)
+	return s.Get(ctx, m, appRegistrationID, bindingID)
 }
 
 // ErrNotWaiting means no rotation of the binding is waiting to write to Key
@@ -933,7 +1022,7 @@ func (s *Service) WriteNow(ctx context.Context, m tenancy.Membership, appRegistr
 		return Binding{}, err
 	}
 	s.log.InfoContext(ctx, "asked for a rotation to write to Key Vault without waiting", "organization_id", m.OrgID, "binding_id", bindingID)
-	return s.get(ctx, m, appRegistrationID, bindingID)
+	return s.Get(ctx, m, appRegistrationID, bindingID)
 }
 
 // requestWriteNow records a request to write b's next value without the
@@ -1066,8 +1155,10 @@ func isRotatableError(err error) bool {
 	return errors.As(err, &wm) || errors.Is(err, ErrDeletedInEntra)
 }
 
-// get reads one binding as people see it.
-func (s *Service) get(ctx context.Context, m tenancy.Membership, appRegistrationID, bindingID uuid.UUID) (Binding, error) {
+// Get returns one of an app registration's Rotation bindings, as ForApp
+// lists it, or tenancy.ErrNotFound if the Organization has no such app
+// registration, or ErrBindingNotFound. Any member may read it.
+func (s *Service) Get(ctx context.Context, m tenancy.Membership, appRegistrationID, bindingID uuid.UUID) (Binding, error) {
 	var out Binding
 	err := s.inSnapshot(ctx, func(q *dbq.Queries) error {
 		var err error

@@ -3262,15 +3262,29 @@ type RegisteredVault struct {
 type RegisteredVaultBinding struct {
 	AppRegistrationId   openapi_types.UUID `json:"appRegistrationId"`
 	AppRegistrationName string             `json:"appRegistrationName"`
+	ConsecutiveFailures int                `json:"consecutiveFailures"`
+
+	// CurrentClientSecret Its current client secret, the one most recently written to its Key Vault secret.
+	CurrentClientSecret *ManagedClientSecret `json:"currentClientSecret"`
+
+	// Effective The values it rotates with now. Null if they no longer resolve.
+	Effective *EffectiveValues `json:"effective"`
 
 	// EntraTenantId The app registration's Entra tenant.
 	EntraTenantId      openapi_types.UUID `json:"entraTenantId"`
 	EntraTenantName    string             `json:"entraTenantName"`
+	FailingSince       *time.Time         `json:"failingSince"`
 	Id                 openapi_types.UUID `json:"id"`
 	KeyVaultSecretName string             `json:"keyVaultSecretName"`
 
 	// Registered Whether it's on the Registered vault. If not, it writes to the same vault URI as an unregistered vault, and keeps the connection it has.
 	Registered bool `json:"registered"`
+
+	// Rotation The rotation of it that's in progress, scheduled or forced. Null if none is.
+	Rotation *RotationInProgress `json:"rotation"`
+
+	// RotationQueued Whether a rotation was asked for, on creation or forced, and hasn't succeeded yet.
+	RotationQueued bool `json:"rotationQueued"`
 
 	// State `active`: Lookout rotates it on schedule. `failing`: rotation has
 	// failed repeatedly, or failed with the current client secret close to
@@ -5233,6 +5247,9 @@ type ServerInterface interface {
 	// CreateRotationBinding Create a Rotation binding
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings)
 	CreateRotationBinding(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
+	// GetRotationBinding Get a Rotation binding
+	// (GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId})
+	GetRotationBinding(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId)
 	// UpdateRotationBinding Edit a Rotation binding
 	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId})
 	UpdateRotationBinding(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId)
@@ -6543,6 +6560,50 @@ func (siw *ServerInterfaceWrapper) CreateRotationBinding(w http.ResponseWriter, 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.CreateRotationBinding(w, r, orgSlug, appRegistrationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetRotationBinding operation middleware
+func (siw *ServerInterfaceWrapper) GetRotationBinding(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "bindingId" -------------
+	var bindingId BindingId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bindingId", r.PathValue("bindingId"), &bindingId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bindingId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetRotationBinding(w, r, orgSlug, appRegistrationId, bindingId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10919,6 +10980,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", wrapper.ReleaseAppRegistration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", wrapper.CreateClaimRequest)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", wrapper.CreateRotationBinding)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", wrapper.GetRotationBinding)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", wrapper.UpdateRotationBinding)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate", wrapper.ForceRotation)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now", wrapper.WriteRotationNow)
@@ -12104,6 +12166,72 @@ func (response CreateRotationBinding502JSONResponse) VisitCreateRotationBindingR
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(502)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRotationBindingRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	BindingId         BindingId         `json:"bindingId"`
+}
+
+type GetRotationBindingResponseObject interface {
+	VisitGetRotationBindingResponse(w http.ResponseWriter) error
+}
+
+type GetRotationBinding200JSONResponse RotationBinding
+
+func (response GetRotationBinding200JSONResponse) VisitGetRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRotationBinding400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response GetRotationBinding400JSONResponse) VisitGetRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRotationBinding401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response GetRotationBinding401JSONResponse) VisitGetRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetRotationBinding404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response GetRotationBinding404JSONResponse) VisitGetRotationBindingResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }
@@ -22516,6 +22644,9 @@ type StrictServerInterface interface {
 	// CreateRotationBinding Create a Rotation binding
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings)
 	CreateRotationBinding(ctx context.Context, request CreateRotationBindingRequestObject) (CreateRotationBindingResponseObject, error)
+	// GetRotationBinding Get a Rotation binding
+	// (GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId})
+	GetRotationBinding(ctx context.Context, request GetRotationBindingRequestObject) (GetRotationBindingResponseObject, error)
 	// UpdateRotationBinding Edit a Rotation binding
 	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId})
 	UpdateRotationBinding(ctx context.Context, request UpdateRotationBindingRequestObject) (UpdateRotationBindingResponseObject, error)
@@ -23333,6 +23464,34 @@ func (sh *strictHandler) CreateRotationBinding(w http.ResponseWriter, r *http.Re
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(CreateRotationBindingResponseObject); ok {
 		if err := validResponse.VisitCreateRotationBindingResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetRotationBinding operation middleware
+func (sh *strictHandler) GetRotationBinding(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId) {
+	var request GetRotationBindingRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+	request.BindingId = bindingId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetRotationBinding(ctx, request.(GetRotationBindingRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetRotationBinding")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetRotationBindingResponseObject); ok {
+		if err := validResponse.VisitGetRotationBindingResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

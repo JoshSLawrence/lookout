@@ -75,6 +75,9 @@ var OrgMemberRoutes = map[string]bool{
 	"GET " + OrgPrefix + "{orgSlug}/app-registrations":                     true,
 	"GET " + OrgPrefix + "{orgSlug}/app-registration-summary":              true,
 	"GET " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}": true,
+	// A Rotation binding is as its app registration lists it: package
+	// bindings leaves out what the Account may not see (Binding.SeesVault).
+	"GET " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}": true,
 	// Any member may refresh an app registration from Entra, rate-limited.
 	"POST " + OrgPrefix + "{orgSlug}/app-registrations/{appRegistrationId}/refresh": true,
 	// Team owners need the Organization defaults to create Rotation

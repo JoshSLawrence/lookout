@@ -2,8 +2,14 @@
 // is the authority: it alone knows the deployment's extra Key Vault DNS
 // suffixes, so the vault URI check here only catches what can't be right.
 
-import type { AppRegistration, EntraTenant } from "./api/client";
+import type {
+  AppRegistration,
+  EntraTenant,
+  ManagedClientSecret,
+  RotationBinding,
+} from "./api/client";
 import { isConnection } from "./labels";
+import type { TenantPolicy } from "./rotationPolicy";
 
 /**
  * Why Lookout can't rotate the app registration's client secrets now, or
@@ -92,4 +98,53 @@ export function recipientsProblem(addresses: string[]): string | undefined {
   if (bad !== undefined) return `“${bad}” isn’t an email address, such as someone@contoso.example.`;
   if (addresses.length > 20) return "Name at most 20 extra addresses.";
   return undefined;
+}
+
+/** The Entra tenant's passwordLifetime policy, as resolve takes it. */
+export function policyOf(tenant?: EntraTenant): TenantPolicy {
+  const p = tenant?.passwordLifetime;
+  return p?.status === "set" && p.days !== null
+    ? { entraTenant: tenant?.displayName, maxPasswordLifetimeDays: p.days }
+    : {};
+}
+
+/** How a managed client secret is named: its display name, or its key ID. */
+export function secretName(s: ManagedClientSecret): string {
+  return s.displayName ?? s.keyId;
+}
+
+/**
+ * Whether a binding's superseded client secret still works, until a time
+ * that's known: it's in Entra, on an app registration that is too, hasn't
+ * expired, and isn't about to be cleaned up.
+ */
+export function stillWorks(b: RotationBinding, s: ManagedClientSecret): boolean {
+  return (
+    b.state !== "paused" &&
+    s.clientSecretId !== null &&
+    !s.cleanupQueued &&
+    s.endAt !== null &&
+    new Date(s.endAt).getTime() > Date.now()
+  );
+}
+
+/**
+ * Whether a binding's current client secret is gone from Entra, which is what
+ * Broken means: Lookout has its key ID and when it would have expired, and
+ * nothing else of it. A binding that's paused since, as its app registration
+ * was deleted too, is Broken still, whatever its state says first.
+ */
+export function currentIsGone(b: RotationBinding): boolean {
+  return b.brokenAt !== null && b.currentClientSecret?.clientSecretId === null;
+}
+
+/**
+ * What to call a client secret where its name goes. Lookout may not have synced
+ * one it lacks yet, or it may have been deleted in Entra.
+ */
+export function secretTitle(s: ManagedClientSecret): string {
+  if (s.displayName !== null) return s.displayName;
+  return s.clientSecretId === null
+    ? "A client secret not in Lookout’s latest sync from Entra"
+    : "Unnamed client secret";
 }

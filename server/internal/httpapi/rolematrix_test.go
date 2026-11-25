@@ -300,6 +300,10 @@ var roleMatrix = []matrixRow{
 		build: createBindingOn(true), expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", variant: "a vault not shared with the Team",
 		build: createBindingOn(false), expect: inOrg(forbidden, forbidden, vaultNotAvailable, vaultNotAvailable)},
+	// Every member reads a binding, as they do the app registration that
+	// lists it; what they see of its vault, TestWhoSeesABindingsRegisteredVault
+	// covers.
+	{op: "GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", expect: anyMember},
 	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", variant: "a new Key Vault secret name", expect: teamOwners},
 	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", variant: "a vault shared with the Team",
 		build: moveBindingTo(true), expect: teamOwners},

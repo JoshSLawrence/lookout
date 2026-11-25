@@ -116,7 +116,7 @@ func (s *Service) ForceCleanup(ctx context.Context, m tenancy.Membership, appReg
 		return Binding{}, err
 	}
 	s.log.InfoContext(ctx, "forced a cleanup", "organization_id", m.OrgID, "binding_id", bindingID, "key_id", keyID)
-	return s.get(ctx, m, appRegistrationID, bindingID)
+	return s.Get(ctx, m, appRegistrationID, bindingID)
 }
 
 // Repair repairs a Broken binding by adopting another of the app
@@ -216,5 +216,5 @@ func (s *Service) Repair(ctx context.Context, m tenancy.Membership, appRegistrat
 		return Binding{}, err
 	}
 	s.log.InfoContext(ctx, "repaired a Broken binding", "organization_id", m.OrgID, "binding_id", bindingID)
-	return s.get(ctx, m, appRegistrationID, bindingID)
+	return s.Get(ctx, m, appRegistrationID, bindingID)
 }

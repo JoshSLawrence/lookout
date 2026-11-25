@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -714,6 +715,7 @@ func TestClientSecretValuesNeverLeak(t *testing.T) {
 	b := decode[api.RotationBinding](t, res)
 	waitFor("the first rotation", `SELECT count(*) FROM river_job WHERE kind = 'rotate_binding' AND state = 'completed'`)
 	keep(h.get(o.blake.Client, appPath(o.hr.Id)))
+	keep(h.get(o.blake.Client, bindingPath(o.hr.Id, b.Id)))
 
 	// A forced rotation whose Key Vault write fails: River records its
 	// error on the job, and retries it later.
@@ -723,6 +725,7 @@ func TestClientSecretValuesNeverLeak(t *testing.T) {
 		`SELECT count(*) FROM river_job WHERE kind = 'rotate_binding' AND jsonb_array_length(to_jsonb(errors)) > 0`)
 	stop()
 	keep(h.get(o.avery.Client, appPath(o.hr.Id)))
+	wantStatus(t, keep(h.get(o.avery.Client, bindingPath(o.hr.Id, b.Id))), http.StatusOK)
 	keep(h.get(o.avery.Client, "/api/v1/orgs/contoso/audit"))
 	keep(h.get(o.avery.Client, "/api/v1/orgs/contoso/app-registrations"))
 	h.deliverAll()
@@ -775,6 +778,57 @@ func TestClientSecretValuesNeverLeak(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestGetBinding covers reading one Rotation binding: every member of the
+// Organization reads it, with its Note, as its app registration lists it,
+// and only through that app registration.
+func TestGetBinding(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{Note: new("Read by the payroll job")})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	// Another on the same app registration's Team, so one is picked out.
+	res = o.createBinding(o.blake, o.build, "ci", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	other := decode[api.RotationBinding](t, res)
+	if err := o.rotateNow(b.Id); err != nil {
+		t.Fatal(err)
+	}
+
+	read := func(who string, br *browser) {
+		t.Helper()
+		res := h.get(br.Client, appPath(o.hr.Id))
+		wantStatus(t, res, http.StatusOK)
+		listed := decode[api.AppRegistrationDetail](t, res).Bindings
+		res = h.get(br.Client, bindingPath(o.hr.Id, b.Id))
+		wantStatus(t, res, http.StatusOK)
+		got := decode[api.RotationBinding](t, res)
+		if len(listed) != 1 || !reflect.DeepEqual(got, listed[0]) {
+			t.Errorf("%s reads %+v, and it's listed as %+v", who, got, listed)
+		}
+		if got.Id != b.Id || got.Note.Body != "Read by the payroll job" || got.CurrentClientSecret == nil || len(got.SupersededClientSecrets) != 1 {
+			t.Errorf("%s reads %+v", who, got)
+		}
+	}
+	read("an Organization admin", o.avery)
+	read("a Team owner", o.blake)
+	read("a member on another Team", o.dana)
+	o.addDana()
+	read("a Team member", o.dana)
+
+	// Only through its own app registration, and only if there is one.
+	wantError(t, h.get(o.avery.Client, bindingPath(o.build.Id, b.Id)), http.StatusNotFound, "binding_not_found")
+	wantError(t, h.get(o.avery.Client, bindingPath(o.hr.Id, other.Id)), http.StatusNotFound, "binding_not_found")
+	wantError(t, h.get(o.avery.Client, bindingPath(o.hr.Id, uuid.New())), http.StatusNotFound, "binding_not_found")
+	wantError(t, h.get(o.avery.Client, bindingPath(uuid.New(), b.Id)), http.StatusNotFound, "not_found")
+	wantError(t, h.get(o.avery.Client, bindingsPath(o.hr.Id)+"/not-an-id"), http.StatusBadRequest, "bad_request")
+
+	// Releasing the app registration deletes it.
+	wantStatus(t, h.release(o.blake, o.hr.Id), http.StatusOK)
+	wantError(t, h.get(o.avery.Client, bindingPath(o.hr.Id, b.Id)), http.StatusNotFound, "binding_not_found")
 }
 
 // TestForcedRotation covers who may force a rotation.
