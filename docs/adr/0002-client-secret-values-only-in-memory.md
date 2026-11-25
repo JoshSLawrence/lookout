@@ -6,7 +6,7 @@ The one exception is the client secret that a rotation generates for an Entra co
 
 ## Amendment (2026-11-24): the propagation wait
 
-Entra accepts a new client secret at some of its sign-in nodes minutes before others. On an app registration that's signing in, it was measured to refuse one at random for about 8 minutes. So a rotation may hold the value in memory for up to the propagation wait (10 minutes by default, at most 30) between creating the client secret and writing it. It is still never written anywhere but the Key Vault secret, and never read back from there: the database knows only that a rotation is waiting, and until when.
+Entra accepts a new client secret at some of its sign-in nodes minutes before others. On an app registration that's signing in, it was measured to refuse one at random for up to about 9 minutes. So a rotation may hold the value in memory for up to the propagation wait (12 minutes by default, at most 30) between creating the client secret and writing it. It is still never written anywhere but the Key Vault secret, and never read back from there: the database knows only that a rotation is waiting, and until when. (The default was 10 minutes until 2026-11-25, when a connection's self-rotation, run live for #248, was still refused 9 min 1 s after it switched, which is somewhat longer from creation; 8 min 21 s after creation was the longest before.)
 
 A rotation interrupted during the wait removes the client secret it created, whose value went nowhere, and runs again. If the worker is killed instead, the value is lost and the client secret stays valid, tracked as pending: the next rotation that succeeds tracks it as superseded, as for any other interrupted rotation.
 

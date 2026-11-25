@@ -98,7 +98,7 @@ What Lookout does with the role:
   `urn:uuid:` URN, or as 32 hex digits. One Lookout didn't write is
   overwritten by the binding's first rotation, so Lookout asks you to
   confirm that first.
-- **Each rotation** waits about 10 minutes after it creates the client
+- **Each rotation** waits about 12 minutes after it creates the client
   secret, so that Entra accepts it everywhere before anything reads it
   ([below](#reading-the-key-vault-secret-from-your-application)), then writes a
   new version of the Key Vault secret: the client
@@ -438,7 +438,7 @@ This is for whoever owns the application whose client secret Lookout rotates.
 - **Lookout waits before it writes a new version.** Entra accepts a new client
   secret at some of its sign-in nodes minutes before others: on an app
   registration that's signing in, it has been seen to refuse one at random for
-  about 8 minutes. Lookout writes it about 10 minutes after it creates it
+  up to about 10 minutes. Lookout writes it about 12 minutes after it creates it
   (`LOOKOUT_ROTATION_PROPAGATION_WAIT`), so by the time your application reads
   it, Entra should accept it. Microsoft documents no bound, so treat the wait as
   a margin, not a promise.
