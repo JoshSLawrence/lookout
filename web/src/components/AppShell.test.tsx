@@ -84,6 +84,7 @@ const payrollApi: AppRegistrationDetail = {
     lastSyncedAt: "2026-11-15T12:00:00Z",
     refreshedAt: null,
     clientSecretCount: 0,
+    rotationBindings: { total: 0, needingAttention: 0, rotating: 0 },
     nextExpiryAt: null,
     clientSecrets: [],
     certificates: [],

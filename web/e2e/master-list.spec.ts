@@ -134,7 +134,9 @@ test("filter the master list, open an app registration, edit its Note and refres
 test.describe("at 1280px", () => {
   test.use({ viewport: { width: 1280, height: 900 } });
 
-  test("every master list row stays one line, claimed or not", async ({ page }) => {
+  test("every master list row stays one line, with a claimed one’s Rotation bindings under its name", async ({
+    page,
+  }) => {
     test.setTimeout(90_000);
     const org = unique("E2E Rows");
     const team = `Payments ${org.suffix.slice(-6)}`;
@@ -171,7 +173,11 @@ test.describe("at 1280px", () => {
 
     const rows = page.getByRole("table").locator("tbody > tr");
     await expect(rows).toHaveCount(9);
-    const heights = await rows.evaluateAll((trs) =>
+    // Only a claimed one says it has no Rotation bindings.
+    await expect(claimed).toContainText("No Rotation bindings");
+    const oneLine = rows.filter({ hasNotText: "No Rotation bindings" });
+    await expect(oneLine).toHaveCount(8);
+    const heights = await oneLine.evaluateAll((trs) =>
       trs.map((tr) => tr.getBoundingClientRect().height),
     );
     const heightOf = async (row: typeof claimed) => {
@@ -182,9 +188,9 @@ test.describe("at 1280px", () => {
     // One line of content, with 28px buttons or 22px pills: two lines of
     // text would be 60px or more.
     for (const h of heights) expect(h).toBeLessThanOrEqual(52);
-    expect(Math.abs((await heightOf(claimed)) - (await heightOf(unclaimed)))).toBeLessThanOrEqual(
-      8,
-    );
+    // The claimed one has that one more line, of 18px, and is no taller.
+    expect((await heightOf(claimed)) - (await heightOf(unclaimed))).toBeLessThanOrEqual(8 + 20);
+    expect(await heightOf(claimed)).toBeLessThanOrEqual(52 + 20);
     expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(8);
 
     // Beside the sidebar, every column fits: nothing scrolls sideways.

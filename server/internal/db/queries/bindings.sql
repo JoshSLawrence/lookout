@@ -11,6 +11,19 @@ SELECT * FROM rotation_bindings
 WHERE organization_id = @organization_id AND app_registration_id = @app_registration_id
 ORDER BY created_at, id;
 
+-- name: CountBindingsOf :many
+-- How many Rotation bindings each of an Organization's app registrations
+-- has, how many are in a state that needs attention, and how many are
+-- rotating now, as ListRotationsInProgress says it. One with none has no
+-- row.
+SELECT b.app_registration_id, count(*)::integer AS total,
+    (count(*) FILTER (WHERE b.state = ANY (@attention_states::text[])))::integer AS needing_attention,
+    (count(*) FILTER (WHERE b.rotation_attempt_name IS NOT NULL
+        AND b.rotation_started_at > now() - make_interval(secs => sqlc.arg(lease_secs)::integer)))::integer AS rotating
+FROM rotation_bindings b
+WHERE b.organization_id = @organization_id AND b.app_registration_id = ANY (@app_registration_ids::uuid[])
+GROUP BY b.app_registration_id;
+
 -- name: GetBinding :one
 SELECT * FROM rotation_bindings
 WHERE organization_id = @organization_id AND app_registration_id = @app_registration_id AND id = @id;

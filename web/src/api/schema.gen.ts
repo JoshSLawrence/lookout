@@ -1932,7 +1932,8 @@ export interface paths {
          * List the master list of app registrations
          * @description The master list: the app registrations in the Organization's Entra
          *     tenants, as Lookout last mirrored them, with their client secrets
-         *     (never their values) and certificates. Any member can list them.
+         *     (never their values) and certificates, and how many Rotation bindings
+         *     each has. Any member can list them.
          *     Lookout reads them from its own database, never from Entra.
          *
          *     It includes app registrations deleted in Entra, with
@@ -4790,9 +4791,27 @@ export interface components {
              * @description When its next client secret expires, leaving out superseded client secrets, which are expected to expire. Null if none is still to expire.
              */
             nextExpiryAt: string | null;
+            rotationBindings: components["schemas"]["AppRegistrationBindingCounts"];
             /** @description Its client secrets, soonest to expire first. */
             clientSecrets: components["schemas"]["ClientSecret"][];
             certificates: components["schemas"]["Certificate"][];
+        };
+        /** @description How many Rotation bindings an app registration has. */
+        AppRegistrationBindingCounts: {
+            /** @description Its Rotation bindings. */
+            total: number;
+            /**
+             * @description Of `total`, those Broken, failing or paused, as the summary's
+             *     `rotationBindings` and a Digest's Needs attention count them, and
+             *     the `bindingState=attention` filter keeps them.
+             */
+            needingAttention: number;
+            /**
+             * @description Of `total`, those with a rotation in progress now (`rotation` on
+             *     the binding), unlike the summary's `rotationBindings.rotating`,
+             *     which are those due to rotate.
+             */
+            rotating: number;
         };
         AppRegistrationPage: {
             appRegistrations: components["schemas"]["AppRegistration"][];

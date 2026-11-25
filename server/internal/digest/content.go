@@ -16,6 +16,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
 )
@@ -161,6 +162,7 @@ func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now
 	// can be listed, whatever the connections' problems are.
 	rows, err := q.ListDigestAttention(ctx, dbq.ListDigestAttentionParams{
 		OrganizationID: t.orgID, TeamID: t.teamID, Now: now, Until: t.nextAt, MaxRows: notify.MaxAttentionItems,
+		AttentionStates: entra.AttentionBindingStates(),
 	})
 	if err != nil {
 		return notify.DigestAttention{}, fmt.Errorf("list what needs attention: %w", err)

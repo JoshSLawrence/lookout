@@ -6,6 +6,8 @@ import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "re
 import type { AppRegistration, AppRegistrationFilters, EntraTenant } from "../../api/client";
 import { appRegistrationsQuery, entraTenantsQuery, orgQuery, teamQuery } from "../../api/queries";
 import {
+  BindingsAttention,
+  BindingsHint,
   Credentials,
   ExpiryPill,
   PopoverButton,
@@ -161,9 +163,11 @@ export function AppRegistrationsPage() {
  * Which columns the list has room for. Name with its pill, and the actions,
  * always show. The rest go, least important first, as the list narrows,
  * and the expanded row shows them instead; on a phone the next expiry goes
- * under the name.
+ * under the name. How many Rotation bindings need attention goes beside the
+ * name where there's room for both, and else under it.
  */
 interface Layout {
+  attention: boolean;
   tenant: boolean;
   team: boolean;
   count: boolean;
@@ -175,6 +179,7 @@ function layoutFor(width: number): Layout {
   // Unmeasured, such as before the first layout, assume room for all.
   const w = width === 0 ? Number.POSITIVE_INFINITY : width;
   return {
+    attention: w >= 1100,
     team: w >= 940,
     count: w >= 940,
     tenant: w >= 800,
@@ -971,7 +976,10 @@ function WriteAccess({ app, tenant }: { app: AppRegistration; tenant: EntraTenan
   );
 }
 
-/** One app registration, on one line, and its credentials when expanded. */
+/**
+ * One app registration, with how many Rotation bindings it has under its
+ * name, and its credentials when expanded.
+ */
 function Row({
   orgSlug,
   app,
@@ -986,6 +994,7 @@ function Row({
   const [open, setOpen] = useState(false);
   const detailId = useId();
   const phone = !layout.expiry;
+  const attention = <BindingsAttention app={app} />;
   // What the row has no column for, the expanded row shows. The Entra
   // tenant goes under the name instead, so the same name in two tenants
   // reads as two rows.
@@ -1011,10 +1020,10 @@ function Row({
         </Cell>
         {/* The name column takes the room the others leave. Short of it,
             the name shortens, with the whole of it on hover and in its
-            accessible name; its pill never does. Without a tenant column,
-            the tenant goes under the name; on a phone, with the next expiry
-            and the pill. */}
-        <Cell className={cx("max-w-0", phone ? "min-w-40" : "min-w-52")}>
+            accessible name; its pills never do. Under it go its Rotation
+            bindings. Without a tenant column, the tenant goes under the name
+            too; on a phone, with the next expiry and the pills. */}
+        <Cell className={cx("max-w-0", phone ? "min-w-44" : "min-w-52")}>
           <div className="flex items-center gap-1.5">
             <Link
               to="/o/$orgSlug/app-registrations/$appRegistrationId"
@@ -1025,14 +1034,20 @@ function Row({
               {app.displayName}
             </Link>
             {!phone && <RowPills app={app} />}
+            {layout.attention && attention}
           </div>
           {!layout.tenant && (
             <TenantName tenant={tenant} className="mt-0.5 block truncate text-xs text-fg-3" />
           )}
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 not-empty:mt-0.5">
+            <BindingsHint orgSlug={orgSlug} app={app} />
+            {!layout.attention && !phone && attention}
+          </div>
           {phone && (
             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
               <ExpiryPill endAt={app.nextExpiryAt} />
               <RowPills app={app} />
+              {attention}
             </div>
           )}
         </Cell>

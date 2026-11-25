@@ -454,6 +454,52 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       });
     });
 
+    test("the master list, with Rotation bindings", async ({ page }) => {
+      const counts: Record<string, { total: number; needingAttention: number; rotating: number }> =
+        {
+          "Contoso Payroll API": { total: 6, needingAttention: 3, rotating: 1 },
+          "Contoso HR Portal": { total: 1, needingAttention: 0, rotating: 0 },
+        };
+      await page.route(
+        (url) =>
+          url.pathname.startsWith("/api/v1/orgs/") && url.pathname.endsWith("/app-registrations"),
+        async (route) => {
+          const response = await route.fetch();
+          const body = (await response.json()) as {
+            appRegistrations: {
+              displayName: string;
+              teamId: string | null;
+              teamName: string | null;
+              managed: boolean;
+              rotationBindings: object;
+              selfRotation: SelfRotationState | null;
+            }[];
+          };
+          // The Team that claims Payroll API claims HR Portal and Data
+          // Export too, which has none.
+          const payroll = body.appRegistrations.find(
+            (a) => a.displayName === "Contoso Payroll API",
+          );
+          for (const app of body.appRegistrations) {
+            settle(app.selfRotation, sample.connectionSecret);
+            app.rotationBindings = counts[app.displayName] ?? app.rotationBindings;
+            if (/HR Portal|Data Export/.test(app.displayName)) {
+              app.teamId = payroll?.teamId ?? null;
+              app.teamName = payroll?.teamName ?? null;
+              app.managed = true;
+            }
+          }
+          await route.fulfill({ response, json: body });
+        },
+      );
+      await compare(page, "master-list-bindings", sample.masterList, async () => {
+        await expect(page.getByText("6 Rotation bindings · 1 rotating")).toBeVisible();
+        await expect(
+          page.getByRole("combobox", { name: "Entra tenant" }).getByRole("option"),
+        ).toHaveText(["Any Entra tenant", "Contoso"]);
+      });
+    });
+
     test("an app registration", async ({ page }) => {
       await compare(
         page,
