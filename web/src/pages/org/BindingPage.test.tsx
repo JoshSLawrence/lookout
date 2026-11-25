@@ -9,6 +9,7 @@ import type {
   RegisteredVault,
   RotationBinding,
 } from "../../api/client";
+import { rotationBindingQuery } from "../../api/queries";
 import { ROTATION_REFRESH_MS, formatTimeOfDay } from "../../rotation";
 import { builtinDefaults } from "../../rotationPolicy";
 import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
@@ -571,6 +572,38 @@ describe("a rotating binding's page", () => {
       await screen.findByRole("heading", { name: "Rotation binding not found" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 1, name })).toBeNull();
+    // It's gone for good, so there's nothing to reload.
+    now(waiting);
+    const before = loads;
+    await act(() => vi.advanceTimersByTimeAsync(10 * ROTATION_REFRESH_MS));
+    expect(loads).toBe(before);
+  });
+
+  it("starts afresh on another binding's page", async () => {
+    serve(healthy);
+    const { queryClient } = renderApp(path);
+    await screen.findByRole("heading", { level: 1, name });
+    server.use(handlers.forceRotation(queued));
+    await userEvent.click(force() as HTMLElement);
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "Force rotation" }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent("Rotation queued.");
+
+    // Another, loaded before, which last rotated at another time.
+    const other = {
+      ...done,
+      id: "b1b1b1b1-0000-4000-8000-000000000002",
+      keyVaultSecretName: "payroll-export-client-secret",
+    };
+    queryClient.setQueryData(rotationBindingQuery("contoso", app.id, other.id).queryKey, other);
+    now(other);
+    act(() => {
+      window.history.pushState(null, "", path.replace(healthy.id, other.id));
+    });
+    await screen.findByRole("heading", { level: 1, name: other.keyVaultSecretName });
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("main").querySelector("[aria-live=polite]")).toBeEmptyDOMElement();
   });
 });
 
@@ -594,8 +627,52 @@ describe("a binding's page, when it needs attention", () => {
     ...healthy,
     state: "broken",
     brokenAt: "2026-11-23T08:15:00Z",
-    currentClientSecret: { ...currentSecret, clientSecretId: null },
+    // Lookout's mirror no longer has it: that's what Broken means.
+    currentClientSecret: { ...currentSecret, clientSecretId: null, displayName: null, hint: null },
   };
+
+  it("says its current client secret is gone from Entra, not that it's yet to expire", async () => {
+    const main = await show(broken);
+    const row = rows()[0];
+    expect(row).toHaveTextContent(
+      `Its current client secretKey ID ${currentSecret.keyId}Gone from Entra—`,
+    );
+    expect(main).not.toHaveTextContent("hasn’t synced yet");
+    expect(row).not.toHaveTextContent(/Expires/);
+    expect(row?.querySelector("time")).toBeNull();
+    expect(within(row as HTMLElement).queryByText("Current")).toBeNull();
+  });
+
+  it("says a client secret that a rotation just created isn't synced yet", async () => {
+    await show({ ...broken, state: "active", brokenAt: null });
+    expect(rows()[0]).toHaveTextContent(/hasn’t synced yet.*CurrentExpires in 90 days/);
+  });
+
+  it("has one primary action at a time: Write now, while there's one", async () => {
+    await show({ ...broken, rotationQueued: true });
+    expect(repair()).toHaveAttribute("data-variant", "primary");
+    now({ ...broken, rotationQueued: true, rotation: waiting.rotation });
+    await poll();
+    await waitFor(() => {
+      expect(writeNow()).toHaveAttribute("data-variant", "primary");
+    });
+    expect(repair()).toHaveAttribute("data-variant", "secondary");
+    const primaries = () =>
+      within(screen.getByRole("main"))
+        .getAllByRole("button")
+        .filter((b) => b.dataset.variant === "primary");
+    expect(primaries()).toEqual([writeNow()]);
+
+    // One that lingers with focus, with nothing left to hurry, isn't.
+    writeNow()?.focus();
+    now({ ...broken, rotationQueued: true, rotation: asked.rotation });
+    await poll();
+    await waitFor(() => {
+      expect(repair()).toHaveAttribute("data-variant", "primary");
+    });
+    expect(writeNow()).toHaveFocus();
+    expect(primaries()).toEqual([repair()]);
+  });
 
   it("says it's broken, and repairs it by adopting another client secret", async () => {
     const sent: unknown[] = [];

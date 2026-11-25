@@ -600,7 +600,7 @@ describe("A Registered vault", () => {
     );
     expect(state("creating")).toHaveTextContent(/Creating the new client secret$/);
     expect(state("writing")).toHaveTextContent(/Writing to Key Vault now$/);
-    expect(state("queued")).toHaveTextContent(/^ActiveRotation queuedQueued$/);
+    expect(state("queued")).toHaveTextContent(/^ActiveRotation queued$/);
     expect(state("invalid")).toHaveTextContent(/Can’t rotate until its values are fixed$/);
     expect(state("retrying")).toHaveTextContent(/^FailingRotatingWrites to Key Vault at about/);
   });

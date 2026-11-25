@@ -37,9 +37,12 @@ export function BindingStatePills({
 
 /**
  * The one line of detail under a binding's state in a table: what its
- * rotation is at, why it needs attention, or when it next rotates.
+ * rotation is at, why it needs attention, or when it next rotates. Nothing if
+ * its Pills say it all.
  */
 export function BindingStateLine({ binding: b }: { binding: BindingState }) {
+  // The Rotation queued Pill says it already.
+  if (b.state === "active" && b.rotationQueued && !b.rotation) return null;
   const tone = !b.rotation && (b.state === "failing" || b.state === "broken");
   return (
     <span className={`mt-1 block text-xs ${tone ? "text-danger" : "text-fg-3"}`}>

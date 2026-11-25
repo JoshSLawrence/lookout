@@ -21,7 +21,7 @@ import {
   rotationBindingQuery,
   teamKeyVaultsQuery,
 } from "../../api/queries";
-import { policyOf, stillWorks, whyNotRotatable } from "../../bindings";
+import { currentIsGone, policyOf, stillWorks, whyNotRotatable } from "../../bindings";
 import { ExpiryPill } from "../../components/AppRegistrationParts";
 import { BindingStatePills } from "../../components/BindingState";
 import {
@@ -57,7 +57,7 @@ import {
   type Column,
 } from "../../components/ui";
 import { describeCleanup, nextRotation } from "../../labels";
-import { rotationRefetchMs } from "../../rotation";
+import { rotationPhase, rotationRefetchMs } from "../../rotation";
 import { useRotationNews } from "../../useRotationNews";
 import { useWidth } from "../../useWidth";
 import { useOrgSlug } from "./useOrgSlug";
@@ -79,7 +79,10 @@ export function BindingPage() {
   const binding = useQuery({
     ...rotationBindingQuery(orgSlug, appRegistrationId, bindingId),
     // Not while the tab is hidden: that's refetchInterval's default.
-    refetchInterval: ({ state }) => (state.data ? rotationRefetchMs([state.data]) : false),
+    // Nor once it's gone, such as with its app registration's release: what
+    // last loaded may be rotating still.
+    refetchInterval: ({ state }) =>
+      state.data && !isNotFound(state.error) ? rotationRefetchMs([state.data]) : false,
   });
   const detail = useQuery(appRegistrationQuery(orgSlug, appRegistrationId));
   const tenants = useQuery(entraTenantsQuery(orgSlug));
@@ -193,13 +196,20 @@ function BindingView({
         actions={
           canManage ? (
             <>
-              {b.state === "broken" && <RepairDialog {...action} onDone={setMessage} />}
+              {/* One primary at a time, first: Write now while it's there. */}
               <WriteNowDialog
                 {...action}
                 variant="primary"
                 forceButton={forceButton}
                 onDone={setRotationMessage}
               />
+              {b.state === "broken" && (
+                <RepairDialog
+                  {...action}
+                  variant={rotationPhase(b) === "waiting" ? "secondary" : "primary"}
+                  onDone={setMessage}
+                />
+              )}
               <ForceRotationDialog
                 {...action}
                 waitSeconds={detail.rotationPropagationWaitSeconds}
@@ -447,15 +457,16 @@ function ClientSecretsSection({
           <Table head={columns} label={`Client secrets of ${b.keyVaultSecretName}`}>
             {secrets.map((s) => {
               const superseded = s !== b.currentClientSecret;
+              const props = { secret: s, superseded, gone: !superseded && currentIsGone(b) };
               return (
                 <tr key={s.keyId}>
                   <Cell className="min-w-40 align-top">
-                    <SecretName binding={b} secret={s} superseded={superseded} />
+                    <SecretName binding={b} {...props} />
                     {compact && (
                       <div className="mt-2 flex flex-col items-start gap-1.5">
-                        <SecretRole secret={s} superseded={superseded} />
+                        <SecretRole {...props} />
                         <div>
-                          <SecretExpiry secret={s} superseded={superseded} />
+                          <SecretExpiry {...props} />
                         </div>
                       </div>
                     )}
@@ -463,10 +474,10 @@ function ClientSecretsSection({
                   {!compact && (
                     <>
                       <Cell className="align-top">
-                        <SecretRole secret={s} superseded={superseded} />
+                        <SecretRole {...props} />
                       </Cell>
                       <Cell className="align-top">
-                        <SecretExpiry secret={s} superseded={superseded} />
+                        <SecretExpiry {...props} />
                       </Cell>
                     </>
                   )}
@@ -497,18 +508,22 @@ function ClientSecretsSection({
 interface SecretProps {
   secret: ManagedClientSecret;
   superseded: boolean;
+  /** Whether it's gone from Entra, so it has no expiry to speak of. */
+  gone: boolean;
 }
 
 function SecretName({
   binding: b,
   secret: s,
   superseded,
+  gone,
 }: SecretProps & { binding: RotationBinding }) {
   return (
     <>
       <div className="flex flex-wrap items-baseline gap-x-2">
         <span className="font-medium [overflow-wrap:anywhere]">
-          {s.displayName ?? "A client secret Lookout hasn’t synced yet"}
+          {s.displayName ??
+            (gone ? "Its current client secret" : "A client secret Lookout hasn’t synced yet")}
         </span>
         {s.hint && <code className="text-fg-3">{s.hint}…</code>}
       </div>
@@ -531,12 +546,18 @@ function SecretName({
   );
 }
 
-function SecretRole({ secret: s, superseded }: SecretProps) {
+function SecretRole({ secret: s, superseded, gone }: SecretProps) {
   return (
     <div className="flex flex-wrap items-center gap-1.5">
-      <Pill tone={superseded ? "warning" : "success"} className="shrink-0">
-        {superseded ? "Superseded" : "Current"}
-      </Pill>
+      {gone ? (
+        <Pill tone="danger" className="shrink-0">
+          Gone from Entra
+        </Pill>
+      ) : (
+        <Pill tone={superseded ? "warning" : "success"} className="shrink-0">
+          {superseded ? "Superseded" : "Current"}
+        </Pill>
+      )}
       {s.cleanupQueued && (
         <Pill tone="info" dot className="shrink-0">
           Cleanup queued
@@ -547,7 +568,8 @@ function SecretRole({ secret: s, superseded }: SecretProps) {
 }
 
 /** When it expires, which for a superseded one is when it's cleaned up. */
-function SecretExpiry({ secret: s, superseded }: SecretProps) {
+function SecretExpiry({ secret: s, superseded, gone }: SecretProps) {
+  if (gone) return <span className="text-fg-3">—</span>;
   return (
     <>
       {superseded ? (

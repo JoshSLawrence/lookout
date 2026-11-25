@@ -928,6 +928,10 @@ describe("a Broken binding", () => {
     });
     expect(card).toHaveTextContent("Broken");
     expect(card).toHaveTextContent("its current client secret no longer exists in Entra");
+    // Nor does it say the client secret is yet to come, or expires.
+    const current = within(card).getByText("Current client secret", { selector: "dt" });
+    expect(current.nextElementSibling).toHaveTextContent(/^Gone from EntraKey ID \S+$/);
+    expect(card).not.toHaveTextContent("hasn’t synced yet");
     await userEvent.click(
       within(card).getByRole("button", { name: "Repair contoso-payroll-api-client-secret" }),
     );

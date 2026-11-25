@@ -29,6 +29,7 @@ import {
   writeRotationNow,
 } from "../api/queries";
 import {
+  currentIsGone,
   defaultKeyVaultSecretName,
   extraAddressCodes,
   keyVaultSecretNameProblem,
@@ -494,7 +495,7 @@ function BindingCard({
             {
               term: "Current client secret",
               detail: b.currentClientSecret ? (
-                <ClientSecretLine secret={b.currentClientSecret} />
+                <ClientSecretLine secret={b.currentClientSecret} gone={currentIsGone(b)} />
               ) : (
                 "None"
               ),
@@ -697,12 +698,15 @@ export function BindingProblems({ binding: b }: { binding: RotationBinding }) {
 function ClientSecretLine({
   secret: s,
   superseded = false,
+  gone = false,
   worksUntil = false,
   restart = false,
   actions,
 }: {
   secret: ManagedClientSecret;
   superseded?: boolean;
+  /** Whether it's gone from Entra. */
+  gone?: boolean;
   /** Whether to say until when it still works. */
   worksUntil?: boolean;
   /** Whether the vault holds its replacement, which apps get by restarting. */
@@ -713,7 +717,7 @@ function ClientSecretLine({
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
       <span className="min-w-0">
-        {s.displayName ?? "A client secret Lookout hasn’t synced yet"}
+        {gone ? "Gone from Entra" : (s.displayName ?? "A client secret Lookout hasn’t synced yet")}
       </span>
       {s.hint && <code className="text-fg-2">{s.hint}…</code>}
       {superseded ? (
@@ -721,9 +725,11 @@ function ClientSecretLine({
           {describeCleanup(s.endAt)}
         </Pill>
       ) : (
-        <span className="inline-flex shrink-0">
-          <ExpiryPill endAt={s.endAt} />
-        </span>
+        !gone && (
+          <span className="inline-flex shrink-0">
+            <ExpiryPill endAt={s.endAt} />
+          </span>
+        )
       )}
       {actions}
       {worksUntil && s.endAt && (
@@ -1007,7 +1013,7 @@ export function WriteNowDialog({
         waiting || open || focused ? (
           <Button
             size={size}
-            variant={variant}
+            variant={waiting ? variant : undefined}
             aria-label={`Write now to ${b.keyVaultSecretName}`}
             aria-disabled={waiting ? undefined : true}
             onFocus={() => {
@@ -1166,7 +1172,8 @@ export function RepairDialog({
   onOpen,
   onDone,
   size = "sm",
-}: ActionProps) {
+  variant = "primary",
+}: ActionProps & { variant?: ButtonVariant }) {
   const [open, setOpen] = useState(false);
   return (
     <Dialog
@@ -1177,7 +1184,7 @@ export function RepairDialog({
       }}
       trigger={
         <Button
-          variant="primary"
+          variant={variant}
           size={size}
           icon={Wrench}
           aria-label={`Repair ${b.keyVaultSecretName}`}

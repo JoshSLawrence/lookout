@@ -127,3 +127,13 @@ export function stillWorks(b: RotationBinding, s: ManagedClientSecret): boolean 
     new Date(s.endAt).getTime() > Date.now()
   );
 }
+
+/**
+ * Whether a binding's current client secret is gone from Entra, which is what
+ * Broken means: Lookout has its key ID and when it would have expired, and
+ * nothing else of it. Until a sync says so, one it lacks the rest of is one it
+ * hasn't synced yet.
+ */
+export function currentIsGone(b: RotationBinding): boolean {
+  return b.state === "broken" && b.currentClientSecret?.clientSecretId === null;
+}

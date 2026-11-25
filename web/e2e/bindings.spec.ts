@@ -271,6 +271,10 @@ test("a binding's page fits a phone and has no accessibility violations, whateve
   test.setTimeout(150_000);
   const { card } = await bindHrPortal(page, "E2E Binding states");
   const path = await openBindingPage(page, card);
+  const api = `/api/v1${path.replace(/^\/o\//, "/orgs/")}`;
+  const bound = (await (await page.request.get(api)).json()) as {
+    currentClientSecret: { keyId: string };
+  };
   const longName = `${kvName}-${"production-eu-west-".repeat(4)}batch`;
   const at = new Date().toISOString();
   const vaultId = randomUUID();
@@ -295,7 +299,17 @@ test("a binding's page fits a phone and has no accessibility violations, whateve
       failingSince: at,
       lastError: "Key Vault returned 403 Forbidden. Grant Key Vault Secrets Officer.",
     },
-    broken: { state: "broken", brokenAt: at, currentClientSecret: null },
+    // Its mirror has no such client secret, so the API knows only these of it.
+    broken: {
+      state: "broken",
+      brokenAt: at,
+      currentClientSecret: {
+        ...bound.currentClientSecret,
+        clientSecretId: null,
+        displayName: null,
+        hint: null,
+      },
+    },
     paused: { state: "paused", pausedAt: at },
     "on a failing vault": {
       registeredVault: { id: vaultId, name: "Payments production" },
@@ -304,13 +318,32 @@ test("a binding's page fits a phone and has no accessibility violations, whateve
   };
   let patch: object = {};
   await page.route(
-    (url) => url.pathname === `/api/v1${path.replace(/^\/o\//, "/orgs/")}`,
+    (url) => url.pathname === api,
     async (route) => {
       const response = await route.fetch();
       await route.fulfill({
         response,
         json: { ...((await response.json()) as object), ...patch },
       });
+    },
+  );
+  // Nor does its app registration list a Broken one's.
+  await page.route(
+    (url) => `${url.pathname}/bindings/` === api.replace(/[^/]+$/, ""),
+    async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as {
+        appRegistration: { clientSecrets: { keyId: string }[] };
+        bindings: object[];
+      };
+      const app = body.appRegistration;
+      if (patch === states.broken) {
+        app.clientSecrets = app.clientSecrets.filter(
+          (s) => s.keyId !== bound.currentClientSecret.keyId,
+        );
+      }
+      body.bindings = body.bindings.map((b) => ({ ...b, ...patch }));
+      await route.fulfill({ response, json: body });
     },
   );
   await page.route(
@@ -354,6 +387,15 @@ test("a binding's page fits a phone and has no accessibility violations, whateve
       await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
       if (state === "on a failing vault") {
         await expect(page.getByText("Vault failing", { exact: true })).toBeVisible();
+      }
+      if (state === "broken") {
+        const current = page
+          .getByRole("table", { name: `Client secrets of ${kvName}` })
+          .getByRole("row")
+          .nth(1);
+        await expect(current).toContainText("Gone from Entra");
+        await expect(current).not.toContainText("Expires");
+        await expect(page.getByRole("main")).not.toContainText("hasn’t synced yet");
       }
       for (const theme of themes) {
         await page.emulateMedia({ colorScheme: theme });
