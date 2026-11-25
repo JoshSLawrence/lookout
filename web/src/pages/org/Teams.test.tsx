@@ -508,6 +508,26 @@ describe("Teams", () => {
     });
   });
 
+  it("says who owns the Team and when it was created, naming at most three", async () => {
+    const owner = (displayName: string, i: number) => ({
+      id: `b0b0b0b0-0000-4000-8000-00000000000${String(i)}`,
+      displayName,
+    });
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team({
+        ...payments,
+        owners: ["Avery", "Blake", "Dana", "Emery", "Frances"].map(owner),
+      }),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const line = await screen.findByText(/^Team owners: Avery, Blake, Dana and 2 more · created/);
+    expect(line.querySelector("time")).toHaveAttribute("datetime", payments.createdAt);
+  });
+
   it("deletes the Team only once its name is typed", async () => {
     const deleted: unknown[] = [];
     server.use(
@@ -522,8 +542,7 @@ describe("Teams", () => {
       ...teamPageExtras(),
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const zone = await screen.findByRole("region", { name: "Delete this Team" });
-    await userEvent.click(within(zone).getByRole("button", { name: "Delete this Team…" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Delete Team…" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete Payments?" });
     const name = within(dialog).getByRole("textbox", { name: "Team name" });
     const confirm = within(dialog).getByRole("button", { name: "Delete Team" });
@@ -813,12 +832,15 @@ describe("Teams", () => {
       }),
     );
     renderApp(`/o/contoso/members/${blake.id}`);
-    const remove = await screen.findByRole("button", { name: "Remove from the Organization" });
+    const trigger = await screen.findByRole("button", { name: "Remove from Organization…" });
+    await userEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Remove Blake Member?" });
+    const remove = within(dialog).getByRole("button", { name: "Remove Blake Member" });
     expect(remove).toBeDisabled();
     await userEvent.type(screen.getByRole("combobox", { name: "Team owner of Payments" }), "av");
     await userEvent.click(await screen.findByRole("option", { name: "Avery Operator" }));
+    expect(removed).toEqual([]);
     await userEvent.click(remove);
-    await userEvent.click(screen.getByRole("button", { name: "Remove Blake Member" }));
     await waitFor(() => {
       expect(removed).toEqual([
         `?replacementOwner=${encodeURIComponent(`${payments.id}:${avery.id}`)}`,

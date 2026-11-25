@@ -34,10 +34,4 @@ describe("Card", () => {
     expect(within(card).getByRole("button", { name: "Edit" })).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: "Save" })).toBeInTheDocument();
   });
-
-  it("marks a danger zone with the danger border token and a red title", () => {
-    const { container } = render(<Card tone="danger" title="Delete this Team" />);
-    expect(container.firstElementChild).toHaveClass("border-danger-border");
-    expect(screen.getByRole("heading", { name: "Delete this Team" })).toHaveClass("text-danger");
-  });
 });

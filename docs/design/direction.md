@@ -38,7 +38,6 @@ All pairs below were checked with the WCAG 2.x formula; every text-on-background
 | `--ring` | `#ea580c` | `#fb923c` | focus ring (never used for text) |
 | `--danger` / `-fg` | `#b91c1c` / `#fff` | `#f87171` / `#1f0505` | danger text, solid danger button (6.5 / 6.4) |
 | `--danger-soft` / `-fg` | `#fdecec` / `#991b1b` | `#3b1414` / `#fca5a5` | critical pill, danger callout (7.3 / 8.5) |
-| `--danger-border` | `#d59c99` | `#754340` | border of a danger card, such as a danger zone: `--danger` 35% over `--border` (decorative; the heading carries the meaning) |
 | `--warning-soft` / `-fg` | `#fdf3dc` / `#8a4b06` | `#3a2a08` / `#fcd34d` | warning pill, callout (6.2 / 9.6) |
 | `--success-soft` / `-fg` | `#e6f6ea` / `#166534` | `#0f2e1a` / `#86efac` | Managed, Active, Sent (6.4 / 10.5) |
 | `--info-soft` / `-fg` | `#e8f0fe` / `#1e40af` | `#12233f` / `#93c5fd` | connections, informational (7.6 / 8.7) |

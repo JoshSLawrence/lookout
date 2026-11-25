@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { axeViolations } from "./axe";
+import { axeInEachTheme, axeViolations } from "./axe";
 import { createOrganization, inviteDana, orgTab, pickMember, signIn, unique } from "./helpers";
 
 /** The Team role cell of the Team member whose row matches who. */
@@ -247,4 +247,80 @@ test("request to join a Team from the Teams page, and join once a Team owner app
   // Avery sees her among the Team's members.
   await page.reload();
   await expect(teamRole(page, /Dana Invitee/)).toHaveText("Team member");
+});
+
+test("removing a member and deleting a Team are each the last action in the page header, and confirmed in a dialog", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const org = unique("E2E Remove");
+  const team = `Payments ${org.suffix.slice(-6)}`;
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await inviteDana(page, browser, org);
+  await orgTab(page, "Teams").click();
+  await page.getByRole("button", { name: "Create a Team" }).click();
+  await page.getByRole("textbox", { name: "Team name" }).fill(team);
+  await page.getByRole("button", { name: "Create Team" }).click();
+  await expect(page.getByRole("heading", { name: team })).toBeVisible();
+
+  // Dana is the Team's only Team owner.
+  await page.getByRole("button", { name: "Add a member" }).click();
+  await pickMember(page, "Organization member", "dana", "Dana Invitee");
+  await page.getByRole("combobox", { name: "Team role" }).selectOption("owner");
+  await page.getByRole("button", { name: "Add to Team" }).click();
+  await expect(teamRole(page, /Dana Invitee/)).toHaveText("Team owner");
+  await page.getByRole("button", { name: "Make Team member: Avery Operator" }).click();
+  await expect(teamRole(page, /Avery Operator/)).toHaveText("Team member");
+
+  await test.step("remove Dana, naming who takes over", async () => {
+    await orgTab(page, "Members").click();
+    await page.getByRole("link", { name: "Dana Invitee" }).click();
+    const actions = page.locator("main > header").getByRole("button");
+    await expect(actions.last()).toHaveText("Remove from Organization…");
+    await actions.last().focus();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Remove Dana Invitee?" });
+    const verb = dialog.getByRole("button", { name: "Remove Dana Invitee" });
+    await expect(dialog.getByRole("combobox", { name: `Team owner of ${team}` })).toBeFocused();
+    await expect(verb).toBeDisabled();
+    expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+    // The combobox takes the first Escape if its list is open.
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(actions.last()).toBeFocused();
+    expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
+
+    await page.keyboard.press("Enter");
+    await pickMember(dialog, `Team owner of ${team}`, "avery", "Avery Operator");
+    await verb.click();
+    await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/members$`));
+    await expect(page.getByRole("row", { name: /Dana Invitee/ })).toHaveCount(0);
+  });
+
+  await test.step("delete the Team", async () => {
+    await orgTab(page, "Teams").click();
+    await page.getByRole("link", { name: team }).click();
+    await expect(page.getByText("Team owner: Avery Operator · created")).toBeVisible();
+    // On every tab, and within a phone's width.
+    await page.getByRole("tab", { name: "Activity" }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    const remove = page.locator("main > header").getByRole("button").last();
+    await expect(remove).toHaveText("Delete Team…");
+    expect(await axeInEachTheme(page, { include: "main > header" })).toEqual([]);
+    await remove.focus();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: `Delete ${team}?` });
+    await expect(dialog.getByRole("textbox", { name: "Team name" })).toBeFocused();
+    expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(remove).toBeFocused();
+
+    await page.keyboard.press("Enter");
+    await page.keyboard.type(team);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/teams$`));
+    await expect(page.getByRole("link", { name: team })).toHaveCount(0);
+  });
 });
