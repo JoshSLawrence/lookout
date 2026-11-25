@@ -99,8 +99,8 @@ func (s *Service) CheckVault(ctx context.Context, id uuid.UUID, ifDue bool) erro
 	log := s.log.With("organization_id", org, "registered_vault_id", id)
 	outcome, err := s.checkAndRecord(ctx, id, read)
 	if errors.Is(err, errSuperseded) && vaulthealth.NoToken(outcome.Problem) {
-		// Its Key Vault connection may have been given a working client
-		// secret, and the vault's check, which that asks for, was this one.
+		// Its connection may have been given a working client secret, and
+		// the vault's check, which that asks for, was this one.
 		// So it's made again, as it would be.
 		read, err = s.q.GetRegisteredVaultHealth(ctx, dbq.GetRegisteredVaultHealthParams{OrganizationID: org, ID: id})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -154,7 +154,7 @@ func (s *Service) DueVaults(ctx context.Context) ([]uuid.UUID, error) {
 func (s *Service) due(ctx context.Context, id *uuid.UUID) ([]uuid.UUID, error) {
 	ids, err := s.q.ListRegisteredVaultsDueCheck(ctx, dbq.ListRegisteredVaultsDueCheckParams{
 		ID: id, Now: s.Now(), CheckEverySecs: vaulthealth.CheckEvery.Seconds(), RetrySecs: vaulthealth.RetryAfterFailure.Seconds(),
-		RecheckFailingSecs: vaulthealth.RecheckFailingEvery.Seconds(), MaxRows: vaulthealth.MaxPerRun,
+		RecheckFailingSecs: vaulthealth.RecheckFailingEvery.Seconds(), JustSavedSecs: vaulthealth.JustSavedFor.Seconds(), MaxRows: vaulthealth.MaxPerRun,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list Registered vaults due a check: %w", err)
@@ -196,14 +196,15 @@ func outcomeOf(err error) (o vaulthealth.Outcome, advice string, ok bool) {
 // record records what a check of a vault, as read before it was made, found
 // with conn, and returns when. It fails with ErrConnectionChanged if conn isn't
 // the vault's connection any more, or it has another client ID, and, for a
-// scheduled check, with errSuperseded if another was recorded since, or one of
-// the Key Vault connection it got no token with.
+// scheduled check, with errSuperseded if another was recorded since, or the
+// connection it got no token with has a new client secret, or, a Key Vault
+// connection, was checked since.
 //
-// A vault that has just come to get no token with a Key Vault connection has
-// that checked too, so that one dead connection is listed once, and not as each
-// of its vaults. Only when it has just: a connection that passes has its vaults
-// checked again (package kvconn), and one whose vaults refuse its token must not
-// go round and round.
+// A vault that has just come to get no token with a Key Vault connection's client
+// secret, or to be failing for that, has that checked too, so that one dead
+// connection is listed once, and not as each of its vaults. Only when it has
+// just: a connection that passes has its failing vaults checked again (package
+// kvconn), and one whose vaults refuse its token must not go round and round.
 func (s *Service) record(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid.UUID, read dbq.GetRegisteredVaultHealthRow,
 	conn vaultcreds.Connection, o vaulthealth.Outcome, scheduled bool,
 ) (time.Time, error) {
@@ -218,9 +219,11 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid
 		return time.Time{}, ErrConnectionChanged
 	}
 	overlapped := !sameTime(cur.LastTestedAt, read.LastTestedAt)
-	// Its Key Vault connection was checked meanwhile, as saving a client secret
-	// does, so what it got no token with may be gone.
-	renewed := vaulthealth.NoToken(o.Problem) && !sameTime(cur.ConnectionCheckedAt, read.ConnectionCheckedAt)
+	// Its connection was given a client secret meanwhile, or, for a Key Vault
+	// connection, checked, as a self-rotation's switch is, so what it got no
+	// token with may be gone.
+	renewed := vaulthealth.NoToken(o.Problem) &&
+		(!cur.ClientSecretSetAt.Equal(read.ClientSecretSetAt) || !sameTime(cur.ConnectionCheckedAt, read.ConnectionCheckedAt))
 	if scheduled && (overlapped || renewed) {
 		return time.Time{}, errSuperseded
 	}
@@ -229,14 +232,16 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid
 		return time.Time{}, fmt.Errorf("read the clock: %w", err)
 	}
 	prev := vaulthealth.OfRow(cur.LastTestedAt, cur.LastTestedClientID, cur.ClientID, cur.LastTestProblem, cur.FirstFailureAt, cur.FailingSince)
-	next := vaulthealth.Next(prev, o, at)
+	next := vaulthealth.Next(prev, o, cur.ClientSecretSetAt, at)
 	if err := q.RecordRegisteredVaultTest(ctx, dbq.RecordRegisteredVaultTestParams{
 		OrganizationID: cur.OrganizationID, ID: id, ClientID: conn.ClientID, TestedAt: at,
 		Problem: next.Problem, FirstFailureAt: next.FirstFailure, FailingSince: next.Since,
 	}); err != nil {
 		return time.Time{}, fmt.Errorf("store the test: %w", err)
 	}
-	if cur.KeyVaultConnectionID != nil && vaulthealth.NoToken(o.Problem) && (prev.Problem == nil || !vaulthealth.NoToken(*prev.Problem)) {
+	justNoToken := prev.Problem == nil || !vaulthealth.NoToken(*prev.Problem) || prev.TestedAt.Before(cur.ClientSecretSetAt)
+	justFailing := next.FailingSince() != nil && prev.FailingSince() == nil
+	if cur.KeyVaultConnectionID != nil && vaulthealth.NoToken(o.Problem) && (justNoToken || justFailing) {
 		if err := vaulthealth.QueueConnection(ctx, s.jobs, tx, *cur.KeyVaultConnectionID); err != nil {
 			return time.Time{}, err
 		}

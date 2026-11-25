@@ -51,11 +51,11 @@ func TestVaultHealthQueriesPerformance(t *testing.T) {
 		run    func() (int, error)
 	}{
 		{"the Registered vaults due a check", 50 * time.Millisecond, func() (int, error) {
-			ids, err := q.ListRegisteredVaultsDueCheck(ctx, dbq.ListRegisteredVaultsDueCheckParams{Now: now, CheckEverySecs: 6 * 3600, RetrySecs: 600, RecheckFailingSecs: 3600, MaxRows: 200})
+			ids, err := q.ListRegisteredVaultsDueCheck(ctx, dbq.ListRegisteredVaultsDueCheckParams{Now: now, CheckEverySecs: 6 * 3600, RetrySecs: 600, RecheckFailingSecs: 3600, JustSavedSecs: 720, MaxRows: 200})
 			return len(ids), err
 		}},
 		{"the Key Vault connections due a check", 20 * time.Millisecond, func() (int, error) {
-			ids, err := q.ListKeyVaultConnectionsDueCheck(ctx, dbq.ListKeyVaultConnectionsDueCheckParams{Now: now, CheckEverySecs: 6 * 3600, RetrySecs: 600, RecheckFailingSecs: 3600, MaxRows: 200})
+			ids, err := q.ListKeyVaultConnectionsDueCheck(ctx, dbq.ListKeyVaultConnectionsDueCheckParams{Now: now, CheckEverySecs: 6 * 3600, RetrySecs: 600, RecheckFailingSecs: 3600, JustSavedSecs: 720, MaxRows: 200})
 			return len(ids), err
 		}},
 		{"what's wrong with an Organization's connections and vaults", 50 * time.Millisecond, func() (int, error) {

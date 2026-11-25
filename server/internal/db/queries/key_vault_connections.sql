@@ -164,8 +164,10 @@ WHERE organization_id = @organization_id AND id = @id;
 
 -- name: ListKeyVaultConnectionsDueCheck :many
 -- The Key Vault connections, of every Organization, that are due a check at
--- now, or only the one with this id, as ListRegisteredVaultsDueCheck. One whose
--- client secret Lookout can't read isn't: there's nothing to check it with.
+-- now, or only the one with this id, as ListRegisteredVaultsDueCheck: saving a
+-- client secret checks it, so it's due again for that only if Entra refused it
+-- while it was new. One whose client secret Lookout can't read isn't: there's
+-- nothing to check it with.
 SELECT k.id
 FROM key_vault_connections k
 WHERE (sqlc.narg(id)::uuid IS NULL OR k.id = sqlc.narg(id)::uuid)
@@ -177,7 +179,10 @@ WHERE (sqlc.narg(id)::uuid IS NULL OR k.id = sqlc.narg(id)::uuid)
         ELSE sqlc.arg(recheck_failing_secs)::double precision END)
     OR (k.last_check_problem IS NOT NULL AND k.failing_since IS NULL
         AND k.first_failure_at <= sqlc.arg(now)::timestamptz - make_interval(secs => sqlc.arg(retry_secs)::double precision)
-        AND k.last_checked_at < k.first_failure_at + make_interval(secs => sqlc.arg(retry_secs)::double precision)))
+        AND k.last_checked_at < k.first_failure_at + make_interval(secs => sqlc.arg(retry_secs)::double precision))
+    OR (k.last_check_problem = 'invalid_secret'
+        AND k.last_checked_at < k.client_secret_set_at + make_interval(secs => sqlc.arg(just_saved_secs)::double precision)
+        AND k.client_secret_set_at <= sqlc.arg(now)::timestamptz - make_interval(secs => sqlc.arg(just_saved_secs)::double precision)))
 ORDER BY k.last_checked_at NULLS FIRST, k.id
 LIMIT sqlc.arg(max_rows);
 

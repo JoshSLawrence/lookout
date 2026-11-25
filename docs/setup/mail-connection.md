@@ -183,7 +183,7 @@ gets a new token and sends that email once more.
 | What the test email or the Deliveries tab says | What to check |
 | --- | --- |
 | `AADSTS7000215: Invalid client secret provided`, with "Lookout rotated to less than an hour ago" | Entra doesn't accept the client secret Lookout rotated to everywhere yet. A test email uses that one only; other emails go out with the previous one meanwhile, and are tried again. Wait 10 minutes. If it's still shown after an hour, enter a new client secret. |
-| `AADSTS7000215: Invalid client secret provided` otherwise | You copied the client secret's **Secret ID**, not its **Value**, or the secret has expired. Create a new client secret and enter its value. |
+| `AADSTS7000215: Invalid client secret provided` otherwise | You copied the client secret's **Secret ID**, not its **Value**, or the secret has expired. Create a new client secret and enter its value. If you just created it, wait about 10 minutes first: Entra can refuse a new one now and again until then. |
 | `AADSTS700016` or `AADSTS90002` | The client ID or tenant ID is wrong. Copy both from the app registration's overview page. |
 | `HTTP 403 (ErrorAccessDenied …)` | The app isn't allowed to send as the mailbox. Check step 3 with `Test-ServicePrincipalAuthorization` or `Test-ApplicationAccessPolicy`, and allow time for a new assignment or policy to apply. |
 | `HTTP 404 (ErrorInvalidUser …)` | No mailbox has the sender address. Check its spelling against the shared mailbox's primary SMTP address. |

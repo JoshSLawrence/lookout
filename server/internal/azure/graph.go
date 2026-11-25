@@ -302,7 +302,7 @@ const (
 func (p ConnectionProblem) Advice() string {
 	switch p {
 	case ProblemInvalidSecret:
-		return "Entra rejected the client secret. Check that you copied the client secret's value, not its ID, and that it belongs to this client ID, then save it again."
+		return "Entra rejected the client secret. Check that you copied the client secret's value, not its ID, and that it belongs to this client ID, then save it again. A new client secret can take a few minutes to be accepted everywhere: if you just created it, wait and try again."
 	case ProblemSecretPropagating:
 		return "Entra refused the client secret Lookout rotated to less than an hour ago. A new client secret can take a few minutes to be accepted everywhere; Lookout keeps trying, with the previous one as well. If this is still shown after an hour, test the connection."
 	case ProblemSecretExpired:

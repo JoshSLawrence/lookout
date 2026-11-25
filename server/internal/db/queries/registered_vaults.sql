@@ -188,12 +188,15 @@ DELETE FROM registered_vaults WHERE organization_id = @organization_id AND id = 
 
 -- name: GetRegisteredVaultHealth :one
 -- A Registered vault's last test, with its connection, and the client ID that
--- has now: what the test was of, unless they differ; and when its Key Vault
--- connection, if that's what it is, was last checked.
+-- has now: what the test was of, unless they differ; when its Key Vault
+-- connection, if that's what it is, was last checked; and when an Organization
+-- admin last saved its connection's client secret, which a self-rotation doesn't
+-- change.
 SELECT v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
     v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since,
-    k.last_checked_at AS connection_checked_at
+    k.last_checked_at AS connection_checked_at,
+    coalesce(k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS client_secret_set_at
 FROM registered_vaults v
 LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
 LEFT JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
@@ -209,7 +212,8 @@ SELECT organization_id FROM registered_vaults WHERE id = @id;
 SELECT v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
     v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since,
-    k.last_checked_at AS connection_checked_at
+    k.last_checked_at AS connection_checked_at,
+    coalesce(k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS client_secret_set_at
 FROM registered_vaults v
 LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
 LEFT JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
@@ -234,7 +238,10 @@ WHERE organization_id = @organization_id AND id = @id;
 -- or only the one with this id: those never tested with the client ID their
 -- connection has now, those whose last test is older than its outcome allows,
 -- and those not tested since the first failure was old enough for another to
--- count, however often they were before. Longest ago first.
+-- count, however often they were before. And those that last got no token, and
+-- weren't tested since an Organization admin saved their connection's client
+-- secret, or only while Entra might have refused it for being new, which is over
+-- (vaulthealth.JustSavedFor). Longest ago first.
 SELECT v.id
 FROM registered_vaults v
 LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
@@ -248,7 +255,11 @@ WHERE (sqlc.narg(id)::uuid IS NULL OR v.id = sqlc.narg(id)::uuid)
         ELSE sqlc.arg(recheck_failing_secs)::double precision END)
     OR (v.last_test_problem IS NOT NULL AND v.failing_since IS NULL
         AND v.first_failure_at <= sqlc.arg(now)::timestamptz - make_interval(secs => sqlc.arg(retry_secs)::double precision)
-        AND v.last_tested_at < v.first_failure_at + make_interval(secs => sqlc.arg(retry_secs)::double precision)))
+        AND v.last_tested_at < v.first_failure_at + make_interval(secs => sqlc.arg(retry_secs)::double precision))
+    OR (v.last_test_problem IN ('connection', 'client_secret_unreadable')
+        AND (v.last_tested_at < coalesce(k.client_secret_set_at, t.client_secret_set_at)
+          OR (v.last_tested_at < coalesce(k.client_secret_set_at, t.client_secret_set_at) + make_interval(secs => sqlc.arg(just_saved_secs)::double precision)
+            AND coalesce(k.client_secret_set_at, t.client_secret_set_at) <= sqlc.arg(now)::timestamptz - make_interval(secs => sqlc.arg(just_saved_secs)::double precision)))))
 ORDER BY v.last_tested_at NULLS FIRST, v.id
 LIMIT sqlc.arg(max_rows);
 
