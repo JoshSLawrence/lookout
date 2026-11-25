@@ -899,6 +899,29 @@ describe("Teams", () => {
     ]);
   });
 
+  it("previews nothing on Enter in the search, with another name half typed over who's picked", async () => {
+    const previews: string[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.searchMembers(everyone),
+      handlers.member({ member: orgMember(blake, "member"), teams: [] }),
+      http.get("*/api/v1/orgs/contoso/members/:accountId/ownership-transfer", ({ request }) => {
+        previews.push(request.url);
+        return new HttpResponse(null, { status: 409 });
+      }),
+    );
+    renderApp(`/o/contoso/members/${blake.id}`);
+    const search = await screen.findByRole("combobox", { name: "New Team owner" });
+    await userEvent.type(search, "av");
+    await userEvent.click(await screen.findByRole("option", { name: "Avery Operator" }));
+    await userEvent.clear(search);
+    await userEvent.type(search, "dan{Enter}");
+    // Long enough for a request it sent to have arrived.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(previews).toEqual([]);
+  });
+
   it("names a replacement for each Team when removing its last Team owner", async () => {
     const removed: string[] = [];
     server.use(
