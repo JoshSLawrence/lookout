@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Plus, Vault } from "lucide-react";
+import { KeyRound, Plus } from "lucide-react";
 import { useRef, useState } from "react";
 
 import type { RegisteredVault } from "../../api/client";
@@ -101,7 +101,7 @@ export function KeyVaultsPage() {
       )}
       <ErrorAlert error={vaults.error} />
       {vaults.data?.length === 0 && (
-        <EmptyState icon={Vault} title="No Registered vaults yet">
+        <EmptyState icon={KeyRound} title="No Registered vaults yet">
           Register one, and choose which Teams may bind their app registrations to it. Nothing
           changes for the Rotation bindings you have.
         </EmptyState>
