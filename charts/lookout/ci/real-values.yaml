@@ -7,6 +7,7 @@ config:
   platformOperators: 00000000-0000-0000-0000-000000000000:00000000-0000-0000-0000-000000000000
   trustedProxies: 10.244.0.0/16
   keyVaultExtraSuffixes: vault.azure.cn
+  rotationPropagationWait: 15m
 secrets:
   databaseUrl:
     name: lookout

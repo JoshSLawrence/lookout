@@ -96,7 +96,10 @@ What Lookout does with the role:
   `urn:uuid:` URN, or as 32 hex digits. One Lookout didn't write is
   overwritten by the binding's first rotation, so Lookout asks you to
   confirm that first.
-- **Each rotation** writes a new version of the Key Vault secret: the client
+- **Each rotation** waits about 10 minutes after it creates the client
+  secret, so that Entra accepts it everywhere before anything reads it
+  ([below](#reading-the-key-vault-secret-from-your-application)), then writes a
+  new version of the Key Vault secret: the client
   secret's value, content type `text/plain`, expiring (`exp`) when the
   client secret does, and tagged `lookout-app-id`, `lookout-tenant-id` and
   `lookout-key-id`, so you can tell which app registration and client secret
@@ -120,7 +123,8 @@ What Lookout does with the role:
   call.
 
 Whatever reads the value, such as the application itself, needs its own
-role on the vault, typically **Key Vault Secrets User**.
+role on the vault, typically **Key Vault Secrets User**: see
+[Reading the Key Vault secret from your application](#reading-the-key-vault-secret-from-your-application).
 
 ## 3. Give Lookout network line-of-sight
 
@@ -419,6 +423,42 @@ reach them and the Teams whose bindings they are. **Register** registers one;
 | A deleted Key Vault secret with this name is waiting in soft-delete       | A secret of that name was deleted and not purged                      | Recover or purge it in the vault, or choose another Key Vault secret name               |
 | This Key Vault secret has more than 500 versions                           | Lookout can't tell which version is the latest                        | Delete and purge the Key Vault secret, or choose another Key Vault secret name          |
 
+## Reading the Key Vault secret from your application
+
+This is for whoever owns the application whose client secret Lookout rotates.
+
+- **Read the latest version** of the Key Vault secret, by name alone, and read
+  it again often enough to see a new one well before the old client secret
+  expires, or when a sign-in fails. The superseded client secret stays valid
+  until it expires, so there's no moment when neither works.
+- **Lookout waits before it writes a new version.** Entra accepts a new client
+  secret at some of its sign-in nodes minutes before others: on an app
+  registration that's signing in, it has been seen to refuse one at random for
+  about 8 minutes. Lookout writes it about 10 minutes after it creates it
+  (`LOOKOUT_ROTATION_PROPAGATION_WAIT`), so by the time your application reads
+  it, Entra should accept it. Microsoft documents no bound, so treat the wait as
+  a margin, not a promise.
+- **If Entra still refuses it** (`AADSTS7000215`, `invalid_client`) within
+  minutes of a new version, try again after a minute, or fall back to the
+  version before it, which still works until it expires.
+- **Sometimes Lookout doesn't wait**: when the Key Vault secret has no version
+  yet, when the current client secret is gone, has expired or is about to, or
+  when a Team owner or Organization admin asks it not to, with **Write now** on
+  a binding whose rotation is waiting, or the checkbox when they force a
+  rotation. Expect some sign-ins to be refused for up to about 10 minutes then,
+  and be ready to try again, or to fall back.
+- **Don't force the cleanup of a superseded client secret within an hour of a
+  rotation.** An application that hasn't read the new version yet, or that
+  Entra refuses it to, still needs it.
+- The `lookout-key-id` tag on a version is the key ID of the client secret it
+  holds, as Entra shows it.
+
+While a rotation waits, the binding's card says when it will write, and updates
+itself. The value is in the Lookout worker's memory alone until then. If the
+worker stops meanwhile, it removes the new client secret from Entra and starts
+again, and if someone moves the binding, or its app registration is deleted in
+Entra, it removes it and writes nothing.
+
 ## When a rotation fails
 
 If the Key Vault write fails during a rotation, Lookout removes the client
@@ -437,7 +477,8 @@ Organization's Orphan handling says.
 If the worker stops mid-rotation, the next rotation of the binding finds
 what the interrupted one created the same way. Its value may already be in
 the vault, so it isn't removed: it's tracked as superseded, valid until it
-expires. Graph's reads can lag its writes by a few seconds, so a client
+expires. (A worker that's told to stop, rather than killed, removes it first.)
+Graph's reads can lag its writes by a few seconds, so a client
 secret Graph created silently and didn't show yet can still be missed. It
 then stays, unmanaged, until it expires.
 
@@ -453,4 +494,5 @@ it's fixed, force a rotation from the app registration's page.
 
 Releasing an app registration, or deleting its Team, is refused while one
 of its bindings is rotating, since that would leave the new client secret
-unmanaged: try again a minute later.
+unmanaged: try again once the rotation is done. That can take several
+minutes, as it waits for Entra; **Write now** on the binding ends the wait.

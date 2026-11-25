@@ -100,8 +100,8 @@ to anyone who reaches it, so never put one behind either, and never expose
 
 "Commands" says which of `api`, `worker` and `migrate` use a setting. Every
 command checks `LOOKOUT_AZURE`, `LOOKOUT_LOG_LEVEL`, both listen addresses,
-`LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES` and `LOOKOUT_PROJECT_LINKS`, even one it
-doesn't use, and ignores
+`LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES`, `LOOKOUT_ROTATION_PROPAGATION_WAIT` and
+`LOOKOUT_PROJECT_LINKS`, even one it doesn't use, and ignores
 the settings it doesn't check. `migrate` reads `LOOKOUT_MIGRATE_DATABASE_URL`
 and never `LOOKOUT_DATABASE_URL`; `api` and `worker` the other way round.
 
@@ -115,6 +115,7 @@ and never `LOOKOUT_DATABASE_URL`; `api` and `worker` the other way round.
 | `LOOKOUT_API_LISTEN_ADDR`          | `api`                  | No                                               | `:8081`                                              | No      | The `host:port` the API, its health checks and its metrics listen on. |
 | `LOOKOUT_WORKER_LISTEN_ADDR`       | `worker`               | No                                               | `:8082`                                              | No      | The `host:port` the worker's health checks and metrics listen on. |
 | `LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES` | `api`, `worker`        | No                                               | none                                                 | No      | Comma-separated Key Vault DNS suffixes, besides `vault.azure.net`, that Rotation bindings may use, for sovereign clouds, such as `vault.azure.cn,vault.usgovcloudapi.net`. Lookout calls no other Key Vault hosts. |
+| `LOOKOUT_ROTATION_PROPAGATION_WAIT` | `api`, `worker`       | No                                               | `10m`; `30s` in fake mode                            | No      | How long a rotation of a Rotation binding holds a new client secret's value in the worker's memory before it writes it to Key Vault, so that Entra accepts it everywhere by the time an application reads it: a duration from `0`, which turns the wait off, to `30m`. See [Rotations and the propagation wait](#rotations-and-the-propagation-wait). Set the same for both. |
 | `LOOKOUT_PUBLIC_BASE_URL`          | `api`, `worker`        | `api`, in real mode                              | none; `http://localhost:8080` in fake mode           | No      | The URL people open Lookout on, with no path, such as `https://lookout.contoso.example`. It must be `https`, except for `localhost`, because Lookout's cookies are Secure. `api` builds the sign-in redirect URI from it, and sign-in only works there: opened at any other address, the web app moves to this URL. `worker` uses it, if set, to link its emails back to Lookout: set it for both. |
 | `LOOKOUT_SIGNIN_CLIENT_ID`         | `api`, `worker`        | `api`, in real mode                              | none; a fake ID in fake mode                         | No      | The client ID (a GUID) of the [sign-in app registration](#1-create-the-sign-in-app-registration). `worker` uses it, if set, to check which Entra tenants have [approved Lookout's sign-in](#sign-in-from-other-entra-tenants): set it for both. |
 | `LOOKOUT_SIGNIN_CLIENT_SECRET`     | `api`                  | In real mode, this or its `_FILE`                | none; unused in fake mode                            | Yes: `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE` | A client secret of the sign-in app registration. Prefer the `_FILE` variant. |
@@ -205,6 +206,39 @@ private range such as `192.168.0.0/16`. Lookout refuses `0.0.0.0/0` and
   budget. In Compose, a proxy in the same project or on the host is already
   covered; to add another, set `LOOKOUT_TRUSTED_PROXIES` to the Compose
   subnet plus the proxy's address.
+
+#### Rotations and the propagation wait
+
+Entra doesn't accept a new client secret everywhere at once: for about the
+first 8 minutes, some sign-ins with it are refused at random. So a rotation of
+a Rotation binding creates the client secret, then waits
+`LOOKOUT_ROTATION_PROPAGATION_WAIT` before it writes the value to Key Vault,
+holding it in the worker's memory alone
+([ADR-0002](adr/0002-client-secret-values-only-in-memory.md)). It doesn't wait
+when the Key Vault secret has no version yet, or when the current client secret
+is gone, has expired, or would before the wait ended. A Team owner or
+Organization admin can skip the wait for one rotation
+([key-vault.md](setup/key-vault.md#reading-the-key-vault-secret-from-your-application)).
+
+- **Set it for both `api` and `worker`.** `worker` waits; `api` shows how long,
+  and works out from it how long a rotation may hold its binding.
+- **Rotations have their own queue**, `rotations`, where `worker` runs up to 25
+  at once, so those that wait don't hold up syncs, cleanups or email. With the
+  default wait that's about 150 rotations an hour. A waiting rotation holds no
+  database connection, and reads one row every 5 seconds.
+- **Let `worker` stop in its own time.** When it's told to stop, it removes the
+  client secret of each rotation that's waiting from Entra, and queues the
+  rotation again, which counts as no failure. It takes up to 20 seconds:
+  `compose.yaml` and Kubernetes' default allow 30.
+- **Killed sooner, or crashed**, it leaves the client secret valid in Entra, and
+  tracked; its value is lost, and Key Vault keeps the one before. The binding
+  doesn't rotate again for about an hour: the job queue still counts the
+  rotation as running until it rescues it, an hour after it began, and that's
+  what forcing a rotation, or the schedule, waits for too. The card says
+  Rotating until the lease expires (30 minutes with the default wait). The
+  next rotation that succeeds then supersedes the client secret. Nothing needs
+  doing, unless the current client secret expires within the hour.
+- While a rotation waits, its app registration can't be released.
 
 ### Web image settings
 
@@ -565,7 +599,9 @@ another Entra tenant than its app registration's.
    its client secrets, choosing the vault and a Key Vault secret name. Lookout
    checks it can reach the vault, then rotates at once by default: a new
    client secret appears in Entra, its value appears in the Key Vault secret,
-   and the old client secret is superseded, valid until it expires.
+   and the old client secret is superseded, valid until it expires. If the Key
+   Vault secret already had a version, its value appears about 10 minutes later
+   ([the propagation wait](#rotations-and-the-propagation-wait)).
 
 ## Running with Docker Compose
 
@@ -1205,6 +1241,31 @@ through an old `api` is kept, even in the middle of a rotation: at its next
 look, within 15 minutes, the new `worker` drops a new client secret that was
 pending, and starts afresh with the one entered. Until then the card shows the
 old one's expiry.
+
+### Upgrading to the propagation wait
+
+Migration 00047 only adds columns. From then on, a rotation of a Rotation
+binding waits 10 minutes before it writes to Key Vault
+([Rotations and the propagation wait](#rotations-and-the-propagation-wait)):
+set `LOOKOUT_ROTATION_PROPAGATION_WAIT` for `api` and `worker` first to choose
+another time. The new `api` and `worker` queue rotations on the `rotations`
+queue, which an old `worker` doesn't run: they run once the new `worker` does.
+
+If you go back to an older release, restore the backup, as
+[above](#upgrading): that takes the jobs with it. If you run an older release
+against the upgraded database instead, which isn't supported, it never runs the
+jobs left on the `rotations` queue, and those stop it queueing other rotations
+of the same bindings. Move them to the queue it runs, with both `worker`s
+stopped, as the app role:
+
+```sql
+UPDATE river_job SET queue = 'default'
+WHERE queue = 'rotations' AND state IN ('available', 'pending', 'retryable', 'running', 'scheduled');
+```
+
+`running` takes in those a `worker` was killed in the middle of, which are
+rescued into the queue they were on, about an hour after they began. The new
+release runs the jobs of both queues, so moving them back isn't needed.
 
 ### Upgrading to the fallback to a connection's previous client secret
 

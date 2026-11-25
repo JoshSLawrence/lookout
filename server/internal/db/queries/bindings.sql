@@ -51,7 +51,9 @@ INSERT INTO rotation_bindings (
 RETURNING *;
 
 -- name: UpdateBinding :one
--- A move, to another vault or Key Vault secret name, requests a rotation.
+-- A move, to another vault or Key Vault secret name, requests a rotation, and
+-- withdraws any request to write without waiting, which was for the vault
+-- and name it had.
 -- registered_vault_id and the vault's connection are as for InsertBinding.
 UPDATE rotation_bindings SET
     vault_uri = @vault_uri,
@@ -67,6 +69,8 @@ UPDATE rotation_bindings SET
     rotation_requested_at = CASE WHEN @request_rotation::boolean THEN now() ELSE rotation_requested_at END,
     -- A new vault or name hasn't been written to yet.
     vault_verified_at = CASE WHEN @request_rotation::boolean THEN NULL ELSE vault_verified_at END,
+    rotation_write_now_at = CASE WHEN @request_rotation::boolean THEN NULL ELSE rotation_write_now_at END,
+    rotation_write_now_by = CASE WHEN @request_rotation::boolean THEN NULL ELSE rotation_write_now_by END,
     updated_at = now()
 WHERE id = @id
 RETURNING *;
@@ -76,6 +80,29 @@ RETURNING *;
 UPDATE rotation_bindings SET rotation_requested_at = now(), updated_at = now()
 WHERE id = @id
 RETURNING *;
+
+-- name: RequestWriteNow :execrows
+-- Asks for the next value written to Key Vault to be written without the
+-- propagation wait, unless someone already has.
+UPDATE rotation_bindings SET rotation_write_now_at = now(), rotation_write_now_by = @account_id, updated_at = now()
+WHERE id = @id AND rotation_write_now_at IS NULL;
+
+-- name: ClearWriteNow :exec
+-- Withdraws a request to write without waiting that has no rotation left to
+-- apply to.
+UPDATE rotation_bindings SET rotation_write_now_at = NULL, rotation_write_now_by = NULL
+WHERE id = @id AND rotation_write_now_at IS NOT NULL;
+
+-- name: ListRotationsInProgress :many
+-- The rotations that hold some bindings' leases, younger than lease_secs by
+-- the database's clock, as people see them. A cleanup, which holds the same
+-- lease, has no attempt.
+SELECT b.id AS binding_id, b.rotation_started_at, b.rotation_created_at, b.rotation_writes_at,
+    b.rotation_write_now_at, b.rotation_write_now_by, w.display_name AS write_now_by_name
+FROM rotation_bindings b
+LEFT JOIN accounts w ON w.id = b.rotation_write_now_by
+WHERE b.id = ANY (@binding_ids::uuid[]) AND b.rotation_attempt_name IS NOT NULL
+  AND b.rotation_started_at > now() - make_interval(secs => sqlc.arg(lease_secs)::integer);
 
 -- name: InsertBindingClientSecret :exec
 -- Tracks a client secret as a binding's current or superseded one. The
@@ -216,14 +243,51 @@ SELECT * FROM rotation_pending_client_secrets WHERE binding_id = @binding_id ORD
 -- Marks a rotation of the binding as in progress, under its row lock, with
 -- the client secret it will ask Graph for.
 UPDATE rotation_bindings SET rotation_lease = @lease, rotation_started_at = now(),
-    rotation_attempt_name = sqlc.narg(attempt_name)::text, rotation_attempt_end = sqlc.narg(attempt_end)::timestamptz
+    rotation_attempt_name = sqlc.narg(attempt_name)::text, rotation_attempt_end = sqlc.narg(attempt_end)::timestamptz,
+    rotation_created_at = NULL, rotation_writes_at = NULL
 WHERE id = @id;
+
+-- name: StartPropagationWait :one
+-- Records, for the rotation holding lease, that it created its client secret,
+-- and until when it waits before writing it: wait_secs from now by the
+-- database's clock, or not at all if that's 0 or someone asked for it to be
+-- written without waiting. No row means it no longer holds the lease.
+UPDATE rotation_bindings SET rotation_created_at = now(),
+    rotation_writes_at = CASE WHEN rotation_write_now_at IS NULL AND @wait_secs::double precision > 0
+        THEN now() + make_interval(secs => @wait_secs::double precision) END
+WHERE id = @id AND rotation_lease = @lease
+RETURNING rotation_writes_at, rotation_write_now_at, rotation_write_now_by;
+
+-- name: PollPropagationWait :one
+-- What a rotation that's waiting looks for: a request to write without
+-- waiting, and whether the binding it writes for is still as it was. No row
+-- means it no longer holds the lease.
+SELECT rotation_write_now_at, rotation_write_now_by, paused_at, vault_uri, key_vault_secret_name,
+    registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id
+FROM rotation_bindings WHERE id = @id AND rotation_lease = @lease;
+
+-- name: EndPropagationWait :exec
+-- Ends a rotation's wait, under the binding's row lock: from here on it
+-- writes the value, so there's nothing to hurry.
+UPDATE rotation_bindings SET rotation_writes_at = NULL WHERE id = @id AND rotation_lease = @lease;
+
+-- name: AbandonRotation :execrows
+-- Ends a rotation that wrote nothing and neither succeeded nor failed: it was
+-- interrupted as it waited, or the binding changed. It's due again if it was.
+-- With keep_write_now, a request to write without waiting stays for the
+-- rotation that takes its place.
+UPDATE rotation_bindings SET
+    rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
+    rotation_created_at = NULL, rotation_writes_at = NULL,
+    rotation_write_now_at = CASE WHEN @keep_write_now::boolean THEN rotation_write_now_at END,
+    rotation_write_now_by = CASE WHEN @keep_write_now::boolean THEN rotation_write_now_by END
+WHERE id = @id AND rotation_lease = @lease;
 
 -- name: RecordRotationSucceeded :exec
 -- Ends a rotation that succeeded. The rotation threshold now counts from
 -- the new client secret, and the binding is neither failing nor broken. A
 -- rotation asked for after this one started, such as for a new vault,
--- stays asked for.
+-- stays asked for. A request to write without waiting was for this one.
 --
 -- vault_verified_at is when it last wrote to its vault and name (wrote):
 -- now, if it's verified, with the connection the vault has now. If it wrote
@@ -244,19 +308,22 @@ UPDATE rotation_bindings b SET
         ELSE vault_verified_at
     END,
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
+    rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_at = NULL, rotation_write_now_by = NULL,
     updated_at = now()
 WHERE b.id = @id;
 
 -- name: RecordRotationFailed :one
 -- Ends a rotation that failed, and counts it. The binding becomes failing
 -- when failing is set; it stays failing until a rotation succeeds. A
--- requested rotation stays requested.
+-- requested rotation stays requested, but a request to write without
+-- waiting was for this one.
 UPDATE rotation_bindings SET
     consecutive_failures = consecutive_failures + 1,
     last_error = @last_error,
     last_attempt_at = now(),
     failing_since = CASE WHEN @failing::boolean THEN coalesce(failing_since, now()) ELSE failing_since END,
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
+    rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_at = NULL, rotation_write_now_by = NULL,
     updated_at = now()
 WHERE id = @id
 RETURNING *;
@@ -393,7 +460,7 @@ DELETE FROM client_secrets WHERE app_registration_id = @app_registration_id AND 
 -- Marks the binding busy, under its row lock, for a cleanup: the same
 -- lease a rotation takes, so the two never run at once.
 UPDATE rotation_bindings SET rotation_lease = @lease, rotation_started_at = now(),
-    rotation_attempt_name = NULL, rotation_attempt_end = NULL
+    rotation_attempt_name = NULL, rotation_attempt_end = NULL, rotation_created_at = NULL, rotation_writes_at = NULL
 WHERE id = @id;
 
 -- name: EndCleanupLease :exec
@@ -426,8 +493,9 @@ FOR NO KEY UPDATE OF b;
 
 -- name: PauseBindingsOfDeletedApps :many
 -- Pauses the bindings of the Entra tenant's app registrations that are
--- deleted in Entra.
-UPDATE rotation_bindings b SET paused_at = now(), updated_at = now()
+-- deleted in Entra. A request to write without waiting was for a rotation
+-- that now can't happen.
+UPDATE rotation_bindings b SET paused_at = now(), rotation_write_now_at = NULL, rotation_write_now_by = NULL, updated_at = now()
 FROM app_registrations a
 WHERE a.id = b.app_registration_id AND a.entra_tenant_id = @entra_tenant_id
   AND a.deleted_in_entra_at IS NOT NULL AND b.paused_at IS NULL

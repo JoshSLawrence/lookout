@@ -377,7 +377,12 @@ can reach the vault first, and by default rotates at once: Graph
 `addPassword` creates a new client secret, its value goes straight into the
 Key Vault secret, expiring with it and tagged with the app, tenant and key
 IDs, and the selected client secret is superseded. The value is only ever in
-the worker's memory. A scheduler queues a rotation when a current client
+the worker's memory. If the Key Vault secret has a version already, which an
+application may be reading, the rotation first waits about 10 minutes for Entra
+to accept the new client secret everywhere, unless the application is failing
+or someone has it written now
+([why](docs/setup/key-vault.md#reading-the-key-vault-secret-from-your-application)).
+A scheduler queues a rotation when a current client
 secret comes within its rotation threshold; a River job, unique per binding
 and holding a lease, rotates it. If the Key Vault write fails, Lookout
 removes the new client secret from Entra and retries with backoff; if Graph's

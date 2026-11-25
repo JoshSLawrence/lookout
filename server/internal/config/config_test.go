@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 )
@@ -118,5 +119,33 @@ func TestProjectLinks(t *testing.T) {
 				t.Errorf("%s=no: %v, want an error saying %q", config.EnvProjectLinks, err, want)
 			}
 		})
+	}
+}
+
+// TestPropagationWait covers how long rotations wait before they write to Key
+// Vault: api and worker read it alike.
+func TestPropagationWait(t *testing.T) {
+	base := map[string]string{config.EnvDatabaseURL: validDB}
+	for _, tc := range []struct {
+		azure, value string
+		want         time.Duration
+	}{
+		{"real", "", 10 * time.Minute},
+		{"fake", "", 30 * time.Second},
+		{"real", "0", 0},
+		{"real", "0s", 0},
+		{"fake", "90s", 90 * time.Second},
+		{"real", " 30m ", 30 * time.Minute},
+	} {
+		cfg, err := config.Load(env(with(with(base, config.EnvAzure, tc.azure), config.EnvPropagationWait, tc.value)))
+		if err != nil || cfg.PropagationWait != tc.want {
+			t.Errorf("%s, %q: %s, %v; want %s", tc.azure, tc.value, cfg.PropagationWait, err, tc.want)
+		}
+	}
+	for _, value := range []string{"10", "ten minutes", "-1m", "31m", "30m1ns", "1h"} {
+		_, err := config.Load(env(with(base, config.EnvPropagationWait, value)))
+		if err == nil || !strings.Contains(err.Error(), config.EnvPropagationWait+" is ") || !strings.Contains(err.Error(), "from 0, which turns the wait off, to 30m") {
+			t.Errorf("%q: %v, want an error saying what to set it to", value, err)
+		}
 	}
 }
