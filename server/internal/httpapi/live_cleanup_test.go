@@ -65,6 +65,7 @@ func TestLiveCleanupAndBrokenBinding(t *testing.T) {
 	h := newHarness(t, harnessOptions{liveGraph: graph, liveKeyVault: azure.NewKeyVaultClient(azure.KeyVaultOptions{})})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Live", "live")
+	h.allowUnregisteredVaults(avery, "live")
 	wantStatus(t, h.call(avery, http.MethodPost, "/api/v1/orgs/live/entra-tenants", api.RegisterEntraTenantRequest{
 		TenantId: tenantID, DisplayName: "Live test tenant", ClientId: clientID, ClientSecret: &secret,
 	}), http.StatusCreated)

@@ -37,11 +37,13 @@ const (
 )
 
 // recordingGraph is a Graph that records every client secret it creates,
-// so the test can remove each one again whatever happens.
+// so the test can remove each one again whatever happens, and how often it
+// was asked to create one.
 type recordingGraph struct {
 	azure.Graph
 	mu      sync.Mutex
 	created map[uuid.UUID]uuid.UUID // key ID to app registration object ID
+	asked   int
 }
 
 func (g *recordingGraph) Tenant(c azure.Credentials) azure.TenantGraph {
@@ -58,12 +60,23 @@ func (g *recordingGraph) keys() []uuid.UUID {
 	return out
 }
 
+// addPasswords is how often it was asked to create a client secret,
+// including those it didn't answer.
+func (g *recordingGraph) addPasswords() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.asked
+}
+
 type recordingTenant struct {
 	azure.TenantGraph
 	g *recordingGraph
 }
 
 func (t *recordingTenant) AddPassword(ctx context.Context, objectID uuid.UUID, name string, end time.Time) (azure.NewClientSecret, error) {
+	t.g.mu.Lock()
+	t.g.asked++
+	t.g.mu.Unlock()
 	s, err := t.TenantGraph.AddPassword(ctx, objectID, name, end)
 	if err == nil {
 		t.g.mu.Lock()
@@ -145,7 +158,10 @@ func (v liveVault) delete(ctx context.Context, name string) error {
 // that Entra has the new client secret, named and expiring as it should,
 // beside the old one; that the vault holds a value that gets a token for
 // lookout-test-03, with the right expiry and tags; and that a rotation
-// into a vault that doesn't exist removes the client secret it created.
+// into a vault that doesn't exist, which Lookout checks first, fails without
+// creating anything in Entra, and says why. What removes a client secret
+// whose Key Vault write failed is covered with fakes
+// (TestRotationRollsBackOnKeyVaultFailure).
 // It removes every client secret it created and soft-deletes its Key
 // Vault secrets afterwards. It never prints a value.
 func TestLiveRotation(t *testing.T) {
@@ -174,6 +190,7 @@ func TestLiveRotation(t *testing.T) {
 	h := newHarness(t, harnessOptions{liveGraph: graph, liveKeyVault: azure.NewKeyVaultClient(azure.KeyVaultOptions{})})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Live", "live")
+	h.allowUnregisteredVaults(avery, "live")
 	wantStatus(t, h.call(avery, http.MethodPost, "/api/v1/orgs/live/entra-tenants", api.RegisterEntraTenantRequest{
 		TenantId: tenantID, DisplayName: "Live test tenant", ClientId: clientID, ClientSecret: &secret,
 	}), http.StatusCreated)
@@ -318,8 +335,8 @@ func TestLiveRotation(t *testing.T) {
 		t.Error("the value appears in Lookout's logs")
 	}
 
-	// A rotation into a vault that doesn't exist removes the client secret
-	// it created, and the binding records why.
+	// A rotation into a vault that doesn't exist fails before it asks Graph
+	// for a client secret, and the binding records why.
 	missing := "https://lookout-e2e-" + hex.EncodeToString(suffix) + "x.vault.azure.net/"
 	var brokenID uuid.UUID
 	if err := h.pool.QueryRow(t.Context(), `INSERT INTO rotation_bindings
@@ -331,28 +348,44 @@ func TestLiveRotation(t *testing.T) {
 	if out, err := h.rotator.Rotate(t.Context(), brokenID); out != bindings.OutcomeFailed || err == nil {
 		t.Fatalf("rotating into a vault that doesn't exist: %s, %v", out, err)
 	}
-	created = graph.keys()
-	if len(created) != 2 {
-		t.Fatalf("%d client secrets created in all, want 2", len(created))
+	if asked, created := graph.addPasswords(), graph.keys(); asked != 1 || !slices.Equal(created, []uuid.UUID{newKey}) {
+		t.Errorf("after rotating into a vault that doesn't exist, Graph was asked for %d client secrets in all and created %v, want only the first rotation's, %s",
+			asked, created, newKey)
 	}
-	rolledBack := created[0]
-	if rolledBack == newKey {
-		rolledBack = created[1]
+	if n := h.count(`SELECT count(*) FROM client_secret_attempts WHERE app_registration_id = $1`, app.Id); n != 1 {
+		t.Errorf("%d attempts to create a client secret recorded, want only the first rotation's", n)
 	}
-	gone := waitForEntra(t, liveGraph.Tenant(conn), app.ObjectId, func(a azure.Application) bool {
-		return !slices.ContainsFunc(a.ClientSecrets, func(s azure.ClientSecret) bool { return s.KeyID == rolledBack })
-	})
-	if !gone {
-		t.Errorf("the client secret %s, created for a vault that doesn't exist, is still in Entra", rolledBack)
+	if n := h.count(`SELECT count(*) FROM binding_client_secrets WHERE binding_id = $1`, brokenID); n != 0 {
+		t.Errorf("the failed binding has %d client secrets, want none", n)
+	}
+	// Nor does Entra have another client secret. Its reads can lag, so read
+	// it for a while rather than once.
+	for i := range 5 {
+		if i > 0 {
+			time.Sleep(3 * time.Second)
+		}
+		a, err := liveGraph.Tenant(conn).Application(t.Context(), app.ObjectId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range a.ClientSecrets {
+			had := slices.ContainsFunc(app.ClientSecrets, func(c api.ClientSecret) bool { return c.KeyId == s.KeyID })
+			if s.KeyID != newKey && !had {
+				t.Fatalf("%s has another client secret, %s, after rotating into a vault that doesn't exist", liveRotationApp, s.KeyID)
+			}
+		}
 	}
 	var lastError string
-	if err := h.pool.QueryRow(t.Context(), `SELECT last_error FROM rotation_bindings WHERE id = $1`, brokenID).Scan(&lastError); err != nil {
+	var failures int
+	if err := h.pool.QueryRow(t.Context(), `SELECT last_error, consecutive_failures FROM rotation_bindings WHERE id = $1`, brokenID).
+		Scan(&lastError, &failures); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(lastError, "can't reach this vault") || !strings.Contains(lastError, "removed the client secret it had just created") {
-		t.Errorf("last error = %q", lastError)
+	if failures != 1 || !strings.HasPrefix(lastError, "Lookout couldn't read the Key Vault secret's tags before writing to it. Lookout can't reach this vault: ") ||
+		strings.Contains(lastError, "just created") {
+		t.Errorf("%d consecutive failures, last error = %q", failures, lastError)
 	}
-	t.Logf("rollback: the client secret %s was removed after the Key Vault write failed: %s", rolledBack, lastError)
+	t.Logf("a vault that doesn't exist: nothing was created in Entra: %s", lastError)
 }
 
 // waitForEntra reads the app registration from Graph until ok says it's as
