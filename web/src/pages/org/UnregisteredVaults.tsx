@@ -1,20 +1,20 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useId, useState, type ReactNode, type RefObject } from "react";
+import { useId, useState, type RefObject } from "react";
 
+import { ApiError, type KeyVaultSettings, type UnregisteredVault } from "../../api/client";
 import {
-  ApiError,
-  type EntraTenant,
-  type KeyVaultSettings,
-  type UnregisteredVault,
-} from "../../api/client";
-import {
-  entraTenantsQuery,
+  keyVaultConnectionsQuery,
   keyVaultSettingsQuery,
   unregisteredVaultsQuery,
   updateKeyVaultSettings,
 } from "../../api/queries";
-import { LinkedNames, TeamLink } from "../../components/KeyVaults";
+import {
+  ConnectionLink,
+  ConnectionOptions,
+  LinkedNames,
+  TeamLink,
+} from "../../components/KeyVaults";
 import {
   Button,
   Callout,
@@ -35,7 +35,16 @@ import {
   useToast,
   type Column,
 } from "../../components/ui";
-import { vaultHost } from "../../keyVaults";
+import {
+  connectionInWords,
+  connectionKey,
+  connectionOption,
+  connectionOptions,
+  connectionRef,
+  vaultHost,
+  withKept,
+  type ConnectionOption,
+} from "../../keyVaults";
 import { plural } from "../../labels";
 
 /**
@@ -77,17 +86,29 @@ export function UnregisteredVaults({
   );
 }
 
-function ConnectionLink({ orgSlug, children }: { orgSlug: string; children: ReactNode }) {
-  return (
-    <Link to="/o/$orgSlug/entra-tenants" params={{ orgSlug }} className={dataLinkStyles}>
-      {children}
-    </Link>
+/** The connection the setting names, in a sentence, as a link to it. */
+function NamedConnection({
+  orgSlug,
+  connection: c,
+}: {
+  orgSlug: string;
+  connection: ConnectionOption;
+}) {
+  return c.kind === "entra" ? (
+    <>
+      <ConnectionLink orgSlug={orgSlug} connection={c} />
+      ’s Entra connection
+    </>
+  ) : (
+    <>
+      the Key Vault connection <ConnectionLink orgSlug={orgSlug} connection={c} />
+    </>
   );
 }
 
 function SettingsCard({ orgSlug, settings: s }: { orgSlug: string; settings: KeyVaultSettings }) {
   const allowed = s.unregisteredVaults === "allowed";
-  const c = s.unregisteredVaultConnection;
+  const c = savedConnection(s);
   return (
     <Card
       region
@@ -112,10 +133,7 @@ function SettingsCard({ orgSlug, settings: s }: { orgSlug: string; settings: Key
               Connection for new bindings:{" "}
               <span className="font-medium text-fg">
                 {c ? (
-                  <>
-                    <ConnectionLink orgSlug={orgSlug}>{c.displayName}</ConnectionLink>’s Entra
-                    connection
-                  </>
+                  <NamedConnection orgSlug={orgSlug} connection={c} />
                 ) : (
                   "the app registration’s own Entra tenant’s Entra connection"
                 )}
@@ -138,8 +156,7 @@ function SettingsCard({ orgSlug, settings: s }: { orgSlug: string; settings: Key
               <p>
                 If you allow them again, the connection is{" "}
                 <span className="font-medium text-fg">
-                  <ConnectionLink orgSlug={orgSlug}>{c.displayName}</ConnectionLink>’s Entra
-                  connection
+                  <NamedConnection orgSlug={orgSlug} connection={c} />
                 </span>
                 .
               </p>
@@ -242,9 +259,9 @@ function Reached({ orgSlug, vault: v }: { orgSlug: string; vault: UnregisteredVa
       <span className="block text-xs text-fg-3">
         Reached with{" "}
         <LinkedNames
-          items={v.connections.map((c) => ({ id: c.entraTenantId, name: c.displayName }))}
+          items={v.connections.map(connectionOption)}
           moreLabel={`More connections that reach ${vaultHost(v.vaultUri)}`}
-          link={(c) => <ConnectionLink orgSlug={orgSlug}>{c.name}</ConnectionLink>}
+          link={(c) => <ConnectionLink orgSlug={orgSlug} connection={c} />}
         />
       </span>
       {v.registeredVault && (
@@ -267,18 +284,12 @@ function Reached({ orgSlug, vault: v }: { orgSlug: string; vault: UnregisteredVa
 interface Draft {
   allowed: boolean;
   /** The connection it names, or null for each app registration's own Entra tenant's. */
-  connection: Connection | null;
+  connection: ConnectionOption | null;
 }
 
-/** An Entra tenant whose Entra connection may be chosen. */
-interface Connection {
-  id: string;
-  name: string;
-}
-
-function savedConnection(s: KeyVaultSettings): Connection | null {
+function savedConnection(s: KeyVaultSettings): ConnectionOption | null {
   const c = s.unregisteredVaultConnection;
-  return c && { id: c.entraTenantId, name: c.displayName };
+  return c && connectionOption(c);
 }
 
 function draftOf(s: KeyVaultSettings): Draft {
@@ -296,16 +307,13 @@ function SettingsDialog({ orgSlug, settings }: { orgSlug: string; settings: KeyV
   // from, and the version a save is made from, however it changes meanwhile.
   const [base, setBase] = useState(settings);
   const [draft, setDraft] = useState(() => draftOf(settings));
-  const tenants = useQuery({ ...entraTenantsQuery(orgSlug), enabled: open });
+  const connections = useQuery({ ...keyVaultConnectionsQuery(orgSlug), enabled: open });
   const reload = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
   const save = useMutation({
     mutationFn: () =>
       updateKeyVaultSettings(orgSlug, {
         unregisteredVaults: draft.allowed ? "allowed" : "registered_only",
-        unregisteredVaultConnection: draft.connection && {
-          kind: "entra",
-          entraTenantId: draft.connection.id,
-        },
+        unregisteredVaultConnection: draft.connection && connectionRef(draft.connection),
         version: base.version,
       }),
     onSuccess: async () => {
@@ -364,11 +372,11 @@ function SettingsDialog({ orgSlug, settings }: { orgSlug: string; settings: KeyV
             setDraft((d) => ({ ...d, allowed }));
           }}
         />
-        {/* It's kept while it has no effect, when it can still be let go, as an
-            Entra tenant it names can't be removed. */}
+        {/* It's kept while it has no effect, when it can still be let go, as a
+            connection it names can't be removed. */}
         {(draft.allowed || base.unregisteredVaultConnection) && (
           <ConnectionSelect
-            tenants={tenants.data}
+            options={connections.data && connectionOptions(connections.data)}
             base={base}
             draft={draft}
             onChange={(connection) => {
@@ -388,7 +396,7 @@ function SettingsDialog({ orgSlug, settings }: { orgSlug: string; settings: KeyV
             </p>
           </Callout>
         )}
-        <ErrorAlert error={save.error ?? tenants.error} />
+        <ErrorAlert error={save.error ?? connections.error} />
       </div>
     </Dialog>
   );
@@ -427,34 +435,20 @@ function SettingRadios({
   );
 }
 
-/**
- * The connections there are to choose: the Organization's, with the one saved
- * and the one chosen, even while they load, or if its Entra tenant has gone.
- */
-function connectionsOf(
-  tenants: EntraTenant[] | undefined,
-  base: KeyVaultSettings,
-  draft: Draft,
-): Connection[] {
-  const list = (tenants ?? []).map((t) => ({ id: t.tenantId, name: t.displayName }));
-  for (const c of [savedConnection(base), draft.connection]) {
-    if (c && !list.some((l) => l.id === c.id)) list.push(c);
-  }
-  return list;
-}
-
 function ConnectionSelect({
-  tenants,
+  options,
   base,
   draft,
   onChange,
 }: {
-  tenants: EntraTenant[] | undefined;
+  /** Undefined while they load. */
+  options: ConnectionOption[] | undefined;
   base: KeyVaultSettings;
   draft: Draft;
-  onChange: (connection: Connection | null) => void;
+  onChange: (connection: ConnectionOption | null) => void;
 }) {
-  const connections = connectionsOf(tenants, base, draft);
+  // With the one saved and the one chosen, even if it has gone.
+  const list = withKept(options, savedConnection(base), draft.connection);
   const asToday = base.unregisteredVaults === "allowed" && !base.unregisteredVaultConnection;
   return (
     <Field
@@ -466,32 +460,24 @@ function ConnectionSelect({
       }
     >
       <Select
-        value={draft.connection?.id ?? ""}
+        value={draft.connection ? connectionKey(draft.connection) : ""}
         onChange={(e) => {
-          onChange(connections.find((c) => c.id === e.target.value) ?? null);
+          onChange(list.find((c) => connectionKey(c) === e.target.value) ?? null);
         }}
       >
         <option value="">
           The app registration’s own Entra tenant’s{asToday && " (as today)"}
         </option>
-        {connections.length > 0 && (
-          <optgroup label="Entra connections">
-            {connections.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </optgroup>
-        )}
+        <ConnectionOptions options={list} />
       </Select>
     </Field>
   );
 }
 
 /** What allowing unregistered vaults lets Team owners do. */
-function Warning({ connection }: { connection: Connection | null }) {
+function Warning({ connection }: { connection: ConnectionOption | null }) {
   const reach = connection
-    ? `${connection.name}’s Entra connection`
+    ? connectionInWords(connection)
     : "the Entra connection of their app registration’s own Entra tenant";
   return (
     <Callout

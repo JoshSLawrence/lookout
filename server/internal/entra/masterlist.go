@@ -150,9 +150,9 @@ type Filter struct {
 	// app registration and key ID.
 	ClientSecret *ClientSecretRef
 	// WithoutConnectionApps leaves out connection app registrations, an
-	// Entra connection's or the Mail connection's: Lookout rotates their
-	// client secrets itself, and emails about them go to Organization
-	// admins, never to Subscriptions.
+	// Entra connection's, the Mail connection's or a Key Vault connection's:
+	// Lookout rotates the first two's client secrets itself, and what's wrong
+	// with any of them is for Organization admins, never for Subscriptions.
 	WithoutConnectionApps bool
 }
 
@@ -227,7 +227,8 @@ type listRow struct {
 const appRegistrationColumns = `a.id, a.organization_id, a.entra_tenant_id, a.object_id, a.app_id, a.display_name,
 	a.sort_name, a.created_in_entra_at, a.owner_object_ids, a.deleted_in_entra_at, a.first_synced_at,
 	a.last_synced_at, a.refreshed_at, a.team_id, a.managed, a.is_entra_connection, a.lookout_is_owner,
-	a.write_access, a.team_name, a.claimed_at, a.is_mail_connection`
+	a.write_access, a.team_name, a.claimed_at, a.is_mail_connection,
+	a.is_key_vault_connection`
 
 // notSuperseded is the condition that the client secret aliased %[1]s
 // isn't a superseded one, which is expected to expire and so never counts
@@ -471,7 +472,7 @@ func (f Filter) buildRule(q *listQuery) {
 		q.add(`a.sort_name LIKE subscription_like_pattern(@name_pattern::text) ESCAPE '\'`, "name_pattern", f.NamePattern)
 	}
 	if f.WithoutConnectionApps {
-		q.add("NOT a.is_entra_connection AND NOT a.is_mail_connection")
+		q.add("NOT a.is_entra_connection AND NOT a.is_mail_connection AND NOT a.is_key_vault_connection")
 	}
 	if f.ClientSecret != nil {
 		q.add(`a.id = @client_secret_app_registration_id AND EXISTS (SELECT 1 FROM client_secrets x

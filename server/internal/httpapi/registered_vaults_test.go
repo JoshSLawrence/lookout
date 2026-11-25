@@ -42,6 +42,7 @@ func (o *bindingsOrg) lastError(appID uuid.UUID) string {
 // to rotating it: Microsoft Graph is reached as the app registration's
 // tenant, and the vault with its Registered vault's connection.
 func TestRegisteredVaultDecidesTheVaultsConnection(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	vault := vaultURI(t, testVault)
@@ -165,11 +166,13 @@ func (o *bindingsOrg) rotateNow(id uuid.UUID) error {
 // removed from the app registration's Entra tenant again, and the binding,
 // and the worker's log, say what to do about the Registered vault.
 func TestRegisteredVaultFailsAfterCreatingTheClientSecret(t *testing.T) {
+	t.Parallel()
 	for what, fail := range map[string]func(h *harness, vault string){
 		"it may not write": func(h *harness, vault string) { h.keyVault.FailWrites(vault, azure.KeyVaultForbidden) },
 		"its role went":    func(h *harness, vault string) { h.keyVault.FailVault(vault, azure.KeyVaultForbidden) },
 	} {
 		t.Run(what, func(t *testing.T) {
+			parallel(t)
 			o := newBindingsOrg(t)
 			h := o.h
 			orders, b := o.fabrikamOrders()
@@ -198,6 +201,7 @@ func TestRegisteredVaultFailsAfterCreatingTheClientSecret(t *testing.T) {
 // Registered vault, at the same vault URI, while it rotates: the write
 // proves nothing about the new connection.
 func TestRegisteredVaultChangedDuringRotation(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -227,6 +231,7 @@ func TestRegisteredVaultChangedDuringRotation(t *testing.T) {
 // connection's client secret doesn't open: the rotation fails before it
 // asks Graph for anything, saying which vault, and Lookout carries on.
 func TestRegisteredVaultUnreadableConnection(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	orders, b := o.fabrikamOrders()
@@ -256,6 +261,7 @@ func TestRegisteredVaultUnreadableConnection(t *testing.T) {
 // TestRegisteredVaultConstraints covers what the database refuses, whatever
 // the code does.
 func TestRegisteredVaultConstraints(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{})

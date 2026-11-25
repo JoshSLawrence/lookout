@@ -3,13 +3,17 @@
 // suffixes, so the vault URI check here only catches what can't be right.
 
 import type { AppRegistration, EntraTenant } from "./api/client";
+import { isConnection } from "./labels";
 
 /**
  * Why Lookout can't rotate the app registration's client secrets now, or
  * undefined if it can.
  */
 export function whyNotRotatable(app: AppRegistration, tenant?: EntraTenant): string | undefined {
-  if (app.isEntraConnection || app.isMailConnection) {
+  if (app.isKeyVaultConnection) {
+    return "Lookout keeps this connection’s client secret for itself, so it can’t be bound to a Key Vault.";
+  }
+  if (isConnection(app)) {
     return "Lookout rotates this connection’s client secret itself, so it can’t be bound to a Key Vault.";
   }
   if (!app.teamId) return "Claim it for a Team before binding its client secrets to a Key Vault.";

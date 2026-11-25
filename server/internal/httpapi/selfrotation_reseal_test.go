@@ -14,6 +14,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/reseal"
@@ -253,8 +254,8 @@ func (h *harness) keyVersions(c sealedColumn) map[int32]int {
 }
 
 // openSealed opens every sealed value with keys, by where it's stored: each
-// Entra connection's and Mail connection's client secret, and each
-// self-rotation's pending one.
+// Entra connection's, Mail connection's and Key Vault connection's client
+// secret, and each self-rotation's pending one.
 func (h *harness) openSealed(keys *secretbox.Keyring) map[string]logging.Secret {
 	h.t.Helper()
 	ctx := h.t.Context()
@@ -301,6 +302,21 @@ func (h *harness) openSealed(keys *secretbox.Keyring) map[string]logging.Secret 
 		v, err := mailconn.OpenClientSecret(keys, s.id, s.version, s.ciphertext)
 		open("mail_connections "+s.id.String(), v, err)
 	}
+	rows, err = h.pool.Query(ctx, `SELECT id, client_id, client_secret_key_version, client_secret_ciphertext FROM key_vault_connections`)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	keyVaults, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (sealed, error) {
+		var s sealed
+		return s, r.Scan(&s.id, &s.clientID, &s.version, &s.ciphertext)
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for _, s := range keyVaults {
+		c, err := kvconn.OpenCredentials(keys, s.id, uuid.Nil, s.clientID, s.version, s.ciphertext)
+		open("key_vault_connections "+s.id.String(), c.ClientSecret, err)
+	}
 	rows, err = h.pool.Query(ctx, `SELECT * FROM connection_self_rotations WHERE pending_ciphertext IS NOT NULL`)
 	if err != nil {
 		h.t.Fatal(err)
@@ -332,6 +348,7 @@ func TestResealSecretsResealsEverySealedColumn(t *testing.T) {
 	h := o.h
 	h.interruptEntraSelfRotation(h.entraSelfRotationID(o.contoso), o.contoso)
 	h.leaveMailPending(h.mailSelfRotationID(o.orgID), o.orgID)
+	h.addKeyVaultConnection(o.avery, "Vault writer", o.contoso, uuid.New(), "vault-writer-secret")
 	rotated, onlyNew := masterKeys(h)
 
 	columns := h.sealedColumns()

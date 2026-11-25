@@ -38,12 +38,22 @@ func selectedTeams(ids ...uuid.UUID) api.SetRegisteredVaultSharing {
 	return api.SetRegisteredVaultSharing{TeamIds: &ids}
 }
 
+// entraRef names the Entra connection of an Entra tenant.
+func entraRef(tenantID uuid.UUID) *api.VaultConnectionRef {
+	return &api.VaultConnectionRef{Kind: api.VaultConnectionKindEntra, Id: tenantID}
+}
+
+// keyVaultRef names a Key Vault connection.
+func keyVaultRef(id uuid.UUID) *api.VaultConnectionRef {
+	return &api.VaultConnectionRef{Kind: api.VaultConnectionKindKeyVault, Id: id}
+}
+
 // paymentsVault registers testVault as "Payments production", reached with
 // Contoso's Entra connection.
 func (o *bindingsOrg) paymentsVault(sharing api.SetRegisteredVaultSharing) api.RegisteredVault {
 	o.h.t.Helper()
 	res := o.h.call(o.avery, http.MethodPost, keyVaultsPath, api.RegisterKeyVaultRequest{
-		Name: "Payments production", VaultUri: testVault, EntraTenantId: o.contoso, Sharing: sharing,
+		Name: "Payments production", VaultUri: testVault, Connection: *entraRef(o.contoso), Sharing: sharing,
 	})
 	wantStatus(o.h.t, res, http.StatusCreated)
 	return decode[api.RegisteredVault](o.h.t, res)
@@ -116,16 +126,17 @@ func (o *bindingsOrg) onVault(v api.RegisteredVault) api.RotationBinding {
 }
 
 func TestRegisterVault(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	checks := h.keyVault.Checks()
 	res := h.call(o.avery, http.MethodPost, keyVaultsPath, api.RegisterKeyVaultRequest{
-		Name: "  Payments production ", VaultUri: "https://CONTOSO-payments.vault.azure.net", EntraTenantId: o.fabr, Sharing: selectedTeams(o.payments.Id),
+		Name: "  Payments production ", VaultUri: "https://CONTOSO-payments.vault.azure.net", Connection: *entraRef(o.fabr), Sharing: selectedTeams(o.payments.Id),
 	})
 	wantStatus(t, res, http.StatusCreated)
 	v := decode[api.RegisteredVault](t, res)
 	if v.Name != "Payments production" || v.VaultUri != testVault || v.Connection.EntraTenantId != o.fabr || v.Connection.ClientId != fabrikamSeed.ClientID ||
-		v.Connection.Kind != api.RegisteredVaultConnectionKindEntra || v.Sharing.AllTeams || len(v.Sharing.Teams) != 1 || v.Sharing.Teams[0].Name != "Payments" {
+		v.Connection.Kind != api.VaultConnectionKindEntra || v.Sharing.AllTeams || len(v.Sharing.Teams) != 1 || v.Sharing.Teams[0].Name != "Payments" {
 		t.Errorf("registered %+v", v)
 	}
 	if v.LastTest == nil || !v.LastTest.Ok || h.keyVault.Checks() != checks+1 {
@@ -135,7 +146,7 @@ func TestRegisterVault(t *testing.T) {
 		t.Errorf("registering it wrote %d Key Vault secrets", n)
 	}
 
-	base := api.RegisterKeyVaultRequest{Name: "Other", VaultUri: "https://contoso-other.vault.azure.net/", EntraTenantId: o.contoso, Sharing: selectedTeams()}
+	base := api.RegisterKeyVaultRequest{Name: "Other", VaultUri: "https://contoso-other.vault.azure.net/", Connection: *entraRef(o.contoso), Sharing: selectedTeams()}
 	checks = h.keyVault.Checks()
 	for _, tc := range []struct {
 		what   string
@@ -154,7 +165,7 @@ func TestRegisterVault(t *testing.T) {
 		}, http.StatusBadRequest, "invalid_vault_uri"},
 		{"a suffix the deployment doesn't allow", func(r *api.RegisterKeyVaultRequest) { r.VaultUri = "https://contoso-other.vault.azure.cn/" }, http.StatusBadRequest, "invalid_vault_uri"},
 		{"a path", func(r *api.RegisterKeyVaultRequest) { r.VaultUri += "secrets/x" }, http.StatusBadRequest, "invalid_vault_uri"},
-		{"an Entra tenant it doesn't have", func(r *api.RegisterKeyVaultRequest) { r.EntraTenantId = uuid.New() }, http.StatusNotFound, "connection_not_found"},
+		{"an Entra tenant it doesn't have", func(r *api.RegisterKeyVaultRequest) { r.Connection = *entraRef(uuid.New()) }, http.StatusNotFound, "connection_not_found"},
 		{"all Teams and some", func(r *api.RegisterKeyVaultRequest) {
 			r.Sharing = api.SetRegisteredVaultSharing{AllTeams: true, TeamIds: &[]uuid.UUID{o.payments.Id}}
 		}, http.StatusBadRequest, "invalid_sharing"},
@@ -197,10 +208,11 @@ func TestRegisterVault(t *testing.T) {
 // connection: nothing is saved, and the admin is told what to do about that
 // connection.
 func TestRegisterVaultCheckFails(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	name := vaultURI(t, testVault).Name
-	req := api.RegisterKeyVaultRequest{Name: "Payments production", VaultUri: testVault, EntraTenantId: o.contoso, Sharing: selectedTeams(o.payments.Id)}
+	req := api.RegisterKeyVaultRequest{Name: "Payments production", VaultUri: testVault, Connection: *entraRef(o.contoso), Sharing: selectedTeams(o.payments.Id)}
 	connection := "Entra connection (client ID " + contosoSeed.ClientID.String() + ")"
 	before := h.lastAuditID()
 	for _, tc := range []struct {
@@ -240,6 +252,7 @@ func TestRegisterVaultCheckFails(t *testing.T) {
 // TestRegisteredVaultAdminRecheckedUnderLock covers an Organization admin
 // demoted while Lookout checks the vault: nothing is saved.
 func TestRegisteredVaultAdminRecheckedUnderLock(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams())
@@ -254,11 +267,13 @@ func TestRegisteredVaultAdminRecheckedUnderLock(t *testing.T) {
 	for what, call := range map[string]func() *response{
 		"register": func() *response {
 			return h.call(o.avery, http.MethodPost, keyVaultsPath, api.RegisterKeyVaultRequest{
-				Name: "Other", VaultUri: "https://contoso-other.vault.azure.net/", EntraTenantId: o.contoso, Sharing: selectedTeams(),
+				Name: "Other", VaultUri: "https://contoso-other.vault.azure.net/", Connection: *entraRef(o.contoso), Sharing: selectedTeams(),
 			})
 		},
-		"change the connection": func() *response { return o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr}) },
-		"test":                  func() *response { return h.call(o.avery, http.MethodPost, keyVaultPath(v.Id)+"/test", nil) },
+		"change the connection": func() *response {
+			return o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Connection: entraRef(o.fabr)})
+		},
+		"test": func() *response { return h.call(o.avery, http.MethodPost, keyVaultPath(v.Id)+"/test", nil) },
 	} {
 		h.hooks.afterCheck = demote
 		res := call()
@@ -292,6 +307,7 @@ func TestRegisteredVaultAdminRecheckedUnderLock(t *testing.T) {
 // TestRegisteredVaultSharing covers who a vault is shared with, the audit
 // entries of each change, and what Teams see of them.
 func TestRegisteredVaultSharing(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	before := h.lastAuditID()
@@ -363,7 +379,7 @@ func TestRegisteredVaultSharing(t *testing.T) {
 	// A Team's Activity shows sharing with that Team, and never the
 	// connection, whatever changes it. Removing it while it's shared with All
 	// Teams ends what Payments was last selected for.
-	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Name: new("Payments prod"), EntraTenantId: &o.fabr}), http.StatusOK)
+	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Name: new("Payments prod"), Connection: entraRef(o.fabr)}), http.StatusOK)
 	wantStatus(t, h.call(o.avery, http.MethodDelete, keyVaultPath(v.Id)+"?confirm="+url.QueryEscape("Payments prod"), nil), http.StatusNoContent)
 	if got := entries(); !slices.Equal(got, []string{
 		"key_vault.updated nobody", "key_vault.connection_changed nobody", "key_vault.unshared Payments", "key_vault.removed nobody",
@@ -408,6 +424,7 @@ func TestRegisteredVaultSharing(t *testing.T) {
 // as not verified until they write with it, without losing what arms the
 // untagged-secret refusal.
 func TestRegisteredVaultConnectionChange(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
@@ -442,14 +459,14 @@ func TestRegisteredVaultConnectionChange(t *testing.T) {
 	// Refused while the new connection can't reach it.
 	h.keyVault.SetVaultTenant(vault.Name, o.contoso)
 	before := h.lastAuditID()
-	wantError(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Name: new("Renamed"), EntraTenantId: &o.fabr}), http.StatusBadGateway, "key_vault_wrong_tenant")
-	wantError(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: new(uuid.New())}), http.StatusNotFound, "connection_not_found")
+	wantError(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Name: new("Renamed"), Connection: entraRef(o.fabr)}), http.StatusBadGateway, "key_vault_wrong_tenant")
+	wantError(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Connection: entraRef(uuid.New())}), http.StatusNotFound, "connection_not_found")
 	if got := o.vaultDetail(v.Id).Vault; got.Connection.EntraTenantId != o.contoso || got.Name != v.Name || h.lastAuditID() != before {
 		t.Errorf("a refused change was saved: %+v", got)
 	}
 	// Naming the connection it already has checks, and changes, nothing.
 	checks := h.keyVault.Checks()
-	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.contoso}), http.StatusOK)
+	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Connection: entraRef(o.contoso)}), http.StatusOK)
 	if h.keyVault.Checks() != checks || h.lastAuditID() != before || warning() != "" {
 		t.Error("the same connection changed something")
 	}
@@ -461,7 +478,7 @@ func TestRegisteredVaultConnectionChange(t *testing.T) {
 	if decode[api.RegisteredVaultTest](t, res).Ok {
 		t.Fatal("the test with the old connection passed")
 	}
-	res = o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr})
+	res = o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Connection: entraRef(o.fabr)})
 	wantStatus(t, res, http.StatusOK)
 	if got := decode[api.RegisteredVault](t, res); got.Connection.EntraTenantId != o.fabr || got.LastTest == nil || !got.LastTest.Ok || !got.LastTest.TestedAt.After(v.LastTest.TestedAt) {
 		t.Errorf("changed to %+v", got)
@@ -509,6 +526,7 @@ func TestRegisteredVaultConnectionChange(t *testing.T) {
 // connection changes while a binding on it rotates: it wrote with the old
 // one, so the new one isn't verified.
 func TestRegisteredVaultConnectionChangedDuringRotation(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
@@ -516,7 +534,7 @@ func TestRegisteredVaultConnectionChangedDuringRotation(t *testing.T) {
 	change := func(to uuid.UUID) func() {
 		return func() {
 			h.hooks.beforeSetSecret = nil
-			wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &to}), http.StatusOK)
+			wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Connection: entraRef(to)}), http.StatusOK)
 		}
 	}
 	unverified := func() bool { return o.detail(o.hr.Id).Bindings[0].Warning != nil }
@@ -607,6 +625,7 @@ func TestRegisteredVaultConnectionChangedDuringRotation(t *testing.T) {
 // connection, while the change waits for that lock: the change is later, so
 // the new connection isn't verified.
 func TestRegisteredVaultConnectionChangeWaitsForRotation(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
@@ -622,7 +641,7 @@ func TestRegisteredVaultConnectionChangeWaitsForRotation(t *testing.T) {
 		t.Fatal(err)
 	}
 	done := make(chan *response, 1)
-	go func() { done <- o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr}) }()
+	go func() { done <- o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Connection: entraRef(o.fabr)}) }()
 	o.waitForLock(other)
 	if _, err := tx.Exec(t.Context(), `UPDATE rotation_bindings SET vault_verified_at = clock_timestamp() WHERE id = $1`, b.Id); err != nil {
 		t.Fatal(err)
@@ -639,6 +658,7 @@ func TestRegisteredVaultConnectionChangeWaitsForRotation(t *testing.T) {
 // TestRegisteredVaultChangedWhileChecked covers what changes while Lookout
 // checks a vault, outside any transaction: nothing unchecked is saved.
 func TestRegisteredVaultChangedWhileChecked(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams())
@@ -650,10 +670,12 @@ func TestRegisteredVaultChangedWhileChecked(t *testing.T) {
 	newClient := func(tenant uuid.UUID) func() {
 		return func() { h.exec(`UPDATE entra_tenants SET client_id = gen_random_uuid() WHERE tenant_id = $1`, tenant) }
 	}
-	toFabrikam := func() *response { return o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr}) }
+	toFabrikam := func() *response {
+		return o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Connection: entraRef(o.fabr)})
+	}
 	register := func() *response {
 		return h.call(o.avery, http.MethodPost, keyVaultsPath, api.RegisterKeyVaultRequest{
-			Name: "Other", VaultUri: "https://contoso-other.vault.azure.net/", EntraTenantId: o.contoso, Sharing: selectedTeams(),
+			Name: "Other", VaultUri: "https://contoso-other.vault.azure.net/", Connection: *entraRef(o.contoso), Sharing: selectedTeams(),
 		})
 	}
 	setConnection := func(to uuid.UUID) func() {
@@ -697,6 +719,7 @@ func TestRegisteredVaultChangedWhileChecked(t *testing.T) {
 }
 
 func TestRenameRegisteredVault(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams())
@@ -718,6 +741,7 @@ func TestRenameRegisteredVault(t *testing.T) {
 // TestRemoveRegisteredVault covers removing one: never while a binding is
 // on it, and one that only writes to the same vault URI isn't.
 func TestRemoveRegisteredVault(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.build, *o.build.ClientSecrets[0].DisplayName, api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -763,6 +787,7 @@ func TestRemoveRegisteredVault(t *testing.T) {
 // TestEntraTenantUsedByRegisteredVault covers removing an Entra tenant whose
 // Entra connection a vault is reached with.
 func TestEntraTenantUsedByRegisteredVault(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	one := o.registerVault("Payments production", testVault, o.fabr)
@@ -787,12 +812,13 @@ func TestEntraTenantUsedByRegisteredVault(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM entra_tenants WHERE tenant_id = $1`, o.fabr); n != 1 {
 		t.Fatal("removed while in use")
 	}
-	wantStatus(t, o.updateVault(one, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.contoso}), http.StatusOK)
+	wantStatus(t, o.updateVault(one, api.UpdateRegisteredVaultRequest{Connection: entraRef(o.contoso)}), http.StatusOK)
 	wantStatus(t, h.call(o.avery, http.MethodDelete, keyVaultPath(two)+"?confirm=Shared", nil), http.StatusNoContent)
 	wantStatus(t, remove(), http.StatusNoContent)
 }
 
 func TestTestRegisteredVault(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	now := time.Now()
@@ -873,7 +899,7 @@ func TestTestRegisteredVault(t *testing.T) {
 	gone := o.registerVault("Elsewhere", "https://contoso-cn.vault.azure.cn/", o.contoso)
 	for _, res := range []*response{
 		h.call(o.avery, http.MethodPost, keyVaultPath(gone)+"/test", nil),
-		o.updateVault(gone, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr}),
+		o.updateVault(gone, api.UpdateRegisteredVaultRequest{Connection: entraRef(o.fabr)}),
 	} {
 		wantError(t, res, http.StatusBadRequest, "invalid_vault_uri")
 		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "no longer allows this vault URI") ||
@@ -890,6 +916,7 @@ func TestTestRegisteredVault(t *testing.T) {
 // Entra connection it was made with has another client ID: it says nothing
 // of the new one.
 func TestRegisteredVaultTestIsOfItsConnection(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	now := time.Now()
@@ -917,7 +944,7 @@ func TestRegisteredVaultTestIsOfItsConnection(t *testing.T) {
 		t.Errorf("a test with the old client ID was stored: %+v", got)
 	}
 	// Another connection's test is of its own client ID.
-	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr}), http.StatusOK)
+	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Connection: entraRef(o.fabr)}), http.StatusOK)
 	if got := o.vaultDetail(v.Id).Vault.LastTest; got == nil || !got.Ok {
 		t.Errorf("after a connection change its last test is %+v", got)
 	}
@@ -927,6 +954,7 @@ func TestRegisteredVaultTestIsOfItsConnection(t *testing.T) {
 // Organization's lock: it's stored as of when it's stored, after whatever it
 // waited for.
 func TestRegisteredVaultLastTestClock(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams())
@@ -959,6 +987,7 @@ func TestRegisteredVaultLastTestClock(t *testing.T) {
 // TestVaultCheckTimesOut covers a vault that never answers: the check ends
 // in time to say so.
 func TestVaultCheckTimesOut(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams())
@@ -966,7 +995,7 @@ func TestVaultCheckTimesOut(t *testing.T) {
 	h.keyVaults.CheckTimeout, h.bindings.CheckTimeout = 50*time.Millisecond, 50*time.Millisecond
 	h.hooks.beforeCheck = func(ctx context.Context) { <-ctx.Done() }
 	res := h.call(o.avery, http.MethodPost, keyVaultsPath, api.RegisterKeyVaultRequest{
-		Name: "Other", VaultUri: "https://contoso-other.vault.azure.net/", EntraTenantId: o.contoso, Sharing: selectedTeams(),
+		Name: "Other", VaultUri: "https://contoso-other.vault.azure.net/", Connection: *entraRef(o.contoso), Sharing: selectedTeams(),
 	})
 	wantError(t, res, http.StatusBadGateway, "key_vault_unreachable")
 	res = h.call(o.avery, http.MethodPost, keyVaultPath(v.Id)+"/test", nil)
@@ -985,6 +1014,7 @@ func TestVaultCheckTimesOut(t *testing.T) {
 // TestRegisteredVaultVersion covers a change made from a stale copy of the
 // vault: it's refused, and undoes nothing.
 func TestRegisteredVaultVersion(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
@@ -1007,9 +1037,9 @@ func TestRegisteredVaultVersion(t *testing.T) {
 		{"the same Teams", api.UpdateRegisteredVaultRequest{Sharing: new(selectedTeams(o.ops.Id))}, false},
 		{"All Teams", api.UpdateRegisteredVaultRequest{Sharing: &api.SetRegisteredVaultSharing{AllTeams: true}}, true},
 		{"the remembered Teams", api.UpdateRegisteredVaultRequest{Sharing: new(selectedTeams(o.ops.Id))}, true},
-		{"another connection", api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr}, true},
+		{"another connection", api.UpdateRegisteredVaultRequest{Connection: entraRef(o.fabr)}, true},
 		{"all of them", api.UpdateRegisteredVaultRequest{
-			Name: new("Payments production"), EntraTenantId: &o.contoso, Sharing: new(selectedTeams(o.payments.Id)),
+			Name: new("Payments production"), Connection: entraRef(o.contoso), Sharing: new(selectedTeams(o.payments.Id)),
 		}, true},
 		{"nothing", api.UpdateRegisteredVaultRequest{}, false},
 	} {
@@ -1034,8 +1064,8 @@ func TestRegisteredVaultVersion(t *testing.T) {
 	before, checks, audited := o.vaultDetail(v.Id).Vault, h.keyVault.Checks(), h.lastAuditID()
 	for what, req := range map[string]api.UpdateRegisteredVaultRequest{
 		"name":             {Name: new("Renamed")},
-		"connection":       {EntraTenantId: &o.fabr},
-		"same connection":  {EntraTenantId: &o.contoso},
+		"connection":       {Connection: entraRef(o.fabr)},
+		"same connection":  {Connection: entraRef(o.contoso)},
 		"sharing":          {Sharing: &api.SetRegisteredVaultSharing{AllTeams: true}},
 		"nothing":          {},
 		"a future version": {Name: new("Renamed")},
@@ -1072,7 +1102,7 @@ func TestRegisteredVaultVersion(t *testing.T) {
 	// changed while the vault was checked.
 	for what, req := range map[string]api.UpdateRegisteredVaultRequest{
 		"a name":       {Name: new("Renamed")},
-		"a connection": {EntraTenantId: &o.fabr},
+		"a connection": {Connection: entraRef(o.fabr)},
 	} {
 		req.Version = version()
 		other := dbtest.OtherProcess(t, h.pool)
@@ -1105,8 +1135,10 @@ func TestRegisteredVaultVersion(t *testing.T) {
 // committed, and so writes with the old one: the change is dated before the
 // rotation started, and the new connection still isn't verified.
 func TestRegisteredVaultConnectionChangeUncommitted(t *testing.T) {
+	t.Parallel()
 	for _, written := range []bool{false, true} {
 		t.Run(fmt.Sprintf("written before: %v", written), func(t *testing.T) {
+			parallel(t)
 			o := newBindingsOrg(t)
 			h := o.h
 			v := o.paymentsVault(selectedTeams(o.payments.Id))
@@ -1129,7 +1161,7 @@ func TestRegisteredVaultConnectionChangeUncommitted(t *testing.T) {
 			}
 			done := make(chan *response, 1)
 			go func() {
-				done <- o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr, Sharing: new(selectedTeams(o.payments.Id, o.ops.Id))})
+				done <- o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Connection: entraRef(o.fabr), Sharing: new(selectedTeams(o.payments.Id, o.ops.Id))})
 			}()
 			o.waitForLock(other)
 			// The worker, a process of its own.
@@ -1170,6 +1202,7 @@ func TestRegisteredVaultConnectionChangeUncommitted(t *testing.T) {
 // vault whose Key Vault secret name changes while it rotates, with the same
 // connection: the write was to the old name, so says nothing of the new one.
 func TestRegisteredVaultRenamedDuringRotation(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
@@ -1195,6 +1228,7 @@ func TestRegisteredVaultRenamedDuringRotation(t *testing.T) {
 // TestRemoveRegisteredVaultRechecksAdmin covers an Organization admin
 // demoted between asking to remove a vault and the lock.
 func TestRemoveRegisteredVaultRechecksAdmin(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams())
@@ -1211,6 +1245,7 @@ func TestRemoveRegisteredVaultRechecksAdmin(t *testing.T) {
 // TestRegisteredVaultDetail covers the bindings a vault's page shows: those
 // on it, and those that still write to its vault URI without being on it.
 func TestRegisteredVaultDetail(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	// It's registered once a binding already writes there.

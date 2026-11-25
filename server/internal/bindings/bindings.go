@@ -95,9 +95,9 @@ var (
 	// ErrNotClaimed means no Team claims the app registration, or not the
 	// one it did when the request started.
 	ErrNotClaimed = errors.New("the app registration isn't claimed")
-	// ErrConnectionApp means it's an Entra connection's or the Mail
-	// connection's app registration, whose client secret Lookout rotates
-	// itself.
+	// ErrConnectionApp means it's the app registration of an Entra connection,
+	// the Mail connection or a Key Vault connection, whose client secret
+	// Lookout keeps itself.
 	ErrConnectionApp = errors.New("connection app registrations can't be bound to a Key Vault")
 	// ErrDeletedInEntra means the app registration is gone from Entra.
 	ErrDeletedInEntra = entra.ErrDeletedInEntra
@@ -132,6 +132,29 @@ func (e *PrecheckError) Advice() string { return e.advice }
 func (e *PrecheckError) Error() string { return "Key Vault pre-check failed: " + e.KeyVault.Error() }
 
 func (e *PrecheckError) Unwrap() error { return e.KeyVault }
+
+// ConnectionUnreadableError means Lookout can't open the client secret of the
+// connection it reaches the vault with, so it called no vault.
+type ConnectionUnreadableError struct {
+	// connection says which, for people. It never names it.
+	connection string
+	// source is where the master key comes from.
+	source string
+	err    error
+}
+
+// Advice says what's wrong and what to do about it, for people. It never
+// names the connection, as Teams see it.
+func (e *ConnectionUnreadableError) Advice() string {
+	return fmt.Sprintf("Lookout couldn't check the vault before saving: it can't open, with its master key, the client secret of %s. "+
+		"Ask an Organization admin to enter it again, or whoever runs Lookout to check that %s lists every key version in use.", e.connection, e.source)
+}
+
+func (e *ConnectionUnreadableError) Error() string {
+	return "Key Vault pre-check: " + e.err.Error()
+}
+
+func (e *ConnectionUnreadableError) Unwrap() error { return e.err }
 
 // Service manages Rotation bindings and app registration defaults for the
 // API.
@@ -543,9 +566,10 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err := extraaddress.CheckBindingAdditions(ctx, q, m, c.recipients); err != nil {
 			return err
 		}
+		entraTenant, keyVaultConnection := vault.connection.Columns()
 		created, err = q.InsertBinding(ctx, dbq.InsertBindingParams{
 			OrganizationID: m.OrgID, AppRegistrationID: app.ID, VaultUri: vault.uri.String(),
-			RegisteredVaultID: vault.id(), VaultEntraTenantID: vault.connection, KeyVaultSecretName: c.name,
+			RegisteredVaultID: vault.id(), VaultEntraTenantID: entraTenant, VaultKeyVaultConnectionID: keyVaultConnection, KeyVaultSecretName: c.name,
 			LifetimeDays: int32Ptr(c.overrides.LifetimeDays), RotationThresholdDays: int32Ptr(c.overrides.RotationThresholdDays),
 			HeadsUpOffsetDays: int32Ptr(c.overrides.HeadsUpOffsetDays), DeletionWarningOffsetDays: int32Ptr(c.overrides.DeletionWarningOffsetDays),
 			ExtraRecipients: c.recipients, RequestRotation: !n.AdoptCurrentValue, CreatedBy: &m.AccountID,
@@ -661,7 +685,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 			return fmt.Errorf("read the Rotation binding: %w", err)
 		}
 		// Unless it moves, it stays on the vault it's on, reached as it is.
-		uri, registered, connection := old.VaultUri, old.RegisteredVaultID, old.VaultEntraTenantID
+		uri, registered, connection := old.VaultUri, old.RegisteredVaultID, recordedOn(old)
 		move := c.moves(old)
 		var to resolvedVault
 		if move {
@@ -691,9 +715,11 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err != nil {
 			return err
 		}
+		entraTenant, keyVaultConnection := connection.Columns()
 		updated, err := q.UpdateBinding(ctx, dbq.UpdateBindingParams{
-			ID: old.ID, VaultUri: uri, RegisteredVaultID: registered, VaultEntraTenantID: connection, KeyVaultSecretName: c.name,
-			LifetimeDays: int32Ptr(c.overrides.LifetimeDays), RotationThresholdDays: int32Ptr(c.overrides.RotationThresholdDays),
+			ID: old.ID, VaultUri: uri, RegisteredVaultID: registered, VaultEntraTenantID: entraTenant, VaultKeyVaultConnectionID: keyVaultConnection,
+			KeyVaultSecretName: c.name,
+			LifetimeDays:       int32Ptr(c.overrides.LifetimeDays), RotationThresholdDays: int32Ptr(c.overrides.RotationThresholdDays),
 			HeadsUpOffsetDays: int32Ptr(c.overrides.HeadsUpOffsetDays), DeletionWarningOffsetDays: int32Ptr(c.overrides.DeletionWarningOffsetDays),
 			ExtraRecipients: c.recipients, RequestRotation: move,
 		})
@@ -734,6 +760,12 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 // bindings are on, are the same, or both nil.
 func sameID(a, b *uuid.UUID) bool {
 	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
+}
+
+// recordedOn is the connection that b records for an unregistered vault, or
+// nil.
+func recordedOn(b dbq.RotationBinding) *vaultcreds.Ref {
+	return vaultcreds.RefOf(b.VaultEntraTenantID, b.VaultKeyVaultConnectionID)
 }
 
 // ErrBindingChanged means the binding's vault or Key Vault secret name
@@ -1018,7 +1050,7 @@ func (s *Service) resolve(ctx context.Context, q *dbq.Queries, m tenancy.Members
 // it may be overwritten.
 func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.AppRegistrationView, vault resolvedVault, c cleaned) error {
 	conn, err := vaultcreds.For(ctx, s.q, s.keys, vaultcreds.Target{
-		OrganizationID: m.OrgID, EntraTenantID: app.EntraTenantID, RegisteredVaultID: vault.id(), VaultEntraTenantID: vault.connection,
+		OrganizationID: m.OrgID, EntraTenantID: app.EntraTenantID, RegisteredVaultID: vault.id(), Connection: vault.connection,
 	})
 	if errors.Is(err, vaultcreds.ErrNotFound) {
 		switch {
@@ -1032,6 +1064,19 @@ func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.Ap
 		default:
 			return notAvailable(app)
 		}
+	}
+	if errors.Is(err, entra.ErrConnectionUnavailable) {
+		s.log.WarnContext(ctx, "couldn't check a vault: can't decrypt the connection's client secret", "organization_id", m.OrgID, "app_registration_id", app.ID,
+			"vault", vault.uri.String(), "connection_kind", conn.Connection.Kind, "connection_id", conn.Connection.ID,
+			"key_version", conn.Connection.KeyVersion, "error", err)
+		unreadable := &ConnectionUnreadableError{connection: "the Entra connection of the app registration's own Entra tenant", source: s.keys.Source(), err: err}
+		switch {
+		case conn.RegisteredVault != "":
+			unreadable.connection = fmt.Sprintf("the connection it reaches the Registered vault %q with", conn.RegisteredVault)
+		case conn.Chosen:
+			unreadable.connection = "the " + azure.ChosenNow
+		}
+		return unreadable
 	}
 	if err != nil {
 		return err
@@ -1168,6 +1213,11 @@ func connectionDetails(ctx context.Context, q *dbq.Queries, b dbq.RotationBindin
 	if err != nil {
 		return fmt.Errorf("read the connection of the binding's vault: %w", err)
 	}
+	ref := vaultcreds.EntraRef(c.TenantID)
+	if c.KeyVaultConnectionID != nil {
+		ref = vaultcreds.KeyVaultRef(*c.KeyVaultConnectionID)
+	}
+	d["vaultConnectionKind"], d["vaultConnectionId"] = string(ref.Kind), ref.ID.String()
 	d["vaultConnectionEntraTenantId"], d["vaultConnection"] = c.TenantID.String(), c.DisplayName
 	return nil
 }

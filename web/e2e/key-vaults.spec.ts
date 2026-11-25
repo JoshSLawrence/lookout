@@ -75,7 +75,7 @@ interface Vault {
 async function register(
   page: Page,
   slug: string,
-  vault: { name: string; vaultUri: string; entraTenantId: string; sharing: object },
+  vault: { name: string; vaultUri: string; connection: object; sharing: object },
 ) {
   const res = await page.request.post(`/api/v1/orgs/${slug}/key-vaults`, {
     headers: await csrf(page),
@@ -345,25 +345,59 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     ).toBeVisible();
   });
 
-  // Allowed again. Two of three more vaults are shared with the Team.
+  await test.step("add a Key Vault connection", async () => {
+    await page.goto(`/o/${org.slug}/key-vaults`);
+    await page
+      .getByRole("navigation", { name: "Key Vaults" })
+      .getByRole("link", { name: "Connections" })
+      .click();
+    await expect(page.getByText("No Key Vault connections yet")).toBeVisible();
+    await page.getByRole("button", { name: "Add a Key Vault connection" }).click();
+    const form = page.getByRole("form", { name: "Add a Key Vault connection" });
+    await form.getByLabel("Display name").fill("Vault writer");
+    // In the same Entra tenant as the Entra connection.
+    await form.getByLabel("Tenant ID").fill(entraTenantId);
+    await expect(form).toContainText(`It’s registered here as ${tenant}.`);
+    await form.getByLabel("Client ID").fill(randomUUID());
+    // One Entra refuses isn't saved.
+    await form.getByLabel("Client secret").fill("lookout-fake-rejected-secret");
+    await form.getByRole("button", { name: "Add connection" }).click();
+    await expect(form.getByRole("alert")).toContainText("Entra rejected the client secret");
+    expect(await axeInBothThemes(page)).toEqual([]);
+    await form.getByLabel("Client secret").fill("lookout-fake-secret");
+    await form.getByRole("button", { name: "Add connection" }).click();
+    await expect(form).toBeHidden();
+    await expect(page.getByRole("button", { name: "Add a Key Vault connection" })).toBeFocused();
+    const card = page.getByRole("region", { name: "Vault writer" });
+    await card.getByRole("button", { name: "Test connection Vault writer" }).click();
+    await expect(card.getByRole("status")).toContainText("Lookout got a Key Vault token with it");
+    expect(await axeInBothThemes(page)).toEqual([]);
+  });
+
+  // Allowed again. Two of three more vaults are shared with the Team, one of
+  // them reached with the Key Vault connection.
+  const connections = (await (
+    await page.request.get(`/api/v1/orgs/${org.slug}/key-vault-connections`)
+  ).json()) as { connections: { id: string }[] };
+  const writer = { kind: "key_vault", id: connections.connections[0]?.id };
   await allowUnregisteredVaults(page, org.slug);
   const app = await claim(page, org.slug, teamPath, "Contoso HR Portal");
   const production = await register(page, org.slug, {
     name: "Payments production",
     vaultUri: uri("kv-p"),
-    entraTenantId,
+    connection: { kind: "entra", id: entraTenantId },
     sharing: { allTeams: false, teamIds: [teamId] },
   });
   await register(page, org.slug, {
     name: "Shared platform",
     vaultUri: uri("kv-s"),
-    entraTenantId,
+    connection: writer,
     sharing: { allTeams: true },
   });
   await register(page, org.slug, {
     name: "Executive vault",
     vaultUri: uri("kv-x"),
-    entraTenantId,
+    connection: { kind: "entra", id: entraTenantId },
     sharing: { allTeams: false, teamIds: [] },
   });
 

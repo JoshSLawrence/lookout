@@ -59,6 +59,12 @@ func failure(err error, notFound string) (apiError, error) {
 	if inUse, ok := errors.AsType[*entra.ConnectionInUseError](err); ok {
 		return apiError{status: http.StatusConflict, code: "connection_in_use", message: connectionInUseMessage(inUse)}, nil
 	}
+	if used, ok := errors.AsType[*entra.KeyVaultConnectionError](err); ok {
+		return keyVaultConnectionApp("Entra connection", used.DisplayName), nil
+	}
+	if used, ok := errors.AsType[*mailconn.KeyVaultConnectionError](err); ok {
+		return keyVaultConnectionApp("Mail connection", used.DisplayName), nil
+	}
 	if limited, ok := errors.AsType[*entra.RateLimitedError](err); ok {
 		wait := int(limited.RetryAfter.Seconds()) + 1
 		return apiError{status: http.StatusTooManyRequests, code: "rate_limited",
@@ -146,36 +152,47 @@ func failure(err error, notFound string) (apiError, error) {
 // connection Lookout reaches vaults with, saying each way and what to do
 // about it.
 func connectionInUseMessage(e *entra.ConnectionInUseError) string {
+	on := " on app registrations in other Entra tenants, "
+	if e.Bindings.Bindings == 1 {
+		on = " on an app registration in another Entra tenant, "
+	}
+	return inUseMessage("this Entra tenant's Entra connection", on, "the Entra tenant", e.Vaults, e.Setting, e.Bindings)
+}
+
+// inUseMessage refuses to remove what, a connection that Lookout reaches these
+// vaults with, saying each way and what to do about it. on comes before the
+// names of the bindings' app registrations.
+func inUseMessage(connection, on, what string, vaults []string, setting bool, b entra.BindingsInUse) string {
 	const under = " under Administration › Key Vaults."
 	var out []string
-	switch len(e.Vaults) {
+	switch len(vaults) {
 	case 0:
 	case 1:
-		out = append(out, "The Registered vault "+e.Vaults[0]+" uses this Entra tenant's Entra connection. Give it another connection, or remove it,"+under)
+		out = append(out, "The Registered vault "+vaults[0]+" uses "+connection+". Give it another connection, or remove it,"+under)
 	default:
-		out = append(out, "Registered vaults use this Entra tenant's Entra connection: "+strings.Join(e.Vaults, ", ")+". Give each another connection, or remove it,"+under)
+		out = append(out, "Registered vaults use "+connection+": "+strings.Join(vaults, ", ")+". Give each another connection, or remove it,"+under)
 	}
-	if e.Setting {
-		out = append(out, "The setting for unregistered vaults names this Entra tenant's Entra connection. Choose another connection for it"+under)
+	if setting {
+		out = append(out, "The setting for unregistered vaults names "+connection+". Choose another connection for it"+under)
 	}
-	if b := e.Bindings; b.Bindings > 0 {
+	if b.Bindings > 0 {
 		apps := named(b.AppNames, b.AppRegistrations)
 		teams := make([]string, len(b.PerTeam))
 		for i, t := range b.PerTeam {
 			teams[i] = fmt.Sprintf("%s %d", t.TeamName, t.Bindings)
 		}
 		if b.Bindings == 1 {
-			out = append(out, fmt.Sprintf("1 Rotation binding on an app registration in another Entra tenant, %s, reaches an unregistered vault with this Entra tenant's Entra connection. "+
-				"Move it to a Registered vault with another connection, or release its app registration, which deletes it.", apps))
+			out = append(out, fmt.Sprintf("1 Rotation binding%s%s, reaches an unregistered vault with %s. "+
+				"Move it to a Registered vault with another connection, or release its app registration, which deletes it.", on, apps, connection))
 		} else {
-			out = append(out, fmt.Sprintf("%d Rotation bindings on app registrations in other Entra tenants, %s, reach unregistered vaults with this Entra tenant's Entra connection. By Team: %s. "+
-				"Move each to a Registered vault with another connection, or release its app registration, which deletes it.", b.Bindings, apps, named(teams, b.Teams)))
+			out = append(out, fmt.Sprintf("%d Rotation bindings%s%s, reach unregistered vaults with %s. By Team: %s. "+
+				"Move each to a Registered vault with another connection, or release its app registration, which deletes it.", b.Bindings, on, apps, connection, named(teams, b.Teams)))
 		}
 	}
 	if len(out) == 0 {
-		out = append(out, "Lookout now reaches a vault with this Entra tenant's Entra connection. Reload the page and see which"+under)
+		out = append(out, "Lookout now reaches a vault with "+connection+". Reload the page and see which"+under)
 	}
-	return strings.Join(append(out, "Then remove the Entra tenant."), " ")
+	return strings.Join(append(out, "Then remove "+what+"."), " ")
 }
 
 // named lists the names there are of total things, and how many more there
@@ -194,6 +211,14 @@ func claimedConnectionApp(connection, app, team string) apiError {
 	return apiError{status: http.StatusConflict, code: "app_registration_claimed", message: fmt.Sprintf(
 		"The app registration %s, whose client ID this is, is claimed by the %s Team, and a connection's app registration can't be claimed. Ask its Team owners or an Organization admin to release it first, or use another app registration for the %s.",
 		app, team, connection)}
+}
+
+// keyVaultConnectionApp refuses a connection whose client ID is that of one of
+// the Organization's Key Vault connections.
+func keyVaultConnectionApp(connection, keyVaultConnection string) apiError {
+	return apiError{status: http.StatusConflict, code: "client_id_in_use", message: fmt.Sprintf(
+		"The Key Vault connection %s has this client ID, and its app registration only reaches vaults. Use another app registration for the %s, or remove the Key Vault connection under Administration › Key Vaults first.",
+		keyVaultConnection, connection)}
 }
 
 // Each operation that returns an apiError needs its visitor.

@@ -55,7 +55,7 @@ func (o *bindingsOrg) share(id uuid.UUID, sh api.SetRegisteredVaultSharing) {
 func (o *bindingsOrg) otherRegisteredVault(sharing api.SetRegisteredVaultSharing) api.RegisteredVault {
 	o.h.t.Helper()
 	res := o.h.call(o.avery, http.MethodPost, keyVaultsPath, api.RegisterKeyVaultRequest{
-		Name: "Other", VaultUri: otherVault, EntraTenantId: o.contoso, Sharing: sharing,
+		Name: "Other", VaultUri: otherVault, Connection: *entraRef(o.contoso), Sharing: sharing,
 	})
 	wantStatus(o.h.t, res, http.StatusCreated)
 	return decode[api.RegisteredVault](o.h.t, res)
@@ -122,6 +122,7 @@ func onID(b api.RotationBinding, id *uuid.UUID) bool {
 // asks, and whether the vault is named by its ID or typed. A refusal calls
 // no vault, saves nothing, and says nothing else.
 func TestCreateBindingOnVault(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams())
@@ -219,6 +220,7 @@ func TestCreateBindingOnVault(t *testing.T) {
 
 // TestBindingNamesOneVault covers naming a vault twice, or not at all.
 func TestBindingNamesOneVault(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(allTeams())
@@ -249,6 +251,7 @@ func TestBindingNamesOneVault(t *testing.T) {
 // one does, and it clears what the binding knows of the vault and rotates.
 // Any other edit leaves it on the vault it's on.
 func TestMoveBindingToVault(t *testing.T) {
+	t.Parallel()
 	const name = "contoso-hr-portal-client-secret"
 	type setup struct {
 		// on is whether the binding starts on the Registered vault
@@ -306,6 +309,7 @@ func TestMoveBindingToVault(t *testing.T) {
 			from = "registered: "
 		}
 		t.Run(from+tc.what, func(t *testing.T) {
+			parallel(t)
 			o := newBindingsOrg(t)
 			h := o.h
 			var b api.RotationBinding
@@ -381,6 +385,7 @@ func TestMoveBindingToVault(t *testing.T) {
 // vault at the URI it's at: the Key Vault secret there must still be its
 // app registration's, as for any move.
 func TestMoveChecksWhoseSecretItIs(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.onHR(o.blake, api.CreateRotationBindingRequest{})
@@ -419,6 +424,7 @@ func TestMoveChecksWhoseSecretItIs(t *testing.T) {
 // binding the Team has there keeps rotating, on schedule and forced, and its
 // settings may change, but it can't move there, or be joined by another.
 func TestUnsharedVaultKeepsRotating(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
@@ -456,6 +462,7 @@ func TestUnsharedVaultKeepsRotating(t *testing.T) {
 // vault that isn't shared with the Team any more, or with a connection that
 // nothing checked.
 func TestVaultChangedWhileBinding(t *testing.T) {
+	t.Parallel()
 	type vaults struct {
 		o        *bindingsOrg
 		payments api.RegisteredVault
@@ -501,6 +508,7 @@ func TestVaultChangedWhileBinding(t *testing.T) {
 				what = "move: "
 			}
 			t.Run(what+tc.what, func(t *testing.T) {
+				parallel(t)
 				o := newBindingsOrg(t)
 				h := o.h
 				v := vaults{o, o.paymentsVault(selectedTeams(o.payments.Id))}
@@ -554,6 +562,7 @@ func TestVaultChangedWhileBinding(t *testing.T) {
 // TestBindingMovedWhileMoving covers a binding that someone else moves while
 // an edit of it is checked.
 func TestBindingMovedWhileMoving(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.onHR(o.blake, api.CreateRotationBindingRequest{})
@@ -621,6 +630,7 @@ func TestBindingMovedWhileMoving(t *testing.T) {
 // check of its own, so the binding is saved, but not as verified: its first
 // rotation writes with the new one.
 func TestVaultConnectionChangedWhileBinding(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	vault := vaultURI(t, testVault)
@@ -632,7 +642,7 @@ func TestVaultConnectionChangedWhileBinding(t *testing.T) {
 		h.hooks.afterCheck = func() {
 			h.hooks.afterCheck = nil
 			h.keyVault.SetVaultTenant(vault.Name, tenant)
-			wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &tenant}), http.StatusOK)
+			wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Connection: entraRef(tenant)}), http.StatusOK)
 		}
 	}
 	unverified := func(what string) api.RotationBinding {
@@ -670,6 +680,7 @@ func TestVaultConnectionChangedWhileBinding(t *testing.T) {
 // suffix the deployment no longer allows: nothing new goes there, and no
 // vault is called, but a binding there may still be edited.
 func TestVaultSuffixNoLongerAllowed(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	const uri = "https://contoso-cn.vault.azure.cn/"
@@ -695,6 +706,7 @@ func TestVaultSuffixNoLongerAllowed(t *testing.T) {
 // Registered vault, which its Team sees: its ID and name, and never its
 // connection.
 func TestBindingVaultAudit(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
@@ -743,6 +755,7 @@ func TestBindingVaultAudit(t *testing.T) {
 // TestTeamKeyVaults covers which Registered vaults a Team sees, and who sees
 // them.
 func TestTeamKeyVaults(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	list := func(br *browser, team uuid.UUID) *response {
@@ -835,9 +848,11 @@ func (*queryHook) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndDat
 // it's shared with the Team, and before it reads the vault's connection: no
 // vault is called, by any connection.
 func TestVaultRemovedBeforeCheck(t *testing.T) {
+	t.Parallel()
 	for _, update := range []bool{false, true} {
 		for _, typed := range []bool{false, true} {
 			t.Run(fmt.Sprintf("update %v, typed %v", update, typed), func(t *testing.T) {
+				parallel(t)
 				o := newBindingsOrg(t)
 				h := o.h
 				hook := &queryHook{name: "GetRegisteredVaultConnection"}

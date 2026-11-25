@@ -187,32 +187,66 @@ var isolationEndpoints = []isolationEndpoint{
 		// names.
 		return api.UpdateKeyVaultSettingsRequest{Version: 1, UnregisteredVaults: api.UnregisteredVaultsRegisteredOnly}
 	}).with(func(from, to *orgFixture) []attack {
-		// Another Organization's Entra connection isn't one to choose.
+		// Another Organization's Entra connection isn't one to choose, nor is
+		// its Key Vault connection.
+		choose := func(c *api.VaultConnectionRef) attack {
+			return attack{
+				path: "/api/v1/orgs/" + from.slug + "/key-vault-settings",
+				body: api.UpdateKeyVaultSettingsRequest{Version: 2, UnregisteredVaults: api.UnregisteredVaultsAllowed, UnregisteredVaultConnection: c},
+				want: []int{http.StatusNotFound, http.StatusForbidden},
+			}
+		}
+		return []attack{choose(entraRef(to.tenantID)), choose(keyVaultRef(to.keyVaultConnectionID))}
+	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/key-vault-connections", nil),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/key-vault-connections", func(*orgFixture) any {
+		return api.CreateKeyVaultConnectionRequest{
+			DisplayName: "Attacker " + uuid.NewString()[:8], TenantId: uuid.New(), ClientId: uuid.New(), ClientSecret: new("attacker-secret"),
+		}
+	}).with(func(from, to *orgFixture) []attack {
+		// With the client ID of another Organization's Key Vault connection,
+		// or app registration, it's the attacker's own connection, and changes
+		// nothing there. Nothing it answers tells whose it is too.
 		return []attack{{
-			path: "/api/v1/orgs/" + from.slug + "/key-vault-settings",
-			body: api.UpdateKeyVaultSettingsRequest{
-				Version: 2, UnregisteredVaults: api.UnregisteredVaultsAllowed,
-				UnregisteredVaultConnection: &api.VaultConnectionRef{Kind: api.VaultConnectionKindEntra, EntraTenantId: to.tenantID},
+			path: "/api/v1/orgs/" + from.slug + "/key-vault-connections",
+			body: api.CreateKeyVaultConnectionRequest{
+				DisplayName: "Attacker " + uuid.NewString()[:8], TenantId: uuid.New(), ClientId: to.claimedAppID, ClientSecret: new("attacker-secret"),
 			},
-			want: []int{http.StatusNotFound, http.StatusForbidden},
+			want: []int{http.StatusCreated, http.StatusForbidden},
 		}}
 	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", nil),
+	orgScoped(http.MethodPatch, "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", func(*orgFixture) any {
+		return api.UpdateKeyVaultConnectionRequest{Version: 1, DisplayName: new("Hijacked"), ClientSecret: new("attacker-secret")}
+	}),
+	{
+		method: http.MethodDelete, path: "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}",
+		attacks: func(from, to *orgFixture) []attack {
+			rest := "/key-vault-connections/" + to.keyVaultConnectionID.String() + "?confirm=" + url.QueryEscape(to.keyVaultConnectionName)
+			return []attack{
+				{path: "/api/v1/orgs/" + to.slug + rest, want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + rest, want: []int{http.StatusNotFound, http.StatusForbidden}},
+			}
+		},
+	},
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/key-vaults", nil),
 	{
-		// Registering a vault with another Organization's Entra connection,
-		// or sharing one with its Team, finds neither.
+		// Registering a vault with another Organization's Entra connection or
+		// Key Vault connection, or sharing one with its Team, finds none.
 		method: http.MethodPost, path: "/api/v1/orgs/{orgSlug}/key-vaults",
 		attacks: func(from, to *orgFixture) []attack {
-			body := func(tenant, team uuid.UUID) api.RegisterKeyVaultRequest {
+			body := func(connection *api.VaultConnectionRef, team uuid.UUID) api.RegisterKeyVaultRequest {
 				return api.RegisterKeyVaultRequest{
-					Name: "Attacker", VaultUri: "https://kv-attacker.vault.azure.net/", EntraTenantId: tenant,
+					Name: "Attacker", VaultUri: "https://kv-attacker.vault.azure.net/", Connection: *connection,
 					Sharing: api.SetRegisteredVaultSharing{TeamIds: &[]uuid.UUID{team}},
 				}
 			}
 			return []attack{
-				{path: "/api/v1/orgs/" + to.slug + "/key-vaults", body: body(to.tenantID, to.teamID), want: []int{http.StatusNotFound}},
-				{path: "/api/v1/orgs/" + from.slug + "/key-vaults", body: body(to.tenantID, from.teamID), want: []int{http.StatusNotFound, http.StatusForbidden}},
-				{path: "/api/v1/orgs/" + from.slug + "/key-vaults", body: body(from.tenantID, to.teamID), want: []int{http.StatusNotFound, http.StatusForbidden}},
+				{path: "/api/v1/orgs/" + to.slug + "/key-vaults", body: body(entraRef(to.tenantID), to.teamID), want: []int{http.StatusNotFound}},
+				{path: "/api/v1/orgs/" + from.slug + "/key-vaults", body: body(entraRef(to.tenantID), from.teamID), want: []int{http.StatusNotFound, http.StatusForbidden}},
+				{path: "/api/v1/orgs/" + from.slug + "/key-vaults", body: body(keyVaultRef(to.keyVaultConnectionID), from.teamID), want: []int{http.StatusNotFound, http.StatusForbidden}},
+				{path: "/api/v1/orgs/" + from.slug + "/key-vaults", body: body(entraRef(from.tenantID), to.teamID), want: []int{http.StatusNotFound, http.StatusForbidden}},
 			}
 		},
 	},
@@ -223,7 +257,8 @@ var isolationEndpoints = []isolationEndpoint{
 	}).with(func(from, to *orgFixture) []attack {
 		own := "/api/v1/orgs/" + from.slug + "/key-vaults/" + from.vaultID.String()
 		return []attack{
-			{path: own, body: api.UpdateRegisteredVaultRequest{Version: 1, EntraTenantId: &to.tenantID}, want: []int{http.StatusNotFound, http.StatusForbidden}},
+			{path: own, body: api.UpdateRegisteredVaultRequest{Version: 1, Connection: entraRef(to.tenantID)}, want: []int{http.StatusNotFound, http.StatusForbidden}},
+			{path: own, body: api.UpdateRegisteredVaultRequest{Version: 1, Connection: keyVaultRef(to.keyVaultConnectionID)}, want: []int{http.StatusNotFound, http.StatusForbidden}},
 			{path: own, body: api.UpdateRegisteredVaultRequest{Version: 1, Sharing: &api.SetRegisteredVaultSharing{TeamIds: &[]uuid.UUID{to.teamID}}},
 				want: []int{http.StatusNotFound, http.StatusForbidden}},
 		}
@@ -707,6 +742,7 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 			"{subscriptionId}", to.subscriptionID.String(),
 			"{addressId}", to.extraAddressID.String(),
 			"{vaultId}", to.vaultID.String(),
+			"{connectionId}", to.keyVaultConnectionID.String(),
 		).Replace(target)
 	}
 	hasIDs := strings.Contains(path, "{accountId}") || strings.Contains(path, "{invitationId}") ||
@@ -773,6 +809,13 @@ type orgFixture struct {
 	// A Registered vault, at the binding's vault URI, shared with the Team.
 	vaultID   uuid.UUID
 	vaultName string
+	// keyVaultConnectionID is a Key Vault connection, whose client ID is
+	// keyVaultClientID. claimedAppID is the client ID of the app registration
+	// its Team claims.
+	keyVaultConnectionID   uuid.UUID
+	keyVaultConnectionName string
+	keyVaultClientID       uuid.UUID
+	claimedAppID           uuid.UUID
 	// The Organization admin's own Subscription, on the claimed app
 	// registration.
 	subscriptionID uuid.UUID
@@ -821,8 +864,13 @@ func (f *orgFixture) secrets() []string {
 		f.subscriptionID.String(), f.extraAddressID.String(), f.extraAddress,
 		f.orgExtraAddressID.String(), f.orgExtraAddress,
 		f.vaultID.String(), f.vaultName,
+		f.keyVaultConnectionID.String(), f.keyVaultConnectionName, f.keyVaultClientID.String(), f.keyVaultClientSecret(),
 	}
 }
+
+// keyVaultClientSecret is the client secret of each Organization's Key Vault
+// connection.
+func (f *orgFixture) keyVaultClientSecret() string { return "vault-writer-secret-of-" + f.slug }
 
 // justification is the justification of each Organization's claim
 // request.
@@ -961,10 +1009,17 @@ func TestOrganizationIsolation(t *testing.T) {
 		// Its vault is registered, and shared with the Team.
 		f.vaultName = "Vault of " + f.teamName
 		res = h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/key-vaults", api.RegisterKeyVaultRequest{
-			Name: f.vaultName, VaultUri: f.vaultURI, EntraTenantId: f.tenantID, Sharing: api.SetRegisteredVaultSharing{TeamIds: &[]uuid.UUID{f.teamID}},
+			Name: f.vaultName, VaultUri: f.vaultURI, Connection: *entraRef(f.tenantID), Sharing: api.SetRegisteredVaultSharing{TeamIds: &[]uuid.UUID{f.teamID}},
 		})
 		wantStatus(t, res, http.StatusCreated)
 		f.vaultID = decode[api.RegisteredVault](t, res).Id
+		// It has a Key Vault connection.
+		f.keyVaultConnectionName, f.keyVaultClientID, f.claimedAppID = "Vault writer of "+f.slug, uuid.New(), app.AppId
+		res = h.call(f.admin, http.MethodPost, "/api/v1/orgs/"+f.slug+"/key-vault-connections", api.CreateKeyVaultConnectionRequest{
+			DisplayName: f.keyVaultConnectionName, TenantId: f.tenantID, ClientId: f.keyVaultClientID, ClientSecret: new(f.keyVaultClientSecret()),
+		})
+		wantStatus(t, res, http.StatusCreated)
+		f.keyVaultConnectionID = decode[api.KeyVaultConnection](t, res).Id
 		wantStatus(t, h.call(f.admin, http.MethodPut, claimPath+app.Id.String()+"/rotation-default",
 			api.SetAppRegistrationDefaultRequest{VaultUri: &f.vaultURI}), http.StatusOK)
 		requested := findApp(h.appRegistrations(f.admin, f.slug, ""), reg.requested)
@@ -1184,6 +1239,7 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'teamEmailOptOuts', (SELECT jsonb_agg(o ORDER BY o.team_id, o.account_id, o.email_group) FROM team_email_opt_outs o
 			WHERE o.organization_id = $1),
 		'registeredVaults', (SELECT jsonb_agg(v ORDER BY v.id) FROM registered_vaults v WHERE v.organization_id = $1),
+		'keyVaultConnections', (SELECT jsonb_agg(k ORDER BY k.id) FROM key_vault_connections k WHERE k.organization_id = $1),
 		'registeredVaultTeams', (SELECT jsonb_agg(v ORDER BY v.registered_vault_id, v.team_id) FROM registered_vault_teams v
 			WHERE v.organization_id = $1),
 		'subscriptions', (SELECT jsonb_agg(s ORDER BY s.id) FROM subscriptions s WHERE s.organization_id = $1),

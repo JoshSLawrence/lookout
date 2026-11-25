@@ -200,7 +200,7 @@ func TestMyTeamEmailNeedsEveryGroup(t *testing.T) {
 	} {
 		res := h.call(avery, http.MethodPut, teamEmailOf(payments)+"/me", json.RawMessage(body))
 		wantError(t, res, http.StatusBadRequest, "bad_request")
-		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "leaves out "+missing+":") {
+		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "leaves out "+missing+": send each of digest, routine, attention, as true or false") {
 			t.Errorf("%s: message %q doesn't name %s", body, msg, missing)
 		}
 	}

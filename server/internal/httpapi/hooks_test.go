@@ -21,6 +21,8 @@ type hooks struct {
 	// afterCheck runs after each Key Vault check that succeeded, from the
 	// API or the rotator.
 	afterCheck func()
+	// afterCheckToken runs after each Key Vault token check that succeeded.
+	afterCheckToken func()
 	// beforeSetSecret runs before each Key Vault write.
 	beforeSetSecret func()
 	// beforeRemovePassword runs before each removePassword, with the key
@@ -82,6 +84,14 @@ func (v hookKeyVault) Tenant(c azure.Credentials) azure.TenantKeyVault {
 type hookTenantKeyVault struct {
 	azure.TenantKeyVault
 	h *hooks
+}
+
+func (t hookTenantKeyVault) CheckToken(ctx context.Context) error {
+	err := t.TenantKeyVault.CheckToken(ctx)
+	if f := t.h.afterCheckToken; f != nil && err == nil {
+		f()
+	}
+	return err
 }
 
 func (t hookTenantKeyVault) Check(ctx context.Context, vault azure.VaultURI, name string) (azure.SecretState, error) {

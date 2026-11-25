@@ -20,6 +20,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keycheck"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
 
@@ -33,6 +34,7 @@ func TestRequestsOutliveAzure(t *testing.T) {
 		"entra.RefreshTimeout":   entra.RefreshTimeout,
 		"bindings.CheckTimeout":  bindings.New(nil, nil, nil, nil, nil, nil).CheckTimeout,
 		"keyvaults.CheckTimeout": keyvaults.New(nil, nil, nil, nil, nil).CheckTimeout,
+		"kvconn.CheckTimeout":    kvconn.New(nil, nil, nil, nil).CheckTimeout,
 	} {
 		if timeout <= 0 || timeout+spare > writeTimeout {
 			t.Errorf("%s is %s: make it at least %s shorter than the write timeout, %s", name, timeout, spare, writeTimeout)

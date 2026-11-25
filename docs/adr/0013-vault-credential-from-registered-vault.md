@@ -7,7 +7,10 @@ So an Organization admin can register a vault: a **Registered vault** has a name
 ## Consequences
 
 - Only Organization admins manage vaults and connections. Only vaults are shared, only with Teams: sharing a connection would let a Team write to every vault it reaches.
-- A Registered vault's connection is any of the Organization's Entra tenants' Entra connections, and later a **Key Vault connection**, which reaches vaults and nothing else. A Key Vault connection's app registration can't be claimed or bound, as other connections' can't (ADR-0003).
+- A Registered vault's connection is any of the Organization's Entra tenants' Entra connections, or a **Key Vault connection**, which reaches vaults and nothing else. A Key Vault connection's app registration can't be claimed or bound, as other connections' can't (ADR-0003).
+- A Key Vault connection claims nothing, so adding one needs only a Key Vault token: no admin consent, no proof of its Entra tenant, and no uniqueness across Organizations. It's therefore matched to app registrations only within its own Organization.
+- A Key Vault connection can be in the same Entra tenant as an Entra connection, so a connection is identified by its kind and ID, never by its Entra tenant.
+- A Key Vault connection's tenant ID and client ID never change. Another identity is another connection: each vault switched to it is first checked with it, the switch is audited, and the vault's bindings show as not yet verified until they write with it. Only its name and client secret change.
 - A vault URI is registered once in an Organization and never changes, and a binding's foreign key includes it, so a binding can't disagree with its Registered vault or point at another Organization's.
 - Sharing is checked when a binding is created or moved, never at a rotation: unsharing a vault stops a Team spreading further into it, and must not cause an outage when a client secret expires.
 - Every existing binding stays on an **unregistered vault**, reached as before. Registering a vault never attaches a binding to it.
@@ -15,6 +18,7 @@ So an Organization admin can register a vault: a **Registered vault** has a name
 - Where only Registered vaults are allowed, a vault URI that isn't a Registered vault's shared with the Team is refused the same whether or not it's registered. Where unregistered vaults are allowed, a Team owner who types a URI can still infer that it's registered, as an unregistered one goes on to the pre-check.
 - Advice that Teams see names the Registered vault, never its connection. The audit log records the connection of a binding that's created or changed, and shows it to Organization admins only, in a Team's Activity too.
 - A vault in use, and a connection in use, can't be removed.
+- Lookout doesn't rotate a Key Vault connection's client secret itself yet, or know when it expires.
 
 ## Considered Options
 

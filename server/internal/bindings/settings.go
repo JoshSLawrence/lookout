@@ -172,7 +172,7 @@ func (e *WriteModeError) Error() string {
 // Entra, and that its Entra tenant's write mode lets Lookout write to.
 func Rotatable(app dbq.AppRegistrationView, writeMode *string) error {
 	switch {
-	case app.IsEntraConnection || app.IsMailConnection:
+	case app.IsEntraConnection || app.IsMailConnection || app.IsKeyVaultConnection:
 		return ErrConnectionApp
 	case app.TeamID == nil:
 		return ErrNotClaimed

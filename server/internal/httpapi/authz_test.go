@@ -39,8 +39,9 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	// An Entra tenant to name in requests, so they're valid.
 	own.tenantID, own.tenantName = contosoSeed.TenantID, "Contoso"
 	own.connectionClientID, own.connectionSecret = contosoSeed.ClientID, contosoSeed.ClientSecret
-	// And a Registered vault.
+	// And a Registered vault, and a Key Vault connection.
 	own.vaultID, own.vaultName = uuid.New(), "Payments production"
+	own.keyVaultConnectionID, own.keyVaultConnectionName = uuid.New(), "Vault writer"
 
 	if !httpapi.OrgMemberRoutes["GET /api/v1/orgs/{orgSlug}/defaults"] {
 		t.Error("OrgMemberRoutes is missing GET /api/v1/orgs/{orgSlug}/defaults: Team owners need the Organization defaults")
@@ -51,7 +52,8 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 	// Only Organization admins decide claim requests, change the
 	// Organization's time zone and Orphan handling, read and download its
 	// whole audit log, browse the member directory (ADR-0012), and see
-	// Registered vaults and their connections (ADR-0013).
+	// Registered vaults, their connections and Key Vault connections
+	// (ADR-0013).
 	for _, route := range []string{
 		"GET /api/v1/orgs/{orgSlug}/audit",
 		"GET /api/v1/orgs/{orgSlug}/audit/export",
@@ -63,6 +65,9 @@ func TestMembersUseOnlyMemberRoutes(t *testing.T) {
 		"GET /api/v1/orgs/{orgSlug}/members/{accountId}",
 		"GET /api/v1/orgs/{orgSlug}/key-vaults",
 		"GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}",
+		"GET /api/v1/orgs/{orgSlug}/key-vault-connections",
+		"GET /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}",
+		"POST /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test",
 	} {
 		if httpapi.OrgMemberRoutes[route] || httpapi.TeamRoutes[route] || httpapi.NoteRoutes[route] || httpapi.ClaimRoutes[route] ||
 			httpapi.MembershipRequestRoutes[route] || httpapi.BindingRoutes[route] || httpapi.SubscriptionRoutes[route] ||

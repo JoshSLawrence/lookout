@@ -11,6 +11,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/vaultcreds"
 )
 
 // The Registered vault handlers, and those of the Organization's setting for
@@ -47,8 +48,12 @@ func (s *Server) RegisterKeyVault(ctx context.Context, req api.RegisterKeyVaultR
 		return nil, err
 	}
 	b := req.Body
+	connection, ok := connectionFromJSON(b.Connection)
+	if !ok {
+		return badRequest(badConnection), nil
+	}
 	v, err := s.KeyVaults.Register(ctx, m, keyvaults.Registration{
-		Name: b.Name, VaultURI: b.VaultUri, EntraTenantID: b.EntraTenantId, Sharing: sharingFromJSON(b.Sharing),
+		Name: b.Name, VaultURI: b.VaultUri, Connection: connection, Sharing: sharingFromJSON(b.Sharing),
 	})
 	if err != nil {
 		return keyVaultFailure(err)
@@ -92,7 +97,14 @@ func (s *Server) UpdateRegisteredVault(ctx context.Context, req api.UpdateRegist
 		return nil, err
 	}
 	b := req.Body
-	u := keyvaults.Update{Version: b.Version, Name: b.Name, EntraTenantID: b.EntraTenantId}
+	u := keyvaults.Update{Version: b.Version, Name: b.Name}
+	if b.Connection != nil {
+		connection, ok := connectionFromJSON(*b.Connection)
+		if !ok {
+			return badRequest(badConnection), nil
+		}
+		u.Connection = &connection
+	}
 	if b.Sharing != nil {
 		sharing := sharingFromJSON(*b.Sharing)
 		u.Sharing = &sharing
@@ -174,10 +186,11 @@ func (s *Server) UpdateKeyVaultSettings(ctx context.Context, req api.UpdateKeyVa
 		return badRequest("unregisteredVaults must be allowed or registered_only. Check it against openapi.yaml."), nil
 	}
 	if c := b.UnregisteredVaultConnection; c != nil {
-		if !c.Kind.Valid() {
-			return badRequest("The kind of unregisteredVaultConnection must be entra. Check it against openapi.yaml."), nil
+		connection, ok := connectionFromJSON(*c)
+		if !ok {
+			return badRequest(badConnection), nil
 		}
-		u.EntraTenantID = &c.EntraTenantId
+		u.Connection = &connection
 	}
 	v, err := s.KeyVaults.UpdateSettings(ctx, m, u)
 	if err != nil {
@@ -233,7 +246,20 @@ func keyVaultSettingsJSON(v keyvaults.SettingsView) api.KeyVaultSettings {
 }
 
 func vaultConnectionJSON(c keyvaults.SettingsConnection) api.VaultConnection {
-	return api.VaultConnection{Kind: api.VaultConnectionKindEntra, EntraTenantId: c.EntraTenantID, DisplayName: c.DisplayName}
+	return api.VaultConnection{Kind: api.VaultConnectionKind(c.Kind), Id: c.ID, EntraTenantId: c.TenantID, DisplayName: c.DisplayName}
+}
+
+const badConnection = "A connection's kind must be entra or key_vault. Check it against openapi.yaml."
+
+// connectionFromJSON is the connection c names, unless it's of no kind.
+func connectionFromJSON(c api.VaultConnectionRef) (vaultcreds.Ref, bool) {
+	switch c.Kind {
+	case api.VaultConnectionKindEntra:
+		return vaultcreds.EntraRef(c.Id), true
+	case api.VaultConnectionKindKeyVault:
+		return vaultcreds.KeyVaultRef(c.Id), true
+	}
+	return vaultcreds.Ref{}, false
 }
 
 func sharingFromJSON(sh api.SetRegisteredVaultSharing) keyvaults.Sharing {
@@ -251,7 +277,8 @@ func registeredVaultJSON(v keyvaults.Vault) api.RegisteredVault {
 		Name:     v.Name,
 		VaultUri: v.VaultUri,
 		Connection: api.RegisteredVaultConnection{
-			Kind: api.RegisteredVaultConnectionKindEntra, EntraTenantId: v.EntraTenantID, DisplayName: v.EntraTenantName, ClientId: v.ClientID,
+			Kind: api.VaultConnectionKind(v.Connection.Kind), Id: v.Connection.ID, EntraTenantId: v.Connection.TenantID,
+			DisplayName: v.Connection.DisplayName, ClientId: v.Connection.ClientID,
 		},
 		Sharing:                  api.RegisteredVaultSharing{AllTeams: v.SharedWithAllTeams, Teams: make([]api.RegisteredVaultTeam, len(v.Teams))},
 		BindingCount:             int(v.Bindings),
@@ -315,7 +342,7 @@ func keyVaultFailure(err error) (apiError, error) {
 		{keyvaults.ErrInvalidName, http.StatusBadRequest, "invalid_key_vault_name", fmt.Sprintf("Give the Registered vault a name of 1 to %d characters.", keyvaults.MaxNameLength)},
 		{keyvaults.ErrNameTaken, http.StatusConflict, "key_vault_name_taken", "Another Registered vault in this Organization already has this name, ignoring case. Choose a different one."},
 		{keyvaults.ErrRegistered, http.StatusConflict, "key_vault_registered", "This vault is already registered to this Organization. Edit it in the list of Key Vaults instead."},
-		{keyvaults.ErrConnectionNotFound, http.StatusNotFound, "connection_not_found", "This Organization has no Entra tenant with this ID, so Lookout can't use its Entra connection. Reload the page and choose another connection."},
+		{keyvaults.ErrConnectionNotFound, http.StatusNotFound, "connection_not_found", "This Organization has no such connection: the Entra tenant or Key Vault connection may have been removed. Reload the page and choose another."},
 		{keyvaults.ErrInvalidSharing, http.StatusBadRequest, "invalid_sharing", "Share the vault with All Teams or with Selected Teams, not both: leave out teamIds with allTeams."},
 		{keyvaults.ErrChanged, http.StatusConflict, "key_vault_changed", "Another Organization admin changed this vault since you opened it. Reload it, check it, and make your change again."},
 		{keyvaults.ErrConnectionChanged, http.StatusConflict, "key_vault_changed", "The connection changed while Lookout was checking the vault with it, so nothing was saved. Reload, check it, and try again."},

@@ -97,7 +97,11 @@ func (f Filter) Params() map[string]any {
 }
 
 // Export reads every entry of orgID's audit log that f keeps, newest first,
-// for a download, through tx, a REPEATABLE READ transaction that hasn't run
+// with all its details: unlike ListOrganization, it leaves nothing out of one
+// (TeamDetails, AdminDetails, Filter.WithoutDetails). So its caller must be an
+// Organization admin, who may see them all.
+//
+// It's for a download, through tx, a REPEATABLE READ transaction that hasn't run
 // a statement yet, so that the count and the entries come from one
 // snapshot. It counts them first, and fails with ErrExportTooLarge if there
 // are more than MaxExportEntries. Otherwise it calls start with the count,

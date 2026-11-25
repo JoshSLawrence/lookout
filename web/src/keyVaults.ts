@@ -1,9 +1,12 @@
 import type { components } from "./api/schema.gen";
 import type {
+  KeyVaultConnectionList,
   RegisteredVault,
   RotationBinding,
   TeamKeyVault,
   TeamKeyVaultList,
+  VaultConnection,
+  VaultConnectionRef,
 } from "./api/client";
 
 /** A Team a Registered vault is shared with. */
@@ -27,6 +30,80 @@ export function sameSharing(draft: SharingDraft, vault: RegisteredVault): boolea
   if (draft.allTeams || vault.sharing.allTeams) return draft.allTeams === vault.sharing.allTeams;
   const now = new Set(vault.sharing.teams.map((t) => t.id));
   return draft.teams.length === now.size && draft.teams.every((t) => now.has(t.id));
+}
+
+/** A connection that may be chosen for a vault. */
+export interface ConnectionOption extends VaultConnectionRef {
+  name: string;
+}
+
+/** A connection as an option names it. */
+export function connectionOption(c: Omit<VaultConnection, "entraTenantId">): ConnectionOption {
+  return { kind: c.kind, id: c.id, name: c.displayName };
+}
+
+/** A connection, as a request names it. */
+export function connectionRef({ kind, id }: VaultConnectionRef): VaultConnectionRef {
+  return { kind, id };
+}
+
+/** The Organization's connections that may be chosen for a vault. */
+export function connectionOptions(list: KeyVaultConnectionList): ConnectionOption[] {
+  return [
+    ...list.connections.map((c) => ({
+      kind: "key_vault" as const,
+      id: c.id,
+      name: c.displayName,
+    })),
+    ...list.entraConnections.map((c) => ({
+      kind: "entra" as const,
+      id: c.entraTenantId,
+      name: c.displayName,
+    })),
+  ];
+}
+
+/**
+ * Which connection one is, whatever its kind. A Key Vault connection can be in
+ * the same Entra tenant as an Entra connection, so an ID alone doesn't say.
+ */
+export function connectionKey({ kind, id }: VaultConnectionRef): string {
+  return `${kind}:${id}`;
+}
+
+/** Whether two connections are the same one, or both none. */
+export function sameConnection(
+  a: VaultConnectionRef | null,
+  b: VaultConnectionRef | null,
+): boolean {
+  if (a === null || b === null) return a === b;
+  return connectionKey(a) === connectionKey(b);
+}
+
+/** What kind of connection it is. */
+export const connectionKindLabel: Record<VaultConnectionRef["kind"], string> = {
+  entra: "Entra connection",
+  key_vault: "Key Vault connection",
+};
+
+/** A connection in a sentence: whose Entra connection, or which Key Vault connection. */
+export function connectionInWords(c: ConnectionOption): string {
+  return c.kind === "entra" ? `${c.name}’s Entra connection` : `the Key Vault connection ${c.name}`;
+}
+
+/**
+ * The connections there are to choose, with those in keep, even while they
+ * load, or if one has gone.
+ */
+export function withKept(
+  options: ConnectionOption[] | undefined,
+  ...keep: (ConnectionOption | null)[]
+): ConnectionOption[] {
+  const list = [...(options ?? [])];
+  for (const c of keep) {
+    if (c && !list.some((l) => connectionKey(l) === connectionKey(c))) list.push(c);
+  }
+  return list;
 }
 
 /** A vault URI's host, such as kv-contoso-pay.vault.azure.net. */

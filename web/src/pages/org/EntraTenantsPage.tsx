@@ -8,7 +8,6 @@ import {
   type ConnectionTest,
   type EntraTenant,
   type SignInApproval,
-  type WriteMode,
 } from "../../api/client";
 import {
   entraTenantsQuery,
@@ -43,19 +42,11 @@ import {
   useToast,
   type PillTone,
 } from "../../components/ui";
-import { formatLag, writeModeHelp, writeModeLabel } from "../../labels";
+import { formatLag, writeModeHelp, writeModeLabel, writeModeTone } from "../../labels";
 import { useOrgSlug } from "./useOrgSlug";
 
 /** How often the page reloads sync status while it's open. */
 const REFRESH_MS = 10_000;
-
-/** How each write mode's pill is toned: what Lookout can do with it. */
-const writeModeTone: Record<WriteMode, PillTone> = {
-  tenant_wide: "success",
-  owned_only: "info",
-  read_only: "warning",
-  insufficient: "danger",
-};
 
 /** The Organization's Entra tenants and their Entra connections, for its admins. */
 export function EntraTenantsPage() {

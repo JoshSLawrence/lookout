@@ -67,6 +67,18 @@ func (e *ClaimedAppError) Error() string {
 // Is makes errors.Is(err, ErrClaimedAppRegistration) true.
 func (e *ClaimedAppError) Is(target error) bool { return target == ErrClaimedAppRegistration }
 
+// KeyVaultConnectionError means the client ID being saved is that of one of
+// the Organization's Key Vault connections: the Mail connection stays separate
+// (ADR-0003).
+type KeyVaultConnectionError struct {
+	// DisplayName is the Key Vault connection's.
+	DisplayName string
+}
+
+func (e *KeyVaultConnectionError) Error() string {
+	return fmt.Sprintf("the client ID is the Key Vault connection %s's", e.DisplayName)
+}
+
 // Settings are what an Organization admin enters.
 type Settings struct {
 	TenantID      uuid.UUID
@@ -152,6 +164,16 @@ func (s *Service) Set(ctx context.Context, m tenancy.Membership, in Settings) (d
 		}
 		if len(claimed) > 0 {
 			return &ClaimedAppError{AppRegistration: claimed[0].DisplayName, Team: claimed[0].TeamName}
+		}
+		// Key Vault connections are added under the same lock too.
+		used, err := q.ListKeyVaultConnectionsWithClientID(ctx, dbq.ListKeyVaultConnectionsWithClientIDParams{
+			OrganizationID: m.OrgID, ClientID: in.ClientID,
+		})
+		if err != nil {
+			return fmt.Errorf("check whether a Key Vault connection has the client ID: %w", err)
+		}
+		if len(used) > 0 {
+			return &KeyVaultConnectionError{DisplayName: used[0]}
 		}
 
 		var sealed *secretbox.Sealed

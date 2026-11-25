@@ -574,7 +574,9 @@ func (h *harness) sealedSnapshot() map[string]string {
 	rows, err := h.pool.Query(h.t.Context(), `
 		SELECT 'entra ' || tenant_id, client_secret_key_version, encode(client_secret_ciphertext, 'hex') FROM entra_tenants
 		UNION ALL
-		SELECT 'mail ' || organization_id, client_secret_key_version, encode(client_secret_ciphertext, 'hex') FROM mail_connections`)
+		SELECT 'mail ' || organization_id, client_secret_key_version, encode(client_secret_ciphertext, 'hex') FROM mail_connections
+		UNION ALL
+		SELECT 'key vault ' || id, client_secret_key_version, encode(client_secret_ciphertext, 'hex') FROM key_vault_connections`)
 	if err != nil {
 		h.t.Fatal(err)
 	}

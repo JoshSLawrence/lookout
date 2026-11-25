@@ -255,7 +255,7 @@ WHERE id = @id;
 -- team_found is false if team_id isn't one of the Organization's Teams.
 WITH apps AS (
     SELECT a.id, a.entra_tenant_id, a.managed,
-        (a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection) AS in_entra
+        (a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection AND NOT a.is_key_vault_connection) AS in_entra
     FROM app_registration_view a
     WHERE a.organization_id = @organization_id
       AND (sqlc.narg(team_id)::uuid IS NULL OR a.team_id = sqlc.narg(team_id)::uuid)

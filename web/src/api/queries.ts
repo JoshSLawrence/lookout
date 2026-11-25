@@ -10,6 +10,7 @@ import {
   type AppRegistrationPage,
   type AuditPage,
   type AuditQuery,
+  type CreateKeyVaultConnectionRequest,
   type CreateRotationBindingRequest,
   type DigestAudience,
   type Note,
@@ -29,6 +30,7 @@ import {
   type SubscriptionRequest,
   type SubscriptionRule,
   type UpdateEntraTenantRequest,
+  type UpdateKeyVaultConnectionRequest,
   type UpdateKeyVaultSettingsRequest,
   type UpdateRegisteredVaultRequest,
   type TeamEmailReceives,
@@ -915,6 +917,75 @@ export async function testRegisteredVault(orgSlug: string, vaultId: string) {
     "Testing the vault",
     await api.POST("/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}/test", {
       params: { path: { orgSlug, vaultId } },
+    }),
+  );
+}
+
+/**
+ * The Organization's connections that may reach vaults, with what uses each:
+ * its Key Vault connections, and its Entra tenants' Entra connections. Only
+ * Organization admins may load them. It's under key-vaults, as what uses them
+ * changes with a vault.
+ */
+export const keyVaultConnectionsQuery = (orgSlug: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "key-vaults", "connections"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the connections",
+        await api.GET("/api/v1/orgs/{orgSlug}/key-vault-connections", {
+          params: { path: { orgSlug } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+export async function createKeyVaultConnection(
+  orgSlug: string,
+  body: CreateKeyVaultConnectionRequest,
+) {
+  return unwrap(
+    "Adding the Key Vault connection",
+    await api.POST("/api/v1/orgs/{orgSlug}/key-vault-connections", {
+      params: { path: { orgSlug } },
+      body,
+    }),
+  );
+}
+
+export async function updateKeyVaultConnection(
+  orgSlug: string,
+  connectionId: string,
+  body: UpdateKeyVaultConnectionRequest,
+) {
+  return unwrap(
+    "Saving the Key Vault connection",
+    await api.PATCH("/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", {
+      params: { path: { orgSlug, connectionId } },
+      body,
+    }),
+  );
+}
+
+/** Removes a Key Vault connection. confirm is its display name, as typed. */
+export async function removeKeyVaultConnection(
+  orgSlug: string,
+  connectionId: string,
+  confirm: string,
+) {
+  check(
+    "Removing the Key Vault connection",
+    await api.DELETE("/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", {
+      params: { path: { orgSlug, connectionId }, query: { confirm } },
+    }),
+  );
+}
+
+export async function testKeyVaultConnection(orgSlug: string, connectionId: string) {
+  return unwrap(
+    "Testing the Key Vault connection",
+    await api.POST("/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test", {
+      params: { path: { orgSlug, connectionId } },
     }),
   );
 }

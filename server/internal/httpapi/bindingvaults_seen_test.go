@@ -54,6 +54,7 @@ func (o *bindingsOrg) failRotations(id uuid.UUID, times int) {
 // claiming Team's members and Organization admins learn that it's a
 // Registered vault, and which.
 func TestWhoSeesABindingsRegisteredVault(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	v := o.paymentsVault(selectedTeams(o.payments.Id))
@@ -121,7 +122,7 @@ func TestWhoSeesABindingsRegisteredVault(t *testing.T) {
 		}
 	}
 	check("verified", false, false, false)
-	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{EntraTenantId: &o.fabr}), http.StatusOK)
+	wantStatus(t, o.updateVault(v.Id, api.UpdateRegisteredVaultRequest{Connection: entraRef(o.fabr)}), http.StatusOK)
 	check("its connection changed", false, true, false)
 	// Both fail, for the same reason.
 	o.failRotations(b.Id, 1)
@@ -160,6 +161,7 @@ func deref(s *string) string {
 // a Registered vault at the vault URI it has: it isn't verified there, which
 // only insiders are told. To an outsider it looks as a forced rotation does.
 func TestMoveOntoVaultTellsOutsidersNothing(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.onHR(o.blake, api.CreateRotationBindingRequest{})
@@ -205,6 +207,7 @@ func TestMoveOntoVaultTellsOutsidersNothing(t *testing.T) {
 // another Team claims it: it goes back over the former Team's bindings, but
 // never says which Registered vault they were on, or that they were on one.
 func TestLaterTeamDoesNotSeeTheVault(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.onHR(o.blake, api.CreateRotationBindingRequest{})
@@ -305,6 +308,7 @@ func TestLaterTeamDoesNotSeeTheVault(t *testing.T) {
 // error names the Registered vault for the Team and Organization admins, and
 // not for someone who gets it only for their own Subscription.
 func TestSubscriberDoesNotSeeTheVault(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	h.subscribe(o.dana, mySubscriptions, api.SubscriptionRequest{

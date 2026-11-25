@@ -3,10 +3,20 @@
 -- Organization's lock (tenancy.LockAsAdmin).
 
 -- name: GetRegisteredVaultConnection :one
--- A Registered vault's name, and the Entra connection it's reached with.
-SELECT v.name, t.tenant_id, t.display_name, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext
+-- A Registered vault's name, and the connection it's reached with: the Key
+-- Vault connection with key_vault_connection_id, or, if that's NULL, the Entra
+-- connection of the Entra tenant tenant_id, whose display name it has. Which
+-- it is decides the AAD its client secret opens with.
+SELECT v.name, v.key_vault_connection_id,
+    coalesce(k.tenant_id, t.tenant_id)::uuid AS tenant_id,
+    coalesce(k.display_name, t.display_name)::text AS display_name,
+    coalesce(k.client_id, t.client_id)::uuid AS client_id,
+    coalesce(k.client_secret_key_version, t.client_secret_key_version)::integer AS client_secret_key_version,
+    coalesce(k.client_secret_ciphertext, t.client_secret_ciphertext)::bytea AS client_secret_ciphertext,
+    k.client_secret_unreadable_at
 FROM registered_vaults v
-JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
+LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
+LEFT JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
 WHERE v.organization_id = @organization_id AND v.id = @id;
 
 -- name: ListRegisteredVaults :many
@@ -15,10 +25,12 @@ WHERE v.organization_id = @organization_id AND v.id = @id;
 -- counted: those on it, and those that reach it as an unregistered vault.
 -- last_written_at is the last write by a binding on it; one moved there
 -- that hasn't written since (vault_verified_at is NULL) wrote elsewhere.
-SELECT sqlc.embed(v), t.display_name AS entra_tenant_name, t.client_id,
+SELECT sqlc.embed(v), coalesce(k.display_name, t.display_name)::text AS connection_name,
+    coalesce(k.tenant_id, t.tenant_id)::uuid AS connection_tenant_id, coalesce(k.client_id, t.client_id)::uuid AS client_id,
     n.bindings, n.failing, n.unregistered, w.last_written_at
 FROM registered_vaults v
-JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
+LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
+LEFT JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
 CROSS JOIN LATERAL (
     SELECT count(*) FILTER (WHERE b.registered_vault_id = v.id)::bigint AS bindings,
         count(*) FILTER (WHERE b.registered_vault_id = v.id AND b.state = 'failing')::bigint AS failing,
@@ -114,11 +126,13 @@ SELECT EXISTS (SELECT 1 FROM registered_vaults v WHERE v.organization_id = @orga
     EXISTS (SELECT 1 FROM registered_vaults v WHERE v.organization_id = @organization_id AND lower(v.name) = lower(@name))::boolean AS name_taken;
 
 -- name: InsertRegisteredVault :one
--- Registers a vault that a test has just reached.
+-- Registers a vault that a test has just reached with its connection: one of
+-- entra_tenant_id and key_vault_connection_id.
 INSERT INTO registered_vaults (
-    organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, last_tested_at, last_tested_client_id
+    organization_id, name, vault_uri, entra_tenant_id, key_vault_connection_id, shared_with_all_teams, created_by, last_tested_at, last_tested_client_id
 ) VALUES (
-    @organization_id, @name, @vault_uri, @entra_tenant_id, @shared_with_all_teams, @created_by, clock_timestamp(), @tested_client_id::uuid
+    @organization_id, @name, @vault_uri, sqlc.narg(entra_tenant_id)::uuid, sqlc.narg(key_vault_connection_id)::uuid,
+    @shared_with_all_teams, @created_by, clock_timestamp(), @tested_client_id::uuid
 )
 RETURNING *;
 
@@ -130,8 +144,8 @@ SELECT * FROM registered_vaults WHERE organization_id = @organization_id AND id 
 
 -- name: UpdateRegisteredVault :exec
 -- Changes a Registered vault, or who it's shared with, but never its vault
--- URI. A new connection is
--- one a test has just reached the vault with, using tested_client_id.
+-- URI. A new connection, of either kind, is one a test has just reached the
+-- vault with, using tested_client_id.
 --
 -- connection_changed_at is when the connection changed under the
 -- Organization's lock, not when the transaction began: a rotation that
@@ -142,11 +156,12 @@ UPDATE registered_vaults SET
     version = version + 1,
     name = @name,
     shared_with_all_teams = @shared_with_all_teams,
-    connection_changed_at = CASE WHEN entra_tenant_id <> @entra_tenant_id THEN clock_timestamp() ELSE connection_changed_at END,
-    last_tested_at = CASE WHEN entra_tenant_id <> @entra_tenant_id THEN clock_timestamp() ELSE last_tested_at END,
-    last_tested_client_id = CASE WHEN entra_tenant_id <> @entra_tenant_id THEN sqlc.narg(tested_client_id)::uuid ELSE last_tested_client_id END,
-    last_test_problem = CASE WHEN entra_tenant_id <> @entra_tenant_id THEN NULL ELSE last_test_problem END,
-    entra_tenant_id = @entra_tenant_id,
+    connection_changed_at = CASE WHEN @connection_changed::boolean THEN clock_timestamp() ELSE connection_changed_at END,
+    last_tested_at = CASE WHEN @connection_changed::boolean THEN clock_timestamp() ELSE last_tested_at END,
+    last_tested_client_id = CASE WHEN @connection_changed::boolean THEN sqlc.narg(tested_client_id)::uuid ELSE last_tested_client_id END,
+    last_test_problem = CASE WHEN @connection_changed::boolean THEN NULL ELSE last_test_problem END,
+    entra_tenant_id = sqlc.narg(entra_tenant_id)::uuid,
+    key_vault_connection_id = sqlc.narg(key_vault_connection_id)::uuid,
     updated_at = now()
 WHERE organization_id = @organization_id AND id = @id;
 
@@ -170,21 +185,28 @@ ORDER BY lower(name), id;
 DELETE FROM registered_vaults WHERE organization_id = @organization_id AND id = @id;
 
 -- name: RecordRegisteredVaultTest :one
--- Stores a test with the connection of entra_tenant_id, when it had
--- client_id, unless the vault's connection, or the Entra connection's client
--- ID, has changed since.
+-- Stores a test with a connection, the Entra connection of entra_tenant_id or
+-- a Key Vault connection, when it had client_id, unless the vault's
+-- connection, or that connection's client ID, has changed since.
 UPDATE registered_vaults v SET
     last_tested_at = clock_timestamp(), last_tested_client_id = @client_id::uuid, last_test_problem = sqlc.narg(problem)::text
-FROM entra_tenants t
-WHERE v.organization_id = @organization_id AND v.id = @id AND v.entra_tenant_id = @entra_tenant_id
-  AND t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id AND t.client_id = @client_id::uuid
+WHERE v.organization_id = @organization_id AND v.id = @id
+  AND v.entra_tenant_id IS NOT DISTINCT FROM sqlc.narg(entra_tenant_id)::uuid
+  AND v.key_vault_connection_id IS NOT DISTINCT FROM sqlc.narg(key_vault_connection_id)::uuid
+  AND (EXISTS (
+        SELECT 1 FROM entra_tenants t
+        WHERE t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id AND t.client_id = @client_id::uuid
+    ) OR EXISTS (
+        SELECT 1 FROM key_vault_connections k
+        WHERE k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id AND k.client_id = @client_id::uuid
+    ))
 RETURNING v.last_tested_at;
 
 -- name: ListRegisteredVaultsUsingTenant :many
 -- The names of the Registered vaults reached with an Entra tenant's Entra
 -- connection.
 SELECT name FROM registered_vaults
-WHERE organization_id = @organization_id AND entra_tenant_id = @entra_tenant_id
+WHERE organization_id = @organization_id AND entra_tenant_id = @entra_tenant_id::uuid
 ORDER BY lower(name), id;
 
 -- Unregistered vaults: what the Organization allows of them, and which its
@@ -193,11 +215,13 @@ ORDER BY lower(name), id;
 -- name: GetKeyVaultSettings :one
 -- The Organization's setting for unregistered vaults, and the connection it
 -- names, if it names one rather than each app registration's own Entra
--- tenant's.
-SELECT o.unregistered_vaults, o.unregistered_vault_entra_tenant_id, o.unregistered_vaults_version,
-    t.display_name AS entra_tenant_name
+-- tenant's: the Entra connection of an Entra tenant, or a Key Vault
+-- connection.
+SELECT o.unregistered_vaults, o.unregistered_vault_entra_tenant_id, o.unregistered_vault_key_vault_connection_id, o.unregistered_vaults_version,
+    t.display_name AS entra_tenant_name, k.display_name AS key_vault_connection_name, k.tenant_id AS key_vault_connection_tenant_id
 FROM organizations o
 LEFT JOIN entra_tenants t ON t.tenant_id = o.unregistered_vault_entra_tenant_id AND t.organization_id = o.id
+LEFT JOIN key_vault_connections k ON k.id = o.unregistered_vault_key_vault_connection_id AND k.organization_id = o.id
 WHERE o.id = @organization_id;
 
 -- name: SetKeyVaultSettings :exec
@@ -205,6 +229,7 @@ WHERE o.id = @organization_id;
 UPDATE organizations SET
     unregistered_vaults = @unregistered_vaults,
     unregistered_vault_entra_tenant_id = sqlc.narg(unregistered_vault_entra_tenant_id)::uuid,
+    unregistered_vault_key_vault_connection_id = sqlc.narg(unregistered_vault_key_vault_connection_id)::uuid,
     unregistered_vaults_version = unregistered_vaults_version + 1
 WHERE id = @organization_id;
 
@@ -230,14 +255,19 @@ LIMIT sqlc.arg(page_size);
 
 -- name: ListUnregisteredVaultConnections :many
 -- The connections that Rotation bindings reach some unregistered vaults
--- with, by name: the one each recorded, or its app registration's own Entra
--- tenant's.
-SELECT DISTINCT b.vault_uri, t.tenant_id, t.display_name, lower(t.display_name) AS sort_name
+-- with, by name: the one each recorded, a Key Vault connection or an Entra
+-- tenant's Entra connection, or its app registration's own Entra tenant's.
+SELECT DISTINCT b.vault_uri, k.id AS key_vault_connection_id,
+    coalesce(k.tenant_id, t.tenant_id)::uuid AS connection_tenant_id, coalesce(k.display_name, t.display_name)::text AS display_name,
+    lower(coalesce(k.display_name, t.display_name)) AS sort_name
 FROM rotation_bindings b
 JOIN app_registrations a ON a.id = b.app_registration_id
-JOIN entra_tenants t ON t.organization_id = b.organization_id AND t.tenant_id = coalesce(b.vault_entra_tenant_id, a.entra_tenant_id)
+LEFT JOIN key_vault_connections k ON k.id = b.vault_key_vault_connection_id AND k.organization_id = b.organization_id
+LEFT JOIN entra_tenants t ON k.id IS NULL AND t.organization_id = b.organization_id
+    AND t.tenant_id = coalesce(b.vault_entra_tenant_id, a.entra_tenant_id)
 WHERE b.organization_id = @organization_id AND b.registered_vault_id IS NULL AND b.vault_uri = ANY (@vault_uris::text[])
-ORDER BY b.vault_uri, sort_name, t.tenant_id;
+  AND (k.id IS NOT NULL OR t.tenant_id IS NOT NULL)
+ORDER BY b.vault_uri, sort_name, connection_tenant_id, key_vault_connection_id;
 
 -- name: ListUnregisteredVaultTeams :many
 -- The Teams whose Rotation bindings write to some unregistered vaults, by

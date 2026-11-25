@@ -57,6 +57,7 @@ const connectionApp: AppRegistration = {
   ownerObjectIds: [],
   isEntraConnection: true,
   isMailConnection: false,
+  isKeyVaultConnection: false,
   selfRotation: selfRotation({ status: "blocked", problem: notOwner }),
   lookoutIsOwner: false,
   writeAccess: false,

@@ -16,7 +16,7 @@ const clearBroken = `-- name: ClearBroken :one
 
 UPDATE rotation_bindings SET broken_at = NULL, updated_at = now()
 WHERE id = $1
-RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id
+RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id
 `
 
 // Repair.
@@ -53,6 +53,7 @@ func (q *Queries) ClearBroken(ctx context.Context, id uuid.UUID) (RotationBindin
 		&i.State,
 		&i.RegisteredVaultID,
 		&i.VaultEntraTenantID,
+		&i.VaultKeyVaultConnectionID,
 	)
 	return i, err
 }
@@ -258,7 +259,7 @@ func (q *Queries) GetAppRegistrationRotationDefault(ctx context.Context, arg Get
 }
 
 const getBinding = `-- name: GetBinding :one
-SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id FROM rotation_bindings
+SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id FROM rotation_bindings
 WHERE organization_id = $1 AND app_registration_id = $2 AND id = $3
 `
 
@@ -301,6 +302,7 @@ func (q *Queries) GetBinding(ctx context.Context, arg GetBindingParams) (Rotatio
 		&i.State,
 		&i.RegisteredVaultID,
 		&i.VaultEntraTenantID,
+		&i.VaultKeyVaultConnectionID,
 	)
 	return i, err
 }
@@ -336,7 +338,7 @@ func (q *Queries) GetBindingClientSecret(ctx context.Context, arg GetBindingClie
 }
 
 const getBindingForUpdate = `-- name: GetBindingForUpdate :one
-SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id FROM rotation_bindings
+SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id FROM rotation_bindings
 WHERE organization_id = $1 AND app_registration_id = $2 AND id = $3
 FOR NO KEY UPDATE
 `
@@ -380,6 +382,7 @@ func (q *Queries) GetBindingForUpdate(ctx context.Context, arg GetBindingForUpda
 		&i.State,
 		&i.RegisteredVaultID,
 		&i.VaultEntraTenantID,
+		&i.VaultKeyVaultConnectionID,
 	)
 	return i, err
 }
@@ -396,26 +399,31 @@ func (q *Queries) GetBindingOrganization(ctx context.Context, id uuid.UUID) (uui
 }
 
 const getBindingVaultConnection = `-- name: GetBindingVaultConnection :one
-SELECT t.tenant_id, t.display_name
+SELECT k.id AS key_vault_connection_id, coalesce(k.tenant_id, t.tenant_id)::uuid AS tenant_id,
+    coalesce(k.display_name, t.display_name)::text AS display_name
 FROM rotation_bindings b
 JOIN app_registrations a ON a.id = b.app_registration_id
 LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
-JOIN entra_tenants t ON t.organization_id = b.organization_id
+LEFT JOIN key_vault_connections k ON k.organization_id = b.organization_id
+    AND k.id = coalesce(v.key_vault_connection_id, b.vault_key_vault_connection_id)
+LEFT JOIN entra_tenants t ON k.id IS NULL AND t.organization_id = b.organization_id
     AND t.tenant_id = coalesce(v.entra_tenant_id, b.vault_entra_tenant_id, a.entra_tenant_id)
 WHERE b.id = $1
 `
 
 type GetBindingVaultConnectionRow struct {
-	TenantID    uuid.UUID
-	DisplayName string
+	KeyVaultConnectionID *uuid.UUID
+	TenantID             uuid.UUID
+	DisplayName          string
 }
 
-// The Entra tenant whose Entra connection reaches a binding's vault (package
-// vaultcreds), as it's stored now.
+// The connection that reaches a binding's vault (package vaultcreds), as it's
+// stored now: the Key Vault connection key_vault_connection_id, or, if that's
+// NULL, the Entra connection of the Entra tenant tenant_id.
 func (q *Queries) GetBindingVaultConnection(ctx context.Context, id uuid.UUID) (GetBindingVaultConnectionRow, error) {
 	row := q.db.QueryRow(ctx, getBindingVaultConnection, id)
 	var i GetBindingVaultConnectionRow
-	err := row.Scan(&i.TenantID, &i.DisplayName)
+	err := row.Scan(&i.KeyVaultConnectionID, &i.TenantID, &i.DisplayName)
 	return i, err
 }
 
@@ -522,16 +530,17 @@ func (q *Queries) GetEntraTenantPolicy(ctx context.Context, arg GetEntraTenantPo
 
 const insertBinding = `-- name: InsertBinding :one
 INSERT INTO rotation_bindings (
-    organization_id, app_registration_id, vault_uri, registered_vault_id, vault_entra_tenant_id, key_vault_secret_name,
+    organization_id, app_registration_id, vault_uri, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, key_vault_secret_name,
     lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days,
     extra_recipients, rotation_requested_at, created_by
 ) VALUES (
-    $1, $2, $3, $4::uuid, $5::uuid, $6,
-    $7::integer, $8::integer,
-    $9::integer, $10::integer,
-    $11::text[], CASE WHEN $12::boolean THEN now() END, $13
+    $1, $2, $3, $4::uuid, $5::uuid,
+    $6::uuid, $7,
+    $8::integer, $9::integer,
+    $10::integer, $11::integer,
+    $12::text[], CASE WHEN $13::boolean THEN now() END, $14
 )
-RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id
+RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id
 `
 
 type InsertBindingParams struct {
@@ -540,6 +549,7 @@ type InsertBindingParams struct {
 	VaultUri                  string
 	RegisteredVaultID         *uuid.UUID
 	VaultEntraTenantID        *uuid.UUID
+	VaultKeyVaultConnectionID *uuid.UUID
 	KeyVaultSecretName        string
 	LifetimeDays              *int32
 	RotationThresholdDays     *int32
@@ -551,9 +561,10 @@ type InsertBindingParams struct {
 }
 
 // registered_vault_id is the Registered vault with this vault_uri, or NULL
-// for an unregistered vault, reached with the Entra connection of
-// vault_entra_tenant_id, or, if that's NULL, of the app registration's own
-// Entra tenant.
+// for an unregistered vault, reached with the Key Vault connection
+// vault_key_vault_connection_id, the Entra connection of
+// vault_entra_tenant_id, or, if both are NULL, that of the app
+// registration's own Entra tenant.
 func (q *Queries) InsertBinding(ctx context.Context, arg InsertBindingParams) (RotationBinding, error) {
 	row := q.db.QueryRow(ctx, insertBinding,
 		arg.OrganizationID,
@@ -561,6 +572,7 @@ func (q *Queries) InsertBinding(ctx context.Context, arg InsertBindingParams) (R
 		arg.VaultUri,
 		arg.RegisteredVaultID,
 		arg.VaultEntraTenantID,
+		arg.VaultKeyVaultConnectionID,
 		arg.KeyVaultSecretName,
 		arg.LifetimeDays,
 		arg.RotationThresholdDays,
@@ -601,6 +613,7 @@ func (q *Queries) InsertBinding(ctx context.Context, arg InsertBindingParams) (R
 		&i.State,
 		&i.RegisteredVaultID,
 		&i.VaultEntraTenantID,
+		&i.VaultKeyVaultConnectionID,
 	)
 	return i, err
 }
@@ -853,7 +866,7 @@ func (q *Queries) ListBindingsDueForRotation(ctx context.Context, arg ListBindin
 
 const listBindingsOf = `-- name: ListBindingsOf :many
 
-SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id FROM rotation_bindings
+SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id FROM rotation_bindings
 WHERE organization_id = $1 AND app_registration_id = $2
 ORDER BY created_at, id
 `
@@ -909,6 +922,7 @@ func (q *Queries) ListBindingsOf(ctx context.Context, arg ListBindingsOfParams) 
 			&i.State,
 			&i.RegisteredVaultID,
 			&i.VaultEntraTenantID,
+			&i.VaultKeyVaultConnectionID,
 		); err != nil {
 			return nil, err
 		}
@@ -1147,16 +1161,17 @@ func (q *Queries) ListTrackedKeyIDs(ctx context.Context, appRegistrationID uuid.
 }
 
 const lockBindingForRotation = `-- name: LockBindingForRotation :one
-SELECT b.id, b.organization_id, b.app_registration_id, b.vault_uri, b.key_vault_secret_name, b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days, b.extra_recipients, b.failing_since, b.consecutive_failures, b.last_error, b.last_attempt_at, b.last_rotated_at, b.rotation_requested_at, b.rotation_lease, b.rotation_started_at, b.rotation_attempt_name, b.rotation_attempt_end, b.vault_verified_at, b.created_by, b.created_at, b.updated_at, b.broken_at, b.paused_at, b.state, b.registered_vault_id, b.vault_entra_tenant_id,
+SELECT b.id, b.organization_id, b.app_registration_id, b.vault_uri, b.key_vault_secret_name, b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days, b.extra_recipients, b.failing_since, b.consecutive_failures, b.last_error, b.last_attempt_at, b.last_rotated_at, b.rotation_requested_at, b.rotation_lease, b.rotation_started_at, b.rotation_attempt_name, b.rotation_attempt_end, b.vault_verified_at, b.created_by, b.created_at, b.updated_at, b.broken_at, b.paused_at, b.state, b.registered_vault_id, b.vault_entra_tenant_id, b.vault_key_vault_connection_id,
     (b.rotation_started_at IS NOT NULL
         AND b.rotation_started_at > now() - make_interval(secs => $1::integer))::boolean AS lease_active,
     a.object_id, a.app_id, a.display_name AS app_registration_name, a.entra_tenant_id,
-    a.deleted_in_entra_at, a.is_entra_connection, a.is_mail_connection, a.write_access, a.team_id, a.team_name,
+    a.deleted_in_entra_at, a.is_entra_connection, a.is_mail_connection, a.is_key_vault_connection, a.write_access, a.team_id, a.team_name,
     t.write_mode, t.password_lifetime_status, t.password_lifetime_days, t.display_name AS entra_tenant_name,
     t.client_id, t.client_secret_key_version, t.client_secret_ciphertext,
     o.name AS organization_name, o.slug AS organization_slug,
     c.key_id AS current_key_id, c.end_at AS current_end_at,
-    coalesce(v.entra_tenant_id, b.vault_entra_tenant_id, a.entra_tenant_id)::uuid AS vault_connection_tenant_id
+    coalesce(v.key_vault_connection_id, b.vault_key_vault_connection_id) AS vault_connection_key_vault_id,
+    coalesce(v.entra_tenant_id, b.vault_entra_tenant_id, a.entra_tenant_id)::uuid AS vault_connection_entra_tenant_id
 FROM rotation_bindings b
 JOIN app_registration_view a ON a.id = b.app_registration_id
 JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
@@ -1173,66 +1188,71 @@ type LockBindingForRotationParams struct {
 }
 
 type LockBindingForRotationRow struct {
-	ID                        uuid.UUID
-	OrganizationID            uuid.UUID
-	AppRegistrationID         uuid.UUID
-	VaultUri                  string
-	KeyVaultSecretName        string
-	LifetimeDays              *int32
-	RotationThresholdDays     *int32
-	HeadsUpOffsetDays         *int32
-	DeletionWarningOffsetDays *int32
-	ExtraRecipients           []string
-	FailingSince              *time.Time
-	ConsecutiveFailures       int32
-	LastError                 *string
-	LastAttemptAt             *time.Time
-	LastRotatedAt             *time.Time
-	RotationRequestedAt       *time.Time
-	RotationLease             *uuid.UUID
-	RotationStartedAt         *time.Time
-	RotationAttemptName       *string
-	RotationAttemptEnd        *time.Time
-	VaultVerifiedAt           *time.Time
-	CreatedBy                 *uuid.UUID
-	CreatedAt                 time.Time
-	UpdatedAt                 time.Time
-	BrokenAt                  *time.Time
-	PausedAt                  *time.Time
-	State                     string
-	RegisteredVaultID         *uuid.UUID
-	VaultEntraTenantID        *uuid.UUID
-	LeaseActive               bool
-	ObjectID                  uuid.UUID
-	AppID                     uuid.UUID
-	AppRegistrationName       string
-	EntraTenantID             uuid.UUID
-	DeletedInEntraAt          *time.Time
-	IsEntraConnection         bool
-	IsMailConnection          bool
-	WriteAccess               bool
-	TeamID                    *uuid.UUID
-	TeamName                  *string
-	WriteMode                 *string
-	PasswordLifetimeStatus    string
-	PasswordLifetimeDays      *int32
-	EntraTenantName           string
-	ClientID                  uuid.UUID
-	ClientSecretKeyVersion    int32
-	ClientSecretCiphertext    []byte
-	OrganizationName          string
-	OrganizationSlug          string
-	CurrentKeyID              *uuid.UUID
-	CurrentEndAt              *time.Time
-	VaultConnectionTenantID   uuid.UUID
+	ID                           uuid.UUID
+	OrganizationID               uuid.UUID
+	AppRegistrationID            uuid.UUID
+	VaultUri                     string
+	KeyVaultSecretName           string
+	LifetimeDays                 *int32
+	RotationThresholdDays        *int32
+	HeadsUpOffsetDays            *int32
+	DeletionWarningOffsetDays    *int32
+	ExtraRecipients              []string
+	FailingSince                 *time.Time
+	ConsecutiveFailures          int32
+	LastError                    *string
+	LastAttemptAt                *time.Time
+	LastRotatedAt                *time.Time
+	RotationRequestedAt          *time.Time
+	RotationLease                *uuid.UUID
+	RotationStartedAt            *time.Time
+	RotationAttemptName          *string
+	RotationAttemptEnd           *time.Time
+	VaultVerifiedAt              *time.Time
+	CreatedBy                    *uuid.UUID
+	CreatedAt                    time.Time
+	UpdatedAt                    time.Time
+	BrokenAt                     *time.Time
+	PausedAt                     *time.Time
+	State                        string
+	RegisteredVaultID            *uuid.UUID
+	VaultEntraTenantID           *uuid.UUID
+	VaultKeyVaultConnectionID    *uuid.UUID
+	LeaseActive                  bool
+	ObjectID                     uuid.UUID
+	AppID                        uuid.UUID
+	AppRegistrationName          string
+	EntraTenantID                uuid.UUID
+	DeletedInEntraAt             *time.Time
+	IsEntraConnection            bool
+	IsMailConnection             bool
+	IsKeyVaultConnection         bool
+	WriteAccess                  bool
+	TeamID                       *uuid.UUID
+	TeamName                     *string
+	WriteMode                    *string
+	PasswordLifetimeStatus       string
+	PasswordLifetimeDays         *int32
+	EntraTenantName              string
+	ClientID                     uuid.UUID
+	ClientSecretKeyVersion       int32
+	ClientSecretCiphertext       []byte
+	OrganizationName             string
+	OrganizationSlug             string
+	CurrentKeyID                 *uuid.UUID
+	CurrentEndAt                 *time.Time
+	VaultConnectionKeyVaultID    *uuid.UUID
+	VaultConnectionEntraTenantID uuid.UUID
 }
 
 // Locks a binding for a rotation, with what the rotation needs to know of
 // its app registration, Entra tenant and Organization. lease_active is
 // whether another rotation's lease, younger than lease_secs by the
-// database's clock, is still held. vault_connection_tenant_id is the Entra
-// tenant whose Entra connection its vault is reached with (package
-// vaultcreds).
+// database's clock, is still held. The connection its vault is reached with
+// (package vaultcreds) is the Key Vault connection vault_connection_key_vault_id,
+// or, only if that's NULL, the Entra connection of
+// vault_connection_entra_tenant_id. A Key Vault connection may be in the same
+// Entra tenant as an Entra connection, so a tenant alone says neither.
 func (q *Queries) LockBindingForRotation(ctx context.Context, arg LockBindingForRotationParams) (LockBindingForRotationRow, error) {
 	row := q.db.QueryRow(ctx, lockBindingForRotation, arg.LeaseSecs, arg.ID)
 	var i LockBindingForRotationRow
@@ -1266,6 +1286,7 @@ func (q *Queries) LockBindingForRotation(ctx context.Context, arg LockBindingFor
 		&i.State,
 		&i.RegisteredVaultID,
 		&i.VaultEntraTenantID,
+		&i.VaultKeyVaultConnectionID,
 		&i.LeaseActive,
 		&i.ObjectID,
 		&i.AppID,
@@ -1274,6 +1295,7 @@ func (q *Queries) LockBindingForRotation(ctx context.Context, arg LockBindingFor
 		&i.DeletedInEntraAt,
 		&i.IsEntraConnection,
 		&i.IsMailConnection,
+		&i.IsKeyVaultConnection,
 		&i.WriteAccess,
 		&i.TeamID,
 		&i.TeamName,
@@ -1288,7 +1310,8 @@ func (q *Queries) LockBindingForRotation(ctx context.Context, arg LockBindingFor
 		&i.OrganizationSlug,
 		&i.CurrentKeyID,
 		&i.CurrentEndAt,
-		&i.VaultConnectionTenantID,
+		&i.VaultConnectionKeyVaultID,
+		&i.VaultConnectionEntraTenantID,
 	)
 	return i, err
 }
@@ -1492,7 +1515,7 @@ UPDATE rotation_bindings SET
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     updated_at = now()
 WHERE id = $3
-RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id
+RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id
 `
 
 type RecordRotationFailedParams struct {
@@ -1537,6 +1560,7 @@ func (q *Queries) RecordRotationFailed(ctx context.Context, arg RecordRotationFa
 		&i.State,
 		&i.RegisteredVaultID,
 		&i.VaultEntraTenantID,
+		&i.VaultKeyVaultConnectionID,
 	)
 	return i, err
 }
@@ -1604,7 +1628,7 @@ func (q *Queries) RequestCleanup(ctx context.Context, arg RequestCleanupParams) 
 const requestRotation = `-- name: RequestRotation :one
 UPDATE rotation_bindings SET rotation_requested_at = now(), updated_at = now()
 WHERE id = $1
-RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id
+RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id
 `
 
 // Asks for a rotation now, as forced rotation does.
@@ -1641,6 +1665,7 @@ func (q *Queries) RequestRotation(ctx context.Context, id uuid.UUID) (RotationBi
 		&i.State,
 		&i.RegisteredVaultID,
 		&i.VaultEntraTenantID,
+		&i.VaultKeyVaultConnectionID,
 	)
 	return i, err
 }
@@ -1766,24 +1791,26 @@ UPDATE rotation_bindings SET
     vault_uri = $1,
     registered_vault_id = $2::uuid,
     vault_entra_tenant_id = $3::uuid,
-    key_vault_secret_name = $4,
-    lifetime_days = $5::integer,
-    rotation_threshold_days = $6::integer,
-    heads_up_offset_days = $7::integer,
-    deletion_warning_offset_days = $8::integer,
-    extra_recipients = $9::text[],
-    rotation_requested_at = CASE WHEN $10::boolean THEN now() ELSE rotation_requested_at END,
+    vault_key_vault_connection_id = $4::uuid,
+    key_vault_secret_name = $5,
+    lifetime_days = $6::integer,
+    rotation_threshold_days = $7::integer,
+    heads_up_offset_days = $8::integer,
+    deletion_warning_offset_days = $9::integer,
+    extra_recipients = $10::text[],
+    rotation_requested_at = CASE WHEN $11::boolean THEN now() ELSE rotation_requested_at END,
     -- A new vault or name hasn't been written to yet.
-    vault_verified_at = CASE WHEN $10::boolean THEN NULL ELSE vault_verified_at END,
+    vault_verified_at = CASE WHEN $11::boolean THEN NULL ELSE vault_verified_at END,
     updated_at = now()
-WHERE id = $11
-RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id
+WHERE id = $12
+RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id
 `
 
 type UpdateBindingParams struct {
 	VaultUri                  string
 	RegisteredVaultID         *uuid.UUID
 	VaultEntraTenantID        *uuid.UUID
+	VaultKeyVaultConnectionID *uuid.UUID
 	KeyVaultSecretName        string
 	LifetimeDays              *int32
 	RotationThresholdDays     *int32
@@ -1795,12 +1822,13 @@ type UpdateBindingParams struct {
 }
 
 // A move, to another vault or Key Vault secret name, requests a rotation.
-// registered_vault_id and vault_entra_tenant_id are as for InsertBinding.
+// registered_vault_id and the vault's connection are as for InsertBinding.
 func (q *Queries) UpdateBinding(ctx context.Context, arg UpdateBindingParams) (RotationBinding, error) {
 	row := q.db.QueryRow(ctx, updateBinding,
 		arg.VaultUri,
 		arg.RegisteredVaultID,
 		arg.VaultEntraTenantID,
+		arg.VaultKeyVaultConnectionID,
 		arg.KeyVaultSecretName,
 		arg.LifetimeDays,
 		arg.RotationThresholdDays,
@@ -1841,6 +1869,7 @@ func (q *Queries) UpdateBinding(ctx context.Context, arg UpdateBindingParams) (R
 		&i.State,
 		&i.RegisteredVaultID,
 		&i.VaultEntraTenantID,
+		&i.VaultKeyVaultConnectionID,
 	)
 	return i, err
 }

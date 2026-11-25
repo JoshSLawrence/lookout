@@ -42,10 +42,14 @@ type KeyVault interface {
 	Tenant(c Credentials) TenantKeyVault
 }
 
-// TenantKeyVault reaches Key Vaults through one connection. Every
-// method fails with a *KeyVaultError saying what's wrong. vault is a vault
-// URI that ParseVaultURI accepted.
+// TenantKeyVault reaches Key Vaults through one connection. Check and
+// SetSecret fail with a *KeyVaultError saying what's wrong, and CheckToken
+// with a *ConnectionError. vault is a vault URI that ParseVaultURI accepted.
 type TenantKeyVault interface {
+	// CheckToken gets a new token for Key Vault, never a cached one, so it
+	// proves the connection's credentials work now. It calls no vault: which
+	// vaults the connection may reach only a call to each shows.
+	CheckToken(ctx context.Context) error
 	// Check makes a real data-plane call for the Key Vault secret name,
 	// listing its versions without reading any value: it proves Lookout
 	// reaches the vault, gets past its firewall and may read it. It doesn't
@@ -207,7 +211,7 @@ const ownTenantRefused = "This vault is not in the app registration's Entra tena
 // for a Rotation binding that's on one, the one chosen when it recorded it,
 // which may be another.
 const (
-	chosenNow  = "connection an Organization admin chose for unregistered vaults"
+	ChosenNow  = "connection an Organization admin chose for unregistered vaults"
 	ChosenThen = "connection an Organization admin had chosen for unregistered vaults when this Rotation binding was created or last moved"
 )
 
@@ -216,7 +220,7 @@ const (
 // Rotation binding that's already on it, and keeps the one chosen then. Teams
 // see it, so it never names the connection.
 func (e *KeyVaultError) AdviceForChosen(bound bool) string {
-	connection := chosenNow
+	connection := ChosenNow
 	if bound {
 		connection = ChosenThen
 	}
@@ -228,7 +232,7 @@ func (e *KeyVaultError) AdviceForChosen(bound bool) string {
 	case KeyVaultConnection:
 		advice := "Key Vault rejected the token of the " + connection + "."
 		if e.Connection != "" && e.Connection != ProblemFailed {
-			advice = "Lookout reaches this unregistered vault with the " + connection + ". It couldn't get a token for Key Vault. " + e.Connection.Advice()
+			advice = "Lookout reaches this unregistered vault with the " + connection + ". It couldn't get a token for Key Vault. " + e.Connection.KeyVaultAdvice()
 		}
 		return advice + " Ask an Organization admin to test that connection."
 	}
@@ -250,7 +254,7 @@ func (e *KeyVaultError) AdviceFor(registeredVault string) string {
 		case KeyVaultConnection:
 			advice := fmt.Sprintf("Key Vault rejected the token of the connection Lookout reaches the Registered vault %q with.", registeredVault)
 			if e.Connection != "" && e.Connection != ProblemFailed {
-				advice = fmt.Sprintf("The connection Lookout reaches the Registered vault %q with couldn't get a token for Key Vault. ", registeredVault) + e.Connection.Advice()
+				advice = fmt.Sprintf("The connection Lookout reaches the Registered vault %q with couldn't get a token for Key Vault. ", registeredVault) + e.Connection.KeyVaultAdvice()
 			}
 			return advice + " Ask an Organization admin to test that connection."
 		}
@@ -267,7 +271,7 @@ func (e *KeyVaultError) AdviceFor(registeredVault string) string {
 	case KeyVaultConnection:
 		advice := "Key Vault rejected the Entra connection's token."
 		if e.Connection != "" && e.Connection != ProblemFailed {
-			advice = "The Entra connection couldn't get a token for Key Vault. " + e.Connection.Advice()
+			advice = "The Entra connection couldn't get a token for Key Vault. " + e.Connection.KeyVaultAdvice()
 		}
 		return advice + " Ask an Organization admin to test the Entra connection."
 	case KeyVaultDeletedSecret:
@@ -283,21 +287,54 @@ func (e *KeyVaultError) AdviceFor(registeredVault string) string {
 // Registered vault's connection: the Entra connection, with clientID, of
 // the Entra tenant with this display name. Never show it to anyone else.
 func (e *KeyVaultError) AdviceForAdmin(entraTenant, clientID string) string {
-	connection := fmt.Sprintf("%s's Entra connection (client ID %s)", entraTenant, clientID)
+	return e.adviceNaming(EntraConnectionName(entraTenant, clientID), "the Entra tenant "+entraTenant, "Test the connection on the Entra tenants page.")
+}
+
+// AdviceForAdminOfKeyVaultConnection is AdviceForAdmin for a vault reached
+// with the Key Vault connection with this display name, tenant ID and client
+// ID.
+func (e *KeyVaultError) AdviceForAdminOfKeyVaultConnection(name, tenantID, clientID string) string {
+	return e.adviceNaming(KeyVaultConnectionName(name, clientID), "the Entra tenant (tenant ID "+tenantID+") of the Key Vault connection "+name,
+		"Test the connection on the Key Vaults page's Connections tab.")
+}
+
+// EntraConnectionName names, for Organization admins, the Entra connection of
+// the Entra tenant with this display name.
+func EntraConnectionName(entraTenant, clientID string) string {
+	return fmt.Sprintf("%s's Entra connection (client ID %s)", entraTenant, clientID)
+}
+
+// KeyVaultConnectionName names, for Organization admins, the Key Vault
+// connection with this display name.
+func KeyVaultConnectionName(name, clientID string) string {
+	return fmt.Sprintf("the Key Vault connection %s (client ID %s)", name, clientID)
+}
+
+// adviceNaming is AdviceFor for Organization admins, for a vault reached with
+// connection, in tenant, which is tested as test says.
+func (e *KeyVaultError) adviceNaming(connection, tenant, test string) string {
 	switch e.Problem {
 	case KeyVaultForbidden:
 		return fmt.Sprintf("Grant %s Key Vault Secrets Officer on this vault (scoped to the vault only), or, if the vault uses access policies, an access policy that grants it Get, List and Set secret permissions, then try again.", connection)
 	case KeyVaultWrongTenant:
-		return fmt.Sprintf("This vault is not in the Entra tenant %s, so it doesn't accept the token of %s. Choose the connection of the vault's own Entra tenant.", entraTenant, connection)
+		return fmt.Sprintf("This vault is not in %s, so it doesn't accept the token of %s. Choose a connection of the vault's own Entra tenant.", tenant, connection)
 	case KeyVaultConnection:
 		advice := fmt.Sprintf("Key Vault rejected the token of %s.", connection)
 		if e.Connection != "" && e.Connection != ProblemFailed {
-			advice = fmt.Sprintf("%s couldn't get a token for Key Vault. ", connection) + e.Connection.Advice()
+			advice = fmt.Sprintf("%s couldn't get a token for Key Vault. ", sentence(connection)) + e.Connection.KeyVaultAdvice()
 		}
-		return advice + " Test the connection on the Entra tenants page."
+		return advice + " " + test
 	}
 	// The rest is about the vault, whichever connection reaches it.
 	return e.AdviceFor("")
+}
+
+// sentence is s, starting a sentence if it starts with "the".
+func sentence(s string) string {
+	if rest, ok := strings.CutPrefix(s, "the "); ok {
+		return "The " + rest
+	}
+	return s
 }
 
 // CheckWithin is kv's Check, for at most timeout. A vault that hasn't
@@ -391,19 +428,12 @@ func (t *keyVaultTenant) token(ctx context.Context, v VaultURI) (*oauth2.Token, 
 	if ok && cached.Valid() && time.Until(cached.Expiry) > time.Minute {
 		return cached, nil
 	}
-	cc := clientcredentials.Config{
-		ClientID:     t.creds.ClientID.String(),
-		ClientSecret: t.creds.ClientSecret.Reveal(),
-		TokenURL:     t.k.opts.AuthorityURL + "/" + url.PathEscape(t.creds.TenantID.String()) + "/oauth2/v2.0/token",
-		Scopes:       []string{v.scope()},
-		AuthStyle:    oauth2.AuthStyleInParams,
-	}
-	tok, err := cc.Token(context.WithValue(ctx, oauth2.HTTPClient, t.k.opts.TokenHTTPClient))
+	tok, err := t.newToken(ctx, v.scope())
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, &KeyVaultError{Problem: KeyVaultConnection, Connection: ProblemOf(tokenError(err)), Err: tokenError(err)}
+		return nil, &KeyVaultError{Problem: KeyVaultConnection, Connection: ProblemOf(err), Err: err}
 	}
 	t.k.mu.Lock()
 	defer t.k.mu.Unlock()
@@ -412,6 +442,34 @@ func (t *keyVaultTenant) token(ctx context.Context, v VaultURI) (*oauth2.Token, 
 	}
 	t.k.tokens[key] = tok
 	return tok, nil
+}
+
+// newToken gets a new token for scope from Entra, within ctx. It fails with a
+// *ConnectionError, which never holds what Lookout sent.
+func (t *keyVaultTenant) newToken(ctx context.Context, scope string) (*oauth2.Token, error) {
+	cc := clientcredentials.Config{
+		ClientID:     t.creds.ClientID.String(),
+		ClientSecret: t.creds.ClientSecret.Reveal(),
+		TokenURL:     t.k.opts.AuthorityURL + "/" + url.PathEscape(t.creds.TenantID.String()) + "/oauth2/v2.0/token",
+		Scopes:       []string{scope},
+		AuthStyle:    oauth2.AuthStyleInParams,
+	}
+	tok, err := cc.Token(context.WithValue(ctx, oauth2.HTTPClient, t.k.opts.TokenHTTPClient))
+	if err != nil {
+		return nil, tokenError(err)
+	}
+	return tok, nil
+}
+
+// keyVaultScope is the OAuth scope of the global Azure cloud's Key Vaults.
+const keyVaultScope = "https://" + KeyVaultSuffix + "/.default"
+
+// CheckToken implements TenantKeyVault. Its scope is the global Azure cloud's,
+// as is AuthorityURL's default: without a vault there's no other to derive one
+// from. The token is dropped.
+func (t *keyVaultTenant) CheckToken(ctx context.Context) error {
+	_, err := t.newToken(ctx, keyVaultScope)
+	return err
 }
 
 // Check implements TenantKeyVault. It lists the secret's versions, which

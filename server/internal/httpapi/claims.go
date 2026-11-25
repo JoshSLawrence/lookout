@@ -237,7 +237,7 @@ func claimFailure(err error, notFound string) (apiError, error) {
 		message string
 	}{
 		{claims.ErrAlreadyClaimed, http.StatusConflict, "already_claimed", "A Team already claims this app registration. Reload it to see which; its Team owners or an Organization admin can release it."},
-		{claims.ErrConnectionApp, http.StatusConflict, "connection_app_registration", "This is the app registration of an Entra connection or of the Mail connection. Lookout rotates its client secret itself, so no Team can claim it."},
+		{claims.ErrConnectionApp, http.StatusConflict, "connection_app_registration", "This is the app registration of an Entra connection, the Mail connection or a Key Vault connection. Lookout keeps its client secret for itself, so no Team can claim it."},
 		{entra.ErrDeletedInEntra, http.StatusConflict, "deleted_in_entra", "This app registration was deleted in Entra, so it can't be claimed. Restore it in Entra within 30 days of its deletion, refresh it, then try again."},
 		{claims.ErrNotClaimed, http.StatusConflict, "not_claimed", "This app registration isn't claimed, or was released or claimed by another Team meanwhile. Reload it and try again."},
 		{claims.ErrRequestPending, http.StatusConflict, "claim_request_pending", "This Team already has a pending claim request for this app registration. Wait for an Organization admin to decide it, or cancel it and submit a new one."},

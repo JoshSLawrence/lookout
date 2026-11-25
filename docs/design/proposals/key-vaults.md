@@ -187,7 +187,7 @@ Recommend offering both; deployments that don't want a second app registration n
 
 **Health shown on a vault**: last test and its result; last successful write (max `last_rotated_at` of its bindings that have written to it, so not of one moved there that hasn't yet); count of failing bindings. No scheduled probing in v1: a broken vault already surfaces as failing bindings, which are Needs attention and are emailed to the Team and Organization admins.
 
-**Proof on creating a Key Vault connection** (Q from the brief): a token is enough. Unlike registering an Entra tenant (`entra.go:140-176`), it claims nothing: it maps no sign-ins, mirrors nothing, and can do only what the vault's own role assignments allow, which the credential's holder could already do outside Lookout. So no admin-consent check, no global uniqueness, and its tenant need not be a registered Entra tenant. Refused: a client ID that is already an Entra connection's or the Mail connection's in the Organization (pick the Entra connection directly; keep mail separate per ADR-0003).
+**Proof on creating a Key Vault connection** (Q from the brief): a token is enough. Unlike registering an Entra tenant (`entra.go:140-176`), it claims nothing: it maps no sign-ins, mirrors nothing, and can do only what the vault's own role assignments allow, which the credential's holder could already do outside Lookout. So no admin-consent check, no global uniqueness, and its tenant need not be a registered Entra tenant. Refused: a client ID that is already an Entra connection's or the Mail connection's in the Organization (pick the Entra connection directly; keep mail separate per ADR-0003). As built in slice 5: the reverse is refused too, and the tenant ID and client ID never change. An identity is what a vault's role is granted to, so another one is another connection, which each vault is checked with before it's switched to it. Only the display name and client secret change; a new client secret leaves the vaults' bindings verified, as it's the same identity.
 
 **Key Vault connection's own client secret**
 - Unreadable handling, reseal and key check as for the other two (section 9.4).
@@ -270,6 +270,8 @@ CREATE TABLE key_vault_connections (
 );
 ```
 
+As built, also with `version`, `created_by`, `created_at` and `updated_at`; and the three columns are `registered_vaults.key_vault_connection_id`, `organizations.unregistered_vault_key_vault_connection_id` and `rotation_bindings.vault_key_vault_connection_id`. Migrating down is refused while one is in use.
+
 Sealed with additional authenticated data `key-vault-connection:<id>`, beside `entra-connection:<tenant>` (`entra.go:301`) and `mail-connection:<org>` (`internal/mailconn/mailconn.go:93`).
 
 ### 9.2 The resolver seam
@@ -281,7 +283,9 @@ One function, used by the precheck, the rotation and Test vault:
 type Target struct { OrganizationID, EntraTenantID uuid.UUID; RegisteredVaultID *uuid.UUID }
 func For(ctx, q, keys, Target) (Resolved, error)
 type Resolved struct { Credentials azure.Credentials; RegisteredVault string /* its name, for advice */ }
-// Slice 4 adds the connection recorded on an unregistered binding.
+// Slice 4 adds the connection recorded on an unregistered binding, and slice 5
+// Ref, which says which connection one is: its kind and ID, as a Key Vault
+// connection can be in the same Entra tenant as an Entra connection.
 ```
 
 - `bindings.go:859-872` (precheck) calls it instead of `GetEntraTenant` + `OpenCredentials`.
@@ -305,6 +309,8 @@ type Resolved struct { Credentials azure.Credentials; RegisteredVault string /* 
 
 New errors: `vault_not_available` (403: not shared, unknown, or a registered host typed as a URI: one code, one message), `invalid_vault` (400: both or neither of `registeredVaultId` and `vaultUri`), `binding_changed` (409, for a vault registered, or a typed one's registration removed, while it was checked, as for a binding moved meanwhile), `unregistered_vaults_not_allowed`, `key_vault_registered`, `key_vault_name_taken`, `key_vault_changed` (its `version`, which counts the changes to its name, connection and sharing and which every change sends back, isn't the one the admin saw, or the connection changed while it was checked), `settings_changed` (409, the setting's `version`, as the Allowed domains'), `key_vault_in_use`, `connection_in_use`. To a non-admin, `/key-vaults/{vaultId}` answers 403 whatever the ID.
 
+As built in slice 5: a connection is `{kind: "entra" | "key_vault", id}` wherever one is named, so registering and changing a vault take `connection` rather than `entraTenantId`, and responses add `entraTenantId`, the Entra tenant it signs in to. `GET /key-vault-connections` also lists the Entra connections with what uses them. New errors: `key_vault_connection_exists`, `key_vault_connection_name_taken`, `key_vault_connection_changed` (its `version`), `client_id_in_use` (an Entra connection's, the Mail connection's or a Key Vault connection's client ID), `app_registration_claimed` and `connection_failed`, as for other connections. Test connection adds the one Key Vault method `CheckToken`, which asks Entra for a token and calls no vault.
+
 ### 9.4 Plug-in points for a Key Vault connection (slices 5, 6)
 
 | Where | What to add |
@@ -317,7 +323,7 @@ New errors: `vault_not_available` (403: not shared, unknown, or a registered hos
 | `connection_self_rotations.connection` check (`00017`) and `internal/selfrotation` (`selfrotation.go:45`, `rotate.go`, `reseal.go`) | a `key_vault` kind, its pending-secret AAD, its Graph identity |
 | `app_registration_view` (`00013_claims.sql:93`, recreated by later migrations) | `is_key_vault_connection` |
 | `internal/claims/claims.go:287`, `internal/bindings/settings.go:162`, `internal/bindings/rotate.go:984` | refuse claim and bind, with `ErrConnectionApp` |
-| Attention views (`00034`, `00036`) | exclude it from Expired client secrets |
+| Attention views (`00034`, `00036`) | exclude it from Expired client secrets. As built in slice 5, its orphaned client secrets still count with the app registrations', as the connections' own problems don't list Key Vault connections until slice 6 |
 | `internal/httpapi/appregistrations.go:324-331`, `internal/httpapi/selfrotation.go:52-62` | badge and self-rotation view |
 | `internal/audit/actions.go` (`GroupConnections`), `internal/digest/content.go:146-203` | audit actions, connection problems |
 | `internal/azure/credential_leak_test.go` | a case for its token errors |
@@ -351,7 +357,7 @@ See the mock. All from `web/src/components/ui`.
 
 - **Nav**: `Key Vaults` in `AdministrationGroup` (`web/src/components/Sidebar.tsx:203`), after Entra tenants. That group renders only for admins (`Sidebar.tsx:147`).
 - **Key Vaults page**: `PageHeader`, `Tabs` (Vaults, Connections) like the Email page's layout, a `Table` of vaults, then "Unregistered vaults": the setting as a `Card` and a `Table` of hosts in use with Register.
-- **Connections tab**: a `Card` per Key Vault connection, shaped like an Entra tenant's card (`pages/org/EntraTenantsPage.tsx:278`) with `SelfRotationStatus` and `ClientSecretUnreadableAlert`; a read-only `Table` of Entra connections linking to Entra tenants.
+- **Connections tab**: a `Card` per Key Vault connection, shaped like an Entra tenant's card (`pages/org/EntraTenantsPage.tsx:278`) with `SelfRotationStatus` and `ClientSecretUnreadableAlert`; a read-only `Table` of Entra connections linking to Entra tenants. As built in slice 5: until slice 6 the card says Lookout doesn't rotate the client secret or know when it expires, instead of `SelfRotationStatus`; and the tabs have no counts, as the Email page's don't.
 - **Register a vault** `Dialog`: Name, Vault URI, Connection (`Select`, grouped), Shared with (two radios; `TeamSearch` and chips for Selected Teams). Primary button "Test and register".
 - **Vault detail**: `PageHeader` with Test, Edit, Remove; `DefinitionList`; a warning `Callout` for bindings that still reach the host unregistered; a `Table` of bindings.
 - **Binding dialog** (`VaultPicker` in `components/KeyVaults.tsx`): nothing is chosen until the person chooses, unless the app registration default's URI is a shared vault's (the mock shows the first chosen), so no client secret is written somewhere nobody picked. A list that doesn't load shows the error and Try again, with no form. The Vault URI `Field` becomes a "Key Vault" radio list of vaults shared with the Team, plus "Another vault…" (which reveals today's Vault URI field) when allowed. No connection control anywhere. With nothing shared and URIs allowed it is today's field; with nothing shared and `registered_only` it's an `EmptyState` naming who can fix it.

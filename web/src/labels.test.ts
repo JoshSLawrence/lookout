@@ -456,6 +456,32 @@ describe("Registered vault labels", () => {
     }
   });
 
+  it("describes each of a Key Vault connection's", () => {
+    const connection = { displayName: "Vault writer", clientId: "a-client-id" };
+    for (const [action, label, says] of [
+      ["created", "added", "Added the Key Vault connection Vault writer (client ID a-client-id)"],
+      ["updated", "renamed", "Renamed the Key Vault connection Writer to Vault writer"],
+      [
+        "client_secret_replaced",
+        "replaced",
+        "Replaced the client secret of the Key Vault connection Vault writer",
+      ],
+      ["removed", "removed", "Removed the Key Vault connection Vault writer"],
+    ] as const) {
+      expect(auditActionLabel(`key_vault_connection.${action}`)).toMatch(
+        new RegExp(`^Key Vault connection.*${label}$`),
+      );
+      expect(
+        describeAuditEntry(
+          entry(`key_vault_connection.${action}`, {
+            ...connection,
+            changes: { displayName: { from: "Writer", to: "Vault writer" } },
+          }),
+        ),
+      ).toBe(says);
+    }
+  });
+
   it("describes each entry", () => {
     expect(
       describeAuditEntry(
@@ -482,6 +508,48 @@ describe("Registered vault labels", () => {
     ).toBe(
       "Changed how Lookout reaches the Registered vault Payments production, from Contoso workforce’s Entra connection to Contoso B2C’s",
     );
+    expect(
+      describeAuditEntry(
+        entry("key_vault.registered", {
+          ...vault,
+          connection: "Vault writer",
+          connectionKind: "key_vault",
+        }),
+      ),
+    ).toBe(
+      "Registered the vault Payments production (https://kv-contoso-pay.vault.azure.net/), reached with the Key Vault connection Vault writer",
+    );
+    for (const [from, to, says] of [
+      ["entra", "key_vault", "from One’s Entra connection to the Key Vault connection Two"],
+      ["key_vault", "entra", "from the Key Vault connection One to Two’s Entra connection"],
+      [
+        "key_vault",
+        "key_vault",
+        "from the Key Vault connection One to the Key Vault connection Two",
+      ],
+      ["entra", "entra", "from One’s Entra connection to Two’s"],
+    ] as const) {
+      expect(
+        describeAuditEntry(
+          entry("key_vault.connection_changed", {
+            ...vault,
+            changes: { connection: { from: "One", to: "Two" }, connectionKind: { from, to } },
+          }),
+        ),
+      ).toBe(`Changed how Lookout reaches the Registered vault Payments production, ${says}`);
+    }
+    expect(
+      describeAuditEntry(
+        entry("key_vault_settings.updated", {
+          from: { unregisteredVaults: "registered_only", connection: null },
+          to: {
+            unregisteredVaults: "allowed",
+            connection: "Vault writer",
+            keyVaultConnectionId: "aaaaaaaa-0000-4000-8000-000000000050",
+          },
+        }),
+      ),
+    ).toContain("to any vault URI, with the Key Vault connection Vault writer");
     expect(describeAuditEntry(entry("key_vault.shared", { ...vault, team: "Payments" }))).toBe(
       "Shared the Registered vault Payments production with Payments",
     );

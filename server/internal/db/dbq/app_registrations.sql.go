@@ -196,7 +196,7 @@ func (q *Queries) DropClientSecretsGoneFromEntra(ctx context.Context, arg DropCl
 }
 
 const getAppRegistration = `-- name: GetAppRegistration :one
-SELECT id, organization_id, entra_tenant_id, object_id, app_id, display_name, sort_name, created_in_entra_at, owner_object_ids, deleted_in_entra_at, first_synced_at, last_synced_at, refreshed_at, team_id, managed, is_entra_connection, lookout_is_owner, write_access, team_name, claimed_at, is_mail_connection FROM app_registration_view
+SELECT id, organization_id, entra_tenant_id, object_id, app_id, display_name, sort_name, created_in_entra_at, owner_object_ids, deleted_in_entra_at, first_synced_at, last_synced_at, refreshed_at, team_id, managed, is_entra_connection, lookout_is_owner, write_access, team_name, claimed_at, is_mail_connection, is_key_vault_connection FROM app_registration_view
 WHERE organization_id = $1 AND id = $2
 `
 
@@ -231,6 +231,7 @@ func (q *Queries) GetAppRegistration(ctx context.Context, arg GetAppRegistration
 		&i.TeamName,
 		&i.ClaimedAt,
 		&i.IsMailConnection,
+		&i.IsKeyVaultConnection,
 	)
 	return i, err
 }
@@ -259,7 +260,7 @@ func (q *Queries) GetAppRegistrationRefreshWait(ctx context.Context, arg GetAppR
 const getAppRegistrationSummary = `-- name: GetAppRegistrationSummary :one
 WITH apps AS (
     SELECT a.id, a.entra_tenant_id, a.managed,
-        (a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection) AS in_entra
+        (a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection AND NOT a.is_key_vault_connection) AS in_entra
     FROM app_registration_view a
     WHERE a.organization_id = $3
       AND ($2::uuid IS NULL OR a.team_id = $2::uuid)

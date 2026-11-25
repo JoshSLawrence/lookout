@@ -94,6 +94,32 @@ func (e *ClaimedAppError) Error() string {
 	return fmt.Sprintf("the app registration %s is claimed by the %s Team", e.AppRegistration, e.Team)
 }
 
+// KeyVaultConnectionError means the client ID being saved for an Entra
+// connection is that of one of the Organization's Key Vault connections, which
+// reaches vaults and nothing else.
+type KeyVaultConnectionError struct {
+	// DisplayName is the Key Vault connection's.
+	DisplayName string
+}
+
+func (e *KeyVaultConnectionError) Error() string {
+	return fmt.Sprintf("the client ID is the Key Vault connection %s's", e.DisplayName)
+}
+
+// notKeyVaultConnection fails with a *KeyVaultConnectionError if the client ID
+// is one of the Organization's Key Vault connections', which are added under
+// the same Organization lock.
+func notKeyVaultConnection(ctx context.Context, q *dbq.Queries, orgID, clientID uuid.UUID) error {
+	names, err := q.ListKeyVaultConnectionsWithClientID(ctx, dbq.ListKeyVaultConnectionsWithClientIDParams{OrganizationID: orgID, ClientID: clientID})
+	if err != nil {
+		return fmt.Errorf("check whether a Key Vault connection has the client ID: %w", err)
+	}
+	if len(names) > 0 {
+		return &KeyVaultConnectionError{DisplayName: names[0]}
+	}
+	return nil
+}
+
 // ConnectionInUseError means the Entra tenant can't be removed while Lookout
 // reaches vaults with its Entra connection. With none of it set, the
 // database refused, so it's in use since it was checked.
@@ -393,6 +419,9 @@ func (s *Service) Register(ctx context.Context, m tenancy.Membership, r Registra
 		if err := tenancy.LockAsAdmin(ctx, q, m); err != nil {
 			return err
 		}
+		if err := notKeyVaultConnection(ctx, q, m.OrgID, r.ClientID); err != nil {
+			return err
+		}
 		var err error
 		row, err = q.CreateEntraTenant(ctx, dbq.CreateEntraTenantParams{
 			TenantID:               r.TenantID,
@@ -554,6 +583,9 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, tenantID uui
 			}
 			if len(claimed) > 0 {
 				return &ClaimedAppError{AppRegistration: claimed[0].DisplayName, Team: claimed[0].TeamName}
+			}
+			if err := notKeyVaultConnection(ctx, q, m.OrgID, clientID); err != nil {
+				return err
 			}
 		}
 		if u.ClientSecret != nil {

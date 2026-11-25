@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
@@ -22,10 +23,11 @@ import (
 // other. With the self-rotation holding either row first, and its
 // notification event then needing the Organization, they deadlocked.
 func TestSelfRotationLocksTheOrganizationFirst(t *testing.T) {
+	t.Parallel()
 	settings := func(o *bindingsOrg) *response {
 		return o.h.call(o.avery, http.MethodPatch, settingsPath, api.UpdateKeyVaultSettingsRequest{
 			UnregisteredVaults: api.UnregisteredVaultsRegisteredOnly, Version: o.h.keyVaultSettings(o.avery, "contoso").Version,
-			UnregisteredVaultConnection: &api.VaultConnectionRef{Kind: api.VaultConnectionKindEntra, EntraTenantId: o.contoso},
+			UnregisteredVaultConnection: &api.VaultConnectionRef{Kind: api.VaultConnectionKindEntra, Id: o.contoso},
 		})
 	}
 	toggle := func(on bool) func(o *bindingsOrg) *response {
@@ -59,6 +61,17 @@ func TestSelfRotationLocksTheOrganizationFirst(t *testing.T) {
 			o.h.exec(`UPDATE connection_self_rotations SET enabled = false WHERE id = $1`, id)
 			o.h.shiftClock(160)
 		}, toggle(true), false, selfrotation.OutcomeChecked},
+		{"its expiry is unknown, and it's turned off", entraID, func(o *bindingsOrg, _ uuid.UUID) {
+			app := connectionAppID(o.contoso)
+			o.h.graph.RemoveClientSecret(o.contoso, app, o.h.fakeApp(o.contoso, app).ClientSecrets[0].KeyID)
+			o.h.sync(o.contoso)
+		}, toggle(false), false, selfrotation.OutcomeChecked},
+		{"it's stuck, and it's turned off", entraID, func(o *bindingsOrg, id uuid.UUID) {
+			(&selfRotationOrg{masterListOrg: o.masterListOrg, orgID: o.orgID}).leavePending(id)
+			o.h.graph.SetWriteMode(o.contoso, azure.WriteModeReadOnly)
+			o.h.exec(`UPDATE entra_tenants SET write_mode_checked_at = NULL WHERE tenant_id = $1`, o.contoso)
+			o.h.sync(o.contoso)
+		}, toggle(false), false, selfrotation.OutcomeChecked},
 		{"the Mail connection rotated, and it's turned off", func(o *bindingsOrg) uuid.UUID {
 			(&selfRotationOrg{masterListOrg: o.masterListOrg, orgID: o.orgID}).mailApp(90, true)
 			return o.h.mailSelfRotationID(o.orgID)
@@ -67,6 +80,7 @@ func TestSelfRotationLocksTheOrganizationFirst(t *testing.T) {
 		}, true, selfrotation.OutcomeRotated},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
+			parallel(t)
 			o := newBindingsOrg(t)
 			h := o.h
 			id := tc.id(o)

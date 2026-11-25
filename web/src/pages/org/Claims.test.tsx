@@ -37,6 +37,7 @@ const app: AppRegistration = {
   ownerObjectIds: [],
   isEntraConnection: false,
   isMailConnection: false,
+  isKeyVaultConnection: false,
   selfRotation: null,
   lookoutIsOwner: false,
   writeAccess: true,
@@ -191,6 +192,23 @@ describe("claiming an app registration", () => {
     expect(await screen.findByText(/app registration of the Mail connection/)).toBeInTheDocument();
     expect(screen.getByText("Lookout connection")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Claim|Request/ })).toBeNull();
+  });
+
+  it("offers no claim or binding on a Key Vault connection's, and says Lookout doesn't rotate it", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(
+        detail({ appRegistration: { ...app, isKeyVaultConnection: true, managed: false } }),
+      ),
+    );
+    renderApp(`/o/fabrikam/app-registrations/${app.id}`);
+    expect(
+      await screen.findByText(/app registration of a Key Vault connection/),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Lookout connection")).toBeInTheDocument();
+    expect(screen.getByText(/Lookout doesn’t rotate that one yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/Lookout rotates/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Claim|Request|Bind/ })).toBeNull();
   });
 
   it("releases with confirmation, listing the Rotation bindings it deletes", async () => {

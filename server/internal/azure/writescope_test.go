@@ -42,14 +42,15 @@ func methodNames(t reflect.Type) []string {
 
 // TestKeyVaultCanOnlyCheckAndSet pins what Lookout can do to a Key Vault:
 // read a secret's version listing (Check) and add a version (SetSecret).
-// Lookout never deletes, purges or recovers Key Vault data (Key Vault
+// CheckToken does nothing to one: it only asks Entra for a token
+// (TestCheckTokenCallsNoVault). Lookout never deletes, purges or recovers Key Vault data (Key Vault
 // setup docs: soft-delete and purge protection can stay on).
 func TestKeyVaultCanOnlyCheckAndSet(t *testing.T) {
 	if got := methodNames(reflect.TypeFor[KeyVault]()); !slices.Equal(got, []string{"Tenant"}) {
 		t.Errorf("KeyVault methods = %v", got)
 	}
-	if got := methodNames(reflect.TypeFor[TenantKeyVault]()); !slices.Equal(got, []string{"Check", "SetSecret"}) {
-		t.Errorf("TenantKeyVault methods = %v, want only Check and SetSecret: a new one needs a security review, and this test updated", got)
+	if got := methodNames(reflect.TypeFor[TenantKeyVault]()); !slices.Equal(got, []string{"Check", "CheckToken", "SetSecret"}) {
+		t.Errorf("TenantKeyVault methods = %v, want only Check, SetSecret and CheckToken: a new one needs a security review, and this test updated", got)
 	}
 }
 
@@ -103,6 +104,7 @@ func TestKeyVaultClientNeverDeletes(t *testing.T) {
 			f := newFakeVaultServer(t)
 			f.handle = answer
 			kv := f.client(KeyVaultOptions{})
+			_ = kv.CheckToken(t.Context())
 			_, _ = kv.Check(t.Context(), testVaultURI, "contoso-secret")
 			_ = kv.SetSecret(t.Context(), testVaultURI, "contoso-secret", logging.Secret("v"), time.Now().Add(time.Hour), map[string]string{TagAppID: "a"})
 			for _, r := range f.requests {
@@ -119,6 +121,83 @@ func TestKeyVaultClientNeverDeletes(t *testing.T) {
 		default:
 			t.Errorf("the Key Vault client made %s", r)
 		}
+	}
+}
+
+// TestCheckTokenCallsNoVault covers CheckToken, whether or not Entra gives a
+// token: its one request is the token request, a POST to the connection's own
+// Entra tenant's token endpoint for the fixed Key Vault scope, and nothing
+// else, at Entra or anywhere.
+func TestCheckTokenCallsNoVault(t *testing.T) {
+	for name, status := range map[string]int{"a token": http.StatusOK, "no token": http.StatusUnauthorized, "a redirect": http.StatusTemporaryRedirect} {
+		t.Run(name, func(t *testing.T) {
+			var seen []recordedRequest
+			var form url.Values
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := r.ParseForm(); err != nil {
+					t.Error(err)
+				}
+				seen, form = append(seen, recordedRequest{r.Method, r.URL.Path}), r.PostForm
+				w.Header().Set("Content-Type", "application/json")
+				w.Header().Set("Location", "/elsewhere")
+				w.WriteHeader(status)
+				if status == http.StatusOK {
+					_, _ = w.Write([]byte(`{"access_token":"t","token_type":"Bearer","expires_in":3600}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"error":"invalid_client","error_description":"AADSTS7000215"}`))
+			}))
+			t.Cleanup(srv.Close)
+			vault := &recordingTransport{}
+			k := NewKeyVaultClient(KeyVaultOptions{
+				AuthorityURL: srv.URL, HTTPClient: &http.Client{Transport: vault}, TokenHTTPClient: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+			})
+			err := k.Tenant(Credentials{TenantID: testTenant, ClientID: testClient, ClientSecret: "s3cret"}).CheckToken(t.Context())
+			if (err == nil) != (status == http.StatusOK) {
+				t.Errorf("CheckToken = %v", err)
+			}
+			want := []recordedRequest{{http.MethodPost, "/" + testTenant.String() + "/oauth2/v2.0/token"}}
+			if !slices.Equal(seen, want) {
+				t.Errorf("CheckToken made %v, want only %v", seen, want)
+			}
+			if form.Get("grant_type") != "client_credentials" || form.Get("scope") != "https://vault.azure.net/.default" || form.Get("client_id") != testClient.String() {
+				t.Errorf("the token request asked for %v", form)
+			}
+			if vault.requests != 0 {
+				t.Errorf("CheckToken made %d requests with the client that calls vaults", vault.requests)
+			}
+		})
+	}
+}
+
+// recordingTransport counts the requests it's given, and makes none.
+type recordingTransport struct{ requests int }
+
+func (r *recordingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	r.requests++
+	return nil, http.ErrServerClosed
+}
+
+// TestCheckTokenIsNeverCached covers CheckToken after a token for the same
+// connection was cached, as a vault call does: it asks Entra again, so it
+// proves the client secret works now.
+func TestCheckTokenIsNeverCached(t *testing.T) {
+	f := newFakeVaultServer(t)
+	f.handle = func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"value":[]}`)) }
+	kv := f.client(KeyVaultOptions{})
+	if _, err := kv.Check(t.Context(), testVaultURI, "contoso-secret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := kv.CheckToken(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.tokenError = `{"error":"invalid_client","error_description":"AADSTS7000222: expired"}`
+	if err := kv.CheckToken(t.Context()); ProblemOf(err) != ProblemSecretExpired {
+		t.Errorf("CheckToken with an expired client secret = %v", err)
+	}
+	// The vault call still uses the token it has.
+	if _, err := kv.Check(t.Context(), testVaultURI, "contoso-secret"); err != nil {
+		t.Errorf("Check = %v", err)
 	}
 }
 

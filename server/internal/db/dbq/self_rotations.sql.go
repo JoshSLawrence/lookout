@@ -169,7 +169,7 @@ func (q *Queries) EnsureSelfRotations(ctx context.Context) (int64, error) {
 }
 
 const findConnectionAppRegistration = `-- name: FindConnectionAppRegistration :one
-SELECT id, organization_id, entra_tenant_id, object_id, app_id, display_name, sort_name, created_in_entra_at, owner_object_ids, deleted_in_entra_at, first_synced_at, last_synced_at, refreshed_at, team_id, managed, is_entra_connection, lookout_is_owner, write_access, team_name, claimed_at, is_mail_connection FROM app_registration_view
+SELECT id, organization_id, entra_tenant_id, object_id, app_id, display_name, sort_name, created_in_entra_at, owner_object_ids, deleted_in_entra_at, first_synced_at, last_synced_at, refreshed_at, team_id, managed, is_entra_connection, lookout_is_owner, write_access, team_name, claimed_at, is_mail_connection, is_key_vault_connection FROM app_registration_view
 WHERE organization_id = $1 AND entra_tenant_id = $2 AND app_id = $3
 ORDER BY deleted_in_entra_at NULLS FIRST, last_synced_at DESC
 LIMIT 1
@@ -208,6 +208,7 @@ func (q *Queries) FindConnectionAppRegistration(ctx context.Context, arg FindCon
 		&i.TeamName,
 		&i.ClaimedAt,
 		&i.IsMailConnection,
+		&i.IsKeyVaultConnection,
 	)
 	return i, err
 }

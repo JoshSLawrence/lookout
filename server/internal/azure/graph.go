@@ -287,6 +287,22 @@ func (p ConnectionProblem) Advice() string {
 	}
 }
 
+// KeyVaultAdvice is Advice for a token for Key Vault, rather than Microsoft
+// Graph, which has no permissions to grant: an app registration's access is a
+// role on each vault. The connection may be a Key Vault connection, which
+// reaches no Entra tenant.
+func (p ConnectionProblem) KeyVaultAdvice() string {
+	switch p {
+	case ProblemConsentMissing:
+		return "Entra won't give this app registration a token for Azure Key Vault in this Entra tenant. Check that the tenant ID is that of the Entra tenant the vaults are in, that Azure Key Vault's own enterprise application is enabled there, and that the app registration may use it."
+	case ProblemUnreachable:
+		return "Lookout couldn't reach Entra. Check the network path and DNS from Lookout to login.microsoftonline.com, then try again."
+	case ProblemClientSecretUnreadable:
+		return "Lookout can't decrypt the connection's stored client secret, so it can't get a token for Key Vault. Enter the connection's client secret again."
+	}
+	return p.Advice()
+}
+
 // AddPasswordMayHaveActed reports whether an AddPassword failure leaves it
 // unclear whether Graph created the client secret: a server error, a
 // timeout or a lost answer, rather than a refusal or a token failure. The

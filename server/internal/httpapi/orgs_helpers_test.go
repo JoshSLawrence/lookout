@@ -102,7 +102,7 @@ func (h *harness) setKeyVaultSettings(b *browser, slug string, setting api.Unreg
 	h.t.Helper()
 	req := api.UpdateKeyVaultSettingsRequest{UnregisteredVaults: setting, Version: h.keyVaultSettings(b, slug).Version}
 	if connection != nil {
-		req.UnregisteredVaultConnection = &api.VaultConnectionRef{Kind: api.VaultConnectionKindEntra, EntraTenantId: *connection}
+		req.UnregisteredVaultConnection = &api.VaultConnectionRef{Kind: api.VaultConnectionKindEntra, Id: *connection}
 	}
 	res := h.call(b, http.MethodPatch, "/api/v1/orgs/"+slug+"/key-vault-settings", req)
 	wantStatus(h.t, res, http.StatusOK)

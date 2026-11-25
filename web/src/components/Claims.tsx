@@ -11,6 +11,7 @@ import {
   releaseAppRegistration,
   teamSearchQuery,
 } from "../api/queries";
+import { isConnection } from "../labels";
 import { TeamSearch, type TeamRef } from "./TeamSearch";
 import {
   ActionGroup,
@@ -43,7 +44,7 @@ export interface BindingToDelete {
 
 /** Whether a Team may claim, or request, the app registration now. */
 function canBeClaimed(app: AppRegistration): boolean {
-  return !app.teamId && !app.isEntraConnection && !app.isMailConnection && !app.deletedInEntraAt;
+  return !app.teamId && !isConnection(app) && !app.deletedInEntraAt;
 }
 
 /**

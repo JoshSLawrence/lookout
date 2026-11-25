@@ -15,8 +15,9 @@
 //   - Releasing ends the claim and deletes the app registration's Rotation
 //     bindings (releaseBindings). Notes stay with the app registration.
 //
-// Connection app registrations, an Entra tenant's Entra connection or the
-// Organization's Mail connection, are never claimed or requested.
+// Connection app registrations, an Entra tenant's Entra connection, the
+// Organization's Mail connection or one of its Key Vault connections, are never
+// claimed or requested.
 //
 // The HTTP API's authorization layer only checks that the Account is an
 // Organization member. Every change here locks the Organization
@@ -55,8 +56,9 @@ import (
 var (
 	// ErrAlreadyClaimed means a Team already claims the app registration.
 	ErrAlreadyClaimed = errors.New("the app registration is already claimed")
-	// ErrConnectionApp means the app registration is an Entra connection's
-	// or the Mail connection's, which no Team can claim.
+	// ErrConnectionApp means the app registration is an Entra connection's,
+	// the Mail connection's or a Key Vault connection's, which no Team can
+	// claim.
 	ErrConnectionApp = errors.New("connection app registrations can't be claimed")
 	// ErrNotClaimed means no Team claims the app registration, or not the
 	// one the caller saw.
@@ -284,7 +286,7 @@ func isEntraOwner(ctx context.Context, q *dbq.Queries, accountID uuid.UUID, app 
 // claimable fails unless a Team may claim, or request, app now.
 func claimable(app dbq.AppRegistrationView) error {
 	switch {
-	case app.IsEntraConnection || app.IsMailConnection:
+	case app.IsEntraConnection || app.IsMailConnection || app.IsKeyVaultConnection:
 		return ErrConnectionApp
 	case app.TeamID != nil:
 		return ErrAlreadyClaimed

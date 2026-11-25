@@ -489,6 +489,61 @@ export const handlers = {
       message,
     }),
 
+  keyVaultConnections: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vault-connections", "get", 200>,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/key-vault-connections", 200, body),
+
+  createKeyVaultConnection: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vault-connections", "post", 201>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/key-vault-connections", 201, body, onRequest),
+
+  createKeyVaultConnectionFails: (status: 400 | 409, code: string, message: string) =>
+    json("post", "/api/v1/orgs/{orgSlug}/key-vault-connections", status, { code, message }),
+
+  updateKeyVaultConnection: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", "patch", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "patch",
+      "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}",
+      200,
+      body,
+      onRequest,
+    ),
+
+  updateKeyVaultConnectionFails: (
+    status: 400 | 409,
+    code: string,
+    message: string,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "patch",
+      "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}",
+      status,
+      { code, message },
+      onRequest,
+    ),
+
+  removeKeyVaultConnection: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
+    noContent("delete", "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", onRequest),
+
+  removeKeyVaultConnectionFails: (code: string, message: string) =>
+    json("delete", "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", 409, {
+      code,
+      message,
+    }),
+
+  testKeyVaultConnection: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test",
+      "post",
+      200
+    >,
+  ) => json("post", "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test", 200, body),
+
   registerKeyVault: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vaults", "post", 201>,
     onRequest?: (r: Request, p: Record<string, string>) => void,

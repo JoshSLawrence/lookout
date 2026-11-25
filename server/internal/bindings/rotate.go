@@ -315,7 +315,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	// client secret is tracked by now, even if this fails.
 	conn, err := vaultcreds.For(ctx, r.q, r.keys, vaultcreds.Target{
 		OrganizationID: row.OrganizationID, EntraTenantID: row.EntraTenantID, RegisteredVaultID: row.RegisteredVaultID,
-		VaultEntraTenantID: row.VaultEntraTenantID,
+		Connection: vaultcreds.RefOf(row.VaultEntraTenantID, row.VaultKeyVaultConnectionID),
 	})
 	if err != nil {
 		return r.fail(ctx, log, row, lease, r.describeConnection(err, conn), err)
@@ -412,7 +412,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		}
 		return r.fail(ctx, log, row, lease, message, err)
 	}
-	return r.succeed(ctx, log, row, lease, conn.Credentials.TenantID, newSecret)
+	return r.succeed(ctx, log, row, lease, conn.Connection.Ref, newSecret)
 }
 
 // ErrVaultSecretUntagged means the latest version of a binding's Key Vault
@@ -732,9 +732,9 @@ func lockOutcome(ctx context.Context, q *dbq.Queries, row dbq.LockBindingForRota
 
 // succeed records a rotation that wrote secret to Key Vault: it's now
 // current, the old current client secret and any an interrupted rotation
-// left pending are superseded, and Rotated goes out. wroteAs is the Entra
-// tenant whose Entra connection it wrote with.
-func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease, wroteAs uuid.UUID, secret azure.ClientSecret) (Outcome, error) {
+// left pending are superseded, and Rotated goes out. wroteAs is the connection
+// it wrote with.
+func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, wroteAs vaultcreds.Ref, secret azure.ClientSecret) (Outcome, error) {
 	// Record it even if the job's context ends now: the vault holds the new
 	// value.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
@@ -786,8 +786,9 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 		// Lookout may write there, unless a Registered vault's connection
 		// changed.
 		wrote := cur.VaultUri == row.VaultUri && cur.KeyVaultSecretName == row.KeyVaultSecretName &&
-			sameID(cur.RegisteredVaultID, row.RegisteredVaultID) && sameID(cur.VaultEntraTenantID, row.VaultEntraTenantID)
-		verified := wrote && cur.VaultConnectionTenantID == wroteAs
+			sameID(cur.RegisteredVaultID, row.RegisteredVaultID) &&
+			sameID(cur.VaultEntraTenantID, row.VaultEntraTenantID) && sameID(cur.VaultKeyVaultConnectionID, row.VaultKeyVaultConnectionID)
+		verified := wrote && reachedWith(cur) == wroteAs
 		if err := q.RecordRotationSucceeded(ctx, dbq.RecordRotationSucceededParams{ID: cur.ID, Wrote: wrote, Verified: verified}); err != nil {
 			return fmt.Errorf("record the rotation: %w", err)
 		}
@@ -843,6 +844,15 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 	r.count(OutcomeRotated)
 	log.InfoContext(ctx, "rotated a client secret", "key_id", secret.KeyID)
 	return OutcomeRotated, nil
+}
+
+// reachedWith is the connection that the binding's vault is reached with, as
+// it was when row was read.
+func reachedWith(row dbq.LockBindingForRotationRow) vaultcreds.Ref {
+	if id := row.VaultConnectionKeyVaultID; id != nil {
+		return vaultcreds.KeyVaultRef(*id)
+	}
+	return vaultcreds.EntraRef(row.VaultConnectionEntraTenantID)
 }
 
 // fail records a failed rotation, ending its lease, and returns the
@@ -1001,7 +1011,7 @@ func thresholdDays(d rotationpolicy.Defaults, own *int32) int {
 // rotatableRow is Rotatable for the rotation's view of the binding.
 func rotatableRow(row dbq.LockBindingForRotationRow) error {
 	switch {
-	case row.IsEntraConnection || row.IsMailConnection:
+	case row.IsEntraConnection || row.IsMailConnection || row.IsKeyVaultConnection:
 		return ErrConnectionApp
 	case row.TeamID == nil:
 		return ErrNotClaimed
@@ -1027,7 +1037,7 @@ func describe(err error) string {
 	case errors.Is(err, ErrDeletedInEntra):
 		return "The app registration was deleted in Entra, so Lookout can't create a client secret on it. Restore it in Entra within 30 days of its deletion."
 	case errors.Is(err, ErrConnectionApp):
-		return "This is a connection's app registration, which Lookout rotates itself."
+		return "This is a connection's app registration, so Lookout doesn't rotate its client secrets into a Key Vault."
 	case errors.Is(err, ErrNotClaimed):
 		return "No Team claims the app registration any more."
 	}

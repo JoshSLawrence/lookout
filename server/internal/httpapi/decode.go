@@ -71,13 +71,28 @@ func (strictJSON) UnmarshalRead(r io.Reader, v any) error {
 	return requirePresent(raw, v)
 }
 
+// required are fields that an object must name. as says what to send each as,
+// where their names don't, to end the message refusing an object without them.
+type required struct {
+	fields []string
+	as     string
+}
+
+// booleans are required fields that are true or false.
+func booleans(fields ...string) required {
+	return required{fields: fields, as: ", as true or false"}
+}
+
+// connectionRef are the required fields of a VaultConnectionRef.
+var connectionRef = required{fields: []string{"kind", "id"}}
+
 // presenceRequired are the request bodies whose required fields encoding/json
 // can't tell apart from their zero values, by the fields each must name.
 // The generated types hold a plain bool for a required boolean, so a body
 // that left one out would otherwise mean false: {"digest": true} would turn
 // off Routine updates and Needs attention.
-var presenceRequired = map[reflect.Type][]string{
-	reflect.TypeFor[api.TeamEmailReceives](): {"digest", "routine", "attention"},
+var presenceRequired = map[reflect.Type]required{
+	reflect.TypeFor[api.TeamEmailReceives](): booleans("digest", "routine", "attention"),
 }
 
 // presenceRequiredOrNull are the request bodies with a required field that
@@ -92,8 +107,12 @@ var presenceRequiredOrNull = map[reflect.Type][]string{
 // that, once sent, must name each of its fields: by the object's field,
 // and the fields it must name. {"receives": {"digest": true}} would
 // otherwise turn off Routine updates and Needs attention.
-var presenceRequiredIfSent = map[reflect.Type]map[string][]string{
-	reflect.TypeFor[api.AddTeamExtraAddressRequest](): {"receives": {"digest", "routine", "attention"}},
+var presenceRequiredIfSent = map[reflect.Type]map[string]required{
+	reflect.TypeFor[api.AddTeamExtraAddressRequest](): {"receives": booleans("digest", "routine", "attention")},
+	// Left out, a connection's ID would otherwise read as the nil UUID.
+	reflect.TypeFor[api.RegisterKeyVaultRequest]():       {"connection": connectionRef},
+	reflect.TypeFor[api.UpdateRegisteredVaultRequest]():  {"connection": connectionRef},
+	reflect.TypeFor[api.UpdateKeyVaultSettingsRequest](): {"unregisteredVaultConnection": connectionRef},
 }
 
 // requirePresent fails if raw, the body decoded into v, leaves out a field
@@ -109,12 +128,12 @@ func requirePresent(raw json.RawMessage, v any) error {
 		if err := json.Unmarshal(raw, &present); err != nil {
 			return err
 		}
-		for field, fields := range nested {
+		for field, must := range nested {
 			sent, ok := present[field]
 			if !ok || bytes.Equal(bytes.TrimSpace(sent), []byte("null")) {
 				continue
 			}
-			if err := requireFields(sent, fields); err != nil {
+			if err := requireFields(sent, must); err != nil {
 				return fmt.Errorf("%s: %w", field, err)
 			}
 		}
@@ -130,29 +149,29 @@ func requirePresent(raw json.RawMessage, v any) error {
 			}
 		}
 	}
-	fields := presenceRequired[t.Elem()]
-	if len(fields) == 0 {
+	must, ok := presenceRequired[t.Elem()]
+	if !ok {
 		return nil
 	}
-	return requireFields(raw, fields)
+	return requireFields(raw, must)
 }
 
-// requireFields fails if the JSON object raw leaves out one of fields, or
-// sends it as null.
-func requireFields(raw json.RawMessage, fields []string) error {
+// requireFields fails if the JSON object raw leaves out one of must's fields,
+// or sends it as null.
+func requireFields(raw json.RawMessage, must required) error {
 	var present map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &present); err != nil {
 		return err
 	}
 	var missing []string
-	for _, f := range fields {
+	for _, f := range must.fields {
 		// null decodes to false too, so it counts as left out.
 		if v, ok := present[f]; !ok || bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
 			missing = append(missing, f)
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("the body leaves out %s: send each of %s, as true or false", strings.Join(missing, ", "), strings.Join(fields, ", "))
+		return fmt.Errorf("the body leaves out %s: send each of %s%s", strings.Join(missing, ", "), strings.Join(must.fields, ", "), must.as)
 	}
 	return nil
 }

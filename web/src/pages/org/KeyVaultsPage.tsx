@@ -5,12 +5,16 @@ import { useRef, useState } from "react";
 
 import type { RegisteredVault } from "../../api/client";
 import {
-  entraTenantsQuery,
-  orgQuery,
+  keyVaultConnectionsQuery,
   registerKeyVault,
   registeredVaultsQuery,
 } from "../../api/queries";
-import { ConnectionField, SharedWith, SharingFields } from "../../components/KeyVaults";
+import {
+  ConnectionField,
+  ConnectionLink,
+  SharedWith,
+  SharingFields,
+} from "../../components/KeyVaults";
 import {
   Button,
   Cell,
@@ -20,36 +24,40 @@ import {
   ErrorAlert,
   Field,
   Input,
-  Loading,
-  PageHeader,
   Pill,
   SkeletonRows,
   Table,
   cx,
   dataLinkStyles,
-  pageWidth,
   useToast,
   type Column,
 } from "../../components/ui";
-import { sharingRequest, vaultHost, type SharingDraft } from "../../keyVaults";
+import {
+  connectionKindLabel,
+  connectionOption,
+  connectionOptions,
+  connectionRef,
+  sharingRequest,
+  vaultHost,
+  type ConnectionOption,
+  type SharingDraft,
+} from "../../keyVaults";
 import { plural } from "../../labels";
-import { AdminsOnly } from "./MembersPage";
+import { PageAction } from "./KeyVaultsLayout";
 import { UnregisteredVaults } from "./UnregisteredVaults";
 import { useOrgSlug } from "./useOrgSlug";
 
 const head: Column[] = ["Vault", "Connection", "Shared with", { label: "Bindings", kind: "num" }];
 
 /**
- * The Organization's Registered vaults, for Organization admins: who each is
- * shared with, and which connection Lookout reaches it with. Below them, the
- * unregistered ones in use, and whether more are allowed. Anyone else is
- * told so, and the page asks the API for nothing it would refuse.
+ * The Key Vaults page's Vaults tab, for Organization admins: the Registered
+ * vaults, who each is shared with and which connection Lookout reaches it
+ * with. Below them, the unregistered ones in use, and whether more are
+ * allowed. KeyVaultsLayout shows it to nobody else.
  */
 export function KeyVaultsPage() {
   const orgSlug = useOrgSlug();
-  const org = useQuery(orgQuery(orgSlug));
-  const isAdmin = org.data?.role === "admin";
-  const vaults = useQuery({ ...registeredVaultsQuery(orgSlug), enabled: isAdmin });
+  const vaults = useQuery(registeredVaultsQuery(orgSlug));
   // The Register dialog: whether it's open, the unregistered vault's URI it
   // starts with, if any, and a key, so it starts afresh each time it opens.
   const [dialog, setDialog] = useState({ open: false, startUri: "", key: 0 });
@@ -62,29 +70,21 @@ export function KeyVaultsPage() {
     setDialog((d) => ({ open: true, startUri: vaultUri, key: d.key + 1 }));
   };
 
-  if (org.data && !isAdmin) return <KeyVaultsAdminsOnly />;
   return (
-    <main className={`${pageWidth} py-8`}>
-      <PageHeader
-        title="Key Vaults"
-        description="The Key Vaults that Rotation bindings write to. Register a vault once, choose the connection Lookout reaches it with, and share it with the Teams that may bind to it."
-        actions={
-          isAdmin ? (
-            <Button
-              variant="primary"
-              icon={Plus}
-              aria-haspopup="dialog"
-              onClick={(e) => {
-                register("", e.currentTarget);
-              }}
-            >
-              Register a vault
-            </Button>
-          ) : undefined
-        }
-      />
-      {!org.data && !org.isError && <Loading />}
-      {isAdmin && vaults.isPending && (
+    <>
+      <PageAction>
+        <Button
+          variant="primary"
+          icon={Plus}
+          aria-haspopup="dialog"
+          onClick={(e) => {
+            register("", e.currentTarget);
+          }}
+        >
+          Register a vault
+        </Button>
+      </PageAction>
+      {vaults.isPending && (
         <>
           <p className="sr-only">Loading Key Vaults…</p>
           <Table head={head} label="Registered vaults">
@@ -92,7 +92,7 @@ export function KeyVaultsPage() {
           </Table>
         </>
       )}
-      <ErrorAlert error={org.error ?? vaults.error} />
+      <ErrorAlert error={vaults.error} />
       {vaults.data?.length === 0 && (
         <EmptyState icon={Vault} title="No Registered vaults yet">
           Register one, and choose which Teams may bind their app registrations to it. Nothing
@@ -102,37 +102,21 @@ export function KeyVaultsPage() {
       {vaults.data && vaults.data.length > 0 && (
         <VaultTable orgSlug={orgSlug} vaults={vaults.data} />
       )}
-      {isAdmin && (
-        <>
-          <UnregisteredVaults orgSlug={orgSlug} heading={unregistered} onRegister={register} />
-          <RegisterDialog
-            key={dialog.key}
-            orgSlug={orgSlug}
-            open={dialog.open}
-            onOpenChange={(open) => {
-              setDialog((d) => ({ ...d, open }));
-            }}
-            startUri={dialog.startUri}
-            onCloseAutoFocus={(event) => {
-              event.preventDefault();
-              (opener.current?.isConnected ? opener.current : unregistered.current)?.focus();
-            }}
-          />
-        </>
-      )}
-    </main>
-  );
-}
-
-/** What the Key Vaults pages show anyone but an Organization admin. */
-export function KeyVaultsAdminsOnly() {
-  return (
-    <AdminsOnly title="Key Vaults">
-      <p>
-        Only Organization admins can see the Organization’s Registered vaults and how Lookout
-        reaches them. To bind an app registration to a vault, ask one of them.
-      </p>
-    </AdminsOnly>
+      <UnregisteredVaults orgSlug={orgSlug} heading={unregistered} onRegister={register} />
+      <RegisterDialog
+        key={dialog.key}
+        orgSlug={orgSlug}
+        open={dialog.open}
+        onOpenChange={(open) => {
+          setDialog((d) => ({ ...d, open }));
+        }}
+        startUri={dialog.startUri}
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          (opener.current?.isConnected ? opener.current : unregistered.current)?.focus();
+        }}
+      />
+    </>
   );
 }
 
@@ -157,10 +141,10 @@ function VaultTable({ orgSlug, vaults }: { orgSlug: string; vaults: RegisteredVa
               <span className="block font-mono text-xs text-fg-3">{vaultHost(v.vaultUri)}</span>
             </Cell>
             <Cell className="min-w-40">
-              <Link to="/o/$orgSlug/entra-tenants" params={{ orgSlug }} className={dataLinkStyles}>
-                {v.connection.displayName}
-              </Link>
-              <span className="block text-xs text-fg-3">Entra connection</span>
+              <ConnectionLink orgSlug={orgSlug} connection={connectionOption(v.connection)} />
+              <span className="block text-xs text-fg-3">
+                {connectionKindLabel[v.connection.kind]}
+              </span>
             </Cell>
             <Cell className="min-w-40">
               <SharedWith orgSlug={orgSlug} vault={v} />
@@ -212,14 +196,14 @@ function BindingCount({ orgSlug, vault: v }: { orgSlug: string; vault: Registere
 interface Registration {
   name: string;
   vaultUri: string;
-  entraTenantId: string;
+  connection: ConnectionOption | null;
   sharing: SharingDraft;
 }
 
 const noRegistration: Registration = {
   name: "",
   vaultUri: "",
-  entraTenantId: "",
+  connection: null,
   sharing: { allTeams: false, teams: [] },
 };
 
@@ -240,18 +224,21 @@ function RegisterDialog({
   const queryClient = useQueryClient();
   const toast = useToast();
   const [draft, setDraft] = useState({ ...noRegistration, vaultUri: startUri });
-  const tenants = useQuery({ ...entraTenantsQuery(orgSlug), enabled: open });
+  const connections = useQuery({ ...keyVaultConnectionsQuery(orgSlug), enabled: open });
+  const options = connections.data && connectionOptions(connections.data);
   const set = (change: Partial<Registration>) => {
     setDraft((d) => ({ ...d, ...change }));
   };
   const register = useMutation({
-    mutationFn: () =>
-      registerKeyVault(orgSlug, {
+    mutationFn: () => {
+      if (!draft.connection) throw new Error("Choose a connection before registering the vault.");
+      return registerKeyVault(orgSlug, {
         name: draft.name.trim(),
         vaultUri: draft.vaultUri.trim(),
-        entraTenantId: draft.entraTenantId,
+        connection: connectionRef(draft.connection),
         sharing: sharingRequest(draft.sharing),
-      }),
+      });
+    },
     onSuccess: async (v) => {
       await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
       onOpenChange(false);
@@ -279,7 +266,7 @@ function RegisterDialog({
           <Button
             type="submit"
             variant="primary"
-            disabled={tenants.data?.length === 0}
+            disabled={options?.length === 0}
             loading={register.isPending}
             loadingLabel="Testing…"
           >
@@ -319,10 +306,11 @@ function RegisterDialog({
         </Field>
         <ConnectionField
           orgSlug={orgSlug}
-          tenants={tenants.data}
-          value={draft.entraTenantId}
-          onChange={(entraTenantId) => {
-            set({ entraTenantId });
+          options={options}
+          kept={draft.connection}
+          value={draft.connection}
+          onChange={(connection) => {
+            set({ connection });
           }}
         />
         <SharingFields
@@ -332,7 +320,7 @@ function RegisterDialog({
             set({ sharing });
           }}
         />
-        <ErrorAlert error={register.error ?? tenants.error} />
+        <ErrorAlert error={register.error ?? connections.error} />
       </div>
     </Dialog>
   );
