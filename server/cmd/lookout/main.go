@@ -140,7 +140,7 @@ func runMigrate(ctx context.Context, cfg config.Config, log *slog.Logger) error 
 
 func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	reg := ops.NewRegistry("api")
-	set, err := providers.New(cfg, reg)
+	set, err := providers.New(cfg, reg, log)
 	if err != nil {
 		return err
 	}
@@ -231,7 +231,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 
 func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	reg := ops.NewRegistry("worker")
-	set, err := providers.New(cfg, reg)
+	set, err := providers.New(cfg, reg, log)
 	if err != nil {
 		return err
 	}

@@ -1,0 +1,558 @@
+package azure
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure/graphtest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+)
+
+// The client secrets of a connection a self-rotation has just switched: no
+// error, log line or cache below may hold either.
+const (
+	newValue = "canary-7c1e-new-connection-value"
+	oldValue = "canary-7c1e-old-connection-value"
+)
+
+func noSecretIn(t *testing.T, what, text string) {
+	t.Helper()
+	for _, s := range []string{newValue, oldValue} {
+		if strings.Contains(text, s) {
+			t.Errorf("%s holds a client secret: %s", what, text)
+		}
+	}
+}
+
+// switchedEntra is Entra's token endpoint for a connection that a
+// self-rotation has switched: which of its client secrets it accepts, and what
+// was asked.
+type switchedEntra struct {
+	mu sync.Mutex
+	// refused are the AADSTS codes of the client secrets it refuses.
+	refused map[string]string
+	asked   []string
+}
+
+func (e *switchedEntra) refuse(secret, code string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.refused == nil {
+		e.refused = map[string]string{}
+	}
+	e.refused[secret] = code
+}
+
+// take returns what was asked since the last take, as "new" and "old".
+func (e *switchedEntra) take() string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := strings.Join(e.asked, " ")
+	e.asked = nil
+	return out
+}
+
+// answer answers a token request it refuses, echoing what was sent.
+func (e *switchedEntra) answer(w http.ResponseWriter, r *http.Request) bool {
+	_ = r.ParseForm()
+	which, value := "", ""
+	switch r.PostForm.Get("client_secret") {
+	case newValue:
+		which, value = "new", newValue
+	case oldValue:
+		which, value = "old", oldValue
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.asked = append(e.asked, which)
+	code := e.refused[value]
+	if code == "" {
+		return false
+	}
+	w.WriteHeader(http.StatusUnauthorized)
+	_, _ = fmt.Fprintf(w, `{"error":"invalid_client","error_description":"AADSTS%s: Invalid client secret provided. client_secret=%s"}`, code, value)
+	return true
+}
+
+// previousRow is the row a connection's previous client secret is in.
+type previousRow struct {
+	mu    sync.Mutex
+	prev  *PreviousSecret
+	err   error
+	finds int
+}
+
+func (p *previousRow) fallback(connection string) *Fallback {
+	return &Fallback{Connection: connection, ID: "conn-1", Find: func(context.Context) (*PreviousSecret, error) {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		p.finds++
+		return p.prev, p.err
+	}}
+}
+
+func (p *previousRow) set(prev *PreviousSecret, err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.prev, p.err = prev, err
+}
+
+// fallbackRig is a client of its own, as each process has, for a switched
+// connection.
+type fallbackRig struct {
+	entra      *switchedEntra
+	clock      *testClock
+	row        *previousRow
+	metrics    *Metrics
+	logs       *strings.Builder
+	connection string
+	// call makes a call with the connection, and check its CheckToken.
+	call, check func(ctx context.Context) error
+	// callWith makes a call with credentials.
+	callWith func(ctx context.Context, c Credentials) error
+	// refuse makes Graph or the vault refuse the calls to come with the
+	// tokens issued so far.
+	revoke func()
+	caches func() reflect.Value
+}
+
+func (r *fallbackRig) fellBack() float64 {
+	return testutil.ToFloat64(r.metrics.fallbacks.WithLabelValues(r.connection))
+}
+
+// eachFallbackClient runs test against a Graph client and a Key Vault client.
+func eachFallbackClient(t *testing.T, test func(t *testing.T, r *fallbackRig)) {
+	newRig := func(t *testing.T, connection string) (*fallbackRig, *Metrics, *slog.Logger, Credentials) {
+		r := &fallbackRig{
+			entra: &switchedEntra{}, clock: &testClock{start: time.Now()},
+			row:  &previousRow{prev: &PreviousSecret{ClientSecret: oldValue, UsableFor: 50 * time.Minute}},
+			logs: &strings.Builder{}, connection: connection,
+		}
+		m, err := NewMetrics(prometheus.NewRegistry())
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.metrics = m
+		t.Cleanup(func() { noSecretIn(t, "the log", r.logs.String()) })
+		return r, m, logging.New(&syncWriter{b: r.logs}, slog.LevelDebug),
+			Credentials{TenantID: graphtest.TenantID, ClientID: graphtest.ClientID, ClientSecret: newValue, Fallback: r.row.fallback(connection)}
+	}
+	t.Run("Graph", func(t *testing.T) {
+		r, m, log, creds := newRig(t, ConnectionEntra)
+		s := graphtest.New(t, graphtest.ReadAll)
+		s.OnToken(r.entra.answer)
+		g := NewGraphClient(GraphOptions{AuthorityURL: s.URL, GraphURL: s.URL + "/v1.0", Now: r.clock.now, Metrics: m, Log: log})
+		r.callWith = func(ctx context.Context, c Credentials) error {
+			_, err := g.Tenant(c).Application(ctx, graphtest.Other)
+			return err
+		}
+		r.call = func(ctx context.Context) error { return r.callWith(ctx, creds) }
+		r.check = func(ctx context.Context) error { return g.Tenant(creds).CheckToken(ctx) }
+		r.revoke = s.Revoke
+		r.caches = func() reflect.Value { return reflect.ValueOf(g.tenants) }
+		test(t, r)
+	})
+	t.Run("Key Vault", func(t *testing.T) {
+		r, m, log, creds := newRig(t, ConnectionKeyVault)
+		v := newGroupVault(t)
+		v.assigned = true
+		v.onToken = r.entra.answer
+		k := NewKeyVaultClient(KeyVaultOptions{AuthorityURL: v.srv.URL, rewrite: v.srv.URL, Now: r.clock.now, Metrics: m, Log: log})
+		r.callWith = func(ctx context.Context, c Credentials) error {
+			_, err := k.Tenant(c).Check(ctx, testVaultURI, "x")
+			return err
+		}
+		r.call = func(ctx context.Context) error { return r.callWith(ctx, creds) }
+		r.check = func(ctx context.Context) error { return k.Tenant(creds).CheckToken(ctx) }
+		var revoked int
+		v.set(func() {
+			v.onVault = func(w http.ResponseWriter, req *http.Request) bool {
+				var n int
+				_, _ = fmt.Sscanf(req.Header.Get("Authorization"), "Bearer token-%d", &n)
+				if n > revoked {
+					return false
+				}
+				kvError(http.StatusUnauthorized, "Unauthorized", "")(w, req)
+				return true
+			}
+		})
+		r.revoke = func() { revoked = len(v.issued) }
+		r.caches = func() reflect.Value { return reflect.ValueOf(k.tokens) }
+		test(t, r)
+	})
+}
+
+// syncWriter is a log's writer that several goroutines share.
+type syncWriter struct {
+	mu sync.Mutex
+	b  *strings.Builder
+}
+
+func (w *syncWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.b.Write(p)
+}
+
+// wantProblem fails the test unless err is a failed token request with this
+// problem, which holds no client secret.
+func wantProblem(t *testing.T, err error, p ConnectionProblem) {
+	t.Helper()
+	_ = problemOf(t, err, p)
+}
+
+// problemOf is wantProblem, and returns the failed token request.
+func problemOf(t *testing.T, err error, p ConnectionProblem) *ConnectionError {
+	t.Helper()
+	var ce *ConnectionError
+	if !errors.As(err, &ce) || ce.Problem != p || !ce.TokenRequest {
+		t.Fatalf("err = %v, want a token request's %s", err, p)
+	}
+	noSecretIn(t, "the error", fmt.Sprintf("%v %+v %#v", err, err, ce))
+	return ce
+}
+
+// While Entra refuses the new client secret, calls go on with a token got with
+// the previous one. Nothing fails, and it's counted and logged.
+func TestFallsBackToThePreviousClientSecret(t *testing.T) {
+	eachFallbackClient(t, func(t *testing.T, r *fallbackRig) {
+		r.entra.refuse(newValue, "7000215")
+		for range 3 {
+			if err := r.call(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// One token, shared by the calls after.
+		if got := r.entra.take(); got != "new old" {
+			t.Errorf("asked with %q, want new then old", got)
+		}
+		if r.fellBack() != 1 {
+			t.Errorf("counted %v fallbacks, want 1", r.fellBack())
+		}
+		if log := r.logs.String(); !strings.Contains(log, "got a token with the previous one") || !strings.Contains(log, r.connection) || !strings.Contains(log, "conn-1") {
+			t.Errorf("the log doesn't say it fell back: %s", log)
+		}
+		if holds(r.caches(), "", newValue, map[uintptr]bool{}) || holds(r.caches(), "", oldValue, map[uintptr]bool{}) {
+			t.Error("the cache holds a client secret, or a function that may")
+		}
+	})
+}
+
+// The previous client secret is never looked for unless it's needed.
+func TestAcceptedClientSecretNeverFallsBack(t *testing.T) {
+	eachFallbackClient(t, func(t *testing.T, r *fallbackRig) {
+		if err := r.call(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.check(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if r.entra.take() != "new new" || r.row.finds != 0 || r.fellBack() != 0 {
+			t.Error("looked for the previous client secret")
+		}
+	})
+}
+
+// A token got with the previous client secret is used for FallbackTokenFor,
+// then the new one is tried first again: Lookout converges on it by itself.
+func TestFallbackTokenIsKeptBriefly(t *testing.T) {
+	eachFallbackClient(t, func(t *testing.T, r *fallbackRig) {
+		r.entra.refuse(newValue, "7000215")
+		if err := r.call(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		r.entra.take()
+		r.clock.pass(FallbackTokenFor - time.Second)
+		if err := r.call(t.Context()); err != nil || r.entra.take() != "" {
+			t.Fatalf("the token isn't kept for FallbackTokenFor: %v", err)
+		}
+		r.clock.pass(time.Second)
+		if err := r.call(t.Context()); err != nil || r.entra.take() != "new old" {
+			t.Fatalf("after FallbackTokenFor the new client secret isn't tried again: %v", err)
+		}
+		r.entra.refuse(newValue, "")
+		r.clock.pass(FallbackTokenFor)
+		if err := r.call(t.Context()); err != nil || r.entra.take() != "new" {
+			t.Fatalf("Lookout isn't back on the new client secret: %v", err)
+		}
+		// Its token lasts as long as any.
+		r.clock.pass(40 * time.Minute)
+		if err := r.call(t.Context()); err != nil || r.entra.take() != "" {
+			t.Fatalf("the new client secret's token isn't kept: %v", err)
+		}
+	})
+}
+
+// A client secret that never works shows as soon as the hour is over, whatever
+// token a fallback just before it got.
+func TestPermanentlyRefusedSecretShowsOnceTheFallbackEnds(t *testing.T) {
+	eachFallbackClient(t, func(t *testing.T, r *fallbackRig) {
+		r.entra.refuse(newValue, "7000215")
+		r.row.set(&PreviousSecret{ClientSecret: oldValue, UsableFor: time.Minute}, nil)
+		if err := r.call(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		r.clock.pass(time.Minute - time.Second)
+		if err := r.call(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		r.row.set(nil, nil)
+		r.clock.pass(time.Second)
+		ce := problemOf(t, r.call(t.Context()), ProblemInvalidSecret)
+		if ce.Retryable || Temporary(ce) {
+			t.Error("invalid_secret counts as temporary")
+		}
+		if r.entra.take() != "new old new" {
+			t.Error("the previous client secret was tried again, or the fallback's token was kept")
+		}
+	})
+}
+
+// With no previous client secret, as after an admin saved one, the refusal is
+// reported as ever. So it is for credentials being saved.
+func TestNoFallbackReportsTheRefusal(t *testing.T) {
+	eachFallbackClient(t, func(t *testing.T, r *fallbackRig) {
+		r.entra.refuse(newValue, "7000215")
+		r.row.set(nil, nil)
+		wantProblem(t, r.call(t.Context()), ProblemInvalidSecret)
+		wantProblem(t, r.check(t.Context()), ProblemInvalidSecret)
+		if err := r.callWith(t.Context(), Credentials{TenantID: graphtest.TenantID, ClientID: graphtest.ClientID, ClientSecret: newValue}); ProblemOf(err) != ProblemInvalidSecret {
+			t.Fatalf("without a fallback: %v", err)
+		}
+		if r.entra.take() != "new new new" {
+			t.Error("tried the previous client secret")
+		}
+	})
+}
+
+// A token a fallback got never serves credentials that have none: those are
+// about to be saved or switched to.
+func TestFallbackTokenNeverServesCredentialsWithoutOne(t *testing.T) {
+	eachFallbackClient(t, func(t *testing.T, r *fallbackRig) {
+		r.entra.refuse(newValue, "7000215")
+		if err := r.call(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		err := r.callWith(t.Context(), Credentials{TenantID: graphtest.TenantID, ClientID: graphtest.ClientID, ClientSecret: newValue})
+		if ProblemOf(err) != ProblemInvalidSecret {
+			t.Fatalf("err = %v, want Entra's refusal", err)
+		}
+	})
+}
+
+// Both refused: secret_propagating, which may pass, never invalid_secret and
+// its advice to save the client secret again. Whatever the previous one fails
+// with, such as having expired, or being gone from Entra.
+func TestBothClientSecretsRefused(t *testing.T) {
+	for name, code := range map[string]string{"invalid": "7000215", "expired": "7000222", "app gone": "700016", "throttled": "90055"} {
+		t.Run(name, func(t *testing.T) {
+			eachFallbackClient(t, func(t *testing.T, r *fallbackRig) {
+				r.entra.refuse(newValue, "7000215")
+				r.entra.refuse(oldValue, code)
+				ce := problemOf(t, r.call(t.Context()), ProblemSecretPropagating)
+				if !ce.Retryable || !Temporary(ce) || AddPasswordMayHaveActed(ce) {
+					t.Errorf("%+v", ce)
+				}
+				if advice := Advice(ce); advice != ProblemSecretPropagating.Advice() || strings.Contains(advice, "save it again") ||
+					ProblemSecretPropagating.KeyVaultAdvice() != advice {
+					t.Errorf("advice = %q", advice)
+				}
+				if got := r.entra.take(); got != "new old" {
+					t.Errorf("asked with %q", got)
+				}
+				if r.fellBack() != 0 || !strings.Contains(r.logs.String(), "no token with the previous one either") {
+					t.Errorf("counted %v fallbacks; log: %s", r.fellBack(), r.logs)
+				}
+			})
+		})
+	}
+}
+
+// Only Entra not knowing the client secret falls back: another refusal says
+// nothing about propagation.
+func TestOtherRefusalsDontFallBack(t *testing.T) {
+	for code, p := range map[string]ConnectionProblem{
+		"7000222": ProblemSecretExpired, "90002": ProblemTenantNotFound, "700016": ProblemAppNotFound,
+		"65001": ProblemConsentMissing, "53003": ProblemFailed, "90055": ProblemFailed,
+	} {
+		t.Run(code, func(t *testing.T) {
+			eachFallbackClient(t, func(t *testing.T, r *fallbackRig) {
+				r.entra.refuse(newValue, code)
+				wantProblem(t, r.call(t.Context()), p)
+				wantProblem(t, r.check(t.Context()), p)
+				if r.row.finds != 0 {
+					t.Error("looked for the previous client secret")
+				}
+			})
+		})
+	}
+}
+
+// CheckToken tests the current client secret, and only that, even while calls
+// are working with the previous one: self-rotation and Test connection depend
+// on it. It says the client secret is propagating if it was switched to
+// recently.
+func TestCheckTokenNeverFallsBack(t *testing.T) {
+	eachFallbackClient(t, func(t *testing.T, r *fallbackRig) {
+		r.entra.refuse(newValue, "7000215")
+		if err := r.call(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		r.entra.take()
+		wantProblem(t, r.check(t.Context()), ProblemSecretPropagating)
+		if got := r.entra.take(); got != "new" {
+			t.Fatalf("CheckToken asked with %q, want the current client secret only", got)
+		}
+		// Its failure takes nothing from the calls.
+		if err := r.call(t.Context()); err != nil || r.entra.take() != "" {
+			t.Fatalf("the fallback's token was dropped: %v", err)
+		}
+		// Its success replaces the fallback's token.
+		r.entra.refuse(newValue, "")
+		if err := r.check(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		r.entra.take()
+		r.clock.pass(FallbackTokenFor + time.Minute)
+		if err := r.call(t.Context()); err != nil || r.entra.take() != "" {
+			t.Fatalf("CheckToken's token isn't the one calls use: %v", err)
+		}
+	})
+}
+
+// A refresh because Graph or a vault refused an old token (tokenCache.refuse)
+// falls back too, when Entra refuses the new client secret meanwhile.
+func TestTokenRefreshFallsBack(t *testing.T) {
+	eachFallbackClient(t, func(t *testing.T, r *fallbackRig) {
+		if err := r.call(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		r.entra.refuse(newValue, "7000215")
+		r.revoke()
+		r.clock.pass(renewRefusedAfter + time.Second)
+		if err := r.call(t.Context()); err != nil {
+			t.Fatalf("the refresh didn't fall back: %v", err)
+		}
+		if got := r.entra.take(); got != "new new old" {
+			t.Errorf("asked with %q", got)
+		}
+		if r.fellBack() != 1 {
+			t.Errorf("counted %v fallbacks, want 1", r.fellBack())
+		}
+	})
+}
+
+// A process whose credentials are from before the next switch has that
+// switch's previous client secret as its current one: there's nothing to fall
+// back to.
+func TestPreviousThatIsTheCurrentIsntAskedTwice(t *testing.T) {
+	eachFallbackClient(t, func(t *testing.T, r *fallbackRig) {
+		r.entra.refuse(newValue, "7000215")
+		r.row.set(&PreviousSecret{ClientSecret: newValue, UsableFor: time.Minute}, nil)
+		wantProblem(t, r.call(t.Context()), ProblemSecretPropagating)
+		if got := r.entra.take(); got != "new" {
+			t.Errorf("asked with %q", got)
+		}
+	})
+}
+
+// One that can't be opened can't be used, but the connection was switched all
+// the same. If Lookout can't tell whether there is one, it says neither that
+// the client secret is wrong nor that it's propagating, and tries again.
+func TestPreviousThatCantBeRead(t *testing.T) {
+	eachFallbackClient(t, func(t *testing.T, r *fallbackRig) {
+		r.entra.refuse(newValue, "7000215")
+		r.row.set(&PreviousSecret{}, errors.New("can't decrypt"))
+		wantProblem(t, r.call(t.Context()), ProblemSecretPropagating)
+		if !strings.Contains(r.logs.String(), "can't decrypt") {
+			t.Error("not logged")
+		}
+		wantProblem(t, r.check(t.Context()), ProblemSecretPropagating)
+		r.row.set(nil, errors.New("the database is down"))
+		for _, call := range []func(context.Context) error{r.call, r.check} {
+			ce := problemOf(t, call(t.Context()), ProblemFailed)
+			if !Temporary(ce) || AddPasswordMayHaveActed(ce) {
+				t.Errorf("%+v", ce)
+			}
+		}
+		if got := r.entra.take(); got != "new new new new" {
+			t.Errorf("asked with %q", got)
+		}
+	})
+}
+
+// Callers at the same time share one token request for each client secret.
+func TestConcurrentCallersFallBackOnce(t *testing.T) {
+	eachFallbackClient(t, func(t *testing.T, r *fallbackRig) {
+		r.entra.refuse(newValue, "7000215")
+		var failed atomic.Int32
+		var wg sync.WaitGroup
+		for range 20 {
+			wg.Go(func() {
+				if r.call(t.Context()) != nil {
+					failed.Add(1)
+				}
+			})
+		}
+		wg.Wait()
+		if failed.Load() != 0 || r.entra.take() != "new old" || r.fellBack() != 1 {
+			t.Errorf("%d of 20 calls failed, %v fallbacks", failed.Load(), r.fellBack())
+		}
+	})
+}
+
+// A caller that gives up while falling back gets its own context's error.
+func TestCancelledFallback(t *testing.T) {
+	eachFallbackClient(t, func(t *testing.T, r *fallbackRig) {
+		r.entra.refuse(newValue, "7000215")
+		ctx, cancel := context.WithCancel(t.Context())
+		finding := r.row.fallback(r.connection)
+		creds := Credentials{TenantID: graphtest.TenantID, ClientID: graphtest.ClientID, ClientSecret: newValue, Fallback: &Fallback{
+			Connection: r.connection, Find: func(ctx context.Context) (*PreviousSecret, error) {
+				cancel()
+				<-ctx.Done()
+				return nil, ctx.Err()
+			},
+		}}
+		if err := r.callWith(ctx, creds); !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v", err)
+		}
+		creds.Fallback = finding
+		if err := r.callWith(t.Context(), creds); err != nil {
+			t.Fatalf("the next call: %v", err)
+		}
+	})
+}
+
+// With random refusals, as propagation is, nothing fails.
+func TestRandomRefusalsNeverShow(t *testing.T) {
+	eachFallbackClient(t, func(t *testing.T, r *fallbackRig) {
+		for i := range 100 {
+			code := ""
+			if i%3 != 0 {
+				code = "7000215"
+			}
+			r.entra.refuse(newValue, code)
+			if err := r.call(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			// Past any token's use.
+			r.clock.pass(2 * time.Hour)
+		}
+		if r.fellBack() != 66 {
+			t.Errorf("%v fallbacks, want 66", r.fellBack())
+		}
+	})
+}

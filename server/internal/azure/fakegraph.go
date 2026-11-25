@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/oauth2"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
@@ -84,8 +86,11 @@ func FakeObjectID(tenantID uuid.UUID, name string) uuid.UUID {
 // app registrations and client secrets, change Entra owners, and change a
 // tenant's write mode.
 type FakeGraph struct {
-	// Metrics, if set, counts the throttling that ThrottleNext simulates.
+	// Metrics, if set, counts the throttling that ThrottleNext simulates, and
+	// calls made with a connection's previous client secret, which Log, if
+	// set, records too.
 	Metrics *Metrics
+	Log     *slog.Logger
 
 	mu      sync.Mutex
 	tenants map[uuid.UUID]*fakeTenant
@@ -117,6 +122,9 @@ type fakeTenant struct {
 	// rejectNew makes Entra refuse tokens for the client secrets
 	// AddPassword creates, as if they never finished propagating.
 	rejectNew bool
+	// refused are the client secrets Entra refuses, as if they hadn't
+	// propagated.
+	refused map[string]bool
 	// servicePrincipals are the client IDs of the apps from elsewhere,
 	// such as the sign-in app registration, that have a service principal
 	// in the tenant. denySPReads makes reading them fail with a 403.
@@ -276,23 +284,41 @@ type fakeTenantGraph struct {
 	creds Credentials
 }
 
+// token asks for a token as the real clients do, falling back to the
+// connection's previous client secret. The fake doesn't cache tokens, so each
+// call asks.
+func (f *fakeTenantGraph) token() connectionToken {
+	return connectionToken{creds: f.creds, now: f.g.now, metrics: f.g.Metrics, log: f.g.Log, ask: func(_ context.Context, secret logging.Secret) (*oauth2.Token, error) {
+		f.g.mu.Lock()
+		defer f.g.mu.Unlock()
+		c := f.creds
+		c.ClientSecret = secret
+		t, ok := f.g.tenants[c.TenantID]
+		if !ok {
+			t, ok = f.g.copyTenant(c)
+		}
+		if !ok {
+			return nil, &ConnectionError{Problem: ProblemTenantNotFound, Err: errors.New("fake: no such tenant"), TokenRequest: true}
+		}
+		if err := t.accepts(c); err != nil {
+			return nil, err
+		}
+		if t.throttle > 0 {
+			t.throttle--
+			f.g.Metrics.throttled(t.seed.TenantID, 0)
+		}
+		return &oauth2.Token{}, nil
+	}}
+}
+
 // tenant checks the credentials as Entra would, and returns the tenant
 // locked. Unlock g.mu when done.
-func (f *fakeTenantGraph) tenant(needRead bool) (*fakeTenant, error) {
-	f.g.mu.Lock()
-	t, ok := f.g.tenants[f.creds.TenantID]
-	if !ok {
-		t, ok = f.g.copyTenant(f.creds)
-	}
-	switch {
-	case !ok:
-		f.g.mu.Unlock()
-		return nil, &ConnectionError{Problem: ProblemTenantNotFound, Err: errors.New("fake: no such tenant")}
-	}
-	if err := t.accepts(f.creds); err != nil {
-		f.g.mu.Unlock()
+func (f *fakeTenantGraph) tenant(ctx context.Context, needRead bool) (*fakeTenant, error) {
+	if _, err := f.token().fetch(ctx); err != nil {
 		return nil, err
 	}
+	f.g.mu.Lock()
+	t := f.g.tenants[f.creds.TenantID]
 	switch {
 	case needRead && f.creds.ClientID != t.seed.ClientID:
 		// Only the connection is granted Microsoft Graph permissions.
@@ -301,10 +327,6 @@ func (f *fakeTenantGraph) tenant(needRead bool) (*fakeTenant, error) {
 	case needRead && t.seed.WriteMode == WriteModeInsufficient:
 		f.g.mu.Unlock()
 		return nil, &ConnectionError{Problem: ProblemConsentMissing, Err: errors.New("fake: no Application.Read.All")}
-	}
-	if t.throttle > 0 {
-		t.throttle--
-		f.g.Metrics.throttled(t.seed.TenantID, 0)
 	}
 	return t, nil
 }
@@ -315,6 +337,9 @@ func (f *fakeTenantGraph) tenant(needRead bool) (*fakeTenant, error) {
 // FakeGraph's mutex must be held.
 func (t *fakeTenant) accepts(c Credentials) error {
 	v := c.ClientSecret.Reveal()
+	if t.refused[v] {
+		return &ConnectionError{Problem: ProblemInvalidSecret, Err: errors.New("fake: the client secret hasn't propagated"), TokenRequest: true}
+	}
 	if c.ClientID == t.seed.ClientID && v == t.seed.ClientSecret {
 		return nil
 	}
@@ -323,7 +348,7 @@ func (t *fakeTenant) accepts(c Credentials) error {
 			return s.KeyID == created.keyID
 		}) {
 			if created.rejected {
-				return &ConnectionError{Problem: ProblemInvalidSecret, Err: errors.New("fake: the new client secret hasn't propagated")}
+				return &ConnectionError{Problem: ProblemInvalidSecret, Err: errors.New("fake: the new client secret hasn't propagated"), TokenRequest: true}
 			}
 			return nil
 		}
@@ -331,9 +356,9 @@ func (t *fakeTenant) accepts(c Credentials) error {
 	if c.ClientID != t.seed.ClientID && !slices.ContainsFunc(sortedIDs(t.apps), func(id uuid.UUID) bool {
 		return !t.apps[id].deleted && t.apps[id].app.AppID == c.ClientID
 	}) {
-		return &ConnectionError{Problem: ProblemAppNotFound, Err: errors.New("fake: no such client ID in this tenant")}
+		return &ConnectionError{Problem: ProblemAppNotFound, Err: errors.New("fake: no such client ID in this tenant"), TokenRequest: true}
 	}
-	return &ConnectionError{Problem: ProblemInvalidSecret, Err: errors.New("fake: wrong client secret")}
+	return &ConnectionError{Problem: ProblemInvalidSecret, Err: errors.New("fake: wrong client secret"), TokenRequest: true}
 }
 
 // copyTenant makes any other tenant ID work with a seeded tenant's
@@ -357,16 +382,13 @@ func (f *fakeTenantGraph) CheckToken(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	_, err := f.tenant(false)
-	if err == nil {
-		f.g.mu.Unlock()
-	}
+	_, err := f.token().check(ctx)
 	return err
 }
 
 // Permissions implements TenantGraph.
-func (f *fakeTenantGraph) Permissions(context.Context) (Permissions, error) {
-	t, err := f.tenant(true)
+func (f *fakeTenantGraph) Permissions(ctx context.Context) (Permissions, error) {
+	t, err := f.tenant(ctx, true)
 	if err != nil {
 		return Permissions{}, err
 	}
@@ -386,8 +408,8 @@ func (f *fakeTenantGraph) Permissions(context.Context) (Permissions, error) {
 const fakeDeltaPrefix = "https://graph.fake.invalid/v1.0/applications/delta?$deltatoken="
 
 // ApplicationsDelta implements TenantGraph.
-func (f *fakeTenantGraph) ApplicationsDelta(_ context.Context, deltaLink string) (Delta, error) {
-	t, err := f.tenant(true)
+func (f *fakeTenantGraph) ApplicationsDelta(ctx context.Context, deltaLink string) (Delta, error) {
+	t, err := f.tenant(ctx, true)
 	if err != nil {
 		return Delta{}, err
 	}
@@ -429,8 +451,8 @@ func sortedIDs(apps map[uuid.UUID]*fakeApp) []uuid.UUID {
 }
 
 // Application implements TenantGraph.
-func (f *fakeTenantGraph) Application(_ context.Context, objectID uuid.UUID) (Application, error) {
-	t, err := f.tenant(true)
+func (f *fakeTenantGraph) Application(ctx context.Context, objectID uuid.UUID) (Application, error) {
+	t, err := f.tenant(ctx, true)
 	if err != nil {
 		return Application{}, err
 	}
@@ -446,8 +468,8 @@ func (f *fakeTenantGraph) Application(_ context.Context, objectID uuid.UUID) (Ap
 }
 
 // ApplicationByAppID implements TenantGraph.
-func (f *fakeTenantGraph) ApplicationByAppID(_ context.Context, appID uuid.UUID) (Application, error) {
-	t, err := f.tenant(true)
+func (f *fakeTenantGraph) ApplicationByAppID(ctx context.Context, appID uuid.UUID) (Application, error) {
+	t, err := f.tenant(ctx, true)
 	if err != nil {
 		return Application{}, err
 	}
@@ -461,8 +483,8 @@ func (f *fakeTenantGraph) ApplicationByAppID(_ context.Context, appID uuid.UUID)
 }
 
 // Owners implements TenantGraph.
-func (f *fakeTenantGraph) Owners(_ context.Context, objectID uuid.UUID) ([]uuid.UUID, error) {
-	t, err := f.tenant(true)
+func (f *fakeTenantGraph) Owners(ctx context.Context, objectID uuid.UUID) ([]uuid.UUID, error) {
+	t, err := f.tenant(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -475,8 +497,8 @@ func (f *fakeTenantGraph) Owners(_ context.Context, objectID uuid.UUID) ([]uuid.
 }
 
 // AllOwners implements TenantGraph.
-func (f *fakeTenantGraph) AllOwners(context.Context) (map[uuid.UUID][]uuid.UUID, error) {
-	t, err := f.tenant(true)
+func (f *fakeTenantGraph) AllOwners(ctx context.Context) (map[uuid.UUID][]uuid.UUID, error) {
+	t, err := f.tenant(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -491,8 +513,8 @@ func (f *fakeTenantGraph) AllOwners(context.Context) (map[uuid.UUID][]uuid.UUID,
 }
 
 // PasswordLifetime implements TenantGraph.
-func (f *fakeTenantGraph) PasswordLifetime(context.Context) (PasswordLifetime, error) {
-	t, err := f.tenant(true)
+func (f *fakeTenantGraph) PasswordLifetime(ctx context.Context) (PasswordLifetime, error) {
+	t, err := f.tenant(ctx, true)
 	if err != nil {
 		return PasswordLifetime{}, err
 	}
@@ -504,8 +526,8 @@ func (f *fakeTenantGraph) PasswordLifetime(context.Context) (PasswordLifetime, e
 // registration always has one. Like Graph, it needs Application.Read.All,
 // which every write mode but Insufficient has; DenyServicePrincipalReads
 // makes it answer 403 anyway.
-func (f *fakeTenantGraph) HasServicePrincipal(_ context.Context, appID uuid.UUID) (bool, error) {
-	t, err := f.tenant(true)
+func (f *fakeTenantGraph) HasServicePrincipal(ctx context.Context, appID uuid.UUID) (bool, error) {
+	t, err := f.tenant(ctx, true)
 	if err != nil {
 		return false, err
 	}
@@ -783,7 +805,7 @@ func (f *fakeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, d
 	if err := ctx.Err(); err != nil {
 		return NewClientSecret{}, err
 	}
-	t, err := f.tenant(true)
+	t, err := f.tenant(ctx, true)
 	if err != nil {
 		return NewClientSecret{}, err
 	}
@@ -823,7 +845,7 @@ func (f *fakeTenantGraph) RemovePassword(ctx context.Context, objectID, keyID uu
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	t, err := f.tenant(true)
+	t, err := f.tenant(ctx, true)
 	if err != nil {
 		return err
 	}
@@ -871,6 +893,18 @@ func (g *FakeGraph) RejectNewClientSecrets(tenantID uuid.UUID, reject bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.mustTenant(tenantID).rejectNew = reject
+}
+
+// RefuseSecret makes Entra refuse a client secret, as it does, at random, one
+// it hasn't finished propagating, or, with refuse false, accept it again.
+func (g *FakeGraph) RefuseSecret(tenantID uuid.UUID, secret logging.Secret, refuse bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	if t.refused == nil {
+		t.refused = map[string]bool{}
+	}
+	t.refused[secret.Reveal()] = refuse
 }
 
 // FailNextAddPasswords makes the next n addPassword calls to a tenant fail

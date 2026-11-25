@@ -3,13 +3,13 @@ package azure
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -19,9 +19,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/clientcredentials"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
@@ -368,6 +365,10 @@ type KeyVaultOptions struct {
 	// Now is the clock that tells how old a token is. Default time.Now;
 	// tests replace it.
 	Now func() time.Time
+	// Metrics, if set, counts tokens got with a connection's previous client
+	// secret, which Log, if set, records too.
+	Metrics *Metrics
+	Log     *slog.Logger
 	// APIVersion is the Key Vault data-plane API version. Default 7.5.
 	APIVersion string
 	// rewrite, if set, sends every vault request to this base URL instead,
@@ -432,8 +433,7 @@ const keyVaultTokenMargin = time.Minute
 // tokens returns the connection's token cache for scope, the Key Vaults of a
 // cloud. The cache's keys are hashes, so it holds no client secret.
 func (t *keyVaultTenant) tokens(scope string) *tokenCache {
-	key := sha256.Sum256([]byte(t.creds.TenantID.String() + "\x00" + t.creds.ClientID.String() + "\x00" +
-		t.creds.ClientSecret.Reveal() + "\x00" + scope))
+	key := t.creds.cacheKey(scope)
 	t.k.mu.Lock()
 	defer t.k.mu.Unlock()
 	if c, ok := t.k.tokens[key]; ok {
@@ -450,7 +450,7 @@ func (t *keyVaultTenant) tokens(scope string) *tokenCache {
 // token returns the token for scope that tokens holds, or a new one, waiting
 // for it within ctx.
 func (t *keyVaultTenant) token(ctx context.Context, tokens *tokenCache, scope string) (*cachedToken, error) {
-	tok, err := tokens.get(ctx, t.fetcher(scope))
+	tok, err := tokens.get(ctx, t.request(scope).fetch)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -460,26 +460,12 @@ func (t *keyVaultTenant) token(ctx context.Context, tokens *tokenCache, scope st
 	return tok, nil
 }
 
-// fetcher gets tokens for scope, for a tokenCache.
-func (t *keyVaultTenant) fetcher(scope string) tokenFetcher {
-	return func(ctx context.Context) (*oauth2.Token, error) { return t.newToken(ctx, scope) }
-}
-
-// newToken gets a new token for scope from Entra, within ctx. It fails with a
-// *ConnectionError, which never holds what Lookout sent.
-func (t *keyVaultTenant) newToken(ctx context.Context, scope string) (*oauth2.Token, error) {
-	cc := clientcredentials.Config{
-		ClientID:     t.creds.ClientID.String(),
-		ClientSecret: t.creds.ClientSecret.Reveal(),
-		TokenURL:     t.k.opts.AuthorityURL + "/" + url.PathEscape(t.creds.TenantID.String()) + "/oauth2/v2.0/token",
-		Scopes:       []string{scope},
-		AuthStyle:    oauth2.AuthStyleInParams,
+// request is the connection's token request for scope.
+func (t *keyVaultTenant) request(scope string) connectionToken {
+	return connectionToken{
+		creds: t.creds, authority: t.k.opts.AuthorityURL, scope: scope,
+		client: t.k.opts.TokenHTTPClient, now: t.k.opts.Now, metrics: t.k.opts.Metrics, log: t.k.opts.Log,
 	}
-	tok, err := cc.Token(context.WithValue(ctx, oauth2.HTTPClient, t.k.opts.TokenHTTPClient))
-	if err != nil {
-		return nil, tokenError(err)
-	}
-	return tok, nil
 }
 
 // keyVaultScope is the OAuth scope of the global Azure cloud's Key Vaults.
@@ -487,10 +473,10 @@ const keyVaultScope = "https://" + KeyVaultSuffix + "/.default"
 
 // CheckToken implements TenantKeyVault. Its scope is the global Azure cloud's,
 // as is AuthorityURL's default: without a vault there's no other to derive one
-// from. It always asks Entra. The token replaces the cached one, as the Graph
-// client's CheckToken does.
+// from. It always asks Entra, with the connection's current client secret. The
+// token replaces the cached one, as the Graph client's CheckToken does.
 func (t *keyVaultTenant) CheckToken(ctx context.Context) error {
-	_, err := t.tokens(keyVaultScope).request(ctx, t.fetcher(keyVaultScope))
+	_, err := t.tokens(keyVaultScope).request(ctx, t.request(keyVaultScope).check)
 	return err
 }
 

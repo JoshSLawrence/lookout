@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/oauth2"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
@@ -26,6 +28,11 @@ import (
 // vaults named in FakeVaultProblems fail as those say, so the UI can show
 // each failure.
 type FakeKeyVault struct {
+	// Metrics, if set, counts calls made with a connection's previous client
+	// secret, which Log, if set, records too.
+	Metrics *Metrics
+	Log     *slog.Logger
+
 	mu       sync.Mutex
 	secrets  map[string][]FakeSecretVersion
 	problems map[string]KeyVaultProblem
@@ -34,7 +41,9 @@ type FakeKeyVault struct {
 	// rejected are the app registrations Entra gives no Key Vault token, by
 	// client ID, and why.
 	rejected map[uuid.UUID]ConnectionProblem
-	checks   int
+	// refused are the client secrets Entra gives no Key Vault token for.
+	refused map[string]bool
+	checks  int
 	// tokenChecks is every CheckToken's credentials, oldest first.
 	tokenChecks []Credentials
 	// calls is every Check's and SetSecret's connection, oldest first.
@@ -75,7 +84,7 @@ type FakeSecretVersion struct {
 
 // NewFakeKeyVault returns an empty FakeKeyVault.
 func NewFakeKeyVault() *FakeKeyVault {
-	k := &FakeKeyVault{secrets: map[string][]FakeSecretVersion{}, problems: map[string]KeyVaultProblem{}, writes: map[string]KeyVaultProblem{}, tenants: map[string]uuid.UUID{}, rejected: map[uuid.UUID]ConnectionProblem{}}
+	k := &FakeKeyVault{secrets: map[string][]FakeSecretVersion{}, problems: map[string]KeyVaultProblem{}, writes: map[string]KeyVaultProblem{}, tenants: map[string]uuid.UUID{}, rejected: map[uuid.UUID]ConnectionProblem{}, refused: map[string]bool{}}
 	for name, p := range FakeVaultProblems {
 		k.problems[name] = p
 	}
@@ -125,25 +134,31 @@ type FakeVaultCall struct {
 	TenantID, ClientID uuid.UUID
 }
 
-// token is why Entra gives the connection no token for Key Vault, if it
-// doesn't. The caller holds the fake's lock.
-func (f *fakeKeyVaultTenant) token() error {
-	p, rejected := f.k.rejected[f.creds.ClientID]
-	switch f.creds.ClientSecret.Reveal() {
-	case "", FakeRejected:
-		p, rejected = ProblemInvalidSecret, true
-	}
-	if !rejected {
-		return nil
-	}
-	return &ConnectionError{Problem: p, Err: errors.New("fake: no token for Key Vault")}
+// token asks for a token as the real client does, falling back to the
+// connection's previous client secret. The fake doesn't cache tokens, so each
+// call asks.
+func (f *fakeKeyVaultTenant) token() connectionToken {
+	return connectionToken{creds: f.creds, now: time.Now, metrics: f.k.Metrics, log: f.k.Log, ask: func(_ context.Context, secret logging.Secret) (*oauth2.Token, error) {
+		f.k.mu.Lock()
+		defer f.k.mu.Unlock()
+		p, rejected := f.k.rejected[f.creds.ClientID]
+		if v := secret.Reveal(); v == "" || v == FakeRejected || f.k.refused[v] {
+			p, rejected = ProblemInvalidSecret, true
+		}
+		if rejected {
+			return nil, &ConnectionError{Problem: p, Err: errors.New("fake: no token for Key Vault"), TokenRequest: true}
+		}
+		return &oauth2.Token{}, nil
+	}}
 }
 
-// call records a call to v, and fails it if the connection gets no token.
-// The caller holds the fake's lock.
-func (f *fakeKeyVaultTenant) call(v VaultURI, write bool) error {
+// call records a call to v, and fails it if the connection gets no token. The
+// caller doesn't hold the fake's lock.
+func (f *fakeKeyVaultTenant) call(ctx context.Context, v VaultURI, write bool) error {
+	f.k.mu.Lock()
 	f.k.calls = append(f.k.calls, FakeVaultCall{Vault: v, Write: write, TenantID: f.creds.TenantID, ClientID: f.creds.ClientID})
-	if err := f.token(); err != nil {
+	f.k.mu.Unlock()
+	if _, err := f.token().fetch(ctx); err != nil {
 		return &KeyVaultError{Problem: KeyVaultConnection, Connection: ProblemOf(err), Err: err}
 	}
 	return nil
@@ -155,9 +170,10 @@ func (f *fakeKeyVaultTenant) CheckToken(ctx context.Context) error {
 		return err
 	}
 	f.k.mu.Lock()
-	defer f.k.mu.Unlock()
 	f.k.tokenChecks = append(f.k.tokenChecks, f.creds)
-	return f.token()
+	f.k.mu.Unlock()
+	_, err := f.token().check(ctx)
+	return err
 }
 
 // Check implements TenantKeyVault.
@@ -166,11 +182,13 @@ func (f *fakeKeyVaultTenant) Check(ctx context.Context, v VaultURI, name string)
 		return SecretState{}, err
 	}
 	f.k.mu.Lock()
-	defer f.k.mu.Unlock()
 	f.k.checks++
-	if err := f.call(v, false); err != nil {
+	f.k.mu.Unlock()
+	if err := f.call(ctx, v, false); err != nil {
 		return SecretState{}, err
 	}
+	f.k.mu.Lock()
+	defer f.k.mu.Unlock()
 	if err := f.wrongTenant(v); err != nil {
 		return SecretState{}, err
 	}
@@ -205,11 +223,13 @@ func (f *fakeKeyVaultTenant) SetSecret(ctx context.Context, v VaultURI, name str
 		return fmt.Errorf("%q isn't a Key Vault secret name", name)
 	}
 	f.k.mu.Lock()
-	defer f.k.mu.Unlock()
 	f.k.attempted = append(f.k.attempted, value)
-	if err := f.call(v, true); err != nil {
+	f.k.mu.Unlock()
+	if err := f.call(ctx, v, true); err != nil {
 		return err
 	}
+	f.k.mu.Lock()
+	defer f.k.mu.Unlock()
 	if err := f.wrongTenant(v); err != nil {
 		return err
 	}
@@ -276,6 +296,14 @@ func (k *FakeKeyVault) RejectConnection(clientID uuid.UUID, p ConnectionProblem)
 		return
 	}
 	k.rejected[clientID] = p
+}
+
+// RefuseSecret makes Entra refuse tokens for Key Vault for a client secret, as
+// invalid, or, with refuse false, give them again.
+func (k *FakeKeyVault) RefuseSecret(secret logging.Secret, refuse bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.refused[secret.Reveal()] = refuse
 }
 
 // TokenChecks returns the credentials of every CheckToken so far, oldest

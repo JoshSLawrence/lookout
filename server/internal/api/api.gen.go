@@ -195,6 +195,7 @@ const (
 	ConnectionProblemFailed                 ConnectionProblem = "failed"
 	ConnectionProblemInvalidSecret          ConnectionProblem = "invalid_secret"
 	ConnectionProblemSecretExpired          ConnectionProblem = "secret_expired"
+	ConnectionProblemSecretPropagating      ConnectionProblem = "secret_propagating"
 	ConnectionProblemTenantNotFound         ConnectionProblem = "tenant_not_found"
 	ConnectionProblemUnreachable            ConnectionProblem = "unreachable"
 )
@@ -213,6 +214,8 @@ func (e ConnectionProblem) Valid() bool {
 	case ConnectionProblemInvalidSecret:
 		return true
 	case ConnectionProblemSecretExpired:
+		return true
+	case ConnectionProblemSecretPropagating:
 		return true
 	case ConnectionProblemTenantNotFound:
 		return true
@@ -1835,6 +1838,10 @@ type ConnectionCounts struct {
 // `client_secret_unreadable` means Lookout can't decrypt the stored
 // client secret, so it didn't reach Entra at all; the message says
 // what to do, as the connection's `clientSecretUnreadable` does.
+// `secret_propagating` means Entra refused the client secret that a
+// self-rotation switched the connection to less than an hour ago, as
+// it can for a few minutes. Lookout also tries the previous one
+// meanwhile, so nothing needs saving.
 type ConnectionProblem string
 
 // ConnectionTest defines model for ConnectionTest.
@@ -1851,6 +1858,10 @@ type ConnectionTest struct {
 	// `client_secret_unreadable` means Lookout can't decrypt the stored
 	// client secret, so it didn't reach Entra at all; the message says
 	// what to do, as the connection's `clientSecretUnreadable` does.
+	// `secret_propagating` means Entra refused the client secret that a
+	// self-rotation switched the connection to less than an hour ago, as
+	// it can for a few minutes. Lookout also tries the previous one
+	// meanwhile, so nothing needs saving.
 	Problem *ConnectionProblem `json:"problem"`
 
 	// WriteMode What the Entra connection may change, detected from the Microsoft
@@ -2335,6 +2346,10 @@ type KeyVaultConnectionTest struct {
 	// `client_secret_unreadable` means Lookout can't decrypt the stored
 	// client secret, so it didn't reach Entra at all; the message says
 	// what to do, as the connection's `clientSecretUnreadable` does.
+	// `secret_propagating` means Entra refused the client secret that a
+	// self-rotation switched the connection to less than an hour ago, as
+	// it can for a few minutes. Lookout also tries the previous one
+	// meanwhile, so nothing needs saving.
 	Problem *ConnectionProblem `json:"problem"`
 }
 

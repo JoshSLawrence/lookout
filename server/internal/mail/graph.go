@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,6 +17,9 @@ import (
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
 
 // Graph is the real Mailer. It gets an app-only token for the Mail
@@ -35,6 +39,10 @@ import (
 // of its own. A token carries the permissions granted when Entra issued it,
 // so when Graph refuses one that's more than renewRefusedAfter old, Send gets
 // a new one and sends the email once more.
+//
+// If Entra refuses the client secret as invalid, and a self-rotation switched
+// to it less than an hour ago, Graph gets a token with the previous one
+// (Connection.Fallback), which it uses for azure.FallbackTokenFor at most.
 type Graph struct {
 	// HTTPClient makes every request. Nil means a client with a
 	// 30-second timeout.
@@ -45,6 +53,10 @@ type Graph struct {
 	// GraphBaseURL is Graph's root. Empty means
 	// https://graph.microsoft.com/v1.0.
 	GraphBaseURL string
+	// Metrics, if set, counts tokens got with the Mail connection's previous
+	// client secret, which Log, if set, records too.
+	Metrics *azure.Metrics
+	Log     *slog.Logger
 
 	mu sync.Mutex
 	// tokens are the cached tokens, by tokenKey.
@@ -75,8 +87,13 @@ type tokenRequest struct {
 
 // graphToken is a token, and when Lookout got it.
 type graphToken struct {
-	*oauth2.Token
+	*azure.IssuedToken
 	fetchedAt time.Time
+}
+
+// usable reports whether t may be used for another call.
+func (t *graphToken) usable() bool {
+	return t != nil && time.Until(t.Expiry) > tokenMargin && (t.UseBefore.IsZero() || time.Now().Before(t.UseBefore))
 }
 
 const (
@@ -178,9 +195,14 @@ func (g *Graph) login() string {
 
 // tokenKey identifies conn's token in the cache: its authority, tenant,
 // client ID and client secret, hashed, so the cache holds no client
-// secret.
+// secret. A test of the client secret (CurrentSecretOnly) has a place of its
+// own, so it never uses a token got with the previous one.
 func (g *Graph) tokenKey(conn Connection) [32]byte {
-	return sha256.Sum256([]byte(g.login() + "\x00" + conn.TenantID + "\x00" + conn.ClientID + "\x00" + conn.ClientSecret.Reveal()))
+	key := g.login() + "\x00" + conn.TenantID + "\x00" + conn.ClientID + "\x00" + conn.ClientSecret.Reveal()
+	if conn.Fallback == nil || conn.CurrentSecretOnly {
+		key += "\x00current"
+	}
+	return sha256.Sum256([]byte(key))
 }
 
 // place returns conn's place in the cache.
@@ -219,7 +241,7 @@ func (g *Graph) token(ctx context.Context, conn Connection) (*graphToken, error)
 	c := g.place(conn)
 	for {
 		g.mu.Lock()
-		if c.token != nil && time.Until(c.token.Expiry) > tokenMargin {
+		if c.token.usable() {
 			defer g.mu.Unlock()
 			return c.token, nil
 		}
@@ -258,39 +280,54 @@ func (g *Graph) ask(ctx context.Context, conn Connection, c *cachedToken, r *tok
 		r.err, r.abandoned = err, ctx.Err() != nil
 		return nil, err
 	}
-	r.token, r.abandoned = &graphToken{Token: token, fetchedAt: time.Now()}, false
+	r.token, r.abandoned = &graphToken{IssuedToken: token, fetchedAt: time.Now()}, false
 	return r.token, nil
 }
 
 // newToken asks Entra for an app-only Graph token for conn's app
 // registration.
-func (g *Graph) newToken(ctx context.Context, conn Connection) (*oauth2.Token, error) {
-	login := g.login()
-	cc := clientcredentials.Config{
-		ClientID:     conn.ClientID,
-		ClientSecret: conn.ClientSecret.Reveal(),
-		TokenURL:     strings.TrimRight(login, "/") + "/" + url.PathEscape(conn.TenantID) + "/oauth2/v2.0/token",
-		Scopes:       []string{graphScope},
-		AuthStyle:    oauth2.AuthStyleInParams,
+func (g *Graph) newToken(ctx context.Context, conn Connection) (*azure.IssuedToken, error) {
+	r := azure.TokenRequest{
+		Current: conn.ClientSecret, Fallback: conn.Fallback, Now: time.Now, Metrics: g.Metrics, Log: g.Log,
+		Ask: func(ctx context.Context, secret logging.Secret) (*oauth2.Token, error) {
+			cc := clientcredentials.Config{
+				ClientID:     conn.ClientID,
+				ClientSecret: secret.Reveal(),
+				TokenURL:     strings.TrimRight(g.login(), "/") + "/" + url.PathEscape(conn.TenantID) + "/oauth2/v2.0/token",
+				Scopes:       []string{graphScope},
+				AuthStyle:    oauth2.AuthStyleInParams,
+			}
+			return cc.Token(context.WithValue(ctx, oauth2.HTTPClient, g.client()))
+		},
 	}
-	token, err := cc.Token(context.WithValue(ctx, oauth2.HTTPClient, g.client()))
+	ask := r.Token
+	if conn.CurrentSecretOnly {
+		ask = r.Check
+	}
+	token, err := ask(ctx)
 	if err == nil {
 		return token, nil
 	}
 	var re *oauth2.RetrieveError
-	if errors.As(err, &re) {
-		detail := re.ErrorCode
-		if re.ErrorDescription != "" {
-			detail += ": " + firstLine(re.ErrorDescription)
-		}
-		wrapped := fmt.Errorf("the Entra token endpoint refused a token for client ID %s in tenant %s (%s): check the Mail connection's tenant ID, client ID and client secret, and that the client secret hasn't expired",
-			conn.ClientID, conn.TenantID, detail)
-		if re.Response != nil && retryable(re.Response.StatusCode) {
-			return nil, wrapped
-		}
-		return nil, Permanent(wrapped)
+	var lookup *azure.FallbackLookupError
+	if errors.As(err, &lookup) || !errors.As(err, &re) {
+		return nil, fmt.Errorf("get a Graph token from Entra: %w", err)
 	}
-	return nil, fmt.Errorf("get a Graph token from Entra: %w", err)
+	detail := re.ErrorCode
+	if re.ErrorDescription != "" {
+		detail += ": " + firstLine(re.ErrorDescription)
+	}
+	var propagating *azure.SecretPropagatingError
+	if errors.As(err, &propagating) {
+		// Entra will accept it, so it's not Permanent.
+		return nil, fmt.Errorf("no token for client ID %s in tenant %s (%s): %s", conn.ClientID, conn.TenantID, detail, azure.ProblemSecretPropagating.Advice())
+	}
+	wrapped := fmt.Errorf("the Entra token endpoint refused a token for client ID %s in tenant %s (%s): check the Mail connection's tenant ID, client ID and client secret, and that the client secret hasn't expired",
+		conn.ClientID, conn.TenantID, detail)
+	if re.Response != nil && retryable(re.Response.StatusCode) {
+		return nil, wrapped
+	}
+	return nil, Permanent(wrapped)
 }
 
 // sendMailError explains a failed sendMail call.

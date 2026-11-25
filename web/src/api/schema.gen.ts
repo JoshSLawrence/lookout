@@ -3989,9 +3989,13 @@ export interface components {
          *     `client_secret_unreadable` means Lookout can't decrypt the stored
          *     client secret, so it didn't reach Entra at all; the message says
          *     what to do, as the connection's `clientSecretUnreadable` does.
+         *     `secret_propagating` means Entra refused the client secret that a
+         *     self-rotation switched the connection to less than an hour ago, as
+         *     it can for a few minutes. Lookout also tries the previous one
+         *     meanwhile, so nothing needs saving.
          * @enum {string|null}
          */
-        ConnectionProblem: "invalid_secret" | "secret_expired" | "tenant_not_found" | "app_not_found" | "consent_missing" | "unreachable" | "client_secret_unreadable" | "failed" | null;
+        ConnectionProblem: "invalid_secret" | "secret_propagating" | "secret_expired" | "tenant_not_found" | "app_not_found" | "consent_missing" | "unreachable" | "client_secret_unreadable" | "failed" | null;
         /** @description The app registration Lookout reaches the Entra tenant through. Its client secret is write-only. */
         EntraConnection: {
             /**
