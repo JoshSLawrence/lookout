@@ -318,6 +318,9 @@ func AddPasswordMayHaveActed(err error) bool {
 	}
 	var ce *ConnectionError
 	if errors.As(err, &ce) {
+		if ce.TokenRequest {
+			return false
+		}
 		switch ce.Problem {
 		case ProblemInvalidSecret, ProblemSecretExpired, ProblemTenantNotFound, ProblemAppNotFound, ProblemConsentMissing:
 			return false
@@ -394,6 +397,10 @@ type ConnectionError struct {
 	// Retryable means Entra said to try the token request again later,
 	// whatever Status says (retryableTokenCodes).
 	Retryable bool
+	// TokenRequest means a token request failed, so the call it was for
+	// wasn't made. If it was made before, it was refused or throttled, and
+	// this was for another try.
+	TokenRequest bool
 }
 
 func (e *ConnectionError) Error() string {

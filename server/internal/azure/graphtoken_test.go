@@ -565,6 +565,113 @@ func TestRenewalThatEntraRefuses(t *testing.T) {
 	requireCounts(t, s, 3, 3)
 }
 
+// A token request that fails for a passing reason, or that Entra never
+// answers, means addPassword didn't act: Graph was never asked, or it refused
+// the old token. It's still temporary, as the next try may work.
+func TestTokenFailureMeansAddPasswordDidntAct(t *testing.T) {
+	for name, fail := range map[string]func(w http.ResponseWriter, r *http.Request) bool{
+		"503": func(w http.ResponseWriter, _ *http.Request) bool {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return true
+		},
+		"throttled": func(w http.ResponseWriter, _ *http.Request) bool {
+			w.WriteHeader(http.StatusTooManyRequests)
+			return true
+		},
+		"retry later": func(w http.ResponseWriter, _ *http.Request) bool {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"temporarily_unavailable","error_description":"AADSTS90033: later"}`))
+			return true
+		},
+		"no answer": func(http.ResponseWriter, *http.Request) bool { panic(http.ErrAbortHandler) },
+	} {
+		for _, refusedFirst := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, refused first %v", name, refusedFirst), func(t *testing.T) {
+				s := graphtest.New(t, graphtest.ReadAll, graphtest.ReadWriteMine)
+				r := newTokenRig(s)
+				graph := 0
+				if refusedFirst {
+					r.prime(t)
+					r.clock.pass(2 * time.Minute)
+					graph = 2
+				}
+				s.OnToken(fail)
+				err := r.addPassword(t.Context())
+				if err == nil || AddPasswordMayHaveActed(err) || !Temporary(err) {
+					t.Errorf("err = %v: may have acted %v, temporary %v; want false, true", err, AddPasswordMayHaveActed(err), Temporary(err))
+				}
+				if len(s.Requests()) != graph {
+					t.Errorf("Graph requests = %+v, want %d", s.Requests(), graph)
+				}
+			})
+		}
+	}
+	// A POST that Graph itself left unanswered, or failed, may have acted.
+	for name, fail := range map[string]func(w http.ResponseWriter, r *http.Request) bool{
+		"503": func(w http.ResponseWriter, _ *http.Request) bool {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return true
+		},
+		"no answer": func(http.ResponseWriter, *http.Request) bool { panic(http.ErrAbortHandler) },
+	} {
+		t.Run("Graph "+name, func(t *testing.T) {
+			s := graphtest.New(t, graphtest.ReadWriteAll)
+			s.OnGraph(fail)
+			if err := newTokenRig(s).addPassword(t.Context()); !AddPasswordMayHaveActed(err) {
+				t.Errorf("err = %v can't have acted", err)
+			}
+		})
+	}
+}
+
+// A token request nobody waits for any more, which ends all the same, is
+// never shared with the calls after it, and doesn't end the sharing of theirs.
+func TestAbandonedTokenRequestIsNeverShared(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var release []chan struct{}
+		tokens := &graphTokens{now: time.Now, fetch: func(context.Context) (*oauth2.Token, error) {
+			// It ignores its context, as one already answered does.
+			n := len(release)
+			release = append(release, make(chan struct{}))
+			<-release[n]
+			return nil, &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("request %d", n+1)}
+		}}
+		get := func(ctx context.Context) <-chan error {
+			out := make(chan error, 1)
+			go func() {
+				_, err := tokens.get(ctx)
+				out <- err
+			}()
+			synctest.Wait()
+			return out
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		a := get(ctx)
+		cancel()
+		if err := <-a; !errors.Is(err, context.Canceled) {
+			t.Fatalf("A = %v, want context.Canceled", err)
+		}
+		b := get(t.Context())
+		if len(release) != 2 {
+			t.Fatalf("B shares the abandoned request: %d requests, want 2", len(release))
+		}
+		close(release[0])
+		synctest.Wait()
+		c := get(t.Context())
+		if len(release) != 2 {
+			t.Errorf("C doesn't share B's request: %d requests, want 2", len(release))
+		}
+		for _, r := range release[1:] {
+			close(r)
+		}
+		for name, ch := range map[string]<-chan error{"B": b, "C": c} {
+			if err := <-ch; err == nil || !strings.Contains(err.Error(), "request 2") {
+				t.Errorf("%s = %v, want the second request's failure", name, err)
+			}
+		}
+	})
+}
+
 // Calls that share a token request stop waiting when their own contexts end,
 // without failing the others.
 func TestTokenRequestOutlivesOneCaller(t *testing.T) {

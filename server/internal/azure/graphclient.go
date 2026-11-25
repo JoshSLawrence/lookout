@@ -181,6 +181,12 @@ func tokenError(err error) error {
 	if err == nil {
 		return nil
 	}
+	ce := classifyTokenError(err)
+	ce.TokenRequest = true
+	return ce
+}
+
+func classifyTokenError(err error) *ConnectionError {
 	var re *oauth2.RetrieveError
 	if errors.As(err, &re) {
 		code := ""
