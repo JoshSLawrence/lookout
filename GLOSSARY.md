@@ -120,6 +120,10 @@ _Avoid_: Rotation config, policy, rule
 A Key Vault that an Organization admin has registered to the Organization: a name, its vault URI, the connection Lookout reaches it with, and the Teams it's shared with. A Rotation binding that writes to it uses that connection, whichever Entra tenant its app registration is in. A vault URI is registered at most once in an Organization and can't be changed.
 _Avoid_: Key Vault object, vault connection, target
 
+**Health check**:
+Lookout's own scheduled test of a Registered vault (listing the versions of a Key Vault secret that needn't exist, without reading a value) or of a Key Vault connection (getting a Key Vault token). It runs every 6 hours, 10 minutes after a first failure that may pass, and hourly while the vault or connection is **Failing**: a check found a problem a person has to fix, or two in a row one that may pass. The same test runs when an Organization admin presses Test, and counts as one. Only Organization admins see what it finds.
+_Avoid_: Probe, ping, monitor
+
 **Shared with** (a Registered vault):
 Which Teams may create a Rotation binding on a Registered vault, or move one to it: **All Teams**, or **Selected Teams**. It is checked for the Team that claims the app registration, never for a person, and never stops a binding that already exists.
 _Avoid_: Vault access, permissions, grant
@@ -216,7 +220,7 @@ _Avoid_: Report, newsletter
 A Digest that covers one Team's claimed app registrations. Team owners configure it and it goes to that Team's Recipients: its Team members who haven't opted out of it, and its Extra addresses that get it. The Team's Team owners and Organization admins can send it on demand to its Recipients, and any of its Team members to themselves.
 
 **Organization digest**:
-A Digest that covers the whole Organization. Each Organization member chooses whether to receive it, and each member's is their own: its schedule, time zone and period. Organization admins can add Extra addresses to it, each getting the Member version (what a member's says) or the Admin version (what an Organization admin's says, with its connections' problems), on one shared schedule in the Organization's time zone. Any Organization member can send it on demand to themselves, and Organization admins to everyone who receives it, its Extra addresses included.
+A Digest that covers the whole Organization. Each Organization member chooses whether to receive it, and each member's is their own: its schedule, time zone and period. Organization admins can add Extra addresses to it, each getting the Member version (what a member's says) or the Admin version (what an Organization admin's says, with its connections' and Registered vaults' problems), on one shared schedule in the Organization's time zone. Any Organization member can send it on demand to themselves, and Organization admins to everyone who receives it, its Extra addresses included.
 
 **Needs attention**:
 What someone has to act on now: Broken, failing and paused Rotation bindings, expired client secrets, unmanaged client secrets about to expire, and orphaned client secrets still in Entra, whether left there under Report only or not yet deleted under Delete. The Digest and the Overview's counts define it the same way.
