@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -76,52 +75,23 @@ func TestLiveCleanupAndBrokenBinding(t *testing.T) {
 	}
 	tg := liveGraph.Tenant(conn)
 
-	// Clean up whatever happens: every client secret this test created,
-	// by key ID or by its lookout-e2e- name, so an earlier run's leftovers
-	// go too, and the Key Vault secret.
-	cleanUp := func(ctx context.Context) int {
-		graph.mu.Lock()
-		created := maps.Clone(graph.created)
-		graph.mu.Unlock()
-		a, err := tg.Application(ctx, app.ObjectId)
-		if err != nil {
-			t.Errorf("cleanup: couldn't read %s: %v", liveCleanupApp, err)
-			return 0
-		}
-		removed := 0
-		for _, s := range a.ClientSecrets {
-			_, ours := created[s.KeyID]
-			if !ours && (s.DisplayName == nil || !strings.HasPrefix(*s.DisplayName, "Lookout: lookout-e2e-")) {
-				continue
-			}
-			err := tg.RemovePassword(ctx, app.ObjectId, s.KeyID)
-			if err != nil && strings.Contains(err.Error(), "No password credential found") {
-				continue
-			}
-			if err != nil {
-				t.Errorf("cleanup: couldn't remove client secret %s from %s: %v", s.KeyID, liveCleanupApp, err)
-				continue
-			}
-			removed++
-		}
-		return removed
-	}
-	if n := cleanUp(t.Context()); n > 0 {
-		t.Logf("removed %d client secrets an earlier run left on %s", n, liveCleanupApp)
-	}
+	// Clean up whatever happens: every client secret this test created, and
+	// its Key Vault secret, which it soft-deletes.
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
-		n := cleanUp(ctx)
+		graph.cleanUp(ctx, t, tg, app.ObjectId, name)
 		if err := vault.delete(ctx, name); err != nil {
 			t.Errorf("cleanup: couldn't delete the Key Vault secret %s: %v", name, err)
+			return
 		}
-		t.Logf("cleanup: removed %d client secrets from %s, deleted the Key Vault secret %s (soft-delete)", n, liveCleanupApp, name)
+		t.Logf("cleanup: deleted the Key Vault secret %s (soft-delete)", name)
 	})
 	if len(app.ClientSecrets) == 0 {
 		// An earlier run deleted its original client secret: give it one to
-		// start from. Its value is dropped at once; nothing needs it.
-		s, err := graph.Tenant(conn).AddPassword(t.Context(), app.ObjectId, "Lookout: lookout-e2e-start", time.Now().AddDate(0, 0, 30))
+		// start from, which cleaning up knows by its name. Its value
+		// is dropped at once; nothing needs it.
+		s, err := graph.Tenant(conn).AddPassword(t.Context(), app.ObjectId, "Lookout: "+name+" start", time.Now().AddDate(0, 0, 30))
 		if err != nil {
 			t.Fatalf("add a client secret to start from: %v", err)
 		}

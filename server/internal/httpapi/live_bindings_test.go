@@ -68,6 +68,70 @@ func (g *recordingGraph) addPasswords() int {
 	return g.asked
 }
 
+// cleanUp removes every client secret g recorded creating, and any listed
+// on the app registration whose name says it's for keyVaultName, which is
+// unique to the run, as one whose answer was lost would be. It touches no
+// other. Graph's reads, and its removals, can lag its writes, so neither a
+// read that doesn't list a client secret nor a removal that doesn't find it
+// shows it's gone: it keeps reading, and removing, until none has been listed
+// for a while. It fails the test if any still is when ctx's time is nearly up.
+func (g *recordingGraph) cleanUp(ctx context.Context, t *testing.T, tg azure.TenantGraph, objectID uuid.UUID, keyVaultName string) {
+	t.Helper()
+	const every, quiet = 5 * time.Second, 30 * time.Second
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	removed := map[uuid.UUID]bool{} // false for one Graph hasn't said it removed
+	for _, k := range g.keys() {
+		removed[k] = false
+	}
+	start, clean := time.Now(), time.Time{}
+	for {
+		a, err := tg.Application(ctx, objectID)
+		var listed []uuid.UUID
+		for _, s := range a.ClientSecrets {
+			_, ours := removed[s.KeyID]
+			if ours || (s.DisplayName != nil && strings.HasPrefix(*s.DisplayName, "Lookout: "+keyVaultName+" ")) {
+				if !ours {
+					removed[s.KeyID] = false
+				}
+				listed = append(listed, s.KeyID)
+			}
+		}
+		for k, done := range removed {
+			if done {
+				continue
+			}
+			switch rerr := tg.RemovePassword(ctx, objectID, k); {
+			case rerr == nil:
+				removed[k] = true
+				t.Logf("cleanup: removed client secret %s after %s; Graph listed it: %v", k, time.Since(start).Round(time.Second), slices.Contains(listed, k))
+			case strings.Contains(rerr.Error(), "No password credential found"):
+				// Removed already, or Graph doesn't know of it yet.
+				if slices.Contains(listed, k) {
+					t.Logf("cleanup: Graph lists client secret %s but didn't find it to remove", k)
+				}
+			case err == nil:
+				err = fmt.Errorf("remove client secret %s: %w", k, rerr)
+			}
+		}
+		switch {
+		case err != nil || len(listed) > 0:
+			clean = time.Time{}
+		case clean.IsZero():
+			clean = time.Now()
+		case time.Since(clean) >= quiet:
+			return
+		}
+		select {
+		case <-time.After(every):
+		case <-ctx.Done():
+			t.Errorf("cleanup: can't show that the client secrets this test created are gone from the app registration %s: still listed: %v; last error: %v; remove any of %v by hand",
+				objectID, listed, err, slices.Collect(maps.Keys(removed)))
+			return
+		}
+	}
+}
+
 type recordingTenant struct {
 	azure.TenantGraph
 	g *recordingGraph
@@ -200,49 +264,17 @@ func TestLiveRotation(t *testing.T) {
 		t.Fatalf("the live tenant has no writable %s with a client secret: %+v", liveRotationApp, app)
 	}
 
-	// Clean up whatever happens: remove every client secret this test
-	// created, by key ID or by its lookout-e2e- name, so an earlier run's
-	// leftovers go too, and soft-delete the Key Vault secret.
-	cleanUp := func(ctx context.Context) int {
-		tg := liveGraph.Tenant(conn)
-		graph.mu.Lock()
-		created := maps.Clone(graph.created)
-		graph.mu.Unlock()
-		a, err := tg.Application(ctx, app.ObjectId)
-		if err != nil {
-			t.Errorf("cleanup: couldn't read %s: %v", liveRotationApp, err)
-			return 0
-		}
-		removed := 0
-		for _, s := range a.ClientSecrets {
-			_, ours := created[s.KeyID]
-			if !ours && (s.DisplayName == nil || !strings.HasPrefix(*s.DisplayName, "Lookout: lookout-e2e-")) {
-				continue
-			}
-			err := tg.RemovePassword(ctx, app.ObjectId, s.KeyID)
-			if err != nil && strings.Contains(err.Error(), "No password credential found") {
-				// Removed already; Graph's read lagged behind.
-				continue
-			}
-			if err != nil {
-				t.Errorf("cleanup: couldn't remove client secret %s from %s: %v", s.KeyID, liveRotationApp, err)
-				continue
-			}
-			removed++
-		}
-		return removed
-	}
-	if n := cleanUp(t.Context()); n > 0 {
-		t.Logf("removed %d client secrets an earlier run left on %s", n, liveRotationApp)
-	}
+	// Clean up whatever happens: every client secret this test created, and
+	// its Key Vault secret, which it soft-deletes.
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
-		n := cleanUp(ctx)
+		graph.cleanUp(ctx, t, liveGraph.Tenant(conn), app.ObjectId, name)
 		if err := vault.delete(ctx, name); err != nil {
 			t.Errorf("cleanup: couldn't delete the Key Vault secret %s: %v", name, err)
+			return
 		}
-		t.Logf("cleanup: removed %d client secrets from %s, deleted the Key Vault secret %s (soft-delete)", n, liveRotationApp, name)
+		t.Logf("cleanup: deleted the Key Vault secret %s (soft-delete)", name)
 	})
 	team := h.createTeam(avery, "live", "Platform")
 	wantStatus(t, h.call(avery, http.MethodPost, "/api/v1/orgs/live/app-registrations/"+app.Id.String()+"/claim",
