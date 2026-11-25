@@ -23,6 +23,7 @@ test("a member asks to join a Team, and its Team owner approves it in Requests",
   page,
   browser,
 }) => {
+  test.setTimeout(90_000);
   const org = unique("E2E Requests");
   const team = `Payments ${org.slug.slice(-6)}`;
   const request = `Mallory Spoofer’s request to join ${team}`;

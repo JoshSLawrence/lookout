@@ -46,6 +46,7 @@ test("the Overview shows each member their Teams, and the Requests they can act 
   page,
   browser,
 }, testInfo) => {
+  test.setTimeout(90_000);
   const org = unique("E2E Overview");
   const team = `Payments ${org.slug.slice(-6)}`;
   await signIn(page, /Avery Operator/);

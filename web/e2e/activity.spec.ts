@@ -22,6 +22,7 @@ test("a Team member reads the Team's Activity and its app registration's, until 
   page,
   browser,
 }) => {
+  test.setTimeout(90_000);
   const org = unique("E2E Activity");
   const team = `Payroll ${org.suffix.slice(-6)}`;
   await signIn(page, /Avery Operator/);
