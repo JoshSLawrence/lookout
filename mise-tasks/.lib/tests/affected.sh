@@ -141,7 +141,21 @@ affected "a web file" "outside"
 change README.md
 affected "a Markdown file" "outside"
 echo '// "../x"' >>"$repo/server/base/base.go"
-affected "code, not only tests, that reads outside its directory" "base middle outside top"
+throwaway_git -C "$repo" commit --quiet --all --message reads
+throwaway_git -C "$repo" update-ref refs/remotes/origin/reads HEAD
+change web/app.ts
+affected "code, not only tests, that reads outside its directory" "base middle outside top" origin/reads
+echo 'var up = join("a", "..")' >>"$repo/server/base/base.go"
+throwaway_git -C "$repo" commit --quiet --all --message joins
+throwaway_git -C "$repo" update-ref refs/remotes/origin/joins HEAD
+change web/app.ts
+affected "code with a path to the directory above" "base middle outside top" origin/joins
+throwaway_git -C "$repo" checkout --quiet -B compares origin/main
+echo 'var up = "a" == ".."' >>"$repo/server/base/base.go"
+throwaway_git -C "$repo" commit --quiet --all --message compares
+throwaway_git -C "$repo" update-ref refs/remotes/origin/main HEAD
+change server/alone/alone.go
+affected "code that only compares with .. is no such path" "alone outside"
 for file in server/go.mod server/go.sum server/Dockerfile openapi.yaml mise.toml unknown compose/init.sh server/alone/x.txt server/alone/x.s; do
   change "$file"
   affected "$file" "all"

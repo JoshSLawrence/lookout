@@ -62,8 +62,9 @@ affected_go_packages() {
 
   # What's read through paths that leave a package's directory, or through
   # other programs, is anyone's guess, so any change could affect those tests.
+  # A ".." on its own counts unless it's only compared with something.
   try status grep -rlE --null --include='*.go' \
-    "[\"\`]\\.\\.([\"\`/]|\$)|os\\.Getwd|runtime\\.Caller\\(|exec\\.Command.*\"(go|git|mise)\"" \
+    "[\"\`]\\.\\./|(^|[^=!])[=(,+{][[:space:]]*[\"\`]\\.\\.[\"\`]|^[[:space:]]*[\"\`]\\.\\.[\"\`]|os\\.Getwd|runtime\\.Caller\\(|exec\\.Command.*\"(go|git|mise)\"" \
     "$root/server" >"$work/outsiders"
   if [[ "$status" -gt 1 ]]; then
     all_affected "grep couldn't search the Go code (see the error above)"
