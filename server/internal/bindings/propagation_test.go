@@ -23,6 +23,7 @@ func TestWaitPolling(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		what string
+		wait time.Duration
 		// stopAt is when polls start saying to stop, and cancelAt when the
 		// context ends. 0 is never.
 		stopAt, cancelAt time.Duration
@@ -31,11 +32,12 @@ func TestWaitPolling(t *testing.T) {
 		err              error
 		polls            int
 	}{
-		{"it's up", 0, 0, wait, false, nil, 120},
-		{"asked in the first second", time.Second, 0, writeNowPoll, true, nil, 1},
-		{"asked halfway", 5*time.Minute + time.Second, 0, 5*time.Minute + writeNowPoll, true, nil, 61},
-		{"asked after the last poll", wait - time.Second, 0, wait, false, nil, 120},
-		{"interrupted", 0, 93 * time.Second, 93 * time.Second, false, context.Canceled, 18},
+		{"it's up", wait, 0, 0, wait, false, nil, 120},
+		{"asked in the first second", wait, time.Second, 0, writeNowPoll, true, nil, 1},
+		{"asked halfway", wait, 5*time.Minute + time.Second, 0, 5*time.Minute + writeNowPoll, true, nil, 61},
+		{"asked after the last poll", wait, wait - time.Second, 0, wait, false, nil, 120},
+		{"interrupted", wait, 0, 93 * time.Second, 93 * time.Second, false, context.Canceled, 18},
+		{"asked in a wait of 30 seconds", 30 * time.Second, 1500 * time.Millisecond, 0, 2 * time.Second, true, nil, 2},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -45,7 +47,7 @@ func TestWaitPolling(t *testing.T) {
 					time.AfterFunc(tc.cancelAt, cancel)
 				}
 				start, polls := time.Now(), 0
-				stopped, err := waitPolling(ctx, wait, func(context.Context) bool {
+				stopped, err := waitPolling(ctx, tc.wait, func(context.Context) bool {
 					polls++
 					return tc.stopAt > 0 && time.Since(start) >= tc.stopAt
 				})

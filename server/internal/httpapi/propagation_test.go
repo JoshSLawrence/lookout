@@ -782,7 +782,13 @@ func TestBindingChangedDuringTheWait(t *testing.T) {
 		{"moved to a Key Vault connection", func(o *waitingOrg) {
 			o.h.exec(`UPDATE rotation_bindings SET vault_key_vault_connection_id = $1`, o.writer(o.contoso).Id)
 		}, true, false},
-		{"its app registration became a connection's", func(o *waitingOrg) {
+		{"its app registration became the Mail connection's", func(o *waitingOrg) {
+			o.h.exec(`UPDATE mail_connections SET client_id = $1`, o.hr.AppId)
+		}, false, false},
+		{"its app registration became a Key Vault connection's", func(o *waitingOrg) {
+			o.h.exec(`UPDATE key_vault_connections SET client_id = $2 WHERE id = $1`, o.writer(o.contoso).Id, o.hr.AppId)
+		}, false, false},
+		{"its app registration became an Entra connection's", func(o *waitingOrg) {
 			o.h.exec(`UPDATE entra_tenants SET client_id = $2 WHERE tenant_id = $1`, o.contoso, o.hr.AppId)
 		}, false, false},
 		{"claimed by another Team", func(o *waitingOrg) {
