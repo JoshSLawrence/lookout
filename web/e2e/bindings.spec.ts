@@ -395,7 +395,7 @@ test("a binding's page fits a phone and has no accessibility violations, whateve
           .nth(1);
         await expect(current).toContainText("Gone from Entra");
         await expect(current).not.toContainText("Expires");
-        await expect(page.getByRole("main")).not.toContainText("hasn’t synced yet");
+        await expect(page.getByRole("main")).not.toContainText("latest sync");
       }
       for (const theme of themes) {
         await page.emulateMedia({ colorScheme: theme });

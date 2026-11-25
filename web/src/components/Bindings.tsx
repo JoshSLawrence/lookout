@@ -37,6 +37,7 @@ import {
   policyOf,
   recipientsProblem,
   secretName,
+  secretTitle,
   stillWorks,
   vaultUriProblem,
   whyNotRotatable,
@@ -716,9 +717,7 @@ function ClientSecretLine({
 }) {
   return (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      <span className="min-w-0">
-        {gone ? "Gone from Entra" : (s.displayName ?? "A client secret Lookout hasn’t synced yet")}
-      </span>
+      <span className="min-w-0">{gone ? "Gone from Entra" : secretTitle(s)}</span>
       {s.hint && <code className="text-fg-2">{s.hint}…</code>}
       {superseded ? (
         <Pill tone="outline" className="shrink-0">

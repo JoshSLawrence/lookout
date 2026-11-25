@@ -637,15 +637,45 @@ describe("a binding's page, when it needs attention", () => {
     expect(row).toHaveTextContent(
       `Its current client secretKey ID ${currentSecret.keyId}Gone from Entra—`,
     );
-    expect(main).not.toHaveTextContent("hasn’t synced yet");
+    expect(main).not.toHaveTextContent("latest sync");
     expect(row).not.toHaveTextContent(/Expires/);
     expect(row?.querySelector("time")).toBeNull();
     expect(within(row as HTMLElement).queryByText("Current")).toBeNull();
   });
 
-  it("says a client secret that a rotation just created isn't synced yet", async () => {
-    await show({ ...broken, state: "active", brokenAt: null });
-    expect(rows()[0]).toHaveTextContent(/hasn’t synced yet.*CurrentExpires in 90 days/);
+  it("still says so once its app registration is deleted in Entra too", async () => {
+    const main = await show(
+      { ...broken, state: "paused", pausedAt: "2026-11-24T08:15:00Z" },
+      { appRegistration: { ...app, deletedInEntraAt: "2026-11-24T08:14:00Z" } },
+    );
+    expect(within(main).getByText("Paused")).toBeInTheDocument();
+    expect(rows()[0]).toHaveTextContent(
+      `Its current client secretKey ID ${currentSecret.keyId}Gone from Entra—`,
+    );
+    expect(within(rows()[0] as HTMLElement).queryByText("Current")).toBeNull();
+  });
+
+  it("says of a client secret Lookout lacks only that it's not in the latest sync", async () => {
+    // A current one that a rotation just created, and a superseded one that
+    // may have been deleted in Entra: the API says no more of either.
+    const lacking = { clientSecretId: null, displayName: null, hint: null };
+    await show({
+      ...broken,
+      state: "active",
+      brokenAt: null,
+      supersededClientSecrets: [{ ...supersededSecret, ...lacking }],
+    });
+    const [current, superseded] = rows();
+    const title = "A client secret not in Lookout’s latest sync from Entra";
+    expect(current).toHaveTextContent(title);
+    expect(current).toHaveTextContent(/CurrentExpires in 90 days/);
+    expect(superseded).toHaveTextContent(title);
+    expect(superseded).not.toHaveTextContent("Works until");
+  });
+
+  it("doesn't say so of one that only has no name", async () => {
+    await show({ ...healthy, currentClientSecret: { ...currentSecret, displayName: null } });
+    expect(rows()[0]).toHaveTextContent(/^Unnamed client secret/);
   });
 
   it("has one primary action at a time: Write now, while there's one", async () => {

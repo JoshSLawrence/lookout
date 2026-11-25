@@ -21,7 +21,7 @@ import {
   rotationBindingQuery,
   teamKeyVaultsQuery,
 } from "../../api/queries";
-import { currentIsGone, policyOf, stillWorks, whyNotRotatable } from "../../bindings";
+import { currentIsGone, policyOf, secretTitle, stillWorks, whyNotRotatable } from "../../bindings";
 import { ExpiryPill } from "../../components/AppRegistrationParts";
 import { BindingStatePills } from "../../components/BindingState";
 import {
@@ -522,8 +522,7 @@ function SecretName({
     <>
       <div className="flex flex-wrap items-baseline gap-x-2">
         <span className="font-medium [overflow-wrap:anywhere]">
-          {s.displayName ??
-            (gone ? "Its current client secret" : "A client secret Lookout hasn’t synced yet")}
+          {gone ? "Its current client secret" : secretTitle(s)}
         </span>
         {s.hint && <code className="text-fg-3">{s.hint}…</code>}
       </div>
