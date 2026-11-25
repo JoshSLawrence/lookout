@@ -158,6 +158,11 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
     await field.fill(`${vendor}@fabrikam.example`);
     await form.getByRole("button", { name: "Create" }).click();
     await expect(page.getByRole("dialog")).toHaveCount(0);
+    // Its row has the rest of it on its own page.
+    await page
+      .getByRole("table", { name: "Rotation bindings of Contoso HR Portal" })
+      .getByRole("link", { name: "contoso-hr-portal-client-secret" })
+      .click();
     const extra = page.getByRole("list", {
       name: "Extra addresses of contoso-hr-portal-client-secret",
     });
@@ -190,6 +195,10 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
     expect(await axeViolations(page, "main")).toEqual([]);
 
     await page.goto(appUrl);
+    await page
+      .getByRole("table", { name: "Rotation bindings of Contoso HR Portal" })
+      .getByRole("link", { name: "contoso-hr-portal-client-secret" })
+      .click();
     const extra = page.getByRole("list", {
       name: "Extra addresses of contoso-hr-portal-client-secret",
     });
