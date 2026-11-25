@@ -113,12 +113,34 @@ func (h *harness) sweepLive(b *browser, tg azure.TenantGraph, app *api.AppRegist
 		h.t.Fatalf("%s still has some of the client secrets an earlier run left on it: %v", app.DisplayName, left)
 	}
 	h.t.Logf("removed the client secrets an earlier run left on %s: %v", app.DisplayName, left)
-	h.exec(`UPDATE entra_tenants SET delta_link = NULL WHERE tenant_id = $1`, app.EntraTenantId)
-	h.sync(app.EntraTenantId)
-	if app = findApp(h.appRegistrations(b, "live", "name="+app.DisplayName), app.DisplayName); app == nil {
-		h.t.Fatal("the app registration is gone after a sync")
+	return h.syncUntil(b, app, "syncs still found client secrets that were removed", func(keys []uuid.UUID) bool {
+		return !slices.ContainsFunc(keys, func(k uuid.UUID) bool { return slices.Contains(left, k) })
+	})
+}
+
+// syncUntil syncs app's Entra tenant in full until ok takes the key IDs of
+// the client secrets Lookout has for it, and returns it as Lookout then has
+// it. Graph's lists can lag its other reads. After two minutes it fails the
+// test, saying otherwise.
+func (h *harness) syncUntil(b *browser, app *api.AppRegistration, otherwise string, ok func(keys []uuid.UUID) bool) *api.AppRegistration {
+	h.t.Helper()
+	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(5 * time.Second) {
+		h.exec(`UPDATE entra_tenants SET delta_link = NULL WHERE tenant_id = $1`, app.EntraTenantId)
+		h.sync(app.EntraTenantId)
+		var keys []uuid.UUID
+		got := findApp(h.appRegistrations(b, "live", "name="+app.DisplayName), app.DisplayName)
+		if got != nil {
+			for _, s := range got.ClientSecrets {
+				keys = append(keys, s.KeyId)
+			}
+			if ok(keys) {
+				return got
+			}
+		}
+		if time.Now().After(deadline) {
+			h.t.Fatalf("%s: Lookout has the client secrets %v for %s (found: %v)", otherwise, keys, app.DisplayName, got != nil)
+		}
 	}
-	return app
 }
 
 // cleanUp removes every client secret g recorded creating, and any listed

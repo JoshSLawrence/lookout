@@ -92,6 +92,7 @@ func TestLiveCleanupAndBrokenBinding(t *testing.T) {
 	app = h.sweepLive(avery, tg, app, func(name string) bool {
 		return strings.HasPrefix(name, "Lookout: lookout-e2e-test-07-") || name == "Lookout: lookout-e2e-start"
 	})
+	var started uuid.UUID
 	if len(app.ClientSecrets) == 0 {
 		// An earlier run deleted its original client secret: give it one to
 		// start from, which cleaning up knows by its name. Its value is
@@ -104,24 +105,19 @@ func TestLiveCleanupAndBrokenBinding(t *testing.T) {
 		if !waitForEntra(t, tg, app.ObjectId, func(a azure.Application) bool { return len(a.ClientSecrets) > 0 }) {
 			t.Fatal("the client secret to start from never showed up in Entra")
 		}
-		// Graph's next read may not list it yet, though the last one did.
-		for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(5 * time.Second) {
-			h.exec(`UPDATE entra_tenants SET delta_link = NULL WHERE tenant_id = $1`, tenantID)
-			h.sync(tenantID)
-			app = findApp(h.appRegistrations(avery, "live", "name="+liveCleanupApp), liveCleanupApp)
-			if app != nil && slices.ContainsFunc(app.ClientSecrets, func(c api.ClientSecret) bool { return c.KeyId == s.KeyID }) {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("syncs never found the client secret to start from")
-			}
-		}
+		app = h.syncUntil(avery, app, "syncs never found the client secret to start from", func(keys []uuid.UUID) bool {
+			return slices.Contains(keys, s.KeyID)
+		})
+		started = s.KeyID
 		t.Logf("%s had no client secret: added %s to start from", liveCleanupApp, s.KeyID)
 	}
 	team := h.createTeam(avery, "live", "Platform")
 	appPath := "/api/v1/orgs/live/app-registrations/" + app.Id.String()
 	wantStatus(t, h.call(avery, http.MethodPost, appPath+"/claim", api.ClaimAppRegistrationRequest{TeamId: team.Id}), http.StatusOK)
 	original := app.ClientSecrets[0]
+	if started != uuid.Nil {
+		original = app.ClientSecrets[slices.IndexFunc(app.ClientSecrets, func(s api.ClientSecret) bool { return s.KeyId == started })]
+	}
 	has := func(key uuid.UUID) func(azure.Application) bool {
 		return func(a azure.Application) bool {
 			return slices.ContainsFunc(a.ClientSecrets, func(s azure.ClientSecret) bool { return s.KeyID == key })
