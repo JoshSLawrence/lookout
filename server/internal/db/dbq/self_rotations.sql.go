@@ -1175,6 +1175,10 @@ func (q *Queries) ResealPendingClientSecret(ctx context.Context, arg ResealPendi
 }
 
 const resetEntraSelfRotation = `-- name: ResetEntraSelfRotation :exec
+WITH forgotten AS (
+    DELETE FROM connection_previous_client_secrets p USING connection_self_rotations o
+    WHERE o.id = p.self_rotation_id AND o.connection = 'entra' AND o.entra_tenant_id = $1::uuid
+)
 UPDATE connection_self_rotations
 SET generation = generation + 1,
     key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL, expiry_unsure_since = NULL, expiry_unseen_by_outage = false,
@@ -1185,13 +1189,19 @@ WHERE connection = 'entra' AND entra_tenant_id = $1::uuid
 `
 
 // An Organization admin entered a new client secret for the Entra
-// connection: what Lookout knew about the old one no longer holds.
+// connection: what Lookout knew about the old one no longer holds, and the
+// previous one is deleted.
 func (q *Queries) ResetEntraSelfRotation(ctx context.Context, tenantID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, resetEntraSelfRotation, tenantID)
 	return err
 }
 
 const resetKeyVaultSelfRotation = `-- name: ResetKeyVaultSelfRotation :exec
+WITH forgotten AS (
+    DELETE FROM connection_previous_client_secrets p USING connection_self_rotations o
+    WHERE o.id = p.self_rotation_id AND o.connection = 'key_vault' AND o.organization_id = $1
+      AND o.key_vault_connection_id = $2::uuid
+)
 UPDATE connection_self_rotations s
 SET generation = s.generation + 1,
     client_secret_saved_at = (SELECT k.client_secret_set_at FROM key_vault_connections k WHERE k.id = s.key_vault_connection_id),
@@ -1208,14 +1218,18 @@ type ResetKeyVaultSelfRotationParams struct {
 }
 
 // An Organization admin entered a new client secret for the Key Vault
-// connection: what Lookout knew about the old one no longer holds. Call it
-// once it's saved.
+// connection: what Lookout knew about the old one no longer holds, and the
+// previous one is deleted. Call it once it's saved.
 func (q *Queries) ResetKeyVaultSelfRotation(ctx context.Context, arg ResetKeyVaultSelfRotationParams) error {
 	_, err := q.db.Exec(ctx, resetKeyVaultSelfRotation, arg.OrganizationID, arg.KeyVaultConnectionID)
 	return err
 }
 
 const resetMailSelfRotation = `-- name: ResetMailSelfRotation :exec
+WITH forgotten AS (
+    DELETE FROM connection_previous_client_secrets p USING connection_self_rotations o
+    WHERE o.id = p.self_rotation_id AND o.connection = 'mail' AND o.mail_organization_id = $1::uuid
+)
 UPDATE connection_self_rotations
 SET generation = generation + 1,
     key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL, expiry_unsure_since = NULL, expiry_unseen_by_outage = false,
@@ -1227,15 +1241,18 @@ WHERE connection = 'mail' AND mail_organization_id = $1::uuid
 
 // An Organization admin changed the Mail connection's app registration or
 // entered a new client secret: what Lookout knew about the old one no
-// longer holds.
+// longer holds, and the previous one is deleted.
 func (q *Queries) ResetMailSelfRotation(ctx context.Context, organizationID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, resetMailSelfRotation, organizationID)
 	return err
 }
 
 const setSelfRotationEnabled = `-- name: SetSelfRotationEnabled :one
+WITH forgotten AS (
+    DELETE FROM connection_previous_client_secrets p WHERE p.self_rotation_id = $2 AND NOT $1::boolean
+)
 UPDATE connection_self_rotations
-SET enabled = $1, last_checked_at = NULL, updated_at = now()
+SET enabled = $1::boolean, last_checked_at = NULL, updated_at = now()
 WHERE id = $2
 RETURNING id, organization_id, connection, entra_tenant_id, mail_organization_id, enabled, generation, key_id, end_at, expiry_status, expiry_unknown_notified_at, expiry_warned_offset, blocked, pending_key_id, pending_end_at, pending_key_version, pending_ciphertext, lease, started_at, attempt_name, attempt_end, consecutive_failures, failing_since, last_error, last_attempt_at, last_rotated_at, last_checked_at, updated_at, expiry_unsure_since, expiry_unseen_by_outage, key_vault_connection_id, client_secret_saved_at
 `
@@ -1245,7 +1262,8 @@ type SetSelfRotationEnabledParams struct {
 	ID      uuid.UUID
 }
 
-// Turns self-rotation on or off. The worker looks at it again at once.
+// Turns self-rotation on or off. The worker looks at it again at once. Turning
+// it off deletes the previous client secret.
 func (q *Queries) SetSelfRotationEnabled(ctx context.Context, arg SetSelfRotationEnabledParams) (ConnectionSelfRotation, error) {
 	row := q.db.QueryRow(ctx, setSelfRotationEnabled, arg.Enabled, arg.ID)
 	var i ConnectionSelfRotation

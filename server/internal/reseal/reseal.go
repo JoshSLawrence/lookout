@@ -20,8 +20,8 @@ import (
 
 // Secrets reseals every sealed value under the current master key: the
 // client secrets of Entra connections, Mail connections and Key Vault
-// connections, and the pending client secrets of self-rotations. A value that changed meanwhile is left
-// for the next run. A test seeds every sealed column it finds in the schema
+// connections, and the pending and previous client secrets of self-rotations.
+// A value that changed meanwhile is left for the next run. A test seeds every sealed column it finds in the schema
 // and fails if a migration adds one that Secrets doesn't reseal.
 //
 // First it checks the keyring against the deployment's key check values
@@ -29,7 +29,7 @@ import (
 // With every key verified, a value that doesn't decrypt was tampered with
 // or corrupted: it fails only its own connection, which is logged and
 // marked as unreadable, and the rest are still resealed, so the worker
-// starts.
+// starts. A previous client secret it can't reseal is deleted.
 func Secrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, log *slog.Logger) error {
 	if err := keycheck.Verify(ctx, pool, keys, log); err != nil {
 		return err
@@ -39,6 +39,7 @@ func Secrets(ctx context.Context, pool *pgxpool.Pool, keys *secretbox.Keyring, l
 		mailconn.ResealSecrets,
 		kvconn.ResealSecrets,
 		selfrotation.ResealPendingSecrets,
+		selfrotation.ResealPreviousSecrets,
 	} {
 		if _, err := reseal(ctx, pool, keys, log); err != nil {
 			return err

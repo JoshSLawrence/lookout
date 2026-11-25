@@ -275,7 +275,7 @@ func describe(err error, keys *secretbox.Keyring, keyVersion int32) string {
 // it records, which later syncs compare with s.Now, come from s.Now too, so
 // the schedule follows one clock.
 func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kind Kind, start time.Time) (SyncResult, error) {
-	creds, err := credentials(s.keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+	creds, err := OpenCredentials(s.q, s.keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 	if err != nil {
 		return SyncResult{}, err
 	}

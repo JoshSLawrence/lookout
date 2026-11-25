@@ -67,6 +67,8 @@ var classifiedColumns = map[string]string{
 	"key_vault_connections.client_secret_unreadable_reason": notSecret + "why it doesn't decrypt, and what to do; never the value",
 	"connection_self_rotations.pending_ciphertext":          sealed + "a self-rotation's new client secret until it's verified, with its connection's AAD",
 	"connection_self_rotations.pending_key_version":         keyVersion + "of pending_ciphertext",
+	"connection_previous_client_secrets.ciphertext":         sealed + "the client secret a connection had before its last self-rotation, for an hour, with its connection's AAD (ADR-0014)",
+	"connection_previous_client_secrets.key_version":        keyVersion + "of ciphertext",
 	"master_key_checks.check_value":                         notSecret + "a fixed check value sealed under each master key version, AAD keycheck:<version> (ADR-0011)",
 	"entra_tenants.client_secret_set_at":                    notSecret + "when the client secret was entered",
 	"entra_tenants.client_secret_unreadable_at":             notSecret + "when the client secret stopped decrypting",

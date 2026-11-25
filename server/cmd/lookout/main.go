@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -71,7 +72,14 @@ Configuration comes from LOOKOUT_* environment variables; see .env.example.
 const shutdownTimeout = 20 * time.Second
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
+	os.Exit(start(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
+}
+
+// start is run, with the standard logger's output on stderr, as package net/http
+// uses it, without what it quotes.
+func start(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	log.SetOutput(logging.StdLog(stderr))
+	return run(args, getenv, stdout, stderr)
 }
 
 func run(args []string, getenv func(string) string, stdout, stderr io.Writer) int {
@@ -142,7 +150,7 @@ func runMigrate(ctx context.Context, cfg config.Config, log *slog.Logger) error 
 
 func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	reg := ops.NewRegistry("api")
-	set, err := providers.New(cfg, reg)
+	set, err := providers.New(cfg, reg, log)
 	if err != nil {
 		return err
 	}
@@ -256,7 +264,7 @@ func newRotator(cfg config.Config, pool *pgxpool.Pool, set providers.Set, record
 
 func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	reg := ops.NewRegistry("worker")
-	set, err := providers.New(cfg, reg)
+	set, err := providers.New(cfg, reg, log)
 	if err != nil {
 		return err
 	}

@@ -4,8 +4,6 @@ import (
 	"context"
 	"sync"
 	"time"
-
-	"golang.org/x/oauth2"
 )
 
 // renewRefusedAfter is how old a token must be for a refusal to get a new
@@ -48,12 +46,14 @@ type tokenCache struct {
 
 // tokenFetcher asks Entra for a new token for a tokenCache's connection and
 // scope. It fails with a *ConnectionError.
-type tokenFetcher func(ctx context.Context) (*oauth2.Token, error)
+type tokenFetcher func(ctx context.Context) (*IssuedToken, error)
 
 // cachedToken is a token tokenCache got.
 type cachedToken struct {
 	accessToken string
-	// expiry is when it expires. If it's zero, Entra didn't say, and the
+	// expiry is when it expires, or, for one got with the connection's previous
+	// client secret, when it stops being used (IssuedToken.UseBefore), and the
+	// margin more. If it's zero, Entra didn't say, and the
 	// token isn't used again: Lookout can't tell when to stop.
 	expiry time.Time
 	// fetchedAt is when Entra answered with it, by Lookout's clock.
@@ -142,6 +142,11 @@ func (c *tokenCache) request(ctx context.Context, fetch tokenFetcher) (*cachedTo
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	got := &cachedToken{accessToken: tok.AccessToken, expiry: tok.Expiry.Round(0), fetchedAt: c.now(), request: n}
+	// The margin is for the token's own expiry: it works for a while after
+	// UseBefore.
+	if before := tok.UseBefore.Add(c.margin); !tok.UseBefore.IsZero() && before.Before(got.expiry) {
+		got.expiry = before
+	}
 	if c.cached == nil || c.cached.request < n {
 		c.cached = got
 	}

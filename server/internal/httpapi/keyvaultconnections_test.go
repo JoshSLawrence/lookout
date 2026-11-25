@@ -200,10 +200,10 @@ func TestKeyVaultConnections(t *testing.T) {
 	if err := h.pool.QueryRow(t.Context(), `SELECT client_secret_key_version, client_secret_ciphertext FROM key_vault_connections WHERE id = $1`, c.Id).Scan(&version, &ciphertext); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := kvconn.OpenCredentials(h.keys, c.Id, tenant, client, version, ciphertext); err != nil || got.ClientSecret.Reveal() != vaultWriterSecret {
+	if got, err := kvconn.OpenCredentials(dbqOf(h), h.keys, c.Id, tenant, client, version, ciphertext); err != nil || got.ClientSecret.Reveal() != vaultWriterSecret {
 		t.Errorf("it opens as its own: %v", err)
 	}
-	if _, err := kvconn.OpenCredentials(h.keys, uuid.New(), tenant, client, version, ciphertext); err == nil {
+	if _, err := kvconn.OpenCredentials(dbqOf(h), h.keys, uuid.New(), tenant, client, version, ciphertext); err == nil {
 		t.Error("it opens as another's")
 	}
 
@@ -1654,7 +1654,7 @@ func TestKeyVaultConnectionLocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	self.VerifyFor, self.VerifyEvery, self.VerifySpacing, self.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, time.Millisecond, h.selfRotator.RemoveWait
+	self.VerifyFor, self.VerifyEvery, self.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.RemoveWait
 	run("the self-rotation", func(int) error {
 		if _, err := selfrotation.Due(ctx, dbq.New(working)); err != nil {
 			return err

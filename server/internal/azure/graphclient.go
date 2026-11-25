@@ -2,15 +2,14 @@ package azure
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,10 +17,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/clientcredentials"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
 )
 
 // The Microsoft Graph application, whose service principal holds the app
@@ -43,8 +41,10 @@ type GraphOptions struct {
 	// HTTPClient makes every request. Default: one with a 60-second
 	// timeout.
 	HTTPClient *http.Client
-	// Metrics, if set, counts throttling.
+	// Metrics, if set, counts throttling, and tokens got with a connection's
+	// previous client secret, which Log, if set, records too.
 	Metrics *Metrics
+	Log     *slog.Logger
 	// MaxRetries is how often a throttled or unavailable request is
 	// retried. Default 5.
 	MaxRetries int
@@ -83,6 +83,9 @@ func NewGraphClient(opts GraphOptions) *GraphClient {
 	if opts.HTTPClient == nil {
 		opts.HTTPClient = &http.Client{Timeout: time.Minute}
 	}
+	// Graph never redirects these calls, and Go sends the token on to another
+	// port, scheme or subdomain of the host that does.
+	opts.HTTPClient = RefuseRedirects(opts.HTTPClient)
 	if opts.MaxRetries == 0 {
 		opts.MaxRetries = 5
 	}
@@ -106,7 +109,7 @@ func NewGraphClient(opts GraphOptions) *GraphClient {
 // keeps its token (tokenCache) until it expires, Graph refuses it or CheckToken
 // replaces it. The client secret is in the client it returns, never the cache.
 func (g *GraphClient) Tenant(c Credentials) TenantGraph {
-	key := sha256.Sum256([]byte(c.TenantID.String() + "\x00" + c.ClientID.String() + "\x00" + c.ClientSecret.Reveal()))
+	key := c.cacheKey("")
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if conn, ok := g.tenants[key]; ok {
@@ -143,29 +146,22 @@ type graphTenant struct {
 	*graphConnection
 }
 
-// newToken gets a new Graph token from Entra, within ctx.
-func (t *graphTenant) newToken(ctx context.Context) (*oauth2.Token, error) {
-	cc := clientcredentials.Config{
-		ClientID:     t.creds.ClientID.String(),
-		ClientSecret: t.creds.ClientSecret.Reveal(),
-		TokenURL:     t.g.opts.AuthorityURL + "/" + url.PathEscape(t.creds.TenantID.String()) + "/oauth2/v2.0/token",
-		Scopes:       []string{t.g.graph.Scheme + "://" + t.g.graph.Host + "/.default"},
-		AuthStyle:    oauth2.AuthStyleInParams,
-	}
-	tok, err := cc.Token(context.WithValue(ctx, oauth2.HTTPClient, t.g.opts.HTTPClient))
-	return tok, tokenError(err)
+// token is the connection's token request for Microsoft Graph.
+func (t *graphTenant) token() TokenRequest {
+	r := t.creds.tokenRequest()
+	r.Authority, r.Scope = t.g.opts.AuthorityURL, t.g.graph.Scheme+"://"+t.g.graph.Host+"/.default"
+	r.Client, r.Now, r.Metrics, r.Log = t.g.opts.HTTPClient, t.g.opts.Now, t.g.opts.Metrics, t.g.opts.Log
+	return r
 }
-
-// aadsts finds the AADSTS error code in an Entra error description.
-var aadsts = regexp.MustCompile(`AADSTS(\d+)`)
 
 // CheckToken implements TenantGraph. It always asks Entra for a new token,
 // within ctx: it never uses the cached one, nor one another call is already
 // asking for. The token it gets replaces the cached one, so the calls after it
 // have the permissions granted now, and what Test connection then reports is
-// what they can do. A failure leaves the cached one as it is.
+// what they can do. A failure leaves the cached one as it is. It asks with the
+// connection's client secret only, never the previous one.
 func (t *graphTenant) CheckToken(ctx context.Context) error {
-	_, err := t.tokens.request(ctx, t.newToken)
+	_, err := t.tokens.request(ctx, t.token().Check)
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -188,64 +184,54 @@ var retryableTokenCodes = map[string]string{
 	"90090": "GraphRetryableError",
 }
 
-// tokenError turns a failed token request into a *ConnectionError.
-func tokenError(err error) error {
-	if err == nil {
+// tokenError turns a failed token request into a *ConnectionError that holds
+// nothing of the answer but codes Lookout knows, and the cause of one that never
+// came (package tokenerr).
+func tokenError(err error) *ConnectionError {
+	var ce *ConnectionError
+	switch {
+	case err == nil:
 		return nil
+	case errors.As(err, &ce):
+		// The fakes'.
+	default:
+		ce = classifyTokenError(err)
 	}
-	ce := classifyTokenError(err)
 	ce.TokenRequest = true
 	return ce
 }
 
 func classifyTokenError(err error) *ConnectionError {
-	var re *oauth2.RetrieveError
-	if errors.As(err, &re) {
-		code := ""
-		if m := aadsts.FindStringSubmatch(re.ErrorDescription); m != nil {
-			code = m[1]
-		}
-		// Entra's description names the tenant and client; keep only the
-		// code and the first line.
-		detail := fmt.Errorf("token request: %s AADSTS%s", re.ErrorCode, code)
-		status := 0
-		if re.Response != nil {
-			status = re.Response.StatusCode
-		}
-		if _, ok := retryableTokenCodes[code]; ok || re.ErrorCode == "temporarily_unavailable" {
-			// Entra says to try again later, often with a 400.
-			return &ConnectionError{Problem: ProblemFailed, Err: detail, Status: status, Retryable: true}
-		}
-		switch code {
-		case "7000215":
-			return &ConnectionError{Problem: ProblemInvalidSecret, Err: detail, Status: status}
-		case "7000222":
-			return &ConnectionError{Problem: ProblemSecretExpired, Err: detail, Status: status}
-		case "90002", "900023", "90072":
-			return &ConnectionError{Problem: ProblemTenantNotFound, Err: detail, Status: status}
-		case "700016":
-			return &ConnectionError{Problem: ProblemAppNotFound, Err: detail, Status: status}
-		case "65001", "500011", "7000112":
-			return &ConnectionError{Problem: ProblemConsentMissing, Err: detail, Status: status}
-		}
-		if status >= 500 {
-			return &ConnectionError{Problem: ProblemUnreachable, Err: detail, Status: status}
-		}
-		// A refusal Lookout doesn't know, such as Conditional Access
-		// blocking the connection: Status tells whether it may pass.
-		return &ConnectionError{Problem: ProblemFailed, Err: detail, Status: status}
+	err = tokenerr.Sanitize(err)
+	var refusal *tokenerr.Refusal
+	if !errors.As(err, &refusal) {
+		return &ConnectionError{Problem: ProblemUnreachable, Err: err}
 	}
-	return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("token request: %w", unwrapURLError(err))}
-}
-
-// unwrapURLError drops the URL from a *url.Error, which for token requests
-// names the tenant.
-func unwrapURLError(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		return ue.Err
+	ce := &ConnectionError{Problem: ProblemFailed, Err: refusal, Status: refusal.Status}
+	if _, ok := retryableTokenCodes[refusal.AADSTS]; ok || refusal.OAuth == "temporarily_unavailable" {
+		// Entra says to try again later, often with a 400.
+		ce.Retryable = true
+		return ce
 	}
-	return err
+	switch refusal.AADSTS {
+	case "7000215":
+		ce.Problem = ProblemInvalidSecret
+	case "7000222":
+		ce.Problem = ProblemSecretExpired
+	case "90002", "900023", "90072":
+		ce.Problem = ProblemTenantNotFound
+	case "700016":
+		ce.Problem = ProblemAppNotFound
+	case "65001", "500011", "7000112":
+		ce.Problem = ProblemConsentMissing
+	default:
+		// A refusal Lookout doesn't know, such as Conditional Access blocking
+		// the connection: Status tells whether it may pass.
+		if refusal.Status >= 500 {
+			ce.Problem = ProblemUnreachable
+		}
+	}
+	return ce
 }
 
 // GraphError is an error response from Microsoft Graph.
@@ -256,7 +242,11 @@ type GraphError struct {
 }
 
 func (e *GraphError) Error() string {
-	return fmt.Sprintf("Microsoft Graph answered %d %s: %s", e.Status, e.Code, e.Message)
+	out := fmt.Sprintf("Microsoft Graph answered %d %s", e.Status, e.Code)
+	if e.Message != "" {
+		out += ": " + e.Message
+	}
+	return out
 }
 
 // get fetches a Graph URL into out, retrying when Graph throttles or is
@@ -276,7 +266,7 @@ func (t *graphTenant) get(ctx context.Context, rawURL string, out any) error {
 
 	renewed := false
 	for attempt := 0; ; {
-		tok, err := t.tokens.get(ctx, t.newToken)
+		tok, err := t.tokens.get(ctx, t.token().Token)
 		if err != nil {
 			return err
 		}
@@ -291,12 +281,12 @@ func (t *graphTenant) get(ctx context.Context, rawURL string, out any) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("GET %s: %w", u.Path, unwrapURLError(err))}
+			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("GET %s: %w", u.Path, tokenerr.Cause(err))}
 		}
 		body, readErr := io.ReadAll(io.LimitReader(res.Body, 64<<20))
 		_ = res.Body.Close()
 		if readErr != nil {
-			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("GET %s: read response: %w", u.Path, readErr)}
+			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("GET %s: read response: %w", u.Path, tokenerr.Cause(readErr))}
 		}
 
 		if refused(res.StatusCode) && !renewed && t.tokens.refuse(tok) {
@@ -343,7 +333,9 @@ func didntAct(status int, body []byte) bool {
 // retried only when Graph says it didn't act (didntAct), or refused it for
 // want of permission (refused), so it didn't act either: once, with a new
 // token, if the refused one is old (tokenCache.refuse). Any other failure is
-// returned, and the caller decides.
+// returned, and the caller decides. With out set, the answer may hold a client
+// secret, so nothing of it but an error's status and code is in a failure, nor
+// left to reach the standard logger (SecretClient).
 func (t *graphTenant) post(ctx context.Context, path string, body, out any) error {
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -351,7 +343,7 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 	}
 	renewed := false
 	for attempt := 0; ; {
-		tok, err := t.tokens.get(ctx, t.newToken)
+		tok, err := t.tokens.get(ctx, t.token().Token)
 		if err != nil {
 			return err
 		}
@@ -362,12 +354,13 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 		req.Header.Set("Authorization", "Bearer "+tok.accessToken)
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("Content-Type", "application/json")
+		req.Close = out != nil
 		res, err := t.g.opts.HTTPClient.Do(req)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("POST %s: %w", path, unwrapURLError(err))}
+			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("POST %s: %w", path, tokenerr.Cause(err))}
 		}
 		resBody, readErr := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		_ = res.Body.Close()
@@ -387,10 +380,15 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 			continue
 		}
 		if res.StatusCode >= 300 {
-			return graphError(res.StatusCode, resBody)
+			err := graphError(res.StatusCode, resBody)
+			var ge *GraphError
+			if out != nil && errors.As(err, &ge) {
+				ge.Code, ge.Message = tokenerr.SafeCode(ge.Code), ""
+			}
+			return err
 		}
 		if readErr != nil {
-			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("POST %s: read response: %w", path, readErr)}
+			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("POST %s: read response: %w", path, tokenerr.Cause(readErr))}
 		}
 		if out == nil {
 			return nil
@@ -398,7 +396,7 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 		err = json.Unmarshal(resBody, out)
 		clear(resBody)
 		if err != nil {
-			return fmt.Errorf("POST %s: decode response: %w", path, err)
+			return fmt.Errorf("POST %s: decode response: %T", path, err)
 		}
 		return nil
 	}

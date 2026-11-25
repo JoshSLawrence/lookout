@@ -642,7 +642,7 @@ func TestAbandonedTokenRequestIsNeverShared(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var release []chan struct{}
 		tokens := &tokenCache{now: time.Now}
-		fetch := func(context.Context) (*oauth2.Token, error) {
+		fetch := func(context.Context) (*IssuedToken, error) {
 			// It ignores its context, as one already answered does.
 			n := len(release)
 			release = append(release, make(chan struct{}))
@@ -689,9 +689,9 @@ func TestAbandonedTokenRequestIsNeverShared(t *testing.T) {
 func TestTokenWithoutAnExpiryIsNotReused(t *testing.T) {
 	asked := 0
 	tokens := &tokenCache{now: time.Now}
-	fetch := func(context.Context) (*oauth2.Token, error) {
+	fetch := func(context.Context) (*IssuedToken, error) {
 		asked++
-		return &oauth2.Token{AccessToken: "token"}, nil
+		return &IssuedToken{Token: &oauth2.Token{AccessToken: "token"}}, nil
 	}
 	for range 2 {
 		if tok, err := tokens.get(t.Context(), fetch); err != nil || tok.accessToken != "token" {
@@ -710,11 +710,11 @@ func TestTokenRequestOutlivesOneCaller(t *testing.T) {
 		release := make(chan struct{})
 		asked := 0
 		tokens := &tokenCache{now: time.Now}
-		fetch := func(ctx context.Context) (*oauth2.Token, error) {
+		fetch := func(ctx context.Context) (*IssuedToken, error) {
 			asked++
 			select {
 			case <-release:
-				return &oauth2.Token{AccessToken: "token"}, nil
+				return &IssuedToken{Token: &oauth2.Token{AccessToken: "token"}}, nil
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
@@ -751,7 +751,7 @@ func TestConcurrentRefusalsShareOneFailure(t *testing.T) {
 		release := make(chan struct{})
 		asked := 0
 		tokens := &tokenCache{now: time.Now}
-		fetch := func(context.Context) (*oauth2.Token, error) {
+		fetch := func(context.Context) (*IssuedToken, error) {
 			asked++
 			<-release
 			return nil, &ConnectionError{Problem: ProblemUnreachable}

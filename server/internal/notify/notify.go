@@ -390,6 +390,9 @@ func (s *Service) SendTestEmail(ctx context.Context, m tenancy.Membership, sentB
 		// can't be decrypted is recorded as a failed delivery instead.
 		return dbq.GetEventDeliveryRow{}, err
 	}
+	// It tests the client secret the Mail connection has now, not the previous
+	// one that other emails may go out with for a while.
+	conn.CurrentSecretOnly = true
 	creds := &credentials{conn: conn, err: err, timeout: s.TestEmailTimeout}
 
 	var ev dbq.NotificationEvent

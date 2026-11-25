@@ -328,7 +328,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		return r.fail(ctx, log, row, lease, "Lookout no longer allows this vault URI: "+err.Error()+
 			" Check "+"LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES"+", or edit the binding to use another vault.", err)
 	}
-	creds, err := entra.OpenCredentials(r.keys, row.EntraTenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+	creds, err := entra.OpenCredentials(r.q, r.keys, row.EntraTenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 	if err != nil {
 		return r.fail(ctx, log, row, lease, r.describeMasterKey(), err)
 	}

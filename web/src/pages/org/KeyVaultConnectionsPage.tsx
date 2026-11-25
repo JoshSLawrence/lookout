@@ -136,6 +136,8 @@ function ConnectionCard({
     mutationFn: () => testKeyVaultConnection(orgSlug, c.id),
     onSuccess: reload,
   });
+  // Not a failure to fix: calls go on with the previous client secret.
+  const propagating = test.data?.problem === "secret_propagating";
   // A link to it, such as a vault's.
   const card = useRef<HTMLDivElement>(null);
   const { hash } = useLocation();
@@ -228,12 +230,12 @@ function ConnectionCard({
         />
         {test.data && (
           <Callout
-            tone={test.data.ok ? "success" : "danger"}
-            role={test.data.ok ? "status" : "alert"}
+            tone={test.data.ok ? "success" : propagating ? "warning" : "danger"}
+            role={test.data.ok || propagating ? "status" : "alert"}
             className="mt-4"
           >
             <p>
-              {test.data.ok ? "" : "Connection failed. "}
+              {test.data.ok || propagating ? "" : "Connection failed. "}
               {test.data.message}
             </p>
           </Callout>

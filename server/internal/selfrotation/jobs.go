@@ -74,8 +74,9 @@ type ScheduleArgs struct{}
 // Kind implements river.JobArgs.
 func (ScheduleArgs) Kind() string { return "schedule_self_rotations" }
 
-// ScheduleWorker creates the self-rotation of every new connection, and
-// queues a CheckArgs job for each one the worker hasn't looked at for
+// ScheduleWorker deletes the previous client secrets that Lookout may no longer
+// fall back to (ADR-0014), creates the self-rotation of every new connection,
+// and queues a CheckArgs job for each one the worker hasn't looked at for
 // CheckEvery, that an Organization admin just changed, or whose rotation
 // was interrupted.
 type ScheduleWorker struct {
@@ -86,6 +87,25 @@ type ScheduleWorker struct {
 
 // Work implements river.Worker.
 func (w *ScheduleWorker) Work(ctx context.Context, _ *river.Job[ScheduleArgs]) error {
+	// Failing at one doesn't stop the other.
+	forgetErr := ForgetPrevious(ctx, w.Queries, w.Log)
+	return errors.Join(forgetErr, w.queueDue(ctx))
+}
+
+// ForgetPrevious deletes the previous client secrets whose hour is over, as the
+// scheduler does. Nothing depends on it running: they can't be used any more.
+func ForgetPrevious(ctx context.Context, q *dbq.Queries, log *slog.Logger) error {
+	n, err := q.DeleteExpiredPreviousClientSecrets(ctx)
+	if err != nil {
+		return fmt.Errorf("delete connections' previous client secrets: %w", err)
+	}
+	if n > 0 {
+		log.InfoContext(ctx, "deleted connections' previous client secrets, an hour after their self-rotation", "deleted", n)
+	}
+	return nil
+}
+
+func (w *ScheduleWorker) queueDue(ctx context.Context) error {
 	ids, err := Due(ctx, w.Queries)
 	if err != nil || len(ids) == 0 {
 		return err

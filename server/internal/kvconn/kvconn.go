@@ -7,8 +7,8 @@
 //
 // The client secret is sealed with package secretbox, bound to the connection
 // with the AAD key-vault-connection:<ID>, as soon as it's been checked. Only
-// OpenCredentials opens it, for package vaultcreds, package selfrotation and
-// Test; nothing returns it to the API.
+// OpenCredentials and OpenClientSecret open it, for package vaultcreds, package
+// selfrotation and Test; nothing returns it to the API.
 //
 // A connection's tenant ID and client ID never change. They're what each
 // vault's role is granted to, so with others it's another connection: a
@@ -753,7 +753,7 @@ func (s *Service) Test(ctx context.Context, m tenancy.Membership, id uuid.UUID) 
 	if err := s.allowCheck(ctx, m, &id); err != nil {
 		return TestResult{}, err
 	}
-	creds, err := OpenCredentials(s.keys, row.ID, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+	creds, err := OpenCredentials(s.q, s.keys, row.ID, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 	if errors.Is(err, entra.ErrConnectionUnavailable) {
 		s.log.WarnContext(ctx, "Test connection: can't decrypt the Key Vault connection's client secret", "key_vault_connection_id", id,
 			"key_version", row.ClientSecretKeyVersion, "error", err)

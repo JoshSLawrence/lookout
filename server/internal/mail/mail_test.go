@@ -747,11 +747,11 @@ func TestFakeCanBeMadeToFail(t *testing.T) {
 }
 
 func TestNewSelectsByMode(t *testing.T) {
-	m, err := lmail.New(config.Config{Azure: config.AzureFake, FakeMailSMTPAddr: "mailpit:1025"})
+	m, err := lmail.New(config.Config{Azure: config.AzureFake, FakeMailSMTPAddr: "mailpit:1025"}, nil, nil)
 	if f, ok := m.(*lmail.Fake); err != nil || !ok || f.SMTPAddr != "mailpit:1025" {
 		t.Errorf("fake mode: %T %v", m, err)
 	}
-	m, err = lmail.New(config.Config{Azure: config.AzureReal})
+	m, err = lmail.New(config.Config{Azure: config.AzureReal}, nil, nil)
 	if _, ok := m.(*lmail.Graph); err != nil || !ok {
 		t.Errorf("real mode: %T %v", m, err)
 	}

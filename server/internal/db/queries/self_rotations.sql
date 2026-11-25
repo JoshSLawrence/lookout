@@ -133,15 +133,24 @@ WHERE self_rotation_id = @self_rotation_id
 ORDER BY end_at NULLS LAST, key_id;
 
 -- name: SetSelfRotationEnabled :one
--- Turns self-rotation on or off. The worker looks at it again at once.
+-- Turns self-rotation on or off. The worker looks at it again at once. Turning
+-- it off deletes the previous client secret.
+WITH forgotten AS (
+    DELETE FROM connection_previous_client_secrets p WHERE p.self_rotation_id = @id AND NOT @enabled::boolean
+)
 UPDATE connection_self_rotations
-SET enabled = @enabled, last_checked_at = NULL, updated_at = now()
+SET enabled = @enabled::boolean, last_checked_at = NULL, updated_at = now()
 WHERE id = @id
 RETURNING *;
 
 -- name: ResetEntraSelfRotation :exec
 -- An Organization admin entered a new client secret for the Entra
--- connection: what Lookout knew about the old one no longer holds.
+-- connection: what Lookout knew about the old one no longer holds, and the
+-- previous one is deleted.
+WITH forgotten AS (
+    DELETE FROM connection_previous_client_secrets p USING connection_self_rotations o
+    WHERE o.id = p.self_rotation_id AND o.connection = 'entra' AND o.entra_tenant_id = @tenant_id::uuid
+)
 UPDATE connection_self_rotations
 SET generation = generation + 1,
     key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL, expiry_unsure_since = NULL, expiry_unseen_by_outage = false,
@@ -153,7 +162,11 @@ WHERE connection = 'entra' AND entra_tenant_id = @tenant_id::uuid;
 -- name: ResetMailSelfRotation :exec
 -- An Organization admin changed the Mail connection's app registration or
 -- entered a new client secret: what Lookout knew about the old one no
--- longer holds.
+-- longer holds, and the previous one is deleted.
+WITH forgotten AS (
+    DELETE FROM connection_previous_client_secrets p USING connection_self_rotations o
+    WHERE o.id = p.self_rotation_id AND o.connection = 'mail' AND o.mail_organization_id = @organization_id::uuid
+)
 UPDATE connection_self_rotations
 SET generation = generation + 1,
     key_id = NULL, end_at = NULL, expiry_status = 'unchecked', expiry_unknown_notified_at = NULL, expiry_unsure_since = NULL, expiry_unseen_by_outage = false,
@@ -164,8 +177,13 @@ WHERE connection = 'mail' AND mail_organization_id = @organization_id::uuid;
 
 -- name: ResetKeyVaultSelfRotation :exec
 -- An Organization admin entered a new client secret for the Key Vault
--- connection: what Lookout knew about the old one no longer holds. Call it
--- once it's saved.
+-- connection: what Lookout knew about the old one no longer holds, and the
+-- previous one is deleted. Call it once it's saved.
+WITH forgotten AS (
+    DELETE FROM connection_previous_client_secrets p USING connection_self_rotations o
+    WHERE o.id = p.self_rotation_id AND o.connection = 'key_vault' AND o.organization_id = @organization_id
+      AND o.key_vault_connection_id = @key_vault_connection_id::uuid
+)
 UPDATE connection_self_rotations s
 SET generation = s.generation + 1,
     client_secret_saved_at = (SELECT k.client_secret_set_at FROM key_vault_connections k WHERE k.id = s.key_vault_connection_id),

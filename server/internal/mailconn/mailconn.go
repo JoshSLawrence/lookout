@@ -26,6 +26,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/prevsecret"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -279,7 +280,10 @@ func (s *Service) Credentials(ctx context.Context, orgID uuid.UUID) (mail.Connec
 		TenantID:     row.TenantID.String(),
 		ClientID:     row.ClientID.String(),
 		ClientSecret: logging.Secret(secret),
-		Sender:       row.SenderMailbox,
+		Fallback: prevsecret.ForMail(s.q, orgID, func(version int32, ciphertext []byte) (logging.Secret, error) {
+			return OpenClientSecret(s.keys, orgID, version, ciphertext)
+		}),
+		Sender: row.SenderMailbox,
 	}, nil
 }
 
@@ -297,8 +301,9 @@ func SealClientSecret(keys *secretbox.Keyring, orgID uuid.UUID, secret logging.S
 	return int32(v.KeyVersion), v.Ciphertext, nil
 }
 
-// OpenClientSecret opens the Mail connection's sealed client secret, for
-// package selfrotation. Never return it to a client.
+// OpenClientSecret opens a client secret sealed for the Organization's Mail
+// connection: its current or previous one, or a self-rotation's pending one.
+// Never return it to a client.
 func OpenClientSecret(keys *secretbox.Keyring, orgID uuid.UUID, version int32, ciphertext []byte) (logging.Secret, error) {
 	plain, err := keys.Open(secretbox.Sealed{KeyVersion: int(version), Ciphertext: ciphertext}, aad(orgID))
 	if err != nil {

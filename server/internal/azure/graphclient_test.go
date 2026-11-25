@@ -128,7 +128,12 @@ func TestTokenErrorsBecomeConnectionProblems(t *testing.T) {
 		"7000215": ProblemInvalidSecret,
 		"7000222": ProblemSecretExpired,
 		"90002":   ProblemTenantNotFound,
+		"900023":  ProblemTenantNotFound,
+		"90072":   ProblemTenantNotFound,
 		"700016":  ProblemAppNotFound,
+		"65001":   ProblemConsentMissing,
+		"500011":  ProblemConsentMissing,
+		"7000112": ProblemConsentMissing,
 		"9999999": ProblemFailed,
 	} {
 		t.Run(code, func(t *testing.T) {

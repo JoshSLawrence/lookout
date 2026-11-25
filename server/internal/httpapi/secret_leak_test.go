@@ -600,7 +600,7 @@ func TestSelfRotationFailurePathsNeverLeakValues(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r.VerifyFor, r.VerifyEvery, r.VerifySpacing, r.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.VerifySpacing, h.selfRotator.RemoveWait
+		r.VerifyFor, r.VerifyEvery, r.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.RemoveWait
 		r.Now = func() time.Time { return time.Now().AddDate(0, 0, int(days.Load())) }
 		return r
 	}
@@ -633,7 +633,7 @@ func TestSelfRotationFailurePathsNeverLeakValues(t *testing.T) {
 	wantMessage("lost answer", check("lost answer", true), "found and removed")
 
 	h.graph.RejectNewClientSecrets(contoso, true)
-	wantMessage("token check", check("token check", true), "kept the old one and removed the new one")
+	wantMessage("token check", check("token check", true), "Lookout removed it and keeps the current one, and will try again")
 	h.graph.RejectNewClientSecrets(contoso, false)
 
 	if err := check("success", true); err != nil {
@@ -653,7 +653,7 @@ func TestSelfRotationFailurePathsNeverLeakValues(t *testing.T) {
 	// client secrets, whose removals fail too.
 	h.graph.RejectNewClientSecrets(contoso, true)
 	h.graph.FailNextRemovePasswords(contoso, 20)
-	wantMessage("token check and removal", check("token check and removal", true), "kept the old one")
+	wantMessage("token check and removal", check("token check and removal", true), "Lookout keeps the current one")
 	if !strings.Contains(h.logs.String(), "couldn't remove the client secret a failed self-rotation created") {
 		t.Fatal("removing the new client secret didn't fail: the test didn't reach that path")
 	}
@@ -717,7 +717,7 @@ func TestKeyVaultSelfRotationFailurePathsNeverLeakValues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.VerifyFor, r.VerifyEvery, r.VerifySpacing, r.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.VerifySpacing, h.selfRotator.RemoveWait
+	r.VerifyFor, r.VerifyEvery, r.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.RemoveWait
 	check := func(what, want string) {
 		t.Helper()
 		_, err := r.Check(t.Context(), k.rotation, true)
@@ -727,9 +727,9 @@ func TestKeyVaultSelfRotationFailurePathsNeverLeakValues(t *testing.T) {
 		}
 	}
 	h.keyVault.RejectConnection(k.ClientId, azure.ProblemInvalidSecret)
-	check("token check", "kept the old one and removed the new one")
+	check("token check", "Lookout removed it and keeps the current one, and will try again")
 	h.graph.FailNextRemovePasswords(o.contoso, 20)
-	check("token check and removal", "kept the old one. It couldn't remove")
+	check("token check and removal", "Lookout keeps the current one, and will try again. It couldn't remove")
 	h.graph.FailNextRemovePasswords(o.contoso, 0)
 	h.keyVault.RejectConnection(k.ClientId, "")
 	check("finished later", "")
