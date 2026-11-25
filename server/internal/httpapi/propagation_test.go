@@ -321,6 +321,7 @@ func TestRotationSkipsTheWait(t *testing.T) {
 // counts as no failure, tells nobody, and is snoozed. A request to write
 // without waiting stays, for the rotation that takes its place.
 func TestInterruptedWait(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		what string
 		stop func(o *waitingOrg, cancel context.CancelFunc)
@@ -752,6 +753,7 @@ func TestWriteNowRefusals(t *testing.T) {
 // the rotation's any more, nothing is written, the client secret goes, and
 // it's no failure.
 func TestBindingChangedDuringTheWait(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		what   string
 		change func(o *waitingOrg)
@@ -850,6 +852,7 @@ func TestBindingChangedDuringTheWait(t *testing.T) {
 // rotated itself to, its write access, and a tag something else wrote, which
 // stops the rotation as it always does.
 func TestRotationAfterTheWaitUsesWhatChanged(t *testing.T) {
+	t.Parallel()
 	t.Run("the Entra connection's client secret", func(t *testing.T) {
 		parallel(t)
 		o := newWaitingOrg(t)
@@ -1097,6 +1100,7 @@ func TestRemovalAfterTheWaitUsesTheConnectionAsItIs(t *testing.T) {
 // removes its client secret, and leaves the other's lease, and what it says of
 // its own rotation, alone.
 func TestLeaseTakenOver(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		what string
 		when func(o *waitingOrg, take func())
