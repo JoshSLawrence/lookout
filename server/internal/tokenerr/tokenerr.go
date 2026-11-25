@@ -138,13 +138,24 @@ func Cause(err error) error {
 	case errors.Is(err, io.EOF):
 		cause = io.EOF
 	default:
+		// Package net/http tells a proxy that refused to connect by its status
+		// line's text alone.
+		for code := http.StatusMultipleChoices; code <= http.StatusNetworkAuthenticationRequired; code++ {
+			if text := http.StatusText(code); text != "" && err.Error() == text {
+				return fmt.Errorf("a proxy answered HTTP %d %s", code, text)
+			}
+		}
 		return fmt.Errorf("no usable answer (%T)", err)
 	}
-	text := cause.Error()
+	return &bounded{text: Bound(cause.Error()), err: cause}
+}
+
+// Bound is text, cut to MaxCause bytes.
+func Bound(text string) string {
 	if len(text) > MaxCause {
-		text = strings.ToValidUTF8(text[:MaxCause-len("…")], "") + "…"
+		return strings.ToValidUTF8(text[:MaxCause-len("…")], "") + "…"
 	}
-	return &bounded{text: text, err: cause}
+	return text
 }
 
 // bounded is a cause with a bounded text.

@@ -57,18 +57,24 @@ type entraStub struct {
 	tokenErr  bool
 	// answer, if set, answers token requests instead.
 	answer http.HandlerFunc
+	// discovery and keys, if set, answer those requests instead.
+	discovery, keys http.HandlerFunc
 }
 
 func newEntraStub(t *testing.T) *entraStub {
 	s := &entraStub{t: t, key: newTestKey(t), claims: validClaims()}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /organizations/v2.0/.well-known/openid-configuration", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /organizations/v2.0/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.discoveries++
 		release := s.release
 		s.mu.Unlock()
 		if release != nil {
 			<-release
+		}
+		if s.discovery != nil {
+			s.discovery(w, r)
+			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"issuer":                                entraDiscoveryIssuer,
@@ -78,7 +84,11 @@ func newEntraStub(t *testing.T) *entraStub {
 			"id_token_signing_alg_values_supported": []string{"RS256"},
 		})
 	})
-	mux.HandleFunc("GET /organizations/discovery/v2.0/keys", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("GET /organizations/discovery/v2.0/keys", func(w http.ResponseWriter, r *http.Request) {
+		if s.keys != nil {
+			s.keys(w, r)
+			return
+		}
 		_ = json.NewEncoder(w).Encode(jose.JSONWebKeySet{Keys: []jose.JSONWebKey{
 			{Key: &s.key.PublicKey, KeyID: testKeyID, Use: "sig"},
 		}})
