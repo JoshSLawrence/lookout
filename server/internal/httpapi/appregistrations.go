@@ -142,12 +142,15 @@ func (s *Server) GetAppRegistrationSummary(ctx context.Context, req api.GetAppRe
 		}
 		out.Connections = &api.ConnectionCounts{
 			Total: conns.Total, WithProblems: conns.WithProblems, MailHasProblems: conns.MailHasProblems,
-			KeyVaultWithProblems: conns.KeyVaultWithProblems,
+			KeyVaultWithProblems: conns.KeyVaultWithProblems, VaultsWithProblems: conns.VaultsWithProblems,
 		}
 		if f := conns.First; f != nil {
 			out.Connections.First = &api.ConnectionAttention{
 				Connection: api.ConnectionAttentionConnection(f.Connection), Name: f.Name, TenantId: f.TenantID, KeyVaultConnectionId: f.KeyVaultConnectionID,
-				Problem: api.ConnectionAttentionProblem(f.Problem), At: f.At,
+				RegisteredVaultId: f.RegisteredVaultID, Problem: api.ConnectionAttentionProblem(f.Problem), CheckProblem: f.CheckProblem, At: f.At,
+			}
+			if f.Vaults > 0 {
+				out.Connections.First.VaultCount = &f.Vaults
 			}
 		}
 	}

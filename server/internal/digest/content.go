@@ -14,8 +14,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
 )
 
 // sinceKind is a kind of notification event that "Since the last digest"
@@ -145,7 +147,7 @@ func needsAttention(data notify.DigestData) bool {
 // Entra, under either Orphan handling, in t's Team or Organization (as
 // GetAppRegistrationSummary counts them all); and, in an
 // Organization admin's Organization digest, problems with its Entra
-// connections, Mail connection and Key Vault connections. All of them rank on one scale (each
+// connections, Mail connection, Key Vault connections and Registered vaults. All of them rank on one scale (each
 // row's severity), most severe first, then soonest; it lists up to
 // notify.MaxAttentionItems and counts the rest, linking to where they are.
 func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now time.Time) (notify.DigestAttention, error) {
@@ -224,6 +226,8 @@ func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now
 		out.MoreURL, out.MoreLabel = org+"/entra-tenants", "Open the Entra tenants page"
 	case moreApps == 0 && moreConns["key_vault"] > 0:
 		out.MoreURL, out.MoreLabel = org+keyVaultConnectionsPath, "Open the Key Vault connections"
+	case moreApps == 0 && moreConns["vault"] > 0:
+		out.MoreURL, out.MoreLabel = org+keyVaultsPath, "Open Key Vaults"
 	case moreApps == 0:
 		out.MoreURL, out.MoreLabel = org+"/email", "Open the Mail connection"
 	default:
@@ -237,6 +241,8 @@ func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now
 			out.AlsoURL, out.AlsoLabel = org+"/entra-tenants", "the Entra tenants page, for connection problems"
 		case moreConns["key_vault"] > 0:
 			out.AlsoURL, out.AlsoLabel = org+keyVaultConnectionsPath, "the Key Vault connections, for their problems"
+		case moreConns["vault"] > 0:
+			out.AlsoURL, out.AlsoLabel = org+keyVaultsPath, "Key Vaults, for the vaults’ problems"
 		case moreConns["mail"] > 0:
 			out.AlsoURL, out.AlsoLabel = org+"/email", "the Mail connection, for its problems"
 		}
@@ -271,18 +277,34 @@ func (s *Scheduler) attentionItem(t target, r dbq.ListDigestAttentionRow) notify
 	return it
 }
 
-// keyVaultConnectionsPath is where Organization admins see the Key Vault
-// connections, under the Organization's.
-const keyVaultConnectionsPath = "/key-vaults/connections"
+// keyVaultsPath is where Organization admins see the Registered vaults, and
+// keyVaultConnectionsPath the Key Vault connections, under the Organization's.
+const (
+	keyVaultsPath           = "/key-vaults"
+	keyVaultConnectionsPath = keyVaultsPath + "/connections"
+)
 
-// connectionItem is the line of Needs attention about a connection's
-// problem.
+// checkProblems is what the checks of a Registered vault found, in a word or
+// two, where that tells one cause from another.
+var checkProblems = map[string]string{
+	string(azure.KeyVaultUnreachable):     "unreachable",
+	string(azure.KeyVaultFirewall):        "firewall",
+	string(azure.KeyVaultForbidden):       "lacks permissions",
+	string(azure.KeyVaultWrongTenant):     "wrong Entra tenant",
+	string(azure.KeyVaultConnection):      "no token",
+	string(vaulthealth.ProblemNotAllowed): "vault URI not allowed",
+}
+
+// connectionItem is the line of Needs attention about a connection's, or a
+// Registered vault's, problem.
 func (s *Scheduler) connectionItem(t target, c dbq.ListConnectionAttentionRow) notify.DigestAttentionItem {
 	it := notify.DigestAttentionItem{Name: c.Name, Detail: "Entra connection", At: c.At, AtIs: notify.AttentionSince, Danger: true}
 	page := "/entra-tenants"
 	switch {
 	case c.Connection == "mail":
 		it.Name, it.Detail, page = "Mail connection", "", "/email"
+	case c.RegisteredVaultID != nil:
+		it.Detail, page = "Registered vault", keyVaultsPath+"/"+c.RegisteredVaultID.String()
 	case c.KeyVaultConnectionID != nil:
 		it.Detail, page = "Key Vault connection", keyVaultConnectionsPath+"#"+c.KeyVaultConnectionID.String()
 	}
@@ -302,6 +324,13 @@ func (s *Scheduler) connectionItem(t target, c dbq.ListConnectionAttentionRow) n
 		it.What, it.AtIs = "Client secret expired", notify.AttentionExpired
 	case "client_secret_expiring":
 		it.What, it.AtIs, it.Danger = "Client secret expiring", notify.AttentionExpires, false
+	case "check_failing":
+		it.What = "Checks failing"
+		if c.RegisteredVaultID != nil && c.CheckProblem != nil {
+			if word, ok := checkProblems[*c.CheckProblem]; ok {
+				it.What += " (" + word + ")"
+			}
+		}
 	case "orphaned_client_secret":
 		// As for an app registration's orphaned client secret, naming it,
 		// so several on one connection read apart.

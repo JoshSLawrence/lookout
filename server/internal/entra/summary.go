@@ -116,7 +116,7 @@ func builtinThresholdDays() (int32, error) {
 const StopperSeverity = 1
 
 // ConnectionCounts is what stops an Organization's Entra connections, Mail
-// connection and Key Vault connections now: the problems an Organization admin's Organization
+// connection, Key Vault connections and Registered vaults now: the problems an Organization admin's Organization
 // digest lists (dbq.ListConnectionAttention defines them) with
 // StopperSeverity, as of now. An orphaned client secret on a connection's
 // app registration, which the digest lists as no danger, isn't one, nor is
@@ -124,7 +124,7 @@ const StopperSeverity = 1
 type ConnectionCounts struct {
 	// Total is the connections there are: an Entra connection for each
 	// Entra tenant, the Mail connection if there is one, and the Key Vault
-	// connections.
+	// connections; and the Registered vaults.
 	Total int
 	// WithProblems is how many of them have at least one problem.
 	WithProblems int
@@ -132,17 +132,21 @@ type ConnectionCounts struct {
 	MailHasProblems bool
 	// KeyVaultWithProblems is how many of them are Key Vault connections.
 	KeyVaultWithProblems int
+	// VaultsWithProblems is how many of them are Registered vaults.
+	VaultsWithProblems int
 	// First is the most severe problem, and of those the longest-standing,
 	// as the digest ranks them; nil if there's none.
 	First *ConnectionProblem
 }
 
-// ConnectionProblem is one problem with a connection.
+// ConnectionProblem is one problem with a connection or a Registered vault.
 type ConnectionProblem struct {
-	// Connection is "entra", "mail" or "key_vault".
+	// Connection is "entra", "mail" or "key_vault", or "vault" for a
+	// Registered vault.
 	Connection string
 	// Name is the Entra tenant's display name for an Entra connection, a Key
-	// Vault connection's own, and empty for the Mail connection.
+	// Vault connection's or a Registered vault's own, and empty for the Mail
+	// connection.
 	Name string
 	// TenantID is the Entra tenant's ID for an Entra connection, and nil
 	// for the others.
@@ -150,16 +154,23 @@ type ConnectionProblem struct {
 	// KeyVaultConnectionID is a Key Vault connection's ID, and nil for the
 	// others.
 	KeyVaultConnectionID *uuid.UUID
+	// RegisteredVaultID is a Registered vault's ID, and nil for the others.
+	RegisteredVaultID *uuid.UUID
 	// Problem is ListConnectionAttention's: sync_failed,
-	// write_insufficient, client_secret_unreadable, self_rotation_failing
-	// or client_secret_expired.
+	// write_insufficient, client_secret_unreadable, self_rotation_failing,
+	// client_secret_expired or check_failing.
 	Problem string
+	// CheckProblem is what the check found, for check_failing.
+	CheckProblem *string
+	// Vaults is how many Registered vaults a Key Vault connection whose checks
+	// are failing reaches.
+	Vaults int
 	// At is since when, or when the client secret expired.
 	At time.Time
 }
 
-// Connections is what stops the Organization's connections now, for the
-// Overview. Only its Organization admins may see it; anyone else
+// Connections is what stops the Organization's connections and vaults now, for
+// the Overview. Only its Organization admins may see it; anyone else
 // is tenancy.ErrForbidden.
 func (s *Service) Connections(ctx context.Context, m tenancy.Membership) (ConnectionCounts, error) {
 	if !m.IsAdmin() {
@@ -177,7 +188,7 @@ func (s *Service) Connections(ctx context.Context, m tenancy.Membership) (Connec
 	}
 	out := ConnectionCounts{Total: int(total)}
 	// Each Entra connection is its Entra tenant's, and each Key Vault
-	// connection its own; there's one Mail connection.
+	// connection and Registered vault its own; there's one Mail connection.
 	seen := map[string]bool{}
 	for _, r := range rows {
 		if r.Severity != StopperSeverity {
@@ -189,19 +200,25 @@ func (s *Service) Connections(ctx context.Context, m tenancy.Membership) (Connec
 			key += ":" + r.TenantID.String()
 		case r.KeyVaultConnectionID != nil:
 			key += ":" + r.KeyVaultConnectionID.String()
+		case r.RegisteredVaultID != nil:
+			key += ":" + r.RegisteredVaultID.String()
 		}
 		if !seen[key] {
 			seen[key] = true
 			out.WithProblems++
-			if r.Connection == "key_vault" {
+			switch r.Connection {
+			case "key_vault":
 				out.KeyVaultWithProblems++
+			case "vault":
+				out.VaultsWithProblems++
 			}
 		}
 		out.MailHasProblems = out.MailHasProblems || r.Connection == "mail"
 		// The rows come most severe first, then longest-standing.
 		if out.First == nil {
 			out.First = &ConnectionProblem{
-				Connection: r.Connection, Name: r.Name, TenantID: r.TenantID, KeyVaultConnectionID: r.KeyVaultConnectionID, Problem: r.Problem, At: r.At,
+				Connection: r.Connection, Name: r.Name, TenantID: r.TenantID, KeyVaultConnectionID: r.KeyVaultConnectionID,
+				RegisteredVaultID: r.RegisteredVaultID, Problem: r.Problem, CheckProblem: r.CheckProblem, Vaults: int(r.Vaults), At: r.At,
 			}
 			if r.Connection == "mail" {
 				out.First.Name = ""

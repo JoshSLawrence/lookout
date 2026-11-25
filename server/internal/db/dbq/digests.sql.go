@@ -75,12 +75,14 @@ func (q *Queries) ClaimTeamDigestRun(ctx context.Context, arg ClaimTeamDigestRun
 const countConnections = `-- name: CountConnections :one
 SELECT ((SELECT count(*) FROM entra_tenants t WHERE t.organization_id = $1)
     + (SELECT count(*) FROM mail_connections m WHERE m.organization_id = $1)
-    + (SELECT count(*) FROM key_vault_connections k WHERE k.organization_id = $1))::integer AS total
+    + (SELECT count(*) FROM key_vault_connections k WHERE k.organization_id = $1)
+    + (SELECT count(*) FROM registered_vaults v WHERE v.organization_id = $1))::integer AS total
 `
 
-// How many connections ListConnectionAttention looks at in an
+// How many connections and vaults ListConnectionAttention looks at in an
 // Organization: an Entra connection for each of its Entra tenants, its Mail
-// connection, if it has one, and its Key Vault connections.
+// connection, if it has one, its Key Vault connections, and its Registered
+// vaults.
 func (q *Queries) CountConnections(ctx context.Context, organizationID uuid.UUID) (int32, error) {
 	row := q.db.QueryRow(ctx, countConnections, organizationID)
 	var total int32
@@ -454,31 +456,36 @@ func (q *Queries) GetTeamDigestTarget(ctx context.Context, arg GetTeamDigestTarg
 }
 
 const listConnectionAttention = `-- name: ListConnectionAttention :many
-WITH problems AS (
+WITH expired AS (
+    SELECT r.entra_tenant_id, r.key_vault_connection_id, r.connection
+    FROM connection_self_rotations r
+    WHERE r.organization_id = $1 AND r.end_at < $2::timestamptz
+), problems AS (
     SELECT 'mail'::text AS connection, NULL::uuid AS tenant_id, NULL::uuid AS key_vault_connection_id, ''::text AS name,
-        'client_secret_unreadable'::text AS problem, m.client_secret_unreadable_at::timestamptz AS at, ''::text AS subject
+        'client_secret_unreadable'::text AS problem, m.client_secret_unreadable_at::timestamptz AS at, ''::text AS subject,
+        NULL::uuid AS registered_vault_id, NULL::text AS check_problem, 0::bigint AS vaults
     FROM mail_connections m
     WHERE m.organization_id = $1 AND m.client_secret_unreadable_at IS NOT NULL
     UNION ALL
-    SELECT 'key_vault', NULL, k.id, k.display_name, 'client_secret_unreadable', k.client_secret_unreadable_at, ''
+    SELECT 'key_vault', NULL, k.id, k.display_name, 'client_secret_unreadable', k.client_secret_unreadable_at, '', NULL, NULL, 0
     FROM key_vault_connections k
     WHERE k.organization_id = $1 AND k.client_secret_unreadable_at IS NOT NULL
     UNION ALL
-    SELECT 'entra', t.tenant_id, NULL, t.display_name, 'sync_failed', t.last_sync_error_at, ''
+    SELECT 'entra', t.tenant_id, NULL, t.display_name, 'sync_failed', t.last_sync_error_at, '', NULL, NULL, 0
     FROM entra_tenants t
     WHERE t.organization_id = $1 AND t.last_sync_error_at IS NOT NULL
       AND (t.last_sync_succeeded_at IS NULL OR t.last_sync_error_at > t.last_sync_succeeded_at)
     UNION ALL
-    SELECT 'entra', t.tenant_id, NULL, t.display_name, 'write_insufficient', coalesce(t.write_mode_checked_at, t.created_at), ''
+    SELECT 'entra', t.tenant_id, NULL, t.display_name, 'write_insufficient', coalesce(t.write_mode_checked_at, t.created_at), '', NULL, NULL, 0
     FROM entra_tenants t
     WHERE t.organization_id = $1 AND t.write_mode = 'insufficient'
     UNION ALL
-    SELECT 'entra', t.tenant_id, NULL, t.display_name, 'client_secret_unreadable', t.client_secret_unreadable_at, ''
+    SELECT 'entra', t.tenant_id, NULL, t.display_name, 'client_secret_unreadable', t.client_secret_unreadable_at, '', NULL, NULL, 0
     FROM entra_tenants t
     WHERE t.organization_id = $1 AND t.client_secret_unreadable_at IS NOT NULL
     UNION ALL
     SELECT r.connection, CASE WHEN r.connection = 'entra' THEN r.entra_tenant_id END, r.key_vault_connection_id,
-        coalesce(t.display_name, k.display_name, ''), 'self_rotation_failing', r.failing_since, ''
+        coalesce(t.display_name, k.display_name, ''), 'self_rotation_failing', r.failing_since, '', NULL, NULL, 0
     FROM connection_self_rotations r
     LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id AND t.organization_id = r.organization_id
     LEFT JOIN key_vault_connections k ON k.id = r.key_vault_connection_id AND k.organization_id = r.organization_id
@@ -486,7 +493,7 @@ WITH problems AS (
     UNION ALL
     SELECT r.connection, CASE WHEN r.connection = 'entra' THEN r.entra_tenant_id END, r.key_vault_connection_id,
         coalesce(t.display_name, k.display_name, ''),
-        CASE WHEN r.end_at < $2::timestamptz THEN 'client_secret_expired' ELSE 'client_secret_expiring' END, r.end_at, ''
+        CASE WHEN r.end_at < $2::timestamptz THEN 'client_secret_expired' ELSE 'client_secret_expiring' END, r.end_at, '', NULL, NULL, 0
     FROM connection_self_rotations r
     LEFT JOIN entra_tenants t ON t.tenant_id = r.entra_tenant_id AND t.organization_id = r.organization_id
     LEFT JOIN key_vault_connections k ON k.id = r.key_vault_connection_id AND k.organization_id = r.organization_id
@@ -495,7 +502,7 @@ WITH problems AS (
     SELECT c.connection, CASE WHEN c.connection = 'entra' THEN t.tenant_id END, CASE WHEN c.connection = 'key_vault' THEN k.id END,
         CASE c.connection WHEN 'entra' THEN t.display_name WHEN 'key_vault' THEN k.display_name ELSE '' END,
         'orphaned_client_secret', o.found_at,
-        coalesce(s.display_name, s.key_id::text)
+        coalesce(s.display_name, s.key_id::text), NULL, NULL, 0
     FROM orphaned_client_secrets o
     JOIN client_secret_view s ON s.app_registration_id = o.app_registration_id AND s.key_id = o.key_id
     JOIN app_registration_view a ON a.id = o.app_registration_id
@@ -513,9 +520,30 @@ WITH problems AS (
     ) k ON true
     WHERE o.organization_id = $1 AND a.organization_id = $1
       AND s.orphaned AND a.deleted_in_entra_at IS NULL AND (a.is_entra_connection OR a.is_mail_connection OR a.is_key_vault_connection)
+    UNION ALL
+    SELECT 'key_vault', NULL, k.id, k.display_name, 'check_failing', k.failing_since, '', NULL, k.last_check_problem,
+        (SELECT count(*) FROM registered_vaults v WHERE v.organization_id = k.organization_id AND v.key_vault_connection_id = k.id)
+    FROM key_vault_connections k
+    WHERE k.organization_id = $1 AND k.failing_since IS NOT NULL
+      AND k.client_secret_unreadable_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM expired x WHERE x.key_vault_connection_id = k.id)
+    UNION ALL
+    SELECT 'vault', NULL, NULL, v.name, 'check_failing', v.failing_since, '', v.id, v.last_test_problem, 0
+    FROM registered_vaults v
+    LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
+    LEFT JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
+    WHERE v.organization_id = $1 AND v.failing_since IS NOT NULL AND v.last_test_problem IS NOT NULL
+      AND v.last_tested_client_id = coalesce(k.client_id, t.client_id)
+      AND NOT (v.last_test_problem IN ('connection', 'client_secret_unreadable') AND (
+          k.failing_since IS NOT NULL OR k.client_secret_unreadable_at IS NOT NULL
+          OR EXISTS (SELECT 1 FROM expired x WHERE x.key_vault_connection_id = k.id)
+          OR t.client_secret_unreadable_at IS NOT NULL
+          OR (t.last_sync_error_at IS NOT NULL AND (t.last_sync_succeeded_at IS NULL OR t.last_sync_error_at > t.last_sync_succeeded_at))
+          OR EXISTS (SELECT 1 FROM expired x WHERE x.connection = 'entra' AND x.entra_tenant_id = t.tenant_id)))
 )
 SELECT p.connection::text AS connection, p.tenant_id, p.key_vault_connection_id, p.name::text AS name,
     p.problem::text AS problem, p.at::timestamptz AS at, p.subject::text AS subject,
+    p.registered_vault_id, p.check_problem, p.vaults::integer AS vaults,
     (CASE p.problem WHEN 'orphaned_client_secret' THEN 5 WHEN 'client_secret_expiring' THEN 6 ELSE 1 END)::integer AS severity
 FROM problems p
 ORDER BY severity, p.at, p.connection, p.name
@@ -535,24 +563,36 @@ type ListConnectionAttentionRow struct {
 	Problem              string
 	At                   time.Time
 	Subject              string
+	RegisteredVaultID    *uuid.UUID
+	CheckProblem         *string
+	Vaults               int32
 	Severity             int32
 }
 
-// What's wrong with an Organization's Entra connections, Mail connection
-// and Key Vault connections, for its Organization admins: an Entra tenant whose last sync
-// failed, or whose Entra connection may write too little to rotate
+// What's wrong with an Organization's Entra connections, Mail connection,
+// Key Vault connections and Registered vaults, for its Organization admins: an
+// Entra tenant whose last sync failed, or whose Entra connection may write too little to rotate
 // anything, a connection whose client secret Lookout can't read, whose
 // self-rotation is failing, or whose client secret has expired or expires
 // before a time (until); and, under either Orphan handling, each orphaned
 // client secret still on a connection's app registration in Entra, which
 // attention_orphaned_client_secret_view leaves out with the rest of their
-// client secrets. The admin's Organization digest lists them
+// client secrets; and a Key Vault connection, or a Registered vault, whose
+// health checks are failing (package vaulthealth). One cause is listed once: a
+// connection whose client secret is listed as unreadable or expired has no
+// failing checks besides, and a vault whose checks fail because its connection
+// gets no token isn't listed while that connection is, for a problem that
+// explains it. The admin's Organization digest lists them
 // with until its next one; the Overview's connection callout, with until
 // now, so it shows only what's wrong already. tenant_id is an Entra
 // connection's Entra tenant, and key_vault_connection_id a Key Vault
-// connection, NULL otherwise; name is the Entra tenant's or Key Vault
-// connection's display name, empty for the Mail connection; at is since
-// when, or when it expires; subject
+// connection, NULL otherwise, as both are for a vault, which
+// registered_vault_id is; name is the Entra tenant's or Key Vault
+// connection's display name, or the vault's name, and empty for the Mail
+// connection; at is since
+// when, or when it expires; check_problem is what a failing check found, and
+// vaults how many Registered vaults a Key Vault connection whose checks are
+// failing reaches; subject
 // is an orphaned client secret's display name, or its key ID, and empty
 // for every other problem. severity ranks each on ListDigestAttention's
 // scale (1 Broken, 2 failing, 3 expired, 4 paused, 5 orphaned, 6
@@ -579,6 +619,9 @@ func (q *Queries) ListConnectionAttention(ctx context.Context, arg ListConnectio
 			&i.Problem,
 			&i.At,
 			&i.Subject,
+			&i.RegisteredVaultID,
+			&i.CheckProblem,
+			&i.Vaults,
 			&i.Severity,
 		); err != nil {
 			return nil, err
