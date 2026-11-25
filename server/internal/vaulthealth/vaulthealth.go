@@ -9,7 +9,8 @@
 // A problem that a person has to fix makes what was checked failing at once. One
 // that may pass, such as a lost answer, makes it failing only once it's found
 // again RetryAfterFailure after the first failure, however many checks met it
-// meanwhile. A pass clears everything.
+// meanwhile. A pass clears everything. Entra refusing a client secret that was
+// just saved decides nothing, for JustSavedFor.
 package vaulthealth
 
 import (
@@ -30,6 +31,12 @@ const (
 	// RecheckFailingEvery is how long while failing, so that recovery shows
 	// within the hour.
 	RecheckFailingEvery = time.Hour
+	// JustSavedFor is how long after an Organization admin saves a connection's
+	// client secret Entra's refusing it may pass: it refuses one that was just
+	// created, at random, for up to about 9 minutes. What got no token with it
+	// by then is checked again at the end of that, so one that's wrong is
+	// failing minutes after it was saved.
+	JustSavedFor = 12 * time.Minute
 	// StaleAfter is how long a check that passed says anything: the worker
 	// has missed one by then.
 	StaleAfter = 2 * CheckEvery
@@ -76,8 +83,9 @@ type State struct {
 	// Problem is nil if it passed.
 	Problem *string
 	// FirstFailure is when the first of the checks that have failed in a row
-	// did, but for those that found a problem that Passes, and Since since when that has counted as failing. They mean nothing
-	// without Problem.
+	// did, but for those that found a problem that Passes, or a client secret
+	// Refused that was just saved, and Since since when that has counted as
+	// failing. They mean nothing without Problem.
 	FirstFailure, Since *time.Time
 }
 
@@ -126,6 +134,9 @@ const (
 	// Passes problems do, or become Definite ones, and stop nothing meanwhile,
 	// so they never make anything failing.
 	Passes
+	// Refused is Entra refusing the client secret as invalid, which is Definite,
+	// unless it was just saved (JustSavedFor).
+	Refused
 )
 
 // Outcome is what one check found.
@@ -138,8 +149,9 @@ type Outcome struct {
 // Passed is the outcome of a check that found nothing wrong.
 var Passed = Outcome{}
 
-// Next is what's known once o is recorded at at, after prev.
-func Next(prev State, o Outcome, at time.Time) State {
+// Next is what's known once o is recorded at at, after prev, with a connection
+// whose client secret an Organization admin saved at saved.
+func Next(prev State, o Outcome, saved, at time.Time) State {
 	next := State{TestedAt: &at}
 	if o.Problem == "" {
 		return next
@@ -149,11 +161,20 @@ func Next(prev State, o Outcome, at time.Time) State {
 		// Not the first of two, either.
 		return next
 	}
+	if o.Class == Refused && at.Before(saved.Add(JustSavedFor)) {
+		// Nor does this decide anything: what was failing still is. But what got
+		// no token with the client secret before this one isn't failing for that
+		// any more, and it's this one that's refused.
+		if prev.Problem != nil && (!NoToken(*prev.Problem) || !prev.TestedAt.Before(saved)) {
+			next.FirstFailure, next.Since = prev.FirstFailure, prev.FailingSince()
+		}
+		return next
+	}
 	next.FirstFailure, next.Since = &at, prev.FailingSince()
 	if prev.Problem != nil && prev.FirstFailure != nil {
 		next.FirstFailure = prev.FirstFailure
 	}
-	if next.Since == nil && (o.Class == Definite || !at.Before(next.FirstFailure.Add(RetryAfterFailure))) {
+	if next.Since == nil && (o.Class != MayPass || !at.Before(next.FirstFailure.Add(RetryAfterFailure))) {
 		next.Since = &at
 	}
 	return next
@@ -176,7 +197,7 @@ var vaultProblems = map[azure.KeyVaultProblem]Class{
 
 // connectionProblems is every problem a connection can have.
 var connectionProblems = map[azure.ConnectionProblem]Class{
-	azure.ProblemInvalidSecret:          Definite,
+	azure.ProblemInvalidSecret:          Refused,
 	azure.ProblemSecretExpired:          Definite,
 	azure.ProblemTenantNotFound:         Definite,
 	azure.ProblemAppNotFound:            Definite,
@@ -195,13 +216,14 @@ var connectionProblems = map[azure.ConnectionProblem]Class{
 // token that the vault didn't accept.
 func OfVault(p azure.KeyVaultProblem, connection azure.ConnectionProblem) Outcome {
 	o := Outcome{Problem: string(p), Class: MayPass}
-	switch c, ok := vaultProblems[p]; {
-	case ok:
+	if c, ok := vaultProblems[p]; ok {
 		o.Class = c
-	case p == azure.KeyVaultConnection && OfConnection(connection).Class == Definite:
+	} else if p == azure.KeyVaultConnection {
 		// Propagating, it got no token with the previous client secret
 		// either, which may pass.
-		o.Class = Definite
+		if c := OfConnection(connection).Class; c != Passes {
+			o.Class = c
+		}
 	}
 	return o
 }

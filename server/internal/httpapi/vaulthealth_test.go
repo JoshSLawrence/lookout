@@ -46,7 +46,18 @@ func newHealthScene(t *testing.T) *healthScene {
 	o := newBindingsOrg(t)
 	sc := &healthScene{bindingsOrg: o, vault: o.paymentsVault(selectedTeams(o.payments.Id)), writer: o.writer(o.contoso)}
 	sc.first, sc.second = sc.register("First", firstVault), sc.register("Second", secondVault)
+	// The connections' client secrets weren't just saved
+	// (vaulthealth.JustSavedFor), which vaulthealth_saved_test.go covers.
+	sc.ageSaves(24 * time.Hour)
 	return sc
+}
+
+// ageSaves makes the connections' client secrets saved this much longer ago.
+func (sc *healthScene) ageSaves(by time.Duration) {
+	sc.h.t.Helper()
+	sc.h.exec(`UPDATE key_vault_connections SET client_secret_set_at = client_secret_set_at - $1::interval`, by)
+	sc.h.exec(`UPDATE entra_tenants SET client_secret_set_at = client_secret_set_at - $1::interval`, by)
+	sc.h.exec(`UPDATE connection_self_rotations SET client_secret_saved_at = client_secret_saved_at - $1::interval`, by)
 }
 
 func (sc *healthScene) register(name, uri string) api.RegisteredVault {
@@ -998,7 +1009,9 @@ func TestConnectionLiftsItsVaults(t *testing.T) {
 	sc.wantQueued("a new name")
 
 	// A vault that refuses the token of a connection that gets one doesn't have
-	// the two check each other for ever.
+	// the two check each other for ever. The fake says it as if Entra refused the
+	// client secret, so that mustn't have been just saved.
+	sc.ageSaves(vaulthealth.JustSavedFor)
 	h.keyVault.FailVault(vaultURI(t, firstVault).Name, azure.KeyVaultConnection)
 	sc.check(sc.first.Id)
 	sc.check(sc.first.Id)

@@ -4629,7 +4629,8 @@ export interface components {
          *     minutes or more after the first test that failed. `retrying`: it found a
          *     problem that may pass, so Lookout tests again before counting it as
          *     failing, or a connection's new client secret that Entra doesn't accept
-         *     everywhere yet, which never counts.
+         *     everywhere yet: one Lookout rotated to never counts, and one that an
+         *     Organization admin saved counts once that was 12 minutes ago.
          *     `not_tested`: there's no test of it as its connection is now. `unknown`:
          *     it passed, but too long ago to go by.
          * @enum {string}

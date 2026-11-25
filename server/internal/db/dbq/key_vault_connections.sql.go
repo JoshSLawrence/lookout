@@ -540,9 +540,12 @@ WHERE ($1::uuid IS NULL OR k.id = $1::uuid)
         ELSE $5::double precision END)
     OR (k.last_check_problem IS NOT NULL AND k.failing_since IS NULL
         AND k.first_failure_at <= $2::timestamptz - make_interval(secs => $4::double precision)
-        AND k.last_checked_at < k.first_failure_at + make_interval(secs => $4::double precision)))
+        AND k.last_checked_at < k.first_failure_at + make_interval(secs => $4::double precision))
+    OR (k.last_check_problem = 'invalid_secret'
+        AND k.last_checked_at < k.client_secret_set_at + make_interval(secs => $6::double precision)
+        AND k.client_secret_set_at <= $2::timestamptz - make_interval(secs => $6::double precision)))
 ORDER BY k.last_checked_at NULLS FIRST, k.id
-LIMIT $6
+LIMIT $7
 `
 
 type ListKeyVaultConnectionsDueCheckParams struct {
@@ -551,12 +554,15 @@ type ListKeyVaultConnectionsDueCheckParams struct {
 	CheckEverySecs     float64
 	RetrySecs          float64
 	RecheckFailingSecs float64
+	JustSavedSecs      float64
 	MaxRows            int32
 }
 
 // The Key Vault connections, of every Organization, that are due a check at
-// now, or only the one with this id, as ListRegisteredVaultsDueCheck. One whose
-// client secret Lookout can't read isn't: there's nothing to check it with.
+// now, or only the one with this id, as ListRegisteredVaultsDueCheck: saving a
+// client secret checks it, so it's due again for that only if Entra refused it
+// while it was new. One whose client secret Lookout can't read isn't: there's
+// nothing to check it with.
 func (q *Queries) ListKeyVaultConnectionsDueCheck(ctx context.Context, arg ListKeyVaultConnectionsDueCheckParams) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, listKeyVaultConnectionsDueCheck,
 		arg.ID,
@@ -564,6 +570,7 @@ func (q *Queries) ListKeyVaultConnectionsDueCheck(ctx context.Context, arg ListK
 		arg.CheckEverySecs,
 		arg.RetrySecs,
 		arg.RecheckFailingSecs,
+		arg.JustSavedSecs,
 		arg.MaxRows,
 	)
 	if err != nil {

@@ -116,6 +116,8 @@ func classed(p string, mayPass []string, passes string) Outcome {
 	switch {
 	case p == passes:
 		return Outcome{Problem: p, Class: Passes}
+	case p == "invalid_secret":
+		return Outcome{Problem: p, Class: Refused}
 	case slices.Contains(mayPass, p):
 		return Outcome{Problem: p, Class: MayPass}
 	}
@@ -167,11 +169,71 @@ func TestNext(t *testing.T) {
 		{"propagating, failing for another reason", failed(3*time.Hour, time.Hour, since), passing, nil, nil},
 		{"a blip, after propagating for long", State{TestedAt: ago(time.Hour), Problem: &passing.Problem}, blip, &now, nil},
 	} {
-		got := Next(tc.prev, tc.o, now)
+		got := Next(tc.prev, tc.o, time.Time{}, now)
 		if !got.TestedAt.Equal(now) || (got.Problem == nil) != (tc.o.Problem == "") || (got.Problem != nil && *got.Problem != tc.o.Problem) ||
 			!same(got.FirstFailure, tc.first) || !same(got.Since, tc.since) {
 			t.Errorf("%s: %+v, want its first failure at %v, failing since %v", tc.what, got, tc.first, tc.since)
 		}
+	}
+}
+
+// TestNextJustSaved covers Entra refusing a client secret that was saved so long
+// ago: until it's JustSavedFor, it starts nothing, and ends nothing but what the
+// client secret before it was refused for. Nothing else is different.
+func TestNextJustSaved(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	ago := func(d time.Duration) *time.Time { at := now.Add(-d); return &at }
+	vault, connection := Outcome{Problem: "connection", Class: Refused}, Outcome{Problem: "invalid_secret", Class: Refused}
+	failed := func(problem string, last time.Duration, first, since *time.Time) State {
+		return State{TestedAt: ago(last), Problem: &problem, FirstFailure: first, Since: since}
+	}
+	healthy, since := State{TestedAt: ago(time.Hour)}, ago(2*time.Hour)
+	const justIn = JustSavedFor - time.Nanosecond
+	for _, tc := range []struct {
+		what         string
+		saved        time.Duration
+		prev         State
+		o            Outcome
+		first, since *time.Time
+	}{
+		{"healthy, as it's saved", 0, healthy, vault, nil, nil},
+		{"healthy, just inside", justIn, healthy, vault, nil, nil},
+		{"healthy, just outside", JustSavedFor, healthy, vault, &now, &now},
+		{"healthy, long outside", 24 * time.Hour, healthy, vault, &now, &now},
+		{"never checked", 0, State{}, vault, nil, nil},
+		{"a connection, just inside", justIn, healthy, connection, nil, nil},
+		{"a connection, just outside", JustSavedFor, healthy, connection, &now, &now},
+		{"refused again, just inside", justIn, failed("connection", time.Minute, nil, nil), vault, nil, nil},
+		{"refused again, just outside", JustSavedFor, failed("connection", time.Minute, nil, nil), vault, &now, &now},
+		{"a connection refused again, just outside", JustSavedFor, failed("invalid_secret", time.Minute, nil, nil), connection, &now, &now},
+		// What was failing for the client secret before is over, however long ago it
+		// was checked, but what has been found since it was saved isn't.
+		{"failing for the one before", time.Minute, failed("connection", time.Hour, since, since), vault, nil, nil},
+		{"failing for the one before, unreadable", time.Minute, failed("client_secret_unreadable", time.Hour, since, since), vault, nil, nil},
+		{"failing for the one before, just before", time.Minute, failed("connection", time.Minute+time.Nanosecond, since, since), vault, nil, nil},
+		{"failing for the one before, until outside", JustSavedFor, failed("connection", time.Hour, since, since), vault, since, since},
+		{"failing since it was saved", time.Minute, failed("connection", time.Minute, ago(time.Minute), ago(time.Minute)), vault, ago(time.Minute), ago(time.Minute)},
+		{"a blip of the one before", time.Minute, failed("connection", 11*time.Minute, ago(11*time.Minute), nil), vault, nil, nil},
+		// The vault's own problem wasn't looked for.
+		{"failing for its own", time.Minute, failed("forbidden", time.Hour, since, since), vault, since, since},
+		{"its own blip", time.Minute, failed("unreachable", 11*time.Minute, ago(11*time.Minute), nil), vault, ago(11 * time.Minute), nil},
+		{"a connection failing for another reason", justIn, failed("app_not_found", time.Minute, ago(time.Minute), ago(time.Minute)), connection, ago(time.Minute), ago(time.Minute)},
+		// As an api from before failing_since leaves it: the test passed.
+		{"a leftover since", time.Minute, State{TestedAt: ago(time.Hour), FirstFailure: since, Since: since}, vault, nil, nil},
+		// Only refused.
+		{"expired", 0, healthy, Outcome{Problem: "connection", Class: Definite}, &now, &now},
+		{"a blip", 0, healthy, Outcome{Problem: "connection", Class: MayPass}, &now, nil},
+		{"a blip, 10 minutes after the first", justIn, failed("connection", time.Minute, ago(RetryAfterFailure), nil), Outcome{Problem: "connection", Class: MayPass}, ago(RetryAfterFailure), &now},
+		{"propagating", 0, healthy, Outcome{Problem: "secret_propagating", Class: Passes}, nil, nil},
+	} {
+		got := Next(tc.prev, tc.o, now.Add(-tc.saved), now)
+		if got.Problem == nil || *got.Problem != tc.o.Problem || !got.TestedAt.Equal(now) || !same(got.FirstFailure, tc.first) || !same(got.Since, tc.since) {
+			t.Errorf("%s: %+v, want its first failure at %v, failing since %v", tc.what, got, tc.first, tc.since)
+		}
+	}
+	if got := Next(failed("connection", time.Minute, since, since), Passed, now, now); got.Problem != nil || got.FailingSince() != nil {
+		t.Errorf("a pass: %+v", got)
 	}
 }
 
@@ -195,6 +257,11 @@ func TestCadence(t *testing.T) {
 	t.Parallel()
 	if CheckEvery != 6*time.Hour || RetryAfterFailure != 10*time.Minute || RecheckFailingEvery != time.Hour || ScheduleInterval != time.Minute {
 		t.Error("the intervals aren't 6 hours, 10 minutes, an hour and a minute")
+	}
+	// The longest Entra has been seen to refuse a new client secret for is 9
+	// minutes and a second (#252).
+	if JustSavedFor != 12*time.Minute {
+		t.Error("a client secret isn't just saved for 12 minutes")
 	}
 }
 
