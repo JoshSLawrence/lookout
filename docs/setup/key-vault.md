@@ -314,13 +314,16 @@ with the Organization default Lifetime, and switches to it only once Entra has
 issued Key Vault tokens for it three times in a row. It calls no vault. The
 vaults that use the connection carry on, with nothing to verify again, and a
 rotation under way finishes with the old client secret, which stays valid
-until it expires and is then removed. The connection's card shows its
-self-rotation, and turns it off and on. Organization admins are emailed when
-it rotates, and if it keeps failing; their version of the Organization digest
-lists a connection whose client secret has expired or expires soon, can't be
-read, or whose self-rotation is failing. Nobody else is
-told of any of it: members see only whether the app registration is managed,
-which it is while self-rotation is on.
+until it expires and is then removed. For an hour, Lookout also keeps the old
+one, encrypted, and gets its tokens with that if Entra refuses the new one, as
+it can now and again for about 10 minutes
+([as for an Entra connection](entra-connection.md#3-make-the-connection-an-owner-of-its-own-app-registration)).
+The connection's card shows its self-rotation, and turns it off and on.
+Organization admins are emailed when it rotates, and if it keeps failing;
+their version of the Organization digest lists a connection whose client
+secret has expired or expires soon, can't be read, or whose self-rotation is
+failing. Nobody else is told of any of it: members see only whether the app
+registration is managed, which it is while self-rotation is on.
 
 Whenever Lookout won't rotate, it emails Organization admins instead:
 

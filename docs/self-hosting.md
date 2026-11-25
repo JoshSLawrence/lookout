@@ -1072,7 +1072,9 @@ give a new key a version higher than any you've used before.
    ```
 
    If a count isn't zero after a self-rotation finishes, restart `worker`
-   again to reseal it.
+   again to reseal it. `connection_previous_client_secrets` doesn't matter: it
+   holds what a connection falls back to for an hour after a self-rotation, and
+   `worker` deletes what it can't reseal.
 5. Set the value to `2:<new key>` alone, and restart `api` and `worker`.
 
 Keep the old key's backup until you've confirmed the new one works and a
@@ -1203,6 +1205,16 @@ through an old `api` is kept, even in the middle of a rotation: at its next
 look, within 15 minutes, the new `worker` drops a new client secret that was
 pending, and starts afresh with the one entered. Until then the card shows the
 old one's expiry.
+
+### Upgrading to the fallback to a connection's previous client secret
+
+Migration 00048 lets Lookout keep a connection's previous client secret,
+encrypted, for an hour after a self-rotation, and use it while Entra doesn't
+accept the new one everywhere
+([ADR-0014](adr/0014-previous-connection-client-secret-kept-for-an-hour.md)).
+There's nothing to do. Until the new `api` and `worker` run, a self-rotation
+keeps none, and calls from an old one don't fall back. A client secret entered
+through an old `api` ends the fallback, as through a new one.
 
 ### Upgrading to separate database roles
 

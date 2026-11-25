@@ -132,7 +132,7 @@ _Avoid_: Raw vault, ad-hoc vault, FQDN
 The client secret that a Rotation binding most recently wrote to its Key Vault secret.
 
 **Superseded client secret**:
-A client secret that a Rotation binding has replaced. It stays valid until it expires and is then deleted.
+A client secret that a Rotation binding has replaced. It stays valid until it expires and is then deleted. For a connection, whose self-rotation replaces it, Lookout also keeps the superseded client secret's value sealed for an hour, as its **previous client secret**, and uses it if Entra refuses the new one.
 _Avoid_: Old secret, previous secret
 
 **Orphaned client secret**:
