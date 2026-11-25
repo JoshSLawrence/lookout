@@ -43,6 +43,10 @@ x-server: &server
     LOOKOUT_FAKE_MAIL_SMTP_ADDR: mailpit:1025
     # Key Vault DNS suffixes for sovereign clouds, besides vault.azure.net.
     LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES: ${LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES:-}
+    # How long a rotation waits, after creating a client secret, before it
+    # writes the value to Key Vault. Empty means the default: 10m, or 30s in
+    # fake mode.
+    LOOKOUT_ROTATION_PROPAGATION_WAIT: ${LOOKOUT_ROTATION_PROPAGATION_WAIT:-}
     # The api believes X-Forwarded-For only from these networks. By
     # default, only this project's network: web's nginx reaches the api
     # over it, and a proxy on the host reaches web's published port from
@@ -107,6 +111,9 @@ services:
   worker:
     <<: *server
     command: ["worker"]
+    # A rotation that's waiting to write to Key Vault removes the client
+    # secret it created as the worker stops.
+    stop_grace_period: 30s
     restart: unless-stopped
     depends_on:
       migrate:

@@ -125,6 +125,7 @@ const binding: RotationBinding = {
   lastAttemptAt: null,
   lastRotatedAt: "2026-11-16T10:00:00Z",
   rotationQueued: false,
+  rotation: null,
   currentClientSecret: {
     keyId: "7f7f7f7f-0000-4000-8000-000000000001",
     clientSecretId: "5c5c5c5c-0000-4000-8000-000000000002",
@@ -153,6 +154,7 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     bindings: [],
     appRegistrationDefault: { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
     canManageBindings: true,
+    rotationPropagationWaitSeconds: 600,
     canSeeActivity: false,
     ...over,
   };
@@ -541,6 +543,7 @@ describe("a Rotation binding", () => {
       handlers.appRegistration(
         detail({
           canManageBindings: false,
+          rotationPropagationWaitSeconds: 600,
           canSeeActivity: false,
           bindings: [
             {

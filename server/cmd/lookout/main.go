@@ -188,6 +188,9 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	recorder := notify.NewRecorder(jobs)
 	invitationMail := notify.InvitationMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL}
 	claimsSvc := claims.New(pool, entraTenants, recorder, cfg.PublicBaseURL, log)
+	claimsSvc.PropagationWait = cfg.PropagationWait
+	bindingsSvc := bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log)
+	bindingsSvc.PropagationWait = cfg.PropagationWait
 	deliverer := notify.NewDeliverer(pool, conns, set.Mail, log, notify.Resolvers(pool)...)
 	deliverer.PublicBaseURL = cfg.PublicBaseURL
 	signInClientID, err := uuid.Parse(cfg.SignInClientID)
@@ -211,7 +214,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Notifications:       notify.NewService(pool, deliverer, conns),
 		Notes:               notes.New(pool, log),
 		Claims:              claimsSvc,
-		Bindings:            bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log),
+		Bindings:            bindingsSvc,
 		KeyVaults:           keyvaults.New(pool, cfg.MasterKey, set.Azure.KeyVault, cfg.KeyVaultSuffixes, log),
 		KeyVaultConnections: kvconn.New(pool, cfg.MasterKey, set.Azure.KeyVault, log),
 		SelfRotation:        selfrotation.New(pool),
@@ -279,7 +282,7 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	recorder := notify.NewRecorder(jobs)
 	rotator, err := bindings.NewRotator(pool, bindings.RotatorOptions{
 		Keys: cfg.MasterKey, Graph: set.Azure.Graph, KeyVault: set.Azure.KeyVault, Recorder: recorder,
-		ExtraSuffixes: cfg.KeyVaultSuffixes, PublicBaseURL: cfg.PublicBaseURL, Metrics: reg, Log: log,
+		ExtraSuffixes: cfg.KeyVaultSuffixes, PublicBaseURL: cfg.PublicBaseURL, PropagationWait: cfg.PropagationWait, Metrics: reg, Log: log,
 	})
 	if err != nil {
 		return err

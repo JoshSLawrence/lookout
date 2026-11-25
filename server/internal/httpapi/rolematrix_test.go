@@ -305,6 +305,8 @@ var roleMatrix = []matrixRow{
 	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", variant: "a vault not shared with the Team",
 		build: moveBindingTo(false), expect: inOrg(forbidden, forbidden, vaultNotAvailable, vaultNotAvailable)},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate", expect: teamOwners},
+	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate", variant: "writing at once", build: rotateWritingAtOnce, expect: teamOwners},
+	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair", expect: teamOwners},
 	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default", expect: teamOwners},
@@ -394,6 +396,13 @@ func setMyTeamEmail(body api.TeamEmailReceives) requestBuilder {
 	return func(tg target) opRequest {
 		return tg.at(http.MethodPut, "/teams/"+tg.o.freshTeam().Id.String()+"/email/me", body)
 	}
+}
+
+// rotateWritingAtOnce forces a rotation of a fresh binding that writes to Key
+// Vault without the propagation wait.
+func rotateWritingAtOnce(tg target) opRequest {
+	app, b := tg.o.freshBinding()
+	return tg.at(http.MethodPost, bindingPathOf(app, b)+"/rotate", api.ForceRotationRequest{WriteNow: new(true)})
 }
 
 // decideOwn approves or denies the persona's own Membership request, if it

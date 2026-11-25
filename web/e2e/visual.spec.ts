@@ -441,6 +441,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               lastAttemptAt: current.startAt,
               lastRotatedAt: current.startAt,
               rotationQueued: false,
+              rotation: null,
               currentClientSecret: managed(current, null),
               supersededClientSecrets: [managed(prod, current.startAt)],
               note: { body: "", version: 0, updatedAt: null, updatedBy: null },

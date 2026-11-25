@@ -468,7 +468,7 @@ func TestRotationRefusalKeepsTagTextOut(t *testing.T) {
 	river.AddWorker(workers, &notify.Worker{Deliverer: h.deliverer})
 	worker, err := river.NewClient(riverpgxv5.New(h.pool), &river.Config{
 		Logger:            logging.New(riverLogs, slog.LevelDebug),
-		Queues:            map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 2}},
+		Queues:            map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 2}, bindings.QueueRotations: {MaxWorkers: 2}},
 		Workers:           workers,
 		FetchCooldown:     20 * time.Millisecond,
 		FetchPollInterval: 50 * time.Millisecond,

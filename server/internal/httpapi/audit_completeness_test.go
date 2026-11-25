@@ -214,6 +214,8 @@ var auditRules = map[string]auditRule{
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId} (a new Key Vault secret name)":   writes(actsAsTeamManager, audit.BindingUpdated),
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId} (a vault shared with the Team)":  writes(actsAsTeamManager, audit.BindingUpdated),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate":                         writes(actsAsTeamManager, audit.RotationForced),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate (writing at once)":       writes(actsAsTeamManager, audit.RotationForced, audit.WriteNowRequested),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now":                      writes(actsAsTeamManager, audit.WriteNowRequested),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup": writes(actsAsTeamManager, audit.CleanupForced),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair":                         writes(actsAsTeamManager, audit.BindingRepaired),
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default":                                     writes(actsAsTeamManager, audit.AppRegistrationDefaultChanged),

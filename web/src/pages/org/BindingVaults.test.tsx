@@ -91,6 +91,7 @@ const unregistered: RotationBinding = {
   lastAttemptAt: null,
   lastRotatedAt: null,
   rotationQueued: false,
+  rotation: null,
   currentClientSecret: null,
   supersededClientSecrets: [],
   note: emptyNote,
@@ -115,6 +116,7 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     bindings: [],
     appRegistrationDefault: { vaultUri: null, overrides: {}, extraRecipients: [], updatedAt: null },
     canManageBindings: true,
+    rotationPropagationWaitSeconds: 600,
     canSeeActivity: false,
     ...over,
   };

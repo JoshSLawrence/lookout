@@ -21,7 +21,15 @@ const (
 	BindingExtraAddressAdded Action = "rotation_binding.extra_address_added"
 	// RotationForced is someone asking for a rotation now.
 	RotationForced Action = "rotation_binding.rotation_forced"
+	// WriteNowRequested is someone asking for a rotation to write its new
+	// client secret's value to Key Vault without waiting for Entra to accept
+	// it everywhere. details.waiting says whether the rotation was waiting, or
+	// is the one they forced with it.
+	WriteNowRequested Action = "rotation_binding.write_now_requested"
 	// BindingRotated is the system rotating a binding's client secret.
+	// details.waited says whether it waited before it wrote the value to Key
+	// Vault; if someone's request kept it from waiting, or cut the wait short,
+	// details.writeNowAt says when, and details.writeNowBy is their Account.
 	BindingRotated Action = "rotation_binding.rotated"
 	// RotationFailed is a rotation failing. details.failing says whether
 	// the binding is now failing.

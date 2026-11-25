@@ -327,7 +327,7 @@ func startRiverWorker(t *testing.T, h *harness, sw *leakSweep, name string, regi
 	river.AddWorker(workers, &notify.Worker{Deliverer: h.deliverer})
 	client, err := river.NewClient(riverpgxv5.New(h.pool), &river.Config{
 		Logger:            logging.New(logs, slog.LevelDebug),
-		Queues:            map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}},
+		Queues:            map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}, bindings.QueueRotations: {MaxWorkers: 1}},
 		Workers:           workers,
 		RetryPolicy:       retryWhenAsked{},
 		FetchCooldown:     20 * time.Millisecond,

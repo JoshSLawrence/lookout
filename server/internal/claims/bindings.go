@@ -42,9 +42,9 @@ type ReleasedBinding struct {
 //
 // Releasing changes nothing in Entra or Key Vault: the client secrets the
 // bindings managed become unmanaged, and stay valid until they expire.
-func releaseBindings(ctx context.Context, q *dbq.Queries, orgID, appRegistrationID uuid.UUID) ([]ReleasedBinding, error) {
+func releaseBindings(ctx context.Context, q *dbq.Queries, orgID, appRegistrationID uuid.UUID, propagationWait time.Duration) ([]ReleasedBinding, error) {
 	locked, err := q.LockBindingsForRelease(ctx, dbq.LockBindingsForReleaseParams{
-		OrganizationID: orgID, AppRegistrationID: appRegistrationID, LeaseSecs: int32(bindings.LeaseTimeout / time.Second),
+		OrganizationID: orgID, AppRegistrationID: appRegistrationID, LeaseSecs: bindings.LeaseSecs(propagationWait),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("lock the app registration's Rotation bindings: %w", err)

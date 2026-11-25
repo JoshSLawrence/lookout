@@ -620,7 +620,7 @@ func TestClientSecretValuesNeverLeak(t *testing.T) {
 	river.AddWorker(workers, &notify.Worker{Deliverer: h.deliverer})
 	worker, err := river.NewClient(riverpgxv5.New(h.pool), &river.Config{
 		Logger:            logging.New(riverLogs, slog.LevelDebug),
-		Queues:            map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 2}},
+		Queues:            map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 2}, bindings.QueueRotations: {MaxWorkers: 2}},
 		Workers:           workers,
 		FetchCooldown:     20 * time.Millisecond,
 		FetchPollInterval: 50 * time.Millisecond,
@@ -1350,7 +1350,9 @@ func TestBindingRoutesNeedTheClaimingTeam(t *testing.T) {
 		}},
 		"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}": {http.MethodPut, bindingPath(o.hr.Id, b.Id),
 			api.UpdateRotationBindingRequest{VaultUri: new("https://attacker.vault.azure.net/"), KeyVaultSecretName: "hijacked"}},
-		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate": {http.MethodPost, bindingPath(o.hr.Id, b.Id) + "/rotate", nil},
+		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate": {http.MethodPost, bindingPath(o.hr.Id, b.Id) + "/rotate",
+			api.ForceRotationRequest{WriteNow: new(true)}},
+		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now": {http.MethodPost, bindingPath(o.hr.Id, b.Id) + "/write-now", nil},
 		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup": {http.MethodPost,
 			bindingPath(o.hr.Id, b.Id) + "/client-secrets/" + b.CurrentClientSecret.KeyId.String() + "/cleanup",
 			api.ForceCleanupRequest{ConfirmAppRegistrationName: o.hr.DisplayName}},
@@ -1645,7 +1647,7 @@ func TestReleaseWaitsForARotation(t *testing.T) {
 
 	res = h.release(o.blake, o.hr.Id)
 	wantError(t, res, http.StatusConflict, "rotation_in_progress")
-	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "try again in a minute") {
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "try again once the rotation is done") {
 		t.Errorf("message = %s", msg)
 	}
 	wantError(t, h.call(o.blake, http.MethodPost, "/api/v1/orgs/contoso/teams/"+o.payments.Id.String()+"/delete",
@@ -1657,7 +1659,7 @@ func TestReleaseWaitsForARotation(t *testing.T) {
 	// A lease older than the lease timeout is a rotation that was
 	// interrupted: it doesn't hold the release back.
 	h.exec(`UPDATE rotation_bindings SET rotation_started_at = now() - make_interval(secs => $2) WHERE id = $1`,
-		b.Id, int((bindings.LeaseTimeout + time.Minute).Seconds()))
+		b.Id, int((bindings.LeaseTimeout(0) + time.Minute).Seconds()))
 	wantStatus(t, h.release(o.blake, o.hr.Id), http.StatusOK)
 }
 
