@@ -165,7 +165,7 @@ func (h *harness) mailSelfRotation(b *browser) api.SelfRotation {
 // its client secrets live through the Entra connection of the same Entra
 // tenant, and warns before the stored one expires.
 func TestSelfRotationReadsUnmirroredAppRegistration(t *testing.T) {
-	parallel(t)
+	t.Parallel()
 	eachDependentConnection(t, func(t *testing.T, k dependentConnection) {
 		o := newSelfRotationOrg(t)
 		h := o.h
@@ -189,7 +189,7 @@ func TestSelfRotationReadsUnmirroredAppRegistration(t *testing.T) {
 // can't see the credential, so it reminds Organization admins every week, and
 // says it can't rotate it either.
 func TestSelfRotationWithoutReaderRemindsWeekly(t *testing.T) {
-	parallel(t)
+	t.Parallel()
 	eachDependentConnection(t, func(t *testing.T, k dependentConnection) {
 		o := newSelfRotationOrg(t)
 		h := o.h
