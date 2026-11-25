@@ -430,7 +430,7 @@ type keyVaultTenant struct {
 const keyVaultTokenMargin = time.Minute
 
 // tokens returns the connection's token cache for scope, the Key Vaults of a
-// cloud.
+// cloud. The cache's keys are hashes, so it holds no client secret.
 func (t *keyVaultTenant) tokens(scope string) *tokenCache {
 	key := sha256.Sum256([]byte(t.creds.TenantID.String() + "\x00" + t.creds.ClientID.String() + "\x00" +
 		t.creds.ClientSecret.Reveal() + "\x00" + scope))
@@ -442,17 +442,15 @@ func (t *keyVaultTenant) tokens(scope string) *tokenCache {
 	if len(t.k.tokens) >= maxCachedConnections {
 		clear(t.k.tokens)
 	}
-	c := &tokenCache{now: t.k.opts.Now, margin: keyVaultTokenMargin, fetch: func(ctx context.Context) (*oauth2.Token, error) {
-		return t.newToken(ctx, scope)
-	}}
+	c := &tokenCache{now: t.k.opts.Now, margin: keyVaultTokenMargin}
 	t.k.tokens[key] = c
 	return c
 }
 
-// token returns the token tokens holds, or a new one, waiting for it within
-// ctx.
-func (t *keyVaultTenant) token(ctx context.Context, tokens *tokenCache) (*cachedToken, error) {
-	tok, err := tokens.get(ctx)
+// token returns the token for scope that tokens holds, or a new one, waiting
+// for it within ctx.
+func (t *keyVaultTenant) token(ctx context.Context, tokens *tokenCache, scope string) (*cachedToken, error) {
+	tok, err := tokens.get(ctx, t.fetcher(scope))
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -460,6 +458,11 @@ func (t *keyVaultTenant) token(ctx context.Context, tokens *tokenCache) (*cached
 		return nil, &KeyVaultError{Problem: KeyVaultConnection, Connection: ProblemOf(err), Err: err}
 	}
 	return tok, nil
+}
+
+// fetcher gets tokens for scope, for a tokenCache.
+func (t *keyVaultTenant) fetcher(scope string) tokenFetcher {
+	return func(ctx context.Context) (*oauth2.Token, error) { return t.newToken(ctx, scope) }
 }
 
 // newToken gets a new token for scope from Entra, within ctx. It fails with a
@@ -487,7 +490,7 @@ const keyVaultScope = "https://" + KeyVaultSuffix + "/.default"
 // from. It always asks Entra. The token replaces the cached one, as the Graph
 // client's CheckToken does.
 func (t *keyVaultTenant) CheckToken(ctx context.Context) error {
-	_, err := t.tokens(keyVaultScope).request(ctx)
+	_, err := t.tokens(keyVaultScope).request(ctx, t.fetcher(keyVaultScope))
 	return err
 }
 
@@ -663,7 +666,7 @@ func (r kvResponse) renewable(tenantID string) bool {
 func (t *keyVaultTenant) do(ctx context.Context, v VaultURI, method, path string, query url.Values, body []byte, keepBody bool) (kvResponse, error) {
 	tokens := t.tokens(v.scope())
 	for renewed := false; ; renewed = true {
-		tok, err := t.token(ctx, tokens)
+		tok, err := t.token(ctx, tokens, v.scope())
 		if err != nil {
 			return kvResponse{}, err
 		}

@@ -324,17 +324,29 @@ func TestPersistentRefusalIsRetriedOnce(t *testing.T) {
 		}
 	})
 	// However long the retry itself takes, it isn't retried again.
-	t.Run("the new token grows old too", func(t *testing.T) {
-		s := graphtest.New(t, graphtest.ReadAll, graphtest.ReadWriteMine)
-		r := newTokenRig(s)
-		s.OnGraph(func(http.ResponseWriter, *http.Request) bool { r.clock.pass(2 * time.Minute); return false })
-		requireRefused(t, r.addPassword(t.Context()), http.StatusForbidden)
-		requireCounts(t, s, 2, 2)
-		_, err := r.tg.Application(t.Context(), graphtest.Owned)
-		if err != nil {
-			t.Fatal(err)
-		}
-	})
+	for name, call := range map[string]func(r tokenRig) error{
+		"POST": func(r tokenRig) error { return r.addPassword(t.Context()) },
+		"GET": func(r tokenRig) error {
+			_, err := r.tg.Application(t.Context(), graphtest.Other)
+			return err
+		},
+	} {
+		t.Run("the new token grows old too, "+name, func(t *testing.T) {
+			s := graphtest.New(t)
+			r := newTokenRig(s)
+			s.OnGraph(func(w http.ResponseWriter, _ *http.Request) bool {
+				r.clock.pass(2 * time.Minute)
+				if len(s.Requests()) < 2 {
+					return false
+				}
+				// End a loop, rather than hang the test.
+				w.WriteHeader(http.StatusBadRequest)
+				return true
+			})
+			requireRefused(t, call(r), http.StatusForbidden)
+			requireCounts(t, s, 2, 2)
+		})
+	}
 }
 
 // Throttling retries stay as they are around a renewed token: the renewal
@@ -629,17 +641,18 @@ func TestTokenFailureMeansAddPasswordDidntAct(t *testing.T) {
 func TestAbandonedTokenRequestIsNeverShared(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var release []chan struct{}
-		tokens := &tokenCache{now: time.Now, fetch: func(context.Context) (*oauth2.Token, error) {
+		tokens := &tokenCache{now: time.Now}
+		fetch := func(context.Context) (*oauth2.Token, error) {
 			// It ignores its context, as one already answered does.
 			n := len(release)
 			release = append(release, make(chan struct{}))
 			<-release[n]
 			return nil, &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("request %d", n+1)}
-		}}
+		}
 		get := func(ctx context.Context) <-chan error {
 			out := make(chan error, 1)
 			go func() {
-				_, err := tokens.get(ctx)
+				_, err := tokens.get(ctx, fetch)
 				out <- err
 			}()
 			synctest.Wait()
@@ -675,12 +688,13 @@ func TestAbandonedTokenRequestIsNeverShared(t *testing.T) {
 // A token Entra gives no expiry isn't used again.
 func TestTokenWithoutAnExpiryIsNotReused(t *testing.T) {
 	asked := 0
-	tokens := &tokenCache{now: time.Now, fetch: func(context.Context) (*oauth2.Token, error) {
+	tokens := &tokenCache{now: time.Now}
+	fetch := func(context.Context) (*oauth2.Token, error) {
 		asked++
 		return &oauth2.Token{AccessToken: "token"}, nil
-	}}
+	}
 	for range 2 {
-		if tok, err := tokens.get(t.Context()); err != nil || tok.accessToken != "token" {
+		if tok, err := tokens.get(t.Context(), fetch); err != nil || tok.accessToken != "token" {
 			t.Fatal(tok, err)
 		}
 	}
@@ -695,7 +709,8 @@ func TestTokenRequestOutlivesOneCaller(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		asked := 0
-		tokens := &tokenCache{now: time.Now, fetch: func(ctx context.Context) (*oauth2.Token, error) {
+		tokens := &tokenCache{now: time.Now}
+		fetch := func(ctx context.Context) (*oauth2.Token, error) {
 			asked++
 			select {
 			case <-release:
@@ -703,12 +718,12 @@ func TestTokenRequestOutlivesOneCaller(t *testing.T) {
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
-		}}
+		}
 		ctx, cancel := context.WithCancel(t.Context())
 		get := func(ctx context.Context) <-chan error {
 			out := make(chan error, 1)
 			go func() {
-				_, err := tokens.get(ctx)
+				_, err := tokens.get(ctx, fetch)
 				out <- err
 			}()
 			synctest.Wait()
@@ -735,11 +750,12 @@ func TestConcurrentRefusalsShareOneFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		asked := 0
-		tokens := &tokenCache{now: time.Now, fetch: func(context.Context) (*oauth2.Token, error) {
+		tokens := &tokenCache{now: time.Now}
+		fetch := func(context.Context) (*oauth2.Token, error) {
 			asked++
 			<-release
 			return nil, &ConnectionError{Problem: ProblemUnreachable}
-		}}
+		}
 		old := &cachedToken{fetchedAt: time.Now().Add(-time.Hour)}
 		tokens.cached = old
 		errs := make(chan error)
@@ -748,7 +764,7 @@ func TestConcurrentRefusalsShareOneFailure(t *testing.T) {
 				if !tokens.refuse(old) {
 					t.Error("an old token isn't worth renewing")
 				}
-				_, err := tokens.get(t.Context())
+				_, err := tokens.get(t.Context(), fetch)
 				errs <- err
 			}()
 		}

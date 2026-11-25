@@ -65,7 +65,7 @@ type GraphClient struct {
 	graph *url.URL
 
 	mu      sync.Mutex
-	tenants map[[32]byte]*graphTenant
+	tenants map[[32]byte]*graphConnection
 }
 
 var _ Graph = (*GraphClient)(nil)
@@ -99,37 +99,27 @@ func NewGraphClient(opts GraphOptions) *GraphClient {
 	if err != nil {
 		panic(fmt.Sprintf("azure: invalid GraphURL %q: %v", opts.GraphURL, err))
 	}
-	return &GraphClient{opts: opts, graph: graph, tenants: map[[32]byte]*graphTenant{}}
+	return &GraphClient{opts: opts, graph: graph, tenants: map[[32]byte]*graphConnection{}}
 }
 
-// Tenant implements Graph. Clients are cached per connection, so each keeps
-// its token (tokenCache) until it expires, Graph refuses it or CheckToken
-// replaces it.
+// Tenant implements Graph. What it learns is cached per connection, so each
+// keeps its token (tokenCache) until it expires, Graph refuses it or CheckToken
+// replaces it. The client secret is in the client it returns, never the cache.
 func (g *GraphClient) Tenant(c Credentials) TenantGraph {
 	key := sha256.Sum256([]byte(c.TenantID.String() + "\x00" + c.ClientID.String() + "\x00" + c.ClientSecret.Reveal()))
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if t, ok := g.tenants[key]; ok {
-		return t
+	if conn, ok := g.tenants[key]; ok {
+		return &graphTenant{g: g, creds: c, graphConnection: conn}
 	}
-	cc := clientcredentials.Config{
-		ClientID:     c.ClientID.String(),
-		ClientSecret: c.ClientSecret.Reveal(),
-		TokenURL:     g.opts.AuthorityURL + "/" + url.PathEscape(c.TenantID.String()) + "/oauth2/v2.0/token",
-		Scopes:       []string{g.graph.Scheme + "://" + g.graph.Host + "/.default"},
-		AuthStyle:    oauth2.AuthStyleInParams,
-	}
-	t := &graphTenant{g: g, creds: c, tokens: &tokenCache{now: g.opts.Now, margin: graphTokenMargin, fetch: func(ctx context.Context) (*oauth2.Token, error) {
-		tok, err := cc.Token(context.WithValue(ctx, oauth2.HTTPClient, g.opts.HTTPClient))
-		return tok, tokenError(err)
-	}}}
+	conn := &graphConnection{tokens: &tokenCache{now: g.opts.Now, margin: graphTokenMargin}}
 	// Replaced connections leave stale entries behind; start afresh now and
 	// then rather than let them pile up.
 	if len(g.tenants) >= maxCachedConnections {
 		clear(g.tenants)
 	}
-	g.tenants[key] = t
-	return t
+	g.tenants[key] = conn
+	return &graphTenant{g: g, creds: c, graphConnection: conn}
 }
 
 // graphTokenMargin is how long before it expires a Graph token is renewed.
@@ -139,13 +129,31 @@ const graphTokenMargin = 10 * time.Second
 // KeyVaultClient's of their tokens.
 const maxCachedConnections = 1000
 
-type graphTenant struct {
-	g      *GraphClient
-	creds  Credentials
+// graphConnection is what GraphClient caches of a connection.
+type graphConnection struct {
 	tokens *tokenCache
 
 	mu      sync.Mutex
 	graphSP *graphServicePrincipal
+}
+
+type graphTenant struct {
+	g     *GraphClient
+	creds Credentials
+	*graphConnection
+}
+
+// newToken gets a new Graph token from Entra, within ctx.
+func (t *graphTenant) newToken(ctx context.Context) (*oauth2.Token, error) {
+	cc := clientcredentials.Config{
+		ClientID:     t.creds.ClientID.String(),
+		ClientSecret: t.creds.ClientSecret.Reveal(),
+		TokenURL:     t.g.opts.AuthorityURL + "/" + url.PathEscape(t.creds.TenantID.String()) + "/oauth2/v2.0/token",
+		Scopes:       []string{t.g.graph.Scheme + "://" + t.g.graph.Host + "/.default"},
+		AuthStyle:    oauth2.AuthStyleInParams,
+	}
+	tok, err := cc.Token(context.WithValue(ctx, oauth2.HTTPClient, t.g.opts.HTTPClient))
+	return tok, tokenError(err)
 }
 
 // aadsts finds the AADSTS error code in an Entra error description.
@@ -157,7 +165,7 @@ var aadsts = regexp.MustCompile(`AADSTS(\d+)`)
 // have the permissions granted now, and what Test connection then reports is
 // what they can do. A failure leaves the cached one as it is.
 func (t *graphTenant) CheckToken(ctx context.Context) error {
-	_, err := t.tokens.request(ctx)
+	_, err := t.tokens.request(ctx, t.newToken)
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -268,7 +276,7 @@ func (t *graphTenant) get(ctx context.Context, rawURL string, out any) error {
 
 	renewed := false
 	for attempt := 0; ; {
-		tok, err := t.tokens.get(ctx)
+		tok, err := t.tokens.get(ctx, t.newToken)
 		if err != nil {
 			return err
 		}
@@ -343,7 +351,7 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 	}
 	renewed := false
 	for attempt := 0; ; {
-		tok, err := t.tokens.get(ctx)
+		tok, err := t.tokens.get(ctx, t.newToken)
 		if err != nil {
 			return err
 		}

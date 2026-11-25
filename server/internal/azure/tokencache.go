@@ -26,10 +26,11 @@ const renewRefusedAfter = time.Minute
 // Lookout doesn't go by them: what it may do is the write mode, which each
 // sync (every WriteModeRecheck, in package entra) and Test connection read
 // from the grants in the directory.
+//
+// It outlives the calls, so it holds no credentials: those who ask for a token
+// bring a tokenFetcher, which is kept only while its request is under way.
 type tokenCache struct {
-	// fetch asks Entra for a new token. It fails with a *ConnectionError.
-	fetch func(ctx context.Context) (*oauth2.Token, error)
-	now   func() time.Time
+	now func() time.Time
 	// margin is how long before it expires a token is renewed, so it never
 	// expires on its way.
 	margin time.Duration
@@ -44,6 +45,10 @@ type tokenCache struct {
 	// requests is how many token requests were made, which numbers them.
 	requests uint64
 }
+
+// tokenFetcher asks Entra for a new token for a tokenCache's connection and
+// scope. It fails with a *ConnectionError.
+type tokenFetcher func(ctx context.Context) (*oauth2.Token, error)
 
 // cachedToken is a token tokenCache got.
 type cachedToken struct {
@@ -70,11 +75,11 @@ type tokenFetch struct {
 	err   error
 }
 
-// get returns the cached token, or a new one if there's none or it's about to
-// expire. Callers at the same time share one token request; each stops
+// get returns the cached token, or a new one, with fetch, if there's none or
+// it's about to expire. Callers at the same time share one token request; each stops
 // waiting for it when its own ctx ends, which stops the request only when
 // nobody else waits for it.
-func (c *tokenCache) get(ctx context.Context) (*cachedToken, error) {
+func (c *tokenCache) get(ctx context.Context, fetch tokenFetcher) (*cachedToken, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -90,7 +95,7 @@ func (c *tokenCache) get(ctx context.Context) (*cachedToken, error) {
 		fetchCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		f = &tokenFetch{cancel: cancel, done: make(chan struct{})}
 		c.fetching = f
-		go c.run(fetchCtx, f)
+		go c.run(fetchCtx, f, fetch)
 	}
 	f.waiters++
 	c.mu.Unlock()
@@ -111,10 +116,10 @@ func (c *tokenCache) get(ctx context.Context) (*cachedToken, error) {
 	return nil, ctx.Err()
 }
 
-// run makes f's token request.
-func (c *tokenCache) run(ctx context.Context, f *tokenFetch) {
+// run makes f's token request, with fetch.
+func (c *tokenCache) run(ctx context.Context, f *tokenFetch, fetch tokenFetcher) {
 	defer f.cancel()
-	f.token, f.err = c.request(ctx)
+	f.token, f.err = c.request(ctx, fetch)
 	c.mu.Lock()
 	if c.fetching == f {
 		c.fetching = nil
@@ -123,14 +128,14 @@ func (c *tokenCache) run(ctx context.Context, f *tokenFetch) {
 	close(f.done)
 }
 
-// request asks Entra for a new token, always, and caches it, unless one that
-// was asked for later is cached.
-func (c *tokenCache) request(ctx context.Context) (*cachedToken, error) {
+// request asks Entra for a new token with fetch, always, and caches it, unless
+// one that was asked for later is cached.
+func (c *tokenCache) request(ctx context.Context, fetch tokenFetcher) (*cachedToken, error) {
 	c.mu.Lock()
 	c.requests++
 	n := c.requests
 	c.mu.Unlock()
-	tok, err := c.fetch(ctx)
+	tok, err := fetch(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -143,10 +148,10 @@ func (c *tokenCache) request(ctx context.Context) (*cachedToken, error) {
 	return got, nil
 }
 
-// refuse reports whether a request refused with tok is worth one more try, with the token get returns next: if tok is more than
-// renewRefusedAfter old, since when an admin may have granted the access.
-// It then drops tok if it's still the cached one, and never a token that
-// another call got since.
+// refuse reports whether a request refused with tok is worth one more try,
+// with the token get returns next: if tok is more than renewRefusedAfter old,
+// since when an admin may have granted the access. It then drops tok if it's
+// still the cached one, and never a token that another call got since.
 //
 // Entra can take minutes to put a grant in new tokens, so the new one may be
 // refused too. The first refusal after renewRefusedAfter tries again.

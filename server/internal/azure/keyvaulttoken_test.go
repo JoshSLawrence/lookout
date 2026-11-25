@@ -254,6 +254,62 @@ func TestVaultRetryIsNotRetriedOnceItsTokenIsOld(t *testing.T) {
 	r.requireCounts(t, 2, 2)
 }
 
+// A vault's token is renewed a minute before it expires, with no refusal.
+func TestVaultTokenIsRenewedBeforeItExpires(t *testing.T) {
+	v := newGroupVault(t)
+	v.assigned = true
+	r := newVaultRig(v)
+	for i, tc := range []struct {
+		pass   time.Duration
+		tokens int
+	}{{0, 1}, {58 * time.Minute, 1}, {90 * time.Second, 2}} {
+		r.clock.pass(tc.pass)
+		if err := r.check(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		r.requireCounts(t, tc.tokens, i+1)
+	}
+}
+
+// The value's only copy is zeroed once it's written, the refused try's and
+// the retry's alike.
+func TestSetSecretZeroesTheBody(t *testing.T) {
+	clock := &testClock{start: time.Now()}
+	var bodies [][]byte
+	k := NewKeyVaultClient(KeyVaultOptions{
+		Now: clock.now,
+		TokenHTTPClient: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+				Body: io.NopCloser(strings.NewReader(`{"access_token":"t","token_type":"Bearer","expires_in":3600}`))}, nil
+		})},
+		HTTPClient: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			// The body writes itself in one piece: the slice it reads, not a
+			// copy.
+			if _, err := r.Body.(io.WriterTo).WriteTo(writerFunc(func(p []byte) { bodies = append(bodies, p) })); err != nil {
+				return nil, err
+			}
+			if !strings.Contains(string(bodies[len(bodies)-1]), vaultValue) {
+				t.Errorf("try %d sent %q, want the value", len(bodies), bodies[len(bodies)-1])
+			}
+			clock.pass(2 * time.Minute)
+			return &http.Response{StatusCode: http.StatusForbidden, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+		})},
+	})
+	r := vaultRig{kv: k.Tenant(Credentials{TenantID: testTenant, ClientID: testClient, ClientSecret: "s3cret"})}
+	if err := r.setSecret(t.Context()); KeyVaultProblemOf(err) != KeyVaultForbidden || len(bodies) != 2 {
+		t.Fatalf("%d tries, %v; want 2, forbidden", len(bodies), err)
+	}
+	for i, b := range bodies {
+		if strings.Trim(string(b), "\x00") != "" {
+			t.Errorf("try %d's body wasn't zeroed", i+1)
+		}
+	}
+}
+
+type writerFunc func(p []byte)
+
+func (f writerFunc) Write(p []byte) (int, error) { f(p); return len(p), nil }
+
 // Only a refusal a new token may change gets one: never the network rules',
 // another Entra tenant's vault's, or an answer that isn't a refusal.
 func TestVaultRenewsOnlyWhatANewTokenMayChange(t *testing.T) {
