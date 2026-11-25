@@ -18,8 +18,7 @@ What to do:
 Grant the Key Vault connection Vault writer (client ID
 2b9e0000-0000-4000-8000-000000000005) Key Vault Secrets Officer on this
 vault (scoped to the vault only), or, if the vault uses access policies,
-an access policy that grants it Get, List and Set secret permissions,
-then try again.
+an access policy with the Get, List and Set secret permissions.
 
 Open the vault’s page:
 https://lookout.contoso.example/o/contoso/key-vaults/3f2a0000-0000-4000-8000-000000000003

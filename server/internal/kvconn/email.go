@@ -9,7 +9,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
@@ -74,10 +73,10 @@ func (e Emailer) Connection(ctx context.Context, tx pgx.Tx, q *dbq.Queries, org,
 		URL: e.URL(row.OrganizationSlug, "/key-vaults/connections#"+id.String()),
 	}
 	if email == vaulthealth.EmailFailing {
-		p := azure.ConnectionProblem(*s.Problem)
-		data.ClientID, data.Summary, data.Verdict = row.ClientID.String(), vaulthealth.CauseOfConnection(*s.Problem).Is, effect.Verdict
+		cause := vaulthealth.CauseOfConnection(*s.Problem)
+		data.ClientID, data.Summary, data.Verdict = row.ClientID.String(), cause.Is, effect.Verdict
 		failing := rotations.Failing(notify.CheckFailingData{
-			CheckData: data, Stops: effect.Stops, Writes: effect.Writes, Advice: p.KeyVaultAdvice(),
+			CheckData: data, Stops: effect.Stops, Writes: effect.Writes, Advice: cause.Advice(""),
 			FailingSince: *s.FailingSince(), LastRecoveredAt: emailed.HeldBack(*s.FailingSince()), Vaults: someOf(vaults),
 		}, *s.TestedAt)
 		err = e.Failing(ctx, tx, org, failing)

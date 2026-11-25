@@ -128,7 +128,7 @@
 </table>
 <h1 class="lo-fg" style="margin:0 0 12px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-0.01em;color:#1c1917;">The Key Vault connection Vault writer works again</h1>
 <p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">Lookout’s check passed at 16 Nov 2026, 09:40 UTC. The connection had been failing for 3 days, since 13 Nov 2026, 17:05 UTC. Entra was refusing the connection’s client secret. An Organization admin saved a new client secret.</p>
-<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">If rotations into the connection’s vaults failed meanwhile, Lookout retries them on its own. Each writes a new value, so anything that reads a Key Vault secret only when it starts may need a restart.</p>
+<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">If rotations that use the connection failed meanwhile, Lookout retries them on its own. Each writes a new value, so anything that reads a Key Vault secret only when it starts may need a restart.</p>
 <table width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-surface2" style="width:100%;margin:0 0 16px;background-color:#f4f2ee;border:1px solid #e4e1dc;border-radius:10px;border-collapse:separate;" bgcolor="#f4f2ee">
   <caption style="font-size:0;line-height:0;max-height:0;overflow:hidden;mso-hide:all;">Key Vault connection</caption>
   <tr>

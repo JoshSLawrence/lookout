@@ -7,7 +7,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
@@ -23,7 +22,7 @@ func (s *Service) email(ctx context.Context, tx pgx.Tx, q *dbq.Queries, org, id 
 	if s.Email.Recorder == nil {
 		return nil
 	}
-	row, err := q.GetRegisteredVaultForEmail(ctx, dbq.GetRegisteredVaultForEmailParams{OrganizationID: org, ID: id, TokenSecs: vaulthealth.TokenLife.Seconds()})
+	row, err := q.GetRegisteredVaultForEmail(ctx, dbq.GetRegisteredVaultForEmailParams{OrganizationID: org, ID: id, TokenSecs: vaulthealth.TokenLife.Seconds(), NoTokenSecs: vaulthealth.NoTokenFor.Seconds()})
 	if err != nil {
 		return fmt.Errorf("read the Registered vault's health: %w", err)
 	}
@@ -51,7 +50,7 @@ func (s *Service) email(ctx context.Context, tx pgx.Tx, q *dbq.Queries, org, id 
 		effect := vaulthealth.EffectOnVault(cause, rotations.Bindings)
 		data.Summary, data.Verdict = cause.Is, effect.Verdict
 		err = s.Email.Failing(ctx, tx, org, rotations.Failing(notify.CheckFailingData{
-			CheckData: data, Stops: effect.Stops, Writes: effect.Writes, Advice: adviceOn(azure.KeyVaultProblem(*st.Problem), conn),
+			CheckData: data, Stops: effect.Stops, Writes: effect.Writes, Advice: cause.Advice(conn.Name()),
 			FailingSince: *st.FailingSince(), LastRecoveredAt: emailed.HeldBack(*st.FailingSince()),
 		}, *st.TestedAt))
 	} else {

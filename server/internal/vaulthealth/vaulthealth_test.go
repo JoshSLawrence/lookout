@@ -78,7 +78,9 @@ func TestEveryProblemIsClassified(t *testing.T) {
 		if _, ok := vaultProblems[azure.KeyVaultProblem(p)]; !ok {
 			t.Errorf("the Key Vault problem %s has no class: say whether it may pass on its own", p)
 		}
-		if got, want := OfVault(azure.KeyVaultProblem(p), ""), classed(p, mayPassVault, ""); got != want {
+		want := classed(p, mayPassVault, "")
+		want.NoToken = p == "client_secret_unreadable"
+		if got := OfVault(azure.KeyVaultProblem(p), ""); got != want {
 			t.Errorf("%s: %+v, want %+v", p, got, want)
 		}
 	}
@@ -97,7 +99,7 @@ func TestEveryProblemIsClassified(t *testing.T) {
 		}
 		// A vault's check keeps only that it was its connection's. One that's
 		// propagating got no token with the previous client secret either.
-		want.Problem = "connection"
+		want.Problem, want.NoToken = "connection", true
 		if want.Class == Passes {
 			want.Class = MayPass
 		}
@@ -174,6 +176,109 @@ func TestNext(t *testing.T) {
 			!same(got.FirstFailure, tc.first) || !same(got.Since, tc.since) {
 			t.Errorf("%s: %+v, want its first failure at %v, failing since %v", tc.what, got, tc.first, tc.since)
 		}
+	}
+}
+
+// TestNextOfVault covers what a vault's check says after one that got no token:
+// what that found isn't the vault's, once Entra gives its connection one.
+func TestNextOfVault(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	ago := func(d time.Duration) *time.Time { at := now.Add(-d); return &at }
+	since := ago(5 * time.Hour)
+	const old = 100 * time.Hour
+	failing := func(problem string, none bool) Vault {
+		return Vault{State{TestedAt: ago(time.Hour), Problem: &problem, FirstFailure: ago(6 * time.Hour), Since: since}, none, !none}
+	}
+	none, refused, unreadable := failing("connection", true), failing("connection", false), failing("client_secret_unreadable", true)
+	own := failing("forbidden", false)
+	// hidden was failing on its own, and then got no token.
+	hidden := none
+	hidden.Own = true
+	// retrying met a token refused, or none, for the first time so long ago.
+	retrying := func(d time.Duration, none bool) Vault {
+		problem := "connection"
+		return Vault{State{TestedAt: ago(d), Problem: &problem, FirstFailure: ago(d)}, none, !none}
+	}
+	healthy := Vault{State: State{TestedAt: ago(time.Hour)}}
+	blip, broken := OfVault("unreachable", ""), OfVault("forbidden", "")
+	noToken := func(p azure.ConnectionProblem) Outcome { return OfVault("connection", p) }
+	const before = 61 * time.Minute
+	for _, tc := range []struct {
+		what         string
+		prev         Vault
+		o            Outcome
+		worked       time.Duration
+		first, since *time.Time
+		doubted      bool
+	}{
+		// What it was failing for before isn't over, whatever is found first.
+		{"its own hidden, then that", hidden, broken, time.Minute, ago(6 * time.Hour), since, false},
+		{"its own hidden, then a blip", hidden, blip, time.Minute, ago(6 * time.Hour), since, false},
+		{"its own hidden, and none after it worked", hidden, noToken(azure.ProblemUnreachable), time.Minute, ago(6 * time.Hour), since, true},
+		{"its own hidden, then a token refused", hidden, noToken(""), time.Minute, ago(6 * time.Hour), since, true},
+		{"its own hidden, and none still", hidden, noToken(azure.ProblemUnreachable), before, ago(6 * time.Hour), since, false},
+		// Its own problem is found with a token, however that came.
+		{"no token, then a blip", none, blip, before, &now, nil, false},
+		{"no token, then broken", none, broken, before, &now, &now, false},
+		{"unreadable, then a blip", unreadable, blip, before, &now, nil, false},
+		{"a token refused, then a blip", refused, blip, 0, ago(6 * time.Hour), since, false},
+		{"a token refused, then broken", refused, broken, 0, ago(6 * time.Hour), since, false},
+		{"its own, then a blip", own, blip, 0, ago(6 * time.Hour), since, false},
+		// Refusing the token is the vault's own, too.
+		{"no token, then one refused", none, noToken(""), before, &now, nil, true},
+		{"a token refused again", refused, noToken(""), 0, ago(6 * time.Hour), since, false},
+		// Still none, which is new if Entra has given the connection one since.
+		{"none again", none, noToken(azure.ProblemAppNotFound), before, ago(6 * time.Hour), since, false},
+		{"none again, though it may pass", none, noToken(azure.ProblemUnreachable), before, ago(6 * time.Hour), since, false},
+		{"none, after it worked", none, noToken(azure.ProblemAppNotFound), time.Minute, &now, &now, true},
+		{"none, after it worked, which may pass", none, noToken(azure.ProblemUnreachable), time.Minute, &now, nil, true},
+		{"propagating, after a switch", none, noToken(azure.ProblemSecretPropagating), time.Minute, &now, nil, true},
+		{"none, as it worked when it was tested", none, noToken(azure.ProblemUnreachable), time.Hour, ago(6 * time.Hour), since, false},
+		{"refused before, none after it worked", refused, noToken(azure.ProblemUnreachable), time.Minute, ago(6 * time.Hour), since, true},
+		{"refused, then none", refused, noToken(azure.ProblemUnreachable), old, ago(6 * time.Hour), since, true},
+		// Long enough after the first, but not yet after it worked.
+		{"propagating for 10 minutes", retrying(10*time.Minute, true), noToken(azure.ProblemSecretPropagating), 11 * time.Minute, ago(10 * time.Minute), nil, false},
+		{"propagating for longer", retrying(10*time.Minute, true), noToken(azure.ProblemSecretPropagating), JustSavedFor, ago(10 * time.Minute), &now, true},
+		{"a token refused for 10 minutes", retrying(10*time.Minute, false), noToken(""), 11 * time.Minute, ago(10 * time.Minute), &now, true},
+		// The first.
+		{"healthy, then none", healthy, noToken(azure.ProblemUnreachable), old, &now, nil, true},
+		{"healthy, then refused", healthy, noToken(""), old, &now, nil, true},
+		{"its own, then none", own, noToken(azure.ProblemUnreachable), old, ago(6 * time.Hour), since, true},
+		{"a pass", none, Passed, 0, nil, nil, false},
+	} {
+		got, doubted := NextOfVault(tc.prev, tc.o, now.Add(-old), now.Add(-tc.worked), now)
+		if !same(got.FirstFailure, tc.first) || !same(got.Since, tc.since) || doubted != tc.doubted || !got.TestedAt.Equal(now) || (got.Problem == nil) != (tc.o.Problem == "") {
+			t.Errorf("%s: %+v, doubted %t, want its first failure at %v, failing since %v, doubted %t", tc.what, got, doubted, tc.first, tc.since, tc.doubted)
+		}
+	}
+	// Whose it is, as it goes on.
+	for _, tc := range []struct {
+		what string
+		prev Vault
+		o    Outcome
+		want bool
+	}{
+		{"a pass", own, Passed, false}, {"healthy, its own", healthy, broken, true}, {"healthy, its own blip", healthy, blip, true},
+		{"healthy, none", healthy, noToken(azure.ProblemAppNotFound), false}, {"healthy, none, which may pass", healthy, noToken(azure.ProblemUnreachable), false},
+		{"healthy, refused", healthy, noToken(""), true}, {"own, then none", own, noToken(azure.ProblemAppNotFound), true},
+		{"hidden, then none", hidden, noToken(azure.ProblemAppNotFound), true}, {"none again", none, noToken(azure.ProblemAppNotFound), false},
+		{"none, then its own", none, broken, true}, {"none, then its own blip", none, blip, true},
+		{"its own blip, then failing for none", retrying(time.Minute, false), noToken(azure.ProblemAppNotFound), false},
+		{"its own blip, then none, which may pass", retrying(time.Minute, false), noToken(azure.ProblemUnreachable), true},
+		{"propagating, and just saved", healthy, Outcome{Problem: "connection", Class: Refused, NoToken: true}, false},
+	} {
+		saved := now.Add(-old)
+		if tc.what == "propagating, and just saved" {
+			saved = now
+		}
+		if got, _ := NextOfVault(tc.prev, tc.o, saved, now.Add(-old), now); got.Own != tc.want || got.NoToken != tc.o.NoToken {
+			t.Errorf("%s: its own %t, no token %t", tc.what, got.Own, got.NoToken)
+		}
+	}
+	// What's stored isn't changed.
+	if !same(none.Since, since) {
+		t.Error("it changed what it was given")
 	}
 }
 

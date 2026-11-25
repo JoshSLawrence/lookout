@@ -15,10 +15,10 @@ checking, and emails you once the connection works again.
   Failing since      13 Nov 2026, 17:05 UTC
 
 What to do:
-Entra rejected the client secret. Check that you copied the client
-secret's value, not its ID, and that it belongs to this client ID, then
-save it again. A new client secret can take a few minutes to be accepted
-everywhere: if you just created it, wait and try again.
+Check that what was saved is the client secret’s value, not its ID, that
+it belongs to the connection’s client ID, and that it wasn’t removed in
+Entra. If it isn’t right, save a new one in the connection’s settings in
+Lookout.
 
 Open the connection’s settings:
 https://lookout.contoso.example/o/contoso/key-vaults/connections#7c1d0000-0000-4000-8000-000000000004

@@ -8,9 +8,9 @@ been failing for 3 days, since 13 Nov 2026, 17:05 UTC. Entra was
 refusing the connection’s client secret. An Organization admin saved a
 new client secret.
 
-If rotations into the connection’s vaults failed meanwhile, Lookout
-retries them on its own. Each writes a new value, so anything that reads
-a Key Vault secret only when it starts may need a restart.
+If rotations that use the connection failed meanwhile, Lookout retries
+them on its own. Each writes a new value, so anything that reads a Key
+Vault secret only when it starts may need a restart.
 
   Connection     Vault writer
   Failing from   13 Nov 2026, 17:05 UTC

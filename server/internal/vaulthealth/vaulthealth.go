@@ -146,6 +146,9 @@ type Outcome struct {
 	// Problem is "" if it passed.
 	Problem string
 	Class   Class
+	// NoToken means, of a vault, that Entra gave its connection no token, so it
+	// says nothing of the vault, rather than that the vault refused one.
+	NoToken bool
 }
 
 // Passed is the outcome of a check that found nothing wrong.
@@ -185,6 +188,54 @@ func Next(prev State, o Outcome, saved, at time.Time) State {
 	return next
 }
 
+// Vault is what the last check of a Registered vault found.
+type Vault struct {
+	State
+	// NoToken is that check's Outcome.NoToken.
+	NoToken bool
+	// Own means that since when it's failing, or its first failure if it isn't, is
+	// the vault's own, though its last check may have got no token to look with.
+	Own bool
+}
+
+// NextOfVault is Next, for a Registered vault whose connection last came to get a
+// token, or was given a client secret that got one, at worked; and whether o says
+// something new of the connection, so that should be checked: it has come to get
+// no token that the vault accepts, or to be failing for that.
+//
+// That Entra gave the connection no token says nothing of the vault. So once a
+// check of it gets one, or Entra has given the connection one since, what it finds
+// is all that's known, unless the vault was failing on its own before: a problem
+// that may pass is a first failure, and one that a person has to fix is failing
+// since now. And for JustSavedFor after that, as Entra may still refuse a new
+// client secret at random, getting no token may pass.
+func NextOfVault(prev Vault, o Outcome, saved, worked, at time.Time) (next Vault, doubted bool) {
+	was := prev.State
+	gotNone := was.Problem != nil && NoToken(*was.Problem) && prev.NoToken
+	// It's of another time that Entra gives none, or of something else.
+	over := gotNone && o.Problem != "" && (!o.NoToken || was.TestedAt.Before(worked))
+	if over && !prev.Own {
+		was.FirstFailure, was.Since = nil, nil
+	}
+	next = Vault{State: Next(was, o, saved, at), NoToken: o.NoToken}
+	if o.NoToken && o.Class == MayPass && was.FailingSince() == nil && at.Before(worked.Add(JustSavedFor)) {
+		next.Since = nil
+	}
+	began, begins := was.Since, next.Since
+	if next.Since == nil {
+		began, begins = was.FirstFailure, next.FirstFailure
+	}
+	next.Own = begins != nil && !o.NoToken
+	if was.Problem != nil && begins != nil && began != nil && begins.Equal(*began) {
+		next.Own = prev.Own
+	}
+	if o.Problem == "" || !NoToken(o.Problem) {
+		return next, false
+	}
+	return next, over || prev.Problem == nil || !NoToken(*prev.Problem) || prev.TestedAt.Before(saved) || (o.NoToken && !prev.NoToken) ||
+		(next.FailingSince() != nil && was.FailingSince() == nil)
+}
+
 // vaultProblems is every problem a check of a vault can find but
 // azure.KeyVaultConnection, which is as its connection's.
 var vaultProblems = map[azure.KeyVaultProblem]Class{
@@ -221,6 +272,7 @@ var connectionProblems = map[azure.ConnectionProblem]Class{
 // token that the vault didn't accept.
 func OfVault(p azure.KeyVaultProblem, connection azure.ConnectionProblem) Outcome {
 	o := Outcome{Problem: string(p), Class: MayPass}
+	o.NoToken = p == ProblemClientSecretUnreadable || (p == azure.KeyVaultConnection && connection != "")
 	if c, ok := vaultProblems[p]; ok {
 		o.Class = c
 	} else if p == azure.KeyVaultConnection {

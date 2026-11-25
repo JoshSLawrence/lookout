@@ -303,6 +303,7 @@ type EntraTenant struct {
 	SignInApproval               string
 	SignInApprovalClientID       *uuid.UUID
 	SignInApprovalCheckedAt      *time.Time
+	SyncWorkingSince             *time.Time
 }
 
 type Invitation struct {
@@ -340,6 +341,7 @@ type KeyVaultConnection struct {
 	FailingNotifiedAt            *time.Time
 	NotifiedFailingSince         *time.Time
 	RecoveredNotifiedAt          *time.Time
+	WorkingSince                 *time.Time
 }
 
 type LifecycleOccurrence struct {
@@ -552,6 +554,8 @@ type RegisteredVault struct {
 	NotifiedFailingSince   *time.Time
 	RecoveredNotifiedAt    *time.Time
 	ConnectionCheckAskedAt *time.Time
+	LastTestNoToken        *bool
+	FailingOwn             *bool
 }
 
 type RegisteredVaultTeam struct {

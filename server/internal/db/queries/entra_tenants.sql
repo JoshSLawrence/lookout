@@ -145,6 +145,7 @@ UPDATE entra_tenants
 SET delta_link = @delta_link,
     last_sync_finished_at = now(),
     last_sync_succeeded_at = now(),
+    sync_working_since = CASE WHEN last_sync_error_at IS NOT NULL THEN clock_timestamp() ELSE sync_working_since END,
     last_full_sync_at = CASE WHEN sqlc.arg(full_sync)::boolean THEN sqlc.arg(started_at)::timestamptz ELSE last_full_sync_at END,
     owners_refreshed_at = CASE WHEN sqlc.arg(owners_refreshed)::boolean THEN sqlc.arg(started_at)::timestamptz ELSE owners_refreshed_at END,
     last_sync_error = NULL,

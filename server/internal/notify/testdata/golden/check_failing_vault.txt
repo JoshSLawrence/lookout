@@ -15,9 +15,9 @@ again.
   Failing since      16 Nov 2026, 08:40 UTC
 
 What to do:
-Lookout can't reach this vault. Check DNS and private endpoint
-line-of-sight from Lookout to the vault, or whether the vault still
-exists: a deleted vault's name no longer resolves. Then try again.
+Check DNS and private endpoint line-of-sight from Lookout to the vault,
+and whether the vault still exists: a deleted vault’s name no longer
+resolves.
 
 Open the vault’s page:
 https://lookout.contoso.example/o/contoso/key-vaults/3f2a0000-0000-4000-8000-000000000003

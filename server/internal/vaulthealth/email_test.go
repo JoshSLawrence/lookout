@@ -126,7 +126,10 @@ func TestCauses(t *testing.T) {
 	mayNot := []string{"deleted_secret", "failed", "too_many_versions", "new"}
 	for _, p := range append(azureProblems(t, "KeyVaultProblem"), "not_allowed", "client_secret_unreadable", "new") {
 		c := CauseOfVault(p)
-		sentences(p, "vault", strings2(c))
+		sentences(p, "vault", c)
+		if a := c.Advice("the Entra connection of Contoso"); strings.Contains(a, "%") || strings.Contains(a, "try again") || !strings.HasSuffix(a, ".") {
+			t.Errorf("%s: advice %q", p, a)
+		}
 		if c.Stops == slices.Contains(mayNot, p) {
 			t.Errorf("%s: rotations fail for it: %t", p, c.Stops)
 		}
@@ -137,17 +140,15 @@ func TestCauses(t *testing.T) {
 	for _, p := range append(azureProblems(t, "ConnectionProblem"), "new") {
 		c := CauseOfConnection(p)
 		sentences(p, "connection", c)
+		for _, page := range []string{"try again", "here", "this client ID", "%", "'"} {
+			if a := c.Advice(""); strings.Contains(a, page) || !strings.HasSuffix(a, ".") {
+				t.Errorf("%s: advice %q", p, a)
+			}
+		}
 		if !c.Stops {
 			t.Errorf("%s: its vaults are reached without a token", p)
 		}
 	}
-}
-
-// strings2 is c, as TestCauses reads it: a vault's connection is named as its
-// own, which is of the vault.
-func strings2(c Cause) Cause {
-	c.Is, c.Was = strings.ReplaceAll(c.Is, "Key Vault", "the vault"), strings.ReplaceAll(c.Was, "Key Vault", "the vault")
-	return c
 }
 
 func TestEffects(t *testing.T) {
@@ -183,18 +184,22 @@ func TestEffects(t *testing.T) {
 			Verdict: "Fix it: its vault is out of reach",
 			Stops: "The connection’s Registered vault is out of reach, so rotations into it fail until this is fixed. " +
 				"Rotations into unregistered vaults that Lookout reaches with the connection fail too.",
-			Writes: "3 Rotation bindings write to its vaults.", Recovered: rotationsResume,
+			Writes: "3 Rotation bindings use the connection.", Recovered: rotationsResume,
 		}},
 		{"of which only those have bindings", EffectOnConnection(2, 2, 2), Effect{
 			Verdict: "Fix it: its 2 vaults are out of reach",
 			Stops: "The connection’s 2 Registered vaults are out of reach, so a rotation into them would fail until this is fixed. " +
 				"Rotations into unregistered vaults that Lookout reaches with the connection fail too.",
-			Writes: "2 Rotation bindings write to its vaults.", Recovered: rotationsResume,
+			Writes: "2 Rotation bindings use the connection.", Recovered: rotationsResume,
 		}},
 		{"only unregistered ones", EffectOnConnection(0, 1, 1), Effect{
 			Verdict: "Fix it: rotations that use it fail",
 			Stops:   "Rotations into the unregistered vaults that Lookout reaches with the connection fail until this is fixed.",
-			Writes:  "1 Rotation binding writes to its vaults.", Recovered: rotationsResume,
+			Writes:  "1 Rotation binding uses the connection.", Recovered: rotationsResume,
+		}},
+		{"one vault", EffectOnConnection(1, 1, 0), Effect{
+			Verdict: "Fix it: its vault is out of reach", Stops: "The connection’s Registered vault is out of reach, so rotations into it fail until this is fixed.",
+			Writes: "1 Rotation binding writes to its vault.", Recovered: rotationsResume,
 		}},
 		{"vaults without bindings", EffectOnConnection(1, 0, 0), Effect{
 			Verdict: "Fix it: its vault is out of reach", Stops: "The connection’s Registered vault is out of reach, so a rotation into it would fail until this is fixed.",

@@ -219,19 +219,14 @@ function ConnectionCard({
                 </>
               ),
             },
-            {
-              term: "Last tested",
-              detail: c.clientSecretUnreadable ? (
-                <>
-                  {c.lastTest ? <Time at={c.lastTest.testedAt} /> : "Not tested yet"}
-                  <span className="block text-xs text-fg-3">
-                    Lookout can’t check this connection until its client secret is entered again.
-                  </span>
-                </>
-              ) : (
-                <LastTested of={c} what="connection" />
-              ),
-            },
+            // Its checks go on, but nothing is tested by them.
+            c.clientSecretUnreadable
+              ? {
+                  term: "Checks",
+                  detail:
+                    "Lookout can’t check this connection until its client secret is entered again.",
+                }
+              : { term: "Last tested", detail: <LastTested of={c} what="connection" /> },
             {
               term: "Used by",
               detail: <UsedBy orgSlug={orgSlug} uses={c.uses} what={c.displayName} />,

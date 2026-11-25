@@ -97,7 +97,7 @@ func (q *Queries) DeleteKeyVaultConnection(ctx context.Context, arg DeleteKeyVau
 }
 
 const getKeyVaultConnection = `-- name: GetKeyVaultConnection :one
-SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, first_failure_at, failing_since, failing_notified_at, notified_failing_since, recovered_notified_at FROM key_vault_connections WHERE organization_id = $1 AND id = $2
+SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, first_failure_at, failing_since, failing_notified_at, notified_failing_since, recovered_notified_at, working_since FROM key_vault_connections WHERE organization_id = $1 AND id = $2
 `
 
 type GetKeyVaultConnectionParams struct {
@@ -130,6 +130,7 @@ func (q *Queries) GetKeyVaultConnection(ctx context.Context, arg GetKeyVaultConn
 		&i.FailingNotifiedAt,
 		&i.NotifiedFailingSince,
 		&i.RecoveredNotifiedAt,
+		&i.WorkingSince,
 	)
 	return i, err
 }
@@ -185,7 +186,7 @@ func (q *Queries) GetKeyVaultConnectionForEmail(ctx context.Context, arg GetKeyV
 }
 
 const getKeyVaultConnectionForUpdate = `-- name: GetKeyVaultConnectionForUpdate :one
-SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, first_failure_at, failing_since, failing_notified_at, notified_failing_since, recovered_notified_at FROM key_vault_connections WHERE organization_id = $1 AND id = $2 FOR NO KEY UPDATE
+SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, first_failure_at, failing_since, failing_notified_at, notified_failing_since, recovered_notified_at, working_since FROM key_vault_connections WHERE organization_id = $1 AND id = $2 FOR NO KEY UPDATE
 `
 
 type GetKeyVaultConnectionForUpdateParams struct {
@@ -220,6 +221,7 @@ func (q *Queries) GetKeyVaultConnectionForUpdate(ctx context.Context, arg GetKey
 		&i.FailingNotifiedAt,
 		&i.NotifiedFailingSince,
 		&i.RecoveredNotifiedAt,
+		&i.WorkingSince,
 	)
 	return i, err
 }
@@ -790,6 +792,7 @@ func (q *Queries) MarkKeyVaultConnectionUnreadable(ctx context.Context, arg Mark
 const recordKeyVaultConnectionCheck = `-- name: RecordKeyVaultConnectionCheck :exec
 UPDATE key_vault_connections SET
     last_checked_at = $1::timestamptz, last_check_problem = $2::text,
+    working_since = CASE WHEN $2::text IS NULL AND last_check_problem IS NOT NULL THEN $1::timestamptz ELSE working_since END,
     first_failure_at = $3::timestamptz, failing_since = $4::timestamptz
 WHERE organization_id = $5 AND id = $6
 `

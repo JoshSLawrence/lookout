@@ -118,8 +118,7 @@ func samples() []sample {
 	rotatesNext := time.Date(2026, 11, 17, 2, 0, 0, 0, time.UTC)
 	vaultFailing := CheckFailingData{
 		CheckData: checkedVault, Stops: "Rotations into the vault fail until this is fixed.",
-		Advice: "Lookout can't reach this vault. Check DNS and private endpoint line-of-sight from Lookout to the vault, or whether the vault still exists: " +
-			"a deleted vault's name no longer resolves. Then try again.",
+		Advice:       "Check DNS and private endpoint line-of-sight from Lookout to the vault, and whether the vault still exists: a deleted vault’s name no longer resolves.",
 		FailingSince: time.Date(2026, 11, 16, 8, 40, 0, 0, time.UTC),
 		Bindings:     3, Writes: "3 Rotation bindings write to it.", NextRotationAt: &rotatesNext,
 	}
@@ -130,7 +129,7 @@ func samples() []sample {
 	vaultHeldBack.VaultURI = "https://contoso-hr-archive.vault.azure.net/"
 	vaultHeldBack.Summary = "Lookout’s connection lacks permissions on this vault."
 	vaultHeldBack.Advice = "Grant the Key Vault connection Vault writer (client ID 2b9e0000-0000-4000-8000-000000000005) Key Vault Secrets Officer on this vault (scoped to the vault only), " +
-		"or, if the vault uses access policies, an access policy that grants it Get, List and Set secret permissions, then try again."
+		"or, if the vault uses access policies, an access policy with the Get, List and Set secret permissions."
 	vaultHeldBack.FailingSince = at(0, -3)
 	vaultHeldBack.LastRecoveredAt = new(at(-1, 0))
 	vaultHeldBack.Bindings, vaultHeldBack.Writes = 1, "1 Rotation binding writes to it."
@@ -147,8 +146,8 @@ func samples() []sample {
 	}
 	connFailing := CheckFailingData{
 		CheckData: checkedConn, Stops: "The connection’s 3 Registered vaults are out of reach, so rotations into them fail until this is fixed.",
-		Advice: "Entra rejected the client secret. Check that you copied the client secret's value, not its ID, and that it belongs to this client ID, then save it again. " +
-			"A new client secret can take a few minutes to be accepted everywhere: if you just created it, wait and try again.",
+		Advice: "Check that what was saved is the client secret’s value, not its ID, that it belongs to the connection’s client ID, and that it wasn’t removed in Entra. " +
+			"If it isn’t right, save a new one in the connection’s settings in Lookout.",
 		FailingSince: time.Date(2026, 11, 13, 17, 5, 0, 0, time.UTC),
 		Vaults:       "Payments prod, Payroll, HR archive", Bindings: 7, Writes: "7 Rotation bindings write to its vaults.", NextRotationAt: &rotatesNext,
 	}
@@ -158,7 +157,7 @@ func samples() []sample {
 	connUnused := connFailing
 	connUnused.Verdict, connUnused.Stops = "Fix it before you need it", "Lookout reaches no vault with the connection now, so no rotation fails for this."
 	connUnused.Summary = "The connection’s client secret has expired, so Lookout gets no Key Vault token with it."
-	connUnused.Advice = "The client secret has expired. Create a new client secret on the connection's app registration and save it here."
+	connUnused.Advice = "Create a new client secret on the connection’s app registration in Entra, and save it in the connection’s settings in Lookout."
 	connUnused.Vaults, connUnused.Bindings, connUnused.Writes, connUnused.NextRotationAt = "", 0, "", nil
 
 	workedAt := time.Date(2026, 11, 16, 9, 40, 0, 0, time.UTC)
@@ -175,7 +174,7 @@ func samples() []sample {
 	connRecovered := CheckRecoveredData{
 		CheckData: checkedConn, FailingSince: connFailing.FailingSince, RecoveredAt: workedAt,
 		How: "An Organization admin saved a new client secret.",
-		Resume: "If rotations into the connection’s vaults failed meanwhile, Lookout retries them on its own. " +
+		Resume: "If rotations that use the connection failed meanwhile, Lookout retries them on its own. " +
 			"Each writes a new value, so anything that reads a Key Vault secret only when it starts may need a restart.",
 	}
 	connRecovered.Verdict, connRecovered.Summary = "Rotations resume", "Entra was refusing the connection’s client secret."

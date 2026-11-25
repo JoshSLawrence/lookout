@@ -442,8 +442,10 @@ describe("The Connections tab", () => {
     });
     const c = await card();
     expect(within(c).queryByText(/^Failing since/)).not.toBeInTheDocument();
-    expect(c).toHaveTextContent(
-      "Lookout can’t check this connection until its client secret is entered again.",
+    // Nothing was tested, whenever its last check was.
+    expect(within(c).queryByText("Last tested")).not.toBeInTheDocument();
+    expect(within(c).getByText("Checks").nextElementSibling).toHaveTextContent(
+      /^Lookout can’t check this connection until its client secret is entered again\.$/,
     );
   });
 

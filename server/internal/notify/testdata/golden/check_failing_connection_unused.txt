@@ -13,8 +13,8 @@ connection works again.
   Failing since  13 Nov 2026, 17:05 UTC
 
 What to do:
-The client secret has expired. Create a new client secret on the
-connection's app registration and save it here.
+Create a new client secret on the connection’s app registration in
+Entra, and save it in the connection’s settings in Lookout.
 
 Open the connection’s settings:
 https://lookout.contoso.example/o/contoso/key-vaults/connections#7c1d0000-0000-4000-8000-000000000004

@@ -15,28 +15,43 @@
 -- been checked since, the vault sends no email for what may be the connection's
 -- cause. It's NULL while the vault's last check got one.
 --
+-- last_test_no_token is whether a test of a vault whose problem is that it got no
+-- token got none from Entra at all, rather than one that the vault refused, and
+-- failing_own whether its first failure, or what it's failing since, was the
+-- vault's own, rather than that. working_since and sync_working_since are when a
+-- connection last came to get a token, after it got none.
+--
 -- One that's failing already is emailed about at its next check.
 ALTER TABLE registered_vaults
     ADD COLUMN failing_notified_at timestamptz,
     ADD COLUMN notified_failing_since timestamptz,
     ADD COLUMN recovered_notified_at timestamptz,
     ADD COLUMN connection_check_asked_at timestamptz,
+    ADD COLUMN last_test_no_token boolean,
+    ADD COLUMN failing_own boolean,
     ADD CONSTRAINT registered_vaults_failing_notified_check CHECK ((failing_notified_at IS NULL) = (notified_failing_since IS NULL));
 
 ALTER TABLE key_vault_connections
     ADD COLUMN failing_notified_at timestamptz,
     ADD COLUMN notified_failing_since timestamptz,
     ADD COLUMN recovered_notified_at timestamptz,
+    ADD COLUMN working_since timestamptz,
     ADD CONSTRAINT key_vault_connections_failing_notified_check CHECK ((failing_notified_at IS NULL) = (notified_failing_since IS NULL));
 
+ALTER TABLE entra_tenants ADD COLUMN sync_working_since timestamptz;
+
 -- +goose Down
+ALTER TABLE entra_tenants DROP COLUMN sync_working_since;
 ALTER TABLE key_vault_connections
     DROP CONSTRAINT key_vault_connections_failing_notified_check,
+    DROP COLUMN working_since,
     DROP COLUMN recovered_notified_at,
     DROP COLUMN notified_failing_since,
     DROP COLUMN failing_notified_at;
 ALTER TABLE registered_vaults
     DROP CONSTRAINT registered_vaults_failing_notified_check,
+    DROP COLUMN failing_own,
+    DROP COLUMN last_test_no_token,
     DROP COLUMN connection_check_asked_at,
     DROP COLUMN recovered_notified_at,
     DROP COLUMN notified_failing_since,

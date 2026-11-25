@@ -1,0 +1,384 @@
+package httpapi_test
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
+)
+
+// simObject is a vault or connection as it truly is.
+type simObject struct {
+	id   uuid.UUID
+	name string
+	uri  string
+	// own is a vault's own problem, or "". problem is a connection's.
+	own     azure.KeyVaultProblem
+	problem azure.ConnectionProblem
+	// since is since when it's been so, undisturbed by its connection's, and via a
+	// vault's connection.
+	since time.Duration
+	via   *simObject
+
+	emailed     bool
+	recoveredAt time.Duration
+	// found is when the first of the checks in a row that found a vault's own
+	// problem did, but for those that got no token, or -1.
+	found time.Duration
+	// wasCertain means that one of them found one that a person has to fix.
+	wasCertain bool
+}
+
+// simulation plays the worker, Organization admins, Entra and Key Vault for days,
+// at random, and holds every email to what's true as it's recorded.
+type simulation struct {
+	*emailScene
+	t   *testing.T
+	rng simRand
+	now time.Duration
+	// objects are the vaults and connections, and entra the Entra connection,
+	// which sends no email of its own.
+	objects       []*simObject
+	writer, entra *simObject
+	emails        int
+	// tests counts what's rate-limited, each past the last.
+	tests int
+	log   []string
+}
+
+func (s *simulation) note(format string, args ...any) {
+	s.log = append(s.log, fmt.Sprintf("%s: ", s.now)+fmt.Sprintf(format, args...))
+}
+
+func (s *simulation) fail(format string, args ...any) {
+	s.t.Helper()
+	s.t.Errorf("%s: %s\n%s", s.now, fmt.Sprintf(format, args...), strings.Join(s.log[max(0, len(s.log)-40):], "\n"))
+}
+
+// simRand is a sequence of numbers that looks random, the same for each seed: a
+// linear congruential generator, without its low bits, which repeat soon.
+type simRand int
+
+// intN is the next, from 0 to n-1.
+func (r *simRand) intN(n int) int {
+	*r = (*r*25214903917 + 11) & (1<<48 - 1)
+	return int(*r>>17) % n
+}
+
+func (s *simulation) chance(p float64) bool { return float64(s.rng.intN(1_000_000)) < p*1_000_000 }
+
+func pick[T any](s *simulation, of ...T) T { return of[s.rng.intN(len(of))] }
+
+// change makes something break, or work again.
+func (s *simulation) change() {
+	s.t.Helper()
+	o := pick(s, append(slices.Clone(s.objects), s.entra)...)
+	if o.via == nil {
+		p := azure.ConnectionProblem("")
+		if o.problem == "" || s.chance(0.3) {
+			p = pick(s, azure.ProblemInvalidSecret, azure.ProblemSecretExpired, azure.ProblemAppNotFound, azure.ProblemConsentMissing,
+				azure.ProblemUnreachable, azure.ProblemFailed, azure.ProblemSecretPropagating)
+		}
+		s.setConnection(o, p)
+		return
+	}
+	p := azure.KeyVaultProblem("")
+	if o.own == "" || s.chance(0.3) {
+		p = pick(s, azure.KeyVaultForbidden, azure.KeyVaultFirewall, azure.KeyVaultUnreachable, azure.KeyVaultFailed, azure.KeyVaultConnection)
+	}
+	o.own, o.since = p, s.now
+	s.h.keyVault.RefuseTokens(vaultURI(s.t, o.uri).Name, p == azure.KeyVaultConnection)
+	if p == azure.KeyVaultConnection {
+		p = ""
+	}
+	s.failURI(o.uri, p)
+	s.note("%s is %q", o.name, o.own)
+}
+
+func (s *simulation) setConnection(o *simObject, p azure.ConnectionProblem) {
+	o.problem, o.since = p, s.now
+	client := s.sc().writer.ClientId
+	if o == s.entra {
+		client = contosoSeed.ClientID
+	}
+	s.h.keyVault.RejectConnection(client, p)
+	// Its vaults' own problems are hidden, or aren't any more.
+	for _, v := range s.objects {
+		if v.via == o {
+			v.since = s.now
+		}
+	}
+	s.note("%s is %q", o.name, p)
+}
+
+func (s *simulation) sc() *emailScene { return s.emailScene }
+
+// nextTest lets the next test or save run: each is a minute after the last, by the
+// clock that rate limits go by.
+func (s *simulation) nextTest() {
+	s.tests++
+	at := time.Now().Add(time.Duration(s.tests) * time.Minute)
+	s.h.keyVaults.Now = func() time.Time { return at }
+	s.h.keyVaultConnections.Now = s.h.keyVaults.Now
+}
+
+// check checks something, by the worker or an Organization admin's test, and
+// holds the emails it sends, if any, to what's true.
+func (s *simulation) check(o *simObject) {
+	s.t.Helper()
+	if o.via != nil && o.via.problem == "" {
+		if o.own == "" {
+			o.found, o.wasCertain = -1, false
+		} else if o.found < 0 {
+			o.found = s.now
+		}
+		o.wasCertain = o.wasCertain || o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall
+	}
+	switch {
+	case o == s.writer && s.chance(0.2):
+		s.nextTest()
+		s.testWriter()
+	case o == s.writer:
+		s.checkWriter()
+	case s.chance(0.2):
+		s.nextTest()
+		s.test(o.id)
+	default:
+		s.emailScene.check(o.id)
+	}
+	s.read(o, true)
+}
+
+// read holds the emails recorded since the last time to what's true of o, whose
+// check, if it was one, they're of.
+func (s *simulation) read(o *simObject, checked bool) {
+	s.t.Helper()
+	for _, e := range s.emailScene.emails() {
+		s.emails++
+		s.note("%s", e)
+		if o == nil || e.Name != o.name {
+			s.fail("%s, as something else was checked", e)
+			continue
+		}
+		dead := o.via != nil && o.via.problem != ""
+		switch e.kind {
+		case notify.KindCheckFailing:
+			if o.emailed {
+				s.fail("failing twice in a row: %s", o.name)
+			}
+			if o.recoveredAt >= 0 && s.now-o.recoveredAt < vaulthealth.QuietAfterRecovery-time.Minute {
+				s.fail("%s is failing %s after it worked again", o.name, s.now-o.recoveredAt)
+			}
+			switch {
+			case o.via == nil && o.problem == "":
+				s.fail("%s works, and is emailed as failing", o.name)
+			case o.via != nil && dead:
+				s.fail("%s is emailed for its connection, which gets no token (%s): %s", o.name, o.via.problem, e.Summary)
+			case o.via != nil && o.own == "":
+				s.fail("%s works, and is emailed as failing: %s", o.name, e.Summary)
+			case o.via != nil && e.Summary != vaulthealth.CauseOfVault(string(o.own)).Is:
+				s.fail("%s is %s, and is emailed as: %s", o.name, o.own, e.Summary)
+			case o.via == nil && (e.Summary != vaulthealth.CauseOfConnection(string(o.problem)).Is || o.problem == azure.ProblemSecretPropagating):
+				s.fail("%s is %s, and is emailed as: %s", o.name, o.problem, e.Summary)
+			}
+			if o.via != nil && !dead && o.own != "" {
+				// The times of a run of checks are a moment apart.
+				if since := time.Since(e.FailingSince); since > s.now-o.found+time.Minute {
+					s.fail("%s is emailed as failing since %s ago, and was first found to %s ago", o.name, since, s.now-o.found)
+				}
+				certain := o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall
+				if !certain && !o.wasCertain && s.now-o.found < vaulthealth.RetryAfterFailure {
+					s.fail("%s is emailed for %s, %s after it was first found, which may pass", o.name, o.own, s.now-o.found)
+				}
+			}
+			o.emailed = true
+		case notify.KindCheckRecovered:
+			if !o.emailed {
+				s.fail("%s works again, and wasn't emailed as failing", o.name)
+			}
+			if o.problem != "" || (checked && o.via != nil && (dead || o.own != "")) {
+				s.fail("%s is %q, %q, its connection's %t, and is emailed as working again", o.name, o.problem, o.own, dead)
+			}
+			o.emailed, o.recoveredAt = false, s.now
+		}
+	}
+}
+
+// worker makes the checks that are due, and those they ask for, in any order, as
+// things go on changing; one that's asked for may be lost, as its worker stops.
+func (s *simulation) worker() {
+	s.t.Helper()
+	ctx := s.t.Context()
+	s.h.keyVaults.Now, s.h.keyVaultConnections.Now = time.Now, time.Now
+	due, err := s.h.keyVaultConnections.Due(ctx)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	vaults, err := s.h.keyVaults.DueVaults(ctx)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	due = append(due, vaults...)
+	for round := 0; len(due) > 0; round++ {
+		if round == 20 {
+			s.fail("checks ask for each other for ever: %v", due)
+			return
+		}
+		for i := len(due) - 1; i > 0; i-- {
+			j := s.rng.intN(i + 1)
+			due[i], due[j] = due[j], due[i]
+		}
+		for _, id := range due {
+			if s.chance(0.02) {
+				s.change()
+			}
+			if s.chance(0.02) {
+				continue
+			}
+			for _, o := range s.objects {
+				if o.id == id {
+					s.check(o)
+				}
+			}
+		}
+		due = nil
+		for _, id := range s.queued() {
+			due = append(due, uuid.MustParse(id))
+		}
+	}
+}
+
+// sync is the Entra connection's, which goes on with the token it has for a while.
+func (s *simulation) sync() {
+	s.t.Helper()
+	ctx, q := s.t.Context(), dbqOf(s.h)
+	var err error
+	if s.entra.problem != "" && s.entra.problem != azure.ProblemSecretPropagating && s.now-s.entra.since > 50*time.Minute {
+		err = q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{TenantID: s.contoso, Error: new("x")})
+	} else {
+		var set time.Time
+		if err = s.h.pool.QueryRow(ctx, `SELECT client_secret_set_at FROM entra_tenants WHERE tenant_id = $1`, s.contoso).Scan(&set); err == nil {
+			_, err = q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{TenantID: s.contoso, ConnectionSetAt: set, DeltaLink: new("x")})
+		}
+	}
+	if err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// fix makes the Key Vault connection work, as an Organization admin saving a
+// client secret does, or a self-rotation switching to one.
+func (s *simulation) fix() {
+	s.t.Helper()
+	s.setConnection(s.writer, "")
+	if s.chance(0.5) {
+		s.note("saved")
+		s.nextTest()
+		s.saveWriter(uuid.NewString())
+	} else {
+		s.note("switched")
+		ctx := s.t.Context()
+		row, _ := s.h.keyVaultCredentials(s.writer.id)
+		err := pgx.BeginFunc(ctx, s.h.pool, func(tx pgx.Tx) error {
+			q := dbq.New(tx)
+			if _, err := q.SwitchKeyVaultConnectionSecret(ctx, dbq.SwitchKeyVaultConnectionSecretParams{
+				OrganizationID: s.orgID, ID: s.writer.id, SavedAt: row.ClientSecretSetAt, KeyVersion: row.ClientSecretKeyVersion, Ciphertext: row.ClientSecretCiphertext,
+			}); err != nil {
+				return err
+			}
+			if err := kvconn.Lift(ctx, s.h.jobs, tx, q, s.orgID, s.writer.id); err != nil {
+				return err
+			}
+			e := kvconn.Emailer{Recorder: s.h.recorder, PublicBaseURL: s.h.base}
+			return e.Connection(ctx, tx, q, s.orgID, s.writer.id, kvconn.StateOf(row), kvconn.HowRotated)
+		})
+		if err != nil {
+			s.t.Fatal(err)
+		}
+	}
+	s.read(s.writer, true)
+	// Entra may refuse it at random, or Key Vault be out of reach, as its vaults
+	// are lifted.
+	if s.chance(0.3) {
+		s.setConnection(s.writer, pick(s, azure.ProblemSecretPropagating, azure.ProblemInvalidSecret, azure.ProblemUnreachable))
+	} else if s.chance(0.3) {
+		s.change()
+	}
+}
+
+// overdue holds what's been certainly wrong for long to having been emailed.
+func (s *simulation) overdue() {
+	s.t.Helper()
+	// A day's quiet, and an hour until the next check.
+	const long = vaulthealth.QuietAfterRecovery + vaulthealth.RecheckFailingEvery + vaulthealth.CheckEvery
+	for _, o := range s.objects {
+		certain := o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall
+		if o.via == nil {
+			certain = slices.Contains([]azure.ConnectionProblem{azure.ProblemInvalidSecret, azure.ProblemSecretExpired, azure.ProblemAppNotFound, azure.ProblemConsentMissing}, o.problem)
+		} else if o.via.problem != "" {
+			continue
+		}
+		if certain && s.now-o.since > long && !o.emailed {
+			s.fail("%s has been %s%s for %s, and wasn't emailed", o.name, o.own, o.problem, s.now-o.since)
+			o.since = s.now
+		}
+	}
+}
+
+// TestHealthEmailSimulation plays days at random, each from its own seed: how it
+// goes is the same every time.
+func TestHealthEmailSimulation(t *testing.T) {
+	t.Parallel()
+	for seed := range 6 {
+		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
+			parallel(t)
+			sc := newEmailScene(t)
+			s := &simulation{emailScene: sc, t: t, rng: simRand(seed * 1_000_003)}
+			s.writer = &simObject{id: sc.writer.Id, name: "Vault writer", recoveredAt: -1, found: -1}
+			s.entra = &simObject{name: "Contoso", recoveredAt: -1, found: -1}
+			s.objects = []*simObject{
+				s.writer,
+				{id: sc.first.Id, name: "First", uri: firstVault, via: s.writer, recoveredAt: -1, found: -1},
+				{id: sc.second.Id, name: "Second", uri: secondVault, via: s.writer, recoveredAt: -1, found: -1},
+				{id: sc.vault.Id, name: "Payments production", uri: testVault, via: s.entra, recoveredAt: -1, found: -1},
+			}
+			for s.now < 12*24*time.Hour && !t.Failed() {
+				step := pick(s, time.Minute, time.Minute, 5*time.Minute, 10*time.Minute, 20*time.Minute, time.Hour, 3*time.Hour)
+				s.now += step
+				s.pass(step)
+				// Entra refuses a new client secret for an hour at most.
+				for _, o := range []*simObject{s.writer, s.entra} {
+					if o.problem == azure.ProblemSecretPropagating && s.now-o.since >= time.Hour {
+						s.setConnection(o, pick(s, "", "", azure.ProblemInvalidSecret))
+					}
+				}
+				s.sync()
+				if s.chance(0.12) {
+					s.change()
+				}
+				if s.chance(0.05) && s.writer.problem != "" {
+					s.fix()
+				}
+				if s.chance(0.1) {
+					s.check(pick(s, s.objects...))
+				}
+				s.worker()
+				s.overdue()
+			}
+			if s.emails < 10 && !t.Failed() {
+				t.Errorf("only %d emails, so it shows little", s.emails)
+			}
+			t.Logf("%d emails", s.emails)
+		})
+	}
+}

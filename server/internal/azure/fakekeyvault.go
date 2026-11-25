@@ -42,6 +42,8 @@ type FakeKeyVault struct {
 	problems map[string]KeyVaultProblem
 	writes   map[string]KeyVaultProblem
 	tenants  map[string]uuid.UUID
+	// refusing are the vaults that refuse every token.
+	refusing map[string]bool
 	// rejected are the app registrations Entra gives no Key Vault token, by
 	// client ID, and why.
 	rejected map[uuid.UUID]ConnectionProblem
@@ -88,7 +90,7 @@ type FakeSecretVersion struct {
 
 // NewFakeKeyVault returns an empty FakeKeyVault.
 func NewFakeKeyVault() *FakeKeyVault {
-	k := &FakeKeyVault{secrets: map[string][]FakeSecretVersion{}, deleted: map[string]bool{}, problems: map[string]KeyVaultProblem{}, writes: map[string]KeyVaultProblem{}, tenants: map[string]uuid.UUID{}, rejected: map[uuid.UUID]ConnectionProblem{}, refused: map[string]bool{}}
+	k := &FakeKeyVault{secrets: map[string][]FakeSecretVersion{}, deleted: map[string]bool{}, problems: map[string]KeyVaultProblem{}, writes: map[string]KeyVaultProblem{}, tenants: map[string]uuid.UUID{}, rejected: map[uuid.UUID]ConnectionProblem{}, refusing: map[string]bool{}, refused: map[string]bool{}}
 	for name, p := range FakeVaultProblems {
 		k.problems[name] = p
 	}
@@ -199,6 +201,9 @@ func (f *fakeKeyVaultTenant) Check(ctx context.Context, v VaultURI, name string)
 	if err := f.wrongTenant(v); err != nil {
 		return SecretState{}, err
 	}
+	if f.k.refusing[v.Name] {
+		return SecretState{}, &KeyVaultError{Problem: KeyVaultConnection, Err: errors.New("fake: the vault refuses the token")}
+	}
 	if p, ok := f.k.problems[v.Name]; ok {
 		return SecretState{}, fakeFailure(p)
 	}
@@ -278,6 +283,18 @@ func (k *FakeKeyVault) FailVault(name string, p KeyVaultProblem) {
 		return
 	}
 	k.problems[name] = p
+}
+
+// RefuseTokens makes the vault with this name refuse the tokens that Entra gives,
+// or accept them again.
+func (k *FakeKeyVault) RefuseTokens(name string, on bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if on {
+		k.refusing[name] = true
+	} else {
+		delete(k.refusing, name)
+	}
 }
 
 // FailWrites makes writes to the vault with this name fail with p, while

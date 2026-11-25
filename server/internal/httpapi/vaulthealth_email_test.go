@@ -130,8 +130,9 @@ func (sc *emailScene) pass(by time.Duration) {
 	sc.h.exec(`UPDATE key_vault_connections SET last_checked_at = last_checked_at - $1::interval, first_failure_at = first_failure_at - $1::interval,
 		failing_since = failing_since - $1::interval, failing_notified_at = failing_notified_at - $1::interval,
 		notified_failing_since = notified_failing_since - $1::interval, recovered_notified_at = recovered_notified_at - $1::interval,
-		client_secret_unreadable_at = client_secret_unreadable_at - $1::interval`, by)
-	sc.h.exec(`UPDATE entra_tenants SET last_sync_succeeded_at = last_sync_succeeded_at - $1::interval, last_sync_error_at = last_sync_error_at - $1::interval`, by)
+		client_secret_unreadable_at = client_secret_unreadable_at - $1::interval, working_since = working_since - $1::interval`, by)
+	sc.h.exec(`UPDATE entra_tenants SET last_sync_succeeded_at = last_sync_succeeded_at - $1::interval, last_sync_error_at = last_sync_error_at - $1::interval,
+		sync_working_since = sync_working_since - $1::interval`, by)
 }
 
 // work runs the checks that are due, and those queued, until there are none, as
@@ -222,7 +223,7 @@ func TestHealthEmails(t *testing.T) {
 			Open: "Open the vault’s page", URL: page,
 		},
 		Stops:        "Rotations into the vault fail until this is fixed.",
-		Advice:       sc.vaultDetail(sc.vault.Id).Vault.LastTest.Message,
+		Advice:       "Check DNS and private endpoint line-of-sight from Lookout to the vault, and whether the vault still exists: a deleted vault’s name no longer resolves.",
 		FailingSince: failing.UTC(), Bindings: 1, Writes: "1 Rotation binding writes to it.", NextRotationAt: &dueAt,
 	}
 	got[0].FailingSince, got[0].NextRotationAt = got[0].FailingSince.UTC(), new(got[0].NextRotationAt.UTC())
@@ -256,7 +257,7 @@ func TestHealthEmails(t *testing.T) {
 	if e := got[0]; e.Kind != "Key Vault connection" || e.ClientID != sc.writer.ClientId.String() || e.Vaults != "First, Second" || e.Bindings != 0 || e.Writes != "" ||
 		e.Summary != "The connection’s client secret has expired, so Lookout gets no Key Vault token with it." || e.Verdict != "Fix it: its 2 vaults are out of reach" ||
 		e.Stops != "The connection’s 2 Registered vaults are out of reach, so a rotation into them would fail until this is fixed." ||
-		e.Advice != c.LastTest.Message || !e.FailingSince.Equal(*c.FailingSince) || e.LastRecoveredAt != nil ||
+		e.Advice != vaulthealth.CauseOfConnection("secret_expired").Advice("") || !e.FailingSince.Equal(*c.FailingSince) || e.LastRecoveredAt != nil ||
 		e.URL != h.base+"/o/contoso/key-vaults/connections#"+sc.writer.Id.String() {
 		t.Errorf("the connection: %s", e.raw)
 	}
@@ -366,7 +367,7 @@ func TestHealthEmailsNever(t *testing.T) {
 // one for its vaults' one cause once it's wrong, whichever is checked first, and
 // though a lucky check found the connection healthy meanwhile.
 func TestHealthEmailsJustSaved(t *testing.T) {
-	parallel(t)
+	t.Parallel()
 	for _, connectionsFirst := range []bool{true, false} {
 		for _, lucky := range []bool{true, false} {
 			t.Run(fmt.Sprintf("connections first %t, lucky %t", connectionsFirst, lucky), func(t *testing.T) {
@@ -454,7 +455,7 @@ func TestHealthEmailsJustSaved(t *testing.T) {
 // them: one email, the connection's, that names them; and one when it works
 // again, however it's found to.
 func TestHealthEmailOncePerCause(t *testing.T) {
-	parallel(t)
+	t.Parallel()
 	for _, p := range []azure.ConnectionProblem{
 		azure.ProblemInvalidSecret, azure.ProblemSecretExpired, azure.ProblemTenantNotFound, azure.ProblemAppNotFound, azure.ProblemConsentMissing,
 		azure.ProblemUnreachable, azure.ProblemFailed,
@@ -533,19 +534,23 @@ func TestHealthEmailOfAVaultsOwnCause(t *testing.T) {
 	sc.check(sc.second.Id)
 	sc.work(false)
 	sc.wantEmails("the connection", "failing: Vault writer")
-	since := *sc.vaultDetail(sc.first.Id).Vault.FailingSince
+	was := *sc.vaultDetail(sc.first.Id).Vault.FailingSince
+	sc.pass(time.Hour)
 
-	// Once it works, one of its vaults is found to have lost its role: since it
-	// was failing, as it has been.
+	// Once it works, one of its vaults is found to have lost its role: since now,
+	// as what was found before said nothing of the vault.
 	h.keyVault.RejectConnection(sc.writer.ClientId, "")
 	sc.failURI(firstVault, azure.KeyVaultForbidden)
 	sc.checkWriter()
 	sc.work(true)
 	got := sc.wantEmails("a vault's own", "works again: Vault writer", "failing: First")
-	if e := got[1]; e.Summary != "Lookout’s connection lacks permissions on this vault." || !e.FailingSince.Equal(since) || e.Connection != "the Key Vault connection Vault writer" ||
+	v := sc.vaultDetail(sc.first.Id).Vault
+	if e := got[1]; e.Summary != "Lookout’s connection lacks permissions on this vault." || !e.FailingSince.Equal(*v.FailingSince) || !v.FailingSince.After(was) ||
+		e.Connection != "the Key Vault connection Vault writer" || e.Advice != "Grant the Key Vault connection Vault writer (client ID "+sc.writer.ClientId.String()+") Key Vault Secrets Officer on this vault (scoped to the vault only), or, if the vault uses access policies, an access policy with the Get, List and Set secret permissions." ||
 		e.Verdict != "Fix it: rotations into it would fail" || e.Stops != "No Rotation binding is on the vault now; a rotation into it would fail until this is fixed." {
-		t.Errorf("its own: %s, want since %s", e.raw, since)
+		t.Errorf("its own: %s, want since %s", e.raw, v.FailingSince)
 	}
+	emailed := got[1].FailingSince
 
 	// It's been emailed, so its connection's adds nothing to it, and it works
 	// again when it does.
@@ -558,19 +563,36 @@ func TestHealthEmailOfAVaultsOwnCause(t *testing.T) {
 	sc.checkWriter()
 	sc.work(true)
 	sc.wantEmails("only the connection", "works again: Vault writer")
+	// A blip as it's lifted isn't its own cause again, nor over.
+	sc.failURI(firstVault, azure.KeyVaultUnreachable)
+	h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemAppNotFound)
+	sc.check(sc.first.Id)
+	sc.work(false)
+	h.keyVault.RejectConnection(sc.writer.ClientId, "")
+	sc.checkWriter()
+	sc.work(true)
+	sc.wantHealth("a blip", sc.first.Id, api.VaultHealthFailing)
+	sc.wantEmails("a blip of one that was emailed")
 	sc.failURI(firstVault, "")
 	sc.check(sc.first.Id)
-	sc.wantEmails("and then the vault", "works again: First")
+	if e := sc.wantEmails("and then the vault", "works again: First")[0]; !e.FailingSince.Equal(emailed.Add(-vaulthealth.QuietAfterRecovery)) {
+		t.Errorf("works again: %s, want since %s", e.raw, emailed)
+	}
 
 	// A vault that refuses the token its connection gets.
 	sc.pass(2 * vaulthealth.QuietAfterRecovery)
 	sc.work(true)
-	sc.failURI(secondVault, azure.KeyVaultConnection)
+	refuse := func(uri string, on bool) { h.keyVault.RefuseTokens(vaultURI(t, uri).Name, on) }
+	refuse(secondVault, true)
+	sc.check(sc.second.Id)
+	sc.work(false)
+	sc.wantEmails("a refusal, which may pass")
+	sc.pass(vaulthealth.RetryAfterFailure)
 	sc.check(sc.second.Id)
 	sc.wantEmails("before its connection is checked")
 	sc.work(false)
 	got = sc.wantEmails("once its connection got one", "failing: Second")
-	if e := got[0]; e.Summary != "Key Vault accepts no token of Lookout’s connection." || !strings.HasPrefix(e.Advice, "Key Vault accepted no token of the Key Vault connection Vault writer") {
+	if e := got[0]; e.Summary != "Lookout can’t sign in to the vault with its connection." || e.Advice != "Press Test vault on the vault’s page in Lookout to see why. Its connection is the Key Vault connection Vault writer (client ID "+sc.writer.ClientId.String()+")." {
 		t.Errorf("a token refused: %s", e.raw)
 	}
 	for range 3 {
@@ -581,7 +603,7 @@ func TestHealthEmailOfAVaultsOwnCause(t *testing.T) {
 
 	// One whose trouble of its own began long before its connection's isn't taken
 	// to have outlived its connection's last check.
-	sc.failURI(secondVault, "")
+	refuse(secondVault, false)
 	sc.check(sc.second.Id)
 	sc.wantEmails("over", "works again: Second")
 	sc.failURI(secondVault, azure.KeyVaultForbidden)
@@ -604,22 +626,380 @@ func TestHealthEmailOfAVaultsOwnCause(t *testing.T) {
 	sc.emails()
 	sc.pass(2 * vaulthealth.QuietAfterRecovery)
 	sc.work(true)
-	sc.failURI(firstVault, azure.KeyVaultConnection)
+	refuse(firstVault, true)
 	sc.check(sc.first.Id)
 	sc.wantQueued("doubted", sc.writer.Id)
 	sc.check(sc.first.Id)
 	sc.wantQueued("not at once")
 	sc.pass(vaulthealth.RetryAfterFailure)
 	sc.check(sc.first.Id)
+	sc.wantQueued("as it comes to be failing", sc.writer.Id)
+	sc.check(sc.first.Id)
+	sc.wantQueued("not at once, either")
+	sc.pass(vaulthealth.RetryAfterFailure)
+	sc.check(sc.first.Id)
 	sc.wantQueued("10 minutes later", sc.writer.Id)
 	sc.wantEmails("until it's made")
+}
+
+// TestHealthEmailsOfLiftedVaults covers vaults that were failing for want of a token
+// when their connection comes to get one, and meet something that may pass: that's
+// a first failure, so nothing's failing, listed or emailed for it unless it's still
+// so 10 minutes later; and something that a person has to fix, which is listed and
+// emailed at once, since then.
+func TestHealthEmailsOfLiftedVaults(t *testing.T) {
+	t.Parallel()
+	const retrying, failing = api.VaultHealthRetrying, api.VaultHealthFailing
+	listed := func(sc *emailScene) []string { return (&savedScene{healthScene: sc.healthScene}).listed() }
+	// dead is a connection that's been failing for hours, with its vaults.
+	dead := func(t *testing.T, p azure.ConnectionProblem) *emailScene {
+		t.Helper()
+		sc := newEmailScene(t)
+		sc.h.keyVault.RejectConnection(sc.writer.ClientId, p)
+		for _, v := range []api.RegisteredVault{sc.first, sc.second} {
+			sc.check(v.Id)
+		}
+		sc.work(false)
+		sc.pass(vaulthealth.RetryAfterFailure)
+		sc.work(false)
+		sc.wantEmails("dead", "failing: Vault writer")
+		sc.pass(5 * time.Hour)
+		sc.work(false)
+		sc.wantHealth("dead", sc.first.Id, failing)
+		return sc
+	}
+	want := func(t *testing.T, sc *emailScene, what string, health api.VaultHealth) {
+		t.Helper()
+		sc.wantHealth(what, sc.first.Id, health)
+		sc.wantHealth(what, sc.second.Id, health)
+	}
+	for _, p := range []azure.KeyVaultProblem{azure.KeyVaultUnreachable, azure.KeyVaultFailed} {
+		t.Run("a client secret saved, then "+string(p), func(t *testing.T) {
+			parallel(t)
+			sc := dead(t, azure.ProblemInvalidSecret)
+			sc.h.keyVault.RejectConnection(sc.writer.ClientId, "")
+			sc.failURI(firstVault, p)
+			sc.failURI(secondVault, p)
+			sc.saveWriter("new")
+			sc.work(true)
+			sc.wantEmails(string(p), "works again: Vault writer")
+			want(t, sc, string(p), retrying)
+			if got := listed(sc); len(got) != 0 {
+				t.Errorf("%s: listed %q", p, got)
+			}
+			// One passes, and the other doesn't, so it's failing since the second.
+			sc.failURI(secondVault, "")
+			sc.pass(vaulthealth.RetryAfterFailure - time.Second)
+			sc.work(true)
+			sc.wantEmails("just before 10 minutes")
+			sc.pass(2 * time.Second)
+			sc.work(true)
+			e := sc.wantEmails("10 minutes later", "failing: First")[0]
+			v := sc.wantHealth("10 minutes later", sc.first.Id, failing)
+			if time.Since(e.FailingSince) > time.Minute || !e.FailingSince.Equal(*v.FailingSince) {
+				t.Errorf("failing since %s, %s", e.FailingSince, v.FailingSince)
+			}
+			sc.wantHealth("the other", sc.second.Id, api.VaultHealthHealthy)
+			if got := listed(sc); !slices.Equal(got, []string{"First"}) {
+				t.Errorf("%s: listed %q", p, got)
+			}
+		})
+	}
+	t.Run("a client secret saved, then no answer from Entra", func(t *testing.T) {
+		parallel(t)
+		sc := dead(t, azure.ProblemInvalidSecret)
+		sc.h.keyVault.RejectConnection(sc.writer.ClientId, "")
+		sc.saveWriter("new")
+		sc.h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemUnreachable)
+		sc.work(false)
+		want(t, sc, "no answer", retrying)
+		sc.wantEmails("no answer", "works again: Vault writer")
+		sc.h.keyVault.RejectConnection(sc.writer.ClientId, "")
+		sc.pass(vaulthealth.RetryAfterFailure)
+		sc.work(false)
+		want(t, sc, "an answer", api.VaultHealthHealthy)
+		sc.wantEmails("an answer")
+	})
+	t.Run("Entra flaps", func(t *testing.T) {
+		parallel(t)
+		sc := dead(t, azure.ProblemUnreachable)
+		sc.h.keyVault.RejectConnection(sc.writer.ClientId, "")
+		sc.checkWriter()
+		sc.wantEmails("a lucky check", "works again: Vault writer")
+		sc.h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemUnreachable)
+		sc.work(false)
+		want(t, sc, "down again", retrying)
+		if got := listed(sc); len(got) != 0 {
+			t.Errorf("listed %q", got)
+		}
+		for range 30 {
+			sc.pass(time.Hour)
+			sc.work(false)
+		}
+		// Only the connection's, once its quiet period is over.
+		sc.wantEmails("a day later", "failing: Vault writer")
+		if got := listed(sc); !slices.Equal(got, []string{"Vault writer"}) {
+			t.Errorf("listed %q", got)
+		}
+	})
+	t.Run("a role lost", func(t *testing.T) {
+		parallel(t)
+		sc := dead(t, azure.ProblemInvalidSecret)
+		sc.h.keyVault.RejectConnection(sc.writer.ClientId, "")
+		sc.failURI(firstVault, azure.KeyVaultForbidden)
+		sc.failURI(secondVault, azure.KeyVaultFirewall)
+		sc.saveWriter("new")
+		sc.work(true)
+		for _, e := range sc.wantEmails("its own", "works again: Vault writer", "failing: First", "failing: Second")[1:] {
+			if time.Since(e.FailingSince) > time.Minute {
+				t.Errorf("%s since %s", e, e.FailingSince)
+			}
+		}
+		want(t, sc, "its own", failing)
+		if got := listed(sc); !slices.Equal(got, []string{"First", "Second"}) {
+			t.Errorf("listed %q", got)
+		}
+	})
+	t.Run("its own hidden", func(t *testing.T) {
+		parallel(t)
+		sc := newEmailScene(t)
+		// Failing on its own, which can't be emailed yet.
+		sc.failURI(firstVault, azure.KeyVaultForbidden)
+		sc.check(sc.first.Id)
+		sc.failURI(firstVault, "")
+		sc.check(sc.first.Id)
+		sc.failURI(firstVault, azure.KeyVaultForbidden)
+		sc.check(sc.first.Id)
+		sc.wantEmails("a pair", "failing: First", "works again: First")
+		since := *sc.vaultDetail(sc.first.Id).Vault.FailingSince
+		sc.h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemAppNotFound)
+		sc.check(sc.first.Id)
+		sc.work(false)
+		sc.wantEmails("dead", "failing: Vault writer")
+		sc.pass(5 * time.Hour)
+		sc.work(false)
+		sc.h.keyVault.RejectConnection(sc.writer.ClientId, "")
+		sc.checkWriter()
+		sc.work(true)
+		sc.wantEmails("lifted", "works again: Vault writer")
+		if v := sc.wantHealth("its own, as ever", sc.first.Id, failing); !v.FailingSince.Equal(since.Add(-5 * time.Hour)) {
+			t.Errorf("failing since %s, want %s", v.FailingSince, since.Add(-5*time.Hour))
+		}
+		sc.pass(20 * time.Hour)
+		sc.work(true)
+		if e := sc.wantEmails("once it's not quiet", "failing: First")[0]; !e.FailingSince.Equal(since.Add(-25 * time.Hour)) {
+			t.Errorf("failing since %s, want %s", e.FailingSince, since.Add(-25*time.Hour))
+		}
+	})
+	t.Run("a self-rotation, propagating", func(t *testing.T) {
+		parallel(t)
+		o := newBindingsOrg(t)
+		k := o.addKeyVaultApp(o.contoso, "Vault writer", 90)
+		sc := &emailScene{healthScene: &healthScene{bindingsOrg: o, writer: k.KeyVaultConnection}, seen: map[uuid.UUID]bool{}}
+		sc.first, sc.second = sc.register("First", firstVault), sc.register("Second", secondVault)
+		r, _ := o.h.keyVaultSelfRotator()
+		if _, err := r.Check(t.Context(), k.rotation, false); err != nil {
+			t.Fatal(err)
+		}
+		sc.ageSaves(24 * time.Hour)
+		o.h.keyVault.RejectConnection(k.ClientId, azure.ProblemSecretExpired)
+		sc.checkWriter()
+		sc.check(sc.first.Id)
+		sc.check(sc.second.Id)
+		sc.work(true)
+		sc.pass(2 * time.Hour)
+		sc.work(true)
+		sc.wantEmails("expired", "failing: Vault writer")
+		o.h.keyVault.RejectConnection(k.ClientId, "")
+		r.Now = func() time.Time { return time.Now().AddDate(0, 0, 70) }
+		if _, err := r.Check(t.Context(), k.rotation, false); err != nil {
+			t.Fatal(err)
+		}
+		sc.wantEmails("rotated", "works again: Vault writer")
+		o.h.keyVault.RejectConnection(k.ClientId, azure.ProblemSecretPropagating)
+		sc.check(sc.first.Id)
+		sc.check(sc.second.Id)
+		want(t, sc, "propagating", retrying)
+		// For as long as Entra has been seen to refuse a new one.
+		sc.pass(vaulthealth.RetryAfterFailure)
+		sc.work(true)
+		want(t, sc, "for 10 minutes", retrying)
+		sc.pass(vaulthealth.JustSavedFor - vaulthealth.RetryAfterFailure - time.Minute)
+		sc.check(sc.first.Id)
+		sc.check(sc.second.Id)
+		want(t, sc, "for 11 minutes", retrying)
+		o.h.keyVault.RejectConnection(k.ClientId, "")
+		sc.pass(vaulthealth.RetryAfterFailure)
+		sc.work(true)
+		want(t, sc, "accepted", api.VaultHealthHealthy)
+		sc.wantEmails("accepted")
+	})
+	t.Run("an Entra connection, after a day", func(t *testing.T) {
+		parallel(t)
+		sc := newEmailScene(t)
+		q := dbqOf(sc.h)
+		ctx := t.Context()
+		var set time.Time
+		if err := sc.h.pool.QueryRow(ctx, `SELECT client_secret_set_at FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&set); err != nil {
+			t.Fatal(err)
+		}
+		sync := func(ok bool) {
+			t.Helper()
+			err := error(nil)
+			if !ok {
+				err = q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{TenantID: sc.contoso, Error: new("x")})
+			} else if err = sc.h.pool.QueryRow(ctx, `SELECT client_secret_set_at FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&set); err == nil {
+				_, err = q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{TenantID: sc.contoso, ConnectionSetAt: set, DeltaLink: new("x")})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		sync(true)
+		for _, p := range []azure.ConnectionProblem{azure.ProblemSecretExpired, azure.ProblemUnreachable} {
+			outage := func() {
+				sc.h.keyVault.RejectConnection(contosoSeed.ClientID, p)
+				sc.check(sc.vault.Id)
+				for range 30 {
+					sc.pass(time.Hour)
+					sync(false)
+					sc.check(sc.vault.Id)
+				}
+				sc.wantHealth("a day later", sc.vault.Id, failing)
+				sc.h.keyVault.RejectConnection(contosoSeed.ClientID, "")
+				sync(true)
+			}
+			outage()
+			// A vault that Lookout can't reach for a moment.
+			sc.failURI(testVault, azure.KeyVaultUnreachable)
+			sc.check(sc.vault.Id)
+			sc.wantHealth("a blip", sc.vault.Id, retrying)
+			sc.failURI(testVault, "")
+			sc.check(sc.vault.Id)
+			outage()
+			// Entra, for a moment, hours after it works.
+			for range 3 {
+				sc.pass(time.Hour)
+				sync(true)
+			}
+			sc.h.keyVault.RejectConnection(contosoSeed.ClientID, azure.ProblemUnreachable)
+			sc.check(sc.vault.Id)
+			sc.wantHealth("Entra's blip", sc.vault.Id, retrying)
+			sc.h.keyVault.RejectConnection(contosoSeed.ClientID, "")
+			sc.check(sc.vault.Id)
+			sc.wantHealth("over", sc.vault.Id, api.VaultHealthHealthy)
+			sc.wantEmails(string(p))
+		}
+		// One that its role was taken from meanwhile.
+		sc.h.keyVault.RejectConnection(contosoSeed.ClientID, azure.ProblemAppNotFound)
+		sc.check(sc.vault.Id)
+		sc.pass(5 * time.Hour)
+		sc.h.keyVault.RejectConnection(contosoSeed.ClientID, "")
+		sc.failURI(testVault, azure.KeyVaultForbidden)
+		sync(true)
+		sc.check(sc.vault.Id)
+		if e := sc.wantEmails("its own", "failing: Payments production")[0]; time.Since(e.FailingSince) > time.Minute {
+			t.Errorf("since %s", e.FailingSince)
+		}
+	})
+}
+
+// TestHealthEmailOfAnotherCloud covers a vault that Entra gives its connection no
+// token for, though it gives it one: emailed once that's been so for a day.
+func TestHealthEmailOfAnotherCloud(t *testing.T) {
+	parallel(t)
+	sc := newEmailScene(t)
+	// The fake's says that Entra refuses the client secret, for this vault alone.
+	sc.failURI(firstVault, azure.KeyVaultConnection)
+	sc.check(sc.first.Id)
+	sc.work(false)
+	for range 23 {
+		sc.pass(time.Hour)
+		sc.work(true)
+	}
+	sc.wantHealth("for 23 hours", sc.first.Id, api.VaultHealthFailing)
+	sc.wantEmails("for 23 hours")
+	sc.pass(time.Hour + time.Minute)
+	sc.work(true)
+	sc.wantEmails("for a day", "failing: First")
+}
+
+// TestHealthEmailCountsRotations covers the Rotation bindings that an email says
+// something stops: those on unregistered vaults that record a connection, too;
+// and the next of them due, with a locked default and without those that won't.
+func TestHealthEmailCountsRotations(t *testing.T) {
+	parallel(t)
+	sc := newEmailScene(t)
+	h := sc.h
+	sc.setConnection(keyVaultRef(sc.writer.Id))
+	res := sc.onHR(sc.blake, api.CreateRotationBindingRequest{VaultUri: new("https://contoso-elsewhere.vault.azure.net/")})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	sc.wantRecordedWriter("bound", b.Id, &sc.writer.Id)
+	end := time.Now().Add(200 * 24 * time.Hour).UTC().Truncate(time.Second)
+	h.exec(`UPDATE binding_client_secrets SET end_at = $2 WHERE binding_id = $1 AND role = 'current'`, b.Id, end)
+	// fail is the email that the connection is failing.
+	fail := func(what string) checkEmail {
+		t.Helper()
+		h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemAppNotFound)
+		sc.checkWriter()
+		e := sc.wantEmails(what, "failing: Vault writer")[0]
+		h.keyVault.RejectConnection(sc.writer.ClientId, "")
+		sc.checkWriter()
+		sc.emails()
+		h.exec(`UPDATE key_vault_connections SET recovered_notified_at = NULL`)
+		return e
+	}
+	e := fail("an unregistered vault's")
+	if e.Bindings != 1 || e.Writes != "1 Rotation binding uses the connection." || !strings.Contains(e.Stops, "Rotations into unregistered vaults that Lookout reaches with the connection fail too.") ||
+		e.NextRotationAt == nil || !e.NextRotationAt.Equal(end.AddDate(0, 0, -rotationpolicy.Builtin().RotationThreshold.Days)) {
+		t.Errorf("%s", e.raw)
+	}
+	// Its own threshold, unless the Organization's is locked.
+	h.exec(`UPDATE rotation_bindings SET rotation_threshold_days = 10 WHERE id = $1`, b.Id)
+	if e := fail("its own threshold"); e.NextRotationAt == nil || !e.NextRotationAt.Equal(end.AddDate(0, 0, -10)) {
+		t.Errorf("%s", e.raw)
+	}
+	d := h.defaults(sc.avery, "contoso")
+	d.RotationThreshold = api.DaysDefault{Days: 20}
+	wantStatus(t, h.setDefaults(sc.avery, "contoso", d), http.StatusOK)
+	if e := fail("a default, not locked"); e.NextRotationAt == nil || !e.NextRotationAt.Equal(end.AddDate(0, 0, -10)) {
+		t.Errorf("%s", e.raw)
+	}
+	d = h.defaults(sc.avery, "contoso")
+	d.RotationThreshold = api.DaysDefault{Days: 20, Locked: true}
+	wantStatus(t, h.setDefaults(sc.avery, "contoso", d), http.StatusOK)
+	h.exec(`UPDATE rotation_bindings SET rotation_threshold_days = 10 WHERE id = $1`, b.Id)
+	if e := fail("a locked default"); e.NextRotationAt == nil || !e.NextRotationAt.Equal(end.AddDate(0, 0, -20)) {
+		t.Errorf("%s", e.raw)
+	}
+	// Another connection's aren't its own.
+	other := h.addKeyVaultConnection(sc.avery, "Other", sc.contoso, uuid.New(), "other")
+	h.keyVault.RejectConnection(other.ClientId, azure.ProblemAppNotFound)
+	if err := h.keyVaultConnections.Check(t.Context(), other.Id, false); err != nil {
+		t.Fatal(err)
+	}
+	if e := sc.wantEmails("another connection", "failing: Other")[0]; e.Bindings != 0 || e.Writes != "" || e.NextRotationAt != nil || e.Verdict != "Fix it before you need it" {
+		t.Errorf("another connection: %s", e.raw)
+	}
+	for _, column := range []string{"paused_at", "broken_at"} {
+		h.exec(`UPDATE rotation_bindings SET `+column+` = now() WHERE id = $1`, b.Id)
+		if e := fail(column); e.Bindings != 1 || e.NextRotationAt != nil || e.RotationDue {
+			t.Errorf("%s: %s", column, e.raw)
+		}
+		h.exec(`UPDATE rotation_bindings SET `+column+` = NULL WHERE id = $1`, b.Id)
+	}
+	h.exec(`UPDATE binding_client_secrets SET end_at = now() WHERE binding_id = $1 AND role = 'current'`, b.Id)
+	if e := fail("due"); !e.RotationDue || e.NextRotationAt != nil {
+		t.Errorf("due: %s", e.raw)
+	}
 }
 
 // TestHealthEmailUnderAnEntraConnection covers a vault that gets no token with an
 // Entra connection: nothing while that's to blame, or may be, as its sync goes on
 // for a while with a token it has.
 func TestHealthEmailUnderAnEntraConnection(t *testing.T) {
-	parallel(t)
+	t.Parallel()
 	const syncs, fails = `UPDATE entra_tenants SET last_sync_succeeded_at = now()`, `UPDATE entra_tenants SET last_sync_error = 'x', last_sync_error_at = now()`
 	t.Run("that's dead", func(t *testing.T) {
 		parallel(t)
@@ -651,8 +1031,11 @@ func TestHealthEmailUnderAnEntraConnection(t *testing.T) {
 		parallel(t)
 		sc := newEmailScene(t)
 		sc.h.exec(syncs)
-		sc.failURI(testVault, azure.KeyVaultConnection)
+		sc.h.keyVault.RefuseTokens(vaultURI(t, testVault).Name, true)
 		sc.check(sc.vault.Id)
+		sc.pass(vaulthealth.RetryAfterFailure)
+		sc.check(sc.vault.Id)
+		sc.wantHealth("refused", sc.vault.Id, api.VaultHealthFailing)
 		sc.wantEmails("at first")
 		sc.pass(vaulthealth.TokenLife - time.Second)
 		sc.h.exec(`UPDATE entra_tenants SET last_sync_succeeded_at = (SELECT connection_check_asked_at + interval '2 hours' - interval '1 microsecond' FROM registered_vaults WHERE id = $1)`, sc.vault.Id)
@@ -671,7 +1054,9 @@ func TestHealthEmailUnderAnEntraConnection(t *testing.T) {
 			parallel(t)
 			sc := newEmailScene(t)
 			sc.h.exec(`DELETE FROM connection_self_rotations`)
-			sc.failURI(testVault, azure.KeyVaultConnection)
+			sc.h.keyVault.RefuseTokens(vaultURI(t, testVault).Name, true)
+			sc.check(sc.vault.Id)
+			sc.pass(3 * time.Hour)
 			sc.check(sc.vault.Id)
 			sc.pass(3 * time.Hour)
 			sc.h.exec(syncs)
@@ -679,6 +1064,7 @@ func TestHealthEmailUnderAnEntraConnection(t *testing.T) {
 			sc.check(sc.vault.Id)
 			sc.wantEmails(what)
 			// For its own cause, whatever its connection's.
+			sc.h.keyVault.RefuseTokens(vaultURI(t, testVault).Name, false)
 			sc.failURI(testVault, azure.KeyVaultFirewall)
 			sc.check(sc.vault.Id)
 			sc.wantEmails("its own", "failing: Payments production")
@@ -706,7 +1092,7 @@ func TestHealthEmailsAgreeWithTheOverview(t *testing.T) {
 	}
 	folded := func(id uuid.UUID) bool {
 		t.Helper()
-		row, err := dbqOf(h).GetRegisteredVaultForEmail(t.Context(), dbq.GetRegisteredVaultForEmailParams{OrganizationID: sc.orgID, ID: id, TokenSecs: 1})
+		row, err := dbqOf(h).GetRegisteredVaultForEmail(t.Context(), dbq.GetRegisteredVaultForEmailParams{OrganizationID: sc.orgID, ID: id, TokenSecs: 1, NoTokenSecs: vaulthealth.NoTokenFor.Seconds()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -722,7 +1108,7 @@ func TestHealthEmailsAgreeWithTheOverview(t *testing.T) {
 				h.exec(`DELETE FROM connection_self_rotations`)
 				h.exec(`UPDATE key_vault_connections SET last_checked_at = $1, last_check_problem = NULL, failing_since = NULL, client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL`, at)
 				h.exec(`UPDATE entra_tenants SET last_sync_succeeded_at = $1::timestamptz - interval '1 second', last_sync_error = NULL, last_sync_error_at = NULL, client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL`, at)
-				h.exec(`UPDATE registered_vaults SET last_tested_at = $1, last_test_problem = $2, failing_since = $1, connection_check_asked_at = $1::timestamptz - interval '1 hour'`, at, problem)
+				h.exec(`UPDATE registered_vaults SET last_tested_at = $1, last_test_problem = $2, failing_since = $1, connection_check_asked_at = $1::timestamptz - interval '1 hour', last_test_no_token = false`, at, problem)
 				if i > 0 {
 					h.exec(`UPDATE key_vault_connections SET `+writer[i], at)
 					h.exec(`UPDATE entra_tenants SET `+entra[i], at)
@@ -769,13 +1155,30 @@ func TestHealthEmailsAgreeWithTheOverview(t *testing.T) {
 	if folded(sc.first.Id) {
 		t.Error("checked since: folded")
 	}
+	// Entra giving it none, for less than a day, or before Lookout knew which.
+	for what, tc := range map[string]struct {
+		none any
+		ago  time.Duration
+		want bool
+	}{
+		"none": {true, vaulthealth.NoTokenFor - time.Microsecond, true}, "none, for a day": {true, vaulthealth.NoTokenFor, false},
+		"unknown": {nil, time.Hour, true}, "refused": {false, time.Hour, false},
+	} {
+		for _, v := range []api.RegisteredVault{sc.vault, sc.first} {
+			h.exec(`UPDATE entra_tenants SET last_sync_succeeded_at = now() + interval '1 hour', last_sync_error_at = NULL, client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL`)
+			h.exec(`UPDATE registered_vaults SET last_test_no_token = $2, connection_check_asked_at = last_tested_at - $3::interval WHERE id = $1`, v.Id, tc.none, tc.ago)
+			if folded(v.Id) != tc.want {
+				t.Errorf("%s of %s: folded %t", what, v.Name, !tc.want)
+			}
+		}
+	}
 }
 
 // TestHealthEmailQuietPeriod covers one that flaps: after an email that it works
 // again, the next that it's failing is delayed for a day, never dropped, says so,
 // and since when it has truly been; one that works again by then sends neither.
 func TestHealthEmailQuietPeriod(t *testing.T) {
-	parallel(t)
+	t.Parallel()
 	for _, what := range []string{"a vault", "a connection"} {
 		t.Run(what, func(t *testing.T) {
 			parallel(t)
@@ -871,7 +1274,7 @@ func TestHealthEmailQuietPeriod(t *testing.T) {
 // TestHealthEmailsSayHow covers every way but a check that a vault or connection
 // comes to work again by, and what doesn't make it.
 func TestHealthEmailsSayHow(t *testing.T) {
-	parallel(t)
+	t.Parallel()
 	t.Run("a vault's connection changed", func(t *testing.T) {
 		parallel(t)
 		sc := newEmailScene(t)
@@ -902,6 +1305,20 @@ func TestHealthEmailsSayHow(t *testing.T) {
 		sc.failURI(firstVault, "")
 		wantStatus(t, sc.updateVault(sc.first.Id, api.UpdateRegisteredVaultRequest{Connection: &entra}), http.StatusOK)
 		sc.wantEmails("not emailed, so nothing to end")
+	})
+	t.Run("a vault's connection changed after an older api's test passed", func(t *testing.T) {
+		parallel(t)
+		sc := newEmailScene(t)
+		sc.failURI(firstVault, azure.KeyVaultForbidden)
+		sc.check(sc.first.Id)
+		sc.wantEmails("failing", "failing: First")
+		sc.failURI(firstVault, "")
+		sc.h.exec(`UPDATE registered_vaults SET last_tested_at = clock_timestamp(), last_test_problem = NULL, first_failure_at = NULL, failing_since = NULL WHERE id = $1`, sc.first.Id)
+		worked := sc.vaultDetail(sc.first.Id).Vault.LastTest.TestedAt
+		wantStatus(t, sc.updateVault(sc.first.Id, api.UpdateRegisteredVaultRequest{Connection: &api.VaultConnectionRef{Kind: api.VaultConnectionKindEntra, Id: sc.contoso}}), http.StatusOK)
+		if e := sc.wantEmails("changed", "works again: First")[0]; e.how != "" || e.Summary != "" || !e.recoveredAt.Equal(worked) {
+			t.Errorf("%s, want since %s", e.raw, worked)
+		}
 	})
 	t.Run("a client secret saved", func(t *testing.T) {
 		parallel(t)
@@ -1016,7 +1433,7 @@ func TestHealthEmailUnreadable(t *testing.T) {
 		t.Error("it's due again at once")
 	}
 	e := sc.wantEmails("unreadable", "failing: Vault writer")[0]
-	if e.Summary != "Lookout can’t decrypt the connection’s client secret." || e.Advice != azure.ProblemClientSecretUnreadable.KeyVaultAdvice() {
+	if e.Summary != "Lookout can’t decrypt the connection’s client secret." || !strings.HasPrefix(e.Advice, "Enter the client secret again") {
 		t.Errorf("%s", e.raw)
 	}
 	// Its vaults are folded under it, and every restart finds the same.
@@ -1413,7 +1830,7 @@ func TestHealthEmailsSayNoSecrets(t *testing.T) {
 			}
 		}
 	}
-	if got[0].Advice == "" || got[1].Advice != azure.ProblemInvalidSecret.KeyVaultAdvice() {
+	if got[0].Advice == "" || !strings.HasPrefix(got[1].Advice, "Check that what was saved") {
 		t.Errorf("advice %q, %q", got[0].Advice, got[1].Advice)
 	}
 }
@@ -1469,12 +1886,32 @@ func TestHealthEmailUpgrade(t *testing.T) {
 	sc.check(sc.vault.Id)
 	sc.wantEmails("one that works again before it was emailed")
 
+	// One that got no token as an older schema stored it, whose connection has been
+	// found to work since: it has waited already.
+	h.keyVault.RejectConnection(sc.writer.ClientId, "")
+	sc.checkWriter()
+	sc.work(true)
+	sc.emails()
+	sc.failURI(secondVault, azure.KeyVaultConnection)
+	h.exec(`UPDATE key_vault_connections SET working_since = NULL, client_secret_set_at = ` + old + ` - interval '1 day'`)
+	h.exec(`UPDATE registered_vaults SET last_tested_at = `+old+`, last_test_problem = 'connection', first_failure_at = `+old+`, failing_since = `+old+`,
+		connection_check_asked_at = NULL, last_test_no_token = NULL, failing_own = NULL WHERE id = $1`, sc.second.Id)
+	sc.check(sc.second.Id)
+	sc.wantEmails("got no token before", "failing: Second")
+	// And one that meets a blip of its own, which that wasn't.
+	sc.failURI(firstVault, azure.KeyVaultUnreachable)
+	h.exec(`UPDATE registered_vaults SET last_tested_at = `+old+`, last_test_problem = 'connection', first_failure_at = `+old+`, failing_since = `+old+`,
+		connection_check_asked_at = NULL, last_test_no_token = NULL, failing_own = NULL WHERE id = $1`, sc.first.Id)
+	sc.check(sc.first.Id)
+	sc.wantHealth("a blip", sc.first.Id, api.VaultHealthRetrying)
+	sc.wantEmails("a blip")
+
 	// Down and up.
 	before := h.columns()
 	h.migrateTo(healthEmailsMigration - 1)
 	down := h.columns()
 	for _, c := range []string{"registered_vaults.failing_notified_at", "registered_vaults.notified_failing_since", "registered_vaults.recovered_notified_at",
-		"registered_vaults.connection_check_asked_at", "key_vault_connections.failing_notified_at", "key_vault_connections.notified_failing_since", "key_vault_connections.recovered_notified_at"} {
+		"registered_vaults.connection_check_asked_at", "registered_vaults.last_test_no_token", "registered_vaults.failing_own", "key_vault_connections.working_since", "entra_tenants.sync_working_since", "key_vault_connections.failing_notified_at", "key_vault_connections.notified_failing_since", "key_vault_connections.recovered_notified_at"} {
 		if !slices.Contains(before, c) || slices.Contains(down, c) {
 			t.Errorf("%s: before %t, down %t", c, slices.Contains(before, c), slices.Contains(down, c))
 		}

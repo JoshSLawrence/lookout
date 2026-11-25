@@ -209,23 +209,18 @@ func (v Vault) LastTest() *TestResult {
 		return &res
 	}
 	res.Problem = azure.KeyVaultProblem(*v.LastTestProblem)
-	res.Message = adviceOn(res.Problem, v.Connection)
-	return &res
-}
-
-// adviceOn is what Organization admins should do about the problem a test of a
-// vault found, as it's stored, with its connection.
-func adviceOn(p azure.KeyVaultProblem, c vaultcreds.Connection) string {
-	switch p {
+	switch res.Problem {
 	case ProblemClientSecretUnreadable:
-		return azure.ProblemClientSecretUnreadable.KeyVaultAdvice()
+		res.Message = azure.ProblemClientSecretUnreadable.KeyVaultAdvice()
 	case vaulthealth.ProblemNotAllowed:
-		return NotAllowedAdvice
+		res.Message = NotAllowedAdvice
 	case azure.KeyVaultConnection:
 		// Which of its problems it was isn't kept.
-		return "Key Vault accepted no token of " + c.Name() + ". Test the vault again to see why."
+		res.Message = "Key Vault accepted no token of " + v.Connection.Name() + ". Test the vault again to see why."
+	default:
+		res.Message = v.Connection.AdviceForAdmin(&azure.KeyVaultError{Problem: res.Problem})
 	}
-	return c.AdviceForAdmin(&azure.KeyVaultError{Problem: p})
+	return &res
 }
 
 // Binding is a Rotation binding that writes to a vault's URI.

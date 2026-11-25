@@ -159,6 +159,7 @@ SELECT organization_id FROM key_vault_connections WHERE id = @id;
 -- checked_at (GetClock).
 UPDATE key_vault_connections SET
     last_checked_at = @checked_at::timestamptz, last_check_problem = sqlc.narg(problem)::text,
+    working_since = CASE WHEN sqlc.narg(problem)::text IS NULL AND last_check_problem IS NOT NULL THEN @checked_at::timestamptz ELSE working_since END,
     first_failure_at = sqlc.narg(first_failure_at)::timestamptz, failing_since = sqlc.narg(failing_since)::timestamptz
 WHERE organization_id = @organization_id AND id = @id;
 
