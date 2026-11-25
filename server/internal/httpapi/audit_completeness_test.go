@@ -214,6 +214,8 @@ var auditRules = map[string]auditRule{
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId} (a new Key Vault secret name)":   writes(actsAsTeamManager, audit.BindingUpdated),
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId} (a vault shared with the Team)":  writes(actsAsTeamManager, audit.BindingUpdated),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate":                         writes(actsAsTeamManager, audit.RotationForced),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate (writing at once)":       writes(actsAsTeamManager, audit.RotationForced, audit.WriteNowRequested),
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now":                      writes(actsAsTeamManager, audit.WriteNowRequested),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup": writes(actsAsTeamManager, audit.CleanupForced),
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair":                         writes(actsAsTeamManager, audit.BindingRepaired),
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default":                                     writes(actsAsTeamManager, audit.AppRegistrationDefaultChanged),
@@ -451,6 +453,7 @@ func sameID(a, b *uuid.UUID) bool {
 // own Organization's objects, and that the platform audit log shows only
 // platform actions.
 func TestEveryChangeIsAudited(t *testing.T) {
+	parallel(t)
 	s := newMatrixScene(t)
 	h, o := s.h, s.alpha
 	adminOnNoTeam := o.freshMember()
@@ -571,6 +574,7 @@ func auditExtras(t *testing.T, s *matrixScene) {
 // writes its entry as the system, with no Account, in the Organization it
 // changed and naming the objects it changed.
 func TestEveryWorkerChangeIsAudited(t *testing.T) {
+	parallel(t)
 	s := newMatrixScene(t)
 	h, o := s.h, s.alpha
 	system := func(t *testing.T, entries []auditEntry, want []audit.Action, app api.AppRegistration, team *uuid.UUID, target string) {
@@ -717,6 +721,7 @@ func TestEveryWorkerChangeIsAudited(t *testing.T) {
 // action in package audit's specs is written by no rule and not listed in
 // auditedElsewhere.
 func TestAuditRulesCoverEveryChange(t *testing.T) {
+	t.Parallel()
 	rows := map[string]bool{}
 	for _, row := range roleMatrix {
 		rows[row.name()] = true

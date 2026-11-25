@@ -13,6 +13,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/perftest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -236,20 +237,17 @@ func TestMasterListPerformance(t *testing.T) {
 			if populated[tc.name] && page.Total == 0 {
 				t.Error("it lists nothing, so this times nothing")
 			}
-			if elapsed > perfBudget {
-				t.Errorf("took %s, over the %s budget", elapsed, perfBudget)
-			}
+			perftest.CheckBudget(t, "the first page", elapsed, perfBudget)
 			// The next page is as quick.
 			if page.Next != "" {
 				next := tc.o
 				next.After = page.Next
-				if elapsed := bestOf(3, func() {
+				elapsed := bestOf(3, func() {
 					if _, err := svc.AppRegistrations(ctx, m, next); err != nil {
 						t.Fatal(err)
 					}
-				}); elapsed > perfBudget {
-					t.Errorf("the second page took %s, over the %s budget", elapsed, perfBudget)
-				}
+				})
+				perftest.CheckBudget(t, "the second page", elapsed, perfBudget)
 			}
 
 			pageSQL, _, args := entra.ListSQL(m.OrgID, time.Now(), tc.o)
@@ -284,9 +282,7 @@ func TestMasterListPerformance(t *testing.T) {
 			if sum.ClientSecrets.Total == 0 || sum.ClientSecrets.ExpiredUnmanaged == 0 || sum.RotationBindings.Total == 0 {
 				t.Errorf("the summary counts nothing, so this checks nothing: %+v", sum)
 			}
-			if elapsed > perfBudget {
-				t.Errorf("took %s, over the %s budget", elapsed, perfBudget)
-			}
+			perftest.CheckBudget(t, "the summary", elapsed, perfBudget)
 		})
 	}
 }

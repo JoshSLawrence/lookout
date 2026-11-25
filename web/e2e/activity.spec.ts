@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { axeInEachTheme } from "./axe";
 import { createOrganization, inviteDana, orgTab, pickMember, signIn, unique } from "./helpers";
 
 // The fake Graph's Contoso connection, which works with any tenant ID as a
@@ -13,39 +13,16 @@ const fakeContoso = {
   clientSecret: "fake-contoso-connection-secret",
 };
 
-const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
-
 /** The axe violations inside selector, in the light and dark themes. */
-async function axeViolations(page: Page, selector: string) {
-  const out: { theme: string; rule: string; targets: string[] }[] = [];
-  for (const colorScheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme });
-    // Spinners and skeletons loop for good, so they're left out.
-    await page.waitForFunction(() =>
-      document
-        .getAnimations()
-        .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
-    );
-    const { violations } = await new AxeBuilder({ page })
-      .include(selector)
-      .withTags(wcag)
-      .analyze();
-    out.push(
-      ...violations.map((v) => ({
-        theme: colorScheme,
-        rule: v.id,
-        targets: v.nodes.map((n) => n.target.join(" ")),
-      })),
-    );
-  }
-  await page.emulateMedia({ colorScheme: null });
-  return out;
+function axeViolations(page: Page, selector: string) {
+  return axeInEachTheme(page, { include: selector });
 }
 
 test("a Team member reads the Team's Activity and its app registration's, until it's released", async ({
   page,
   browser,
 }) => {
+  test.setTimeout(90_000);
   const org = unique("E2E Activity");
   const team = `Payroll ${org.suffix.slice(-6)}`;
   await signIn(page, /Avery Operator/);

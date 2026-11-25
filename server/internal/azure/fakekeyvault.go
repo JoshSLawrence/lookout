@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -20,7 +21,8 @@ import (
 // vault exists and every connection may write to it, except as its test
 // controls say: FailVault makes a vault fail each call with a problem,
 // FailWrites makes only its writes fail, SetVaultTenant puts it in one Entra
-// tenant, whose connections alone it then accepts, and OnSet runs a hook
+// tenant, whose connections alone it then accepts, SoftDeleteSecret deletes
+// a secret without purging it, and OnSet runs a hook
 // inside each write. It keeps every version written, values included, so tests can
 // check them: it stands in for the vault.
 //
@@ -33,8 +35,10 @@ type FakeKeyVault struct {
 	Metrics *Metrics
 	Log     *slog.Logger
 
-	mu       sync.Mutex
-	secrets  map[string][]FakeSecretVersion
+	mu      sync.Mutex
+	secrets map[string][]FakeSecretVersion
+	// deleted are the secrets deleted and not purged, by secretKey.
+	deleted  map[string]bool
 	problems map[string]KeyVaultProblem
 	writes   map[string]KeyVaultProblem
 	tenants  map[string]uuid.UUID
@@ -84,7 +88,7 @@ type FakeSecretVersion struct {
 
 // NewFakeKeyVault returns an empty FakeKeyVault.
 func NewFakeKeyVault() *FakeKeyVault {
-	k := &FakeKeyVault{secrets: map[string][]FakeSecretVersion{}, problems: map[string]KeyVaultProblem{}, writes: map[string]KeyVaultProblem{}, tenants: map[string]uuid.UUID{}, rejected: map[uuid.UUID]ConnectionProblem{}, refused: map[string]bool{}}
+	k := &FakeKeyVault{secrets: map[string][]FakeSecretVersion{}, deleted: map[string]bool{}, problems: map[string]KeyVaultProblem{}, writes: map[string]KeyVaultProblem{}, tenants: map[string]uuid.UUID{}, rejected: map[uuid.UUID]ConnectionProblem{}, refused: map[string]bool{}}
 	for name, p := range FakeVaultProblems {
 		k.problems[name] = p
 	}
@@ -243,6 +247,13 @@ func (f *fakeKeyVaultTenant) SetSecret(ctx context.Context, v VaultURI, name str
 		return fakeFailure(p)
 	}
 	key := secretKey(v, name)
+	if f.k.deleted[key] {
+		// What Key Vault answers (seen on a real vault, 2026-11-24).
+		return kvResponse{
+			status: http.StatusConflict, code: "Conflict", inner: "ObjectIsDeletedButRecoverable",
+			msg: "fake: the secret is in a deleted but recoverable state",
+		}.err(f.creds.TenantID.String())
+	}
 	f.k.secrets[key] = append(f.k.secrets[key], FakeSecretVersion{
 		Value: value, ContentType: "text/plain", Expires: expires, Tags: maps.Clone(tags),
 	})
@@ -279,6 +290,25 @@ func (k *FakeKeyVault) FailWrites(name string, p KeyVaultProblem) {
 		return
 	}
 	k.writes[name] = p
+}
+
+// SoftDeleteSecret deletes a Key Vault secret without purging it: a real
+// vault then lists no versions of it, so the pre-check finds nothing, and
+// refuses every write.
+func (k *FakeKeyVault) SoftDeleteSecret(vault VaultURI, name string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	key := secretKey(vault, name)
+	delete(k.secrets, key)
+	k.deleted[key] = true
+}
+
+// PurgeSecret purges a Key Vault secret SoftDeleteSecret deleted, so its
+// name can be written again.
+func (k *FakeKeyVault) PurgeSecret(vault VaultURI, name string) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	delete(k.deleted, secretKey(vault, name))
 }
 
 // SetVaultTenant puts the vault with this name in an Entra tenant: it

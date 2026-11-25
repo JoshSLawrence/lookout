@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { axeViolations } from "./axe";
 import { allowUnregisteredVaults, createOrganization, orgTab, signIn, unique } from "./helpers";
 
 // The fake Graph's Contoso connection, which works with any tenant ID as a
@@ -149,7 +149,7 @@ test("a Locked default never leaves the app registration default unsaveable", as
   await expect(row).not.toContainText("rotation threshold");
 });
 
-test("bind a client secret to Key Vault, see it rotated, and force a rotation", async ({
+test("bind a client secret to Key Vault, see it rotated, and force a rotation that's written now", async ({
   page,
 }) => {
   // A forced rotation that lands while the previous one is finishing waits
@@ -162,7 +162,9 @@ test("bind a client secret to Key Vault, see it rotated, and force a rotation", 
   // Both are managed now.
   await expect(page.getByText("Unmanaged", { exact: true })).toHaveCount(0);
 
-  // A forced rotation supersedes that one too.
+  // A forced rotation supersedes that one too. The Key Vault secret has a
+  // version now, which an app may be reading, so the rotation waits for Entra
+  // before it writes another. The card shows it, with no reload.
   await card
     .getByRole("button", { name: "Force rotation of contoso-hr-portal-client-secret" })
     .click();
@@ -171,16 +173,34 @@ test("bind a client secret to Key Vault, see it rotated, and force a rotation", 
     .getByRole("button", { name: "Force rotation" })
     .click();
   await expect(card.getByRole("status")).toContainText("Rotation queued.");
-  await expect(async () => {
-    await page.reload();
-    await expect(superseded.getByRole("listitem")).toHaveCount(2, { timeout: 2_000 });
-  }).toPass({ timeout: 90_000 });
+  const writeNow = card.getByRole("button", {
+    name: "Write contoso-hr-portal-client-secret to Key Vault now",
+  });
+  await expect(writeNow).toBeVisible({ timeout: 90_000 });
+  await expect(card.getByText("Rotating", { exact: true })).toBeVisible();
+  await expect(card).toContainText(/Created the new client secret at .*Writes it to Key Vault at/);
+  await expect(superseded.getByRole("listitem")).toHaveCount(1);
+
+  // Avery won't wait for it. The card follows it to its end.
+  await writeNow.click();
+  const confirm = page.getByRole("dialog", {
+    name: "Write the new client secret to Key Vault now?",
+  });
+  expect(await axeViolations(page)).toEqual([]);
+  await confirm.getByRole("button", { name: "Write now" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(superseded.getByRole("listitem")).toHaveCount(2, { timeout: 20_000 });
+  await expect(card.getByText("Rotating", { exact: true })).toHaveCount(0);
+  await expect(
+    card.getByRole("button", { name: "Force rotation of contoso-hr-portal-client-secret" }),
+  ).toBeVisible();
 
   // Each step is audited.
   await orgTab(page, "Audit log").click();
   for (const entry of [
     /Bound Contoso HR Portal to the Key Vault secret contoso-hr-portal-client-secret/,
     /Forced a rotation of Contoso HR Portal/,
+    /Asked Lookout to write contoso-hr-portal-client-secret to Key Vault without waiting/,
   ]) {
     await expect(page.getByRole("row", { name: entry })).toBeVisible();
   }
@@ -296,23 +316,10 @@ test("clean up a superseded client secret from the Client secrets table", async 
   ).toBeVisible();
 });
 
-const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
-
 /** The page's WCAG 2.1 AA violations, once nothing on it is mid-animation. */
-async function axeViolations(page: Page) {
-  // Mid-animation, a fading-in dialog's text has too little contrast. The
-  // spinners and skeletons loop for good, so they're left out.
-  await page.waitForFunction(() =>
-    document
-      .getAnimations()
-      .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
-  );
+function pageAxeViolations(page: Page) {
   // The page, not the shell's sidebar around it, which has tests of its own.
-  const { violations } = await new AxeBuilder({ page })
-    .withTags(wcag)
-    .exclude('nav[aria-label="Main"]')
-    .analyze();
-  return violations.map((v) => ({ rule: v.id, targets: v.nodes.map((n) => n.target.join(" ")) }));
+  return axeViolations(page, { exclude: 'nav[aria-label="Main"]' });
 }
 
 /** How wide and tall the page is, including anything that overflows it. */
@@ -401,7 +408,7 @@ test("the app registration page has its rail beside it, fits a phone, and has no
       await page.emulateMedia({ colorScheme: theme });
       for (const width of [1280, 390]) {
         await page.setViewportSize({ width, height: 900 });
-        expect(await axeViolations(page)).toEqual([]);
+        expect(await pageAxeViolations(page)).toEqual([]);
       }
       await page.setViewportSize({ width: 1280, height: 900 });
       const editButton = card.getByRole("button", { name: "Edit contoso-hr-portal-client-secret" });
@@ -409,7 +416,7 @@ test("the app registration page has its rail beside it, fits a phone, and has no
       await expect(
         page.getByRole("form", { name: "Edit contoso-hr-portal-client-secret" }),
       ).toBeVisible();
-      expect(await axeViolations(page)).toEqual([]);
+      expect(await pageAxeViolations(page)).toEqual([]);
       await page.keyboard.press("Escape");
       await expect(editButton).toBeFocused();
     });

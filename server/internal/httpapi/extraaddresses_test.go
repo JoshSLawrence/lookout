@@ -76,6 +76,7 @@ func (h *harness) notices(address string) int {
 // Allowed domains, which start as the Mail connection's sender domain, any
 // while there are none, and a 21st. Adding it again within a day sends no second notice.
 func TestTeamExtraAddresses(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	payments := o.payments.Id
@@ -220,6 +221,7 @@ func TestTeamExtraAddresses(t *testing.T) {
 // rather than turning it off. Adding with no receives at all gets the Team
 // digest only.
 func TestExtraAddressBodiesNameEveryGroup(t *testing.T) {
+	parallel(t)
 	// The bodies don't match openapi.yaml, so the harness mustn't refuse
 	// them first.
 	h := newHarness(t, harnessOptions{invalidRequests: true})
@@ -229,13 +231,13 @@ func TestExtraAddressBodiesNameEveryGroup(t *testing.T) {
 	wantStatus(t, h.call(avery, http.MethodPut, "/api/v1/orgs/contoso/mail-connection", mailSettings(&secret)), http.StatusOK)
 	payments := h.createTeam(avery, "contoso", "Payments").Id
 	for body, missing := range map[string]string{
-		`{"address": "a@contoso.example", "receives": {"digest": true}}`:                                     "routine, attention",
-		`{"address": "a@contoso.example", "receives": {}}`:                                                   "digest, routine, attention",
+		`{"address": "a@contoso.example", "receives": {"digest": true}}`:                                     "attention, routine",
+		`{"address": "a@contoso.example", "receives": {}}`:                                                   "attention, digest, routine",
 		`{"address": "a@contoso.example", "receives": {"digest": true, "routine": null, "attention": true}}`: "routine",
 	} {
 		res := h.call(avery, http.MethodPost, extraAddressesOf(payments), json.RawMessage(body))
 		wantError(t, res, http.StatusBadRequest, "bad_request")
-		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "leaves out "+missing+": send each of digest, routine, attention, as true or false") {
+		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "leaves out "+missing+": send each of attention, digest, routine, as true or false") {
 			t.Errorf("%s: message %q doesn't name %s", body, msg, missing)
 		}
 	}
@@ -260,6 +262,7 @@ func TestExtraAddressBodiesNameEveryGroup(t *testing.T) {
 // them. An Organization admin who isn't on the Team acts as one, and its
 // first notice says an Organization admin added it.
 func TestTeamExtraAddressesAreForManagers(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
@@ -339,6 +342,7 @@ func TestTeamExtraAddressesAreForManagers(t *testing.T) {
 // hour in an Organization, across its Teams; the 21st gets 429 with
 // Retry-After. Another Account isn't limited by them.
 func TestExtraAddressRateLimit(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	ledger := h.createTeam(o.blake, "contoso", "Ledger").Id
@@ -369,6 +373,7 @@ func TestExtraAddressRateLimit(t *testing.T) {
 // off and the extra addresses with it on, in the sender's domain, that
 // aren't a member's own; the count, the response and the deliveries agree.
 func TestSendTeamDigestNowToExtraAddresses(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h

@@ -10,6 +10,7 @@ import (
 )
 
 func TestPlatformOperatorCreatesAnOrganization(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	if me := h.meOf(avery); len(me.Organizations) != 0 || me.DefaultOrganizationSlug != nil {
@@ -62,6 +63,7 @@ func TestPlatformOperatorCreatesAnOrganization(t *testing.T) {
 }
 
 func TestCreateOrganizationValidatesNameAndSlug(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true})
 	avery := h.signedIn("operator")
 	for _, tc := range []struct {
@@ -81,6 +83,7 @@ func TestCreateOrganizationValidatesNameAndSlug(t *testing.T) {
 }
 
 func TestOnlyPlatformOperatorsUseTheConsole(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -106,6 +109,7 @@ func TestOnlyPlatformOperatorsUseTheConsole(t *testing.T) {
 // Being a Platform operator grants nothing inside an Organization the
 // Account isn't a member of.
 func TestPlatformOperatorsGetNoAccessToOtherOrganizations(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -123,6 +127,7 @@ func TestPlatformOperatorsGetNoAccessToOtherOrganizations(t *testing.T) {
 }
 
 func TestMembersRolesAndTheLastAdmin(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	org := h.createOrg(avery, "Contoso", "contoso")
@@ -175,6 +180,7 @@ func TestMembersRolesAndTheLastAdmin(t *testing.T) {
 }
 
 func TestDefaultOrganization(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -193,6 +199,7 @@ func TestDefaultOrganization(t *testing.T) {
 }
 
 func TestPlatformOperatorGrants(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -260,6 +267,7 @@ func TestPlatformOperatorGrants(t *testing.T) {
 }
 
 func TestAuditLogPagination(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")

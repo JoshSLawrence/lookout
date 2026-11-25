@@ -63,6 +63,7 @@ func (h *harness) lastDigest(kind notify.Kind) notify.DigestData {
 // the next scheduled digest still goes out on time and covers its whole
 // period, what the on-demand one listed included.
 func TestSendTeamDigestNow(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	payments, hrID := o.payments.Id, o.hr.Id
@@ -193,6 +194,7 @@ func TestSendTeamDigestNow(t *testing.T) {
 // member to themselves, and by Organization admins to everyone who
 // receives it. A digest that's off, or has nothing to report, still goes.
 func TestSendDigestNowWhoMaySend(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	payments, ops := o.payments.Id, o.ops.Id
@@ -313,6 +315,7 @@ func TestSendDigestNowWhoMaySend(t *testing.T) {
 // SendsToRecipients times an hour, whoever sends it; past either it's a
 // 429 with Retry-After. Refused sends don't count.
 func TestSendDigestNowRateLimit(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	payments := o.payments.Id
@@ -347,6 +350,7 @@ func TestSendDigestNowRateLimit(t *testing.T) {
 // TestSendDigestNowBudgetRefills: a send stops counting toward the rate
 // limit once it's an hour old.
 func TestSendDigestNowBudgetRefills(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	payments := o.payments.Id
@@ -384,6 +388,7 @@ func TestSendDigestNowBudgetRefills(t *testing.T) {
 // own role: the audit log for an Organization admin, never for a plain
 // member, who can't open it.
 func TestSendOrganizationDigestNowLinksByRole(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	hrID, exportID := o.hr.Id, o.export.Id
@@ -445,6 +450,7 @@ func TestSendOrganizationDigestNowLinksByRole(t *testing.T) {
 // audit log as the rate limit is: what's left of the digest's, by anyone,
 // and no more than what's left of their own. Nobody else sees it.
 func TestSendsToRecipientsLeft(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	payments := o.payments.Id
@@ -505,6 +511,7 @@ func TestSendsToRecipientsLeft(t *testing.T) {
 // role, schedule, period and time zone), and logs how long each build
 // took.
 func TestSendOrganizationDigestNowBuildsOncePerVersion(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	// The clock stands still, so all three opt in at one moment: their
@@ -549,6 +556,7 @@ func TestSendOrganizationDigestNowBuildsOncePerVersion(t *testing.T) {
 // zone, period, next send time or cadence) each get a build of their own,
 // as due for them, never the other's.
 func TestSendOrganizationDigestNowBuildsApart(t *testing.T) {
+	parallel(t)
 	// Wednesday 13 January 2027, 10:00 UTC: winter, so Europe/London is
 	// UTC+0, and 08:00 there is 08:00 UTC.
 	wed := time.Date(2027, 1, 13, 10, 0, 0, 0, time.UTC)

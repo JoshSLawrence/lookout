@@ -79,11 +79,20 @@ Each image ships the licences of the third-party code it contains at
 modules in the binary, the web image for the packages in the bundle. The
 image builds generate them, so they always match what's inside.
 
+`mise run test:go` runs every Go test under the race detector, against a
+Postgres of its own (`compose.go-test.yaml`) that doesn't wait for the disk, then
+the performance tests again without it, when their budgets count. It leaves that
+Postgres running, for the next time: stop it with
+`docker compose --file compose.go-test.yaml down`, as `docker compose down` doesn't. CI runs it in
+parts, as `mise run test:go --shard 1/3` and so on does locally; each part checks
+that together they run every test once. Packages, and `go test`'s flags after
+`--`, run only what they name.
+
 `mise run test:emails` renders the email samples, runs axe on every one,
 and compares a representative set, at 600 and 375 px in light and dark,
 with the baselines in `web/e2e/__screenshots__/emails.spec.ts`, in the same
 pinned Playwright container (linux/amd64) that renders them.
-`mise run test:e2e` runs it last, so CI's e2e job does too. After a
+`mise run test:e2e` runs it last; in CI it's a job of its own, emails. After a
 deliberate template change, run `mise run test:emails --update-snapshots`
 and review the changed images before committing them.
 
@@ -93,6 +102,16 @@ pinned Playwright container as linux/amd64, locally and in CI, so the
 baselines match everywhere. After a deliberate UI change, run
 `mise run test:e2e:update-snapshots` and review the changed images before
 committing them.
+
+CI runs the Playwright tests in three shards, each with a stack of its own.
+`mise run test:e2e --shard 2/3` runs the second one, and `--workers` sets how
+many tests run at once. `web/e2e/shard-seconds.json` says how long each spec
+file takes, in seconds, to balance the shards. A file that isn't in it counts
+by its number of tests, so it's safe to leave out, and no entry decides whether
+a test runs: the e2e check fails unless the shards ran every test between them.
+Update the entries when the shards' times drift apart. Tests run beside each
+other, in one file too, so each must make what it uses, with names from
+`unique()`, or be in the visual project, whose tests run one after another.
 
 `LOOKOUT_TEST_LIVE_ENTRA=1 mise run test:go ./internal/auth` also checks the
 real Entra authority's discovery document and signing keys; it needs network
@@ -358,7 +377,12 @@ can reach the vault first, and by default rotates at once: Graph
 `addPassword` creates a new client secret, its value goes straight into the
 Key Vault secret, expiring with it and tagged with the app, tenant and key
 IDs, and the selected client secret is superseded. The value is only ever in
-the worker's memory. A scheduler queues a rotation when a current client
+the worker's memory. If the Key Vault secret has a version already, which an
+application may be reading, the rotation first waits about 10 minutes for Entra
+to accept the new client secret everywhere, unless the application is failing
+or someone has it written now
+([why](docs/setup/key-vault.md#reading-the-key-vault-secret-from-your-application)).
+A scheduler queues a rotation when a current client
 secret comes within its rotation threshold; a River job, unique per binding
 and holding a lease, rotates it. If the Key Vault write fails, Lookout
 removes the new client secret from Entra and retries with backoff; if Graph's

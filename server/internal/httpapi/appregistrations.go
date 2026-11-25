@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -275,15 +276,16 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 		return api.AppRegistrationDetail{}, err
 	}
 	out := api.AppRegistrationDetail{
-		AppRegistration:        appRegistrationJSON(a),
-		Note:                   noteJSON(notes.Note{}),
-		ClientSecretNotes:      []api.ClientSecretNote{},
-		CanEditNotes:           canEdit,
-		ClaimRequests:          make([]api.ClaimRequest, len(requests)),
-		Bindings:               make([]api.RotationBinding, len(rotation.Bindings)),
-		AppRegistrationDefault: appDefaultJSON(rotation.Default),
-		CanManageBindings:      rotation.CanManage,
-		CanSeeActivity:         canSeeActivity,
+		AppRegistration:                appRegistrationJSON(a),
+		Note:                           noteJSON(notes.Note{}),
+		ClientSecretNotes:              []api.ClientSecretNote{},
+		CanEditNotes:                   canEdit,
+		ClaimRequests:                  make([]api.ClaimRequest, len(requests)),
+		Bindings:                       make([]api.RotationBinding, len(rotation.Bindings)),
+		AppRegistrationDefault:         appDefaultJSON(rotation.Default),
+		CanManageBindings:              rotation.CanManage,
+		CanSeeActivity:                 canSeeActivity,
+		RotationPropagationWaitSeconds: int(s.Bindings.PropagationWait / time.Second),
 	}
 	if err := s.withSelfRotation(ctx, m, &out.AppRegistration); err != nil {
 		return api.AppRegistrationDetail{}, err

@@ -105,6 +105,7 @@ func newMemberDirectoryOrgWith(t *testing.T, opts harnessOptions) *memberDirecto
 // Team owner, a Team member, an Organization member who isn't on the Team,
 // and someone from another Organization.
 func TestMemberDirectoryIsForOrganizationAdmins(t *testing.T) {
+	parallel(t)
 	o := newMemberDirectoryOrg(t)
 	h := o.h
 	team := teamPath("contoso", o.payments.Id)
@@ -195,6 +196,7 @@ func TestMemberDirectoryIsForOrganizationAdmins(t *testing.T) {
 // who isn't an Organization admin can't list the members, but finds one by
 // name and adds them.
 func TestTeamOwnerAddsAMemberFoundBySearch(t *testing.T) {
+	parallel(t)
 	o := newMemberDirectoryOrg(t)
 	h := o.h
 	wantError(t, h.get(o.blake.Client, "/api/v1/orgs/contoso/members"), http.StatusForbidden, "organization_admin_required")
@@ -218,6 +220,7 @@ func TestTeamOwnerAddsAMemberFoundBySearch(t *testing.T) {
 // Team and add someone to it, so no response with Team members may show it
 // to them (ADR-0012).
 func TestLastSignInsAreForOrganizationAdmins(t *testing.T) {
+	parallel(t)
 	o := newMemberDirectoryOrg(t)
 	h := o.h
 	// Erin, a plain member, creates a Team and adds Dana.
@@ -253,6 +256,7 @@ func TestLastSignInsAreForOrganizationAdmins(t *testing.T) {
 // TestMemberEndpointsNeedASession checks the changed endpoints answer 401 to
 // a browser that isn't signed in.
 func TestMemberEndpointsNeedASession(t *testing.T) {
+	parallel(t)
 	o := newMemberDirectoryOrg(t)
 	h := o.h
 	anonymous := newBrowser(t, h.srv)
@@ -267,6 +271,7 @@ func TestMemberEndpointsNeedASession(t *testing.T) {
 }
 
 func TestMemberSearch(t *testing.T) {
+	parallel(t)
 	o := newMemberDirectoryOrg(t)
 	h := o.h
 	// Matched by name, email or username, ignoring case.
@@ -339,6 +344,7 @@ func TestMemberSearch(t *testing.T) {
 // 30 searches a minute per Account, in bursts of 10. Organization admins,
 // who can list every member anyway, aren't limited.
 func TestMemberSearchIsRateLimited(t *testing.T) {
+	parallel(t)
 	clock := signInClock()
 	o := newMemberDirectoryOrgWith(t, harnessOptions{memberSearches: httpapi.NewMemberSearchLimiter(clock.Now)})
 	h := o.h

@@ -157,6 +157,7 @@ var specs = []spec{
 	{BindingUpdated, GroupRotation, relApp},
 	{BindingExtraAddressAdded, GroupRotation, relApp | RelTeam},
 	{RotationForced, GroupRotation, relApp},
+	{WriteNowRequested, GroupRotation, relApp},
 	{BindingRotated, GroupRotation, relApp},
 	{RotationFailed, GroupRotation, relApp},
 	{RotationRefused, GroupRotation, relApp},

@@ -47,6 +47,9 @@ type env struct {
 	records *notify.Recorder
 }
 
+// Each test's database is a copy of one that was migrated once.
+func TestMain(m *testing.M) { dbtest.Main(m) }
+
 func newEnv(t *testing.T) *env {
 	t.Helper()
 	pool := dbtest.Pool(t)

@@ -149,6 +149,10 @@ _Avoid_: Stale secret, dead secret
 **Rotation**:
 Replacing a Rotation binding's current client secret with a newly generated one and writing that value to the binding's Key Vault secret. It happens on schedule when the rotation threshold trips, or on demand as a **Forced rotation**.
 
+**Propagation wait**:
+How long a rotation holds a new client secret's value in memory before writing it to the binding's Key Vault secret, so that Entra accepts it everywhere by the time an application reads it. A Team owner or Organization admin can skip it for one rotation: **Write now**.
+_Avoid_: Delay, grace period
+
 **Cleanup**:
 Deleting a superseded client secret from its app registration. It happens on schedule when the client secret expires, or on demand as a **Forced cleanup**.
 

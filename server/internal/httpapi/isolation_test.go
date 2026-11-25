@@ -377,6 +377,12 @@ var isolationEndpoints = []isolationEndpoint{
 			want: []int{http.StatusNotFound, http.StatusForbidden},
 		}}
 	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now", nil).with(func(from, to *orgFixture) []attack {
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings/" + to.bindingID.String() + "/write-now",
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}}
+	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup", func(*orgFixture) any {
 		return api.ForceCleanupRequest{ConfirmAppRegistrationName: "Hijacked"}
 	}).with(func(from, to *orgFixture) []attack {
@@ -906,6 +912,7 @@ func (h *harness) setUpMail(f *orgFixture) {
 // read or change another through any endpoint, whatever its role there and
 // even as a Platform operator.
 func TestOrganizationIsolation(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 
@@ -1101,6 +1108,7 @@ func TestOrganizationIsolation(t *testing.T) {
 // TestIsolationCoversEveryEndpoint fails when an operation in openapi.yaml
 // is in neither isolationEndpoints nor notOrgScoped, or in both.
 func TestIsolationCoversEveryEndpoint(t *testing.T) {
+	t.Parallel()
 	spec, err := apitest.Spec()
 	if err != nil {
 		t.Fatal(err)
@@ -1159,6 +1167,7 @@ func TestIsolationCoversEveryEndpoint(t *testing.T) {
 // the literal one's other methods to the parameter's operations, so it
 // would answer them with the wrong Allow header, or worse.
 func TestNoPathParameterCapturesAnotherPath(t *testing.T) {
+	t.Parallel()
 	spec, err := apitest.Spec()
 	if err != nil {
 		t.Fatal(err)

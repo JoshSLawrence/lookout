@@ -19,7 +19,9 @@
 //     days ago (dropdeleted.go);
 //   - every bindings.ScheduleRotationsInterval, a job that queues a
 //     rotation of each Rotation binding that's due one, and the rotation
-//     jobs themselves (package bindings), which the API also queues;
+//     jobs themselves (package bindings), which the API also queues, on a
+//     queue of their own, bindings.QueueRotations, since each may wait for
+//     minutes before it writes to Key Vault;
 //   - every bindings.ScheduleCleanupsInterval, a job that queues a cleanup
 //     of each Rotation binding with superseded client secrets that have
 //     expired, and the cleanup jobs themselves, which forced cleanup also
@@ -265,8 +267,13 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 	}
 
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
-		Logger:       log,
-		Queues:       map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 10}},
+		Logger: log,
+		Queues: map[string]river.QueueConfig{
+			river.QueueDefault: {MaxWorkers: 10},
+			// A rotation waits for minutes, so rotations have workers of their
+			// own.
+			bindings.QueueRotations: {MaxWorkers: bindings.RotationWorkers},
+		},
 		Workers:      workers,
 		PeriodicJobs: periodic,
 	})

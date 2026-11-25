@@ -84,6 +84,7 @@ func (o *bindingsOrg) wantRefused(err error, b api.RotationBinding, versions int
 // failed goes to its recipients and every Organization admin. Once the Key
 // Vault secret is the binding's to write again, a rotation succeeds.
 func TestRotationRefusesAnotherAppsKeyVaultSecret(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
@@ -150,6 +151,7 @@ func TestRotationRefusesAnotherAppsKeyVaultSecret(t *testing.T) {
 // the one that repairs a Broken binding. Each is refused when the Key
 // Vault secret's latest version is another app registration's.
 func TestEveryRotationChecksKeyVaultTags(t *testing.T) {
+	parallel(t)
 	for _, tc := range []struct {
 		name string
 		// rotate sets the binding up so a rotation is due, with Export's
@@ -234,6 +236,7 @@ func TestEveryRotationChecksKeyVaultTags(t *testing.T) {
 // stays pending, and the next successful rotation tracks it as superseded,
 // so it's never left orphaned.
 func TestRotationRechecksKeyVaultTagsAfterCreating(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	vault := vaultURI(t, testVault)
@@ -305,6 +308,7 @@ func TestRotationRechecksKeyVaultTagsAfterCreating(t *testing.T) {
 // case, as another Lookout deployment or a restore might leave it. Each
 // rotates as normal.
 func TestRotationWritesOverItsOwnKeyVaultSecret(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	vault := vaultURI(t, testVault)
@@ -347,6 +351,7 @@ func TestRotationWritesOverItsOwnKeyVaultSecret(t *testing.T) {
 // whose untagged value the person confirms overwriting allows the first
 // write there again.
 func TestRotationRefusesAnUntaggedKeyVaultSecret(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
@@ -410,6 +415,7 @@ func TestRotationRefusesAnUntaggedKeyVaultSecret(t *testing.T) {
 // read the Key Vault secret's tags: an ordinary failure, retried, that
 // creates nothing.
 func TestRotationFailsWhenKeyVaultTagsCantBeRead(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -440,6 +446,7 @@ func TestRotationFailsWhenKeyVaultTagsCantBeRead(t *testing.T) {
 // Postgres. The rotation runs through a real River client, as the worker
 // runs it.
 func TestRotationRefusalKeepsTagTextOut(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -468,7 +475,7 @@ func TestRotationRefusalKeepsTagTextOut(t *testing.T) {
 	river.AddWorker(workers, &notify.Worker{Deliverer: h.deliverer})
 	worker, err := river.NewClient(riverpgxv5.New(h.pool), &river.Config{
 		Logger:            logging.New(riverLogs, slog.LevelDebug),
-		Queues:            map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 2}},
+		Queues:            map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 2}, bindings.QueueRotations: {MaxWorkers: 2}},
 		Workers:           workers,
 		FetchCooldown:     20 * time.Millisecond,
 		FetchPollInterval: 50 * time.Millisecond,
@@ -560,6 +567,7 @@ func notAppIDs(id uuid.UUID) map[string]string {
 // into it each go ahead without asking to confirm overwriting it, and the
 // rotation writes the canonical form.
 func TestBindingTakesItsOwnAppIDInAnyForm(t *testing.T) {
+	parallel(t)
 	for name := range appIDForms(uuid.Nil) {
 		t.Run(name, func(t *testing.T) {
 			o := newBindingsOrg(t)
@@ -606,6 +614,7 @@ func TestBindingTakesItsOwnAppIDInAnyForm(t *testing.T) {
 // is: another app registration's, named by its canonical application ID,
 // or a tag that isn't an application ID.
 func TestBindingRefusesAnotherAppsOrANonAppIDTag(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	vault := vaultURI(t, testVault)

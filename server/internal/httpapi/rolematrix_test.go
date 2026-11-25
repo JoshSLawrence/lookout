@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
@@ -305,6 +306,8 @@ var roleMatrix = []matrixRow{
 	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", variant: "a vault not shared with the Team",
 		build: moveBindingTo(false), expect: inOrg(forbidden, forbidden, vaultNotAvailable, vaultNotAvailable)},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate", expect: teamOwners},
+	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate", variant: "writing at once", build: rotateWritingAtOnce, expect: teamOwners},
+	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair", expect: teamOwners},
 	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/rotation-default", expect: teamOwners},
@@ -396,6 +399,13 @@ func setMyTeamEmail(body api.TeamEmailReceives) requestBuilder {
 	}
 }
 
+// rotateWritingAtOnce forces a rotation of a fresh binding that writes to Key
+// Vault without the propagation wait.
+func rotateWritingAtOnce(tg target) opRequest {
+	app, b := tg.o.freshBinding()
+	return tg.at(http.MethodPost, bindingPathOf(app, b)+"/rotate", api.ForceRotationRequest{WriteNow: new(true)})
+}
+
 // decideOwn approves or denies the persona's own Membership request, if it
 // may ask to join a Team; otherwise a fresh member's.
 func decideOwn(action string) requestBuilder {
@@ -484,44 +494,62 @@ func (o outcome) check(res *response) string {
 	return ""
 }
 
+// matrixScenes is how many scenes TestRoleMatrix spreads the rows of the role
+// matrix over, which it goes through at once.
+const matrixScenes = 4
+
 // TestRoleMatrix sends every operation as every persona, to the
 // Organization under test and naming its objects, and checks each gets
 // the outcome roleMatrix documents. A refused request must change nothing
-// (state); an allowed one must succeed.
+// (state); an allowed one must succeed. Each scene takes the same rows every
+// time, one after the other, as state must see no other request's changes.
 func TestRoleMatrix(t *testing.T) {
-	s := newMatrixScene(t)
-	for _, row := range roleMatrix {
-		build := row.build
-		if build == nil {
-			build = requestBuilders[row.op]
-		}
-		s.freshRequestBudgets()
-		for _, p := range personas {
-			want := row.expect[p]
-			t.Run(row.name()+"/"+string(p), func(t *testing.T) {
-				req := s.build(row.op, build, target{slug: s.alpha.slug, o: s.alpha, as: p})
-				before := s.state(t)
-				res := s.send(p, req)
-				problem := want.check(res)
-				if problem == "" && want.status != 0 {
-					after := s.state(t)
-					if want.refreshesFirst {
-						before, after = refreshBookkeeping.ReplaceAllString(before, ""), refreshBookkeeping.ReplaceAllString(after, "")
-					}
-					if after != before {
-						problem = fmt.Sprintf("refused, but changed state:\nbefore %s\nafter  %s", before, after)
-					}
+	t.Parallel()
+	holdHarnesses(t, matrixScenes)
+	var wg sync.WaitGroup
+	for i := range matrixScenes {
+		wg.Go(func() {
+			s := newMatrixScene(t)
+			for j := i; j < len(roleMatrix); j += matrixScenes {
+				s.checkRow(t, roleMatrix[j])
+			}
+		})
+	}
+	wg.Wait()
+}
+
+// checkRow checks a row of the role matrix, with a subtest for each persona.
+func (s *matrixScene) checkRow(t *testing.T, row matrixRow) {
+	build := row.build
+	if build == nil {
+		build = requestBuilders[row.op]
+	}
+	s.freshRequestBudgets()
+	for _, p := range personas {
+		want := row.expect[p]
+		t.Run(row.name()+"/"+string(p), func(t *testing.T) {
+			req := s.build(row.op, build, target{slug: s.alpha.slug, o: s.alpha, as: p})
+			before := s.state(t)
+			res := s.send(p, req)
+			problem := want.check(res)
+			if problem == "" && want.status != 0 {
+				after := s.state(t)
+				if want.refreshesFirst {
+					before, after = refreshBookkeeping.ReplaceAllString(before, ""), refreshBookkeeping.ReplaceAllString(after, "")
 				}
-				switch {
-				case want.gap != "" && problem == "":
-					t.Errorf("%s %s as %s: the known gap (%s) no longer reproduces: remove its gap marker", req.method, req.path, p, want.gap)
-				case want.gap != "":
-					t.Skipf("known gap (%s): %s %s as %s: %s", want.gap, req.method, req.path, p, problem)
-				case problem != "":
-					t.Errorf("%s %s as %s: %s", req.method, req.path, p, problem)
+				if after != before {
+					problem = fmt.Sprintf("refused, but changed state:\nbefore %s\nafter  %s", before, after)
 				}
-			})
-		}
+			}
+			switch {
+			case want.gap != "" && problem == "":
+				t.Errorf("%s %s as %s: the known gap (%s) no longer reproduces: remove its gap marker", req.method, req.path, p, want.gap)
+			case want.gap != "":
+				t.Skipf("known gap (%s): %s %s as %s: %s", want.gap, req.method, req.path, p, problem)
+			case problem != "":
+				t.Errorf("%s %s as %s: %s", req.method, req.path, p, problem)
+			}
+		})
 	}
 }
 
@@ -529,6 +557,7 @@ func TestRoleMatrix(t *testing.T) {
 // openapi.yaml has no row in roleMatrix or no request in requestBuilders,
 // or a row leaves out a persona.
 func TestRoleMatrixCoversEveryOperation(t *testing.T) {
+	t.Parallel()
 	spec, err := apitest.Spec()
 	if err != nil {
 		t.Fatal(err)
@@ -648,6 +677,7 @@ var publicOperations = map[string]bool{
 // without a CSRF header, or 403 csrf_token_invalid for an unsafe method
 // without one, and changes nothing.
 func TestEverySignedOutRequestIsUnauthorized(t *testing.T) {
+	parallel(t)
 	s := newMatrixScene(t)
 	spec, err := apitest.Spec()
 	if err != nil {
@@ -723,6 +753,7 @@ func (o *matrixOrg) secrets() []string {
 // to it. Nothing changes, and no response names the other Organization's
 // objects.
 func TestMemberOfTwoOrganizationsCannotMixThem(t *testing.T) {
+	parallel(t)
 	s := newMatrixScene(t)
 	ops := slices.Sorted(maps.Keys(requestBuilders))
 	attacked := map[string]bool{}
@@ -776,6 +807,7 @@ func TestMemberOfTwoOrganizationsCannotMixThem(t *testing.T) {
 // a Team, then becomes an Organization admin. They still can't approve or
 // deny their own request, which stays pending; they may cancel it.
 func TestPromotedAdminCannotDecideOwnMembershipRequest(t *testing.T) {
+	parallel(t)
 	s := newMatrixScene(t)
 	h, o := s.h, s.alpha
 	id := o.freshMember()
@@ -798,6 +830,7 @@ func TestPromotedAdminCannotDecideOwnMembershipRequest(t *testing.T) {
 // each kind. The authorization layer and the packages read roles afresh
 // for each request, never from the session.
 func TestRoleChangesApplyToLiveSessions(t *testing.T) {
+	parallel(t)
 	s := newMatrixScene(t)
 	h, o := s.h, s.alpha
 	teamDigest := o.path("/teams/" + o.team.Id.String() + "/digest")

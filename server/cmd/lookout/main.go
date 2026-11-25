@@ -21,7 +21,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/prometheus/client_golang/prometheus"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 
@@ -189,7 +191,8 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	conns := mailconn.New(pool, cfg.MasterKey)
 	recorder := notify.NewRecorder(jobs)
 	invitationMail := notify.InvitationMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL}
-	claimsSvc := claims.New(pool, entraTenants, recorder, cfg.PublicBaseURL, log)
+	claimsSvc := newClaims(cfg, pool, entraTenants, recorder, log)
+	bindingsSvc := newBindings(cfg, pool, set, jobs, log)
 	deliverer := notify.NewDeliverer(pool, conns, set.Mail, log, notify.Resolvers(pool)...)
 	deliverer.PublicBaseURL = cfg.PublicBaseURL
 	signInClientID, err := uuid.Parse(cfg.SignInClientID)
@@ -213,7 +216,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Notifications:       notify.NewService(pool, deliverer, conns),
 		Notes:               notes.New(pool, log),
 		Claims:              claimsSvc,
-		Bindings:            bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log),
+		Bindings:            bindingsSvc,
 		KeyVaults:           keyvaults.New(pool, cfg.MasterKey, set.Azure.KeyVault, cfg.KeyVaultSuffixes, log),
 		KeyVaultConnections: kvconn.New(pool, cfg.MasterKey, set.Azure.KeyVault, log),
 		SelfRotation:        selfrotation.New(pool),
@@ -229,6 +232,28 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	})
 	ops.Register(mux, reg, readiness(pool), log)
 	return serve(ctx, cfg.APIListenAddr, mux, log)
+}
+
+// newClaims, newBindings and newRotator are the services that rotations
+// involve, as cfg has them: api and worker must agree how long a rotation may
+// wait.
+func newClaims(cfg config.Config, pool *pgxpool.Pool, owners claims.OwnerChecker, recorder claims.Recorder, log *slog.Logger) *claims.Service {
+	s := claims.New(pool, owners, recorder, cfg.PublicBaseURL, log)
+	s.PropagationWait = cfg.PropagationWait
+	return s
+}
+
+func newBindings(cfg config.Config, pool *pgxpool.Pool, set providers.Set, jobs *river.Client[pgx.Tx], log *slog.Logger) *bindings.Service {
+	s := bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log)
+	s.PropagationWait = cfg.PropagationWait
+	return s
+}
+
+func newRotator(cfg config.Config, pool *pgxpool.Pool, set providers.Set, recorder bindings.Recorder, reg prometheus.Registerer, log *slog.Logger) (*bindings.Rotator, error) {
+	return bindings.NewRotator(pool, bindings.RotatorOptions{
+		Keys: cfg.MasterKey, Graph: set.Azure.Graph, KeyVault: set.Azure.KeyVault, Recorder: recorder,
+		ExtraSuffixes: cfg.KeyVaultSuffixes, PublicBaseURL: cfg.PublicBaseURL, PropagationWait: cfg.PropagationWait, Metrics: reg, Log: log,
+	})
 }
 
 func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
@@ -279,10 +304,7 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("create River client: %w", err)
 	}
 	recorder := notify.NewRecorder(jobs)
-	rotator, err := bindings.NewRotator(pool, bindings.RotatorOptions{
-		Keys: cfg.MasterKey, Graph: set.Azure.Graph, KeyVault: set.Azure.KeyVault, Recorder: recorder,
-		ExtraSuffixes: cfg.KeyVaultSuffixes, PublicBaseURL: cfg.PublicBaseURL, Metrics: reg, Log: log,
-	})
+	rotator, err := newRotator(cfg, pool, set, recorder, reg, log)
 	if err != nil {
 		return err
 	}

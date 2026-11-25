@@ -139,7 +139,7 @@ func failure(err error, notFound string) (apiError, error) {
 		{entra.ErrClientSecretRequired, http.StatusBadRequest, "client_secret_required", "A new client ID needs a client secret of that app registration too. Enter both."},
 		{entra.ErrConfirmationMismatch, http.StatusBadRequest, "confirmation_mismatch", "To remove the Entra tenant, type its display name exactly as shown."},
 		{entra.ErrInvalidCursor, http.StatusBadRequest, "invalid_cursor", "cursor isn't one Lookout gave out. Use the nextCursor of the previous page, or leave it out."},
-		{claims.ErrRotationInProgress, http.StatusConflict, "rotation_in_progress", "Lookout is rotating the client secret of a Rotation binding this would delete, right now. Releasing mid-rotation would leave the new client secret unmanaged, so nothing changed: try again in a minute."},
+		{claims.ErrRotationInProgress, http.StatusConflict, "rotation_in_progress", "Lookout is rotating the client secret of a Rotation binding this would delete, right now. Releasing mid-rotation would leave the new client secret unmanaged, so nothing changed: try again once the rotation is done. It can take several minutes, as Lookout waits for Entra before it writes to Key Vault; Write now, on the binding, ends the wait."},
 	} {
 		if errors.Is(err, k.err) {
 			return apiError{status: k.status, code: k.code, message: k.message}, nil

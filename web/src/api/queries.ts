@@ -1189,12 +1189,42 @@ export async function updateRotationBinding(
   );
 }
 
-/** Queues a rotation of a Rotation binding now. */
-export async function forceRotation(orgSlug: string, appRegistrationId: string, bindingId: string) {
+/**
+ * Queues a rotation of a Rotation binding now. With writeNow, it writes the new
+ * client secret to Key Vault at once, without waiting for Entra.
+ */
+export async function forceRotation(
+  orgSlug: string,
+  appRegistrationId: string,
+  bindingId: string,
+  writeNow = false,
+) {
   return unwrap(
     "Forcing a rotation",
     await api.POST(
       "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate",
+      {
+        params: { path: { orgSlug, appRegistrationId, bindingId } },
+        body: writeNow ? { writeNow } : undefined,
+      },
+    ),
+  );
+}
+
+/**
+ * Asks the rotation of a Rotation binding that's waiting for Entra to write its
+ * client secret to Key Vault now. With none waiting, it throws a 409 ApiError,
+ * not_waiting.
+ */
+export async function writeRotationNow(
+  orgSlug: string,
+  appRegistrationId: string,
+  bindingId: string,
+) {
+  return unwrap(
+    "Writing to Key Vault now",
+    await api.POST(
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now",
       { params: { path: { orgSlug, appRegistrationId, bindingId } } },
     ),
   );

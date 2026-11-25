@@ -1441,6 +1441,11 @@ type AppRegistrationDetail struct {
 	// back to Entra. A Note nobody has written has version 0 and an empty
 	// body.
 	Note Note `json:"note"`
+
+	// RotationPropagationWaitSeconds How long a rotation waits, after it creates a client secret,
+	// before it writes the value to Key Vault, so that Entra accepts it
+	// everywhere by the time an application reads it. 0 if it doesn't.
+	RotationPropagationWaitSeconds int `json:"rotationPropagationWaitSeconds"`
 }
 
 // AppRegistrationPage defines model for AppRegistrationPage.
@@ -2245,6 +2250,12 @@ type ExtraRecipients = []string
 type ForceCleanupRequest struct {
 	// ConfirmAppRegistrationName The app registration's display name, typed to confirm.
 	ConfirmAppRegistrationName string `json:"confirmAppRegistrationName"`
+}
+
+// ForceRotationRequest defines model for ForceRotationRequest.
+type ForceRotationRequest struct {
+	// WriteNow Writes the new client secret to Key Vault at once, without the propagation wait. Left out, it's false.
+	WriteNow *bool `json:"writeNow,omitempty"`
 }
 
 // GrantPlatformOperatorRequest defines model for GrantPlatformOperatorRequest.
@@ -3358,6 +3369,9 @@ type RotationBinding struct {
 	// admins, do. Nothing else here tells anyone else that it's on one.
 	RegisteredVault *BindingRegisteredVault `json:"registeredVault"`
 
+	// Rotation The rotation of it that's in progress, scheduled or forced. Null if none is.
+	Rotation *RotationInProgress `json:"rotation"`
+
 	// RotationQueued Whether a rotation was asked for, on creation or forced, and hasn't succeeded yet.
 	RotationQueued bool `json:"rotationQueued"`
 
@@ -3404,6 +3418,24 @@ type RotationBindingCounts struct {
 
 	// Total Every Rotation binding.
 	Total int `json:"total"`
+}
+
+// RotationInProgress A rotation that's in progress. Lookout holds the new client secret's
+// value in the worker's memory alone, and waits before writing it to
+// Key Vault, so that Entra accepts it everywhere by the time an
+// application reads it.
+type RotationInProgress struct {
+	// CreatedAt When Lookout recorded the client secret it created in Entra. Null until it has.
+	CreatedAt *time.Time `json:"createdAt"`
+	StartedAt time.Time  `json:"startedAt"`
+
+	// WriteNow The request to write it without waiting, if someone made one.
+	WriteNow *WriteNowRequest `json:"writeNow"`
+
+	// WritesAt About when Lookout writes the value to Key Vault, while it waits
+	// for that. Null before it waits, once it's writing it, or if it
+	// doesn't wait.
+	WritesAt *time.Time `json:"writesAt"`
 }
 
 // RotationOverride One value a Rotation binding or an app registration default sets for itself.
@@ -4354,6 +4386,14 @@ type WriteModeStatus struct {
 	Mode *WriteMode `json:"mode"`
 }
 
+// WriteNowRequest defines model for WriteNowRequest.
+type WriteNowRequest struct {
+	At time.Time `json:"at"`
+
+	// By Who asked. Null if their Account is gone.
+	By *AccountName `json:"by"`
+}
+
 // AccountId defines model for AccountId.
 type AccountId = openapi_types.UUID
 
@@ -4883,6 +4923,9 @@ type SetRotationBindingNoteJSONRequestBody = SetNoteRequest
 // RepairRotationBindingJSONRequestBody defines body for RepairRotationBinding for application/json ContentType.
 type RepairRotationBindingJSONRequestBody = RepairRotationBindingRequest
 
+// ForceRotationJSONRequestBody defines body for ForceRotation for application/json ContentType.
+type ForceRotationJSONRequestBody = ForceRotationRequest
+
 // ClaimAppRegistrationJSONRequestBody defines body for ClaimAppRegistration for application/json ContentType.
 type ClaimAppRegistrationJSONRequestBody = ClaimAppRegistrationRequest
 
@@ -5095,6 +5138,9 @@ type ServerInterface interface {
 	// ForceRotation Force a rotation
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate)
 	ForceRotation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId)
+	// WriteRotationNow Write a waiting rotation's client secret now
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now)
+	WriteRotationNow(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId)
 	// ClaimAppRegistration Claim an app registration for a Team
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim)
 	ClaimAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
@@ -6616,6 +6662,50 @@ func (siw *ServerInterfaceWrapper) ForceRotation(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ForceRotation(w, r, orgSlug, appRegistrationId, bindingId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WriteRotationNow operation middleware
+func (siw *ServerInterfaceWrapper) WriteRotationNow(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "bindingId" -------------
+	var bindingId BindingId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bindingId", r.PathValue("bindingId"), &bindingId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bindingId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WriteRotationNow(w, r, orgSlug, appRegistrationId, bindingId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10721,6 +10811,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", wrapper.CreateRotationBinding)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", wrapper.UpdateRotationBinding)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate", wrapper.ForceRotation)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now", wrapper.WriteRotationNow)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup", wrapper.ForceCleanup)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair", wrapper.RepairRotationBinding)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note", wrapper.SetRotationBindingNote)
@@ -12393,6 +12484,7 @@ type ForceRotationRequestObject struct {
 	OrgSlug           OrgSlug           `json:"orgSlug"`
 	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
 	BindingId         BindingId         `json:"bindingId"`
+	Body              *ForceRotationJSONRequestBody
 }
 
 type ForceRotationResponseObject interface {
@@ -12472,6 +12564,100 @@ func (response ForceRotation404JSONResponse) VisitForceRotationResponse(w http.R
 type ForceRotation409JSONResponse struct{ ConflictJSONResponse }
 
 func (response ForceRotation409JSONResponse) VisitForceRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WriteRotationNowRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	BindingId         BindingId         `json:"bindingId"`
+}
+
+type WriteRotationNowResponseObject interface {
+	VisitWriteRotationNowResponse(w http.ResponseWriter) error
+}
+
+type WriteRotationNow202JSONResponse RotationBinding
+
+func (response WriteRotationNow202JSONResponse) VisitWriteRotationNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WriteRotationNow400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response WriteRotationNow400JSONResponse) VisitWriteRotationNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WriteRotationNow401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response WriteRotationNow401JSONResponse) VisitWriteRotationNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WriteRotationNow403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response WriteRotationNow403JSONResponse) VisitWriteRotationNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WriteRotationNow404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response WriteRotationNow404JSONResponse) VisitWriteRotationNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WriteRotationNow409JSONResponse struct{ ConflictJSONResponse }
+
+func (response WriteRotationNow409JSONResponse) VisitWriteRotationNowResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -22235,6 +22421,9 @@ type StrictServerInterface interface {
 	// ForceRotation Force a rotation
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate)
 	ForceRotation(ctx context.Context, request ForceRotationRequestObject) (ForceRotationResponseObject, error)
+	// WriteRotationNow Write a waiting rotation's client secret now
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now)
+	WriteRotationNow(ctx context.Context, request WriteRotationNowRequestObject) (WriteRotationNowResponseObject, error)
 	// ClaimAppRegistration Claim an app registration for a Team
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim)
 	ClaimAppRegistration(ctx context.Context, request ClaimAppRegistrationRequestObject) (ClaimAppRegistrationResponseObject, error)
@@ -23190,6 +23379,16 @@ func (sh *strictHandler) ForceRotation(w http.ResponseWriter, r *http.Request, o
 	request.AppRegistrationId = appRegistrationId
 	request.BindingId = bindingId
 
+	var body ForceRotationJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.ForceRotation(ctx, request.(ForceRotationRequestObject))
 	}
@@ -23203,6 +23402,34 @@ func (sh *strictHandler) ForceRotation(w http.ResponseWriter, r *http.Request, o
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ForceRotationResponseObject); ok {
 		if err := validResponse.VisitForceRotationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// WriteRotationNow operation middleware
+func (sh *strictHandler) WriteRotationNow(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId) {
+	var request WriteRotationNowRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+	request.BindingId = bindingId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.WriteRotationNow(ctx, request.(WriteRotationNowRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "WriteRotationNow")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(WriteRotationNowResponseObject); ok {
+		if err := validResponse.VisitWriteRotationNowResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

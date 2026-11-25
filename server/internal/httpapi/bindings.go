@@ -88,7 +88,8 @@ func (s *Server) ForceRotation(ctx context.Context, req api.ForceRotationRequest
 	if err != nil {
 		return nil, err
 	}
-	b, err := s.Bindings.RequestRotation(ctx, m, req.AppRegistrationId, req.BindingId)
+	now := req.Body != nil && req.Body.WriteNow != nil && *req.Body.WriteNow
+	b, err := s.Bindings.RequestRotation(ctx, m, req.AppRegistrationId, req.BindingId, now)
 	if err != nil {
 		return bindingFailure(err, appRegistrationNotFound)
 	}
@@ -97,6 +98,23 @@ func (s *Server) ForceRotation(ctx context.Context, req api.ForceRotationRequest
 		return nil, err
 	}
 	return api.ForceRotation202JSONResponse(out), nil
+}
+
+// WriteRotationNow implements POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now.
+func (s *Server) WriteRotationNow(ctx context.Context, req api.WriteRotationNowRequestObject) (api.WriteRotationNowResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.Bindings.WriteNow(ctx, m, req.AppRegistrationId, req.BindingId)
+	if err != nil {
+		return bindingFailure(err, appRegistrationNotFound)
+	}
+	out, err := s.bindingJSON(ctx, m, b)
+	if err != nil {
+		return nil, err
+	}
+	return api.WriteRotationNow202JSONResponse(out), nil
 }
 
 // ForceCleanup implements POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup.
@@ -309,8 +327,24 @@ func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note
 		c := managedJSON(*b.Current)
 		out.CurrentClientSecret = &c
 	}
+	out.Rotation = rotationJSON(b.Rotation)
 	for i, cs := range b.Superseded {
 		out.SupersededClientSecrets[i] = managedJSON(cs)
+	}
+	return out
+}
+
+// rotationJSON is a rotation in progress. It's nil if there isn't one.
+func rotationJSON(r *bindings.RotationInProgress) *api.RotationInProgress {
+	if r == nil {
+		return nil
+	}
+	out := &api.RotationInProgress{StartedAt: r.StartedAt, CreatedAt: r.CreatedAt, WritesAt: r.WritesAt}
+	if w := r.WriteNow; w != nil {
+		out.WriteNow = &api.WriteNowRequest{At: w.At}
+		if w.By != nil {
+			out.WriteNow.By = &api.AccountName{Id: w.By.ID, DisplayName: w.By.Name}
+		}
 	}
 	return out
 }
@@ -419,10 +453,11 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 		{bindings.ErrVaultSecretTaken, http.StatusConflict, "key_vault_secret_taken", "Another Rotation binding in this Organization already writes this Key Vault secret in this vault. Choose another Key Vault secret name, or another vault."},
 		{bindings.ErrVaultSecretExists, http.StatusConflict, "key_vault_secret_exists", "This Key Vault secret already exists, and Lookout didn't write it. Its rotations will overwrite it: if whatever reads it should get this app registration's client secret, confirm that it may be overwritten and save again. Otherwise choose another Key Vault secret name."},
 		{bindings.ErrCleanupCurrent, http.StatusConflict, "client_secret_current", "This is the Rotation binding's current client secret, the one in its Key Vault secret, so it can't be cleaned up. Force a rotation first: it becomes superseded, and can be cleaned up then."},
-		{bindings.ErrCleanupPending, http.StatusConflict, "client_secret_pending", "A rotation of this Rotation binding created this client secret and hasn't finished recording it, so it can't be cleaned up. Reload the app registration in a minute and try again."},
+		{bindings.ErrCleanupPending, http.StatusConflict, "client_secret_pending", "A rotation of this Rotation binding created this client secret and hasn't written it to Key Vault and recorded it yet, so it can't be cleaned up. Try again once the rotation is done."},
 		{bindings.ErrNotSuperseded, http.StatusNotFound, "client_secret_not_found", "This Rotation binding has no superseded client secret with this key ID. It may have been cleaned up already; reload the app registration."},
 		{bindings.ErrAppNameMismatch, http.StatusBadRequest, "app_registration_name_mismatch", "Type the app registration's name exactly as it's shown to confirm deleting the client secret."},
 		{bindings.ErrBindingPaused, http.StatusConflict, "binding_paused", "This Rotation binding is paused because its app registration was deleted in Entra. Restore the app registration in Entra within 30 days of its deletion; the binding resumes at the next sync."},
+		{bindings.ErrNotWaiting, http.StatusConflict, "not_waiting", "This rotation has already written the client secret, or isn't running."},
 		{bindings.ErrNotBroken, http.StatusConflict, "binding_not_broken", "This Rotation binding isn't broken: its current client secret is still in Entra, so there's nothing to repair. Reload the app registration."},
 		{bindings.ErrBindingBusy, http.StatusConflict, "rotation_in_progress", "Lookout is rotating this Rotation binding's client secret, or cleaning up its superseded ones, right now. Try again in a minute."},
 		{bindings.ErrBindingChanged, http.StatusConflict, "binding_changed", "Someone changed this Rotation binding's vault or Key Vault secret name while you were editing it. Reload it, check it, and save again."},
@@ -438,6 +473,7 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 func (e apiError) VisitCreateRotationBindingResponse(w http.ResponseWriter) error  { return e.visit(w) }
 func (e apiError) VisitUpdateRotationBindingResponse(w http.ResponseWriter) error  { return e.visit(w) }
 func (e apiError) VisitForceRotationResponse(w http.ResponseWriter) error          { return e.visit(w) }
+func (e apiError) VisitWriteRotationNowResponse(w http.ResponseWriter) error       { return e.visit(w) }
 func (e apiError) VisitSetRotationBindingNoteResponse(w http.ResponseWriter) error { return e.visit(w) }
 func (e apiError) VisitForceCleanupResponse(w http.ResponseWriter) error           { return e.visit(w) }
 func (e apiError) VisitRepairRotationBindingResponse(w http.ResponseWriter) error  { return e.visit(w) }

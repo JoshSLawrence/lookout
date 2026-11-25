@@ -57,6 +57,7 @@ func (c canaries) add(t *testing.T, name string) string {
 // arguments, a log line, a response and an error is found in each, in the
 // encoding it was stored in.
 func TestLeakSweepFindsPlantedCanaries(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	sw := newLeakSweep(h)
 	c := canaries{}
@@ -129,6 +130,7 @@ func TestLeakSweepFindsPlantedCanaries(t *testing.T) {
 // River's jobs, every log line at every level, every response and every
 // email for each value: it may exist only sealed.
 func TestConnectionClientSecretsNeverLeak(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	sw := newLeakSweep(h)
 	c := canaries{}
@@ -327,7 +329,7 @@ func startRiverWorker(t *testing.T, h *harness, sw *leakSweep, name string, regi
 	river.AddWorker(workers, &notify.Worker{Deliverer: h.deliverer})
 	client, err := river.NewClient(riverpgxv5.New(h.pool), &river.Config{
 		Logger:            logging.New(logs, slog.LevelDebug),
-		Queues:            map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}},
+		Queues:            map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 1}, bindings.QueueRotations: {MaxWorkers: 1}},
 		Workers:           workers,
 		RetryPolicy:       retryWhenAsked{},
 		FetchCooldown:     20 * time.Millisecond,
@@ -439,6 +441,7 @@ func failInserts(t *testing.T, h *harness, table string) (restore func()) {
 // works each rotation job, as the worker does, and records its errors
 // itself. Then it sweeps everything for every generated value.
 func TestRotationFailurePathsNeverLeakValues(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	sw := newLeakSweep(h)
@@ -579,6 +582,7 @@ func TestRotationFailurePathsNeverLeakValues(t *testing.T) {
 // each look, as the worker does, and records its errors itself. Then it
 // sweeps everything for every generated value.
 func TestSelfRotationFailurePathsNeverLeakValues(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	ctx := t.Context()
@@ -758,6 +762,7 @@ func TestKeyVaultSelfRotationFailurePathsNeverLeakValues(t *testing.T) {
 // field, and the wrong content type. The refusal neither returns the
 // secret nor logs it, nor stores it.
 func TestMalformedRequestsDontEchoSecrets(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true})
 	sw := newLeakSweep(h)
 	c := canaries{}
@@ -834,6 +839,7 @@ func TestMalformedRequestsDontEchoSecrets(t *testing.T) {
 // sign-in attempt token, OIDC state or nonce, or authorization code is in
 // the database, except as a hash, or in the logs.
 func TestSessionTokensNeverPersist(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	sw := newLeakSweep(h)
 	c := canaries{}

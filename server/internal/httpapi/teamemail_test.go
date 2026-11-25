@@ -74,6 +74,7 @@ func (h *harness) optOutEntries(team, account uuid.UUID) []string {
 // attention, and gets it again while a Team owner even if they turned it
 // off as a Team member. Leaving the Team clears the choices.
 func TestMyTeamEmail(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
@@ -185,6 +186,7 @@ func TestMyTeamEmail(t *testing.T) {
 // TestMyTeamEmailNeedsEveryGroup: a body that leaves out a group is
 // refused, naming what's missing, rather than turning it off.
 func TestMyTeamEmailNeedsEveryGroup(t *testing.T) {
+	parallel(t)
 	// The bodies don't match openapi.yaml, so the harness mustn't refuse
 	// them first.
 	h := newHarness(t, harnessOptions{invalidRequests: true})
@@ -192,15 +194,15 @@ func TestMyTeamEmailNeedsEveryGroup(t *testing.T) {
 	h.createOrg(avery, "Contoso", "contoso")
 	payments := h.createTeam(avery, "contoso", "Payments").Id
 	for body, missing := range map[string]string{
-		`{"digest": false}`:                    "routine, attention",
+		`{"digest": false}`:                    "attention, routine",
 		`{"digest": false, "attention": true}`: "routine",
-		`{}`:                                   "digest, routine, attention",
+		`{}`:                                   "attention, digest, routine",
 		// null would decode to false: the same silent Opt-out.
 		`{"digest": null, "routine": true, "attention": true}`: "digest",
 	} {
 		res := h.call(avery, http.MethodPut, teamEmailOf(payments)+"/me", json.RawMessage(body))
 		wantError(t, res, http.StatusBadRequest, "bad_request")
-		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "leaves out "+missing+": send each of digest, routine, attention, as true or false") {
+		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "leaves out "+missing+": send each of attention, digest, routine, as true or false") {
 			t.Errorf("%s: message %q doesn't name %s", body, msg, missing)
 		}
 	}
@@ -222,6 +224,7 @@ func TestMyTeamEmailNeedsEveryGroup(t *testing.T) {
 // get each group of its email; its Team owners and Organization admins
 // also see each member's choices, by name; anyone else sees nothing.
 func TestTeamEmailChoicesAreForManagers(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
@@ -280,6 +283,7 @@ func TestTeamEmailChoicesAreForManagers(t *testing.T) {
 // it, leave out Team members who turned it off, and the count, the toast's
 // count and the emails agree. Sending it to yourself ignores your choice.
 func TestTeamDigestRecipientsExcludeOptOuts(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	payments := o.payments.Id

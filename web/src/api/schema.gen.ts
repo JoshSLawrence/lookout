@@ -2182,7 +2182,8 @@ export interface paths {
          *     and stay valid until they expire. Its Notes stay. Team owners of
          *     the claiming Team, and Organization admins, can. While one of its
          *     Rotation bindings is rotating, it answers 409
-         *     `rotation_in_progress`: try again in a minute.
+         *     `rotation_in_progress`: try again once it's done, which can take
+         *     several minutes.
          */
         post: operations["releaseAppRegistration"];
         delete?: never;
@@ -2282,8 +2283,11 @@ export interface paths {
          *     `key_vault_firewall`, `key_vault_forbidden` (the connection lacks
          *     the permissions it needs on the vault), `key_vault_wrong_tenant`
          *     (the vault isn't in that connection's Entra tenant),
-         *     `key_vault_connection`, `key_vault_deleted_secret` or
-         *     `key_vault_failed`.
+         *     `key_vault_connection` or `key_vault_failed`. It can't see a Key
+         *     Vault secret that was deleted and not purged, which the vault lists
+         *     as if it didn't exist: the binding is saved, and its first rotation
+         *     fails, with a `lastError` that says to recover or purge it, or to
+         *     choose another Key Vault secret name.
          *
          *     By default creating it queues a rotation at once (ADR-0006): the
          *     selected client secret becomes superseded when the new one is in the
@@ -2383,8 +2387,43 @@ export interface paths {
          *     broken. While the binding is `paused` it answers 409
          *     `deleted_in_entra`, or `binding_paused` if the app registration is
          *     back in Entra and the next sync hasn't resumed it yet.
+         *
+         *     With `writeNow`, the rotation writes the new client secret to Key
+         *     Vault at once, without the propagation wait, as `write-now` asks. If
+         *     a rotation is in progress already, that applies to it, and the one
+         *     queued here waits as usual.
          */
         post: operations["forceRotation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write a waiting rotation's client secret now
+         * @description Asks the rotation of the Rotation binding that's waiting to write its
+         *     new client secret to Key Vault (`rotation.writesAt`) to write it now,
+         *     and answers with the binding. Lookout writes it within seconds. Entra
+         *     may refuse it for some sign-ins for a few minutes. Team owners of the
+         *     claiming Team, and Organization admins, can. Asking again before it's
+         *     written changes nothing. If no rotation is waiting, because it hasn't
+         *     created the client secret yet, has written it already or isn't
+         *     running, it answers 409 `not_waiting`. While the binding is `paused`
+         *     it answers 409 `deleted_in_entra`, or `binding_paused` if the app
+         *     registration is back in Entra and the next sync hasn't resumed it
+         *     yet.
+         */
+        post: operations["writeRotationNow"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4857,6 +4896,12 @@ export interface components {
              */
             canManageBindings: boolean;
             /**
+             * @description How long a rotation waits, after it creates a client secret,
+             *     before it writes the value to Key Vault, so that Entra accepts it
+             *     everywhere by the time an application reads it. 0 if it doesn't.
+             */
+            rotationPropagationWaitSeconds: number;
+            /**
              * @description Whether the signed-in Account may read its Activity: a Team
              *     member of the Team that claims it now, or an Organization admin.
              */
@@ -5106,6 +5151,8 @@ export interface components {
             lastRotatedAt: string | null;
             /** @description Whether a rotation was asked for, on creation or forced, and hasn't succeeded yet. */
             rotationQueued: boolean;
+            /** @description The rotation of it that's in progress, scheduled or forced. Null if none is. */
+            rotation: components["schemas"]["RotationInProgress"] | null;
             /** @description Its current client secret, the one most recently written to its Key Vault secret. */
             currentClientSecret: components["schemas"]["ManagedClientSecret"] | null;
             /** @description Newest first. */
@@ -5125,6 +5172,40 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        /**
+         * @description A rotation that's in progress. Lookout holds the new client secret's
+         *     value in the worker's memory alone, and waits before writing it to
+         *     Key Vault, so that Entra accepts it everywhere by the time an
+         *     application reads it.
+         */
+        RotationInProgress: {
+            /** Format: date-time */
+            startedAt: string;
+            /**
+             * Format: date-time
+             * @description When Lookout recorded the client secret it created in Entra. Null until it has.
+             */
+            createdAt: string | null;
+            /**
+             * Format: date-time
+             * @description About when Lookout writes the value to Key Vault, while it waits
+             *     for that. Null before it waits, once it's writing it, or if it
+             *     doesn't wait.
+             */
+            writesAt: string | null;
+            /** @description The request to write it without waiting, if someone made one. */
+            writeNow: components["schemas"]["WriteNowRequest"] | null;
+        };
+        WriteNowRequest: {
+            /** Format: date-time */
+            at: string;
+            /** @description Who asked. Null if their Account is gone. */
+            by: components["schemas"]["AccountName"] | null;
+        };
+        ForceRotationRequest: {
+            /** @description Writes the new client secret to Key Vault at once, without the propagation wait. Left out, it's false. */
+            writeNow?: boolean;
         };
         /** @description Exactly one of `registeredVaultId` and `vaultUri` names the vault. */
         CreateRotationBindingRequest: {
@@ -5595,8 +5676,11 @@ export interface components {
          *     `key_vault_wrong_tenant` (the vault isn't in the connection's Entra
          *     tenant), `key_vault_connection` (the connection itself fails, or
          *     Lookout can't decrypt its client secret, so it called no vault),
-         *     `key_vault_deleted_secret` or `key_vault_failed`. The message says
-         *     what to do.
+         *     or `key_vault_failed`. The message says what to do.
+         *     `key_vault_deleted_secret` means a Key Vault secret of that name was
+         *     deleted and not purged, but Key Vault says so only of a write, so
+         *     expect it in no check: a binding's first rotation reports it, in its
+         *     `lastError`.
          */
         KeyVaultFailed: {
             headers: {
@@ -8834,9 +8918,45 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ForceRotationRequest"];
+            };
+        };
         responses: {
             /** @description The rotation is queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotationBinding"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    writeRotationNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+                /** @description Lookout's ID for the Rotation binding. */
+                bindingId: components["parameters"]["BindingId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rotation writes it within seconds. */
             202: {
                 headers: {
                     [name: string]: unknown;

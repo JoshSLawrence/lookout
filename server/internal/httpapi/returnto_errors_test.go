@@ -26,6 +26,7 @@ func wantSignInErrorReturningTo(t *testing.T, h *harness, res *response, reason 
 // A failed sign-in's error page keeps the page to return to, checked the
 // same way, so the person's next try still lands there.
 func TestFailedSignInKeepsReturnTo(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	const page = "/o/contoso/teams?tab=1"
 
@@ -71,6 +72,7 @@ func TestFailedSignInKeepsReturnTo(t *testing.T) {
 
 // Failing to start sign-in keeps the page too, and drops an unsafe one.
 func TestFailedSignInStartKeepsReturnTo(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{identity: func(config.Config) auth.IdentityProvider { return unavailableIDP{} }})
 	wantSignInErrorReturningTo(t, h, h.get(h.client, loginReturningTo("/account")), signin.ReasonUnavailable, "/account")
 	wantSignInError(t, h, h.get(h.client, loginReturningTo("//evil.example")), signin.ReasonUnavailable)

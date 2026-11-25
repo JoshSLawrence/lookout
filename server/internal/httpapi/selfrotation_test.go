@@ -146,6 +146,7 @@ func (h *harness) shiftClock(days int) {
 // superseded until it expires and then removes it, and tells Organization
 // admins.
 func TestEntraConnectionSelfRotation(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	contoso := o.contoso
@@ -256,6 +257,7 @@ func TestEntraConnectionSelfRotation(t *testing.T) {
 // Lookout keeps the old one, removes the new one from Entra, and tries
 // again later; after repeated failures Organization admins hear once.
 func TestSelfRotationFailedTokenCheckKeepsOldCredential(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	contoso := o.contoso
@@ -322,6 +324,7 @@ func TestSelfRotationFailedTokenCheckKeepsOldCredential(t *testing.T) {
 // how to fix it. Meanwhile it sends Expiry warnings at the Organization
 // default offsets.
 func TestSelfRotationOwnedOnlyNeedsSelfOwnership(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -369,6 +372,7 @@ func TestSelfRotationOwnedOnlyNeedsSelfOwnership(t *testing.T) {
 // client secret through the Entra connection of the same Entra tenant, and
 // falling back to Expiry warnings when there's none.
 func TestMailConnectionSelfRotation(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	contoso := o.contoso
@@ -441,6 +445,7 @@ func TestMailConnectionSelfRotation(t *testing.T) {
 // Organization admins can, it's audited, and while it's off Lookout warns
 // instead of rotating.
 func TestSelfRotationToggle(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	contoso := o.contoso
@@ -491,6 +496,7 @@ func TestSelfRotationToggle(t *testing.T) {
 // rotate it now doesn't change that, and neither does the other
 // connection's self-rotation.
 func TestSelfRotationManagesConnections(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	contoso := o.contoso
@@ -579,6 +585,7 @@ func TestSelfRotationManagesConnections(t *testing.T) {
 // can't match to a password credential: it shows "expiry unknown", tells
 // Organization admins once, and doesn't rotate.
 func TestSelfRotationExpiryUnknown(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -610,6 +617,7 @@ func TestSelfRotationExpiryUnknown(t *testing.T) {
 // creating the client secret but losing its answer: Lookout finds it by
 // name and expiry and removes it, since its value is lost.
 func TestSelfRotationRemovesSilentlyCreatedClientSecrets(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	contoso := o.contoso
@@ -662,6 +670,7 @@ func (t *selfRotationTenant) AddPassword(ctx context.Context, objectID uuid.UUID
 // HTTP response and email, and checks that no generated client secret
 // value appears in any of them: the database holds them only sealed.
 func TestSelfRotationValuesNeverLeak(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	contoso := o.contoso

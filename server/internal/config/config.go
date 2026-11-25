@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -64,7 +65,10 @@ const (
 	EnvAllowFakeOnPublicHost = "LOOKOUT_ALLOW_FAKE_ON_PUBLIC_HOST"
 	// EnvKeyVaultSuffixes lists DNS suffixes, besides vault.azure.net,
 	// that Rotation bindings' vault URIs may use, for sovereign clouds.
-	EnvKeyVaultSuffixes  = "LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES"
+	EnvKeyVaultSuffixes = "LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES"
+	// EnvPropagationWait is how long a rotation waits, after it creates a
+	// client secret in Entra, before it writes the value to Key Vault.
+	EnvPropagationWait   = "LOOKOUT_ROTATION_PROPAGATION_WAIT"
 	EnvTrustedProxies    = "LOOKOUT_TRUSTED_PROXIES"
 	EnvProjectLinks      = "LOOKOUT_PROJECT_LINKS"
 	defaultFakeSMTPAddr  = "localhost:1025"
@@ -78,6 +82,15 @@ const (
 	exampleMigrateURL    = "postgres://lookout_owner:<password>@localhost:5432/lookout?sslmode=disable"
 	examplePublicBaseURL = "https://lookout.contoso.example"
 	exampleOperator      = "<tenant ID>:<object ID>"
+	// defaultPropagationWait is longer than Entra has been seen to refuse a
+	// new client secret at some of its sign-in nodes, by a fifth.
+	defaultPropagationWait = 10 * time.Minute
+	// defaultFakeWait is fake mode's, where no Entra needs the time: long
+	// enough to see a rotation wait, and to end the wait by hand.
+	defaultFakeWait = 30 * time.Second
+	// maxPropagationWait bounds how long the worker may hold a value in
+	// memory, and a rotation its binding's lease.
+	maxPropagationWait   = 30 * time.Minute
 	listenAddrHintFormat = "set %s to a host:port such as %q, or unset it to use the default"
 )
 
@@ -123,6 +136,11 @@ type Config struct {
 	// project: its documentation, source code and issue tracker. True by
 	// default.
 	ProjectLinks bool
+	// PropagationWait is how long a rotation waits, after it creates a client
+	// secret in Entra, before it writes the value to Key Vault, so that Entra
+	// accepts it everywhere by the time an application reads it: at most 30
+	// minutes, and 0 not to wait.
+	PropagationWait time.Duration
 	// PublicBaseURL is the origin people open Lookout on, such as
 	// https://lookout.contoso.example, with no trailing slash. LoadAPI
 	// requires it in real mode. LoadWorker reads it if it's set, so the
@@ -263,6 +281,12 @@ func load(getenv func(string) string, n needs) (Config, error) {
 		errs = append(errs, err)
 	}
 	cfg.KeyVaultSuffixes = suffixes
+
+	wait, err := parsePropagationWait(get(EnvPropagationWait, ""), cfg.Azure)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	cfg.PropagationWait = wait
 
 	if n.masterKey {
 		key, err := loadMasterKey(cfg.Azure, getenv)
@@ -520,6 +544,23 @@ func parseProjectLinks(raw string) (bool, error) {
 	}
 	return false, fmt.Errorf("%s must be true or false, got %q: set it to false to hide the links to the Lookout project, or unset it",
 		EnvProjectLinks, raw)
+}
+
+// parsePropagationWait reads LOOKOUT_ROTATION_PROPAGATION_WAIT, a duration
+// such as 10m or 90s. Fake mode's default is shorter.
+func parsePropagationWait(raw string, mode AzureMode) (time.Duration, error) {
+	if raw == "" {
+		if mode == AzureFake {
+			return defaultFakeWait, nil
+		}
+		return defaultPropagationWait, nil
+	}
+	wait, err := time.ParseDuration(raw)
+	if err != nil || wait < 0 || wait > maxPropagationWait {
+		return 0, fmt.Errorf("%s is %q: set it to a duration from 0, which turns the wait off, to 30m, such as 10m or 90s, or unset it to use the default",
+			EnvPropagationWait, raw)
+	}
+	return wait, nil
 }
 
 // keyVaultSuffix is a DNS suffix such as vault.azure.cn: two or more DNS

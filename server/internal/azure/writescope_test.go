@@ -86,7 +86,7 @@ func TestKeyVaultClientNeverDeletes(t *testing.T) {
 			_, _ = w.Write([]byte(`{"value":[]}`))
 		},
 		"not found": kvError(404, "SecretNotFound", ""),
-		"deleted":   kvError(409, "ObjectIsDeletedButRecoverable", ""),
+		"deleted":   kvDeletedSecret,
 		"forbidden": kvError(403, "Forbidden", "ForbiddenByRbac"),
 		"firewall":  kvError(403, "Forbidden", "ForbiddenByFirewall"),
 		"token":     kvError(401, "Unauthorized", "AKV10022"),
