@@ -306,10 +306,21 @@ describe("My Subscriptions", () => {
   it("keeps the focus on New Subscription after the first, as it moves above the list", async () => {
     useOrg();
     let created: Subscription[] = [];
+    // The list loads again slowly, so that were the form to close first, the
+    // empty list would show again, take the focus, and go with it.
+    let load: () => void = () => undefined;
+    const loaded = new Promise<void>((resolve) => {
+      load = resolve;
+    });
+    let reloading = false;
     server.use(
-      http.get("*/api/v1/orgs/:orgSlug/subscriptions", () =>
-        HttpResponse.json({ subscriptions: created }),
-      ),
+      http.get("*/api/v1/orgs/:orgSlug/subscriptions", async () => {
+        if (created.length > 0) {
+          reloading = true;
+          await loaded;
+        }
+        return HttpResponse.json({ subscriptions: created });
+      }),
       handlers.createMySubscription(subscription(), () => {
         created = [subscription()];
       }),
@@ -322,6 +333,11 @@ describe("My Subscriptions", () => {
     expect(form).toContainElement(document.activeElement as HTMLElement);
 
     await userEvent.click(within(form).getByRole("button", { name: "Subscribe" }));
+    await waitFor(() => {
+      expect(reloading).toBe(true);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    load();
     expect(await screen.findByRole("listitem", { name: "Subscription 1" })).toBeInTheDocument();
     expect(await screen.findByText("Subscribed.")).toBeInTheDocument();
     expect(form).not.toBeInTheDocument();
