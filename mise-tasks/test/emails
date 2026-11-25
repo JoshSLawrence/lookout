@@ -2,6 +2,8 @@
 #MISE description="Screenshot and check every email sample in the pinned Playwright container (web/e2e/emails.spec.ts)"
 #MISE depends=["deps:web"]
 #USAGE flag "--update-snapshots" help="Rewrite the baselines that changed, in web/e2e/__screenshots__/emails.spec.ts"
+#USAGE flag "--workers <workers>" help="How many samples are checked at once. Default: half of the cores, or 2 in CI"
+#USAGE flag "--results <dir>" help="Write which samples there are, and which were checked, to this directory for web/scripts/e2e-shards.ts to check"
 set -euo pipefail
 
 # Renders the email samples with the real templates (mise run
@@ -19,18 +21,23 @@ install_traps
 cd "$(project_root)"
 require_cmd go "Run 'mise install' first."
 
+pull_screenshot_browser
+
 samples="" # pre-declare: shellcheck cannot see assignments made by name
 make_tmpdir samples
 run mise run email:samples "$samples"
 
 log_step "Playwright: the emails project"
 cd web
-start_screenshot_browser
 export LOOKOUT_EMAIL_SAMPLES="$samples"
+playwright_args=(--project emails)
+if [[ -n "${usage_results:-}" ]]; then playwright_results "$usage_results" --project emails; fi
+[[ -z "${usage_workers:-}" ]] || playwright_args+=(--workers "$usage_workers")
+start_screenshot_browser
 if [[ "${usage_update_snapshots:-false}" == "true" ]]; then
-  run pnpm exec playwright test --project emails --update-snapshots=changed
+  run pnpm exec playwright test "${playwright_args[@]}" --update-snapshots=changed
   log_ok "Email baselines updated in web/e2e/__screenshots__/emails.spec.ts. Review the changed images before committing them."
 else
-  run pnpm exec playwright test --project emails
+  run pnpm exec playwright test "${playwright_args[@]}"
   log_ok "Every email sample matches its screenshots and passes axe."
 fi
