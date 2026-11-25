@@ -89,6 +89,9 @@ export function MemberSearch({
       }
       return;
     }
+    // Enter only ever picks: submitting the form around it, with a name half
+    // typed, would act on whoever was picked before.
+    if (e.key === "Enter") e.preventDefault();
     if (options.length === 0) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -98,8 +101,6 @@ export function MemberSearch({
       const next = options[Math.min(Math.max(from + step, 0), options.length - 1)];
       setActiveId(next?.id);
     } else if (e.key === "Enter" && expanded && activeOption) {
-      // Enter picks the highlighted member, rather than submitting the form.
-      e.preventDefault();
       pick(activeOption);
     }
   };
