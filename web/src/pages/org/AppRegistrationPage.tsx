@@ -211,7 +211,7 @@ export function AppRegistrationPage() {
 
         <aside
           aria-label={`About ${app.displayName}`}
-          className="grid min-w-0 items-start gap-4 max-[1024px]:order-first min-[640px]:max-[1024px]:grid-cols-2 min-[1024px]:sticky min-[1024px]:top-16"
+          className="grid min-w-0 items-start gap-4 min-[640px]:max-[1024px]:grid-cols-2 min-[1024px]:sticky min-[1024px]:top-16"
         >
           <DetailsCard orgSlug={orgSlug} app={app} tenant={tenant} />
           <NoteCard

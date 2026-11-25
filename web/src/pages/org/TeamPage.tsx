@@ -359,7 +359,7 @@ export function TeamPage() {
 
         <aside
           aria-label={`About ${t.name}`}
-          className="flex flex-col gap-4 max-[1023px]:order-first min-[1024px]:sticky min-[1024px]:top-16"
+          className="flex flex-col gap-4 min-[1024px]:sticky min-[1024px]:top-16"
         >
           <AtAGlance orgSlug={orgSlug} team={t} />
           <TeamDigestCard
