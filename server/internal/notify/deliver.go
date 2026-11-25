@@ -420,6 +420,9 @@ const InterruptedAfter = 15 * time.Minute
 type credentials struct {
 	conn mail.Connection
 	err  error
+	// timeout bounds each send through conn, for a person who waits on it.
+	// If it's zero, only the mailer's own timeouts do.
+	timeout time.Duration
 }
 
 // Deliver sends an event's emails that haven't been sent. Each recipient
@@ -577,7 +580,7 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 		} else if err != nil {
 			return false, fmt.Errorf("claim a delivery of notification event %s: %w", ev.ID, err)
 		}
-		subject, err := d.send(ctx, creds.conn, connErr, ev, org, dl, knowVault[dl.RecipientKey])
+		subject, err := d.send(ctx, creds.conn, connErr, creds.timeout, ev, org, dl, knowVault[dl.RecipientKey])
 		if err == nil {
 			if err := d.q.MarkDeliverySent(record, dbq.MarkDeliverySentParams{ID: dl.ID, Subject: subject}); err != nil {
 				return false, fmt.Errorf("record a sent notification email: %w", err)
@@ -606,8 +609,8 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 // the delivery's ID, and its footer's reason from the delivery's. A Team
 // member's Needs attention email says whether they're a Team owner of the
 // Team, as they are now. knowsVault is whether they may be told why a
-// rotation failed, as of now too.
-func (d *Deliverer) send(ctx context.Context, conn mail.Connection, connErr error, ev dbq.NotificationEvent, org dbq.GetOrganizationFooterRow, dl dbq.NotificationDelivery, knowsVault bool) (string, error) {
+// rotation failed, as of now too. A positive timeout bounds the send itself.
+func (d *Deliverer) send(ctx context.Context, conn mail.Connection, connErr error, timeout time.Duration, ev dbq.NotificationEvent, org dbq.GetOrganizationFooterRow, dl dbq.NotificationDelivery, knowsVault bool) (string, error) {
 	reason := deliveryReason(dl)
 	sc := sendContext{BaseURL: d.PublicBaseURL, OrgSlug: org.Slug, WithholdError: !knowsVault}
 	if org.NotificationContact != nil {
@@ -633,7 +636,16 @@ func (d *Deliverer) send(ctx context.Context, conn mail.Connection, connErr erro
 		return msg.Subject, connErr
 	}
 	msg.ID = "lookout-delivery-" + dl.ID.String()
-	return msg.Subject, d.mailer.Send(ctx, conn, msg)
+	if timeout <= 0 {
+		return msg.Subject, d.mailer.Send(ctx, conn, msg)
+	}
+	sendCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	err = d.mailer.Send(sendCtx, conn, msg)
+	if err != nil && errors.Is(sendCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
+		err = fmt.Errorf("no answer within %s: check that Lookout can reach login.microsoftonline.com and graph.microsoft.com, then try again: %w", timeout, err)
+	}
+	return msg.Subject, err
 }
 
 // deliveryReason is the reason recorded with a delivery.
