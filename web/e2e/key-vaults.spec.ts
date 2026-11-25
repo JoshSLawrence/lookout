@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { axeInBothThemes } from "./axe";
 import {
   allowUnregisteredVaults,
-  axeInBothThemes,
   createOrganization,
   createTeam,
   csrf,

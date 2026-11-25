@@ -2,12 +2,12 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { seriousAxeViolations } from "./axe";
 import {
   actAsNewClient,
   createOrganization,
   createTeam,
   registerFakeContoso,
-  seriousAxeViolations,
   signIn,
   unique,
 } from "./helpers";
