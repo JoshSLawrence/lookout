@@ -106,6 +106,10 @@ securityContext:
 - name: LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES
   value: {{ . | quote }}
 {{- end }}
+{{- with .Values.config.rotationPropagationWait }}
+- name: LOOKOUT_ROTATION_PROPAGATION_WAIT
+  value: {{ . | quote }}
+{{- end }}
 {{- end -}}
 
 {{/* Environment variables api and worker share. */}}

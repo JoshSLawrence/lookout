@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -141,12 +142,15 @@ func (s *Server) GetAppRegistrationSummary(ctx context.Context, req api.GetAppRe
 		}
 		out.Connections = &api.ConnectionCounts{
 			Total: conns.Total, WithProblems: conns.WithProblems, MailHasProblems: conns.MailHasProblems,
-			KeyVaultWithProblems: conns.KeyVaultWithProblems,
+			KeyVaultWithProblems: conns.KeyVaultWithProblems, VaultsWithProblems: conns.VaultsWithProblems,
 		}
 		if f := conns.First; f != nil {
 			out.Connections.First = &api.ConnectionAttention{
 				Connection: api.ConnectionAttentionConnection(f.Connection), Name: f.Name, TenantId: f.TenantID, KeyVaultConnectionId: f.KeyVaultConnectionID,
-				Problem: api.ConnectionAttentionProblem(f.Problem), At: f.At,
+				RegisteredVaultId: f.RegisteredVaultID, Problem: api.ConnectionAttentionProblem(f.Problem), CheckProblem: f.CheckProblem, At: f.At,
+			}
+			if f.Vaults > 0 {
+				out.Connections.First.VaultCount = &f.Vaults
 			}
 		}
 	}
@@ -275,15 +279,16 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 		return api.AppRegistrationDetail{}, err
 	}
 	out := api.AppRegistrationDetail{
-		AppRegistration:        appRegistrationJSON(a),
-		Note:                   noteJSON(notes.Note{}),
-		ClientSecretNotes:      []api.ClientSecretNote{},
-		CanEditNotes:           canEdit,
-		ClaimRequests:          make([]api.ClaimRequest, len(requests)),
-		Bindings:               make([]api.RotationBinding, len(rotation.Bindings)),
-		AppRegistrationDefault: appDefaultJSON(rotation.Default),
-		CanManageBindings:      rotation.CanManage,
-		CanSeeActivity:         canSeeActivity,
+		AppRegistration:                appRegistrationJSON(a),
+		Note:                           noteJSON(notes.Note{}),
+		ClientSecretNotes:              []api.ClientSecretNote{},
+		CanEditNotes:                   canEdit,
+		ClaimRequests:                  make([]api.ClaimRequest, len(requests)),
+		Bindings:                       make([]api.RotationBinding, len(rotation.Bindings)),
+		AppRegistrationDefault:         appDefaultJSON(rotation.Default),
+		CanManageBindings:              rotation.CanManage,
+		CanSeeActivity:                 canSeeActivity,
+		RotationPropagationWaitSeconds: int(s.Bindings.PropagationWait / time.Second),
 	}
 	if err := s.withSelfRotation(ctx, m, &out.AppRegistration); err != nil {
 		return api.AppRegistrationDetail{}, err

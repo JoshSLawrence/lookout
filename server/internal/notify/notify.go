@@ -43,6 +43,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
@@ -332,11 +333,15 @@ type Service struct {
 	q         *dbq.Queries
 	deliverer *Deliverer
 	conns     Connections
+	// TestEmailTimeout bounds sending a test email, including getting a
+	// token for it, which an Organization admin waits on: by default
+	// azure.RequestTimeout. Tests shorten it.
+	TestEmailTimeout time.Duration
 }
 
 // NewService returns a Service.
 func NewService(pool *pgxpool.Pool, deliverer *Deliverer, conns Connections) *Service {
-	return &Service{pool: pool, q: dbq.New(pool), deliverer: deliverer, conns: conns}
+	return &Service{pool: pool, q: dbq.New(pool), deliverer: deliverer, conns: conns, TestEmailTimeout: azure.RequestTimeout}
 }
 
 // MaxRecentDeliveries is how many deliveries the delivery log shows.
@@ -385,7 +390,10 @@ func (s *Service) SendTestEmail(ctx context.Context, m tenancy.Membership, sentB
 		// can't be decrypted is recorded as a failed delivery instead.
 		return dbq.GetEventDeliveryRow{}, err
 	}
-	creds := &credentials{conn: conn, err: err}
+	// It tests the client secret the Mail connection has now, not the previous
+	// one that other emails may go out with for a while.
+	conn.CurrentSecretOnly = true
+	creds := &credentials{conn: conn, err: err, timeout: s.TestEmailTimeout}
 
 	var ev dbq.NotificationEvent
 	err = s.inTx(ctx, func(q *dbq.Queries) error {

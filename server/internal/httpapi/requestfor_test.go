@@ -506,6 +506,15 @@ func (o *matrixOrg) freshBinding() (api.AppRegistration, api.RotationBinding) {
 	return app, decode[api.RotationBinding](h.t, res)
 }
 
+// freshWaitingBinding is a fresh binding with a rotation that's waiting to
+// write to Key Vault, as the worker's would be.
+func (o *matrixOrg) freshWaitingBinding() (api.AppRegistration, api.RotationBinding) {
+	app, b := o.freshBinding()
+	o.s.h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now(), rotation_attempt_name = 'waiting',
+		rotation_attempt_end = now() + interval '180 days', rotation_created_at = now(), rotation_writes_at = now() + interval '10 minutes' WHERE id = $1`, b.Id)
+	return app, b
+}
+
 // freshRotatedBinding is a fresh binding, rotated once, so it has a
 // superseded client secret to clean up.
 func (o *matrixOrg) freshRotatedBinding() (api.AppRegistration, api.RotationBinding) {
@@ -1020,6 +1029,10 @@ var requestBuilders = map[string]requestBuilder{
 	},
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate": func(tg target) opRequest {
 		return tg.at(http.MethodPost, bindingPathOf(tg.o.app, tg.o.binding)+"/rotate", nil)
+	},
+	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now": func(tg target) opRequest {
+		app, b := tg.o.freshWaitingBinding()
+		return tg.at(http.MethodPost, bindingPathOf(app, b)+"/write-now", nil)
 	},
 	"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup": func(tg target) opRequest {
 		app, b := tg.o.freshRotatedBinding()

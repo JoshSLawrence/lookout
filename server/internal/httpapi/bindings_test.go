@@ -391,7 +391,9 @@ func TestBindingHonoursLockedDefaults(t *testing.T) {
 }
 
 // TestBindingPrecheckFailures covers each way the Key Vault pre-check
-// fails, with the fake Key Vault, and its message.
+// fails, with the fake Key Vault, and its message. A real vault says only of a
+// write that the Key Vault secret is deleted
+// (TestRotationIntoADeletedKeyVaultSecret).
 func TestBindingPrecheckFailures(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
@@ -402,11 +404,12 @@ func TestBindingPrecheckFailures(t *testing.T) {
 		code    string
 		says    []string
 	}{
-		{azure.KeyVaultUnreachable, "key_vault_unreachable", []string{"can't reach this vault", "private endpoint/DNS line-of-sight"}},
+		{azure.KeyVaultUnreachable, "key_vault_unreachable", []string{"can't reach this vault", "DNS and private endpoint line-of-sight", "a deleted vault's name no longer resolves"}},
 		{azure.KeyVaultFirewall, "key_vault_firewall", []string{"vault firewall/public access blocks Lookout"}},
 		{azure.KeyVaultForbidden, "key_vault_forbidden", []string{"Key Vault Secrets Officer on this vault", "Get, List and Set secret permissions"}},
 		{azure.KeyVaultConnection, "key_vault_connection", []string{"Entra connection"}},
 		{azure.KeyVaultWrongTenant, "key_vault_wrong_tenant", []string{"not in the app registration's Entra tenant"}},
+		{azure.KeyVaultDeletedSecret, "key_vault_deleted_secret", []string{"waiting in the vault's soft-delete", "recover it or purge it", "choose another Key Vault secret name"}},
 	} {
 		t.Run(string(tc.problem), func(t *testing.T) {
 			h.keyVault.FailVault(vault.Name, tc.problem)
@@ -493,6 +496,49 @@ func TestRotationRollsBackOnKeyVaultFailure(t *testing.T) {
 	got := o.detail(o.hr.Id).Bindings[0]
 	if got.State != api.Active || got.ConsecutiveFailures != 0 || got.LastError != nil || len(got.SupersededClientSecrets) != 1 {
 		t.Errorf("after fixing: %+v", got)
+	}
+}
+
+// TestRotationIntoADeletedKeyVaultSecret covers issue #229: the Key Vault
+// secret was deleted and not purged. The pre-check can't tell, since a vault
+// lists no versions of it and no error, so the rotation that creating the
+// binding queues finds out. It says to recover or purge the Key Vault
+// secret, and leaves no new client secret in Entra.
+func TestRotationIntoADeletedKeyVaultSecret(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	vault := vaultURI(t, testVault)
+	const name = "deleted-client-secret"
+	h.keyVault.SeedSecret(vault, name, nil)
+	h.keyVault.SoftDeleteSecret(vault, name)
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{KeyVaultSecretName: name})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+
+	err := h.rotateAll()[b.Id]
+	if _, ok := errors.AsType[*bindings.RotationError](err); !ok || azure.KeyVaultProblemOf(err) != azure.KeyVaultDeletedSecret {
+		t.Fatalf("rotation = %v, want %s", err, azure.KeyVaultDeletedSecret)
+	}
+	got := o.binding(o.hr.Id, b.Id)
+	if got.LastError == nil {
+		t.Fatalf("no last error: %+v", got)
+	}
+	for _, s := range []string{"waiting in the vault's soft-delete", "recover it or purge it", "choose another Key Vault secret name", "removed the client secret it had just created"} {
+		if !strings.Contains(*got.LastError, s) {
+			t.Errorf("last error %q doesn't say %q", *got.LastError, s)
+		}
+	}
+	if added, removed := h.graph.PasswordsAdded(o.contoso), h.graph.PasswordsRemoved(o.contoso); added != 1 || removed != 1 {
+		t.Errorf("added %d client secrets and removed %d, want 1 and 1", added, removed)
+	}
+
+	// Purged, the retry succeeds.
+	h.keyVault.PurgeSecret(vault, name)
+	o.forceRotation(o.hr.Id, b.Id)
+	o.mustRotate()
+	if got := o.binding(o.hr.Id, b.Id); got.State != api.Active || got.LastError != nil || len(h.keyVault.Versions(vault, name)) != 1 {
+		t.Errorf("after the purge: %+v", got)
 	}
 }
 
@@ -630,7 +676,7 @@ func TestClientSecretValuesNeverLeak(t *testing.T) {
 	river.AddWorker(workers, &notify.Worker{Deliverer: h.deliverer})
 	worker, err := river.NewClient(riverpgxv5.New(h.pool), &river.Config{
 		Logger:            logging.New(riverLogs, slog.LevelDebug),
-		Queues:            map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 2}},
+		Queues:            map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 2}, bindings.QueueRotations: {MaxWorkers: 2}},
 		Workers:           workers,
 		FetchCooldown:     20 * time.Millisecond,
 		FetchPollInterval: 50 * time.Millisecond,
@@ -1373,7 +1419,9 @@ func TestBindingRoutesNeedTheClaimingTeam(t *testing.T) {
 		}},
 		"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}": {http.MethodPut, bindingPath(o.hr.Id, b.Id),
 			api.UpdateRotationBindingRequest{VaultUri: new("https://attacker.vault.azure.net/"), KeyVaultSecretName: "hijacked"}},
-		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate": {http.MethodPost, bindingPath(o.hr.Id, b.Id) + "/rotate", nil},
+		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate": {http.MethodPost, bindingPath(o.hr.Id, b.Id) + "/rotate",
+			api.ForceRotationRequest{WriteNow: new(true)}},
+		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now": {http.MethodPost, bindingPath(o.hr.Id, b.Id) + "/write-now", nil},
 		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup": {http.MethodPost,
 			bindingPath(o.hr.Id, b.Id) + "/client-secrets/" + b.CurrentClientSecret.KeyId.String() + "/cleanup",
 			api.ForceCleanupRequest{ConfirmAppRegistrationName: o.hr.DisplayName}},
@@ -1674,7 +1722,7 @@ func TestReleaseWaitsForARotation(t *testing.T) {
 
 	res = h.release(o.blake, o.hr.Id)
 	wantError(t, res, http.StatusConflict, "rotation_in_progress")
-	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "try again in a minute") {
+	if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "try again once the rotation is done") {
 		t.Errorf("message = %s", msg)
 	}
 	wantError(t, h.call(o.blake, http.MethodPost, "/api/v1/orgs/contoso/teams/"+o.payments.Id.String()+"/delete",
@@ -1686,7 +1734,7 @@ func TestReleaseWaitsForARotation(t *testing.T) {
 	// A lease older than the lease timeout is a rotation that was
 	// interrupted: it doesn't hold the release back.
 	h.exec(`UPDATE rotation_bindings SET rotation_started_at = now() - make_interval(secs => $2) WHERE id = $1`,
-		b.Id, int((bindings.LeaseTimeout + time.Minute).Seconds()))
+		b.Id, int((bindings.LeaseTimeout(0) + time.Minute).Seconds()))
 	wantStatus(t, h.release(o.blake, o.hr.Id), http.StatusOK)
 }
 

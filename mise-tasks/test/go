@@ -2,12 +2,16 @@
 #MISE description="Run the Go tests, including integration tests against Postgres"
 #USAGE arg "[packages]" var=#true help="Packages to test, and go test's flags after --" default="./..."
 #USAGE flag "--shard <shard>" help="Run part N of M of all the tests, as N/M"
+#USAGE flag "--changed" help="For iterating: run only the packages whose tests what changed since origin/main could affect, or all of them when that isn't certain"
+#USAGE flag "--base <ref>" help="With --changed, the branch to compare with" default="origin/main"
 set -euo pipefail
 
 # shellcheck source=mise-tasks/.lib/common.sh
 source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
 # shellcheck source=mise-tasks/.lib/lookout.sh
 source "$MISE_PROJECT_ROOT/mise-tasks/.lib/lookout.sh"
+# shellcheck source=mise-tasks/.lib/affected.sh
+source "$MISE_PROJECT_ROOT/mise-tasks/.lib/affected.sh"
 install_traps
 
 cd "$(project_root)"
@@ -21,6 +25,30 @@ shard="${usage_shard:-}"
 if [[ -n "$shard" && "$all" != true ]]; then
   die "--shard runs part of all the tests, so it takes no packages. Leave out --shard, or '${packages[*]}'."
 fi
+
+if [[ "${usage_changed:-false}" == true ]]; then
+  [[ -z "$shard" ]] || die "--shard runs part of all the tests, and --changed only those that a change could affect. Leave one of them out."
+  [[ "$all" == true ]] || die "--changed works out which packages to test. Leave out --changed, or '${packages[*]}'."
+  log_step "Packages that what changed since ${usage_base:-origin/main} could affect"
+  affected_go_packages "${usage_base:-origin/main}"
+  if [[ "$AFFECTED_ALL" == true ]]; then
+    log_info "Running the tests of every package"
+  elif [[ ${#AFFECTED_PACKAGES[@]} -eq 0 ]]; then
+    log_ok "No package is affected, so no tests ran. Before opening a pull request, run 'mise run test:go'."
+    exit 0
+  else
+    all=false
+    packages=("${AFFECTED_PACKAGES[@]}")
+    log_info "${#packages[@]} of the packages are affected"
+  fi
+fi
+
+# A run of a few quick packages is over too soon to wait for.
+wait=()
+cd server
+if [[ -z "$shard" ]] && light_go_packages "${packages[@]}"; then wait=(--no-wait); fi
+cd ..
+limit_tests "test:go" "${wait[@]+"${wait[@]}"}"
 
 # Set to test against another Postgres, whose user can create databases and
 # roles.
@@ -52,12 +80,15 @@ fi
 # More of a package's tests at once than CI's 2 CPUs, as they wait for Postgres
 # more than they compute.
 parallel="$(getconf _NPROCESSORS_ONLN)"
+parallel="${TEST_JOBS:-$parallel}"
 [[ "$parallel" -ge 4 ]] || parallel=4
+go_args=(-race -count=1 -timeout 10m -parallel "$parallel")
+[[ -z "$TEST_JOBS" ]] || go_args+=(-p "$TEST_JOBS")
 
 log_step "go test"
 # A test that hangs fails, and says where, before CI's job runs out of time.
 # Flags among the arguments come later, so they win.
-run go test -race -count=1 -timeout 10m -parallel "$parallel" "${args[@]}"
+run go test "${go_args[@]}" "${args[@]}"
 
 # Budgets for how long queries take don't count under the race detector, so
 # the tests that have them (internal/perftest) run again without it, with
@@ -82,4 +113,8 @@ elif [[ -z "$shard" || "$shard" == 1/* ]]; then
     die "No package's tests import internal/perftest, so no performance budget would be enforced. If it moved, update mise-tasks/test/go."
   fi
 fi
-log_ok "Go tests passed"
+if [[ "${usage_changed:-false}" == true && "$all" != true ]]; then
+  log_ok "The affected packages' Go tests passed. Before opening a pull request, run them all with 'mise run test:go'."
+else
+  log_ok "Go tests passed"
+fi

@@ -58,8 +58,15 @@ az role assignment create --role "Key Vault Secrets Officer" \
   --scope "$vault_id"
 ```
 
-Role assignments can take a few minutes to apply. Lookout needs nothing on
-the vault's control plane: no Contributor and no Key Vault Administrator.
+Role assignments can take a few minutes to apply. Assign the role to the
+connection's service principal itself, as above, rather than to an Entra group
+it's in: whoever manages the group's members would manage who may write to the
+vault. Access through a group works too, and so does adding the connection to
+one later, with no restart: when a vault refuses a token more than a minute
+old, Lookout gets a new one, which carries the connection's groups as they are
+now, and tries once more. Entra can take a few minutes to put the group in new
+tokens. Lookout needs nothing on the vault's control plane: no Contributor and
+no Key Vault Administrator.
 
 A vault that still uses the **access policy** permission model works too:
 give the connection's service principal an access policy with the **Get**,
@@ -78,6 +85,8 @@ What Lookout does with the role:
   write. That call reads no values, and a secret that doesn't exist yet is
   fine. It proves Lookout can reach the vault, get past its firewall and
   read it, but **not that it may write**: the first rotation proves that.
+  Nor does it see a Key Vault secret that was deleted and not purged, which
+  the vault lists as if it didn't exist: the first rotation reports that too.
   By default a new binding rotates at once; one that adopts a client secret
   the vault already holds shows a warning until its first rotation.
 - **If the Key Vault secret already exists**, the tags on its latest
@@ -89,7 +98,10 @@ What Lookout does with the role:
   `urn:uuid:` URN, or as 32 hex digits. One Lookout didn't write is
   overwritten by the binding's first rotation, so Lookout asks you to
   confirm that first.
-- **Each rotation** writes a new version of the Key Vault secret: the client
+- **Each rotation** waits about 10 minutes after it creates the client
+  secret, so that Entra accepts it everywhere before anything reads it
+  ([below](#reading-the-key-vault-secret-from-your-application)), then writes a
+  new version of the Key Vault secret: the client
   secret's value, content type `text/plain`, expiring (`exp`) when the
   client secret does, and tagged `lookout-app-id`, `lookout-tenant-id` and
   `lookout-key-id`, so you can tell which app registration and client secret
@@ -113,7 +125,8 @@ What Lookout does with the role:
   call.
 
 Whatever reads the value, such as the application itself, needs its own
-role on the vault, typically **Key Vault Secrets User**.
+role on the vault, typically **Key Vault Secrets User**: see
+[Reading the Key Vault secret from your application](#reading-the-key-vault-secret-from-your-application).
 
 ## 3. Give Lookout network line-of-sight
 
@@ -134,8 +147,9 @@ must reach the vault over HTTPS (TCP 443).
   ```
 
 When Lookout can't resolve the vault, connect to it, or complete TLS with
-it, it says **"Lookout can't reach this vault: check private endpoint/DNS
-line-of-sight"**. It never follows a redirect from a vault, and it calls only
+it, it says **"Lookout can't reach this vault. Check DNS and private endpoint
+line-of-sight from Lookout to the vault, or whether the vault still exists"**:
+a deleted vault's name no longer resolves. It never follows a redirect from a vault, and it calls only
 `https://<name>.vault.azure.net/` hosts, plus any DNS suffixes the
 deployment lists in `LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES` for sovereign clouds,
 such as `vault.azure.cn` or `vault.usgovcloudapi.net`.
@@ -278,12 +292,14 @@ Adding one claims nothing. Its Entra tenant needn't be registered in Lookout,
 and the connection can do only what the roles you grant it allow. Only
 Organization admins see Key Vault connections; Teams never do.
 
-**Test connection** gets a new Key Vault token. Whether the connection has its
+**Test connection** gets a new Key Vault token, which Lookout's API then uses
+in place of the one it held. Whether the connection has its
 role on a vault, only **Test vault**, on the vault's page, finds out. Lookout
 asks Entra for a token to check one connection at most once every 10 seconds,
 to test it or to save a new client secret, and for all an Organization's,
 adding one included, 10 at once and then one every 10 seconds. Each `api`
-process counts on its own.
+process counts on its own. Lookout also
+[checks it on a schedule](#how-lookout-checks-vaults-and-connections).
 
 ### Its client secret's rotation
 
@@ -303,16 +319,19 @@ Lookout finds out which of the app registration's client secrets you entered
 by its hint, the first three characters Entra shows. Once it's within the
 Organization default rotation threshold, Lookout creates a new client secret
 with the Organization default Lifetime, and switches to it only once Entra has
-issued Key Vault tokens for it three times in a row. It calls no vault. The
+issued a Key Vault token for it. It calls no vault. The
 vaults that use the connection carry on, with nothing to verify again, and a
 rotation under way finishes with the old client secret, which stays valid
-until it expires and is then removed. The connection's card shows its
-self-rotation, and turns it off and on. Organization admins are emailed when
-it rotates, and if it keeps failing; their version of the Organization digest
-lists a connection whose client secret has expired or expires soon, can't be
-read, or whose self-rotation is failing. Nobody else is
-told of any of it: members see only whether the app registration is managed,
-which it is while self-rotation is on.
+until it expires and is then removed. For an hour, Lookout also keeps the old
+one, encrypted, and gets its tokens with that if Entra refuses the new one, as
+it can now and again for about 10 minutes
+([as for an Entra connection](entra-connection.md#3-make-the-connection-an-owner-of-its-own-app-registration)).
+The connection's card shows its self-rotation, and turns it off and on.
+Organization admins are emailed when it rotates, and if it keeps failing;
+their version of the Organization digest lists a connection whose client
+secret has expired or expires soon, can't be read, or whose self-rotation is
+failing. Nobody else is told of any of it: members see only whether the app
+registration is managed, which it is while self-rotation is on.
 
 Whenever Lookout won't rotate, it emails Organization admins instead:
 
@@ -387,7 +406,7 @@ reach them and the Teams whose bindings they are. **Register** registers one;
 
 | Lookout says                                                               | Cause                                                                 | Fix                                                                                     |
 | -------------------------------------------------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Lookout can't reach this vault: check private endpoint/DNS line-of-sight   | DNS, TCP or TLS failure                                               | Step 3; check the vault URI                                                             |
+| Lookout can't reach this vault. Check DNS and private endpoint line-of-sight, or whether the vault still exists | DNS, TCP or TLS failure, or the vault was deleted | Step 3; check the vault URI, and that the vault still exists |
 | The vault firewall/public access blocks Lookout                            | 403 `ForbiddenByFirewall` or `ForbiddenByConnection`                  | Step 4                                                                                  |
 | Grant Lookout's Entra connection Key Vault Secrets Officer on this vault, or Get, List and Set secret permissions | 403 from RBAC or the access policies | Step 2, then wait a few minutes                                                         |
 | The connection Lookout reaches the Registered vault with lacks the permissions Lookout needs on it | 403 from RBAC or the access policies                                  | Step 2, for the connection on the vault's page, then wait a few minutes                 |
@@ -405,8 +424,85 @@ reach them and the Teams whose bindings they are. **Register** registers one;
 | This Key Vault secret holds the client secret of another app registration  | Its latest version is tagged with another `lookout-app-id`            | Choose another Key Vault secret name                                                    |
 | This Key Vault secret's latest version has a lookout-app-id tag that isn't an application ID | Something other than Lookout set `lookout-app-id` to text that isn't a UUID | Choose another Key Vault secret name, or, once nothing else uses it, set the tag to this app registration's application ID |
 | This Key Vault secret already exists, and Lookout didn't write it          | It exists with no Lookout tags                                        | Confirm it may be overwritten, or choose another name                                   |
-| A deleted Key Vault secret with this name is waiting in soft-delete       | A secret of that name was deleted and not purged                      | Recover or purge it in the vault, or choose another Key Vault secret name               |
+| A deleted Key Vault secret with this name is waiting in soft-delete       | A secret of that name was deleted and not purged. The pre-check can't see it: the first rotation says so | Recover or purge it in the vault, or choose another Key Vault secret name               |
 | This Key Vault secret has more than 500 versions                           | Lookout can't tell which version is the latest                        | Delete and purge the Key Vault secret, or choose another Key Vault secret name          |
+
+## Reading the Key Vault secret from your application
+
+This is for whoever owns the application whose client secret Lookout rotates.
+
+- **Read the latest version** of the Key Vault secret, by name alone, and read
+  it again often enough to see a new one well before the old client secret
+  expires, or when a sign-in fails. The superseded client secret stays valid
+  until it expires, so there's no moment when neither works.
+- **Lookout waits before it writes a new version.** Entra accepts a new client
+  secret at some of its sign-in nodes minutes before others: on an app
+  registration that's signing in, it has been seen to refuse one at random for
+  about 8 minutes. Lookout writes it about 10 minutes after it creates it
+  (`LOOKOUT_ROTATION_PROPAGATION_WAIT`), so by the time your application reads
+  it, Entra should accept it. Microsoft documents no bound, so treat the wait as
+  a margin, not a promise.
+- **If Entra still refuses it** (`AADSTS7000215`, `invalid_client`) within
+  minutes of a new version, try again after a minute, or fall back to the
+  version before it, which still works until it expires.
+- **Sometimes Lookout doesn't wait**: when the Key Vault secret has no version
+  yet, when the current client secret is gone, has expired or is about to, or
+  when a Team owner or Organization admin asks it not to, with **Write now** on
+  a binding whose rotation is waiting, or the checkbox when they force a
+  rotation. Expect some sign-ins to be refused for up to about 10 minutes then,
+  and be ready to try again, or to fall back.
+- **Don't force the cleanup of a superseded client secret within an hour of a
+  rotation.** An application that hasn't read the new version yet, or that
+  Entra refuses it to, still needs it.
+- The `lookout-key-id` tag on a version is the key ID of the client secret it
+  holds, as Entra shows it.
+
+While a rotation waits, the binding's card says when it will write, and updates
+itself. The value is in the Lookout worker's memory alone until then. If the
+worker stops meanwhile, it removes the new client secret from Entra and starts
+again, and if someone moves the binding, or its app registration is deleted in
+Entra, it removes it and writes nothing.
+
+## How Lookout checks vaults and connections
+
+Lookout's worker makes the same tests by itself that **Test vault** and **Test
+connection** do, so that one that stops working shows without anyone testing
+it, and before a rotation needs it. Only Organization admins see it.
+
+- **A Registered vault**: it lists the versions of a Key Vault secret,
+  `lookout-connection-test`, that needn't exist, with the vault's connection. It
+  reads no value and writes nothing, and needs no more than the role the vault
+  already grants. Only a rotation proves Lookout may write.
+- **A Key Vault connection**: it gets a new Key Vault token with the connection's
+  current client secret, and calls no vault.
+
+It checks no unregistered vault, and no Key Vault secret of a Rotation binding:
+those show when a rotation fails. An Entra connection is checked by each sync.
+
+| It's shown as | Which means | Lookout checks again |
+| --- | --- | --- |
+| **Healthy** | The last check, or test, passed | After 6 hours |
+| **Check failed, retrying** | It failed for a reason that may pass: no answer, an unexpected one, or a client secret Lookout has just rotated to, which a connection is only ever shown as this for | After 10 minutes |
+| **Failing** | It failed for a reason that may pass, 10 minutes or more after it first did, however often it was tested in between; or for one that needs someone: no role, the firewall, another Entra tenant, or a client secret that's invalid, expired or unreadable | After an hour, so it's Healthy within the hour of being fixed, or at once if you press Test |
+| **Not checked yet** | It hasn't been tested as it is now, such as once its connection's client ID has changed | Within minutes |
+| **Unknown** | It last passed more than 12 hours ago, so the worker may not be running | |
+
+A rotation that finds a vault working, or not, when its last check found
+otherwise has it checked at once, and so does a connection that works again,
+such as once its client secret is rotated, for the vaults that were failing
+without it. Checks aren't in the audit log.
+
+What's failing is on the Overview, for Organization admins, and in the Admin
+version of the Organization digest, until it isn't. One cause is listed once: a
+vault that fails only because its connection gets no token is listed as that
+connection. Lookout sends no other email about it, though a rotation that fails
+for it still does.
+
+What to do about each is what the vault's page, or the connection's card, says;
+the table [above](#what-each-pre-check-failure-means) has the causes. A vault
+that was **deleted** is shown as one Lookout can't reach, as its name no longer
+resolves: telling the two apart would take permissions Lookout doesn't ask for.
+A vault that's recovered has lost its role assignments: grant the role again.
 
 ## When a rotation fails
 
@@ -426,7 +522,8 @@ Organization's Orphan handling says.
 If the worker stops mid-rotation, the next rotation of the binding finds
 what the interrupted one created the same way. Its value may already be in
 the vault, so it isn't removed: it's tracked as superseded, valid until it
-expires. Graph's reads can lag its writes by a few seconds, so a client
+expires. (A worker that's told to stop, rather than killed, removes it first.)
+Graph's reads can lag its writes by a few seconds, so a client
 secret Graph created silently and didn't show yet can still be missed. It
 then stays, unmanaged, until it expires.
 
@@ -442,4 +539,5 @@ it's fixed, force a rotation from the app registration's page.
 
 Releasing an app registration, or deleting its Team, is refused while one
 of its bindings is rotating, since that would leave the new client secret
-unmanaged: try again a minute later.
+unmanaged: try again once the rotation is done. That can take several
+minutes, as it waits for Entra; **Write now** on the binding ends the wait.

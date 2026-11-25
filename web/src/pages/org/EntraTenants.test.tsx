@@ -174,6 +174,28 @@ describe("Entra tenants", () => {
     );
   });
 
+  it("doesn't call a new client secret that Entra doesn't accept everywhere yet a failure", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.entraTenants({ entraTenants: [synced] }),
+      handlers.testEntraConnection({
+        ok: false,
+        problem: "secret_propagating",
+        message: "Entra refused the client secret Lookout rotated to less than an hour ago.",
+        writeMode: null,
+        grantedPermissions: [],
+      }),
+    );
+    renderApp("/o/contoso/entra-tenants");
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Test the connection to Contoso production" }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      /^Entra refused the client secret Lookout rotated to/,
+    );
+  });
+
   it("removes an Entra tenant only once its name is typed", async () => {
     const removed: { tenantId: string | undefined; confirm: string | null }[] = [];
     server.use(

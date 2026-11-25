@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 
+import { describeAgo } from "../../labels";
 import { cx, pageWidth } from "./styles";
 
 /**
@@ -98,7 +99,8 @@ export function DefinitionList({
   layout = "grid",
   className,
 }: {
-  items: Definition[];
+  /** Each row, in order. A null one isn't shown, and keeps its place: the rows after it stay mounted as it comes and goes. */
+  items: (Definition | null)[];
   layout?: "grid" | "stack";
   className?: string;
 }) {
@@ -112,26 +114,30 @@ export function DefinitionList({
         className,
       )}
     >
-      {items.map((item, i) => (
-        <Fragment key={i}>
-          <dt
-            className={cx(
-              "text-fg-3",
-              layout === "grid"
-                ? "whitespace-nowrap"
-                : "-mb-1.5 text-[11.5px] tracking-[0.05em] uppercase",
-            )}
-          >
-            {item.term}
-          </dt>
-          <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">{item.detail}</dd>
-        </Fragment>
-      ))}
+      {items.map(
+        (item, i) =>
+          item && (
+            <Fragment key={i}>
+              <dt
+                className={cx(
+                  "text-fg-3",
+                  layout === "grid"
+                    ? "whitespace-nowrap"
+                    : "-mb-1.5 text-[11.5px] tracking-[0.05em] uppercase",
+                )}
+              >
+                {item.term}
+              </dt>
+              <dd className="m-0 min-w-0 [overflow-wrap:anywhere]">{item.detail}</dd>
+            </Fragment>
+          ),
+      )}
     </dl>
   );
 }
 
 const shortDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const timeOfDay = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "long" });
 
 /**
@@ -156,14 +162,21 @@ function inZone(date: Date, timeZone: string): string {
  * 09:46: the full timestamp on hover, and the ISO value for machines. With
  * timeZone, it's in that IANA time zone instead, and names it, such as
  * 23 Nov 2026, 08:00 GMT, so it reads beside a schedule set in that zone;
- * the hover still says it in the browser's.
+ * the hover still says it in the browser's. With timeOnly, it's the time of
+ * day, such as 09:46, for a moment within minutes of one beside it. With ago,
+ * it's how long ago it was, such as 2 h ago, for something that's soon out of
+ * date.
  */
 export function Time({
   at,
+  timeOnly = false,
+  ago = false,
   timeZone,
   className,
 }: {
   at: string;
+  timeOnly?: boolean;
+  ago?: boolean;
   /** An IANA time zone to show it in, such as a digest's. */
   timeZone?: string;
   className?: string;
@@ -171,7 +184,13 @@ export function Time({
   const date = new Date(at);
   return (
     <time dateTime={at} title={fullDate.format(date)} className={className}>
-      {timeZone === undefined ? shortDate.format(date) : inZone(date, timeZone)}
+      {ago
+        ? describeAgo(at)
+        : timeOnly
+          ? timeOfDay.format(date)
+          : timeZone === undefined
+            ? shortDate.format(date)
+            : inZone(date, timeZone)}
     </time>
   );
 }

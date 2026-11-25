@@ -128,7 +128,12 @@ func TestTokenErrorsBecomeConnectionProblems(t *testing.T) {
 		"7000215": ProblemInvalidSecret,
 		"7000222": ProblemSecretExpired,
 		"90002":   ProblemTenantNotFound,
+		"900023":  ProblemTenantNotFound,
+		"90072":   ProblemTenantNotFound,
 		"700016":  ProblemAppNotFound,
+		"65001":   ProblemConsentMissing,
+		"500011":  ProblemConsentMissing,
+		"7000112": ProblemConsentMissing,
 		"9999999": ProblemFailed,
 	} {
 		t.Run(code, func(t *testing.T) {
@@ -174,7 +179,8 @@ func TestTokensAreCachedPerConnection(t *testing.T) {
 }
 
 // CheckToken proves the connection works now, so it never uses the cached
-// token, and gives up when its context does.
+// token, which it replaces (TestCheckTokenReplacesTheCachedToken), and gives
+// up when its context does.
 func TestCheckTokenAsksForANewToken(t *testing.T) {
 	f := newFakeMicrosoft(t)
 	f.json("/policies/defaultAppManagementPolicy", 200, `{"isEnabled":false}`)
@@ -191,9 +197,9 @@ func TestCheckTokenAsksForANewToken(t *testing.T) {
 	if f.tokens != 3 {
 		t.Errorf("token requests = %d, want 3: the cached one, then one per CheckToken", f.tokens)
 	}
-	// The cached token is still the first.
+	// The next call uses the last one.
 	if _, err := tg.PasswordLifetime(t.Context()); err != nil || f.tokens != 3 {
-		t.Errorf("after CheckToken the cache was replaced: %d token requests, %v", f.tokens, err)
+		t.Errorf("after CheckToken: %d token requests, want the 3 there were, %v", f.tokens, err)
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())

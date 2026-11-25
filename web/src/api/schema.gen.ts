@@ -1759,8 +1759,10 @@ export interface paths {
          *     Registered vault checks its role there. It answers 200 whether or not
          *     the connection works: `ok` says which, and `message` says what to do
          *     about a problem. That includes a client secret Lookout can't decrypt,
-         *     the problem `client_secret_unreadable`. It stores nothing. It runs at
-         *     most once every 10 seconds per connection, counting a new client secret,
+         *     the problem `client_secret_unreadable`. The result is stored as the
+         *     connection's last test, unless its client secret changed while it ran,
+         *     and the vaults that failed for want of its token are checked again. It
+         *     runs at most once every 10 seconds per connection, counting a new client secret,
          *     and within the Organization's checks, as when adding a connection;
          *     sooner answers 429 `rate_limited`, with `Retry-After`.
          */
@@ -1910,7 +1912,7 @@ export interface paths {
          *     seconds per vault; sooner answers 429. If the vault's connection changed
          *     while it ran, it stores nothing and answers 409 `key_vault_changed`.
          *     If the deployment no longer allows its vault URI, it answers 400
-         *     `invalid_vault_uri`, calling nothing.
+         *     `invalid_vault_uri`, calling nothing, and stores that.
          */
         post: operations["testRegisteredVault"];
         delete?: never;
@@ -2182,7 +2184,8 @@ export interface paths {
          *     and stay valid until they expire. Its Notes stay. Team owners of
          *     the claiming Team, and Organization admins, can. While one of its
          *     Rotation bindings is rotating, it answers 409
-         *     `rotation_in_progress`: try again in a minute.
+         *     `rotation_in_progress`: try again once it's done, which can take
+         *     several minutes.
          */
         post: operations["releaseAppRegistration"];
         delete?: never;
@@ -2282,8 +2285,11 @@ export interface paths {
          *     `key_vault_firewall`, `key_vault_forbidden` (the connection lacks
          *     the permissions it needs on the vault), `key_vault_wrong_tenant`
          *     (the vault isn't in that connection's Entra tenant),
-         *     `key_vault_connection`, `key_vault_deleted_secret` or
-         *     `key_vault_failed`.
+         *     `key_vault_connection` or `key_vault_failed`. It can't see a Key
+         *     Vault secret that was deleted and not purged, which the vault lists
+         *     as if it didn't exist: the binding is saved, and its first rotation
+         *     fails, with a `lastError` that says to recover or purge it, or to
+         *     choose another Key Vault secret name.
          *
          *     By default creating it queues a rotation at once (ADR-0006): the
          *     selected client secret becomes superseded when the new one is in the
@@ -2383,8 +2389,43 @@ export interface paths {
          *     broken. While the binding is `paused` it answers 409
          *     `deleted_in_entra`, or `binding_paused` if the app registration is
          *     back in Entra and the next sync hasn't resumed it yet.
+         *
+         *     With `writeNow`, the rotation writes the new client secret to Key
+         *     Vault at once, without the propagation wait, as `write-now` asks. If
+         *     a rotation is in progress already, that applies to it, and the one
+         *     queued here waits as usual.
          */
         post: operations["forceRotation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Write a waiting rotation's client secret now
+         * @description Asks the rotation of the Rotation binding that's waiting to write its
+         *     new client secret to Key Vault (`rotation.writesAt`) to write it now,
+         *     and answers with the binding. Lookout writes it within seconds. Entra
+         *     may refuse it for some sign-ins for a few minutes. Team owners of the
+         *     claiming Team, and Organization admins, can. Asking again before it's
+         *     written changes nothing. If no rotation is waiting, because it hasn't
+         *     created the client secret yet, has written it already or isn't
+         *     running, it answers 409 `not_waiting`. While the binding is `paused`
+         *     it answers 409 `deleted_in_entra`, or `binding_paused` if the app
+         *     registration is back in Entra and the next sync hasn't resumed it
+         *     yet.
+         */
+        post: operations["writeRotationNow"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3989,9 +4030,13 @@ export interface components {
          *     `client_secret_unreadable` means Lookout can't decrypt the stored
          *     client secret, so it didn't reach Entra at all; the message says
          *     what to do, as the connection's `clientSecretUnreadable` does.
+         *     `secret_propagating` means Entra refused the client secret that a
+         *     self-rotation switched the connection to less than an hour ago, as
+         *     it can for a few minutes. Lookout also tries the previous one
+         *     meanwhile, so nothing needs saving.
          * @enum {string|null}
          */
-        ConnectionProblem: "invalid_secret" | "secret_expired" | "tenant_not_found" | "app_not_found" | "consent_missing" | "unreachable" | "client_secret_unreadable" | "failed" | null;
+        ConnectionProblem: "invalid_secret" | "secret_propagating" | "secret_expired" | "tenant_not_found" | "app_not_found" | "consent_missing" | "unreachable" | "client_secret_unreadable" | "failed" | null;
         /** @description The app registration Lookout reaches the Entra tenant through. Its client secret is write-only. */
         EntraConnection: {
             /**
@@ -4295,7 +4340,13 @@ export interface components {
             failingBindingCount: number;
             /** @description How many Rotation bindings write to its vault URI without being on it, as an unregistered vault. */
             unregisteredBindingCount: number;
-            /** @description The last test of the vault with its connection, as when it was registered or its connection changed. Null if there wasn't one with the client ID the connection has now. */
+            health: components["schemas"]["VaultHealth"];
+            /**
+             * Format: date-time
+             * @description Since when it's `failing`. Null if it isn't.
+             */
+            failingSince: string | null;
+            /** @description The last test of the vault with its connection, as when it was registered or its connection changed, or Lookout's own check of it. Null if there wasn't one with the client ID the connection has now. */
             lastTest: components["schemas"]["RegisteredVaultTest"] | null;
             /**
              * Format: date-time
@@ -4406,6 +4457,14 @@ export interface components {
             clientSecretUnreadable: components["schemas"]["ClientSecretUnreadable"] | null;
             selfRotation: components["schemas"]["SelfRotation"];
             uses: components["schemas"]["VaultConnectionUses"];
+            health: components["schemas"]["VaultHealth"];
+            /**
+             * Format: date-time
+             * @description Since when it's `failing`. Null if it isn't.
+             */
+            failingSince: string | null;
+            /** @description The last time Lookout got a token with it, or tried to, as when it was added, its client secret was saved, it was tested, or Lookout checked it. Null if it hasn't yet. */
+            lastTest: components["schemas"]["KeyVaultConnectionTest"] | null;
             /** Format: date-time */
             createdAt: string;
         };
@@ -4454,6 +4513,8 @@ export interface components {
             problem: components["schemas"]["ConnectionProblem"];
             /** @description What the test found and, if something's wrong, what to do. */
             message: string;
+            /** Format: date-time */
+            testedAt: string;
         };
         /** @description The Organization's setting for unregistered vaults, for Organization admins. */
         KeyVaultSettings: {
@@ -4556,10 +4617,24 @@ export interface components {
          * @description Why the vault can't be used, or null if it can.
          *     `client_secret_unreadable` means Lookout can't decrypt the
          *     connection's stored client secret, so it didn't reach the vault at
-         *     all.
+         *     all; `not_allowed` that the deployment no longer allows its vault URI,
+         *     so Lookout doesn't call it.
          * @enum {string|null}
          */
-        RegisteredVaultProblem: "unreachable" | "firewall" | "forbidden" | "connection" | "wrong_tenant" | "deleted_secret" | "too_many_versions" | "client_secret_unreadable" | "failed" | null;
+        RegisteredVaultProblem: "unreachable" | "firewall" | "forbidden" | "connection" | "wrong_tenant" | "deleted_secret" | "too_many_versions" | "client_secret_unreadable" | "not_allowed" | "failed" | null;
+        /**
+         * @description How a Registered vault, or a Key Vault connection, is doing, by its last
+         *     test, which Lookout also runs itself. `healthy`: it passed. `failing`:
+         *     it found a problem that a person has to fix, or one that may pass, 10
+         *     minutes or more after the first test that failed. `retrying`: it found a
+         *     problem that may pass, so Lookout tests again before counting it as
+         *     failing, or a connection's new client secret that Entra doesn't accept
+         *     everywhere yet, which never counts.
+         *     `not_tested`: there's no test of it as its connection is now. `unknown`:
+         *     it passed, but too long ago to go by.
+         * @enum {string}
+         */
+        VaultHealth: "healthy" | "failing" | "retrying" | "not_tested" | "unknown";
         RegisteredVaultTest: {
             /** @description Whether Lookout reached the vault and may read it. */
             ok: boolean;
@@ -4716,18 +4791,20 @@ export interface components {
             connections?: components["schemas"]["ConnectionCounts"];
         };
         /**
-         * @description What stops the Organization's Entra connections, Mail connection and
-         *     Key Vault connections now, for its Organization admins: of the problems an Organization
+         * @description What stops the Organization's Entra connections, Mail connection,
+         *     Key Vault connections and Registered vaults now, for its Organization admins: of the problems an Organization
          *     admin's Organization digest lists, as of now, those it marks as
          *     danger. An Entra tenant whose last sync failed, or whose Entra
          *     connection's Write mode is Insufficient; and a connection whose
          *     client secret Lookout can't read, whose self-rotation is failing,
-         *     or whose client secret has expired. An orphaned client secret on a
+         *     or whose client secret has expired; and a Key Vault connection or a
+         *     Registered vault whose health checks are failing, a vault only for
+         *     what its connection's own problem doesn't explain. An orphaned client secret on a
          *     connection's app registration, and a client secret that only
          *     expires soon, aren't counted.
          */
         ConnectionCounts: {
-            /** @description The connections there are, an Entra connection for each Entra tenant, the Mail connection if there is one, and the Key Vault connections. */
+            /** @description The connections there are, an Entra connection for each Entra tenant, the Mail connection if there is one, and the Key Vault connections; and the Registered vaults. */
             total: number;
             /** @description Of `total`, those with at least one problem. */
             withProblems: number;
@@ -4735,6 +4812,8 @@ export interface components {
             mailHasProblems: boolean;
             /** @description How many of `withProblems` are Key Vault connections. */
             keyVaultWithProblems: number;
+            /** @description How many of `withProblems` are Registered vaults. */
+            vaultsWithProblems: number;
             first?: components["schemas"]["ConnectionAttention"];
         };
         /**
@@ -4742,9 +4821,12 @@ export interface components {
          *     there's none.
          */
         ConnectionAttention: {
-            /** @enum {string} */
-            connection: "entra" | "mail" | "key_vault";
-            /** @description The Entra tenant's display name for an Entra connection, a Key Vault connection's own, and empty for the Mail connection. */
+            /**
+             * @description Which kind of connection it is, or `vault`, a Registered vault.
+             * @enum {string}
+             */
+            connection: "entra" | "mail" | "key_vault" | "vault";
+            /** @description The Entra tenant's display name for an Entra connection, a Key Vault connection's or a Registered vault's own, and empty for the Mail connection. */
             name: string;
             /**
              * Format: uuid
@@ -4756,8 +4838,21 @@ export interface components {
              * @description The Key Vault connection's ID, for one only.
              */
             keyVaultConnectionId?: string;
+            /**
+             * Format: uuid
+             * @description The Registered vault's ID, for one only.
+             */
+            registeredVaultId?: string;
             /** @enum {string} */
-            problem: "sync_failed" | "write_insufficient" | "client_secret_unreadable" | "self_rotation_failing" | "client_secret_expired";
+            problem: "sync_failed" | "write_insufficient" | "client_secret_unreadable" | "self_rotation_failing" | "client_secret_expired" | "check_failing";
+            /**
+             * @description What the checks found, for `check_failing`: a Registered vault's
+             *     problem or a connection's, such as `unreachable` or
+             *     `invalid_secret`.
+             */
+            checkProblem?: string;
+            /** @description How many Registered vaults a Key Vault connection reaches, for its `check_failing`. */
+            vaultCount?: number;
             /**
              * Format: date-time
              * @description Since when, or, for an expired client secret, when it expired.
@@ -4852,6 +4947,12 @@ export interface components {
              *     Team owner of the claiming Team, or an Organization admin.
              */
             canManageBindings: boolean;
+            /**
+             * @description How long a rotation waits, after it creates a client secret,
+             *     before it writes the value to Key Vault, so that Entra accepts it
+             *     everywhere by the time an application reads it. 0 if it doesn't.
+             */
+            rotationPropagationWaitSeconds: number;
             /**
              * @description Whether the signed-in Account may read its Activity: a Team
              *     member of the Team that claims it now, or an Organization admin.
@@ -5102,6 +5203,8 @@ export interface components {
             lastRotatedAt: string | null;
             /** @description Whether a rotation was asked for, on creation or forced, and hasn't succeeded yet. */
             rotationQueued: boolean;
+            /** @description The rotation of it that's in progress, scheduled or forced. Null if none is. */
+            rotation: components["schemas"]["RotationInProgress"] | null;
             /** @description Its current client secret, the one most recently written to its Key Vault secret. */
             currentClientSecret: components["schemas"]["ManagedClientSecret"] | null;
             /** @description Newest first. */
@@ -5121,6 +5224,40 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+        };
+        /**
+         * @description A rotation that's in progress. Lookout holds the new client secret's
+         *     value in the worker's memory alone, and waits before writing it to
+         *     Key Vault, so that Entra accepts it everywhere by the time an
+         *     application reads it.
+         */
+        RotationInProgress: {
+            /** Format: date-time */
+            startedAt: string;
+            /**
+             * Format: date-time
+             * @description When Lookout recorded the client secret it created in Entra. Null until it has.
+             */
+            createdAt: string | null;
+            /**
+             * Format: date-time
+             * @description About when Lookout writes the value to Key Vault, while it waits
+             *     for that. Null before it waits, once it's writing it, or if it
+             *     doesn't wait.
+             */
+            writesAt: string | null;
+            /** @description The request to write it without waiting, if someone made one. */
+            writeNow: components["schemas"]["WriteNowRequest"] | null;
+        };
+        WriteNowRequest: {
+            /** Format: date-time */
+            at: string;
+            /** @description Who asked. Null if their Account is gone. */
+            by: components["schemas"]["AccountName"] | null;
+        };
+        ForceRotationRequest: {
+            /** @description Writes the new client secret to Key Vault at once, without the propagation wait. Left out, it's false. */
+            writeNow?: boolean;
         };
         /** @description Exactly one of `registeredVaultId` and `vaultUri` names the vault. */
         CreateRotationBindingRequest: {
@@ -5591,8 +5728,11 @@ export interface components {
          *     `key_vault_wrong_tenant` (the vault isn't in the connection's Entra
          *     tenant), `key_vault_connection` (the connection itself fails, or
          *     Lookout can't decrypt its client secret, so it called no vault),
-         *     `key_vault_deleted_secret` or `key_vault_failed`. The message says
-         *     what to do.
+         *     or `key_vault_failed`. The message says what to do.
+         *     `key_vault_deleted_secret` means a Key Vault secret of that name was
+         *     deleted and not purged, but Key Vault says so only of a write, so
+         *     expect it in no check: a binding's first rotation reports it, in its
+         *     `lastError`.
          */
         KeyVaultFailed: {
             headers: {
@@ -8830,9 +8970,45 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ForceRotationRequest"];
+            };
+        };
         responses: {
             /** @description The rotation is queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotationBinding"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    writeRotationNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+                /** @description Lookout's ID for the Rotation binding. */
+                bindingId: components["parameters"]["BindingId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The rotation writes it within seconds. */
             202: {
                 headers: {
                     [name: string]: unknown;

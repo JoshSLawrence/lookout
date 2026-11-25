@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaultcreds"
@@ -36,7 +35,7 @@ func (s *Server) ListRegisteredVaults(ctx context.Context, _ api.ListRegisteredV
 	}
 	out := api.RegisteredVaultList{Vaults: make([]api.RegisteredVault, len(vaults))}
 	for i, v := range vaults {
-		out.Vaults[i] = registeredVaultJSON(v)
+		out.Vaults[i] = s.registeredVaultJSON(v)
 	}
 	return api.ListRegisteredVaults200JSONResponse(out), nil
 }
@@ -58,7 +57,7 @@ func (s *Server) RegisterKeyVault(ctx context.Context, req api.RegisterKeyVaultR
 	if err != nil {
 		return keyVaultFailure(err)
 	}
-	return api.RegisterKeyVault201JSONResponse(registeredVaultJSON(v)), nil
+	return api.RegisterKeyVault201JSONResponse(s.registeredVaultJSON(v)), nil
 }
 
 // GetRegisteredVault implements GET /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}.
@@ -72,7 +71,7 @@ func (s *Server) GetRegisteredVault(ctx context.Context, req api.GetRegisteredVa
 		return keyVaultFailure(err)
 	}
 	out := api.RegisteredVaultDetail{
-		Vault:         registeredVaultJSON(d.Vault),
+		Vault:         s.registeredVaultJSON(d.Vault),
 		TeamBindings:  make([]api.RegisteredVaultTeamBindings, len(d.TeamBindings)),
 		Bindings:      make([]api.RegisteredVaultBinding, len(d.BindingsAtURI)),
 		BindingsTotal: int(d.Total),
@@ -113,7 +112,7 @@ func (s *Server) UpdateRegisteredVault(ctx context.Context, req api.UpdateRegist
 	if err != nil {
 		return keyVaultFailure(err)
 	}
-	return api.UpdateRegisteredVault200JSONResponse(registeredVaultJSON(v)), nil
+	return api.UpdateRegisteredVault200JSONResponse(s.registeredVaultJSON(v)), nil
 }
 
 // RemoveRegisteredVault implements DELETE /api/v1/orgs/{orgSlug}/key-vaults/{vaultId}.
@@ -270,7 +269,7 @@ func sharingFromJSON(sh api.SetRegisteredVaultSharing) keyvaults.Sharing {
 	return out
 }
 
-func registeredVaultJSON(v keyvaults.Vault) api.RegisteredVault {
+func (s *Server) registeredVaultJSON(v keyvaults.Vault) api.RegisteredVault {
 	out := api.RegisteredVault{
 		Id:       v.ID,
 		Version:  int(v.Version),
@@ -290,6 +289,8 @@ func registeredVaultJSON(v keyvaults.Vault) api.RegisteredVault {
 	for i, t := range v.Teams {
 		out.Sharing.Teams[i] = api.RegisteredVaultTeam{Id: t.ID, Name: t.Name}
 	}
+	state := v.State()
+	out.Health, out.FailingSince = api.VaultHealth(state.Health(s.KeyVaults.Now())), state.FailingSince()
 	if last := v.LastTest(); last != nil {
 		test := vaultTestJSON(*last)
 		out.LastTest = &test
@@ -327,8 +328,7 @@ func keyVaultFailure(err error) (apiError, error) {
 			retryAfter: wait}, nil
 	}
 	if errors.Is(err, keyvaults.ErrVaultNotAllowed) {
-		return apiError{status: http.StatusBadRequest, code: "invalid_vault_uri", message: "Lookout no longer allows this vault URI. " +
-			"Ask whoever runs Lookout to check " + config.EnvKeyVaultSuffixes + ", or register the vault under another URI."}, nil
+		return apiError{status: http.StatusBadRequest, code: "invalid_vault_uri", message: keyvaults.NotAllowedAdvice}, nil
 	}
 	if errors.Is(err, keyvaults.ErrInvalidVaultURI) {
 		return invalidVaultURI(err), nil

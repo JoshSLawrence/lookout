@@ -200,10 +200,10 @@ func TestKeyVaultConnections(t *testing.T) {
 	if err := h.pool.QueryRow(t.Context(), `SELECT client_secret_key_version, client_secret_ciphertext FROM key_vault_connections WHERE id = $1`, c.Id).Scan(&version, &ciphertext); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := kvconn.OpenCredentials(h.keys, c.Id, tenant, client, version, ciphertext); err != nil || got.ClientSecret.Reveal() != vaultWriterSecret {
+	if got, err := kvconn.OpenCredentials(dbqOf(h), h.keys, c.Id, tenant, client, version, ciphertext); err != nil || got.ClientSecret.Reveal() != vaultWriterSecret {
 		t.Errorf("it opens as its own: %v", err)
 	}
-	if _, err := kvconn.OpenCredentials(h.keys, uuid.New(), tenant, client, version, ciphertext); err == nil {
+	if _, err := kvconn.OpenCredentials(dbqOf(h), h.keys, uuid.New(), tenant, client, version, ciphertext); err == nil {
 		t.Error("it opens as another's")
 	}
 
@@ -516,14 +516,25 @@ func TestKeyVaultConnectionTest(t *testing.T) {
 	test := func() api.KeyVaultConnectionTest {
 		t.Helper()
 		now = now.Add(kvconn.TestInterval)
-		// Whatever it finds, it stores nothing.
+		// Whatever it finds, it stores that, and nothing else.
+		forget := func() {
+			h.exec(`UPDATE key_vault_connections SET last_checked_at = NULL, last_check_problem = NULL, first_failure_at = NULL, failing_since = NULL WHERE id = $1`, c.Id)
+		}
+		forget()
 		state := h.orgState(t, o.orgID)
 		res := h.call(o.avery, http.MethodPost, keyVaultConnectionPath(c.Id)+"/test", nil)
 		wantStatus(t, res, http.StatusOK)
-		if after := h.orgState(t, o.orgID); after != state {
-			t.Errorf("a test stored something:\nbefore %s\nafter  %s", state, after)
+		got := decode[api.KeyVaultConnectionTest](t, res)
+		stored := o.keyVaultConnection(c.Id).LastTest
+		if stored == nil || stored.Ok != got.Ok || !stored.TestedAt.Equal(got.TestedAt) ||
+			(stored.Problem == nil) != (got.Problem == nil) || (stored.Problem != nil && *stored.Problem != *got.Problem) {
+			t.Errorf("stored %+v, want %+v", stored, got)
 		}
-		return decode[api.KeyVaultConnectionTest](t, res)
+		forget()
+		if after := h.orgState(t, o.orgID); after != state {
+			t.Errorf("a test stored something else:\nbefore %s\nafter  %s", state, after)
+		}
+		return got
 	}
 	checks := len(h.keyVault.TokenChecks())
 	if got := test(); !got.Ok || got.Problem != nil || got.Message != "The connection works: Lookout got a Key Vault token with it. Test each vault to check its role there." {
@@ -1463,7 +1474,7 @@ func TestKeyVaultConnectionUsedSinceItWasChecked(t *testing.T) {
 		"a binding":   {sql: `UPDATE rotation_bindings SET vault_key_vault_connection_id = $1`, args: []any{c.Id}},
 	} {
 		hook.name = "DeleteKeyVaultConnection"
-		svc := kvconn.New(o.poolWith(hook), h.keys, h.keyVault, slog.New(slog.DiscardHandler))
+		svc := kvconn.New(o.poolWith(hook), h.keys, h.keyVault, h.jobs, slog.New(slog.DiscardHandler))
 		err := svc.Remove(t.Context(), tenancy.Membership{OrgID: o.orgID, AccountID: o.avery.accountID, Role: tenancy.RoleAdmin}, c.Id, c.DisplayName)
 		if !hook.ran || hook.err != nil {
 			t.Fatalf("%s: ran %v, %v", what, hook.ran, hook.err)
@@ -1548,7 +1559,7 @@ func TestKeyVaultConnectionLocks(t *testing.T) {
 	admin := tenancy.Membership{OrgID: o.orgID, AccountID: o.avery.accountID, Role: tenancy.RoleAdmin}
 	ctx, process := t.Context(), func() *pgxpool.Pool { return dbtest.OtherProcess(t, h.pool) }
 	connections := func(pool *pgxpool.Pool) *kvconn.Service {
-		svc := kvconn.New(pool, rotated, h.keyVault, log)
+		svc := kvconn.New(pool, rotated, h.keyVault, h.jobs, log)
 		now := time.Now()
 		svc.Now = func() time.Time { now = now.Add(time.Hour); return now }
 		return svc
@@ -1575,7 +1586,7 @@ func TestKeyVaultConnectionLocks(t *testing.T) {
 		return &r
 	}
 
-	settings := keyvaults.New(process(), rotated, h.keyVault, nil, log)
+	settings := keyvaults.New(process(), rotated, h.keyVault, h.jobs, nil, log)
 	run("the setting", func(i int) error {
 		set, err := settings.Settings(ctx, admin)
 		if err != nil {
@@ -1584,7 +1595,7 @@ func TestKeyVaultConnectionLocks(t *testing.T) {
 		_, err = settings.UpdateSettings(ctx, admin, keyvaults.SettingsUpdate{Version: set.Version, UnregisteredAllowed: true, Connection: ref(i)})
 		return err
 	})
-	vaults := keyvaults.New(process(), rotated, h.keyVault, nil, log)
+	vaults := keyvaults.New(process(), rotated, h.keyVault, h.jobs, nil, log)
 	run("the vault's connection", func(i int) error {
 		d, err := vaults.Get(ctx, admin, v.Id)
 		if err != nil {
@@ -1654,7 +1665,7 @@ func TestKeyVaultConnectionLocks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	self.VerifyFor, self.VerifyEvery, self.VerifySpacing, self.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, time.Millisecond, h.selfRotator.RemoveWait
+	self.VerifyFor, self.VerifyEvery, self.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.RemoveWait
 	run("the self-rotation", func(int) error {
 		if _, err := selfrotation.Due(ctx, dbq.New(working)); err != nil {
 			return err

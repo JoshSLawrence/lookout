@@ -3,13 +3,13 @@ package azure
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -20,10 +20,8 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/clientcredentials"
-
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
 )
 
 // RequestTimeout bounds the calls to Azure that one API request makes while
@@ -46,9 +44,10 @@ type KeyVault interface {
 // SetSecret fail with a *KeyVaultError saying what's wrong, and CheckToken
 // with a *ConnectionError. vault is a vault URI that ParseVaultURI accepted.
 type TenantKeyVault interface {
-	// CheckToken gets a new token for Key Vault, never a cached one, so it
-	// proves the connection's credentials work now. It calls no vault: which
-	// vaults the connection may reach only a call to each shows.
+	// CheckToken gets a new token for Key Vault, never a cached one, which the
+	// new one replaces, so it proves the connection's credentials work now. It
+	// calls no vault: which vaults the connection may reach only a call to
+	// each shows.
 	CheckToken(ctx context.Context) error
 	// Check makes a real data-plane call for the Key Vault secret name,
 	// listing its versions without reading any value: it proves Lookout
@@ -147,7 +146,8 @@ type KeyVaultProblem string
 
 // Key Vault problems.
 const (
-	// KeyVaultUnreachable is a DNS, TCP or TLS failure.
+	// KeyVaultUnreachable is a DNS, TCP or TLS failure, or a vault that was
+	// deleted.
 	KeyVaultUnreachable KeyVaultProblem = "unreachable"
 	// KeyVaultFirewall is the vault's firewall or public network access
 	// setting refusing Lookout.
@@ -234,7 +234,7 @@ func (e *KeyVaultError) AdviceForChosen(bound bool) string {
 	case KeyVaultConnection:
 		advice := "Key Vault rejected the token of the " + connection + "."
 		if e.Connection != "" && e.Connection != ProblemFailed {
-			advice = "Lookout reaches this unregistered vault with the " + connection + ". It couldn't get a token for Key Vault. " + e.Connection.KeyVaultAdvice()
+			advice = "Lookout reaches this unregistered vault with the " + connection + ". It couldn't get a token for Key Vault. " + e.Connection.teamAdvice()
 		}
 		return advice + " Ask an Organization admin to test that connection."
 	}
@@ -256,14 +256,14 @@ func (e *KeyVaultError) AdviceFor(registeredVault string) string {
 		case KeyVaultConnection:
 			advice := fmt.Sprintf("Key Vault rejected the token of the connection Lookout reaches the Registered vault %q with.", registeredVault)
 			if e.Connection != "" && e.Connection != ProblemFailed {
-				advice = fmt.Sprintf("The connection Lookout reaches the Registered vault %q with couldn't get a token for Key Vault. ", registeredVault) + e.Connection.KeyVaultAdvice()
+				advice = fmt.Sprintf("The connection Lookout reaches the Registered vault %q with couldn't get a token for Key Vault. ", registeredVault) + e.Connection.teamAdvice()
 			}
 			return advice + " Ask an Organization admin to test that connection."
 		}
 	}
 	switch e.Problem {
 	case KeyVaultUnreachable:
-		return "Lookout can't reach this vault: check private endpoint/DNS line-of-sight from Lookout to the vault, then try again."
+		return "Lookout can't reach this vault. Check DNS and private endpoint line-of-sight from Lookout to the vault, or whether the vault still exists: a deleted vault's name no longer resolves. Then try again."
 	case KeyVaultFirewall:
 		return "The vault firewall/public access blocks Lookout: allow Lookout's network in the vault's networking settings, or reach the vault through a private endpoint, then try again."
 	case KeyVaultForbidden:
@@ -364,6 +364,13 @@ type KeyVaultOptions struct {
 	HTTPClient *http.Client
 	// TokenHTTPClient makes token requests. Default: HTTPClient.
 	TokenHTTPClient *http.Client
+	// Now is the clock that tells how old a token is. Default time.Now;
+	// tests replace it.
+	Now func() time.Time
+	// Metrics, if set, counts tokens got with a connection's previous client
+	// secret, which Log, if set, records too.
+	Metrics *Metrics
+	Log     *slog.Logger
 	// APIVersion is the Key Vault data-plane API version. Default 7.5.
 	APIVersion string
 	// rewrite, if set, sends every vault request to this base URL instead,
@@ -377,7 +384,7 @@ type KeyVaultClient struct {
 	opts KeyVaultOptions
 
 	mu     sync.Mutex
-	tokens map[[32]byte]*oauth2.Token
+	tokens map[[32]byte]*tokenCache
 }
 
 var _ KeyVault = (*KeyVaultClient)(nil)
@@ -405,7 +412,10 @@ func NewKeyVaultClient(opts KeyVaultOptions) *KeyVaultClient {
 	if opts.APIVersion == "" {
 		opts.APIVersion = "7.5"
 	}
-	return &KeyVaultClient{opts: opts, tokens: map[[32]byte]*oauth2.Token{}}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	return &KeyVaultClient{opts: opts, tokens: map[[32]byte]*tokenCache{}}
 }
 
 // Tenant implements KeyVault.
@@ -418,49 +428,46 @@ type keyVaultTenant struct {
 	creds Credentials
 }
 
-// token returns a token for the vault's cloud: the one cached for the
-// connection and cloud until it nears expiry, or a new one, fetched within
-// ctx.
-func (t *keyVaultTenant) token(ctx context.Context, v VaultURI) (*oauth2.Token, error) {
-	key := sha256.Sum256([]byte(t.creds.TenantID.String() + "\x00" + t.creds.ClientID.String() + "\x00" +
-		t.creds.ClientSecret.Reveal() + "\x00" + v.scope()))
+// keyVaultTokenMargin is how long before it expires a vault's token is
+// renewed.
+const keyVaultTokenMargin = time.Minute
+
+// tokens returns the connection's token cache for scope, the Key Vaults of a
+// cloud. The cache's keys are hashes, so it holds no client secret.
+func (t *keyVaultTenant) tokens(scope string) *tokenCache {
+	key := t.creds.cacheKey(scope)
 	t.k.mu.Lock()
-	cached, ok := t.k.tokens[key]
-	t.k.mu.Unlock()
-	if ok && cached.Valid() && time.Until(cached.Expiry) > time.Minute {
-		return cached, nil
+	defer t.k.mu.Unlock()
+	if c, ok := t.k.tokens[key]; ok {
+		return c
 	}
-	tok, err := t.newToken(ctx, v.scope())
+	if len(t.k.tokens) >= maxCachedConnections {
+		clear(t.k.tokens)
+	}
+	c := &tokenCache{now: t.k.opts.Now, margin: keyVaultTokenMargin}
+	t.k.tokens[key] = c
+	return c
+}
+
+// token returns the token for scope that tokens holds, or a new one, waiting
+// for it within ctx.
+func (t *keyVaultTenant) token(ctx context.Context, tokens *tokenCache, scope string) (*cachedToken, error) {
+	tok, err := tokens.get(ctx, t.request(scope).Token)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, &KeyVaultError{Problem: KeyVaultConnection, Connection: ProblemOf(err), Err: err}
 	}
-	t.k.mu.Lock()
-	defer t.k.mu.Unlock()
-	if len(t.k.tokens) >= maxCachedConnections {
-		clear(t.k.tokens)
-	}
-	t.k.tokens[key] = tok
 	return tok, nil
 }
 
-// newToken gets a new token for scope from Entra, within ctx. It fails with a
-// *ConnectionError, which never holds what Lookout sent.
-func (t *keyVaultTenant) newToken(ctx context.Context, scope string) (*oauth2.Token, error) {
-	cc := clientcredentials.Config{
-		ClientID:     t.creds.ClientID.String(),
-		ClientSecret: t.creds.ClientSecret.Reveal(),
-		TokenURL:     t.k.opts.AuthorityURL + "/" + url.PathEscape(t.creds.TenantID.String()) + "/oauth2/v2.0/token",
-		Scopes:       []string{scope},
-		AuthStyle:    oauth2.AuthStyleInParams,
-	}
-	tok, err := cc.Token(context.WithValue(ctx, oauth2.HTTPClient, t.k.opts.TokenHTTPClient))
-	if err != nil {
-		return nil, tokenError(err)
-	}
-	return tok, nil
+// request is the connection's token request for scope.
+func (t *keyVaultTenant) request(scope string) TokenRequest {
+	r := t.creds.tokenRequest()
+	r.Authority, r.Scope = t.k.opts.AuthorityURL, scope
+	r.Client, r.Now, r.Metrics, r.Log = t.k.opts.TokenHTTPClient, t.k.opts.Now, t.k.opts.Metrics, t.k.opts.Log
+	return r
 }
 
 // keyVaultScope is the OAuth scope of the global Azure cloud's Key Vaults.
@@ -468,14 +475,17 @@ const keyVaultScope = "https://" + KeyVaultSuffix + "/.default"
 
 // CheckToken implements TenantKeyVault. Its scope is the global Azure cloud's,
 // as is AuthorityURL's default: without a vault there's no other to derive one
-// from. The token is dropped.
+// from. It always asks Entra, with the connection's current client secret. The
+// token replaces the cached one, as the Graph client's CheckToken does.
 func (t *keyVaultTenant) CheckToken(ctx context.Context) error {
-	_, err := t.newToken(ctx, keyVaultScope)
+	_, err := t.tokens(keyVaultScope).request(ctx, t.request(keyVaultScope).Check)
 	return err
 }
 
 // Check implements TenantKeyVault. It lists the secret's versions, which
-// carry no values: a 404 means the secret doesn't exist yet, which is fine.
+// carry no values: a 404, or none, means the secret doesn't exist yet, which
+// is fine, unless it says that the vault doesn't (vaultNotFound). A vault also lists none for a secret that was deleted and not
+// purged, so only SetSecret finds that out.
 func (t *keyVaultTenant) Check(ctx context.Context, v VaultURI, name string) (SecretState, error) {
 	if !ValidKeyVaultSecretName(name) {
 		return SecretState{}, fmt.Errorf("%q isn't a Key Vault secret name", name)
@@ -488,7 +498,7 @@ func (t *keyVaultTenant) Check(ctx context.Context, v VaultURI, name string) (Se
 		if err != nil {
 			return SecretState{}, err
 		}
-		if res.status == http.StatusNotFound {
+		if res.status == http.StatusNotFound && !res.vaultNotFound() {
 			return SecretState{}, nil
 		}
 		if res.status >= 300 {
@@ -589,6 +599,8 @@ type kvResponse struct {
 	// names: the vault's own tenant.
 	authority string
 	body      []byte
+	// sent is whether the request carried a secret.
+	sent bool
 }
 
 // challengeAuthority finds the authority in a WWW-Authenticate challenge,
@@ -599,6 +611,10 @@ var challengeAuthority = regexp.MustCompile(`authorization(?:_uri)?="([^"]+)"`)
 // tenant, which a 401 from a vault in another tenant names differently.
 func (r kvResponse) err(tenantID string) error {
 	detail := fmt.Errorf("the vault answered %d %s/%s: %s", r.status, r.code, r.inner, r.msg)
+	if r.sent {
+		// It may hold what was sent.
+		detail = fmt.Errorf("the vault answered %d %s/%s", r.status, tokenerr.SafeCode(r.code), tokenerr.SafeCode(r.inner))
+	}
 	switch {
 	case r.status == http.StatusUnauthorized && (strings.Contains(r.msg, "AKV10032") ||
 		(r.authority != "" && !strings.Contains(strings.ToLower(r.authority), strings.ToLower(tenantID)))):
@@ -609,10 +625,26 @@ func (r kvResponse) err(tenantID string) error {
 		return &KeyVaultError{Problem: KeyVaultFirewall, Err: detail}
 	case r.status == http.StatusForbidden:
 		return &KeyVaultError{Problem: KeyVaultForbidden, Err: detail}
-	case r.status == http.StatusConflict && strings.EqualFold(r.code, "ObjectIsDeletedButRecoverable"):
+	case r.status == http.StatusConflict && (isDeletedCode(r.inner) || isDeletedCode(r.code)):
 		return &KeyVaultError{Problem: KeyVaultDeletedSecret, Err: detail}
+	case r.vaultNotFound():
+		return &KeyVaultError{Problem: KeyVaultUnreachable, Err: detail}
 	}
 	return &KeyVaultError{Problem: KeyVaultFailed, Err: detail}
+}
+
+// vaultNotFound reports whether the vault itself was deleted. Azure answers for
+// it until its name no longer resolves, a few minutes later (seen on a real
+// vault, 2026-11-25), and it's unreachable from then on.
+func (r kvResponse) vaultNotFound() bool {
+	return r.status == http.StatusNotFound && strings.EqualFold(r.code, "VaultNotFound")
+}
+
+// isDeletedCode reports whether a 409's error code means a secret of that
+// name was deleted and not purged. Key Vault gives it as the inner code, with
+// Conflict as the outer one.
+func isDeletedCode(code string) bool {
+	return strings.EqualFold(code, "ObjectIsDeletedButRecoverable")
 }
 
 // isFirewallCode reports whether a 403's inner error code means the
@@ -625,13 +657,40 @@ func isFirewallCode(code string) bool {
 	return false
 }
 
-// do sends one request to the vault. keepBody keeps a successful answer's
-// body, for answers that never hold values.
-func (t *keyVaultTenant) do(ctx context.Context, v VaultURI, method, path string, query url.Values, body []byte, keepBody bool) (kvResponse, error) {
-	tok, err := t.token(ctx, v)
-	if err != nil {
-		return kvResponse{}, err
+// renewable reports whether a new token may change the answer, to a
+// connection in Entra tenant tenantID. A vault checks its roles and access
+// policies on each request, but knows the Entra groups the connection is in
+// from its token, so a 403 may be for want of a group it has since joined,
+// and a 401 for a token the vault no longer accepts. The network rules and
+// the vault's Entra tenant, which refuse any token, are as they were.
+func (r kvResponse) renewable(tenantID string) bool {
+	if !refused(r.status) {
+		return false
 	}
+	p := KeyVaultProblemOf(r.err(tenantID))
+	return p == KeyVaultForbidden || p == KeyVaultConnection
+}
+
+// do sends a request to the vault. If the vault refuses an old token, it
+// sends it once more with a new one (tokenCache.refuse): a refused request
+// did nothing, so a set still writes one version. keepBody keeps a successful
+// answer's body, for answers that never hold values.
+func (t *keyVaultTenant) do(ctx context.Context, v VaultURI, method, path string, query url.Values, body []byte, keepBody bool) (kvResponse, error) {
+	tokens := t.tokens(v.scope())
+	for renewed := false; ; renewed = true {
+		tok, err := t.token(ctx, tokens, v.scope())
+		if err != nil {
+			return kvResponse{}, err
+		}
+		res, err := t.send(ctx, tok, v, method, path, query, body, keepBody)
+		if err != nil || renewed || !res.renewable(t.creds.TenantID.String()) || !tokens.refuse(tok) {
+			return res, err
+		}
+	}
+}
+
+// send sends one request to the vault, with tok, for do.
+func (t *keyVaultTenant) send(ctx context.Context, tok *cachedToken, v VaultURI, method, path string, query url.Values, body []byte, keepBody bool) (kvResponse, error) {
 	if query == nil {
 		query = url.Values{}
 	}
@@ -649,11 +708,14 @@ func (t *keyVaultTenant) do(ctx context.Context, v VaultURI, method, path string
 		return kvResponse{}, err
 	}
 	req.Host = v.Host()
-	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+	req.Header.Set("Authorization", "Bearer "+tok.accessToken)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	// What comes past the end of an answer, which may be what was sent, goes to
+	// the standard logger if the connection is kept (SecretClient).
+	req.Close = body != nil
 	res, err := t.k.opts.HTTPClient.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -662,7 +724,7 @@ func (t *keyVaultTenant) do(ctx context.Context, v VaultURI, method, path string
 		return kvResponse{}, transportError(method, path, err)
 	}
 	defer func() { _ = res.Body.Close() }()
-	out := kvResponse{status: res.StatusCode, authority: firstMatch(challengeAuthority, res.Header.Get("WWW-Authenticate"))}
+	out := kvResponse{status: res.StatusCode, sent: body != nil, authority: firstMatch(challengeAuthority, res.Header.Get("WWW-Authenticate"))}
 	if res.StatusCode < 300 {
 		if keepBody {
 			out.body, err = io.ReadAll(io.LimitReader(res.Body, 4<<20))
@@ -704,8 +766,8 @@ func firstMatch(re *regexp.Regexp, s string) string {
 }
 
 // transportError classifies a request that got no HTTP answer: DNS, TCP
-// and TLS failures all mean Lookout can't reach the vault. The URL, which
-// names the vault, stays in the detail for the log.
+// and TLS failures all mean Lookout can't reach the vault. It keeps only the
+// cause: what came of an answer may be what was sent, or the token.
 func transportError(method, path string, err error) error {
 	kind := "network"
 	var dnsErr *net.DNSError
@@ -716,7 +778,8 @@ func transportError(method, path string, err error) error {
 	var opErr *net.OpError
 	switch {
 	case errors.Is(err, errNoRedirects):
-		return &KeyVaultError{Problem: KeyVaultFailed, Err: err}
+		// Not err: it names where to.
+		return &KeyVaultError{Problem: KeyVaultFailed, Err: errNoRedirects}
 	case errors.As(err, &dnsErr):
 		kind = "DNS"
 	case errors.As(err, &certErr), errors.As(err, &unknownCA), errors.As(err, &hostErr), errors.As(err, &recordErr),
@@ -725,7 +788,7 @@ func transportError(method, path string, err error) error {
 	case errors.As(err, &opErr):
 		kind = "TCP"
 	}
-	return &KeyVaultError{Problem: KeyVaultUnreachable, Err: fmt.Errorf("%s %s: %s failure: %w", method, path, kind, unwrapURLError(err))}
+	return &KeyVaultError{Problem: KeyVaultUnreachable, Err: fmt.Errorf("%s %s: %s failure: %w", method, path, kind, tokenerr.Cause(err))}
 }
 
 // KeyVaultProblemOf returns the Key Vault problem behind err, or

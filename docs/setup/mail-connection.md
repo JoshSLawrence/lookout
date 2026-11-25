@@ -174,16 +174,20 @@ emails, whether each was sent, and why any failed. Lookout keeps them for 90 day
 Each Organization can send 5 test emails a minute. Lookout retries a failure that
 might pass, such as Graph being unavailable, with backoff for about four
 hours. It doesn't retry one that won't pass without a change, such as a wrong
-client secret or a missing permission.
+client secret or a missing permission. But if Graph refuses an email with a
+token more than a minute old, from before you granted the permission, Lookout
+gets a new token and sends that email once more.
 
 ## Troubleshooting
 
 | What the test email or the Deliveries tab says | What to check |
 | --- | --- |
-| `AADSTS7000215: Invalid client secret provided` | You copied the client secret's **Secret ID**, not its **Value**, or the secret has expired. Create a new client secret and enter its value. |
+| `AADSTS7000215: Invalid client secret provided`, with "Lookout rotated to less than an hour ago" | Entra doesn't accept the client secret Lookout rotated to everywhere yet. A test email uses that one only; other emails go out with the previous one meanwhile, and are tried again. Wait 10 minutes. If it's still shown after an hour, enter a new client secret. |
+| `AADSTS7000215: Invalid client secret provided` otherwise | You copied the client secret's **Secret ID**, not its **Value**, or the secret has expired. Create a new client secret and enter its value. |
 | `AADSTS700016` or `AADSTS90002` | The client ID or tenant ID is wrong. Copy both from the app registration's overview page. |
 | `HTTP 403 (ErrorAccessDenied …)` | The app isn't allowed to send as the mailbox. Check step 3 with `Test-ServicePrincipalAuthorization` or `Test-ApplicationAccessPolicy`, and allow time for a new assignment or policy to apply. |
 | `HTTP 404 (ErrorInvalidUser …)` | No mailbox has the sender address. Check its spelling against the shared mailbox's primary SMTP address. |
+| `no answer within 20s` | Microsoft didn't answer a test email in time, though it may have accepted it, so the email may still arrive. If it doesn't, check that Lookout's API can reach `login.microsoftonline.com` and `graph.microsoft.com` over HTTPS, and send another. |
 | **May have been sent** | Lookout was interrupted, for example by a restart, while sending the email, so it can't tell whether it went. It doesn't send it again, to avoid a second copy. Ask the recipient, and resend the Invitation if needed. |
 | `this Organization has no Mail connection` | The email was due before anyone set up the Mail connection. Set it up, then resend the Invitation. |
 
@@ -208,8 +212,11 @@ through the Entra connection of the same Entra tenant (from its mirror, or
 live if it doesn't mirror the mail app registration). Once it's within the
 Organization default rotation threshold, Lookout creates a new client secret
 with the Organization default Lifetime, and switches to it only once Entra has
-issued tokens for it three times in a row. It removes the old one once that
-expires. Organization admins are emailed when it rotates, and if it keeps
+issued a token for it. For an hour, it also keeps the old
+one, encrypted, and sends with that if Entra refuses the new one, as it can now
+and again for about 10 minutes
+([as for an Entra connection](entra-connection.md#3-make-the-connection-an-owner-of-its-own-app-registration)).
+It removes the old one from Entra once that expires. Organization admins are emailed when it rotates, and if it keeps
 failing.
 
 Whenever Lookout won't rotate, it emails Organization admins instead:

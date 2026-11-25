@@ -23,6 +23,7 @@ import {
   SharedWith,
   SharingFields,
 } from "../../components/KeyVaults";
+import { HealthPill, LastTested, VaultFailedCheck } from "../../components/VaultHealth";
 import {
   Button,
   Callout,
@@ -99,20 +100,6 @@ export function RegisteredVaultPage() {
   return <VaultDetail key={vaultId} orgSlug={orgSlug} detail={detail.data} />;
 }
 
-/** What the vault's last test says, as a pill. */
-function TestPill({ vault }: { vault: RegisteredVault }) {
-  if (!vault.lastTest) return <Pill>Not tested</Pill>;
-  return vault.lastTest.ok ? (
-    <Pill tone="success" dot>
-      Reachable
-    </Pill>
-  ) : (
-    <Pill tone="danger" dot>
-      Test failed
-    </Pill>
-  );
-}
-
 function VaultDetail({ orgSlug, detail }: { orgSlug: string; detail: RegisteredVaultDetail }) {
   const { vault } = detail;
   const queryClient = useQueryClient();
@@ -131,13 +118,12 @@ function VaultDetail({ orgSlug, detail }: { orgSlug: string; detail: RegisteredV
   useEffect(() => {
     if (hash === "bindings") bindings.current?.scrollIntoView({ block: "start" });
   }, [hash]);
-  const failed = vault.lastTest && !vault.lastTest.ok ? vault.lastTest : null;
 
   return (
     <main className={`${pageWidth} py-8`}>
       <PageHeader
         title={vault.name}
-        pills={<TestPill vault={vault} />}
+        pills={<HealthPill health={vault.health} />}
         description={
           <span className="font-mono text-[0.92em] [overflow-wrap:anywhere]">{vault.vaultUri}</span>
         }
@@ -170,7 +156,7 @@ function VaultDetail({ orgSlug, detail }: { orgSlug: string; detail: RegisteredV
             items={[
               { term: "Connection", detail: <Connection orgSlug={orgSlug} vault={vault} /> },
               { term: "Shared with", detail: <Sharing orgSlug={orgSlug} detail={detail} /> },
-              { term: "Last tested", detail: <LastTested vault={vault} /> },
+              { term: "Last tested", detail: <Tested vault={vault} /> },
             ]}
           />
           {test.data && (
@@ -185,11 +171,7 @@ function VaultDetail({ orgSlug, detail }: { orgSlug: string; detail: RegisteredV
               </p>
             </Callout>
           )}
-          {!test.data && failed && (
-            <Callout tone="danger" role="none" className="mt-4">
-              <p>The last test failed. {failed.message}</p>
-            </Callout>
-          )}
+          {!test.data && <VaultFailedCheck vault={vault} />}
           <ErrorAlert error={test.error} />
         </Card>
         {vault.unregisteredBindingCount > 0 && (
@@ -242,21 +224,17 @@ function Sharing({ orgSlug, detail }: { orgSlug: string; detail: RegisteredVault
   );
 }
 
-function LastTested({ vault }: { vault: RegisteredVault }) {
+function Tested({ vault }: { vault: RegisteredVault }) {
   return (
-    <>
-      {vault.lastTest ? <Time at={vault.lastTest.testedAt} /> : "Not tested yet"}
-      <span className="block text-xs text-fg-3">
-        {vault.lastTest?.ok === true && `${vault.lastTest.message} `}
-        {vault.lastWrittenAt ? (
-          <>
-            A rotation last wrote here <Time at={vault.lastWrittenAt} />.
-          </>
-        ) : (
-          "No rotation has written here yet."
-        )}
-      </span>
-    </>
+    <LastTested of={vault} what="vault">
+      {vault.lastWrittenAt ? (
+        <>
+          A rotation last wrote here <Time at={vault.lastWrittenAt} />.
+        </>
+      ) : (
+        "No rotation has written here yet."
+      )}
+    </LastTested>
   );
 }
 

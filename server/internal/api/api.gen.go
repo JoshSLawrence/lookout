@@ -144,6 +144,7 @@ const (
 	Entra    ConnectionAttentionConnection = "entra"
 	KeyVault ConnectionAttentionConnection = "key_vault"
 	Mail     ConnectionAttentionConnection = "mail"
+	Vault    ConnectionAttentionConnection = "vault"
 )
 
 // Valid indicates whether the value is a known member of the ConnectionAttentionConnection enum.
@@ -155,6 +156,8 @@ func (e ConnectionAttentionConnection) Valid() bool {
 		return true
 	case Mail:
 		return true
+	case Vault:
+		return true
 	default:
 		return false
 	}
@@ -162,6 +165,7 @@ func (e ConnectionAttentionConnection) Valid() bool {
 
 // Defines values for ConnectionAttentionProblem.
 const (
+	ConnectionAttentionProblemCheckFailing           ConnectionAttentionProblem = "check_failing"
 	ConnectionAttentionProblemClientSecretExpired    ConnectionAttentionProblem = "client_secret_expired"
 	ConnectionAttentionProblemClientSecretUnreadable ConnectionAttentionProblem = "client_secret_unreadable"
 	ConnectionAttentionProblemSelfRotationFailing    ConnectionAttentionProblem = "self_rotation_failing"
@@ -172,6 +176,8 @@ const (
 // Valid indicates whether the value is a known member of the ConnectionAttentionProblem enum.
 func (e ConnectionAttentionProblem) Valid() bool {
 	switch e {
+	case ConnectionAttentionProblemCheckFailing:
+		return true
 	case ConnectionAttentionProblemClientSecretExpired:
 		return true
 	case ConnectionAttentionProblemClientSecretUnreadable:
@@ -195,6 +201,7 @@ const (
 	ConnectionProblemFailed                 ConnectionProblem = "failed"
 	ConnectionProblemInvalidSecret          ConnectionProblem = "invalid_secret"
 	ConnectionProblemSecretExpired          ConnectionProblem = "secret_expired"
+	ConnectionProblemSecretPropagating      ConnectionProblem = "secret_propagating"
 	ConnectionProblemTenantNotFound         ConnectionProblem = "tenant_not_found"
 	ConnectionProblemUnreachable            ConnectionProblem = "unreachable"
 )
@@ -213,6 +220,8 @@ func (e ConnectionProblem) Valid() bool {
 	case ConnectionProblemInvalidSecret:
 		return true
 	case ConnectionProblemSecretExpired:
+		return true
+	case ConnectionProblemSecretPropagating:
 		return true
 	case ConnectionProblemTenantNotFound:
 		return true
@@ -663,6 +672,7 @@ const (
 	RegisteredVaultProblemFailed                 RegisteredVaultProblem = "failed"
 	RegisteredVaultProblemFirewall               RegisteredVaultProblem = "firewall"
 	RegisteredVaultProblemForbidden              RegisteredVaultProblem = "forbidden"
+	RegisteredVaultProblemNotAllowed             RegisteredVaultProblem = "not_allowed"
 	RegisteredVaultProblemTooManyVersions        RegisteredVaultProblem = "too_many_versions"
 	RegisteredVaultProblemUnreachable            RegisteredVaultProblem = "unreachable"
 	RegisteredVaultProblemWrongTenant            RegisteredVaultProblem = "wrong_tenant"
@@ -682,6 +692,8 @@ func (e RegisteredVaultProblem) Valid() bool {
 	case RegisteredVaultProblemFirewall:
 		return true
 	case RegisteredVaultProblemForbidden:
+		return true
+	case RegisteredVaultProblemNotAllowed:
 		return true
 	case RegisteredVaultProblemTooManyVersions:
 		return true
@@ -994,6 +1006,33 @@ func (e VaultConnectionKind) Valid() bool {
 	case VaultConnectionKindEntra:
 		return true
 	case VaultConnectionKindKeyVault:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VaultHealth.
+const (
+	VaultHealthFailing   VaultHealth = "failing"
+	VaultHealthHealthy   VaultHealth = "healthy"
+	VaultHealthNotTested VaultHealth = "not_tested"
+	VaultHealthRetrying  VaultHealth = "retrying"
+	VaultHealthUnknown   VaultHealth = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the VaultHealth enum.
+func (e VaultHealth) Valid() bool {
+	switch e {
+	case VaultHealthFailing:
+		return true
+	case VaultHealthHealthy:
+		return true
+	case VaultHealthNotTested:
+		return true
+	case VaultHealthRetrying:
+		return true
+	case VaultHealthUnknown:
 		return true
 	default:
 		return false
@@ -1438,6 +1477,11 @@ type AppRegistrationDetail struct {
 	// back to Entra. A Note nobody has written has version 0 and an empty
 	// body.
 	Note Note `json:"note"`
+
+	// RotationPropagationWaitSeconds How long a rotation waits, after it creates a client secret,
+	// before it writes the value to Key Vault, so that Entra accepts it
+	// everywhere by the time an application reads it. 0 if it doesn't.
+	RotationPropagationWaitSeconds int `json:"rotationPropagationWaitSeconds"`
 }
 
 // AppRegistrationPage defines model for AppRegistrationPage.
@@ -1456,13 +1500,15 @@ type AppRegistrationSummary struct {
 	AppRegistrations AppRegistrationCounts `json:"appRegistrations"`
 	ClientSecrets    ClientSecretCounts    `json:"clientSecrets"`
 
-	// Connections What stops the Organization's Entra connections, Mail connection and
-	// Key Vault connections now, for its Organization admins: of the problems an Organization
+	// Connections What stops the Organization's Entra connections, Mail connection,
+	// Key Vault connections and Registered vaults now, for its Organization admins: of the problems an Organization
 	// admin's Organization digest lists, as of now, those it marks as
 	// danger. An Entra tenant whose last sync failed, or whose Entra
 	// connection's Write mode is Insufficient; and a connection whose
 	// client secret Lookout can't read, whose self-rotation is failing,
-	// or whose client secret has expired. An orphaned client secret on a
+	// or whose client secret has expired; and a Key Vault connection or a
+	// Registered vault whose health checks are failing, a vault only for
+	// what its connection's own problem doesn't explain. An orphaned client secret on a
 	// connection's app registration, and a client secret that only
 	// expires soon, aren't counted.
 	Connections      *ConnectionCounts     `json:"connections,omitempty"`
@@ -1784,33 +1830,48 @@ type ClientSecretValue = string
 // there's none.
 type ConnectionAttention struct {
 	// At Since when, or, for an expired client secret, when it expired.
-	At         time.Time                     `json:"at"`
+	At time.Time `json:"at"`
+
+	// CheckProblem What the checks found, for `check_failing`: a Registered vault's
+	// problem or a connection's, such as `unreachable` or
+	// `invalid_secret`.
+	CheckProblem *string `json:"checkProblem,omitempty"`
+
+	// Connection Which kind of connection it is, or `vault`, a Registered vault.
 	Connection ConnectionAttentionConnection `json:"connection"`
 
 	// KeyVaultConnectionId The Key Vault connection's ID, for one only.
 	KeyVaultConnectionId *openapi_types.UUID `json:"keyVaultConnectionId,omitempty"`
 
-	// Name The Entra tenant's display name for an Entra connection, a Key Vault connection's own, and empty for the Mail connection.
+	// Name The Entra tenant's display name for an Entra connection, a Key Vault connection's or a Registered vault's own, and empty for the Mail connection.
 	Name    string                     `json:"name"`
 	Problem ConnectionAttentionProblem `json:"problem"`
 
+	// RegisteredVaultId The Registered vault's ID, for one only.
+	RegisteredVaultId *openapi_types.UUID `json:"registeredVaultId,omitempty"`
+
 	// TenantId The Entra tenant's ID, for an Entra connection only.
 	TenantId *openapi_types.UUID `json:"tenantId,omitempty"`
+
+	// VaultCount How many Registered vaults a Key Vault connection reaches, for its `check_failing`.
+	VaultCount *int `json:"vaultCount,omitempty"`
 }
 
-// ConnectionAttentionConnection defines model for ConnectionAttention.Connection.
+// ConnectionAttentionConnection Which kind of connection it is, or `vault`, a Registered vault.
 type ConnectionAttentionConnection string
 
 // ConnectionAttentionProblem defines model for ConnectionAttention.Problem.
 type ConnectionAttentionProblem string
 
-// ConnectionCounts What stops the Organization's Entra connections, Mail connection and
-// Key Vault connections now, for its Organization admins: of the problems an Organization
+// ConnectionCounts What stops the Organization's Entra connections, Mail connection,
+// Key Vault connections and Registered vaults now, for its Organization admins: of the problems an Organization
 // admin's Organization digest lists, as of now, those it marks as
 // danger. An Entra tenant whose last sync failed, or whose Entra
 // connection's Write mode is Insufficient; and a connection whose
 // client secret Lookout can't read, whose self-rotation is failing,
-// or whose client secret has expired. An orphaned client secret on a
+// or whose client secret has expired; and a Key Vault connection or a
+// Registered vault whose health checks are failing, a vault only for
+// what its connection's own problem doesn't explain. An orphaned client secret on a
 // connection's app registration, and a client secret that only
 // expires soon, aren't counted.
 type ConnectionCounts struct {
@@ -1824,8 +1885,11 @@ type ConnectionCounts struct {
 	// MailHasProblems Whether the Mail connection is one of `withProblems`.
 	MailHasProblems bool `json:"mailHasProblems"`
 
-	// Total The connections there are, an Entra connection for each Entra tenant, the Mail connection if there is one, and the Key Vault connections.
+	// Total The connections there are, an Entra connection for each Entra tenant, the Mail connection if there is one, and the Key Vault connections; and the Registered vaults.
 	Total int `json:"total"`
+
+	// VaultsWithProblems How many of `withProblems` are Registered vaults.
+	VaultsWithProblems int `json:"vaultsWithProblems"`
 
 	// WithProblems Of `total`, those with at least one problem.
 	WithProblems int `json:"withProblems"`
@@ -1835,6 +1899,10 @@ type ConnectionCounts struct {
 // `client_secret_unreadable` means Lookout can't decrypt the stored
 // client secret, so it didn't reach Entra at all; the message says
 // what to do, as the connection's `clientSecretUnreadable` does.
+// `secret_propagating` means Entra refused the client secret that a
+// self-rotation switched the connection to less than an hour ago, as
+// it can for a few minutes. Lookout also tries the previous one
+// meanwhile, so nothing needs saving.
 type ConnectionProblem string
 
 // ConnectionTest defines model for ConnectionTest.
@@ -1851,6 +1919,10 @@ type ConnectionTest struct {
 	// `client_secret_unreadable` means Lookout can't decrypt the stored
 	// client secret, so it didn't reach Entra at all; the message says
 	// what to do, as the connection's `clientSecretUnreadable` does.
+	// `secret_propagating` means Entra refused the client secret that a
+	// self-rotation switched the connection to less than an hour ago, as
+	// it can for a few minutes. Lookout also tries the previous one
+	// meanwhile, so nothing needs saving.
 	Problem *ConnectionProblem `json:"problem"`
 
 	// WriteMode What the Entra connection may change, detected from the Microsoft
@@ -2236,6 +2308,12 @@ type ForceCleanupRequest struct {
 	ConfirmAppRegistrationName string `json:"confirmAppRegistrationName"`
 }
 
+// ForceRotationRequest defines model for ForceRotationRequest.
+type ForceRotationRequest struct {
+	// WriteNow Writes the new client secret to Key Vault at once, without the propagation wait. Left out, it's false.
+	WriteNow *bool `json:"writeNow,omitempty"`
+}
+
 // GrantPlatformOperatorRequest defines model for GrantPlatformOperatorRequest.
 type GrantPlatformOperatorRequest struct {
 	// Upn The UPN of the Account to grant the role to, ignoring case.
@@ -2289,8 +2367,25 @@ type KeyVaultConnection struct {
 	DisplayName KeyVaultConnectionDisplayName `json:"displayName"`
 
 	// EntraTenantName That Entra tenant's display name, if it's registered to the Organization.
-	EntraTenantName *string            `json:"entraTenantName"`
-	Id              openapi_types.UUID `json:"id"`
+	EntraTenantName *string `json:"entraTenantName"`
+
+	// FailingSince Since when it's `failing`. Null if it isn't.
+	FailingSince *time.Time `json:"failingSince"`
+
+	// Health How a Registered vault, or a Key Vault connection, is doing, by its last
+	// test, which Lookout also runs itself. `healthy`: it passed. `failing`:
+	// it found a problem that a person has to fix, or one that may pass, 10
+	// minutes or more after the first test that failed. `retrying`: it found a
+	// problem that may pass, so Lookout tests again before counting it as
+	// failing, or a connection's new client secret that Entra doesn't accept
+	// everywhere yet, which never counts.
+	// `not_tested`: there's no test of it as its connection is now. `unknown`:
+	// it passed, but too long ago to go by.
+	Health VaultHealth        `json:"health"`
+	Id     openapi_types.UUID `json:"id"`
+
+	// LastTest The last time Lookout got a token with it, or tried to, as when it was added, its client secret was saved, it was tested, or Lookout checked it. Null if it hasn't yet.
+	LastTest *KeyVaultConnectionTest `json:"lastTest"`
 
 	// SelfRotation How Lookout rotates a connection's own client secret (self-rotation):
 	// an Entra connection's through the connection itself, and the Mail
@@ -2335,7 +2430,12 @@ type KeyVaultConnectionTest struct {
 	// `client_secret_unreadable` means Lookout can't decrypt the stored
 	// client secret, so it didn't reach Entra at all; the message says
 	// what to do, as the connection's `clientSecretUnreadable` does.
-	Problem *ConnectionProblem `json:"problem"`
+	// `secret_propagating` means Entra refused the client secret that a
+	// self-rotation switched the connection to less than an hour ago, as
+	// it can for a few minutes. Lookout also tries the previous one
+	// meanwhile, so nothing needs saving.
+	Problem  *ConnectionProblem `json:"problem"`
+	TestedAt time.Time          `json:"testedAt"`
 }
 
 // KeyVaultSecretName A Key Vault secret's name, 1 to 127 letters, digits and hyphens.
@@ -3110,10 +3210,24 @@ type RegisteredVault struct {
 	CreatedAt  time.Time                 `json:"createdAt"`
 
 	// FailingBindingCount How many of those are failing.
-	FailingBindingCount int                `json:"failingBindingCount"`
-	Id                  openapi_types.UUID `json:"id"`
+	FailingBindingCount int `json:"failingBindingCount"`
 
-	// LastTest The last test of the vault with its connection, as when it was registered or its connection changed. Null if there wasn't one with the client ID the connection has now.
+	// FailingSince Since when it's `failing`. Null if it isn't.
+	FailingSince *time.Time `json:"failingSince"`
+
+	// Health How a Registered vault, or a Key Vault connection, is doing, by its last
+	// test, which Lookout also runs itself. `healthy`: it passed. `failing`:
+	// it found a problem that a person has to fix, or one that may pass, 10
+	// minutes or more after the first test that failed. `retrying`: it found a
+	// problem that may pass, so Lookout tests again before counting it as
+	// failing, or a connection's new client secret that Entra doesn't accept
+	// everywhere yet, which never counts.
+	// `not_tested`: there's no test of it as its connection is now. `unknown`:
+	// it passed, but too long ago to go by.
+	Health VaultHealth        `json:"health"`
+	Id     openapi_types.UUID `json:"id"`
+
+	// LastTest The last test of the vault with its connection, as when it was registered or its connection changed, or Lookout's own check of it. Null if there wasn't one with the client ID the connection has now.
 	LastTest *RegisteredVaultTest `json:"lastTest"`
 
 	// LastWrittenAt When a rotation of a Rotation binding on it last wrote to it.
@@ -3218,7 +3332,8 @@ type RegisteredVaultName = string
 // RegisteredVaultProblem Why the vault can't be used, or null if it can.
 // `client_secret_unreadable` means Lookout can't decrypt the
 // connection's stored client secret, so it didn't reach the vault at
-// all.
+// all; `not_allowed` that the deployment no longer allows its vault URI,
+// so Lookout doesn't call it.
 type RegisteredVaultProblem string
 
 // RegisteredVaultSharing Which Teams may use the vault. With `allTeams`, every Team, and
@@ -3254,7 +3369,8 @@ type RegisteredVaultTest struct {
 	// Problem Why the vault can't be used, or null if it can.
 	// `client_secret_unreadable` means Lookout can't decrypt the
 	// connection's stored client secret, so it didn't reach the vault at
-	// all.
+	// all; `not_allowed` that the deployment no longer allows its vault URI,
+	// so Lookout doesn't call it.
 	Problem  *RegisteredVaultProblem `json:"problem"`
 	TestedAt time.Time               `json:"testedAt"`
 }
@@ -3343,6 +3459,9 @@ type RotationBinding struct {
 	// admins, do. Nothing else here tells anyone else that it's on one.
 	RegisteredVault *BindingRegisteredVault `json:"registeredVault"`
 
+	// Rotation The rotation of it that's in progress, scheduled or forced. Null if none is.
+	Rotation *RotationInProgress `json:"rotation"`
+
 	// RotationQueued Whether a rotation was asked for, on creation or forced, and hasn't succeeded yet.
 	RotationQueued bool `json:"rotationQueued"`
 
@@ -3389,6 +3508,24 @@ type RotationBindingCounts struct {
 
 	// Total Every Rotation binding.
 	Total int `json:"total"`
+}
+
+// RotationInProgress A rotation that's in progress. Lookout holds the new client secret's
+// value in the worker's memory alone, and waits before writing it to
+// Key Vault, so that Entra accepts it everywhere by the time an
+// application reads it.
+type RotationInProgress struct {
+	// CreatedAt When Lookout recorded the client secret it created in Entra. Null until it has.
+	CreatedAt *time.Time `json:"createdAt"`
+	StartedAt time.Time  `json:"startedAt"`
+
+	// WriteNow The request to write it without waiting, if someone made one.
+	WriteNow *WriteNowRequest `json:"writeNow"`
+
+	// WritesAt About when Lookout writes the value to Key Vault, while it waits
+	// for that. Null before it waits, once it's writing it, or if it
+	// doesn't wait.
+	WritesAt *time.Time `json:"writesAt"`
 }
 
 // RotationOverride One value a Rotation binding or an app registration default sets for itself.
@@ -4265,6 +4402,17 @@ type VaultConnectionUses struct {
 	Vaults []BindingRegisteredVault `json:"vaults"`
 }
 
+// VaultHealth How a Registered vault, or a Key Vault connection, is doing, by its last
+// test, which Lookout also runs itself. `healthy`: it passed. `failing`:
+// it found a problem that a person has to fix, or one that may pass, 10
+// minutes or more after the first test that failed. `retrying`: it found a
+// problem that may pass, so Lookout tests again before counting it as
+// failing, or a connection's new client secret that Entra doesn't accept
+// everywhere yet, which never counts.
+// `not_tested`: there's no test of it as its connection is now. `unknown`:
+// it passed, but too long ago to go by.
+type VaultHealth string
+
 // VaultUri A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
 // a DNS suffix the deployment allows for sovereign clouds. Lookout
 // stores it lowercase, with a trailing slash.
@@ -4337,6 +4485,14 @@ type WriteModeStatus struct {
 	// - `insufficient`: Lookout can't read every app registration, so it
 	//   can't sync the Entra tenant.
 	Mode *WriteMode `json:"mode"`
+}
+
+// WriteNowRequest defines model for WriteNowRequest.
+type WriteNowRequest struct {
+	At time.Time `json:"at"`
+
+	// By Who asked. Null if their Account is gone.
+	By *AccountName `json:"by"`
 }
 
 // AccountId defines model for AccountId.
@@ -4868,6 +5024,9 @@ type SetRotationBindingNoteJSONRequestBody = SetNoteRequest
 // RepairRotationBindingJSONRequestBody defines body for RepairRotationBinding for application/json ContentType.
 type RepairRotationBindingJSONRequestBody = RepairRotationBindingRequest
 
+// ForceRotationJSONRequestBody defines body for ForceRotation for application/json ContentType.
+type ForceRotationJSONRequestBody = ForceRotationRequest
+
 // ClaimAppRegistrationJSONRequestBody defines body for ClaimAppRegistration for application/json ContentType.
 type ClaimAppRegistrationJSONRequestBody = ClaimAppRegistrationRequest
 
@@ -5080,6 +5239,9 @@ type ServerInterface interface {
 	// ForceRotation Force a rotation
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate)
 	ForceRotation(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId)
+	// WriteRotationNow Write a waiting rotation's client secret now
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now)
+	WriteRotationNow(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId)
 	// ClaimAppRegistration Claim an app registration for a Team
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim)
 	ClaimAppRegistration(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
@@ -6601,6 +6763,50 @@ func (siw *ServerInterfaceWrapper) ForceRotation(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ForceRotation(w, r, orgSlug, appRegistrationId, bindingId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WriteRotationNow operation middleware
+func (siw *ServerInterfaceWrapper) WriteRotationNow(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "bindingId" -------------
+	var bindingId BindingId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "bindingId", r.PathValue("bindingId"), &bindingId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "bindingId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WriteRotationNow(w, r, orgSlug, appRegistrationId, bindingId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -10706,6 +10912,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", wrapper.CreateRotationBinding)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", wrapper.UpdateRotationBinding)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate", wrapper.ForceRotation)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now", wrapper.WriteRotationNow)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup", wrapper.ForceCleanup)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/repair", wrapper.RepairRotationBinding)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note", wrapper.SetRotationBindingNote)
@@ -12378,6 +12585,7 @@ type ForceRotationRequestObject struct {
 	OrgSlug           OrgSlug           `json:"orgSlug"`
 	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
 	BindingId         BindingId         `json:"bindingId"`
+	Body              *ForceRotationJSONRequestBody
 }
 
 type ForceRotationResponseObject interface {
@@ -12457,6 +12665,100 @@ func (response ForceRotation404JSONResponse) VisitForceRotationResponse(w http.R
 type ForceRotation409JSONResponse struct{ ConflictJSONResponse }
 
 func (response ForceRotation409JSONResponse) VisitForceRotationResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WriteRotationNowRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	BindingId         BindingId         `json:"bindingId"`
+}
+
+type WriteRotationNowResponseObject interface {
+	VisitWriteRotationNowResponse(w http.ResponseWriter) error
+}
+
+type WriteRotationNow202JSONResponse RotationBinding
+
+func (response WriteRotationNow202JSONResponse) VisitWriteRotationNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WriteRotationNow400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response WriteRotationNow400JSONResponse) VisitWriteRotationNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WriteRotationNow401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response WriteRotationNow401JSONResponse) VisitWriteRotationNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WriteRotationNow403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response WriteRotationNow403JSONResponse) VisitWriteRotationNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WriteRotationNow404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response WriteRotationNow404JSONResponse) VisitWriteRotationNowResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WriteRotationNow409JSONResponse struct{ ConflictJSONResponse }
+
+func (response WriteRotationNow409JSONResponse) VisitWriteRotationNowResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -22220,6 +22522,9 @@ type StrictServerInterface interface {
 	// ForceRotation Force a rotation
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/rotate)
 	ForceRotation(ctx context.Context, request ForceRotationRequestObject) (ForceRotationResponseObject, error)
+	// WriteRotationNow Write a waiting rotation's client secret now
+	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now)
+	WriteRotationNow(ctx context.Context, request WriteRotationNowRequestObject) (WriteRotationNowResponseObject, error)
 	// ClaimAppRegistration Claim an app registration for a Team
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim)
 	ClaimAppRegistration(ctx context.Context, request ClaimAppRegistrationRequestObject) (ClaimAppRegistrationResponseObject, error)
@@ -23175,6 +23480,16 @@ func (sh *strictHandler) ForceRotation(w http.ResponseWriter, r *http.Request, o
 	request.AppRegistrationId = appRegistrationId
 	request.BindingId = bindingId
 
+	var body ForceRotationJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		if !errors.Is(err, io.EOF) {
+			sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+			return
+		}
+	} else {
+		request.Body = &body
+	}
+
 	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
 		return sh.ssi.ForceRotation(ctx, request.(ForceRotationRequestObject))
 	}
@@ -23188,6 +23503,34 @@ func (sh *strictHandler) ForceRotation(w http.ResponseWriter, r *http.Request, o
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ForceRotationResponseObject); ok {
 		if err := validResponse.VisitForceRotationResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// WriteRotationNow operation middleware
+func (sh *strictHandler) WriteRotationNow(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, bindingId BindingId) {
+	var request WriteRotationNowRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+	request.BindingId = bindingId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.WriteRotationNow(ctx, request.(WriteRotationNowRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "WriteRotationNow")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(WriteRotationNowResponseObject); ok {
+		if err := validResponse.VisitWriteRotationNowResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

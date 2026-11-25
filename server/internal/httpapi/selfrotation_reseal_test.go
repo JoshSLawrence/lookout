@@ -45,7 +45,7 @@ func (h *harness) selfRotatorWithKeys(keys *secretbox.Keyring) *selfrotation.Rot
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	r.VerifyFor, r.VerifyEvery, r.VerifySpacing, r.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.VerifySpacing, h.selfRotator.RemoveWait
+	r.VerifyFor, r.VerifyEvery, r.RemoveWait = h.selfRotator.VerifyFor, h.selfRotator.VerifyEvery, h.selfRotator.RemoveWait
 	return r
 }
 
@@ -86,7 +86,7 @@ func (h *harness) wantEntraConnectionOpens(tenantID uuid.UUID, keys *secretbox.K
 	if row.ClientSecretKeyVersion != 2 {
 		h.t.Errorf("the Entra connection's client secret is sealed under master key version %d, want 2", row.ClientSecretKeyVersion)
 	}
-	creds, err := entra.OpenCredentials(keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+	creds, err := entra.OpenCredentials(dbqOf(h), keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 	if err != nil {
 		h.t.Fatalf("the Entra connection doesn't open with only the new master key: %v", err)
 	}
@@ -257,7 +257,7 @@ func (h *harness) keyVersions(c sealedColumn) map[int32]int {
 
 // openSealed opens every sealed value with keys, by where it's stored: each
 // Entra connection's, Mail connection's and Key Vault connection's client
-// secret, and each self-rotation's pending one.
+// secret, and each self-rotation's pending one and previous one.
 func (h *harness) openSealed(keys *secretbox.Keyring) map[string]logging.Secret {
 	h.t.Helper()
 	ctx := h.t.Context()
@@ -286,8 +286,8 @@ func (h *harness) openSealed(keys *secretbox.Keyring) map[string]logging.Secret 
 		h.t.Fatal(err)
 	}
 	for _, s := range tenants {
-		c, err := entra.OpenCredentials(keys, s.id, s.clientID, s.version, s.ciphertext)
-		open("entra_tenants "+s.id.String(), c.ClientSecret, err)
+		c, err := entra.OpenClientSecret(keys, s.id, s.version, s.ciphertext)
+		open("entra_tenants "+s.id.String(), c, err)
 	}
 	rows, err = h.pool.Query(ctx, `SELECT organization_id, client_secret_key_version, client_secret_ciphertext FROM mail_connections`)
 	if err != nil {
@@ -316,8 +316,8 @@ func (h *harness) openSealed(keys *secretbox.Keyring) map[string]logging.Secret 
 		h.t.Fatal(err)
 	}
 	for _, s := range keyVaults {
-		c, err := kvconn.OpenCredentials(keys, s.id, uuid.Nil, s.clientID, s.version, s.ciphertext)
-		open("key_vault_connections "+s.id.String(), c.ClientSecret, err)
+		c, err := kvconn.OpenClientSecret(keys, s.id, s.version, s.ciphertext)
+		open("key_vault_connections "+s.id.String(), c, err)
 	}
 	rows, err = h.pool.Query(ctx, `SELECT * FROM connection_self_rotations WHERE pending_ciphertext IS NOT NULL`)
 	if err != nil {
@@ -334,14 +334,52 @@ func (h *harness) openSealed(keys *secretbox.Keyring) map[string]logging.Secret 
 			v, err := mailconn.OpenClientSecret(keys, r.OrganizationID, *r.PendingKeyVersion, r.PendingCiphertext)
 			open(where, v, err)
 		case selfrotation.ConnectionKeyVault:
-			c, err := kvconn.OpenCredentials(keys, *r.KeyVaultConnectionID, uuid.Nil, uuid.Nil, *r.PendingKeyVersion, r.PendingCiphertext)
-			open(where, c.ClientSecret, err)
+			c, err := kvconn.OpenClientSecret(keys, *r.KeyVaultConnectionID, *r.PendingKeyVersion, r.PendingCiphertext)
+			open(where, c, err)
 		default:
-			c, err := entra.OpenCredentials(keys, *r.EntraTenantID, uuid.Nil, *r.PendingKeyVersion, r.PendingCiphertext)
-			open(where, c.ClientSecret, err)
+			c, err := entra.OpenClientSecret(keys, *r.EntraTenantID, *r.PendingKeyVersion, r.PendingCiphertext)
+			open(where, c, err)
 		}
 	}
+	for where, value := range h.openPrevious(keys) {
+		out[where] = value
+	}
 	return out
+}
+
+// leavePrevious gives every self-rotation a previous client secret, sealed for
+// its connection under the harness's master key.
+func (h *harness) leavePrevious() {
+	h.t.Helper()
+	rows, err := h.pool.Query(h.t.Context(), `SELECT * FROM connection_self_rotations`)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByName[dbq.ConnectionSelfRotation])
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	for _, r := range all {
+		value := logging.Secret("previous value " + r.ID.String())
+		var version int32
+		var ciphertext []byte
+		switch selfrotation.Connection(r.Connection) {
+		case selfrotation.ConnectionMail:
+			version, ciphertext, err = mailconn.SealClientSecret(h.keys, r.OrganizationID, value)
+		case selfrotation.ConnectionKeyVault:
+			version, ciphertext, err = kvconn.SealClientSecret(h.keys, *r.KeyVaultConnectionID, value)
+		default:
+			version, ciphertext, err = entra.SealClientSecret(h.keys, *r.EntraTenantID, value)
+		}
+		if err != nil {
+			h.t.Fatal(err)
+		}
+		if err := dbq.New(h.pool).KeepPreviousClientSecret(h.t.Context(), dbq.KeepPreviousClientSecretParams{
+			SelfRotationID: r.ID, KeyVersion: version, Ciphertext: ciphertext, UsableSecs: 3600,
+		}); err != nil {
+			h.t.Fatal(err)
+		}
+	}
 }
 
 // TestResealSecretsResealsEverySealedColumn covers the worker's start-up
@@ -356,6 +394,7 @@ func TestResealSecretsResealsEverySealedColumn(t *testing.T) {
 	h.interruptEntraSelfRotation(h.entraSelfRotationID(o.contoso), o.contoso)
 	h.leaveMailPending(h.mailSelfRotationID(o.orgID), o.orgID)
 	h.interruptKeyVaultSelfRotation(o.addKeyVaultApp(o.contoso, "Vault writer", 90))
+	h.leavePrevious()
 	rotated, onlyNew := masterKeys(h)
 
 	columns := h.sealedColumns()

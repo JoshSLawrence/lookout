@@ -14,6 +14,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/riverqueue/river"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
@@ -41,7 +42,7 @@ func start(t *testing.T, pool *pgxpool.Pool, mailer mail.Mailer) *river.Client[p
 	t.Helper()
 	log := slog.New(slog.DiscardHandler)
 	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, testKeys(t)), mailer, log)
-	client, err := worker.New(pool, log, prometheus.NewRegistry(), deliverer, nil, nil, nil, nil, nil)
+	client, err := worker.New(pool, log, prometheus.NewRegistry(), deliverer, nil, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,6 +127,45 @@ func TestWorkerDeliversNotifications(t *testing.T) {
 			return
 		case <-deadline:
 			t.Fatal("the worker didn't deliver the Invitation email within 30s")
+		}
+	}
+}
+
+// TestRotationsHaveTheirOwnQueue: rotations, which wait for minutes before
+// they write to Key Vault, run on their own queue, so that they never hold up
+// the other jobs.
+func TestRotationsHaveTheirOwnQueue(t *testing.T) {
+	pool := dbtest.Pool(t)
+	log := slog.New(slog.DiscardHandler)
+	rotator, err := bindings.NewRotator(pool, bindings.RotatorOptions{Keys: testKeys(t)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client, err := worker.New(pool, log, prometheus.NewRegistry(), notify.NewDeliverer(pool, mailconn.New(pool, testKeys(t)), &mail.Fake{}, log),
+		nil, rotator, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	completed, cancel := client.Subscribe(river.EventKindJobCompleted)
+	defer cancel()
+	run(t, client)
+	// Of no binding, so there's nothing to do.
+	if _, err := client.Insert(t.Context(), bindings.RotateArgs{BindingID: uuid.New()}, nil); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(30 * time.Second)
+	for {
+		select {
+		case ev := <-completed:
+			if ev.Job.Kind != (bindings.RotateArgs{}).Kind() {
+				continue
+			}
+			if ev.Job.Queue != bindings.QueueRotations {
+				t.Errorf("a rotation ran on the queue %q", ev.Job.Queue)
+			}
+			return
+		case <-deadline:
+			t.Fatal("the rotation hadn't run within 30s")
 		}
 	}
 }

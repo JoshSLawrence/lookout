@@ -284,6 +284,7 @@ func samples() []sample {
 		{"team_digest_empty", KindTeamDigest, emptyDigest()},
 		{"team_digest_unreadable", KindTeamDigest, unreadableDigest()},
 		{"organization_digest", KindOrganizationDigest, organizationDigest()},
+		{"organization_digest_vault_checks", KindOrganizationDigest, vaultChecksDigest()},
 		// A Team owner sent the Team digest to its Recipients on demand.
 		{"team_digest_on_demand", KindTeamDigest, onDemandDigest()},
 		// A Team owner sent a Team digest whose schedule is off to
@@ -650,6 +651,20 @@ func organizationDigest() DigestData {
 		Counts:  []DigestCount{{Label: "Cleanups", Count: 1, URL: sampleMasterListURL + "?claimed=true&expiringWithinDays=1&sort=nextExpiry"}},
 		ListURL: sampleMasterListURL + "?expiringWithinDays=1&sort=nextExpiry", ListLabel: "Open the master list",
 	}
+	return d
+}
+
+// vaultChecksDigest is organizationDigest with a Registered vault and a Key
+// Vault connection whose checks are failing.
+func vaultChecksDigest() DigestData {
+	d := organizationDigest()
+	url := sampleBaseURL + "/o/contoso/key-vaults"
+	d.Attention.Items = append([]DigestAttentionItem{
+		{What: "Checks failing (unreachable)", Name: "Payments production", Detail: "Registered vault", At: at(0, -12), AtIs: AttentionSince,
+			URL: url + "/7a1c0f52-4e0b-4c5d-9d2e-000000000001", Danger: true},
+		{What: "Checks failing", Name: "Vault writer", Detail: "Key Vault connection", At: at(0, -6), AtIs: AttentionSince,
+			URL: url + "/connections#7a1c0f52-4e0b-4c5d-9d2e-000000000002", Danger: true},
+	}, d.Attention.Items...)
 	return d
 }
 

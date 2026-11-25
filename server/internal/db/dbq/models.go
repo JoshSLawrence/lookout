@@ -204,6 +204,15 @@ type ClientSecretView struct {
 	Orphaned          *bool
 }
 
+type ConnectionPreviousClientSecret struct {
+	SelfRotationID uuid.UUID
+	Generation     int32
+	KeyVersion     int32
+	Ciphertext     []byte
+	SwitchedAt     time.Time
+	UsableUntil    time.Time
+}
+
 type ConnectionSelfRotation struct {
 	ID                      uuid.UUID
 	OrganizationID          uuid.UUID
@@ -324,6 +333,10 @@ type KeyVaultConnection struct {
 	CreatedBy                    *uuid.UUID
 	CreatedAt                    time.Time
 	UpdatedAt                    time.Time
+	LastCheckedAt                *time.Time
+	LastCheckProblem             *string
+	FirstFailureAt               *time.Time
+	FailingSince                 *time.Time
 }
 
 type LifecycleOccurrence struct {
@@ -530,6 +543,8 @@ type RegisteredVault struct {
 	LastTestedClientID   *uuid.UUID
 	LastTestProblem      *string
 	KeyVaultConnectionID *uuid.UUID
+	FirstFailureAt       *time.Time
+	FailingSince         *time.Time
 }
 
 type RegisteredVaultTeam struct {
@@ -569,6 +584,10 @@ type RotationBinding struct {
 	RegisteredVaultID         *uuid.UUID
 	VaultEntraTenantID        *uuid.UUID
 	VaultKeyVaultConnectionID *uuid.UUID
+	RotationCreatedAt         *time.Time
+	RotationWritesAt          *time.Time
+	RotationWriteNowAt        *time.Time
+	RotationWriteNowBy        *uuid.UUID
 }
 
 type RotationPendingClientSecret struct {

@@ -125,6 +125,8 @@ function registeredVault(overrides: object) {
     bindingCount: 41,
     failingBindingCount: 1,
     unregisteredBindingCount: 2,
+    health: "healthy",
+    failingSince: null as string | null,
     lastTest: {
       ok: true,
       problem: null,
@@ -136,6 +138,19 @@ function registeredVault(overrides: object) {
     ...overrides,
   };
 }
+
+/** What Lookout knows of a vault it can't reach. */
+const vaultUnreachable = {
+  health: "failing",
+  failingSince: "2026-11-22T21:40:00Z",
+  lastTest: {
+    ok: false,
+    problem: "unreachable",
+    message:
+      "Lookout can't reach this vault. Check DNS and private endpoint line-of-sight from Lookout to the vault, or whether the vault still exists: a deleted vault's name no longer resolves. Then try again.",
+    testedAt: "2026-11-23T09:12:00Z",
+  },
+};
 
 function vaultTeam(n: number, name: string) {
   return { id: `2b3c4d5e-0000-4000-8000-00000000000${String(n)}`, name };
@@ -441,6 +456,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               lastAttemptAt: current.startAt,
               lastRotatedAt: current.startAt,
               rotationQueued: false,
+              rotation: null,
               currentClientSecret: managed(current, null),
               supersededClientSecrets: [managed(prod, current.startAt)],
               note: { body: "", version: 0, updatedAt: null, updatedBy: null },
@@ -498,6 +514,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
                   bindingCount: 5,
                   failingBindingCount: 0,
                   unregisteredBindingCount: 0,
+                  health: "unknown",
                 }),
                 registeredVault({
                   id: "1a2b3c4d-0000-4000-8000-000000000003",
@@ -519,6 +536,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
                   bindingCount: 0,
                   failingBindingCount: 0,
                   unregisteredBindingCount: 0,
+                  ...vaultUnreachable,
                 }),
               ],
             },
@@ -575,7 +593,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
         await expect(page.getByText("2 unregistered vaults · 19 Rotation bindings")).toBeVisible();
         await expect(page.getByText("Allowed", { exact: true })).toBeVisible();
         await expect(page.getByRole("status")).toHaveText(
-          "3 Registered vaults · 46 Rotation bindings",
+          "3 Registered vaults · 46 Rotation bindings · 1 failing",
         );
       });
     });
@@ -619,6 +637,15 @@ test.describe("the key pages", { tag: "@visual" }, () => {
           ],
         },
         uses: uses(["Storefront sign-in"], 12),
+        health: "failing",
+        failingSince: "2026-11-22T21:40:00Z" as string | null,
+        lastTest: {
+          ok: false,
+          problem: "invalid_secret",
+          message:
+            "Entra rejected the client secret. Check that you copied the client secret's value, not its ID, and that it belongs to this client ID, then save it again.",
+          testedAt: "2026-11-23T09:12:00Z",
+        } as object | null,
         createdAt: "2026-11-20T09:00:00Z",
       };
       await page.route(
@@ -651,6 +678,9 @@ test.describe("the key pages", { tag: "@visual" }, () => {
                     problem:
                       "Lookout rotates the Key Vault connection's client secret through the Entra connection of the same Entra tenant, and this Organization has no Entra tenant 8f2c1e0a-5b7d-4c3e-9a1f-000000000009 registered. Register it to let Lookout rotate it.",
                   },
+                  health: "not_tested",
+                  failingSince: null,
+                  lastTest: null,
                   uses: { ...uses([], 0), unregisteredVaults: true, unregisteredBindingCount: 3 },
                 },
               ],
@@ -682,7 +712,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     });
 
     test("a Registered vault", async ({ page }) => {
-      const vault = registeredVault({});
+      const vault = registeredVault(vaultUnreachable);
       await page.route(
         (url) => url.pathname.endsWith(`/key-vaults/${vault.id}`) && url.pathname.includes("/api/"),
         (route) =>

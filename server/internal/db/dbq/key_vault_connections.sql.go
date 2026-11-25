@@ -97,7 +97,7 @@ func (q *Queries) DeleteKeyVaultConnection(ctx context.Context, arg DeleteKeyVau
 }
 
 const getKeyVaultConnection = `-- name: GetKeyVaultConnection :one
-SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at FROM key_vault_connections WHERE organization_id = $1 AND id = $2
+SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, first_failure_at, failing_since FROM key_vault_connections WHERE organization_id = $1 AND id = $2
 `
 
 type GetKeyVaultConnectionParams struct {
@@ -123,12 +123,16 @@ func (q *Queries) GetKeyVaultConnection(ctx context.Context, arg GetKeyVaultConn
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.LastCheckedAt,
+		&i.LastCheckProblem,
+		&i.FirstFailureAt,
+		&i.FailingSince,
 	)
 	return i, err
 }
 
 const getKeyVaultConnectionForUpdate = `-- name: GetKeyVaultConnectionForUpdate :one
-SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at FROM key_vault_connections WHERE organization_id = $1 AND id = $2 FOR NO KEY UPDATE
+SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, first_failure_at, failing_since FROM key_vault_connections WHERE organization_id = $1 AND id = $2 FOR NO KEY UPDATE
 `
 
 type GetKeyVaultConnectionForUpdateParams struct {
@@ -156,14 +160,32 @@ func (q *Queries) GetKeyVaultConnectionForUpdate(ctx context.Context, arg GetKey
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.LastCheckedAt,
+		&i.LastCheckProblem,
+		&i.FirstFailureAt,
+		&i.FailingSince,
 	)
 	return i, err
 }
 
+const getKeyVaultConnectionOrganization = `-- name: GetKeyVaultConnectionOrganization :one
+
+SELECT organization_id FROM key_vault_connections WHERE id = $1
+`
+
+// Health checks (package vaulthealth).
+// For the worker, whose checks of connections name only the connection.
+func (q *Queries) GetKeyVaultConnectionOrganization(ctx context.Context, id uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getKeyVaultConnectionOrganization, id)
+	var organization_id uuid.UUID
+	err := row.Scan(&organization_id)
+	return organization_id, err
+}
+
 const insertKeyVaultConnection = `-- name: InsertKeyVaultConnection :exec
 INSERT INTO key_vault_connections (
-    id, organization_id, display_name, tenant_id, client_id, client_secret_key_version, client_secret_ciphertext, created_by
-) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+    id, organization_id, display_name, tenant_id, client_id, client_secret_key_version, client_secret_ciphertext, created_by, last_checked_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, clock_timestamp())
 `
 
 type InsertKeyVaultConnectionParams struct {
@@ -177,7 +199,8 @@ type InsertKeyVaultConnectionParams struct {
 	CreatedBy              *uuid.UUID
 }
 
-// The ID is chosen beforehand, as the client secret's AAD holds it.
+// The ID is chosen beforehand, as the client secret's AAD holds it. Entra has
+// just issued a token with it, so it's checked.
 func (q *Queries) InsertKeyVaultConnection(ctx context.Context, arg InsertKeyVaultConnectionParams) error {
 	_, err := q.db.Exec(ctx, insertKeyVaultConnection,
 		arg.ID,
@@ -419,6 +442,7 @@ const listKeyVaultConnections = `-- name: ListKeyVaultConnections :many
 
 SELECT k.id, k.display_name, k.tenant_id, k.client_id, k.client_secret_key_version, k.client_secret_set_at,
     k.client_secret_unreadable_at, k.client_secret_unreadable_reason, k.version, k.created_at,
+    k.last_checked_at, k.last_check_problem, k.first_failure_at, k.failing_since,
     t.display_name AS entra_tenant_name,
     coalesce(o.unregistered_vault_key_vault_connection_id = k.id, false)::boolean AS setting,
     (SELECT count(*) FROM rotation_bindings b
@@ -447,6 +471,10 @@ type ListKeyVaultConnectionsRow struct {
 	ClientSecretUnreadableReason *string
 	Version                      int32
 	CreatedAt                    time.Time
+	LastCheckedAt                *time.Time
+	LastCheckProblem             *string
+	FirstFailureAt               *time.Time
+	FailingSince                 *time.Time
 	EntraTenantName              *string
 	Setting                      bool
 	UnregisteredBindings         int64
@@ -482,6 +510,10 @@ func (q *Queries) ListKeyVaultConnections(ctx context.Context, arg ListKeyVaultC
 			&i.ClientSecretUnreadableReason,
 			&i.Version,
 			&i.CreatedAt,
+			&i.LastCheckedAt,
+			&i.LastCheckProblem,
+			&i.FirstFailureAt,
+			&i.FailingSince,
 			&i.EntraTenantName,
 			&i.Setting,
 			&i.UnregisteredBindings,
@@ -489,6 +521,62 @@ func (q *Queries) ListKeyVaultConnections(ctx context.Context, arg ListKeyVaultC
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listKeyVaultConnectionsDueCheck = `-- name: ListKeyVaultConnectionsDueCheck :many
+SELECT k.id
+FROM key_vault_connections k
+WHERE ($1::uuid IS NULL OR k.id = $1::uuid)
+  AND k.client_secret_unreadable_at IS NULL
+  AND (k.last_checked_at IS NULL
+    OR k.last_checked_at <= $2::timestamptz - make_interval(secs => CASE
+        WHEN k.last_check_problem IS NULL THEN $3::double precision
+        WHEN k.failing_since IS NULL THEN $4::double precision
+        ELSE $5::double precision END)
+    OR (k.last_check_problem IS NOT NULL AND k.failing_since IS NULL
+        AND k.first_failure_at <= $2::timestamptz - make_interval(secs => $4::double precision)
+        AND k.last_checked_at < k.first_failure_at + make_interval(secs => $4::double precision)))
+ORDER BY k.last_checked_at NULLS FIRST, k.id
+LIMIT $6
+`
+
+type ListKeyVaultConnectionsDueCheckParams struct {
+	ID                 *uuid.UUID
+	Now                time.Time
+	CheckEverySecs     float64
+	RetrySecs          float64
+	RecheckFailingSecs float64
+	MaxRows            int32
+}
+
+// The Key Vault connections, of every Organization, that are due a check at
+// now, or only the one with this id, as ListRegisteredVaultsDueCheck. One whose
+// client secret Lookout can't read isn't: there's nothing to check it with.
+func (q *Queries) ListKeyVaultConnectionsDueCheck(ctx context.Context, arg ListKeyVaultConnectionsDueCheckParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listKeyVaultConnectionsDueCheck,
+		arg.ID,
+		arg.Now,
+		arg.CheckEverySecs,
+		arg.RetrySecs,
+		arg.RecheckFailingSecs,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -636,6 +724,37 @@ func (q *Queries) MarkKeyVaultConnectionUnreadable(ctx context.Context, arg Mark
 	return result.RowsAffected(), nil
 }
 
+const recordKeyVaultConnectionCheck = `-- name: RecordKeyVaultConnectionCheck :exec
+UPDATE key_vault_connections SET
+    last_checked_at = $1::timestamptz, last_check_problem = $2::text,
+    first_failure_at = $3::timestamptz, failing_since = $4::timestamptz
+WHERE organization_id = $5 AND id = $6
+`
+
+type RecordKeyVaultConnectionCheckParams struct {
+	CheckedAt      time.Time
+	Problem        *string
+	FirstFailureAt *time.Time
+	FailingSince   *time.Time
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+}
+
+// Stores a check of a Key Vault connection. It changes no version: a change made
+// meanwhile isn't stale. The caller has locked the connection, and then read
+// checked_at (GetClock).
+func (q *Queries) RecordKeyVaultConnectionCheck(ctx context.Context, arg RecordKeyVaultConnectionCheckParams) error {
+	_, err := q.db.Exec(ctx, recordKeyVaultConnectionCheck,
+		arg.CheckedAt,
+		arg.Problem,
+		arg.FirstFailureAt,
+		arg.FailingSince,
+		arg.OrganizationID,
+		arg.ID,
+	)
+	return err
+}
+
 const resealKeyVaultConnectionSecret = `-- name: ResealKeyVaultConnectionSecret :execrows
 UPDATE key_vault_connections
 SET client_secret_key_version = $1::integer,
@@ -680,6 +799,10 @@ UPDATE key_vault_connections SET
     client_secret_set_at = CASE WHEN $3::bytea IS NULL THEN client_secret_set_at ELSE now() END,
     client_secret_unreadable_at = CASE WHEN $3::bytea IS NULL THEN client_secret_unreadable_at END,
     client_secret_unreadable_reason = CASE WHEN $3::bytea IS NULL THEN client_secret_unreadable_reason END,
+    last_checked_at = CASE WHEN $3::bytea IS NULL THEN last_checked_at ELSE clock_timestamp() END,
+    last_check_problem = CASE WHEN $3::bytea IS NULL THEN last_check_problem END,
+    first_failure_at = CASE WHEN $3::bytea IS NULL THEN first_failure_at END,
+    failing_since = CASE WHEN $3::bytea IS NULL THEN failing_since END,
     updated_at = now()
 WHERE organization_id = $4 AND id = $5
 `
@@ -692,7 +815,8 @@ type UpdateKeyVaultConnectionParams struct {
 	ID             uuid.UUID
 }
 
-// Changes its display name, and its client secret unless ciphertext is NULL.
+// Changes its display name, and its client secret unless ciphertext is NULL:
+// one that Entra has just issued a token with, so it's checked.
 func (q *Queries) UpdateKeyVaultConnection(ctx context.Context, arg UpdateKeyVaultConnectionParams) error {
 	_, err := q.db.Exec(ctx, updateKeyVaultConnection,
 		arg.DisplayName,

@@ -19,7 +19,9 @@
 //     days ago (dropdeleted.go);
 //   - every bindings.ScheduleRotationsInterval, a job that queues a
 //     rotation of each Rotation binding that's due one, and the rotation
-//     jobs themselves (package bindings), which the API also queues;
+//     jobs themselves (package bindings), which the API also queues, on a
+//     queue of their own, bindings.QueueRotations, since each may wait for
+//     minutes before it writes to Key Vault;
 //   - every bindings.ScheduleCleanupsInterval, a job that queues a cleanup
 //     of each Rotation binding with superseded client secrets that have
 //     expired, and the cleanup jobs themselves, which forced cleanup also
@@ -46,6 +48,11 @@
 //   - every lifecycle.Interval, firing the scheduled notification events
 //     that are due: Heads-up, Deletion warning, Expiry warning and Expired
 //     (package lifecycle);
+//   - every vaulthealth.ScheduleInterval, a job that queues a check of each
+//     Registered vault and Key Vault connection that's due one, and those
+//     checks themselves (vaultchecks.go), which a rotation, a connection that
+//     works again and a vault that gets no token also queue, on a queue of
+//     their own, vaulthealth.Queue, since a vault may not answer;
 //   - every digest.Interval, sending the Team digests and Organization
 //     digests that are due (package digest).
 package worker
@@ -71,6 +78,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
 )
 
 // HeartbeatInterval is how often the heartbeat job runs.
@@ -123,13 +131,14 @@ func AfterSync(pool *pgxpool.Pool, rotator *bindings.Rotator, selfRotator *selfr
 // notifications with deliverer. Start it with Start and stop it with Stop.
 // syncer syncs Entra tenants, rotator rotates Rotation bindings and cleans
 // up their superseded client secrets, selfRotator rotates connection
-// client secrets, scheduler fires the scheduled notification events, and
-// digests sends digests; with nil, they don't. With syncer and rotator,
+// client secrets, scheduler fires the scheduled notification events,
+// digests sends digests, and checks makes the health checks; with nil, they
+// don't. With syncer and rotator,
 // each sync reconciles the Entra tenant's bindings' states, and with
 // syncer and selfRotator, it queues looks at its connections' client
 // secrets that it may have changed (AfterSync).
 func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, deliverer *notify.Deliverer, syncer *entra.Syncer,
-	rotator *bindings.Rotator, selfRotator *selfrotation.Rotator, scheduler *lifecycle.Scheduler, digests *digest.Scheduler,
+	rotator *bindings.Rotator, selfRotator *selfrotation.Rotator, scheduler *lifecycle.Scheduler, digests *digest.Scheduler, checks *VaultChecks,
 ) (*river.Client[pgx.Tx], error) {
 	beats := prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "lookout_worker_heartbeats_total",
@@ -264,9 +273,34 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 		))
 	}
 
+	if checks != nil {
+		if err := river.AddWorkerSafely(workers, &ScheduleVaultChecksWorker{Checks: *checks, Log: log}); err != nil {
+			return nil, fmt.Errorf("register health check scheduler: %w", err)
+		}
+		if err := river.AddWorkerSafely(workers, &CheckVaultWorker{Checks: *checks}); err != nil {
+			return nil, fmt.Errorf("register Registered vault check worker: %w", err)
+		}
+		if err := river.AddWorkerSafely(workers, &CheckConnectionWorker{Checks: *checks}); err != nil {
+			return nil, fmt.Errorf("register Key Vault connection check worker: %w", err)
+		}
+		periodic = append(periodic, river.NewPeriodicJob(
+			VaultCheckSchedule,
+			func() (river.JobArgs, *river.InsertOpts) { return ScheduleVaultChecksArgs{}, nil },
+			&river.PeriodicJobOpts{RunOnStart: true},
+		))
+	}
+
 	client, err := river.NewClient(riverpgxv5.New(pool), &river.Config{
-		Logger:       log,
-		Queues:       map[string]river.QueueConfig{river.QueueDefault: {MaxWorkers: 10}},
+		Logger: log,
+		Queues: map[string]river.QueueConfig{
+			river.QueueDefault: {MaxWorkers: 10},
+			// A rotation waits for minutes, so rotations have workers of their
+			// own.
+			bindings.QueueRotations: {MaxWorkers: bindings.RotationWorkers},
+			// A vault that doesn't answer holds its worker, and mustn't hold up
+			// other jobs.
+			vaulthealth.Queue: {MaxWorkers: vaulthealth.Workers},
+		},
 		Workers:      workers,
 		PeriodicJobs: periodic,
 	})

@@ -17,10 +17,13 @@ load_env
 case "${usage_part?}" in
 web)
   cd web
+  export LOOKOUT_DEV_API_URL="${LOOKOUT_DEV_API_URL:-http://localhost:${LOOKOUT_API_PORT}}"
   exec pnpm dev
   ;;
 *)
   cd server
+  export LOOKOUT_API_LISTEN_ADDR="${LOOKOUT_API_LISTEN_ADDR:-:${LOOKOUT_API_PORT}}"
+  export LOOKOUT_WORKER_LISTEN_ADDR="${LOOKOUT_WORKER_LISTEN_ADDR:-:${LOOKOUT_WORKER_PORT}}"
   exec go run ./cmd/lookout "$usage_part"
   ;;
 esac

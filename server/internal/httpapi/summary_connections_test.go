@@ -58,7 +58,7 @@ func (sc *summaryScene) wantConnectionParity(what string, got *api.ConnectionCou
 		connection string
 		id         uuid.UUID
 	}
-	with, mail, keyVault := map[key]bool{}, false, 0
+	with, mail, keyVault, vaults := map[key]bool{}, false, 0, 0
 	for _, r := range rows {
 		k := key{connection: r.Connection}
 		switch r.Connection {
@@ -69,10 +69,13 @@ func (sc *summaryScene) wantConnectionParity(what string, got *api.ConnectionCou
 			if !with[k] {
 				keyVault++
 			}
+		case "vault":
+			k.id = *r.RegisteredVaultID
+			vaults++
 		}
 		with[k], mail = true, mail || r.Connection == "mail"
 	}
-	if got == nil || got.WithProblems != len(with) || got.KeyVaultWithProblems != keyVault || got.MailHasProblems != mail || (got.First == nil) != (len(rows) == 0) {
+	if got == nil || got.WithProblems != len(with) || got.KeyVaultWithProblems != keyVault || got.VaultsWithProblems != vaults || got.MailHasProblems != mail || (got.First == nil) != (len(rows) == 0) {
 		t.Fatalf("%s: connections %+v, want %d with problems (mail %t) from %+v", what, got, len(with), mail, rows)
 	}
 	if len(rows) > 0 {
@@ -80,7 +83,11 @@ func (sc *summaryScene) wantConnectionParity(what string, got *api.ConnectionCou
 		if string(got.First.Connection) != r.Connection || string(got.First.Problem) != r.Problem || !got.First.At.Equal(r.At) ||
 			(r.Connection == "entra") != (got.First.TenantId != nil) || (got.First.TenantId != nil && *got.First.TenantId != *r.TenantID) ||
 			(r.Connection == "key_vault") != (got.First.KeyVaultConnectionId != nil) ||
-			(got.First.KeyVaultConnectionId != nil && *got.First.KeyVaultConnectionId != *r.KeyVaultConnectionID) {
+			(got.First.KeyVaultConnectionId != nil && *got.First.KeyVaultConnectionId != *r.KeyVaultConnectionID) ||
+			(r.Connection == "vault") != (got.First.RegisteredVaultId != nil) ||
+			(got.First.RegisteredVaultId != nil && *got.First.RegisteredVaultId != *r.RegisteredVaultID) ||
+			(r.Problem == "check_failing") != (got.First.CheckProblem != nil) ||
+			(got.First.CheckProblem != nil && *got.First.CheckProblem != *r.CheckProblem) {
 			t.Errorf("%s: first %+v, want %+v", what, *got.First, r)
 		}
 	}
