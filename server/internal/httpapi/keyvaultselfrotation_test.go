@@ -541,7 +541,7 @@ func TestKeyVaultSelfRotationMeanwhile(t *testing.T) {
 	// Between looks: with a new client secret pending from a rotation that was
 	// interrupted, which Lookout may or may not be able to remove, or with
 	// none.
-	for _, tc := range []string{"pending", "pending, and it can't be removed", "pending, and Read-only", "none pending"} {
+	for _, tc := range []string{"pending", "pending, and it can't be removed", "pending, and Read-only", "pending, and its Entra tenant removed", "none pending"} {
 		t.Run("its client secret is replaced between looks, by an api that doesn't reset its self-rotation, "+tc, func(t *testing.T) {
 			parallel(t)
 			o := newBindingsOrg(t)
@@ -559,6 +559,10 @@ func TestKeyVaultSelfRotationMeanwhile(t *testing.T) {
 				t.Fatal(err)
 			}
 			h.sync(o.contoso)
+			removed := tc == "pending, and its Entra tenant removed"
+			if removed {
+				wantStatus(t, o.removeTenant(o.contoso), http.StatusNoContent)
+			}
 			o.saveWithOldAPI(k, entered.Value)
 			left := tc != "pending" && tc != "none pending"
 			switch tc {
@@ -581,7 +585,12 @@ func TestKeyVaultSelfRotationMeanwhile(t *testing.T) {
 				t.Error("it doesn't have the client secret that was entered")
 			}
 			sr := o.keyVaultConnectionOf(k.Id).SelfRotation
-			if sr.ClientSecretKeyId == nil || *sr.ClientSecretKeyId != entered.KeyID || sr.ExpiresAt == nil || !sr.ExpiresAt.Equal(*entered.End) || sr.FailingSince != nil {
+			if removed {
+				// Nothing can tell Lookout which client secret it is.
+				if sr.Status != api.SelfRotationStatusBlocked || sr.ExpiryStatus != api.SelfRotationExpiryStatusUnseen || sr.ClientSecretKeyId != nil || sr.ExpiresAt != nil || sr.FailingSince != nil {
+					t.Errorf("it shows %+v, want it blocked and unseen", sr)
+				}
+			} else if sr.ClientSecretKeyId == nil || *sr.ClientSecretKeyId != entered.KeyID || sr.ExpiresAt == nil || !sr.ExpiresAt.Equal(*entered.End) || sr.FailingSince != nil {
 				t.Errorf("it shows %+v, want the client secret that was entered", sr)
 			}
 			if n := h.count(`SELECT count(*) FROM connection_self_rotations WHERE id = $1 AND pending_key_id IS NULL`, k.rotation); n != 1 || h.graph.PasswordsAdded(o.contoso) != added {
