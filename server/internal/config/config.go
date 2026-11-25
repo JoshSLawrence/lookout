@@ -83,8 +83,8 @@ const (
 	examplePublicBaseURL = "https://lookout.contoso.example"
 	exampleOperator      = "<tenant ID>:<object ID>"
 	// defaultPropagationWait is longer than Entra has been seen to refuse a
-	// new client secret at some of its sign-in nodes, by a fifth.
-	defaultPropagationWait = 10 * time.Minute
+	// new client secret at some of its sign-in nodes, by a third.
+	defaultPropagationWait = 12 * time.Minute
 	// defaultFakeWait is fake mode's, where no Entra needs the time: long
 	// enough to see a rotation wait, and to end the wait by hand.
 	defaultFakeWait = 30 * time.Second

@@ -115,7 +115,7 @@ and never `LOOKOUT_DATABASE_URL`; `api` and `worker` the other way round.
 | `LOOKOUT_API_LISTEN_ADDR`          | `api`                  | No                                               | `:8081`                                              | No      | The `host:port` the API, its health checks and its metrics listen on. |
 | `LOOKOUT_WORKER_LISTEN_ADDR`       | `worker`               | No                                               | `:8082`                                              | No      | The `host:port` the worker's health checks and metrics listen on. |
 | `LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES` | `api`, `worker`        | No                                               | none                                                 | No      | Comma-separated Key Vault DNS suffixes, besides `vault.azure.net`, that Rotation bindings may use, for sovereign clouds, such as `vault.azure.cn,vault.usgovcloudapi.net`. Lookout calls no other Key Vault hosts. |
-| `LOOKOUT_ROTATION_PROPAGATION_WAIT` | `api`, `worker`       | No                                               | `10m`; `30s` in fake mode                            | No      | How long a rotation of a Rotation binding holds a new client secret's value in the worker's memory before it writes it to Key Vault, so that Entra accepts it everywhere by the time an application reads it: a duration from `0`, which turns the wait off, to `30m`. See [Rotations and the propagation wait](#rotations-and-the-propagation-wait). Set the same for both. |
+| `LOOKOUT_ROTATION_PROPAGATION_WAIT` | `api`, `worker`       | No                                               | `12m`; `30s` in fake mode                            | No      | How long a rotation of a Rotation binding holds a new client secret's value in the worker's memory before it writes it to Key Vault, so that Entra accepts it everywhere by the time an application reads it: a duration from `0`, which turns the wait off, to `30m`. See [Rotations and the propagation wait](#rotations-and-the-propagation-wait). Set the same for both. |
 | `LOOKOUT_PUBLIC_BASE_URL`          | `api`, `worker`        | `api`, in real mode                              | none; `http://localhost:8080` in fake mode           | No      | The URL people open Lookout on, with no path, such as `https://lookout.contoso.example`. It must be `https`, except for `localhost`, because Lookout's cookies are Secure. `api` builds the sign-in redirect URI from it, and sign-in only works there: opened at any other address, the web app moves to this URL. `worker` uses it, if set, to link its emails back to Lookout: set it for both. |
 | `LOOKOUT_SIGNIN_CLIENT_ID`         | `api`, `worker`        | `api`, in real mode                              | none; a fake ID in fake mode                         | No      | The client ID (a GUID) of the [sign-in app registration](#1-create-the-sign-in-app-registration). `worker` uses it, if set, to check which Entra tenants have [approved Lookout's sign-in](#sign-in-from-other-entra-tenants): set it for both. |
 | `LOOKOUT_SIGNIN_CLIENT_SECRET`     | `api`                  | In real mode, this or its `_FILE`                | none; unused in fake mode                            | Yes: `LOOKOUT_SIGNIN_CLIENT_SECRET_FILE` | A client secret of the sign-in app registration. Prefer the `_FILE` variant. |
@@ -209,8 +209,8 @@ private range such as `192.168.0.0/16`. Lookout refuses `0.0.0.0/0` and
 
 #### Rotations and the propagation wait
 
-Entra doesn't accept a new client secret everywhere at once: for about the
-first 8 minutes, some sign-ins with it are refused at random. So a rotation of
+Entra doesn't accept a new client secret everywhere at once: for up to
+about 9 minutes, some sign-ins with it are refused at random. So a rotation of
 a Rotation binding creates the client secret, then waits
 `LOOKOUT_ROTATION_PROPAGATION_WAIT` before it writes the value to Key Vault,
 holding it in the worker's memory alone
@@ -224,7 +224,7 @@ Organization admin can skip the wait for one rotation
   and works out from it how long a rotation may hold its binding.
 - **Rotations have their own queue**, `rotations`, where `worker` runs up to 25
   at once, so those that wait don't hold up syncs, cleanups or email. With the
-  default wait that's about 150 rotations an hour. A waiting rotation holds no
+  default wait that's about 125 rotations an hour. A waiting rotation holds no
   database connection, and reads one row every 5 seconds.
 - **Let `worker` stop in its own time.** When it's told to stop, it removes the
   client secret of each rotation that's waiting from Entra, and queues the
@@ -235,7 +235,7 @@ Organization admin can skip the wait for one rotation
   doesn't rotate again for about an hour: the job queue still counts the
   rotation as running until it rescues it, an hour after it began, and that's
   what forcing a rotation, or the schedule, waits for too. The card says
-  Rotating until the lease expires (30 minutes with the default wait). The
+  Rotating until the lease expires (34 minutes with the default wait). The
   next rotation that succeeds then supersedes the client secret. Nothing needs
   doing, unless the current client secret expires within the hour.
 - While a rotation waits, its app registration can't be released.
@@ -601,7 +601,7 @@ another Entra tenant than its app registration's.
    checks it can reach the vault, then rotates at once by default: a new
    client secret appears in Entra, its value appears in the Key Vault secret,
    and the old client secret is superseded, valid until it expires. If the Key
-   Vault secret already had a version, its value appears about 10 minutes later
+   Vault secret already had a version, its value appears about 12 minutes later
    ([the propagation wait](#rotations-and-the-propagation-wait)).
 
 ## Running with Docker Compose
@@ -1246,7 +1246,7 @@ old one's expiry.
 ### Upgrading to the propagation wait
 
 Migration 00047 only adds columns. From then on, a rotation of a Rotation
-binding waits 10 minutes before it writes to Key Vault
+binding waits 12 minutes before it writes to Key Vault
 ([Rotations and the propagation wait](#rotations-and-the-propagation-wait)):
 set `LOOKOUT_ROTATION_PROPAGATION_WAIT` for `api` and `worker` first to choose
 another time. The new `api` and `worker` queue rotations on the `rotations`

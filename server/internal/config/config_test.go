@@ -130,7 +130,7 @@ func TestPropagationWait(t *testing.T) {
 		azure, value string
 		want         time.Duration
 	}{
-		{"real", "", 10 * time.Minute},
+		{"real", "", 12 * time.Minute},
 		{"fake", "", 30 * time.Second},
 		{"real", "0", 0},
 		{"real", "0s", 0},
