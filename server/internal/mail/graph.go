@@ -32,7 +32,9 @@ import (
 // It keeps each connection's token until shortly before it expires, so a
 // run of emails asks Entra for one token rather than one each. A changed
 // client secret, tenant or client ID is another connection, with a token
-// of its own.
+// of its own. A token carries the permissions granted when Entra issued it,
+// so when Graph refuses one that's more than renewRefusedAfter old, Send gets
+// a new one and sends the email once more.
 type Graph struct {
 	// HTTPClient makes every request. Nil means a client with a
 	// 30-second timeout.
@@ -46,10 +48,25 @@ type Graph struct {
 
 	mu sync.Mutex
 	// tokens are the cached tokens, by tokenKey.
-	tokens map[[32]byte]*oauth2.Token
+	tokens map[[32]byte]*cachedToken
 }
 
 var _ Mailer = (*Graph)(nil)
+
+// cachedToken is one connection's place in the cache.
+type cachedToken struct {
+	// asking holds one value while a call asks Entra for a token, so calls
+	// at the same time ask for one.
+	asking chan struct{}
+	// token is the last token, or nil. Graph's mu guards it.
+	token *graphToken
+}
+
+// graphToken is a token, and when Lookout got it.
+type graphToken struct {
+	*oauth2.Token
+	fetchedAt time.Time
+}
 
 const (
 	defaultLoginBaseURL = "https://login.microsoftonline.com"
@@ -59,6 +76,10 @@ const (
 	// tokenMargin is how long before a cached token expires Graph stops
 	// using it, so a token never expires on its way to Graph.
 	tokenMargin = 5 * time.Minute
+	// renewRefusedAfter is how old a token must be for Graph refusing it to
+	// send the email again with a new one, as package azure's clients do:
+	// since then, an admin may have granted the permission.
+	renewRefusedAfter = time.Minute
 	// maxCachedTokens bounds the cache: replaced connections leave stale
 	// tokens behind, so it starts afresh once it holds this many.
 	maxCachedTokens = 100
@@ -73,15 +94,20 @@ func (g *Graph) client() *http.Client {
 	return &http.Client{Timeout: graphTimeout}
 }
 
-// Send implements Mailer.
+// Send implements Mailer. It retries only what Graph refused, which it didn't
+// send, so no email goes out twice.
 func (g *Graph) Send(ctx context.Context, conn Connection, msg Message) error {
 	raw, err := Compose(conn, msg, time.Now())
 	if err != nil {
 		return Permanent(err)
 	}
-	token, err := g.token(ctx, conn)
-	if err != nil {
-		return err
+	// One deadline for the whole send, so a retry makes it no longer than it
+	// could be without: a token request and a sendMail. A caller whose ctx
+	// ends sooner, such as the api's test email, ends all of it.
+	if timeout := g.client().Timeout; timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 2*timeout)
+		defer cancel()
 	}
 
 	base := g.GraphBaseURL
@@ -90,27 +116,46 @@ func (g *Graph) Send(ctx context.Context, conn Connection, msg Message) error {
 	}
 	endpoint := strings.TrimRight(base, "/") + "/users/" + url.PathEscape(conn.Sender) + "/sendMail"
 	body := base64.StdEncoding.EncodeToString(raw)
+	for renewed := false; ; renewed = true {
+		token, err := g.token(ctx, conn)
+		if err != nil {
+			return err
+		}
+		refused, err := g.sendMail(ctx, conn, endpoint, body, token)
+		if !refused {
+			return err
+		}
+		// Graph refused the token: revoked, or issued before an admin
+		// granted Mail.Send, so it lacks the role. It's dropped however new
+		// it is: a refused email is lost, so the next one gets a new token,
+		// which carries the roles as they are now. But only an old one is
+		// worth a new one at once: a new one carries the roles already.
+		g.forget(conn, token)
+		if renewed || time.Since(token.fetchedAt) <= renewRefusedAfter {
+			return err
+		}
+	}
+}
+
+// sendMail makes one sendMail request, and reports whether Graph refused its
+// token.
+func (g *Graph) sendMail(ctx context.Context, conn Connection, endpoint, body string, token *graphToken) (refused bool, err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(body))
 	if err != nil {
-		return Permanent(fmt.Errorf("build the sendMail request: %w", err))
+		return false, Permanent(fmt.Errorf("build the sendMail request: %w", err))
 	}
 	req.Header.Set("Content-Type", "text/plain")
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 	res, err := g.client().Do(req)
 	if err != nil {
-		return fmt.Errorf("call Graph sendMail: %w", err)
+		return false, fmt.Errorf("call Graph sendMail: %w", err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == http.StatusAccepted || res.StatusCode == http.StatusOK {
-		return nil
+		return false, nil
 	}
-	if res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden {
-		// Graph refused the token: revoked, or issued before an admin
-		// granted Mail.Send, so it lacks the role. The next try gets a new
-		// one, which carries the roles as they are now.
-		g.forget(conn)
-	}
-	return sendMailError(res, conn)
+	refused = res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden
+	return refused, sendMailError(res, conn)
 }
 
 func (g *Graph) login() string {
@@ -127,38 +172,68 @@ func (g *Graph) tokenKey(conn Connection) [32]byte {
 	return sha256.Sum256([]byte(g.login() + "\x00" + conn.TenantID + "\x00" + conn.ClientID + "\x00" + conn.ClientSecret.Reveal()))
 }
 
-// forget drops conn's cached token.
-func (g *Graph) forget(conn Connection) {
+// place returns conn's place in the cache.
+func (g *Graph) place(conn Connection) *cachedToken {
+	key := g.tokenKey(conn)
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	delete(g.tokens, g.tokenKey(conn))
+	c := g.tokens[key]
+	if c == nil {
+		if g.tokens == nil || len(g.tokens) >= maxCachedTokens {
+			g.tokens = map[[32]byte]*cachedToken{}
+		}
+		c = &cachedToken{asking: make(chan struct{}, 1)}
+		g.tokens[key] = c
+	}
+	return c
+}
+
+// forget drops conn's cached token, if it's still token.
+func (g *Graph) forget(conn Connection, token *graphToken) {
+	c := g.place(conn)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if c.token == token {
+		c.token = nil
+	}
+}
+
+// cached returns c's token while it has more than tokenMargin left. One
+// without an expiry isn't used again: Lookout can't tell when to stop.
+func (g *Graph) cached(c *cachedToken) *graphToken {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if c.token != nil && time.Until(c.token.Expiry) > tokenMargin {
+		return c.token
+	}
+	return nil
 }
 
 // token returns an app-only Graph token for conn's app registration: the
-// cached one while it has more than tokenMargin left, otherwise a new one
-// from Entra, which it caches.
-func (g *Graph) token(ctx context.Context, conn Connection) (*oauth2.Token, error) {
-	key := g.tokenKey(conn)
-	g.mu.Lock()
-	cached := g.tokens[key]
-	g.mu.Unlock()
-	if cached != nil && time.Until(cached.Expiry) > tokenMargin {
-		return cached, nil
+// cached one, or a new one from Entra, which it caches. A call waits, within
+// ctx, for one that's already asking.
+func (g *Graph) token(ctx context.Context, conn Connection) (*graphToken, error) {
+	c := g.place(conn)
+	if token := g.cached(c); token != nil {
+		return token, nil
 	}
-	token, err := g.newToken(ctx, conn)
+	select {
+	case c.asking <- struct{}{}:
+		defer func() { <-c.asking }()
+	case <-ctx.Done():
+		return nil, fmt.Errorf("get a Graph token from Entra: %w", ctx.Err())
+	}
+	if token := g.cached(c); token != nil {
+		return token, nil
+	}
+	got, err := g.newToken(ctx, conn)
 	if err != nil {
 		return nil, err
 	}
-	// A token without an expiry isn't kept: Lookout can't tell when to
-	// stop using it.
-	if !token.Expiry.IsZero() {
-		g.mu.Lock()
-		if g.tokens == nil || len(g.tokens) >= maxCachedTokens {
-			g.tokens = map[[32]byte]*oauth2.Token{}
-		}
-		g.tokens[key] = token
-		g.mu.Unlock()
-	}
+	token := &graphToken{Token: got, fetchedAt: time.Now()}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	c.token = token
 	return token, nil
 }
 

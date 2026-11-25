@@ -174,7 +174,9 @@ emails, whether each was sent, and why any failed. Lookout keeps them for 90 day
 Each Organization can send 5 test emails a minute. Lookout retries a failure that
 might pass, such as Graph being unavailable, with backoff for about four
 hours. It doesn't retry one that won't pass without a change, such as a wrong
-client secret or a missing permission.
+client secret or a missing permission. But if Graph refuses an email with a
+token more than a minute old, from before you granted the permission, Lookout
+gets a new token and sends that email once more.
 
 ## Troubleshooting
 
