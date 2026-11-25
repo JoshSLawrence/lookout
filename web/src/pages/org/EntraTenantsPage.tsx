@@ -507,10 +507,16 @@ function SyncStatus({ tenant }: { tenant: EntraTenant }) {
 }
 
 function TestResult({ result }: { result: ConnectionTest }) {
+  // Not a failure to fix: calls go on with the previous client secret.
+  const propagating = result.problem === "secret_propagating";
   return (
-    <Callout tone={result.ok ? "success" : "danger"} role="status" className="mt-4">
+    <Callout
+      tone={result.ok ? "success" : propagating ? "warning" : "danger"}
+      role="status"
+      className="mt-4"
+    >
       <p>
-        {result.ok ? "Connection works. " : "Connection failed. "}
+        {result.ok ? "Connection works. " : propagating ? "" : "Connection failed. "}
         {result.message}
       </p>
     </Callout>
