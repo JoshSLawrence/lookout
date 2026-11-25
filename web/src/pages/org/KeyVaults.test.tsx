@@ -16,6 +16,7 @@ import type {
   UnregisteredVaultList,
   VaultConnectionUses,
 } from "../../api/client";
+import { formatTimeOfDay } from "../../rotation";
 import { contoso, fabrikam, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
@@ -150,6 +151,27 @@ const binding = (
   teamName: payments.name,
   keyVaultSecretName: `${name}-client-secret`,
   state: "active",
+  failingSince: null,
+  consecutiveFailures: 0,
+  rotationQueued: false,
+  rotation: null,
+  effective: {
+    lifetimeDays: 180,
+    rotationThresholdDays: 30,
+    headsUpOffsetDays: 40,
+    deletionWarningOffsetDays: 15,
+  },
+  currentClientSecret: {
+    keyId: id(300 + n),
+    clientSecretId: id(400 + n),
+    displayName: `Lookout: ${name}-client-secret`,
+    hint: "abc",
+    endAt: "2099-04-02T09:00:00Z",
+    addedAt: "2026-11-01T09:00:00Z",
+    supersededAt: null,
+    cleanupQueued: false,
+    cleanupError: null,
+  },
   registered: true,
   ...overrides,
 });
@@ -554,6 +576,64 @@ describe("A Registered vault", () => {
     expect(table.getByText("Failing")).toBeInTheDocument();
     expect(table.getByText("Showing 2 of 41 · Payments 38 · Platform 3")).toBeInTheDocument();
     expect(table.queryByText("Unregistered vault")).not.toBeInTheDocument();
+  });
+
+  it("links each binding to its page, and says how it's doing in a line", async () => {
+    asAdmin();
+    const rotation = {
+      startedAt: "2026-11-24T14:01:59Z",
+      createdAt: "2026-11-24T14:02:00Z",
+      writesAt: "2026-11-24T14:12:00Z",
+      writeNow: null,
+    };
+    const atOnce = { ...rotation, writesAt: null };
+    server.use(
+      handlers.registeredVault(
+        detail({
+          bindings: [
+            binding(1, "healthy"),
+            binding(2, "failing", {
+              state: "failing",
+              consecutiveFailures: 5,
+              failingSince: "2026-11-22T02:00:00Z",
+            }),
+            binding(3, "broken", { state: "broken" }),
+            binding(4, "paused", { state: "paused" }),
+            binding(5, "waiting", { rotation }),
+            binding(6, "creating", { rotation: { ...atOnce, createdAt: null } }),
+            binding(7, "writing", { rotation: atOnce }),
+            binding(8, "queued", { rotationQueued: true }),
+            binding(9, "invalid", { effective: null }),
+            // Its retry is what matters now.
+            binding(10, "retrying", { state: "failing", consecutiveFailures: 1, rotation }),
+          ],
+        }),
+      ),
+    );
+    renderApp(path);
+    const table = within(
+      await screen.findByRole("table", { name: "Rotation bindings on Payments production" }),
+    );
+    expect(table.getByRole("link", { name: "healthy-client-secret" })).toHaveAttribute(
+      "href",
+      `/o/contoso/app-registrations/${id(201)}/bindings/${id(101)}`,
+    );
+    const state = (name: string) => {
+      const row = table.getByRole("link", { name: `${name}-client-secret` }).closest("tr");
+      return (row as HTMLTableRowElement).cells[3];
+    };
+    expect(state("healthy")).toHaveTextContent(/^ActiveNext .*2099/);
+    expect(state("failing")).toHaveTextContent(/^Failing5 in a row since \S/);
+    expect(state("broken")).toHaveTextContent(/^BrokenCurrent client secret gone from Entra$/);
+    expect(state("paused")).toHaveTextContent(/^PausedApp registration deleted in Entra$/);
+    expect(state("waiting")).toHaveTextContent(
+      `ActiveRotatingWrites to Key Vault at about ${formatTimeOfDay(rotation.writesAt)}`,
+    );
+    expect(state("creating")).toHaveTextContent(/Creating the new client secret$/);
+    expect(state("writing")).toHaveTextContent(/Writing to Key Vault now$/);
+    expect(state("queued")).toHaveTextContent(/^ActiveRotation queued$/);
+    expect(state("invalid")).toHaveTextContent(/Can’t rotate until its values are fixed$/);
+    expect(state("retrying")).toHaveTextContent(/^FailingRotatingWrites to Key Vault at about/);
   });
 
   it("points at the bindings that still reach it as an unregistered vault", async () => {

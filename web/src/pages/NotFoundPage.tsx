@@ -5,6 +5,7 @@ import { UnauthorizedError } from "../api/client";
 import { meQuery } from "../api/queries";
 import { AppShell } from "../components/AppShell";
 import { Callout, Loading, PageHeader, linkStyles, pageWidth } from "../components/ui";
+import { ErrorPage } from "./ErrorPage";
 
 /**
  * An address Lookout has no page at, in the shell. It points to the open
@@ -45,7 +46,8 @@ export function NotFoundPage() {
  * NotFoundPage for an address that matches no route at all, such as one that
  * can't be decoded (/o/contoso/%FF): the router renders it outside the
  * signed-in routes, so it adds the shell itself, once the session is known.
- * Without a session, the app goes to the sign-in page, as it does anywhere.
+ * Without a session, the app goes to the sign-in page, and if that can't be
+ * read, something went wrong, as anywhere.
  */
 export function UnmatchedNotFoundPage() {
   const me = useQuery(meQuery);
@@ -63,5 +65,7 @@ export function UnmatchedNotFoundPage() {
       </main>
     );
   }
-  return <NotFoundPage />;
+  // Not NotFoundPage: it asks for the session too, so it would ask again as it
+  // mounted, be replaced by Loading meanwhile, and so on for good.
+  return <ErrorPage />;
 }
