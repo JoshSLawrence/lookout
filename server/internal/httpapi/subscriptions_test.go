@@ -67,6 +67,7 @@ func (h *harness) subscriptionAudit(id uuid.UUID) []string {
 // admin or not, sees and changes only their own, each rule shows what it
 // matches now, and every change is audited.
 func TestMySubscriptions(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	wantStatus(t, h.claim(o.blake, o.hr.Id, o.payments.Id), http.StatusOK)
@@ -162,6 +163,7 @@ const subscribableApps = `FROM app_registration_view WHERE NOT is_entra_connecti
 // only * is a wildcard, case is ignored, and LIKE's own wildcards and
 // escape character match themselves.
 func TestSubscriptionRules(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	wantStatus(t, h.claim(o.blake, o.hr.Id, o.payments.Id), http.StatusOK)
@@ -265,6 +267,7 @@ func TestSubscriptionRules(t *testing.T) {
 // secret, and not those whose rules don't match, nor Subscriptions in
 // another Organization.
 func TestUnclaimedExpiryWarningReachesSubscribers(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	clock := h.useClock()
@@ -302,6 +305,7 @@ func TestUnclaimedExpiryWarningReachesSubscribers(t *testing.T) {
 // as each event happens, so an app registration synced after the
 // Subscription was saved is covered without editing it.
 func TestWildcardSubscriptionCoversNewAppRegistrations(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	clock := h.useClock()
@@ -337,6 +341,7 @@ func TestWildcardSubscriptionCoversNewAppRegistrations(t *testing.T) {
 // member's Subscriptions stop, and being on a Team that doesn't claim the
 // app registration reaches nobody.
 func TestSubscriptionsDeduplicate(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h

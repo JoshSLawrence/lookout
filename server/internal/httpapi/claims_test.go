@@ -123,6 +123,7 @@ func (h *harness) mailTo(subject string) []string {
 // TestClaimAsEntraOwner covers a Team owner claiming directly as one of
 // the app registration's Entra owners, read live from Entra.
 func TestClaimAsEntraOwner(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 
@@ -159,6 +160,7 @@ func TestClaimAsEntraOwner(t *testing.T) {
 // The ownership check reads the Entra owners live, so a change in Entra
 // counts at once, whatever the mirror says.
 func TestClaimChecksOwnersLive(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	blake := fakeIdentity("member").ObjectID
@@ -184,6 +186,7 @@ func TestClaimChecksOwnersLive(t *testing.T) {
 // ownership check uses the mirrored Entra owners, if they're fresh, and
 // says so.
 func TestClaimFallsBackToFreshMirroredOwners(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 
@@ -219,6 +222,7 @@ func TestClaimFallsBackToFreshMirroredOwners(t *testing.T) {
 // refused with 429 rather than checked against the mirror, so spending a
 // budget can't force a claim against stale owners.
 func TestClaimPastAnAccountOrTenantBudgetIsRefused(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	// A budget a minute from full has none left.
@@ -257,6 +261,7 @@ func TestClaimPastAnAccountOrTenantBudgetIsRefused(t *testing.T) {
 // fresh, a claim is refused with 429 and an actionable message, not
 // checked against stale owners.
 func TestClaimAgainstAStaleMirrorIsRefused(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	for _, tc := range []struct {
@@ -295,6 +300,7 @@ func TestClaimAgainstAStaleMirrorIsRefused(t *testing.T) {
 // Team claims is refused: a connection's app registration can't be
 // claimed.
 func TestEntraConnectionCantUseAClaimedAppRegistration(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	wantStatus(t, h.claim(o.avery, o.payroll.Id, o.payments.Id), http.StatusOK)
@@ -326,6 +332,7 @@ func TestEntraConnectionCantUseAClaimedAppRegistration(t *testing.T) {
 // TestMembershipRequestBudget), and a Team submitting again for the same app registration
 // within the hour emails the Organization admins only once.
 func TestClaimRequestBudget(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 
@@ -366,6 +373,7 @@ func TestClaimRequestBudget(t *testing.T) {
 // An Organization admin claims directly for any Team, with no ownership
 // check and no Graph call.
 func TestOrganizationAdminsClaimForAnyTeam(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	res := h.claim(o.avery, o.export.Id, o.ops.Id)
@@ -384,6 +392,7 @@ func TestOrganizationAdminsClaimForAnyTeam(t *testing.T) {
 // Only a Team owner of the claiming Team, or an Organization admin, may
 // claim, request or release.
 func TestClaimAuthorization(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	// Dana is a Team member of Payments, not a Team owner.
@@ -412,6 +421,7 @@ func TestClaimAuthorization(t *testing.T) {
 // connection's, can never be claimed or requested, even by an
 // Organization admin.
 func TestConnectionAppRegistrationsCantBeClaimed(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	if !o.conn.IsEntraConnection || o.conn.IsMailConnection {
@@ -440,6 +450,7 @@ func TestConnectionAppRegistrationsCantBeClaimed(t *testing.T) {
 // Organization admin is emailed; approving one denies the others; the
 // requesting Teams' owners are emailed the outcome.
 func TestClaimRequests(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	// Erin is a second Organization admin, so both are emailed.
@@ -543,6 +554,7 @@ func TestClaimRequests(t *testing.T) {
 // A claim decides the app registration's pending requests, whoever makes
 // it: the claiming Team's own is cancelled and every other Team's denied.
 func TestDirectClaimDecidesPendingRequests(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	mine := decode[api.ClaimRequest](t, h.requestClaim(o.blake, o.crm.Id, o.payments.Id, "Mine"))
@@ -568,6 +580,7 @@ func TestDirectClaimDecidesPendingRequests(t *testing.T) {
 // tenant isn't the app registration's can't claim it directly, even with
 // a matching object ID, so the Team falls back to a claim request.
 func TestGuestIdentityFallsBackToARequest(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	dana := fakeIdentity("invitee")
@@ -585,6 +598,7 @@ func TestGuestIdentityFallsBackToARequest(t *testing.T) {
 }
 
 func TestCancelClaimRequest(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	// Dana is a Team member of Payments, so she sees its request.
@@ -625,6 +639,7 @@ func TestCancelClaimRequest(t *testing.T) {
 }
 
 func TestClaimRequestValidation(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})
 	blake := h.signedIn("member")
@@ -648,6 +663,7 @@ func TestClaimRequestValidation(t *testing.T) {
 // Claiming an app registration deleted in Entra is refused, and so is a
 // claim whose live check finds it gone, which flags it.
 func TestDeletedInEntraCantBeClaimed(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	h.graph.RemoveApplication(o.contoso, o.hr.ObjectId)
@@ -663,6 +679,7 @@ func TestDeletedInEntraCantBeClaimed(t *testing.T) {
 // connection can't be pointed at an app registration a Team claims until
 // it's released.
 func TestMailConnectionCantUseAClaimedAppRegistration(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	wantStatus(t, h.claim(o.blake, o.hr.Id, o.payments.Id), http.StatusOK)
@@ -694,6 +711,7 @@ func TestMailConnectionCantUseAClaimedAppRegistration(t *testing.T) {
 
 // Releasing ends the claim, deletes no Notes, and is audited.
 func TestRelease(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	wantStatus(t, h.claim(o.blake, o.hr.Id, o.payments.Id), http.StatusOK)
@@ -722,6 +740,7 @@ func TestRelease(t *testing.T) {
 // Deleting a Team releases everything it claimed and cancels its pending
 // claim requests, in the same transaction.
 func TestDeleteTeamReleasesItsClaims(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	wantStatus(t, h.claim(o.blake, o.hr.Id, o.payments.Id), http.StatusOK)
@@ -755,6 +774,7 @@ func TestDeleteTeamReleasesItsClaims(t *testing.T) {
 // registrations and client secrets; nobody else but Organization admins
 // does.
 func TestTeamMembersEditTheirTeamsNotes(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	wantStatus(t, h.addTeamMember(o.blake, "contoso", o.payments.Id, o.dana.accountID, api.TeamRoleMember), http.StatusCreated)
@@ -791,6 +811,7 @@ func TestTeamMembersEditTheirTeamsNotes(t *testing.T) {
 
 // The master list's Team and claimed filters, and the Team column.
 func TestMasterListTeamFilters(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	wantStatus(t, h.claim(o.blake, o.hr.Id, o.payments.Id), http.StatusOK)
@@ -849,6 +870,7 @@ func TestMasterListTeamFilters(t *testing.T) {
 // for many Teams claim it exactly once, and the database refuses a second
 // claim even from transactions that skip the service's checks.
 func TestConcurrentClaimsClaimOnce(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	const n = 12

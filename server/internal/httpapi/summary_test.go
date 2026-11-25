@@ -91,6 +91,7 @@ func (sc *summaryScene) summary(b *browser, query string) api.AppRegistrationSum
 // in Entra or a connection's. Times compare as the master list's filters
 // do, so each count matches the list it opens.
 func TestAppRegistrationSummary(t *testing.T) {
+	parallel(t)
 	sc := newSummaryScene(t)
 	o, h, now := sc.bindingsOrg, sc.h, sc.now
 	payments := "teamId=" + o.payments.Id.String()
@@ -225,6 +226,7 @@ func TestAppRegistrationSummary(t *testing.T) {
 // summary of any of its Teams, as the master list's Team filter lets them;
 // a Team of another Organization, or none at all, is 404.
 func TestAppRegistrationSummaryScope(t *testing.T) {
+	parallel(t)
 	sc := newSummaryScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	h.createOrg(o.avery, "Northwind", "northwind")
@@ -248,6 +250,7 @@ func TestAppRegistrationSummaryScope(t *testing.T) {
 }
 
 func TestAppRegistrationSummaryValidation(t *testing.T) {
+	parallel(t)
 	sc := newSummaryScene(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true, pool: sc.h.pool})
 	b := h.signedIn("member")
@@ -279,6 +282,7 @@ func summaryKinds(s api.AppRegistrationSummary) map[string]int {
 // the scene holds, so a definition that changes on both sides at once
 // fails here too.
 func TestSummaryCountsWhatTheDigestNeedsAttentionFor(t *testing.T) {
+	parallel(t)
 	sc := newSummaryScene(t)
 	o, h, now := sc.bindingsOrg, sc.h, sc.now
 	until := now.AddDate(0, 0, 30)

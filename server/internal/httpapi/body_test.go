@@ -26,6 +26,7 @@ func unsized(body string) io.Reader {
 // before any handler runs, for a body over the API's limit, whether the
 // request says how long it is or not.
 func TestOversizedBodyIsRejected(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})
 	b := h.signedIn("member")

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -91,7 +92,12 @@ func TestAuditExportsDontStallTheAPI(t *testing.T) {
 			// Meanwhile, other requests are answered promptly.
 			for range 10 {
 				began := time.Now()
-				wantStatus(t, h.get(avery.Client, "/api/v1/me"), http.StatusOK)
+				res := h.get(avery.Client, "/api/v1/me")
+				if res.StatusCode >= http.StatusInternalServerError {
+					// The response doesn't say why, but the log does.
+					t.Logf("GET /api/v1/me failed after %s; the API's errors:\n%s", time.Since(began), loggedErrors(h))
+				}
+				wantStatus(t, res, http.StatusOK)
 				if took := time.Since(began); tc.capped && took > 2*time.Second {
 					t.Errorf("GET /api/v1/me took %s while downloads ran", took)
 				}
@@ -126,6 +132,17 @@ func TestAuditExportsDontStallTheAPI(t *testing.T) {
 	}
 }
 
+// loggedErrors are the errors the API has logged.
+func loggedErrors(h *harness) string {
+	var out []string
+	for line := range strings.Lines(h.logs.String()) {
+		if strings.Contains(line, `"level":"ERROR"`) {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "")
+}
+
 // get downloads target with c, reading the whole body.
 func get(ctx context.Context, c *http.Client, target string) download {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
@@ -155,6 +172,7 @@ func get(ctx context.Context, c *http.Client, target string) download {
 // TestAuditExportBusy checks the answer while every download slot is
 // taken: 429, with how long to wait, and nothing audited.
 func TestAuditExportBusy(t *testing.T) {
+	parallel(t)
 	limiter := httpapi.NewAuditExportLimiter(8)
 	h := newHarness(t, harnessOptions{auditExports: limiter})
 	avery := h.signedIn("operator")

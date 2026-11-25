@@ -23,6 +23,7 @@ import (
 // queues another look at once, without waiting for the scheduler, which
 // finds them scheduled.
 func TestSelfRotationLooksAgainAfterFirstSync(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	ctx := t.Context()
 	avery := h.signedIn("operator")
@@ -120,6 +121,7 @@ func TestSelfRotationLooksAgainAfterFirstSync(t *testing.T) {
 // has failed, a look no longer waits for it, and says what stops Lookout
 // rotating.
 func TestSelfRotationAfterFailedFirstSync(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -169,6 +171,7 @@ func newFirstSyncOrg(t *testing.T) *firstSyncOrg {
 // Once the Entra tenant is registered, its first sync queues a look at once,
 // which finds it scheduled.
 func TestSelfRotationAfterItsEntraTenantIsRegistered(t *testing.T) {
+	t.Parallel()
 	eachDependentConnection(t, testEntraTenantRegisteredLater)
 }
 
@@ -202,6 +205,7 @@ func testEntraTenantRegisteredLater(t *testing.T, k dependentConnection) {
 // registration a sync doesn't mirror, such as one with a wrong client ID,
 // gets no extra look after each sync: the scheduler looks every CheckEvery.
 func TestSelfRotationNotMirroredIsNotRequeuedEverySync(t *testing.T) {
+	t.Parallel()
 	eachDependentConnection(t, testNotMirroredEverySync)
 }
 

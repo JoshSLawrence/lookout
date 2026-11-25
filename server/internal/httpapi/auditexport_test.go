@@ -69,6 +69,7 @@ var exportFileName = regexp.MustCompile(`^attachment; filename="lookout-audit-co
 // under the same filters, in both formats, and that each download is
 // audited.
 func TestAuditExport(t *testing.T) {
+	parallel(t)
 	f := newAuditFixture(t)
 	for _, tc := range []struct {
 		name  string
@@ -208,6 +209,7 @@ func uuidCell(id *uuid.UUID) string {
 
 // TestAuditExportErrors checks the downloads that can't be made.
 func TestAuditExportErrors(t *testing.T) {
+	parallel(t)
 	f := newAuditFixture(t)
 	for _, q := range []string{
 		"format=csv&group=nonsense",
@@ -230,6 +232,7 @@ func TestAuditExportErrors(t *testing.T) {
 // download an Organization's audit log: only its Organization admins may,
 // and only the downloads made are audited.
 func TestAuditExportAuthorization(t *testing.T) {
+	parallel(t)
 	f := newAuditFixture(t)
 	h := f.h
 	// Blake is on Payments. Dana owns Billing, as a plain member.
@@ -281,6 +284,7 @@ func TestAuditExportAuthorization(t *testing.T) {
 // audit.MaxExportEntries entries, and that the error for more says how to
 // get under it.
 func TestAuditExportCap(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	org := h.createOrg(avery, "Contoso", "contoso")
@@ -334,6 +338,7 @@ func TestAuditExportCap(t *testing.T) {
 // Unicode, quotes, commas and line breaks included, except that a cell a
 // spreadsheet would run as a formula is neutralised. JSON is left as is.
 func TestAuditExportEscaping(t *testing.T) {
+	parallel(t)
 	f := newAuditFixture(t)
 	var orgID uuid.UUID
 	if err := f.h.pool.QueryRow(t.Context(), `SELECT id FROM organizations WHERE slug = 'contoso'`).Scan(&orgID); err != nil {
@@ -415,6 +420,7 @@ func TestAuditExportEscaping(t *testing.T) {
 // them anywhere: it relates to nothing but its Organization, and records
 // each such filter as unknown.
 func TestAuditExportFilteredByAnotherOrganization(t *testing.T) {
+	parallel(t)
 	f := newAuditFixture(t)
 	h := f.h
 	h.createOrg(f.avery, "Northwind", "northwind")

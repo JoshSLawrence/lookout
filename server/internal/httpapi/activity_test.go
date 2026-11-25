@@ -75,6 +75,7 @@ func with(query url.Values, kv ...string) url.Values {
 }
 
 func TestTeamActivity(t *testing.T) {
+	parallel(t)
 	f := newActivityFixture(t)
 	path := "/api/v1/orgs/contoso/teams/" + f.payments.String() + "/activity"
 	team := url.Values{"teamId": {f.payments.String()}}
@@ -142,6 +143,7 @@ func TestTeamActivity(t *testing.T) {
 }
 
 func TestAppRegistrationActivity(t *testing.T) {
+	parallel(t)
 	f := newActivityFixture(t)
 	app := "/api/v1/orgs/contoso/app-registrations/" + f.appID.String()
 	path := app + "/activity"
@@ -222,6 +224,7 @@ func TestAppRegistrationActivity(t *testing.T) {
 // Team's request for the same app registration, with its justification and
 // denial. Organization admins see every one.
 func TestAppRegistrationActivityHidesOtherTeamsClaimRequests(t *testing.T) {
+	parallel(t)
 	f := newActivityFixture(t)
 	h := f.h
 	portal := findApp(h.appRegistrations(f.avery, "contoso", ""), "Contoso HR Portal")
@@ -316,6 +319,7 @@ func flatten(query url.Values) []string {
 // 400 only for someone who may read the audit log or Activity asked for:
 // anyone else gets the 403 or 404 they get without it.
 func TestAuditAccessComesBeforeTheFilter(t *testing.T) {
+	parallel(t)
 	f := newActivityFixture(t)
 	// The spec forbids a malformed actor, so only a harness that allows
 	// invalid requests sends one.

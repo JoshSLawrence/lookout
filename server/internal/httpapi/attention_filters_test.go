@@ -111,6 +111,7 @@ func (sc *summaryScene) seedAttention(until time.Time) {
 // the summary does: expired at or before now, expiring after now and at
 // or before the horizon.
 func TestMasterListAttentionFilters(t *testing.T) {
+	parallel(t)
 	sc := newSummaryScene(t)
 	o, now := sc.bindingsOrg, sc.now
 	sc.seedAttention(now.AddDate(0, 0, 30))
@@ -169,6 +170,7 @@ func TestMasterListAttentionFilters(t *testing.T) {
 }
 
 func TestMasterListAttentionFilterValidation(t *testing.T) {
+	parallel(t)
 	sc := newSummaryScene(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true, pool: sc.h.pool})
 	b := h.signedIn("member")
@@ -192,6 +194,7 @@ func TestMasterListAttentionFilterValidation(t *testing.T) {
 // summary has no count of app registrations with a binding in each one
 // state, so those totals are checked against a count made apart.
 func TestMasterListOpensWhatTheSummaryCounts(t *testing.T) {
+	parallel(t)
 	sc := newSummaryScene(t)
 	o, now := sc.bindingsOrg, sc.now
 	sc.seedAttention(now.AddDate(0, 0, 30))
@@ -247,6 +250,7 @@ func TestMasterListOpensWhatTheSummaryCounts(t *testing.T) {
 // still work; and the master list's filters keep the app registrations
 // they're on.
 func TestRotatingAndSupersededCounts(t *testing.T) {
+	parallel(t)
 	sc := newSummaryScene(t)
 	o, h, now := sc.bindingsOrg, sc.h, sc.now
 	const hr = "contoso/Contoso HR Portal"
@@ -353,6 +357,7 @@ func TestRotatingAndSupersededCounts(t *testing.T) {
 // columns say it should. A pending rotation makes one managed, as a
 // binding does.
 func TestAttentionViewsMatchClientSecretView(t *testing.T) {
+	parallel(t)
 	sc := newSummaryScene(t)
 	o, h, now := sc.bindingsOrg, sc.h, sc.now
 	sc.seedAttention(now.AddDate(0, 0, 30))

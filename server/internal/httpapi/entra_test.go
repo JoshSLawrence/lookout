@@ -116,6 +116,7 @@ func (h *harness) testConnection(b *browser, slug string, tenantID uuid.UUID) ap
 }
 
 func TestEntraTenantLifecycle(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	org := h.createOrg(avery, "Contoso", "contoso")
@@ -205,6 +206,7 @@ func TestEntraTenantLifecycle(t *testing.T) {
 }
 
 func TestEntraTenantValidation(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -227,6 +229,7 @@ func TestEntraTenantValidation(t *testing.T) {
 }
 
 func TestEntraTenantBelongsToOneOrganization(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -249,6 +252,7 @@ func TestEntraTenantBelongsToOneOrganization(t *testing.T) {
 // its public tenant ID alone can't claim it, and opening sign-in to its
 // users takes a credential in it.
 func TestRegisteringNeedsAWorkingConnection(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -302,6 +306,7 @@ func TestRegisteringNeedsAWorkingConnection(t *testing.T) {
 // admin-granted Graph role that reads app registrations, and an app
 // registration homed in the tenant.
 func TestRegisteringNeedsTenantControl(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -342,6 +347,7 @@ func TestRegisteringNeedsTenantControl(t *testing.T) {
 }
 
 func TestTestConnectionIsRateLimited(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -360,6 +366,7 @@ func TestTestConnectionIsRateLimited(t *testing.T) {
 }
 
 func TestOnlyAdminsManageEntraTenants(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -391,6 +398,7 @@ func TestOnlyAdminsManageEntraTenants(t *testing.T) {
 }
 
 func TestConnectionTestReportsProblems(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -429,6 +437,7 @@ func TestConnectionTestReportsProblems(t *testing.T) {
 // Acceptance: write mode is detected correctly for both permission sets,
 // and re-checked during sync.
 func TestWriteModeDetected(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	clock := h.useSyncClock()
 	avery := h.signedIn("operator")
@@ -491,6 +500,7 @@ func TestWriteModeDetected(t *testing.T) {
 // Acceptance: against the fake, an app registration added between sync
 // cycles appears within one cycle, and a deleted one is detected.
 func TestSyncMirrorsEntraTenant(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	clock := h.useSyncClock()
 	avery := h.signedIn("operator")
@@ -636,6 +646,7 @@ func TestSyncMirrorsEntraTenant(t *testing.T) {
 }
 
 func TestSyncSchedule(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	org := h.createOrg(avery, "Contoso", "contoso")
@@ -678,6 +689,7 @@ func TestSyncSchedule(t *testing.T) {
 }
 
 func TestAppRegistrationPages(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -713,6 +725,7 @@ func TestAppRegistrationPages(t *testing.T) {
 // The sign-in gate admits people whose home Entra tenant is registered with
 // "users may sign in".
 func TestSignInGateAdmitsRegisteredEntraTenants(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
