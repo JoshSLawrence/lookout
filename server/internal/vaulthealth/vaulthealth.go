@@ -164,7 +164,10 @@ func Next(prev State, o Outcome, saved, at time.Time) State {
 	if o.Class == Refused && at.Before(saved.Add(JustSavedFor)) {
 		// Nor does this decide anything: what was failing still is. But what got
 		// no token with the client secret before this one isn't failing for that
-		// any more, and it's this one that's refused.
+		// any more, and it's this one that's refused. A vault that was failing as
+		// it refuses the connection's tokens is stored alike, so that's hidden,
+		// for up to about 22 minutes after the save: until JustSavedFor is over,
+		// and RetryAfterFailure from then, as that may pass.
 		if prev.Problem != nil && (!NoToken(*prev.Problem) || !prev.TestedAt.Before(saved)) {
 			next.FirstFailure, next.Since = prev.FirstFailure, prev.FailingSince()
 		}

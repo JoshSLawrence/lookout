@@ -483,7 +483,7 @@ those show when a rotation fails. An Entra connection is checked by each sync.
 | --- | --- | --- |
 | **Healthy** | The last check, or test, passed | After 6 hours |
 | **Check failed, retrying** | It failed for a reason that may pass: no answer, an unexpected one, a client secret saved less than 12 minutes ago that Entra refused, or one Lookout has just rotated to, which a connection is only ever shown as this for | After 10 minutes, or as soon as those 12 minutes are over |
-| **Failing** | It failed for a reason that may pass, 10 minutes or more after it first did, however often it was tested in between; or for one that needs someone: no role, the firewall, another Entra tenant, or a client secret that's invalid, expired or unreadable | After an hour, so it's Healthy within the hour of being fixed, or at once if you press Test, or within minutes if you save a client secret |
+| **Failing** | It failed for a reason that may pass, 10 minutes or more after it first did, however often it was tested in between; or for one that needs someone: no role, the firewall, another Entra tenant, or a client secret that's invalid, expired or unreadable | After an hour, so it's Healthy within the hour of being fixed, or at once if you press Test. A vault that got no token is checked within a minute of a client secret being saved for its connection |
 | **Not checked yet** | It hasn't been tested as it is now, such as once its connection's client ID has changed | Within minutes |
 | **Unknown** | It last passed more than 12 hours ago, so the worker may not be running | |
 
