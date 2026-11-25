@@ -62,15 +62,24 @@ run go test -race -count=1 -timeout 10m -parallel "$parallel" "${args[@]}"
 # Budgets for how long queries take don't count under the race detector, so
 # the tests that have them (internal/perftest) run again without it, with
 # nothing beside them. The first shard runs them all.
-if [[ "$all" == true && (-z "$shard" || "$shard" == 1/*) ]]; then
+flags=false
+for arg in "${packages[@]}"; do
+  [[ "$arg" != -* ]] || flags=true
+done
+if [[ "$flags" == true ]]; then
+  log_info "Performance budgets aren't checked when go test has flags. Leave them out to check them."
+elif [[ -z "$shard" || "$shard" == 1/* ]]; then
+  lines="$(go list -f '{{.ImportPath}} {{join .TestImports " "}} {{join .XTestImports " "}}' "${packages[@]}" |
+    awk '/ [^ ]*\/internal\/perftest( |$)/ { print $1 }')"
   perf=()
   while IFS= read -r line; do
-    perf+=("$line")
-  done < <(go list -f '{{.ImportPath}} {{join .TestImports " "}} {{join .XTestImports " "}}' ./... |
-    awk '/ [^ ]*\/internal\/perftest( |$)/ { print $1 }')
-  [[ ${#perf[@]} -gt 0 ]] ||
+    [[ -z "$line" ]] || perf+=("$line")
+  done <<<"$lines"
+  if [[ ${#perf[@]} -gt 0 ]]; then
+    log_step "Performance budgets, without the race detector"
+    run go test -count=1 -timeout 10m -p 1 -run 'Performance$' "${perf[@]}"
+  elif [[ "$all" == true ]]; then
     die "No package's tests import internal/perftest, so no performance budget would be enforced. If it moved, update mise-tasks/test/go."
-  log_step "Performance budgets, without the race detector"
-  run go test -count=1 -timeout 10m -p 1 -run 'Performance$' "${perf[@]}"
+  fi
 fi
 log_ok "Go tests passed"
