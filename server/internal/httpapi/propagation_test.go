@@ -95,6 +95,9 @@ func (o *waitingOrg) rotatorWith(d time.Duration) *bindings.Rotator {
 	r.RemoveWait = time.Millisecond
 	r.Wait = func(ctx context.Context, d time.Duration, poll func(context.Context) bool) (bool, error) {
 		o.waits, o.stopping = append(o.waits, d), ctx.Done()
+		if end, ok := ctx.Deadline(); !ok || time.Until(end) <= d {
+			h.t.Errorf("the rotation has until %s, which leaves no time for a wait of %s", end, d)
+		}
 		stopped := false
 		if o.during != nil {
 			stopped = o.during(func() bool {
@@ -769,6 +772,22 @@ func TestBindingChangedDuringTheWait(t *testing.T) {
 			wantStatus(o.h.t, o.h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, o.b.Id),
 				api.UpdateRotationBindingRequest{VaultUri: new("https://contoso-other.vault.azure.net/"), KeyVaultSecretName: o.b.KeyVaultSecretName}), http.StatusOK)
 		}, true, false},
+		{"moved onto a Registered vault at the same vault URI", func(o *waitingOrg) {
+			v := o.registerOn("Payments production", testVault, entraRef(o.contoso))
+			o.h.exec(`UPDATE rotation_bindings SET registered_vault_id = $1`, v.Id)
+		}, true, false},
+		{"moved to another Entra connection", func(o *waitingOrg) {
+			o.h.exec(`UPDATE rotation_bindings SET vault_entra_tenant_id = $1`, o.fabr)
+		}, true, false},
+		{"moved to a Key Vault connection", func(o *waitingOrg) {
+			o.h.exec(`UPDATE rotation_bindings SET vault_key_vault_connection_id = $1`, o.writer(o.contoso).Id)
+		}, true, false},
+		{"its app registration became a connection's", func(o *waitingOrg) {
+			o.h.exec(`UPDATE entra_tenants SET client_id = $2 WHERE tenant_id = $1`, o.contoso, o.hr.AppId)
+		}, false, false},
+		{"claimed by another Team", func(o *waitingOrg) {
+			o.h.exec(`UPDATE claims SET team_id = $2 WHERE app_registration_id = $1`, o.hr.Id, o.ops.Id)
+		}, false, false},
 		{"its claim ended", func(o *waitingOrg) {
 			o.h.exec(`DELETE FROM claims WHERE app_registration_id = $1`, o.hr.Id)
 		}, false, false},
@@ -1011,4 +1030,172 @@ func TestPropagationWaitPollsCheaply(t *testing.T) {
 		return false
 	}
 	o.rotate(bindings.OutcomeRotated)
+}
+
+// TestShutdownAsItReconnects covers a rotation stopped after its wait, as it
+// opens the connections it writes with again: it's interrupted, not failed.
+func TestShutdownAsItReconnects(t *testing.T) {
+	parallel(t)
+	o := newWaitingOrg(t)
+	before := o.inEntra()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	hook := &queryHook{name: "GetEntraTenant"}
+	rotator, err := bindings.NewRotator(o.poolWith(hook), bindings.RotatorOptions{
+		Keys: o.h.keys, Graph: o.graph, KeyVault: o.h.keyVault, Recorder: o.h.recorder, PropagationWait: propagationWait,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotator.Wait = func(context.Context, time.Duration, func(context.Context) bool) (bool, error) {
+		hook.do = cancel
+		return false, nil
+	}
+	o.requestRotation()
+	if out, err := rotator.Rotate(ctx, o.b.Id); out != bindings.OutcomeInterrupted || !errors.Is(err, bindings.ErrInterrupted) {
+		t.Errorf("%s, %v", out, err)
+	}
+	if hook.do != nil {
+		t.Fatal("it never read the connection again, so the test didn't reach it")
+	}
+	if o.inEntra() != before || o.leftover() != 0 || o.versions() != 1 {
+		t.Errorf("%d client secrets in Entra, want %d; %d left over", o.inEntra(), before, o.leftover())
+	}
+	o.untold()
+}
+
+// TestRemovalAfterTheWaitUsesTheConnectionAsItIs covers the Entra connection's
+// client secret replaced while a rotation waits, whose Key Vault write then
+// fails: it removes its client secret from Entra with the new one, as Entra no
+// longer accepts the old.
+func TestRemovalAfterTheWaitUsesTheConnectionAsItIs(t *testing.T) {
+	parallel(t)
+	o := newWaitingOrg(t)
+	h := o.h
+	before := o.inEntra()
+	h.keyVault.FailWrites(vaultURI(t, testVault).Name, azure.KeyVaultFailed)
+	o.during = func(func() bool) bool {
+		h.graph.SetClientSecret(o.contoso, "another-connection-secret")
+		wantStatus(t, h.call(o.avery, http.MethodPatch, "/api/v1/orgs/contoso/entra-tenants/"+o.contoso.String(),
+			api.UpdateEntraTenantRequest{ClientSecret: new("another-connection-secret")}), http.StatusOK)
+		return false
+	}
+	o.rotate(bindings.OutcomeFailed)
+	if o.inEntra() != before || o.leftover() != 0 {
+		t.Errorf("%d client secrets in Entra, want %d; %d left over", o.inEntra(), before, o.leftover())
+	}
+}
+
+// TestLeaseTakenOver covers another rotation taking a binding's lease just
+// before this one records its client secret, and while it waits: either way it
+// removes its client secret, and leaves the other's lease, and what it says of
+// its own rotation, alone.
+func TestLeaseTakenOver(t *testing.T) {
+	for _, tc := range []struct {
+		what string
+		when func(o *waitingOrg, take func())
+	}{
+		{"before it records its client secret", func(o *waitingOrg, take func()) { o.h.hooks.afterAddPassword = func(string) { take() } }},
+		{"while it waits", func(o *waitingOrg, take func()) {
+			o.during = func(func() bool) bool { take(); return false }
+		}},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			parallel(t)
+			o := newWaitingOrg(t)
+			before, taker := o.inEntra(), uuid.New()
+			tc.when(o, func() {
+				o.h.exec(`UPDATE rotation_bindings SET rotation_lease = $1, rotation_started_at = now(), rotation_created_at = NULL, rotation_writes_at = NULL`, taker)
+			})
+			o.rotate(bindings.OutcomeSkipped)
+			if n := o.h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_lease = $1 AND rotation_started_at IS NOT NULL
+				AND rotation_created_at IS NULL AND rotation_writes_at IS NULL`, taker); n != 1 {
+				t.Error("it touched the other rotation's lease")
+			}
+			if o.inEntra() != before || len(o.h.keyVault.AllValues()) != 0 {
+				t.Errorf("%d client secrets in Entra, want %d", o.inEntra(), before)
+			}
+		})
+	}
+}
+
+// TestLeaseOutlastsTheWait covers a lease older than rotations took before they
+// waited, and younger than they may take now: everything that asks whether a
+// binding is rotating says it is. Releasing and rotating are in
+// TestRotationTimeouts.
+func TestLeaseOutlastsTheWait(t *testing.T) {
+	parallel(t)
+	o := newWaitingOrg(t)
+	h := o.h
+	if old := bindings.LeaseTimeout(0); old >= 25*time.Minute {
+		t.Fatalf("a lease of a rotation that doesn't wait lasts %s, so 25 minutes tells nothing", old)
+	}
+	const aged = `rotation_lease = gen_random_uuid(), rotation_started_at = now() - interval '25 minutes'`
+	const free = `rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL`
+	set := func(columns string) {
+		t.Helper()
+		h.exec(`UPDATE rotation_bindings SET ` + columns)
+	}
+
+	// A rotation whose own lease has got that old still writes.
+	o.during = func(func() bool) bool {
+		h.exec(`UPDATE rotation_bindings SET rotation_started_at = now() - interval '25 minutes'`)
+		return false
+	}
+	o.rotate(bindings.OutcomeRotated)
+	o.during = nil
+	b := o.binding()
+
+	// The API shows it.
+	set(aged + `, rotation_attempt_name = 'x', rotation_attempt_end = now()`)
+	if o.binding().Rotation == nil {
+		t.Error("the API doesn't show the rotation")
+	}
+
+	// A cleanup waits for it.
+	set(free)
+	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/client-secrets/"+b.SupersededClientSecrets[0].KeyId.String()+"/cleanup",
+		api.ForceCleanupRequest{ConfirmAppRegistrationName: o.hr.DisplayName}), http.StatusAccepted)
+	set(aged)
+	if res, err := h.rotator.Cleanup(t.Context(), b.Id); err != nil || !res.Busy {
+		t.Errorf("cleanup: %+v, %v", res, err)
+	}
+
+	// A repair is refused.
+	set(`broken_at = now()`)
+	wantError(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/repair",
+		api.RepairRotationBindingRequest{ClientSecretId: uuid.New()}), http.StatusConflict, "rotation_in_progress")
+	set(`broken_at = NULL`)
+
+	// A sync that finds its current client secret gone doesn't break it, nor
+	// ask Graph about it; nor if it starts to rotate as Graph is asked.
+	set(free)
+	o.age(o.hr.Id)
+	h.graph.RemoveClientSecretUnreported(o.contoso, o.hr.ObjectId, b.CurrentClientSecret.KeyId)
+	h.exec(`DELETE FROM client_secrets WHERE key_id = $1`, b.CurrentClientSecret.KeyId)
+	reconcile := func(want api.BindingState, reads int) {
+		t.Helper()
+		got := 0
+		hook := h.hooks.beforeApplication
+		h.hooks.beforeApplication = func() {
+			got++
+			if hook != nil {
+				hook()
+			}
+		}
+		if err := h.rotator.Reconcile(t.Context(), o.contoso); err != nil {
+			t.Fatal(err)
+		}
+		h.hooks.beforeApplication = nil
+		if state := o.binding().State; state != want || got != reads {
+			t.Errorf("the binding is %s after %d reads of Graph, want %s after %d", state, got, want, reads)
+		}
+	}
+	set(aged)
+	reconcile(api.Active, 0)
+	set(free)
+	h.hooks.beforeApplication = func() { set(aged) }
+	reconcile(api.Active, 1)
+	set(free)
+	reconcile(api.Broken, 1)
 }
