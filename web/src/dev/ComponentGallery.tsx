@@ -738,10 +738,7 @@ function Layouts() {
 
 function Cards() {
   return (
-    <Section
-      title="Cards and avatars"
-      description="A card is one object with internal structure; danger is for a danger zone."
-    >
+    <Section title="Cards and avatars" description="A card is one object with internal structure.">
       <div className="grid items-start gap-4 sm:grid-cols-3">
         <Card
           title="Team digest"
@@ -757,9 +754,6 @@ function Cards() {
           }
         >
           <p className="text-sm text-fg-2">Mondays at 08:00, Europe/London.</p>
-        </Card>
-        <Card title="Delete this Team" tone="danger">
-          <p className="text-sm text-fg-2">It can’t be undone.</p>
         </Card>
         <div className="flex items-center gap-3">
           <Avatar name="Avery Operator" />

@@ -38,7 +38,6 @@ All pairs below were checked with the WCAG 2.x formula; every text-on-background
 | `--ring` | `#ea580c` | `#fb923c` | focus ring (never used for text) |
 | `--danger` / `-fg` | `#b91c1c` / `#fff` | `#f87171` / `#1f0505` | danger text, solid danger button (6.5 / 6.4) |
 | `--danger-soft` / `-fg` | `#fdecec` / `#991b1b` | `#3b1414` / `#fca5a5` | critical pill, danger callout (7.3 / 8.5) |
-| `--danger-border` | `#d59c99` | `#754340` | border of a danger card, such as a danger zone: `--danger` 35% over `--border` (decorative; the heading carries the meaning) |
 | `--warning-soft` / `-fg` | `#fdf3dc` / `#8a4b06` | `#3a2a08` / `#fcd34d` | warning pill, callout (6.2 / 9.6) |
 | `--success-soft` / `-fg` | `#e6f6ea` / `#166534` | `#0f2e1a` / `#86efac` | Managed, Active, Sent (6.4 / 10.5) |
 | `--info-soft` / `-fg` | `#e8f0fe` / `#1e40af` | `#12233f` / `#93c5fd` | connections, informational (7.6 / 8.7) |
@@ -149,7 +148,7 @@ Container with border, lg radius, `--surface`; header row on `--surface-2`, stic
 
 `Field` = label (12px/500) + control + optional help (12px `--fg-3`) + error (12px danger). Controls are 34px, `--surface`, `--border-strong`, focus = `--ring` border + 3px 25% ring. Selects are styled (custom chevron, `appearance: none`), with `color-scheme` set so native popups match the theme. Settings forms group into cards with a single sticky-bottom save bar when the form is long (Defaults); short forms save inline. `Locked` checkboxes align in a fixed column beside the control.
 
-**Member search** (`MemberSearch`) is how every form picks an Organization member, never a select of everyone: a combobox `Input` with its results in a listbox under it (avatar, name, email; `--accent-soft` with a check for the one picked, a `--ring` inset for the one the arrow keys highlight). It searches 300ms after typing stops, from 2 characters, and shows at most 20 results.
+**Member search** (`MemberSearch`) is how every form picks an Organization member, never a select of everyone: a combobox `Input` with its results in a listbox under it (avatar, name, email; `--accent-soft` with a check for the one picked, a `--ring` inset for the one the arrow keys highlight). It searches 300ms after typing stops, from 2 characters, and shows at most 20 results. Enter only ever picks, so it never submits the form with a name half typed.
 
 **Team search** (`TeamSearch`) is how every form and filter picks a Team, never a select of every Team, since an Organization can have more Teams than one list holds: a combobox `Input` with its results in a listbox under it (`--accent-soft` with a check for the one picked, a `--ring` inset for the one the arrow keys highlight). It searches 250ms after typing stops and shows at most 20 Teams, saying when more match. Claim and Request list the Teams you can manage before you type, with the first picked; filters and Subscriptions search once you type, and show the Team picked as a chip or a list item by name, where Enter only ever picks, so it never submits the form with a name half typed.
 
@@ -210,7 +209,7 @@ Skeleton rows (3) with the table header visible; skeleton blocks for cards; neve
 
 ### Detail page layout
 
-Two columns above 1024px: main `minmax(0,1fr)`, rail 300px sticky. Rail holds Details (definition list), Note, pending Claim requests, digest/summary. Below 1024px the rail follows the main column. A page whose main content is a wide table has no rail: Details is a tab.
+Two columns above 1024px: main `minmax(0,1fr)`, rail 300px sticky. Rail holds Details (definition list), Note, digest/summary. Below 1024px the rail follows the main column. What waits on a decision, such as pending Claim requests, comes before both, at every width. A page whose main content is a wide table has no rail: Details is a tab.
 
 Tabs when the page has two or more collections or long content; stacked sections only when every section fits one screen (a member's page). A tab is routed or in the URL (`?tab=`), so a link can open it. Activity is the last tab; at Organization and Platform level, the audit log is a page of its own.
 
