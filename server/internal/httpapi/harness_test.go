@@ -359,7 +359,8 @@ func parallel(t *testing.T) {
 	t.Helper()
 	t.Parallel()
 	parallelSlots <- struct{}{}
-	// Run last: once the harness's database is gone.
+	// Run last: once the harness's connections are closed, and its database is
+	// being dropped, or is gone.
 	t.Cleanup(func() { <-parallelSlots })
 }
 
