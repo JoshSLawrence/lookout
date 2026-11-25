@@ -816,6 +816,7 @@ func (r *Rotator) startAfresh(ctx context.Context, log *slog.Logger, t target) (
 	if t.row.PendingKeyID != nil && t.blocked() == nil {
 		r.dropPending(ctx, log, t)
 	}
+	reset := false
 	err := r.inOrgTx(ctx, t.row.OrganizationID, func(_ pgx.Tx, q *dbq.Queries) error {
 		_, err := q.GetKeyVaultConnectionForUpdate(ctx, dbq.GetKeyVaultConnectionForUpdateParams{
 			OrganizationID: t.row.OrganizationID, ID: *t.row.KeyVaultConnectionID,
@@ -833,10 +834,14 @@ func (r *Rotator) startAfresh(ctx context.Context, log *slog.Logger, t target) (
 		if locked.LeaseActive || locked.ConnectionSelfRotation.Generation != t.row.Generation {
 			return nil
 		}
+		reset = true
 		return q.ResetKeyVaultSelfRotation(ctx, dbq.ResetKeyVaultSelfRotationParams{OrganizationID: t.row.OrganizationID, KeyVaultConnectionID: *t.row.KeyVaultConnectionID})
 	})
 	if err != nil {
 		return OutcomeSkipped, fmt.Errorf("reset the Key Vault connection's self-rotation: %w", err)
+	}
+	if !reset {
+		return OutcomeSkipped, nil
 	}
 	log.InfoContext(ctx, "a Key Vault connection's client secret was saved without resetting its self-rotation; starting afresh", "pending_key_id", t.row.PendingKeyID)
 	return OutcomeSkipped, nil
