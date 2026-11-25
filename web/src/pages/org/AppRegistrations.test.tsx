@@ -155,7 +155,7 @@ describe("the master list", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("status")).toHaveTextContent(
-        "2 app registrations · matching these filters",
+        /^2 app registrations · matching these filters$/,
       );
     });
     expect(screen.getByRole("heading", { level: 1, name: "App registrations" })).toBeVisible();
@@ -192,7 +192,7 @@ describe("the master list", () => {
     );
     renderApp("/o/contoso/app-registrations");
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent("1 app registration");
+      expect(screen.getByRole("status")).toHaveTextContent(/^1 app registration$/);
     });
 
     await userEvent.click(screen.getByRole("button", { name: "More filters" }));
@@ -876,6 +876,7 @@ describe("an app registration", () => {
             clientSecrets: [],
             certificates: [],
             ownerObjectIds: [],
+            deletedInEntraAt: null,
           },
         }),
       ),
@@ -899,8 +900,30 @@ describe("an app registration", () => {
     // Its Entra owners are a row of its details.
     await userEvent.click(screen.getByRole("tab", { name: "Details" }));
     const owners = screen.getByText("Entra owners", { selector: "dt" }).nextElementSibling;
-    expect(owners).toHaveTextContent(/^NoneAdd one in the Entra admin center/);
+    expect(owners).toHaveTextContent(
+      /^NoneAdd one in the Entra admin center.* can claim it directly\./,
+    );
     expect(owners).toBeVisible();
+  });
+
+  it.each<[string, Partial<AppRegistration>]>([
+    ["claimed", { teamId: "7a7a7a7a-0000-4000-8000-000000000001", teamName: "Payments" }],
+    ["deleted in Entra", { deletedInEntraAt: "2026-11-15T12:00:00Z" }],
+    ["one of Lookout's connections", { isEntraConnection: true }],
+  ])("doesn't offer to claim through an Entra owner one that's %s", async (_, over) => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(
+        detail({
+          appRegistration: { ...payroll, ownerObjectIds: [], deletedInEntraAt: null, ...over },
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${payroll.id}?tab=details`);
+    const term = await screen.findByText("Entra owners", { selector: "dt" });
+    expect(term.nextElementSibling).toHaveTextContent(/^NoneEntra listed none/);
+    expect(screen.getByText("Entra listed none when Lookout last synced it.")).toBeVisible();
+    expect(screen.queryByText(/can claim it directly/)).toBeNull();
   });
 
   it("renders Notes as Markdown, without any HTML", async () => {

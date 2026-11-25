@@ -82,6 +82,28 @@ function useAudit(pages: Parameters<typeof handlers.orgAudit>[0], onRequest?: (u
 }
 
 describe("the Organization audit log", () => {
+  it("has its status line while it loads, empty, so its count is announced", async () => {
+    let load: () => void = () => undefined;
+    const loaded = new Promise<void>((resolve) => {
+      load = resolve;
+    });
+    useAudit([]);
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/audit", async () => {
+        await loaded;
+        return HttpResponse.json({ entries: [claimed, failed], nextCursor: null });
+      }),
+    );
+    renderApp("/o/contoso/audit");
+    const status = await screen.findByRole("status");
+    expect(status).toBeEmptyDOMElement();
+    load();
+    await waitFor(() => {
+      expect(status).toHaveTextContent(/^2 entries$/);
+    });
+    expect(status).toBeInTheDocument();
+  });
+
   it("lists entries newest first, with who acted, formatted dates and outcomes", async () => {
     useAudit([{ entries: [claimed, failed], nextCursor: null }]);
     renderApp("/o/contoso/audit");
@@ -100,7 +122,7 @@ describe("the Organization audit log", () => {
     const failure = screen.getByRole("row", { name: /Rotation of Payroll API/ });
     expect(within(failure).getByText("Lookout")).toBeInTheDocument();
     expect(within(failure).getByText("Failed")).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("2 entries");
+    expect(screen.getByRole("status")).toHaveTextContent(/^2 entries$/);
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
@@ -144,7 +166,7 @@ describe("the Organization audit log", () => {
 
     await screen.findByRole("row", { name: /Claimed Payroll API/ });
     expect(screen.getByRole("status")).toHaveTextContent(
-      "1 entry · matching these filters · the newest, with older ones below",
+      /^1 entry · matching these filters · the newest, with older ones below$/,
     );
     const first = asked[0];
     expect(first?.get("group")).toBe("claims");

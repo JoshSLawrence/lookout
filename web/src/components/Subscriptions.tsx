@@ -1,6 +1,6 @@
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BellOff, Pencil, Plus, Trash2, X } from "lucide-react";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import type {
   Subscription,
@@ -93,7 +93,21 @@ export function SubscriptionsSection({
 
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "subscriptions"] });
+  // Where focus goes once the form for a new one opens, or closes.
+  const section = useRef<HTMLDivElement>(null);
+  const createButton = useRef<HTMLButtonElement>(null);
+  const focusNext = useRef<"form" | "button" | null>(null);
+  useEffect(() => {
+    const next = focusNext.current;
+    focusNext.current = null;
+    if (next === "form" && editing === "new") {
+      section.current?.querySelector<HTMLElement>("form input")?.focus();
+    } else if (next === "button") {
+      createButton.current?.focus();
+    }
+  }, [editing]);
   const close = () => {
+    if (editing === "new") focusNext.current = "button";
     setEditing(null);
     setDraft(undefined);
     onStarted?.();
@@ -102,9 +116,10 @@ export function SubscriptionsSection({
     mutationFn: ({ body, id }: { body: SubscriptionRequest; id?: string }) =>
       saveSubscription(orgSlug, body, id),
     onSuccess: async (_, { id }) => {
+      // The list first, so that the button focus returns to stays.
+      await refresh();
       setSaved(id ? "Saved the Subscription." : "Subscribed.");
       close();
-      await refresh();
     },
   });
   const remove = useMutation({
@@ -117,6 +132,7 @@ export function SubscriptionsSection({
 
   const create = (
     <Button
+      ref={createButton}
       variant="primary"
       size="sm"
       icon={Plus}
@@ -124,6 +140,7 @@ export function SubscriptionsSection({
         save.reset();
         setSaved(null);
         setDraft(undefined);
+        focusNext.current = "form";
         setEditing("new");
       }}
     >
@@ -138,7 +155,7 @@ export function SubscriptionsSection({
       description="Subscriptions email you about notification events as they happen, by Entra tenant, Team, app registration, client secret and whether something is managed."
       actions={!list.isPending && !empty && editing !== "new" ? create : undefined}
     >
-      <div className="flex flex-col gap-4">
+      <div ref={section} className="flex flex-col gap-4">
         {saved && (
           <Callout tone="success" role="status">
             {saved}
@@ -150,6 +167,34 @@ export function SubscriptionsSection({
           <EmptyState icon={BellOff} title="No Subscriptions yet" action={create}>
             Create one to be emailed about the app registrations you choose, whoever claims them.
           </EmptyState>
+        )}
+        {editing === "new" && (
+          <div>
+            {draft?.unmapped && draft.unmapped.length > 0 && (
+              <Notice>
+                Some of the master list’s filters can’t be part of a Subscription, so this one
+                leaves them out:
+                <ul className="mt-2 list-disc space-y-1 pl-5">
+                  {draft.unmapped.map((k) => (
+                    <li key={k}>{unmappedFilterReason[k]}</li>
+                  ))}
+                </ul>
+              </Notice>
+            )}
+            <SubscriptionForm
+              orgSlug={orgSlug}
+              label="New Subscription"
+              initial={draft ?? { eventKinds: allEventKinds, rule: {} }}
+              names={{}}
+              submitLabel="Subscribe"
+              pending={save.isPending}
+              error={save.error}
+              onSubmit={(body) => {
+                save.mutate({ body });
+              }}
+              onCancel={close}
+            />
+          </div>
         )}
         <ul className="flex flex-col gap-3 empty:hidden" aria-label="Subscriptions">
           {list.data?.map((sub, i) =>
@@ -188,34 +233,6 @@ export function SubscriptionsSection({
             ),
           )}
         </ul>
-        {editing === "new" && (
-          <div>
-            {draft?.unmapped && draft.unmapped.length > 0 && (
-              <Notice>
-                Some of the master list’s filters can’t be part of a Subscription, so this one
-                leaves them out:
-                <ul className="mt-2 list-disc space-y-1 pl-5">
-                  {draft.unmapped.map((k) => (
-                    <li key={k}>{unmappedFilterReason[k]}</li>
-                  ))}
-                </ul>
-              </Notice>
-            )}
-            <SubscriptionForm
-              orgSlug={orgSlug}
-              label="New Subscription"
-              initial={draft ?? { eventKinds: allEventKinds, rule: {} }}
-              names={{}}
-              submitLabel="Subscribe"
-              pending={save.isPending}
-              error={save.error}
-              onSubmit={(body) => {
-                save.mutate({ body });
-              }}
-              onCancel={close}
-            />
-          </div>
-        )}
       </div>
     </Section>
   );

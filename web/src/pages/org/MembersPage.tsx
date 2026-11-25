@@ -405,7 +405,7 @@ function MemberActions({
           }
         }}
         title={`Remove ${name}?`}
-        description={`${name} loses access to this Organization and leaves every Team they’re on.`}
+        description={`${name} loses access to this Organization and leaves every Team they’re on. If they’re the last Team owner of one, open them from the list instead, to choose who replaces them.`}
         footer={
           <>
             <DialogClose>

@@ -116,7 +116,7 @@ export function AppRegistrationsPage() {
         filtered={isFiltered(search)}
         className="mt-4"
         onClearFilters={clearFilters}
-        filterChips={
+        besideCount={
           active.length > 0 && (
             <>
               <ul aria-label="Active filters" className="flex flex-wrap gap-1.5">
@@ -208,8 +208,7 @@ export function AppRegistrationList({
   filters,
   filtered,
   onClearFilters,
-  filterChips,
-  qualifiers = [],
+  besideCount,
   empty,
   className,
 }: {
@@ -219,10 +218,8 @@ export function AppRegistrationList({
   filtered: boolean;
   /** Offered when nothing matches the filters. */
   onClearFilters?: () => void;
-  /** The active filters, beside the count. */
-  filterChips?: ReactNode;
-  /** What else the status line says of the list, after the count. */
-  qualifiers?: ReactNode[];
+  /** Beside the count, such as the active filters, whether or not it loads. */
+  besideCount?: ReactNode;
   /** What to show when there are none at all, rather than "No app registrations yet". */
   empty?: ReactNode;
   className?: string;
@@ -241,9 +238,9 @@ export function AppRegistrationList({
       <ListStatus
         count={total}
         noun="app registration"
-        qualifiers={[filtered && "matching these filters", ...qualifiers]}
+        qualifiers={[filtered && "matching these filters"]}
       >
-        {filterChips}
+        {besideCount}
       </ListStatus>
       {list.isPending && (
         <>

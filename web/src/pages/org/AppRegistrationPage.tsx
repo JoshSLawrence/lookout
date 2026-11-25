@@ -70,7 +70,13 @@ import {
   needAttention,
   whyNotRotatable,
 } from "../../bindings";
-import { connectionKind, isConnection, writeAccessLabel, writeModeLabel } from "../../labels";
+import {
+  canBeClaimed,
+  connectionKind,
+  isConnection,
+  writeAccessLabel,
+  writeModeLabel,
+} from "../../labels";
 import { useWidth } from "../../useWidth";
 import { rotationRefetchMs } from "../../rotation";
 import { useOrgSlug } from "./useOrgSlug";
@@ -856,8 +862,9 @@ function EntraOwners({ app, tenant }: { app: AppRegistration; tenant?: EntraTena
         <>
           <span className="text-fg-3">None</span>
           <span className="mt-0.5 block text-xs text-fg-2">
-            Add one in the Entra admin center: a Team owner who’s an Entra owner can claim it
-            directly.
+            {canBeClaimed(app)
+              ? "Add one in the Entra admin center: a Team owner who’s an Entra owner can claim it directly."
+              : "Entra listed none when Lookout last synced it."}
           </span>
         </>
       ) : (

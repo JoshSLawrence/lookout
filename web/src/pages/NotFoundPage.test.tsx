@@ -1,10 +1,33 @@
-import { screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { act, screen, waitFor, within } from "@testing-library/react";
+import { HttpResponse, http } from "msw/http";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { browser } from "../signIn";
 import { contoso, handlers, testMe, testMeWithOrgs } from "../test/handlers";
 import { renderApp } from "../test/render";
 import { server } from "../test/server";
+
+/** Answers GET /api/v1/me with 500, always, and counts the requests. */
+function meFails() {
+  let count = 0;
+  server.use(
+    http.get("*/api/v1/me", () => {
+      count++;
+      return HttpResponse.json({ code: "internal", message: "pq: no" }, { status: 500 });
+    }),
+  );
+  return () => count;
+}
+
+/** Lets seconds pass on the fake clock, with the requests sent meanwhile answered. */
+async function pass(seconds: number) {
+  for (let i = 0; i < seconds; i++) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_000);
+      for (let turn = 0; turn < 10; turn++) await new Promise((r) => setImmediate(r));
+    });
+  }
+}
 
 describe("an address Lookout has no page at", () => {
   it.each([
@@ -67,6 +90,51 @@ describe("an address Lookout has no page at", () => {
       ).toHaveAttribute("href", "/o/contoso");
     },
   );
+
+  describe("when the session can't be read", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    });
+
+    it.each(["/nowhere", "/o/contoso/%FF"])(
+      "gives up and says something went wrong at %s",
+      async (path) => {
+        // React logs the error it catches.
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        const requests = meFails();
+        renderApp(path);
+        await pass(60);
+        expect(
+          screen.getByRole("heading", { level: 1, name: "Something went wrong" }),
+        ).toBeInTheDocument();
+        expect(document.body).not.toHaveTextContent(/pq:/);
+        // The first, and three retries.
+        expect(requests()).toBe(4);
+      },
+    );
+  });
+
+  it("asks for the session no more often at an address that can't be decoded", async () => {
+    const count = async (path: string) => {
+      let requests = 0;
+      server.use(
+        http.get("*/api/v1/me", () => {
+          requests++;
+          return HttpResponse.json(testMeWithOrgs);
+        }),
+      );
+      const { unmount } = renderApp(path);
+      await screen.findByRole("heading", { level: 1, name: "Page not found" });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      unmount();
+      return requests;
+    };
+    const atNowhere = await count("/nowhere");
+    expect(await count("/o/contoso/%FF")).toBeLessThanOrEqual(atNowhere);
+  });
 
   it("points someone with no Organization to the home page", async () => {
     server.use(handlers.getMe(testMe));

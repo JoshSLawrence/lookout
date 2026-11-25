@@ -436,7 +436,6 @@ function ClientSecretsSection({
           {
             label: "Actions",
             kind: "actions" as const,
-            hidden: true,
             className: stickyActionsHead,
           },
         ]

@@ -163,6 +163,7 @@ describe("a Team's Activity", () => {
     renderApp(`/o/fabrikam/teams/${payments.id}`);
 
     await userEvent.click(await screen.findByRole("tab", { name: "Activity" }));
+    expect(screen.getByText(/^What happened to the Payments Team: its members/)).toBeVisible();
     const table = await screen.findByRole("table", { name: "Activity of Payments" });
     expect(within(table).getByRole("row", { name: /Claimed Payroll API/ })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Load older entries" }));
@@ -352,7 +353,7 @@ describe("an app registration's Activity", () => {
     expect(activity).toBeVisible();
     const table = await within(activity).findByRole("table", { name: "Activity of Payroll API" });
     expect(within(table).getAllByRole("row")).toHaveLength(3);
-    expect(within(activity).getByRole("status")).toHaveTextContent("2 entries");
+    expect(within(activity).getByRole("status")).toHaveTextContent(/^2 entries$/);
 
     // The app registration and its Entra tenant are fixed.
     const filters = within(activity).getByRole("search");

@@ -175,7 +175,7 @@ test("request to join a Team from the Teams page, and join once a Team owner app
   await signIn(dana, /Dana Invitee/);
   await dana.goto(`/o/${org.slug}/teams`);
   const row = dana.getByRole("main").getByRole("row", { name: /Payments/ });
-  await row.getByRole("button", { name: "Request to join Payments", exact: true }).click();
+  await row.getByRole("button", { name: "Request to join the Payments Team", exact: true }).click();
   const dialog = dana.getByRole("dialog", { name: "Request to join the Payments Team" });
   await dialog
     .getByRole("textbox", { name: "Message (optional)" })
@@ -190,9 +190,11 @@ test("request to join a Team from the Teams page, and join once a Team owner app
     "Asked to join the Payments Team.",
   );
   await expect(row.getByText("Request pending")).toBeVisible();
-  await expect(row.getByRole("button", { name: "Cancel request to join Payments" })).toBeFocused();
   await expect(
-    row.getByRole("button", { name: "Request to join Payments", exact: true }),
+    row.getByRole("button", { name: "Cancel request to join the Payments Team" }),
+  ).toBeFocused();
+  await expect(
+    row.getByRole("button", { name: "Request to join the Payments Team", exact: true }),
   ).toBeHidden();
   for (const colorScheme of ["light", "dark"] as const) {
     await dana.emulateMedia({ colorScheme });
@@ -203,7 +205,9 @@ test("request to join a Team from the Teams page, and join once a Team owner app
   await row.getByRole("link", { name: "Payments" }).click();
   await expect(dana.getByRole("heading", { name: "Payments" })).toBeVisible();
   await expect(dana.getByRole("main").getByText("Request pending")).toBeVisible();
-  await expect(dana.getByRole("button", { name: "Cancel request to join Payments" })).toBeVisible();
+  await expect(
+    dana.getByRole("button", { name: "Cancel request to join the Payments Team" }),
+  ).toBeVisible();
   for (const colorScheme of ["light", "dark"] as const) {
     await dana.emulateMedia({ colorScheme });
     expect(await pageAxeViolations(dana)).toEqual([]);

@@ -161,8 +161,10 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     // Dana's Team now claims both.
     await dana.getByRole("link", { name: team }).first().click();
     await dana.getByRole("tab", { name: "App registrations" }).click();
-    await expect(dana.getByRole("status")).toHaveText(
-      "2 app registrations · Open in the master list",
+    await expect(dana.getByRole("status")).toHaveText("2 app registrations");
+    await expect(dana.getByRole("link", { name: "Open in the master list" })).toHaveAttribute(
+      "href",
+      new RegExp(`/o/${org.slug}/app-registrations\\?teamId=[0-9a-f-]{36}$`),
     );
     await expect(appRow(dana, "Fabrikam Orders")).toBeVisible();
 
