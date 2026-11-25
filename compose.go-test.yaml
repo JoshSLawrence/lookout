@@ -1,0 +1,32 @@
+# The Postgres that `mise run test:go` runs the Go integration tests against,
+# locally and in CI. It's its own server, rather than compose.yaml's, so that it
+# can skip waiting for the disk: the tests make and drop a database each, and
+# each drop checkpoints the whole server. Nothing in it outlives a test run, so
+# it keeps its data in memory, and leaves no volume behind.
+#
+# Docker picks its port, so it never clashes with another worktree's. The task
+# leaves it running, for the next time. `docker compose down` doesn't stop it:
+# `docker compose --file compose.go-test.yaml down` does.
+services:
+  go-test-postgres:
+    image: postgres:17.12-trixie@sha256:0d938e975177bef9f1f61f3f9dbcf2e0aa0a139568f66d3415ed8892eb97f6ac
+    # What the tests rely on keeps its default: some check that their commits
+    # still wait for the log to be written (dbtest.CheckServerSettings).
+    command: [postgres, -c, fsync=off, -c, full_page_writes=off, -c, max_wal_size=256MB]
+    # Its size is a limit, which a full run stays well under.
+    tmpfs: /var/lib/postgresql/data:size=2g
+    environment:
+      POSTGRES_USER: lookout
+      POSTGRES_PASSWORD: lookout
+      POSTGRES_DB: lookout
+    # Docker's own network, so that it isn't on the one that compose.yaml makes
+    # for the same project.
+    network_mode: bridge
+    ports:
+      - "127.0.0.1::5432"
+    healthcheck:
+      # Over TCP, which Postgres opens only once it's set up.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U lookout -d lookout"]
+      interval: 1s
+      timeout: 5s
+      retries: 60

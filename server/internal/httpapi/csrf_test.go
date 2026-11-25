@@ -85,6 +85,7 @@ func (h *harness) sessionsState(t *testing.T) string {
 // own token then gets what roleMatrix says, so it was only the token that
 // stopped it.
 func TestEveryUnsafeOperationNeedsTheSessionsCSRFToken(t *testing.T) {
+	parallel(t)
 	s := newMatrixScene(t)
 	h := s.h
 	ops := unsafeOperations(t)
@@ -189,6 +190,7 @@ func flip(c byte) string {
 // even for the same Account, signing in again gives a new one, and a token
 // works only with the session it was issued to.
 func TestCSRFTokenIsBoundToItsSession(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	laptop, phone := h.signedIn("operator"), h.signedIn("operator")
 	if laptop.accountID != phone.accountID {
@@ -239,6 +241,7 @@ func TestCSRFTokenIsBoundToItsSession(t *testing.T) {
 // Access-Control-Allow-* header on any route, for a preflight or a real
 // request, signed in or not.
 func TestNoCORS(t *testing.T) {
+	parallel(t)
 	const evil = "https://evil.example"
 	wantNoCORS := func(t *testing.T, what string, header http.Header) {
 		t.Helper()

@@ -113,6 +113,7 @@ func testConnectionOrphanDigest(t *testing.T, kind string) {
 // long it's been there; and before a client secret that only expires
 // soon.
 func TestDigestRanksConnectionProblemsBySeverity(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	orphan := uuid.New()
@@ -144,6 +145,7 @@ func TestDigestRanksConnectionProblemsBySeverity(t *testing.T) {
 // counts scheduled rotations and cleanups due exactly at the next digest,
 // as it does unmanaged client secrets expiring then.
 func TestDigestComingUpIncludesItsEnd(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	q := dbq.New(h.pool)

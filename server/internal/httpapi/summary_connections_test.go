@@ -93,6 +93,7 @@ func (sc *summaryScene) wantConnectionParity(what string, got *api.ConnectionCou
 // registration isn't one. Nobody else gets them, whatever they ask, and
 // another Organization's never show.
 func TestAppRegistrationSummaryConnections(t *testing.T) {
+	parallel(t)
 	sc := newSummaryScene(t)
 	o, h, now := sc.bindingsOrg, sc.h, sc.now
 	var contosoName string

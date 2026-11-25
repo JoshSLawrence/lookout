@@ -17,6 +17,7 @@ func loginReturningTo(returnTo string) string {
 // attempt on the server, never in a cookie or the identity provider's
 // state.
 func TestSignInReturnsToThePageItStartedFrom(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	h.createOrg(h.signedIn("operator"), "Contoso", "contoso")
 	const page = "/o/contoso/app-registrations?status=expiring&q=a%2Fb"
@@ -56,6 +57,7 @@ func TestSignInReturnsToThePageItStartedFrom(t *testing.T) {
 // The redirect to the public base URL keeps returnTo, so sign-in started at
 // another address still returns to the page.
 func TestSignInKeepsReturnToThroughTheMoveToThePublicHost(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	h.createOrg(h.signedIn("operator"), "Contoso", "contoso")
 	const page = "/o/contoso/teams"
@@ -77,6 +79,7 @@ func TestSignInKeepsReturnToThroughTheMoveToThePublicHost(t *testing.T) {
 // package signin covers every rule; these go through the API's query
 // decoding.
 func TestSignInIgnoresUnsafeReturnTo(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	h.createOrg(h.signedIn("operator"), "Contoso", "contoso")
 
@@ -118,6 +121,7 @@ func TestSignInIgnoresUnsafeReturnTo(t *testing.T) {
 // The stored page is checked again when it's used, so even a bad value in
 // the database never becomes the redirect.
 func TestSignInChecksReturnToAgainWhenItsUsed(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	h.createOrg(h.signedIn("operator"), "Contoso", "contoso")
 
@@ -141,6 +145,7 @@ func TestSignInChecksReturnToAgainWhenItsUsed(t *testing.T) {
 // sign-in returns: the API then answers 404 for it, the same as for one
 // that doesn't exist, and the web app shows its usual not-found page.
 func TestSignInReturnsToAnotherOrganizationAsNotFound(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")

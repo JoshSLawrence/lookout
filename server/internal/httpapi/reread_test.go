@@ -51,6 +51,7 @@ func (o *bindingsOrg) mirrored(appID, keyID uuid.UUID) bool {
 // so the binding is broken and its recipients hear, once, however many
 // syncs and re-reads follow.
 func TestRereadFindsBrokenBinding(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
@@ -105,6 +106,7 @@ func TestRereadFindsBrokenBinding(t *testing.T) {
 // for Broken detection, BrokenGrace after the binding began to manage its
 // current client secret. Graph, read live, still confirms each one first.
 func TestRereadFindsBrokenBindingWhileSyncsFail(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	hr := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
@@ -171,6 +173,7 @@ func TestRereadFindsBrokenBindingWhileSyncsFail(t *testing.T) {
 // the next re-read catches up. A client secret first mirrored within
 // RereadGrace is never dropped, since the live read may lag its creation.
 func TestRereadIsolatesFailures(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	hr := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
@@ -297,6 +300,7 @@ func TestRereadWaitsForSync(t *testing.T) {
 // Entra, so its binding isn't paused and no one hears. A sync, which delta
 // queries tell of a real deletion, does that.
 func TestRereadLeavesNotFoundToSync(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
@@ -330,6 +334,7 @@ func TestRereadLeavesNotFoundToSync(t *testing.T) {
 // run queues a re-read of each Entra tenant with a Rotation binding, which
 // finds a binding broken that delta sync never would.
 func TestWorkerRereadsOnCleanupRuns(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})

@@ -91,6 +91,7 @@ func (k *credentialKeyVault) usedWith(clientID uuid.UUID, secret string) bool {
 // Every sealed column must have a swap here: the test fails when a new one
 // appears without one.
 func TestSwappedCiphertextIsRefused(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	ctx := t.Context()
