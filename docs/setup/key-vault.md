@@ -407,7 +407,7 @@ reach them and the Teams whose bindings they are. **Register** registers one;
 | This Key Vault secret holds the client secret of another app registration  | Its latest version is tagged with another `lookout-app-id`            | Choose another Key Vault secret name                                                    |
 | This Key Vault secret's latest version has a lookout-app-id tag that isn't an application ID | Something other than Lookout set `lookout-app-id` to text that isn't a UUID | Choose another Key Vault secret name, or, once nothing else uses it, set the tag to this app registration's application ID |
 | This Key Vault secret already exists, and Lookout didn't write it          | It exists with no Lookout tags                                        | Confirm it may be overwritten, or choose another name                                   |
-| A deleted Key Vault secret with this name is waiting in soft-delete       | A secret of that name was deleted and not purged                      | Recover or purge it in the vault, or choose another Key Vault secret name               |
+| A deleted Key Vault secret with this name is waiting in soft-delete       | A secret of that name was deleted and not purged. The pre-check can't see it: the first rotation says so | Recover or purge it in the vault, or choose another Key Vault secret name               |
 | This Key Vault secret has more than 500 versions                           | Lookout can't tell which version is the latest                        | Delete and purge the Key Vault secret, or choose another Key Vault secret name          |
 
 ## When a rotation fails

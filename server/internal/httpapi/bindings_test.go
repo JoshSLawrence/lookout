@@ -387,7 +387,9 @@ func TestBindingHonoursLockedDefaults(t *testing.T) {
 }
 
 // TestBindingPrecheckFailures covers each way the Key Vault pre-check
-// fails, with the fake Key Vault, and its message.
+// fails, with the fake Key Vault, and its message. A real vault says only of a
+// write that the Key Vault secret is deleted
+// (TestRotationIntoADeletedKeyVaultSecret).
 func TestBindingPrecheckFailures(t *testing.T) {
 	o := newBindingsOrg(t)
 	h := o.h

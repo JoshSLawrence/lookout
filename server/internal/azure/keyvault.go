@@ -475,7 +475,9 @@ func (t *keyVaultTenant) CheckToken(ctx context.Context) error {
 }
 
 // Check implements TenantKeyVault. It lists the secret's versions, which
-// carry no values: a 404 means the secret doesn't exist yet, which is fine.
+// carry no values: a 404, or none, means the secret doesn't exist yet, which
+// is fine. A vault also lists none for a secret that was deleted and not
+// purged, so only SetSecret finds that out.
 func (t *keyVaultTenant) Check(ctx context.Context, v VaultURI, name string) (SecretState, error) {
 	if !ValidKeyVaultSecretName(name) {
 		return SecretState{}, fmt.Errorf("%q isn't a Key Vault secret name", name)
