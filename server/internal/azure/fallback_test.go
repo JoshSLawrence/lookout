@@ -744,3 +744,113 @@ func TestGraphRedirectsArentFollowed(t *testing.T) {
 		}
 	}
 }
+
+// wantNoEcho fails the test if err, printed any way a caller or a log might, or
+// what it wraps, holds a client secret, or is long.
+func wantNoEcho(t *testing.T, what string, err error, secrets ...string) {
+	t.Helper()
+	if err == nil {
+		return
+	}
+	var logs strings.Builder
+	slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug - 100})).Error("failed", "error", err)
+	text := fmt.Sprintf("%v %+v %#v %q %s", err, err, err, err, logs.String())
+	for e := err; e != nil; e = errors.Unwrap(e) {
+		text += fmt.Sprintf(" %v %+v %#v", e, e, e)
+	}
+	noEcho(t, what, text, secrets...)
+	if len(err.Error()) > 1500 {
+		t.Errorf("%s is %d bytes", what, len(err.Error()))
+	}
+}
+
+// Whatever a vault, or a proxy before it, answers a set with, its error holds
+// nothing of the generated client secret that was set, and the problem is as it
+// was.
+func TestVaultEchoesNeverLeak(t *testing.T) {
+	const value = "canary.gen~a+b/c=d&e%f<g"
+	for _, echo := range graphtest.VaultEchoAnswers(t) {
+		t.Run(echo.Name, func(t *testing.T) {
+			f := newFakeVaultServer(t)
+			f.handle = func(w http.ResponseWriter, _ *http.Request) {
+				echo.Answer(w, url.Values{"client_secret": {value}}.Encode())
+			}
+			kv := f.client(KeyVaultOptions{})
+			wantNoEcho(t, "the error", kv.SetSecret(t.Context(), testVaultURI, "x", value, time.Now().Add(time.Hour), nil), value)
+			if len(f.bodies) == 0 || graphtest.Leaked(f.bodies[0], value) == "" {
+				t.Error("the vault never saw the value")
+			}
+			// A read sends no value, only its token: no answer that isn't one
+			// reaches its error either.
+			for _, p := range []string{"a malformed", "a redirect", "a 307", "an answer"} {
+				if strings.HasPrefix(echo.Name, p) {
+					_, err := kv.Check(t.Context(), testVaultURI, "x")
+					wantNoEcho(t, "a read's error", err, value)
+				}
+			}
+		})
+	}
+}
+
+// A set's failures keep their problem, and the codes that say why.
+func TestVaultSetKeepsDiagnostics(t *testing.T) {
+	for name, tc := range map[string]struct {
+		handle  http.HandlerFunc
+		problem KeyVaultProblem
+		says    string
+	}{
+		"RBAC":     {kvError(403, "Forbidden", "ForbiddenByRbac"), KeyVaultForbidden, "403 Forbidden/ForbiddenByRbac"},
+		"firewall": {kvError(403, "Forbidden", "ForbiddenByFirewall"), KeyVaultFirewall, "403 Forbidden/ForbiddenByFirewall"},
+		"token":    {kvError(401, "Unauthorized", "AKV10022"), KeyVaultConnection, "401 Unauthorized/AKV10022"},
+		"deleted":  {kvError(409, "ObjectIsDeletedButRecoverable", ""), KeyVaultDeletedSecret, "409 ObjectIsDeletedButRecoverable/"},
+		"server":   {kvError(500, "InternalServerError", ""), KeyVaultFailed, "500 InternalServerError/"},
+		"another tenant's, by its message": {func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"error":{"code":"Unauthorized","message":"AKV10032: Invalid issuer."}}`))
+		}, KeyVaultWrongTenant, "401 Unauthorized/"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeVaultServer(t)
+			f.handle = tc.handle
+			err := f.client(KeyVaultOptions{}).SetSecret(t.Context(), testVaultURI, "x", "v", time.Now().Add(time.Hour), nil)
+			var kv *KeyVaultError
+			if !errors.As(err, &kv) || kv.Problem != tc.problem || !strings.Contains(err.Error(), tc.says) {
+				t.Errorf("%v, want %s saying %q", err, tc.problem, tc.says)
+			}
+		})
+	}
+}
+
+// Whatever Microsoft Graph, or a proxy before it, answers addPassword with, its
+// error holds nothing of the client secret it generated.
+func TestAddPasswordEchoesNeverLeak(t *testing.T) {
+	const value = "canary.gen~a+b/c=d&e%f<g"
+	answers := graphtest.VaultEchoAnswers(t)
+	for _, body := range []string{
+		`{"keyId":"SECRET","secretText":"SECRET"}`, `{"keyId":"urn:SECRET","secretText":"SECRET"}`,
+		`{"secretText":"SECRET","endDateTime":"SECRET"}`, `{"secretText":"SECRET","startDateTime":"SECRET"}`,
+		`{"secretText":"SECRET","hint":{"v":"SECRET"}}`, `{"secretText":["SECRET"]}`, `{"secretText":"SECRET"`, `SECRET`,
+	} {
+		answers = append(answers, graphtest.EchoAnswer{Name: "a 200 of " + body, Answer: func(w http.ResponseWriter, form string) {
+			form, _ = url.QueryUnescape(form)
+			_, secret, _ := strings.Cut(form, "client_secret=")
+			_, _ = fmt.Fprint(w, strings.ReplaceAll(body, "SECRET", secret))
+		}})
+	}
+	for _, echo := range answers {
+		t.Run(echo.Name, func(t *testing.T) {
+			s := graphtest.New(t, graphtest.ReadWriteAll)
+			s.OnGraph(func(w http.ResponseWriter, _ *http.Request) bool {
+				echo.Answer(w, url.Values{"client_secret": {value}}.Encode())
+				return true
+			})
+			g := NewGraphClient(GraphOptions{AuthorityURL: s.URL, GraphURL: s.URL + "/v1.0", sleep: func(context.Context, time.Duration) error { return nil }})
+			_, err := g.Tenant(Credentials{TenantID: graphtest.TenantID, ClientID: graphtest.ClientID, ClientSecret: "x"}).
+				AddPassword(t.Context(), graphtest.Other, "Lookout", time.Now().Add(time.Hour))
+			if err == nil {
+				t.Fatal("no error")
+			}
+			wantNoEcho(t, "the error", err, value)
+		})
+	}
+}

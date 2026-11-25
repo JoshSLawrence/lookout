@@ -49,6 +49,8 @@ func TestCauseKeepsDiagnostics(t *testing.T) {
 		"a timeout":         {timeoutError{}, context.DeadlineExceeded, "context deadline exceeded"},
 		"EOF":               {io.EOF, io.EOF, "EOF"},
 		"a cut-off answer":  {fmt.Errorf("read: %w", io.ErrUnexpectedEOF), io.ErrUnexpectedEOF, "unexpected EOF"},
+		"not TLS":           {tls.RecordHeaderError{Msg: "first record does not look like a TLS handshake", RecordHeader: [5]byte([]byte("canar"))}, nil, "tls: first record does not look like a TLS handshake"},
+		"not HTTPS":         {http.ErrSchemeMismatch, http.ErrSchemeMismatch, "server gave HTTP response to HTTPS client"},
 		"a redirect":        {&RedirectError{Status: 307}, nil, "the answer was a redirect (HTTP 307), which Lookout never follows"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -81,10 +83,9 @@ func TestCauseIsBounded(t *testing.T) {
 			t.Errorf("%q", got)
 		}
 	}
-	const prefix = "token request: "
 	for _, n := range []int{1, MaxCause - len("lookup : x") - 1, MaxCause - len("lookup : x"), MaxCause - len("lookup : x") + 1, 10_000} {
 		name := strings.Repeat("a", n)
-		text := strings.TrimPrefix(Cause(&net.DNSError{Err: "x", Name: name}).Error(), prefix)
+		text := Cause(&net.DNSError{Err: "x", Name: name}).Error()
 		whole := "lookup " + name + ": x"
 		if len(whole) <= MaxCause && text != whole {
 			t.Errorf("%d bytes were cut to %q", len(whole), text)
@@ -123,6 +124,19 @@ func TestSanitizeKeepsCodes(t *testing.T) {
 		var r *Refusal
 		if !errors.As(err, &r) || *r != tc.want || err.Error() != tc.says {
 			t.Errorf("%q %q: %q, %+v", tc.oauth, tc.desc, err, r)
+		}
+	}
+}
+
+func TestSafeCode(t *testing.T) {
+	for _, code := range []string{"Forbidden", "ForbiddenByRbac", "ObjectIsDeletedButRecoverable", "AKV10022", "Authorization_RequestDenied", "serviceUnavailable"} {
+		if SafeCode(code) != code {
+			t.Errorf("%q isn't kept", code)
+		}
+	}
+	for _, code := range []string{"", "a", "two words", "x8Q~abcdefghijklmnopqrstuvwxyz0123456789", "abc1def", "a.b", "12345", strings.Repeat("a", 65), "Code1234567", "A_B"} {
+		if got := SafeCode(code); got != "" {
+			t.Errorf("%q is kept", got)
 		}
 	}
 }

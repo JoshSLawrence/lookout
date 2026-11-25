@@ -1,8 +1,9 @@
-// Package tokenerr makes the failures of requests to Entra's token endpoint
-// safe to keep, log and show. Such a request carries a client secret, and
-// whatever answers it, such as a proxy's error page, may echo it, at any length,
-// in any part of the answer. So what's kept of an answer is only codes Lookout
-// knows, and of one that never came, only its cause.
+// Package tokenerr makes the failures of requests that carry secrets safe to
+// keep, log and show: those to Entra's token endpoint (Sanitize), and others that
+// got no usable answer (Cause). Whatever answers one, such as a proxy's error
+// page, may echo it, at any length, in any part of the answer. So what's kept of a
+// token endpoint's answer is only codes Lookout knows, and of an answer that never
+// came, only its cause.
 package tokenerr
 
 import (
@@ -70,7 +71,7 @@ func Sanitize(err error) error {
 	}
 	var re *oauth2.RetrieveError
 	if !errors.As(err, &re) {
-		return Cause(err)
+		return fmt.Errorf("token request: %w", Cause(err))
 	}
 	r := &Refusal{}
 	if m := aadsts.FindStringSubmatch(re.ErrorDescription); m != nil {
@@ -85,10 +86,10 @@ func Sanitize(err error) error {
 	return r
 }
 
-// MaxCause bounds what Cause's errors say, in bytes, besides their prefix.
+// MaxCause bounds what Cause's errors say, in bytes.
 const MaxCause = 300
 
-// Cause is why a token request got no usable answer, for the log and errors.Is.
+// Cause is why a request got no usable answer, for the log and errors.Is.
 // Causes about the network, TLS, or giving up are kept, at most MaxCause bytes of
 // their text. Any other, such as a malformed answer's, may quote what was
 // received, so it keeps only its type. The request mustn't follow redirects
@@ -105,6 +106,7 @@ func Cause(err error) error {
 		cert     *tls.CertificateVerificationError
 		authFail x509.UnknownAuthorityError
 		alert    tls.AlertError
+		record   tls.RecordHeaderError
 		redirect *RedirectError
 		timeout  interface{ Timeout() bool }
 	)
@@ -124,6 +126,11 @@ func Cause(err error) error {
 		cause = authFail
 	case errors.As(err, &alert):
 		cause = alert
+	case errors.As(err, &record):
+		// It holds bytes of the answer too, which its text doesn't.
+		return errors.New(record.Error())
+	case errors.Is(err, http.ErrSchemeMismatch):
+		cause = http.ErrSchemeMismatch
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &timeout) && timeout.Timeout():
 		cause = context.DeadlineExceeded
 	case errors.Is(err, io.ErrUnexpectedEOF):
@@ -131,13 +138,13 @@ func Cause(err error) error {
 	case errors.Is(err, io.EOF):
 		cause = io.EOF
 	default:
-		return fmt.Errorf("token request: no usable answer (%T)", err)
+		return fmt.Errorf("no usable answer (%T)", err)
 	}
 	text := cause.Error()
 	if len(text) > MaxCause {
 		text = strings.ToValidUTF8(text[:MaxCause-len("…")], "") + "…"
 	}
-	return &bounded{text: "token request: " + text, err: cause}
+	return &bounded{text: text, err: cause}
 }
 
 // bounded is a cause with a bounded text.
@@ -170,3 +177,15 @@ func RefuseRedirect(req *http.Request, _ []*http.Request) error {
 	}
 	return e
 }
+
+// SafeCode is code, an error code from an answer, such as Forbidden, AKV10022 or
+// Authorization_RequestDenied, or "" if it isn't like one. A client secret isn't.
+func SafeCode(code string) string {
+	if len(code) > 64 || !errorCode.MatchString(code) {
+		return ""
+	}
+	return code
+}
+
+// errorCode is what Azure's error codes are like: one or two words, and a number.
+var errorCode = regexp.MustCompile(`^[A-Za-z]{2,}(_[A-Za-z]{2,})?\d{0,6}$`)
