@@ -1,7 +1,9 @@
+import { Link, type LinkProps } from "@tanstack/react-router";
 import { Popover } from "radix-ui";
 import type { ReactNode } from "react";
 
 import type { AppRegistration, ClientSecret } from "../api/client";
+import { needAttention } from "../bindings";
 import {
   clientSecretBadge,
   connectionKind,
@@ -9,12 +11,22 @@ import {
   describeExpiry,
   expiryTone,
   isConnection,
+  plural,
   selfRotationShortLabel,
   selfRotationStatusLabel,
   selfRotationTone,
 } from "../labels";
 import { SelfRotationBadge, SelfRotationSummary } from "./SelfRotation";
-import { Cell, Pill, Table, cx, moreStyles, type PillTone } from "./ui";
+import {
+  Cell,
+  Pill,
+  Table,
+  cx,
+  dataLinkStyles,
+  moreStyles,
+  pillLinkStyles,
+  type PillTone,
+} from "./ui";
 import { controlMotion } from "./ui/styles";
 
 /** When something expires, as a pill whose tone says how soon. */
@@ -156,6 +168,61 @@ export function RowPills({ app }: { app: AppRegistration }) {
         </PopoverButton>
       )}
     </>
+  );
+}
+
+/** The app registration's page, which opens on its Rotation bindings. */
+function toBindings(orgSlug: string, app: AppRegistration): LinkProps {
+  return {
+    to: "/o/$orgSlug/app-registrations/$appRegistrationId",
+    params: { orgSlug, appRegistrationId: app.id },
+  };
+}
+
+/**
+ * How many Rotation bindings an app registration has, as a line under its
+ * name in a list: "6 Rotation bindings · 1 rotating", linking to them, or
+ * "No Rotation bindings" if a Team claims it. Nothing for one that's
+ * unclaimed and has none.
+ */
+export function BindingsHint({ orgSlug, app }: { orgSlug: string; app: AppRegistration }) {
+  const { total, rotating } = app.rotationBindings;
+  if (total === 0 && !app.teamId) return null;
+  return (
+    <span className="min-w-0 text-xs whitespace-normal text-fg-3">
+      {total === 0 ? (
+        "No Rotation bindings"
+      ) : (
+        <span className="whitespace-nowrap">
+          <Link {...toBindings(orgSlug, app)} className={dataLinkStyles}>
+            {plural(total, "Rotation binding")}
+          </Link>
+          {rotating > 0 && " ·"}
+        </span>
+      )}
+      {rotating > 0 && (
+        <>
+          {" "}
+          <span className="whitespace-nowrap">{rotating} rotating</span>
+        </>
+      )}
+    </span>
+  );
+}
+
+/**
+ * How many of an app registration's Rotation bindings need attention, as the
+ * Pill of its page's header, linking to them. Nothing if none does.
+ */
+export function BindingsAttention({ orgSlug, app }: { orgSlug: string; app: AppRegistration }) {
+  const { needingAttention } = app.rotationBindings;
+  if (needingAttention === 0) return null;
+  return (
+    <Link {...toBindings(orgSlug, app)} className={cx(pillLinkStyles, "shrink-0")}>
+      <Pill tone="danger" dot>
+        {needAttention(needingAttention)}
+      </Pill>
+    </Link>
   );
 }
 

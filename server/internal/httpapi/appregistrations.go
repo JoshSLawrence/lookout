@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
@@ -89,8 +90,16 @@ func (s *Server) ListAppRegistrations(ctx context.Context, req api.ListAppRegist
 	}
 	out := api.AppRegistrationPage{AppRegistrations: make([]api.AppRegistration, len(page.Items)), Total: page.Total}
 	apps := make([]*api.AppRegistration, len(page.Items))
+	ids := make([]uuid.UUID, len(page.Items))
 	for i, a := range page.Items {
-		out.AppRegistrations[i] = appRegistrationJSON(a)
+		ids[i] = a.ID
+	}
+	counts, err := s.Bindings.Counts(ctx, m, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i, a := range page.Items {
+		out.AppRegistrations[i] = appRegistrationJSON(a, counts[a.ID])
 		apps[i] = &out.AppRegistrations[i]
 	}
 	if err := s.withSelfRotation(ctx, m, apps...); err != nil {
@@ -279,7 +288,7 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 		return api.AppRegistrationDetail{}, err
 	}
 	out := api.AppRegistrationDetail{
-		AppRegistration:                appRegistrationJSON(a),
+		AppRegistration:                appRegistrationJSON(a, bindings.CountsOf(rotation.Bindings)),
 		Note:                           noteJSON(notes.Note{}),
 		ClientSecretNotes:              []api.ClientSecretNote{},
 		CanEditNotes:                   canEdit,
@@ -320,7 +329,7 @@ func noteJSON(n notes.Note) api.Note {
 	return out
 }
 
-func appRegistrationJSON(a entra.AppRegistration) api.AppRegistration {
+func appRegistrationJSON(a entra.AppRegistration, rotation bindings.Counts) api.AppRegistration {
 	out := api.AppRegistration{
 		Id:                   a.ID,
 		EntraTenantId:        a.EntraTenantID,
@@ -343,8 +352,11 @@ func appRegistrationJSON(a entra.AppRegistration) api.AppRegistration {
 		RefreshedAt:          a.RefreshedAt,
 		ClientSecretCount:    a.ClientSecretCount,
 		NextExpiryAt:         a.NextExpiry,
-		ClientSecrets:        make([]api.ClientSecret, len(a.ClientSecrets)),
-		Certificates:         make([]api.Certificate, len(a.Certificates)),
+		RotationBindings: api.AppRegistrationBindingCounts{
+			Total: rotation.Total, NeedingAttention: rotation.NeedingAttention, Rotating: rotation.Rotating,
+		},
+		ClientSecrets: make([]api.ClientSecret, len(a.ClientSecrets)),
+		Certificates:  make([]api.Certificate, len(a.Certificates)),
 	}
 	if out.OwnerObjectIds == nil {
 		out.OwnerObjectIds = []uuid.UUID{}

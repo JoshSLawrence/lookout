@@ -72,7 +72,7 @@ func (s *Service) Summary(ctx context.Context, m tenancy.Membership, teamID *uui
 	now := s.Now()
 	r, err := s.q.GetAppRegistrationSummary(ctx, dbq.GetAppRegistrationSummaryParams{
 		OrganizationID: m.OrgID, TeamID: teamID, Now: now, Until: now.AddDate(0, 0, expiringWithinDays),
-		BuiltinThresholdDays: threshold,
+		BuiltinThresholdDays: threshold, AttentionStates: AttentionBindingStates(),
 	})
 	if err != nil {
 		return Summary{}, fmt.Errorf("summarise app registrations: %w", err)

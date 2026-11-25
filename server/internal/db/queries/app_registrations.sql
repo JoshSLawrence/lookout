@@ -248,7 +248,7 @@ WHERE id = @id;
 --     that aren't managed, and those with each kind of client secret above.
 --   - Rotation bindings, and those Broken, failing and paused, as
 --     ListDigestAttention counts them, and the app registrations with any
---     of those; and those whose current client secret crosses its rotation
+--     in a state that needs attention (entra.AttentionBindingStates); and those whose current client secret crosses its rotation
 --     threshold by until, as ListUpcomingRotations lists them, and the app
 --     registrations with any.
 --   - The Entra tenants the app registrations are in.
@@ -342,7 +342,7 @@ SELECT
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE NOT expired)::integer AS with_expiring_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM orphans)::integer AS with_orphaned,
     (SELECT count(DISTINCT app_registration_id) FROM bindings
-        WHERE state IN ('broken', 'failing', 'paused'))::integer AS with_binding_attention,
+        WHERE state = ANY (@attention_states::text[]))::integer AS with_binding_attention,
     (SELECT count(DISTINCT app_registration_id) FROM superseded)::integer AS with_superseded,
     (SELECT count(DISTINCT app_registration_id) FROM rotating)::integer AS with_rotating,
     (SELECT count(*) FROM bindings)::integer AS rotation_bindings,

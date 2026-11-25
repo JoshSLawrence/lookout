@@ -171,10 +171,18 @@ const (
 
 // bindingStates are the rotation_bindings states each BindingState keeps.
 var bindingStates = map[BindingState][]string{
-	BindingStateAttention: {"broken", "failing", "paused"},
+	BindingStateAttention: AttentionBindingStates(),
 	BindingStateBroken:    {"broken"},
 	BindingStateFailing:   {"failing"},
 	BindingStatePaused:    {"paused"},
+}
+
+// AttentionBindingStates are the rotation_bindings states that need
+// attention (GLOSSARY). It's the one definition of them: the master list's
+// filter and its counts, the Overview's summary and the Digest's Needs
+// attention all read it.
+func AttentionBindingStates() []string {
+	return []string{"broken", "failing", "paused"}
 }
 
 // ClientSecretRef names one client secret: its app registration's ID in
