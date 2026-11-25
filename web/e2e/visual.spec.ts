@@ -85,6 +85,58 @@ interface BoundDetail {
   bindings: unknown[];
 }
 
+/** A client secret that a Rotation binding manages, for the screenshots. */
+function managedSecret(
+  s: Pick<
+    BoundDetail["appRegistration"]["clientSecrets"][number],
+    "id" | "keyId" | "displayName" | "hint" | "endAt"
+  >,
+  addedAt: string,
+  supersededAt: string | null,
+) {
+  return {
+    keyId: s.keyId,
+    clientSecretId: s.id,
+    displayName: s.displayName,
+    hint: s.hint,
+    endAt: s.endAt,
+    addedAt,
+    supersededAt,
+    cleanupQueued: false,
+    cleanupError: null,
+  };
+}
+
+/** A Rotation binding, as the API returns it, for the screenshots. */
+function rotationBinding(overrides: object) {
+  return {
+    id: "4b3a2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c1d",
+    registeredVault: null,
+    vaultUri: "https://contoso-payments.vault.azure.net/",
+    overrides: {},
+    effective: {
+      lifetimeDays: 180,
+      rotationThresholdDays: 30,
+      headsUpOffsetDays: 40,
+      deletionWarningOffsetDays: 15,
+    },
+    invalidReason: null,
+    extraRecipients: [],
+    blockedExtraRecipients: [],
+    state: "active",
+    failingSince: null,
+    brokenAt: null,
+    pausedAt: null,
+    consecutiveFailures: 0,
+    lastError: null,
+    rotationQueued: false,
+    rotation: null,
+    note: { body: "", version: 0, updatedAt: null, updatedBy: null },
+    warning: null,
+    ...overrides,
+  };
+}
+
 /** A connection's client secret, as the worker finds it when it checks. */
 interface ConnectionSecret {
   keyId: string;
@@ -168,6 +220,27 @@ function vaultBinding(n: number, name: string, team: string, overrides: object =
     teamName: team,
     keyVaultSecretName: `${name}-client-secret`,
     state: "active",
+    failingSince: null,
+    consecutiveFailures: 0,
+    rotationQueued: false,
+    rotation: null,
+    effective: {
+      lifetimeDays: 180,
+      rotationThresholdDays: 30,
+      headsUpOffsetDays: 40,
+      deletionWarningOffsetDays: 15,
+    },
+    currentClientSecret: managedSecret(
+      {
+        id: `5d6e7f80-0000-4000-8000-00000000000${String(n)}`,
+        keyId: `6e7f8091-0000-4000-8000-00000000000${String(n)}`,
+        displayName: `Lookout: ${name}-client-secret`,
+        hint: "Q8x",
+        endAt: "2099-04-02T09:00:00Z",
+      },
+      "2026-11-17T09:00:00Z",
+      null,
+    ),
     registered: true,
     ...overrides,
   };
@@ -413,57 +486,18 @@ test.describe("the key pages", { tag: "@visual" }, () => {
           prod.managed = true;
           prod.superseded = true;
           app.clientSecrets.push({ ...current, managed: true, superseded: false, orphaned: false });
-          const managed = (
-            s: Pick<
-              BoundDetail["appRegistration"]["clientSecrets"][number],
-              "id" | "keyId" | "displayName" | "hint" | "endAt"
-            >,
-            supersededAt: string | null,
-          ) => ({
-            keyId: s.keyId,
-            clientSecretId: s.id,
-            displayName: s.displayName,
-            hint: s.hint,
-            endAt: s.endAt,
-            addedAt: new Date(now - day).toISOString(),
-            supersededAt,
-            cleanupQueued: false,
-            cleanupError: null,
-          });
+          const addedAt = new Date(now - day).toISOString();
           body.bindings = [
-            {
-              id: "4b3a2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c1d",
+            rotationBinding({
               appRegistrationId: app.id,
-              registeredVault: null,
-              vaultUri: "https://contoso-payments.vault.azure.net/",
               keyVaultSecretName: kvName,
-              overrides: {},
-              effective: {
-                lifetimeDays: 180,
-                rotationThresholdDays: 30,
-                headsUpOffsetDays: 40,
-                deletionWarningOffsetDays: 15,
-              },
-              invalidReason: null,
-              extraRecipients: [],
-              blockedExtraRecipients: [],
-              state: "active",
-              failingSince: null,
-              brokenAt: null,
-              pausedAt: null,
-              consecutiveFailures: 0,
-              lastError: null,
               lastAttemptAt: current.startAt,
               lastRotatedAt: current.startAt,
-              rotationQueued: false,
-              rotation: null,
-              currentClientSecret: managed(current, null),
-              supersededClientSecrets: [managed(prod, current.startAt)],
-              note: { body: "", version: 0, updatedAt: null, updatedBy: null },
-              warning: null,
-              createdAt: new Date(now - day).toISOString(),
+              currentClientSecret: managedSecret(current, addedAt, null),
+              supersededClientSecrets: [managedSecret(prod, addedAt, current.startAt)],
+              createdAt: addedAt,
               updatedAt: current.startAt,
-            },
+            }),
           ];
           await route.fulfill({ response, json: body });
         },
@@ -475,6 +509,78 @@ test.describe("the key pages", { tag: "@visual" }, () => {
             .getByRole("table", { name: "Client secrets of Contoso Payroll API" })
             .getByRole("button", { name: `Clean up payroll-prod of ${kvName}` }),
         ).toBeVisible();
+      });
+    });
+
+    test("a Rotation binding's page", async ({ page }) => {
+      // Rotating, with Write now, and one client secret superseded before: a
+      // real one's client secrets differ on every run, as above.
+      const day = 24 * 60 * 60 * 1000;
+      const kvName = "contoso-payroll-reporting-client-secret";
+      const now = sample.seededOn + 6 * 60 * 60 * 1000;
+      const at = (days: number) => new Date(now + days * day).toISOString();
+      const vault = registeredVault({});
+      const path = `${sample.appRegistration}/bindings/4b3a2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c1d`;
+      const api = `/api/v1${path.replace(/^\/o\//, "/orgs/")}`;
+      await page.route(
+        (url) => url.pathname === api,
+        (route) =>
+          route.fulfill({
+            json: rotationBinding({
+              appRegistrationId: sample.appRegistration.split("/").at(-1),
+              registeredVault: { id: vault.id, name: vault.name },
+              vaultUri: vault.vaultUri,
+              keyVaultSecretName: kvName,
+              extraRecipients: ["payroll-oncall@contoso.example", "vendor@fabrikam.example"],
+              blockedExtraRecipients: ["vendor@fabrikam.example"],
+              rotationQueued: true,
+              rotation: { startedAt: at(0), createdAt: at(0), writesAt: at(0.008), writeNow: null },
+              lastAttemptAt: at(-150),
+              lastRotatedAt: at(-150),
+              currentClientSecret: managedSecret(
+                {
+                  id: "0d7e3c1a-5b2f-4c8d-9e6a-1f2b3c4d5e60",
+                  keyId: "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+                  displayName: `Lookout: ${kvName} 2026-06-28 · 6a1b2c3d`,
+                  hint: "b7T",
+                  endAt: at(29),
+                },
+                at(-150),
+                null,
+              ),
+              supersededClientSecrets: [
+                managedSecret(
+                  {
+                    id: "0d7e3c1a-5b2f-4c8d-9e6a-1f2b3c4d5e61",
+                    keyId: "7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+                    displayName: "payroll-reporting",
+                    hint: "Kp9",
+                    endAt: at(8),
+                  },
+                  at(-300),
+                  at(-150),
+                ),
+              ],
+              note: {
+                body: "Read at startup by the payroll reporting job.",
+                version: 1,
+                updatedAt: at(-30),
+                updatedBy: { id: vault.id, displayName: "Avery Operator" },
+              },
+              createdAt: at(-300),
+              updatedAt: at(0),
+            }),
+          }),
+      );
+      await page.route(
+        (url) => url.pathname.endsWith(`/key-vaults/${vault.id}`),
+        (route) =>
+          route.fulfill({ json: { vault, teamBindings: [], bindings: [], bindingsTotal: 0 } }),
+      );
+      await compare(page, "binding-page", path, async () => {
+        await title(page, kvName)();
+        await expect(page.getByRole("button", { name: `Write now to ${kvName}` })).toBeVisible();
+        await expect(page.getByText("Healthy", { exact: true })).toBeVisible();
       });
     });
 
@@ -726,8 +832,19 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               bindings: [
                 vaultBinding(1, "badge-printer", "Identity", { registered: false }),
                 vaultBinding(2, "door-sync", "Identity", { registered: false }),
-                vaultBinding(3, "ledger-sync", "Payments", { state: "failing" }),
-                vaultBinding(4, "checkout-api", "Payments"),
+                vaultBinding(3, "ledger-sync", "Payments", {
+                  state: "failing",
+                  consecutiveFailures: 5,
+                  failingSince: "2026-11-22T02:00:00Z",
+                }),
+                vaultBinding(4, "checkout-api", "Payments", {
+                  rotation: {
+                    startedAt: "2026-11-23T09:30:00Z",
+                    createdAt: "2026-11-23T09:30:02Z",
+                    writesAt: "2026-11-23T09:42:00Z",
+                    writeNow: null,
+                  },
+                }),
                 vaultBinding(5, "storefront-signin", "Payments", {
                   entraTenantName: "Contoso B2C",
                 }),

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
@@ -79,11 +81,22 @@ func (s *Server) GetRegisteredVault(ctx context.Context, req api.GetRegisteredVa
 	for i, t := range d.TeamBindings {
 		out.TeamBindings[i] = api.RegisteredVaultTeamBindings{TeamId: t.TeamID, TeamName: t.TeamName, Bindings: int(t.Bindings)}
 	}
+	ids := make([]uuid.UUID, len(d.BindingsAtURI))
 	for i, b := range d.BindingsAtURI {
+		ids[i] = b.ID
+	}
+	schedules, err := s.Bindings.Schedules(ctx, m, ids)
+	if err != nil {
+		return keyVaultFailure(err)
+	}
+	for i, b := range d.BindingsAtURI {
+		sched := schedules[b.ID]
 		out.Bindings[i] = api.RegisteredVaultBinding{
 			Id: b.ID, AppRegistrationId: b.AppRegistrationID, AppRegistrationName: b.AppRegistrationName,
 			EntraTenantId: b.EntraTenantID, EntraTenantName: b.EntraTenantName, TeamId: b.TeamID, TeamName: b.TeamName,
 			KeyVaultSecretName: b.KeyVaultSecretName, State: api.BindingState(b.State), Registered: b.Registered,
+			FailingSince: sched.FailingSince, ConsecutiveFailures: sched.ConsecutiveFailures, RotationQueued: sched.RotationQueued,
+			Rotation: rotationJSON(sched.Rotation), Effective: effectiveJSON(sched.Effective), CurrentClientSecret: currentJSON(sched.Current),
 		}
 	}
 	return api.GetRegisteredVault200JSONResponse(out), nil

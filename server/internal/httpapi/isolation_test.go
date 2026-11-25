@@ -356,6 +356,16 @@ var isolationEndpoints = []isolationEndpoint{
 			},
 		}
 	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", nil).with(func(from, to *orgFixture) []attack {
+		// Your own app registration, or your own Organization with the other's
+		// app registration, doesn't reach another Organization's binding.
+		own := "/api/v1/orgs/" + from.slug + "/app-registrations/"
+		return []attack{
+			{path: own + from.appRegistrationID.String() + "/bindings/" + to.bindingID.String(), want: []int{http.StatusNotFound}},
+			{path: own + to.appRegistrationID.String() + "/bindings/" + to.bindingID.String(), want: []int{http.StatusNotFound}},
+			{path: own + to.appRegistrationID.String() + "/bindings/" + from.bindingID.String(), want: []int{http.StatusNotFound}},
+		}
+	}),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}", func(*orgFixture) any {
 		return api.UpdateRotationBindingRequest{VaultUri: new("https://attacker-vault.vault.azure.net/"), KeyVaultSecretName: "hijacked"}
 	}).with(func(from, to *orgFixture) []attack {

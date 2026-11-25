@@ -178,7 +178,7 @@ const force = (card: HTMLElement) =>
 const rotating = (card: HTMLElement) =>
   within(card).queryByRole("button", { name: `Rotating ${name}` });
 const writeNow = (card: HTMLElement) =>
-  within(card).queryByRole("button", { name: `Write ${name} to Key Vault now` });
+  within(card).queryByRole("button", { name: `Write now to ${name}` });
 const announced = (card: HTMLElement) => card.querySelector("[aria-live=polite]")?.textContent;
 
 beforeEach(() => {
