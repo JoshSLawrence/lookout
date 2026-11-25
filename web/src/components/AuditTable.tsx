@@ -35,45 +35,12 @@ export function AuditTable({
   filtered?: boolean;
   onClearFilters?: () => void;
 }) {
-  if (!query.data) {
-    if (query.isError) return <ErrorAlert error={query.error} />;
-    return (
-      <>
-        <p className="sr-only">Loading the audit log…</p>
-        <Table head={columns} label={label}>
-          <SkeletonRows columns={columns.length} />
-        </Table>
-      </>
-    );
-  }
-  // Failing to load older entries keeps the ones already shown.
-  const olderError = query.isError ? query.error : null;
-  const entries = query.data.pages.flatMap((p) => p.entries);
-  if (entries.length === 0) {
-    return filtered ? (
-      <EmptyState
-        icon={SearchX}
-        title="Nothing matches these filters"
-        action={
-          onClearFilters && (
-            <Button variant="primary" size="sm" onClick={onClearFilters}>
-              Clear filters
-            </Button>
-          )
-        }
-      >
-        No audit entry matches them all.
-      </EmptyState>
-    ) : (
-      <EmptyState icon={ScrollText} title="Nothing has been recorded yet">
-        Every change appears here as it happens.
-      </EmptyState>
-    );
-  }
+  const entries = query.data?.pages.flatMap((p) => p.entries);
+  const loading = entries === undefined && !query.isError;
   return (
     <>
       <ListStatus
-        count={entries.length}
+        count={entries?.length}
         noun="entry"
         plural="entries"
         qualifiers={[
@@ -81,30 +48,54 @@ export function AuditTable({
           query.hasNextPage && "the newest, with older ones below",
         ]}
       />
-      <Table head={columns} label={label}>
-        {entries.map((e) => {
-          const outcome = auditOutcome(e.action);
-          return (
-            <tr key={e.id}>
-              <Cell className="align-top whitespace-nowrap text-fg-2 tabular-nums">
-                <Time at={e.at} />
-              </Cell>
-              <Cell className="min-w-36 align-top">
-                <span className="font-medium">{e.actor.account?.displayName ?? "Lookout"}</span>
-                <span className="block text-xs text-fg-3">{actingRoleLabel[e.actingRole]}</span>
-              </Cell>
-              <Cell className="min-w-64 align-top">
-                {outcome && (
-                  <Pill tone={outcome.tone} dot className="mr-2 align-[1px]">
-                    {outcome.label}
-                  </Pill>
-                )}
-                {describeAuditEntry(e)}
-              </Cell>
-            </tr>
-          );
-        })}
-      </Table>
+      {loading && <p className="sr-only">Loading the audit log…</p>}
+      {entries?.length === 0 &&
+        (filtered ? (
+          <EmptyState
+            icon={SearchX}
+            title="Nothing matches these filters"
+            action={
+              onClearFilters && (
+                <Button variant="primary" size="sm" onClick={onClearFilters}>
+                  Clear filters
+                </Button>
+              )
+            }
+          >
+            No audit entry matches them all.
+          </EmptyState>
+        ) : (
+          <EmptyState icon={ScrollText} title="Nothing has been recorded yet">
+            Every change appears here as it happens.
+          </EmptyState>
+        ))}
+      {(loading || (entries !== undefined && entries.length > 0)) && (
+        <Table head={columns} label={label}>
+          {loading && <SkeletonRows columns={columns.length} />}
+          {entries?.map((e) => {
+            const outcome = auditOutcome(e.action);
+            return (
+              <tr key={e.id}>
+                <Cell className="align-top whitespace-nowrap text-fg-2 tabular-nums">
+                  <Time at={e.at} />
+                </Cell>
+                <Cell className="min-w-36 align-top">
+                  <span className="font-medium">{e.actor.account?.displayName ?? "Lookout"}</span>
+                  <span className="block text-xs text-fg-3">{actingRoleLabel[e.actingRole]}</span>
+                </Cell>
+                <Cell className="min-w-64 align-top">
+                  {outcome && (
+                    <Pill tone={outcome.tone} dot className="mr-2 align-[1px]">
+                      {outcome.label}
+                    </Pill>
+                  )}
+                  {describeAuditEntry(e)}
+                </Cell>
+              </tr>
+            );
+          })}
+        </Table>
+      )}
       {query.hasNextPage && (
         <div className="mt-3.5 flex justify-center">
           <Button
@@ -120,7 +111,8 @@ export function AuditTable({
           </Button>
         </div>
       )}
-      <ErrorAlert error={olderError} />
+      {/* Failing to load older entries keeps the ones already shown. */}
+      <ErrorAlert error={query.error} />
     </>
   );
 }

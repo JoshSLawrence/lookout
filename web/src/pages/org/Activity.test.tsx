@@ -356,7 +356,7 @@ describe("an app registration's Activity", () => {
     expect(panel).toBeVisible();
     const table = await within(activity).findByRole("table", { name: "Activity of Payroll API" });
     expect(within(table).getAllByRole("row")).toHaveLength(3);
-    expect(within(activity).getByRole("status")).toHaveTextContent("2 entries");
+    expect(within(activity).getByRole("status")).toHaveTextContent(/^2 entries$/);
 
     // The app registration and its Entra tenant are fixed.
     const filters = within(activity).getByRole("search");

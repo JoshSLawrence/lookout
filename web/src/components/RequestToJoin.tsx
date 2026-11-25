@@ -99,7 +99,7 @@ export function RequestToJoin({
             }}
           >
             <span>
-              Cancel request <span className="sr-only">to join {team.name}</span>
+              Cancel request <span className="sr-only">to join the {team.name} Team</span>
             </span>
           </Button>
         </span>
@@ -115,7 +115,7 @@ export function RequestToJoin({
             }}
           >
             <span>
-              Request to join <span className="sr-only">{team.name}</span>
+              Request to join <span className="sr-only">the {team.name} Team</span>
             </span>
           </Button>
         )
