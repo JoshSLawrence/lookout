@@ -37,11 +37,13 @@ const (
 )
 
 // recordingGraph is a Graph that records every client secret it creates,
-// so the test can remove each one again whatever happens.
+// so the test can remove each one again whatever happens, and how often it
+// was asked to create one.
 type recordingGraph struct {
 	azure.Graph
 	mu      sync.Mutex
 	created map[uuid.UUID]uuid.UUID // key ID to app registration object ID
+	asked   int
 }
 
 func (g *recordingGraph) Tenant(c azure.Credentials) azure.TenantGraph {
@@ -58,12 +60,188 @@ func (g *recordingGraph) keys() []uuid.UUID {
 	return out
 }
 
+// addPasswords is how often it was asked to create a client secret,
+// including those it didn't answer.
+func (g *recordingGraph) addPasswords() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.asked
+}
+
+// The live tests that write: how long cleanUp may take, and how much time one
+// needs at its start, for its waits for Entra and then cleaning up.
+const (
+	cleanUpTimeout = 5 * time.Minute
+	liveTestTime   = 28 * time.Minute
+)
+
+// needTimeToCleanUp fails a live test that writes, before it has, if go test
+// could time out during it: that skips the test's cleanup.
+func needTimeToCleanUp(t *testing.T) {
+	t.Helper()
+	if deadline, ok := t.Deadline(); ok && time.Until(deadline) < liveTestTime {
+		t.Fatalf("go test times out in %s, which could be before this test has cleaned up what it creates in Entra: run it with -run '^%s$' -timeout 30m",
+			time.Until(deadline).Round(time.Second), t.Name())
+	}
+}
+
+// sweepLive removes the client secrets that earlier runs left on app: those
+// Lookout created over an hour ago, so that they aren't a concurrent run's,
+// whose name ours matches. It returns app as Lookout has it afterwards, with
+// no client secret that's gone from Entra: those it removed, or that an
+// earlier run did, which a sync of a list that lagged can still find.
+func (h *harness) sweepLive(b *browser, tg azure.TenantGraph, app *api.AppRegistration, ours func(name string) bool) *api.AppRegistration {
+	h.t.Helper()
+	read := func() azure.Application {
+		h.t.Helper()
+		a, err := tg.Application(h.t.Context(), app.ObjectId)
+		if err != nil {
+			h.t.Fatalf("read %s: %v", app.DisplayName, err)
+		}
+		return a
+	}
+	a := read()
+	var left []uuid.UUID
+	for _, s := range a.ClientSecrets {
+		if s.DisplayName == nil || !ours(*s.DisplayName) || s.Start == nil || time.Since(*s.Start) < time.Hour {
+			continue
+		}
+		if err := tg.RemovePassword(h.t.Context(), app.ObjectId, s.KeyID); err != nil && !strings.Contains(err.Error(), "No password credential found") {
+			h.t.Fatalf("remove client secret %s, which an earlier run left on %s: %v", s.KeyID, app.DisplayName, err)
+		}
+		left = append(left, s.KeyID)
+	}
+	if len(left) > 0 {
+		if !waitForEntra(h.t, tg, app.ObjectId, func(a azure.Application) bool {
+			return !slices.ContainsFunc(a.ClientSecrets, func(s azure.ClientSecret) bool { return slices.Contains(left, s.KeyID) })
+		}) {
+			h.t.Fatalf("%s still has some of the client secrets an earlier run left on it: %v", app.DisplayName, left)
+		}
+		h.t.Logf("removed the client secrets an earlier run left on %s: %v", app.DisplayName, left)
+	}
+	live := func(a azure.Application, keys []uuid.UUID) bool {
+		return !slices.ContainsFunc(keys, func(k uuid.UUID) bool {
+			return slices.Contains(left, k) || !slices.ContainsFunc(a.ClientSecrets, func(s azure.ClientSecret) bool { return s.KeyID == k })
+		})
+	}
+	if live(a, keyIDs(app)) {
+		return app
+	}
+	h.t.Logf("Lookout has client secrets of %s that are gone from Entra: syncing until it doesn't", app.DisplayName)
+	return h.syncUntil(b, app, "syncs still found client secrets that are gone from Entra", func(keys []uuid.UUID) bool { return live(read(), keys) })
+}
+
+// keyIDs are the key IDs of the client secrets Lookout has for app.
+func keyIDs(app *api.AppRegistration) []uuid.UUID {
+	var out []uuid.UUID
+	for _, s := range app.ClientSecrets {
+		out = append(out, s.KeyId)
+	}
+	return out
+}
+
+// syncUntil syncs app's Entra tenant in full until ok takes the key IDs of
+// the client secrets Lookout has for it, and returns it as Lookout then has
+// it. Graph's lists can lag its other reads. After two minutes it fails the
+// test, saying otherwise.
+func (h *harness) syncUntil(b *browser, app *api.AppRegistration, otherwise string, ok func(keys []uuid.UUID) bool) *api.AppRegistration {
+	h.t.Helper()
+	for deadline := time.Now().Add(2 * time.Minute); ; time.Sleep(5 * time.Second) {
+		h.exec(`UPDATE entra_tenants SET delta_link = NULL WHERE tenant_id = $1`, app.EntraTenantId)
+		h.sync(app.EntraTenantId)
+		var keys []uuid.UUID
+		got := findApp(h.appRegistrations(b, "live", "name="+app.DisplayName), app.DisplayName)
+		if got != nil {
+			if keys = keyIDs(got); ok(keys) {
+				return got
+			}
+		}
+		if time.Now().After(deadline) {
+			h.t.Fatalf("%s: Lookout has the client secrets %v for %s (found: %v)", otherwise, keys, app.DisplayName, got != nil)
+		}
+	}
+}
+
+// cleanUp removes every client secret g recorded creating, and any listed
+// on the app registration whose name says it's for keyVaultName, which is
+// unique to the run, as one whose answer was lost would be. It touches no
+// other. Graph's reads, and its removals, can lag its writes, so neither a
+// read that doesn't list a client secret nor a removal that doesn't find it
+// shows it's gone: it keeps reading, and removing, until none has been listed
+// for a while, and for longer if Graph hasn't said it removed each one, or
+// didn't say what it created. It fails the test if any still is when
+// cleanUpTimeout has passed.
+func (g *recordingGraph) cleanUp(ctx context.Context, t *testing.T, tg azure.TenantGraph, objectID uuid.UUID, keyVaultName string) {
+	t.Helper()
+	const every, quietIfSure, quietIfNot = 5 * time.Second, 30 * time.Second, 2 * time.Minute
+	ctx, cancel := context.WithTimeout(ctx, cleanUpTimeout)
+	defer cancel()
+	removed := map[uuid.UUID]bool{} // false for one Graph hasn't said it removed
+	for _, k := range g.keys() {
+		removed[k] = false
+	}
+	unanswered := g.addPasswords() > len(removed)
+	start, clean := time.Now(), time.Time{}
+	for {
+		a, err := tg.Application(ctx, objectID)
+		var listed []uuid.UUID
+		for _, s := range a.ClientSecrets {
+			_, ours := removed[s.KeyID]
+			if ours || (s.DisplayName != nil && strings.HasPrefix(*s.DisplayName, "Lookout: "+keyVaultName+" ")) {
+				if !ours {
+					removed[s.KeyID] = false
+				}
+				listed = append(listed, s.KeyID)
+			}
+		}
+		for k, done := range removed {
+			if done && !slices.Contains(listed, k) {
+				continue
+			}
+			switch rerr := tg.RemovePassword(ctx, objectID, k); {
+			case rerr == nil:
+				removed[k] = true
+				t.Logf("cleanup: removed client secret %s after %s; Graph listed it: %v", k, time.Since(start).Round(time.Second), slices.Contains(listed, k))
+			case strings.Contains(rerr.Error(), "No password credential found"):
+				// Removed already, or Graph doesn't know of it yet.
+				if slices.Contains(listed, k) {
+					t.Logf("cleanup: Graph lists client secret %s but didn't find it to remove", k)
+				}
+			case err == nil:
+				err = fmt.Errorf("remove client secret %s: %w", k, rerr)
+			}
+		}
+		quiet := quietIfSure
+		if unanswered || slices.Contains(slices.Collect(maps.Values(removed)), false) {
+			quiet = quietIfNot
+		}
+		switch {
+		case err != nil || len(listed) > 0:
+			clean = time.Time{}
+		case clean.IsZero():
+			clean = time.Now()
+		case time.Since(clean) >= quiet:
+			return
+		}
+		select {
+		case <-time.After(every):
+		case <-ctx.Done():
+			t.Errorf("cleanup: can't show that the client secrets this test created are gone from the app registration %s: still listed: %v; last error: %v; remove any of %v by hand",
+				objectID, listed, err, slices.Collect(maps.Keys(removed)))
+			return
+		}
+	}
+}
+
 type recordingTenant struct {
 	azure.TenantGraph
 	g *recordingGraph
 }
 
 func (t *recordingTenant) AddPassword(ctx context.Context, objectID uuid.UUID, name string, end time.Time) (azure.NewClientSecret, error) {
+	t.g.mu.Lock()
+	t.g.asked++
+	t.g.mu.Unlock()
 	s, err := t.TenantGraph.AddPassword(ctx, objectID, name, end)
 	if err == nil {
 		t.g.mu.Lock()
@@ -145,7 +323,10 @@ func (v liveVault) delete(ctx context.Context, name string) error {
 // that Entra has the new client secret, named and expiring as it should,
 // beside the old one; that the vault holds a value that gets a token for
 // lookout-test-03, with the right expiry and tags; and that a rotation
-// into a vault that doesn't exist removes the client secret it created.
+// into a vault that doesn't exist, which Lookout checks first, fails without
+// creating anything in Entra, and says why. What removes a client secret
+// whose Key Vault write failed is covered with fakes
+// (TestRotationRollsBackOnKeyVaultFailure).
 // It removes every client secret it created and soft-deletes its Key
 // Vault secrets afterwards. It never prints a value.
 func TestLiveRotation(t *testing.T) {
@@ -153,6 +334,7 @@ func TestLiveRotation(t *testing.T) {
 		t.Skip(envLiveRotation + " and " + envLiveGraph + " aren't both set: set them to 1, with " + envLiveTenantID + ", " + envLiveClientID +
 			", LOOKOUT_DEV_CONN_CLIENT_SECRET and " + envLiveVault + ", to rotate a real client secret of " + liveRotationApp + " into a real Key Vault")
 	}
+	needTimeToCleanUp(t)
 	tenantID, err1 := uuid.Parse(os.Getenv(envLiveTenantID))
 	clientID, err2 := uuid.Parse(os.Getenv(envLiveClientID))
 	secret := os.Getenv("LOOKOUT_DEV_CONN_CLIENT_SECRET")
@@ -174,59 +356,35 @@ func TestLiveRotation(t *testing.T) {
 	h := newHarness(t, harnessOptions{liveGraph: graph, liveKeyVault: azure.NewKeyVaultClient(azure.KeyVaultOptions{})})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Live", "live")
+	h.allowUnregisteredVaults(avery, "live")
 	wantStatus(t, h.call(avery, http.MethodPost, "/api/v1/orgs/live/entra-tenants", api.RegisterEntraTenantRequest{
 		TenantId: tenantID, DisplayName: "Live test tenant", ClientId: clientID, ClientSecret: &secret,
 	}), http.StatusCreated)
 	h.sync(tenantID)
 	app := findApp(h.appRegistrations(avery, "live", "name="+liveRotationApp), liveRotationApp)
-	if app == nil || len(app.ClientSecrets) == 0 || !app.WriteAccess {
-		t.Fatalf("the live tenant has no writable %s with a client secret: %+v", liveRotationApp, app)
+	if app == nil || !app.WriteAccess {
+		t.Fatalf("the live tenant has no writable %s: %+v", liveRotationApp, app)
 	}
+	objectID := app.ObjectId
 
-	// Clean up whatever happens: remove every client secret this test
-	// created, by key ID or by its lookout-e2e- name, so an earlier run's
-	// leftovers go too, and soft-delete the Key Vault secret.
-	cleanUp := func(ctx context.Context) int {
-		tg := liveGraph.Tenant(conn)
-		graph.mu.Lock()
-		created := maps.Clone(graph.created)
-		graph.mu.Unlock()
-		a, err := tg.Application(ctx, app.ObjectId)
-		if err != nil {
-			t.Errorf("cleanup: couldn't read %s: %v", liveRotationApp, err)
-			return 0
-		}
-		removed := 0
-		for _, s := range a.ClientSecrets {
-			_, ours := created[s.KeyID]
-			if !ours && (s.DisplayName == nil || !strings.HasPrefix(*s.DisplayName, "Lookout: lookout-e2e-")) {
-				continue
-			}
-			err := tg.RemovePassword(ctx, app.ObjectId, s.KeyID)
-			if err != nil && strings.Contains(err.Error(), "No password credential found") {
-				// Removed already; Graph's read lagged behind.
-				continue
-			}
-			if err != nil {
-				t.Errorf("cleanup: couldn't remove client secret %s from %s: %v", s.KeyID, liveRotationApp, err)
-				continue
-			}
-			removed++
-		}
-		return removed
-	}
-	if n := cleanUp(t.Context()); n > 0 {
-		t.Logf("removed %d client secrets an earlier run left on %s", n, liveRotationApp)
-	}
+	// Clean up whatever happens: every client secret this test created, and
+	// its Key Vault secret, which it soft-deletes.
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), cleanUpTimeout+time.Minute)
 		defer cancel()
-		n := cleanUp(ctx)
+		graph.cleanUp(ctx, t, liveGraph.Tenant(conn), objectID, name)
 		if err := vault.delete(ctx, name); err != nil {
 			t.Errorf("cleanup: couldn't delete the Key Vault secret %s: %v", name, err)
+			return
 		}
-		t.Logf("cleanup: removed %d client secrets from %s, deleted the Key Vault secret %s (soft-delete)", n, liveRotationApp, name)
+		t.Logf("cleanup: deleted the Key Vault secret %s (soft-delete)", name)
 	})
+	app = h.sweepLive(avery, liveGraph.Tenant(conn), app, func(name string) bool {
+		return strings.HasPrefix(name, "Lookout: lookout-e2e-test-03-")
+	})
+	if len(app.ClientSecrets) == 0 {
+		t.Fatalf("%s has no client secret: add one for this test to rotate", liveRotationApp)
+	}
 	team := h.createTeam(avery, "live", "Platform")
 	wantStatus(t, h.call(avery, http.MethodPost, "/api/v1/orgs/live/app-registrations/"+app.Id.String()+"/claim",
 		api.ClaimAppRegistrationRequest{TeamId: team.Id}), http.StatusOK)
@@ -318,8 +476,8 @@ func TestLiveRotation(t *testing.T) {
 		t.Error("the value appears in Lookout's logs")
 	}
 
-	// A rotation into a vault that doesn't exist removes the client secret
-	// it created, and the binding records why.
+	// A rotation into a vault that doesn't exist fails before it asks Graph
+	// for a client secret, and the binding records why.
 	missing := "https://lookout-e2e-" + hex.EncodeToString(suffix) + "x.vault.azure.net/"
 	var brokenID uuid.UUID
 	if err := h.pool.QueryRow(t.Context(), `INSERT INTO rotation_bindings
@@ -331,28 +489,44 @@ func TestLiveRotation(t *testing.T) {
 	if out, err := h.rotator.Rotate(t.Context(), brokenID); out != bindings.OutcomeFailed || err == nil {
 		t.Fatalf("rotating into a vault that doesn't exist: %s, %v", out, err)
 	}
-	created = graph.keys()
-	if len(created) != 2 {
-		t.Fatalf("%d client secrets created in all, want 2", len(created))
+	if asked, created := graph.addPasswords(), graph.keys(); asked != 1 || !slices.Equal(created, []uuid.UUID{newKey}) {
+		t.Errorf("after rotating into a vault that doesn't exist, Graph was asked for %d client secrets in all and created %v, want only the first rotation's, %s",
+			asked, created, newKey)
 	}
-	rolledBack := created[0]
-	if rolledBack == newKey {
-		rolledBack = created[1]
+	if n := h.count(`SELECT count(*) FROM client_secret_attempts WHERE app_registration_id = $1`, app.Id); n != 1 {
+		t.Errorf("%d attempts to create a client secret recorded, want only the first rotation's", n)
 	}
-	gone := waitForEntra(t, liveGraph.Tenant(conn), app.ObjectId, func(a azure.Application) bool {
-		return !slices.ContainsFunc(a.ClientSecrets, func(s azure.ClientSecret) bool { return s.KeyID == rolledBack })
-	})
-	if !gone {
-		t.Errorf("the client secret %s, created for a vault that doesn't exist, is still in Entra", rolledBack)
+	if n := h.count(`SELECT count(*) FROM binding_client_secrets WHERE binding_id = $1`, brokenID); n != 0 {
+		t.Errorf("the failed binding has %d client secrets, want none", n)
+	}
+	// Nor does Entra have another client secret. Its reads can lag, so read
+	// it for a while rather than once.
+	for i := range 5 {
+		if i > 0 {
+			time.Sleep(3 * time.Second)
+		}
+		a, err := liveGraph.Tenant(conn).Application(t.Context(), app.ObjectId)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range a.ClientSecrets {
+			had := slices.ContainsFunc(app.ClientSecrets, func(c api.ClientSecret) bool { return c.KeyId == s.KeyID })
+			if s.KeyID != newKey && !had {
+				t.Fatalf("%s has another client secret, %s, after rotating into a vault that doesn't exist", liveRotationApp, s.KeyID)
+			}
+		}
 	}
 	var lastError string
-	if err := h.pool.QueryRow(t.Context(), `SELECT last_error FROM rotation_bindings WHERE id = $1`, brokenID).Scan(&lastError); err != nil {
+	var failures int
+	if err := h.pool.QueryRow(t.Context(), `SELECT last_error, consecutive_failures FROM rotation_bindings WHERE id = $1`, brokenID).
+		Scan(&lastError, &failures); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(lastError, "can't reach this vault") || !strings.Contains(lastError, "removed the client secret it had just created") {
-		t.Errorf("last error = %q", lastError)
+	if failures != 1 || !strings.HasPrefix(lastError, "Lookout couldn't read the Key Vault secret's tags before writing to it. Lookout can't reach this vault: ") ||
+		strings.Contains(lastError, "just created") {
+		t.Errorf("%d consecutive failures, last error = %q", failures, lastError)
 	}
-	t.Logf("rollback: the client secret %s was removed after the Key Vault write failed: %s", rolledBack, lastError)
+	t.Logf("a vault that doesn't exist: nothing was created in Entra: %s", lastError)
 }
 
 // waitForEntra reads the app registration from Graph until ok says it's as

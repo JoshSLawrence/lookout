@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"maps"
 	"net/http"
 	"os"
 	"slices"
@@ -44,6 +43,7 @@ func TestLiveCleanupAndBrokenBinding(t *testing.T) {
 			", LOOKOUT_DEV_CONN_CLIENT_SECRET and " + envLiveVault + ", to clean up and break a real binding of " + liveCleanupApp +
 			", deleting its original client secret")
 	}
+	needTimeToCleanUp(t)
 	tenantID, err1 := uuid.Parse(os.Getenv(envLiveTenantID))
 	clientID, err2 := uuid.Parse(os.Getenv(envLiveClientID))
 	secret := os.Getenv("LOOKOUT_DEV_CONN_CLIENT_SECRET")
@@ -65,6 +65,7 @@ func TestLiveCleanupAndBrokenBinding(t *testing.T) {
 	h := newHarness(t, harnessOptions{liveGraph: graph, liveKeyVault: azure.NewKeyVaultClient(azure.KeyVaultOptions{})})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Live", "live")
+	h.allowUnregisteredVaults(avery, "live")
 	wantStatus(t, h.call(avery, http.MethodPost, "/api/v1/orgs/live/entra-tenants", api.RegisterEntraTenantRequest{
 		TenantId: tenantID, DisplayName: "Live test tenant", ClientId: clientID, ClientSecret: &secret,
 	}), http.StatusCreated)
@@ -73,54 +74,30 @@ func TestLiveCleanupAndBrokenBinding(t *testing.T) {
 	if app == nil || !app.WriteAccess {
 		t.Fatalf("the live tenant has no writable %s: %+v", liveCleanupApp, app)
 	}
+	objectID := app.ObjectId
 	tg := liveGraph.Tenant(conn)
 
-	// Clean up whatever happens: every client secret this test created,
-	// by key ID or by its lookout-e2e- name, so an earlier run's leftovers
-	// go too, and the Key Vault secret.
-	cleanUp := func(ctx context.Context) int {
-		graph.mu.Lock()
-		created := maps.Clone(graph.created)
-		graph.mu.Unlock()
-		a, err := tg.Application(ctx, app.ObjectId)
-		if err != nil {
-			t.Errorf("cleanup: couldn't read %s: %v", liveCleanupApp, err)
-			return 0
-		}
-		removed := 0
-		for _, s := range a.ClientSecrets {
-			_, ours := created[s.KeyID]
-			if !ours && (s.DisplayName == nil || !strings.HasPrefix(*s.DisplayName, "Lookout: lookout-e2e-")) {
-				continue
-			}
-			err := tg.RemovePassword(ctx, app.ObjectId, s.KeyID)
-			if err != nil && strings.Contains(err.Error(), "No password credential found") {
-				continue
-			}
-			if err != nil {
-				t.Errorf("cleanup: couldn't remove client secret %s from %s: %v", s.KeyID, liveCleanupApp, err)
-				continue
-			}
-			removed++
-		}
-		return removed
-	}
-	if n := cleanUp(t.Context()); n > 0 {
-		t.Logf("removed %d client secrets an earlier run left on %s", n, liveCleanupApp)
-	}
+	// Clean up whatever happens: every client secret this test created, and
+	// its Key Vault secret, which it soft-deletes.
 	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		ctx, cancel := context.WithTimeout(context.Background(), cleanUpTimeout+time.Minute)
 		defer cancel()
-		n := cleanUp(ctx)
+		graph.cleanUp(ctx, t, tg, objectID, name)
 		if err := vault.delete(ctx, name); err != nil {
 			t.Errorf("cleanup: couldn't delete the Key Vault secret %s: %v", name, err)
+			return
 		}
-		t.Logf("cleanup: removed %d client secrets from %s, deleted the Key Vault secret %s (soft-delete)", n, liveCleanupApp, name)
+		t.Logf("cleanup: deleted the Key Vault secret %s (soft-delete)", name)
 	})
+	app = h.sweepLive(avery, tg, app, func(name string) bool {
+		return strings.HasPrefix(name, "Lookout: lookout-e2e-test-07-") || name == "Lookout: lookout-e2e-start"
+	})
+	var started uuid.UUID
 	if len(app.ClientSecrets) == 0 {
 		// An earlier run deleted its original client secret: give it one to
-		// start from. Its value is dropped at once; nothing needs it.
-		s, err := graph.Tenant(conn).AddPassword(t.Context(), app.ObjectId, "Lookout: lookout-e2e-start", time.Now().AddDate(0, 0, 30))
+		// start from, which cleaning up knows by its name. Its value is
+		// dropped at once; nothing needs it.
+		s, err := graph.Tenant(conn).AddPassword(t.Context(), app.ObjectId, "Lookout: "+name+" start", time.Now().AddDate(0, 0, 30))
 		if err != nil {
 			t.Fatalf("add a client secret to start from: %v", err)
 		}
@@ -128,14 +105,19 @@ func TestLiveCleanupAndBrokenBinding(t *testing.T) {
 		if !waitForEntra(t, tg, app.ObjectId, func(a azure.Application) bool { return len(a.ClientSecrets) > 0 }) {
 			t.Fatal("the client secret to start from never showed up in Entra")
 		}
-		wantStatus(t, h.call(avery, http.MethodPost, "/api/v1/orgs/live/app-registrations/"+app.Id.String()+"/refresh", nil), http.StatusOK)
-		app = findApp(h.appRegistrations(avery, "live", "name="+liveCleanupApp), liveCleanupApp)
+		app = h.syncUntil(avery, app, "syncs never found the client secret to start from", func(keys []uuid.UUID) bool {
+			return slices.Contains(keys, s.KeyID)
+		})
+		started = s.KeyID
 		t.Logf("%s had no client secret: added %s to start from", liveCleanupApp, s.KeyID)
 	}
 	team := h.createTeam(avery, "live", "Platform")
 	appPath := "/api/v1/orgs/live/app-registrations/" + app.Id.String()
 	wantStatus(t, h.call(avery, http.MethodPost, appPath+"/claim", api.ClaimAppRegistrationRequest{TeamId: team.Id}), http.StatusOK)
 	original := app.ClientSecrets[0]
+	if started != uuid.Nil {
+		original = app.ClientSecrets[slices.IndexFunc(app.ClientSecrets, func(s api.ClientSecret) bool { return s.KeyId == started })]
+	}
 	has := func(key uuid.UUID) func(azure.Application) bool {
 		return func(a azure.Application) bool {
 			return slices.ContainsFunc(a.ClientSecrets, func(s azure.ClientSecret) bool { return s.KeyID == key })

@@ -152,7 +152,9 @@ const (
 	// KeyVaultFirewall is the vault's firewall or public network access
 	// setting refusing Lookout.
 	KeyVaultFirewall KeyVaultProblem = "firewall"
-	// KeyVaultForbidden is the connection lacking a role on the vault.
+	// KeyVaultForbidden is the connection lacking the permissions Lookout
+	// needs on the vault: it has no role or access policy there, or one that
+	// doesn't allow the call, such as a read-only role.
 	KeyVaultForbidden KeyVaultProblem = "forbidden"
 	// KeyVaultConnection is the connection itself failing: no token, or a
 	// token Key Vault rejects.
@@ -226,7 +228,7 @@ func (e *KeyVaultError) AdviceForChosen(bound bool) string {
 	}
 	switch e.Problem {
 	case KeyVaultForbidden:
-		return "Lookout reaches this unregistered vault with the " + connection + ". It has no role on the vault. Ask an Organization admin to have it granted Key Vault Secrets Officer on this vault (scoped to the vault only), or, if the vault uses access policies, an access policy that grants it Get, List and Set secret permissions, then try again."
+		return "Lookout reaches this unregistered vault with the " + connection + ". It lacks the permissions Lookout needs on the vault. Ask an Organization admin to have it granted Key Vault Secrets Officer on this vault (scoped to the vault only), or, if the vault uses access policies, an access policy that grants it Get, List and Set secret permissions, then try again."
 	case KeyVaultWrongTenant:
 		return "Lookout reaches this unregistered vault with the " + connection + ". The vault is not in that connection's Entra tenant, so it doesn't accept its token. Use a Registered vault: ask an Organization admin to register this one with a connection from the vault's own Entra tenant."
 	case KeyVaultConnection:
@@ -248,7 +250,7 @@ func (e *KeyVaultError) AdviceFor(registeredVault string) string {
 	if registeredVault != "" {
 		switch e.Problem {
 		case KeyVaultForbidden:
-			return fmt.Sprintf("The connection Lookout reaches the Registered vault %q with has no role on it. Ask an Organization admin to have it granted Key Vault Secrets Officer on this vault (scoped to the vault only), or, if the vault uses access policies, an access policy that grants it Get, List and Set secret permissions, then try again.", registeredVault)
+			return fmt.Sprintf("The connection Lookout reaches the Registered vault %q with lacks the permissions Lookout needs on it. Ask an Organization admin to have it granted Key Vault Secrets Officer on this vault (scoped to the vault only), or, if the vault uses access policies, an access policy that grants it Get, List and Set secret permissions, then try again.", registeredVault)
 		case KeyVaultWrongTenant:
 			return fmt.Sprintf("The Registered vault %q is not in the Entra tenant of the connection Lookout reaches it with, so it doesn't accept that connection's token. Ask an Organization admin to give it a connection from the vault's own Entra tenant.", registeredVault)
 		case KeyVaultConnection:

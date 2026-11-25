@@ -36,7 +36,7 @@ func wantNoTells(t *testing.T, what, body string, v api.RegisteredVault) {
 }
 
 // failRotations fails the binding's rotations because its vault's connection
-// has no role on it, until it's failing.
+// lacks the permissions Lookout needs on it, until it's failing.
 func (o *bindingsOrg) failRotations(id uuid.UUID, times int) {
 	o.h.t.Helper()
 	name := vaultURI(o.h.t, testVault).Name

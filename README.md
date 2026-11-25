@@ -393,8 +393,8 @@ and `lookout-fake-write-fails` fail as their names say. A Key Vault
 connection gets a token with any client secret but
 `lookout-fake-rejected-secret`.
 
-`LOOKOUT_TEST_LIVE_GRAPH=1 LOOKOUT_TEST_LIVE_ROTATION=1 mise run test:go ./internal/httpapi`
-also binds `lookout-test-03` to the vault in `LOOKOUT_DEV_KEY_VAULT_URI` and
+`LOOKOUT_TEST_LIVE_GRAPH=1 LOOKOUT_TEST_LIVE_ROTATION=1 mise run test:go -- -run '^TestLiveRotation$' -timeout 30m ./internal/httpapi`
+binds `lookout-test-03` to the vault in `LOOKOUT_DEV_KEY_VAULT_URI` and
 rotates for real, checks the result in Entra and Key Vault, and removes what
 it created.
 
