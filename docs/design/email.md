@@ -497,7 +497,7 @@ All HTML templates: adopt the layout frame (§3.3), header (§3.4), footer (§3.
 | `broken_binding` | Pill `Broken` (danger); definition table: Binding, Vault, Missing key ID; two short paragraphs; `h2` "How to repair it". |
 | `deleted_in_entra` | Pill `Deleted in Entra · bindings paused` (warning); the bindings list as a definition table (one row per binding, Key Vault secret over vault URI); "Restore by" row; `h2` "What happens next". |
 | `connection_rotated` | Pill `Rotated` (success); definition table: Connection, App registration, New key ID, Expires, Superseded key ID. |
-| `connection_rotation_failed` | Pill `Failing · N attempts` (danger); danger callout; label the URL in text. |
+| `connection_rotation_failed` | Subject `Self-rotation failed: <connection>`, so it can't be taken for a binding's `Rotation failed: …`; preheader leads with the verdict ("Fix before 2 Dec 2026, when the connection stops working"; "Fix it; Lookout keeps trying" if the expiry isn't known, "Fix it; Lookout can’t rotate its client secret until you do" if it's stuck too; "Fix now: the connection stopped working on …" once expired), then what happened, without the connection's name; with the time too on the day it expires. Pill `Failing · N attempts` (danger); danger callout; label the URL in text. |
 | `connection_expiry_warning` | Pill `Expires in N days` / `Expired`; warning callout "Why Lookout isn't rotating it". |
 | `connection_expiry_unknown` | Pill `Expiry unknown` (warning); warning callout for `.Reason` with a title ("Why"). |
 | `claim_request_submitted` | Pill `Request pending` (accent); neutral callout "Justification" quoting Sam Rivera; definition rows: Team, App registration, Requested by. Text: add a title line. |
