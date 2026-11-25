@@ -179,7 +179,7 @@ function AppRegistrationView({
       : {
           value: "bindings",
           label: "Rotation bindings",
-          count: d.bindings.length || undefined,
+          count: d.bindings.length,
           content: (
             <RotationBindings
               orgSlug={orgSlug}
@@ -244,14 +244,7 @@ function AppRegistrationView({
       }
       description={
         connection ? (
-          app.isKeyVaultConnection ? (
-            "This is the app registration of a Key Vault connection, which Lookout reaches vaults with, so no Team can claim it."
-          ) : (
-            <>
-              This is the app registration of {app.isMailConnection ? "the Mail" : "an Entra"}{" "}
-              connection. Lookout rotates its client secret itself, so no Team can claim it.
-            </>
-          )
+          `The app registration of ${app.isKeyVaultConnection ? "a Key Vault" : app.isMailConnection ? "the Mail" : "an Entra"} connection, so no Team can claim it.`
         ) : (
           <TenantAndTeam orgSlug={orgSlug} app={app} tenant={tenant} />
         )
@@ -379,13 +372,16 @@ function useOpenTab(orgSlug: string, appRegistrationId: string, canSeeActivity: 
     if (search.binding !== undefined) linkRead();
   }, [search.binding]);
 
-  const tab = search.tab ?? "bindings";
-  // A linked tab this person can't see opens the first one instead.
-  return {
-    tab: tab === "activity" && !canSeeActivity ? "bindings" : tab,
-    openTab,
-    marked,
-  } as const;
+  // A linked tab this person can't see opens the first one instead, for good:
+  // being let see it later mustn't change tabs under them.
+  const refused = search.tab === "activity" && !canSeeActivity;
+  const refuse = useEffectEvent(() => {
+    openTab("bindings");
+  });
+  useEffect(() => {
+    if (refused) refuse();
+  }, [refused]);
+  return { tab: refused ? "bindings" : (search.tab ?? "bindings"), openTab, marked } as const;
 }
 
 /** Which Entra tenant it's in, how Lookout writes there, and whose it is. */
@@ -503,27 +499,40 @@ function DetailsCard({
  * bindings.
  */
 function ConnectionRotation({ app }: { app: AppRegistration }) {
-  const managedOn = app.isMailConnection
-    ? "Mail connection page"
-    : app.isKeyVaultConnection
-      ? "Key Vaults page’s Connections tab"
-      : "Entra tenants page";
+  const manage = `Organization admins manage it on the ${
+    app.isMailConnection
+      ? "Mail connection page"
+      : app.isKeyVaultConnection
+        ? "Key Vaults page’s Connections tab"
+        : "Entra tenants page"
+  }.`;
+  if (app.isKeyVaultConnection && !app.selfRotation) {
+    // Only Organization admins see a Key Vault connection's, on the app
+    // registration in its own Entra tenant.
+    return (
+      <EmptyState icon={KeyRound} title="Its client secrets can’t be bound to a Key Vault">
+        Lookout keeps a client secret of this app registration for a Key Vault connection. {manage}
+      </EmptyState>
+    );
+  }
   return (
     <>
-      <p className="max-w-[72ch] text-sm text-fg-2">
-        {/* Only Organization admins see a Key Vault connection's, on the app
-            registration in its own Entra tenant. */}
-        {app.isKeyVaultConnection && !app.selfRotation
-          ? "Lookout keeps a client secret of this app registration for a Key Vault connection, so its client secrets can’t be bound to a Key Vault. Organization admins manage it on the Key Vaults page’s Connections tab."
-          : `Lookout rotates this connection’s client secret itself and keeps it encrypted, so it can’t be bound to a Key Vault. Organization admins manage it on the ${managedOn}.`}
+      <p className="mb-3 text-sm text-fg-2">
+        Lookout rotates its client secret itself and keeps it encrypted, so it can’t be bound to a
+        Key Vault.
       </p>
-      {app.selfRotation && (
-        <Card className="mt-3" bodyClassName="[&>[role=group]]:mt-0">
+      {app.selfRotation ? (
+        <Card
+          bodyClassName="[&>[role=group]]:mt-0"
+          footer={<p className="text-[12.5px] text-fg-2">{manage}</p>}
+        >
           <SelfRotationStatus
             selfRotation={app.selfRotation}
             label={`the ${connectionKind(app)}`}
           />
         </Card>
+      ) : (
+        <p className="text-sm text-fg-2">{manage}</p>
       )}
     </>
   );

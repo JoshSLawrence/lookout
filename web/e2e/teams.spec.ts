@@ -1,7 +1,15 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { axeInEachTheme, axeViolations } from "./axe";
-import { createOrganization, inviteDana, orgTab, pickMember, signIn, unique } from "./helpers";
+import {
+  createOrganization,
+  expectRailBesideThenAfter,
+  inviteDana,
+  orgTab,
+  pickMember,
+  signIn,
+  unique,
+} from "./helpers";
 
 /** The Team role cell of the Team member whose row matches who. */
 function teamRole(page: Page, who: RegExp) {
@@ -42,6 +50,8 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
       });
     }
   }
+  // The rail is beside it, and after it with less room.
+  await expectRailBesideThenAfter(page, `About ${team}`);
   await page.setViewportSize({ width: 1280, height: 720 });
 
   // On her own member page, she previews handing her Teams to Dana.

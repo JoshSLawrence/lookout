@@ -17,9 +17,8 @@ export function AppRegistrationActivity({
 }) {
   return (
     <>
-      <p className="mb-3 max-w-[72ch] text-sm text-fg-2">
-        Everything Lookout recorded about this app registration, including before its Team claimed
-        it. Entries can’t be edited or deleted.
+      <p className="mb-3 text-sm text-fg-2">
+        Everything Lookout recorded about it, including before its Team claimed it.
       </p>
       <ActivityLog
         orgSlug={orgSlug}

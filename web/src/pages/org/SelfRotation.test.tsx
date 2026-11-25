@@ -298,6 +298,22 @@ describe("self-rotation", () => {
     expect(within(other).getByText("Unmanaged")).toBeInTheDocument();
   });
 
+  it("says who manages a connection's, with no card for what isn't known of it", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(
+        detail({ appRegistration: { ...connectionApp, selfRotation: null } }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${connectionApp.id}`);
+    const manage = await screen.findByText(
+      "Organization admins manage it on the Entra tenants page.",
+    );
+    expect(manage).toBeVisible();
+    expect(manage.closest("section")).toBeNull();
+    expect(screen.getByText(/keeps it encrypted/)).toBeVisible();
+  });
+
   it("never offers a Rotation binding on a connection's app registration", async () => {
     useOrg();
     server.use(handlers.appRegistration(detail()));
@@ -312,6 +328,14 @@ describe("self-rotation", () => {
       "true",
     );
     expect(screen.getByText(notOwner)).toBeVisible();
+    expect(
+      screen.getByText(
+        "Lookout rotates its client secret itself and keeps it encrypted, so it can’t be bound to a Key Vault.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText("Organization admins manage it on the Entra tenants page."),
+    ).toBeVisible();
     expect(screen.queryByRole("tab", { name: /^Rotation bindings/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Create a Rotation binding" })).toBeNull();
     expect(screen.queryByRole("button", { name: /app registration default/ })).toBeNull();

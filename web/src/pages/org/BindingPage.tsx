@@ -21,7 +21,14 @@ import {
   rotationBindingQuery,
   teamKeyVaultsQuery,
 } from "../../api/queries";
-import { currentIsGone, policyOf, secretTitle, stillWorks, whyNotRotatable } from "../../bindings";
+import {
+  currentIsGone,
+  lastRotationFailed,
+  policyOf,
+  secretTitle,
+  stillWorks,
+  whyNotRotatable,
+} from "../../bindings";
 import { ExpiryPill } from "../../components/AppRegistrationParts";
 import { BindingStatePills } from "../../components/BindingState";
 import {
@@ -177,6 +184,11 @@ function BindingView({
         pills={
           <>
             <BindingStatePills binding={b} />
+            {lastRotationFailed(b) && (
+              <Pill tone="warning" dot className="shrink-0">
+                Last rotation failed
+              </Pill>
+            )}
             {vault?.health === "failing" && (
               <Pill tone="warning" dot className="shrink-0">
                 Vault failing
