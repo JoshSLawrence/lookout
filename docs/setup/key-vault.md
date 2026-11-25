@@ -457,11 +457,12 @@ This is for whoever owns the application whose client secret Lookout rotates.
 - The `lookout-key-id` tag on a version is the key ID of the client secret it
   holds, as Entra shows it.
 
-While a rotation waits, the binding's card says when it will write, and updates
-itself. The value is in the Lookout worker's memory alone until then. If the
-worker stops meanwhile, it removes the new client secret from Entra and starts
-again, and if someone moves the binding, or its app registration is deleted in
-Entra, it removes it and writes nothing.
+While a rotation waits, the binding's row on its app registration's page, and
+its own page, say when it will write, and update themselves. The value is in
+the Lookout worker's memory alone until then. If the worker stops meanwhile,
+it removes the new client secret from Entra and starts again, and if someone
+moves the binding, or its app registration is deleted in Entra, it removes it
+and writes nothing.
 
 ## How Lookout checks vaults and connections
 

@@ -112,12 +112,15 @@ const asked: RotationBinding = {
 };
 const done: RotationBinding = { ...idle, lastRotatedAt: "2026-11-24T14:12:02Z" };
 
-/** How often the page has loaded the app registration. */
+/** How often the page has loaded the app registration, or the binding. */
 let loads = 0;
 
-/** What the API says of the app registration from now on. */
+/** What the API says of the app registration, and its binding, from now on. */
 function now(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
   server.use(
+    handlers.rotationBinding(b, () => {
+      loads++;
+    }),
     handlers.appRegistration(
       {
         appRegistration: app,
@@ -144,7 +147,7 @@ function now(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
   );
 }
 
-async function show(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
+function serve(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
   server.use(
     handlers.getMe(testMeWithOrgs),
     handlers.getOrganization(contoso),
@@ -155,8 +158,23 @@ async function show(b: RotationBinding, over: Partial<AppRegistrationDetail> = {
     handlers.teamKeyVaults([]),
   );
   now(b, over);
+}
+
+/** Shows the app registration's page, and returns the binding's row. */
+async function show(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
+  serve(b, over);
   renderApp(`/o/contoso/app-registrations/${app.id}`);
-  return screen.findByRole("listitem", { name: `Rotation binding ${name}` });
+  const row = (await screen.findByRole("link", { name })).closest("tr");
+  if (!row) throw new Error("no row for the binding");
+  return row;
+}
+
+/** Shows the binding's own page, and returns its main column and rail. */
+async function showPage(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
+  serve(b, over);
+  renderApp(`/o/contoso/app-registrations/${app.id}/bindings/${b.id}`);
+  await screen.findByRole("heading", { level: 1, name });
+  return screen.getByRole("main");
 }
 
 /** Lets one poll's time pass, for the page to load what the API says now. */
@@ -168,18 +186,34 @@ async function poll() {
   });
 }
 
-/** What the card says beside a term. */
+/** What the binding's page says beside a term. */
 function said(card: HTMLElement, term: string) {
   return within(card).getByText(term, { selector: "dt" }).nextElementSibling;
 }
 
-const force = (card: HTMLElement) =>
-  within(card).queryByRole("button", { name: `Force rotation of ${name}` });
-const rotating = (card: HTMLElement) =>
-  within(card).queryByRole("button", { name: `Rotating ${name}` });
-const writeNow = (card: HTMLElement) =>
-  within(card).queryByRole("button", { name: `Write now to ${name}` });
-const announced = (card: HTMLElement) => card.querySelector("[aria-live=polite]")?.textContent;
+const force = (main: HTMLElement) =>
+  within(main).queryByRole("button", { name: `Force rotation of ${name}` });
+const rotating = (main: HTMLElement) =>
+  within(main).queryByRole("button", { name: `Rotating ${name}` });
+const writeNow = (el: HTMLElement) =>
+  within(el).queryByRole("button", { name: `Write now to ${name}` });
+/** The button of a row's menu. It may be behind a dialog. */
+const more = (row: HTMLElement) =>
+  within(row).queryByRole("button", { name: `More actions for ${name}`, hidden: true });
+const announced = () =>
+  screen.getByRole("main", { hidden: true }).querySelector("[aria-live=polite]")?.textContent;
+/** What the app registration's page says an action did. */
+const actionDone = () =>
+  screen
+    .queryAllByRole("status")
+    .map((s) => s.textContent)
+    .find((text) => text.startsWith(`${name}: `));
+
+/** Chooses from the row's menu. */
+async function choose(row: HTMLElement, item: string) {
+  await userEvent.click(more(row) as HTMLElement);
+  await userEvent.click(screen.getByRole("menuitem", { name: item }));
+}
 
 beforeEach(() => {
   loads = 0;
@@ -191,38 +225,39 @@ afterEach(() => {
   focusManager.setFocused(undefined);
 });
 
-describe("a binding's rotation in progress", () => {
+describe("a binding's rotation in progress, on its page", () => {
   it("says when it writes to Key Vault, and that it's rotating", async () => {
-    const card = await show(waiting);
-    expect(within(card).getByText("Rotating", { selector: "span" })).toBeInTheDocument();
-    expect(within(card).queryByText("Rotation queued")).not.toBeInTheDocument();
-    const row = said(card, "Rotation");
+    const main = await showPage(waiting);
+    expect(within(main).getByText("Rotating", { selector: "span" })).toBeInTheDocument();
+    expect(within(main).queryByText("Rotation queued")).not.toBeInTheDocument();
+    const row = said(main, "Status");
     expect(row).toHaveTextContent(
       `Writes it to Key Vault at about ${formatTimeOfDay(writesAt)}, once Entra has had time to accept it everywhere.`,
     );
     expect(row).toHaveTextContent(/^Created the new client secret at /);
     expect(row?.querySelector("time")).toHaveAttribute("datetime", createdAt);
-    expect(said(card, "Schedule")).toHaveTextContent(/^Next — · last/);
-    expect(force(card)).not.toBeInTheDocument();
+    expect(said(main, "Next rotation")).toHaveTextContent(/^—/);
+    expect(said(main, "Last rotated")?.querySelector("time")).toBeInTheDocument();
+    expect(force(main)).not.toBeInTheDocument();
     // Focusable, so focus isn't lost as it starts, and does nothing.
-    expect(rotating(card)).toHaveAttribute("aria-disabled", "true");
-    expect(rotating(card)).toBeEnabled();
-    await userEvent.click(rotating(card) as HTMLElement);
+    expect(rotating(main)).toHaveAttribute("aria-disabled", "true");
+    expect(rotating(main)).toBeEnabled();
+    await userEvent.click(rotating(main) as HTMLElement);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(writeNow(card)).toBeInTheDocument();
+    expect(writeNow(main)).toBeInTheDocument();
   });
 
   it.each([
     [
       "it hasn't created the client secret yet",
       { ...queued, rotation: { ...rotation, createdAt: null, writesAt: null } },
-      /^Started at .*\. Creating the new client secret\.$/,
+      /^Started at .*\. Creating the new client secret\.This page updates itself\.$/,
     ],
     [
       "someone asked to write now",
       asked,
       new RegExp(
-        `^Created the new client secret at .*\\. Writing it to Key Vault now, as Alex Chen asked at ${formatTimeOfDay(askedAt)}\\.$`,
+        `^Created the new client secret at .*\\. Writing it to Key Vault now, as Alex Chen asked at ${formatTimeOfDay(askedAt)}\\.This page updates itself\\.$`,
       ),
     ],
     [
@@ -236,7 +271,7 @@ describe("a binding's rotation in progress", () => {
     [
       "the wait is over",
       { ...waiting, rotation: { ...rotation, writesAt: null } },
-      /^Created the new client secret at .*\. Writing it to Key Vault now\.$/,
+      /^Created the new client secret at .*\. Writing it to Key Vault now\.This page updates itself\.$/,
     ],
     [
       "the current client secret expires too soon",
@@ -248,59 +283,107 @@ describe("a binding's rotation in progress", () => {
           endAt: new Date(Date.now() + 5 * 60_000).toISOString(),
         },
       },
-      /^Writing the new client secret to Key Vault now: the current one expires in 5 min, so waiting would be worse\.$/,
+      /^Writing the new client secret to Key Vault now: the current one expires in 5 min, so waiting would be worse\.This page updates itself\.$/,
     ],
     [
       "the binding is broken",
       { ...waiting, state: "broken" as const, rotation: { ...rotation, writesAt: null } },
-      /the current one is gone from Entra, so waiting would be worse\.$/,
+      /the current one is gone from Entra, so waiting would be worse\.This page updates itself\.$/,
     ],
   ])("says so when %s", async (_, b, text) => {
-    const card = await show(b);
-    expect(said(card, "Rotation")).toHaveTextContent(text);
-    expect(writeNow(card)).not.toBeInTheDocument();
+    const main = await showPage(b);
+    expect(said(main, "Status")).toHaveTextContent(text);
+    expect(writeNow(main)).not.toBeInTheDocument();
   });
 
   it("offers nothing to those who can't manage the binding", async () => {
-    const card = await show(waiting, { canManageBindings: false });
-    expect(said(card, "Rotation")).toHaveTextContent(/Writes it to Key Vault at about/);
-    expect(writeNow(card)).not.toBeInTheDocument();
-    expect(rotating(card)).not.toBeInTheDocument();
+    const main = await showPage(waiting, { canManageBindings: false });
+    expect(said(main, "Status")).toHaveTextContent(/Writes it to Key Vault at about/);
+    expect(writeNow(main)).not.toBeInTheDocument();
+    expect(rotating(main)).not.toBeInTheDocument();
   });
 });
 
-describe("the self-updating card", () => {
+describe("a binding's rotation in progress, on its row", () => {
+  it("says when it writes to Key Vault, and that it's rotating", async () => {
+    const row = await show(waiting);
+    expect(within(row).getByText("Rotating", { selector: "span" })).toBeInTheDocument();
+    expect(within(row).queryByText("Rotation queued")).not.toBeInTheDocument();
+    expect(row).toHaveTextContent(`Writes to Key Vault at about ${formatTimeOfDay(writesAt)}`);
+    expect(writeNow(row)).toBeInTheDocument();
+    // Its menu says so too, and offers no other.
+    await userEvent.click(more(row) as HTMLElement);
+    const items = screen.getAllByRole("menuitem");
+    expect(items.map((i) => i.textContent)).toEqual(["Open", "Rotating…", "Edit…"]);
+    expect(items[1]).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it.each([
+    [
+      "it hasn't created the client secret yet",
+      { ...queued, rotation: { ...rotation, createdAt: null, writesAt: null } },
+      "Creating the new client secret",
+    ],
+    ["someone asked to write now", asked, "Writing to Key Vault now"],
+    [
+      "the wait is over",
+      { ...waiting, rotation: { ...rotation, writesAt: null } },
+      "Writing to Key Vault now",
+    ],
+    [
+      "the binding is broken",
+      { ...waiting, state: "broken" as const, rotation: { ...rotation, writesAt: null } },
+      "Writing to Key Vault now",
+    ],
+  ])("says so, with no Write now, when %s", async (_, b, text) => {
+    const row = await show(b);
+    expect(row).toHaveTextContent(text);
+    expect(writeNow(row)).not.toBeInTheDocument();
+  });
+
+  it("offers nothing to those who can't manage the binding", async () => {
+    const row = await show(waiting, { canManageBindings: false });
+    expect(row).toHaveTextContent(/Writes to Key Vault at about/);
+    expect(writeNow(row)).not.toBeInTheDocument();
+    expect(more(row)).not.toBeInTheDocument();
+  });
+});
+
+describe("the self-updating table", () => {
   it("follows a rotation to its end, and then stops reloading", async () => {
-    const card = await show(queued);
-    expect(within(card).getByText("Rotation queued")).toBeInTheDocument();
+    const row = await show(queued);
+    expect(within(row).getByText("Rotation queued")).toBeInTheDocument();
     // Nothing has changed yet, so nothing's announced.
-    expect(announced(card)).toBe("");
+    expect(announced()).toBe("");
 
     now(waiting);
     await poll();
-    await within(card).findByText("Rotating", { selector: "span" });
-    expect(announced(card)).toBe(
+    await within(row).findByText("Rotating", { selector: "span" });
+    expect(announced()).toBe(
       `${name}: Created the new client secret. Writes it to Key Vault at about ${formatTimeOfDay(writesAt)}.`,
     );
 
     // Nothing new is nothing to announce again.
-    const before = announced(card);
+    const before = announced();
     await poll();
-    expect(announced(card)).toBe(before);
+    expect(announced()).toBe(before);
 
     now(asked);
     await poll();
     await waitFor(() => {
-      expect(announced(card)).toBe(`${name}: Writing the new client secret to Key Vault now.`);
+      expect(announced()).toBe(`${name}: Writing the new client secret to Key Vault now.`);
     });
 
     now(done);
     await poll();
     await waitFor(() => {
-      expect(announced(card)).toBe(`${name}: Rotated.`);
+      expect(announced()).toBe(`${name}: Rotated.`);
     });
-    expect(force(card)).toBeInTheDocument();
-    expect(within(card).queryByText("Schedule")).not.toBeInTheDocument();
+    expect(row).not.toHaveTextContent(/Rotating|Key Vault/);
+    await userEvent.click(more(row) as HTMLElement);
+    expect(screen.getByRole("menuitem", { name: "Force rotation…" })).not.toHaveAttribute(
+      "aria-disabled",
+    );
 
     // It loads once more, for the rest of the page, and no more.
     await waitFor(() => {
@@ -311,11 +394,11 @@ describe("the self-updating card", () => {
   });
 
   it("says when the rotation failed", async () => {
-    const card = await show(waiting);
+    await show(waiting);
     now({ ...queued, consecutiveFailures: 1, lastError: "Lookout couldn't write it." });
     await poll();
     await waitFor(() => {
-      expect(announced(card)).toBe(`${name}: Rotation failed. Lookout couldn't write it.`);
+      expect(announced()).toBe(`${name}: Rotation failed. Lookout couldn't write it.`);
     });
   });
 
@@ -345,14 +428,14 @@ describe("the self-updating card", () => {
   });
 
   it("keeps the page, and an open dialog, when a reload fails, and says so", async () => {
-    const card = await show(waiting);
-    await userEvent.click(writeNow(card) as HTMLElement);
+    const row = await show(waiting);
+    await userEvent.click(writeNow(row) as HTMLElement);
     // Not one that's retried first, which takes seconds.
     server.use(handlers.appRegistrationError(400, "bad_request", "It couldn’t be reloaded."));
     await act(() => vi.advanceTimersByTimeAsync(ROTATION_REFRESH_MS));
     expect(await screen.findByText("It couldn’t be reloaded.")).toBeInTheDocument();
     expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(card).toBeInTheDocument();
+    expect(row).toBeInTheDocument();
 
     // It's over once a reload works.
     now(waiting);
@@ -364,7 +447,7 @@ describe("the self-updating card", () => {
   });
 
   it("gives way when a reload says the app registration is gone", async () => {
-    const card = await show(waiting);
+    const row = await show(waiting);
     server.use(
       handlers.appRegistrationError(404, "app_registration_not_found", "There’s no such one."),
     );
@@ -372,30 +455,30 @@ describe("the self-updating card", () => {
     expect(
       await screen.findByRole("heading", { name: "App registration not found" }),
     ).toBeInTheDocument();
-    expect(card).not.toBeInTheDocument();
+    expect(row).not.toBeInTheDocument();
   });
 
-  it("says a cleanup waits for the rotation in progress", async () => {
-    const card = await show(waiting);
+  it("says a cleanup waits for the rotation in progress, on the binding's page", async () => {
+    const main = await showPage(waiting);
     server.use(handlers.forceCleanup(waiting));
-    await userEvent.click(within(card).getByRole("button", { name: "Clean up payments-prod" }));
+    await userEvent.click(within(main).getByRole("button", { name: "Clean up payments-prod" }));
     await userEvent.type(screen.getByLabelText("App registration name"), "Payments API");
     await userEvent.click(screen.getByRole("button", { name: "Delete from Entra" }));
-    expect(await within(card).findByRole("status")).toHaveTextContent(
+    expect(await within(main).findByRole("status")).toHaveTextContent(
       /^Cleanup queued\. Lookout deletes payments-prod from Entra once the rotation in progress is done; reload to see it\.$/,
     );
   });
 
-  it("keeps what's typed in another dialog of the card as a rotation starts and ends", async () => {
-    const card = await show(queued);
-    await userEvent.click(within(card).getByRole("button", { name: "Clean up payments-prod" }));
+  it("keeps what's typed in another dialog of the page as a rotation starts and ends", async () => {
+    const main = await showPage(queued);
+    await userEvent.click(within(main).getByRole("button", { name: "Clean up payments-prod" }));
     const typed = screen.getByLabelText("App registration name");
     await userEvent.type(typed, "Payments A");
     for (const next of [waiting, asked, done]) {
       now(next);
       await poll();
       await waitFor(() => {
-        expect(card.querySelector("dl")?.textContent.includes("Schedule")).toBe(next !== done);
+        expect(main.querySelector("dl")?.textContent.includes("Status")).toBe(next !== done);
       });
       expect(typed).toBeInTheDocument();
       expect(typed).toHaveValue("Payments A");
@@ -403,32 +486,116 @@ describe("the self-updating card", () => {
     }
   });
 
-  it("keeps focus on the rotation button as a rotation starts and ends", async () => {
-    const card = await show(queued);
-    const button = force(card) as HTMLElement;
+  it("keeps what's typed in a row's dialog as a rotation starts and ends", async () => {
+    const row = await show(queued);
+    await choose(row, "Edit…");
+    const typed = await screen.findByLabelText("Extra addresses");
+    await userEvent.type(typed, "oncall@contoso.ex");
+    for (const next of [waiting, asked, done]) {
+      now(next);
+      await poll();
+      await waitFor(() => {
+        expect(row.textContent.includes("Rotating")).toBe(next !== done);
+      });
+      expect(typed).toBeInTheDocument();
+      expect(typed).toHaveValue("oncall@contoso.ex");
+      expect(typed).toHaveFocus();
+    }
+    // It gives focus back to the menu it opened from.
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(more(row)).toHaveFocus();
+    });
+  });
+
+  it("keeps a row's menu open, and its focus, as a rotation starts and ends", async () => {
+    const row = await show({ ...queued, state: "broken" });
+    await userEvent.click(more(row) as HTMLElement);
+    const items = () => screen.getAllByRole("menuitem").map((i) => i.textContent);
+    expect(items()).toEqual(["Open", "Repair…", "Force rotation…", "Edit…"]);
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    const repair = screen.getByRole("menuitem", { name: "Repair…" });
+    await waitFor(() => {
+      expect(repair).toHaveFocus();
+    });
+    now(waiting);
+    await poll();
+    await waitFor(() => {
+      expect(writeNow(row)).toBeInTheDocument();
+    });
+    expect(items()).toEqual(["Open", "Repair…", "Rotating…", "Edit…"]);
+    // There's nothing to repair now.
+    expect(repair).toHaveAttribute("aria-disabled", "true");
+    expect(repair).toHaveFocus();
+    now(done);
+    await poll();
+    await waitFor(() => {
+      expect(writeNow(row)).not.toBeInTheDocument();
+    });
+    expect(repair).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => {
+      expect(more(row)).toHaveFocus();
+    });
+  });
+
+  it("keeps the Repair dialog open once a reload says the binding isn't broken", async () => {
+    const row = await show({ ...queued, state: "broken" });
+    await choose(row, "Repair…");
+    const dialog = screen.getByRole("dialog", { name: `Repair ${name}` });
+    now(waiting);
+    await poll();
+    await waitFor(() => {
+      expect(row).toHaveTextContent(/Active/);
+    });
+    expect(dialog).toBeInTheDocument();
+  });
+
+  it("keeps focus on the rotation button as a rotation starts and ends, on the binding's page", async () => {
+    const main = await showPage(queued);
+    const button = force(main) as HTMLElement;
     button.focus();
     now(waiting);
     await poll();
     await waitFor(() => {
-      expect(rotating(card)).toBe(button);
+      expect(rotating(main)).toBe(button);
     });
     expect(button).toHaveFocus();
     now(done);
     await poll();
     await waitFor(() => {
-      expect(force(card)).toBe(button);
+      expect(force(main)).toBe(button);
     });
     expect(button).toHaveFocus();
   });
 
+  it("keeps focus on a row's menu button as a rotation starts and ends", async () => {
+    const row = await show(queued);
+    const button = more(row) as HTMLElement;
+    button.focus();
+    now(waiting);
+    await poll();
+    await waitFor(() => {
+      expect(writeNow(row)).toBeInTheDocument();
+    });
+    expect(button).toHaveFocus();
+    now(done);
+    await poll();
+    await waitFor(() => {
+      expect(writeNow(row)).not.toBeInTheDocument();
+    });
+    expect(more(row)).toBe(button);
+    expect(button).toHaveFocus();
+  });
+
   it("keeps Write now while it has focus, once there's nothing to hurry", async () => {
-    const card = await show(waiting);
-    const button = writeNow(card) as HTMLElement;
+    const row = await show(waiting);
+    const button = writeNow(row) as HTMLElement;
     button.focus();
     now(done);
     await poll();
     await waitFor(() => {
-      expect(force(card)).toBeInTheDocument();
+      expect(row).not.toHaveTextContent("Rotating");
     });
     expect(button).toHaveFocus();
     expect(button).toHaveAttribute("aria-disabled", "true");
@@ -437,21 +604,33 @@ describe("the self-updating card", () => {
     act(() => {
       button.blur();
     });
-    expect(writeNow(card)).not.toBeInTheDocument();
+    expect(writeNow(row)).not.toBeInTheDocument();
+  });
+
+  it("says what's new whichever tab is open, and whichever rows are shown", async () => {
+    await show(waiting);
+    await userEvent.click(screen.getByRole("tab", { name: /^Client secrets/ }));
+    now(done);
+    await poll();
+    await waitFor(() => {
+      expect(announced()).toBe(`${name}: Rotated.`);
+    });
+    const live = screen.getByRole("main").querySelector("[aria-live=polite]");
+    expect(live?.closest("[role=tabpanel], [hidden]")).toBeNull();
   });
 });
 
 describe("Write now", () => {
-  it("asks first, then asks Lookout, and leaves focus on the card", async () => {
+  it("asks first, then asks Lookout, and leaves focus on its menu", async () => {
     const sent: string[] = [];
-    const card = await show(waiting);
+    const row = await show(waiting);
     server.use(
       handlers.writeRotationNow(asked, (_, p) => {
         sent.push(p.bindingId ?? "");
         now(asked);
       }),
     );
-    await userEvent.click(writeNow(card) as HTMLElement);
+    await userEvent.click(writeNow(row) as HTMLElement);
     const dialog = screen.getByRole("dialog", {
       name: "Write the new client secret to Key Vault now?",
     });
@@ -460,33 +639,35 @@ describe("Write now", () => {
     );
     expect(sent).toEqual([]);
     await userEvent.click(within(dialog).getByRole("button", { name: "Write now" }));
-    expect(await within(card).findByRole("status")).toHaveTextContent(
-      /^Writing now\. Lookout writes it to Key Vault within a few seconds\.$/,
-    );
+    await waitFor(() => {
+      expect(actionDone()).toBe(
+        `${name}: Writing now. Lookout writes it to Key Vault within a few seconds.`,
+      );
+    });
     expect(sent).toEqual([waiting.id]);
     expect(dialog).not.toBeInTheDocument();
-    expect(said(card, "Rotation")).toHaveTextContent(/as Alex Chen asked at/);
-    expect(writeNow(card)).not.toBeInTheDocument();
+    expect(row).toHaveTextContent("Writing to Key Vault now");
+    expect(writeNow(row)).not.toBeInTheDocument();
     await waitFor(() => {
-      expect(rotating(card)).toHaveFocus();
+      expect(more(row)).toHaveFocus();
     });
 
     // What it said is over once the rotation is.
     now(done);
     await poll();
     await waitFor(() => {
-      expect(within(card).queryByRole("status")).not.toBeInTheDocument();
+      expect(actionDone()).toBeUndefined();
     });
   });
 
   it("says when there's nothing left to hurry, and stays open through reloads", async () => {
-    const card = await show(waiting);
-    await userEvent.click(writeNow(card) as HTMLElement);
+    const row = await show(waiting);
+    await userEvent.click(writeNow(row) as HTMLElement);
     const dialog = screen.getByRole("dialog");
     now(done);
     await poll();
     await waitFor(() => {
-      expect(card).toHaveTextContent(/^.*Active/);
+      expect(row).not.toHaveTextContent("Rotating");
     });
     expect(dialog).toBeInTheDocument();
     // It still says when it was to be written.
@@ -504,16 +685,16 @@ describe("Write now", () => {
     );
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(dialog).not.toBeInTheDocument();
-    expect(writeNow(card)).not.toBeInTheDocument();
+    expect(writeNow(row)).not.toBeInTheDocument();
     await waitFor(() => {
-      expect(force(card)).toHaveFocus();
+      expect(more(row)).toHaveFocus();
     });
   });
 });
 
 describe("forcing a rotation", () => {
   /** Forces a rotation, first choosing to write at once, and returns what was sent. */
-  async function forceIt(card: HTMLElement, atOnce: boolean) {
+  async function forceIt(row: HTMLElement, atOnce: boolean) {
     const sent: string[] = [];
     server.use(
       handlers.forceRotation(queued, (r) => {
@@ -521,7 +702,7 @@ describe("forcing a rotation", () => {
         now(queued);
       }),
     );
-    await userEvent.click(force(card) as HTMLElement);
+    await choose(row, "Force rotation…");
     const dialog = screen.getByRole("dialog");
     if (atOnce) {
       await userEvent.click(
@@ -533,43 +714,51 @@ describe("forcing a rotation", () => {
       );
     }
     await userEvent.click(within(dialog).getByRole("button", { name: "Force rotation" }));
-    await within(card).findByRole("status");
+    await waitFor(() => {
+      expect(actionDone()).toBeDefined();
+    });
+    // Focus goes back to the menu it was chosen from.
+    await waitFor(() => {
+      expect(more(row)).toHaveFocus();
+    });
     expect(sent).toHaveLength(1);
     return sent[0];
   }
 
   it("waits for Entra, and says so", async () => {
-    const card = await show(idle);
-    expect(await forceIt(card, false)).toBe("");
-    expect(within(card).getByRole("status")).toHaveTextContent(
-      /^Rotation queued\. Lookout creates the client secret, waits about 10 minutes for Entra to accept it everywhere, then writes it to Key Vault\.$/,
+    const row = await show(idle);
+    expect(await forceIt(row, false)).toBe("");
+    expect(actionDone()).toMatch(
+      /^payments-api-secret: Rotation queued\. Lookout creates the client secret, waits about 10 minutes for Entra to accept it everywhere, then writes it to Key Vault\.$/,
     );
   });
 
   it("writes at once if that's what was chosen, for that rotation only", async () => {
-    const card = await show(idle);
-    expect(JSON.parse((await forceIt(card, true)) ?? "")).toEqual({ writeNow: true });
-    expect(within(card).getByRole("status")).toHaveTextContent(
-      /^Rotation queued\. Lookout creates the client secret and writes it to Key Vault immediately\.$/,
+    const row = await show(idle);
+    expect(JSON.parse((await forceIt(row, true)) ?? "")).toEqual({ writeNow: true });
+    expect(actionDone()).toMatch(
+      /^payments-api-secret: Rotation queued\. Lookout creates the client secret and writes it to Key Vault immediately\.$/,
     );
     now(done);
     await poll();
     await waitFor(() => {
-      expect(within(card).queryByText("Rotation queued")).not.toBeInTheDocument();
+      expect(within(row).queryByText("Rotation queued")).not.toBeInTheDocument();
     });
-    await userEvent.click(force(card) as HTMLElement);
+    await choose(row, "Force rotation…");
     expect(screen.getByRole("checkbox")).not.toBeChecked();
   });
 
   it("doesn't speak of a wait that's off, or that the binding wouldn't have", async () => {
-    const card = await show(idle, { rotationPropagationWaitSeconds: 0 });
-    await userEvent.click(force(card) as HTMLElement);
+    const row = await show(idle, { rotationPropagationWaitSeconds: 0 });
+    await choose(row, "Force rotation…");
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     server.use(handlers.forceRotation(queued));
     await userEvent.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Force rotation" }),
     );
-    expect(await within(card).findByRole("status")).toHaveTextContent(/immediately\.$/);
+    await waitFor(() => {
+      expect(actionDone()).toMatch(/immediately\.$/);
+    });
   });
 
   it.each([
@@ -577,8 +766,8 @@ describe("forcing a rotation", () => {
     [30, "30-second"],
     [90, "90-second"],
   ])("says a wait of %i seconds as it is", async (seconds, delay) => {
-    const card = await show(idle, { rotationPropagationWaitSeconds: seconds });
-    await userEvent.click(force(card) as HTMLElement);
+    const row = await show(idle, { rotationPropagationWaitSeconds: seconds });
+    await choose(row, "Force rotation…");
     expect(screen.getByRole("checkbox")).toHaveAccessibleDescription(
       new RegExp(`^Skips the ${delay} delay before writing to Key Vault\\.`),
     );

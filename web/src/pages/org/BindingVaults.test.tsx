@@ -160,8 +160,16 @@ async function openCreate() {
 }
 
 async function openEdit() {
-  await userEvent.click(await screen.findByRole("button", { name: "Edit storefront" }));
+  await userEvent.click(await screen.findByRole("button", { name: "More actions for storefront" }));
+  await userEvent.click(screen.getByRole("menuitem", { name: "Edit…" }));
   return screen.findByRole("form", { name: "Edit storefront" });
+}
+
+/** The binding's row on the app registration's page. */
+async function bindingRow() {
+  const row = (await screen.findByRole("link", { name: "storefront" })).closest("tr");
+  if (!row) throw new Error("no row for storefront");
+  return row;
 }
 
 const group = (form: HTMLElement) => within(form).getByRole("radiogroup", { name: "Key Vault" });
@@ -405,8 +413,8 @@ describe("choosing a new Rotation binding's vault", () => {
 
   it("reloads the vaults shared with the Team once one isn't available", async () => {
     open(detail({ bindings: [unregistered] }), [production]);
-    const card = await screen.findByRole("listitem", { name: "Rotation binding storefront" });
-    expect(await within(card).findByText("Unregistered vault")).toBeInTheDocument();
+    const row = await bindingRow();
+    expect(await within(row).findByText("Unregistered vault")).toBeInTheDocument();
     const form = await openCreate();
     await userEvent.click(option(form, /Payments production/));
     server.use(
@@ -421,7 +429,7 @@ describe("choosing a new Rotation binding's vault", () => {
     await within(form).findByRole("alert");
     // None is shared now, so the page has no use for the word.
     await waitFor(() => {
-      expect(within(card).queryByText("Unregistered vault")).toBeNull();
+      expect(within(row).queryByText("Unregistered vault")).toBeNull();
     });
     // The dialog's own list stays.
     expect(option(form, /Payments production/)).toBeChecked();
@@ -844,7 +852,7 @@ describe("where the Organization allows only Registered vaults", () => {
     expect(within(group(form)).getAllByRole("radio")).toHaveLength(1);
   });
 
-  it("loads what the Team may use again when it's refused, so the cards behind it say", async () => {
+  it("loads what the Team may use again when it's refused, so the rows behind it say", async () => {
     // It opened while a vault's URI was allowed, and no vault is shared.
     open(detail({ bindings: [unregistered] }), []);
     const form = await openCreate();
@@ -874,36 +882,61 @@ describe("where the Organization allows only Registered vaults", () => {
     });
   });
 
-  it("marks an unregistered vault on its card, though the Team has no Registered one", async () => {
+  it("marks an unregistered vault on its row, though the Team has no Registered one", async () => {
     openOnly(detail({ bindings: [unregistered] }), []);
-    const card = await screen.findByRole("listitem", { name: "Rotation binding storefront" });
-    expect(await within(card).findByText("Unregistered vault")).toBeInTheDocument();
+    expect(await within(await bindingRow()).findByText("Unregistered vault")).toBeInTheDocument();
   });
 });
 
-describe("a Rotation binding's card", () => {
-  const card = () => screen.findByRole("listitem", { name: "Rotation binding storefront" });
+describe("the vault on a Rotation binding's row, and its page", () => {
+  /** The binding's page, as open shows the app registration's. */
+  async function openPage(...args: Parameters<typeof open>) {
+    const [d] = args;
+    server.use(...d.bindings.map((b) => handlers.rotationBinding(b)));
+    open(...args);
+    await userEvent.click(await screen.findByRole("link", { name: "storefront" }));
+    await screen.findByRole("heading", { level: 1, name: "storefront" });
+    return screen.getByText("Vault", { selector: "dt" }).nextElementSibling as HTMLElement;
+  }
 
-  it("links its Registered vault's name for Organization admins only", async () => {
-    open(detail({ bindings: [registered] }), [production], contoso);
-    expect(
-      await within(await card()).findByRole("link", { name: "Payments production" }),
-    ).toHaveAttribute("href", `/o/contoso/key-vaults/${production.id}`);
-    expect(await card()).toHaveTextContent(production.vaultUri);
+  it("links its Registered vault's name on its page for Organization admins only", async () => {
+    server.use(handlers.registeredVaults([]), handlers.registeredVaultNotFound());
+    const vault = await openPage(detail({ bindings: [registered] }), [production], contoso);
+    expect(await within(vault).findByRole("link", { name: "Payments production" })).toHaveAttribute(
+      "href",
+      `/o/contoso/key-vaults/${production.id}`,
+    );
+    expect(vault).toHaveTextContent(production.vaultUri);
   });
 
-  it("names it, without a link, for everyone else", async () => {
-    open(detail({ bindings: [registered] }), [production]);
-    expect(await within(await card()).findByText("Payments production")).toBeInTheDocument();
-    expect(within(await card()).queryByRole("link", { name: "Payments production" })).toBeNull();
-    expect(await card()).not.toHaveTextContent("Unregistered vault");
+  it("names it, without a link, on its page for everyone else", async () => {
+    const vault = await openPage(detail({ bindings: [registered] }), [production]);
+    expect(await within(vault).findByText("Payments production")).toBeInTheDocument();
+    expect(within(vault).queryByRole("link", { name: "Payments production" })).toBeNull();
+    expect(vault).not.toHaveTextContent("Unregistered vault");
+  });
+
+  it.each([
+    ["Organization admins", contoso],
+    ["everyone else", member],
+  ])("names it on its row, in a line under the binding, for %s", async (_, org) => {
+    server.use(handlers.registeredVaults([]));
+    open(detail({ bindings: [registered] }), [production], org);
+    const row = await bindingRow();
+    expect(within(row).getByText("Payments production")).toBeInTheDocument();
+    // The row's one link is to the binding.
+    expect(within(row).getAllByRole("link")).toHaveLength(1);
+    expect(row).not.toHaveTextContent("Unregistered vault");
+    expect(row).not.toHaveTextContent("vault.azure.net");
   });
 
   it("marks an unregistered vault once the Team has a Registered one", async () => {
     open(detail({ bindings: [unregistered], canManageBindings: false, canSeeActivity: true }), [
       production,
     ]);
-    expect(await within(await card()).findByText("Unregistered vault")).toBeInTheDocument();
+    const row = await bindingRow();
+    expect(await within(row).findByText("Unregistered vault")).toBeInTheDocument();
+    expect(row).not.toHaveTextContent("vault.azure.net");
   });
 
   it.each([
@@ -913,10 +946,23 @@ describe("a Rotation binding's card", () => {
       detail({ bindings: [unregistered], canManageBindings: false }),
       [production],
     ],
-  ])("doesn't mark it %s", async (_, d, vaults) => {
+  ])("doesn't mark it %s, but names its host", async (_, d, vaults) => {
     open(d, vaults);
-    expect(await card()).toHaveTextContent(unregistered.vaultUri);
-    await screen.findByText("Rotation bindings");
-    expect(await card()).not.toHaveTextContent("Unregistered vault");
+    const row = await bindingRow();
+    expect(row).toHaveTextContent("kv-contoso-legacy.vault.azure.net");
+    expect(row).not.toHaveTextContent("Unregistered vault");
+  });
+
+  it.each([
+    ["with none shared with the Team", detail({ bindings: [unregistered] }), []],
+    [
+      "to those who can't see which are",
+      detail({ bindings: [unregistered], canManageBindings: false }),
+      [production],
+    ],
+  ])("doesn't mark it on its page %s, but names its URI", async (_, d, vaults) => {
+    const vault = await openPage(d, vaults);
+    expect(vault).toHaveTextContent(unregistered.vaultUri);
+    expect(vault).not.toHaveTextContent("Unregistered vault");
   });
 });

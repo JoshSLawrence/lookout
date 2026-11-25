@@ -103,6 +103,7 @@ test("filter the master list, open an app registration, edit its Note and refres
   // Open it and write its Note.
   await row.getByRole("link", { name: "Contoso Payroll API" }).click();
   await expect(page.getByRole("heading", { name: "Contoso Payroll API" })).toBeVisible();
+  await page.getByRole("tab", { name: "Details" }).click();
   await page.getByRole("button", { name: "Add a Note on Contoso Payroll API" }).click();
   const editor = page.getByRole("form", { name: "Edit the Note on Contoso Payroll API" });
   await editor.getByRole("textbox").fill("Ask **the payroll team** first. <b>not bold</b>");
@@ -113,10 +114,14 @@ test("filter the master list, open an app registration, edit its Note and refres
   await expect(note).toContainText("by Avery Operator");
 
   // Refresh it from Entra, once.
-  await page.getByRole("button", { name: "Refresh from Entra" }).click();
+  const refresh = async () => {
+    await page.getByRole("button", { name: "More actions for Contoso Payroll API" }).click();
+    await page.getByRole("menuitem", { name: "Refresh from Entra" }).click();
+  };
+  await refresh();
   await expect(page.getByText("Refreshed from Entra.")).toBeVisible();
   await expect(page.getByText("Last refreshed")).toBeVisible();
-  await page.getByRole("button", { name: "Refresh from Entra" }).click();
+  await refresh();
   await expect(page.getByText(/at most once every 10 seconds/)).toBeVisible();
 
   // The edit is audited.

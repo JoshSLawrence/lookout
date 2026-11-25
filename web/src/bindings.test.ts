@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  attentionCount,
   defaultKeyVaultSecretName,
+  expiredUnmanagedCount,
   keyVaultSecretNameProblem,
+  lastRotationFailed,
+  needAttention,
   parseRecipients,
   recipientsProblem,
   vaultUriProblem,
@@ -27,6 +31,41 @@ describe("defaultKeyVaultSecretName", () => {
     expect(defaultKeyVaultSecretName(`${"a".repeat(112)} b`)).toBe(
       `${"a".repeat(112)}-client-secret`,
     );
+  });
+});
+
+describe("needs attention", () => {
+  it("is Broken, failing and paused, and nothing else", () => {
+    const states = ["active", "broken", "failing", "paused", "active"] as const;
+    expect(attentionCount(states.map((state) => ({ state })))).toBe(3);
+    expect(attentionCount([])).toBe(0);
+  });
+
+  it("isn't a last rotation that failed, before it's failing", () => {
+    const b = { state: "active" as const, consecutiveFailures: 4 };
+    expect(lastRotationFailed(b)).toBe(true);
+    expect(attentionCount([b])).toBe(0);
+    expect(lastRotationFailed({ ...b, consecutiveFailures: 0, lastError: null })).toBe(false);
+    expect(lastRotationFailed({ ...b, state: "failing", consecutiveFailures: 5 })).toBe(false);
+  });
+
+  it("is said of one and of several", () => {
+    expect(needAttention(1)).toBe("1 needs attention");
+    expect(needAttention(3)).toBe("3 need attention");
+  });
+});
+
+describe("expiredUnmanagedCount", () => {
+  it("leaves out managed ones, those to come and those that never expire", () => {
+    const past = "2020-01-01T00:00:00Z";
+    expect(
+      expiredUnmanagedCount([
+        { managed: false, endAt: past },
+        { managed: true, endAt: past },
+        { managed: false, endAt: "2999-01-01T00:00:00Z" },
+        { managed: false, endAt: null },
+      ]),
+    ).toBe(1);
   });
 });
 
