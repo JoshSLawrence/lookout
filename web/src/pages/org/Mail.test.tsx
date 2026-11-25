@@ -286,7 +286,9 @@ describe("Email deliveries", () => {
     renderApp("/o/fabrikam/email/deliveries");
     expect(await screen.findByRole("heading", { name: "Email", level: 1 })).toBeInTheDocument();
     expect(
-      await screen.findByText(/Only Organization admins can see how Fabrikam sends/),
+      await screen.findByText(
+        /Only Organization admins can see how Fabrikam sends.*Ask an Organization admin to change it\./,
+      ),
     ).toBeInTheDocument();
     expect(
       within(screen.getByRole("main")).getByRole("link", { name: "Notifications" }),

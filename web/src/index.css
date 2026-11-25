@@ -30,7 +30,6 @@
   --danger-fg: #ffffff;
   --danger-soft: #fdecec;
   --danger-soft-fg: #991b1b;
-  --danger-border: #d59c99;
   --warning-soft: #fdf3dc;
   --warning-soft-fg: #8a4b06;
   --success-soft: #e6f6ea;
@@ -72,7 +71,6 @@
     --danger-fg: #1f0505;
     --danger-soft: #3b1414;
     --danger-soft-fg: #fca5a5;
-    --danger-border: #754340;
     --warning-soft: #3a2a08;
     --warning-soft-fg: #fcd34d;
     --success-soft: #0f2e1a;
@@ -114,7 +112,6 @@
   --danger-fg: #1f0505;
   --danger-soft: #3b1414;
   --danger-soft-fg: #fca5a5;
-  --danger-border: #754340;
   --warning-soft: #3a2a08;
   --warning-soft-fg: #fcd34d;
   --success-soft: #0f2e1a;
@@ -172,7 +169,6 @@
   --color-danger-fg: var(--danger-fg);
   --color-danger-soft: var(--danger-soft);
   --color-danger-soft-fg: var(--danger-soft-fg);
-  --color-danger-border: var(--danger-border);
   --color-warning-soft: var(--warning-soft);
   --color-warning-soft-fg: var(--warning-soft-fg);
   --color-success-soft: var(--success-soft);

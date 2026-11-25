@@ -207,9 +207,9 @@ export function TeamPage() {
           )
         }
         description={
-          canManage
-            ? "You can manage this Team. Every Team keeps at least one Team owner."
-            : "Only Team owners and Organization admins can manage this Team."
+          <span className="[overflow-wrap:anywhere]">
+            {ownersLine(t.owners.map((o) => o.displayName))}created <Time at={t.createdAt} />
+          </span>
         }
         actions={
           <>
@@ -227,6 +227,12 @@ export function TeamPage() {
               <Bell aria-hidden size={15} />
               Subscribe
             </Link>
+            {canManage && (
+              <>
+                <span aria-hidden className="h-5 w-px bg-border-strong max-[860px]:hidden" />
+                <DeleteTeamDialog orgSlug={orgSlug} team={t} />
+              </>
+            )}
           </>
         }
       />
@@ -279,7 +285,6 @@ export function TeamPage() {
                       )}
                     </Table>
                   )}
-                  {canManage && <DeleteTeamCard orgSlug={orgSlug} team={t} />}
                 </>
               ),
             },
@@ -359,7 +364,7 @@ export function TeamPage() {
 
         <aside
           aria-label={`About ${t.name}`}
-          className="flex flex-col gap-4 max-[1023px]:order-first min-[1024px]:sticky min-[1024px]:top-16"
+          className="flex flex-col gap-4 min-[1024px]:sticky min-[1024px]:top-16"
         >
           <AtAGlance orgSlug={orgSlug} team={t} />
           <TeamDigestCard
@@ -376,6 +381,16 @@ export function TeamPage() {
       </div>
     </main>
   );
+}
+
+/** How many Team owners the page header names. The Members tab has them all. */
+const namedOwners = 3;
+
+/** The page header's Team owners, up to namedOwners of them, such as "Team owners: Avery Operator, Dana Invitee · ". */
+function ownersLine(names: string[]): string {
+  if (names.length === 0) return "";
+  const rest = names.length - namedOwners;
+  return `${names.length === 1 ? "Team owner" : "Team owners"}: ${names.slice(0, namedOwners).join(", ")}${rest > 0 ? ` and ${String(rest)} more` : ""} · `;
 }
 
 /**
@@ -831,11 +846,12 @@ function AddMemberDialog({
   );
 }
 
-/** The danger zone: deleting the Team, once its name is typed to confirm. */
-function DeleteTeamCard({ orgSlug, team }: { orgSlug: string; team: Team }) {
+/** Deleting the Team, once its name is typed to confirm: the page header's last action. */
+function DeleteTeamDialog({ orgSlug, team }: { orgSlug: string; team: Team }) {
   const formId = useId();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
   const remove = useMutation({
     mutationFn: () => deleteTeam(orgSlug, team.id, typed),
@@ -845,73 +861,67 @@ function DeleteTeamCard({ orgSlug, team }: { orgSlug: string; team: Team }) {
       await navigate({ to: "/o/$orgSlug/teams", params: { orgSlug } });
     },
   });
-  const consequence =
-    "This ends every membership of the Team, releases every app registration it claims and cancels its pending Claim requests. It can’t be undone.";
-
   return (
-    <Card region title="Delete this Team" tone="danger" className="mt-7">
-      <p className="text-sm text-fg-2">{consequence}</p>
-      <Dialog
-        onOpenChange={(o) => {
-          if (!o) {
-            setTyped("");
-            remove.reset();
-          }
-        }}
-        trigger={
-          <Button variant="danger" className="mt-3 border-border-strong!">
-            Delete this Team…
-          </Button>
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        // Not while deleting, whose answer, such as an error, it shows.
+        if (remove.isPending) return;
+        setOpen(o);
+        if (!o) {
+          setTyped("");
+          remove.reset();
         }
-        title={`Delete ${team.name}?`}
-        description={consequence}
-        footer={
-          <>
-            <DialogClose>
-              <Button>Cancel</Button>
-            </DialogClose>
-            <Button
-              type="submit"
-              form={formId}
-              variant="danger-solid"
-              disabled={typed !== team.name}
-              loading={remove.isPending}
-              loadingLabel="Deleting…"
-            >
-              Delete Team
-            </Button>
-          </>
-        }
-      >
-        <form
-          id={formId}
-          aria-label={`Delete ${team.name}`}
-          className="flex flex-col gap-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (typed === team.name) remove.mutate();
-          }}
-        >
-          <Field
-            label="Team name"
-            help={
-              <>
-                Type <strong className="font-semibold text-fg">{team.name}</strong> to confirm.
-              </>
-            }
+      }}
+      trigger={<Button variant="danger">Delete Team…</Button>}
+      title={`Delete ${team.name}?`}
+      description="This ends every membership of the Team, releases every app registration it claims and cancels its pending Claim requests. It can’t be undone."
+      footer={
+        <>
+          <DialogClose>
+            <Button disabled={remove.isPending}>Cancel</Button>
+          </DialogClose>
+          <Button
+            type="submit"
+            form={formId}
+            variant="danger-solid"
+            disabled={typed !== team.name}
+            loading={remove.isPending}
+            loadingLabel="Deleting…"
           >
-            <Input
-              value={typed}
-              onChange={(e) => {
-                setTyped(e.target.value);
-              }}
-              autoComplete="off"
-              spellCheck={false}
-            />
-          </Field>
-          <ErrorAlert error={remove.error} />
-        </form>
-      </Dialog>
-    </Card>
+            Delete Team
+          </Button>
+        </>
+      }
+    >
+      <form
+        id={formId}
+        aria-label={`Delete ${team.name}`}
+        className="flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (typed === team.name && !remove.isPending) remove.mutate();
+        }}
+      >
+        <Field
+          label="Team name"
+          help={
+            <>
+              Type <strong className="font-semibold text-fg">{team.name}</strong> to confirm.
+            </>
+          }
+        >
+          <Input
+            value={typed}
+            onChange={(e) => {
+              setTyped(e.target.value);
+            }}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </Field>
+        <ErrorAlert error={remove.error} />
+      </form>
+    </Dialog>
   );
 }

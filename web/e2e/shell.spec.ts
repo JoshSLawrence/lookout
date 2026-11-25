@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { axeViolations } from "./axe";
+import { axeInEachTheme, axeViolations } from "./axe";
 import { createOrganization, orgTab, signIn, unique } from "./helpers";
 
 // The fake Graph's Contoso connection. In fake mode any tenant ID works with
@@ -74,6 +74,7 @@ test("every Organization page fits a phone without scrolling sideways, under one
     `${base}/email/deliveries`,
     `${base}/requests`,
     `${base}/audit`,
+    `${base}/nowhere`,
     // The operator console's pages, in the same shell.
     "/platform",
     "/platform/operators",
@@ -118,6 +119,117 @@ test("on a phone the sidebar is a drawer", async ({ page }) => {
   await orgTab(page, "Members").click();
   await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/members$`));
   await expect(drawer).toBeHidden();
+});
+
+test("an unknown address says so in the shell, and points to the Overview", async ({ page }) => {
+  const org = unique("E2E Not Found");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+
+  // Under a page that frames others too, outside any Organization, and at
+  // an address that can't be decoded.
+  for (const path of [
+    `/o/${org.slug}/nowhere`,
+    `/o/${org.slug}/email/nowhere`,
+    "/nowhere",
+    `/o/${org.slug}/%FF`,
+  ]) {
+    await test.step(path, async () => {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Page not found");
+      await expect(page.getByRole("main").getByRole("alert")).toContainText(
+        "Lookout has no page at this address.",
+      );
+      await expect(page.getByRole("navigation", { name: "Main" })).toBeVisible();
+      expect(await axeInEachTheme(page, {})).toEqual([]);
+    });
+  }
+
+  await page.goto(`/o/${org.slug}/nowhere`);
+  const overview = page.getByRole("main").getByRole("link", { name: "Overview" });
+  await overview.focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/o/${org.slug}$`));
+  await expect(page.getByRole("heading", { level: 1, name: org.name })).toBeVisible();
+});
+
+// An error's own text, which no page may show.
+const rawError = "pq: relation accounts at handler.go:42, Bearer eyJhbGciOiJub25lIn0";
+
+test("a failing GET /api/v1/me says so, with no shell, and Reload recovers", async ({ page }) => {
+  await signIn(page, /Avery Operator/);
+  await page.route("**/api/v1/me", (route) =>
+    route.fulfill({ status: 500, json: { code: "internal", message: rawError } }),
+  );
+  await page.goto("/account");
+  // Once the app has given up retrying.
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Something went wrong", {
+    timeout: 20_000,
+  });
+  await expect(page.getByRole("alert")).toContainText("Lookout couldn’t show this page.");
+  await expect(page.locator("body")).not.toContainText(/pq:|Bearer|HTTP 500|Show Error/);
+  await expect(page.getByRole("navigation", { name: "Main" })).toHaveCount(0);
+  expect(await axeInEachTheme(page, {})).toEqual([]);
+
+  await page.unroute("**/api/v1/me");
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Reload" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Account" })).toBeVisible();
+});
+
+test("a failing GET /api/v1/me at an address that can't be decoded says so, and isn't asked for again", async ({
+  page,
+}) => {
+  await signIn(page, /Avery Operator/);
+  let requests = 0;
+  await page.route("**/api/v1/me", (route) => {
+    requests++;
+    return route.fulfill({ status: 500, json: { code: "internal", message: rawError } });
+  });
+  await page.goto("/o/contoso/%FF");
+  const title = page.getByRole("heading", { level: 1, name: "Something went wrong" });
+  await expect(title).toBeVisible({ timeout: 20_000 });
+  const asked = requests;
+  // Long enough for another try and its first retries.
+  await page.waitForTimeout(4_000);
+  await expect(title).toBeVisible();
+  expect(requests).toBe(asked);
+  await expect(page.locator("body")).not.toContainText(/pq:|Bearer|HTTP 500/);
+});
+
+test("a page that fails says so in the shell, where a tab that fails keeps its page's tabs", async ({
+  page,
+}) => {
+  const org = unique("E2E Error");
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await page.route("**/api/v1/orgs/*/members", (route) =>
+    route.fulfill({ json: { members: [{ account: null }], message: rawError } }),
+  );
+  await page.route("**/api/v1/orgs/*/notification-deliveries", (route) =>
+    route.fulfill({ json: { deliveries: [null], message: rawError } }),
+  );
+
+  for (const [tab, path, title] of [
+    ["Members", "members", "Something went wrong"],
+    ["Email", "email/deliveries", "Email"],
+  ] as const) {
+    await test.step(path, async () => {
+      await page.goto(`/o/${org.slug}/${path}`);
+      await expect(page.getByRole("alert")).toContainText("Lookout couldn’t show this page.");
+      await expect(page.locator("h1")).toHaveText([title]);
+      await expect(page.locator("main")).toHaveCount(1);
+      await expect(page.locator("body")).not.toContainText(/pq:|Bearer|TypeError|Show Error/);
+      await expect(orgTab(page, tab)).toHaveAttribute("aria-current", "page");
+      expect(await axeInEachTheme(page, {})).toEqual([]);
+    });
+  }
+
+  // Another tab, and another page, still open.
+  await page.getByRole("navigation", { name: "Email" }).getByText("Mail connection").click();
+  await expect(page.getByRole("button", { name: "Set up Mail connection" })).toBeVisible();
+  await expect(page.getByText("Lookout couldn’t show this page.")).toHaveCount(0);
 });
 
 // A pending Claim request, as the API lists it. The sidebar shows only the

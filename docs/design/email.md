@@ -105,7 +105,7 @@ Each token has the name and both values of a web token in `web/src/index.css` (`
 | `accent-soft` / `-fg` | `#fdeee3` / `#9a3412` | `#3a1f0f` / `#fdba74` | Invitation and claim-request pills |
 | `mark-tile` | `#ea580c` | `#fb923c` | the brand tile behind the image (decorative only) |
 
-Not carried over: `surface-3`, `border-strong`, `accent-hover`, `danger-fg`, `danger-border`, shadows, `scrim` (no hover, focus or elevation in email). `ring` comes over only as `mark-tile`.
+Not carried over: `surface-3`, `border-strong`, `accent-hover`, `danger-fg`, shadows, `scrim` (no hover, focus or elevation in email). `ring` comes over only as `mark-tile`.
 
 #### Text pairs
 

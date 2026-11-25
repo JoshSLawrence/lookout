@@ -80,7 +80,7 @@ export function KeyVaultsAdminsOnly() {
     <AdminsOnly title="Key Vaults">
       <p>
         Only Organization admins can see the Organization’s Registered vaults and how Lookout
-        reaches them. To bind an app registration to a vault, ask one of them.
+        reaches them. Ask an Organization admin to share a vault with your Team.
       </p>
     </AdminsOnly>
   );

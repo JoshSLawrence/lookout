@@ -124,7 +124,7 @@ describe("Organizations", () => {
       expect(await screen.findByRole("heading", { level: 1, name: title })).toBeInTheDocument();
       expect(
         screen.getByText(
-          /^Only Organization admins can see the Organization’s members and Invitations\./,
+          /^Only Organization admins can see the Organization’s members and Invitations\. Ask an Organization admin to invite someone\./,
         ),
       ).toBeInTheDocument();
       expect(screen.queryByRole("tab")).not.toBeInTheDocument();

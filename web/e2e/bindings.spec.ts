@@ -595,13 +595,16 @@ test("the app registration page has its rail beside it, fits a phone, and has no
     await expect(rail.getByRole("heading", { name: "Details" })).toBeInViewport();
   });
 
-  await test.step("below 1024px the rail stacks above the main column", async () => {
+  await test.step("below 1024px the rail stacks below the main column", async () => {
     await page.setViewportSize({ width: 1024, height: 900 });
     expect((await pageSize(page)).width).toBe(1024);
     await page.setViewportSize({ width: 1023, height: 900 });
     const railBox = await rail.boundingBox();
-    const bindingsBox = await bindings.boundingBox();
-    expect(railBox && bindingsBox && railBox.y + railBox.height < bindingsBox.y).toBe(true);
+    // Activity is the main column's last part.
+    const activityBox = await page
+      .getByRole("heading", { name: "Activity", exact: true })
+      .boundingBox();
+    expect(railBox && activityBox && railBox.y > activityBox.y + activityBox.height).toBe(true);
     expect((await pageSize(page)).width).toBe(1023);
   });
 

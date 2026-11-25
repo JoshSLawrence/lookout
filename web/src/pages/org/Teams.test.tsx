@@ -71,6 +71,31 @@ function teamPageExtras() {
   ];
 }
 
+/** Answers one operation with a 409, once refuse is called, and records each request to it. */
+function refusedLater(method: "post" | "delete", path: string) {
+  const attempts: string[] = [];
+  let refuse: () => void = () => undefined;
+  const refused = new Promise<void>((resolve) => {
+    refuse = resolve;
+  });
+  server.use(
+    http[method](path, async ({ request }) => {
+      attempts.push(request.url);
+      await refused;
+      return HttpResponse.json(
+        { code: "conflict", message: "Something changed meanwhile. Reload and try again." },
+        { status: 409 },
+      );
+    }),
+  );
+  return {
+    attempts,
+    refuse: () => {
+      refuse();
+    },
+  };
+}
+
 describe("The Teams list", () => {
   const billing: Team = {
     ...payments,
@@ -278,6 +303,37 @@ describe("Teams", () => {
     await waitFor(() => {
       expect(sent).toEqual([{ role: "member", replacementOwnerId: dana.id }]);
     });
+  });
+
+  // Each dialog has someone picked, and another name half typed over them.
+  it.each([
+    ["demoting the last Team owner", "Make Team member: Avery Operator", "Replacement Team owner"],
+    ["adding a member", "Add a member", "Organization member"],
+  ])("sends nothing on Enter in the search when %s", async (_, trigger, label) => {
+    const sent: string[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
+      handlers.searchMembers({ accounts: [account(avery), account(blake)] }),
+      handlers.setTeamMemberRole(teamMember(avery, "member"), (r) => sent.push(r.url)),
+      handlers.addTeamMember(teamMember(blake, "member"), (r) => sent.push(r.url)),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: trigger }));
+    const dialog = await screen.findByRole("dialog");
+    const search = within(dialog).getByRole("combobox", { name: label });
+    await userEvent.type(search, "bl");
+    await userEvent.click(await within(dialog).findByRole("option", { name: "Blake Member" }));
+    await userEvent.clear(search);
+    await userEvent.type(search, "dan{Enter}");
+    // Long enough for a request it sent to have arrived.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(sent).toEqual([]);
+    expect(dialog).toBeInTheDocument();
+    expect(search).toHaveValue("dan");
   });
 
   it("asks for a replacement in the same dialog when the last Team owner leaves", async () => {
@@ -508,6 +564,26 @@ describe("Teams", () => {
     });
   });
 
+  it("says who owns the Team and when it was created, naming at most three", async () => {
+    const owner = (displayName: string, i: number) => ({
+      id: `b0b0b0b0-0000-4000-8000-00000000000${String(i)}`,
+      displayName,
+    });
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team({
+        ...payments,
+        owners: ["Avery", "Blake", "Dana", "Emery", "Frances"].map(owner),
+      }),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const line = await screen.findByText(/^Team owners: Avery, Blake, Dana and 2 more · created/);
+    expect(line.querySelector("time")).toHaveAttribute("datetime", payments.createdAt);
+  });
+
   it("deletes the Team only once its name is typed", async () => {
     const deleted: unknown[] = [];
     server.use(
@@ -522,8 +598,7 @@ describe("Teams", () => {
       ...teamPageExtras(),
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
-    const zone = await screen.findByRole("region", { name: "Delete this Team" });
-    await userEvent.click(within(zone).getByRole("button", { name: "Delete this Team…" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Delete Team…" }));
     const dialog = await screen.findByRole("dialog", { name: "Delete Payments?" });
     const name = within(dialog).getByRole("textbox", { name: "Team name" });
     const confirm = within(dialog).getByRole("button", { name: "Delete Team" });
@@ -542,6 +617,41 @@ describe("Teams", () => {
       expect(window.location.pathname).toBe("/o/contoso/teams");
     });
     expect(deleted).toEqual([{ confirmName: "Payments" }]);
+  });
+
+  it("keeps the delete dialog open while deleting, and shows why it failed", async () => {
+    const { attempts, refuse } = refusedLater("post", "*/api/v1/orgs/contoso/teams/:teamId/delete");
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Delete Team…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete Payments?" });
+    const name = within(dialog).getByRole("textbox", { name: "Team name" });
+    await userEvent.type(name, "Payments{Enter}");
+    await waitFor(() => {
+      expect(attempts).toHaveLength(1);
+    });
+    // Nothing closes it, or sends a second one.
+    await userEvent.type(name, "{Enter}{Escape}");
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+
+    refuse();
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Reload and try again.");
+    expect(name).toHaveValue("Payments");
+    expect(attempts).toHaveLength(1);
+
+    // Cancel forgets the error and what was typed.
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await userEvent.click(screen.getByRole("button", { name: "Delete Team…" }));
+    const again = await screen.findByRole("dialog", { name: "Delete Payments?" });
+    expect(within(again).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(again).getByRole("textbox", { name: "Team name" })).toHaveValue("");
   });
 
   it("has local tabs with counts, aria-controls and arrow keys", async () => {
@@ -789,6 +899,29 @@ describe("Teams", () => {
     ]);
   });
 
+  it("previews nothing on Enter in the search, with another name half typed over who's picked", async () => {
+    const previews: string[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.searchMembers(everyone),
+      handlers.member({ member: orgMember(blake, "member"), teams: [] }),
+      http.get("*/api/v1/orgs/contoso/members/:accountId/ownership-transfer", ({ request }) => {
+        previews.push(request.url);
+        return new HttpResponse(null, { status: 409 });
+      }),
+    );
+    renderApp(`/o/contoso/members/${blake.id}`);
+    const search = await screen.findByRole("combobox", { name: "New Team owner" });
+    await userEvent.type(search, "av");
+    await userEvent.click(await screen.findByRole("option", { name: "Avery Operator" }));
+    await userEvent.clear(search);
+    await userEvent.type(search, "dan{Enter}");
+    // Long enough for a request it sent to have arrived.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(previews).toEqual([]);
+  });
+
   it("names a replacement for each Team when removing its last Team owner", async () => {
     const removed: string[] = [];
     server.use(
@@ -813,12 +946,15 @@ describe("Teams", () => {
       }),
     );
     renderApp(`/o/contoso/members/${blake.id}`);
-    const remove = await screen.findByRole("button", { name: "Remove from the Organization" });
+    const trigger = await screen.findByRole("button", { name: "Remove from Organization…" });
+    await userEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Remove Blake Member?" });
+    const remove = within(dialog).getByRole("button", { name: "Remove Blake Member" });
     expect(remove).toBeDisabled();
     await userEvent.type(screen.getByRole("combobox", { name: "Team owner of Payments" }), "av");
     await userEvent.click(await screen.findByRole("option", { name: "Avery Operator" }));
+    expect(removed).toEqual([]);
     await userEvent.click(remove);
-    await userEvent.click(screen.getByRole("button", { name: "Remove Blake Member" }));
     await waitFor(() => {
       expect(removed).toEqual([
         `?replacementOwner=${encodeURIComponent(`${payments.id}:${avery.id}`)}`,
@@ -828,6 +964,71 @@ describe("Teams", () => {
     await waitFor(() => {
       expect(window.location.pathname).toBe("/o/contoso/members");
     });
+  });
+
+  it("asks for nothing but a confirmation when no Team needs a Team owner", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.member({ member: orgMember(blake, "member"), teams: [] }),
+    );
+    renderApp(`/o/contoso/members/${blake.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Remove from Organization…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove Blake Member?" });
+    expect(within(dialog).queryByRole("combobox")).not.toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Remove Blake Member" })).toBeEnabled();
+    // Its title and consequence, then its buttons, with no empty body between.
+    expect(dialog.children).toHaveLength(2);
+  });
+
+  it("removes nobody on Enter in the search, nor twice, and shows why it failed", async () => {
+    const { attempts, refuse } = refusedLater("delete", "*/api/v1/orgs/contoso/members/:accountId");
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.searchMembers(everyone),
+      handlers.member({
+        member: orgMember(blake, "member"),
+        teams: [
+          { team: { id: payments.id, name: "Payments" }, role: "owner", lastTeamOwner: true },
+        ],
+      }),
+    );
+    renderApp(`/o/contoso/members/${blake.id}`);
+    const trigger = await screen.findByRole("button", { name: "Remove from Organization…" });
+    await userEvent.click(trigger);
+    const dialog = await screen.findByRole("dialog", { name: "Remove Blake Member?" });
+    const search = within(dialog).getByRole("combobox", { name: "Team owner of Payments" });
+    const verb = within(dialog).getByRole("button", { name: "Remove Blake Member" });
+    await userEvent.type(search, "av");
+    await userEvent.click(await within(dialog).findByRole("option", { name: "Avery Operator" }));
+    // Another name half typed, with Avery still picked.
+    await userEvent.clear(search);
+    await userEvent.type(search, "dan{Enter}");
+    expect(verb).toBeEnabled();
+    expect(attempts).toEqual([]);
+
+    await userEvent.click(verb);
+    await waitFor(() => {
+      expect(attempts).toHaveLength(1);
+    });
+    // Nothing closes it, or sends a second one.
+    expect(verb).toHaveFocus();
+    await userEvent.keyboard("{Enter}{Escape}");
+    expect(dialog).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeDisabled();
+
+    refuse();
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("Reload and try again.");
+    expect(attempts).toHaveLength(1);
+
+    // Cancel forgets the error and who was picked.
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(trigger).toHaveFocus();
+    await userEvent.click(trigger);
+    const again = await screen.findByRole("dialog", { name: "Remove Blake Member?" });
+    expect(within(again).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(again).getByRole("button", { name: "Remove Blake Member" })).toBeDisabled();
   });
 });
 
