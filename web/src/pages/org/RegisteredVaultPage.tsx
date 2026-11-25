@@ -380,7 +380,7 @@ function BindingRow({ orgSlug, binding: b }: { orgSlug: string; binding: Registe
           </Link>
         )}
       </Cell>
-      <Cell className="min-w-48">
+      <Cell className="min-w-62">
         <span className="flex flex-wrap gap-1.5">
           <BindingStatePills binding={b} />
           {!b.registered && <Pill tone="outline">Unregistered vault</Pill>}
