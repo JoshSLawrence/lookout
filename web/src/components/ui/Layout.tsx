@@ -33,7 +33,8 @@ export function PageHeader({
         )}
       </div>
       {actions !== undefined && (
-        <div className="flex flex-wrap items-center gap-2 max-[860px]:w-full max-[860px]:[&_[data-variant=primary]]:flex-1">
+        // A TabbedPage's slot, while no tab fills it, takes no room on a phone.
+        <div className="flex flex-wrap items-center gap-2 has-[>[data-action-slot]:only-child:empty]:hidden max-[860px]:w-full max-[860px]:[&_[data-variant=primary]]:flex-1">
           {actions}
         </div>
       )}

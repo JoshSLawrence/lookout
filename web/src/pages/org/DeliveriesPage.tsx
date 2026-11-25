@@ -3,6 +3,7 @@ import { Mail, RefreshCw } from "lucide-react";
 
 import type { NotificationDelivery } from "../../api/client";
 import { deliveriesQuery } from "../../api/queries";
+import { PageAction } from "../../components/TabbedPage";
 import {
   Button,
   Cell,
@@ -37,11 +38,9 @@ export function DeliveriesPage() {
 
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-        <p className="max-w-[70ch] text-sm text-fg-2">
-          The 100 most recent notification emails, newest first.
-        </p>
+      <PageAction>
         <Button
+          variant="ghost"
           icon={RefreshCw}
           loading={deliveries.isFetching && !deliveries.isPending}
           loadingLabel="Refreshing…"
@@ -52,7 +51,10 @@ export function DeliveriesPage() {
         >
           Refresh
         </Button>
-      </div>
+      </PageAction>
+      <p className="mb-4 max-w-[70ch] text-sm text-fg-2">
+        The 100 most recent notification emails, newest first.
+      </p>
       <ErrorAlert error={deliveries.error} />
       {deliveries.isPending && (
         <Table head={head} label="Email deliveries">
