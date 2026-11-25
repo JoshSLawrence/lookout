@@ -159,6 +159,9 @@ type Service struct {
 	// baseURL is LOOKOUT_PUBLIC_BASE_URL, which emails link under.
 	baseURL string
 	log     *slog.Logger
+	// PropagationWait is LOOKOUT_ROTATION_PROPAGATION_WAIT, as the worker's
+	// rotations have it: a rotation's lease lasts as long as it needs.
+	PropagationWait time.Duration
 }
 
 var _ tenancy.TeamReleaser = (*Service)(nil)
@@ -699,7 +702,7 @@ func (s *Service) Release(ctx context.Context, m tenancy.Membership, appRegistra
 func (s *Service) release(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, app dbq.AppRegistrationView,
 	teamID uuid.UUID, teamName string, actor audit.Actor, why string,
 ) ([]ReleasedBinding, error) {
-	bindings, err := releaseBindings(ctx, q, orgID, app.ID)
+	bindings, err := releaseBindings(ctx, q, orgID, app.ID, s.PropagationWait)
 	if err != nil {
 		return nil, err
 	}

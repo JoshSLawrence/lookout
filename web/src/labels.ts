@@ -303,6 +303,7 @@ const auditActionLabels: Record<string, string> = {
   "rotation_binding.updated": "Rotation binding changed",
   "rotation_binding.extra_address_added": "Rotation binding extra address added",
   "rotation_binding.rotation_forced": "Rotation forced",
+  "rotation_binding.write_now_requested": "Write now requested",
   "rotation_binding.rotated": "Rotated",
   "rotation_binding.rotation_failed": "Rotation failed",
   "rotation_binding.rotation_refused": "Rotation refused",
@@ -614,6 +615,8 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Added ${text(d, "address")} to the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}`;
     case "rotation_binding.rotation_forced":
       return `Forced a rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")}`;
+    case "rotation_binding.write_now_requested":
+      return `Asked Lookout to write ${text(d, "keyVaultSecretName")} to Key Vault without waiting`;
     case "rotation_binding.rotated":
       return d.repaired === true
         ? `Rotated ${text(d, "appRegistration")}’s client secret into ${text(d, "keyVaultSecretName")}, repairing the Broken binding`
@@ -830,6 +833,7 @@ export function nextRotation(
   now = Date.now(),
 ): { at: string; label?: undefined } | { at?: undefined; label: string } {
   if (b.state === "paused") return { label: "Not scheduled while paused" };
+  if (b.rotation) return { label: "Next —" };
   if (b.state === "broken") return { label: "Not scheduled while Broken" };
   // Asked for, so it doesn't wait for its threshold.
   if (b.rotationQueued) return { label: "Queued" };

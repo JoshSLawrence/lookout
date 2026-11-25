@@ -377,6 +377,12 @@ var isolationEndpoints = []isolationEndpoint{
 			want: []int{http.StatusNotFound, http.StatusForbidden},
 		}}
 	}),
+	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now", nil).with(func(from, to *orgFixture) []attack {
+		return []attack{{
+			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings/" + to.bindingID.String() + "/write-now",
+			want: []int{http.StatusNotFound, http.StatusForbidden},
+		}}
+	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/client-secrets/{keyId}/cleanup", func(*orgFixture) any {
 		return api.ForceCleanupRequest{ConfirmAppRegistrationName: "Hijacked"}
 	}).with(func(from, to *orgFixture) []attack {

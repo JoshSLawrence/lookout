@@ -168,6 +168,9 @@ type Service struct {
 	recorder *notify.Recorder
 	suffixes []string
 	log      *slog.Logger
+	// PropagationWait is LOOKOUT_ROTATION_PROPAGATION_WAIT, as the worker's
+	// rotations have it: a rotation's lease lasts as long as it needs.
+	PropagationWait time.Duration
 	// CheckTimeout bounds the Key Vault pre-check, which a person waits on:
 	// by default azure.RequestTimeout. Tests shorten it.
 	CheckTimeout time.Duration
@@ -232,6 +235,37 @@ type Binding struct {
 	// last changed, if it's on one and it has. What changed, only
 	// Organization admins may see.
 	VaultConnectionChangedAt *time.Time
+	// Rotation is the rotation of it that's in progress, or nil.
+	Rotation *RotationInProgress
+}
+
+// RotationInProgress is a rotation of a binding that's in progress. It says
+// only when things happened, never anything of the client secret's value.
+type RotationInProgress struct {
+	StartedAt time.Time
+	// CreatedAt is when Lookout recorded the client secret it created, or nil
+	// before that.
+	CreatedAt *time.Time
+	// WritesAt is when it writes the value to Key Vault, while it waits for
+	// that, and nil before, after, or if it doesn't wait.
+	WritesAt *time.Time
+	// WriteNow is the request to write it without waiting, if someone made
+	// one.
+	WriteNow *WriteNowRequest
+}
+
+// WriteNowRequest is someone asking for a rotation to write to Key Vault
+// without waiting.
+type WriteNowRequest struct {
+	At time.Time
+	// By is who asked, or nil if their Account is gone.
+	By *AccountName
+}
+
+// AccountName is an Account as a binding names it.
+type AccountName struct {
+	ID   uuid.UUID
+	Name string
 }
 
 // RegisteredVault is a Registered vault as a Rotation binding on it names
@@ -385,8 +419,12 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 	if err != nil {
 		return nil, err
 	}
+	rotations, err := s.rotationsInProgress(ctx, q, ids)
+	if err != nil {
+		return nil, err
+	}
 	for i, r := range rows {
-		b := Binding{RotationBinding: r, SeesVault: seesVault, Superseded: []ManagedClientSecret{}, BlockedRecipients: []string{}}
+		b := Binding{RotationBinding: r, Rotation: rotations[r.ID], SeesVault: seesVault, Superseded: []ManagedClientSecret{}, BlockedRecipients: []string{}}
 		if r.RegisteredVaultID != nil {
 			// The foreign key keeps it there.
 			v := vaults[*r.RegisteredVaultID]
@@ -436,6 +474,30 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 			b.Effective = &e
 		}
 		out[i] = b
+	}
+	return out, nil
+}
+
+// rotationsInProgress are the rotations in progress of the bindings ids, by
+// binding.
+func (s *Service) rotationsInProgress(ctx context.Context, q *dbq.Queries, ids []uuid.UUID) (map[uuid.UUID]*RotationInProgress, error) {
+	list, err := q.ListRotationsInProgress(ctx, dbq.ListRotationsInProgressParams{BindingIds: ids, LeaseSecs: LeaseSecs(s.PropagationWait)})
+	if err != nil {
+		return nil, fmt.Errorf("list the rotations in progress: %w", err)
+	}
+	out := make(map[uuid.UUID]*RotationInProgress, len(list))
+	for _, r := range list {
+		p := &RotationInProgress{CreatedAt: r.RotationCreatedAt, WritesAt: r.RotationWritesAt}
+		if r.RotationStartedAt != nil {
+			p.StartedAt = *r.RotationStartedAt
+		}
+		if r.RotationWriteNowAt != nil {
+			p.WriteNow = &WriteNowRequest{At: *r.RotationWriteNowAt}
+			if r.RotationWriteNowBy != nil && r.WriteNowByName != nil {
+				p.WriteNow.By = &AccountName{ID: *r.RotationWriteNowBy, Name: *r.WriteNowByName}
+			}
+		}
+		out[r.BindingID] = p
 	}
 	return out, nil
 }
@@ -777,7 +839,11 @@ var ErrBindingChanged = errors.New("the Rotation binding changed meanwhile")
 // same job as a scheduled one. Team owners of the claiming Team and
 // Organization admins can, unless it's paused. On a Broken binding it's the
 // repair that rotates: once the rotation succeeds, it's no longer broken.
-func (s *Service) RequestRotation(ctx context.Context, m tenancy.Membership, appRegistrationID, bindingID uuid.UUID) (Binding, error) {
+//
+// With now, it also asks for the value to be written to Key Vault without the
+// propagation wait, as WriteNow does. If a rotation is in progress already,
+// that's the one it applies to, and the one asked for here waits as usual.
+func (s *Service) RequestRotation(ctx context.Context, m tenancy.Membership, appRegistrationID, bindingID uuid.UUID, now bool) (Binding, error) {
 	app, err := s.checkManageable(ctx, m, appRegistrationID)
 	if err != nil {
 		return Binding{}, err
@@ -808,13 +874,86 @@ func (s *Service) RequestRotation(ctx context.Context, m tenancy.Membership, app
 		}); err != nil {
 			return err
 		}
+		if now {
+			if err := requestWriteNow(ctx, q, m, access, app, b, false); err != nil {
+				return err
+			}
+		}
 		return s.queueRotation(ctx, tx, b.ID)
 	})
 	if err != nil {
 		return Binding{}, err
 	}
-	s.log.InfoContext(ctx, "forced a rotation", "organization_id", m.OrgID, "binding_id", bindingID)
+	s.log.InfoContext(ctx, "forced a rotation", "organization_id", m.OrgID, "binding_id", bindingID, "write_now", now)
 	return s.get(ctx, m, appRegistrationID, bindingID)
+}
+
+// ErrNotWaiting means no rotation of the binding is waiting to write to Key
+// Vault: it hasn't created a client secret yet, has written its value already,
+// or isn't running.
+var ErrNotWaiting = errors.New("no rotation of the Rotation binding is waiting to write to Key Vault")
+
+// WriteNow asks for the rotation of a Rotation binding that's waiting to write
+// its new client secret's value to Key Vault to write it now. Whoever may
+// force a rotation can. The worker writes it within seconds. Asking again
+// before it has changes nothing. Without such a rotation it's ErrNotWaiting.
+func (s *Service) WriteNow(ctx context.Context, m tenancy.Membership, appRegistrationID, bindingID uuid.UUID) (Binding, error) {
+	app, err := s.checkManageable(ctx, m, appRegistrationID)
+	if err != nil {
+		return Binding{}, err
+	}
+	err = s.inTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error {
+		access, app, err := lockManageable(ctx, q, m, appRegistrationID, *app.TeamID)
+		if err != nil {
+			return err
+		}
+		cur, err := q.GetBindingForUpdate(ctx, dbq.GetBindingForUpdateParams{OrganizationID: m.OrgID, AppRegistrationID: app.ID, ID: bindingID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrBindingNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("read the Rotation binding: %w", err)
+		}
+		if cur.PausedAt != nil {
+			return ErrBindingPaused
+		}
+		// The worker ends the wait under the binding's lock, so this sees
+		// whether it has.
+		rotations, err := s.rotationsInProgress(ctx, q, []uuid.UUID{bindingID})
+		if err != nil {
+			return err
+		}
+		r := rotations[bindingID]
+		if r == nil || r.CreatedAt == nil || (r.WritesAt == nil && r.WriteNow == nil) {
+			return ErrNotWaiting
+		}
+		return requestWriteNow(ctx, q, m, access, app, cur, true)
+	})
+	if err != nil {
+		return Binding{}, err
+	}
+	s.log.InfoContext(ctx, "asked for a rotation to write to Key Vault without waiting", "organization_id", m.OrgID, "binding_id", bindingID)
+	return s.get(ctx, m, appRegistrationID, bindingID)
+}
+
+// requestWriteNow records a request to write b's next value without the
+// propagation wait, and audits it, unless someone already made one. waiting is
+// whether a rotation was waiting.
+func requestWriteNow(ctx context.Context, q *dbq.Queries, m tenancy.Membership, access tenancy.TeamAccess, app dbq.AppRegistrationView, b dbq.RotationBinding, waiting bool) error {
+	n, err := q.RequestWriteNow(ctx, dbq.RequestWriteNowParams{ID: b.ID, AccountID: &m.AccountID})
+	if err != nil {
+		return fmt.Errorf("ask for a write without waiting: %w", err)
+	}
+	if n == 0 {
+		return nil
+	}
+	d := bindingDetails(app, b)
+	d["waiting"] = waiting
+	return audit.Record(ctx, q, audit.Entry{
+		Organization: &m.OrgID, Actor: access.ManagerActor(), Action: audit.WriteNowRequested,
+		TargetType: audit.TargetRotationBinding, TargetID: b.ID.String(), Details: d,
+		Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, app.TeamID),
+	})
 }
 
 // DefaultSettings are what an app registration default takes. Every field
