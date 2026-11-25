@@ -591,7 +591,7 @@ export function PendingClaimRequests({
                 loading={cancel.isPending && cancel.variables === r.id}
                 loadingLabel="Cancelling…"
                 disabled={cancel.isPending}
-                aria-label={`Cancel the claim request of ${r.team.name}`}
+                aria-label={`Cancel the claim request of the ${r.team.name} Team`}
                 onClick={() => {
                   cancel.mutate(r.id);
                 }}

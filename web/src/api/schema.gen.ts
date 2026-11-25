@@ -2334,7 +2334,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Get a Rotation binding
+         * @description One of an app registration's Rotation bindings, as the app
+         *     registration lists it. Any member can read it; `registeredVault`,
+         *     `lastError` and `warning` say less to those who may not see which
+         *     Registered vault it's on.
+         */
+        get: operations["getRotationBinding"];
         /**
          * Edit a Rotation binding
          * @description Replaces a Rotation binding's settings, under the same rules as
@@ -4588,6 +4595,17 @@ export interface components {
             teamName: string | null;
             keyVaultSecretName: string;
             state: components["schemas"]["BindingState"];
+            /** Format: date-time */
+            failingSince: string | null;
+            consecutiveFailures: number;
+            /** @description Whether a rotation was asked for, on creation or forced, and hasn't succeeded yet. */
+            rotationQueued: boolean;
+            /** @description The rotation of it that's in progress, scheduled or forced. Null if none is. */
+            rotation: components["schemas"]["RotationInProgress"] | null;
+            /** @description The values it rotates with now. Null if they no longer resolve. */
+            effective: components["schemas"]["EffectiveValues"] | null;
+            /** @description Its current client secret, the one most recently written to its Key Vault secret. */
+            currentClientSecret: components["schemas"]["ManagedClientSecret"] | null;
             /** @description Whether it's on the Registered vault. If not, it writes to the same vault URI as an unregistered vault, and keeps the connection it has. */
             registered: boolean;
         };
@@ -8915,6 +8933,36 @@ export interface operations {
             422: components["responses"]["ValidationFailed"];
             429: components["responses"]["TooManyRequests"];
             502: components["responses"]["KeyVaultFailed"];
+        };
+    };
+    getRotationBinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+                /** @description Lookout's ID for the Rotation binding. */
+                bindingId: components["parameters"]["BindingId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The Rotation binding. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotationBinding"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["NotFound"];
         };
     };
     updateRotationBinding: {

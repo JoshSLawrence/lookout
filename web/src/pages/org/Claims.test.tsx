@@ -248,7 +248,9 @@ describe("claiming an app registration", () => {
     expect(section.compareDocumentPosition(bindings)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(section.closest("aside")).toBeNull();
     expect(
-      within(section).getByRole("button", { name: "Cancel the claim request of Payments" }),
+      within(section).getByRole("button", {
+        name: "Cancel the claim request of the Payments Team",
+      }),
     ).toBeInTheDocument();
   });
 

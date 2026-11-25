@@ -1023,6 +1023,9 @@ var requestBuilders = map[string]requestBuilder{
 			ClientSecretId: secretID(tg.o.s.h.t, app, "first"), VaultUri: new(tg.o.vaultURI), KeyVaultSecretName: strings.ReplaceAll(tg.o.unique("new-secret"), " ", "-"),
 		})
 	},
+	"GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}": func(tg target) opRequest {
+		return tg.at(http.MethodGet, bindingPathOf(tg.o.app, tg.o.binding), nil)
+	},
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}": func(tg target) opRequest {
 		app, b := tg.o.freshBinding()
 		return tg.at(http.MethodPut, bindingPathOf(app, b), api.UpdateRotationBindingRequest{VaultUri: new(b.VaultUri), KeyVaultSecretName: b.KeyVaultSecretName + "-moved"})

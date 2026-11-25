@@ -115,8 +115,8 @@ export function TeamActivity({
   return (
     <Card>
       <p className="mb-3 max-w-[72ch] text-sm text-fg-2">
-        What happened to {team.name}: its members and settings, its claims and releases, and its app
-        registrations while it claimed them. Entries can’t be edited or deleted.
+        What happened to the {team.name} Team: its members and settings, its claims and releases,
+        and its app registrations while it claimed them. Entries can’t be edited or deleted.
       </p>
       <ActivityLog
         orgSlug={orgSlug}

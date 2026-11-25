@@ -839,6 +839,70 @@ func (q *Queries) ListBindingClientSecretsOf(ctx context.Context, bindingIds []u
 	return items, nil
 }
 
+const listBindingSchedules = `-- name: ListBindingSchedules :many
+SELECT b.id, b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days,
+    b.failing_since, b.consecutive_failures, b.rotation_requested_at,
+    e.display_name AS entra_tenant_name, e.password_lifetime_status, e.password_lifetime_days
+FROM rotation_bindings b
+JOIN app_registrations a ON a.id = b.app_registration_id
+JOIN entra_tenants e ON e.tenant_id = a.entra_tenant_id
+WHERE b.organization_id = $1 AND b.id = ANY ($2::uuid[])
+`
+
+type ListBindingSchedulesParams struct {
+	OrganizationID uuid.UUID
+	Ids            []uuid.UUID
+}
+
+type ListBindingSchedulesRow struct {
+	ID                        uuid.UUID
+	LifetimeDays              *int32
+	RotationThresholdDays     *int32
+	HeadsUpOffsetDays         *int32
+	DeletionWarningOffsetDays *int32
+	FailingSince              *time.Time
+	ConsecutiveFailures       int32
+	RotationRequestedAt       *time.Time
+	EntraTenantName           string
+	PasswordLifetimeStatus    string
+	PasswordLifetimeDays      *int32
+}
+
+// Some of an Organization's Rotation bindings, on any of its app
+// registrations: their overrides and how their rotations go, with the
+// policy of each one's Entra tenant, as GetEntraTenantPolicy reads it.
+func (q *Queries) ListBindingSchedules(ctx context.Context, arg ListBindingSchedulesParams) ([]ListBindingSchedulesRow, error) {
+	rows, err := q.db.Query(ctx, listBindingSchedules, arg.OrganizationID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBindingSchedulesRow
+	for rows.Next() {
+		var i ListBindingSchedulesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.LifetimeDays,
+			&i.RotationThresholdDays,
+			&i.HeadsUpOffsetDays,
+			&i.DeletionWarningOffsetDays,
+			&i.FailingSince,
+			&i.ConsecutiveFailures,
+			&i.RotationRequestedAt,
+			&i.EntraTenantName,
+			&i.PasswordLifetimeStatus,
+			&i.PasswordLifetimeDays,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBindingsDueForCleanup = `-- name: ListBindingsDueForCleanup :many
 SELECT DISTINCT b.id
 FROM rotation_bindings b

@@ -829,7 +829,10 @@ export function describeCleanup(endAt: string | null | undefined, now = Date.now
  * it's queued or due, or why it doesn't.
  */
 export function nextRotation(
-  b: RotationBinding,
+  b: Pick<
+    RotationBinding,
+    "state" | "rotation" | "rotationQueued" | "effective" | "currentClientSecret"
+  >,
   now = Date.now(),
 ): { at: string; label?: undefined } | { at?: undefined; label: string } {
   if (b.state === "paused") return { label: "Not scheduled while paused" };

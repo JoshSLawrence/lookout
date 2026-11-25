@@ -928,6 +928,10 @@ describe("a Broken binding", () => {
     });
     expect(card).toHaveTextContent("Broken");
     expect(card).toHaveTextContent("its current client secret no longer exists in Entra");
+    // Nor does it say the client secret is yet to come, or expires.
+    const current = within(card).getByText("Current client secret", { selector: "dt" });
+    expect(current.nextElementSibling).toHaveTextContent(/^Gone from EntraKey ID \S+$/);
+    expect(card).not.toHaveTextContent("latest sync");
     await userEvent.click(
       within(card).getByRole("button", { name: "Repair contoso-payroll-api-client-secret" }),
     );
@@ -947,6 +951,41 @@ describe("a Broken binding", () => {
       "Repaired contoso-payroll-api-client-secret.",
     );
     expect(sent).toEqual([{ clientSecretId: handMade.id }]);
+  });
+
+  it("still says its client secret is gone once its app registration is deleted too", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(
+        detail({
+          appRegistration: { ...app, deletedInEntraAt: "2026-11-17T11:00:00Z" },
+          bindings: [
+            {
+              ...broken,
+              state: "paused",
+              pausedAt: "2026-11-17T11:01:00Z",
+              supersededClientSecrets: [
+                {
+                  ...(broken.currentClientSecret as ManagedClientSecret),
+                  keyId: "6d6d6d6d-0000-4000-8000-000000000008",
+                  supersededAt: "2026-11-01T09:00:00Z",
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    const card = await screen.findByRole("listitem", {
+      name: "Rotation binding contoso-payroll-api-client-secret",
+    });
+    const current = within(card).getByText("Current client secret", { selector: "dt" });
+    expect(current.nextElementSibling).toHaveTextContent(/^Gone from EntraKey ID \S+$/);
+    // Whether a superseded one is too, the API doesn't say.
+    expect(
+      within(card).getByText("A client secret not in Lookout’s latest sync from Entra"),
+    ).toBeInTheDocument();
   });
 
   it("repairs it by rotating now", async () => {

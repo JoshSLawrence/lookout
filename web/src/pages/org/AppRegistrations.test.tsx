@@ -155,7 +155,7 @@ describe("the master list", () => {
 
     await waitFor(() => {
       expect(screen.getByRole("status")).toHaveTextContent(
-        "2 app registrations · matching these filters",
+        /^2 app registrations · matching these filters$/,
       );
     });
     expect(screen.getByRole("heading", { level: 1, name: "App registrations" })).toBeVisible();
@@ -192,7 +192,7 @@ describe("the master list", () => {
     );
     renderApp("/o/contoso/app-registrations");
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent("1 app registration");
+      expect(screen.getByRole("status")).toHaveTextContent(/^1 app registration$/);
     });
 
     await userEvent.click(screen.getByRole("button", { name: "More filters" }));

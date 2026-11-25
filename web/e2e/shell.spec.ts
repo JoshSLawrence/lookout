@@ -178,6 +178,26 @@ test("a failing GET /api/v1/me says so, with no shell, and Reload recovers", asy
   await expect(page.getByRole("heading", { level: 1, name: "Account" })).toBeVisible();
 });
 
+test("a failing GET /api/v1/me at an address that can't be decoded says so, and isn't asked for again", async ({
+  page,
+}) => {
+  await signIn(page, /Avery Operator/);
+  let requests = 0;
+  await page.route("**/api/v1/me", (route) => {
+    requests++;
+    return route.fulfill({ status: 500, json: { code: "internal", message: rawError } });
+  });
+  await page.goto("/o/contoso/%FF");
+  const title = page.getByRole("heading", { level: 1, name: "Something went wrong" });
+  await expect(title).toBeVisible({ timeout: 20_000 });
+  const asked = requests;
+  // Long enough for another try and its first retries.
+  await page.waitForTimeout(4_000);
+  await expect(title).toBeVisible();
+  expect(requests).toBe(asked);
+  await expect(page.locator("body")).not.toContainText(/pq:|Bearer|HTTP 500/);
+});
+
 test("a page that fails says so in the shell, where a tab that fails keeps its page's tabs", async ({
   page,
 }) => {

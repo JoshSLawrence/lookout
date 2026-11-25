@@ -121,14 +121,16 @@ describe("Request to join on the Teams list", () => {
 
     // Not on it: Request to join.
     expect(
-      within(row("Billing")).getByRole("button", { name: "Request to join Billing" }),
+      within(row("Billing")).getByRole("button", { name: "Request to join the Billing Team" }),
     ).toBeInTheDocument();
     expect(within(row("Billing")).queryByText("Request pending")).toBeNull();
 
     // Asked already: the pending pill and Cancel request.
     expect(within(row("Payroll")).getByText("Request pending")).toBeInTheDocument();
     expect(
-      within(row("Payroll")).getByRole("button", { name: "Cancel request to join Payroll" }),
+      within(row("Payroll")).getByRole("button", {
+        name: "Cancel request to join the Payroll Team",
+      }),
     ).toBeInTheDocument();
     expect(within(row("Payroll")).queryByRole("button", { name: /^Request to join/ })).toBeNull();
 
@@ -159,7 +161,9 @@ describe("Request to join on the Teams list", () => {
       }),
     );
     renderApp("/o/fabrikam/teams?mine=false");
-    await userEvent.click(await screen.findByRole("button", { name: "Request to join Billing" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Request to join the Billing Team" }),
+    );
     const dialog = screen.getByRole("dialog", { name: "Request to join the Billing Team" });
     await userEvent.type(
       within(dialog).getByRole("textbox", { name: "Message (optional)" }),
@@ -173,7 +177,9 @@ describe("Request to join on the Teams list", () => {
     expect(within(row("Billing")).getByText("Request pending")).toBeInTheDocument();
     // Focus moves to what replaced Request to join.
     expect(
-      within(row("Billing")).getByRole("button", { name: "Cancel request to join Billing" }),
+      within(row("Billing")).getByRole("button", {
+        name: "Cancel request to join the Billing Team",
+      }),
     ).toHaveFocus();
   });
 
@@ -186,7 +192,9 @@ describe("Request to join on the Teams list", () => {
       }),
     );
     renderApp("/o/fabrikam/teams?mine=false");
-    await userEvent.click(await screen.findByRole("button", { name: "Request to join Billing" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Request to join the Billing Team" }),
+    );
     const dialog = screen.getByRole("dialog", { name: "Request to join the Billing Team" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Send request" }));
     await waitFor(() => {
@@ -206,13 +214,15 @@ describe("Request to join on the Teams list", () => {
     );
     renderApp("/o/fabrikam/teams?mine=false");
     await userEvent.click(
-      await screen.findByRole("button", { name: "Cancel request to join Payroll" }),
+      await screen.findByRole("button", { name: "Cancel request to join the Payroll Team" }),
     );
     expect(await notifications()).toHaveTextContent(
       "Cancelled your request to join the Payroll Team.",
     );
     expect(cancelled).toEqual([payroll.myMembershipRequest?.id]);
-    const ask = within(row("Payroll")).getByRole("button", { name: "Request to join Payroll" });
+    const ask = within(row("Payroll")).getByRole("button", {
+      name: "Request to join the Payroll Team",
+    });
     expect(ask).toHaveFocus();
     expect(within(row("Payroll")).queryByText("Request pending")).toBeNull();
   });
@@ -223,7 +233,9 @@ describe("Request to join on the Teams list", () => {
     useTeams([billing]);
     server.use(handlers.createMembershipRequestFails(409, "membership_request_pending", message));
     renderApp("/o/fabrikam/teams?mine=false");
-    await userEvent.click(await screen.findByRole("button", { name: "Request to join Billing" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Request to join the Billing Team" }),
+    );
     const dialog = screen.getByRole("dialog", { name: "Request to join the Billing Team" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Send request" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(message);
@@ -237,7 +249,9 @@ describe("Request to join on the Teams list", () => {
       handlers.createMembershipRequestFails(429, "membership_requests_rate_limited", message),
     );
     renderApp("/o/fabrikam/teams?mine=false");
-    await userEvent.click(await screen.findByRole("button", { name: "Request to join Billing" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Request to join the Billing Team" }),
+    );
     const dialog = screen.getByRole("dialog", { name: "Request to join the Billing Team" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Send request" }));
     expect(await within(dialog).findByRole("alert")).toHaveTextContent(message);
@@ -255,7 +269,7 @@ describe("Request to join on the Team page", () => {
       ...teamPageExtras(),
     );
     renderApp(`/o/fabrikam/teams/${billing.id}`);
-    const ask = await screen.findByRole("button", { name: "Request to join Billing" });
+    const ask = await screen.findByRole("button", { name: "Request to join the Billing Team" });
     expect(ask.className).toContain("bg-accent");
     expect(screen.queryByText("Request pending")).toBeNull();
   });
@@ -269,7 +283,7 @@ describe("Request to join on the Team page", () => {
     );
     renderApp(`/o/fabrikam/teams/${payroll.id}`);
     expect(
-      await screen.findByRole("button", { name: "Cancel request to join Payroll" }),
+      await screen.findByRole("button", { name: "Cancel request to join the Payroll Team" }),
     ).toBeInTheDocument();
     expect(screen.getByText("Request pending")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Request to join/ })).toBeNull();

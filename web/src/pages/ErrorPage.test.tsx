@@ -75,6 +75,28 @@ describe("a page that fails", () => {
     });
   });
 
+  it("says so in the shell on a Rotation binding's page", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.entraTenants({ entraTenants: [] }),
+      http.get("*/api/v1/orgs/contoso/app-registrations/:id", () =>
+        HttpResponse.json({ appRegistration: { displayName: "Payroll API" } }),
+      ),
+      http.get("*/api/v1/orgs/contoso/app-registrations/:id/bindings/:bindingId", () =>
+        HttpResponse.json({ message: secret }),
+      ),
+      http.get("*/api/v1/orgs/contoso/defaults", () => HttpResponse.json({})),
+    );
+    renderApp("/o/contoso/app-registrations/a1/bindings/b1");
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Something went wrong" }),
+    ).toBeInTheDocument();
+    await expectError();
+    expect(screen.getAllByRole("main")).toHaveLength(1);
+    expect(screen.getByRole("navigation", { name: "Organization" })).toBeInTheDocument();
+  });
+
   it("keeps the layout around a tab that fails", async () => {
     server.use(
       handlers.getMe(testMeWithOrgs),
