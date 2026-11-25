@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Test the shell helpers in mise-tasks/.lib, with a fake docker, and CI's e2e gate"
+#MISE description="Test the shell helpers in mise-tasks/.lib, with a fake docker and throwaway Git repositories, and CI's e2e gate"
 set -euo pipefail
 
 # shellcheck source=mise-tasks/.lib/common.sh
@@ -164,6 +164,10 @@ done
 gate fail success yes success success success
 gate fail success true success neutral success
 log_ok "$combinations combinations of results checked"
+
+for tests in machine affected; do
+  bash "$root/mise-tasks/.lib/tests/$tests.sh" || failures=$((failures + 1))
+done
 
 [[ "$failures" -eq 0 ]] || die "$failures shell helper test(s) failed. See the errors above."
 log_ok "Shell helper tests passed"

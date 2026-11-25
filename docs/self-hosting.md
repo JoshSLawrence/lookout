@@ -257,11 +257,12 @@ Postgres's passwords `POSTGRES_PASSWORD` (its superuser, `lookout`),
 `POSTGRES_OWNER_PASSWORD` and `POSTGRES_APP_PASSWORD` (see
 [Database roles](#database-roles)), the host ports `LOOKOUT_WEB_PORT`,
 `LOOKOUT_POSTGRES_PORT`, `LOOKOUT_MAILPIT_UI_PORT`,
-`LOOKOUT_MAILPIT_SMTP_PORT` and `LOOKOUT_API_PORT`, the image tag `LOOKOUT_IMAGE_TAG` and build version
+`LOOKOUT_MAILPIT_SMTP_PORT`, `LOOKOUT_API_PORT` and `LOOKOUT_WORKER_PORT`, the image tag `LOOKOUT_IMAGE_TAG` and build version
 `LOOKOUT_VERSION`, the Compose network's subnet `LOOKOUT_COMPOSE_SUBNET`
-(the `mise` tasks pick one per linked Git worktree, so stacks run side by
-side don't clash), and the opt-in test variables `LOOKOUT_TEST_*`,
-`LOOKOUT_DEV_*` and `LOOKOUT_E2E_*` that the [README](../README.md) describes.
+(the `mise` tasks pick it and the ports per linked Git worktree, so stacks run
+side by side don't clash), and the opt-in test variables `LOOKOUT_TEST_*`,
+`LOOKOUT_DEV_*` and `LOOKOUT_E2E_*` that the [README](../README.md) and
+[CONTRIBUTING.md](../CONTRIBUTING.md) describe.
 The `mise` tasks also refuse to start a Compose project whose containers
 another checkout started, as happens when worktrees share a
 `COMPOSE_PROJECT_NAME`, because Compose would otherwise recreate them and

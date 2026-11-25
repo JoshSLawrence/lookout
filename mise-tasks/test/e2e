@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 #MISE description="Run the Playwright tests against the Compose stack in fake mode, then check the email samples (test:emails)"
 #MISE depends=["deps:web"]
+#USAGE arg "[specs]" var=#true help="For iterating: run only the spec files whose paths match, such as key-vaults, and not the email samples"
+#USAGE flag "--grep <pattern>" help="For iterating: run only the tests whose titles match, and not the email samples"
 #USAGE flag "--no-build" help="Use existing images instead of building them"
 #USAGE flag "--update-snapshots" help="Run only the screenshot tests, and rewrite the baselines that changed"
 #USAGE flag "--shard <shard>" help="Run only one shard of the tests, such as 2/3, and not the email samples, as each of CI's e2e-shard jobs does"
@@ -20,16 +22,20 @@ use_worktree_image_tag
 
 shard="${usage_shard:-}"
 playwright_args=()
-[[ -z "${usage_workers:-}" ]] || playwright_args+=(--workers "$usage_workers")
-email_args=("${playwright_args[@]+"${playwright_args[@]}"}")
+specs=() # pre-declare: shellcheck can't see what eval assigns
+eval "specs=(${usage_specs-})"
+selected=false
+[[ ${#specs[@]} -eq 0 && -z "${usage_grep:-}" ]] || selected=true
 
 # Which tests: first, as it's quick and refuses a bad --shard at once.
 screenshots=true
 cd web
 if [[ "${usage_update_snapshots:-false}" == "true" ]]; then
   [[ -z "$shard" ]] || die "--update-snapshots and --shard can't be used together: run the screenshot tests as one."
+  [[ "$selected" == false ]] || die "--update-snapshots runs every screenshot test. Leave it out, or the specs and --grep."
   playwright_args+=(--project visual --project components-visual --update-snapshots=changed)
 elif [[ -n "$shard" ]]; then
+  [[ "$selected" == false ]] || die "--shard runs part of all the tests. Leave it out, or the specs and --grep."
   plan="" # pre-declare: shellcheck can't see assignments made by name
   make_tmpdir plan
   list_tests "$plan/list.json"
@@ -38,9 +44,25 @@ elif [[ -n "$shard" ]]; then
   while IFS= read -r arg; do playwright_args+=("$arg"); done <"$plan/args"
   # Only the visual projects' tests need the pinned browser.
   grep -q -- '^--project=.*visual$' "$plan/args" || screenshots=false
+elif [[ "$selected" == true ]]; then
+  playwright_args+=("${specs[@]+"${specs[@]}"}")
+  [[ -z "${usage_grep:-}" ]] || playwright_args+=(--grep "$usage_grep")
+  # Playwright says so, and fails, if there are none.
+  tests="$(pnpm exec playwright test --list "${playwright_args[@]}" 2>&1)" ||
+    die "Couldn't list the tests. $tests"
+  grep -q '\[[a-z-]*visual\]' <<<"$tests" || screenshots=false
 fi
 if [[ -n "${usage_results:-}" ]]; then playwright_results "$usage_results"; fi
 cd ..
+
+limit_tests "test:e2e"
+workers="${usage_workers:-}"
+use_job_limit workers
+worker_args=()
+[[ -z "$workers" ]] || worker_args+=(--workers "$workers")
+
+export LOOKOUT_E2E_GALLERY_PORT="${LOOKOUT_E2E_GALLERY_PORT:-$((LOOKOUT_WEB_PORT + 15))}"
+require_free_port LOOKOUT_E2E_GALLERY_PORT
 
 # The screenshot tests (tagged @visual) render in a pinned container, so
 # their baselines match on every machine; the rest use the local browser.
@@ -58,18 +80,20 @@ run pnpm exec playwright install chromium
 if [[ "$screenshots" == "true" ]]; then start_screenshot_browser; fi
 export LOOKOUT_E2E_BASE_URL="${LOOKOUT_E2E_BASE_URL:-http://localhost:${LOOKOUT_WEB_PORT}}"
 export LOOKOUT_E2E_MAILPIT_URL="${LOOKOUT_E2E_MAILPIT_URL:-http://localhost:${LOOKOUT_MAILPIT_UI_PORT}}"
-run pnpm exec playwright test "${playwright_args[@]+"${playwright_args[@]}"}"
+run pnpm exec playwright test "${playwright_args[@]+"${playwright_args[@]}"}" "${worker_args[@]+"${worker_args[@]}"}"
 if [[ "${usage_update_snapshots:-false}" == "true" ]]; then
   log_ok "Screenshot baselines updated in web/e2e/__screenshots__. Review the changed images before committing them."
 elif [[ -n "$shard" ]]; then
   log_ok "Shard $shard of the end-to-end tests passed."
+elif [[ "$selected" == true ]]; then
+  log_ok "The selected end-to-end tests passed. Before opening a pull request, run them all with 'mise run test:e2e'."
 else
   log_ok "End-to-end tests passed."
 fi
 log_info "The stack is still running; stop it with 'docker compose down'."
 
 # A shard is part of a run whose other parts include the email samples.
-if [[ -z "$shard" ]]; then
+if [[ -z "$shard" && "$selected" == false ]]; then
   unset PLAYWRIGHT_JSON_OUTPUT_FILE
-  run mise run test:emails "${email_args[@]+"${email_args[@]}"}"
+  run mise run test:emails "${worker_args[@]+"${worker_args[@]}"}"
 fi

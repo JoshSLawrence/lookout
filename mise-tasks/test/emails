@@ -21,6 +21,10 @@ install_traps
 cd "$(project_root)"
 require_cmd go "Run 'mise install' first."
 
+limit_tests "test:emails"
+workers="${usage_workers:-}"
+use_job_limit workers
+
 pull_screenshot_browser
 
 samples="" # pre-declare: shellcheck cannot see assignments made by name
@@ -32,7 +36,7 @@ cd web
 export LOOKOUT_EMAIL_SAMPLES="$samples"
 playwright_args=(--project emails)
 if [[ -n "${usage_results:-}" ]]; then playwright_results "$usage_results" --project emails; fi
-[[ -z "${usage_workers:-}" ]] || playwright_args+=(--workers "$usage_workers")
+[[ -z "$workers" ]] || playwright_args+=(--workers "$workers")
 start_screenshot_browser
 if [[ "${usage_update_snapshots:-false}" == "true" ]]; then
   run pnpm exec playwright test "${playwright_args[@]}" --update-snapshots=changed
