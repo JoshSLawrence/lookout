@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Test the shell helpers in mise-tasks/.lib, with a fake docker"
+#MISE description="Test the shell helpers in mise-tasks/.lib, with a fake docker, and CI's e2e gate"
 set -euo pipefail
 
 # shellcheck source=mise-tasks/.lib/common.sh
@@ -99,6 +99,71 @@ elif ! grep -q "Cleanup command failed: false" <<<"$output"; then
 else
   log_ok "commands run in order, before tracked paths go, past a failure, keeping the exit status"
 fi
+
+log_step "pull_screenshot_browser"
+# With the image there, nothing is pulled; without it, the pull is in the
+# background and its failure isn't the task's.
+cat >"$work/bin/docker" <<'FAKE'
+#!/usr/bin/env bash
+echo "$*" >>"$FAKE_DOCKER_LOG"
+[[ "$1 $2" == "image inspect" && "${FAKE_IMAGE:-}" == "there" ]]
+FAKE
+for image in there missing; do
+  got=0
+  output="$(
+    export FAKE_IMAGE="$image" FAKE_DOCKER_LOG="$work/docker-$image.log"
+    pull_screenshot_browser 2>&1
+    wait
+  )" || got=$?
+  pulls="$(grep -c '^pull .*--platform linux/amd64 mcr.microsoft.com/playwright' "$work/docker-$image.log" || true)"
+  want=0
+  [[ "$image" == "there" ]] || want=1
+  if [[ "$got" != 0 || "$pulls" != "$want" ]]; then
+    log_error "pull_screenshot_browser, image $image: exited $got with $pulls pulls, want 0 with $want. Output: $output"
+    failures=$((failures + 1))
+  else
+    log_ok "image $image: $pulls pull(s)"
+  fi
+done
+
+log_step "ci:e2e-gate"
+# gate WANT CHANGES CODE IMAGES SHARDS EMAILS -> run the gate, in a subshell,
+# with those results and check that it passes or fails.
+gate() {
+  local want="$1" got=pass output
+  shift
+  output="$(
+    export CHANGES_RESULT="$1" CODE="$2" IMAGES_RESULT="$3" SHARDS_RESULT="$4" EMAILS_RESULT="$5"
+    # shellcheck source=mise-tasks/ci/e2e-gate
+    source "$root/mise-tasks/ci/e2e-gate" 2>&1
+  )" || got=fail
+  if [[ "$got" != "$want" ]]; then
+    log_error "gate: changes=$1 code=$2 images=$3 shards=$4 emails=$5 gave a $got, want a $want. Output: $output"
+    failures=$((failures + 1))
+  fi
+}
+# Every combination of results: exactly two pass. One is every job
+# succeeding; the other is a docs-only pull request, which skips them all.
+combinations=0
+for changes in success failure cancelled skipped ""; do
+  for code in true false ""; do
+    for images in success failure cancelled skipped ""; do
+      for shards in success failure cancelled skipped ""; do
+        for emails in success failure cancelled skipped ""; do
+          want=fail
+          case "$changes/$code/$images/$shards/$emails" in
+          success/true/success/success/success | success/false/skipped/skipped/skipped) want=pass ;;
+          esac
+          gate "$want" "$changes" "$code" "$images" "$shards" "$emails"
+          combinations=$((combinations + 1))
+        done
+      done
+    done
+  done
+done
+gate fail success yes success success success
+gate fail success true success neutral success
+log_ok "$combinations combinations of results checked"
 
 [[ "$failures" -eq 0 ]] || die "$failures shell helper test(s) failed. See the errors above."
 log_ok "Shell helper tests passed"

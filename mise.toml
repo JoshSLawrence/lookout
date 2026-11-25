@@ -94,7 +94,7 @@ depends = ["deps:web"]
 run = [
   "cd server && golangci-lint fmt ./...",
   "cd web && pnpm format",
-  "shfmt -w mise-tasks compose server/notices",
+  "shfmt -w mise-tasks compose server/notices .github/actions",
 ]
 
 [tasks.lint]
