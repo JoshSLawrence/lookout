@@ -265,7 +265,8 @@ func TestMasterListPerformance(t *testing.T) {
 	}
 
 	// The Overview's summary, which counts every client secret, of the
-	// Organization and of its Team, answers within the same budget.
+	// Organization and of its Team, answers within the same budget, with a
+	// plan that it stays within as the Organization grows.
 	for _, tc := range []struct {
 		name string
 		team *uuid.UUID
@@ -283,6 +284,7 @@ func TestMasterListPerformance(t *testing.T) {
 				t.Errorf("the summary counts nothing, so this checks nothing: %+v", sum)
 			}
 			perftest.CheckBudget(t, "the summary", elapsed, perfBudget)
+			checkSummaryPlan(ctx, t, pool, m, tc.team)
 		})
 	}
 }
