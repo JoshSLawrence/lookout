@@ -178,6 +178,10 @@ type ConnectionRotationFailedData struct {
 	// CurrentExpiresAt is when the stored client secret expires, if Lookout
 	// knows.
 	CurrentExpiresAt *time.Time `json:"currentExpiresAt,omitempty"`
+	// Stuck is whether a rotation left a new client secret that Lookout can
+	// neither switch to nor remove until it may write to the app
+	// registration again.
+	Stuck bool `json:"stuck,omitempty"`
 }
 
 // ConnectionExpiryWarningData is what an Expiry warning about a connection
@@ -461,15 +465,19 @@ func textFuncs() map[string]any {
 
 var funcs = map[string]any{
 	// date is a moment: 2 Dec 2026, 09:30 UTC.
-	"date": func(t time.Time) string { return t.UTC().Format("2 Jan 2006, 15:04 UTC") },
+	"date": formatDate,
 	// day is a day, for subjects and deadlines: 2 Dec 2026.
-	"day": func(t time.Time) string { return t.UTC().Format("2 Jan 2006") },
+	"day": formatDay,
 	// digest is what a digest's templates show, built from its data.
 	"digest": newDigestView,
 	// failingAfter is FailingAfter, so that Rotation failed can say which
 	// rule made the binding failing.
 	"failingAfter": func() int { return FailingAfter },
 }
+
+func formatDate(t time.Time) string { return t.UTC().Format("2 Jan 2006, 15:04 UTC") }
+
+func formatDay(t time.Time) string { return t.UTC().Format("2 Jan 2006") }
 
 // ManageNotificationsPath is where an email's footer links to as "Manage
 // your notifications", under LOOKOUT_PUBLIC_BASE_URL: the Notifications
