@@ -55,6 +55,9 @@ export const browser = {
   replace: (url: string) => {
     window.location.replace(url);
   },
+  reload: () => {
+    window.location.reload();
+  },
 };
 
 /**

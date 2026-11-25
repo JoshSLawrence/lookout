@@ -1,10 +1,10 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { HttpResponse } from "msw";
+import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AuditEntry, Team } from "../../api/client";
-import { contoso, handlers, manyTeams, testMeWithOrgs } from "../../test/handlers";
+import { contoso, fabrikam, handlers, manyTeams, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -102,6 +102,29 @@ describe("the Organization audit log", () => {
     expect(within(failure).getByText("Failed")).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("2 entries.");
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
+  it("tells someone who isn't an Organization admin so, and asks the API for nothing", async () => {
+    const asked: string[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      ...["audit", "audit/actions", "members"].map((path) =>
+        http.get(`*/api/v1/orgs/fabrikam/${path}`, ({ request }) => {
+          asked.push(new URL(request.url).pathname);
+          return new HttpResponse(null, { status: 403 });
+        }),
+      ),
+    );
+    renderApp("/o/fabrikam/audit");
+    expect(await screen.findByRole("heading", { level: 1, name: "Audit log" })).toBeInTheDocument();
+    expect(
+      screen.getByText(/^Only Organization admins can see Fabrikam’s audit log\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Export" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(asked).toEqual([]);
   });
 
   it("sends the filters in the URL to the API, and pages under them", async () => {

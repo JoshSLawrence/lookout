@@ -27,6 +27,7 @@ import {
   Card,
   ErrorAlert,
   Input,
+  Loading,
   PageHeader,
   Select,
   Skeleton,
@@ -41,15 +42,41 @@ import {
   type LifetimeDays,
   type TenantPolicy,
 } from "../../rotationPolicy";
+import { AdminsOnly } from "./MembersPage";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
  * The Organization defaults and their locks, the Organization's time zone
- * and its Orphan handling, for Organization admins: one form, with one save
- * bar.
+ * and its Orphan handling, for Organization admins. Anyone else is told so.
  */
 export function DefaultsPage() {
   const orgSlug = useOrgSlug();
+  const org = useQuery(orgQuery(orgSlug));
+  // Nothing for admins only until the role is known.
+  if (!org.data) {
+    return (
+      <main className={`${pageWidth} py-8`}>
+        <PageHeader title="Organization defaults" />
+        <ErrorAlert error={org.error} />
+        {!org.isError && <Loading />}
+      </main>
+    );
+  }
+  if (org.data.role !== "admin") {
+    return (
+      <AdminsOnly title="Organization defaults">
+        <p>
+          Only Organization admins can see and change {org.data.name}’s defaults here. An app
+          registration’s page shows what each of its Rotation bindings uses.
+        </p>
+      </AdminsOnly>
+    );
+  }
+  return <Defaults orgSlug={orgSlug} />;
+}
+
+/** The defaults: one form, with one save bar. */
+function Defaults({ orgSlug }: { orgSlug: string }) {
   const defaults = useQuery(orgDefaultsQuery(orgSlug));
   const timeZone = useQuery(orgTimeZoneQuery(orgSlug));
   const orphanHandling = useQuery(orphanHandlingQuery(orgSlug));

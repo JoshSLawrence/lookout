@@ -5,7 +5,7 @@ A design system proposal for the Lookout web app (React 19, Tailwind v4, TanStac
 ## 1. Principles
 
 1. **A control room, not a brochure.** Users are platform and security engineers looking for "what expires next and who owns it." Density where data is dense (tables), air where decisions are made (headers, dialogs).
-2. **Tables for lists, cards for objects.** The master list, client secrets, members, audit log and deliveries stay tables. A card is for one thing with internal structure: a Rotation binding, an Entra tenant, a Note, a summary rail.
+2. **Tables for lists, cards for objects.** The master list, client secrets, Rotation bindings, members, audit log and deliveries are tables. A card is for one thing with internal structure and its own actions: an Entra tenant, a Key Vault connection, a Note, a summary rail.
 3. **One place for actions.** Everything you can do to the object on screen sits in one action group in its header, primary first. Rows get one nowrap action group. Forms that need input open a dialog; they never expand the page in place.
 4. **Meaning in colour, never colour alone.** Six pill tones carry status; the text says the same thing the colour does.
 5. **Warm and quiet.** Keep the watchtower's warm neutrals and the orange, but orange only for the primary action, the active nav item, links in a sentence, and a data link or a stat card's arrow on hover (§3). Status colours are soft fills with dark text in light mode, and dark fills with light text in dark mode.
@@ -97,7 +97,7 @@ The shadows are tokens too, darker in dark mode so they still read against `--bg
 | `--shadow-md` | `0 4px 12px -2px rgba(28,25,23,.1), 0 1px 3px rgba(28,25,23,.06)` | `0 4px 12px -2px rgba(0,0,0,.5), 0 1px 3px rgba(0,0,0,.4)` |
 | `--shadow-lg` | `0 20px 40px -12px rgba(28,25,23,.25)` | `0 20px 40px -12px rgba(0,0,0,.7)` |
 
-**When a card, when a table.** A table when the rows are the same shape and you compare across them (master list, client secrets, members, requests, audit, deliveries). A card when one object has internal structure or its own actions (Rotation binding, Entra tenant, Subscription, Note, summary rail). Never a card per table row. The master list stays a table; the expanded row is a nested mini-table on `--surface-2`.
+**When a card, when a table.** A collection is a table, even of three: the rows are the same shape and you compare across them (master list, client secrets, Rotation bindings, members, requests, audit, deliveries). A row shows a name, one state pill, one date or count, and one line of detail, never a paragraph. A card is for one object with internal structure or its own actions, where there are few (Entra tenant, Key Vault connection, Subscription, Note, summary rail). Never a card per table row. The master list's expanded row is a nested mini-table on `--surface-2`.
 
 ## 3. Component patterns
 
@@ -105,9 +105,9 @@ The shadows are tokens too, darker in dark mode so they still read against `--bg
 
 - Variants: `primary` (accent fill), `secondary` (surface + strong border; the default), `ghost` (no border, `--fg-2`), `danger` (ghost in red; confirm in a dialog), `danger-solid` (the dialog's confirm button only).
 - Sizes: `md` 34px, `sm` 28px, `xs` 24px. Optional leading icon (15px).
-- An **action group** is `inline-flex gap-1.5 whitespace-nowrap`, primary first, then secondary, then a divider, then ghost utilities (Subscribe, Refresh). Rows use `sm`; cards `sm`/`xs`; headers `md`.
+- An **action group** is `inline-flex gap-1.5 whitespace-nowrap`, primary first, then secondary, then red ghost, then a divider, then ghost utilities (Subscribe, Refresh). The action that removes the object is always the last, so on its page, after the utilities (below). Rows use `sm`; cards `sm`/`xs`; headers `md`.
 - One primary per view. In the master list the row's `Claim` is primary because it is the row's main verb; the page header then has no primary (`Subscribe to this filter` is secondary).
-- Destructive actions are never primary and never on the same visual weight as the primary: `Release` is a red ghost; `Delete Team` is a secondary with red text inside a danger-zone card.
+- Destructive actions are never primary and never on the same visual weight as the primary: they're red ghosts. The one that removes the object, such as `Delete Team…`, is last in its header's action group and is confirmed in a dialog (§Dialogs); it never gets a card of its own.
 - Loading: the button keeps its width, swaps its icon for a 14px spinner and sets `aria-busy`; label becomes present-progressive (`Claiming…`). A button focus returns to as its action starts, such as a menu's trigger, stays focusable while loading (`keepFocus`: `aria-disabled` rather than `disabled`), so focus doesn't drop to the page.
 
 ### Links
@@ -126,13 +126,17 @@ Anything in the page that opens another page shows it before it's hovered, as a 
 
 `[breadcrumb in top bar]` then `title + pills` on the left, `description` beneath (max 70ch), action group on the right, wrapping under the title on phones with the primary stretched. The header is not sticky; the top bar is.
 
+- Every page has one header and one action group. Everything you can do to the object is in it, and so is a tab's own primary (Register a vault), which shows only while its tab is open.
+- The description, like a section's intro, is one line about the object, or nothing. What Lookout does belongs in the empty state, the field help or the docs.
+- A page that can't show its content keeps its header: an unknown address is "Page not found" and a page that fails is "Something went wrong", each over a danger `Callout` saying what to do next, in the shell when the session is known. Neither ever shows an error's own text. A tab that fails shows the `Callout` in its panel. A page for Organization admins shows anyone else only `AdminsOnly`, an info `Callout` saying so and whom to ask, and asks the API for nothing.
+
 ### Pills (badges, status)
 
-22px, 11.5px/500, pill radius, soft fill + strong text, with a 6px dot for *status* (Expires in 1 day, Active, Request pending, Self-rotation on) and no dot for *classification* (Managed, Unmanaged, Entra connection, Team owner). `pill--outline` for values that aren't a status (`Yes`, `No expiry`). Tone comes from a `tone` prop, never free colour classes.
+22px, 11.5px/500, pill radius, soft fill + strong text, with a 6px dot for *status* (Expires in 1 day, Deleted in Entra, Active, Request pending, Self-rotation on) and no dot for *classification* (Managed, Unmanaged, Entra connection, Team owner). `pill--outline` for values that aren't a status (`Yes`, `No expiry`). Tone comes from a `tone` prop, never free colour classes. Deleted in Entra is danger, as it needs attention.
 
 ### Tables
 
-Container with border, lg radius, `--surface`; header row on `--surface-2`, sticky inside the scroll container; 12px/500 `--fg-3` header text; `tabular-nums` right-aligned numeric columns; row hover on `--surface-2` at 60% (a reading aid across wide rows: a row itself is never clickable, its name is a data link); the actions column right-aligned and `nowrap`; the expander a 24px icon button that rotates 90° when open; an optional `foot` (a `tfoot` on `--surface-2`, 12px `--fg-2`) for totals, such as how many Team members get each group of a Team's email; wide tables scroll inside the container, never the page. Row count and active filters live in a `role="status"` line above the table.
+Container with border, lg radius, `--surface`; header row on `--surface-2`, sticky inside the scroll container; 12px/500 `--fg-3` header text; `tabular-nums` right-aligned numeric columns; row hover on `--surface-2` at 60% (a reading aid across wide rows: a row itself is never clickable, its name is a data link); the actions column right-aligned and `nowrap`; the expander a 24px icon button that rotates 90° when open; an optional `foot` (a `tfoot` on `--surface-2`, 12px `--fg-2`) for totals, such as how many Team members get each group of a Team's email; wide tables scroll inside the container, never the page. A `role="status"` line above the table reports the list, the same way everywhere: the count in bold, the noun, then each qualifier, such as an active filter, after ` · `, with no full stop (**1** Team · Your Teams).
 
 ### Forms and fields
 
@@ -158,7 +162,7 @@ Container with border, lg radius, `--surface`; header row on `--surface-2`, stic
 
 ### Dialogs
 
-Native `<dialog>` semantics via Radix Dialog: title, one paragraph of consequence, fields, footer with `Cancel` (secondary) and the verb (primary or danger-solid). Focus goes to the first field, returns to the trigger on close, Escape closes, the backdrop is `--scrim`. Used for: Claim, Request, Release, Create/Edit Rotation binding, Create a Team, Add a member, Register an Entra tenant, every delete, and confirming an email's stop link (§Switches). Text-match confirmation ("type the Team name") stays for Delete Team, inside the dialog.
+Native `<dialog>` semantics via Radix Dialog: title, one paragraph of consequence, fields, footer with `Cancel` (secondary) and the verb (primary or danger-solid). Focus goes to the first field, returns to the trigger on close, Escape closes, the backdrop is `--scrim`. Used for: Claim, Request, Release, Create/Edit Rotation binding, Create a Team, Add a member, Register an Entra tenant, every delete, and confirming an email's stop link (§Switches). Removing something that takes other things with it (a Team, an Entra tenant, a Registered vault) asks for its name to be typed, inside the dialog.
 
 ### Toasts
 
@@ -174,7 +178,7 @@ Inline notice with tone (`info`, `warning`, `danger`, `success`), 16px icon, md 
 
 ### Empty states
 
-Dashed border, lg radius, centred: 28px icon, 14px/600 title, one sentence, optional primary-small action. Variants for "nothing yet" (with action) and "nothing matches" (with Clear filters).
+Dashed border, lg radius, centred: 28px icon, 14px/600 title, one sentence, optional primary-small action. Variants for "nothing yet" (with action) and "nothing matches" (with Clear filters). Every empty collection shows one, naming what it is and what to do; only a definition list's row says "None", in `--fg-3`.
 
 ### Stat cards
 
@@ -199,7 +203,9 @@ Skeleton rows (3) with the table header visible; skeleton blocks for cards; neve
 
 ### Detail page layout
 
-Two columns above 1024px: main `minmax(0,1fr)`, rail 300px sticky. Rail holds Details (definition list), Note, pending Claim requests, digest/summary. Below 1024px the rail stacks first.
+Two columns above 1024px: main `minmax(0,1fr)`, rail 300px sticky. Rail holds Details (definition list), Note, pending Claim requests, digest/summary. Below 1024px the rail follows the main column. A page whose main content is a wide table has no rail: Details is a tab.
+
+Tabs when the page has two or more collections or long content; stacked sections only when every section fits one screen (a member's page). A tab is routed or in the URL (`?tab=`), so a link can open it. Activity is the last tab; at Organization and Platform level, the audit log is a page of its own.
 
 A Team's Notifications tab holds its Team digest settings, then "Who gets this Team's email", for its Team members and Organization admins only. Team owners and Organization admins see a read-only table of each Team member's choices (On in `--success-soft-fg`, Off in `--fg-3`, a lock and "Always on" for a Team owner's Needs attention), with a foot of how many get each group; under 600px of container width, a block for each member with all three groups, and the counts in a line under them, so nothing hides past a scroll edge a phone doesn't show. Other Team members see only those counts, in a definition list. Nobody changes another member's choice: each changes their own on the Notifications page, which the card links to.
 
@@ -293,6 +299,10 @@ Keep `assets/icon.svg` and `favicon.svg`. The sidebar inlines the 32-grid varian
 
 Notification emails follow their own design system, [`email.md`](email.md): an email-safe subset of the §2.1 colour tokens as inline hex with a dark-mode `<style>` block, the type scale with a 15px body, a table frame that survives Outlook for Windows, and one button per email. Its token table is tested against `index.css`, so a colour change here must also change `email.md` and `server/internal/notify/tokens.go`.
 
-## 9. What stays the same
+## 9. Naming
+
+In a sentence, a Team is "the Payments Team". As data (a column, a card title, a pill), it's "Payments".
+
+## 10. What stays the same
 
 Glossary terms and all copy; TanStack routing and query structure; the `aria-label` conventions in `Claims.tsx` and the master list (the e2e tests depend on them); the API contract. The migration is in `web/src/components` and `web/src/pages` only.

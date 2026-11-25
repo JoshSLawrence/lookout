@@ -22,7 +22,9 @@ import {
   TeamCrumb,
 } from "./components/Breadcrumbs";
 import { AccountPage } from "./pages/AccountPage";
+import { ErrorCallout, ErrorPage } from "./pages/ErrorPage";
 import { HomePage } from "./pages/HomePage";
+import { NotFoundPage } from "./pages/NotFoundPage";
 import { AppRegistrationPage } from "./pages/org/AppRegistrationPage";
 import { AppRegistrationsPage } from "./pages/org/AppRegistrationsPage";
 import { DeliveriesPage } from "./pages/org/DeliveriesPage";
@@ -258,6 +260,7 @@ const vaultsRoute = createRoute({
   getParentRoute: () => keyVaultsRoute,
   path: "/",
   component: KeyVaultsPage,
+  errorComponent: ErrorCallout,
 });
 
 const keyVaultConnectionsRoute = createRoute({
@@ -265,6 +268,7 @@ const keyVaultConnectionsRoute = createRoute({
   path: "/connections",
   staticData: { crumb: "Connections" },
   component: KeyVaultConnectionsPage,
+  errorComponent: ErrorCallout,
 });
 
 const registeredVaultRoute = createRoute({
@@ -295,6 +299,7 @@ const mailConnectionRoute = createRoute({
   getParentRoute: () => emailRoute,
   path: "/",
   component: MailConnectionPage,
+  errorComponent: ErrorCallout,
 });
 
 const deliveriesRoute = createRoute({
@@ -302,6 +307,7 @@ const deliveriesRoute = createRoute({
   path: "/deliveries",
   staticData: { crumb: "Deliveries" },
   component: DeliveriesPage,
+  errorComponent: ErrorCallout,
 });
 
 const extraAddressesRoute = createRoute({
@@ -309,6 +315,7 @@ const extraAddressesRoute = createRoute({
   path: "/extra-addresses",
   staticData: { crumb: "Extra addresses" },
   component: ExtraAddressesPage,
+  errorComponent: ErrorCallout,
 });
 
 // The Mail connection and Email deliveries were pages of their own; they're
@@ -408,6 +415,7 @@ const platformIndexRoute = createRoute({
   path: "/",
   staticData: { crumb: "Organizations" },
   component: PlatformOrganizationsPage,
+  errorComponent: ErrorCallout,
 });
 
 const platformOperatorsRoute = createRoute({
@@ -415,6 +423,7 @@ const platformOperatorsRoute = createRoute({
   path: "/operators",
   staticData: { crumb: "Platform operators" },
   component: PlatformOperatorsPage,
+  errorComponent: ErrorCallout,
 });
 
 const platformAuditRoute = createRoute({
@@ -422,6 +431,24 @@ const platformAuditRoute = createRoute({
   path: "/audit",
   staticData: { crumb: "Audit log" },
   component: PlatformAuditPage,
+  errorComponent: ErrorCallout,
+});
+
+// Any other address, in the Organization's shell or in the Default
+// Organization's. Routes, rather than a notFoundComponent, so that it's a
+// page of its own, never inside another page's layout, such as Email's.
+const orgNotFoundRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "$",
+  staticData: { crumb: "Page not found" },
+  component: NotFoundPage,
+});
+
+const notFoundRoute = createRoute({
+  getParentRoute: () => signedInRoute,
+  path: "$",
+  staticData: { crumb: "Page not found" },
+  component: NotFoundPage,
 });
 
 // In development only: every UI component in every variant, for visual
@@ -464,13 +491,19 @@ export const routeTree = rootRoute.addChildren([
       subscriptionsRoute,
       requestsRoute,
       orgAuditRoute,
+      orgNotFoundRoute,
     ]),
     platformRoute.addChildren([platformIndexRoute, platformOperatorsRoute, platformAuditRoute]),
+    notFoundRoute,
   ]),
 ]);
 
 export function createAppRouter(queryClient: QueryClient) {
-  return createRouter({ routeTree, context: { queryClient } });
+  return createRouter({
+    routeTree,
+    context: { queryClient },
+    defaultErrorComponent: ErrorPage,
+  });
 }
 
 declare module "@tanstack/react-router" {
