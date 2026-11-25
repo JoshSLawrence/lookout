@@ -98,6 +98,7 @@ jobs:
         with:
           tools: go
           go: "true"
+          go-part: ${{ matrix.shard }}
       - run: mise run test:go --shard "$((INDEX + 1))/$TOTAL"
         env:
           INDEX: ${{ strategy.job-index }}
