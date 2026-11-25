@@ -437,11 +437,13 @@ func newLiveConnection(t *testing.T, env, prefix string, live azure.Graph) *live
 }
 
 // rotate forces a self-rotation. Until the grant reaches the tokens Entra
-// issues, Graph refuses addPassword: the rotation fails, and is tried again.
+// issues, Graph refuses addPassword: the rotation fails, and is tried again. So
+// it is while Entra refuses the new client secret too often for its check, which
+// it has done several times in a row for an app registration that's signing in.
 func (c *liveConnection) rotate(t *testing.T) {
 	t.Helper()
 	h, id := c.h, c.rotation
-	retry(t, "self-rotate", 30*time.Second, 8*time.Minute, func() error {
+	retry(t, "self-rotate", 30*time.Second, 25*time.Minute, func() error {
 		h.exec(`UPDATE connection_self_rotations SET failing_since = NULL, consecutive_failures = 0 WHERE id = $1`, id)
 		out, err := h.selfRotate(id, true)
 		if err != nil {
