@@ -314,6 +314,8 @@ func TestKeyVaultSetSecret(t *testing.T) {
 		"a deleted secret":                          {kvDeletedSecret, KeyVaultDeletedSecret},
 		"a deleted secret, named by the outer code": {kvError(409, "ObjectIsDeletedButRecoverable", ""), KeyVaultDeletedSecret},
 		"another conflict":                          {kvError(409, "Conflict", ""), KeyVaultFailed},
+		"a secret being deleted":                    {kvError(409, "Conflict", "ObjectIsBeingDeleted"), KeyVaultFailed},
+		"a conflict for another reason":             {kvError(409, "Conflict", "VersionConflict"), KeyVaultFailed},
 	} {
 		f.handle = tc.handle
 		err := f.client(KeyVaultOptions{}).SetSecret(t.Context(), testVaultURI, "contoso-secret", logging.Secret("v"), exp, tags)
