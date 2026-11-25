@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { axeViolations } from "./axe";
 import { createOrganization, inviteDana, orgTab, pickMember, signIn, unique } from "./helpers";
 
 /** The Team role cell of the Team member whose row matches who. */
@@ -78,21 +78,9 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
   ).toContainText(`Transferred Team ownership of ${team} from Avery Operator to Dana Invitee`);
 });
 
-const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
-
 /** The axe violations on the page, leaving out the sidebar, which has tests of its own. */
-async function axeViolations(page: Page) {
-  // The spinners and skeletons loop for good, so they're left out.
-  await page.waitForFunction(() =>
-    document
-      .getAnimations()
-      .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
-  );
-  const { violations } = await new AxeBuilder({ page })
-    .withTags(wcag)
-    .exclude('nav[aria-label="Main"]')
-    .analyze();
-  return violations.map((v) => ({ rule: v.id, targets: v.nodes.map((n) => n.target.join(" ")) }));
+function pageAxeViolations(page: Page) {
+  return axeViolations(page, { exclude: 'nav[aria-label="Main"]' });
 }
 
 test("search the Teams, and switch between Your Teams and All Teams", async ({ page, browser }) => {
@@ -148,7 +136,7 @@ test("search the Teams, and switch between Your Teams and All Teams", async ({ p
   await expect(search).toHaveValue("IDEN");
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
-    expect(await axeViolations(page)).toEqual([]);
+    expect(await pageAxeViolations(page)).toEqual([]);
   }
 
   // Nothing matches; Clear filters clears the search and stays on All Teams.
@@ -156,7 +144,7 @@ test("search the Teams, and switch between Your Teams and All Teams", async ({ p
   await expect(main.getByText("Nothing matches")).toBeVisible();
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
-    expect(await axeViolations(page)).toEqual([]);
+    expect(await pageAxeViolations(page)).toEqual([]);
   }
   await main.getByRole("button", { name: "Clear filters" }).click();
   await expect(status).toHaveText("2 Teams · All Teams");
@@ -192,7 +180,7 @@ test("request to join a Team from the Teams page, and join once a Team owner app
     .fill("I'm on call for the payments services.");
   for (const colorScheme of ["light", "dark"] as const) {
     await dana.emulateMedia({ colorScheme });
-    expect(await axeViolations(dana)).toEqual([]);
+    expect(await pageAxeViolations(dana)).toEqual([]);
   }
   await dialog.getByRole("button", { name: "Send request" }).click();
   await expect(dialog).toBeHidden();
@@ -206,7 +194,7 @@ test("request to join a Team from the Teams page, and join once a Team owner app
   ).toBeHidden();
   for (const colorScheme of ["light", "dark"] as const) {
     await dana.emulateMedia({ colorScheme });
-    expect(await axeViolations(dana)).toEqual([]);
+    expect(await pageAxeViolations(dana)).toEqual([]);
   }
 
   // Her Team page says so too, with nothing more to ask.
@@ -216,7 +204,7 @@ test("request to join a Team from the Teams page, and join once a Team owner app
   await expect(dana.getByRole("button", { name: "Cancel request to join Payments" })).toBeVisible();
   for (const colorScheme of ["light", "dark"] as const) {
     await dana.emulateMedia({ colorScheme });
-    expect(await axeViolations(dana)).toEqual([]);
+    expect(await pageAxeViolations(dana)).toEqual([]);
   }
 
   // Avery, Payments' Team owner, approves it through the API.

@@ -1,13 +1,11 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
 
+import { axeViolations } from "./axe";
 import { createOrganization, inviteDana, inviteMallory, signIn, unique } from "./helpers";
 
 // Three people in one Organization: Avery, its Organization admin; Dana,
 // who creates a Team and so is its Team owner; and Mallory, a plain member
 // on no Team, who asks to join Dana's.
-
-const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
 /**
  * Checks the Overview open in page in both themes, at a desktop and a
@@ -19,18 +17,8 @@ async function checkOverview(page: Page, who: string, testInfo: TestInfo) {
     await page.emulateMedia({ colorScheme });
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      // Spinners and skeletons loop for good, so they're left out.
-      await page.waitForFunction(() =>
-        document
-          .getAnimations()
-          .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
-      );
-      const { violations } = await new AxeBuilder({ page })
-        .include("main")
-        .withTags(wcag)
-        .analyze();
       expect(
-        violations.map((v) => ({ rule: v.id, targets: v.nodes.map((n) => n.target.join(" ")) })),
+        await axeViolations(page, { include: "main" }),
         `axe, ${colorScheme} theme, ${String(width)}px`,
       ).toEqual([]);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);

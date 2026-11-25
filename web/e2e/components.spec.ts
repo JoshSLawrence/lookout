@@ -1,30 +1,16 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { axeViolations } from "./axe";
 import { requireScreenshotBrowser } from "./helpers";
 
 // The component gallery, /dev/components, on the Vite dev server (see the
 // components project in playwright.config.ts): every UI component in every
 // variant, in both themes.
 
-const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
-
 async function openGallery(page: Page) {
   await page.goto("/dev/components");
   await expect(page.getByRole("heading", { name: "Component gallery" })).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
-}
-
-async function axeViolations(page: Page) {
-  // Mid-animation, a fading-in overlay's text has too little contrast. The
-  // spinners and skeletons loop for good, so they're left out.
-  await page.waitForFunction(() =>
-    document
-      .getAnimations()
-      .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
-  );
-  const { violations } = await new AxeBuilder({ page }).withTags(wcag).analyze();
-  return violations.map((v) => ({ rule: v.id, targets: v.nodes.map((n) => n.target.join(" ")) }));
 }
 
 for (const theme of ["light", "dark"] as const) {
@@ -65,7 +51,7 @@ for (const theme of ["light", "dark"] as const) {
       await expect(page.getByRole("region", { name: "Notifications" })).toContainText(
         "A danger toast",
       );
-      expect(await axeViolations(page)).toEqual([]);
+      expect(await axeViolations(page, { withToasts: true })).toEqual([]);
     });
 
     test("fits a phone without scrolling sideways", async ({ page }) => {
@@ -131,8 +117,7 @@ test("a link in running text is underlined", async ({ page }) => {
   await openGallery(page);
   const link = page.getByRole("link", { name: "Members page" });
   await expect(link).toHaveCSS("text-decoration-line", "underline");
-  const { violations } = await new AxeBuilder({ page }).withRules(["link-in-text-block"]).analyze();
-  expect(violations).toEqual([]);
+  expect(await axeViolations(page, { rules: ["link-in-text-block"] })).toEqual([]);
 });
 
 test("a data link is underlined at rest, and turns --link on hover", async ({ page }) => {

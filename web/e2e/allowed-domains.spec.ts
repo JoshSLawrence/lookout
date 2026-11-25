@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { axeInEachTheme } from "./axe";
 import {
   allowUnregisteredVaults,
   createOrganization,
@@ -10,33 +10,11 @@ import {
   orgTab,
   signIn,
   unique,
-  wcag,
 } from "./helpers";
 
 /** The axe violations inside selector, in the light and dark themes. */
-async function axeViolations(page: Page, selector: string) {
-  const out: { theme: string; rule: string; targets: string[] }[] = [];
-  for (const colorScheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme });
-    await page.waitForFunction(() =>
-      document
-        .getAnimations()
-        .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
-    );
-    const { violations } = await new AxeBuilder({ page })
-      .include(selector)
-      .withTags(wcag)
-      .analyze();
-    out.push(
-      ...violations.map((v) => ({
-        theme: colorScheme,
-        rule: v.id,
-        targets: v.nodes.map((n) => n.target.join(" ")),
-      })),
-    );
-  }
-  await page.emulateMedia({ colorScheme: null });
-  return out;
+function axeViolations(page: Page, selector: string) {
+  return axeInEachTheme(page, { include: selector });
 }
 
 test("an Organization admin chooses the Allowed domains, and removing one blocks the extra addresses in it everywhere", async ({

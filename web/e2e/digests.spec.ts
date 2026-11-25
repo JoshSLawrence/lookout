@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
+import { axeInEachTheme } from "./axe";
 import {
   createOrganization,
   createTeam,
@@ -11,7 +11,6 @@ import {
   pickMember,
   signIn,
   unique,
-  wcag,
 } from "./helpers";
 
 const mailpit = process.env.LOOKOUT_E2E_MAILPIT_URL ?? "http://localhost:8025";
@@ -48,26 +47,8 @@ async function onlyEmail(request: APIRequestContext, query: string, what: string
 }
 
 /** The axe violations in the open dialog, in the light and dark themes. */
-async function dialogAxeViolations(page: Page) {
-  const out: { theme: string; rule: string; targets: string[] }[] = [];
-  for (const colorScheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme });
-    // Mid-animation, a fading-in dialog's text has too little contrast.
-    await page.waitForFunction(() =>
-      document
-        .getAnimations()
-        .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
-    );
-    const { violations } = await new AxeBuilder({ page })
-      .include('[role="dialog"]')
-      .withTags(wcag)
-      .analyze();
-    for (const v of violations) {
-      out.push({ theme: colorScheme, rule: v.id, targets: v.nodes.map((n) => n.target.join(" ")) });
-    }
-  }
-  await page.emulateMedia({ colorScheme: null });
-  return out;
+function dialogAxeViolations(page: Page) {
+  return axeInEachTheme(page, { include: '[role="dialog"]' });
 }
 
 test("set the Organization's time zone, a Team digest and your Organization digest", async ({

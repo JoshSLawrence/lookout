@@ -1,42 +1,17 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { axeInEachTheme } from "./axe";
 import { createOrganization, inviteDana, orgTab, pickMember, signIn, unique } from "./helpers";
 
-const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
-
 /** The axe violations inside selector, in the light and dark themes. */
-async function axeViolations(page: Page, selector: string) {
-  const out: { theme: string; rule: string; targets: string[] }[] = [];
-  for (const colorScheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme });
-    // Spinners and skeletons loop for good, so they're left out.
-    await page.waitForFunction(() =>
-      document
-        .getAnimations()
-        .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
-    );
-    const results = [
-      await new AxeBuilder({ page }).include(selector).withTags(wcag).analyze(),
-      // Experimental, so it runs only when named: a name made from an
-      // element's content must contain its visible text.
-      await new AxeBuilder({ page })
-        .include(selector)
-        .withRules(["label-content-name-mismatch"])
-        .analyze(),
-    ];
-    out.push(
-      ...results.flatMap(({ violations }) =>
-        violations.map((v) => ({
-          theme: colorScheme,
-          rule: v.id,
-          targets: v.nodes.map((n) => n.target.join(" ")),
-        })),
-      ),
-    );
-  }
-  await page.emulateMedia({ colorScheme: null });
-  return out;
+function axeViolations(page: Page, selector: string) {
+  return axeInEachTheme(
+    page,
+    { include: selector },
+    // Experimental, so it runs only when named: a name made from an
+    // element's content must contain its visible text.
+    { include: selector, rules: ["label-content-name-mismatch"] },
+  );
 }
 
 test("an Organization admin invites from the Invitations tab, and searches the members", async ({
