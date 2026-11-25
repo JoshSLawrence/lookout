@@ -128,8 +128,8 @@ keeps the old one, and tries again later. The old client
 secret stays valid until it expires, and Lookout then removes it. The Entra
 tenants page shows each connection's self-rotation and anything stopping it.
 
-Even then, Entra can refuse a new client secret now and again for about 10
-minutes. So for an hour after a self-rotation, Lookout keeps the previous one,
+Even then, Entra can refuse a new client secret now and again for up to
+about 10 minutes. So for an hour after a self-rotation, Lookout keeps the previous one,
 encrypted, and gets its tokens with that if Entra refuses the new one
 (`AADSTS7000215`): nothing fails, and nothing is shown.
 `lookout_connection_secret_fallbacks_total` and the log count it. **Test

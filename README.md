@@ -382,7 +382,7 @@ can reach the vault first, and by default rotates at once: Graph
 Key Vault secret, expiring with it and tagged with the app, tenant and key
 IDs, and the selected client secret is superseded. The value is only ever in
 the worker's memory. If the Key Vault secret has a version already, which an
-application may be reading, the rotation first waits about 10 minutes for Entra
+application may be reading, the rotation first waits about 12 minutes for Entra
 to accept the new client secret everywhere, unless the application is failing
 or someone has it written now
 ([why](docs/setup/key-vault.md#reading-the-key-vault-secret-from-your-application)).
