@@ -118,7 +118,6 @@ var keyVaultKind = dependentConnection{
 // eachDependentConnection runs fn for each kind, alongside each other.
 func eachDependentConnection(t *testing.T, fn func(t *testing.T, k dependentConnection)) {
 	t.Helper()
-	t.Parallel()
 	for _, k := range []dependentConnection{mailKind, keyVaultKind} {
 		t.Run(k.name, func(t *testing.T) {
 			parallel(t)
@@ -166,6 +165,7 @@ func (h *harness) mailSelfRotation(b *browser) api.SelfRotation {
 // its client secrets live through the Entra connection of the same Entra
 // tenant, and warns before the stored one expires.
 func TestSelfRotationReadsUnmirroredAppRegistration(t *testing.T) {
+	parallel(t)
 	eachDependentConnection(t, func(t *testing.T, k dependentConnection) {
 		o := newSelfRotationOrg(t)
 		h := o.h
@@ -189,6 +189,7 @@ func TestSelfRotationReadsUnmirroredAppRegistration(t *testing.T) {
 // can't see the credential, so it reminds Organization admins every week, and
 // says it can't rotate it either.
 func TestSelfRotationWithoutReaderRemindsWeekly(t *testing.T) {
+	parallel(t)
 	eachDependentConnection(t, func(t *testing.T, k dependentConnection) {
 		o := newSelfRotationOrg(t)
 		h := o.h
@@ -245,6 +246,7 @@ func (t *appReadHookTenant) ApplicationByAppID(ctx context.Context, appID uuid.U
 // Lookout had and emails nobody. A definite answer, such as a 403, makes it
 // unseen, and so do a day of such failures in a row.
 func TestSelfRotationKeepsExpiryThroughTemporaryGraphFailures(t *testing.T) {
+	t.Parallel()
 	eachDependentConnection(t, testTemporaryGraphFailures)
 }
 
@@ -357,6 +359,7 @@ func testTemporaryGraphFailures(t *testing.T, k dependentConnection) {
 // Organization admins, who alone may see the Mail connection, see what's
 // wrong with its self-rotation.
 func TestMailSelfRotationProblemsAreForAdmins(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	o.mailApp(90, true)
@@ -383,6 +386,7 @@ func TestMailSelfRotationProblemsAreForAdmins(t *testing.T) {
 // with the stored one's hint: Lookout doesn't rotate, and warns before the
 // soonest of them expires, saying it can't tell which is stored.
 func TestSelfRotationAmbiguousWarnsAboutSoonest(t *testing.T) {
+	t.Parallel()
 	eachDependentConnection(t, testAmbiguousSelfRotation)
 }
 
@@ -450,6 +454,7 @@ func (o *selfRotationOrg) leavePending(id uuid.UUID) uuid.UUID {
 // rather than switch to it, whether the rotation was interrupted or is
 // still waiting for its tokens.
 func TestSelfRotationTurnedOffMidRotation(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	contoso := o.contoso
@@ -496,6 +501,7 @@ func TestSelfRotationTurnedOffMidRotation(t *testing.T) {
 // registration: it can neither finish nor remove it, so Organization
 // admins hear Rotation failed, once.
 func TestSelfRotationBlockedWithPendingFails(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	contoso := o.contoso
@@ -520,6 +526,7 @@ func TestSelfRotationBlockedWithPendingFails(t *testing.T) {
 // only once Entra has issued tokens for the new client secret three times
 // in a row.
 func TestSelfRotationNeedsTokensInARow(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	contoso := o.contoso
