@@ -194,15 +194,15 @@ func TestMyTeamEmailNeedsEveryGroup(t *testing.T) {
 	h.createOrg(avery, "Contoso", "contoso")
 	payments := h.createTeam(avery, "contoso", "Payments").Id
 	for body, missing := range map[string]string{
-		`{"digest": false}`:                    "routine, attention",
+		`{"digest": false}`:                    "attention, routine",
 		`{"digest": false, "attention": true}`: "routine",
-		`{}`:                                   "digest, routine, attention",
+		`{}`:                                   "attention, digest, routine",
 		// null would decode to false: the same silent Opt-out.
 		`{"digest": null, "routine": true, "attention": true}`: "digest",
 	} {
 		res := h.call(avery, http.MethodPut, teamEmailOf(payments)+"/me", json.RawMessage(body))
 		wantError(t, res, http.StatusBadRequest, "bad_request")
-		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "leaves out "+missing+": send each of digest, routine, attention, as true or false") {
+		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "leaves out "+missing+": send each of attention, digest, routine, as true or false") {
 			t.Errorf("%s: message %q doesn't name %s", body, msg, missing)
 		}
 	}

@@ -3999,7 +3999,8 @@ paths:
         and stay valid until they expire. Its Notes stay. Team owners of
         the claiming Team, and Organization admins, can. While one of its
         Rotation bindings is rotating, it answers 409
-        `rotation_in_progress`: try again in a minute.
+        `rotation_in_progress`: try again once it's done, which can take
+        several minutes.
       tags:
         - claims
       security:
@@ -4131,8 +4132,11 @@ paths:
         `key_vault_firewall`, `key_vault_forbidden` (the connection lacks
         the permissions it needs on the vault), `key_vault_wrong_tenant`
         (the vault isn't in that connection's Entra tenant),
-        `key_vault_connection`, `key_vault_deleted_secret` or
-        `key_vault_failed`.
+        `key_vault_connection` or `key_vault_failed`. It can't see a Key
+        Vault secret that was deleted and not purged, which the vault lists
+        as if it didn't exist: the binding is saved, and its first rotation
+        fails, with a `lastError` that says to recover or purge it, or to
+        choose another Key Vault secret name.
 
         By default creating it queues a rotation at once (ADR-0006): the
         selected client secret becomes superseded when the new one is in the
@@ -4283,6 +4287,59 @@ paths:
         broken. While the binding is `paused` it answers 409
         `deleted_in_entra`, or `binding_paused` if the app registration is
         back in Entra and the next sync hasn't resumed it yet.
+
+        With `writeNow`, the rotation writes the new client secret to Key
+        Vault at once, without the propagation wait, as `write-now` asks. If
+        a rotation is in progress already, that applies to it, and the one
+        queued here waits as usual.
+      tags:
+        - bindings
+      security:
+        - session: []
+          csrf: []
+      parameters:
+        - $ref: "#/components/parameters/OrgSlug"
+        - $ref: "#/components/parameters/AppRegistrationId"
+        - $ref: "#/components/parameters/BindingId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ForceRotationRequest"
+      responses:
+        "202":
+          description: The rotation is queued.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RotationBinding"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now:
+    post:
+      operationId: writeRotationNow
+      summary: Write a waiting rotation's client secret now
+      description: |
+        Asks the rotation of the Rotation binding that's waiting to write its
+        new client secret to Key Vault (`rotation.writesAt`) to write it now,
+        and answers with the binding. Lookout writes it within seconds. Entra
+        may refuse it for some sign-ins for a few minutes. Team owners of the
+        claiming Team, and Organization admins, can. Asking again before it's
+        written changes nothing. If no rotation is waiting, because it hasn't
+        created the client secret yet, has written it already or isn't
+        running, it answers 409 `not_waiting`. While the binding is `paused`
+        it answers 409 `deleted_in_entra`, or `binding_paused` if the app
+        registration is back in Entra and the next sync hasn't resumed it
+        yet.
       tags:
         - bindings
       security:
@@ -4294,7 +4351,7 @@ paths:
         - $ref: "#/components/parameters/BindingId"
       responses:
         "202":
-          description: The rotation is queued.
+          description: The rotation writes it within seconds.
           content:
             application/json:
               schema:
@@ -5745,8 +5802,11 @@ components:
         `key_vault_wrong_tenant` (the vault isn't in the connection's Entra
         tenant), `key_vault_connection` (the connection itself fails, or
         Lookout can't decrypt its client secret, so it called no vault),
-        `key_vault_deleted_secret` or `key_vault_failed`. The message says
-        what to do.
+        or `key_vault_failed`. The message says what to do.
+        `key_vault_deleted_secret` means a Key Vault secret of that name was
+        deleted and not purged, but Key Vault says so only of a write, so
+        expect it in no check: a binding's first rotation reports it, in its
+        `lastError`.
       content:
         application/json:
           schema:
@@ -9287,6 +9347,7 @@ components:
         - bindings
         - appRegistrationDefault
         - canManageBindings
+        - rotationPropagationWaitSeconds
         - canSeeActivity
       properties:
         appRegistration:
@@ -9322,6 +9383,13 @@ components:
             Whether the signed-in Account may create and edit its Rotation
             bindings and app registration default, and force rotations: a
             Team owner of the claiming Team, or an Organization admin.
+        rotationPropagationWaitSeconds:
+          type: integer
+          minimum: 0
+          description: |
+            How long a rotation waits, after it creates a client secret,
+            before it writes the value to Key Vault, so that Entra accepts it
+            everywhere by the time an application reads it. 0 if it doesn't.
         canSeeActivity:
           type: boolean
           description: |
@@ -9726,6 +9794,7 @@ components:
         - lastAttemptAt
         - lastRotatedAt
         - rotationQueued
+        - rotation
         - currentClientSecret
         - supersededClientSecrets
         - note
@@ -9815,6 +9884,12 @@ components:
         rotationQueued:
           type: boolean
           description: Whether a rotation was asked for, on creation or forced, and hasn't succeeded yet.
+        rotation:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/RotationInProgress"
+          nullable: true
+          description: The rotation of it that's in progress, scheduled or forced. Null if none is.
         currentClientSecret:
           type: object
           allOf:
@@ -9845,6 +9920,65 @@ components:
         updatedAt:
           type: string
           format: date-time
+    RotationInProgress:
+      type: object
+      additionalProperties: false
+      description: |
+        A rotation that's in progress. Lookout holds the new client secret's
+        value in the worker's memory alone, and waits before writing it to
+        Key Vault, so that Entra accepts it everywhere by the time an
+        application reads it.
+      required:
+        - startedAt
+        - createdAt
+        - writesAt
+        - writeNow
+      properties:
+        startedAt:
+          type: string
+          format: date-time
+        createdAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: When Lookout recorded the client secret it created in Entra. Null until it has.
+        writesAt:
+          type: string
+          format: date-time
+          nullable: true
+          description: |
+            About when Lookout writes the value to Key Vault, while it waits
+            for that. Null before it waits, once it's writing it, or if it
+            doesn't wait.
+        writeNow:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/WriteNowRequest"
+          nullable: true
+          description: The request to write it without waiting, if someone made one.
+    WriteNowRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - at
+        - by
+      properties:
+        at:
+          type: string
+          format: date-time
+        by:
+          type: object
+          allOf:
+            - $ref: "#/components/schemas/AccountName"
+          nullable: true
+          description: Who asked. Null if their Account is gone.
+    ForceRotationRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        writeNow:
+          type: boolean
+          description: Writes the new client secret to Key Vault at once, without the propagation wait. Left out, it's false.
     CreateRotationBindingRequest:
       type: object
       additionalProperties: false

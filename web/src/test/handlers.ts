@@ -877,7 +877,20 @@ export const handlers = {
 
   appRegistration: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}", "get", 200>,
-  ) => json("get", "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}", 200, body),
+    onRequest?: () => void,
+  ) =>
+    json(
+      "get",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}",
+      200,
+      body,
+      onRequest,
+    ),
+
+  appRegistrationError: (status: number, code: string, message: string) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}"), () =>
+      HttpResponse.json({ code, message }, { status }),
+    ),
 
   refreshAppRegistrationLimited: (message: string) =>
     http.post(apiPath("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh"), () =>
@@ -1175,6 +1188,30 @@ export const handlers = {
       202,
       body,
       onRequest,
+    ),
+
+  writeRotationNow: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now",
+      "post",
+      202
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "post",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now",
+      202,
+      body,
+      onRequest,
+    ),
+
+  writeRotationNowError: (status: number, code: string, message: string) =>
+    http.post(
+      apiPath(
+        "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/write-now",
+      ),
+      () => HttpResponse.json({ code, message }, { status }),
     ),
 
   forceCleanup: (

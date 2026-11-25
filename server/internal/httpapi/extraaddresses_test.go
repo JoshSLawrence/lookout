@@ -231,13 +231,13 @@ func TestExtraAddressBodiesNameEveryGroup(t *testing.T) {
 	wantStatus(t, h.call(avery, http.MethodPut, "/api/v1/orgs/contoso/mail-connection", mailSettings(&secret)), http.StatusOK)
 	payments := h.createTeam(avery, "contoso", "Payments").Id
 	for body, missing := range map[string]string{
-		`{"address": "a@contoso.example", "receives": {"digest": true}}`:                                     "routine, attention",
-		`{"address": "a@contoso.example", "receives": {}}`:                                                   "digest, routine, attention",
+		`{"address": "a@contoso.example", "receives": {"digest": true}}`:                                     "attention, routine",
+		`{"address": "a@contoso.example", "receives": {}}`:                                                   "attention, digest, routine",
 		`{"address": "a@contoso.example", "receives": {"digest": true, "routine": null, "attention": true}}`: "routine",
 	} {
 		res := h.call(avery, http.MethodPost, extraAddressesOf(payments), json.RawMessage(body))
 		wantError(t, res, http.StatusBadRequest, "bad_request")
-		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "leaves out "+missing+": send each of digest, routine, attention, as true or false") {
+		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "leaves out "+missing+": send each of attention, digest, routine, as true or false") {
 			t.Errorf("%s: message %q doesn't name %s", body, msg, missing)
 		}
 	}

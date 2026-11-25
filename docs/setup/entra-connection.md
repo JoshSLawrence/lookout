@@ -85,6 +85,17 @@ and can't check it.
 Permissions changes reach Lookout on its own: the worker checks the granted
 permissions again every few minutes and on every full sync.
 
+Lookout keeps each Microsoft Graph token until it expires, 60 to 90 minutes
+after Entra issued it, and a token carries the permissions granted by then.
+So when Graph refuses a request and the token is more than a minute old,
+Lookout gets a new one and tries the request once more. **Permissions you grant
+take effect without a restart**, as soon as Entra puts them in new tokens,
+which can take a few minutes; until then, requests that need them fail as
+before. **Permissions you remove** stay in the tokens Lookout already holds
+until those expire, which Entra gives no way to change, but Lookout stops
+using them as soon as the worker's next check, or **Test connection**, has
+seen they're gone.
+
 ## 3. Make the connection an owner of its own app registration
 
 Lookout rotates each connection's own client secret through that same
@@ -165,8 +176,9 @@ When the master key is rotated, the worker reseals stored client secrets with
 the new key as it starts; after that, the old key can be dropped.
 
 Then choose **Test connection**, at most once every 10 seconds per tenant. It
-gets a new token through the connection and reads its permissions, and
-either shows the write mode or says what's wrong:
+gets a new token through the connection, which Lookout's API then uses in
+place of the one it held, and reads its permissions, and either shows the
+write mode or says what's wrong:
 
 | Problem              | What to do                                                                         |
 | -------------------- | ---------------------------------------------------------------------------------- |

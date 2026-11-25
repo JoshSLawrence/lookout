@@ -569,6 +569,10 @@ type RotationBinding struct {
 	RegisteredVaultID         *uuid.UUID
 	VaultEntraTenantID        *uuid.UUID
 	VaultKeyVaultConnectionID *uuid.UUID
+	RotationCreatedAt         *time.Time
+	RotationWritesAt          *time.Time
+	RotationWriteNowAt        *time.Time
+	RotationWriteNowBy        *uuid.UUID
 }
 
 type RotationPendingClientSecret struct {

@@ -1,0 +1,307 @@
+package bindings
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/vaultcreds"
+)
+
+// The propagation wait (ADR-0002). Entra accepts a new client secret at some
+// of its sign-in nodes minutes before others, so a rotation holds the value in
+// memory for a while before it writes it to Key Vault. Nothing but this
+// process's memory ever holds it meanwhile: the database knows only that a
+// rotation is waiting, and until when.
+
+// Propagation wait timing.
+const (
+	// rotateWork is how long a rotation may take besides the wait.
+	rotateWork = 5 * time.Minute
+	// deadlineMargin is how long before the current client secret expires
+	// the value must be written: a rotation that would wait past that
+	// doesn't wait.
+	deadlineMargin = time.Minute
+	// writeNowPoll is how often a rotation that's waiting looks for a
+	// request to write without waiting, at most: more often in a short wait
+	// (pollEvery).
+	writeNowPoll = 5 * time.Second
+	// interruptTimeout bounds removing an interrupted rotation's client
+	// secret and recording that: the worker stops within its shutdown
+	// timeout, 20 seconds.
+	interruptTimeout = 15 * time.Second
+	// interruptSnooze is how long the job of an interrupted rotation waits
+	// before it's due again, which leaves the worker time to stop.
+	interruptSnooze = 15 * time.Second
+)
+
+// Errors of a rotation that ended without succeeding or failing.
+var (
+	// ErrInterrupted means the rotation was stopped before it wrote anything,
+	// as the worker shut down or it ran out of time: try it again.
+	ErrInterrupted = errors.New("the rotation was interrupted before it wrote to Key Vault")
+	// errLeaseLost means the rotation no longer holds the binding's lease:
+	// the binding is gone, or another rotation took it over.
+	errLeaseLost = errors.New("the rotation no longer holds the Rotation binding's lease")
+)
+
+// RotateTimeout bounds one rotation that may wait for wait before it writes
+// to Key Vault.
+func RotateTimeout(wait time.Duration) time.Duration { return wait + rotateWork }
+
+// LeaseTimeout is how long a rotation's lease lasts, where rotations may wait
+// for wait: a rotation that started longer ago than this was interrupted, so
+// another may start.
+func LeaseTimeout(wait time.Duration) time.Duration { return 2 * RotateTimeout(wait) }
+
+// LeaseSecs is LeaseTimeout as queries take it.
+func LeaseSecs(wait time.Duration) int32 {
+	return int32(min(max(LeaseTimeout(wait)/time.Second, 0), math.MaxInt32))
+}
+
+// WaitFunc waits for d, or until poll, which it calls every so often, says to
+// stop. It reports whether poll stopped it, and fails once ctx is done.
+type WaitFunc func(ctx context.Context, d time.Duration, poll func(context.Context) bool) (stopped bool, err error)
+
+// pollEvery is how often a rotation that waits for d looks for a request to
+// write without waiting: every writeNowPoll, or thirty times in a wait too short
+// for that.
+func pollEvery(d time.Duration) time.Duration {
+	return max(min(writeNowPoll, d/30), time.Millisecond)
+}
+
+// waitPolling is the WaitFunc rotations use: it polls every pollEvery. It
+// holds nothing, such as a database connection, between polls.
+func waitPolling(ctx context.Context, d time.Duration, poll func(context.Context) bool) (bool, error) {
+	done := time.NewTimer(d)
+	defer done.Stop()
+	tick := time.NewTicker(pollEvery(d))
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-done.C:
+			return false, nil
+		case <-tick.C:
+			if poll(ctx) {
+				return true, nil
+			}
+		}
+	}
+}
+
+// writeNow is a request to write without waiting that a rotation acted on.
+type writeNow struct {
+	at time.Time
+	by *uuid.UUID
+}
+
+// waited is what a rotation did about the propagation wait, for its audit
+// entry.
+type waited struct {
+	// waited is whether it waited at all.
+	waited bool
+	// writeNow is the request that kept it from waiting, or cut the wait
+	// short, if one did.
+	writeNow *writeNow
+}
+
+// mustWait reports whether a rotation of row waits before it writes to Key
+// Vault. It writes at once if the wait is off, if its Key Vault secret has no
+// version, so nothing can be reading it, or if the application is failing, or
+// would be by the end of the wait: its current client secret is gone
+// (broken), has expired, or expires too soon.
+func (r *Rotator) mustWait(row dbq.LockBindingForRotationRow, exists bool) bool {
+	switch {
+	case r.propagationWait <= 0, !exists, row.BrokenAt != nil:
+		return false
+	case row.CurrentEndAt != nil && row.CurrentEndAt.Before(r.Now().Add(r.propagationWait+deadlineMargin)):
+		return false
+	}
+	return true
+}
+
+// trackCreated records the client secret a rotation that holds lease has just
+// created, as trackPending does, and, in the same transaction, until when it
+// waits: not at all without wait, or if someone asked for it to be written
+// without waiting. If the rotation no longer holds the lease, it records
+// nothing and fails with errLeaseLost.
+func (r *Rotator) trackCreated(ctx context.Context, row dbq.LockBindingForRotationRow, lease uuid.UUID, attempt orphans.Attempt, secret azure.ClientSecret, wait bool) (dbq.StartPropagationWaitRow, error) {
+	secs := 0.0
+	if wait {
+		secs = r.propagationWait.Seconds()
+	}
+	var started dbq.StartPropagationWaitRow
+	err := inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
+		var err error
+		started, err = q.StartPropagationWait(ctx, dbq.StartPropagationWaitParams{ID: row.ID, Lease: &lease, WaitSecs: secs})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errLeaseLost
+		}
+		if err != nil {
+			return fmt.Errorf("record the rotation's client secret: %w", err)
+		}
+		return track(ctx, q, row, attempt, secret)
+	})
+	return started, err
+}
+
+// propagate waits until the client secret keyID, which the rotation that holds
+// lease created, may be written. It returns the binding as it is after that,
+// and what the wait was. It fails with the error from r.Wait if ctx ended,
+// with errLeaseLost if the rotation no longer holds the lease, and with a
+// *changedError if the binding changed so that the value must not be written.
+func (r *Rotator) propagate(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease, keyID uuid.UUID) (dbq.LockBindingForRotationRow, waited, error) {
+	out := waited{waited: true}
+	log.InfoContext(ctx, "waiting for Entra to accept a new client secret everywhere before writing it to Key Vault",
+		"key_id", keyID, "wait", r.propagationWait.String())
+	if _, err := r.Wait(ctx, r.propagationWait, func(ctx context.Context) bool {
+		p, err := r.q.PollPropagationWait(ctx, dbq.PollPropagationWaitParams{ID: row.ID, Lease: &lease})
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return true
+		case err != nil:
+			// It waits on: the check after the wait decides.
+			if ctx.Err() == nil {
+				log.WarnContext(ctx, "couldn't look for a request to write without waiting", "error", err)
+			}
+			return false
+		}
+		if p.RotationWriteNowAt != nil {
+			out.writeNow = &writeNow{at: *p.RotationWriteNowAt, by: p.RotationWriteNowBy}
+			return true
+		}
+		return p.PausedAt != nil || p.VaultUri != row.VaultUri || p.KeyVaultSecretName != row.KeyVaultSecretName ||
+			!sameID(p.RegisteredVaultID, row.RegisteredVaultID) || !sameID(p.VaultEntraTenantID, row.VaultEntraTenantID) ||
+			!sameID(p.VaultKeyVaultConnectionID, row.VaultKeyVaultConnectionID)
+	}); err != nil {
+		return row, out, err
+	}
+	cur, err := r.recheck(ctx, row, lease, keyID)
+	return cur, out, err
+}
+
+// changedError means a binding changed during the propagation wait, so that
+// its rotation must not write the value.
+type changedError struct {
+	// why is what changed, for the log.
+	why string
+}
+
+func (e *changedError) Error() string {
+	return "the Rotation binding changed during the wait: " + e.why
+}
+
+// recheck reads the binding again after the wait, under its row lock, and
+// ends the wait, after which there's nothing to hurry. Minutes have passed, so
+// it checks that the rotation still holds its lease, that the client secret is
+// still pending, and that the binding is still the one the value is for.
+func (r *Rotator) recheck(ctx context.Context, row dbq.LockBindingForRotationRow, lease, keyID uuid.UUID) (dbq.LockBindingForRotationRow, error) {
+	var cur dbq.LockBindingForRotationRow
+	err := inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
+		var err error
+		cur, err = q.LockBindingForRotation(ctx, dbq.LockBindingForRotationParams{ID: row.ID, LeaseSecs: LeaseSecs(r.propagationWait)})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errLeaseLost
+		}
+		if err != nil {
+			return fmt.Errorf("lock the Rotation binding: %w", err)
+		}
+		// An expired lease is as good as lost: another rotation may take it at
+		// any moment.
+		if cur.RotationLease == nil || *cur.RotationLease != lease || !cur.LeaseActive {
+			return errLeaseLost
+		}
+		if err := sameTarget(row, cur); err != nil {
+			return err
+		}
+		pending, err := q.IsPendingClientSecret(ctx, dbq.IsPendingClientSecretParams{BindingID: row.ID, KeyID: keyID})
+		if err != nil {
+			return fmt.Errorf("look for the pending client secret: %w", err)
+		}
+		if !pending {
+			return &changedError{why: "its new client secret is no longer tracked"}
+		}
+		if err := q.EndPropagationWait(ctx, dbq.EndPropagationWaitParams{ID: row.ID, Lease: &lease}); err != nil {
+			return fmt.Errorf("end the wait: %w", err)
+		}
+		return nil
+	})
+	return cur, err
+}
+
+// sameTarget reports, as a *changedError, why a value created for the binding
+// as row says it was must not be written for it as cur says it is. Losing
+// write access in Entra isn't one: the client secret is there, and couldn't be
+// removed. Nor is the connection of the Registered vault it's on changing:
+// the write goes to the same vault, with the connection it has now.
+func sameTarget(row, cur dbq.LockBindingForRotationRow) error {
+	why := ""
+	switch {
+	case pausedAt(cur) != nil:
+		why = "its app registration was deleted in Entra"
+	case cur.TeamID == nil || row.TeamID == nil || *cur.TeamID != *row.TeamID:
+		why = "the Team's claim of its app registration ended"
+	case cur.IsEntraConnection || cur.IsMailConnection || cur.IsKeyVaultConnection:
+		why = "its app registration became a connection's"
+	case cur.VaultUri != row.VaultUri || cur.KeyVaultSecretName != row.KeyVaultSecretName || !sameID(cur.RegisteredVaultID, row.RegisteredVaultID) ||
+		!sameID(cur.VaultEntraTenantID, row.VaultEntraTenantID) || !sameID(cur.VaultKeyVaultConnectionID, row.VaultKeyVaultConnectionID):
+		why = "it moved to another vault or Key Vault secret"
+	}
+	if why == "" {
+		return nil
+	}
+	return &changedError{why: why}
+}
+
+// reconnect opens the connections a rotation writes with again, as they're
+// stored after the wait: their client secrets may have changed meanwhile. It
+// fails with what went wrong, for people, and why.
+func (r *Rotator) reconnect(ctx context.Context, row dbq.LockBindingForRotationRow) (azure.TenantGraph, vaultcreds.Resolved, string, error) {
+	creds, err := entra.OpenCredentials(r.keys, row.EntraTenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
+	if err != nil {
+		return nil, vaultcreds.Resolved{}, r.describeMasterKey(), err
+	}
+	conn, err := r.vaultConnection(ctx, row)
+	if err != nil {
+		return nil, conn, r.describeConnection(err, conn), err
+	}
+	return r.graph.Tenant(creds), conn, "", nil
+}
+
+// abandon ends a rotation that wrote nothing and neither succeeded nor failed,
+// so it counts as neither and tells nobody: it removes the client secret it
+// created, whose value went nowhere, and ends its lease. A client secret it
+// can't remove stays pending, and the next successful rotation tracks it as
+// superseded.
+func (r *Rotator) abandon(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, row dbq.LockBindingForRotationRow, lease, keyID uuid.UUID, why string, keepWriteNow bool) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), interruptTimeout)
+	defer cancel()
+	// Leave time to end the lease, whatever Entra says.
+	removing, done := context.WithTimeout(ctx, interruptTimeout-3*time.Second)
+	removed := r.removeIn(removing, log, tg, row, keyID)
+	done()
+	if _, err := r.q.AbandonRotation(ctx, dbq.AbandonRotationParams{ID: row.ID, Lease: &lease, KeepWriteNow: keepWriteNow}); err != nil {
+		log.WarnContext(ctx, "couldn't end an abandoned rotation's lease; it expires by itself", "error", err)
+	}
+	log.InfoContext(ctx, "abandoned a rotation before it wrote to Key Vault", "why", why, "key_id", keyID, "removed", removed)
+}
+
+// interrupt abandons a rotation that was stopped, as the worker shuts down or
+// it ran out of time, so that its job runs again. A request to write without
+// waiting stays, for that.
+func (r *Rotator) interrupt(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, row dbq.LockBindingForRotationRow, lease, keyID uuid.UUID) (Outcome, error) {
+	r.abandon(ctx, log, tg, row, lease, keyID, "it was interrupted", true)
+	return OutcomeInterrupted, ErrInterrupted
+}
