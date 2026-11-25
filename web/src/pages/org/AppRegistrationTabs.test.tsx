@@ -340,6 +340,11 @@ describe("the app registration page's tabs", () => {
     expect(header().getByRole("button", { name: "Create a Rotation binding" })).toBeVisible();
   });
 
+  it("counts them when there are none, too", async () => {
+    await show([]);
+    expect(tab("Rotation bindings, 0")).toHaveTextContent(/^Rotation bindings 0$/);
+  });
+
   it.each([
     ["client-secrets", "Client secrets, 1"],
     ["certificates", "Certificates, 0"],
@@ -351,6 +356,22 @@ describe("the app registration page's tabs", () => {
 
   it("opens the first from a link to one it doesn't have", async () => {
     await show(mixed, {}, { search: "?tab=notes" });
+    expect(tab(/^Rotation bindings/)).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("stays on the tab it opened when a link's Activity can be seen only later", async () => {
+    const hidden = { canSeeActivity: false };
+    await show([rotating], hidden, { search: "?tab=activity" });
+    expect(tab(/^Rotation bindings/)).toHaveAttribute("aria-selected", "true");
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+    now([rotating]);
+    await poll();
+    expect(await screen.findByRole("tab", { name: "Activity" })).toHaveAttribute(
+      "aria-selected",
+      "false",
+    );
     expect(tab(/^Rotation bindings/)).toHaveAttribute("aria-selected", "true");
   });
 
@@ -466,6 +487,26 @@ describe("what needs attention", () => {
     expect(screen.queryByText(/need attention now/)).toBeNull();
   });
 
+  it("shows a binding that's created while the table is filtered", async () => {
+    await show([healthy, failing], {}, { role: "admin" });
+    await userEvent.click(screen.getByRole("button", { name: "Show only those" }));
+    expect(names()).toEqual(["payroll-ledger"]);
+    const made = binding(7, "payroll-new", { rotationQueued: true });
+    server.use(handlers.createRotationBinding(made));
+    await userEvent.click(screen.getByRole("button", { name: "Create a Rotation binding" }));
+    const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
+    await userEvent.type(
+      within(form).getByLabelText("Vault URI"),
+      "https://contoso-payments.vault.azure.net/",
+    );
+    now([healthy, failing, made]);
+    await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
+    await waitFor(() => {
+      expect(names()).toEqual(["payroll-api", "payroll-ledger", "payroll-new"]);
+    });
+    expect(screen.getByRole("button", { name: "Show only those" })).toBeVisible();
+  });
+
   it("shows one that comes to need attention while the table is filtered", async () => {
     await show([healthy, rotating, failing]);
     await userEvent.click(screen.getByRole("button", { name: "Show only those" }));
@@ -560,6 +601,18 @@ describe("a binding's row", () => {
     expect(within(row("payroll-api")).getByRole("link")).toHaveAttribute("title", "payroll-api");
   });
 
+  it("says dates, and no time of day but of a write that's soon", async () => {
+    await show(mixed);
+    const state = (name: string) => row(name).cells[1]?.textContent ?? "";
+    const date = /(Next|in a row since) (\w+ \d{1,2}, \d{4}|\d{1,2} \w+ \d{4})$/;
+    for (const name of ["payroll-api", "payroll-ledger", "payroll-sso"]) {
+      expect(state(name)).toMatch(date);
+    }
+    expect(state("payroll-reporting")).toMatch(
+      /Writes to Key Vault at about \d{1,2}:\d\d( [AP]M)?$/,
+    );
+  });
+
   it("opens the binding's page, or its dialogs, from its menu with the keyboard", async () => {
     await show(mixed);
     const more = within(row("payroll-webhook")).getByRole("button", {
@@ -596,6 +649,79 @@ describe("a binding's row", () => {
     }
   });
 
+  it.each([
+    [
+      "its open menu",
+      async () => {
+        await userEvent.click(
+          within(row("payroll-api")).getByRole("button", { name: /^More actions/ }),
+        );
+        await userEvent.keyboard("{ArrowDown}");
+      },
+    ],
+    [
+      "a dialog of its",
+      async () => {
+        await userEvent.click(
+          within(row("payroll-api")).getByRole("button", { name: /^More actions/ }),
+        );
+        await userEvent.click(screen.getByRole("menuitem", { name: "Force rotation…" }));
+        await screen.findByRole("dialog");
+      },
+    ],
+    [
+      "its link",
+      () => {
+        within(row("payroll-api")).getByRole("link").focus();
+        return Promise.resolve();
+      },
+    ],
+  ])("sends focus to the tab's panel when it's removed with focus in %s", async (_, focusIn) => {
+    await show([healthy, rotating]);
+    await focusIn();
+    now([rotating]);
+    await poll();
+    await waitFor(() => {
+      expect(screen.queryByRole("link", { name: "payroll-api" })).toBeNull();
+    });
+    await waitFor(() => {
+      expect(panel()).toHaveFocus();
+    });
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("takes no focus when it's removed without it", async () => {
+    await show([healthy, rotating]);
+    const more = within(row("payroll-reporting")).getByRole("button", { name: /^More actions/ });
+    more.focus();
+    now([rotating]);
+    await poll();
+    await waitFor(() => {
+      expect(names()).toEqual(["payroll-reporting"]);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(more).toHaveFocus();
+    act(() => {
+      more.blur();
+    });
+    now([]);
+    await poll();
+    await screen.findByText("No Rotation bindings yet");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(document.body).toHaveFocus();
+  });
+
+  it("says all of its vault's name in its title, as it may be cut short", async () => {
+    await show([onFailingVault, healthy]);
+    expect(within(row("payroll-sso")).getByText("Storefront sign-in")).toHaveAttribute(
+      "title",
+      "Storefront sign-in",
+    );
+    expect(
+      within(row("payroll-api")).getByText("contoso-payments.vault.azure.net"),
+    ).toHaveAttribute("title", "contoso-payments.vault.azure.net");
+  });
+
   it("offers Repair only while it's Broken", async () => {
     await show(mixed);
     await userEvent.click(
@@ -606,6 +732,88 @@ describe("a binding's row", () => {
       "Force rotation…",
       "Edit…",
     ]);
+  });
+});
+
+describe("a binding whose last rotation failed, though it isn't failing", () => {
+  const error = "Key Vault returned 403 Forbidden. Grant Key Vault Secrets Officer.";
+  const retrying = (n: number, over: Partial<RotationBinding> = {}) =>
+    binding(1, "payroll-api", { consecutiveFailures: n, lastError: error, ...over });
+
+  it.each([
+    ["once", 1, {}, `Last rotation failed: ${error}`],
+    ["twice", 2, {}, `Last rotation failed, 2 in a row: ${error}`],
+    ["with another queued", 4, { rotationQueued: true }, "Last rotation failed, 4 in a row"],
+    [
+      "when it's due again",
+      1,
+      { currentClientSecret: { ...healthy.currentClientSecret, endAt: inDays(5) } },
+      "Last rotation failed",
+    ],
+  ] as [string, number, Partial<RotationBinding>, string][])(
+    "says so on its row, %s, in place of when it's next tried",
+    async (_, n, over, text) => {
+      await show([retrying(n, over), failing]);
+      const line = within(row("payroll-api")).getByText(/^Last rotation failed/);
+      expect(line).toHaveTextContent(text);
+      expect(line).toHaveAttribute("title", error);
+      expect(line).toHaveClass("text-warning-soft-fg");
+      expect(row("payroll-api")).not.toHaveTextContent(/Due now|Next /);
+    },
+  );
+
+  it.each([
+    ["rotating", { rotation }, "Writes to Key Vault at about"],
+    ["Broken", { state: "broken" as const }, "Current client secret gone from Entra"],
+    ["paused", { state: "paused" as const }, "App registration deleted in Entra"],
+  ])("says so as well as what else there is to say, while it's %s", async (_, over, text) => {
+    await show([retrying(3, over)]);
+    expect(row("payroll-api")).toHaveTextContent(text);
+    expect(row("payroll-api")).toHaveTextContent("Last rotation failed, 3 in a row");
+  });
+
+  it("isn't what needs attention", async () => {
+    await show([retrying(4, { rotationQueued: true }), failing, onFailingVault]);
+    expect(header().getByText("1 needs attention")).toBeInTheDocument();
+    expect(attention()).toHaveTextContent("1 Rotation binding needs attention.");
+    expect(status()).toHaveTextContent(/^3 Rotation bindings · 1 needs attention$/);
+    await userEvent.click(screen.getByRole("button", { name: "Show only those" }));
+    expect(names()).toEqual(["payroll-ledger"]);
+  });
+
+  it("isn't mentioned while nothing has failed, or it's failing, which its row says", async () => {
+    await show([healthy, failing]);
+    expect(screen.queryByText(/Last rotation failed/)).toBeNull();
+    expect(row("payroll-ledger")).toHaveTextContent(/Failing5 in a row/);
+  });
+});
+
+describe("a binding that no rotation has written to its vault yet", () => {
+  const warning = "Lookout hasn't written to this Key Vault secret yet.";
+
+  it.each([
+    ["with its next rotation", {}, /Next .* · Not yet verified/],
+    ["with a rotation queued", { rotationQueued: true }, /Rotation queuedNot yet verified/],
+    ["while it rotates", { rotation }, /Writes to Key Vault at about .*Not yet verified/],
+    ["while it's failing", failingState, /5 in a row.*Not yet verified/],
+    [
+      "once its rotation failed",
+      { consecutiveFailures: 1, lastError: "Forbidden." },
+      /Last rotation failed: Forbidden\.Not yet verified/,
+    ],
+  ])("says so on its row, %s", async (_, over, text) => {
+    await show([binding(1, "payroll-api", { warning, ...over })]);
+    expect(row("payroll-api")).toHaveTextContent(text);
+    expect(within(row("payroll-api")).getByText("Not yet verified")).toHaveAttribute(
+      "title",
+      warning,
+    );
+  });
+
+  it("isn't what needs attention", async () => {
+    await show([binding(1, "payroll-api", { warning })]);
+    expect(status()).toHaveTextContent(/^1 Rotation binding$/);
+    expect(screen.queryByText(/attention/)).toBeNull();
   });
 });
 
@@ -640,6 +848,59 @@ describe("a link to a binding, ?binding=…", () => {
     await show(mixed, {}, { search: `?tab=details&binding=${healthy.id}` });
     expect(tab(/^Rotation bindings/)).toHaveAttribute("aria-selected", "true");
     expect(marked()).toEqual([row("payroll-api")]);
+  });
+
+  it("scrolls once for each link, however its table's width changes after", async () => {
+    let report: (width: number) => void = () => undefined;
+    class Observer {
+      observed: Element[] = [];
+      constructor(callback: ResizeObserverCallback) {
+        const before = report;
+        report = (width) => {
+          before(width);
+          callback(
+            this.observed.map(
+              (target) => ({ target, contentRect: { width } }) as ResizeObserverEntry,
+            ),
+            this,
+          );
+        };
+      }
+      observe(el: Element) {
+        this.observed.push(el);
+      }
+      unobserve() {
+        this.observed = [];
+      }
+      disconnect() {
+        this.observed = [];
+      }
+    }
+    vi.stubGlobal("ResizeObserver", Observer);
+    try {
+      await show(mixed, {}, { search: `?binding=${broken.id}` });
+      // Not before the rows are as tall as they'll be.
+      expect(scrolled).toEqual([]);
+      act(() => {
+        report(358);
+      });
+      expect(scrolled).toEqual([row("payroll-webhook")]);
+      expect(within(panel()).queryByRole("columnheader", { name: "State" })).toBeNull();
+      // Another tab hides it, and has no width to give.
+      act(() => {
+        report(0);
+      });
+      expect(within(panel()).queryByRole("columnheader", { name: "State" })).toBeNull();
+      for (const width of [968, 600, 712]) {
+        act(() => {
+          report(width);
+        });
+      }
+      expect(within(panel()).getByRole("columnheader", { name: "State" })).toBeInTheDocument();
+      expect(scrolled).toHaveLength(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("is never filtered out", async () => {

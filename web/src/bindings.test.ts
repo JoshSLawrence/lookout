@@ -5,6 +5,7 @@ import {
   defaultKeyVaultSecretName,
   expiredUnmanagedCount,
   keyVaultSecretNameProblem,
+  lastRotationFailed,
   needAttention,
   parseRecipients,
   recipientsProblem,
@@ -38,6 +39,14 @@ describe("needs attention", () => {
     const states = ["active", "broken", "failing", "paused", "active"] as const;
     expect(attentionCount(states.map((state) => ({ state })))).toBe(3);
     expect(attentionCount([])).toBe(0);
+  });
+
+  it("isn't a last rotation that failed, before it's failing", () => {
+    const b = { state: "active" as const, consecutiveFailures: 4 };
+    expect(lastRotationFailed(b)).toBe(true);
+    expect(attentionCount([b])).toBe(0);
+    expect(lastRotationFailed({ ...b, consecutiveFailures: 0, lastError: null })).toBe(false);
+    expect(lastRotationFailed({ ...b, state: "failing", consecutiveFailures: 5 })).toBe(false);
   });
 
   it("is said of one and of several", () => {

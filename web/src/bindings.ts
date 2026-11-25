@@ -118,6 +118,17 @@ export function needsAttention(b: Pick<RotationBinding, "state">): boolean {
   return b.state === "broken" || b.state === "failing" || b.state === "paused";
 }
 
+/**
+ * Whether its last rotation failed, though not so often that it's failing:
+ * Lookout is trying again, so it doesn't need attention for that.
+ */
+export function lastRotationFailed(
+  b: Pick<RotationBinding, "state" | "consecutiveFailures"> &
+    Partial<Pick<RotationBinding, "lastError">>,
+): boolean {
+  return b.state !== "failing" && (b.consecutiveFailures > 0 || Boolean(b.lastError));
+}
+
 /** How many of them need attention: the number, wherever a page says it. */
 export function attentionCount(bindings: Pick<RotationBinding, "state">[]): number {
   return bindings.filter(needsAttention).length;

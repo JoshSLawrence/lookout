@@ -31,7 +31,11 @@ const themes = ["light", "dark"] as const;
 // time, so each run frees it from the last run's Organization first.
 const tenantId = "7d0c5a1e-3b9f-4c2d-8e6a-1f4b2c3d4e5f";
 // What every date shows as.
-const fixedDate = "Nov 17, 2026, 9:41 AM";
+const fixedDates: Record<string, string> = {
+  both: "Nov 17, 2026, 9:41 AM",
+  date: "Nov 17, 2026",
+  time: "9:41 AM",
+};
 // What the stack's public base URL shows as: the default one.
 const fixedOrigin = "http://localhost:8080";
 // Organizations created for these tests have slugs starting with this.
@@ -387,9 +391,11 @@ test.describe("the key pages", { tag: "@visual" }, () => {
         await ready();
         await page.waitForLoadState("networkidle");
         await page.evaluate(() => document.fonts.ready);
-        await page.evaluate((date) => {
-          for (const time of document.querySelectorAll("time")) time.textContent = date;
-        }, fixedDate);
+        await page.evaluate((dates) => {
+          for (const time of document.querySelectorAll("time")) {
+            time.textContent = dates[time.dataset.shows ?? "both"] ?? null;
+          }
+        }, fixedDates);
         // The stack's public base URL, which links such as an Entra
         // tenant's admin-consent link name, differs with each checkout's
         // port, so it shows as the default one.

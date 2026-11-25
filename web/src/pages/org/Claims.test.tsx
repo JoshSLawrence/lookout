@@ -244,7 +244,7 @@ describe("claiming an app registration", () => {
     const section = await screen.findByRole("region", { name: "Pending claim requests" });
     expect(section).toHaveTextContent("Payments runs the nightly export.");
     // Before the page's tabs, so it's first whichever is open, on a phone too.
-    const bindings = screen.getByRole("tab", { name: "Rotation bindings" });
+    const bindings = screen.getByRole("tab", { name: "Rotation bindings, 0" });
     expect(section.compareDocumentPosition(bindings)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     expect(section.closest("aside, [role=tabpanel]")).toBeNull();
     expect(

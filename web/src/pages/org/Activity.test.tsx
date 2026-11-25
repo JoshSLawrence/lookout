@@ -428,7 +428,7 @@ describe("an app registration's Activity", () => {
     renderApp(`/o/fabrikam/app-registrations/${app.id}?tab=activity`);
     expect(await screen.findByRole("heading", { name: "Payroll API" })).toBeInTheDocument();
     expect(screen.queryByRole("tab", { name: "Activity" })).not.toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: "Rotation bindings" })).toHaveAttribute(
+    expect(screen.getByRole("tab", { name: "Rotation bindings, 0" })).toHaveAttribute(
       "aria-selected",
       "true",
     );

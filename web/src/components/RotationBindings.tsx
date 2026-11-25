@@ -1,7 +1,7 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, Ellipsis, KeyRound, Pencil, RotateCw, Wrench } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import type {
   AppRegistration,
@@ -60,7 +60,10 @@ import {
 } from "./ui";
 
 /** Below this width, the table puts each binding's state and expiry under its name. */
-const COMPACT_WIDTH = 640;
+const COMPACT_WIDTH = 680;
+
+/** Below this width, the State column gets more of it, and the name less. */
+const NARROW_WIDTH = 860;
 
 /** A Callout of one line above the table, with less padding than a paragraph's. */
 const lineStyles = "mb-2 py-[7px]!";
@@ -154,6 +157,14 @@ export function RotationBindings({
   const width = useWidth(root);
   // Unmeasured, such as before the first layout, assume room for all.
   const compact = width !== 0 && width < COMPACT_WIDTH;
+  const narrow = width !== 0 && width < NARROW_WIDTH;
+  // What had focus may have gone with a binding that's gone.
+  const refocus = () => {
+    setTimeout(() => {
+      const panel = root.current?.closest<HTMLElement>("[role=tabpanel]");
+      if (document.activeElement === document.body) panel?.focus({ preventScroll: true });
+    });
+  };
   const columns: Column[] = [
     "Key Vault secret",
     ...(compact ? [] : ["State", "Expires"]),
@@ -179,6 +190,8 @@ export function RotationBindings({
             }}
             onDone={(text) => {
               onMessage({ text });
+              // The new one needs no attention yet, so it would be hidden.
+              filter(false);
             }}
           />
         </PageAction>
@@ -197,7 +210,8 @@ export function RotationBindings({
         </EmptyState>
       ) : (
         <>
-          {blocked && (
+          {/* The page says that it was deleted in Entra. */}
+          {blocked && !app.deletedInEntraAt && (
             <Callout className="mb-2">
               <p>{blocked}</p>
             </Callout>
@@ -229,7 +243,9 @@ export function RotationBindings({
                 orgSlug={orgSlug}
                 app={app}
                 binding={b}
-                compact={compact}
+                layout={compact ? "compact" : narrow ? "narrow" : "wide"}
+                // Where it isn't measured, as without a layout, it won't change.
+                settled={width !== 0 || typeof ResizeObserver === "undefined"}
                 marked={marked?.id === b.id ? marked.links : 0}
                 canManage={canManage}
                 isAdmin={isAdmin}
@@ -239,6 +255,7 @@ export function RotationBindings({
                 defaults={defaults}
                 policy={policy}
                 onMessage={onMessage}
+                onFocusGone={refocus}
               />
             ))}
           </Table>
@@ -381,7 +398,8 @@ function BindingRow({
   orgSlug,
   app,
   binding: b,
-  compact,
+  layout,
+  settled,
   marked,
   canManage,
   isAdmin,
@@ -391,11 +409,14 @@ function BindingRow({
   defaults,
   policy,
   onMessage,
+  onFocusGone,
 }: {
   orgSlug: string;
   app: AppRegistration;
   binding: RotationBinding;
-  compact: boolean;
+  layout: "compact" | "narrow" | "wide";
+  /** Whether layout is what there's room for, so the rows have their heights. */
+  settled: boolean;
   /** How many links have named it: 0 if none has. */
   marked: number;
   canManage: boolean;
@@ -408,15 +429,31 @@ function BindingRow({
   defaults: UseQueryResult<OrganizationDefaults>;
   policy: TenantPolicy;
   onMessage: (message: BindingMessage | null) => void;
+  /** When it goes, and what it had open, or focus, goes with it. */
+  onFocusGone: () => void;
 }) {
+  const compact = layout === "compact";
   const row = useRef<HTMLTableRowElement>(null);
+  // Once for each link, however often its layout changes after.
+  const scrolledFor = useRef(0);
   useEffect(() => {
-    // Again once it's as tall as it will be.
-    if (marked > 0) row.current?.scrollIntoView({ block: "center" });
-  }, [marked, compact]);
+    if (!settled || marked === scrolledFor.current) return;
+    scrolledFor.current = marked;
+    row.current?.scrollIntoView({ block: "center" });
+  }, [marked, settled]);
   // Where focus goes when what had it has gone.
   const menu = useRef<HTMLButtonElement>(null);
   const [dialog, setDialog] = useState<RowDialog | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const focusGone = useEffectEvent(() => {
+    if (menuOpen || dialog !== null || row.current?.contains(document.activeElement)) onFocusGone();
+  });
+  useLayoutEffect(
+    () => () => {
+      focusGone();
+    },
+    [],
+  );
 
   const name = b.keyVaultSecretName;
   const action = {
@@ -465,7 +502,13 @@ function BindingRow({
       )}
     >
       {/* A width of its own, so a long name is cut rather than widening it. */}
-      <Cell className={cx("align-top", !compact && "w-[42%] max-w-0")}>
+      <Cell
+        className={cx(
+          "align-top",
+          layout === "wide" && "w-[42%] max-w-0",
+          layout === "narrow" && "w-[28%] max-w-0",
+        )}
+      >
         <Link
           to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
           params={{ orgSlug, appRegistrationId: app.id, bindingId: b.id }}
@@ -495,7 +538,8 @@ function BindingRow({
       </Cell>
       {!compact && (
         <>
-          <Cell className="align-top">
+          {/* Its line fits, whatever that leaves the name. */}
+          <Cell className="min-w-62 align-top">
             {pills}
             <BindingStateLine binding={b} />
           </Cell>
@@ -511,6 +555,7 @@ function BindingRow({
             <DropdownMenu
               align="end"
               label={`More actions for ${name}`}
+              onOpenChange={setMenuOpen}
               trigger={
                 <Button
                   ref={menu}
@@ -623,10 +668,12 @@ function BindingVaultName({
   usesRegisteredVaults: boolean;
   className: string;
 }) {
+  const vault =
+    b.registeredVault?.name ??
+    (usesRegisteredVaults ? "Unregistered vault" : vaultHost(b.vaultUri));
   return (
-    <span className={cx("mt-1 block text-xs text-fg-3", className)}>
-      {b.registeredVault?.name ??
-        (usesRegisteredVaults ? "Unregistered vault" : vaultHost(b.vaultUri))}
+    <span title={vault} className={cx("mt-1 block text-xs text-fg-3", className)}>
+      {vault}
     </span>
   );
 }

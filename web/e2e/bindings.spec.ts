@@ -3,7 +3,14 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { axeViolations, themes } from "./axe";
-import { allowUnregisteredVaults, createOrganization, orgTab, signIn, unique } from "./helpers";
+import {
+  allowUnregisteredVaults,
+  createOrganization,
+  expectRailBesideThenAfter,
+  orgTab,
+  signIn,
+  unique,
+} from "./helpers";
 
 // The fake Graph's Contoso connection, which works with any tenant ID as a
 // copy of the fake Contoso tenant (Tenant-wide), so each run registers an
@@ -453,6 +460,7 @@ test("a binding's page fits a phone and has no accessibility violations, whateve
     await page.setViewportSize({ width: 390, height: 844 });
     const narrow = await boxes();
     expect(narrow.rail.y).toBeGreaterThan(narrow.rotation.y);
+    await expectRailBesideThenAfter(page, `About ${kvName}`);
   });
 });
 
@@ -665,6 +673,14 @@ function bindingsInEachState(bound: Bound): Record<string, object[]> {
           : {}),
         ...(n === 4 ? { effective: null } : {}),
         ...(n === 5 ? { rotationQueued: true } : {}),
+        ...(n === 6
+          ? {
+              consecutiveFailures: 3,
+              lastError: "Key Vault returned 403 Forbidden. Grant Key Vault Secrets Officer.",
+              rotationQueued: true,
+            }
+          : {}),
+        ...(n === 7 ? { warning: "Lookout hasn't written to this Key Vault secret yet." } : {}),
       }),
     ),
   };
@@ -842,7 +858,7 @@ test("the app registration page's tabs fit a phone and have no accessibility vio
       d.appRegistration.isEntraConnection = true;
       d.appRegistration.teamId = null;
     };
-    await check("", page.getByText(/rotates this connection’s client secret itself and/));
+    await check("", page.getByText(/rotates its client secret itself and keeps it encrypted/));
     await expect(page.getByRole("tab").first()).toHaveText("Client secret rotation");
   });
   for (const [tab, ready] of [
@@ -929,6 +945,26 @@ test("a person lands on the Rotation bindings: they're in the first screen, a ro
     await expect(page.getByRole("region", { name: /^Rotation bindings of/ })).toHaveCount(0);
   });
 
+  await test.step("at 1024x800 too, with two lines of State at most", async () => {
+    await page.setViewportSize({ width: 1024, height: 800 });
+    for (const state of ["mixed", "many, with long names"]) {
+      shown = bindings[state] ?? [];
+      await page.goto(path);
+      await expect(
+        page.getByRole("tab", { name: `Rotation bindings, ${String(shown.length)}` }),
+      ).toBeVisible();
+      await expect(page.getByText("Vault failing", { exact: true }).first()).toBeVisible();
+      // Not the phone's layout.
+      await expect(page.getByRole("columnheader", { name: "State" })).toBeVisible();
+      const rows = await rowBoxes(page);
+      // As at 1280, but for three Pills, which take two lines.
+      for (const r of rows) expect(r.height).toBeLessThanOrEqual(92);
+      const tall = rows.filter((r) => r.height > 68).length;
+      expect(tall).toBe(state === "mixed" ? 0 : 1);
+      await expect(page.getByRole("region", { name: /^Rotation bindings of/ })).toHaveCount(0);
+    }
+  });
+
   await test.step("at 390x844, with six, in every state", async () => {
     shown = bindings.mixed ?? [];
     await page.setViewportSize({ width: 390, height: 844 });
@@ -976,6 +1012,30 @@ test("?binding= marks a binding's row, which the filter keeps, and the keyboard 
             .evaluate((td) => getComputedStyle(td).boxShadow),
         ).toContain("inset");
       }
+    }
+  });
+
+  await test.step("it's scrolled to once: not on coming back to the tab, nor on resizing", async () => {
+    const scroll = () => page.evaluate(() => window.scrollY);
+    for (const [width, other] of [
+      [390, 360],
+      [1280, 900],
+    ] as const) {
+      await page.setViewportSize({ width, height: 600 });
+      await page.goto(`${path}?binding=${shown.at(-1)?.id ?? ""}`);
+      await expect(marked).toBeInViewport({ ratio: 0.9 });
+      await page.evaluate(() => {
+        window.scrollTo(0, 0);
+      });
+      await openTab(page, /^Details/);
+      await openTab(page, /^Rotation bindings/);
+      await expect(marked).toBeVisible();
+      await page.waitForTimeout(300);
+      expect(await scroll()).toBe(0);
+      await page.setViewportSize({ width: other, height: 600 });
+      await page.waitForTimeout(300);
+      expect(await scroll()).toBe(0);
+      await expect(marked).toHaveCount(1);
     }
   });
 

@@ -625,6 +625,24 @@ describe("a binding's page, when it needs attention", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("says in its header that its last rotation failed, before it's failing", async () => {
+    const main = await show({
+      ...queued,
+      consecutiveFailures: 2,
+      lastError: "Key Vault returned 403 Forbidden.",
+    });
+    expect(within(main).getByText("Active")).toBeInTheDocument();
+    expect(within(main).getByText("Last rotation failed", { selector: "span" })).toHaveClass(
+      "bg-warning-soft",
+    );
+    expect(main).toHaveTextContent("Last rotation failed: Key Vault returned 403 Forbidden.");
+    now(healthy);
+    await poll();
+    await waitFor(() => {
+      expect(within(main).queryByText(/Last rotation failed/)).toBeNull();
+    });
+  });
+
   const broken: RotationBinding = {
     ...healthy,
     state: "broken",

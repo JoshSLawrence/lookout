@@ -1060,9 +1060,9 @@ describe("a paused binding", () => {
     const row = await showRow([paused], deleted);
     expect(row).toHaveTextContent(/PausedApp registration deleted in Entra/);
     expect(within(row).queryByRole("button")).toBeNull();
-    // The page says so whichever tab is open, and why there's nothing to change.
+    // The page says so once, whichever tab is open.
     expect(screen.getByText(/A sync found this app registration deleted in Entra/)).toBeVisible();
-    expect(screen.getByText(/It was deleted in Entra, so Lookout can’t create/)).toBeVisible();
+    expect(screen.queryByText(/It was deleted in Entra, so Lookout can’t create/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Create a Rotation binding" })).toBeNull();
 
     await userEvent.click(within(row).getByRole("link", { name: kvName }));

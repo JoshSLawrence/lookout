@@ -138,6 +138,7 @@ export function DefinitionList({
 }
 
 const shortDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const dateOnlyFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const timeOfDay = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
 const fullDate = new Intl.DateTimeFormat(undefined, { dateStyle: "full", timeStyle: "long" });
 
@@ -164,19 +165,23 @@ function inZone(date: Date, timeZone: string): string {
  * timeZone, it's in that IANA time zone instead, and names it, such as
  * 23 Nov 2026, 08:00 GMT, so it reads beside a schedule set in that zone;
  * the hover still says it in the browser's. With timeOnly, it's the time of
- * day, such as 09:46, for a moment within minutes of one beside it. With ago,
+ * day, such as 09:46, for a moment within minutes of one beside it. With
+ * dateOnly, it's the date, such as 16 Nov 2026, where there's no room for the
+ * time, which the page behind it has. With ago,
  * it's how long ago it was, such as 2 h ago, for something that's soon out of
  * date.
  */
 export function Time({
   at,
   timeOnly = false,
+  dateOnly = false,
   ago = false,
   timeZone,
   className,
 }: {
   at: string;
   timeOnly?: boolean;
+  dateOnly?: boolean;
   ago?: boolean;
   /** An IANA time zone to show it in, such as a digest's. */
   timeZone?: string;
@@ -184,14 +189,21 @@ export function Time({
 }) {
   const date = new Date(at);
   return (
-    <time dateTime={at} title={fullDate.format(date)} className={className}>
+    <time
+      dateTime={at}
+      title={fullDate.format(date)}
+      data-shows={timeOnly ? "time" : dateOnly ? "date" : undefined}
+      className={className}
+    >
       {ago
         ? describeAgo(at)
         : timeOnly
           ? timeOfDay.format(date)
-          : timeZone === undefined
-            ? shortDate.format(date)
-            : inZone(date, timeZone)}
+          : dateOnly
+            ? dateOnlyFormat.format(date)
+            : timeZone === undefined
+              ? shortDate.format(date)
+              : inZone(date, timeZone)}
     </time>
   );
 }

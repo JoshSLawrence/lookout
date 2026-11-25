@@ -1,4 +1,5 @@
 import type { RotationBinding } from "../api/client";
+import { lastRotationFailed } from "../bindings";
 import { bindingStateLabel, bindingStateTone, nextRotation } from "../labels";
 import { rotationPhase } from "../rotation";
 import { Pill, Time } from "./ui";
@@ -13,7 +14,9 @@ type BindingState = Pick<
   | "rotation"
   | "effective"
   | "currentClientSecret"
->;
+> &
+  // Not where the API doesn't say, as of a Registered vault's bindings.
+  Partial<Pick<RotationBinding, "lastError" | "warning">>;
 
 /** A binding's state, and whether it's rotating, in Pills. */
 export function BindingStatePills({
@@ -36,23 +39,47 @@ export function BindingStatePills({
 }
 
 /**
- * The one line of detail under a binding's state in a table: what its
- * rotation is at, why it needs attention, or when it next rotates. Nothing if
- * its Pills say it all.
+ * The line of detail under a binding's state in a table: what its rotation is
+ * at, why it needs attention, that its last rotation failed, or when it next
+ * rotates, and whether a rotation has yet to prove that Lookout may write to its
+ * vault. Nothing if its Pills say it all. It's a second line when a rotation is
+ * in progress, or it needs attention, as well.
  */
 export function BindingStateLine({ binding: b }: { binding: BindingState }) {
-  // The Rotation queued Pill says it already.
-  if (b.state === "active" && b.rotationQueued && !b.rotation) return null;
-  const tone = !b.rotation && (b.state === "failing" || b.state === "broken");
+  const failed = lastRotationFailed(b);
+  const idle = b.state === "active" && !b.rotation;
+  // The Rotation queued Pill says it already, and a failure says more than
+  // when it's next tried.
+  const line = !(idle && (b.rotationQueued || failed));
+  const danger = !b.rotation && (b.state === "failing" || b.state === "broken");
+  const unverified = b.warning && (
+    <span title={b.warning} className="text-warning-soft-fg">
+      Not yet verified
+    </span>
+  );
+  if (!line && !failed && !unverified) return null;
   return (
-    <span className={`mt-1 block text-xs ${tone ? "text-danger" : "text-fg-3"}`}>
-      {b.rotation && (
-        <span
-          aria-hidden
-          className="mr-1.5 inline-block size-1.5 animate-pulse rounded-full bg-info-soft-fg align-middle motion-reduce:animate-none"
-        />
+    <span className="mt-1 block text-xs">
+      {line && (
+        <span className={`block ${danger ? "text-danger" : "text-fg-3"}`}>
+          {b.rotation && (
+            <span
+              aria-hidden
+              className="mr-1.5 inline-block size-1.5 animate-pulse rounded-full bg-info-soft-fg align-middle motion-reduce:animate-none"
+            />
+          )}
+          <Line binding={b} />
+          {idle && unverified && <> · {unverified}</>}
+        </span>
       )}
-      <Line binding={b} />
+      {failed && (
+        <span title={b.lastError ?? undefined} className="line-clamp-1 text-warning-soft-fg">
+          Last rotation failed
+          {b.consecutiveFailures > 1 && `, ${String(b.consecutiveFailures)} in a row`}
+          {b.lastError && `: ${b.lastError}`}
+        </span>
+      )}
+      {unverified && !(line && idle) && <span className="block">{unverified}</span>}
     </span>
   );
 }
@@ -80,7 +107,7 @@ function Line({ binding: b }: { binding: BindingState }) {
           {b.failingSince && (
             <>
               {" "}
-              since <Time at={b.failingSince} />
+              since <Time at={b.failingSince} dateOnly />
             </>
           )}
         </>
@@ -94,7 +121,7 @@ function Line({ binding: b }: { binding: BindingState }) {
   const { at, label } = nextRotation(b);
   return at ? (
     <>
-      Next <Time at={at} />
+      Next <Time at={at} dateOnly />
     </>
   ) : (
     label
