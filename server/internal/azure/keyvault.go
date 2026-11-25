@@ -609,10 +609,17 @@ func (r kvResponse) err(tenantID string) error {
 		return &KeyVaultError{Problem: KeyVaultFirewall, Err: detail}
 	case r.status == http.StatusForbidden:
 		return &KeyVaultError{Problem: KeyVaultForbidden, Err: detail}
-	case r.status == http.StatusConflict && strings.EqualFold(r.code, "ObjectIsDeletedButRecoverable"):
+	case r.status == http.StatusConflict && (isDeletedCode(r.inner) || isDeletedCode(r.code)):
 		return &KeyVaultError{Problem: KeyVaultDeletedSecret, Err: detail}
 	}
 	return &KeyVaultError{Problem: KeyVaultFailed, Err: detail}
+}
+
+// isDeletedCode reports whether a 409's error code means a secret of that
+// name was deleted and not purged. Key Vault gives it as the inner code, with
+// Conflict as the outer one.
+func isDeletedCode(code string) bool {
+	return strings.EqualFold(code, "ObjectIsDeletedButRecoverable")
 }
 
 // isFirewallCode reports whether a 403's inner error code means the

@@ -146,6 +146,16 @@ func kvError(status int, code, inner string) func(http.ResponseWriter, *http.Req
 	}
 }
 
+// kvDeletedSecret answers as Key Vault does a write to a secret that was
+// deleted and not purged: the reason is the inner code.
+func kvDeletedSecret(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusConflict)
+	_, _ = w.Write([]byte(`{"error":{"code":"Conflict","message":"Secret contoso-secret is currently in a deleted but recoverable state, ` +
+		`and its name cannot be reused; in this state, the secret can only be recovered or purged.",` +
+		`"innererror":{"code":"ObjectIsDeletedButRecoverable"}}}`))
+}
+
 // TestKeyVaultCheckClassifiesFailures covers each way the pre-check's
 // data-plane call fails over HTTP, and its advice.
 func TestKeyVaultCheckClassifiesFailures(t *testing.T) {
@@ -156,6 +166,8 @@ func TestKeyVaultCheckClassifiesFailures(t *testing.T) {
 	}{
 		"exists":            {func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(`{"value":[]}`)) }, "", ""},
 		"not found yet":     {kvError(404, "SecretNotFound", ""), "", ""},
+		"deleted":           {kvDeletedSecret, KeyVaultDeletedSecret, "recover it or purge it in the vault, or choose another Key Vault secret name"},
+		"another conflict":  {kvError(409, "Conflict", ""), KeyVaultFailed, "unexpected error"},
 		"firewall":          {kvError(403, "Forbidden", "ForbiddenByFirewall"), KeyVaultFirewall, "vault firewall/public access blocks Lookout"},
 		"public access off": {kvError(403, "Forbidden", "ForbiddenByConnection"), KeyVaultFirewall, "vault firewall/public access blocks Lookout"},
 		"RBAC":              {kvError(403, "Forbidden", "ForbiddenByRbac"), KeyVaultForbidden, "Key Vault Secrets Officer on this vault"},
@@ -295,13 +307,45 @@ func TestKeyVaultSetSecret(t *testing.T) {
 	if KeyVaultProblemOf(err) != KeyVaultForbidden || strings.Contains(err.Error(), "generated-value-456") {
 		t.Errorf("SetSecret = %v", err)
 	}
-	f.handle = kvError(409, "ObjectIsDeletedButRecoverable", "")
-	err = f.client(KeyVaultOptions{}).SetSecret(t.Context(), testVaultURI, "contoso-secret", logging.Secret("v"), exp, tags)
-	if KeyVaultProblemOf(err) != KeyVaultDeletedSecret {
-		t.Errorf("SetSecret over a deleted secret = %v", err)
+	for name, tc := range map[string]struct {
+		handle func(http.ResponseWriter, *http.Request)
+		want   KeyVaultProblem
+	}{
+		"a deleted secret":                          {kvDeletedSecret, KeyVaultDeletedSecret},
+		"a deleted secret, named by the outer code": {kvError(409, "ObjectIsDeletedButRecoverable", ""), KeyVaultDeletedSecret},
+		"another conflict":                          {kvError(409, "Conflict", ""), KeyVaultFailed},
+	} {
+		f.handle = tc.handle
+		err := f.client(KeyVaultOptions{}).SetSecret(t.Context(), testVaultURI, "contoso-secret", logging.Secret("v"), exp, tags)
+		if KeyVaultProblemOf(err) != tc.want {
+			t.Errorf("SetSecret over %s = %v, want %s", name, err, tc.want)
+		}
 	}
 	if err := f.client(KeyVaultOptions{}).SetSecret(t.Context(), testVaultURI, "../escape", logging.Secret("v"), exp, tags); err == nil {
 		t.Error("SetSecret accepted a name Key Vault doesn't allow")
+	}
+}
+
+// TestFakeKeyVaultSoftDelete covers the fake's deleted secrets: like a real
+// vault, it lists no versions of one, and refuses to write it until it's
+// purged.
+func TestFakeKeyVaultSoftDelete(t *testing.T) {
+	k := NewFakeKeyVault()
+	kv := k.Tenant(Credentials{TenantID: testTenant, ClientID: testClient, ClientSecret: logging.Secret("s")})
+	k.SeedSecret(testVaultURI, "x", map[string]string{"a": "b"})
+	k.SoftDeleteSecret(testVaultURI, "X")
+	if state, err := kv.Check(t.Context(), testVaultURI, "x"); err != nil || state.Exists {
+		t.Errorf("Check of a deleted secret = %+v, %v", state, err)
+	}
+	if err := kv.SetSecret(t.Context(), testVaultURI, "x", "v1", time.Now(), nil); KeyVaultProblemOf(err) != KeyVaultDeletedSecret {
+		t.Errorf("SetSecret over a deleted secret = %v", err)
+	}
+	if err := kv.SetSecret(t.Context(), testVaultURI, "y", "v1", time.Now(), nil); err != nil {
+		t.Errorf("SetSecret of another secret = %v", err)
+	}
+	k.PurgeSecret(testVaultURI, "x")
+	if err := kv.SetSecret(t.Context(), testVaultURI, "x", "v2", time.Now(), nil); err != nil || len(k.Versions(testVaultURI, "x")) != 1 {
+		t.Errorf("SetSecret after a purge = %v", err)
 	}
 }
 

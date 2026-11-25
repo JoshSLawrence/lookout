@@ -78,6 +78,8 @@ What Lookout does with the role:
   write. That call reads no values, and a secret that doesn't exist yet is
   fine. It proves Lookout can reach the vault, get past its firewall and
   read it, but **not that it may write**: the first rotation proves that.
+  Nor does it see a Key Vault secret that was deleted and not purged, which
+  the vault lists as if it didn't exist: the first rotation reports that too.
   By default a new binding rotates at once; one that adopts a client secret
   the vault already holds shows a warning until its first rotation.
 - **If the Key Vault secret already exists**, the tags on its latest

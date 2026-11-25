@@ -402,6 +402,7 @@ func TestBindingPrecheckFailures(t *testing.T) {
 		{azure.KeyVaultForbidden, "key_vault_forbidden", []string{"Key Vault Secrets Officer on this vault", "Get, List and Set secret permissions"}},
 		{azure.KeyVaultConnection, "key_vault_connection", []string{"Entra connection"}},
 		{azure.KeyVaultWrongTenant, "key_vault_wrong_tenant", []string{"not in the app registration's Entra tenant"}},
+		{azure.KeyVaultDeletedSecret, "key_vault_deleted_secret", []string{"waiting in the vault's soft-delete", "recover it or purge it", "choose another Key Vault secret name"}},
 	} {
 		t.Run(string(tc.problem), func(t *testing.T) {
 			h.keyVault.FailVault(vault.Name, tc.problem)
@@ -487,6 +488,48 @@ func TestRotationRollsBackOnKeyVaultFailure(t *testing.T) {
 	got := o.detail(o.hr.Id).Bindings[0]
 	if got.State != api.Active || got.ConsecutiveFailures != 0 || got.LastError != nil || len(got.SupersededClientSecrets) != 1 {
 		t.Errorf("after fixing: %+v", got)
+	}
+}
+
+// TestRotationIntoADeletedKeyVaultSecret covers issue #229: the Key Vault
+// secret was deleted and not purged. The pre-check can't tell, since a vault
+// lists no versions of it and no error, so the rotation that creating the
+// binding queues finds out. It says to recover or purge the Key Vault
+// secret, and leaves no new client secret in Entra.
+func TestRotationIntoADeletedKeyVaultSecret(t *testing.T) {
+	o := newBindingsOrg(t)
+	h := o.h
+	vault := vaultURI(t, testVault)
+	const name = "deleted-client-secret"
+	h.keyVault.SeedSecret(vault, name, nil)
+	h.keyVault.SoftDeleteSecret(vault, name)
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{KeyVaultSecretName: name})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+
+	err := h.rotateAll()[b.Id]
+	if _, ok := errors.AsType[*bindings.RotationError](err); !ok || azure.KeyVaultProblemOf(err) != azure.KeyVaultDeletedSecret {
+		t.Fatalf("rotation = %v, want %s", err, azure.KeyVaultDeletedSecret)
+	}
+	got := o.binding(o.hr.Id, b.Id)
+	if got.LastError == nil {
+		t.Fatalf("no last error: %+v", got)
+	}
+	for _, s := range []string{"waiting in the vault's soft-delete", "recover it or purge it", "choose another Key Vault secret name", "removed the client secret it had just created"} {
+		if !strings.Contains(*got.LastError, s) {
+			t.Errorf("last error %q doesn't say %q", *got.LastError, s)
+		}
+	}
+	if added, removed := h.graph.PasswordsAdded(o.contoso), h.graph.PasswordsRemoved(o.contoso); added != 1 || removed != 1 {
+		t.Errorf("added %d client secrets and removed %d, want 1 and 1", added, removed)
+	}
+
+	// Purged, the retry succeeds.
+	h.keyVault.PurgeSecret(vault, name)
+	o.forceRotation(o.hr.Id, b.Id)
+	o.mustRotate()
+	if got := o.binding(o.hr.Id, b.Id); got.State != api.Active || got.LastError != nil || len(h.keyVault.Versions(vault, name)) != 1 {
+		t.Errorf("after the purge: %+v", got)
 	}
 }
 
