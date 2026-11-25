@@ -139,9 +139,18 @@ type fakeCode struct {
 	expires   time.Time
 }
 
-// NewFake returns a FakeIdentityProvider for cfg, with a new signing key.
+// fakeSigningKey is the key every FakeIdentityProvider in the process signs
+// with. Only Exchange uses it, to issue an ID token and validate it, so
+// nothing depends on one provider's key differing from another's. A process
+// has one provider, except for tests, which make hundreds, and generating a
+// key for each is slow.
+var fakeSigningKey = sync.OnceValues(func() (*rsa.PrivateKey, error) {
+	return rsa.GenerateKey(rand.Reader, 2048)
+})
+
+// NewFake returns a FakeIdentityProvider for cfg.
 func NewFake(cfg config.Config) (*FakeIdentityProvider, error) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	key, err := fakeSigningKey()
 	if err != nil {
 		return nil, fmt.Errorf("generate the fake identity provider's signing key: %w", err)
 	}

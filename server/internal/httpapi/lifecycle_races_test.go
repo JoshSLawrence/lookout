@@ -56,7 +56,8 @@ func TestLifecycleHeadsUpNeverLandsAfterRotated(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	waiting := func() int {
 		var n int
-		if err := other.QueryRow(t.Context(), `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&n); err != nil {
+		if err := other.QueryRow(t.Context(), `SELECT count(*) FROM pg_locks JOIN pg_stat_activity USING (pid)
+			WHERE NOT granted AND datname = current_database()`).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		return n
