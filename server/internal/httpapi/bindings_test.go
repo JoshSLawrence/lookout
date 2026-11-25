@@ -505,6 +505,7 @@ func TestRotationRollsBackOnKeyVaultFailure(t *testing.T) {
 // binding queues finds out. It says to recover or purge the Key Vault
 // secret, and leaves no new client secret in Entra.
 func TestRotationIntoADeletedKeyVaultSecret(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	vault := vaultURI(t, testVault)
