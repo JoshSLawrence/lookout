@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #MISE description="Run the Go tests, including integration tests against Postgres"
-#USAGE arg "[packages]" var=#true help="Packages to test" default="./..."
+#USAGE arg "[packages]" var=#true help="Packages to test, and go test's flags after --" default="./..."
+#USAGE flag "--shard <shard>" help="Run part N of M of all the tests, as N/M"
 set -euo pipefail
 
 # shellcheck source=mise-tasks/.lib/common.sh
@@ -12,20 +13,64 @@ install_traps
 cd "$(project_root)"
 load_env
 
-# CI provides its own Postgres. Locally, use the Compose one.
+eval "packages=(${usage_packages-})"
+[[ ${#packages[@]} -gt 0 ]] || packages=("./...")
+all=false
+[[ "${packages[*]}" != "./..." ]] || all=true
+shard="${usage_shard:-}"
+if [[ -n "$shard" && "$all" != true ]]; then
+  die "--shard runs part of all the tests, so it takes no packages. Leave out --shard, or '${packages[*]}'."
+fi
+
+# Set to test against another Postgres, whose user can create databases and
+# roles.
 if [[ -z "${LOOKOUT_TEST_DATABASE_URL:-}" ]]; then
   require_cmd docker "Install Docker, or set LOOKOUT_TEST_DATABASE_URL to a Postgres server whose user can create databases and roles."
   log_step "Starting Postgres for integration tests"
-  compose_up postgres
+  # compose.yaml's services, in the same project, aren't this file's orphans.
+  export COMPOSE_FILE=compose.go-test.yaml COMPOSE_IGNORE_ORPHANS=1
+  compose_up go-test-postgres
+  address="$(docker compose port go-test-postgres 5432)"
   # The superuser: each test creates its own database, owner role and app
   # role with it.
-  export LOOKOUT_TEST_DATABASE_URL="postgres://lookout:${POSTGRES_PASSWORD}@localhost:${LOOKOUT_POSTGRES_PORT}/lookout?sslmode=disable"
+  export LOOKOUT_TEST_DATABASE_URL="postgres://lookout:lookout@${address}/lookout?sslmode=disable"
 fi
 
-eval "packages=(${usage_packages-})"
-[[ ${#packages[@]} -gt 0 ]] || packages=("./...")
+cd server
+
+args=("${packages[@]}")
+if [[ -n "$shard" ]]; then
+  log_step "Shard $shard"
+  # A shard that can't be worked out fails here.
+  lines="$(go run ./internal/testshard "$shard")"
+  args=()
+  while IFS= read -r line; do
+    args+=("$line")
+  done <<<"$lines"
+fi
+
+# More of a package's tests at once than CI's 2 CPUs, as they wait for Postgres
+# more than they compute.
+parallel="$(getconf _NPROCESSORS_ONLN)"
+[[ "$parallel" -ge 4 ]] || parallel=4
 
 log_step "go test"
-cd server
-run go test -race -count=1 "${packages[@]}"
+# A test that hangs fails, and says where, before CI's job runs out of time.
+# Flags among the arguments come later, so they win.
+run go test -race -count=1 -timeout 10m -parallel "$parallel" "${args[@]}"
+
+# Budgets for how long queries take don't count under the race detector, so
+# the tests that have them (internal/perftest) run again without it, with
+# nothing beside them. The first shard runs them all.
+if [[ "$all" == true && (-z "$shard" || "$shard" == 1/*) ]]; then
+  perf=()
+  while IFS= read -r line; do
+    perf+=("$line")
+  done < <(go list -f '{{.ImportPath}} {{join .TestImports " "}} {{join .XTestImports " "}}' ./... |
+    awk '/ [^ ]*\/internal\/perftest( |$)/ { print $1 }')
+  [[ ${#perf[@]} -gt 0 ]] ||
+    die "No package's tests import internal/perftest, so no performance budget would be enforced. If it moved, update mise-tasks/test/go."
+  log_step "Performance budgets, without the race detector"
+  run go test -count=1 -timeout 10m -p 1 -run 'Performance$' "${perf[@]}"
+fi
 log_ok "Go tests passed"
