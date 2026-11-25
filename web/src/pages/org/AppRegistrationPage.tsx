@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useParams } from "@tanstack/react-router";
-import { Bell, RefreshCw } from "lucide-react";
+import { Bell, KeyRound, RefreshCw, ShieldCheck, Users } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 
 import {
@@ -33,6 +33,7 @@ import {
   Card,
   Cell,
   DefinitionList,
+  EmptyState,
   ErrorAlert,
   Loading,
   Notice,
@@ -51,7 +52,13 @@ import {
   type Column,
 } from "../../components/ui";
 import { whyNotRotatable } from "../../bindings";
-import { connectionKind, isConnection, writeAccessLabel, writeModeLabel } from "../../labels";
+import {
+  canBeClaimed,
+  connectionKind,
+  isConnection,
+  writeAccessLabel,
+  writeModeLabel,
+} from "../../labels";
 import { useWidth } from "../../useWidth";
 import { rotationRefetchMs } from "../../rotation";
 import { useOrgSlug } from "./useOrgSlug";
@@ -514,7 +521,9 @@ function ClientSecretsSection({
       )}
       <div ref={root}>
         {app.clientSecrets.length === 0 ? (
-          <p className="text-sm text-fg-3">No client secrets.</p>
+          <EmptyState icon={KeyRound} title="No client secrets">
+            Once it has one in Entra, Lookout shows when it expires and whether it’s managed.
+          </EmptyState>
         ) : (
           <Table head={columns} label={`Client secrets of ${app.displayName}`}>
             {app.clientSecrets.map((s) => {
@@ -614,12 +623,11 @@ function ClientSecretsSection({
 /** The app registration's certificates, which Lookout never changes. */
 function CertificatesSection({ app }: { app: AppRegistration }) {
   return (
-    <Section
-      title="Certificates"
-      description="Lookout shows when they expire but never changes them."
-    >
+    <Section title="Certificates">
       {app.certificates.length === 0 ? (
-        <p className="text-sm text-fg-3">No certificates.</p>
+        <EmptyState icon={ShieldCheck} title="No certificates">
+          Lookout shows when a certificate expires but never changes it.
+        </EmptyState>
       ) : (
         <Table head={["Certificate", "Expires"]} label={`Certificates of ${app.displayName}`}>
           {app.certificates.map((c) => (
@@ -651,10 +659,7 @@ function CertificatesSection({ app }: { app: AppRegistration }) {
 function EntraOwnersSection({ app, tenant }: { app: AppRegistration; tenant?: EntraTenant }) {
   const ownedOnly = tenant?.writeMode.mode === "owned_only";
   return (
-    <Section
-      title="Entra owners"
-      description="Lookout shows their object IDs; look them up in the Entra admin center."
-    >
+    <Section title="Entra owners">
       {ownedOnly &&
         (app.lookoutIsOwner ? (
           <Callout tone="success" className="mb-2.5">
@@ -668,7 +673,11 @@ function EntraOwnersSection({ app, tenant }: { app: AppRegistration; tenant?: En
           </Callout>
         ))}
       {app.ownerObjectIds.length === 0 ? (
-        <p className="text-sm text-fg-3">No Entra owners.</p>
+        <EmptyState icon={Users} title="No Entra owners">
+          {canBeClaimed(app)
+            ? "Add one in the Entra admin center: a Team owner who’s an Entra owner can claim it directly."
+            : "Entra listed none when Lookout last synced it."}
+        </EmptyState>
       ) : (
         <ul className="flex flex-col gap-1 text-[13px] [overflow-wrap:anywhere]">
           {app.ownerObjectIds.map((id) => (

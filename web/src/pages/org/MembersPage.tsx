@@ -214,15 +214,11 @@ function MembersPanel({
 
   return (
     <>
-      <p className="text-sm text-fg-2">
-        Open a member to see their Teams, transfer their Team ownership, or remove someone who is
-        the last Team owner of a Team.
-      </p>
       <ErrorAlert error={roleMutation.error ?? removeMutation.error} />
       <ErrorAlert error={members.error} />
       {!members.isError && (
         <>
-          <div className="relative mt-4 mb-2.5 sm:max-w-[280px]">
+          <div className="relative mb-2.5 sm:max-w-[280px]">
             <Search
               aria-hidden
               size={15}
@@ -409,7 +405,7 @@ function MemberActions({
           }
         }}
         title={`Remove ${name}?`}
-        description={`${name} loses access to this Organization and leaves every Team they’re on.`}
+        description={`${name} loses access to this Organization and leaves every Team they’re on. If they’re the last Team owner of one, open them from the list instead, to choose who replaces them.`}
         footer={
           <>
             <DialogClose>
@@ -470,26 +466,21 @@ function InvitationsPanel({
 
   return (
     <>
-      <p className="text-sm text-fg-2">
-        Lookout emails the Invitation through this Organization’s Mail connection, and the Email
-        deliveries page shows whether it was sent. The person signs in with the Entra account whose
-        UPN (user principal name) is this address, then accepts the Invitation from their Account
-        page. Invitations expire after 14 days.
-      </p>
       <ErrorAlert error={resend.error ?? revoke.error} />
       {invitations.isPending && (
-        <Table head={invitationsHead} label="Invitations" className="mt-4">
+        <Table head={invitationsHead} label="Invitations">
           <SkeletonRows columns={invitationsHead.length} />
         </Table>
       )}
       <ErrorAlert error={invitations.error} />
       {invitations.data?.length === 0 && (
-        <EmptyState icon={MailPlus} title="No Invitations yet" className="mt-4">
-          Invite someone to let them join this Organization.
+        <EmptyState icon={MailPlus} title="No Invitations yet">
+          Invite someone to let them join this Organization. They sign in with Entra and accept it
+          from their Account page.
         </EmptyState>
       )}
       {invitations.data && invitations.data.length > 0 && (
-        <Table head={invitationsHead} label="Invitations" className="mt-4">
+        <Table head={invitationsHead} label="Invitations">
           {invitations.data.map((inv) => {
             const open = inv.status === "pending" || inv.status === "expired";
             return (
@@ -575,7 +566,7 @@ function InviteDialog({
         </Button>
       }
       title="Invite someone"
-      description="Lookout emails them an Invitation to this Organization. It expires after 14 days."
+      description="Lookout emails them an Invitation to this Organization, which they accept from their Account page. It expires after 14 days."
       footer={
         <>
           <DialogClose>

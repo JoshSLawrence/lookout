@@ -114,8 +114,9 @@ export function AppRegistrationsPage() {
         orgSlug={orgSlug}
         filters={search}
         filtered={isFiltered(search)}
+        className="mt-4"
         onClearFilters={clearFilters}
-        filterChips={
+        besideCount={
           active.length > 0 && (
             <>
               <ul aria-label="Active filters" className="flex flex-wrap gap-1.5">
@@ -207,8 +208,9 @@ export function AppRegistrationList({
   filters,
   filtered,
   onClearFilters,
-  filterChips,
+  besideCount,
   empty,
+  className,
 }: {
   orgSlug: string;
   filters: AppRegistrationFilters;
@@ -216,10 +218,11 @@ export function AppRegistrationList({
   filtered: boolean;
   /** Offered when nothing matches the filters. */
   onClearFilters?: () => void;
-  /** The active filters, beside the count. */
-  filterChips?: ReactNode;
+  /** Beside the count, such as the active filters, whether or not it loads. */
+  besideCount?: ReactNode;
   /** What to show when there are none at all, rather than "No app registrations yet". */
   empty?: ReactNode;
+  className?: string;
 }) {
   const tenants = useQuery(entraTenantsQuery(orgSlug));
   const list = useInfiniteQuery(appRegistrationsQuery(orgSlug, filters));
@@ -230,17 +233,15 @@ export function AppRegistrationList({
   const layout = layoutFor(useWidth(root));
   const columns = columnsFor(layout);
   return (
-    <div ref={root}>
+    <div ref={root} className={className}>
       <ErrorAlert error={list.error} />
-      <div className="mt-4">
-        <ListStatus
-          count={total}
-          noun="app registration"
-          qualifiers={[filtered && "matching these filters"]}
-        >
-          {filterChips}
-        </ListStatus>
-      </div>
+      <ListStatus
+        count={total}
+        noun="app registration"
+        qualifiers={[filtered && "matching these filters"]}
+      >
+        {besideCount}
+      </ListStatus>
       {list.isPending && (
         <>
           <p className="sr-only">Loading app registrations…</p>

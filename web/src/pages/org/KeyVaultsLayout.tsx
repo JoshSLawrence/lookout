@@ -1,24 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, Outlet } from "@tanstack/react-router";
-import { createContext, use, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
 
 import { orgQuery } from "../../api/queries";
-import { ErrorAlert, Loading, PageHeader, TabNav, pageWidth, tabStyles } from "../../components/ui";
+import { TabbedPage } from "../../components/TabbedPage";
+import { ErrorAlert, Loading, PageHeader, pageWidth, tabStyles } from "../../components/ui";
 import { AdminsOnly } from "./MembersPage";
 import { useOrgSlug } from "./useOrgSlug";
-
-/** Where the page header's action goes, once it's there. */
-const ActionSlot = createContext<HTMLElement | null>(null);
-
-/**
- * The page's primary action, in the page header, which the tabs share so that
- * changing tab keeps the focus on it.
- */
-export function PageAction({ children }: { children: ReactNode }) {
-  const slot = use(ActionSlot);
-  return slot && createPortal(children, slot);
-}
 
 /**
  * The Organization's Key Vaults, for its Organization admins: the Registered
@@ -30,7 +17,6 @@ export function PageAction({ children }: { children: ReactNode }) {
 export function KeyVaultsLayout() {
   const orgSlug = useOrgSlug();
   const org = useQuery(orgQuery(orgSlug));
-  const [slot, setSlot] = useState<HTMLElement | null>(null);
   // Nothing for admins only until the role is known.
   if (!org.data) {
     return (
@@ -43,15 +29,11 @@ export function KeyVaultsLayout() {
   }
   if (org.data.role !== "admin") return <KeyVaultsAdminsOnly />;
   return (
-    <main className={`${pageWidth} py-8`}>
-      <PageHeader
-        title="Key Vaults"
-        description="The Key Vaults that Rotation bindings write to. Register a vault once, choose the connection Lookout reaches it with, and share it with the Teams that may bind to it."
-        actions={<div ref={setSlot} className="contents" />}
-        className="mb-0"
-      />
-      <div className="border-b border-border">
-        <TabNav label="Key Vaults">
+    <TabbedPage
+      title="Key Vaults"
+      description="The Key Vaults that Rotation bindings write to. Register a vault once, choose the connection Lookout reaches it with, and share it with the Teams that may bind to it."
+      tabs={
+        <>
           <Link
             to="/o/$orgSlug/key-vaults"
             params={{ orgSlug }}
@@ -63,14 +45,11 @@ export function KeyVaultsLayout() {
           <Link to="/o/$orgSlug/key-vaults/connections" params={{ orgSlug }} className={tabStyles}>
             Connections
           </Link>
-        </TabNav>
-      </div>
-      <div className="pt-5">
-        <ActionSlot value={slot}>
-          <Outlet />
-        </ActionSlot>
-      </div>
-    </main>
+        </>
+      }
+    >
+      <Outlet />
+    </TabbedPage>
   );
 }
 

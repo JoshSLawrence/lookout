@@ -856,6 +856,11 @@ export function isConnection(app: AppRegistration): boolean {
   return app.isEntraConnection || app.isMailConnection || app.isKeyVaultConnection;
 }
 
+/** Whether a Team may claim, or request, the app registration now. */
+export function canBeClaimed(app: AppRegistration): boolean {
+  return !app.teamId && !isConnection(app) && !app.deletedInEntraAt;
+}
+
 /** Which kind of Lookout's connections the app registration is. */
 export function connectionKind(app: AppRegistration): string {
   if (app.isKeyVaultConnection) return "Key Vault connection";
