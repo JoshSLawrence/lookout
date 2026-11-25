@@ -15,6 +15,7 @@ export function DropdownMenu({
   align = "start",
   label,
   className,
+  onOpenChange,
   children,
 }: {
   /** The button that opens it. */
@@ -24,10 +25,11 @@ export function DropdownMenu({
   label?: string;
   /** Extra classes for the menu, such as its width. */
   className?: string;
+  onOpenChange?: (open: boolean) => void;
   children: ReactNode;
 }) {
   return (
-    <RadixMenu.Root modal={false}>
+    <RadixMenu.Root modal={false} onOpenChange={onOpenChange}>
       <RadixMenu.Trigger asChild>{trigger}</RadixMenu.Trigger>
       <RadixMenu.Portal>
         <RadixMenu.Content

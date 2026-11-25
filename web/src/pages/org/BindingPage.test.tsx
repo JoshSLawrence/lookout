@@ -353,11 +353,13 @@ describe("a healthy binding's page", () => {
     expect(within(crumbs).getByText(name)).toHaveAttribute("aria-current", "page");
   });
 
-  it("opens from its card on the app registration's page", async () => {
+  it("opens from its row on the app registration's page", async () => {
     serve(healthy);
     renderApp(`/o/contoso/app-registrations/${app.id}`);
-    const card = await screen.findByRole("listitem", { name: `Rotation binding ${name}` });
-    await userEvent.click(within(card).getByRole("link", { name }));
+    const table = await screen.findByRole("table", {
+      name: "Rotation bindings of Contoso Payroll API",
+    });
+    await userEvent.click(within(table).getByRole("link", { name }));
     expect(await screen.findByRole("heading", { level: 1, name })).toBeInTheDocument();
     expect(window.location.pathname).toBe(path);
   });
@@ -621,6 +623,24 @@ describe("a binding's page, when it needs attention", () => {
     expect(force()).toBeInTheDocument();
     // It was so when the page loaded, so it isn't read out.
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says in its header that its last rotation failed, before it's failing", async () => {
+    const main = await show({
+      ...queued,
+      consecutiveFailures: 2,
+      lastError: "Key Vault returned 403 Forbidden.",
+    });
+    expect(within(main).getByText("Active")).toBeInTheDocument();
+    expect(within(main).getByText("Last rotation failed", { selector: "span" })).toHaveClass(
+      "bg-warning-soft",
+    );
+    expect(main).toHaveTextContent("Last rotation failed: Key Vault returned 403 Forbidden.");
+    now(healthy);
+    await poll();
+    await waitFor(() => {
+      expect(within(main).queryByText(/Last rotation failed/)).toBeNull();
+    });
   });
 
   const broken: RotationBinding = {

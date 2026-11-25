@@ -243,10 +243,10 @@ describe("claiming an app registration", () => {
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
     const section = await screen.findByRole("region", { name: "Pending claim requests" });
     expect(section).toHaveTextContent("Payments runs the nightly export.");
-    // Before the page's columns, so it's first on a phone too.
-    const bindings = screen.getByRole("heading", { name: "Rotation bindings" });
+    // Before the page's tabs, so it's first whichever is open, on a phone too.
+    const bindings = screen.getByRole("tab", { name: "Rotation bindings, 0" });
     expect(section.compareDocumentPosition(bindings)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(section.closest("aside")).toBeNull();
+    expect(section.closest("aside, [role=tabpanel]")).toBeNull();
     expect(
       within(section).getByRole("button", {
         name: "Cancel the claim request of the Payments Team",

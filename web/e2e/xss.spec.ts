@@ -202,7 +202,9 @@ test("names, Notes and reasons with script in them render as text everywhere", a
     [`/o/${slug}/teams`, [teamName]],
     [`/o/${slug}/teams/${team.id}`, [teamName]],
     [`/o/${slug}/app-registrations`, [teamName]],
-    [`/o/${slug}/app-registrations/${hrPortal.id}`, [teamName, `Runbook ${tag}`]],
+    [`/o/${slug}/app-registrations/${hrPortal.id}`, [teamName]],
+    [`/o/${slug}/app-registrations/${hrPortal.id}?tab=details`, [teamName, `Runbook ${tag}`]],
+    [`/o/${slug}/app-registrations/${hrPortal.id}?tab=client-secrets`, [`Runbook ${tag}`]],
     [`/o/${slug}/entra-tenants`, [tenantName]],
     [`/o/${slug}/requests`, [teamName, justification]],
     [`/o/${slug}/audit`, [teamName, tenantName]],
@@ -228,9 +230,11 @@ test("names, Notes and reasons with script in them render as text everywhere", a
   }
 
   // The Note's links lead nowhere but where Markdown allows.
-  await page.goto(`/o/${slug}/app-registrations/${hrPortal.id}`);
-  await expect(page.getByText(`Runbook ${tag}`).first()).toBeVisible();
-  await expectInert(page, "the Notes");
+  for (const tab of ["details", "client-secrets"]) {
+    await page.goto(`/o/${slug}/app-registrations/${hrPortal.id}?tab=${tab}`);
+    await expect(page.getByText(`Runbook ${tag}`).filter({ visible: true }).first()).toBeVisible();
+    await expectInert(page, `the Notes on ${tab}`);
+  }
 
   // A dialog and a toast that name the Team: Avery claims Build Pipeline.
   await page.goto(`/o/${slug}/app-registrations`);

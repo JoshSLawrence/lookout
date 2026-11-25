@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { KeyRound, Pencil, Plus, Wrench } from "lucide-react";
+import { Pencil, Plus, Wrench } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import {
@@ -10,7 +10,6 @@ import {
   type AppRegistrationDefault,
   type AppRegistrationDetail,
   type BindingOverrides,
-  type EntraTenant,
   type ManagedClientSecret,
   type OrganizationDefaults,
   type RotationBinding,
@@ -20,7 +19,6 @@ import {
   createRotationBinding,
   forceCleanup,
   forceRotation,
-  orgDefaultsQuery,
   orgQuery,
   repairRotationBinding,
   setAppRegistrationDefault,
@@ -29,45 +27,34 @@ import {
   writeRotationNow,
 } from "../api/queries";
 import {
-  currentIsGone,
   defaultKeyVaultSecretName,
   extraAddressCodes,
   keyVaultSecretNameProblem,
   parseRecipients,
-  policyOf,
   recipientsProblem,
   secretName,
-  secretTitle,
-  stillWorks,
   vaultUriProblem,
-  whyNotRotatable,
 } from "../bindings";
 import { blockedNote } from "../extraAddresses";
 import { keptUnregistered, keptVault, startingVault, vaultRequest } from "../keyVaults";
-import { describeCleanup, describeExpiry, nextRotation } from "../labels";
+import { describeExpiry } from "../labels";
 import { formatTimeOfDay, rotationPhase, waitAdjective, waitLabel, whyNotWait } from "../rotation";
 import { resolve, type Overrides, type TenantPolicy } from "../rotationPolicy";
-import { useRotationNews } from "../useRotationNews";
-import { ExpiryPill } from "./AppRegistrationParts";
-import { BindingStatePills } from "./BindingState";
 import { NoVaultShared, VaultPicker } from "./KeyVaults";
-import { NOTE_MAX_LENGTH, NoteEditor } from "./NoteEditor";
+import { NOTE_MAX_LENGTH } from "./NoteEditor";
 import {
   Button,
   Callout,
-  Card,
   Checkbox,
   DefinitionList,
   Dialog,
   DialogClose,
   DialogFooter,
-  EmptyState,
   ErrorAlert,
   Field,
   Input,
   Loading,
   Pill,
-  Section,
   Select,
   Textarea,
   Time,
@@ -81,16 +68,6 @@ import {
 function useReload(orgSlug: string) {
   const queryClient = useQueryClient();
   return () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] });
-}
-
-/** A success, said where it happened, after a dialog closes. */
-function Done({ message }: { message: string | null }) {
-  if (!message) return null;
-  return (
-    <p role="status" className="text-[13px] text-success-soft-fg">
-      {message}
-    </p>
-  );
 }
 
 /**
@@ -134,109 +111,6 @@ function Cancel() {
     <DialogClose>
       <Button>Cancel</Button>
     </DialogClose>
-  );
-}
-
-/**
- * An app registration's Rotation bindings, a card each, and its app
- * registration default. Its Team owners and Organization admins create and
- * edit them, force rotations and cleanups, and repair Broken bindings, each
- * in a dialog.
- */
-export function RotationBindings({
-  orgSlug,
-  detail,
-  tenant,
-}: {
-  orgSlug: string;
-  detail: AppRegistrationDetail;
-  tenant?: EntraTenant;
-}) {
-  const { appRegistration: app, bindings, canManageBindings: canManage } = detail;
-  const defaults = useQuery(orgDefaultsQuery(orgSlug));
-  const [message, setMessage] = useState<string | null>(null);
-  const blocked = whyNotRotatable(app, tenant);
-  const policy = policyOf(tenant);
-  const org = useQuery(orgQuery(orgSlug));
-  const teamId = app.teamId ?? "";
-  // Only the Team's members and Organization admins may list them.
-  const vaults = useQuery({
-    ...teamKeyVaultsQuery(orgSlug, teamId),
-    enabled: teamId !== "" && (canManage || detail.canSeeActivity),
-  });
-  // An Organization that doesn't use Registered vaults has no use for the
-  // word.
-  const usesRegisteredVaults =
-    vaults.data !== undefined &&
-    (vaults.data.vaults.length > 0 || !vaults.data.unregisteredVaultsAllowed);
-
-  return (
-    <Section
-      title="Rotation bindings"
-      actions={
-        canManage && !blocked ? (
-          <CreateBindingDialog
-            orgSlug={orgSlug}
-            detail={detail}
-            defaults={defaults}
-            policy={policy}
-            isAdmin={org.data?.role === "admin"}
-            onOpen={() => {
-              setMessage(null);
-            }}
-            onDone={setMessage}
-          />
-        ) : undefined
-      }
-    >
-      {message && (
-        <Callout tone="success" role="status" className="mb-3">
-          <p>{message}</p>
-        </Callout>
-      )}
-      {bindings.length === 0 ? (
-        <EmptyState icon={KeyRound} title="No Rotation bindings yet">
-          {blocked ??
-            (canManage
-              ? "Bind a client secret to a Key Vault secret, and Lookout rotates it before it expires. It writes the new value to the vault and never keeps it."
-              : "Its Team owners and Organization admins create them.")}
-        </EmptyState>
-      ) : (
-        <>
-          {blocked && (
-            <Callout className="mb-3">
-              <p>{blocked}</p>
-            </Callout>
-          )}
-          <ul className="flex flex-col gap-3">
-            {bindings.map((b) => (
-              <BindingCard
-                key={b.id}
-                orgSlug={orgSlug}
-                app={app}
-                binding={b}
-                canManage={canManage && !blocked}
-                canEditNotes={detail.canEditNotes}
-                isAdmin={org.data?.role === "admin"}
-                usesRegisteredVaults={usesRegisteredVaults}
-                waitSeconds={detail.rotationPropagationWaitSeconds}
-                defaults={defaults}
-                policy={policy}
-              />
-            ))}
-          </ul>
-        </>
-      )}
-      {canManage && (
-        <AppDefaultRow
-          orgSlug={orgSlug}
-          app={app}
-          saved={detail.appRegistrationDefault}
-          defaults={defaults}
-          policy={policy}
-        />
-      )}
-    </Section>
   );
 }
 
@@ -312,7 +186,8 @@ function WithVaults({
   return <Loading label="Loading the Key Vaults…" />;
 }
 
-function CreateBindingDialog({
+/** The header's primary while the Rotation bindings tab is open. */
+export function CreateBindingDialog({
   orgSlug,
   detail,
   defaults,
@@ -338,7 +213,7 @@ function CreateBindingDialog({
         setOpen(o);
       }}
       trigger={
-        <Button variant="primary" size="sm" icon={Plus}>
+        <Button variant="primary" icon={Plus}>
           Create a Rotation binding
         </Button>
       }
@@ -367,227 +242,6 @@ function CreateBindingDialog({
         )}
       </WithDefaults>
     </Dialog>
-  );
-}
-
-function BindingCard({
-  orgSlug,
-  app,
-  binding: b,
-  canManage,
-  canEditNotes,
-  isAdmin,
-  usesRegisteredVaults,
-  waitSeconds,
-  defaults,
-  policy,
-}: {
-  orgSlug: string;
-  app: AppRegistration;
-  binding: RotationBinding;
-  canManage: boolean;
-  canEditNotes: boolean;
-  isAdmin: boolean;
-  /** Whether the Team has a Registered vault to bind to, or needs one. */
-  usesRegisteredVaults: boolean;
-  /** How long a rotation waits before it writes to Key Vault. */
-  waitSeconds: number;
-  defaults: UseQueryResult<OrganizationDefaults>;
-  policy: TenantPolicy;
-}) {
-  const [message, setMessage] = useState<string | null>(null);
-  // What a rotation's own message says is over once the rotation is.
-  const [rotationMessage, setRotationMessage] = useState<string | null>(null);
-  const name = `${b.keyVaultSecretName} in ${b.vaultUri}`;
-  const e = b.effective;
-  const clear = () => {
-    setMessage(null);
-    setRotationMessage(null);
-  };
-  const announcement = useRotationNews(orgSlug, b, () => {
-    setRotationMessage(null);
-  });
-  // Where focus goes when Write now, which had it, has gone.
-  const forceButton = useRef<HTMLButtonElement>(null);
-
-  return (
-    <li aria-label={`Rotation binding ${b.keyVaultSecretName}`} className="@container">
-      <Card
-        title={
-          <Link
-            to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
-            params={{ orgSlug, appRegistrationId: app.id, bindingId: b.id }}
-            className={dataLinkStyles}
-          >
-            <code className="text-[13px]">{b.keyVaultSecretName}</code>
-          </Link>
-        }
-        pills={<BindingStatePills binding={b} />}
-        description={
-          <>
-            <BindingVault
-              orgSlug={orgSlug}
-              binding={b}
-              isAdmin={isAdmin}
-              usesRegisteredVaults={usesRegisteredVaults}
-            />
-            <span className="font-mono text-xs [overflow-wrap:anywhere]">{b.vaultUri}</span>
-          </>
-        }
-        footer={
-          canManage ? (
-            <>
-              <ForceRotationDialog
-                orgSlug={orgSlug}
-                app={app}
-                binding={b}
-                waitSeconds={waitSeconds}
-                buttonRef={forceButton}
-                onOpen={clear}
-                onDone={setRotationMessage}
-              />
-              <WriteNowDialog
-                orgSlug={orgSlug}
-                app={app}
-                binding={b}
-                forceButton={forceButton}
-                onOpen={clear}
-                onDone={setRotationMessage}
-              />
-              <EditBindingDialog
-                orgSlug={orgSlug}
-                app={app}
-                binding={b}
-                defaults={defaults}
-                policy={policy}
-                isAdmin={isAdmin}
-                onOpen={clear}
-                onDone={setMessage}
-              />
-              {b.state === "broken" && (
-                <RepairDialog
-                  orgSlug={orgSlug}
-                  app={app}
-                  binding={b}
-                  onOpen={clear}
-                  onDone={setMessage}
-                />
-              )}
-              <Done message={rotationMessage ?? message} />
-            </>
-          ) : undefined
-        }
-      >
-        {/* The card updates itself, so it says what changed. */}
-        <p aria-live="polite" className="sr-only">
-          {announcement}
-        </p>
-        <BindingProblems binding={b} />
-        <DefinitionList
-          className="@max-[520px]:grid-cols-1 @max-[520px]:gap-y-0.5 @max-[520px]:[&>dd]:mb-2"
-          items={[
-            // Null rather than left out, so the dialogs in the rows below stay
-            // mounted as a rotation starts and ends.
-            b.rotation && {
-              term: "Rotation",
-              detail: <RotationProgress binding={b} waitSeconds={waitSeconds} />,
-            },
-            {
-              term: "Current client secret",
-              detail: b.currentClientSecret ? (
-                <ClientSecretLine secret={b.currentClientSecret} gone={currentIsGone(b)} />
-              ) : (
-                "None"
-              ),
-            },
-            {
-              term: "Superseded",
-              detail:
-                b.supersededClientSecrets.length === 0 ? (
-                  "None"
-                ) : (
-                  <ul
-                    aria-label={`Superseded client secrets of ${b.keyVaultSecretName}`}
-                    className="flex flex-col gap-2"
-                  >
-                    {b.supersededClientSecrets.map((s) => (
-                      <li key={s.keyId}>
-                        <ClientSecretLine
-                          secret={s}
-                          superseded
-                          worksUntil={stillWorks(b, s)}
-                          restart={b.state === "active" && !b.rotationQueued && !b.rotation}
-                          actions={
-                            <>
-                              {s.cleanupQueued && (
-                                <Pill tone="info" dot>
-                                  Cleanup queued
-                                </Pill>
-                              )}
-                              {canManage && (
-                                <CleanupDialog
-                                  orgSlug={orgSlug}
-                                  app={app}
-                                  binding={b}
-                                  secret={s}
-                                  onOpen={clear}
-                                  onDone={setMessage}
-                                />
-                              )}
-                            </>
-                          }
-                        />
-                        {s.cleanupError && (
-                          <p className="mt-0.5 text-xs text-danger">
-                            Last cleanup failed: {s.cleanupError}
-                          </p>
-                        )}
-                      </li>
-                    ))}
-                  </ul>
-                ),
-            },
-            {
-              term: b.rotation ? "Schedule" : "Rotation",
-              detail: (
-                <>
-                  <NextRotation binding={b} />
-                  {e && (
-                    <span className="mt-0.5 block text-xs text-fg-2">
-                      {e.rotationThresholdDays} days before expiry, to a client secret valid for{" "}
-                      {e.lifetimeDays} days. Heads-up {e.headsUpOffsetDays} days, Deletion warning{" "}
-                      {e.deletionWarningOffsetDays} days before expiry.
-                    </span>
-                  )}
-                </>
-              ),
-            },
-            {
-              term: "Extra addresses",
-              detail:
-                b.extraRecipients.length === 0 ? (
-                  <span className="text-fg-3">None</span>
-                ) : (
-                  <ExtraAddressList binding={b} />
-                ),
-            },
-            {
-              term: "Note",
-              detail: (
-                <NoteEditor
-                  orgSlug={orgSlug}
-                  appRegistrationId={app.id}
-                  bindingId={b.id}
-                  note={b.note}
-                  canEdit={canEditNotes}
-                  label={`Note on the Rotation binding ${name}`}
-                />
-              ),
-            },
-          ]}
-        />
-      </Card>
-    </li>
   );
 }
 
@@ -690,88 +344,6 @@ export function BindingProblems({ binding: b }: { binding: RotationBinding }) {
   return <div className="mb-3 flex flex-col gap-2">{problems}</div>;
 }
 
-/**
- * A binding's client secret: its name, hint and expiry, with its key ID
- * beneath. A superseded one says when it's cleaned up, which is when it
- * expires, rather than warning that it expires.
- */
-function ClientSecretLine({
-  secret: s,
-  superseded = false,
-  gone = false,
-  worksUntil = false,
-  restart = false,
-  actions,
-}: {
-  secret: ManagedClientSecret;
-  superseded?: boolean;
-  /** Whether it's gone from Entra. */
-  gone?: boolean;
-  /** Whether to say until when it still works. */
-  worksUntil?: boolean;
-  /** Whether the vault holds its replacement, which apps get by restarting. */
-  restart?: boolean;
-  /** Beside its expiry, such as Clean up. */
-  actions?: ReactNode;
-}) {
-  return (
-    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-      <span className="min-w-0">{gone ? "Gone from Entra" : secretTitle(s)}</span>
-      {s.hint && <code className="text-fg-2">{s.hint}…</code>}
-      {superseded ? (
-        <Pill tone="outline" className="shrink-0">
-          {describeCleanup(s.endAt)}
-        </Pill>
-      ) : (
-        !gone && (
-          <span className="inline-flex shrink-0">
-            <ExpiryPill endAt={s.endAt} />
-          </span>
-        )
-      )}
-      {actions}
-      {worksUntil && s.endAt && (
-        <span className="basis-full text-xs text-fg-2">
-          Works until <Time at={s.endAt} />
-          {restart && "; restart apps reading the vault at startup."}
-        </span>
-      )}
-      <span className="basis-full text-xs text-fg-3">
-        Key ID <code>{s.keyId}</code>
-      </span>
-    </span>
-  );
-}
-
-/**
- * When a binding next rotates on schedule, or why it doesn't, and when it
- * last did.
- */
-function NextRotation({ binding: b }: { binding: RotationBinding }) {
-  const { at, label } = nextRotation(b);
-  return (
-    <>
-      {at ? (
-        <>
-          Next <Time at={at} />
-        </>
-      ) : (
-        label
-      )}
-      <span className="text-fg-2">
-        {" · "}
-        {b.lastRotatedAt ? (
-          <>
-            last <Time at={b.lastRotatedAt} />
-          </>
-        ) : (
-          "not yet rotated"
-        )}
-      </span>
-    </>
-  );
-}
-
 /** What a rotation in progress has done, and what it does next, and when. */
 export function RotationProgress({
   binding: b,
@@ -843,8 +415,39 @@ interface ActionProps {
   binding: RotationBinding;
   onOpen: () => void;
   onDone: (message: string) => void;
-  /** The size of the button that opens it: small on a card, medium in a page's header. */
+  /** The size of the button that opens it: small in a table row, medium in a page's header. */
   size?: ButtonSize;
+}
+
+/**
+ * What opened a dialog that has no button of its own, such as a row's menu:
+ * the dialog is open for as long as it's rendered.
+ */
+export interface OpenedBy {
+  onClose: () => void;
+  /** Where focus goes as it closes. */
+  returnFocus: RefObject<HTMLButtonElement | null>;
+}
+
+/**
+ * Whether a dialog is open, by its own button or as openedBy says, and what
+ * its Dialog needs of that.
+ */
+function useOpen(openedBy: OpenedBy | undefined) {
+  const [own, setOwn] = useState(false);
+  return {
+    open: openedBy !== undefined || own,
+    setOpen: (open: boolean) => {
+      if (openedBy === undefined) setOwn(open);
+      else if (!open) openedBy.onClose();
+    },
+    onCloseAutoFocus:
+      openedBy &&
+      ((event: Event) => {
+        event.preventDefault();
+        openedBy.returnFocus.current?.focus({ preventScroll: true });
+      }),
+  };
 }
 
 /**
@@ -856,7 +459,7 @@ const duringThatTime =
 
 /**
  * Queues a rotation of a binding now, once confirmed. While one is in progress
- * its button says so, and does nothing.
+ * its button, if it has one, says so, and does nothing.
  */
 export function ForceRotationDialog({
   orgSlug,
@@ -865,11 +468,17 @@ export function ForceRotationDialog({
   waitSeconds,
   buttonRef,
   size = "sm",
+  openedBy,
   onOpen,
   onDone,
-}: ActionProps & { waitSeconds: number; buttonRef: RefObject<HTMLButtonElement | null> }) {
+}: ActionProps & {
+  waitSeconds: number;
+  /** The button that opens it, unless something else did. */
+  buttonRef?: RefObject<HTMLButtonElement | null>;
+  openedBy?: OpenedBy;
+}) {
   const reload = useReload(orgSlug);
-  const [open, setOpen] = useState(false);
+  const { open, setOpen, onCloseAutoFocus } = useOpen(openedBy);
   const [writeNow, setWriteNow] = useState(false);
   const rotating = b.rotation !== null;
   const waits = waitSeconds > 0 && whyNotWait(b, waitSeconds) === null && !writeNow;
@@ -897,21 +506,24 @@ export function ForceRotationDialog({
         }
         setOpen(o);
       }}
+      onCloseAutoFocus={onCloseAutoFocus}
       trigger={
-        <Button
-          ref={buttonRef}
-          size={size}
-          aria-label={
-            rotating
-              ? `Rotating ${b.keyVaultSecretName}`
-              : `Force rotation of ${b.keyVaultSecretName}`
-          }
-          loading={rotating}
-          loadingLabel="Rotating…"
-          keepFocus
-        >
-          Force rotation
-        </Button>
+        openedBy ? undefined : (
+          <Button
+            ref={buttonRef}
+            size={size}
+            aria-label={
+              rotating
+                ? `Rotating ${b.keyVaultSecretName}`
+                : `Force rotation of ${b.keyVaultSecretName}`
+            }
+            loading={rotating}
+            loadingLabel="Rotating…"
+            keepFocus
+          >
+            Force rotation
+          </Button>
+        )
       }
       title={`Force a rotation of ${b.keyVaultSecretName}?`}
       description={`Lookout creates a new client secret on ${app.displayName} now, writes its value to ${b.keyVaultSecretName}, and supersedes the current one, which stays valid until it expires.`}
@@ -953,20 +565,21 @@ export function ForceRotationDialog({
 /**
  * Has a rotation that's waiting for Entra write to Key Vault now, once
  * confirmed. Its button is there only while one waits. But it never goes while
- * it has focus, or its dialog is open, as the card updates itself: focus would
+ * it has focus, or its dialog is open, as the page updates itself: focus would
  * be lost to the page, and the dialog closed unread.
  */
 export function WriteNowDialog({
   orgSlug,
   app,
   binding: b,
-  forceButton,
+  returnFocus,
   size = "sm",
   variant,
   onOpen,
   onDone,
 }: ActionProps & {
-  forceButton: RefObject<HTMLButtonElement | null>;
+  /** What stays beside it, where focus goes once its button has gone. */
+  returnFocus: RefObject<HTMLButtonElement | null>;
   variant?: ButtonVariant;
 }) {
   const reload = useReload(orgSlug);
@@ -1003,9 +616,9 @@ export function WriteNowDialog({
       }}
       onCloseAutoFocus={(event) => {
         if (waiting && !asked.current) return;
-        // Its button goes now, and the Force rotation button stays.
+        // Its button goes now, and what's beside it stays.
         event.preventDefault();
-        forceButton.current?.focus();
+        returnFocus.current?.focus();
       }}
       trigger={
         waiting || open || focused ? (
@@ -1051,7 +664,7 @@ export function WriteNowDialog({
 /**
  * Confirms the forced cleanup of a superseded client secret: it shows what
  * will be deleted from Entra, and the person types the app registration's
- * name before Lookout queues it. A binding's card offers it beside each
+ * name before Lookout queues it. A binding's page offers it beside each
  * superseded client secret, and so does the app registration's Client
  * secrets table.
  */
@@ -1171,8 +784,9 @@ export function RepairDialog({
   onDone,
   size = "sm",
   variant = "primary",
-}: ActionProps & { variant?: ButtonVariant }) {
-  const [open, setOpen] = useState(false);
+  openedBy,
+}: ActionProps & { variant?: ButtonVariant; openedBy?: OpenedBy }) {
+  const { open, setOpen, onCloseAutoFocus } = useOpen(openedBy);
   return (
     <Dialog
       open={open}
@@ -1180,15 +794,18 @@ export function RepairDialog({
         if (o) onOpen();
         setOpen(o);
       }}
+      onCloseAutoFocus={onCloseAutoFocus}
       trigger={
-        <Button
-          variant={variant}
-          size={size}
-          icon={Wrench}
-          aria-label={`Repair ${b.keyVaultSecretName}`}
-        >
-          Repair
-        </Button>
+        openedBy ? undefined : (
+          <Button
+            variant={variant}
+            size={size}
+            icon={Wrench}
+            aria-label={`Repair ${b.keyVaultSecretName}`}
+          >
+            Repair
+          </Button>
+        )
       }
       title={`Repair ${b.keyVaultSecretName}`}
       description="Its current client secret no longer exists in Entra. Rotate now, or adopt another client secret whose value the vault already holds."
@@ -1303,12 +920,14 @@ export function EditBindingDialog({
   onOpen,
   onDone,
   size = "sm",
+  openedBy,
 }: ActionProps & {
   defaults: UseQueryResult<OrganizationDefaults>;
   policy: TenantPolicy;
   isAdmin: boolean;
+  openedBy?: OpenedBy;
 }) {
-  const [open, setOpen] = useState(false);
+  const { open, setOpen, onCloseAutoFocus } = useOpen(openedBy);
   return (
     <Dialog
       open={open}
@@ -1316,15 +935,18 @@ export function EditBindingDialog({
         if (o) onOpen();
         setOpen(o);
       }}
+      onCloseAutoFocus={onCloseAutoFocus}
       trigger={
-        <Button
-          size={size}
-          variant="ghost"
-          icon={Pencil}
-          aria-label={`Edit ${b.keyVaultSecretName}`}
-        >
-          Edit
-        </Button>
+        openedBy ? undefined : (
+          <Button
+            size={size}
+            variant="ghost"
+            icon={Pencil}
+            aria-label={`Edit ${b.keyVaultSecretName}`}
+          >
+            Edit
+          </Button>
+        )
       }
       title={`Edit ${b.keyVaultSecretName}`}
       description="Changes apply from its next rotation. Moving it to another vault or Key Vault secret writes there from then on, and leaves the old one as it is."
@@ -1426,7 +1048,7 @@ function errorOf(list: string[] | undefined): ReactNode {
 
 const lockedHelp = "Locked by the Organization defaults.";
 
-/** Which vault a binding's card says it writes to, above its URI. */
+/** Which vault a binding's page says it writes to, above its URI. */
 export function BindingVault({
   orgSlug,
   binding: b,
@@ -1500,7 +1122,7 @@ function BindingForm({
 }) {
   const reload = useReload(orgSlug);
   const queryClient = useQueryClient();
-  // As the dialog opened: the card behind it may load a newer one.
+  // As the dialog opened: the page behind it may load a newer one.
   const [binding] = useState(current);
   const { vaults, unregisteredVaultsAllowed } = team;
   const teamName = app.teamName ?? "the Team";
@@ -1568,7 +1190,7 @@ function BindingForm({
           ? `Saved ${name.trim()}.`
           : adopt
             ? `Created ${name.trim()}, adopting the client secret as current.`
-            : `Created ${name.trim()}. Lookout rotates its client secret into the vault now; its card says when the value is written.`,
+            : `Created ${name.trim()}. Lookout rotates its client secret into the vault now; its page says when the value is written.`,
       );
     },
     onError: (error) => {
@@ -1931,7 +1553,7 @@ function DaysField({
  * this app registration, as one row. Editing it opens a dialog, where every
  * value is optional; a blank one takes the Organization default.
  */
-function AppDefaultRow({
+export function AppDefaultRow({
   orgSlug,
   app,
   saved,

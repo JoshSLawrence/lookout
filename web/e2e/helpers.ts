@@ -235,3 +235,49 @@ export function requireScreenshotBrowser(testInfo: TestInfo) {
     );
   }
 }
+
+/**
+ * Checks that a detail page's rail, named name, is beside the main column at
+ * 1024px, staying in view as that scrolls, and after it at 1023px, with the page
+ * no wider than the window in either. It leaves the window 1023px wide.
+ */
+export async function expectRailBesideThenAfter(page: Page, name: string) {
+  const rail = page.getByRole("complementary", { name });
+  const column = rail.locator("xpath=preceding-sibling::*[1]");
+  const boxes = async () => {
+    const [r, c] = [await rail.boundingBox(), await column.boundingBox()];
+    if (!r || !c) throw new Error(`the rail, ${name}, or the main column isn't showing`);
+    return { rail: r, column: c };
+  };
+  const pageWidth = () => page.evaluate(() => document.documentElement.scrollWidth);
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await expect.poll(pageWidth).toBe(1024);
+  await expect
+    .poll(async () => {
+      const b = await boxes();
+      return b.rail.x >= b.column.x + b.column.width && Math.abs(b.rail.y - b.column.y) <= 1;
+    })
+    .toBe(true);
+
+  // Taller than the window, whatever is in it, so there's somewhere to scroll.
+  await column.evaluate((el) => {
+    (el as HTMLElement).style.minHeight = "2400px";
+  });
+  await page.evaluate(() => {
+    window.scrollTo(0, 600);
+  });
+  // Under the 52px top bar.
+  await expect.poll(async () => (await boxes()).rail.y).toBe(64);
+
+  await column.evaluate((el) => {
+    (el as HTMLElement).style.minHeight = "";
+  });
+  await page.setViewportSize({ width: 1023, height: 800 });
+  await expect.poll(pageWidth).toBe(1023);
+  await expect
+    .poll(async () => {
+      const b = await boxes();
+      return b.rail.y >= b.column.y + b.column.height;
+    })
+    .toBe(true);
+}

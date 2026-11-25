@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useParams } from "@tanstack/react-router";
-import { Bell, KeyRound, RefreshCw, ShieldCheck, Users } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { Bell, Ellipsis, KeyRound, RefreshCw, ShieldCheck } from "lucide-react";
+import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
 import {
   ApiError,
@@ -22,24 +22,32 @@ import {
   OrphanedPill,
 } from "../../components/AppRegistrationParts";
 import { AppRegistrationActivity } from "../../components/AppRegistrationActivity";
-import { CleanupDialog, RotationBindings } from "../../components/Bindings";
+import { CleanupDialog } from "../../components/Bindings";
 import { ClaimActions, PendingClaimRequests } from "../../components/Claims";
 import { NoteCard, NoteEditor } from "../../components/NoteEditor";
-import { SelfRotationStatus } from "../../components/SelfRotation";
 import {
-  ActionGroup,
+  RotationBindings,
+  RotationNews,
+  type BindingMessage,
+  type MarkedBinding,
+} from "../../components/RotationBindings";
+import { SelfRotationStatus } from "../../components/SelfRotation";
+import { TabbedPage } from "../../components/TabbedPage";
+import {
   Button,
   Callout,
   Card,
   Cell,
   DefinitionList,
+  DropdownMenu,
+  DropdownMenuItem,
   EmptyState,
   ErrorAlert,
+  ListStatus,
   Loading,
   Notice,
   PageHeader,
   Pill,
-  Section,
   Table,
   Time,
   buttonStyles,
@@ -50,8 +58,18 @@ import {
   stickyActionsHead,
   useToast,
   type Column,
+  type Tab,
 } from "../../components/ui";
-import { whyNotRotatable } from "../../bindings";
+import {
+  validateAppRegistrationSearch,
+  type AppRegistrationTab,
+} from "../../appRegistrationSearch";
+import {
+  attentionCount,
+  expiredUnmanagedCount,
+  needAttention,
+  whyNotRotatable,
+} from "../../bindings";
 import {
   canBeClaimed,
   connectionKind,
@@ -64,9 +82,9 @@ import { rotationRefetchMs } from "../../rotation";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
- * One app registration: its Rotation bindings, client secrets, certificates
- * and Entra owners, beside a rail of its details, its Note and its pending
- * claim requests. Any member can refresh it from Entra.
+ * One app registration, in tabs: its Rotation bindings, or how Lookout rotates
+ * a connection's own client secret; its client secrets and certificates; its
+ * details and Note; and its Activity. Any member can refresh it from Entra.
  */
 export function AppRegistrationPage() {
   const orgSlug = useOrgSlug();
@@ -76,24 +94,12 @@ export function AppRegistrationPage() {
       "AppRegistrationPage is only for /o/$orgSlug/app-registrations/$appRegistrationId",
     );
   }
-  const queryClient = useQueryClient();
-  const toast = useToast();
   const detail = useQuery({
     ...appRegistrationQuery(orgSlug, appRegistrationId),
     // Not while the tab is hidden: that's refetchInterval's default.
     refetchInterval: (query) => rotationRefetchMs(query.state.data?.bindings ?? []),
   });
   const tenants = useQuery(entraTenantsQuery(orgSlug));
-  const refresh = useMutation({
-    mutationFn: () => refreshAppRegistration(orgSlug, appRegistrationId),
-    onSuccess: async (fresh) => {
-      queryClient.setQueryData(appRegistrationQuery(orgSlug, appRegistrationId).queryKey, fresh);
-      toast.show({ title: "Refreshed from Entra." });
-      await queryClient.invalidateQueries({
-        queryKey: ["orgs", orgSlug, "app-registrations", "list"],
-      });
-    },
-  });
 
   if (detail.isPending) {
     return (
@@ -115,115 +121,93 @@ export function AppRegistrationPage() {
       </main>
     );
   }
+  const { entraTenantId } = detail.data.appRegistration;
+  return (
+    <AppRegistrationView
+      key={appRegistrationId}
+      orgSlug={orgSlug}
+      detail={detail.data}
+      tenant={tenants.data?.find((t) => t.tenantId === entraTenantId)}
+      error={detail.error}
+    />
+  );
+}
 
-  const d = detail.data;
+function AppRegistrationView({
+  orgSlug,
+  detail: d,
+  tenant,
+  error,
+}: {
+  orgSlug: string;
+  detail: AppRegistrationDetail;
+  tenant?: EntraTenant;
+  /** Why it can't be reloaded: what's shown is what last loaded. */
+  error: Error | null;
+}) {
   const app = d.appRegistration;
-  const tenant = tenants.data?.find((t) => t.tenantId === app.entraTenantId);
   const connection = isConnection(app);
+  const { tab, openTab, marked } = useOpenTab(orgSlug, app.id, d.canSeeActivity);
+  // The Activity loads once it's first opened, and then keeps its filters.
+  const [activityOpened, setActivityOpened] = useState(tab === "activity");
+  if (tab === "activity" && !activityOpened) setActivityOpened(true);
+  const [message, setMessage] = useState<BindingMessage | null>(null);
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const refresh = useMutation({
+    mutationFn: () => refreshAppRegistration(orgSlug, app.id),
+    onSuccess: async (fresh) => {
+      queryClient.setQueryData(appRegistrationQuery(orgSlug, app.id).queryKey, fresh);
+      toast.show({ title: "Refreshed from Entra." });
+      await queryClient.invalidateQueries({
+        queryKey: ["orgs", orgSlug, "app-registrations", "list"],
+      });
+    },
+  });
   // Refreshing too soon isn't a failure: say when to try again.
   const rateLimited =
     refresh.error instanceof ApiError && refresh.error.status === 429 ? refresh.error : null;
+  const attention = attentionCount(d.bindings);
 
-  return (
-    <main className={`${pageWidth} py-8`}>
-      <PageHeader
-        title={app.displayName}
-        pills={
-          <>
-            <AppRegistrationBadges app={app} />
-            {app.nextExpiryAt && <ExpiryPill endAt={app.nextExpiryAt} />}
-          </>
+  const tabs: (Tab & { value: AppRegistrationTab })[] = [
+    connection
+      ? {
+          value: "bindings",
+          label: "Client secret rotation",
+          content: <ConnectionRotation app={app} />,
         }
-        description={
-          connection ? (
-            app.isKeyVaultConnection ? (
-              "This is the app registration of a Key Vault connection, which Lookout reaches vaults with, so no Team can claim it."
-            ) : (
-              <>
-                This is the app registration of {app.isMailConnection ? "the Mail" : "an Entra"}{" "}
-                connection. Lookout rotates its client secret itself, so no Team can claim it.
-              </>
-            )
-          ) : tenant ? (
-            <TenantLine tenant={tenant} />
-          ) : undefined
-        }
-        actions={
-          <>
-            {/* Empty when the Account can neither claim nor release it. */}
-            <div className="peer flex empty:hidden">
-              <ClaimActions
-                orgSlug={orgSlug}
-                app={app}
-                bindings={d.bindings.map((b) => ({
-                  id: b.id,
-                  name: `${b.keyVaultSecretName} in ${b.vaultUri}`,
-                }))}
-              />
-            </div>
-            <span
-              aria-hidden
-              className="h-5 w-px bg-border-strong peer-empty:hidden max-[860px]:hidden"
+      : {
+          value: "bindings",
+          label: "Rotation bindings",
+          count: d.bindings.length,
+          content: (
+            <RotationBindings
+              orgSlug={orgSlug}
+              detail={d}
+              tenant={tenant}
+              marked={marked}
+              message={message}
+              onMessage={setMessage}
             />
-            <ActionGroup>
-              <Link
-                to="/o/$orgSlug/notifications"
-                params={{ orgSlug }}
-                search={{ subscribe: true, appRegistrationIds: [app.id] }}
-                aria-label={`Subscribe to ${app.displayName}`}
-                className={buttonStyles("ghost")}
-              >
-                <Bell aria-hidden size={15} className="shrink-0" />
-                Subscribe
-              </Link>
-              <Button
-                variant="ghost"
-                icon={RefreshCw}
-                loading={refresh.isPending}
-                loadingLabel="Refreshing…"
-                onClick={() => {
-                  refresh.mutate();
-                }}
-              >
-                Refresh from Entra
-              </Button>
-            </ActionGroup>
-          </>
-        }
-      />
-      {/* A reload that keeps failing: what's shown is what last loaded. */}
-      <ErrorAlert error={detail.error} />
-      {rateLimited ? <Notice>{rateLimited.message}</Notice> : <ErrorAlert error={refresh.error} />}
-      {app.deletedInEntraAt && (
-        <Notice>
-          A sync found this app registration deleted in Entra on <Time at={app.deletedInEntraAt} />.
-          If it’s restored in Entra within 30 days, Lookout picks it up again; otherwise Lookout
-          drops it, with its Notes.
-        </Notice>
-      )}
-
-      <div className="mt-5 empty:hidden">
-        <PendingClaimRequests orgSlug={orgSlug} requests={d.claimRequests} />
-      </div>
-
-      <div className="mt-5 grid items-start gap-6 min-[1024px]:grid-cols-[minmax(0,1fr)_300px]">
-        {/* Each part of the main column is a Section, one after the other. */}
-        <div className="min-w-0 [&>section:first-child]:mt-0">
-          {connection ? (
-            <SelfRotationSection app={app} />
-          ) : (
-            <RotationBindings orgSlug={orgSlug} detail={d} tenant={tenant} />
-          )}
-          <ClientSecretsSection orgSlug={orgSlug} detail={d} tenant={tenant} />
-          <CertificatesSection app={app} />
-          <EntraOwnersSection app={app} tenant={tenant} />
-          {d.canSeeActivity && <AppRegistrationActivity orgSlug={orgSlug} app={app} />}
-        </div>
-
-        <aside
-          aria-label={`About ${app.displayName}`}
-          className="grid min-w-0 items-start gap-4 min-[640px]:max-[1024px]:grid-cols-2 min-[1024px]:sticky min-[1024px]:top-16"
-        >
+          ),
+        },
+    {
+      value: "client-secrets",
+      label: "Client secrets",
+      count: app.clientSecrets.length,
+      content: <ClientSecrets orgSlug={orgSlug} detail={d} tenant={tenant} />,
+    },
+    {
+      value: "certificates",
+      label: "Certificates",
+      count: app.certificates.length,
+      content: <Certificates app={app} />,
+    },
+    {
+      value: "details",
+      label: "Details",
+      content: (
+        <div className="grid gap-4">
           <DetailsCard orgSlug={orgSlug} app={app} tenant={tenant} />
           <NoteCard
             orgSlug={orgSlug}
@@ -232,24 +216,224 @@ export function AppRegistrationPage() {
             canEdit={d.canEditNotes}
             label={`Note on ${app.displayName}`}
           />
-        </aside>
-      </div>
-    </main>
+        </div>
+      ),
+    },
+  ];
+  if (d.canSeeActivity) {
+    tabs.push({
+      value: "activity",
+      label: "Activity",
+      content: activityOpened && <AppRegistrationActivity orgSlug={orgSlug} app={app} />,
+    });
+  }
+
+  return (
+    <TabbedPage
+      title={app.displayName}
+      pills={
+        <>
+          <AppRegistrationBadges app={app} />
+          {attention > 0 && (
+            <Pill tone="danger" dot>
+              {needAttention(attention)}
+            </Pill>
+          )}
+          {app.nextExpiryAt && <ExpiryPill endAt={app.nextExpiryAt} />}
+        </>
+      }
+      description={
+        connection ? (
+          `The app registration of ${app.isKeyVaultConnection ? "a Key Vault" : app.isMailConnection ? "the Mail" : "an Entra"} connection, so no Team can claim it.`
+        ) : (
+          <TenantAndTeam orgSlug={orgSlug} app={app} tenant={tenant} />
+        )
+      }
+      actions={
+        <>
+          <ClaimActions
+            orgSlug={orgSlug}
+            app={app}
+            bindings={d.bindings.map((b) => ({
+              id: b.id,
+              name: `${b.keyVaultSecretName} in ${b.vaultUri}`,
+            }))}
+          />
+          <DropdownMenu
+            align="end"
+            label={`More actions for ${app.displayName}`}
+            trigger={
+              <Button
+                variant="ghost"
+                icon={Ellipsis}
+                aria-label={`More actions for ${app.displayName}`}
+                loading={refresh.isPending}
+                // Focus comes back to it as the menu closes and the refresh
+                // starts, so it mustn't go disabled then.
+                keepFocus
+              />
+            }
+          >
+            <DropdownMenuItem asChild>
+              <Link
+                to="/o/$orgSlug/notifications"
+                params={{ orgSlug }}
+                search={{ subscribe: true, appRegistrationIds: [app.id] }}
+                aria-label={`Subscribe to ${app.displayName}`}
+              >
+                <Bell aria-hidden size={15} className="text-fg-3" />
+                Subscribe
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              icon={RefreshCw}
+              disabled={refresh.isPending}
+              onSelect={() => {
+                refresh.mutate();
+              }}
+            >
+              {refresh.isPending ? "Refreshing…" : "Refresh from Entra"}
+            </DropdownMenuItem>
+          </DropdownMenu>
+        </>
+      }
+      notices={
+        <>
+          {/* A reload that keeps failing: what's shown is what last loaded. */}
+          <ErrorAlert error={error} />
+          {rateLimited ? (
+            <Notice>{rateLimited.message}</Notice>
+          ) : (
+            <ErrorAlert error={refresh.error} />
+          )}
+          {app.deletedInEntraAt && (
+            <Notice>
+              A sync found this app registration deleted in Entra on{" "}
+              <Time at={app.deletedInEntraAt} />. If it’s restored in Entra within 30 days, Lookout
+              picks it up again; otherwise Lookout drops it, with its Notes.
+            </Notice>
+          )}
+          <div className="mt-5 empty:hidden">
+            <PendingClaimRequests orgSlug={orgSlug} requests={d.claimRequests} />
+          </div>
+          {/* The page updates itself, so it says what changed, whichever tab is open. */}
+          {d.bindings.map((b) => (
+            <RotationNews
+              key={b.id}
+              orgSlug={orgSlug}
+              binding={b}
+              onEnd={() => {
+                setMessage((m) => (m?.rotationOf === b.id ? null : m));
+              }}
+            />
+          ))}
+        </>
+      }
+      tabs={tabs}
+      open={tab}
+      onOpen={(value) => {
+        const next = tabs.find((t) => t.value === value);
+        if (next) openTab(next.value);
+      }}
+    />
   );
 }
 
-/** Which Entra tenant it's in, and how Lookout writes there. */
-function TenantLine({ tenant }: { tenant: EntraTenant }) {
-  const mode = tenant.writeMode.mode;
+/**
+ * The open tab, which lives in the URL, and the Rotation binding that a link
+ * named, ?binding=…. Once read, the link leaves the URL; the binding stays
+ * marked.
+ */
+function useOpenTab(orgSlug: string, appRegistrationId: string, canSeeActivity: boolean) {
+  const search = validateAppRegistrationSearch(useSearch({ strict: false }));
+  const navigate = useNavigate();
+  const openTab = (tab: AppRegistrationTab) => {
+    void navigate({
+      to: "/o/$orgSlug/app-registrations/$appRegistrationId",
+      params: { orgSlug, appRegistrationId },
+      search: tab === "bindings" ? {} : { tab },
+      replace: true,
+      // A marked binding's row has just been scrolled to.
+      resetScroll: false,
+    });
+  };
+  const [read, setRead] = useState<string>();
+  const [marked, setMarked] = useState<MarkedBinding>();
+  if (search.binding !== read) {
+    setRead(search.binding);
+    if (search.binding !== undefined) {
+      setMarked({ id: search.binding, links: (marked?.links ?? 0) + 1 });
+    }
+  }
+  const linkRead = useEffectEvent(() => {
+    openTab("bindings");
+  });
+  useEffect(() => {
+    if (search.binding !== undefined) linkRead();
+  }, [search.binding]);
+
+  // A linked tab this person can't see opens the first one instead, for good:
+  // being let see it later mustn't change tabs under them.
+  const refused = search.tab === "activity" && !canSeeActivity;
+  const refuse = useEffectEvent(() => {
+    openTab("bindings");
+  });
+  useEffect(() => {
+    if (refused) refuse();
+  }, [refused]);
+  return { tab: refused ? "bindings" : (search.tab ?? "bindings"), openTab, marked } as const;
+}
+
+/** Which Entra tenant it's in, how Lookout writes there, and whose it is. */
+function TenantAndTeam({
+  orgSlug,
+  app,
+  tenant,
+}: {
+  orgSlug: string;
+  app: AppRegistration;
+  tenant?: EntraTenant;
+}) {
+  const mode = tenant?.writeMode.mode;
+  const parts: ReactNode[] = [
+    tenant?.displayName,
+    mode && writeModeLabel[mode],
+    app.teamId ? (
+      <TeamLink orgSlug={orgSlug} teamId={app.teamId} name={app.teamName} />
+    ) : (
+      "Unclaimed"
+    ),
+  ].filter(Boolean);
   return (
     <span className="[overflow-wrap:anywhere]">
-      {tenant.displayName}
-      {mode && <> · {writeModeLabel[mode]}</>}
+      {parts.map((part, i) => (
+        // They keep their order.
+        <Fragment key={i}>
+          {i > 0 && " · "}
+          {part}
+        </Fragment>
+      ))}
     </span>
   );
 }
 
-/** The app registration's properties, for the rail. */
+function TeamLink({
+  orgSlug,
+  teamId,
+  name,
+}: {
+  orgSlug: string;
+  teamId: string;
+  name: string | null;
+}) {
+  return (
+    <Link to="/o/$orgSlug/teams/$teamId" params={{ orgSlug, teamId }} className={dataLinkStyles}>
+      {name ?? "A Team"}
+    </Link>
+  );
+}
+
+/** The app registration's properties, and its Entra owners. */
 function DetailsCard({
   orgSlug,
   app,
@@ -261,9 +445,9 @@ function DetailsCard({
 }) {
   const mode = tenant?.writeMode.mode;
   return (
-    <Card title="Details">
+    <Card title="Details" className="@container">
       <DefinitionList
-        layout="stack"
+        className="@max-[520px]:grid-cols-1 @max-[520px]:gap-y-0.5 @max-[520px]:[&>dd]:mb-2"
         items={[
           {
             term: "Entra tenant",
@@ -282,13 +466,7 @@ function DetailsCard({
             term: "Team",
             detail: app.teamId ? (
               <>
-                <Link
-                  to="/o/$orgSlug/teams/$teamId"
-                  params={{ orgSlug, teamId: app.teamId }}
-                  className={dataLinkStyles}
-                >
-                  {app.teamName ?? "A Team"}
-                </Link>
+                <TeamLink orgSlug={orgSlug} teamId={app.teamId} name={app.teamName} />
                 {app.claimedAt && (
                   <span className="text-fg-3">
                     {" "}
@@ -301,6 +479,7 @@ function DetailsCard({
             ),
           },
           { term: "Write access", detail: writeAccessLabel(app, tenant) },
+          { term: "Entra owners", detail: <EntraOwners app={app} tenant={tenant} /> },
           ...(app.createdInEntraAt
             ? [{ term: "Created in Entra", detail: <Time at={app.createdInEntraAt} /> }]
             : []),
@@ -316,47 +495,53 @@ function DetailsCard({
 
 /**
  * How Lookout rotates a connection's own client secret, which is never bound
- * to a Key Vault.
+ * to a Key Vault: the first tab of its app registration, in place of Rotation
+ * bindings.
  */
-function SelfRotationSection({ app }: { app: AppRegistration }) {
-  // Only Organization admins see a Key Vault connection's, on the app
-  // registration in its own Entra tenant.
+function ConnectionRotation({ app }: { app: AppRegistration }) {
+  const manage = `Organization admins manage it on the ${
+    app.isMailConnection
+      ? "Mail connection page"
+      : app.isKeyVaultConnection
+        ? "Key Vaults page’s Connections tab"
+        : "Entra tenants page"
+  }.`;
   if (app.isKeyVaultConnection && !app.selfRotation) {
+    // Only Organization admins see a Key Vault connection's, on the app
+    // registration in its own Entra tenant.
     return (
-      <Section
-        title="Client secret rotation"
-        description="Lookout keeps a client secret of this app registration for a Key Vault connection, so its client secrets can’t be bound to a Key Vault. Organization admins manage it on the Key Vaults page’s Connections tab."
-      >
-        {null}
-      </Section>
+      <EmptyState icon={KeyRound} title="Its client secrets can’t be bound to a Key Vault">
+        Lookout keeps a client secret of this app registration for a Key Vault connection. {manage}
+      </EmptyState>
     );
   }
-  const managedOn = app.isMailConnection
-    ? "Mail connection page"
-    : app.isKeyVaultConnection
-      ? "Key Vaults page’s Connections tab"
-      : "Entra tenants page";
   return (
-    <Section
-      title="Client secret rotation"
-      description={`Lookout rotates this connection’s client secret itself and keeps it encrypted, so it can’t be bound to a Key Vault. Organization admins manage it on the ${managedOn}.`}
-    >
-      {app.selfRotation && (
-        <Card bodyClassName="[&>[role=group]]:mt-0">
+    <>
+      <p className="mb-3 text-sm text-fg-2">
+        Lookout rotates its client secret itself and keeps it encrypted, so it can’t be bound to a
+        Key Vault.
+      </p>
+      {app.selfRotation ? (
+        <Card
+          bodyClassName="[&>[role=group]]:mt-0"
+          footer={<p className="text-[12.5px] text-fg-2">{manage}</p>}
+        >
           <SelfRotationStatus
             selfRotation={app.selfRotation}
             label={`the ${connectionKind(app)}`}
           />
         </Card>
+      ) : (
+        <p className="text-sm text-fg-2">{manage}</p>
       )}
-    </Section>
+    </>
   );
 }
 
 const emptyNote: Note = { body: "", version: 0, updatedAt: null, updatedBy: null };
 
 /** Below this width, the client secrets table puts each one's pills under its name. */
-const COMPACT_WIDTH = 560;
+const COMPACT_WIDTH = 720;
 
 /** A client secret's place in one of the app registration's Rotation bindings. */
 interface BindingRole {
@@ -387,17 +572,19 @@ function bindingRoles(bindings: RotationBinding[]): Map<string, BindingRole> {
 /**
  * The pills about a client secret, one after another: whether Lookout
  * manages it, and how. One that belongs to a Rotation binding says which:
- * Current of its Key Vault secret, or Superseded, whose Expires column says
- * when it's cleaned up. A superseded one has Clean up under it, as the
- * binding's card has beside it, and says when a cleanup is queued; why one
- * failed goes under the key ID (CleanupError).
+ * Current, or Superseded, whose Expires column says when it's cleaned up, of
+ * its Key Vault secret, which links to the binding's page. A superseded one has
+ * Clean up under it, as it has on that page, and says when a cleanup is queued;
+ * why one failed goes under the key ID (CleanupError).
  */
 function SecretPills({
+  orgSlug,
   secret,
   app,
   role,
   cleanup,
 }: {
+  orgSlug: string;
   secret: ClientSecret;
   app: AppRegistration;
   role?: BindingRole;
@@ -413,11 +600,8 @@ function SecretPills({
     );
   }
   const { binding: b, secret: managed, superseded } = role;
-  // The column is as wide as the pills; the Key Vault secret's name under
-  // them wraps to fit, at its hyphens, rather than widening it. Wider, or
-  // under the key ID, it would wrap the client secret's name onto more
-  // lines and make every row taller. Under the name, on a phone, it takes
-  // the cell's width.
+  // The Key Vault secret's name wraps at its hyphens to fit the column, or,
+  // under the client secret's name, on a phone, the cell.
   const fit = "w-0 min-w-full text-xs [overflow-wrap:anywhere]";
   return (
     <div className="flex flex-col items-start gap-1 self-stretch">
@@ -432,17 +616,19 @@ function SecretPills({
         )}
         <OrphanedPill secret={secret} />
       </div>
-      {superseded ? (
-        cleanup
-      ) : (
-        <>
-          {/* Keep this space: without it the row's text, which screen
-              readers and tests read, runs together as "Currentof …". */}{" "}
-          <span className={cx(fit, "text-fg-2")}>
-            of <code>{b.keyVaultSecretName}</code>
-          </span>
-        </>
-      )}
+      {/* Keep this space: without it the row's text, which screen readers and
+          tests read, runs together as "Currentof …". */}{" "}
+      <span className={cx(fit, "text-fg-2")}>
+        of{" "}
+        <Link
+          to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
+          params={{ orgSlug, appRegistrationId: app.id, bindingId: b.id }}
+          className={dataLinkStyles}
+        >
+          <code>{b.keyVaultSecretName}</code>
+        </Link>
+      </span>
+      {cleanup}
     </div>
   );
 }
@@ -476,15 +662,15 @@ function SecretExpiry({ secret, role }: { secret: ClientSecret; role?: BindingRo
 }
 
 /**
- * The app registration's client secrets, a row each: its name, hint and key
+ * The app registration's client secrets, its page's second tab, a row each: its name, hint and key
  * ID, when it expires, whether Lookout manages it, its Note, and
  * Subscribe. One that belongs to a Rotation binding says whether it's the
  * binding's current or a superseded client secret; a superseded one offers
- * Clean up to those who can manage the binding, as the binding's card does.
+ * Clean up to those who can manage the binding, as the binding's page does.
  * Where there's no room for the Expires and Managed columns, as on a phone,
  * their pills go under the name.
  */
-function ClientSecretsSection({
+function ClientSecrets({
   orgSlug,
   detail,
   tenant,
@@ -496,12 +682,13 @@ function ClientSecretsSection({
   const { appRegistration: app, clientSecretNotes, canEditNotes } = detail;
   const notes = new Map(clientSecretNotes.map((n) => [n.clientSecretId, n.note]));
   const roles = bindingRoles(detail.bindings);
-  // Who can clean up from a binding's card can here too.
+  // Who can clean up from a binding's page can here too.
   const canManage = detail.canManageBindings && !whyNotRotatable(app, tenant);
   const [message, setMessage] = useState<string | null>(null);
   const clear = () => {
     setMessage(null);
   };
+  const expired = expiredUnmanagedCount(app.clientSecrets);
   const root = useRef<HTMLDivElement>(null);
   const width = useWidth(root);
   // Unmeasured, such as before the first layout, assume room for all.
@@ -513,11 +700,18 @@ function ClientSecretsSection({
     { label: "Subscribe", kind: "actions", className: stickyActionsHead },
   ];
   return (
-    <Section title="Client secrets">
+    <>
       {message && (
         <Callout tone="success" role="status" className="mb-3">
           <p>{message}</p>
         </Callout>
+      )}
+      {app.clientSecrets.length > 0 && (
+        <ListStatus
+          count={app.clientSecrets.length}
+          noun="client secret"
+          qualifiers={[expired > 0 && `${String(expired)} unmanaged, expired`]}
+        />
       )}
       <div ref={root}>
         {app.clientSecrets.length === 0 ? (
@@ -535,7 +729,6 @@ function ClientSecretsSection({
                   app={app}
                   binding={role.binding}
                   secret={role.secret}
-                  // The binding's card has a Clean up of its own for it.
                   triggerLabel={`Clean up ${role.secret.displayName ?? role.secret.keyId} of ${role.binding.keyVaultSecretName}`}
                   onOpen={clear}
                   onDone={setMessage}
@@ -568,7 +761,13 @@ function ClientSecretsSection({
                               <div>
                                 <SecretExpiry secret={s} role={role} />
                               </div>
-                              <SecretPills secret={s} app={app} role={role} cleanup={cleanup} />
+                              <SecretPills
+                                orgSlug={orgSlug}
+                                secret={s}
+                                app={app}
+                                role={role}
+                                cleanup={cleanup}
+                              />
                             </div>
                           )}
                         </Cell>
@@ -577,8 +776,14 @@ function ClientSecretsSection({
                             <Cell className="align-top">
                               <SecretExpiry secret={s} role={role} />
                             </Cell>
-                            <Cell className="align-top">
-                              <SecretPills secret={s} app={app} role={role} cleanup={cleanup} />
+                            <Cell className="min-w-50 align-top">
+                              <SecretPills
+                                orgSlug={orgSlug}
+                                secret={s}
+                                app={app}
+                                role={role}
+                                cleanup={cleanup}
+                              />
                             </Cell>
                           </>
                         )}
@@ -616,38 +821,40 @@ function ClientSecretsSection({
           </Table>
         )}
       </div>
-    </Section>
+    </>
   );
 }
 
 /** The app registration's certificates, which Lookout never changes. */
-function CertificatesSection({ app }: { app: AppRegistration }) {
+function Certificates({ app }: { app: AppRegistration }) {
+  if (app.certificates.length === 0) {
+    return (
+      <EmptyState icon={ShieldCheck} title="No certificates">
+        Lookout shows when a certificate expires but never changes it.
+      </EmptyState>
+    );
+  }
   return (
-    <Section title="Certificates">
-      {app.certificates.length === 0 ? (
-        <EmptyState icon={ShieldCheck} title="No certificates">
-          Lookout shows when a certificate expires but never changes it.
-        </EmptyState>
-      ) : (
-        <Table head={["Certificate", "Expires"]} label={`Certificates of ${app.displayName}`}>
-          {app.certificates.map((c) => (
-            <tr key={c.id}>
-              <Cell className="min-w-40 align-top">
-                <div className="font-medium [overflow-wrap:anywhere]">
-                  {c.displayName ?? <span className="font-normal text-fg-3">Unnamed</span>}
-                </div>
-                <div className="mt-0.5 text-xs text-fg-3 [overflow-wrap:anywhere]">
-                  Key ID <code>{c.keyId}</code>
-                </div>
-              </Cell>
-              <Cell className="align-top">
-                <ExpiryPill endAt={c.endAt} />
-              </Cell>
-            </tr>
-          ))}
-        </Table>
-      )}
-    </Section>
+    <>
+      <ListStatus count={app.certificates.length} noun="certificate" />
+      <Table head={["Certificate", "Expires"]} label={`Certificates of ${app.displayName}`}>
+        {app.certificates.map((c) => (
+          <tr key={c.id}>
+            <Cell className="min-w-40 align-top">
+              <div className="font-medium [overflow-wrap:anywhere]">
+                {c.displayName ?? <span className="font-normal text-fg-3">Unnamed</span>}
+              </div>
+              <div className="mt-0.5 text-xs text-fg-3 [overflow-wrap:anywhere]">
+                Key ID <code>{c.keyId}</code>
+              </div>
+            </Cell>
+            <Cell className="align-top">
+              <ExpiryPill endAt={c.endAt} />
+            </Cell>
+          </tr>
+        ))}
+      </Table>
+    </>
   );
 }
 
@@ -656,30 +863,21 @@ function CertificatesSection({ app }: { app: AppRegistration }) {
  * Entra connection, Lookout can rotate only where it's one of them, so it
  * says whether it is.
  */
-function EntraOwnersSection({ app, tenant }: { app: AppRegistration; tenant?: EntraTenant }) {
+function EntraOwners({ app, tenant }: { app: AppRegistration; tenant?: EntraTenant }) {
   const ownedOnly = tenant?.writeMode.mode === "owned_only";
   return (
-    <Section title="Entra owners">
-      {ownedOnly &&
-        (app.lookoutIsOwner ? (
-          <Callout tone="success" className="mb-2.5">
-            <p>Lookout’s Entra connection is one of them, so it can rotate client secrets here.</p>
-          </Callout>
-        ) : (
-          <Callout tone="warning" className="mb-2.5">
-            <p>
-              Lookout’s Entra connection isn’t one of them, so it can’t rotate client secrets here.
-            </p>
-          </Callout>
-        ))}
+    <>
       {app.ownerObjectIds.length === 0 ? (
-        <EmptyState icon={Users} title="No Entra owners">
-          {canBeClaimed(app)
-            ? "Add one in the Entra admin center: a Team owner who’s an Entra owner can claim it directly."
-            : "Entra listed none when Lookout last synced it."}
-        </EmptyState>
+        <>
+          <span className="text-fg-3">None</span>
+          <span className="mt-0.5 block text-xs text-fg-2">
+            {canBeClaimed(app)
+              ? "Add one in the Entra admin center: a Team owner who’s an Entra owner can claim it directly."
+              : "Entra listed none when Lookout last synced it."}
+          </span>
+        </>
       ) : (
-        <ul className="flex flex-col gap-1 text-[13px] [overflow-wrap:anywhere]">
+        <ul aria-label="Entra owners" className="flex flex-col gap-1">
           {app.ownerObjectIds.map((id) => (
             <li key={id}>
               <code>{id}</code>
@@ -687,6 +885,18 @@ function EntraOwnersSection({ app, tenant }: { app: AppRegistration; tenant?: En
           ))}
         </ul>
       )}
-    </Section>
+      {ownedOnly &&
+        (app.lookoutIsOwner ? (
+          <Callout tone="success" className="mt-2">
+            <p>Lookout’s Entra connection is one of them, so it can rotate client secrets here.</p>
+          </Callout>
+        ) : (
+          <Callout tone="warning" className="mt-2">
+            <p>
+              Lookout’s Entra connection isn’t one of them, so it can’t rotate client secrets here.
+            </p>
+          </Callout>
+        ))}
+    </>
   );
 }

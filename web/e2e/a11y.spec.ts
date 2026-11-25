@@ -65,6 +65,10 @@ for (const colorScheme of ["light", "dark"] as const) {
     for (const [name, path] of [
       ["master list", paths.masterList],
       ["app registration", paths.appRegistration],
+      ["app registration: Client secrets", `${paths.appRegistration}?tab=client-secrets`],
+      ["app registration: Certificates", `${paths.appRegistration}?tab=certificates`],
+      ["app registration: Details", `${paths.appRegistration}?tab=details`],
+      ["app registration: Activity", `${paths.appRegistration}?tab=activity`],
       ["Team", paths.team],
       ["Defaults", paths.defaults],
       ["Entra tenants", paths.entraTenants],

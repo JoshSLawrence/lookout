@@ -82,15 +82,14 @@ test("a Team member reads the Team's Activity and its app registration's, until 
   await expect(teamActivity.getByRole("row", { name: /Added Dana Invitee/ })).toHaveCount(0);
   expect(await axeViolations(dana, '[role="tabpanel"]:not([hidden])')).toEqual([]);
 
-  // And the app registration's, at the end of its page.
+  // And the app registration's, on its page's last tab.
   await dana.goto(appURL);
-  const activityHeading = dana.getByRole("heading", { name: "Activity", exact: true, level: 2 });
-  const appActivity = dana.locator("section").filter({ has: activityHeading });
-  // It starts collapsed.
-  const show = appActivity.getByRole("button", { name: "Show Activity" });
-  await expect(show).toHaveAttribute("aria-expanded", "false");
-  await show.click();
+  const activityTab = dana.getByRole("tab", { name: "Activity" });
+  await expect(activityTab).toHaveAttribute("aria-selected", "false");
+  await activityTab.click();
+  const appActivity = dana.getByRole("tabpanel", { name: "Activity" });
   await expect(appActivity.getByRole("row", { name: claimed })).toBeVisible();
+  await expect(dana).toHaveURL(`${appURL}?tab=activity`);
   // The Team is found by name, under More filters.
   await appActivity.getByRole("button", { name: "More filters" }).click();
   await appActivity.getByRole("combobox", { name: "Team" }).fill(team);
@@ -99,11 +98,7 @@ test("a Team member reads the Team's Activity and its app registration's, until 
     appActivity.getByRole("listitem").filter({ hasText: `Team: ${team}` }),
   ).toBeVisible();
   await expect(appActivity.getByRole("row", { name: claimed })).toBeVisible();
-  // Marked, so axe checks only the Activity Section.
-  await appActivity.evaluate((el) => {
-    el.setAttribute("data-e2e", "app-registration-activity");
-  });
-  expect(await axeViolations(dana, '[data-e2e="app-registration-activity"]')).toEqual([]);
+  expect(await axeViolations(dana, '[role="tabpanel"]:not([hidden])')).toEqual([]);
 
   // Releasing it takes Dana's access to its Activity with it, though the
   // Team's Activity still has the claim.
@@ -118,7 +113,7 @@ test("a Team member reads the Team's Activity and its app registration's, until 
   );
   await dana.reload();
   await expect(dana.getByRole("heading", { name: "Contoso HR Portal" })).toBeVisible();
-  await expect(activityHeading).toHaveCount(0);
+  await expect(activityTab).toHaveCount(0);
   await dana.goto(teamURL);
   await dana.getByRole("tab", { name: "Activity" }).click();
   await expect(teamActivity.getByRole("row", { name: claimed })).toBeVisible();

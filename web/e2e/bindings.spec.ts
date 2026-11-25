@@ -3,7 +3,14 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { axeViolations, themes } from "./axe";
-import { allowUnregisteredVaults, createOrganization, orgTab, signIn, unique } from "./helpers";
+import {
+  allowUnregisteredVaults,
+  createOrganization,
+  expectRailBesideThenAfter,
+  orgTab,
+  signIn,
+  unique,
+} from "./helpers";
 
 // The fake Graph's Contoso connection, which works with any tenant ID as a
 // copy of the fake Contoso tenant (Tenant-wide), so each run registers an
@@ -50,18 +57,43 @@ async function claimHrPortal(page: Page, prefix: string) {
   await page.getByRole("link", { name: "Contoso HR Portal" }).click();
   await page.getByRole("button", { name: "Claim Contoso HR Portal" }).click();
   await page.getByRole("button", { name: "Claim for this Team" }).click();
-  await expect(page.getByRole("link", { name: team })).toBeVisible();
+  await expect(
+    page.getByRole("main").locator("header").getByRole("link", { name: team }),
+  ).toBeVisible();
   // The Claim dialog has closed, and given focus back to the page, so it
   // can't take it from the next dialog.
   await expect(page.getByRole("dialog")).toHaveCount(0);
   return org;
 }
 
+const kvName = "contoso-hr-portal-client-secret";
+
+/** The Client secrets tab's rows with this text, once the tab is open. */
+function clientSecretRows(page: Page, text: string | RegExp) {
+  return page
+    .getByRole("table", { name: "Client secrets of Contoso HR Portal" })
+    .getByRole("row")
+    .filter({ has: page.getByText(text, { exact: true }) });
+}
+
+/** Opens one of the app registration page's tabs. */
+async function openTab(page: Page, name: RegExp) {
+  const tab = page.getByRole("tab", { name });
+  await tab.click();
+  await expect(tab).toHaveAttribute("aria-selected", "true");
+}
+
+/** Chooses from the menu of a binding's row. */
+async function choose(row: Locator, item: string) {
+  await row.getByRole("button", { name: /^More actions for/ }).click();
+  await row.page().getByRole("menuitem", { name: item }).click();
+}
+
 /**
  * Claims HR Portal, as claimHrPortal does, and binds its one client
  * secret, hr-portal, to a Key Vault secret. It waits until the worker has
- * rotated it, so hr-portal is superseded, and returns the binding's card
- * and its list of superseded client secrets.
+ * rotated it, so hr-portal is superseded, and returns the binding's row in
+ * the table of Rotation bindings, which its page opens on.
  */
 async function bindHrPortal(page: Page, prefix: string) {
   const org = await claimHrPortal(page, prefix);
@@ -70,28 +102,26 @@ async function bindHrPortal(page: Page, prefix: string) {
   // Lookout rotates it at once.
   await page.getByRole("button", { name: "Create a Rotation binding" }).click();
   const form = page.getByRole("form", { name: "Create a Rotation binding" });
-  await expect(form.getByLabel("Key Vault secret name")).toHaveValue(
-    "contoso-hr-portal-client-secret",
-  );
+  await expect(form.getByLabel("Key Vault secret name")).toHaveValue(kvName);
   await form.getByLabel("Vault URI").fill(`https://e2e-${org.suffix.slice(-8)}.vault.azure.net/`);
   await form.getByRole("button", { name: "Create and rotate" }).click();
-  await expect(
-    page.getByRole("status").filter({ hasText: "Created contoso-hr-portal-client-secret." }),
-  ).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: `Created ${kvName}.` })).toBeVisible();
 
   // The worker rotates it: a new current client secret, and hr-portal
   // superseded.
-  const card = page.getByRole("listitem", {
-    name: "Rotation binding contoso-hr-portal-client-secret",
-  });
-  const superseded = card.getByRole("list", {
-    name: "Superseded client secrets of contoso-hr-portal-client-secret",
-  });
+  await openTab(page, /^Client secrets/);
   await expect(async () => {
     await page.reload();
-    await expect(superseded).toContainText("hr-portal", { timeout: 2_000 });
+    await expect(clientSecretRows(page, "hr-portal")).toContainText(`Superseded of ${kvName}`, {
+      timeout: 2_000,
+    });
   }).toPass({ timeout: 45_000 });
-  return { card, superseded };
+  await openTab(page, /^Rotation bindings/);
+  const row = page
+    .getByRole("table", { name: "Rotation bindings of Contoso HR Portal" })
+    .getByRole("row", { name: kvName });
+  await expect(row).toBeVisible();
+  return { org, row };
 }
 
 test("a Locked default never leaves the app registration default unsaveable", async ({ page }) => {
@@ -155,33 +185,35 @@ test("bind a client secret to Key Vault, see it rotated, and force a rotation th
   // A forced rotation that lands while the previous one is finishing waits
   // for the rotation scheduler, which runs every minute.
   test.setTimeout(150_000);
-  const { card, superseded } = await bindHrPortal(page, "E2E Bindings");
-  await expect(card).toContainText(/Lookout: contoso-hr-portal-client-secret \d{4}-\d{2}-\d{2}/);
-  await expect(card).not.toContainText("Rotation queued");
-  await expect(card).toContainText("Active");
+  const { row } = await bindHrPortal(page, "E2E Bindings");
+  await expect(row).toContainText(/Active.*Next .*Expires in \d+ days/);
+  await expect(row).not.toContainText("Rotation queued");
   // Both are managed now.
+  await openTab(page, /^Client secrets, 2$/);
+  await expect(
+    clientSecretRows(page, /^Lookout: contoso-hr-portal-client-secret \d{4}-\d{2}-\d{2}/),
+  ).toContainText(`Current of ${kvName}`);
   await expect(page.getByText("Unmanaged", { exact: true })).toHaveCount(0);
+  await openTab(page, /^Rotation bindings, 1$/);
 
   // A forced rotation supersedes that one too. The Key Vault secret has a
   // version now, which an app may be reading, so the rotation waits for Entra
-  // before it writes another. The card shows it, with no reload.
-  await card
-    .getByRole("button", { name: "Force rotation of contoso-hr-portal-client-secret" })
-    .click();
+  // before it writes another. The row shows it, with no reload.
+  await choose(row, "Force rotation…");
   await page
-    .getByRole("dialog", { name: "Force a rotation of contoso-hr-portal-client-secret?" })
+    .getByRole("dialog", { name: `Force a rotation of ${kvName}?` })
     .getByRole("button", { name: "Force rotation" })
     .click();
-  await expect(card.getByRole("status")).toContainText("Rotation queued.");
-  const writeNow = card.getByRole("button", {
-    name: "Write now to contoso-hr-portal-client-secret",
-  });
+  await expect(
+    page.getByRole("status").filter({ hasText: `${kvName}: Rotation queued.` }),
+  ).toBeVisible();
+  const writeNow = row.getByRole("button", { name: `Write now to ${kvName}` });
   await expect(writeNow).toBeVisible({ timeout: 90_000 });
-  await expect(card.getByText("Rotating", { exact: true })).toBeVisible();
-  await expect(card).toContainText(/Created the new client secret at .*Writes it to Key Vault at/);
-  await expect(superseded.getByRole("listitem")).toHaveCount(1);
+  await expect(row.getByText("Rotating", { exact: true })).toBeVisible();
+  await expect(row).toContainText(/Writes to Key Vault at about/);
+  await expect(page.getByRole("status").filter({ hasText: "1 rotating" })).toBeVisible();
 
-  // Avery won't wait for it. The card follows it to its end.
+  // Avery won't wait for it. The row follows it to its end.
   await writeNow.click();
   const confirm = page.getByRole("dialog", {
     name: "Write the new client secret to Key Vault now?",
@@ -189,11 +221,16 @@ test("bind a client secret to Key Vault, see it rotated, and force a rotation th
   expect(await pageAxeViolations(page)).toEqual([]);
   await confirm.getByRole("button", { name: "Write now" }).click();
   await expect(confirm).toHaveCount(0);
-  await expect(superseded.getByRole("listitem")).toHaveCount(2, { timeout: 20_000 });
-  await expect(card.getByText("Rotating", { exact: true })).toHaveCount(0);
-  await expect(
-    card.getByRole("button", { name: "Force rotation of contoso-hr-portal-client-secret" }),
-  ).toBeVisible();
+  // Focus is on what stays beside Write now.
+  await expect(row.getByRole("button", { name: `More actions for ${kvName}` })).toBeFocused();
+  await expect(row.getByText("Rotating", { exact: true })).toHaveCount(0, { timeout: 20_000 });
+  await expect(row).toContainText(/Next /);
+  await row.getByRole("button", { name: `More actions for ${kvName}` }).click();
+  await expect(page.getByRole("menuitem", { name: "Force rotation…" })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  // One more is superseded, on the next tab, with no reload either.
+  await openTab(page, /^Client secrets, 3$/);
+  await expect(clientSecretRows(page, "Superseded")).toHaveCount(2);
 
   // Each step is audited.
   await orgTab(page, "Audit log").click();
@@ -209,22 +246,20 @@ test("bind a client secret to Key Vault, see it rotated, and force a rotation th
   ).toHaveCount(2);
 });
 
-const kvName = "contoso-hr-portal-client-secret";
-
-/** Opens the page of HR Portal's binding from its card's name, and returns its path. */
-async function openBindingPage(page: Page, card: Locator) {
-  await card.getByRole("link", { name: kvName }).click();
+/** Opens the page of HR Portal's binding from its row's name, and returns its path. */
+async function openBindingPage(page: Page, row: Locator) {
+  await row.getByRole("link", { name: kvName }).click();
   await expect(page.getByRole("heading", { level: 1, name: kvName })).toBeVisible();
   const path = new URL(page.url()).pathname;
   expect(path).toMatch(/\/app-registrations\/[0-9a-f-]{36}\/bindings\/[0-9a-f-]{36}$/);
   return path;
 }
 
-test("opens a binding's page from its card and writes now there", async ({ page }) => {
+test("opens a binding's page from its row and writes now there", async ({ page }) => {
   // As above, a forced rotation may wait for the scheduler.
   test.setTimeout(150_000);
-  const { card } = await bindHrPortal(page, "E2E Binding page");
-  await openBindingPage(page, card);
+  const { row } = await bindHrPortal(page, "E2E Binding page");
+  await openBindingPage(page, row);
   const main = page.getByRole("main");
   const secrets = page.getByRole("table", { name: `Client secrets of ${kvName}` });
   await expect(main.getByText("Active", { exact: true })).toBeVisible();
@@ -269,8 +304,8 @@ test("a binding's page fits a phone and has no accessibility violations, whateve
   page,
 }) => {
   test.setTimeout(150_000);
-  const { card } = await bindHrPortal(page, "E2E Binding states");
-  const path = await openBindingPage(page, card);
+  const { row } = await bindHrPortal(page, "E2E Binding states");
+  const path = await openBindingPage(page, row);
   const api = `/api/v1${path.replace(/^\/o\//, "/orgs/")}`;
   const bound = (await (await page.request.get(api)).json()) as {
     currentClientSecret: { keyId: string };
@@ -401,7 +436,7 @@ test("a binding's page fits a phone and has no accessibility violations, whateve
         await page.emulateMedia({ colorScheme: theme });
         for (const width of [1280, 390]) {
           await page.setViewportSize({ width, height: 844 });
-          await expect.poll(async () => (await pageSize(page)).width).toBe(width);
+          await expect.poll(() => pageWidth(page)).toBe(width);
           expect(await cutPills(page)).toEqual([]);
           expect(await pageAxeViolations(page)).toEqual([]);
         }
@@ -425,6 +460,7 @@ test("a binding's page fits a phone and has no accessibility violations, whateve
     await page.setViewportSize({ width: 390, height: 844 });
     const narrow = await boxes();
     expect(narrow.rail.y).toBeGreaterThan(narrow.rotation.y);
+    await expectRailBesideThenAfter(page, `About ${kvName}`);
   });
 });
 
@@ -432,11 +468,16 @@ test("force the cleanup of a superseded client secret, typing the app registrati
   page,
 }) => {
   test.setTimeout(120_000);
-  const { card, superseded } = await bindHrPortal(page, "E2E Cleanup");
+  const { row } = await bindHrPortal(page, "E2E Cleanup");
+  await openBindingPage(page, row);
+  const main = page.getByRole("main");
+  const secrets = page
+    .getByRole("table", { name: `Client secrets of ${kvName}` })
+    .locator("tbody > tr");
 
   // Only the superseded client secret offers it, never the current one.
-  await expect(card.getByRole("button", { name: /^Clean up/ })).toHaveCount(1);
-  await card.getByRole("button", { name: "Clean up hr-portal" }).click();
+  await expect(main.getByRole("button", { name: /^Clean up/ })).toHaveCount(1);
+  await main.getByRole("button", { name: "Clean up hr-portal" }).click();
   const dialog = page.getByRole("form", {
     name: "Delete the superseded client secret hr-portal",
   });
@@ -455,7 +496,7 @@ test("force the cleanup of a superseded client secret, typing the app registrati
   await confirm.fill("Contoso HR Portal");
   await expect(remove).toBeEnabled();
   await remove.click();
-  await expect(card.getByRole("status")).toContainText(
+  await expect(main.getByRole("status")).toContainText(
     "Cleanup queued. Lookout deletes hr-portal from Entra within a minute",
   );
 
@@ -464,11 +505,11 @@ test("force the cleanup of a superseded client secret, typing the app registrati
   await expect(async () => {
     await page.reload();
     // Until the page has loaded, it lists no superseded client secret either.
-    await expect(card).toContainText("Active", { timeout: 2_000 });
-    await expect(superseded).toHaveCount(0, { timeout: 2_000 });
+    await expect(main).toContainText("Active", { timeout: 2_000 });
+    await expect(secrets).toHaveCount(1, { timeout: 2_000 });
   }).toPass({ timeout: 60_000 });
-  await expect(card).toContainText("Active");
-  await expect(card).toContainText(/Lookout: contoso-hr-portal-client-secret \d{4}-\d{2}-\d{2}/);
+  await expect(main).toContainText("Active");
+  await expect(secrets).toContainText(/Lookout: contoso-hr-portal-client-secret \d{4}-\d{2}-\d{2}/);
 
   // Both steps are audited.
   await orgTab(page, "Audit log").click();
@@ -483,11 +524,13 @@ test("force the cleanup of a superseded client secret, typing the app registrati
 test("clean up a superseded client secret from the Client secrets table", async ({ page }) => {
   test.setTimeout(120_000);
   await bindHrPortal(page, "E2E Table cleanup");
+  await openTab(page, /^Client secrets/);
   const table = page.getByRole("table", { name: "Client secrets of Contoso HR Portal" });
-  const row = (name: string | RegExp) =>
-    table.getByRole("row").filter({ has: page.getByText(name, { exact: true }) });
-  const supersededRow = row("hr-portal");
-  const currentRow = row(/^Lookout: contoso-hr-portal-client-secret \d{4}-\d{2}-\d{2}/);
+  const supersededRow = clientSecretRows(page, "hr-portal");
+  const currentRow = clientSecretRows(
+    page,
+    /^Lookout: contoso-hr-portal-client-secret \d{4}-\d{2}-\d{2}/,
+  );
 
   // The current one says which binding it belongs to, and the superseded
   // one when it's cleaned up. Only the superseded one offers Clean up.
@@ -496,7 +539,7 @@ test("clean up a superseded client secret from the Client secrets table", async 
   await expect(supersededRow).toContainText(/Cleanup in \d+ days/);
   await expect(table.getByRole("button", { name: /^Clean up/ })).toHaveCount(1);
 
-  // The same dialog as the binding's card: it needs the app registration's
+  // The same dialog as the binding's page: it needs the app registration's
   // name, exactly.
   await supersededRow
     .getByRole("button", {
@@ -512,12 +555,12 @@ test("clean up a superseded client secret from the Client secrets table", async 
   await expect(remove).toBeDisabled();
   await dialog.getByLabel("App registration name").fill("Contoso HR Portal");
   await remove.click();
-  const section = page.locator("section").filter({
-    has: page.getByRole("heading", { name: "Client secrets", exact: true }),
-  });
-  await expect(section.getByRole("status")).toContainText(
-    "Cleanup queued. Lookout deletes hr-portal from Entra within a minute",
-  );
+  await expect(
+    page
+      .getByRole("tabpanel", { name: /^Client secrets/ })
+      .getByRole("status")
+      .filter({ hasText: "Cleanup queued. Lookout deletes hr-portal from Entra within a minute" }),
+  ).toBeVisible();
 
   // The worker deletes it from Entra, so the table no longer lists it.
   await expect(async () => {
@@ -541,17 +584,14 @@ function pageAxeViolations(page: Page) {
   return axeViolations(page, { exclude: 'nav[aria-label="Main"]' });
 }
 
-/** How wide and tall the page is, including anything that overflows it. */
-function pageSize(page: Page) {
-  return page.evaluate(() => ({
-    width: document.documentElement.scrollWidth,
-    height: document.documentElement.scrollHeight,
-  }));
+/** How wide the page is, including anything that overflows it. */
+function pageWidth(page: Page) {
+  return page.evaluate(() => document.documentElement.scrollWidth);
 }
 
 /**
- * The pills on the page cut short, or, outside a table, which scrolls
- * sideways on its own, cut off by the edge of the page.
+ * The pills on the page cut short, or, outside a table or a row of tabs, which
+ * scroll sideways on their own, cut off by the edge of the page.
  */
 function cutPills(page: Page) {
   return page
@@ -562,85 +602,628 @@ function cutPills(page: Page) {
         .filter((p) => {
           if (p.getClientRects().length === 0) return false;
           if (p.scrollWidth > p.clientWidth + 1) return true;
-          if (p.closest("table")) return false;
+          if (p.closest("table, [role=tablist]")) return false;
           return p.getBoundingClientRect().right > document.documentElement.clientWidth + 1;
         })
         .map((p) => p.textContent),
     );
 }
 
-test("the app registration page has its rail beside it, fits a phone, and has no accessibility violations", async ({
+/** A Rotation binding, as the API returns it. */
+interface Bound {
+  id: string;
+  keyVaultSecretName: string;
+  currentClientSecret: { keyId: string; endAt: string };
+}
+
+const vaultId = "1a2b3c4d-0000-4000-8000-000000000001";
+const day = 24 * 60 * 60 * 1000;
+
+/**
+ * The Rotation bindings, in each state, that stand in for HR Portal's one,
+ * bound, whose ID the first keeps.
+ */
+function bindingsInEachState(bound: Bound): Record<string, object[]> {
+  const now = Date.now();
+  const at = (days: number) => new Date(now + days * day).toISOString();
+  const binding = (n: number, keyVaultSecretName: string, over: object = {}) => ({
+    ...bound,
+    id: n === 0 ? bound.id : `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`,
+    keyVaultSecretName,
+    ...over,
+  });
+  const onVault = { registeredVault: { id: vaultId, name: "Payments production" } };
+  const expiring = (days: number) => ({
+    currentClientSecret: { ...bound.currentClientSecret, endAt: at(days) },
+  });
+  const rotating = {
+    rotationQueued: true,
+    rotation: { startedAt: at(0), createdAt: at(0), writesAt: at(0.008), writeNow: null },
+    ...expiring(29),
+  };
+  const failing = {
+    state: "failing",
+    consecutiveFailures: 5,
+    failingSince: at(-3),
+    lastError: "Key Vault returned 403 Forbidden.",
+    ...expiring(9),
+  };
+  const mixed = [
+    binding(0, "contoso-payroll-api-production-client-secret"),
+    binding(1, "payroll-reporting-client-secret", rotating),
+    binding(2, "payroll-ledger-sync-client-secret", failing),
+    binding(3, "payroll-archive-client-secret", { state: "paused", pausedAt: at(-5) }),
+    binding(4, "payroll-sso-client-secret", onVault),
+    binding(5, "payroll-webhook-client-secret", {
+      state: "broken",
+      brokenAt: at(-2),
+      currentClientSecret: null,
+    }),
+  ];
+  return {
+    none: [],
+    "one, healthy": [binding(0, kvName)],
+    mixed,
+    "many, with long names": Array.from({ length: 12 }, (_, n) =>
+      binding(n, `contoso-payroll-${"eu-west-production-".repeat(5)}${String(n)}-client-secret`, {
+        ...(n === 1 ? { ...rotating, ...onVault } : {}),
+        ...(n === 2 ? { ...failing, rotationQueued: true } : {}),
+        ...(n === 3
+          ? { registeredVault: { id: vaultId, name: `Payments ${"production ".repeat(8)}` } }
+          : {}),
+        ...(n === 4 ? { effective: null } : {}),
+        ...(n === 5 ? { rotationQueued: true } : {}),
+        ...(n === 6
+          ? {
+              consecutiveFailures: 3,
+              lastError: "Key Vault returned 403 Forbidden. Grant Key Vault Secrets Officer.",
+              rotationQueued: true,
+            }
+          : {}),
+        ...(n === 7 ? { warning: "Lookout hasn't written to this Key Vault secret yet." } : {}),
+      }),
+    ),
+  };
+}
+
+/** A Registered vault that's failing Lookout's checks, as the API lists it. */
+const failingVault = {
+  id: vaultId,
+  version: 0,
+  name: "Payments production",
+  vaultUri: "https://kv-contoso-pay-prod.vault.azure.net/",
+  connection: {
+    kind: "entra",
+    id: vaultId,
+    entraTenantId: vaultId,
+    displayName: "Contoso",
+    clientId: vaultId,
+  },
+  sharing: { allTeams: true, teams: [] },
+  bindingCount: 1,
+  failingBindingCount: 0,
+  unregisteredBindingCount: 0,
+  health: "failing",
+  failingSince: "2026-11-22T21:40:00Z",
+  lastTest: null,
+  lastWrittenAt: null,
+  createdAt: "2026-11-20T09:00:00Z",
+};
+
+/** What an app registration's page shows, of what the API returns. */
+interface Detail {
+  appRegistration: Record<string, unknown>;
+  bindings: object[];
+  canManageBindings: boolean;
+  canEditNotes: boolean;
+  canSeeActivity: boolean;
+  claimRequests: object[];
+}
+
+/**
+ * Has the app registration page show what change makes of what the API
+ * returns, with a Registered vault that's failing its checks. It returns the
+ * page's path, and its bindings' own, as the API returned them.
+ */
+async function patchDetail(page: Page, change: (detail: Detail) => void) {
+  const path = new URL(page.url()).pathname;
+  const api = `/api/v1${path.replace(/^\/o\//, "/orgs/")}`;
+  const { bindings } = (await (await page.request.get(api)).json()) as { bindings: Bound[] };
+  await page.route(
+    (url) => url.pathname === api,
+    async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as Detail;
+      change(body);
+      await route.fulfill({ response, json: body });
+    },
+  );
+  await page.route(
+    (url) => url.pathname.startsWith("/api/") && url.pathname.endsWith("/key-vaults"),
+    async (route) => {
+      if (route.request().url().includes("/teams/")) return route.continue();
+      return route.fulfill({ json: { vaults: [failingVault] } });
+    },
+  );
+  const [bound] = bindings;
+  if (!bound) throw new Error("HR Portal has no Rotation binding");
+  return { path, bound };
+}
+
+/** Each row of the bindings table: its top in the window, and its height. */
+function rowBoxes(page: Page) {
+  return page
+    .getByRole("table", { name: /^Rotation bindings of/ })
+    .locator("tbody > tr")
+    .evaluateAll((rows) =>
+      rows.map((r) => {
+        const { top, height, bottom } = r.getBoundingClientRect();
+        return { top, height, bottom };
+      }),
+    );
+}
+
+test("the app registration page's tabs fit a phone and have no accessibility violations, whatever its state", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  await bindHrPortal(page, "E2E App page");
+  let change: (detail: Detail) => void = () => undefined;
+  const { path, bound } = await patchDetail(page, (detail) => {
+    change(detail);
+  });
+  const bindings = bindingsInEachState(bound);
+  const all = (d: Detail) => {
+    d.bindings = bindings.mixed ?? [];
+  };
+  const readOnly = (d: Detail) => {
+    all(d);
+    d.canManageBindings = false;
+    d.canEditNotes = false;
+  };
+
+  /** Opens tab, and checks it in both themes, on a desktop and on a phone. */
+  async function check(tab: string, ready: Locator) {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(tab === "" ? path : `${path}?tab=${tab}`);
+    await expect(ready).toBeVisible();
+    for (const theme of themes) {
+      await page.emulateMedia({ colorScheme: theme });
+      for (const width of [1280, 1024, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        await expect.poll(() => pageWidth(page)).toBe(width);
+        expect(await cutPills(page)).toEqual([]);
+        if (width !== 1024) expect(await pageAxeViolations(page)).toEqual([]);
+      }
+    }
+  }
+
+  const table = page.getByRole("table", { name: "Rotation bindings of Contoso HR Portal" });
+  for (const [state, shown] of Object.entries(bindings)) {
+    await test.step(`bindings: ${state}`, async () => {
+      change = (d) => {
+        d.bindings = shown;
+      };
+      await check(
+        "",
+        shown.length === 0
+          ? page.getByText("No Rotation bindings yet")
+          : table.getByRole("row").nth(shown.length),
+      );
+    });
+  }
+  for (const [who, shown] of [
+    ["a Team member", readOnly],
+    [
+      "anyone else",
+      (d: Detail) => {
+        readOnly(d);
+        d.canSeeActivity = false;
+      },
+    ],
+    [
+      "one deleted in Entra",
+      (d: Detail) => {
+        all(d);
+        d.appRegistration.deletedInEntraAt = new Date().toISOString();
+      },
+    ],
+    [
+      "one Lookout can't write to",
+      (d: Detail) => {
+        all(d);
+        d.appRegistration.writeAccess = false;
+      },
+    ],
+  ] as const) {
+    await test.step(`bindings: ${who}`, async () => {
+      change = shown;
+      await check("", table.getByRole("row").nth(6));
+      await expect(page.getByRole("button", { name: "Create a Rotation binding" })).toHaveCount(0);
+      await expect(table.getByRole("button")).toHaveCount(0);
+    });
+  }
+  await test.step("bindings: unclaimed", async () => {
+    change = (d) => {
+      d.bindings = [];
+      d.appRegistration.teamId = null;
+      d.appRegistration.teamName = null;
+      d.canManageBindings = false;
+    };
+    await check("", page.getByText("Claim it for a Team before binding"));
+  });
+  await test.step("bindings: a connection's", async () => {
+    change = (d) => {
+      d.bindings = [];
+      d.appRegistration.isEntraConnection = true;
+      d.appRegistration.teamId = null;
+    };
+    await check("", page.getByText(/rotates its client secret itself and keeps it encrypted/));
+    await expect(page.getByRole("tab").first()).toHaveText("Client secret rotation");
+  });
+  for (const [tab, ready] of [
+    ["client-secrets", page.getByRole("table", { name: "Client secrets of Contoso HR Portal" })],
+    ["certificates", page.getByRole("table", { name: "Certificates of Contoso HR Portal" })],
+    ["details", page.getByText("Application (client) ID")],
+    ["activity", page.getByRole("table", { name: "Activity of Contoso HR Portal" })],
+  ] as const) {
+    await test.step(tab, async () => {
+      change = all;
+      await check(tab, ready);
+    });
+  }
+  await test.step("details: with no Entra owners, and Lookout not one of them", async () => {
+    await page.route(
+      (url) => url.pathname.endsWith("/entra-tenants"),
+      async (route) => {
+        const response = await route.fetch();
+        const body = (await response.json()) as {
+          entraTenants: { writeMode: { mode: string } }[];
+        };
+        for (const t of body.entraTenants) t.writeMode.mode = "owned_only";
+        await route.fulfill({ response, json: body });
+      },
+    );
+    change = (d) => {
+      d.appRegistration.ownerObjectIds = [];
+    };
+    await check("details", page.getByText(/Lookout’s Entra connection isn’t one of them/));
+  });
+
+  await test.step("with the Notes being edited, on a phone", async () => {
+    change = all;
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${path}?tab=client-secrets`);
+    await page.getByRole("button", { name: "Add a Note on the client secret hr-portal" }).click();
+    await expect(page.getByRole("form", { name: /^Edit the Note on/ })).toBeVisible();
+    await expect.poll(() => pageWidth(page)).toBe(390);
+    await page.goto(`${path}?tab=details`);
+    await page.getByRole("button", { name: "Add a Note on Contoso HR Portal" }).click();
+    await expect(page.getByRole("form", { name: /^Edit the Note on/ })).toBeVisible();
+    await expect.poll(() => pageWidth(page)).toBe(390);
+  });
+});
+
+test("a person lands on the Rotation bindings: they're in the first screen, a row each", async ({
   page,
 }) => {
   test.setTimeout(150_000);
-  const { card } = await bindHrPortal(page, "E2E App page");
-  // The fixture: one Rotation binding and two client secrets, hr-portal,
-  // superseded, and the one Lookout rotated it to.
-  const secrets = page.getByRole("table", { name: "Client secrets of Contoso HR Portal" });
-  await expect(secrets.locator("tbody > tr")).toHaveCount(2);
-  const rail = page.getByRole("complementary", { name: "About Contoso HR Portal" });
-  const bindings = page.getByRole("heading", { name: "Rotation bindings" });
-
-  await test.step("at 1280px the rail is beside the main column, and the page is short", async () => {
-    await page.setViewportSize({ width: 1280, height: 900 });
-    const railBox = await rail.boundingBox();
-    const bindingsBox = await bindings.boundingBox();
-    expect(railBox && bindingsBox && railBox.x > bindingsBox.x + bindingsBox.width).toBe(true);
-    const size = await pageSize(page);
-    expect(size.width).toBe(1280);
-    expect(size.height).toBeLessThan(1400);
-    expect(await cutPills(page)).toEqual([]);
-    // The rail stays in view as the main column scrolls.
-    await page.mouse.wheel(0, 400);
-    await expect(rail.getByRole("heading", { name: "Details" })).toBeInViewport();
+  await bindHrPortal(page, "E2E First screen");
+  let shown: object[] = [];
+  const { path, bound } = await patchDetail(page, (d) => {
+    d.bindings = shown;
   });
+  const bindings = bindingsInEachState(bound);
 
-  await test.step("below 1024px the rail stacks below the main column", async () => {
-    await page.setViewportSize({ width: 1024, height: 900 });
-    expect((await pageSize(page)).width).toBe(1024);
-    await page.setViewportSize({ width: 1023, height: 900 });
-    const railBox = await rail.boundingBox();
-    // Activity is the main column's last part.
-    const activityBox = await page
-      .getByRole("heading", { name: "Activity", exact: true })
-      .boundingBox();
-    expect(railBox && activityBox && railBox.y > activityBox.y + activityBox.height).toBe(true);
-    expect((await pageSize(page)).width).toBe(1023);
-  });
-
-  await test.step("on a phone nothing scrolls sideways, even with Notes open", async () => {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect.poll(async () => (await pageSize(page)).width).toBe(390);
-    expect(await cutPills(page)).toEqual([]);
-    await secrets
-      .getByRole("button", { name: "Add a Note on the client secret hr-portal" })
-      .click();
-    await card.getByRole("button", { name: /^Add a Note on the Rotation binding/ }).click();
-    const editors = page.getByRole("form", { name: /^Edit the Note on/ });
-    await expect(editors).toHaveCount(2);
-    await expect.poll(async () => (await pageSize(page)).width).toBe(390);
-    for (let i = 0; i < 2; i++) {
-      await editors.first().getByRole("button", { name: "Cancel" }).click();
+  await test.step("at 1280x800, with six, in every state", async () => {
+    shown = bindings.mixed ?? [];
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(path);
+    await expect(page.getByText("1 writes to a vault that’s failing")).toBeVisible();
+    const rows = await rowBoxes(page);
+    expect(rows).toHaveLength(6);
+    expect(rows.filter((r) => r.bottom <= 800).length).toBeGreaterThanOrEqual(3);
+    for (const r of rows) {
+      expect(r.height).toBeGreaterThan(56);
+      expect(r.height).toBeLessThanOrEqual(68);
     }
-    await expect(editors).toHaveCount(0);
   });
 
-  for (const theme of ["light", "dark"] as const) {
-    await test.step(`no accessibility violations in the ${theme} theme`, async () => {
-      await page.emulateMedia({ colorScheme: theme });
-      for (const width of [1280, 390]) {
-        await page.setViewportSize({ width, height: 900 });
-        expect(await pageAxeViolations(page)).toEqual([]);
+  await test.step("at 1280x800, with twelve, whose long names are cut short", async () => {
+    shown = bindings["many, with long names"] ?? [];
+    await page.goto(path);
+    await expect(page.getByRole("tab", { name: "Rotation bindings, 12" })).toBeVisible();
+    const rows = await rowBoxes(page);
+    expect(rows.filter((r) => r.bottom <= 800).length).toBeGreaterThanOrEqual(3);
+    // The seventh's last rotation failed, which takes a second line to say.
+    for (const [n, r] of rows.entries()) expect(r.height).toBeLessThanOrEqual(n === 6 ? 80 : 68);
+    const link = page.getByRole("link", { name: /^contoso-payroll-eu-west.*-0-client-secret$/ });
+    expect(await link.evaluate((a) => a.scrollWidth > a.clientWidth)).toBe(true);
+    await expect(link).toHaveAttribute("title", /-0-client-secret$/);
+    // Cut short, it's still on one line; and nothing scrolls sideways, even in the table.
+    const box = await link.boundingBox();
+    expect(box?.height).toBeLessThan(24);
+    await expect(page.getByRole("region", { name: /^Rotation bindings of/ })).toHaveCount(0);
+  });
+
+  await test.step("at 1024 and 820, no taller than its name and its State need", async () => {
+    for (const width of [1024, 820]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const state of ["mixed", "many, with long names"]) {
+        shown = bindings[state] ?? [];
+        await page.goto(path);
+        await expect(
+          page.getByRole("tab", { name: `Rotation bindings, ${String(shown.length)}` }),
+        ).toBeVisible();
+        await expect(page.getByText("Vault failing", { exact: true }).first()).toBeVisible();
+        // Not the phone's layout.
+        await expect(page.getByRole("columnheader", { name: "State" })).toBeVisible();
+        const rows = await rowBoxes(page);
+        // A line of name more than at 1280, or two for a very long one.
+        const tallest = state === "mixed" ? 86 : 106;
+        for (const r of rows) expect(r.height).toBeLessThanOrEqual(tallest);
+        // The State column adds nothing to them, but with three Pills.
+        const lines = await page
+          .getByRole("table", { name: /^Rotation bindings of/ })
+          .locator("tbody > tr > td:nth-child(2) > span")
+          .evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height));
+        expect(lines.filter((h) => h > 34)).toEqual([]);
+        await expect(page.getByRole("region", { name: /^Rotation bindings of/ })).toHaveCount(0);
       }
-      await page.setViewportSize({ width: 1280, height: 900 });
-      const editButton = card.getByRole("button", { name: "Edit contoso-hr-portal-client-secret" });
-      await editButton.click();
-      await expect(
-        page.getByRole("form", { name: "Edit contoso-hr-portal-client-secret" }),
-      ).toBeVisible();
-      expect(await pageAxeViolations(page)).toEqual([]);
-      await page.keyboard.press("Escape");
-      await expect(editButton).toBeFocused();
+    }
+  });
+
+  await test.step("names that differ only at their ends are told apart at any width", async () => {
+    const base = bindings.mixed?.[1] ?? {};
+    const envs = ["development", "staging", "production", "production-eu"];
+    // One of them rotating, so the actions take the most room they do.
+    shown = envs.map((env, n) => ({
+      ...base,
+      ...(n === 0 ? {} : { rotation: null, rotationQueued: false }),
+      id: `00000000-0000-4000-8000-00000000010${String(n)}`,
+      keyVaultSecretName: `contoso-payroll-reporting-service-${env}`,
+    }));
+    for (const width of [1280, 1024, 820, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(path);
+      const links = page.getByRole("link", { name: /^contoso-payroll-reporting-service-/ });
+      await expect(links).toHaveCount(4);
+      await expect(page.getByRole("button", { name: /^Write now to/ })).toBeVisible();
+      // The end of each is drawn inside its link, which hides what's outside.
+      const ends = await links.evaluateAll((as) =>
+        as.map((a) => {
+          const text = a.firstChild as Text;
+          const range = document.createRange();
+          range.setStart(text, text.length - 3);
+          range.setEnd(text, text.length);
+          const end = range.getBoundingClientRect();
+          const box = a.getBoundingClientRect();
+          return end.right <= box.right + 1 && end.bottom <= box.bottom + 1;
+        }),
+      );
+      expect(ends, `at ${String(width)}px`).toEqual([true, true, true, true]);
+    }
+  });
+
+  await test.step("a long unbroken word in an error widens nothing, nor does a Pill at 320", async () => {
+    const host = `${"kvcontosopayrollproduction".repeat(4)}.vault.azure.net`;
+    const [first, ...rest] = bindings.mixed ?? [];
+    shown = [
+      {
+        ...first,
+        consecutiveFailures: 3,
+        lastError: `${host} refused Lookout. Grant it Key Vault Secrets Officer, then try again.`,
+        vaultUri: `https://${host}/`,
+      },
+      ...rest,
+    ];
+    for (const width of [1280, 1024, 820, 390, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto(path);
+      const line = page.getByText(/^Last rotation failed, 3 in a row/);
+      await expect(line).toBeVisible();
+      // Two lines of it at most.
+      expect((await line.boundingBox())?.height).toBeLessThanOrEqual(33);
+      await expect(page.getByRole("region", { name: /^Rotation bindings of/ })).toHaveCount(0);
+      await expect.poll(() => pageWidth(page)).toBe(width);
+      const over = await page
+        .getByRole("table", { name: /^Rotation bindings of/ })
+        .locator(".rounded-pill")
+        .evaluateAll((pills) =>
+          pills
+            .filter((p) => {
+              const cell = p.closest("td")?.getBoundingClientRect();
+              return cell && p.getBoundingClientRect().right > cell.right;
+            })
+            .map((p) => p.textContent),
+        );
+      expect(over).toEqual([]);
+    }
+  });
+
+  await test.step("at 390x844, with six, in every state", async () => {
+    shown = bindings.mixed ?? [];
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(path);
+    await expect(page.getByText("1 writes to a vault that’s failing")).toBeVisible();
+    await expect.poll(async () => (await rowBoxes(page))[0]?.height).toBeGreaterThan(100);
+    const rows = await rowBoxes(page);
+    expect(rows[0]?.bottom).toBeLessThanOrEqual(844);
+    await expect(page.getByRole("columnheader", { name: "State" })).toHaveCount(0);
+  });
+});
+
+test("?binding= marks a binding's row, which the filter keeps, and the keyboard works the table", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  await bindHrPortal(page, "E2E Marked");
+  let shown: { id: string; keyVaultSecretName: string }[] = [];
+  const { path, bound } = await patchDetail(page, (d) => {
+    d.bindings = shown;
+  });
+  const table = page.getByRole("table", { name: "Rotation bindings of Contoso HR Portal" });
+  const marked = table.locator('tr[aria-current="true"]');
+  const bindings = bindingsInEachState(bound) as Record<string, typeof shown>;
+
+  await test.step("a row past the first screen is scrolled to, and marked in both themes", async () => {
+    shown = bindings["many, with long names"] ?? [];
+    const last = shown.at(-1);
+    if (!last) throw new Error("no bindings");
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 600 });
+      await page.goto(`${path}?tab=details&binding=${last.id}`);
+      await expect(marked).toContainText(last.keyVaultSecretName);
+      await expect(marked).toBeInViewport({ ratio: 0.9 });
+      await expect(page).toHaveURL(path);
+      await expect.poll(() => pageWidth(page)).toBe(width);
+      for (const theme of themes) {
+        await page.emulateMedia({ colorScheme: theme });
+        expect(await pageAxeViolations(page)).toEqual([]);
+        // Past the scroll, the first cell has the accent bar on its left.
+        expect(
+          await marked
+            .locator("td")
+            .first()
+            .evaluate((td) => getComputedStyle(td).boxShadow),
+        ).toContain("inset");
+      }
+    }
+  });
+
+  await test.step("it's scrolled to once: not on coming back to the tab, nor on resizing", async () => {
+    const scroll = () => page.evaluate(() => window.scrollY);
+    for (const [width, other] of [
+      [390, 360],
+      [1280, 900],
+    ] as const) {
+      await page.setViewportSize({ width, height: 600 });
+      await page.goto(`${path}?binding=${shown.at(-1)?.id ?? ""}`);
+      await expect(marked).toBeInViewport({ ratio: 0.9 });
+      await page.evaluate(() => {
+        window.scrollTo(0, 0);
+      });
+      await openTab(page, /^Details/);
+      await openTab(page, /^Rotation bindings/);
+      await expect(marked).toBeVisible();
+      await page.waitForTimeout(300);
+      expect(await scroll()).toBe(0);
+      await page.setViewportSize({ width: other, height: 600 });
+      await page.waitForTimeout(300);
+      expect(await scroll()).toBe(0);
+      await expect(marked).toHaveCount(1);
+    }
+  });
+
+  await test.step("the filter keeps it", async () => {
+    shown = bindings.mixed ?? [];
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${path}?binding=${bound.id}`);
+    await expect(marked).toHaveCount(1);
+    const only = page.getByRole("button", { name: "Show only those" });
+    await only.focus();
+    await page.keyboard.press("Enter");
+    await expect(table.locator("tbody > tr")).toHaveCount(4);
+    await expect(marked).toContainText("contoso-payroll-api-production-client-secret");
+    const status = page.getByRole("status").filter({ hasText: "of 6 Rotation bindings" });
+    await expect(status).toHaveText("4 of 6 Rotation bindings · 3 need attention");
+    expect(await pageAxeViolations(page)).toEqual([]);
+    await expect(page.getByRole("button", { name: "Show all" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(table.locator("tbody > tr")).toHaveCount(6);
+  });
+
+  await test.step("one that's not there is no matter", async () => {
+    await page.goto(`${path}?binding=${randomUUID()}`);
+    await expect(table.locator("tbody > tr")).toHaveCount(6);
+    await expect(marked).toHaveCount(0);
+    await expect(page).toHaveURL(path);
+  });
+
+  await test.step("Tab goes from the tabs through the rows, and the arrows move in each", async () => {
+    await page.goto(path);
+    await page.getByRole("tab", { name: "Rotation bindings, 6" }).focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(page.getByRole("tab", { name: /^Client secrets/ })).toBeFocused();
+    await expect(page).toHaveURL(`${path}?tab=client-secrets`);
+    await page.keyboard.press("ArrowLeft");
+    await expect(page).toHaveURL(path);
+    const reached: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      await page.keyboard.press("Tab");
+      reached.push(
+        await page.evaluate(() => {
+          const el = document.activeElement;
+          return el?.getAttribute("aria-label") ?? el?.textContent ?? "";
+        }),
+      );
+    }
+    // After the panel itself.
+    expect(reached.slice(1)).toEqual([
+      "Show only those",
+      "contoso-payroll-api-production-client-secret",
+      "More actions for contoso-payroll-api-production-client-secret",
+      "payroll-reporting-client-secret",
+      "Write now to payroll-reporting-client-secret",
+      "More actions for payroll-reporting-client-secret",
+      "payroll-ledger-sync-client-secret",
+    ]);
+    const more = page.getByRole("button", {
+      name: "More actions for payroll-webhook-client-secret",
     });
-  }
+    await more.focus();
+    await page.keyboard.press("Enter");
+    const menu = page.getByRole("menu", { name: "More actions for payroll-webhook-client-secret" });
+    await expect(menu.getByRole("menuitem")).toHaveText([
+      "Open",
+      "Repair…",
+      "Force rotation…",
+      "Edit…",
+    ]);
+    for (const theme of themes) {
+      await page.emulateMedia({ colorScheme: theme });
+      expect(await pageAxeViolations(page)).toEqual([]);
+    }
+    await page.keyboard.press("ArrowDown");
+    await expect(menu.getByRole("menuitem", { name: "Repair…" })).toBeFocused();
+    // The table reloads itself meanwhile, as one of them rotates.
+    await page.waitForResponse((r) => r.url().endsWith(path.replace(/^\/o\//, "/orgs/")));
+    await expect(menu.getByRole("menuitem", { name: "Repair…" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    const dialog = page.getByRole("dialog", { name: "Repair payroll-webhook-client-secret" });
+    await expect(dialog).toBeVisible();
+    await page.waitForResponse((r) => r.url().endsWith(path.replace(/^\/o\//, "/orgs/")));
+    await expect(dialog).toBeVisible();
+    expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press("Escape");
+    await expect(more).toBeFocused();
+
+    // The header's menu too.
+    const header = page.getByRole("button", { name: "More actions for Contoso HR Portal" });
+    await header.focus();
+    await page.keyboard.press("Enter");
+    await expect(
+      page.getByRole("menuitem", { name: "Subscribe to Contoso HR Portal" }),
+    ).toBeFocused();
+    expect(await pageAxeViolations(page)).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(header).toBeFocused();
+  });
+
+  await test.step("its dialogs have no accessibility violations", async () => {
+    const row = table.getByRole("row", { name: "contoso-payroll-api-production-client-secret" });
+    for (const theme of themes) {
+      await page.emulateMedia({ colorScheme: theme });
+      for (const [item, name] of [
+        ["Edit…", /^Edit contoso-payroll-api/],
+        ["Force rotation…", /^Force a rotation of contoso-payroll-api/],
+      ] as const) {
+        await choose(row, item);
+        await expect(page.getByRole("dialog", { name })).toBeVisible();
+        expect(await pageAxeViolations(page)).toEqual([]);
+        await page.keyboard.press("Escape");
+        await expect(row.getByRole("button", { name: /^More actions/ })).toBeFocused();
+      }
+    }
+  });
 });

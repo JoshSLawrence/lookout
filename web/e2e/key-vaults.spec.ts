@@ -215,6 +215,14 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     await expect(page.getByRole("row", { name: /Contoso Payroll API/ })).toContainText(
       "Unregistered vault",
     );
+    // Its State column has room for its line, ahead of the others.
+    await page.setViewportSize({ width: 1024, height: 800 });
+    const state = page
+      .getByRole("row", { name: /Contoso Payroll API/ })
+      .getByRole("cell")
+      .last();
+    expect((await state.boundingBox())?.width).toBeGreaterThanOrEqual(248);
+    await page.setViewportSize({ width: 1280, height: 720 });
     await page.getByRole("button", { name: "Test vault" }).click();
     await expect(page.getByRole("status").getByText("The test passed.")).toBeVisible();
     expect(await axeInBothThemes(page)).toEqual([]);
@@ -278,11 +286,13 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     await form.getByLabel("Vault URI").fill(uri("kv-raw"));
     await form.getByRole("button", { name: "Create and rotate" }).click();
     await expect(form).toBeHidden();
-    await expect(
-      mallory.getByRole("listitem", {
-        name: "Rotation binding contoso-build-pipeline-client-secret",
-      }),
-    ).toContainText(uri("kv-raw"));
+    await mallory
+      .getByRole("table", { name: /^Rotation bindings of/ })
+      .getByRole("link", { name: "contoso-build-pipeline-client-secret" })
+      .click();
+    await expect(mallory.getByRole("complementary", { name: /^About/ })).toContainText(
+      uri("kv-raw"),
+    );
   });
 
   const row = page
@@ -409,8 +419,11 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
   });
 
   const appPath = `/o/${org.slug}/app-registrations/${app.id}`;
-  const card = (p: Page) =>
-    p.getByRole("listitem", { name: "Rotation binding contoso-hr-portal-client-secret" });
+  const kvName = "contoso-hr-portal-client-secret";
+  const bindingRow = (p: Page) =>
+    p
+      .getByRole("table", { name: "Rotation bindings of Contoso HR Portal" })
+      .getByRole("row", { name: kvName });
 
   await test.step("choose a vault", async () => {
     await mallory.goto(appPath);
@@ -452,22 +465,32 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     await expect(form).toBeHidden();
   });
 
-  await test.step("it rotates there, and its card names the vault", async () => {
+  await test.step("it rotates there, and its row and its page name the vault", async () => {
+    await mallory.goto(`${appPath}?tab=client-secrets`);
     await expect(async () => {
       await mallory.reload();
       await expect(
-        card(mallory).getByRole("list", {
-          name: "Superseded client secrets of contoso-hr-portal-client-secret",
-        }),
-      ).toContainText("hr-portal", { timeout: 2_000 });
+        mallory
+          .getByRole("table", { name: /^Client secrets of/ })
+          .getByRole("row")
+          .filter({
+            has: mallory.getByText("hr-portal", { exact: true }),
+          }),
+      ).toContainText(`Superseded of ${kvName}`, { timeout: 2_000 });
     }).toPass({ timeout: 60_000 });
-    await expect(card(mallory)).toContainText("Payments production");
-    await expect(card(mallory)).toContainText(uri("kv-p"));
-    await expect(card(mallory).getByRole("link", { name: "Payments production" })).toHaveCount(0);
+    await mallory.getByRole("tab", { name: /^Rotation bindings/ }).click();
+    await expect(bindingRow(mallory)).toContainText("Payments production");
+    await expect(bindingRow(mallory)).not.toContainText(host("kv-p"));
     expect(await axeInBothThemes(mallory)).toEqual([]);
+    await bindingRow(mallory).getByRole("link", { name: kvName }).click();
+    const rail = (p: Page) => p.getByRole("complementary", { name: `About ${kvName}` });
+    await expect(rail(mallory)).toContainText("Payments production");
+    await expect(rail(mallory)).toContainText(uri("kv-p"));
+    await expect(rail(mallory).getByRole("link", { name: "Payments production" })).toHaveCount(0);
     // Only Organization admins may open the vault's page.
     await page.goto(appPath);
-    await card(page).getByRole("link", { name: "Payments production" }).click();
+    await bindingRow(page).getByRole("link", { name: kvName }).click();
+    await rail(page).getByRole("link", { name: "Payments production" }).click();
     await expect(
       page.getByRole("heading", { name: "Payments production", level: 1 }),
     ).toBeVisible();
@@ -482,14 +505,15 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
       },
     );
     expect(unshared.status()).toBe(200);
-    const edit = card(mallory).getByRole("button", {
-      name: "Edit contoso-hr-portal-client-secret",
-    });
+    await mallory.goto(appPath);
     const form = mallory.getByRole("form", { name: "Edit contoso-hr-portal-client-secret" });
     const kept = form.getByRole("radio", {
       name: `Payments production no longer shared with ${teamName}`,
     });
-    await edit.click();
+    await bindingRow(mallory)
+      .getByRole("button", { name: `More actions for ${kvName}` })
+      .click();
+    await mallory.getByRole("menuitem", { name: "Edit…" }).click();
     await expect(kept).toBeChecked();
     await expect(kept).toBeFocused();
     expect(await axeInBothThemes(mallory)).toEqual([]);
@@ -502,7 +526,7 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     await form.getByLabel("Rotation threshold (days)").fill("21");
     await form.getByRole("button", { name: "Save" }).click();
     await expect(form).toBeHidden();
-    await expect(card(mallory)).toContainText("Payments production");
+    await expect(bindingRow(mallory)).toContainText("Payments production");
   });
   await mallory.context().close();
 });

@@ -260,25 +260,24 @@ export function NoteCard(props: NoteEditorProps) {
 }
 
 /**
- * A Note on a client secret or a Rotation binding, where it's listed: its
- * Markdown and who last edited it, with Edit, or Add a Note when there's
- * none. Editing opens in its place or, with children, wherever they put the
- * form, such as a table row of its own under the Note's.
+ * A Note on a client secret, where it's listed: its Markdown and who last
+ * edited it, with Edit, or Add a Note when there's none. Editing opens
+ * wherever children put the form, such as a table row of its own under the
+ * Note's.
  */
 export function NoteEditor({
   children,
   ...props
 }: NoteEditorProps & {
   /** Places the Note, and its form while it's being edited. */
-  children?: (parts: { view: ReactNode; form: ReactNode }) => ReactNode;
+  children: (parts: { view: ReactNode; form: ReactNode }) => ReactNode;
 }) {
   const { label } = props;
   const trigger = useRef<HTMLButtonElement>(null);
   const editing = useNoteDraft({ ...props, trigger });
   const form = editing.draft === null ? null : <NoteForm label={label} editing={editing} compact />;
   const view = <NoteView {...props} trigger={trigger} onEdit={form ? undefined : editing.start} />;
-  if (children) return children({ view, form });
-  return form ?? view;
+  return children({ view, form });
 }
 
 /** A Note's Markdown, who last edited it, and, with onEdit, Edit or Add a Note. */

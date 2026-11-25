@@ -12,6 +12,7 @@ import type { ComponentType } from "react";
 
 import { UnauthorizedError } from "./api/client";
 import { meQuery } from "./api/queries";
+import { validateAppRegistrationSearch, type AppRegistrationSearch } from "./appRegistrationSearch";
 import { validateAuditSearch, type AuditFilters } from "./auditFilters";
 import { AppShell } from "./components/AppShell";
 import {
@@ -185,10 +186,13 @@ const appRegistrationsRoute = createRoute({
   component: AppRegistrationsPage,
 });
 
+// The app registration page's open tab lives in the URL, so a link can open one.
 const appRegistrationRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/app-registrations/$appRegistrationId",
   staticData: { crumb: AppRegistrationCrumb, crumbParent: appRegistrationsRoute },
+  validateSearch: (search: Record<string, unknown>): AppRegistrationSearch =>
+    validateAppRegistrationSearch(search),
   component: AppRegistrationPage,
 });
 
