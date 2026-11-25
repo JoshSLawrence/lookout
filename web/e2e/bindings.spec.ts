@@ -692,7 +692,7 @@ test("the master list and the Team's list say how many Rotation bindings an app 
       const pill = row.getByText("112 need attention", { exact: true });
       for (const theme of themes) {
         await page.emulateMedia({ colorScheme: theme });
-        for (const width of [1440, 1280, 1024, 800, 390]) {
+        for (const width of [1440, 1280, 1024, 800, 390, 320]) {
           await page.setViewportSize({ width, height: 1600 });
           await expect.poll(() => pageWidth(page)).toBe(width);
           expect(await cutPills(page)).toEqual([]);
@@ -709,9 +709,29 @@ test("the master list and the Team's list say how many Rotation bindings an app 
                 .filter((el) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1)
                 .filter((el) => el.textContent.includes("rotating"))
                 .map((el) => el.textContent),
+              // The Pill, the count's link and each unbreakable part of the
+              // line with less than 24px of the cell's content to spare.
+              tight: [
+                a,
+                ...cell.querySelectorAll(
+                  "a[aria-label], span:has(> a[aria-label]) ~ .whitespace-nowrap",
+                ),
+              ]
+                .filter((el) => el.getClientRects().length > 0)
+                .map((el) => ({
+                  text: el.textContent,
+                  spare:
+                    cell.getBoundingClientRect().right -
+                    parseFloat(getComputedStyle(cell).paddingRight) -
+                    el.getBoundingClientRect().right,
+                }))
+                .filter((el) => el.spare < 24),
             };
           });
           expect(fit.cut).toEqual([]);
+          // On the smallest phone, room to spare for fonts that render wider,
+          // as Linux's do in CI.
+          if (width === 320) expect(fit.tight).toEqual([]);
           expect(fit.over).toBeLessThanOrEqual(0);
           expect(fit.name).toBeGreaterThanOrEqual(64);
           // It's beside the name where the list has room for both, as it has

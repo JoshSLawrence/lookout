@@ -1023,7 +1023,7 @@ function Row({
             accessible name; its pills never do. Under it go its Rotation
             bindings. Without a tenant column, the tenant goes under the name
             too; on a phone, with the next expiry and the pills. */}
-        <Cell className={cx("max-w-0", phone ? "min-w-40" : "min-w-52")}>
+        <Cell className={cx("max-w-0", phone ? "min-w-44" : "min-w-52")}>
           <div className="flex items-center gap-1.5">
             <Link
               to="/o/$orgSlug/app-registrations/$appRegistrationId"

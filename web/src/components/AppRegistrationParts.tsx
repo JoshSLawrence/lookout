@@ -179,7 +179,8 @@ export function BindingsHint({ orgSlug, app }: { orgSlug: string; app: AppRegist
       {total === 0 ? (
         "No Rotation bindings"
       ) : (
-        <span className="whitespace-nowrap">
+        // The count may wrap, on the narrowest phones; its "·" stays with it.
+        <span>
           <Link
             to="/o/$orgSlug/app-registrations/$appRegistrationId"
             params={{ orgSlug, appRegistrationId: app.id }}
@@ -188,7 +189,7 @@ export function BindingsHint({ orgSlug, app }: { orgSlug: string; app: AppRegist
           >
             {count}
           </Link>
-          {rotating > 0 && " ·"}
+          {rotating > 0 && "\u00a0·"}
         </span>
       )}
       {rotating > 0 && (
