@@ -642,8 +642,10 @@ func (d *Deliverer) send(ctx context.Context, conn mail.Connection, connErr erro
 	sendCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	err = d.mailer.Send(sendCtx, conn, msg)
-	if err != nil && errors.Is(sendCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-		err = fmt.Errorf("no answer within %s: check that Lookout can reach login.microsoftonline.com and graph.microsoft.com, then try again: %w", timeout, err)
+	// Only the error tells whether an answer came: the deadline can also pass
+	// while the rest of one, such as a refusal, is read.
+	if errors.Is(err, context.DeadlineExceeded) && sendCtx.Err() != nil && ctx.Err() == nil {
+		err = fmt.Errorf("no answer within %s, so the email may still arrive: check that Lookout can reach login.microsoftonline.com and graph.microsoft.com, then try again: %w", timeout, err)
 	}
 	return msg.Subject, err
 }
