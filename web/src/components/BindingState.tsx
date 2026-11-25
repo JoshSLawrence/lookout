@@ -46,6 +46,12 @@ export function BindingStateLine({ binding: b }: { binding: BindingState }) {
   const tone = !b.rotation && (b.state === "failing" || b.state === "broken");
   return (
     <span className={`mt-1 block text-xs ${tone ? "text-danger" : "text-fg-3"}`}>
+      {b.rotation && (
+        <span
+          aria-hidden
+          className="mr-1.5 inline-block size-1.5 animate-pulse rounded-full bg-info-soft-fg align-middle motion-reduce:animate-none"
+        />
+      )}
       <Line binding={b} />
     </span>
   );

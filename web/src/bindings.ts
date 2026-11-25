@@ -4,6 +4,7 @@
 
 import type {
   AppRegistration,
+  ClientSecret,
   EntraTenant,
   ManagedClientSecret,
   RotationBinding,
@@ -106,6 +107,32 @@ export function policyOf(tenant?: EntraTenant): TenantPolicy {
   return p?.status === "set" && p.days !== null
     ? { entraTenant: tenant?.displayName, maxPasswordLifetimeDays: p.days }
     : {};
+}
+
+/**
+ * Whether a binding needs attention, as the Overview and the Digest count it
+ * (GLOSSARY): it's Broken, failing or paused. One on a vault that's failing
+ * its checks isn't counted, as its rotations may still succeed.
+ */
+export function needsAttention(b: Pick<RotationBinding, "state">): boolean {
+  return b.state === "broken" || b.state === "failing" || b.state === "paused";
+}
+
+/** How many of them need attention: the number, wherever a page says it. */
+export function attentionCount(bindings: Pick<RotationBinding, "state">[]): number {
+  return bindings.filter(needsAttention).length;
+}
+
+/** "3 need attention", or "1 needs attention". */
+export function needAttention(count: number): string {
+  return `${String(count)} ${count === 1 ? "needs" : "need"} attention`;
+}
+
+/** How many client secrets Lookout doesn't manage have expired. */
+export function expiredUnmanagedCount(secrets: Pick<ClientSecret, "managed" | "endAt">[]): number {
+  return secrets.filter(
+    (s) => !s.managed && s.endAt !== null && new Date(s.endAt).getTime() <= Date.now(),
+  ).length;
 }
 
 /** How a managed client secret is named: its display name, or its key ID. */

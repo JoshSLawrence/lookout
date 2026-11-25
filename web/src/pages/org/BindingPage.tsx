@@ -200,7 +200,7 @@ function BindingView({
               <WriteNowDialog
                 {...action}
                 variant="primary"
-                forceButton={forceButton}
+                returnFocus={forceButton}
                 onDone={setRotationMessage}
               />
               {b.state === "broken" && (

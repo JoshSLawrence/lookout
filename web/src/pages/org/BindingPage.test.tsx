@@ -353,11 +353,13 @@ describe("a healthy binding's page", () => {
     expect(within(crumbs).getByText(name)).toHaveAttribute("aria-current", "page");
   });
 
-  it("opens from its card on the app registration's page", async () => {
+  it("opens from its row on the app registration's page", async () => {
     serve(healthy);
     renderApp(`/o/contoso/app-registrations/${app.id}`);
-    const card = await screen.findByRole("listitem", { name: `Rotation binding ${name}` });
-    await userEvent.click(within(card).getByRole("link", { name }));
+    const table = await screen.findByRole("table", {
+      name: "Rotation bindings of Contoso Payroll API",
+    });
+    await userEvent.click(within(table).getByRole("link", { name }));
     expect(await screen.findByRole("heading", { level: 1, name })).toBeInTheDocument();
     expect(window.location.pathname).toBe(path);
   });

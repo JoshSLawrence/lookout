@@ -173,7 +173,7 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     await expect(release).toContainText("It has no Rotation bindings, so releasing deletes none.");
     await release.getByRole("button", { name: "Release" }).click();
     await expect(notifications(dana)).toContainText("Released Fabrikam Website.");
-    await expect(dana.getByText("Unclaimed", { exact: true })).toBeVisible();
+    await expect(dana.getByRole("main").locator("header")).toContainText(" · Unclaimed");
     await danaContext.close();
 
     // Every step is audited.

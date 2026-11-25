@@ -288,7 +288,7 @@ describe("self-rotation", () => {
         }),
       ),
     );
-    renderApp(`/o/contoso/app-registrations/${connectionApp.id}`);
+    renderApp(`/o/contoso/app-registrations/${connectionApp.id}?tab=client-secrets`);
     const own = (await screen.findByText("the connection’s own")).closest("tr");
     if (!own) throw new Error("no row for the connection's client secret");
     expect(within(own).getByText("Self-rotated")).toBeInTheDocument();
@@ -302,11 +302,16 @@ describe("self-rotation", () => {
     server.use(handlers.appRegistration(detail()));
     renderApp(`/o/contoso/app-registrations/${connectionApp.id}`);
 
+    // Its first tab, in place of Rotation bindings.
     expect(
-      await screen.findByRole("heading", { name: "Client secret rotation" }),
-    ).toBeInTheDocument();
-    expect(screen.getByText(notOwner)).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Rotation bindings" })).toBeNull();
+      (await screen.findAllByRole("tab")).map((t) => t.getAttribute("aria-label") ?? t.textContent),
+    ).toEqual(["Client secret rotation", "Client secrets, 0", "Certificates, 0", "Details"]);
+    expect(screen.getByRole("tab", { name: "Client secret rotation" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    expect(screen.getByText(notOwner)).toBeVisible();
+    expect(screen.queryByRole("tab", { name: /^Rotation bindings/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Create a Rotation binding" })).toBeNull();
     expect(screen.queryByRole("button", { name: /app registration default/ })).toBeNull();
     // Only Organization admins on the connection's page turn it off.

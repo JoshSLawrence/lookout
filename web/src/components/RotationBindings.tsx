@@ -1,0 +1,663 @@
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { ArrowRight, Ellipsis, KeyRound, Pencil, RotateCw, Wrench } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+
+import type {
+  AppRegistration,
+  AppRegistrationDetail,
+  EntraTenant,
+  OrganizationDefaults,
+  RotationBinding,
+} from "../api/client";
+import {
+  orgDefaultsQuery,
+  orgQuery,
+  registeredVaultsQuery,
+  teamKeyVaultsQuery,
+} from "../api/queries";
+import {
+  attentionCount,
+  currentIsGone,
+  needAttention,
+  needsAttention,
+  policyOf,
+  whyNotRotatable,
+} from "../bindings";
+import { vaultHost } from "../keyVaults";
+import { plural } from "../labels";
+import type { TenantPolicy } from "../rotationPolicy";
+import { useRotationNews } from "../useRotationNews";
+import { useWidth } from "../useWidth";
+import { ExpiryPill } from "./AppRegistrationParts";
+import {
+  AppDefaultRow,
+  CreateBindingDialog,
+  EditBindingDialog,
+  ForceRotationDialog,
+  RepairDialog,
+  WriteNowDialog,
+} from "./Bindings";
+import { BindingStateLine, BindingStatePills } from "./BindingState";
+import { PageAction } from "./TabbedPage";
+import {
+  Button,
+  Callout,
+  Cell,
+  DropdownMenu,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  EmptyState,
+  ListStatus,
+  Pill,
+  Table,
+  Time,
+  cx,
+  dataLinkStyles,
+  stickyActions,
+  stickyActionsHead,
+  type Column,
+} from "./ui";
+
+/** Below this width, the table puts each binding's state and expiry under its name. */
+const COMPACT_WIDTH = 640;
+
+/** A Callout of one line above the table, with less padding than a paragraph's. */
+const lineStyles = "mb-2 py-[7px]!";
+
+/** What an action on a binding did, said above the table. */
+export interface BindingMessage {
+  text: string;
+  /** The binding whose rotation it's about, if it is: it's over once that is. */
+  rotationOf?: string;
+}
+
+/** The binding a link named, and how many links have: each scrolls to it. */
+export interface MarkedBinding {
+  id: string;
+  links: number;
+}
+
+/**
+ * Says what's new of a binding's rotation to a screen reader, whichever tab is
+ * open and whichever rows are shown, as the page updates itself.
+ */
+export function RotationNews({
+  orgSlug,
+  binding,
+  onEnd,
+}: {
+  orgSlug: string;
+  binding: RotationBinding;
+  onEnd: () => void;
+}) {
+  const [ended, setEnded] = useState(0);
+  const news = useRotationNews(orgSlug, binding, () => {
+    setEnded((n) => n + 1);
+  });
+  const over = useEffectEvent(onEnd);
+  useEffect(() => {
+    if (ended > 0) over();
+  }, [ended]);
+  return (
+    <p aria-live="polite" className="sr-only">
+      {news}
+    </p>
+  );
+}
+
+/**
+ * An app registration's Rotation bindings, its page's first tab: what needs
+ * attention in a line, a row each, and its app registration default. Its Team
+ * owners and Organization admins create and edit them, force rotations, write
+ * one that's waiting now, and repair Broken bindings, each in a dialog. The
+ * rest of each is on its own page, which its name links to.
+ */
+export function RotationBindings({
+  orgSlug,
+  detail,
+  tenant,
+  marked,
+  message,
+  onMessage,
+}: {
+  orgSlug: string;
+  detail: AppRegistrationDetail;
+  tenant?: EntraTenant;
+  /** The binding a link named: its row is marked, scrolled to, and never filtered out. */
+  marked?: MarkedBinding;
+  message: BindingMessage | null;
+  onMessage: (message: BindingMessage | null) => void;
+}) {
+  const { appRegistration: app, bindings, canManageBindings } = detail;
+  const defaults = useQuery(orgDefaultsQuery(orgSlug));
+  const org = useQuery(orgQuery(orgSlug));
+  const isAdmin = org.data?.role === "admin";
+  const blocked = whyNotRotatable(app, tenant);
+  const canManage = canManageBindings && !blocked;
+  const policy = policyOf(tenant);
+  const teamId = app.teamId ?? "";
+  // Only the Team's members and Organization admins may list them.
+  const vaults = useQuery({
+    ...teamKeyVaultsQuery(orgSlug, teamId),
+    enabled: teamId !== "" && (canManageBindings || detail.canSeeActivity),
+  });
+  // An Organization that doesn't use Registered vaults has no use for the
+  // word.
+  const usesRegisteredVaults =
+    vaults.data !== undefined &&
+    (vaults.data.vaults.length > 0 || !vaults.data.unregisteredVaultsAllowed);
+  const onFailingVault = useOnFailingVault(orgSlug, bindings, isAdmin);
+  const { filtering, shown, filter } = useFilter(bindings, marked?.id);
+
+  const root = useRef<HTMLDivElement>(null);
+  const width = useWidth(root);
+  // Unmeasured, such as before the first layout, assume room for all.
+  const compact = width !== 0 && width < COMPACT_WIDTH;
+  const columns: Column[] = [
+    "Key Vault secret",
+    ...(compact ? [] : ["State", "Expires"]),
+    ...(canManage
+      ? [{ label: "Actions", kind: "actions" as const, className: stickyActionsHead }]
+      : []),
+  ];
+  const attention = attentionCount(bindings);
+  const rotating = bindings.filter((b) => b.rotation).length;
+
+  return (
+    <div ref={root}>
+      {canManage && (
+        <PageAction>
+          <CreateBindingDialog
+            orgSlug={orgSlug}
+            detail={detail}
+            defaults={defaults}
+            policy={policy}
+            isAdmin={isAdmin}
+            onOpen={() => {
+              onMessage(null);
+            }}
+            onDone={(text) => {
+              onMessage({ text });
+            }}
+          />
+        </PageAction>
+      )}
+      {message && (
+        <Callout tone="success" role="status" className="mb-2">
+          <p className="[overflow-wrap:anywhere]">{message.text}</p>
+        </Callout>
+      )}
+      {bindings.length === 0 ? (
+        <EmptyState icon={KeyRound} title="No Rotation bindings yet">
+          {blocked ??
+            (canManage
+              ? "Bind a client secret to a Key Vault secret, and Lookout rotates it before it expires. It writes the new value to the vault and never keeps it."
+              : "Its Team owners and Organization admins create them.")}
+        </EmptyState>
+      ) : (
+        <>
+          {blocked && (
+            <Callout className="mb-2">
+              <p>{blocked}</p>
+            </Callout>
+          )}
+          <AttentionLine
+            count={attention}
+            total={bindings.length}
+            filtering={filtering}
+            onFilter={filter}
+          />
+          <FailingVaultLine
+            // One that needs attention is counted above, whatever its vault.
+            count={bindings.filter((b) => !needsAttention(b) && onFailingVault(b)).length}
+            follows={attention > 0}
+          />
+          <ListStatus
+            count={shown.length}
+            of={filtering ? bindings.length : undefined}
+            noun="Rotation binding"
+            qualifiers={[
+              attention > 0 && needAttention(attention),
+              !filtering && rotating > 0 && `${String(rotating)} rotating`,
+            ]}
+          />
+          <Table head={columns} label={`Rotation bindings of ${app.displayName}`}>
+            {shown.map((b) => (
+              <BindingRow
+                key={b.id}
+                orgSlug={orgSlug}
+                app={app}
+                binding={b}
+                compact={compact}
+                marked={marked?.id === b.id ? marked.links : 0}
+                canManage={canManage}
+                isAdmin={isAdmin}
+                usesRegisteredVaults={usesRegisteredVaults}
+                vaultFailing={onFailingVault(b)}
+                waitSeconds={detail.rotationPropagationWaitSeconds}
+                defaults={defaults}
+                policy={policy}
+                onMessage={onMessage}
+              />
+            ))}
+          </Table>
+        </>
+      )}
+      {canManageBindings && (
+        <AppDefaultRow
+          orgSlug={orgSlug}
+          app={app}
+          saved={detail.appRegistrationDefault}
+          defaults={defaults}
+          policy={policy}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Whether a binding writes to a Registered vault that's failing Lookout's
+ * checks. Only Organization admins see what those find, so to anyone else
+ * none does.
+ */
+function useOnFailingVault(orgSlug: string, bindings: RotationBinding[], isAdmin: boolean) {
+  const { data } = useQuery({
+    ...registeredVaultsQuery(orgSlug),
+    enabled: isAdmin && bindings.some((b) => b.registeredVault !== null),
+  });
+  const failing = new Set(data?.filter((v) => v.health === "failing").map((v) => v.id));
+  return (b: RotationBinding) =>
+    isAdmin && b.registeredVault !== null && failing.has(b.registeredVault.id);
+}
+
+/**
+ * The bindings to show: all of them or, filtered, those that need attention,
+ * with the one a link named. One that did when the filter went on stays until
+ * it goes off, as its menu or dialog may be open when a reload says it's well.
+ */
+function useFilter(bindings: RotationBinding[], markedId: string | undefined) {
+  const [kept, setKept] = useState<ReadonlySet<string> | null>(null);
+  // Those that come to need attention meanwhile are kept as well.
+  const added = kept && bindings.filter((b) => needsAttention(b) && !kept.has(b.id));
+  if (kept && added && added.length > 0) {
+    setKept(new Set([...kept, ...added.map((b) => b.id)]));
+  }
+  const filtering = kept !== null;
+  return {
+    filtering,
+    shown: kept ? bindings.filter((b) => kept.has(b.id) || b.id === markedId) : bindings,
+    filter: (on: boolean) => {
+      setKept(on ? new Set(bindings.filter(needsAttention).map((b) => b.id)) : null);
+    },
+  };
+}
+
+/**
+ * How many need attention, and the button that shows only those. It isn't an
+ * alert: it was so when the page loaded. It stays while its button has focus,
+ * or the rows are filtered, once a reload says none does.
+ */
+function AttentionLine({
+  count,
+  total,
+  filtering,
+  onFilter,
+}: {
+  count: number;
+  total: number;
+  filtering: boolean;
+  onFilter: (on: boolean) => void;
+}) {
+  const [focused, setFocused] = useState(false);
+  if (count === 0 && !filtering && !focused) return null;
+  // With all of them needing attention there's nothing to leave out.
+  const useless = !filtering && (count === 0 || count === total);
+  return (
+    <Callout tone={count === 0 ? "success" : "danger"} role="none" className={lineStyles}>
+      <p>
+        <span className="font-semibold">
+          {count === 0
+            ? "No Rotation bindings need attention now."
+            : `${plural(count, "Rotation binding")} ${count === 1 ? "needs" : "need"} attention.`}
+        </span>
+        {(!useless || focused) && (
+          <>
+            {" "}
+            <button
+              type="button"
+              aria-disabled={useless || undefined}
+              onFocus={() => {
+                setFocused(true);
+              }}
+              onBlur={() => {
+                setFocused(false);
+              }}
+              onClick={() => {
+                if (!useless) onFilter(!filtering);
+              }}
+              className="cursor-pointer underline decoration-1 underline-offset-2 hover:decoration-2"
+            >
+              {filtering ? "Show all" : "Show only those"}
+            </button>
+          </>
+        )}
+      </p>
+    </Callout>
+  );
+}
+
+/** How many active bindings write to a vault that's failing Lookout's checks. */
+function FailingVaultLine({
+  count,
+  follows,
+}: {
+  count: number;
+  /** Whether it follows a line that says what it counts. */
+  follows: boolean;
+}) {
+  if (count === 0) return null;
+  return (
+    <Callout tone="warning" className={lineStyles}>
+      <p>
+        {follows ? String(count) : plural(count, "Rotation binding")}{" "}
+        {count === 1 ? "writes" : "write"} to a vault that’s failing its health checks.
+      </p>
+    </Callout>
+  );
+}
+
+/** The dialogs a row's menu opens. */
+type RowDialog = "repair" | "force" | "edit";
+
+/**
+ * One binding: its name, which links to its page, over its vault; its state,
+ * over a line of it; when its current client secret expires; and, for those
+ * who manage it, Write now while a rotation waits, and a menu of the rest.
+ * With no room, its state and expiry go under its name.
+ */
+function BindingRow({
+  orgSlug,
+  app,
+  binding: b,
+  compact,
+  marked,
+  canManage,
+  isAdmin,
+  usesRegisteredVaults,
+  vaultFailing,
+  waitSeconds,
+  defaults,
+  policy,
+  onMessage,
+}: {
+  orgSlug: string;
+  app: AppRegistration;
+  binding: RotationBinding;
+  compact: boolean;
+  /** How many links have named it: 0 if none has. */
+  marked: number;
+  canManage: boolean;
+  isAdmin: boolean;
+  /** Whether the Team has a Registered vault to bind to, or needs one. */
+  usesRegisteredVaults: boolean;
+  vaultFailing: boolean;
+  /** How long a rotation waits before it writes to Key Vault. */
+  waitSeconds: number;
+  defaults: UseQueryResult<OrganizationDefaults>;
+  policy: TenantPolicy;
+  onMessage: (message: BindingMessage | null) => void;
+}) {
+  const row = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    // Again once it's as tall as it will be.
+    if (marked > 0) row.current?.scrollIntoView({ block: "center" });
+  }, [marked, compact]);
+  // Where focus goes when what had it has gone.
+  const menu = useRef<HTMLButtonElement>(null);
+  const [dialog, setDialog] = useState<RowDialog | null>(null);
+
+  const name = b.keyVaultSecretName;
+  const action = {
+    orgSlug,
+    app,
+    binding: b,
+    onOpen: () => {
+      onMessage(null);
+    },
+    // Above the table, it says which binding it's about.
+    onDone: (text: string) => {
+      onMessage({ text: text.includes(name) ? text : `${name}: ${text}` });
+    },
+  };
+  const rotationDone = (text: string) => {
+    onMessage({ text: `${name}: ${text}`, rotationOf: b.id });
+  };
+  const openedBy = {
+    returnFocus: menu,
+    onClose: () => {
+      setDialog(null);
+    },
+  };
+  const open = (which: RowDialog) => {
+    onMessage(null);
+    setDialog(which);
+  };
+
+  const pills = (
+    <div className="flex flex-wrap items-center gap-1">
+      <BindingStatePills binding={b} />
+      {vaultFailing && (
+        <Pill tone="warning" dot className="shrink-0">
+          Vault failing
+        </Pill>
+      )}
+    </div>
+  );
+  return (
+    <tr
+      ref={row}
+      aria-current={marked > 0 ? "true" : undefined}
+      className={cx(
+        "scroll-mt-16",
+        marked > 0 && "bg-surface-2 [&>td:first-child]:shadow-[inset_3px_0_0_var(--accent)]",
+      )}
+    >
+      {/* A width of its own, so a long name is cut rather than widening it. */}
+      <Cell className={cx("align-top", !compact && "w-[42%] max-w-0")}>
+        <Link
+          to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
+          params={{ orgSlug, appRegistrationId: app.id, bindingId: b.id }}
+          title={name}
+          className={cx(
+            dataLinkStyles,
+            "font-mono text-[13px]",
+            compact ? "[overflow-wrap:anywhere]" : "block w-fit max-w-full truncate",
+          )}
+        >
+          {name}
+        </Link>
+        <BindingVaultName
+          binding={b}
+          usesRegisteredVaults={usesRegisteredVaults}
+          className={compact ? "[overflow-wrap:anywhere]" : "truncate"}
+        />
+        {compact && (
+          <div className="mt-2 flex flex-col items-start gap-1.5">
+            <div>
+              {pills}
+              <BindingStateLine binding={b} />
+            </div>
+            <CurrentExpiry binding={b} compact />
+          </div>
+        )}
+      </Cell>
+      {!compact && (
+        <>
+          <Cell className="align-top">
+            {pills}
+            <BindingStateLine binding={b} />
+          </Cell>
+          <Cell className="align-top whitespace-nowrap">
+            <CurrentExpiry binding={b} />
+          </Cell>
+        </>
+      )}
+      {canManage && (
+        <Cell actions className={cx("align-top", stickyActions, marked > 0 && "bg-surface-2!")}>
+          <span className="inline-flex items-center gap-1">
+            <WriteNowDialog {...action} returnFocus={menu} onDone={rotationDone} />
+            <DropdownMenu
+              align="end"
+              label={`More actions for ${name}`}
+              trigger={
+                <Button
+                  ref={menu}
+                  size="sm"
+                  variant="ghost"
+                  icon={Ellipsis}
+                  aria-label={`More actions for ${name}`}
+                />
+              }
+            >
+              <RowMenu orgSlug={orgSlug} app={app} binding={b} onOpen={open} />
+            </DropdownMenu>
+          </span>
+          {/* Each stays open, whatever a reload says of the binding. */}
+          {dialog === "repair" && <RepairDialog {...action} openedBy={openedBy} />}
+          {dialog === "force" && (
+            <ForceRotationDialog
+              {...action}
+              waitSeconds={waitSeconds}
+              openedBy={openedBy}
+              onDone={rotationDone}
+            />
+          )}
+          {dialog === "edit" && (
+            <EditBindingDialog
+              {...action}
+              defaults={defaults}
+              policy={policy}
+              isAdmin={isAdmin}
+              openedBy={openedBy}
+            />
+          )}
+        </Cell>
+      )}
+    </tr>
+  );
+}
+
+/** What a row's menu offers. It's mounted while the menu is open. */
+function RowMenu({
+  orgSlug,
+  app,
+  binding: b,
+  onOpen,
+}: {
+  orgSlug: string;
+  app: AppRegistration;
+  binding: RotationBinding;
+  onOpen: (dialog: RowDialog) => void;
+}) {
+  const broken = b.state === "broken";
+  // It stays once a reload says the binding isn't, as it may have focus.
+  const [wasBroken] = useState(broken);
+  const rotating = b.rotation !== null;
+  return (
+    <>
+      <DropdownMenuItem asChild>
+        <Link
+          to="/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId"
+          params={{ orgSlug, appRegistrationId: app.id, bindingId: b.id }}
+        >
+          <ArrowRight aria-hidden size={15} className="text-fg-3" />
+          Open
+        </Link>
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      {(broken || wasBroken) && (
+        <DropdownMenuItem
+          icon={Wrench}
+          disabled={!broken}
+          onSelect={() => {
+            onOpen("repair");
+          }}
+        >
+          Repair…
+        </DropdownMenuItem>
+      )}
+      <DropdownMenuItem
+        icon={RotateCw}
+        disabled={rotating}
+        onSelect={() => {
+          onOpen("force");
+        }}
+      >
+        {rotating ? "Rotating…" : "Force rotation…"}
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        icon={Pencil}
+        onSelect={() => {
+          onOpen("edit");
+        }}
+      >
+        Edit…
+      </DropdownMenuItem>
+    </>
+  );
+}
+
+/**
+ * The vault a row's binding writes to, under its name: its Registered vault's
+ * name, or that it's an unregistered one, or, where the word means nothing,
+ * its host.
+ */
+function BindingVaultName({
+  binding: b,
+  usesRegisteredVaults,
+  className,
+}: {
+  binding: RotationBinding;
+  usesRegisteredVaults: boolean;
+  className: string;
+}) {
+  return (
+    <span className={cx("mt-1 block text-xs text-fg-3", className)}>
+      {b.registeredVault?.name ??
+        (usesRegisteredVaults ? "Unregistered vault" : vaultHost(b.vaultUri))}
+    </span>
+  );
+}
+
+/** When its current client secret expires, if it has one that's still in Entra. */
+function CurrentExpiry({
+  binding: b,
+  compact = false,
+}: {
+  binding: RotationBinding;
+  /** Whether it's a Pill alone, under the name. */
+  compact?: boolean;
+}) {
+  const current = currentIsGone(b) ? null : b.currentClientSecret;
+  if (!current) {
+    if (compact) return <Pill tone="outline">No current client secret</Pill>;
+    return (
+      <>
+        <Pill tone="outline">None</Pill>
+        <span className="mt-1 block text-xs text-fg-3">No current client secret</span>
+      </>
+    );
+  }
+  return (
+    <>
+      <ExpiryPill endAt={current.endAt} />
+      {!compact && current.endAt && (
+        <span className="mt-1 block text-xs text-fg-3">
+          <Time at={current.endAt} />
+        </span>
+      )}
+    </>
+  );
+}

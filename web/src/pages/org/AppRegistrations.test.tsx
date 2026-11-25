@@ -798,10 +798,8 @@ describe("an app registration", () => {
         }),
       ),
     );
-    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
-    const secrets = await screen.findByRole("heading", { name: "Client secrets" });
-    const list = secrets.closest("section");
-    if (!list) throw new Error("no Client secrets section");
+    renderApp(`/o/contoso/app-registrations/${payroll.id}?tab=client-secrets`);
+    const list = await screen.findByRole("tabpanel", { name: /^Client secrets, / });
     const cleanup = within(list).getByText("Cleanup in 12 days");
     expect(cleanup).not.toHaveClass("bg-danger-soft");
     expect(cleanup).not.toHaveClass("bg-warning-soft");
@@ -827,10 +825,8 @@ describe("an app registration", () => {
         }),
       ),
     );
-    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
-    const secrets = await screen.findByRole("heading", { name: "Client secrets" });
-    const list = secrets.closest("section");
-    if (!list) throw new Error("no Client secrets section");
+    renderApp(`/o/contoso/app-registrations/${payroll.id}?tab=client-secrets`);
+    const list = await screen.findByRole("tabpanel", { name: /^Client secrets, / });
     const rows = within(list).getAllByRole("row");
     const orphan = rows.find((r) => r.textContent.includes("Lookout: payroll 2026-11-01"));
     const other = rows.find((r) => r.textContent.includes("payroll-prod"));
@@ -847,10 +843,8 @@ describe("an app registration", () => {
   it("says whether Lookout is an Entra owner only when the Entra tenant is Owned-only", async () => {
     useOrg();
     server.use(handlers.appRegistration(detail()));
-    const { unmount } = renderApp(`/o/contoso/app-registrations/${payroll.id}`);
-    expect(
-      await screen.findByText(/Lookout’s Entra connection isn’t one of them/),
-    ).toBeInTheDocument();
+    const { unmount } = renderApp(`/o/contoso/app-registrations/${payroll.id}?tab=details`);
+    expect(await screen.findByText(/Lookout’s Entra connection isn’t one of them/)).toBeVisible();
     unmount();
 
     server.use(
@@ -867,8 +861,8 @@ describe("an app registration", () => {
         ],
       }),
     );
-    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
-    expect(await screen.findByText("f1f1f1f1-0000-4000-8000-000000000001")).toBeInTheDocument();
+    renderApp(`/o/contoso/app-registrations/${payroll.id}?tab=details`);
+    expect(await screen.findByText("f1f1f1f1-0000-4000-8000-000000000001")).toBeVisible();
     expect(screen.queryByText(/Lookout’s Entra connection is/)).toBeNull();
   });
 
@@ -887,16 +881,26 @@ describe("an app registration", () => {
       ),
     );
     renderApp(`/o/contoso/app-registrations/${payroll.id}`);
-    for (const [heading, title, text] of [
-      ["Client secrets", "No client secrets", /Once it has one in Entra/],
-      ["Certificates", "No certificates", /shows when a certificate expires but never changes it/],
-      ["Entra owners", "No Entra owners", /Add one in the Entra admin center/],
+    for (const [tab, title, text] of [
+      ["Client secrets, 0", "No client secrets", /Once it has one in Entra/],
+      [
+        "Certificates, 0",
+        "No certificates",
+        /shows when a certificate expires but never changes it/,
+      ],
     ] as const) {
-      const section = (await screen.findByRole("heading", { name: heading })).closest("section");
-      if (!section) throw new Error(`no ${heading} section`);
-      expect(within(section).getByText(title)).toBeVisible();
-      expect(within(section).getByText(text)).toBeVisible();
+      await userEvent.click(await screen.findByRole("tab", { name: tab }));
+      const panel = screen.getByRole("tabpanel", { name: tab });
+      expect(within(panel).getByText(title)).toBeVisible();
+      expect(within(panel).getByText(text)).toBeVisible();
+      // An empty list reports nothing.
+      expect(within(panel).queryByRole("status")).toBeNull();
     }
+    // Its Entra owners are a row of its details.
+    await userEvent.click(screen.getByRole("tab", { name: "Details" }));
+    const owners = screen.getByText("Entra owners", { selector: "dt" }).nextElementSibling;
+    expect(owners).toHaveTextContent(/^NoneAdd one in the Entra admin center/);
+    expect(owners).toBeVisible();
   });
 
   it("renders Notes as Markdown, without any HTML", async () => {
@@ -913,7 +917,7 @@ describe("an app registration", () => {
         }),
       ),
     );
-    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
+    renderApp(`/o/contoso/app-registrations/${payroll.id}?tab=details`);
     const note = await screen.findByRole("region", { name: "Note on Payroll API" });
     expect(within(note).getByText("Payroll").tagName).toBe("STRONG");
     expect(note.querySelector("script, img")).toBeNull();
@@ -931,7 +935,7 @@ describe("an app registration", () => {
         sent.push({ body, csrf: r.headers.get(CSRF_HEADER) });
       }, true),
     );
-    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
+    renderApp(`/o/contoso/app-registrations/${payroll.id}?tab=details`);
     await userEvent.click(
       await screen.findByRole("button", { name: "Edit the Note on Payroll API" }),
     );
@@ -952,7 +956,7 @@ describe("an app registration", () => {
   it("opens a client secret's Note in a row of its own, and gives focus back on Cancel", async () => {
     useOrg();
     server.use(handlers.appRegistration(detail()));
-    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
+    renderApp(`/o/contoso/app-registrations/${payroll.id}?tab=client-secrets`);
     const add = await screen.findByRole("button", {
       name: "Add a Note on the client secret payroll-prod",
     });
@@ -987,7 +991,7 @@ describe("an app registration", () => {
         }),
       ),
     );
-    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
+    renderApp(`/o/contoso/app-registrations/${payroll.id}?tab=details`);
     const note = await screen.findByRole("region", { name: "Note on Payroll API" });
     expect(within(note).getByText(/See/)).toBeInTheDocument();
     expect(note.querySelector("img")).toBeNull();
@@ -997,10 +1001,14 @@ describe("an app registration", () => {
   it("offers no Note editing to those who can't edit", async () => {
     useOrg();
     server.use(handlers.appRegistration(detail({ canEditNotes: false })));
-    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
+    renderApp(`/o/contoso/app-registrations/${payroll.id}?tab=details`);
     expect(await screen.findByRole("heading", { name: "Payroll API" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Edit the Note|Add a Note/ })).toBeNull();
-    expect(screen.getByText("f1f1f1f1-0000-4000-8000-000000000001")).toBeInTheDocument();
+    expect(screen.getByText("f1f1f1f1-0000-4000-8000-000000000001")).toBeVisible();
+    // Nor of its client secrets'.
+    await userEvent.click(screen.getByRole("tab", { name: "Client secrets, 2" }));
+    expect(screen.getByRole("table", { name: "Client secrets of Payroll API" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Edit the Note|Add a Note/ })).toBeNull();
   });
 
   it("says when to refresh again", async () => {
@@ -1010,7 +1018,10 @@ describe("an app registration", () => {
       handlers.refreshAppRegistrationLimited("Try again in 7 seconds."),
     );
     renderApp(`/o/contoso/app-registrations/${payroll.id}`);
-    await userEvent.click(await screen.findByRole("button", { name: "Refresh from Entra" }));
+    await userEvent.click(
+      await screen.findByRole("button", { name: "More actions for Payroll API" }),
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: "Refresh from Entra" }));
     expect(await screen.findByText("Try again in 7 seconds.")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
   });

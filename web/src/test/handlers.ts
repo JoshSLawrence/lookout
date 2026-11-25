@@ -474,7 +474,8 @@ export const handlers = {
 
   registeredVaults: (
     vaults: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vaults", "get", 200>["vaults"],
-  ) => json("get", "/api/v1/orgs/{orgSlug}/key-vaults", 200, { vaults }),
+    onRequest?: () => void,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/key-vaults", 200, { vaults }, onRequest),
 
   teamKeyVaults: (
     vaults: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", "get", 200>["vaults"],

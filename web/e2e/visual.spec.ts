@@ -457,7 +457,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       );
     });
 
-    test("an app registration with a Rotation binding", async ({ page }) => {
+    test.describe("with a Rotation binding", () => {
       // A real binding rotates to a client secret with a new key ID, hint
       // and name on every run, so the page shows this one instead: bound to
       // a Key Vault secret with a long name, payroll-prod superseded by a
@@ -465,30 +465,37 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       // unmanaged.
       const day = 24 * 60 * 60 * 1000;
       const kvName = "contoso-payroll-api-production-client-secret";
-      const now = sample.seededOn + 6 * 60 * 60 * 1000;
-      const api = `/api/v1${sample.appRegistration.replace(/^\/o\//, "/orgs/")}`;
-      await page.route(
-        (url) => url.pathname === api,
-        async (route) => {
-          const response = await route.fetch();
-          const body = (await response.json()) as BoundDetail;
-          const app = body.appRegistration;
-          const prod = app.clientSecrets.find((s) => s.displayName === "payroll-prod");
-          if (!prod) throw new Error("Contoso Payroll API has no payroll-prod client secret");
-          const current = {
-            id: "0d7e3c1a-5b2f-4c8d-9e6a-1f2b3c4d5e60",
-            keyId: "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
-            displayName: `Lookout: ${kvName} 2026-11-17 · 6a1b2c3d`,
-            hint: "Q8x",
-            startAt: new Date(now).toISOString(),
-            endAt: new Date(now + 180 * day).toISOString(),
-          };
-          prod.managed = true;
-          prod.superseded = true;
-          app.clientSecrets.push({ ...current, managed: true, superseded: false, orphaned: false });
-          const addedAt = new Date(now - day).toISOString();
-          body.bindings = [
-            rotationBinding({
+
+      /** Has the page show it, with what more returns after it. */
+      async function bindIt(page: Page, more: (now: number) => object[] = () => []) {
+        const now = sample.seededOn + 6 * 60 * 60 * 1000;
+        const api = `/api/v1${sample.appRegistration.replace(/^\/o\//, "/orgs/")}`;
+        await page.route(
+          (url) => url.pathname === api,
+          async (route) => {
+            const response = await route.fetch();
+            const body = (await response.json()) as BoundDetail;
+            const app = body.appRegistration;
+            const prod = app.clientSecrets.find((s) => s.displayName === "payroll-prod");
+            if (!prod) throw new Error("Contoso Payroll API has no payroll-prod client secret");
+            const current = {
+              id: "0d7e3c1a-5b2f-4c8d-9e6a-1f2b3c4d5e60",
+              keyId: "6a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+              displayName: `Lookout: ${kvName} 2026-11-17 · 6a1b2c3d`,
+              hint: "Q8x",
+              startAt: new Date(now).toISOString(),
+              endAt: new Date(now + 180 * day).toISOString(),
+            };
+            prod.managed = true;
+            prod.superseded = true;
+            app.clientSecrets.push({
+              ...current,
+              managed: true,
+              superseded: false,
+              orphaned: false,
+            });
+            const addedAt = new Date(now - day).toISOString();
+            const binding = rotationBinding({
               appRegistrationId: app.id,
               keyVaultSecretName: kvName,
               lastAttemptAt: current.startAt,
@@ -497,18 +504,147 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               supersededClientSecrets: [managedSecret(prod, addedAt, current.startAt)],
               createdAt: addedAt,
               updatedAt: current.startAt,
-            }),
-          ];
-          await route.fulfill({ response, json: body });
-        },
-      );
-      await compare(page, "app-registration-binding", sample.appRegistration, async () => {
+            });
+            body.bindings = [binding, ...more(now).map((over) => ({ ...binding, ...over }))];
+            await route.fulfill({ response, json: body });
+          },
+        );
+      }
+
+      /** Waits until the page shows the binding's row. */
+      const ready = (page: Page) => async () => {
         await title(page, "Contoso Payroll API")();
         await expect(
           page
-            .getByRole("table", { name: "Client secrets of Contoso Payroll API" })
-            .getByRole("button", { name: `Clean up payroll-prod of ${kvName}` }),
+            .getByRole("row", { name: kvName })
+            .getByRole("button", { name: `More actions for ${kvName}` }),
         ).toBeVisible();
+      };
+
+      test("an app registration", async ({ page }) => {
+        await bindIt(page);
+        await compare(page, "app-registration-binding", sample.appRegistration, ready(page));
+      });
+
+      test("an app registration with several, one a link names", async ({ page }) => {
+        // One in each state, and one on a vault that's failing its checks.
+        const vault = registeredVault({ ...vaultUnreachable, name: "Storefront sign-in" });
+        await page.route(
+          (url) => url.pathname.startsWith("/api/") && url.pathname.endsWith("/key-vaults"),
+          (route) =>
+            route.fulfill({
+              json: route.request().url().includes("/teams/")
+                ? {
+                    vaults: [
+                      { id: vault.id, name: vault.name, vaultUri: vault.vaultUri, allTeams: true },
+                    ],
+                    unregisteredVaultsAllowed: true,
+                  }
+                : { vaults: [vault] },
+            }),
+        );
+        const id = (n: number) => `4b3a2c1d-0e9f-4a8b-9c7d-6e5f4a3b2c${String(20 + n)}`;
+        const onVault = { registeredVault: { id: vault.id, name: vault.name } };
+        await bindIt(page, (now) => {
+          const at = (days: number) => new Date(now + days * day).toISOString();
+          const current = (days: number) => ({
+            currentClientSecret: managedSecret(
+              {
+                id: "0d7e3c1a-5b2f-4c8d-9e6a-1f2b3c4d5e62",
+                keyId: "8a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d",
+                displayName: "Lookout",
+                hint: "b7T",
+                endAt: at(days),
+              },
+              at(-100),
+              null,
+            ),
+          });
+          return [
+            {
+              id: id(1),
+              keyVaultSecretName: "payroll-reporting-client-secret",
+              rotationQueued: true,
+              rotation: { startedAt: at(0), createdAt: at(0), writesAt: at(0.008), writeNow: null },
+              ...current(29),
+            },
+            {
+              id: id(2),
+              keyVaultSecretName: "payroll-ledger-sync-client-secret",
+              state: "failing",
+              consecutiveFailures: 5,
+              failingSince: at(-3),
+              ...current(9),
+            },
+            {
+              id: id(3),
+              keyVaultSecretName: "payroll-archive-client-secret",
+              state: "paused",
+              pausedAt: at(-5),
+            },
+            { id: id(4), keyVaultSecretName: "payroll-sso-client-secret", ...onVault },
+            {
+              id: id(5),
+              keyVaultSecretName: "payroll-webhook-client-secret",
+              state: "broken",
+              brokenAt: at(-2),
+              currentClientSecret: null,
+            },
+            {
+              id: id(6),
+              keyVaultSecretName:
+                "contoso-payroll-api-production-eu-west-batch-processing-client-secret",
+              rotationQueued: true,
+            },
+          ];
+        });
+        await compare(
+          page,
+          "app-registration-bindings",
+          `${sample.appRegistration}?binding=${id(4)}`,
+          async () => {
+            await ready(page)();
+            await expect(page.getByText("1 writes to a vault that’s failing")).toBeVisible();
+            await expect(
+              page.getByRole("row", { name: kvName }).getByText("Unregistered vault"),
+            ).toBeVisible();
+            // It scrolled to the one the link names, under the sticky top bar.
+            await expect(page).not.toHaveURL(/binding=/);
+            await page.evaluate(() => {
+              window.scrollTo(0, 0);
+            });
+          },
+        );
+      });
+
+      test("an app registration's client secrets", async ({ page }) => {
+        await bindIt(page);
+        await compare(
+          page,
+          "app-registration-client-secrets",
+          `${sample.appRegistration}?tab=client-secrets`,
+          async () => {
+            await title(page, "Contoso Payroll API")();
+            await expect(
+              page
+                .getByRole("table", { name: "Client secrets of Contoso Payroll API" })
+                .getByRole("button", { name: `Clean up payroll-prod of ${kvName}` }),
+            ).toBeVisible();
+          },
+        );
+      });
+
+      test("an app registration's details", async ({ page }) => {
+        await bindIt(page);
+        await compare(
+          page,
+          "app-registration-details",
+          `${sample.appRegistration}?tab=details`,
+          async () => {
+            await title(page, "Contoso Payroll API")();
+            await expect(page.getByText("Application (client) ID")).toBeVisible();
+          },
+        );
       });
     });
 

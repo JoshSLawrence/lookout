@@ -1,0 +1,775 @@
+import { act, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type {
+  AppRegistration,
+  AppRegistrationDetail,
+  EntraTenant,
+  RegisteredVault,
+  RotationBinding,
+  VaultHealth,
+} from "../../api/client";
+import { ROTATION_REFRESH_MS } from "../../rotation";
+import { builtinDefaults } from "../../rotationPolicy";
+import { contoso, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
+import { renderApp } from "../../test/render";
+import { server } from "../../test/server";
+
+const inDays = (n: number) => new Date(Date.now() + n * 24 * 60 * 60_000).toISOString();
+const emptyNote = { body: "", version: 0, updatedAt: null, updatedBy: null };
+
+const app: AppRegistration = {
+  id: "c1c1c1c1-0000-4000-8000-000000000001",
+  entraTenantId: "aaaaaaaa-1111-4111-8111-111111111111",
+  objectId: "d1d1d1d1-0000-4000-8000-000000000001",
+  appId: "e1e1e1e1-0000-4000-8000-000000000001",
+  displayName: "Contoso Payroll API",
+  createdInEntraAt: null,
+  ownerObjectIds: ["f1f1f1f1-0000-4000-8000-000000000001"],
+  isEntraConnection: false,
+  isMailConnection: false,
+  isKeyVaultConnection: false,
+  selfRotation: null,
+  lookoutIsOwner: false,
+  writeAccess: true,
+  teamId: "7e7e7e7e-0000-4000-8000-000000000001",
+  teamName: "Payments",
+  claimedAt: "2026-11-10T00:00:00Z",
+  managed: true,
+  deletedInEntraAt: null,
+  lastSyncedAt: "2026-11-15T12:00:00Z",
+  refreshedAt: null,
+  clientSecretCount: 1,
+  nextExpiryAt: inDays(20),
+  clientSecrets: [
+    {
+      id: "5c5c5c5c-0000-4000-8000-000000000001",
+      keyId: "6d6d6d6d-0000-4000-8000-000000000001",
+      displayName: "payroll-prod",
+      hint: "abc",
+      startAt: null,
+      endAt: inDays(20),
+      managed: false,
+      superseded: false,
+      orphaned: false,
+    },
+  ],
+  certificates: [],
+};
+
+const tenant: EntraTenant = {
+  tenantId: app.entraTenantId,
+  displayName: "Contoso",
+  usersMaySignIn: true,
+  connection: {
+    clientId: "bbbbbbbb-2222-4222-8222-222222222222",
+    clientSecretSetAt: "2026-11-01T00:00:00Z",
+    clientSecretUnreadable: null,
+  },
+  writeMode: {
+    mode: "tenant_wide",
+    grantedPermissions: ["Application.ReadWrite.All"],
+    checkedAt: "2026-11-15T12:00:00Z",
+  },
+  passwordLifetime: { status: "set", maxLifetime: "P365D", days: 365 },
+  sync: {
+    inProgress: false,
+    lastStartedAt: null,
+    lastFinishedAt: null,
+    lastSucceededAt: null,
+    lastFullSyncAt: null,
+    lastError: null,
+    lastErrorAt: null,
+    lagSeconds: null,
+  },
+  selfRotation: selfRotation(),
+  appRegistrationCount: 1,
+  createdAt: "2026-11-01T00:00:00Z",
+};
+
+/** The nth Rotation binding, to the Key Vault secret named name. */
+function binding(n: number, name: string, over: Partial<RotationBinding> = {}): RotationBinding {
+  return {
+    id: `b1b1b1b1-0000-4000-8000-00000000000${String(n)}`,
+    appRegistrationId: app.id,
+    registeredVault: null,
+    vaultUri: "https://contoso-payments.vault.azure.net/",
+    keyVaultSecretName: name,
+    overrides: {},
+    effective: {
+      lifetimeDays: 180,
+      rotationThresholdDays: 30,
+      headsUpOffsetDays: 40,
+      deletionWarningOffsetDays: 15,
+    },
+    invalidReason: null,
+    extraRecipients: [],
+    blockedExtraRecipients: [],
+    state: "active",
+    failingSince: null,
+    brokenAt: null,
+    pausedAt: null,
+    consecutiveFailures: 0,
+    lastError: null,
+    lastAttemptAt: null,
+    lastRotatedAt: "2026-10-01T09:41:00Z",
+    rotationQueued: false,
+    rotation: null,
+    currentClientSecret: {
+      keyId: `7f7f7f7f-0000-4000-8000-00000000000${String(n)}`,
+      clientSecretId: `5c5c5c5c-0000-4000-8000-00000000001${String(n)}`,
+      displayName: `Lookout: ${name} 2026-10-01`,
+      hint: "b7T",
+      endAt: inDays(180),
+      addedAt: "2026-10-01T09:41:00Z",
+      supersededAt: null,
+      cleanupQueued: false,
+      cleanupError: null,
+    },
+    supersededClientSecrets: [],
+    note: emptyNote,
+    warning: null,
+    createdAt: "2026-09-17T09:40:00Z",
+    updatedAt: "2026-10-01T09:41:00Z",
+    ...over,
+  };
+}
+
+const storefrontId = "aaaaaaaa-0000-4000-8000-000000000071";
+const onStorefront = { id: storefrontId, name: "Storefront sign-in" };
+const rotation = {
+  startedAt: "2026-11-24T10:40:59Z",
+  createdAt: "2026-11-24T10:41:00Z",
+  writesAt: "2026-11-24T10:53:00Z",
+  writeNow: null,
+};
+const failingState = {
+  state: "failing" as const,
+  failingSince: "2026-11-22T02:00:00Z",
+  consecutiveFailures: 5,
+  lastError: "Key Vault returned 403 Forbidden.",
+};
+
+const healthy = binding(1, "payroll-api");
+const rotating = binding(2, "payroll-reporting", { rotationQueued: true, rotation });
+const failing = binding(3, "payroll-ledger", { ...failingState, registeredVault: onStorefront });
+const paused = binding(4, "payroll-archive", { state: "paused", pausedAt: "2026-11-20T14:10:00Z" });
+const onFailingVault = binding(5, "payroll-sso", { registeredVault: onStorefront });
+const broken = binding(6, "payroll-webhook", {
+  state: "broken",
+  brokenAt: "2026-11-23T08:15:00Z",
+  currentClientSecret: null,
+});
+/** Two well, one on a vault that's failing, and one each failing, paused and Broken. */
+const mixed = [healthy, rotating, failing, paused, onFailingVault, broken];
+
+function vault(health: VaultHealth): RegisteredVault {
+  return {
+    id: storefrontId,
+    version: 0,
+    name: "Storefront sign-in",
+    vaultUri: "https://kv-contoso-storefront.vault.azure.net/",
+    connection: {
+      kind: "entra",
+      id: app.entraTenantId,
+      entraTenantId: app.entraTenantId,
+      displayName: "Contoso workforce",
+      clientId: "eeeeeeee-0000-4000-8000-000000000001",
+    },
+    sharing: { allTeams: true, teams: [] },
+    bindingCount: 2,
+    failingBindingCount: 1,
+    unregisteredBindingCount: 0,
+    health,
+    failingSince: health === "failing" ? "2026-11-22T21:40:00Z" : null,
+    lastTest: null,
+    lastWrittenAt: null,
+    createdAt: "2026-09-01T09:00:00Z",
+  };
+}
+
+/** How often the page has loaded the app registration. */
+let loads = 0;
+/** How often it has asked for the Registered vaults, as only an Organization admin may. */
+let vaultLoads = 0;
+
+function now(bindings: RotationBinding[], over: Partial<AppRegistrationDetail> = {}) {
+  server.use(
+    handlers.appRegistration(
+      {
+        appRegistration: app,
+        note: emptyNote,
+        clientSecretNotes: [],
+        canEditNotes: true,
+        claimRequests: [],
+        bindings,
+        appRegistrationDefault: {
+          vaultUri: null,
+          overrides: {},
+          extraRecipients: [],
+          updatedAt: null,
+        },
+        canManageBindings: true,
+        rotationPropagationWaitSeconds: 720,
+        canSeeActivity: true,
+        ...over,
+      },
+      () => {
+        loads++;
+      },
+    ),
+  );
+}
+
+interface Viewer {
+  role?: "admin" | "member";
+  health?: VaultHealth;
+  search?: string;
+}
+
+async function show(
+  bindings: RotationBinding[],
+  over: Partial<AppRegistrationDetail> = {},
+  { role = "admin", health = "healthy", search = "" }: Viewer = {},
+) {
+  server.use(
+    handlers.getMe({ ...testMeWithOrgs, organizations: [{ ...contoso, role }] }),
+    handlers.getOrganization({ ...contoso, role }),
+    handlers.entraTenants({ entraTenants: [tenant] }),
+    handlers.teams({ teams: [] }),
+    handlers.claimRequests([]),
+    handlers.orgDefaults(builtinDefaults()),
+    handlers.teamKeyVaults([]),
+    handlers.registeredVaults([vault(health)], () => {
+      vaultLoads++;
+    }),
+  );
+  now(bindings, over);
+  renderApp(`/o/contoso/app-registrations/${app.id}${search}`);
+  await screen.findByRole("heading", { level: 1, name: app.displayName });
+}
+
+const panel = () => screen.getByRole("tabpanel", { name: /^Rotation bindings/ });
+const status = () => within(panel()).getByRole("status");
+const names = () =>
+  within(screen.getByRole("table", { name: "Rotation bindings of Contoso Payroll API" }))
+    .getAllByRole("row")
+    .slice(1)
+    .map((r) => within(r).getAllByRole("link")[0]?.textContent);
+function row(name: string) {
+  const found = within(panel()).getByRole("link", { name }).closest("tr");
+  if (!found) throw new Error(`no row for ${name}`);
+  return found;
+}
+/** What's said of the bindings above the table. */
+const attention = () => within(panel()).queryByText(/^\d+ Rotation bindings? needs? attention\.$/);
+const tab = (name: string | RegExp) => screen.getByRole("tab", { name });
+const header = () => {
+  const found = screen.getByRole("heading", { level: 1 }).closest("header");
+  if (!found) throw new Error("no page header");
+  return within(found);
+};
+
+/** Lets one poll's time pass, for the page to load what the API says now. */
+async function poll() {
+  const before = loads;
+  await act(() => vi.advanceTimersByTimeAsync(ROTATION_REFRESH_MS));
+  await waitFor(() => {
+    expect(loads).toBeGreaterThan(before);
+  });
+}
+
+beforeEach(() => {
+  loads = 0;
+  vaultLoads = 0;
+  // Only what polls: the rest of the page keeps real time.
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("the app registration page's tabs", () => {
+  it("opens on Rotation bindings, counted, with its action in the header", async () => {
+    await show(mixed);
+    expect(
+      screen.getAllByRole("tab").map((t) => t.getAttribute("aria-label") ?? t.textContent),
+    ).toEqual([
+      "Rotation bindings, 6",
+      "Client secrets, 1",
+      "Certificates, 0",
+      "Details",
+      "Activity",
+    ]);
+    expect(tab("Rotation bindings, 6")).toHaveAttribute("aria-selected", "true");
+    expect(window.location.search).toBe("");
+    await waitFor(() => {
+      expect(
+        header()
+          .getAllByRole("button")
+          .map((b) => b.getAttribute("aria-label") ?? b.textContent),
+      ).toEqual([
+        "Create a Rotation binding",
+        "Release Contoso Payroll API",
+        "More actions for Contoso Payroll API",
+      ]);
+    });
+    expect(header().getByRole("link", { name: "Payments" })).toHaveAttribute(
+      "href",
+      `/o/contoso/teams/${app.teamId ?? ""}`,
+    );
+    expect(header().getByRole("link", { name: "Payments" }).closest("p")).toHaveTextContent(
+      /^Contoso · Tenant-wide · Payments$/,
+    );
+  });
+
+  it("keeps the open tab in the URL, and offers Create only on its own", async () => {
+    await show(mixed);
+    await userEvent.click(tab("Details"));
+    expect(window.location.search).toBe("?tab=details");
+    expect(screen.getByText(app.objectId)).toBeVisible();
+    expect(screen.getByText(app.ownerObjectIds[0] ?? "")).toBeVisible();
+    expect(screen.getByRole("region", { name: `Note on ${app.displayName}` })).toBeVisible();
+    expect(header().queryByRole("button", { name: "Create a Rotation binding" })).toBeNull();
+    expect(header().getByRole("button", { name: /^More actions/ })).toBeVisible();
+
+    await userEvent.click(tab(/^Rotation bindings/));
+    expect(window.location.search).toBe("");
+    expect(header().getByRole("button", { name: "Create a Rotation binding" })).toBeVisible();
+  });
+
+  it.each([
+    ["client-secrets", "Client secrets, 1"],
+    ["certificates", "Certificates, 0"],
+    ["details", "Details"],
+  ])("opens ?tab=%s from a link", async (value, name) => {
+    await show(mixed, {}, { search: `?tab=${value}` });
+    expect(tab(name)).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("opens the first from a link to one it doesn't have", async () => {
+    await show(mixed, {}, { search: "?tab=notes" });
+    expect(tab(/^Rotation bindings/)).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("moves between them with the arrow keys", async () => {
+    await show(mixed);
+    tab(/^Rotation bindings/).focus();
+    await userEvent.keyboard("{ArrowRight}");
+    expect(tab(/^Client secrets/)).toHaveFocus();
+    expect(tab(/^Client secrets/)).toHaveAttribute("aria-selected", "true");
+    expect(window.location.search).toBe("?tab=client-secrets");
+    await userEvent.keyboard("{Home}");
+    expect(tab(/^Rotation bindings/)).toHaveFocus();
+    expect(panel()).toBeVisible();
+  });
+
+  it("keeps a half-written Note while another tab is open", async () => {
+    await show(mixed, {}, { search: "?tab=details" });
+    await userEvent.click(screen.getByRole("button", { name: `Add a Note on ${app.displayName}` }));
+    await userEvent.type(screen.getByLabelText("Markdown"), "Ask Payroll");
+    await userEvent.click(tab(/^Rotation bindings/));
+    await userEvent.click(tab("Details"));
+    expect(screen.getByLabelText("Markdown")).toHaveValue("Ask Payroll");
+  });
+
+  it("has Subscribe and Refresh in the header's menu, worked with the keyboard", async () => {
+    await show(mixed);
+    const more = header().getByRole("button", { name: `More actions for ${app.displayName}` });
+    more.focus();
+    await userEvent.keyboard("{Enter}");
+    const menu = screen.getByRole("menu", { name: `More actions for ${app.displayName}` });
+    const subscribe = within(menu).getByRole("menuitem", {
+      name: `Subscribe to ${app.displayName}`,
+    });
+    expect(subscribe).toHaveTextContent("Subscribe");
+    expect(subscribe.getAttribute("href")).toMatch(/^\/o\/contoso\/notifications\?subscribe=true/);
+    await userEvent.keyboard("{ArrowDown}");
+    expect(within(menu).getByRole("menuitem", { name: "Refresh from Entra" })).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    expect(more).toHaveFocus();
+  });
+});
+
+describe("what needs attention", () => {
+  it("is counted the same in the header, over the table and in its status line", async () => {
+    await show(mixed, {}, { health: "failing" });
+    // Failing, paused and Broken, and not the one on a failing vault.
+    expect(header().getByText("3 need attention")).toBeInTheDocument();
+    expect(attention()).toHaveTextContent("3 Rotation bindings need attention.");
+    expect(status()).toHaveTextContent(/^6 Rotation bindings · 3 need attention · 1 rotating$/);
+    // It was so when the page loaded, so it isn't read out.
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("is said of one", async () => {
+    await show([healthy, failing]);
+    expect(header().getByText("1 needs attention")).toBeInTheDocument();
+    expect(attention()).toHaveTextContent("1 Rotation binding needs attention.");
+    expect(status()).toHaveTextContent(/^2 Rotation bindings · 1 needs attention$/);
+  });
+
+  it("isn't mentioned when nothing does", async () => {
+    await show([healthy]);
+    expect(status()).toHaveTextContent(/^1 Rotation binding$/);
+    expect(screen.queryByText(/attention/)).toBeNull();
+  });
+
+  it("filters the table, and shows all of it again", async () => {
+    await show(mixed);
+    expect(names()).toEqual(mixed.map((b) => b.keyVaultSecretName));
+    await userEvent.click(screen.getByRole("button", { name: "Show only those" }));
+    expect(names()).toEqual(["payroll-ledger", "payroll-archive", "payroll-webhook"]);
+    expect(status()).toHaveTextContent(/^3 of 6 Rotation bindings · 3 need attention$/);
+    const all = screen.getByRole("button", { name: "Show all" });
+    expect(all).toHaveFocus();
+    await userEvent.click(all);
+    expect(names()).toHaveLength(6);
+  });
+
+  it("has nothing to filter when all of them do", async () => {
+    await show([failing, paused]);
+    expect(attention()).toHaveTextContent("2 Rotation bindings need attention.");
+    expect(screen.queryByRole("button", { name: "Show only those" })).toBeNull();
+  });
+
+  it("keeps a filtered row, and its dialog, once a reload says it's well", async () => {
+    const retried = { ...failing, rotationQueued: true, rotation };
+    await show([healthy, retried, broken]);
+    await userEvent.click(screen.getByRole("button", { name: "Show only those" }));
+    await userEvent.click(
+      within(row("payroll-ledger")).getByRole("button", {
+        name: "More actions for payroll-ledger",
+      }),
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit…" }));
+    const form = await screen.findByRole("form", { name: "Edit payroll-ledger" });
+    now([
+      healthy,
+      // Rotating still, so the page reloads.
+      binding(3, "payroll-ledger", { rotationQueued: true, rotation }),
+      { ...broken, state: "active" },
+    ]);
+    await poll();
+    expect(await screen.findByText("No Rotation bindings need attention now.")).toBeInTheDocument();
+    expect(form).toBeInTheDocument();
+    await userEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(names()).toEqual(["payroll-ledger", "payroll-webhook"]);
+    expect(screen.queryByText(/needs? attention$/)).toBeNull();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(names()).toHaveLength(3);
+    // The line goes once its button hasn't focus.
+    await userEvent.click(tab(/^Rotation bindings/));
+    expect(screen.queryByText(/need attention now/)).toBeNull();
+  });
+
+  it("shows one that comes to need attention while the table is filtered", async () => {
+    await show([healthy, rotating, failing]);
+    await userEvent.click(screen.getByRole("button", { name: "Show only those" }));
+    expect(names()).toEqual(["payroll-ledger"]);
+    now([healthy, { ...rotating, ...failingState }, failing]);
+    await poll();
+    await waitFor(() => {
+      expect(names()).toEqual(["payroll-reporting", "payroll-ledger"]);
+    });
+    expect(status()).toHaveTextContent(/^2 of 3 Rotation bindings · 2 need attention$/);
+  });
+
+  it("keeps the filter's focus as a reload says nothing needs attention", async () => {
+    await show([healthy, { ...failing, rotationQueued: true, rotation }]);
+    const button = screen.getByRole("button", { name: "Show only those" });
+    button.focus();
+    now([healthy, binding(3, "payroll-ledger")]);
+    await poll();
+    expect(await screen.findByText("No Rotation bindings need attention now.")).toBeInTheDocument();
+    expect(button).toHaveFocus();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    act(() => {
+      button.blur();
+    });
+    expect(screen.queryByText(/need attention now/)).toBeNull();
+  });
+});
+
+describe("a binding on a Registered vault that's failing its checks", () => {
+  const line = /writes? to a vault that’s failing its health checks\.$/;
+
+  it("is a warning to Organization admins, apart from the count", async () => {
+    await show(mixed, {}, { health: "failing" });
+    expect(await screen.findByText(line)).toHaveTextContent(/^1 writes to a vault/);
+    expect(within(row("payroll-sso")).getByText("Active")).toBeInTheDocument();
+    expect(within(row("payroll-sso")).getByText("Vault failing")).toBeInTheDocument();
+    // One that's failing itself says its vault is too, and is counted once.
+    expect(within(row("payroll-ledger")).getByText("Vault failing")).toBeInTheDocument();
+    expect(within(row("payroll-api")).queryByText("Vault failing")).toBeNull();
+    expect(status()).toHaveTextContent(/3 need attention/);
+  });
+
+  it("says what it counts when nothing needs attention", async () => {
+    await show([healthy, onFailingVault], {}, { health: "failing" });
+    expect(await screen.findByText(line)).toHaveTextContent(
+      /^1 Rotation binding writes to a vault/,
+    );
+    expect(attention()).toBeNull();
+    expect(header().queryByText(/attention/)).toBeNull();
+  });
+
+  it.each(["healthy", "retrying", "not_tested", "unknown"] as const)(
+    "isn't one while its vault is %s",
+    async (health) => {
+      await show([onFailingVault], {}, { health });
+      await waitFor(() => {
+        expect(vaultLoads).toBe(1);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(screen.queryByText(line)).toBeNull();
+      expect(screen.queryByText("Vault failing")).toBeNull();
+    },
+  );
+
+  it.each([
+    ["a Team owner", { canManageBindings: true }],
+    ["a Team member", { canManageBindings: false }],
+    ["anyone else", { canManageBindings: false, canSeeActivity: false }],
+  ])("isn't said to %s, for whom the page doesn't ask", async (_, over) => {
+    await show(mixed, over, { role: "member", health: "failing" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByText(line)).toBeNull();
+    expect(screen.queryByText("Vault failing")).toBeNull();
+    expect(vaultLoads).toBe(0);
+    expect(status()).toHaveTextContent(/3 need attention/);
+  });
+});
+
+describe("a binding's row", () => {
+  it("says its state, what of it, and when its current client secret expires", async () => {
+    await show(mixed);
+    expect(row("payroll-api")).toHaveTextContent(/ActiveNext .*Expires in 180 days/);
+    expect(row("payroll-reporting")).toHaveTextContent(
+      /ActiveRotatingWrites to Key Vault at about .*Expires in 180 days.*Write now$/,
+    );
+    expect(row("payroll-ledger")).toHaveTextContent(/Failing5 in a row since .*Expires in/);
+    expect(row("payroll-archive")).toHaveTextContent(/PausedApp registration deleted in Entra/);
+    expect(row("payroll-webhook")).toHaveTextContent(
+      /BrokenCurrent client secret gone from EntraNoneNo current client secret$/,
+    );
+    // A long name is cut short, so its title has all of it.
+    expect(within(row("payroll-api")).getByRole("link")).toHaveAttribute("title", "payroll-api");
+  });
+
+  it("opens the binding's page, or its dialogs, from its menu with the keyboard", async () => {
+    await show(mixed);
+    const more = within(row("payroll-webhook")).getByRole("button", {
+      name: "More actions for payroll-webhook",
+    });
+    more.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+      "Open",
+      "Repair…",
+      "Force rotation…",
+      "Edit…",
+    ]);
+    expect(screen.getByRole("menuitem", { name: "Open" })).toHaveAttribute(
+      "href",
+      `/o/contoso/app-registrations/${app.id}/bindings/${broken.id}`,
+    );
+    // Each dialog gives focus back to the menu it opened from.
+    for (const [downs, name] of [
+      [1, "Repair payroll-webhook"],
+      [2, "Force a rotation of payroll-webhook?"],
+      [3, "Edit payroll-webhook"],
+    ] as const) {
+      if (screen.queryByRole("menu") === null) await userEvent.keyboard("{Enter}");
+      await userEvent.keyboard("{ArrowDown}".repeat(downs));
+      await userEvent.keyboard("{Enter}");
+      const dialog = await screen.findByRole("dialog", { name });
+      expect(dialog).toContainElement(document.activeElement as HTMLElement);
+      await userEvent.keyboard("{Escape}");
+      expect(dialog).not.toBeInTheDocument();
+      await waitFor(() => {
+        expect(more).toHaveFocus();
+      });
+    }
+  });
+
+  it("offers Repair only while it's Broken", async () => {
+    await show(mixed);
+    await userEvent.click(
+      within(row("payroll-api")).getByRole("button", { name: "More actions for payroll-api" }),
+    );
+    expect(screen.getAllByRole("menuitem").map((i) => i.textContent)).toEqual([
+      "Open",
+      "Force rotation…",
+      "Edit…",
+    ]);
+  });
+});
+
+describe("a link to a binding, ?binding=…", () => {
+  let scrolled: Element[] = [];
+  beforeEach(() => {
+    scrolled = [];
+    vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (this: Element) {
+      scrolled.push(this);
+    });
+  });
+  const marked = () =>
+    within(panel())
+      .getAllByRole("row")
+      .filter((r) => r.getAttribute("aria-current") === "true");
+
+  it("marks its row, scrolls to it, and leaves the URL", async () => {
+    await show(mixed, {}, { search: `?binding=${onFailingVault.id}` });
+    expect(tab(/^Rotation bindings/)).toHaveAttribute("aria-selected", "true");
+    expect(marked()).toEqual([row("payroll-sso")]);
+    expect(scrolled).toEqual([row("payroll-sso")]);
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+    // It moves no focus, and stays marked.
+    expect(document.body).toHaveFocus();
+    expect(marked()).toEqual([row("payroll-sso")]);
+    expect(scrolled).toHaveLength(1);
+  });
+
+  it("opens the tab whatever else the link says", async () => {
+    await show(mixed, {}, { search: `?tab=details&binding=${healthy.id}` });
+    expect(tab(/^Rotation bindings/)).toHaveAttribute("aria-selected", "true");
+    expect(marked()).toEqual([row("payroll-api")]);
+  });
+
+  it("is never filtered out", async () => {
+    await show(mixed, {}, { search: `?binding=${healthy.id}` });
+    await userEvent.click(screen.getByRole("button", { name: "Show only those" }));
+    expect(names()).toEqual([
+      "payroll-api",
+      "payroll-ledger",
+      "payroll-archive",
+      "payroll-webhook",
+    ]);
+    expect(status()).toHaveTextContent(/^4 of 6 Rotation bindings · 3 need attention$/);
+    expect(marked()).toEqual([row("payroll-api")]);
+  });
+
+  it("stays marked through reloads, and scrolls to it only once", async () => {
+    await show(mixed, {}, { search: `?binding=${rotating.id}` });
+    await poll();
+    await poll();
+    expect(marked()).toEqual([row("payroll-reporting")]);
+    expect(scrolled).toHaveLength(1);
+  });
+
+  it("marks another that a later link names", async () => {
+    await show(mixed, {}, { search: `?binding=${healthy.id}` });
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+    act(() => {
+      window.history.pushState(null, "", `${window.location.pathname}?binding=${broken.id}`);
+    });
+    await waitFor(() => {
+      expect(marked()).toEqual([row("payroll-webhook")]);
+    });
+    expect(scrolled.at(-1)).toBe(row("payroll-webhook"));
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+  });
+
+  it.each([
+    ["an unknown ID", "b1b1b1b1-0000-4000-8000-0000000000ff"],
+    ["no ID at all", "payroll"],
+    ["a number", "12"],
+  ])("marks nothing for %s", async (_, id) => {
+    await show(mixed, {}, { search: `?binding=${id}` });
+    expect(marked()).toEqual([]);
+    expect(scrolled).toEqual([]);
+    expect(names()).toHaveLength(6);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("is harmless on an app registration that has none", async () => {
+    await show([], {}, { search: `?binding=${healthy.id}` });
+    expect(screen.getByText("No Rotation bindings yet")).toBeVisible();
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+  });
+});
+
+describe("who may change what", () => {
+  const actions = () =>
+    within(screen.getByRole("main"))
+      .queryAllByRole("button")
+      .map((b) => b.getAttribute("aria-label") ?? b.textContent)
+      .sort();
+
+  it.each(["admin", "member"] as const)(
+    "offers everything to those who manage it (%s)",
+    async (role) => {
+      // A Team owner is an Organization member whom the API lets manage it.
+      await show([healthy, rotating], {}, { role });
+      await waitFor(() => {
+        expect(actions()).toEqual(
+          [
+            "Create a Rotation binding",
+            ...(role === "admin" ? ["Release Contoso Payroll API"] : []),
+            "More actions for Contoso Payroll API",
+            "More actions for payroll-api",
+            "More actions for payroll-reporting",
+            "Write now to payroll-reporting",
+            "Edit the app registration default",
+          ].sort(),
+        );
+      });
+      expect(tab("Activity")).toBeInTheDocument();
+    },
+  );
+
+  it("offers a Team member only what reads, and its Activity", async () => {
+    await show(mixed, { canManageBindings: false }, { role: "member" });
+    expect(actions()).toEqual(["More actions for Contoso Payroll API", "Show only those"]);
+    expect(tab("Activity")).toBeInTheDocument();
+    expect(within(panel()).getAllByRole("columnheader")).toHaveLength(3);
+    // Each is still a link to its page.
+    expect(names()).toHaveLength(6);
+  });
+
+  it("offers anyone else the same, without its Activity", async () => {
+    await show(
+      mixed,
+      { canManageBindings: false, canEditNotes: false, canSeeActivity: false },
+      { role: "member" },
+    );
+    expect(actions()).toEqual(["More actions for Contoso Payroll API", "Show only those"]);
+    expect(screen.queryByRole("tab", { name: "Activity" })).toBeNull();
+  });
+
+  it.each([
+    [
+      "nobody has claimed it",
+      { ...app, teamId: null, teamName: null, claimedAt: null, managed: false },
+      /Claim it for a Team before binding/,
+    ],
+    ["Lookout can't write to it", { ...app, writeAccess: false }, /can’t create client secrets/],
+  ])("says why when %s, and offers to create none", async (_, appRegistration, why) => {
+    await show([], { appRegistration });
+    expect(within(panel()).getByText("No Rotation bindings yet")).toBeVisible();
+    expect(within(panel()).getByText(why)).toBeVisible();
+    if (appRegistration.teamId === null) {
+      expect(header().getByText(/Contoso · Tenant-wide · Unclaimed$/)).toBeVisible();
+    }
+    expect(screen.queryByRole("button", { name: "Create a Rotation binding" })).toBeNull();
+  });
+
+  it("says why above the table when there are some", async () => {
+    await show(mixed, { appRegistration: { ...app, writeAccess: false } });
+    expect(within(panel()).getByText(/can’t create client secrets/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "More actions for payroll-api" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Write now/ })).toBeNull();
+  });
+});

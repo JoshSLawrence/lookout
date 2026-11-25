@@ -92,13 +92,6 @@ const released = entry({
   details: { appRegistration: "Payroll API", team: "Billing" },
 });
 
-/** The Section that heading names. */
-function activitySection(heading: HTMLElement): HTMLElement {
-  const section = heading.closest("section");
-  if (!section) throw new Error("the Activity heading isn't in a section");
-  return section;
-}
-
 /** What every page here loads for the filters. */
 function filterOptions() {
   return [
@@ -327,7 +320,7 @@ describe("a Team's Activity", () => {
 });
 
 describe("an app registration's Activity", () => {
-  it("shows its whole history at the end of the page, filtered by Team", async () => {
+  it("shows its whole history on the Activity tab, filtered by Team", async () => {
     const asked: URLSearchParams[] = [];
     server.use(
       handlers.getMe(testMeWithOrgs),
@@ -341,19 +334,22 @@ describe("an app registration's Activity", () => {
     );
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
 
-    // Collapsed at first, and nothing loaded until it's opened.
-    const activity = activitySection(await screen.findByRole("heading", { name: "Activity" }));
-    const show = within(activity).getByRole("button", { name: "Show Activity" });
-    expect(show).toHaveAttribute("aria-expanded", "false");
-    const panel = document.getElementById(show.getAttribute("aria-controls") ?? "");
+    // The last tab, and nothing loaded until it's opened.
+    const tabs = await screen.findAllByRole("tab");
+    const tab = screen.getByRole("tab", { name: "Activity" });
+    expect(tabs.at(-1)).toBe(tab);
+    expect(tab).toHaveAttribute("aria-selected", "false");
+    const panel = document.getElementById(tab.getAttribute("aria-controls") ?? "");
     expect(panel).not.toBeVisible();
-    expect(within(activity).queryByRole("table")).not.toBeInTheDocument();
+    expect(panel).toBeEmptyDOMElement();
     expect(asked).toHaveLength(0);
 
-    await userEvent.click(show);
-    const hide = within(activity).getByRole("button", { name: "Hide Activity" });
-    expect(hide).toHaveAttribute("aria-expanded", "true");
-    expect(panel).toBeVisible();
+    await userEvent.click(tab);
+    expect(tab).toHaveAttribute("aria-selected", "true");
+    expect(window.location.search).toBe("?tab=activity");
+    const activity = screen.getByRole("tabpanel", { name: "Activity" });
+    expect(activity).toBe(panel);
+    expect(activity).toBeVisible();
     const table = await within(activity).findByRole("table", { name: "Activity of Payroll API" });
     expect(within(table).getAllByRole("row")).toHaveLength(3);
     expect(within(activity).getByRole("status")).toHaveTextContent("2 entries");
@@ -374,16 +370,29 @@ describe("an app registration's Activity", () => {
     });
     expect(asked.every((q) => !q.has("appRegistrationId") && !q.has("entraTenantId"))).toBe(true);
 
-    // Hiding it keeps what it loaded, and showing it again asks for nothing.
+    // Another tab keeps what it loaded, and coming back asks for nothing.
     const requests = asked.length;
-    await userEvent.click(hide);
+    await userEvent.click(screen.getByRole("tab", { name: "Details" }));
     expect(panel).not.toBeVisible();
-    await userEvent.click(within(activity).getByRole("button", { name: "Show Activity" }));
-    expect(within(panel ?? activity).getByText("Team: Payments")).toBeInTheDocument();
+    await userEvent.click(tab);
+    expect(within(activity).getByText("Team: Payments")).toBeVisible();
     expect(asked).toHaveLength(requests);
   });
 
-  it("asks for nothing while it stays collapsed", async () => {
+  it("opens first from a link with ?tab=activity", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.appRegistration(detail()),
+      ...filterOptions(),
+      handlers.appRegistrationActivity([{ entries: [claimed], nextCursor: null }]),
+    );
+    renderApp(`/o/fabrikam/app-registrations/${app.id}?tab=activity`);
+    expect(await screen.findByRole("table", { name: "Activity of Payroll API" })).toBeVisible();
+    expect(screen.getByRole("tab", { name: "Activity" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("asks for nothing until the tab is opened", async () => {
     let asked = false;
     server.use(
       handlers.getMe(testMeWithOrgs),
@@ -396,7 +405,7 @@ describe("an app registration's Activity", () => {
     );
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
     expect(
-      await screen.findByRole("button", { name: "Show Activity", expanded: false }),
+      await screen.findByRole("tab", { name: "Activity", selected: false }),
     ).toBeInTheDocument();
     // Give any eager request time to go out.
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -414,9 +423,14 @@ describe("an app registration's Activity", () => {
         asked = true;
       }),
     );
-    renderApp(`/o/fabrikam/app-registrations/${app.id}`);
+    // Not even from a link to it, which opens the first tab instead.
+    renderApp(`/o/fabrikam/app-registrations/${app.id}?tab=activity`);
     expect(await screen.findByRole("heading", { name: "Payroll API" })).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: "Activity" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Activity" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Rotation bindings" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     expect(asked).toBe(false);
   });
 });

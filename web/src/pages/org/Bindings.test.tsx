@@ -172,6 +172,52 @@ function useOrg(defaults: OrganizationDefaults = builtinDefaults()) {
   );
 }
 
+const kvName = binding.keyVaultSecretName;
+const days = (n: number) => new Date(Date.now() + n * 24 * 60 * 60 * 1000).toISOString();
+
+/** The app registration's page, with these bindings, and the first one's row. */
+async function showRow(bindings: RotationBinding[], over: Partial<AppRegistrationDetail> = {}) {
+  server.use(handlers.appRegistration(detail({ bindings, ...over })));
+  renderApp(`/o/contoso/app-registrations/${app.id}`);
+  return rowOf(bindings[0]?.keyVaultSecretName ?? "");
+}
+
+/** The row of the binding to a Key Vault secret. */
+async function rowOf(name: string) {
+  const row = (await screen.findByRole("link", { name })).closest("tr");
+  if (!row) throw new Error(`no row for ${name}`);
+  return row;
+}
+
+/** The binding's own page, and its main column and rail. */
+async function showPage(b: RotationBinding, over: Partial<AppRegistrationDetail> = {}) {
+  server.use(
+    handlers.appRegistration(detail({ bindings: [b], ...over })),
+    handlers.rotationBinding(b),
+  );
+  renderApp(`/o/contoso/app-registrations/${app.id}/bindings/${b.id}`);
+  await screen.findByRole("heading", { level: 1, name: b.keyVaultSecretName });
+  return screen.getByRole("main");
+}
+
+/** What a binding's page says beside a term. */
+function said(main: HTMLElement, term: string) {
+  return within(main).getByText(term, { selector: "dt" }).nextElementSibling;
+}
+
+/** Chooses from a row's menu. */
+async function choose(row: HTMLElement, item: string) {
+  await userEvent.click(within(row).getByRole("button", { name: /^More actions for / }));
+  await userEvent.click(screen.getByRole("menuitem", { name: item }));
+}
+
+/** What the page says an action did, above the table, with the status line under it. */
+async function done(text: RegExp | string) {
+  await waitFor(() => {
+    expect(screen.getAllByRole("status")[0]).toHaveTextContent(text);
+  });
+}
+
 describe("creating a Rotation binding", () => {
   it("pre-fills the form, checks it as people type, and sends only the overrides", async () => {
     const sent: unknown[] = [];
@@ -229,7 +275,7 @@ describe("creating a Rotation binding", () => {
     expect(submit).toBeEnabled();
     await userEvent.click(submit);
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "Created payroll-client-secret. Lookout rotates its client secret into the vault now; its card says when the value is written.",
+      "Created payroll-client-secret. Lookout rotates its client secret into the vault now; its page says when the value is written.",
     );
     expect(sent).toEqual([
       {
@@ -321,83 +367,76 @@ describe("binding an existing Key Vault secret", () => {
 });
 
 describe("a Rotation binding", () => {
-  it("shows its current and superseded client secrets, and forces a rotation", async () => {
+  it("is a row, and forces a rotation from its menu", async () => {
     const forced: string[] = [];
     useOrg();
     server.use(
-      handlers.appRegistration(detail({ bindings: [binding] })),
       handlers.forceRotation({ ...binding, rotationQueued: true }, (_, p) =>
         forced.push(p.bindingId ?? ""),
       ),
     );
-    renderApp(`/o/contoso/app-registrations/${app.id}`);
-    const card = await screen.findByRole("listitem", {
-      name: "Rotation binding contoso-payroll-api-client-secret",
-    });
-    expect(card).toHaveTextContent("Lookout: contoso-payroll-api-client-secret 2026-11-16");
-    expect(
-      within(card).getByRole("list", {
-        name: "Superseded client secrets of contoso-payroll-api-client-secret",
-      }),
-    ).toHaveTextContent("payroll-prod");
-    expect(card).toHaveTextContent("Active");
-    await userEvent.click(
-      within(card).getByRole("button", {
-        name: "Force rotation of contoso-payroll-api-client-secret",
-      }),
+    const row = await showRow([binding]);
+    expect(within(row).getByRole("link", { name: kvName })).toHaveAttribute(
+      "href",
+      `/o/contoso/app-registrations/${app.id}/bindings/${binding.id}`,
     );
+    expect(row).toHaveTextContent(/Active.*Next .*Expires in \d+ days/);
+    await choose(row, "Force rotation…");
     // It asks first.
-    const confirm = screen.getByRole("dialog", {
-      name: "Force a rotation of contoso-payroll-api-client-secret?",
-    });
+    const confirm = screen.getByRole("dialog", { name: `Force a rotation of ${kvName}?` });
     expect(forced).toEqual([]);
     await userEvent.click(within(confirm).getByRole("button", { name: "Force rotation" }));
-    expect(await within(card).findByRole("status")).toHaveTextContent("Rotation queued.");
+    await done(`${kvName}: Rotation queued.`);
     expect(confirm).not.toBeInTheDocument();
     expect(forced).toEqual([binding.id]);
   });
 
-  /** The binding's card, once the page shows it with over. */
-  async function bindingCard(over: Partial<RotationBinding> = {}) {
-    server.use(handlers.appRegistration(detail({ bindings: [{ ...binding, ...over }] })));
-    renderApp(`/o/contoso/app-registrations/${app.id}`);
-    return screen.findByRole("listitem", {
-      name: "Rotation binding contoso-payroll-api-client-secret",
-    });
-  }
-  /** What the card says beside a term. */
-  function said(card: HTMLElement, term: string) {
-    return within(card).getByText(term).nextElementSibling;
+  it("shows its current and superseded client secrets on its page", async () => {
+    useOrg();
+    const main = await showPage(binding);
+    const table = within(main).getByRole("table", { name: `Client secrets of ${kvName}` });
+    const [, current, old] = within(table).getAllByRole("row");
+    expect(current).toHaveTextContent(`Lookout: ${kvName} 2026-11-16`);
+    expect(old).toHaveTextContent("payroll-prod");
+    expect(main).toHaveTextContent("Active");
+  });
+
+  /** The binding's page, with over. */
+  function bindingPage(over: Partial<RotationBinding> = {}) {
+    return showPage({ ...binding, ...over });
   }
   /** The current client secret, expiring in n days. */
   function current(n: number): ManagedClientSecret {
     return { ...superseded, supersededAt: null, endAt: days(n) };
   }
-  const days = (n: number) => new Date(Date.now() + n * 24 * 60 * 60 * 1000).toISOString();
   const restart = "restart apps reading the vault at startup.";
+  const supersededRow = (main: HTMLElement) =>
+    within(within(main).getByRole("table", { name: `Client secrets of ${kvName}` }))
+      .getAllByRole("row")
+      .at(-1);
 
   it("says when it next rotates, and until when a superseded client secret works", async () => {
     useOrg();
     const expiring = current(40);
-    const card = await bindingCard({
+    const main = await bindingPage({
       currentClientSecret: expiring,
-      supersededClientSecrets: [{ ...superseded, endAt: days(20) }],
+      supersededClientSecrets: [{ ...superseded, keyId: "older", endAt: days(20) }],
     });
     // 30 days before it expires.
-    const rotation = said(card, "Rotation");
-    expect(rotation).toHaveTextContent(/^Next .+ · last .+30 days before expiry/);
+    const rotation = said(main, "Next rotation");
+    expect(rotation).toHaveTextContent(/30 days before expiry/);
     expect(rotation?.querySelector("time")?.getAttribute("datetime")).toBe(
       new Date(Date.parse(expiring.endAt ?? "") - 30 * 24 * 60 * 60 * 1000).toISOString(),
     );
-    const list = within(card).getByRole("list", { name: /^Superseded client secrets of/ });
-    expect(list).toHaveTextContent(/Cleanup in 20 days/);
-    expect(list).toHaveTextContent(/Works until/);
-    expect(list).toHaveTextContent(restart);
+    expect(said(main, "Last rotated")?.querySelector("time")).toBeInTheDocument();
+    expect(supersededRow(main)).toHaveTextContent(/Cleanup in 20 days/);
+    expect(supersededRow(main)).toHaveTextContent(/Works until/);
+    expect(supersededRow(main)).toHaveTextContent(restart);
   });
 
   it("asks for no restart once the superseded client secret has stopped working", async () => {
     useOrg();
-    const card = await bindingCard({
+    const main = await bindingPage({
       currentClientSecret: current(29),
       supersededClientSecrets: [
         { ...superseded, endAt: days(-1) },
@@ -405,39 +444,41 @@ describe("a Rotation binding", () => {
         { ...superseded, keyId: "8d8d8d8d-0000-4000-8000-000000000001", clientSecretId: null },
       ],
     });
-    expect(said(card, "Rotation")).toHaveTextContent(/^Due now · last/);
-    expect(card).not.toHaveTextContent(/Works until/);
-    expect(card).not.toHaveTextContent(restart);
+    expect(said(main, "Next rotation")).toHaveTextContent(/^Due now/);
+    expect(said(main, "Last rotated")?.querySelector("time")).toBeInTheDocument();
+    expect(main).not.toHaveTextContent(/Works until/);
+    expect(main).not.toHaveTextContent(restart);
   });
 
   it("says it's queued, and asks for no restart until it has rotated", async () => {
     useOrg();
-    const card = await bindingCard({
+    const main = await bindingPage({
       rotationQueued: true,
       supersededClientSecrets: [{ ...superseded, endAt: days(20) }],
     });
-    expect(said(card, "Rotation")).toHaveTextContent(/^Queued · last/);
-    expect(card).toHaveTextContent(/Works until/);
-    expect(card).not.toHaveTextContent(restart);
+    expect(said(main, "Next rotation")).toHaveTextContent(/^Queued/);
+    expect(said(main, "Last rotated")?.querySelector("time")).toBeInTheDocument();
+    expect(main).toHaveTextContent(/Works until/);
+    expect(main).not.toHaveTextContent(restart);
   });
 
   it("doesn't say until when a client secret works that's about to be cleaned up", async () => {
     useOrg();
-    const card = await bindingCard({
+    const main = await bindingPage({
       supersededClientSecrets: [{ ...superseded, endAt: days(20), cleanupQueued: true }],
     });
-    expect(card).not.toHaveTextContent(/Works until/);
-    expect(card).not.toHaveTextContent(restart);
+    expect(main).not.toHaveTextContent(/Works until/);
+    expect(main).not.toHaveTextContent(restart);
   });
 
   it("asks for no restart while it's failing, when the vault may hold another value", async () => {
     useOrg();
-    const card = await bindingCard({
+    const main = await bindingPage({
       state: "failing",
       supersededClientSecrets: [{ ...superseded, endAt: days(20) }],
     });
-    expect(card).toHaveTextContent(/Works until/);
-    expect(card).not.toHaveTextContent(restart);
+    expect(main).toHaveTextContent(/Works until/);
+    expect(main).not.toHaveTextContent(restart);
   });
 
   it.each([
@@ -447,17 +488,17 @@ describe("a Rotation binding", () => {
     { state: "broken" as const, next: "Not scheduled while Broken", works: true },
   ])("schedules no rotation, and asks for no restart, while $state", async (c) => {
     useOrg();
-    const card = await bindingCard({
+    const main = await bindingPage({
       state: c.state,
       supersededClientSecrets: [{ ...superseded, endAt: days(20) }],
     });
-    expect(said(card, "Rotation")).toHaveTextContent(c.next);
-    if (c.works) expect(card).toHaveTextContent(/Works until/);
-    else expect(card).not.toHaveTextContent(/Works until/);
-    expect(card).not.toHaveTextContent(restart);
+    expect(said(main, "Next rotation")).toHaveTextContent(c.next);
+    if (c.works) expect(main).toHaveTextContent(/Works until/);
+    else expect(main).not.toHaveTextContent(/Works until/);
+    expect(main).not.toHaveTextContent(restart);
   });
 
-  it.each([
+  const unscheduled = [
     { name: "its values don't resolve", over: { effective: null }, next: "Can’t rotate until" },
     {
       name: "it has no current client secret",
@@ -469,32 +510,26 @@ describe("a Rotation binding", () => {
       over: { currentClientSecret: { ...superseded, supersededAt: null, endAt: null } },
       next: "Not scheduled: its current client secret never expires",
     },
-  ])("says so when $name", async ({ over, next }) => {
+  ];
+
+  it.each(unscheduled)("says so on its page when $name", async ({ over, next }) => {
     useOrg();
-    const card = await bindingCard(over);
-    expect(said(card, "Rotation")).toHaveTextContent(next);
+    expect(said(await bindingPage(over), "Next rotation")).toHaveTextContent(next);
+  });
+
+  it.each(unscheduled)("says so on its row when $name", async ({ over, next }) => {
+    useOrg();
+    expect(await showRow([{ ...binding, ...over }])).toHaveTextContent(next);
   });
 
   it("marks an extra address outside the allowed domains Blocked", async () => {
     useOrg();
-    server.use(
-      handlers.appRegistration(
-        detail({
-          bindings: [
-            {
-              ...binding,
-              extraRecipients: ["oncall@contoso.example", "vendor@fabrikam.example"],
-              blockedExtraRecipients: ["vendor@fabrikam.example"],
-            },
-          ],
-        }),
-      ),
-    );
-    renderApp(`/o/contoso/app-registrations/${app.id}`);
-    const card = await screen.findByRole("listitem", {
-      name: "Rotation binding contoso-payroll-api-client-secret",
+    const main = await showPage({
+      ...binding,
+      extraRecipients: ["oncall@contoso.example", "vendor@fabrikam.example"],
+      blockedExtraRecipients: ["vendor@fabrikam.example"],
     });
-    const list = within(card).getByRole("list", {
+    const list = within(main).getByRole("list", {
       name: "Extra addresses of contoso-payroll-api-client-secret",
     });
     expect(
@@ -503,7 +538,7 @@ describe("a Rotation binding", () => {
     expect(
       within(list).getByRole("listitem", { name: "vendor@fabrikam.example" }),
     ).toHaveTextContent("vendor@fabrikam.exampleBlocked: domain not allowed");
-    expect(card).toHaveTextContent(/Gets nothing: its domain isn’t one of the allowed domains/);
+    expect(main).toHaveTextContent(/Gets nothing: its domain isn’t one of the allowed domains/);
   });
 
   it("shows the server's refusal of an extra address under its field", async () => {
@@ -537,38 +572,34 @@ describe("a Rotation binding", () => {
     expect(create).toBeEnabled();
   });
 
+  const failing: RotationBinding = {
+    ...binding,
+    state: "failing",
+    failingSince: "2026-11-16T10:00:00Z",
+    consecutiveFailures: 5,
+    lastError: "Grant Lookout's Entra connection Key Vault Secrets Officer on this vault.",
+  };
+
   it("says when it's failing, and offers nothing to change to those who can't", async () => {
     useOrg();
-    server.use(
-      handlers.appRegistration(
-        detail({
-          canManageBindings: false,
-          rotationPropagationWaitSeconds: 600,
-          canSeeActivity: false,
-          bindings: [
-            {
-              ...binding,
-              state: "failing",
-              failingSince: "2026-11-16T10:00:00Z",
-              consecutiveFailures: 5,
-              lastError:
-                "Grant Lookout's Entra connection Key Vault Secrets Officer on this vault.",
-            },
-          ],
-        }),
-      ),
-    );
-    renderApp(`/o/contoso/app-registrations/${app.id}`);
-    const card = await screen.findByRole("listitem", {
-      name: "Rotation binding contoso-payroll-api-client-secret",
-    });
-    expect(card).toHaveTextContent("Failing");
-    expect(card).toHaveTextContent("Rotation is failing (5 in a row");
-    expect(card).toHaveTextContent("Key Vault Secrets Officer");
-    expect(
-      within(card).queryByRole("button", { name: /^(Force rotation of|Edit) contoso/ }),
-    ).toBeNull();
+    const row = await showRow([failing], { canManageBindings: false });
+    expect(row).toHaveTextContent("Failing");
+    expect(row).toHaveTextContent(/5 in a row since /);
+    expect(within(row).queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("columnheader", { name: "Actions" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Edit the app registration default" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create a Rotation binding" })).toBeNull();
+  });
+
+  it("says why it's failing on its page, and offers nothing to change to those who can't", async () => {
+    useOrg();
+    const main = await showPage(failing, { canManageBindings: false });
+    expect(main).toHaveTextContent("Failing");
+    expect(main).toHaveTextContent("Rotation is failing (5 in a row");
+    expect(main).toHaveTextContent("Key Vault Secrets Officer");
+    expect(
+      within(main).queryByRole("button", { name: /^(Force rotation of|Edit) contoso/ }),
+    ).toBeNull();
   });
 });
 
@@ -577,7 +608,6 @@ describe("forced cleanup", () => {
     const sent: { body: unknown; keyId: string | undefined }[] = [];
     useOrg();
     server.use(
-      handlers.appRegistration(detail({ bindings: [binding] })),
       handlers.forceCleanup(
         {
           ...binding,
@@ -591,13 +621,10 @@ describe("forced cleanup", () => {
         },
       ),
     );
-    renderApp(`/o/contoso/app-registrations/${app.id}`);
-    const card = await screen.findByRole("listitem", {
-      name: "Rotation binding contoso-payroll-api-client-secret",
-    });
+    const main = await showPage(binding);
     // Never the current client secret: only superseded ones offer it.
-    expect(within(card).getAllByRole("button", { name: /^Clean up/ })).toHaveLength(1);
-    await userEvent.click(within(card).getByRole("button", { name: "Clean up payroll-prod" }));
+    expect(within(main).getAllByRole("button", { name: /^Clean up/ })).toHaveLength(1);
+    await userEvent.click(within(main).getByRole("button", { name: "Clean up payroll-prod" }));
     const form = screen.getByRole("form", {
       name: "Delete the superseded client secret payroll-prod",
     });
@@ -616,7 +643,7 @@ describe("forced cleanup", () => {
     expect(submit).toBeEnabled();
     await userEvent.click(submit);
 
-    expect(await within(card).findByRole("status")).toHaveTextContent(
+    expect(await within(main).findByRole("status")).toHaveTextContent(
       "Cleanup queued. Lookout deletes payroll-prod from Entra within a minute",
     );
     await waitFor(() => {
@@ -628,30 +655,19 @@ describe("forced cleanup", () => {
 
   it("shows a queued cleanup, and why the last one failed", async () => {
     useOrg();
-    server.use(
-      handlers.appRegistration(
-        detail({
-          bindings: [
-            {
-              ...binding,
-              supersededClientSecrets: [
-                {
-                  ...superseded,
-                  cleanupQueued: true,
-                  cleanupError: "Microsoft Graph didn't delete the client secret.",
-                },
-              ],
-            },
-          ],
-        }),
-      ),
-    );
-    renderApp(`/o/contoso/app-registrations/${app.id}`);
-    const list = await screen.findByRole("list", {
-      name: "Superseded client secrets of contoso-payroll-api-client-secret",
+    const main = await showPage({
+      ...binding,
+      supersededClientSecrets: [
+        {
+          ...superseded,
+          cleanupQueued: true,
+          cleanupError: "Microsoft Graph didn't delete the client secret.",
+        },
+      ],
     });
-    expect(list).toHaveTextContent("Cleanup queued");
-    expect(list).toHaveTextContent(
+    const row = within(main).getByText("payroll-prod").closest("tr");
+    expect(row).toHaveTextContent("Cleanup queued");
+    expect(row).toHaveTextContent(
       "Last cleanup failed: Microsoft Graph didn't delete the client secret.",
     );
   });
@@ -716,16 +732,51 @@ describe("the Client secrets table", () => {
     server.use(
       handlers.appRegistration(detail({ appRegistration: tableApp, bindings: [binding] })),
     );
-    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    renderApp(`/o/contoso/app-registrations/${app.id}?tab=client-secrets`);
     const r = await rows();
     expect(r.current).toHaveTextContent("Current of contoso-payroll-api-client-secret");
     expect(r.current).toHaveTextContent(/Expires in \d+ days/);
     expect(r.current).not.toHaveTextContent("Superseded");
     expect(within(r.superseded).getByText("Superseded")).toBeInTheDocument();
+    expect(r.superseded).toHaveTextContent("Superseded of contoso-payroll-api-client-secret");
+    for (const row of [r.current, r.superseded]) {
+      expect(within(row).getByRole("link", { name: kvName })).toHaveAttribute(
+        "href",
+        `/o/contoso/app-registrations/${app.id}/bindings/${binding.id}`,
+      );
+    }
     expect(r.superseded).toHaveTextContent(/Cleanup in \d+ days/);
     expect(r.superseded).not.toHaveTextContent(/Expires in|Cleanup queued/);
     expect(r.unmanaged).toHaveTextContent("Unmanaged");
+    expect(screen.getByRole("status")).toHaveTextContent(/^3 client secrets$/);
     expect(r.unmanaged).not.toHaveTextContent(/Current|Superseded/);
+  });
+
+  it("counts the unmanaged client secrets that have expired", async () => {
+    useOrg();
+    const [first, second, unmanaged] = tableApp.clientSecrets;
+    if (!first || !second || !unmanaged) throw new Error("tableApp needs three client secrets");
+    server.use(
+      handlers.appRegistration(
+        detail({
+          appRegistration: {
+            ...tableApp,
+            // A managed one that has expired is Lookout's to clean up.
+            clientSecrets: [
+              first,
+              { ...second, endAt: days(-2) },
+              { ...unmanaged, endAt: days(-1) },
+              { ...unmanaged, id: "other", keyId: "other", endAt: null },
+            ],
+          },
+          bindings: [binding],
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}?tab=client-secrets`);
+    expect(await screen.findByText(/unmanaged, expired/)).toHaveTextContent(
+      /^4 client secrets · 1 unmanaged, expired$/,
+    );
   });
 
   it("offers Clean up only on a superseded client secret, to those who can manage the binding", async () => {
@@ -733,7 +784,7 @@ describe("the Client secrets table", () => {
     server.use(
       handlers.appRegistration(detail({ appRegistration: tableApp, bindings: [binding] })),
     );
-    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    renderApp(`/o/contoso/app-registrations/${app.id}?tab=client-secrets`);
     const r = await rows();
     expect(within(r.table).getAllByRole("button", { name: /^Clean up/ })).toHaveLength(1);
     expect(
@@ -744,13 +795,7 @@ describe("the Client secrets table", () => {
     for (const row of [r.current, r.unmanaged]) {
       expect(within(row).queryByRole("button", { name: /^Clean up/ })).toBeNull();
     }
-    // The binding's card has its own, which the table's name tells apart.
-    const card = screen.getByRole("listitem", {
-      name: "Rotation binding contoso-payroll-api-client-secret",
-    });
-    expect(within(card).getByRole("button", { name: /^Clean up/ })).toHaveAccessibleName(
-      "Clean up payroll-prod",
-    );
+    // Each names the binding too, so no two are named alike.
     const names = screen
       .getAllByRole("button", { name: /^Clean up/ })
       .map((b) => b.getAttribute("aria-label"));
@@ -788,7 +833,7 @@ describe("the Client secrets table", () => {
           detail({ appRegistration: tableApp, bindings: [binding], ...over }),
         ),
       );
-      renderApp(`/o/contoso/app-registrations/${app.id}`);
+      renderApp(`/o/contoso/app-registrations/${app.id}?tab=client-secrets`);
       const r = await rows();
       // It still says what each is.
       expect(r.current).toHaveTextContent("Current of contoso-payroll-api-client-secret");
@@ -797,7 +842,7 @@ describe("the Client secrets table", () => {
     },
   );
 
-  it("cleans up through the same dialog and endpoint as the binding's card", async () => {
+  it("cleans up through the same dialog and endpoint as the binding's page", async () => {
     const sent: { body: unknown; bindingId: string | undefined; keyId: string | undefined }[] = [];
     useOrg();
     server.use(
@@ -812,7 +857,7 @@ describe("the Client secrets table", () => {
         },
       ),
     );
-    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    renderApp(`/o/contoso/app-registrations/${app.id}?tab=client-secrets`);
     const r = await rows();
     await userEvent.click(
       within(r.superseded).getByRole("button", {
@@ -831,11 +876,12 @@ describe("the Client secrets table", () => {
     );
     await userEvent.click(submit);
 
-    const section = screen.getByRole("heading", { name: "Client secrets" }).closest("section");
-    if (!section) throw new Error("no Client secrets section");
-    expect(await within(section).findByRole("status")).toHaveTextContent(
-      "Cleanup queued. Lookout deletes payroll-prod from Entra within a minute",
-    );
+    const panel = screen.getByRole("tabpanel", { name: "Client secrets, 3" });
+    await waitFor(() => {
+      expect(within(panel).getAllByRole("status")[0]).toHaveTextContent(
+        "Cleanup queued. Lookout deletes payroll-prod from Entra within a minute",
+      );
+    });
     await waitFor(() => {
       expect(sent).toEqual([
         {
@@ -847,7 +893,7 @@ describe("the Client secrets table", () => {
     });
   });
 
-  it("shows a queued cleanup, and why the last one failed, as the card does", async () => {
+  it("shows a queued cleanup, and why the last one failed, as the binding's page does", async () => {
     useOrg();
     server.use(
       handlers.appRegistration(
@@ -868,7 +914,7 @@ describe("the Client secrets table", () => {
         }),
       ),
     );
-    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    renderApp(`/o/contoso/app-registrations/${app.id}?tab=client-secrets`);
     const r = await rows();
     expect(r.superseded).toHaveTextContent("Cleanup queued");
     expect(r.superseded).toHaveTextContent(
@@ -923,18 +969,12 @@ describe("a Broken binding", () => {
       }),
     );
     renderApp(`/o/contoso/app-registrations/${app.id}`);
-    const card = await screen.findByRole("listitem", {
-      name: "Rotation binding contoso-payroll-api-client-secret",
-    });
-    expect(card).toHaveTextContent("Broken");
-    expect(card).toHaveTextContent("its current client secret no longer exists in Entra");
+    const row = await rowOf(kvName);
     // Nor does it say the client secret is yet to come, or expires.
-    const current = within(card).getByText("Current client secret", { selector: "dt" });
-    expect(current.nextElementSibling).toHaveTextContent(/^Gone from EntraKey ID \S+$/);
-    expect(card).not.toHaveTextContent("latest sync");
-    await userEvent.click(
-      within(card).getByRole("button", { name: "Repair contoso-payroll-api-client-secret" }),
+    expect(row).toHaveTextContent(
+      /BrokenCurrent client secret gone from EntraNoneNo current client secret$/,
     );
+    await choose(row, "Repair…");
     const form = screen.getByRole("form", {
       name: "Repair contoso-payroll-api-client-secret",
     });
@@ -947,44 +987,43 @@ describe("a Broken binding", () => {
     ).toEqual([expect.stringContaining("set-by-hand")]);
     await userEvent.selectOptions(select, handMade.id);
     await userEvent.click(within(form).getByRole("button", { name: "Adopt as current" }));
-    expect(await within(card).findByRole("status")).toHaveTextContent(
-      "Repaired contoso-payroll-api-client-secret.",
-    );
+    await done(/^Repaired contoso-payroll-api-client-secret\.$/);
     expect(sent).toEqual([{ clientSecretId: handMade.id }]);
+  });
+
+  it("says so on its page, and not that the client secret is yet to come", async () => {
+    useOrg();
+    const main = await showPage(broken);
+    expect(main).toHaveTextContent("Broken");
+    expect(main).toHaveTextContent("its current client secret no longer exists in Entra");
+    const table = within(main).getByRole("table", { name: `Client secrets of ${kvName}` });
+    const current = within(table).getAllByRole("row")[1];
+    expect(current).toHaveTextContent(/Key ID \S+Gone from Entra—/);
+    expect(main).not.toHaveTextContent("latest sync");
   });
 
   it("still says its client secret is gone once its app registration is deleted too", async () => {
     useOrg();
-    server.use(
-      handlers.appRegistration(
-        detail({
-          appRegistration: { ...app, deletedInEntraAt: "2026-11-17T11:00:00Z" },
-          bindings: [
-            {
-              ...broken,
-              state: "paused",
-              pausedAt: "2026-11-17T11:01:00Z",
-              supersededClientSecrets: [
-                {
-                  ...(broken.currentClientSecret as ManagedClientSecret),
-                  keyId: "6d6d6d6d-0000-4000-8000-000000000008",
-                  supersededAt: "2026-11-01T09:00:00Z",
-                },
-              ],
-            },
-          ],
-        }),
-      ),
+    const main = await showPage(
+      {
+        ...broken,
+        state: "paused",
+        pausedAt: "2026-11-17T11:01:00Z",
+        supersededClientSecrets: [
+          {
+            ...(broken.currentClientSecret as ManagedClientSecret),
+            keyId: "6d6d6d6d-0000-4000-8000-000000000008",
+            supersededAt: "2026-11-01T09:00:00Z",
+          },
+        ],
+      },
+      { appRegistration: { ...app, deletedInEntraAt: "2026-11-17T11:00:00Z" } },
     );
-    renderApp(`/o/contoso/app-registrations/${app.id}`);
-    const card = await screen.findByRole("listitem", {
-      name: "Rotation binding contoso-payroll-api-client-secret",
-    });
-    const current = within(card).getByText("Current client secret", { selector: "dt" });
-    expect(current.nextElementSibling).toHaveTextContent(/^Gone from EntraKey ID \S+$/);
+    const table = within(main).getByRole("table", { name: `Client secrets of ${kvName}` });
+    expect(within(table).getAllByRole("row")[1]).toHaveTextContent(/Key ID \S+Gone from Entra—/);
     // Whether a superseded one is too, the API doesn't say.
     expect(
-      within(card).getByText("A client secret not in Lookout’s latest sync from Entra"),
+      within(main).getByText("A client secret not in Lookout’s latest sync from Entra"),
     ).toBeInTheDocument();
   });
 
@@ -992,22 +1031,15 @@ describe("a Broken binding", () => {
     const forced: string[] = [];
     useOrg();
     server.use(
-      handlers.appRegistration(detail({ bindings: [broken] })),
       handlers.forceRotation({ ...broken, rotationQueued: true }, (_, p) =>
         forced.push(p.bindingId ?? ""),
       ),
     );
-    renderApp(`/o/contoso/app-registrations/${app.id}`);
-    const card = await screen.findByRole("listitem", {
-      name: "Rotation binding contoso-payroll-api-client-secret",
-    });
-    await userEvent.click(
-      within(card).getByRole("button", { name: "Repair contoso-payroll-api-client-secret" }),
-    );
+    await choose(await showRow([broken]), "Repair…");
     const form = screen.getByRole("form", { name: "Repair contoso-payroll-api-client-secret" });
     await userEvent.click(within(form).getByRole("button", { name: "Rotate now" }));
-    expect(await within(card).findByRole("status")).toHaveTextContent(
-      "the binding is no longer broken",
+    await done(
+      /^contoso-payroll-api-client-secret: Rotation queued\..*the binding is no longer broken/,
     );
     expect(forced).toEqual([binding.id]);
   });
@@ -1017,21 +1049,29 @@ describe("a paused binding", () => {
   it("says its app registration was deleted in Entra, and offers nothing to change", async () => {
     useOrg();
     server.use(
-      handlers.appRegistration(
-        detail({
-          appRegistration: { ...app, deletedInEntraAt: "2026-11-16T11:00:00Z" },
-          bindings: [{ ...binding, state: "paused", pausedAt: "2026-11-16T11:01:00Z" }],
-        }),
-      ),
+      handlers.rotationBinding({ ...binding, state: "paused", pausedAt: "2026-11-16T11:01:00Z" }),
     );
-    renderApp(`/o/contoso/app-registrations/${app.id}`);
-    const card = await screen.findByRole("listitem", {
-      name: "Rotation binding contoso-payroll-api-client-secret",
-    });
-    expect(card).toHaveTextContent("Paused");
-    expect(card).toHaveTextContent("Restore it in Entra within 30 days");
+    const paused: RotationBinding = {
+      ...binding,
+      state: "paused",
+      pausedAt: "2026-11-16T11:01:00Z",
+    };
+    const deleted = { appRegistration: { ...app, deletedInEntraAt: "2026-11-16T11:00:00Z" } };
+    const row = await showRow([paused], deleted);
+    expect(row).toHaveTextContent(/PausedApp registration deleted in Entra/);
+    expect(within(row).queryByRole("button")).toBeNull();
+    // The page says so whichever tab is open, and why there's nothing to change.
+    expect(screen.getByText(/A sync found this app registration deleted in Entra/)).toBeVisible();
+    expect(screen.getByText(/It was deleted in Entra, so Lookout can’t create/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Create a Rotation binding" })).toBeNull();
+
+    await userEvent.click(within(row).getByRole("link", { name: kvName }));
+    await screen.findByRole("heading", { level: 1, name: kvName });
+    const main = screen.getByRole("main");
+    expect(main).toHaveTextContent("Paused");
+    expect(main).toHaveTextContent("Restore it in Entra within 30 days");
     expect(
-      within(card).queryByRole("button", { name: /^(Clean up|Force rotation|Repair)/ }),
+      within(main).queryByRole("button", { name: /^(Clean up|Force rotation|Repair)/ }),
     ).toBeNull();
   });
 });
