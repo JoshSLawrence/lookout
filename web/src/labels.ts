@@ -829,7 +829,10 @@ export function describeCleanup(endAt: string | null | undefined, now = Date.now
  * it's queued or due, or why it doesn't.
  */
 export function nextRotation(
-  b: RotationBinding,
+  b: Pick<
+    RotationBinding,
+    "state" | "rotation" | "rotationQueued" | "effective" | "currentClientSecret"
+  >,
   now = Date.now(),
 ): { at: string; label?: undefined } | { at?: undefined; label: string } {
   if (b.state === "paused") return { label: "Not scheduled while paused" };
@@ -849,6 +852,11 @@ export function nextRotation(
 /** Whether the app registration is one of Lookout's own connections. */
 export function isConnection(app: AppRegistration): boolean {
   return app.isEntraConnection || app.isMailConnection || app.isKeyVaultConnection;
+}
+
+/** Whether a Team may claim, or request, the app registration now. */
+export function canBeClaimed(app: AppRegistration): boolean {
+  return !app.teamId && !isConnection(app) && !app.deletedInEntraAt;
 }
 
 /** Which kind of Lookout's connections the app registration is. */

@@ -92,6 +92,7 @@ export function KeyVaultsPage() {
           Register a vault
         </Button>
       </PageAction>
+      <VaultsStatus vaults={vaults.data} />
       {vaults.isPending && (
         <>
           <p className="sr-only">Loading Key Vaults…</p>
@@ -128,51 +129,55 @@ export function KeyVaultsPage() {
   );
 }
 
-function VaultTable({ orgSlug, vaults }: { orgSlug: string; vaults: RegisteredVault[] }) {
-  const bindings = vaults.reduce((n, v) => n + v.bindingCount, 0);
-  const failing = vaults.filter((v) => v.health === "failing").length;
+/** How many Registered vaults there are, once they've loaded. */
+function VaultsStatus({ vaults }: { vaults: RegisteredVault[] | undefined }) {
+  const bindings = vaults?.reduce((n, v) => n + v.bindingCount, 0) ?? 0;
+  const failing = vaults?.filter((v) => v.health === "failing").length ?? 0;
   return (
-    <>
-      <ListStatus
-        count={vaults.length}
-        noun="Registered vault"
-        qualifiers={[
-          counted(bindings, "Rotation binding"),
-          failing > 0 && `${failing.toLocaleString()} failing`,
-        ]}
-      />
-      <Table head={head} label="Registered vaults">
-        {vaults.map((v) => (
-          <tr key={v.id}>
-            <Cell className="min-w-56">
-              <Link
-                to="/o/$orgSlug/key-vaults/$vaultId"
-                params={{ orgSlug, vaultId: v.id }}
-                className={cx("font-medium", dataLinkStyles)}
-              >
-                {v.name}
-              </Link>
-              <span className="block font-mono text-xs text-fg-3">{vaultHost(v.vaultUri)}</span>
-            </Cell>
-            <Cell className="min-w-40">
-              <ConnectionLink orgSlug={orgSlug} connection={connectionOption(v.connection)} />
-              <span className="block text-xs text-fg-3">
-                {connectionKindLabel[v.connection.kind]}
-              </span>
-            </Cell>
-            <Cell className="min-w-40">
-              <SharedWith orgSlug={orgSlug} vault={v} />
-            </Cell>
-            <Cell className="whitespace-nowrap">
-              <HealthSummary of={v} />
-            </Cell>
-            <Cell num className="whitespace-nowrap">
-              <BindingCount orgSlug={orgSlug} vault={v} />
-            </Cell>
-          </tr>
-        ))}
-      </Table>
-    </>
+    <ListStatus
+      count={vaults?.length}
+      noun="Registered vault"
+      qualifiers={[
+        vaults !== undefined && vaults.length > 0 && counted(bindings, "Rotation binding"),
+        failing > 0 && `${failing.toLocaleString()} failing`,
+      ]}
+    />
+  );
+}
+
+function VaultTable({ orgSlug, vaults }: { orgSlug: string; vaults: RegisteredVault[] }) {
+  return (
+    <Table head={head} label="Registered vaults">
+      {vaults.map((v) => (
+        <tr key={v.id}>
+          <Cell className="min-w-56">
+            <Link
+              to="/o/$orgSlug/key-vaults/$vaultId"
+              params={{ orgSlug, vaultId: v.id }}
+              className={cx("font-medium", dataLinkStyles)}
+            >
+              {v.name}
+            </Link>
+            <span className="block font-mono text-xs text-fg-3">{vaultHost(v.vaultUri)}</span>
+          </Cell>
+          <Cell className="min-w-40">
+            <ConnectionLink orgSlug={orgSlug} connection={connectionOption(v.connection)} />
+            <span className="block text-xs text-fg-3">
+              {connectionKindLabel[v.connection.kind]}
+            </span>
+          </Cell>
+          <Cell className="min-w-40">
+            <SharedWith orgSlug={orgSlug} vault={v} />
+          </Cell>
+          <Cell className="whitespace-nowrap">
+            <HealthSummary of={v} />
+          </Cell>
+          <Cell num className="whitespace-nowrap">
+            <BindingCount orgSlug={orgSlug} vault={v} />
+          </Cell>
+        </tr>
+      ))}
+    </Table>
   );
 }
 

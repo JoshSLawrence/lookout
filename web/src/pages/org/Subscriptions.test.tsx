@@ -345,8 +345,17 @@ describe("My Subscriptions", () => {
       name: "New Subscription",
     });
     await userEvent.click(create);
-    expect(screen.getByRole("form", { name: "New Subscription" })).toBeVisible();
+
+    // Its form opens above the list, with the focus in it.
+    const form = screen.getByRole("form", { name: "New Subscription" });
+    expect(form.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(form).toContainElement(document.activeElement as HTMLElement);
     expect(screen.queryByRole("button", { name: "New Subscription" })).toBeNull();
+
+    // Cancelled, focus goes back to the button.
+    await userEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(form).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "New Subscription" })).toHaveFocus();
   });
 
   it("opens a Subscribe shortcut's old link, to the Subscriptions page, pre-filled on Notifications", async () => {

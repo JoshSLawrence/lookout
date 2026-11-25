@@ -317,6 +317,37 @@ describe("Teams", () => {
     });
   });
 
+  // Each dialog has someone picked, and another name half typed over them.
+  it.each([
+    ["demoting the last Team owner", "Make Team member: Avery Operator", "Replacement Team owner"],
+    ["adding a member", "Add a member", "Organization member"],
+  ])("sends nothing on Enter in the search when %s", async (_, trigger, label) => {
+    const sent: string[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner"), teamMember(dana, "member")] }),
+      handlers.searchMembers({ accounts: [account(avery), account(blake)] }),
+      handlers.setTeamMemberRole(teamMember(avery, "member"), (r) => sent.push(r.url)),
+      handlers.addTeamMember(teamMember(blake, "member"), (r) => sent.push(r.url)),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: trigger }));
+    const dialog = await screen.findByRole("dialog");
+    const search = within(dialog).getByRole("combobox", { name: label });
+    await userEvent.type(search, "bl");
+    await userEvent.click(await within(dialog).findByRole("option", { name: "Blake Member" }));
+    await userEvent.clear(search);
+    await userEvent.type(search, "dan{Enter}");
+    // Long enough for a request it sent to have arrived.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(sent).toEqual([]);
+    expect(dialog).toBeInTheDocument();
+    expect(search).toHaveValue("dan");
+  });
+
   it("asks for a replacement in the same dialog when the last Team owner leaves", async () => {
     const removed: { accountId: string | undefined; search: string }[] = [];
     server.use(
@@ -660,9 +691,7 @@ describe("Teams", () => {
     expect(apps).toHaveFocus();
     expect(apps).toHaveAttribute("aria-selected", "true");
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent(
-        "0 app registrations · Open in the master list",
-      );
+      expect(screen.getByRole("status")).toHaveTextContent(/^0 app registrations$/);
     });
   });
 
@@ -884,6 +913,29 @@ describe("Teams", () => {
     expect(applied).toEqual([
       { targetAccountId: dana.id, removeSource: true, teamIds: [payments.id] },
     ]);
+  });
+
+  it("previews nothing on Enter in the search, with another name half typed over who's picked", async () => {
+    const previews: string[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.searchMembers(everyone),
+      handlers.member({ member: orgMember(blake, "member"), teams: [] }),
+      http.get("*/api/v1/orgs/contoso/members/:accountId/ownership-transfer", ({ request }) => {
+        previews.push(request.url);
+        return new HttpResponse(null, { status: 409 });
+      }),
+    );
+    renderApp(`/o/contoso/members/${blake.id}`);
+    const search = await screen.findByRole("combobox", { name: "New Team owner" });
+    await userEvent.type(search, "av");
+    await userEvent.click(await screen.findByRole("option", { name: "Avery Operator" }));
+    await userEvent.clear(search);
+    await userEvent.type(search, "dan{Enter}");
+    // Long enough for a request it sent to have arrived.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(previews).toEqual([]);
   });
 
   it("names a replacement for each Team when removing its last Team owner", async () => {

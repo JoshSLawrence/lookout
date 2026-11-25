@@ -69,7 +69,14 @@ func TestWhoSeesABindingsRegisteredVault(t *testing.T) {
 		t.Helper()
 		res := h.get(br.Client, appPath(app))
 		wantStatus(t, res, http.StatusOK)
-		return decode[api.AppRegistrationDetail](t, res).Bindings[0], string(res.Body)
+		listed := decode[api.AppRegistrationDetail](t, res).Bindings[0]
+		// Reading the one binding says exactly what the list says of it.
+		one := h.get(br.Client, bindingPath(app, listed.Id))
+		wantStatus(t, one, http.StatusOK)
+		if got := decode[api.RotationBinding](t, one); !reflect.DeepEqual(got, listed) {
+			t.Errorf("the binding is %+v, and as listed %+v", got, listed)
+		}
+		return listed, string(res.Body) + string(one.Body)
 	}
 	type viewer struct {
 		what string

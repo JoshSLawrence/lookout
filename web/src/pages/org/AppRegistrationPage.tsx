@@ -52,7 +52,13 @@ import {
   type Column,
 } from "../../components/ui";
 import { whyNotRotatable } from "../../bindings";
-import { connectionKind, isConnection, writeAccessLabel, writeModeLabel } from "../../labels";
+import {
+  canBeClaimed,
+  connectionKind,
+  isConnection,
+  writeAccessLabel,
+  writeModeLabel,
+} from "../../labels";
 import { useWidth } from "../../useWidth";
 import { rotationRefetchMs } from "../../rotation";
 import { useOrgSlug } from "./useOrgSlug";
@@ -668,8 +674,9 @@ function EntraOwnersSection({ app, tenant }: { app: AppRegistration; tenant?: En
         ))}
       {app.ownerObjectIds.length === 0 ? (
         <EmptyState icon={Users} title="No Entra owners">
-          Add one in the Entra admin center: a Team owner who’s an Entra owner can claim it
-          directly.
+          {canBeClaimed(app)
+            ? "Add one in the Entra admin center: a Team owner who’s an Entra owner can claim it directly."
+            : "Entra listed none when Lookout last synced it."}
         </EmptyState>
       ) : (
         <ul className="flex flex-col gap-1 text-[13px] [overflow-wrap:anywhere]">

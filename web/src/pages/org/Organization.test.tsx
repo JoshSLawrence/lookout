@@ -220,6 +220,24 @@ describe("Organizations", () => {
 });
 
 describe("the Members page", () => {
+  it("says in the Remove dialog how to replace a last Team owner", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.members(members),
+      handlers.invitations({ invitations: [] }),
+    );
+    renderApp("/o/contoso/members");
+    const name = members.members[1]?.account.displayName ?? "";
+    await userEvent.click(await screen.findByRole("button", { name: `More actions for ${name}` }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Remove" }));
+    expect(
+      await screen.findByRole("dialog", { name: `Remove ${name}?` }),
+    ).toHaveAccessibleDescription(
+      /If they’re the last Team owner of one, open them from the list instead, to choose who replaces them\.$/,
+    );
+  });
+
   const invitations = {
     invitations: [
       invitation(1, "blake@contoso.example", "pending"),
@@ -266,7 +284,7 @@ describe("the Members page", () => {
     );
     renderApp("/o/contoso/members");
     const table = await screen.findByRole("table", { name: "Members" });
-    expect(await screen.findByRole("status")).toHaveTextContent("2 members");
+    expect(await screen.findByRole("status")).toHaveTextContent(/^2 members$/);
     const search = screen.getByRole("searchbox", { name: "Search members" });
 
     // By email, ignoring case.
@@ -277,7 +295,7 @@ describe("the Members page", () => {
         .slice(1)
         .map((r) => r.textContent),
     ).toEqual([expect.stringContaining("Dana Invitee")]);
-    expect(screen.getByRole("status")).toHaveTextContent("1 of 2 members · “FABRIKAM”");
+    expect(screen.getByRole("status")).toHaveTextContent(/^1 of 2 members · “FABRIKAM”$/);
 
     // By name.
     await userEvent.clear(search);
@@ -287,7 +305,7 @@ describe("the Members page", () => {
 
     await userEvent.clear(search);
     await userEvent.type(search, "nobody");
-    expect(screen.getByRole("status")).toHaveTextContent("0 of 2 members · “nobody”");
+    expect(screen.getByRole("status")).toHaveTextContent(/^0 of 2 members · “nobody”$/);
     expect(screen.getByText("No members match")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
     expect(search).toHaveValue("");
