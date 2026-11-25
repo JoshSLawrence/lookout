@@ -9,6 +9,8 @@ import (
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/google/uuid"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
 )
 
 // PersonalAccountTenantID is the tenant ID that every personal Microsoft
@@ -50,7 +52,7 @@ type entraClaims struct {
 func validateIDToken(ctx context.Context, v *oidc.IDTokenVerifier, raw, nonce string) (Identity, error) {
 	tok, err := v.Verify(ctx, raw)
 	if err != nil {
-		return Identity{}, fmt.Errorf("%w: %w", ErrInvalidIDToken, err)
+		return Identity{}, fmt.Errorf("%w: %s", ErrInvalidIDToken, verifyText(err))
 	}
 	if len(tok.Audience) != 1 {
 		return Identity{}, fmt.Errorf("%w: want exactly one audience, got %d", ErrInvalidIDToken, len(tok.Audience))
@@ -61,7 +63,7 @@ func validateIDToken(ctx context.Context, v *oidc.IDTokenVerifier, raw, nonce st
 
 	var c entraClaims
 	if err := tok.Claims(&c); err != nil {
-		return Identity{}, fmt.Errorf("%w: %w", ErrInvalidIDToken, err)
+		return Identity{}, fmt.Errorf("%w: %s", ErrInvalidIDToken, verifyText(err))
 	}
 	tid, err := uuid.Parse(c.TenantID)
 	if err != nil || tid.String() != c.TenantID {
@@ -93,6 +95,27 @@ func validateIDToken(ctx context.Context, v *oidc.IDTokenVerifier, raw, nonce st
 		id.DisplayName = firstNonEmpty(id.Username, id.Email, oid.String())
 	}
 	return id, nil
+}
+
+// keysFailed finds what package oidc says when the signing keys can't be read: the
+// status, and then the whole answer.
+var keysFailed = regexp.MustCompile(`get keys failed: (\d{3})\b`)
+
+// quotedText is text quoted with Go's %q.
+var quotedText = regexp.MustCompile(`"(?:\\.|[^"\\])*"`)
+
+// verifyText says why packages oidc and jose refused an ID token, or couldn't
+// read what they needed to check one, without what they quote: what's in the
+// token, which isn't known to be Entra's, or in an answer.
+func verifyText(err error) string {
+	text := err.Error()
+	if m := keysFailed.FindStringSubmatch(text); m != nil {
+		return "the signing keys couldn't be read: HTTP " + m[1]
+	}
+	if strings.Contains(text, "failed to decode keys") {
+		return "the signing keys couldn't be decoded"
+	}
+	return tokenerr.Bound(quotedText.ReplaceAllString(text, "…"))
 }
 
 // homeTenantToken reports whether the token was issued by the tenant that

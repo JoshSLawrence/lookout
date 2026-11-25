@@ -234,16 +234,6 @@ func classifyTokenError(err error) *ConnectionError {
 	return ce
 }
 
-// unwrapURLError drops the URL from a *url.Error, which for token requests
-// names the tenant.
-func unwrapURLError(err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		return ue.Err
-	}
-	return err
-}
-
 // GraphError is an error response from Microsoft Graph.
 type GraphError struct {
 	Status  int
@@ -252,7 +242,11 @@ type GraphError struct {
 }
 
 func (e *GraphError) Error() string {
-	return fmt.Sprintf("Microsoft Graph answered %d %s: %s", e.Status, e.Code, e.Message)
+	out := fmt.Sprintf("Microsoft Graph answered %d %s", e.Status, e.Code)
+	if e.Message != "" {
+		out += ": " + e.Message
+	}
+	return out
 }
 
 // get fetches a Graph URL into out, retrying when Graph throttles or is
@@ -287,12 +281,12 @@ func (t *graphTenant) get(ctx context.Context, rawURL string, out any) error {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("GET %s: %w", u.Path, unwrapURLError(err))}
+			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("GET %s: %w", u.Path, tokenerr.Cause(err))}
 		}
 		body, readErr := io.ReadAll(io.LimitReader(res.Body, 64<<20))
 		_ = res.Body.Close()
 		if readErr != nil {
-			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("GET %s: read response: %w", u.Path, readErr)}
+			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("GET %s: read response: %w", u.Path, tokenerr.Cause(readErr))}
 		}
 
 		if refused(res.StatusCode) && !renewed && t.tokens.refuse(tok) {
@@ -339,7 +333,9 @@ func didntAct(status int, body []byte) bool {
 // retried only when Graph says it didn't act (didntAct), or refused it for
 // want of permission (refused), so it didn't act either: once, with a new
 // token, if the refused one is old (tokenCache.refuse). Any other failure is
-// returned, and the caller decides.
+// returned, and the caller decides. With out set, the answer may hold a client
+// secret, so nothing of it but an error's status and code is in a failure, nor
+// left to reach the standard logger (SecretClient).
 func (t *graphTenant) post(ctx context.Context, path string, body, out any) error {
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -358,12 +354,13 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 		req.Header.Set("Authorization", "Bearer "+tok.accessToken)
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("Content-Type", "application/json")
+		req.Close = out != nil
 		res, err := t.g.opts.HTTPClient.Do(req)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("POST %s: %w", path, unwrapURLError(err))}
+			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("POST %s: %w", path, tokenerr.Cause(err))}
 		}
 		resBody, readErr := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		_ = res.Body.Close()
@@ -383,10 +380,15 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 			continue
 		}
 		if res.StatusCode >= 300 {
-			return graphError(res.StatusCode, resBody)
+			err := graphError(res.StatusCode, resBody)
+			var ge *GraphError
+			if out != nil && errors.As(err, &ge) {
+				ge.Code, ge.Message = tokenerr.SafeCode(ge.Code), ""
+			}
+			return err
 		}
 		if readErr != nil {
-			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("POST %s: read response: %w", path, readErr)}
+			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("POST %s: read response: %w", path, tokenerr.Cause(readErr))}
 		}
 		if out == nil {
 			return nil
@@ -394,7 +396,7 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 		err = json.Unmarshal(resBody, out)
 		clear(resBody)
 		if err != nil {
-			return fmt.Errorf("POST %s: decode response: %w", path, err)
+			return fmt.Errorf("POST %s: decode response: %T", path, err)
 		}
 		return nil
 	}

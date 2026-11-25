@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
 )
 
 // RequestTimeout bounds the calls to Azure that one API request makes while
@@ -597,6 +598,8 @@ type kvResponse struct {
 	// names: the vault's own tenant.
 	authority string
 	body      []byte
+	// sent is whether the request carried a secret.
+	sent bool
 }
 
 // challengeAuthority finds the authority in a WWW-Authenticate challenge,
@@ -607,6 +610,10 @@ var challengeAuthority = regexp.MustCompile(`authorization(?:_uri)?="([^"]+)"`)
 // tenant, which a 401 from a vault in another tenant names differently.
 func (r kvResponse) err(tenantID string) error {
 	detail := fmt.Errorf("the vault answered %d %s/%s: %s", r.status, r.code, r.inner, r.msg)
+	if r.sent {
+		// It may hold what was sent.
+		detail = fmt.Errorf("the vault answered %d %s/%s", r.status, tokenerr.SafeCode(r.code), tokenerr.SafeCode(r.inner))
+	}
 	switch {
 	case r.status == http.StatusUnauthorized && (strings.Contains(r.msg, "AKV10032") ||
 		(r.authority != "" && !strings.Contains(strings.ToLower(r.authority), strings.ToLower(tenantID)))):
@@ -696,6 +703,9 @@ func (t *keyVaultTenant) send(ctx context.Context, tok *cachedToken, v VaultURI,
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	// What comes past the end of an answer, which may be what was sent, goes to
+	// the standard logger if the connection is kept (SecretClient).
+	req.Close = body != nil
 	res, err := t.k.opts.HTTPClient.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -704,7 +714,7 @@ func (t *keyVaultTenant) send(ctx context.Context, tok *cachedToken, v VaultURI,
 		return kvResponse{}, transportError(method, path, err)
 	}
 	defer func() { _ = res.Body.Close() }()
-	out := kvResponse{status: res.StatusCode, authority: firstMatch(challengeAuthority, res.Header.Get("WWW-Authenticate"))}
+	out := kvResponse{status: res.StatusCode, sent: body != nil, authority: firstMatch(challengeAuthority, res.Header.Get("WWW-Authenticate"))}
 	if res.StatusCode < 300 {
 		if keepBody {
 			out.body, err = io.ReadAll(io.LimitReader(res.Body, 4<<20))
@@ -746,8 +756,8 @@ func firstMatch(re *regexp.Regexp, s string) string {
 }
 
 // transportError classifies a request that got no HTTP answer: DNS, TCP
-// and TLS failures all mean Lookout can't reach the vault. The URL, which
-// names the vault, stays in the detail for the log.
+// and TLS failures all mean Lookout can't reach the vault. It keeps only the
+// cause: what came of an answer may be what was sent, or the token.
 func transportError(method, path string, err error) error {
 	kind := "network"
 	var dnsErr *net.DNSError
@@ -758,7 +768,8 @@ func transportError(method, path string, err error) error {
 	var opErr *net.OpError
 	switch {
 	case errors.Is(err, errNoRedirects):
-		return &KeyVaultError{Problem: KeyVaultFailed, Err: err}
+		// Not err: it names where to.
+		return &KeyVaultError{Problem: KeyVaultFailed, Err: errNoRedirects}
 	case errors.As(err, &dnsErr):
 		kind = "DNS"
 	case errors.As(err, &certErr), errors.As(err, &unknownCA), errors.As(err, &hostErr), errors.As(err, &recordErr),
@@ -767,7 +778,7 @@ func transportError(method, path string, err error) error {
 	case errors.As(err, &opErr):
 		kind = "TCP"
 	}
-	return &KeyVaultError{Problem: KeyVaultUnreachable, Err: fmt.Errorf("%s %s: %s failure: %w", method, path, kind, unwrapURLError(err))}
+	return &KeyVaultError{Problem: KeyVaultUnreachable, Err: fmt.Errorf("%s %s: %s failure: %w", method, path, kind, tokenerr.Cause(err))}
 }
 
 // KeyVaultProblemOf returns the Key Vault problem behind err, or

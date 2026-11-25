@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
 )
 
 // Graph is the real Mailer. It gets an app-only token for the Mail
@@ -174,12 +175,8 @@ func (g *Graph) sendMail(ctx context.Context, conn Connection, endpoint, body st
 	req.Header.Set("Authorization", "Bearer "+token.AccessToken)
 	res, err := g.client().Do(req)
 	if err != nil {
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			// Of a redirect, it names where to.
-			err = ue.Err
-		}
-		return false, fmt.Errorf("call Graph sendMail: %w", err)
+		// What came of an answer may be the token.
+		return false, fmt.Errorf("call Graph sendMail: %w", tokenerr.Cause(err))
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == http.StatusAccepted || res.StatusCode == http.StatusOK {

@@ -103,8 +103,40 @@ func EchoAnswers(t testing.TB) []EchoAnswer {
 		{"a 302 and bytes past it", hijacked("HTTP/1.1 302 Found\r\nLocation: /x\r\nContent-Length: 0\r\n\r\nFORM")},
 		{"a 304 and bytes past it", hijacked("HTTP/1.1 304 Not Modified\r\n\r\nFORM")},
 		{"a chunked 502 and bytes past it", hijacked("HTTP/1.1 502 Bad Gateway\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\nFORM")},
+		{"a malformed chunk", hijacked("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\nFORM\r\n\r\n")},
+		{"a malformed trailer", hijacked("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n2\r\n{}\r\n0\r\nFORM\r\n\r\n")},
 		{"a cut-off answer", hijacked("HTTP/1.1 400 Bad Request\r\nContent-Length: 9999\r\n\r\nFORM")},
 	}
+}
+
+// VaultEchoAnswers are EchoAnswers, and others, of a vault or Microsoft Graph,
+// which answer errors as JSON of their own.
+func VaultEchoAnswers(t testing.TB) []EchoAnswer {
+	t.Helper()
+	answer := func(status int, body string) func(http.ResponseWriter, string) {
+		return func(w http.ResponseWriter, form string) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			out, _ := url.QueryUnescape(form)
+			quoted, _ := json.Marshal(out)
+			_, secret, _ := strings.Cut(out, "client_secret=")
+			_, _ = fmt.Fprint(w, strings.NewReplacer("FORM", strings.Trim(string(quoted), `"`), "SECRET", secret).Replace(body))
+		}
+	}
+	out := EchoAnswers(t)
+	for _, status := range []int{400, 401, 403, 404, 409, 429, 500} {
+		for _, body := range []string{
+			`{"error":{"code":"BadParameter","message":"FORM"}}`,
+			`{"error":{"code":"SECRET","message":"no"}}`,
+			`{"error":{"code":"Forbidden","message":"no","innererror":{"code":"SECRET"}}}`,
+		} {
+			out = append(out, EchoAnswer{fmt.Sprintf("a %d of %.40s", status, body), answer(status, body)})
+		}
+	}
+	return append(out, EchoAnswer{"a challenge", func(w http.ResponseWriter, form string) {
+		w.Header().Set("WWW-Authenticate", `Bearer authorization="https://login.example/`+form+`"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}})
 }
 
 // hijacked answers with bytes of its own.

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"syscall"
@@ -49,6 +50,8 @@ func TestCauseKeepsDiagnostics(t *testing.T) {
 		"a timeout":         {timeoutError{}, context.DeadlineExceeded, "context deadline exceeded"},
 		"EOF":               {io.EOF, io.EOF, "EOF"},
 		"a cut-off answer":  {fmt.Errorf("read: %w", io.ErrUnexpectedEOF), io.ErrUnexpectedEOF, "unexpected EOF"},
+		"not TLS":           {tls.RecordHeaderError{Msg: "first record does not look like a TLS handshake", RecordHeader: [5]byte([]byte("canar"))}, nil, "tls: first record does not look like a TLS handshake"},
+		"not HTTPS":         {http.ErrSchemeMismatch, http.ErrSchemeMismatch, "server gave HTTP response to HTTPS client"},
 		"a redirect":        {&RedirectError{Status: 307}, nil, "the answer was a redirect (HTTP 307), which Lookout never follows"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -73,6 +76,46 @@ func (timeoutError) Error() string { return "canary (Client.Timeout exceeded whi
 
 func (timeoutError) Timeout() bool { return true }
 
+// A proxy's refusal to connect is told by its status, as net/http knows it, and
+// by nothing of its own.
+func TestCauseKeepsAProxysRefusal(t *testing.T) {
+	for line, says := range map[string]string{
+		"407 Proxy Authentication Required": "a proxy answered HTTP 407 Proxy Authentication Required",
+		"403 Forbidden":                     "a proxy answered HTTP 403 Forbidden",
+		"502 Bad Gateway":                   "a proxy answered HTTP 502 Bad Gateway",
+		"407 canary":                        "no usable answer (*errors.errorString)",
+		"407 Forbidden canary":              "no usable answer (*errors.errorString)",
+	} {
+		proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			conn, buf, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_, _ = buf.WriteString("HTTP/1.1 " + line + "\r\nContent-Length: 0\r\n\r\n")
+			_ = buf.Flush()
+			_ = conn.Close()
+		}))
+		u, err := url.Parse(proxy.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "https://login.example/canary/token", strings.NewReader("canary"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := (&http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(u)}}).Do(req)
+		if err == nil {
+			_ = res.Body.Close()
+			t.Fatalf("%s: no error", line)
+		}
+		if got := Cause(err).Error(); got != says {
+			t.Errorf("%s: %q, want %q", line, got, says)
+		}
+		proxy.Close()
+	}
+}
+
 // Anything else keeps only its type, and what's kept is bounded.
 func TestCauseIsBounded(t *testing.T) {
 	for _, err := range []error{errors.New("malformed HTTP response canary"), fmt.Errorf("parse Location canary: %w", errors.New("canary"))} {
@@ -81,10 +124,9 @@ func TestCauseIsBounded(t *testing.T) {
 			t.Errorf("%q", got)
 		}
 	}
-	const prefix = "token request: "
 	for _, n := range []int{1, MaxCause - len("lookup : x") - 1, MaxCause - len("lookup : x"), MaxCause - len("lookup : x") + 1, 10_000} {
 		name := strings.Repeat("a", n)
-		text := strings.TrimPrefix(Cause(&net.DNSError{Err: "x", Name: name}).Error(), prefix)
+		text := Cause(&net.DNSError{Err: "x", Name: name}).Error()
 		whole := "lookup " + name + ": x"
 		if len(whole) <= MaxCause && text != whole {
 			t.Errorf("%d bytes were cut to %q", len(whole), text)
@@ -123,6 +165,19 @@ func TestSanitizeKeepsCodes(t *testing.T) {
 		var r *Refusal
 		if !errors.As(err, &r) || *r != tc.want || err.Error() != tc.says {
 			t.Errorf("%q %q: %q, %+v", tc.oauth, tc.desc, err, r)
+		}
+	}
+}
+
+func TestSafeCode(t *testing.T) {
+	for _, code := range []string{"Forbidden", "ForbiddenByRbac", "ObjectIsDeletedButRecoverable", "AKV10022", "Authorization_RequestDenied", "serviceUnavailable"} {
+		if SafeCode(code) != code {
+			t.Errorf("%q isn't kept", code)
+		}
+	}
+	for _, code := range []string{"", "a", "two words", "x8Q~abcdefghijklmnopqrstuvwxyz0123456789", "abc1def", "a.b", "12345", strings.Repeat("a", 65), "Code1234567", "A_B"} {
+		if got := SafeCode(code); got != "" {
+			t.Errorf("%q is kept", got)
 		}
 	}
 }
