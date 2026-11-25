@@ -51,6 +51,9 @@ type GraphOptions struct {
 	// MaxRetryWait caps how long one retry waits, whatever Retry-After
 	// says. Default 2 minutes.
 	MaxRetryWait time.Duration
+	// Now is the clock that tells how old a token is. Default time.Now;
+	// tests replace it.
+	Now func() time.Time
 	// sleep waits between retries; tests replace it.
 	sleep func(ctx context.Context, d time.Duration) error
 }
@@ -62,7 +65,7 @@ type GraphClient struct {
 	graph *url.URL
 
 	mu      sync.Mutex
-	tenants map[[32]byte]*graphTenant
+	tenants map[[32]byte]*graphConnection
 }
 
 var _ Graph = (*GraphClient)(nil)
@@ -86,6 +89,9 @@ func NewGraphClient(opts GraphOptions) *GraphClient {
 	if opts.MaxRetryWait == 0 {
 		opts.MaxRetryWait = 2 * time.Minute
 	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
 	if opts.sleep == nil {
 		opts.sleep = sleepContext
 	}
@@ -93,69 +99,77 @@ func NewGraphClient(opts GraphOptions) *GraphClient {
 	if err != nil {
 		panic(fmt.Sprintf("azure: invalid GraphURL %q: %v", opts.GraphURL, err))
 	}
-	return &GraphClient{opts: opts, graph: graph, tenants: map[[32]byte]*graphTenant{}}
+	return &GraphClient{opts: opts, graph: graph, tenants: map[[32]byte]*graphConnection{}}
 }
 
-// Tenant implements Graph. Clients are cached per connection, so each keeps
-// its token until it expires.
+// Tenant implements Graph. What it learns is cached per connection, so each
+// keeps its token (tokenCache) until it expires, Graph refuses it or CheckToken
+// replaces it. The client secret is in the client it returns, never the cache.
 func (g *GraphClient) Tenant(c Credentials) TenantGraph {
 	key := sha256.Sum256([]byte(c.TenantID.String() + "\x00" + c.ClientID.String() + "\x00" + c.ClientSecret.Reveal()))
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if t, ok := g.tenants[key]; ok {
-		return t
+	if conn, ok := g.tenants[key]; ok {
+		return &graphTenant{g: g, creds: c, graphConnection: conn}
 	}
-	cc := clientcredentials.Config{
-		ClientID:     c.ClientID.String(),
-		ClientSecret: c.ClientSecret.Reveal(),
-		TokenURL:     g.opts.AuthorityURL + "/" + url.PathEscape(c.TenantID.String()) + "/oauth2/v2.0/token",
-		Scopes:       []string{g.graph.Scheme + "://" + g.graph.Host + "/.default"},
-		AuthStyle:    oauth2.AuthStyleInParams,
-	}
-	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, g.opts.HTTPClient)
-	t := &graphTenant{g: g, creds: c, cc: cc, tokens: cc.TokenSource(ctx)}
+	conn := &graphConnection{tokens: &tokenCache{now: g.opts.Now, margin: graphTokenMargin}}
 	// Replaced connections leave stale entries behind; start afresh now and
 	// then rather than let them pile up.
 	if len(g.tenants) >= maxCachedConnections {
 		clear(g.tenants)
 	}
-	g.tenants[key] = t
-	return t
+	g.tenants[key] = conn
+	return &graphTenant{g: g, creds: c, graphConnection: conn}
 }
 
-// maxCachedConnections bounds GraphClient's cache of connections.
+// graphTokenMargin is how long before it expires a Graph token is renewed.
+const graphTokenMargin = 10 * time.Second
+
+// maxCachedConnections bounds GraphClient's cache of connections, and
+// KeyVaultClient's of their tokens.
 const maxCachedConnections = 1000
 
-type graphTenant struct {
-	g      *GraphClient
-	creds  Credentials
-	cc     clientcredentials.Config
-	tokens oauth2.TokenSource
+// graphConnection is what GraphClient caches of a connection.
+type graphConnection struct {
+	tokens *tokenCache
 
 	mu      sync.Mutex
 	graphSP *graphServicePrincipal
+}
+
+type graphTenant struct {
+	g     *GraphClient
+	creds Credentials
+	*graphConnection
+}
+
+// newToken gets a new Graph token from Entra, within ctx.
+func (t *graphTenant) newToken(ctx context.Context) (*oauth2.Token, error) {
+	cc := clientcredentials.Config{
+		ClientID:     t.creds.ClientID.String(),
+		ClientSecret: t.creds.ClientSecret.Reveal(),
+		TokenURL:     t.g.opts.AuthorityURL + "/" + url.PathEscape(t.creds.TenantID.String()) + "/oauth2/v2.0/token",
+		Scopes:       []string{t.g.graph.Scheme + "://" + t.g.graph.Host + "/.default"},
+		AuthStyle:    oauth2.AuthStyleInParams,
+	}
+	tok, err := cc.Token(context.WithValue(ctx, oauth2.HTTPClient, t.g.opts.HTTPClient))
+	return tok, tokenError(err)
 }
 
 // aadsts finds the AADSTS error code in an Entra error description.
 var aadsts = regexp.MustCompile(`AADSTS(\d+)`)
 
 // CheckToken implements TenantGraph. It always asks Entra for a new token,
-// within ctx, and never uses or replaces the cached one.
+// within ctx: it never uses the cached one, nor one another call is already
+// asking for. The token it gets replaces the cached one, so the calls after it
+// have the permissions granted now, and what Test connection then reports is
+// what they can do. A failure leaves the cached one as it is.
 func (t *graphTenant) CheckToken(ctx context.Context) error {
-	_, err := t.cc.Token(context.WithValue(ctx, oauth2.HTTPClient, t.g.opts.HTTPClient))
+	_, err := t.tokens.request(ctx, t.newToken)
 	if err != nil && ctx.Err() != nil {
 		return ctx.Err()
 	}
-	return tokenError(err)
-}
-
-// token returns the cached token, or a new one once it's near expiry.
-func (t *graphTenant) token() (*oauth2.Token, error) {
-	tok, err := t.tokens.Token()
-	if err != nil {
-		return nil, tokenError(err)
-	}
-	return tok, nil
+	return err
 }
 
 // retryableTokenCodes are the AADSTS codes of token request failures that
@@ -179,6 +193,12 @@ func tokenError(err error) error {
 	if err == nil {
 		return nil
 	}
+	ce := classifyTokenError(err)
+	ce.TokenRequest = true
+	return ce
+}
+
+func classifyTokenError(err error) *ConnectionError {
 	var re *oauth2.RetrieveError
 	if errors.As(err, &re) {
 		code := ""
@@ -240,7 +260,8 @@ func (e *GraphError) Error() string {
 }
 
 // get fetches a Graph URL into out, retrying when Graph throttles or is
-// briefly unavailable. rawURL is relative to GraphURL, or absolute, as in a
+// briefly unavailable, and once, with a new token, when it refuses an old
+// one (tokenCache.refuse). rawURL is relative to GraphURL, or absolute, as in a
 // nextLink, in which case it must point at GraphURL's host.
 func (t *graphTenant) get(ctx context.Context, rawURL string, out any) error {
 	target := rawURL
@@ -253,8 +274,9 @@ func (t *graphTenant) get(ctx context.Context, rawURL string, out any) error {
 		return fmt.Errorf("refusing to follow a link away from %s", t.g.graph.Host)
 	}
 
-	for attempt := 0; ; attempt++ {
-		tok, err := t.token()
+	renewed := false
+	for attempt := 0; ; {
+		tok, err := t.tokens.get(ctx, t.newToken)
 		if err != nil {
 			return err
 		}
@@ -262,7 +284,7 @@ func (t *graphTenant) get(ctx context.Context, rawURL string, out any) error {
 		if err != nil {
 			return err
 		}
-		req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+		req.Header.Set("Authorization", "Bearer "+tok.accessToken)
 		req.Header.Set("Accept", "application/json")
 		res, err := t.g.opts.HTTPClient.Do(req)
 		if err != nil {
@@ -277,6 +299,10 @@ func (t *graphTenant) get(ctx context.Context, rawURL string, out any) error {
 			return &ConnectionError{Problem: ProblemUnreachable, Err: fmt.Errorf("GET %s: read response: %w", u.Path, readErr)}
 		}
 
+		if refused(res.StatusCode) && !renewed && t.tokens.refuse(tok) {
+			renewed = true
+			continue
+		}
 		if retryable(res.StatusCode) && attempt < t.g.opts.MaxRetries {
 			wait := retryAfter(res.Header.Get("Retry-After"), attempt, t.g.opts.MaxRetryWait)
 			if res.StatusCode == http.StatusTooManyRequests || res.Header.Get("Retry-After") != "" {
@@ -285,6 +311,7 @@ func (t *graphTenant) get(ctx context.Context, rawURL string, out any) error {
 			if err := t.g.opts.sleep(ctx, wait); err != nil {
 				return err
 			}
+			attempt++
 			continue
 		}
 		if res.StatusCode >= 300 {
@@ -313,15 +340,18 @@ func didntAct(status int, body []byte) bool {
 
 // post sends body to a Graph path, relative to GraphURL, and decodes the
 // answer into out, if out isn't nil. A POST may change something, so it's
-// retried only when Graph says it didn't act (didntAct); any other failure
-// is returned, and the caller decides.
+// retried only when Graph says it didn't act (didntAct), or refused it for
+// want of permission (refused), so it didn't act either: once, with a new
+// token, if the refused one is old (tokenCache.refuse). Any other failure is
+// returned, and the caller decides.
 func (t *graphTenant) post(ctx context.Context, path string, body, out any) error {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return fmt.Errorf("POST %s: encode request: %w", path, err)
 	}
-	for attempt := 0; ; attempt++ {
-		tok, err := t.token()
+	renewed := false
+	for attempt := 0; ; {
+		tok, err := t.tokens.get(ctx, t.newToken)
 		if err != nil {
 			return err
 		}
@@ -329,7 +359,7 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 		if err != nil {
 			return err
 		}
-		req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+		req.Header.Set("Authorization", "Bearer "+tok.accessToken)
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("Content-Type", "application/json")
 		res, err := t.g.opts.HTTPClient.Do(req)
@@ -341,6 +371,10 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 		}
 		resBody, readErr := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 		_ = res.Body.Close()
+		if refused(res.StatusCode) && !renewed && t.tokens.refuse(tok) {
+			renewed = true
+			continue
+		}
 		if didntAct(res.StatusCode, resBody) && attempt < t.g.opts.MaxRetries {
 			wait := retryAfter(res.Header.Get("Retry-After"), attempt, t.g.opts.MaxRetryWait)
 			if res.StatusCode == http.StatusTooManyRequests {
@@ -349,6 +383,7 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 			if err := t.g.opts.sleep(ctx, wait); err != nil {
 				return err
 			}
+			attempt++
 			continue
 		}
 		if res.StatusCode >= 300 {
@@ -367,6 +402,12 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 		}
 		return nil
 	}
+}
+
+// refused reports whether Graph refused a request because of its token: a
+// token it doesn't accept, or one without the permission.
+func refused(status int) bool {
+	return status == http.StatusUnauthorized || status == http.StatusForbidden
 }
 
 func retryable(status int) bool {
@@ -409,7 +450,7 @@ func graphError(status int, body []byte) error {
 	_ = json.Unmarshal(body, &e)
 	ge := &GraphError{Status: status, Code: e.Error.Code, Message: e.Error.Message}
 	switch {
-	case status == http.StatusUnauthorized || status == http.StatusForbidden:
+	case refused(status):
 		return &ConnectionError{Problem: ProblemConsentMissing, Err: ge}
 	case status >= 500:
 		return &ConnectionError{Problem: ProblemUnreachable, Err: ge}

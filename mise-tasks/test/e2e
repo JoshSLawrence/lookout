@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 #MISE description="Run the Playwright tests against the Compose stack in fake mode, then check the email samples (test:emails)"
 #MISE depends=["deps:web"]
-#MISE depends_post=["test:emails"]
 #USAGE flag "--no-build" help="Use existing images instead of building them"
 #USAGE flag "--update-snapshots" help="Run only the screenshot tests, and rewrite the baselines that changed"
+#USAGE flag "--shard <shard>" help="Run only one shard of the tests, such as 2/3, and not the email samples, as each of CI's e2e-shard jobs does"
+#USAGE flag "--workers <workers>" help="How many tests run at once. Default: half of the cores, or 2 in CI"
+#USAGE flag "--results <dir>" help="Write which tests there are, and which ran, to this directory for web/scripts/e2e-shards.ts to check"
 set -euo pipefail
 
 # shellcheck source=mise-tasks/.lib/common.sh
@@ -16,6 +18,34 @@ cd "$(project_root)"
 load_env
 use_worktree_image_tag
 
+shard="${usage_shard:-}"
+playwright_args=()
+[[ -z "${usage_workers:-}" ]] || playwright_args+=(--workers "$usage_workers")
+email_args=("${playwright_args[@]+"${playwright_args[@]}"}")
+
+# Which tests: first, as it's quick and refuses a bad --shard at once.
+screenshots=true
+cd web
+if [[ "${usage_update_snapshots:-false}" == "true" ]]; then
+  [[ -z "$shard" ]] || die "--update-snapshots and --shard can't be used together: run the screenshot tests as one."
+  playwright_args+=(--project visual --project components-visual --update-snapshots=changed)
+elif [[ -n "$shard" ]]; then
+  plan="" # pre-declare: shellcheck can't see assignments made by name
+  make_tmpdir plan
+  list_tests "$plan/list.json"
+  node scripts/e2e-shards.ts plan "$shard" "$plan/list.json" >"$plan/args" ||
+    die "Couldn't work out which tests shard $shard has (see the error above)."
+  while IFS= read -r arg; do playwright_args+=("$arg"); done <"$plan/args"
+  # Only the visual projects' tests need the pinned browser.
+  grep -q -- '^--project=.*visual$' "$plan/args" || screenshots=false
+fi
+if [[ -n "${usage_results:-}" ]]; then playwright_results "$usage_results"; fi
+cd ..
+
+# The screenshot tests (tagged @visual) render in a pinned container, so
+# their baselines match on every machine; the rest use the local browser.
+if [[ "$screenshots" == "true" ]]; then pull_screenshot_browser; fi
+
 if [[ "${usage_no_build:-false}" == "true" ]]; then
   stack_up --no-build
 else
@@ -25,16 +55,21 @@ fi
 log_step "Playwright"
 cd web
 run pnpm exec playwright install chromium
-# The screenshot tests (tagged @visual) render in a pinned container, so
-# their baselines match on every machine; the rest use the local browser.
-start_screenshot_browser
+if [[ "$screenshots" == "true" ]]; then start_screenshot_browser; fi
 export LOOKOUT_E2E_BASE_URL="${LOOKOUT_E2E_BASE_URL:-http://localhost:${LOOKOUT_WEB_PORT}}"
 export LOOKOUT_E2E_MAILPIT_URL="${LOOKOUT_E2E_MAILPIT_URL:-http://localhost:${LOOKOUT_MAILPIT_UI_PORT}}"
+run pnpm exec playwright test "${playwright_args[@]+"${playwright_args[@]}"}"
 if [[ "${usage_update_snapshots:-false}" == "true" ]]; then
-  run pnpm exec playwright test --project visual --project components-visual --update-snapshots=changed
   log_ok "Screenshot baselines updated in web/e2e/__screenshots__. Review the changed images before committing them."
+elif [[ -n "$shard" ]]; then
+  log_ok "Shard $shard of the end-to-end tests passed."
 else
-  run pnpm exec playwright test
   log_ok "End-to-end tests passed."
 fi
 log_info "The stack is still running; stop it with 'docker compose down'."
+
+# A shard is part of a run whose other parts include the email samples.
+if [[ -z "$shard" ]]; then
+  unset PLAYWRIGHT_JSON_OUTPUT_FILE
+  run mise run test:emails "${email_args[@]+"${email_args[@]}"}"
+fi

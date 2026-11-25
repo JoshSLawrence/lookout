@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+#MISE description="Decide CI's required e2e check from the results of the jobs that make it up (.github/workflows/ci.yml)"
+#MISE hide=true
+set -euo pipefail
+
+# GitHub counts a required check that was skipped as passing, and skips a job
+# whose needs failed. So the e2e job always runs, and this decides: it passes
+# only when every job it stands for succeeded, or when the pull request only
+# touches docs and every one of them was skipped for that reason. Anything
+# else fails, a job that was cancelled or skipped included, and so does a
+# result this doesn't know.
+#
+# Each job's result comes in an environment variable: success, failure,
+# cancelled or skipped.
+#   CHANGES_RESULT  decides whether the code jobs run
+#   CODE            its answer: true, or false for a docs-only pull request
+#   IMAGES_RESULT   builds the images
+#   SHARDS_RESULT   the shards of the Playwright tests, taken together
+#   EMAILS_RESULT   the email samples
+
+# shellcheck source=mise-tasks/.lib/common.sh
+source "${MISE_PROJECT_ROOT:?run via 'mise run <task>'}/mise-tasks/.lib/common.sh"
+install_traps
+
+log_info "changes: ${CHANGES_RESULT:-unset} (code: ${CODE:-unset})"
+log_info "images: ${IMAGES_RESULT:-unset}, e2e-shard: ${SHARDS_RESULT:-unset}, emails: ${EMAILS_RESULT:-unset}"
+
+# Without a sure answer on what changed, nothing may be taken as rightly skipped.
+[[ "${CHANGES_RESULT:-}" == "success" ]] ||
+  die "The changes job ended in '${CHANGES_RESULT:-unset}', so it's unknown whether the e2e jobs should have run. Re-run the failed jobs."
+
+case "${CODE:-}" in
+true) expected=success ;;
+false) expected=skipped ;;
+*) die "The changes job's 'code' output is '${CODE:-}', not true or false. Check its outputs in .github/workflows/ci.yml." ;;
+esac
+
+wrong=0
+# check NAME RESULT -> the job must have ended as $expected says.
+check() {
+  if [[ "$2" == "$expected" ]]; then return 0; fi
+  log_error "$1 ended in '${2:-unset}', not '$expected'."
+  wrong=$((wrong + 1))
+}
+check images "${IMAGES_RESULT:-}"
+check e2e-shard "${SHARDS_RESULT:-}"
+check emails "${EMAILS_RESULT:-}"
+
+[[ "$wrong" -eq 0 ]] || die "$wrong of the e2e jobs didn't end as they must. Open the jobs named above, then re-run the failed jobs."
+if [[ "$expected" == "success" ]]; then
+  log_ok "The images, every shard and the email samples succeeded"
+else
+  log_ok "Only docs changed, so the e2e jobs were skipped"
+fi

@@ -46,9 +46,10 @@ type KeyVault interface {
 // SetSecret fail with a *KeyVaultError saying what's wrong, and CheckToken
 // with a *ConnectionError. vault is a vault URI that ParseVaultURI accepted.
 type TenantKeyVault interface {
-	// CheckToken gets a new token for Key Vault, never a cached one, so it
-	// proves the connection's credentials work now. It calls no vault: which
-	// vaults the connection may reach only a call to each shows.
+	// CheckToken gets a new token for Key Vault, never a cached one, which the
+	// new one replaces, so it proves the connection's credentials work now. It
+	// calls no vault: which vaults the connection may reach only a call to
+	// each shows.
 	CheckToken(ctx context.Context) error
 	// Check makes a real data-plane call for the Key Vault secret name,
 	// listing its versions without reading any value: it proves Lookout
@@ -364,6 +365,9 @@ type KeyVaultOptions struct {
 	HTTPClient *http.Client
 	// TokenHTTPClient makes token requests. Default: HTTPClient.
 	TokenHTTPClient *http.Client
+	// Now is the clock that tells how old a token is. Default time.Now;
+	// tests replace it.
+	Now func() time.Time
 	// APIVersion is the Key Vault data-plane API version. Default 7.5.
 	APIVersion string
 	// rewrite, if set, sends every vault request to this base URL instead,
@@ -377,7 +381,7 @@ type KeyVaultClient struct {
 	opts KeyVaultOptions
 
 	mu     sync.Mutex
-	tokens map[[32]byte]*oauth2.Token
+	tokens map[[32]byte]*tokenCache
 }
 
 var _ KeyVault = (*KeyVaultClient)(nil)
@@ -405,7 +409,10 @@ func NewKeyVaultClient(opts KeyVaultOptions) *KeyVaultClient {
 	if opts.APIVersion == "" {
 		opts.APIVersion = "7.5"
 	}
-	return &KeyVaultClient{opts: opts, tokens: map[[32]byte]*oauth2.Token{}}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	return &KeyVaultClient{opts: opts, tokens: map[[32]byte]*tokenCache{}}
 }
 
 // Tenant implements KeyVault.
@@ -418,32 +425,44 @@ type keyVaultTenant struct {
 	creds Credentials
 }
 
-// token returns a token for the vault's cloud: the one cached for the
-// connection and cloud until it nears expiry, or a new one, fetched within
-// ctx.
-func (t *keyVaultTenant) token(ctx context.Context, v VaultURI) (*oauth2.Token, error) {
+// keyVaultTokenMargin is how long before it expires a vault's token is
+// renewed.
+const keyVaultTokenMargin = time.Minute
+
+// tokens returns the connection's token cache for scope, the Key Vaults of a
+// cloud. The cache's keys are hashes, so it holds no client secret.
+func (t *keyVaultTenant) tokens(scope string) *tokenCache {
 	key := sha256.Sum256([]byte(t.creds.TenantID.String() + "\x00" + t.creds.ClientID.String() + "\x00" +
-		t.creds.ClientSecret.Reveal() + "\x00" + v.scope()))
+		t.creds.ClientSecret.Reveal() + "\x00" + scope))
 	t.k.mu.Lock()
-	cached, ok := t.k.tokens[key]
-	t.k.mu.Unlock()
-	if ok && cached.Valid() && time.Until(cached.Expiry) > time.Minute {
-		return cached, nil
+	defer t.k.mu.Unlock()
+	if c, ok := t.k.tokens[key]; ok {
+		return c
 	}
-	tok, err := t.newToken(ctx, v.scope())
+	if len(t.k.tokens) >= maxCachedConnections {
+		clear(t.k.tokens)
+	}
+	c := &tokenCache{now: t.k.opts.Now, margin: keyVaultTokenMargin}
+	t.k.tokens[key] = c
+	return c
+}
+
+// token returns the token for scope that tokens holds, or a new one, waiting
+// for it within ctx.
+func (t *keyVaultTenant) token(ctx context.Context, tokens *tokenCache, scope string) (*cachedToken, error) {
+	tok, err := tokens.get(ctx, t.fetcher(scope))
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
 		return nil, &KeyVaultError{Problem: KeyVaultConnection, Connection: ProblemOf(err), Err: err}
 	}
-	t.k.mu.Lock()
-	defer t.k.mu.Unlock()
-	if len(t.k.tokens) >= maxCachedConnections {
-		clear(t.k.tokens)
-	}
-	t.k.tokens[key] = tok
 	return tok, nil
+}
+
+// fetcher gets tokens for scope, for a tokenCache.
+func (t *keyVaultTenant) fetcher(scope string) tokenFetcher {
+	return func(ctx context.Context) (*oauth2.Token, error) { return t.newToken(ctx, scope) }
 }
 
 // newToken gets a new token for scope from Entra, within ctx. It fails with a
@@ -468,9 +487,10 @@ const keyVaultScope = "https://" + KeyVaultSuffix + "/.default"
 
 // CheckToken implements TenantKeyVault. Its scope is the global Azure cloud's,
 // as is AuthorityURL's default: without a vault there's no other to derive one
-// from. The token is dropped.
+// from. It always asks Entra. The token replaces the cached one, as the Graph
+// client's CheckToken does.
 func (t *keyVaultTenant) CheckToken(ctx context.Context) error {
-	_, err := t.newToken(ctx, keyVaultScope)
+	_, err := t.tokens(keyVaultScope).request(ctx, t.fetcher(keyVaultScope))
 	return err
 }
 
@@ -634,13 +654,40 @@ func isFirewallCode(code string) bool {
 	return false
 }
 
-// do sends one request to the vault. keepBody keeps a successful answer's
-// body, for answers that never hold values.
-func (t *keyVaultTenant) do(ctx context.Context, v VaultURI, method, path string, query url.Values, body []byte, keepBody bool) (kvResponse, error) {
-	tok, err := t.token(ctx, v)
-	if err != nil {
-		return kvResponse{}, err
+// renewable reports whether a new token may change the answer, to a
+// connection in Entra tenant tenantID. A vault checks its roles and access
+// policies on each request, but knows the Entra groups the connection is in
+// from its token, so a 403 may be for want of a group it has since joined,
+// and a 401 for a token the vault no longer accepts. The network rules and
+// the vault's Entra tenant, which refuse any token, are as they were.
+func (r kvResponse) renewable(tenantID string) bool {
+	if !refused(r.status) {
+		return false
 	}
+	p := KeyVaultProblemOf(r.err(tenantID))
+	return p == KeyVaultForbidden || p == KeyVaultConnection
+}
+
+// do sends a request to the vault. If the vault refuses an old token, it
+// sends it once more with a new one (tokenCache.refuse): a refused request
+// did nothing, so a set still writes one version. keepBody keeps a successful
+// answer's body, for answers that never hold values.
+func (t *keyVaultTenant) do(ctx context.Context, v VaultURI, method, path string, query url.Values, body []byte, keepBody bool) (kvResponse, error) {
+	tokens := t.tokens(v.scope())
+	for renewed := false; ; renewed = true {
+		tok, err := t.token(ctx, tokens, v.scope())
+		if err != nil {
+			return kvResponse{}, err
+		}
+		res, err := t.send(ctx, tok, v, method, path, query, body, keepBody)
+		if err != nil || renewed || !res.renewable(t.creds.TenantID.String()) || !tokens.refuse(tok) {
+			return res, err
+		}
+	}
+}
+
+// send sends one request to the vault, with tok, for do.
+func (t *keyVaultTenant) send(ctx context.Context, tok *cachedToken, v VaultURI, method, path string, query url.Values, body []byte, keepBody bool) (kvResponse, error) {
 	if query == nil {
 		query = url.Values{}
 	}
@@ -658,7 +705,7 @@ func (t *keyVaultTenant) do(ctx context.Context, v VaultURI, method, path string
 		return kvResponse{}, err
 	}
 	req.Host = v.Host()
-	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
+	req.Header.Set("Authorization", "Bearer "+tok.accessToken)
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")

@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { axeViolations } from "./axe";
 import { createOrganization, orgTab, signIn, unique } from "./helpers";
 
 // The fake Graph's Contoso connection. In fake mode any tenant ID works with
@@ -143,26 +143,21 @@ const pendingClaimRequest = {
   canCancel: false,
 };
 
-const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
-
 /** The axe violations inside selector, as each rule and its targets. */
-async function axeViolations(page: Page, selector: string) {
-  // Mid-animation, the sliding drawer's text has too little contrast.
+async function partAxeViolations(page: Page, selector: string) {
+  // Nothing at all is animated here, so not even a skeleton is still showing.
   await page.waitForFunction(() =>
     document.getAnimations().every((a) => a.playState !== "running"),
   );
-  const results = [
-    await new AxeBuilder({ page }).include(selector).withTags(wcag).analyze(),
+  return [
+    ...(await axeViolations(page, { include: selector })),
     // Experimental, so it runs only when named: a name made from an
     // element's content must contain its visible text.
-    await new AxeBuilder({ page })
-      .include(selector)
-      .withRules(["label-content-name-mismatch"])
-      .analyze(),
+    ...(await axeViolations(page, {
+      include: selector,
+      rules: ["label-content-name-mismatch"],
+    })),
   ];
-  return results.flatMap(({ violations }) =>
-    violations.map((v) => ({ rule: v.id, targets: v.nodes.map((n) => n.target.join(" ")) })),
-  );
 }
 
 for (const colorScheme of ["light", "dark"] as const) {
@@ -183,12 +178,12 @@ for (const colorScheme of ["light", "dark"] as const) {
 
       await page.setViewportSize({ width: 1280, height: 800 });
       await expect(orgTab(page, "Requests, 1 to decide")).toBeVisible();
-      expect(await axeViolations(page, 'nav[aria-label="Main"]')).toEqual([]);
+      expect(await partAxeViolations(page, 'nav[aria-label="Main"]')).toEqual([]);
 
       await page.setViewportSize({ width: 390, height: 844 });
       await page.getByRole("button", { name: "Open navigation" }).click();
       await expect(orgTab(page, "Requests, 1 to decide")).toBeVisible();
-      expect(await axeViolations(page, '[role="dialog"]')).toEqual([]);
+      expect(await partAxeViolations(page, '[role="dialog"]')).toEqual([]);
     });
 
     test("the Help menu opens from the keyboard, with no accessibility violations", async ({
@@ -215,7 +210,7 @@ for (const colorScheme of ["light", "dark"] as const) {
             `https://github.com/JoshSLawrence/lookout-v3/issues/new?template=bug_report.yml&version=${encodeURIComponent(version)}`,
           );
           expect(await scrollWidth(page)).toBe(width);
-          expect(await axeViolations(page, '[role="menu"]')).toEqual([]);
+          expect(await partAxeViolations(page, '[role="menu"]')).toEqual([]);
 
           // The arrow keys reach the version, so a screen reader reads it,
           // highlighted with no loss of contrast.
@@ -223,7 +218,7 @@ for (const colorScheme of ["light", "dark"] as const) {
           await expect(
             menu.getByRole("menuitem", { name: `Lookout version ${version}` }),
           ).toBeFocused();
-          expect(await axeViolations(page, '[role="menu"]')).toEqual([]);
+          expect(await partAxeViolations(page, '[role="menu"]')).toEqual([]);
 
           await page.keyboard.press("Escape");
           await expect(menu).toBeHidden();

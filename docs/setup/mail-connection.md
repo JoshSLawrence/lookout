@@ -174,7 +174,9 @@ emails, whether each was sent, and why any failed. Lookout keeps them for 90 day
 Each Organization can send 5 test emails a minute. Lookout retries a failure that
 might pass, such as Graph being unavailable, with backoff for about four
 hours. It doesn't retry one that won't pass without a change, such as a wrong
-client secret or a missing permission.
+client secret or a missing permission. But if Graph refuses an email with a
+token more than a minute old, from before you granted the permission, Lookout
+gets a new token and sends that email once more.
 
 ## Troubleshooting
 
@@ -184,6 +186,7 @@ client secret or a missing permission.
 | `AADSTS700016` or `AADSTS90002` | The client ID or tenant ID is wrong. Copy both from the app registration's overview page. |
 | `HTTP 403 (ErrorAccessDenied …)` | The app isn't allowed to send as the mailbox. Check step 3 with `Test-ServicePrincipalAuthorization` or `Test-ApplicationAccessPolicy`, and allow time for a new assignment or policy to apply. |
 | `HTTP 404 (ErrorInvalidUser …)` | No mailbox has the sender address. Check its spelling against the shared mailbox's primary SMTP address. |
+| `no answer within 20s` | Microsoft didn't answer a test email in time, though it may have accepted it, so the email may still arrive. If it doesn't, check that Lookout's API can reach `login.microsoftonline.com` and `graph.microsoft.com` over HTTPS, and send another. |
 | **May have been sent** | Lookout was interrupted, for example by a restart, while sending the email, so it can't tell whether it went. It doesn't send it again, to avoid a second copy. Ask the recipient, and resend the Invitation if needed. |
 | `this Organization has no Mail connection` | The email was due before anyone set up the Mail connection. Set it up, then resend the Invitation. |
 
