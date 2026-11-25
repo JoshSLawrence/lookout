@@ -126,7 +126,7 @@ describe("The Teams list", () => {
     useTeams([billing, payments, payroll]);
     renderApp("/o/contoso/teams");
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent("1 Team · Your Teams");
+      expect(screen.getByRole("status")).toHaveTextContent(/^1 Team · Your Teams$/);
     });
     expect(screen.getByRole("link", { name: "Payments" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Billing" })).toBeNull();
@@ -140,7 +140,7 @@ describe("The Teams list", () => {
 
     await userEvent.click(toggle(/^All Teams/));
     expect(await screen.findByRole("link", { name: "Billing" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("3 Teams · All Teams");
+    expect(screen.getByRole("status")).toHaveTextContent(/^3 Teams · All Teams$/);
     expect(new URLSearchParams(window.location.search).get("mine")).toBe("false");
   });
 
@@ -148,7 +148,7 @@ describe("The Teams list", () => {
     useTeams([billing, payroll]);
     renderApp("/o/contoso/teams");
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent("2 Teams · All Teams");
+      expect(screen.getByRole("status")).toHaveTextContent(/^2 Teams · All Teams$/);
     });
     expect(screen.getByRole("link", { name: "Billing" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Payroll" })).toBeInTheDocument();
@@ -168,7 +168,7 @@ describe("The Teams list", () => {
     useTeams([billing, payments, payroll], asked);
     renderApp("/o/contoso/teams?mine=false&q=pay");
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent("2 Teams · All Teams · “pay”");
+      expect(screen.getByRole("status")).toHaveTextContent(/^2 Teams · All Teams · “pay”$/);
     });
     expect(screen.getByRole("searchbox", { name: "Team name contains" })).toHaveValue("pay");
     expect(toggle(/^All Teams/)).toHaveAttribute("aria-pressed", "true");
@@ -186,7 +186,7 @@ describe("The Teams list", () => {
     useTeams([billing, payments, payroll], asked);
     renderApp("/o/contoso/teams?mine=true");
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent("1 Team · Your Teams");
+      expect(screen.getByRole("status")).toHaveTextContent(/^1 Team · Your Teams$/);
     });
 
     await userEvent.type(screen.getByRole("searchbox", { name: "Team name contains" }), "roll");
@@ -217,7 +217,7 @@ describe("The Teams list", () => {
     useTeams(many);
     renderApp("/o/contoso/teams");
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent("205 Teams · All Teams");
+      expect(screen.getByRole("status")).toHaveTextContent(/^205 Teams · All Teams$/);
     });
     expect(
       screen.getByText("Showing 200 of 205 Teams. Search by name to narrow the list."),
@@ -231,7 +231,7 @@ describe("The Teams list", () => {
     useTeams([billing, payroll]);
     renderApp("/o/contoso/teams");
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent("2 Teams · All Teams");
+      expect(screen.getByRole("status")).toHaveTextContent(/^2 Teams · All Teams$/);
     });
     expect(screen.queryByText(/^Showing/)).toBeNull();
   });
@@ -693,6 +693,41 @@ describe("Teams", () => {
     await waitFor(() => {
       expect(screen.getByRole("status")).toHaveTextContent(/^0 app registrations$/);
     });
+    expectMasterListLink();
+  });
+
+  /** The link to the Team's app registrations, beside their count and not part of it. */
+  function expectMasterListLink() {
+    const panel = screen.getByRole("tabpanel", { name: /^App registrations/ });
+    const link = within(panel).getByRole("link", { name: "Open in the master list" });
+    const href = new URL(link.getAttribute("href") ?? "", window.location.origin);
+    expect(href.pathname).toBe("/o/contoso/app-registrations");
+    expect([...href.searchParams]).toEqual([["teamId", payments.id]]);
+    expect(within(panel).getByRole("status")).not.toContainElement(link);
+  }
+
+  it("links to the master list though the Team's app registrations fail to load", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      handlers.entraTenants({ entraTenants: [] }),
+      ...teamPageExtras(),
+    );
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/app-registrations", () =>
+        HttpResponse.json(
+          { code: "organization_role_required", message: "You can’t list them." },
+          { status: 403 },
+        ),
+      ),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}?tab=app-registrations`);
+    const panel = await screen.findByRole("tabpanel", { name: /^App registrations/ });
+    expect(await within(panel).findByText("You can’t list them.")).toBeVisible();
+    expect(within(panel).getByRole("status")).toBeEmptyDOMElement();
+    expectMasterListLink();
   });
 
   /** Serves Payments' Team page, with its counts from the handler given. */
