@@ -1,6 +1,6 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
+import { axeViolations } from "./axe";
 import { createOrganization, orgTab, signIn, unique } from "./helpers";
 
 // A link in running text is underlined, not told apart by colour alone
@@ -18,10 +18,7 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.goto("/account");
       const link = page.getByRole("link", { name: org.name, exact: true });
       await expect(link).toHaveCSS("text-decoration-line", "underline");
-      const { violations } = await new AxeBuilder({ page })
-        .withRules(["link-in-text-block"])
-        .analyze();
-      expect(violations.map((v) => v.nodes.map((n) => n.target.join(" ")))).toEqual([]);
+      expect(await axeViolations(page, { rules: ["link-in-text-block"] })).toEqual([]);
     });
 
     // A name that opens a page is told from one that doesn't before it's

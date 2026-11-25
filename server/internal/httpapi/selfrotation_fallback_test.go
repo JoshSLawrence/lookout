@@ -56,7 +56,6 @@ type switchable struct {
 // eachConnection runs fn for a connection of each kind, alongside each other.
 func eachConnection(t *testing.T, fn func(t *testing.T, s *switchable)) {
 	t.Helper()
-	t.Parallel()
 	for kind, set := range map[string]func(s *switchable){
 		azure.ConnectionEntra: func(s *switchable) {
 			o, h := s.o, s.h
@@ -187,6 +186,7 @@ func (s *switchable) age(d time.Duration) {
 // the database's clock. Whatever uses the connection, in api or in worker, finds
 // it at once, and until then finds none.
 func TestSelfRotationKeepsThePreviousClientSecret(t *testing.T) {
+	t.Parallel()
 	eachConnection(t, func(t *testing.T, s *switchable) {
 		s.wantNone("before rotating", 0)
 		s.rotate()
@@ -214,6 +214,7 @@ func TestSelfRotationKeepsThePreviousClientSecret(t *testing.T) {
 // The hour ends with the worker stopped, its clearing job too: the row stays,
 // and nothing can use it. The job then deletes it, and only it.
 func TestPreviousClientSecretEndsWithoutTheWorker(t *testing.T) {
+	t.Parallel()
 	eachConnection(t, func(t *testing.T, s *switchable) {
 		s.rotate()
 		s.age(azure.FallbackFor - 30*time.Second)
@@ -241,6 +242,7 @@ func TestPreviousClientSecretEndsWithoutTheWorker(t *testing.T) {
 // Saving a client secret, and turning self-rotation off, end it at once. So do
 // those through an api from before it was kept, which deletes nothing.
 func TestPreviousClientSecretEndsWithAChange(t *testing.T) {
+	t.Parallel()
 	eachConnection(t, func(t *testing.T, s *switchable) {
 		h := s.h
 		s.rotate()
@@ -285,6 +287,7 @@ func TestPreviousClientSecretEndsWithAChange(t *testing.T) {
 // the connection's current one is refused too and falls back: it's never checked
 // with another. It changes nothing.
 func TestSavingAWrongClientSecretNeverFallsBack(t *testing.T) {
+	t.Parallel()
 	eachConnection(t, func(t *testing.T, s *switchable) {
 		if s.kind == azure.ConnectionMail {
 			// Saved unchecked, so it ends the fallback, and Entra's refusal of
@@ -317,6 +320,7 @@ func TestSavingAWrongClientSecretNeverFallsBack(t *testing.T) {
 // leaves the connection as it was: on its client secret, and the fallback that
 // one has.
 func TestSelfRotationNeverPassesThanksToTheFallback(t *testing.T) {
+	t.Parallel()
 	eachConnection(t, func(t *testing.T, s *switchable) {
 		h := s.h
 		checked := 0
@@ -358,6 +362,7 @@ func TestSelfRotationNeverPassesThanksToTheFallback(t *testing.T) {
 // Two rotations within the hour: the fallback is the one replaced last, for an
 // hour from then, and there's only ever one.
 func TestSelfRotationTwiceInTheHour(t *testing.T) {
+	t.Parallel()
 	eachConnection(t, func(t *testing.T, s *switchable) {
 		second := s.rotate()
 		s.age(20 * time.Minute)
@@ -378,6 +383,7 @@ func TestSelfRotationTwiceInTheHour(t *testing.T) {
 // fallback finds it, in the Organization or another, and moved onto another's
 // row it doesn't open, and isn't used.
 func TestPreviousClientSecretIsItsConnectionsOwn(t *testing.T) {
+	t.Parallel()
 	eachConnection(t, func(t *testing.T, s *switchable) {
 		h, o := s.h, s.o
 		h.graph.Log = logging.New(h.logs, slog.LevelDebug)
@@ -602,6 +608,7 @@ func (h *harness) openPrevious(keys *secretbox.Keyring) map[string]logging.Secre
 // A master key rotated within the hour: the worker's start-up reseal reseals the
 // previous client secret, so with the old master key dropped it still works.
 func TestMasterKeyRotatedWithinTheHour(t *testing.T) {
+	t.Parallel()
 	eachConnection(t, func(t *testing.T, s *switchable) {
 		s.rotate()
 		rotated, onlyNew := masterKeys(s.h)
@@ -622,6 +629,7 @@ func TestMasterKeyRotatedWithinTheHour(t *testing.T) {
 // A worker with a newer master key than the one that sealed the connection keeps
 // the previous client secret under the newer one, as it does the new one.
 func TestPreviousClientSecretIsKeptUnderTheCurrentKey(t *testing.T) {
+	t.Parallel()
 	eachConnection(t, func(t *testing.T, s *switchable) {
 		rotated, onlyNew := masterKeys(s.h)
 		if out, err := s.h.selfRotatorWithKeys(rotated).Check(t.Context(), s.rotation, true); err != nil || out != selfrotation.OutcomeRotated {

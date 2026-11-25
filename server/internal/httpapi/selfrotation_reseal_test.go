@@ -104,6 +104,7 @@ func (h *harness) wantEntraConnectionOpens(tenantID uuid.UUID, keys *secretbox.K
 // so once the old master key is dropped the rotation still finishes and the
 // connection still works.
 func TestMasterKeyRotatedDuringPendingSelfRotation(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	ctx := t.Context()
@@ -145,6 +146,7 @@ func TestMasterKeyRotatedDuringPendingSelfRotation(t *testing.T) {
 // connection switches to it sealed under the current key, so dropping the
 // old one doesn't lock the connection out.
 func TestSelfRotationSwitchResealsUnderCurrentKey(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	contoso := o.contoso
@@ -386,6 +388,7 @@ func (h *harness) leavePrevious() {
 // opens, to the same value, with version 1 dropped. A migration that adds a
 // sealed column fails it until the reseal covers the column.
 func TestResealSecretsResealsEverySealedColumn(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	h.interruptEntraSelfRotation(h.entraSelfRotationID(o.contoso), o.contoso)

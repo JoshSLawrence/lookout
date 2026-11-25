@@ -1,4 +1,3 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Browser, type Locator, type Page, type TestInfo } from "@playwright/test";
 
 // Helpers shared by the end-to-end tests. They run against the Compose
@@ -222,41 +221,6 @@ export async function registerFakeContoso(
     await page.reload();
     await expect(page.getByRole("status")).toHaveText("6 app registrations.", { timeout: 2_000 });
   }).toPass({ timeout: 45_000 });
-}
-
-/** The WCAG 2.1 A and AA rules. */
-export const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
-
-/**
- * The page's serious and critical axe violations of the WCAG 2.1 A and AA
- * rules, as each rule and its targets, once its animations have finished.
- */
-export async function seriousAxeViolations(page: Page) {
-  // Mid-animation, a fading-in dialog's text has too little contrast. The
-  // spinners and skeletons loop for good, so they're left out.
-  await page.waitForFunction(() =>
-    document
-      .getAnimations()
-      .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
-  );
-  const { violations } = await new AxeBuilder({ page }).withTags(wcag).analyze();
-  return violations
-    .filter((v) => v.impact === "serious" || v.impact === "critical")
-    .map((v) => ({ rule: v.id, targets: v.nodes.map((n) => n.target.join(" ")) }));
-}
-
-/**
- * The page's serious and critical axe violations in the light theme and in
- * the dark one, so a long flow needn't run once for each. It leaves the page
- * in the light theme.
- */
-export async function axeInBothThemes(page: Page) {
-  const out: { theme: string; rule: string; targets: string[] }[] = [];
-  for (const theme of ["dark", "light"] as const) {
-    await page.emulateMedia({ colorScheme: theme });
-    for (const violation of await seriousAxeViolations(page)) out.push({ theme, ...violation });
-  }
-  return out;
 }
 
 /**

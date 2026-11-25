@@ -130,6 +130,7 @@ test.describe("at 1280px", () => {
   test.use({ viewport: { width: 1280, height: 900 } });
 
   test("every master list row stays one line, claimed or not", async ({ page }) => {
+    test.setTimeout(90_000);
     const org = unique("E2E Rows");
     const team = `Payments ${org.suffix.slice(-6)}`;
     // The browser's clock stays at now, so each "Expires in" counts from

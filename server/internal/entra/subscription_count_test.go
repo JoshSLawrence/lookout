@@ -10,6 +10,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/perftest"
 )
 
 // countBudget is how long counting what one Subscription's rule matches may
@@ -71,9 +72,7 @@ func TestSubscriptionCountPerformance(t *testing.T) {
 			if tc.want >= 0 && n != tc.want {
 				t.Errorf("counted %d, want %d", n, tc.want)
 			}
-			if elapsed > countBudget {
-				t.Errorf("took %s, over the %s budget", elapsed, countBudget)
-			}
+			perftest.CheckBudget(t, "the count", elapsed, countBudget)
 			_, count, args := entra.ListSQL(m.OrgID, time.Now(), entra.ListOptions{Filter: tc.f})
 			plan := explain(ctx, t, pool, count, args)
 			if tc.f.ClientSecret == nil && strings.Contains(plan, "client_secrets") {

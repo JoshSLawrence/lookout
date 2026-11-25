@@ -1,14 +1,12 @@
 import { randomUUID } from "node:crypto";
 
-import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
+import { axeViolations } from "./axe";
 import { createOrganization, orgTab, signIn, unique } from "./helpers";
 
 // The Organization settings pages, and the audit log, on the design tokens:
 // no WCAG 2.1 AA violations in either theme, dialogs open or not.
-
-const wcag = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"];
 
 // The fake Graph's Contoso connection (docs/setup/entra-connection.md).
 const fakeContoso = {
@@ -16,21 +14,10 @@ const fakeContoso = {
   clientSecret: "fake-contoso-connection-secret",
 };
 
-async function axeViolations(page: Page) {
-  // Mid-animation, a fading-in dialog's text has too little contrast. The
-  // spinners and skeletons loop for good, so they're left out.
-  await page.waitForFunction(() =>
-    document
-      .getAnimations()
-      .every((a) => a.playState !== "running" || a.effect?.getTiming().iterations === Infinity),
-  );
+function pageAxeViolations(page: Page) {
   // The pages, not the shell's sidebar around them, which has tests of its
   // own.
-  const { violations } = await new AxeBuilder({ page })
-    .withTags(wcag)
-    .exclude('nav[aria-label="Main"]')
-    .analyze();
-  return violations.map((v) => ({ rule: v.id, targets: v.nodes.map((n) => n.target.join(" ")) }));
+  return axeViolations(page, { exclude: 'nav[aria-label="Main"]' });
 }
 
 for (const theme of ["light", "dark"] as const) {
@@ -47,12 +34,12 @@ for (const theme of ["light", "dark"] as const) {
     await test.step("Entra tenants", async () => {
       await orgTab(page, "Entra tenants").click();
       await expect(page.getByText("No Entra tenants yet")).toBeVisible();
-      expect(await axeViolations(page)).toEqual([]);
+      expect(await pageAxeViolations(page)).toEqual([]);
 
       await page.getByRole("button", { name: "Register an Entra tenant" }).click();
       const form = page.getByRole("form", { name: "Register an Entra tenant" });
       await expect(form).toBeVisible();
-      expect(await axeViolations(page)).toEqual([]);
+      expect(await pageAxeViolations(page)).toEqual([]);
       await form.getByLabel("Tenant ID").fill(randomUUID());
       await form.getByLabel("Display name").fill(tenant);
       await form.getByLabel("Client ID").fill(fakeContoso.clientId);
@@ -60,11 +47,11 @@ for (const theme of ["light", "dark"] as const) {
       await form.getByRole("button", { name: "Register" }).click();
       const card = page.getByRole("region", { name: tenant });
       await expect(card.getByText("Tenant-wide")).toBeVisible({ timeout: 45_000 });
-      expect(await axeViolations(page)).toEqual([]);
+      expect(await pageAxeViolations(page)).toEqual([]);
 
       await card.getByRole("button", { name: `Remove ${tenant}` }).click();
       await expect(page.getByRole("form", { name: `Remove ${tenant}` })).toBeVisible();
-      expect(await axeViolations(page)).toEqual([]);
+      expect(await pageAxeViolations(page)).toEqual([]);
       await page.keyboard.press("Escape");
       await expect(card.getByRole("button", { name: `Remove ${tenant}` })).toBeFocused();
     });
@@ -72,14 +59,14 @@ for (const theme of ["light", "dark"] as const) {
     await test.step("Mail connection", async () => {
       await orgTab(page, "Email").click();
       await expect(page.getByRole("button", { name: "Set up Mail connection" })).toBeVisible();
-      expect(await axeViolations(page)).toEqual([]);
+      expect(await pageAxeViolations(page)).toEqual([]);
       await page.getByLabel("Tenant ID").fill(randomUUID());
       await page.getByLabel("Client ID").fill(randomUUID());
       await page.getByLabel("Sender mailbox").fill(`lookout-${org.suffix}@contoso.example`);
       await page.getByLabel("Client secret").fill("fake-mode-ignores-this-value");
       await page.getByRole("button", { name: "Set up Mail connection" }).click();
       await expect(page.getByRole("button", { name: "Send test email" })).toBeVisible();
-      expect(await axeViolations(page)).toEqual([]);
+      expect(await pageAxeViolations(page)).toEqual([]);
     });
 
     await test.step("Defaults", async () => {
@@ -88,7 +75,7 @@ for (const theme of ["light", "dark"] as const) {
       // An error and a change waiting to be saved.
       await page.getByRole("textbox", { name: "Rotation threshold (days)" }).fill("abc");
       await expect(page.getByText("Enter a whole number of days.")).toBeVisible();
-      expect(await axeViolations(page)).toEqual([]);
+      expect(await pageAxeViolations(page)).toEqual([]);
     });
 
     await test.step("Audit log", async () => {
@@ -97,7 +84,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "More filters" }).click();
       await page.getByRole("combobox", { name: "Action" }).selectOption("group:connections");
       await expect(page.getByRole("button", { name: /^Remove filter:/ })).toBeVisible();
-      expect(await axeViolations(page)).toEqual([]);
+      expect(await pageAxeViolations(page)).toEqual([]);
     });
   });
 }

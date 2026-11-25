@@ -342,26 +342,48 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	}
 }
 
-// parallelHarnesses is how many tests that called parallel run at once, however
-// many CPUs there are: each has its own database, and about 4 connections to
-// Postgres, or 10 if it plays other processes. Postgres allows 100 by default,
-// and serves the other packages' tests too.
-const parallelHarnesses = 6
+// parallelHarnesses is how many harnesses the tests that run in parallel have at
+// once, however many CPUs there are: each has its own database, and about 4
+// connections to Postgres, or 10 if it plays other processes. Postgres allows
+// 100 by default, and serves the other packages' tests too: about 60 are open at
+// the busiest.
+const parallelHarnesses = 10
 
-var parallelSlots = make(chan struct{}, parallelHarnesses)
+var (
+	parallelSlots = make(chan struct{}, parallelHarnesses)
+	// parallelSlotsMu lets one test at a time take slots, so that two that
+	// each take several can't each wait for the other's.
+	parallelSlotsMu sync.Mutex
+)
 
 // parallel runs the test alongside others that call it, once the package's
 // other tests have run. Such a test makes its own harness, after this, and
 // touches no state but the harness's: no package variable, environment variable
 // or file. A test whose subtests each call it, for a harness each, calls
 // t.Parallel instead, since it would hold a slot that they wait for.
+// TestEveryTestIsParallel checks that every test starts with one or the other.
 func parallel(t *testing.T) {
 	t.Helper()
 	t.Parallel()
-	parallelSlots <- struct{}{}
-	// Run last: once the harness's connections are closed, and its database is
-	// being dropped, or is gone.
-	t.Cleanup(func() { <-parallelSlots })
+	holdHarnesses(t, 1)
+}
+
+// holdHarnesses waits until the test, which is parallel, may make n harnesses,
+// and keeps those slots until it ends.
+func holdHarnesses(t *testing.T, n int) {
+	t.Helper()
+	parallelSlotsMu.Lock()
+	for range n {
+		parallelSlots <- struct{}{}
+	}
+	parallelSlotsMu.Unlock()
+	// Run last: once the harnesses' connections are closed, and their databases
+	// are being dropped, or are gone.
+	t.Cleanup(func() {
+		for range n {
+			<-parallelSlots
+		}
+	})
 }
 
 // rotateAll does the worker's part of rotation: it runs every rotation job

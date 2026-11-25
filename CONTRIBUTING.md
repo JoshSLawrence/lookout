@@ -28,6 +28,12 @@ mise run test:e2e   # Playwright against the Compose stack, then the email check
 
 - Add or update tests for what you change. Don't skip, delete or loosen a
   failing test to get a pass; a failing test is a finding.
+- Start each Go test of a package that checks it (`internal/paralleltest`), such
+  as `httpapi`, with `parallel(t)` or `t.Parallel()`, so that it runs beside the
+  others. One that can't goes in the package's list of serial tests, with why.
+- Check a query's time with `perftest.CheckBudget`, in a test whose name ends in
+  `Performance`. `mise run test:go` runs those again without the race detector,
+  where their budgets count.
 - Fix what a linter reports rather than suppressing it. If a suppression is
   really the right answer, explain why in the pull request.
 - `openapi.yaml` is the source of truth for the API. After changing it or a

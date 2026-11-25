@@ -2,14 +2,14 @@
 // database, with its own owner and app roles, as a deployment has.
 //
 // Tests read the server from LOOKOUT_TEST_DATABASE_URL. `mise run test:go`
-// sets it and starts the Compose Postgres if needed. Without it, tests that
-// need a database are skipped locally and fail in CI.
+// sets it and starts compose.go-test.yaml's Postgres if needed. Without it,
+// tests that need a database are skipped locally and fail in CI.
 //
 // Migrating a database takes longer than most tests do, so a package with
-// many tests calls Main from its TestMain. Its tests' databases are then
-// copies of one template, and each is made while the test before it runs.
-// A run's databases and roles are named lookout_test_run…, and dropped by its
-// end; what a process that was killed leaves behind, the next run drops.
+// many tests calls Main from its TestMain. Its tests, which may run in
+// parallel, then get copies of one template, each made while the tests before
+// it run. A run's databases and roles are named lookout_test_run…, and dropped
+// by its end; what a process that was killed leaves behind, the next run drops.
 package dbtest
 
 import (
@@ -110,6 +110,7 @@ func testRun(t testing.TB) *run {
 func open(t testing.TB, r *run, b *database) *DB {
 	t.Helper()
 	t.Cleanup(func() {
+		r.giveBack(b)
 		if mainRuns.Load() && !t.Failed() && !panicking() {
 			r.dropLater(b)
 			return
