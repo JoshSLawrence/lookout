@@ -75,10 +75,7 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           tools: trivy
-      # Restores the layers CI's jobs saved and saves none of its own, but
-      # takes today's Alpine fixes, as a release built now would.
+      # Restores no cache, so it scans what a release built now would ship,
+      # with today's Alpine fixes.
       - uses: ./.github/actions/build-images
-        with:
-          save-cache: "false"
-          fresh-packages: "true"
       - run: mise run audit:images --no-build

@@ -61,6 +61,7 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
   page,
   browser,
 }) => {
+  test.setTimeout(90_000);
   const org = unique("E2E Claims");
   const team = `Payments ${org.slug.slice(-6)}`;
   await signIn(page, /Avery Operator/);

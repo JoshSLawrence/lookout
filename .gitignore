@@ -41,3 +41,6 @@ node_modules/
 
 # Third-party notices written for review (mise run notices)
 /third-party-notices/
+
+# Go caches of the CI image build (.github/actions/build-images)
+/.image-go-cache/
