@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 // EchoAnswer is how a token endpoint, or a proxy before it, answers a token
@@ -93,6 +97,12 @@ func EchoAnswers(t testing.TB) []EchoAnswer {
 		{"a malformed length", hijacked("HTTP/1.1 400 Bad Request\r\nContent-Length: FORM\r\n\r\n")},
 		{"a malformed encoding", hijacked("HTTP/1.1 400 Bad Request\r\nTransfer-Encoding: FORM\r\n\r\n")},
 		{"a status line", hijacked("HTTP/1.1 502 FORM\r\nContent-Length: 0\r\n\r\n")},
+		{"a 400 and bytes past it", hijacked("HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\nFORM")},
+		{"a 200 and bytes past it", hijacked("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Type: application/json\r\n\r\n{}FORM")},
+		{"a 204 and bytes past it", hijacked("HTTP/1.1 204 No Content\r\n\r\nFORM")},
+		{"a 302 and bytes past it", hijacked("HTTP/1.1 302 Found\r\nLocation: /x\r\nContent-Length: 0\r\n\r\nFORM")},
+		{"a 304 and bytes past it", hijacked("HTTP/1.1 304 Not Modified\r\n\r\nFORM")},
+		{"a chunked 502 and bytes past it", hijacked("HTTP/1.1 502 Bad Gateway\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\nFORM")},
 		{"a cut-off answer", hijacked("HTTP/1.1 400 Bad Request\r\nContent-Length: 9999\r\n\r\nFORM")},
 	}
 }
@@ -109,6 +119,39 @@ func hijacked(format string) func(http.ResponseWriter, string) {
 		_ = buf.Flush()
 	}
 }
+
+// Canary starts each client secret that mustn't leak, in tests.
+const Canary = "canary"
+
+// RunCapturingStdLog runs a package's tests, for TestMain, and fails them if
+// anything wrote a Canary to the standard logger. Package net/http does, of what
+// comes past the end of an answer, whatever logger Lookout uses.
+func RunCapturingStdLog(m interface{ Run() int }) int {
+	var mu sync.Mutex
+	var leaks []string
+	log.SetOutput(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		if strings.Contains(string(p), Canary) {
+			leaks = append(leaks, string(p))
+		}
+		return os.Stderr.Write(p)
+	}))
+	code := m.Run()
+	// It's written as an idle connection is read, after its answer is.
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(leaks) > 0 {
+		fmt.Printf("FAIL: %d lines of the standard log hold a canary, such as: %.300s\n", len(leaks), leaks[0])
+		return 1
+	}
+	return code
+}
+
+type writerFunc func(p []byte) (int, error)
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
 // Leaked is the form, of those a client secret may be in, that text holds it
 // in, or "".

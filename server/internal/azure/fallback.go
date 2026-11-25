@@ -107,8 +107,33 @@ func (r TokenRequest) ask(ctx context.Context, secret logging.Secret) (*oauth2.T
 		Scopes:       []string{r.Scope},
 		AuthStyle:    oauth2.AuthStyleInParams,
 	}
-	tok, err := cc.Token(context.WithValue(ctx, oauth2.HTTPClient, RefuseRedirects(r.Client)))
+	tok, err := cc.Token(context.WithValue(ctx, oauth2.HTTPClient, SecretClient(r.Client)))
 	return tok, tokenError(err)
+}
+
+// SecretClient is a copy of c, or of the default client, for requests that send
+// or receive a secret: it follows no redirect, and closes each request's
+// connection once it's answered. Otherwise net/http writes what came past the end
+// of the answer to the standard logger as it reads the idle connection, and
+// that may be what was sent. Such requests are rare, so connecting anew for each
+// costs little.
+func SecretClient(c *http.Client) *http.Client {
+	out := RefuseRedirects(c)
+	out.Transport = closing{out.Transport}
+	return out
+}
+
+// closing is a transport whose requests each close their connection.
+type closing struct{ base http.RoundTripper }
+
+func (t closing) RoundTrip(req *http.Request) (*http.Response, error) {
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	req = req.Clone(req.Context())
+	req.Close = true
+	return base.RoundTrip(req)
 }
 
 // RefuseRedirects is a copy of c, or of the default client, that follows no
