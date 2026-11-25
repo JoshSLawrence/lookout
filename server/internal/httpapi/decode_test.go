@@ -22,6 +22,7 @@ import (
 // Every request schema in openapi.yaml sets additionalProperties: false, so
 // the API rejects a field it doesn't know instead of silently ignoring it.
 func TestRequestBodiesRejectUnknownFields(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -68,6 +69,7 @@ func TestRequestBodiesRejectUnknownFields(t *testing.T) {
 // client secret pasted as a JSON key by mistake would otherwise show up in
 // both.
 func TestUnknownFieldNamesAreNotEchoed(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -100,6 +102,7 @@ func TestUnknownFieldNamesAreNotEchoed(t *testing.T) {
 // A body with anything but white space after its JSON value is rejected,
 // rather than the extra data being silently ignored.
 func TestRequestBodiesRejectTrailingData(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -136,6 +139,7 @@ func TestRequestBodiesRejectTrailingData(t *testing.T) {
 // fails with the read error, not as trailing data, so the caller can tell
 // which it was.
 func TestDecodingPassesOnReadErrorsAfterTheValue(t *testing.T) {
+	t.Parallel()
 	tooLarge := &http.MaxBytesError{Limit: 16}
 	body := io.MultiReader(strings.NewReader(`{"to":"avery@contoso.example"}`), iotest.ErrReader(tooLarge))
 	var v api.SendTestEmailRequest
@@ -147,6 +151,7 @@ func TestDecodingPassesOnReadErrorsAfterTheValue(t *testing.T) {
 
 // An unknown field nested inside a known one is rejected too.
 func TestRequestBodiesRejectNestedUnknownFields(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")

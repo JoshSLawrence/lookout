@@ -147,6 +147,7 @@ func (h *harness) extraDigests() (data []notify.DigestData, to [][]string) {
 // in the same order, and a 21st; and a notice to the address from a Team
 // in the last day means none from the Organization digest.
 func TestOrganizationDigestExtraAddresses(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 
@@ -292,6 +293,7 @@ func TestOrganizationDigestExtraAddresses(t *testing.T) {
 // how many there are, or changes them or their schedule: not a Team owner,
 // not a member who gets the Organization digest themselves.
 func TestOrganizationDigestExtraAddressesAreForAdmins(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	wantStatus(t, h.addOrgExtraAddress(o.avery, "it-leadership@contoso.example", api.OrganizationDigestExtraVersionAdmin), http.StatusCreated)
@@ -379,6 +381,7 @@ func (sc *extraScene) runAt(d time.Duration) int {
 // first after no address got the digest at all covers from the next
 // address added, as does the first after the schedule is turned on again.
 func TestOrganizationDigestExtraSchedule(t *testing.T) {
+	parallel(t)
 	sc := newExtraScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	day := 24 * time.Hour
@@ -618,6 +621,7 @@ func TestExtraDigestVersionChangeBetweenVersions(t *testing.T) {
 // keeps each version's last one, which its next period starts from, even
 // when the other version has a later one.
 func TestOldExtraDigestRunsKeepEachVersionsLast(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	old := nowMicro().Add(-2 * digest.RunRetention)
@@ -650,6 +654,7 @@ func TestOldExtraDigestRunsKeepEachVersionsLast(t *testing.T) {
 // Both say their links need a sign-in, have no settings link, and their
 // footer says who can remove the address.
 func TestOrganizationDigestExtraVersions(t *testing.T) {
+	parallel(t)
 	sc := newExtraScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	wantStatus(t, h.addOrgExtraAddress(o.avery, "it-leadership@contoso.example", api.OrganizationDigestExtraVersionMember), http.StatusCreated)
@@ -767,6 +772,7 @@ func linksOf(s notify.DigestSection) []string {
 // Allowed domains gets nothing, though it was in them when it was added: the scheduled digest leaves it out, and the Deliverer
 // drops it from an event that names it.
 func TestOrganizationDigestExtraAddressDomainAtSend(t *testing.T) {
+	parallel(t)
 	sc := newExtraScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	wantStatus(t, h.addOrgExtraAddress(o.avery, "it-leadership@contoso.example", api.OrganizationDigestExtraVersionMember), http.StatusCreated)
@@ -823,6 +829,7 @@ func TestOrganizationDigestExtraAddressDomainAtSend(t *testing.T) {
 // deliveries and the audit entry agree, and no period is recorded. With
 // their schedule off, extra addresses get nothing.
 func TestSendOrganizationDigestNowToExtraAddresses(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	wantStatus(t, h.call(o.dana, http.MethodPut, organizationDigestPath, api.SetOrganizationDigestRequest{
@@ -899,6 +906,7 @@ func TestSendOrganizationDigestNowToExtraAddresses(t *testing.T) {
 // digest. The event records the role; a member sending the Organization
 // digest to themselves holds neither, and it records none.
 func TestDigestSentNowNamesTheSendersRole(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	const address = "it-stakeholders@contoso.example"
@@ -950,6 +958,7 @@ func TestDigestSentNowNamesTheSendersRole(t *testing.T) {
 // TestExtraAddressRateLimitIsShared: an Account's additions to Teams and to
 // the Organization digest count together towards 20 an hour.
 func TestExtraAddressRateLimitIsShared(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	for i := range extraaddress.AdditionsPerWindow {

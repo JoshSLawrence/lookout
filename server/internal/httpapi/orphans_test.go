@@ -120,6 +120,7 @@ func (h *harness) orphanAudits(action string, keyID uuid.UUID) int {
 // starts as Delete, any member reads it, only Organization admins change
 // it, and each change is audited once.
 func TestOrphanHandlingSetting(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	get := func(b *browser) api.OrphanHandlingHandling {
@@ -152,6 +153,7 @@ func TestOrphanHandlingSetting(t *testing.T) {
 // names them, with no attempt of this deployment, such as another
 // deployment's, is never deleted.
 func TestSweepDeletesOrphans(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	lookalike := h.plantLookalike(o.contoso, o.hr.ObjectId, "Lookout: contoso-hr-portal-client-secret "+time.Now().UTC().Format(time.DateOnly), 3*time.Hour)
@@ -248,6 +250,7 @@ func TestSweepDeletesOrphans(t *testing.T) {
 // swept, nor is one named as Lookout names them that no attempt of this
 // deployment made.
 func TestSweepNeverTouchesTrackedClientSecrets(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
@@ -296,6 +299,7 @@ func keysOf(secrets []api.ManagedClientSecret) []uuid.UUID {
 // are still in their Key Vault secrets, were tracked, so their attempts
 // resolved, and the sweep never deletes them.
 func TestSweepAfterRelease(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
@@ -341,6 +345,7 @@ func TestSweepAfterRelease(t *testing.T) {
 // are emailed once however often it's found, and the next digest lists it.
 // Switching to Delete deletes it on the next cleanup run.
 func TestSweepReportsOrphans(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	h.exec(`UPDATE rotation_bindings SET extra_recipients = '{oncall@contoso.example}' WHERE app_registration_id = $1`, o.hr.Id)
@@ -434,6 +439,7 @@ func TestSweepReportsOrphans(t *testing.T) {
 // recorded, so it shows as orphaned, but nobody is emailed until the
 // Organization chooses Report only, and then only once.
 func TestSweepLeavesOrphansEntraWontDelete(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
@@ -465,6 +471,7 @@ func TestSweepLeavesOrphansEntraWontDelete(t *testing.T) {
 // that's deleted outside Lookout between the sweep's read and its delete:
 // it's neither recorded nor emailed about.
 func TestSweepSkipsOrphansGoneMeanwhile(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
@@ -489,6 +496,7 @@ func TestSweepSkipsOrphansGoneMeanwhile(t *testing.T) {
 // rather than tracked or removed; under Delete it's removed, audited and
 // listed for digests, as before.
 func TestRotationOrphansHonourHandling(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
@@ -560,6 +568,7 @@ func TestRotationOrphansHonourHandling(t *testing.T) {
 // stays on the connection's app registration and Organization admins are
 // told, once.
 func TestSelfRotationOrphansHonourHandling(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	contoso := o.contoso
@@ -592,6 +601,7 @@ func TestSelfRotationOrphansHonourHandling(t *testing.T) {
 // answer was lost while it couldn't read the app registration, is reported
 // to Organization admins once under Report only, and deleted under Delete.
 func TestSweepConnectionApps(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	contoso := o.contoso
@@ -677,6 +687,7 @@ func TestSweepConnectionApps(t *testing.T) {
 // together, so an unresolved one never outlives the resolved one that
 // tells its client secret apart; one whose orphan is still recorded stays.
 func TestPurgeAttempts(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	old := time.Now().Add(-orphans.AttemptRetention - time.Hour)
@@ -707,6 +718,7 @@ func TestPurgeAttempts(t *testing.T) {
 // one of this deployment's attempts that created nothing: none has the
 // attempt's own display name, so none is touched.
 func TestSweepLeavesForeignLookalikes(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
@@ -735,6 +747,7 @@ func TestSweepLeavesForeignLookalikes(t *testing.T) {
 // at the same moment: only the real one, with its attempt's own display
 // name, is deleted.
 func TestSweepPicksTheRealOrphan(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
@@ -753,6 +766,7 @@ func TestSweepPicksTheRealOrphan(t *testing.T) {
 // attempt's display name: Lookout can't tell which it created, so it
 // deletes and reports neither, audits it once, and leaves the attempt open.
 func TestSweepActsOnNoAmbiguousMatch(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
@@ -786,6 +800,7 @@ func TestSweepActsOnNoAmbiguousMatch(t *testing.T) {
 // the app registration: it records no attempt, so nothing can ever match
 // one.
 func TestRotationStoppedShortOfGraphLeavesNoAttempt(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
@@ -806,6 +821,7 @@ func TestRotationStoppedShortOfGraphLeavesNoAttempt(t *testing.T) {
 // tracking it: the rotation tracks nothing and never writes the value to
 // Key Vault.
 func TestRotationYieldsToASweepsClaim(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
@@ -834,6 +850,7 @@ func TestRotationYieldsToASweepsClaim(t *testing.T) {
 // self-rotation storing it: the self-rotation stores nothing and never
 // switches to it.
 func TestSelfRotationYieldsToASweepsClaim(t *testing.T) {
+	parallel(t)
 	o := newSelfRotationOrg(t)
 	h := o.h
 	id := h.entraSelfRotationID(o.contoso)

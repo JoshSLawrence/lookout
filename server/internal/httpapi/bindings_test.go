@@ -117,6 +117,7 @@ func vaultURI(t *testing.T, raw string) azure.VaultURI {
 // client secret goes into Entra and Key Vault, becomes current, and the
 // selected one is superseded.
 func TestCreateBindingRotatesAtOnce(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
@@ -221,6 +222,7 @@ func TestCreateBindingRotatesAtOnce(t *testing.T) {
 // holds the selected client secret's value, so it becomes current and
 // nothing is written anywhere.
 func TestCreateBindingAdoptsCurrentValue(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	selected := secretID(t, o.hr, "hr-portal")
@@ -245,6 +247,7 @@ func TestCreateBindingAdoptsCurrentValue(t *testing.T) {
 // TestBindingRefusals covers each reason creating a binding is refused,
 // each with an actionable message.
 func TestBindingRefusals(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 
@@ -340,6 +343,7 @@ func TestBindingRefusals(t *testing.T) {
 // can't be overridden through the binding endpoint, and that the Entra
 // tenant's passwordLifetime policy applies.
 func TestBindingHonoursLockedDefaults(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	d := builtinDefaults()
@@ -391,6 +395,7 @@ func TestBindingHonoursLockedDefaults(t *testing.T) {
 // write that the Key Vault secret is deleted
 // (TestRotationIntoADeletedKeyVaultSecret).
 func TestBindingPrecheckFailures(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	vault := vaultURI(t, testVault)
@@ -429,6 +434,7 @@ func TestBindingPrecheckFailures(t *testing.T) {
 // retried; after MaxFailures in a row the binding becomes failing, and
 // Rotation failed goes to its recipients and every Organization admin.
 func TestRotationRollsBackOnKeyVaultFailure(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
@@ -538,6 +544,7 @@ func TestRotationIntoADeletedKeyVaultSecret(t *testing.T) {
 // TestRotationFailingNearExpiry covers the first failed rotation making a
 // binding failing when its current client secret expires within 3 days.
 func TestRotationFailingNearExpiry(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	h.graph.AddClientSecret(o.contoso, o.hr.ObjectId, azure.FakeCredential{DisplayName: "short", Lifetime: 2 * 24 * time.Hour})
@@ -574,6 +581,7 @@ func TestRotationFailingNearExpiry(t *testing.T) {
 // rotate the same binding twice: the second waits for, or sees, the first's
 // lease, and then finds nothing due.
 func TestRotationIsIdempotent(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{})
@@ -621,6 +629,7 @@ func TestRotationIsIdempotent(t *testing.T) {
 // after Entra created its client secret: the next successful rotation
 // tracks that client secret as superseded, so it's never left unmanaged.
 func TestRotationRecoversInterruptedRotation(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -652,6 +661,7 @@ func TestRotationRecoversInterruptedRotation(t *testing.T) {
 // included, and every HTTP response and email, and checks that no
 // generated client secret value appears in any of them.
 func TestClientSecretValuesNeverLeak(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	var bodies []string
@@ -768,6 +778,7 @@ func TestClientSecretValuesNeverLeak(t *testing.T) {
 
 // TestForcedRotation covers who may force a rotation.
 func TestForcedRotation(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
@@ -803,6 +814,7 @@ func TestForcedRotation(t *testing.T) {
 // TestRotatedSaysWhenTheSupersededExpires: the Rotated event says when the
 // client secret it replaced expires, and whether it already had.
 func TestRotatedSaysWhenTheSupersededExpires(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -835,6 +847,7 @@ func TestRotatedSaysWhenTheSupersededExpires(t *testing.T) {
 // TestUpdateBinding covers editing a binding, and moving it to another
 // vault, which pre-checks the vault and rotates into it.
 func TestUpdateBinding(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
@@ -876,6 +889,7 @@ func TestUpdateBinding(t *testing.T) {
 
 // TestBindingNotes covers Notes on bindings: Team members can edit them.
 func TestBindingNotes(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -909,6 +923,7 @@ func TestBindingNotes(t *testing.T) {
 // TestAppRegistrationDefault covers the template that pre-fills new
 // bindings.
 func TestAppRegistrationDefault(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	o.addDana()
 	h := o.h
@@ -957,6 +972,7 @@ func TestAppRegistrationDefault(t *testing.T) {
 // app registration default left setting nothing goes, everything else
 // stays, and unlocking it again restores nothing.
 func TestLockingClearsOverrides(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
@@ -1042,6 +1058,7 @@ func TestLockingClearsOverrides(t *testing.T) {
 // migration 00029 again: it clears them, and deletes an app registration
 // default left setting nothing, but keeps the rest.
 func TestMigrationClearsLockedOverrides(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	wantStatus(t, o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
@@ -1098,6 +1115,7 @@ func TestMigrationClearsLockedOverrides(t *testing.T) {
 // TestListRotationOverrides covers the list the Defaults page shows of
 // what a Lock would clear: Organization admins only.
 func TestListRotationOverrides(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	wantStatus(t, o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
@@ -1135,6 +1153,7 @@ func TestListRotationOverrides(t *testing.T) {
 // other values save, restating the Locked value is accepted but not kept,
 // and only a different value is refused.
 func TestSavingWhileLocked(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	path := appPath(o.hr.Id) + "/rotation-default"
@@ -1199,6 +1218,7 @@ func TestSavingWhileLocked(t *testing.T) {
 // bindings, the client secrets they tracked, their Notes and its default
 // go, and nothing changes in Entra or Key Vault.
 func TestReleaseDeletesBindings(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{Note: new("note")})
@@ -1255,6 +1275,7 @@ func TestReleaseDeletesBindings(t *testing.T) {
 // one, and an app registration has unmanaged client secrets while any
 // active one isn't.
 func TestMasterListManagedClientSecrets(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	ml := o.masterListOrg
@@ -1317,6 +1338,7 @@ func TestMasterListManagedClientSecrets(t *testing.T) {
 // and left out of an app registration's next expiry and the expiring and
 // expired filters, so a healthy managed app registration doesn't look due.
 func TestMasterListIgnoresSupersededExpiry(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	ml := o.masterListOrg
@@ -1380,6 +1402,7 @@ func TestMasterListIgnoresSupersededExpiry(t *testing.T) {
 // Team owner of another Team, and a Team member who isn't a Team owner,
 // inside package bindings.
 func TestBindingRoutesNeedTheClaimingTeam(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -1436,6 +1459,7 @@ func TestBindingRoutesNeedTheClaimingTeam(t *testing.T) {
 // already this app registration's is fine, on creating and on moving a
 // binding.
 func TestBindingRefusesExistingKeyVaultSecrets(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	vault := vaultURI(t, testVault)
@@ -1491,6 +1515,7 @@ func TestBindingRefusesExistingKeyVaultSecrets(t *testing.T) {
 // response, Lookout's logs or the audit log; one that is an app ID is
 // named in both the response and the logs.
 func TestBindingRefusalKeepsTagTextOut(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	vault := vaultURI(t, testVault)
@@ -1562,6 +1587,7 @@ func TestBindingRefusalKeepsTagTextOut(t *testing.T) {
 // a rotation has written to its vault: the pre-check can't prove Lookout
 // may write.
 func TestBindingWarnsUntilWritten(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -1594,6 +1620,7 @@ func TestBindingWarnsUntilWritten(t *testing.T) {
 // name and expiry it asked for, and removes it, since its value went
 // nowhere.
 func TestRotationFindsClientSecretsGraphCreatedSilently(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -1643,6 +1670,7 @@ func TestRotationFindsClientSecretsGraphCreatedSilently(t *testing.T) {
 // rotation finds it by the name and expiry recorded with the lease, and
 // tracks it as superseded, since its value may already be in the vault.
 func TestRotationRecoversAfterACrash(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -1681,6 +1709,7 @@ func TestRotationRecoversAfterACrash(t *testing.T) {
 // while a rotation of one of the app registration's bindings holds its
 // lease: refused, saying to try again, until the lease has expired.
 func TestReleaseWaitsForARotation(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
@@ -1710,6 +1739,7 @@ func TestReleaseWaitsForARotation(t *testing.T) {
 // is failing: it isn't retried, so a failing binding is tried once per
 // job, and the scheduler queues the next.
 func TestFailingBindingsTryOncePerJob(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})

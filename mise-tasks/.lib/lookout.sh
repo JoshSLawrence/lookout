@@ -113,7 +113,7 @@ require_own_compose_project() {
       continue
     fi
     [[ "$(cd "$dir" && pwd -P)" == "$root" ]] && continue
-    die "The Compose project '$project' belongs to another checkout, $dir, not this one ($root). Unset COMPOSE_PROJECT_NAME, so each checkout uses its own directory's name, or set a name no other checkout uses. If that checkout no longer needs its stack, stop it there with 'docker compose down'."
+    die "The Compose project '$project' belongs to another checkout, $dir, not this one ($root). Unset COMPOSE_PROJECT_NAME, so each checkout uses its own directory's name, or set a name no other checkout uses. If that checkout no longer needs its stack, stop it there with 'docker compose down --remove-orphans', which stops the Go tests' Postgres too."
   done < <(printf '%s\n' "$containers" | sort -u)
 }
 
