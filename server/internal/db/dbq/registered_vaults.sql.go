@@ -309,7 +309,8 @@ const getRegisteredVaultHealth = `-- name: GetRegisteredVaultHealth :one
 SELECT v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
     v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since,
-    k.last_checked_at AS connection_checked_at
+    k.last_checked_at AS connection_checked_at,
+    coalesce(k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS client_secret_set_at
 FROM registered_vaults v
 LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
 LEFT JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
@@ -334,11 +335,14 @@ type GetRegisteredVaultHealthRow struct {
 	FirstFailureAt       *time.Time
 	FailingSince         *time.Time
 	ConnectionCheckedAt  *time.Time
+	ClientSecretSetAt    time.Time
 }
 
 // A Registered vault's last test, with its connection, and the client ID that
-// has now: what the test was of, unless they differ; and when its Key Vault
-// connection, if that's what it is, was last checked.
+// has now: what the test was of, unless they differ; when its Key Vault
+// connection, if that's what it is, was last checked; and when an Organization
+// admin last saved its connection's client secret, which a self-rotation doesn't
+// change.
 func (q *Queries) GetRegisteredVaultHealth(ctx context.Context, arg GetRegisteredVaultHealthParams) (GetRegisteredVaultHealthRow, error) {
 	row := q.db.QueryRow(ctx, getRegisteredVaultHealth, arg.OrganizationID, arg.ID)
 	var i GetRegisteredVaultHealthRow
@@ -355,6 +359,7 @@ func (q *Queries) GetRegisteredVaultHealth(ctx context.Context, arg GetRegistere
 		&i.FirstFailureAt,
 		&i.FailingSince,
 		&i.ConnectionCheckedAt,
+		&i.ClientSecretSetAt,
 	)
 	return i, err
 }
@@ -363,7 +368,8 @@ const getRegisteredVaultHealthForUpdate = `-- name: GetRegisteredVaultHealthForU
 SELECT v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
     v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since,
-    k.last_checked_at AS connection_checked_at
+    k.last_checked_at AS connection_checked_at,
+    coalesce(k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS client_secret_set_at
 FROM registered_vaults v
 LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
 LEFT JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
@@ -389,6 +395,7 @@ type GetRegisteredVaultHealthForUpdateRow struct {
 	FirstFailureAt       *time.Time
 	FailingSince         *time.Time
 	ConnectionCheckedAt  *time.Time
+	ClientSecretSetAt    time.Time
 }
 
 // GetRegisteredVaultHealth, locking the vault so that a test is recorded after
@@ -409,6 +416,7 @@ func (q *Queries) GetRegisteredVaultHealthForUpdate(ctx context.Context, arg Get
 		&i.FirstFailureAt,
 		&i.FailingSince,
 		&i.ConnectionCheckedAt,
+		&i.ClientSecretSetAt,
 	)
 	return i, err
 }
@@ -829,9 +837,13 @@ WHERE ($1::uuid IS NULL OR v.id = $1::uuid)
         ELSE $5::double precision END)
     OR (v.last_test_problem IS NOT NULL AND v.failing_since IS NULL
         AND v.first_failure_at <= $2::timestamptz - make_interval(secs => $4::double precision)
-        AND v.last_tested_at < v.first_failure_at + make_interval(secs => $4::double precision)))
+        AND v.last_tested_at < v.first_failure_at + make_interval(secs => $4::double precision))
+    OR (v.last_test_problem IN ('connection', 'client_secret_unreadable')
+        AND (v.last_tested_at < coalesce(k.client_secret_set_at, t.client_secret_set_at)
+          OR (v.last_tested_at < coalesce(k.client_secret_set_at, t.client_secret_set_at) + make_interval(secs => $6::double precision)
+            AND coalesce(k.client_secret_set_at, t.client_secret_set_at) <= $2::timestamptz - make_interval(secs => $6::double precision)))))
 ORDER BY v.last_tested_at NULLS FIRST, v.id
-LIMIT $6
+LIMIT $7
 `
 
 type ListRegisteredVaultsDueCheckParams struct {
@@ -840,6 +852,7 @@ type ListRegisteredVaultsDueCheckParams struct {
 	CheckEverySecs     float64
 	RetrySecs          float64
 	RecheckFailingSecs float64
+	JustSavedSecs      float64
 	MaxRows            int32
 }
 
@@ -847,7 +860,10 @@ type ListRegisteredVaultsDueCheckParams struct {
 // or only the one with this id: those never tested with the client ID their
 // connection has now, those whose last test is older than its outcome allows,
 // and those not tested since the first failure was old enough for another to
-// count, however often they were before. Longest ago first.
+// count, however often they were before. And those that last got no token, and
+// weren't tested since an Organization admin saved their connection's client
+// secret, or only while Entra might have refused it for being new, which is over
+// (vaulthealth.JustSavedFor). Longest ago first.
 func (q *Queries) ListRegisteredVaultsDueCheck(ctx context.Context, arg ListRegisteredVaultsDueCheckParams) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, listRegisteredVaultsDueCheck,
 		arg.ID,
@@ -855,6 +871,7 @@ func (q *Queries) ListRegisteredVaultsDueCheck(ctx context.Context, arg ListRegi
 		arg.CheckEverySecs,
 		arg.RetrySecs,
 		arg.RecheckFailingSecs,
+		arg.JustSavedSecs,
 		arg.MaxRows,
 	)
 	if err != nil {

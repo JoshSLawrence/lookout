@@ -15,6 +15,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
@@ -46,7 +47,18 @@ func newHealthScene(t *testing.T) *healthScene {
 	o := newBindingsOrg(t)
 	sc := &healthScene{bindingsOrg: o, vault: o.paymentsVault(selectedTeams(o.payments.Id)), writer: o.writer(o.contoso)}
 	sc.first, sc.second = sc.register("First", firstVault), sc.register("Second", secondVault)
+	// The connections' client secrets weren't just saved
+	// (vaulthealth.JustSavedFor), which vaulthealth_saved_test.go covers.
+	sc.ageSaves(24 * time.Hour)
 	return sc
+}
+
+// ageSaves makes the connections' client secrets saved this much longer ago.
+func (sc *healthScene) ageSaves(by time.Duration) {
+	sc.h.t.Helper()
+	sc.h.exec(`UPDATE key_vault_connections SET client_secret_set_at = client_secret_set_at - $1::interval`, by)
+	sc.h.exec(`UPDATE entra_tenants SET client_secret_set_at = client_secret_set_at - $1::interval`, by)
+	sc.h.exec(`UPDATE connection_self_rotations SET client_secret_saved_at = client_secret_saved_at - $1::interval`, by)
 }
 
 func (sc *healthScene) register(name, uri string) api.RegisteredVault {
@@ -669,6 +681,50 @@ func TestCheckWhileItChanges(t *testing.T) {
 	sc.checkWriter()
 }
 
+// TestCheckWhileItsConnectionIsChecked covers a vault's check that gets no token
+// while its Key Vault connection is found to get one, with no client secret saved:
+// by a self-rotation's switch, or a check of its own. What the vault's check was
+// refused for may be gone, so it's made again.
+func TestCheckWhileItsConnectionIsChecked(t *testing.T) {
+	parallel(t)
+	sc := newHealthScene(t)
+	h, id := sc.h, sc.first.Id
+	// during checks the vault, and runs do before Entra refuses the client secret
+	// that the check has read.
+	during := func(what string, want api.VaultHealth, do func()) {
+		t.Helper()
+		h.hooks.beforeCheck = func(context.Context) {
+			h.hooks.beforeCheck = nil
+			do()
+		}
+		saved := sc.keyVaultConnection(sc.writer.Id).ClientSecretSetAt
+		checks := h.keyVault.Checks()
+		sc.check(id)
+		sc.wantHealth(what, id, want)
+		if got := h.keyVault.Checks() - checks; got != 2 {
+			t.Errorf("%s: %d checks of it, want 2", what, got)
+		}
+		if got := sc.keyVaultConnection(sc.writer.Id).ClientSecretSetAt; !got.Equal(saved) {
+			t.Errorf("%s: a client secret was saved", what)
+		}
+	}
+	during("a check of its connection", api.VaultHealthFailing, func() {
+		sc.checkWriter()
+		h.keyVault.RefuseSecret(vaultWriterSecret, true)
+	})
+	during("a self-rotation's switch", api.VaultHealthHealthy, func() {
+		row, err := dbqOf(h).GetKeyVaultConnection(t.Context(), dbq.GetKeyVaultConnectionParams{OrganizationID: sc.orgID, ID: sc.writer.Id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := dbqOf(h).SwitchKeyVaultConnectionSecret(t.Context(), dbq.SwitchKeyVaultConnectionSecretParams{
+			KeyVersion: row.ClientSecretKeyVersion, Ciphertext: h.sealKeyVaultSecret(sc.writer.Id, "rotated"), OrganizationID: sc.orgID, ID: sc.writer.Id, SavedAt: row.ClientSecretSetAt,
+		}); err != nil || n != 1 {
+			t.Fatalf("switched %d, %v", n, err)
+		}
+	})
+}
+
 // TestCheckThatIsStopped covers a worker that stops while it checks: nothing is
 // recorded, and what it was checking is still due.
 func TestCheckThatIsStopped(t *testing.T) {
@@ -998,7 +1054,9 @@ func TestConnectionLiftsItsVaults(t *testing.T) {
 	sc.wantQueued("a new name")
 
 	// A vault that refuses the token of a connection that gets one doesn't have
-	// the two check each other for ever.
+	// the two check each other for ever. The fake says it as if Entra refused the
+	// client secret, so that mustn't have been just saved.
+	sc.ageSaves(vaulthealth.JustSavedFor)
 	h.keyVault.FailVault(vaultURI(t, firstVault).Name, azure.KeyVaultConnection)
 	sc.check(sc.first.Id)
 	sc.check(sc.first.Id)

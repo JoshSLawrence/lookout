@@ -416,7 +416,7 @@ reach them and the Teams whose bindings they are. **Register** registers one;
 | The connection an Organization admin chose for unregistered vaults couldn't get a token for Key Vault, or Key Vault rejected it | The same as for an Entra connection, for that one | Test that connection: an Entra connection on the Entra tenants page, a Key Vault connection on the Key Vaults page's Connections tab |
 | {Organization} only allows Rotation bindings to be created on, or moved to, Registered vaults shared with the Team | The vault URI isn't a Registered vault's that's shared with the Team. Lookout doesn't say whether it's registered, and calls no vault | Register the vault and share it, or choose one that's shared |
 | The Registered vault is not in the Entra tenant of the connection Lookout reaches it with | 401 from a vault in another Entra tenant               | Give the Registered vault a connection from its own Entra tenant                        |
-| The Entra connection couldn't get a token for Key Vault, or Key Vault rejected it | The connection's client secret is wrong or expired, or another 401 from the vault | Test the Entra connection on the Entra tenants page                         |
+| The Entra connection couldn't get a token for Key Vault, or Key Vault rejected it | The connection's client secret is wrong or expired, or was created minutes ago and Entra doesn't accept it everywhere yet, or another 401 from the vault | Test the Entra connection on the Entra tenants page. If its client secret is new, wait about 10 minutes first |
 | The connection Lookout reaches the Registered vault with couldn't get a token for Key Vault, or Key Vault rejected it | The same, for the vault's connection | Test the vault on its page under Key Vaults, and its connection: an Entra connection on the Entra tenants page, a Key Vault connection on the Connections tab, where a client secret that has expired is replaced |
 | {Team} can't bind to this vault. Ask an Organization admin.                | It's a Registered vault that isn't shared with the Team, or has been removed. Lookout doesn't say which, and calls no vault | Share the vault with the Team under Key Vaults, or choose another |
 | How Lookout reaches this vault changed while Lookout was checking it       | An Organization admin registered the vault, removed it, or changed the connection for unregistered vaults, during the check | Check the vault, and save again |
@@ -482,15 +482,26 @@ those show when a rotation fails. An Entra connection is checked by each sync.
 | It's shown as | Which means | Lookout checks again |
 | --- | --- | --- |
 | **Healthy** | The last check, or test, passed | After 6 hours |
-| **Check failed, retrying** | It failed for a reason that may pass: no answer, an unexpected one, or a client secret Lookout has just rotated to, which a connection is only ever shown as this for | After 10 minutes |
-| **Failing** | It failed for a reason that may pass, 10 minutes or more after it first did, however often it was tested in between; or for one that needs someone: no role, the firewall, another Entra tenant, or a client secret that's invalid, expired or unreadable | After an hour, so it's Healthy within the hour of being fixed, or at once if you press Test |
+| **Check failed, retrying** | It failed for a reason that may pass: no answer, an unexpected one, a client secret saved less than 12 minutes ago that Entra refused, or one Lookout has just rotated to, which a connection is only ever shown as this for | After 10 minutes, or as soon as those 12 minutes are over |
+| **Failing** | It failed for a reason that may pass, 10 minutes or more after it first did, however often it was tested in between; or for one that needs someone: no role, the firewall, another Entra tenant, or a client secret that's invalid, expired or unreadable | After an hour, so it's Healthy within the hour of being fixed, or at once if you press Test. A vault that got no token is checked within a minute of a client secret being saved for its connection |
 | **Not checked yet** | It hasn't been tested as it is now, such as once its connection's client ID has changed | Within minutes |
 | **Unknown** | It last passed more than 12 hours ago, so the worker may not be running | |
+
+Entra can refuse a client secret that was just created, now and again, for about
+9 minutes. Lookout saves one only if Entra takes it then, so if Lookout says that
+Entra rejected one you just created, wait a few minutes and save it again. Once
+it's saved, **Test connection** and **Test vault** still say at once when Entra
+refuses it. But until 12 minutes after, that makes neither the connection nor
+its vaults Failing, and vaults that were Failing for the one before are only
+being tried again. One that's still refused then is wrong: it was mistyped, or
+removed in Entra. An expired client secret, or anything else that needs someone,
+is Failing at once, as ever.
 
 A rotation that finds a vault working, or not, when its last check found
 otherwise has it checked at once, and so does a connection that works again,
 such as once its client secret is rotated, for the vaults that were failing
-without it. Checks aren't in the audit log.
+without it. Saving a client secret has the vaults that got no token with the one
+before checked within a minute. Checks aren't in the audit log.
 
 What's failing is on the Overview, for Organization admins, and in the Admin
 version of the Organization digest, until it isn't. One cause is listed once: a

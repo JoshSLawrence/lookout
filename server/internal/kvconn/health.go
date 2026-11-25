@@ -144,7 +144,7 @@ func (s *Service) Due(ctx context.Context) ([]uuid.UUID, error) { return s.due(c
 func (s *Service) due(ctx context.Context, id *uuid.UUID) ([]uuid.UUID, error) {
 	ids, err := s.q.ListKeyVaultConnectionsDueCheck(ctx, dbq.ListKeyVaultConnectionsDueCheckParams{
 		ID: id, Now: s.Now(), CheckEverySecs: vaulthealth.CheckEvery.Seconds(), RetrySecs: vaulthealth.RetryAfterFailure.Seconds(),
-		RecheckFailingSecs: vaulthealth.RecheckFailingEvery.Seconds(), MaxRows: vaulthealth.MaxPerRun,
+		RecheckFailingSecs: vaulthealth.RecheckFailingEvery.Seconds(), JustSavedSecs: vaulthealth.JustSavedFor.Seconds(), MaxRows: vaulthealth.MaxPerRun,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list Key Vault connections due a check: %w", err)
@@ -208,7 +208,7 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, q *dbq.Queries, read db
 		return time.Time{}, fmt.Errorf("read the clock: %w", err)
 	}
 	prev := vaulthealth.State{TestedAt: cur.LastCheckedAt, Problem: cur.LastCheckProblem, FirstFailure: cur.FirstFailureAt, Since: cur.FailingSince}
-	next := vaulthealth.Next(prev, o, at)
+	next := vaulthealth.Next(prev, o, cur.ClientSecretSetAt, at)
 	if err := q.RecordKeyVaultConnectionCheck(ctx, dbq.RecordKeyVaultConnectionCheckParams{
 		OrganizationID: read.OrganizationID, ID: read.ID, CheckedAt: at,
 		Problem: next.Problem, FirstFailureAt: next.FirstFailure, FailingSince: next.Since,

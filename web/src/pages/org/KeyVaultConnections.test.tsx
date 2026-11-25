@@ -362,6 +362,20 @@ describe("The Connections tab", () => {
         ],
       ],
       [
+        // Just saved, so Entra may only be refusing it for being new.
+        {
+          health: "retrying",
+          lastTest: refused,
+          uses: { ...noUses, vaults },
+        },
+        "Check failed, retrying",
+        [
+          /^A check failed at/,
+          /Entra rejected the client secret\./,
+          /This may pass by itself: Lookout checks again in about 10 minutes before it counts the connection as failing\./,
+        ],
+      ],
+      [
         {
           health: "retrying",
           lastTest: failedTest("secret_propagating", "Entra refused the new client secret."),
