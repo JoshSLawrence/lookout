@@ -55,11 +55,22 @@ var _ Mailer = (*Graph)(nil)
 
 // cachedToken is one connection's place in the cache.
 type cachedToken struct {
-	// asking holds one value while a call asks Entra for a token, so calls
-	// at the same time ask for one.
-	asking chan struct{}
-	// token is the last token, or nil. Graph's mu guards it.
+	// asking is the token request under way, if one is, which calls at the
+	// same time share. Graph's mu guards it, and token.
+	asking *tokenRequest
+	// token is the last token, or nil.
 	token *graphToken
+}
+
+// tokenRequest is a token request, made by one call and shared by others.
+type tokenRequest struct {
+	// done is closed once the rest is set.
+	done  chan struct{}
+	token *graphToken
+	err   error
+	// abandoned means the call that made it gave up, which says nothing to
+	// the others.
+	abandoned bool
 }
 
 // graphToken is a token, and when Lookout got it.
@@ -102,8 +113,8 @@ func (g *Graph) Send(ctx context.Context, conn Connection, msg Message) error {
 		return Permanent(err)
 	}
 	// One deadline for the whole send, so a retry makes it no longer than it
-	// could be without: a token request and a sendMail. A caller whose ctx
-	// ends sooner, such as the api's test email, ends all of it.
+	// could be without: a token request and a sendMail. A caller's ctx that
+	// ends sooner ends all of it, the retry too.
 	if timeout := g.client().Timeout; timeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 2*timeout)
@@ -182,7 +193,7 @@ func (g *Graph) place(conn Connection) *cachedToken {
 		if g.tokens == nil || len(g.tokens) >= maxCachedTokens {
 			g.tokens = map[[32]byte]*cachedToken{}
 		}
-		c = &cachedToken{asking: make(chan struct{}, 1)}
+		c = &cachedToken{}
 		g.tokens[key] = c
 	}
 	return c
@@ -198,43 +209,57 @@ func (g *Graph) forget(conn Connection, token *graphToken) {
 	}
 }
 
-// cached returns c's token while it has more than tokenMargin left. One
-// without an expiry isn't used again: Lookout can't tell when to stop.
-func (g *Graph) cached(c *cachedToken) *graphToken {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if c.token != nil && time.Until(c.token.Expiry) > tokenMargin {
-		return c.token
-	}
-	return nil
-}
-
 // token returns an app-only Graph token for conn's app registration: the
-// cached one, or a new one from Entra, which it caches. A call waits, within
-// ctx, for one that's already asking.
+// cached one while it has more than tokenMargin left, otherwise a new one from
+// Entra, which it caches. One without an expiry isn't used again: Lookout
+// can't tell when to stop. A call waits, within ctx, for a token request
+// that's under way, and shares what comes of it, unless that's only its caller
+// giving up.
 func (g *Graph) token(ctx context.Context, conn Connection) (*graphToken, error) {
 	c := g.place(conn)
-	if token := g.cached(c); token != nil {
-		return token, nil
+	for {
+		g.mu.Lock()
+		if c.token != nil && time.Until(c.token.Expiry) > tokenMargin {
+			defer g.mu.Unlock()
+			return c.token, nil
+		}
+		r := c.asking
+		if r == nil {
+			r = &tokenRequest{done: make(chan struct{}), abandoned: true}
+			c.asking = r
+			g.mu.Unlock()
+			return g.ask(ctx, conn, c, r)
+		}
+		g.mu.Unlock()
+		select {
+		case <-r.done:
+			if !r.abandoned {
+				return r.token, r.err
+			}
+		case <-ctx.Done():
+			return nil, fmt.Errorf("get a Graph token from Entra: %w", ctx.Err())
+		}
 	}
-	select {
-	case c.asking <- struct{}{}:
-		defer func() { <-c.asking }()
-	case <-ctx.Done():
-		return nil, fmt.Errorf("get a Graph token from Entra: %w", ctx.Err())
-	}
-	if token := g.cached(c); token != nil {
-		return token, nil
-	}
-	got, err := g.newToken(ctx, conn)
+}
+
+// ask makes r, the token request of conn's place c.
+func (g *Graph) ask(ctx context.Context, conn Connection, c *cachedToken, r *tokenRequest) (*graphToken, error) {
+	defer func() {
+		g.mu.Lock()
+		c.asking = nil
+		if r.token != nil {
+			c.token = r.token
+		}
+		g.mu.Unlock()
+		close(r.done)
+	}()
+	token, err := g.newToken(ctx, conn)
 	if err != nil {
+		r.err, r.abandoned = err, ctx.Err() != nil
 		return nil, err
 	}
-	token := &graphToken{Token: got, fetchedAt: time.Now()}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	c.token = token
-	return token, nil
+	r.token, r.abandoned = &graphToken{Token: token, fetchedAt: time.Now()}, false
+	return r.token, nil
 }
 
 // newToken asks Entra for an app-only Graph token for conn's app

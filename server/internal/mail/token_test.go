@@ -31,6 +31,10 @@ type mailTenant struct {
 	sent  []string
 	// tokenCode, if set, is the token endpoint's error.
 	tokenCode int
+	// sendCode, if set, is sendMail's error, and sendErr its failure to
+	// answer.
+	sendCode int
+	sendErr  error
 	// slow is how long each answer takes.
 	slow time.Duration
 	// deadlines are each request's, in order.
@@ -84,6 +88,10 @@ func (m *mailTenant) RoundTrip(r *http.Request) (*http.Response, error) {
 	var n int
 	_, _ = fmt.Sscanf(auth, "Bearer token-%d", &n)
 	switch {
+	case m.sendErr != nil:
+		return nil, m.sendErr
+	case m.sendCode != 0:
+		return answer(m.sendCode, `{"error":{"code":"Some_Error","message":"no"}}`)
 	case n < 1 || n > len(m.issued):
 		return answer(http.StatusUnauthorized, `{"error":{"code":"InvalidAuthenticationToken","message":"no"}}`)
 	case !m.issued[n-1]:
@@ -172,6 +180,13 @@ func TestGraphRetriesARefusedEmailOnceAndOnlyWithAnOldToken(t *testing.T) {
 				m, g := mailWithOldToken(t, tc.age)
 				requireRefused(t, g.Send(t.Context(), conn, msg))
 				m.requireCounts(t, tc.tokens, tc.sends, 0)
+				// The token refused last is dropped, a retry's too, so the
+				// next email gets another.
+				m.grant()
+				if err := g.Send(t.Context(), conn, msg); err != nil {
+					t.Fatal(err)
+				}
+				m.requireCounts(t, tc.tokens+1, tc.sends+1, 1)
 			})
 		})
 	}
@@ -184,6 +199,88 @@ func TestGraphRetriesARefusedEmailOnceAndOnlyWithAnOldToken(t *testing.T) {
 			requireRefused(t, g.Send(t.Context(), conn, msg))
 			m.requireCounts(t, 3, 2, 0)
 		})
+	})
+}
+
+// Only a refusal is retried: after any other failure, Graph may have sent the
+// email, however old the token.
+func TestGraphNeverRetriesAnEmailThatMayHaveBeenSent(t *testing.T) {
+	type failure struct {
+		code int
+		err  error
+	}
+	for name, f := range map[string]failure{
+		"no answer": {err: errors.New("connection reset by peer")},
+		"400":       {code: http.StatusBadRequest},
+		"404":       {code: http.StatusNotFound},
+		"408":       {code: http.StatusRequestTimeout},
+		"429":       {code: http.StatusTooManyRequests},
+		"500":       {code: http.StatusInternalServerError},
+		"502":       {code: http.StatusBadGateway},
+		"503":       {code: http.StatusServiceUnavailable},
+		"504":       {code: http.StatusGatewayTimeout},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				m, g := mailWithOldToken(t, 30*time.Minute)
+				m.sendCode, m.sendErr = f.code, f.err
+				if err := g.Send(t.Context(), conn, msg); err == nil {
+					t.Fatal("Send succeeded")
+				}
+				m.requireCounts(t, 1, 1, 0)
+			})
+		})
+	}
+}
+
+// Emails that wait for one token request share its failure, rather than each
+// wait for one of their own. It isn't kept for later ones.
+func TestGraphSharesATokenFailureWithThoseWaiting(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const emails = 5
+		m := &mailTenant{granted: true, slow: 25 * time.Second, tokenCode: http.StatusServiceUnavailable}
+		g := m.graph()
+		start := time.Now()
+		errs := make(chan error, emails)
+		for range emails {
+			go func() { errs <- g.Send(t.Context(), conn, msg) }()
+		}
+		for range emails {
+			if err := <-errs; err == nil || lmail.IsPermanent(err) {
+				t.Errorf("err = %v, want a temporary one", err)
+			}
+		}
+		if took := time.Since(start); took != m.slow {
+			t.Errorf("the emails took %s, want %s", took, m.slow)
+		}
+		m.requireCounts(t, 1, 0, 0)
+		m.tokenCode = 0
+		if err := g.Send(t.Context(), conn, msg); err != nil {
+			t.Fatal(err)
+		}
+		m.requireCounts(t, 2, 1, 1)
+	})
+}
+
+// An email whose own ctx ends its token request fails alone: one that waited
+// for it asks again.
+func TestGraphTokenRequestEndedByItsCallerFailsNobodyElse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := &mailTenant{granted: true, slow: 25 * time.Second}
+		g := m.graph()
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		first, second := make(chan error, 1), make(chan error, 1)
+		go func() { first <- g.Send(ctx, conn, msg) }()
+		synctest.Wait()
+		go func() { second <- g.Send(t.Context(), conn, msg) }()
+		if err := <-first; !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("the first: %v, want its deadline", err)
+		}
+		if err := <-second; err != nil {
+			t.Errorf("the second: %v", err)
+		}
+		m.requireCounts(t, 2, 1, 1)
 	})
 }
 
