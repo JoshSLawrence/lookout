@@ -40,6 +40,7 @@ func (m *recordingMailer) to() []string {
 }
 
 func TestInvitationAccepted(t *testing.T) {
+	parallel(t)
 	mailer := &recordingMailer{}
 	h := newHarness(t, harnessOptions{mailer: mailer})
 	avery := h.signedIn("operator")
@@ -111,6 +112,7 @@ func TestInvitationAccepted(t *testing.T) {
 }
 
 func TestInvitationDeclined(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	org := h.createOrg(avery, "Contoso", "contoso")
@@ -137,6 +139,7 @@ func TestInvitationDeclined(t *testing.T) {
 }
 
 func TestInvitationExpiry(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	org := h.createOrg(avery, "Contoso", "contoso")
@@ -174,6 +177,7 @@ func TestInvitationExpiry(t *testing.T) {
 }
 
 func TestInvitationRevoked(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	org := h.createOrg(avery, "Contoso", "contoso")
@@ -198,6 +202,7 @@ func TestInvitationRevoked(t *testing.T) {
 // address. Anyone else gets the same 404 as for an Invitation that doesn't
 // exist.
 func TestInvitationEmailMismatch(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -233,6 +238,7 @@ func TestInvitationEmailMismatch(t *testing.T) {
 // email claim to Dana's address, but that never lets her past the sign-in
 // gate, see Dana's Invitations or accept them, or be taken for Dana.
 func TestInvitationsMatchOnlyTheUPN(t *testing.T) {
+	parallel(t)
 	spoofer := fakeIdentity("spoofer")
 	if spoofer.Email != invitee.UPN || spoofer.UPN == invitee.UPN {
 		t.Fatalf("the spoofer's email should be Dana's UPN, and her UPN her own: %+v", spoofer.Identity)
@@ -283,6 +289,7 @@ func TestInvitationsMatchOnlyTheUPN(t *testing.T) {
 // An Account without a verified UPN, such as a guest's, matches no
 // Invitation, whatever its email or username.
 func TestAccountsWithoutAUPNMatchNoInvitation(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -297,6 +304,7 @@ func TestAccountsWithoutAUPNMatchNoInvitation(t *testing.T) {
 }
 
 func TestInvitationValidation(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -310,6 +318,7 @@ func TestInvitationValidation(t *testing.T) {
 }
 
 func TestOnlyOrganizationAdminsManageInvitations(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -331,6 +340,7 @@ func TestOnlyOrganizationAdminsManageInvitations(t *testing.T) {
 }
 
 func TestSignInGate(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")

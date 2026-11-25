@@ -45,6 +45,7 @@ func (h *harness) deliveries(b *browser, slug string) []api.NotificationDelivery
 }
 
 func TestMailConnection(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	org := h.createOrg(avery, "Contoso", "contoso")
@@ -139,6 +140,7 @@ func TestMailConnection(t *testing.T) {
 }
 
 func TestOnlyOrganizationAdminsUseTheMailConnection(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -161,6 +163,7 @@ func TestOnlyOrganizationAdminsUseTheMailConnection(t *testing.T) {
 }
 
 func TestInvitationsAreEmailed(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")

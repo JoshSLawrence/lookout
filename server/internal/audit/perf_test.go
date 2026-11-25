@@ -11,6 +11,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/perftest"
 )
 
 const (
@@ -180,17 +181,14 @@ func checkPagePerformance(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, f aud
 		}
 	})
 	t.Logf("%d entries in %s", len(page.Entries), elapsed)
-	if elapsed > perfBudget {
-		t.Errorf("took %s, over the %s budget", elapsed, perfBudget)
-	}
+	perftest.CheckBudget(t, "the first page", elapsed, perfBudget)
 	if page.Next != 0 {
-		if elapsed := bestOf(3, func() {
+		elapsed := bestOf(3, func() {
 			if _, err := audit.ListOrganization(ctx, pool, org, f, page.Next, audit.DefaultPageSize); err != nil {
 				t.Fatal(err)
 			}
-		}); elapsed > perfBudget {
-			t.Errorf("the second page took %s, over the %s budget", elapsed, perfBudget)
-		}
+		})
+		perftest.CheckBudget(t, "the second page", elapsed, perfBudget)
 	}
 	// The page's IDs come from an index that leads with the Organization,
 	// never from the whole table or the primary key, which hold every

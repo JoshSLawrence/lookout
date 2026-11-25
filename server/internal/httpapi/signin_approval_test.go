@@ -38,6 +38,7 @@ func wantApproval(t *testing.T, got api.EntraTenant, want api.SignInApprovalStat
 // has approved the sign-in app registration, as its Entra connection finds
 // it during the sync, and the admin-consent link that approves it.
 func TestSignInApproval(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	clock := h.useSyncClock()
 	avery := h.signedIn("operator")
@@ -168,6 +169,7 @@ func (t failingSPTenant) HasServicePrincipal(ctx context.Context, appID uuid.UUI
 // what Lookout knew. A definite failure makes it unknown, so a stale
 // "approved" can't last. Neither fails the sync.
 func TestSignInApprovalAfterAFailedCheck(t *testing.T) {
+	parallel(t)
 	for _, tc := range []struct {
 		name string
 		err  error
@@ -208,6 +210,7 @@ func TestSignInApprovalAfterAFailedCheck(t *testing.T) {
 // Failing to record the sign-in approval fails the sync, as failing to
 // record the write mode does.
 func TestSignInApprovalWriteFailureFailsTheSync(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
@@ -230,6 +233,7 @@ func TestSignInApprovalWriteFailureFailsTheSync(t *testing.T) {
 // A worker that isn't told the sign-in client ID records every Entra
 // tenant's sign-in approval as unknown.
 func TestSignInApprovalUnknownWithoutTheSignInClientID(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	h.syncer.SignInClientID = uuid.Nil
 	avery := h.signedIn("operator")
@@ -242,6 +246,7 @@ func TestSignInApprovalUnknownWithoutTheSignInClientID(t *testing.T) {
 // Entra returns to the sign-in redirect URI from an admin-consent link:
 // nobody signs in, and the sign-in page says the approval went through.
 func TestCallbackFromAdminConsent(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	res := h.get(h.client, "/api/v1/auth/callback?admin_consent=True&tenant="+contosoSeed.TenantID.String()+"&scope=openid+profile+email")
 	wantStatus(t, res, http.StatusFound)

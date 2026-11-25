@@ -102,6 +102,7 @@ func actionsOf(entries []api.AuditEntry) []string {
 }
 
 func TestAuditLogFilters(t *testing.T) {
+	parallel(t)
 	f := newAuditFixture(t)
 	all := f.list(t, nil, audit.MaxPageSize)
 	if len(all) < 8 {
@@ -189,6 +190,7 @@ func idsOf(entries []api.AuditEntry) []string {
 // Every entry names the related objects its details name, so the filters
 // and the backfill (migration 00024), which reads details, agree.
 func TestAuditEntriesNameTheirRelatedObjects(t *testing.T) {
+	parallel(t)
 	f := newAuditFixture(t)
 	for _, e := range f.list(t, nil, audit.MaxPageSize) {
 		for _, c := range []struct {
@@ -220,6 +222,7 @@ func TestAuditEntriesNameTheirRelatedObjects(t *testing.T) {
 }
 
 func TestAuditLogFilterErrors(t *testing.T) {
+	parallel(t)
 	f := newAuditFixture(t)
 	from := f.afterAll.Format(time.RFC3339Nano)
 	for _, q := range []string{
@@ -241,6 +244,7 @@ func TestAuditLogFilterErrors(t *testing.T) {
 }
 
 func TestAuditActions(t *testing.T) {
+	parallel(t)
 	f := newAuditFixture(t)
 	// Any member may list them, for the filter.
 	for _, b := range []*browser{f.avery, f.blake} {

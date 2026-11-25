@@ -13,6 +13,7 @@ import (
 // several routes. Each answers 400 in the spec's error shape rather than
 // failing in the database with a 500.
 func TestInvalidTextIsABadRequest(t *testing.T) {
+	parallel(t)
 	o := newTeamOrg(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})
 	b := h.signedIn("member")

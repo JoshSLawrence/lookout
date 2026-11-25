@@ -81,6 +81,7 @@ func sorted(s []string) []string {
 }
 
 func TestMasterListFilters(t *testing.T) {
+	parallel(t)
 	o := newMasterListOrg(t)
 	const (
 		payroll  = "contoso/Contoso Payroll API"
@@ -171,6 +172,7 @@ func TestMasterListFilters(t *testing.T) {
 }
 
 func TestMasterListValidation(t *testing.T) {
+	parallel(t)
 	o := newMasterListOrg(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})
 	b := h.signedIn("member")
@@ -186,6 +188,7 @@ func TestMasterListValidation(t *testing.T) {
 }
 
 func TestMasterListSortsAndPages(t *testing.T) {
+	parallel(t)
 	o := newMasterListOrg(t)
 	byName := o.names(t, "")
 	for i := 1; i < len(byName); i++ {
@@ -258,6 +261,7 @@ func TestMasterListSortsAndPages(t *testing.T) {
 }
 
 func TestAppRegistrationDetail(t *testing.T) {
+	parallel(t)
 	o := newMasterListOrg(t)
 	payroll := findApp(o.apps, "Contoso Payroll API")
 	res := o.h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registrations/"+payroll.Id.String())
@@ -292,6 +296,7 @@ func (h *harness) appRegistration(b *browser, slug string, id uuid.UUID) api.App
 }
 
 func TestNotes(t *testing.T) {
+	parallel(t)
 	o := newMasterListOrg(t)
 	h := o.h
 	app := findApp(o.apps, "Contoso Payroll API")
@@ -369,6 +374,7 @@ func TestNotes(t *testing.T) {
 }
 
 func TestNotesValidation(t *testing.T) {
+	parallel(t)
 	o := newMasterListOrg(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})
 	avery := h.signedIn("operator")
@@ -380,6 +386,7 @@ func TestNotesValidation(t *testing.T) {
 // Notes stay while an app registration is deleted in Entra, and are
 // dropped with it 30 days on.
 func TestDeletedAppRegistrationsAreDropped(t *testing.T) {
+	parallel(t)
 	o := newMasterListOrg(t)
 	h := o.h
 	app := findApp(o.apps, "Contoso Data Export")
@@ -413,6 +420,7 @@ func TestDeletedAppRegistrationsAreDropped(t *testing.T) {
 }
 
 func TestRefresh(t *testing.T) {
+	parallel(t)
 	o := newMasterListOrg(t)
 	h := o.h
 	app := findApp(o.apps, "Contoso HR Portal")
@@ -469,6 +477,7 @@ func TestRefresh(t *testing.T) {
 // Refreshes can't fan out into Graph traffic: each Account has 10 a minute,
 // and each Entra tenant 30, whoever asks.
 func TestRefreshBudgets(t *testing.T) {
+	parallel(t)
 	o := newMasterListOrg(t)
 	h := o.h
 	refresh := func(b *browser, a api.AppRegistration) *response {

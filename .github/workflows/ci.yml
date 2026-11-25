@@ -78,27 +78,18 @@ jobs:
       - name: Check web dependencies for known vulnerabilities
         run: mise run audit:web
 
-  test-go:
+  # The Go tests, in parts that run at once. To run more or fewer parts, change
+  # only how many the matrix lists: each runs its own place of as many as there
+  # are, and fails unless those parts run every test exactly once.
+  test-go-shard:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    services:
-      postgres:
-        image: postgres:17.12-trixie@sha256:0d938e975177bef9f1f61f3f9dbcf2e0aa0a139568f66d3415ed8892eb97f6ac
-        env:
-          POSTGRES_USER: lookout
-          POSTGRES_PASSWORD: lookout
-          POSTGRES_DB: lookout
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U lookout -d lookout"
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 30
-    env:
-      LOOKOUT_TEST_DATABASE_URL: postgres://lookout:lookout@localhost:5432/lookout?sslmode=disable
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -107,7 +98,37 @@ jobs:
         with:
           tools: go
           go: "true"
-      - run: mise run test:go
+          go-part: ${{ matrix.shard }}
+      - run: mise run test:go --shard "$((INDEX + 1))/$TOTAL"
+        env:
+          INDEX: ${{ strategy.job-index }}
+          TOTAL: ${{ strategy.job-total }}
+
+  # The required check for the shards above. It always runs, and passes only if
+  # they all passed, or if the pull request only touches docs, so that there
+  # were none. One that failed, was cancelled, or was skipped when it shouldn't
+  # have been, fails it.
+  test-go:
+    needs: [changes, test-go-shard]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check that every shard passed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          SHARDS: ${{ needs.test-go-shard.result }}
+        run: |
+          case "$CHANGES $CODE $SHARDS" in
+            "success true success") echo "Every shard passed." ;;
+            "success false skipped") echo "Only docs changed, so there are no Go tests to run." ;;
+            *)
+              echo "::error::The Go tests didn't all pass: changes was '$CHANGES', with code changed '$CODE', and the test-go-shard jobs together '$SHARDS'. See those jobs, and rerun any that were cancelled."
+              exit 1
+              ;;
+          esac
 
   test-web:
     needs: changes
