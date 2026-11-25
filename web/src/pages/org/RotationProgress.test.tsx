@@ -344,15 +344,46 @@ describe("the self-updating card", () => {
     await poll();
   });
 
-  it("keeps the page, and an open dialog, when a reload fails", async () => {
+  it("keeps the page, and an open dialog, when a reload fails, and says so", async () => {
     const card = await show(waiting);
     await userEvent.click(writeNow(card) as HTMLElement);
-    server.use(handlers.appRegistrationError(502, "bad_gateway", "Bad gateway"));
-    for (let i = 0; i < 6; i++) {
-      await act(() => vi.advanceTimersByTimeAsync(ROTATION_REFRESH_MS));
-    }
+    // Not one that's retried first, which takes seconds.
+    server.use(handlers.appRegistrationError(400, "bad_request", "It couldn’t be reloaded."));
+    await act(() => vi.advanceTimersByTimeAsync(ROTATION_REFRESH_MS));
+    expect(await screen.findByText("It couldn’t be reloaded.")).toBeInTheDocument();
     expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(screen.queryByText("Couldn’t load the app registration")).not.toBeInTheDocument();
+    expect(card).toBeInTheDocument();
+
+    // It's over once a reload works.
+    now(waiting);
+    await poll();
+    await waitFor(() => {
+      expect(screen.queryByText("It couldn’t be reloaded.")).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("gives way when a reload says the app registration is gone", async () => {
+    const card = await show(waiting);
+    server.use(
+      handlers.appRegistrationError(404, "app_registration_not_found", "There’s no such one."),
+    );
+    await act(() => vi.advanceTimersByTimeAsync(ROTATION_REFRESH_MS));
+    expect(
+      await screen.findByRole("heading", { name: "App registration not found" }),
+    ).toBeInTheDocument();
+    expect(card).not.toBeInTheDocument();
+  });
+
+  it("says a cleanup waits for the rotation in progress", async () => {
+    const card = await show(waiting);
+    server.use(handlers.forceCleanup(waiting));
+    await userEvent.click(within(card).getByRole("button", { name: "Clean up payments-prod" }));
+    await userEvent.type(screen.getByLabelText("App registration name"), "Payments API");
+    await userEvent.click(screen.getByRole("button", { name: "Delete from Entra" }));
+    expect(await within(card).findByRole("status")).toHaveTextContent(
+      /^Cleanup queued\. Lookout deletes payments-prod from Entra once the rotation in progress is done; reload to see it\.$/,
+    );
   });
 
   it("keeps what's typed in another dialog of the card as a rotation starts and ends", async () => {
@@ -425,7 +456,7 @@ describe("Write now", () => {
       name: "Write the new client secret to Key Vault now?",
     });
     expect(dialog).toHaveTextContent(
-      `Lookout is waiting until about ${formatTimeOfDay(writesAt)} so that Entra accepts the new client secret everywhere. If you write it now, Entra may refuse it for some sign-ins for up to about 10 minutes. The current client secret keeps working for applications that still have it.`,
+      `Lookout is waiting until about ${formatTimeOfDay(writesAt)}, so that Entra accepts the new client secret everywhere, before it writes it to Key Vault. Writing it now skips the rest of that delay. Entra may refuse the new client secret for some sign-ins during that time. Applications that still have the current client secret keep working.`,
     );
     expect(sent).toEqual([]);
     await userEvent.click(within(dialog).getByRole("button", { name: "Write now" }));
@@ -495,9 +526,9 @@ describe("forcing a rotation", () => {
     if (atOnce) {
       await userEvent.click(
         within(dialog).getByRole("checkbox", {
-          name: "Write to Key Vault at once, without the 10-minute wait for Entra",
+          name: "Write to Key Vault immediately",
           description:
-            "Entra may refuse the new client secret for some sign-ins for up to about 10 minutes. The current client secret keeps working for applications that still have it.",
+            "Skips the 10-minute delay before writing to Key Vault. Entra may refuse the new client secret for some sign-ins during that time. Applications that still have the current client secret keep working.",
         }),
       );
     }
@@ -541,13 +572,15 @@ describe("forcing a rotation", () => {
     expect(await within(card).findByRole("status")).toHaveTextContent(/at once\.$/);
   });
 
-  it("says a wait that isn't 10 minutes", async () => {
-    const card = await show(idle, { rotationPropagationWaitSeconds: 90 });
+  it.each([
+    [60, "1-minute"],
+    [30, "30-second"],
+    [90, "90-second"],
+  ])("says a wait of %i seconds as it is", async (seconds, delay) => {
+    const card = await show(idle, { rotationPropagationWaitSeconds: seconds });
     await userEvent.click(force(card) as HTMLElement);
-    expect(
-      screen.getByRole("checkbox", {
-        name: "Write to Key Vault at once, without the 90-second wait for Entra",
-      }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("checkbox")).toHaveAccessibleDescription(
+      new RegExp(`^Skips the ${delay} delay before writing to Key Vault\\.`),
+    );
   });
 });

@@ -948,11 +948,11 @@ interface ActionProps {
 }
 
 /**
- * What Entra may do with a client secret that's written without waiting, in the
- * two places that offer it.
+ * What skipping the rest of the delay before writing to Key Vault may do, for
+ * the two places that offer it, after saying which delay.
  */
-const withoutWaiting =
-  "Entra may refuse the new client secret for some sign-ins for up to about 10 minutes. The current client secret keeps working for applications that still have it.";
+const duringThatTime =
+  "Entra may refuse the new client secret for some sign-ins during that time. Applications that still have the current client secret keep working.";
 
 /**
  * Queues a rotation of a binding now, once confirmed. While one is in progress
@@ -1034,8 +1034,8 @@ function ForceRotationDialog({
         <>
           {waitSeconds > 0 && (
             <Checkbox
-              label={`Write to Key Vault at once, without the ${waitAdjective(waitSeconds)} wait for Entra`}
-              help={withoutWaiting}
+              label="Write to Key Vault immediately"
+              help={`Skips the ${waitAdjective(waitSeconds)} delay before writing to Key Vault. ${duringThatTime}`}
               checked={writeNow}
               onChange={(ev) => {
                 setWriteNow(ev.target.checked);
@@ -1119,7 +1119,7 @@ function WriteNowDialog({
         ) : undefined
       }
       title="Write the new client secret to Key Vault now?"
-      description={`Lookout is waiting until about ${until} so that Entra accepts the new client secret everywhere. If you write it now, Entra may refuse it for some sign-ins for up to about 10 minutes. The current client secret keeps working for applications that still have it.`}
+      description={`Lookout is waiting until about ${until}, so that Entra accepts the new client secret everywhere, before it writes it to Key Vault. Writing it now skips the rest of that delay. ${duringThatTime}`}
       footer={
         <>
           <Cancel />
@@ -1173,7 +1173,10 @@ export function CleanupDialog({
       await reload();
       setOpen(false);
       onDone(
-        `Cleanup queued. Lookout deletes ${secretName(s)} from Entra within a minute; reload to see it.`,
+        // A cleanup and a rotation of a binding never run at once.
+        b.rotation
+          ? `Cleanup queued. Lookout deletes ${secretName(s)} from Entra once the rotation in progress is done; reload to see it.`
+          : `Cleanup queued. Lookout deletes ${secretName(s)} from Entra within a minute; reload to see it.`,
       );
     },
   });
@@ -1644,7 +1647,7 @@ function BindingForm({
           ? `Saved ${name.trim()}.`
           : adopt
             ? `Created ${name.trim()}, adopting the client secret as current.`
-            : `Created ${name.trim()}. Lookout rotates its client secret into the vault within a minute.`,
+            : `Created ${name.trim()}. Lookout rotates its client secret into the vault now; its card says when the value is written.`,
       );
     },
     onError: (error) => {

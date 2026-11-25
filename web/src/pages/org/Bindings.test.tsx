@@ -229,7 +229,7 @@ describe("creating a Rotation binding", () => {
     expect(submit).toBeEnabled();
     await userEvent.click(submit);
     expect(await screen.findByRole("status")).toHaveTextContent(
-      "Created payroll-client-secret. Lookout rotates its client secret into the vault within a minute.",
+      "Created payroll-client-secret. Lookout rotates its client secret into the vault now; its card says when the value is written.",
     );
     expect(sent).toEqual([
       {

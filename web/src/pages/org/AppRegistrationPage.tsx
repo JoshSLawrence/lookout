@@ -184,6 +184,8 @@ export function AppRegistrationPage() {
           </>
         }
       />
+      {/* A reload that keeps failing: what's shown is what last loaded. */}
+      <ErrorAlert error={detail.error} />
       {rateLimited ? <Notice>{rateLimited.message}</Notice> : <ErrorAlert error={refresh.error} />}
       {app.deletedInEntraAt && (
         <Notice>
