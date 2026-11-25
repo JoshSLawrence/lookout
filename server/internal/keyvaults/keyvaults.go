@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
@@ -31,6 +32,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaultcreds"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
 )
 
 // Errors. The HTTP API turns each into a status and a message saying what
@@ -81,6 +83,9 @@ const (
 // CheckError means the check of the vault failed, so nothing was saved.
 type CheckError struct {
 	Problem azure.KeyVaultProblem
+	// Connection is the connection's problem, for azure.KeyVaultConnection,
+	// or "" if the vault refused its token.
+	Connection azure.ConnectionProblem
 	// Advice says what to do about it. It may name the connection.
 	Advice string
 	err    error
@@ -118,11 +123,12 @@ func (e *RateLimitedError) Error() string {
 
 // ProblemClientSecretUnreadable is the problem of a vault whose connection's
 // client secret Lookout can't decrypt, so it never reached the vault.
-const ProblemClientSecretUnreadable = azure.KeyVaultProblem(azure.ProblemClientSecretUnreadable)
+const ProblemClientSecretUnreadable = vaulthealth.ProblemClientSecretUnreadable
 
-// Service manages Registered vaults for the API. It reaches Key Vault only
-// to check a vault that's being registered, whose connection is changing,
-// or that an Organization admin tests, and never writes.
+// Service manages Registered vaults for the API, and checks them for the
+// worker. It reaches Key Vault only to check a vault that's being registered,
+// whose connection is changing, that an Organization admin tests, or that's due
+// a check, and never writes.
 type Service struct {
 	pool     *pgxpool.Pool
 	q        *dbq.Queries
@@ -135,17 +141,22 @@ type Service struct {
 	// CheckTimeout bounds a check of a vault, which an Organization admin
 	// waits on: by default azure.RequestTimeout. Tests shorten it.
 	CheckTimeout time.Duration
+	// Metrics, if set, counts the checks it records.
+	Metrics *vaulthealth.Metrics
+	// jobs, if set, asks for checks of the connections of vaults that get no
+	// token.
+	jobs *river.Client[pgx.Tx]
 
 	mu         sync.Mutex
 	lastTested map[uuid.UUID]time.Time
 }
 
-// New returns a Service. keys opens connections' client secrets;
-// extraSuffixes are the Key Vault DNS suffixes allowed besides
-// vault.azure.net.
-func New(pool *pgxpool.Pool, keys *secretbox.Keyring, keyVault azure.KeyVault, extraSuffixes []string, log *slog.Logger) *Service {
+// New returns a Service. keys opens connections' client secrets; jobs queues
+// checks for the worker; extraSuffixes are the Key Vault DNS suffixes allowed
+// besides vault.azure.net.
+func New(pool *pgxpool.Pool, keys *secretbox.Keyring, keyVault azure.KeyVault, jobs *river.Client[pgx.Tx], extraSuffixes []string, log *slog.Logger) *Service {
 	return &Service{
-		pool: pool, q: dbq.New(pool), keys: keys, keyVault: keyVault, suffixes: extraSuffixes, log: log,
+		pool: pool, q: dbq.New(pool), keys: keys, keyVault: keyVault, jobs: jobs, suffixes: extraSuffixes, log: log,
 		Now: time.Now, CheckTimeout: azure.RequestTimeout, lastTested: map[uuid.UUID]time.Time{},
 	}
 }
@@ -173,10 +184,16 @@ type Vault struct {
 	LastWrittenAt *time.Time
 }
 
+// State is what the vault's last check found, of its connection with the client
+// ID it has now.
+func (v Vault) State() vaulthealth.State {
+	return vaulthealth.OfRow(v.LastTestedAt, v.LastTestedClientID, v.Connection.ClientID, v.LastTestProblem, v.FailingSince)
+}
+
 // LastTest is the vault's last test, or nil if there wasn't one of its
 // connection with the client ID it has now.
 func (v Vault) LastTest() *TestResult {
-	if v.LastTestedAt == nil || v.LastTestedClientID == nil || *v.LastTestedClientID != v.Connection.ClientID {
+	if v.State().TestedAt == nil {
 		return nil
 	}
 	res := TestResult{OK: v.LastTestProblem == nil, Message: passedMessage, TestedAt: *v.LastTestedAt}
@@ -187,6 +204,8 @@ func (v Vault) LastTest() *TestResult {
 	switch res.Problem {
 	case ProblemClientSecretUnreadable:
 		res.Message = azure.ProblemClientSecretUnreadable.KeyVaultAdvice()
+	case vaulthealth.ProblemNotAllowed:
+		res.Message = NotAllowedAdvice
 	case azure.KeyVaultConnection:
 		// Which of its problems it was isn't kept.
 		res.Message = "Key Vault accepted no token of " + v.Connection.Name() + ". Test the vault again to see why."
@@ -533,7 +552,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 	}
 	var checked *vaultcreds.Connection
 	if u.Connection != nil && !vaultcreds.SameRef(u.Connection, refOf(read)) {
-		uri, err := s.allowed(read)
+		uri, err := s.allowed(read.VaultUri)
 		if err != nil {
 			return Vault{}, err
 		}
@@ -805,73 +824,13 @@ type TestResult struct {
 
 const passedMessage = "Lookout reached the vault and may read it. Only a rotation proves it may write."
 
-// Test checks a Registered vault with its connection, and stores what it
-// found. Only Organization admins can.
-func (s *Service) Test(ctx context.Context, m tenancy.Membership, id uuid.UUID) (TestResult, error) {
-	if !m.IsAdmin() {
-		return TestResult{}, tenancy.ErrForbidden
-	}
-	row, err := s.q.GetRegisteredVault(ctx, dbq.GetRegisteredVaultParams{OrganizationID: m.OrgID, ID: id})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return TestResult{}, tenancy.ErrNotFound
-	}
-	if err != nil {
-		return TestResult{}, fmt.Errorf("read the Registered vault: %w", err)
-	}
-	if err := s.allowTest(id); err != nil {
-		return TestResult{}, err
-	}
-	uri, err := s.allowed(row)
-	if err != nil {
-		return TestResult{}, err
-	}
-	conn, err := s.check(ctx, vaultcreds.Target{OrganizationID: m.OrgID, RegisteredVaultID: &id}, uri)
-	res := TestResult{OK: err == nil, Message: passedMessage}
-	var failed *CheckError
-	switch {
-	case errors.As(err, &failed):
-		res.Problem, res.Message = failed.Problem, failed.Advice
-	case errors.Is(err, vaultcreds.ErrNotFound):
-		return TestResult{}, tenancy.ErrNotFound
-	case err != nil:
-		return TestResult{}, err
-	}
-	err = s.inTx(ctx, func(q *dbq.Queries) error {
-		if err := tenancy.LockAsAdmin(ctx, q, m); err != nil {
-			return err
-		}
-		var problem *string
-		if !res.OK {
-			p := string(res.Problem)
-			problem = &p
-		}
-		entraTenant, keyVaultConnection := conn.Columns()
-		at, err := q.RecordRegisteredVaultTest(ctx, dbq.RecordRegisteredVaultTestParams{
-			OrganizationID: m.OrgID, ID: id, EntraTenantID: entraTenant, KeyVaultConnectionID: keyVaultConnection,
-			ClientID: conn.ClientID, Problem: problem,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			if _, err := vault(ctx, q, m, id); err != nil {
-				return err
-			}
-			return ErrConnectionChanged
-		}
-		if err != nil {
-			return fmt.Errorf("store the test: %w", err)
-		}
-		res.TestedAt = *at
-		return nil
-	})
-	if err != nil {
-		return TestResult{}, err
-	}
-	return res, nil
-}
+// NotAllowedAdvice says what to do about ErrVaultNotAllowed.
+const NotAllowedAdvice = "Lookout no longer allows this vault URI. Ask whoever runs Lookout to check LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES, or register the vault under another URI."
 
-// allowed is v's vault URI, if Lookout still calls it: every use of a
+// allowed is a stored vault URI, if Lookout still calls it: every use of a
 // stored vault URI parses it again.
-func (s *Service) allowed(v dbq.RegisteredVault) (azure.VaultURI, error) {
-	uri, err := azure.ParseVaultURI(v.VaultUri, s.suffixes)
+func (s *Service) allowed(vaultURI string) (azure.VaultURI, error) {
+	uri, err := azure.ParseVaultURI(vaultURI, s.suffixes)
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrVaultNotAllowed, err)
 	}
@@ -947,7 +906,7 @@ func (s *Service) check(ctx context.Context, t vaultcreds.Target, uri azure.Vaul
 		return conn, err
 	}
 	log.InfoContext(ctx, "a check of a vault failed", "problem", kv.Problem, "error", err)
-	return conn, &CheckError{Problem: kv.Problem, Advice: conn.AdviceForAdmin(kv), err: err}
+	return conn, &CheckError{Problem: kv.Problem, Connection: kv.Connection, Advice: conn.AdviceForAdmin(kv), err: err}
 }
 
 // inSnapshot runs fn in a read-only transaction that reads one snapshot, so
@@ -959,12 +918,16 @@ func (s *Service) inSnapshot(ctx context.Context, fn func(q *dbq.Queries) error)
 }
 
 func (s *Service) inTx(ctx context.Context, fn func(q *dbq.Queries) error) error {
+	return s.inPgxTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error { return fn(q) })
+}
+
+func (s *Service) inPgxTx(ctx context.Context, fn func(tx pgx.Tx, q *dbq.Queries) error) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err := fn(s.q.WithTx(tx)); err != nil {
+	if err := fn(tx, s.q.WithTx(tx)); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

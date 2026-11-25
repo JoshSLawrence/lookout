@@ -55,6 +55,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/signin"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/subscriptions"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/version"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
 )
@@ -199,6 +200,10 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	invitationMail := notify.InvitationMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL}
 	claimsSvc := newClaims(cfg, pool, entraTenants, recorder, log)
 	bindingsSvc := newBindings(cfg, pool, set, jobs, log)
+	checks, err := newVaultChecks(cfg, pool, set, jobs, reg, log)
+	if err != nil {
+		return err
+	}
 	deliverer := notify.NewDeliverer(pool, conns, set.Mail, log, notify.Resolvers(pool)...)
 	deliverer.PublicBaseURL = cfg.PublicBaseURL
 	signInClientID, err := uuid.Parse(cfg.SignInClientID)
@@ -223,8 +228,8 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		Notes:               notes.New(pool, log),
 		Claims:              claimsSvc,
 		Bindings:            bindingsSvc,
-		KeyVaults:           keyvaults.New(pool, cfg.MasterKey, set.Azure.KeyVault, cfg.KeyVaultSuffixes, log),
-		KeyVaultConnections: kvconn.New(pool, cfg.MasterKey, set.Azure.KeyVault, log),
+		KeyVaults:           checks.Vaults,
+		KeyVaultConnections: checks.Connections,
 		SelfRotation:        selfrotation.New(pool),
 		Digests:             digest.New(pool, recorder, cfg.PublicBaseURL, log),
 		Subscriptions:       subscriptions.New(pool, entraTenants),
@@ -255,9 +260,24 @@ func newBindings(cfg config.Config, pool *pgxpool.Pool, set providers.Set, jobs 
 	return s
 }
 
-func newRotator(cfg config.Config, pool *pgxpool.Pool, set providers.Set, recorder bindings.Recorder, reg prometheus.Registerer, log *slog.Logger) (*bindings.Rotator, error) {
+// newVaultChecks are the services that check Registered vaults and Key Vault
+// connections, which api and worker must do alike.
+func newVaultChecks(cfg config.Config, pool *pgxpool.Pool, set providers.Set, jobs *river.Client[pgx.Tx], reg prometheus.Registerer, log *slog.Logger) (*worker.VaultChecks, error) {
+	metrics, err := vaulthealth.NewMetrics(reg)
+	if err != nil {
+		return nil, err
+	}
+	c := &worker.VaultChecks{
+		Vaults:      keyvaults.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log),
+		Connections: kvconn.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, log),
+	}
+	c.Vaults.Metrics, c.Connections.Metrics = metrics, metrics
+	return c, nil
+}
+
+func newRotator(cfg config.Config, pool *pgxpool.Pool, set providers.Set, recorder bindings.Recorder, jobs *river.Client[pgx.Tx], reg prometheus.Registerer, log *slog.Logger) (*bindings.Rotator, error) {
 	return bindings.NewRotator(pool, bindings.RotatorOptions{
-		Keys: cfg.MasterKey, Graph: set.Azure.Graph, KeyVault: set.Azure.KeyVault, Recorder: recorder,
+		Keys: cfg.MasterKey, Graph: set.Azure.Graph, KeyVault: set.Azure.KeyVault, Recorder: recorder, Jobs: jobs,
 		ExtraSuffixes: cfg.KeyVaultSuffixes, PublicBaseURL: cfg.PublicBaseURL, PropagationWait: cfg.PropagationWait, Metrics: reg, Log: log,
 	})
 }
@@ -310,7 +330,7 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("create River client: %w", err)
 	}
 	recorder := notify.NewRecorder(jobs)
-	rotator, err := newRotator(cfg, pool, set, recorder, reg, log)
+	rotator, err := newRotator(cfg, pool, set, recorder, jobs, reg, log)
 	if err != nil {
 		return err
 	}
@@ -323,7 +343,11 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	scheduler := lifecycle.New(pool, recorder, cfg.PublicBaseURL, log)
 	digests := digest.NewScheduler(pool, recorder, cfg.PublicBaseURL, log)
-	client, err := worker.New(pool, log, reg, deliverer, syncer, rotator, selfRotator, scheduler, digests)
+	checks, err := newVaultChecks(cfg, pool, set, jobs, reg, log)
+	if err != nil {
+		return err
+	}
+	client, err := worker.New(pool, log, reg, deliverer, syncer, rotator, selfRotator, scheduler, digests, checks)
 	if err != nil {
 		return err
 	}

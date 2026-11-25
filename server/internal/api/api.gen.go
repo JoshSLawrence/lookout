@@ -144,6 +144,7 @@ const (
 	Entra    ConnectionAttentionConnection = "entra"
 	KeyVault ConnectionAttentionConnection = "key_vault"
 	Mail     ConnectionAttentionConnection = "mail"
+	Vault    ConnectionAttentionConnection = "vault"
 )
 
 // Valid indicates whether the value is a known member of the ConnectionAttentionConnection enum.
@@ -155,6 +156,8 @@ func (e ConnectionAttentionConnection) Valid() bool {
 		return true
 	case Mail:
 		return true
+	case Vault:
+		return true
 	default:
 		return false
 	}
@@ -162,6 +165,7 @@ func (e ConnectionAttentionConnection) Valid() bool {
 
 // Defines values for ConnectionAttentionProblem.
 const (
+	ConnectionAttentionProblemCheckFailing           ConnectionAttentionProblem = "check_failing"
 	ConnectionAttentionProblemClientSecretExpired    ConnectionAttentionProblem = "client_secret_expired"
 	ConnectionAttentionProblemClientSecretUnreadable ConnectionAttentionProblem = "client_secret_unreadable"
 	ConnectionAttentionProblemSelfRotationFailing    ConnectionAttentionProblem = "self_rotation_failing"
@@ -172,6 +176,8 @@ const (
 // Valid indicates whether the value is a known member of the ConnectionAttentionProblem enum.
 func (e ConnectionAttentionProblem) Valid() bool {
 	switch e {
+	case ConnectionAttentionProblemCheckFailing:
+		return true
 	case ConnectionAttentionProblemClientSecretExpired:
 		return true
 	case ConnectionAttentionProblemClientSecretUnreadable:
@@ -666,6 +672,7 @@ const (
 	RegisteredVaultProblemFailed                 RegisteredVaultProblem = "failed"
 	RegisteredVaultProblemFirewall               RegisteredVaultProblem = "firewall"
 	RegisteredVaultProblemForbidden              RegisteredVaultProblem = "forbidden"
+	RegisteredVaultProblemNotAllowed             RegisteredVaultProblem = "not_allowed"
 	RegisteredVaultProblemTooManyVersions        RegisteredVaultProblem = "too_many_versions"
 	RegisteredVaultProblemUnreachable            RegisteredVaultProblem = "unreachable"
 	RegisteredVaultProblemWrongTenant            RegisteredVaultProblem = "wrong_tenant"
@@ -685,6 +692,8 @@ func (e RegisteredVaultProblem) Valid() bool {
 	case RegisteredVaultProblemFirewall:
 		return true
 	case RegisteredVaultProblemForbidden:
+		return true
+	case RegisteredVaultProblemNotAllowed:
 		return true
 	case RegisteredVaultProblemTooManyVersions:
 		return true
@@ -997,6 +1006,33 @@ func (e VaultConnectionKind) Valid() bool {
 	case VaultConnectionKindEntra:
 		return true
 	case VaultConnectionKindKeyVault:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for VaultHealth.
+const (
+	VaultHealthFailing   VaultHealth = "failing"
+	VaultHealthHealthy   VaultHealth = "healthy"
+	VaultHealthNotTested VaultHealth = "not_tested"
+	VaultHealthRetrying  VaultHealth = "retrying"
+	VaultHealthUnknown   VaultHealth = "unknown"
+)
+
+// Valid indicates whether the value is a known member of the VaultHealth enum.
+func (e VaultHealth) Valid() bool {
+	switch e {
+	case VaultHealthFailing:
+		return true
+	case VaultHealthHealthy:
+		return true
+	case VaultHealthNotTested:
+		return true
+	case VaultHealthRetrying:
+		return true
+	case VaultHealthUnknown:
 		return true
 	default:
 		return false
@@ -1464,13 +1500,15 @@ type AppRegistrationSummary struct {
 	AppRegistrations AppRegistrationCounts `json:"appRegistrations"`
 	ClientSecrets    ClientSecretCounts    `json:"clientSecrets"`
 
-	// Connections What stops the Organization's Entra connections, Mail connection and
-	// Key Vault connections now, for its Organization admins: of the problems an Organization
+	// Connections What stops the Organization's Entra connections, Mail connection,
+	// Key Vault connections and Registered vaults now, for its Organization admins: of the problems an Organization
 	// admin's Organization digest lists, as of now, those it marks as
 	// danger. An Entra tenant whose last sync failed, or whose Entra
 	// connection's Write mode is Insufficient; and a connection whose
 	// client secret Lookout can't read, whose self-rotation is failing,
-	// or whose client secret has expired. An orphaned client secret on a
+	// or whose client secret has expired; and a Key Vault connection or a
+	// Registered vault whose health checks are failing, a vault only for
+	// what its connection's own problem doesn't explain. An orphaned client secret on a
 	// connection's app registration, and a client secret that only
 	// expires soon, aren't counted.
 	Connections      *ConnectionCounts     `json:"connections,omitempty"`
@@ -1792,33 +1830,48 @@ type ClientSecretValue = string
 // there's none.
 type ConnectionAttention struct {
 	// At Since when, or, for an expired client secret, when it expired.
-	At         time.Time                     `json:"at"`
+	At time.Time `json:"at"`
+
+	// CheckProblem What the checks found, for `check_failing`: a Registered vault's
+	// problem or a connection's, such as `unreachable` or
+	// `invalid_secret`.
+	CheckProblem *string `json:"checkProblem,omitempty"`
+
+	// Connection Which kind of connection it is, or `vault`, a Registered vault.
 	Connection ConnectionAttentionConnection `json:"connection"`
 
 	// KeyVaultConnectionId The Key Vault connection's ID, for one only.
 	KeyVaultConnectionId *openapi_types.UUID `json:"keyVaultConnectionId,omitempty"`
 
-	// Name The Entra tenant's display name for an Entra connection, a Key Vault connection's own, and empty for the Mail connection.
+	// Name The Entra tenant's display name for an Entra connection, a Key Vault connection's or a Registered vault's own, and empty for the Mail connection.
 	Name    string                     `json:"name"`
 	Problem ConnectionAttentionProblem `json:"problem"`
 
+	// RegisteredVaultId The Registered vault's ID, for one only.
+	RegisteredVaultId *openapi_types.UUID `json:"registeredVaultId,omitempty"`
+
 	// TenantId The Entra tenant's ID, for an Entra connection only.
 	TenantId *openapi_types.UUID `json:"tenantId,omitempty"`
+
+	// VaultCount How many Registered vaults a Key Vault connection reaches, for its `check_failing`.
+	VaultCount *int `json:"vaultCount,omitempty"`
 }
 
-// ConnectionAttentionConnection defines model for ConnectionAttention.Connection.
+// ConnectionAttentionConnection Which kind of connection it is, or `vault`, a Registered vault.
 type ConnectionAttentionConnection string
 
 // ConnectionAttentionProblem defines model for ConnectionAttention.Problem.
 type ConnectionAttentionProblem string
 
-// ConnectionCounts What stops the Organization's Entra connections, Mail connection and
-// Key Vault connections now, for its Organization admins: of the problems an Organization
+// ConnectionCounts What stops the Organization's Entra connections, Mail connection,
+// Key Vault connections and Registered vaults now, for its Organization admins: of the problems an Organization
 // admin's Organization digest lists, as of now, those it marks as
 // danger. An Entra tenant whose last sync failed, or whose Entra
 // connection's Write mode is Insufficient; and a connection whose
 // client secret Lookout can't read, whose self-rotation is failing,
-// or whose client secret has expired. An orphaned client secret on a
+// or whose client secret has expired; and a Key Vault connection or a
+// Registered vault whose health checks are failing, a vault only for
+// what its connection's own problem doesn't explain. An orphaned client secret on a
 // connection's app registration, and a client secret that only
 // expires soon, aren't counted.
 type ConnectionCounts struct {
@@ -1832,8 +1885,11 @@ type ConnectionCounts struct {
 	// MailHasProblems Whether the Mail connection is one of `withProblems`.
 	MailHasProblems bool `json:"mailHasProblems"`
 
-	// Total The connections there are, an Entra connection for each Entra tenant, the Mail connection if there is one, and the Key Vault connections.
+	// Total The connections there are, an Entra connection for each Entra tenant, the Mail connection if there is one, and the Key Vault connections; and the Registered vaults.
 	Total int `json:"total"`
+
+	// VaultsWithProblems How many of `withProblems` are Registered vaults.
+	VaultsWithProblems int `json:"vaultsWithProblems"`
 
 	// WithProblems Of `total`, those with at least one problem.
 	WithProblems int `json:"withProblems"`
@@ -2311,8 +2367,23 @@ type KeyVaultConnection struct {
 	DisplayName KeyVaultConnectionDisplayName `json:"displayName"`
 
 	// EntraTenantName That Entra tenant's display name, if it's registered to the Organization.
-	EntraTenantName *string            `json:"entraTenantName"`
-	Id              openapi_types.UUID `json:"id"`
+	EntraTenantName *string `json:"entraTenantName"`
+
+	// FailingSince Since when it's `failing`. Null if it isn't.
+	FailingSince *time.Time `json:"failingSince"`
+
+	// Health How a Registered vault, or a Key Vault connection, is doing, by its last
+	// test, which Lookout also runs itself. `healthy`: it passed. `failing`:
+	// it found a problem that a person has to fix, or, twice in a row, one that
+	// may pass. `retrying`: it found, for the first time, a problem that may
+	// pass, so Lookout tests again before counting it as failing.
+	// `not_tested`: there's no test of it as its connection is now. `unknown`:
+	// it passed, but too long ago to go by.
+	Health VaultHealth        `json:"health"`
+	Id     openapi_types.UUID `json:"id"`
+
+	// LastTest The last time Lookout got a token with it, or tried to, as when it was added, its client secret was saved, it was tested, or Lookout checked it. Null if it hasn't yet.
+	LastTest *KeyVaultConnectionTest `json:"lastTest"`
 
 	// SelfRotation How Lookout rotates a connection's own client secret (self-rotation):
 	// an Entra connection's through the connection itself, and the Mail
@@ -2361,7 +2432,8 @@ type KeyVaultConnectionTest struct {
 	// self-rotation switched the connection to less than an hour ago, as
 	// it can for a few minutes. Lookout also tries the previous one
 	// meanwhile, so nothing needs saving.
-	Problem *ConnectionProblem `json:"problem"`
+	Problem  *ConnectionProblem `json:"problem"`
+	TestedAt time.Time          `json:"testedAt"`
 }
 
 // KeyVaultSecretName A Key Vault secret's name, 1 to 127 letters, digits and hyphens.
@@ -3136,10 +3208,22 @@ type RegisteredVault struct {
 	CreatedAt  time.Time                 `json:"createdAt"`
 
 	// FailingBindingCount How many of those are failing.
-	FailingBindingCount int                `json:"failingBindingCount"`
-	Id                  openapi_types.UUID `json:"id"`
+	FailingBindingCount int `json:"failingBindingCount"`
 
-	// LastTest The last test of the vault with its connection, as when it was registered or its connection changed. Null if there wasn't one with the client ID the connection has now.
+	// FailingSince Since when it's `failing`. Null if it isn't.
+	FailingSince *time.Time `json:"failingSince"`
+
+	// Health How a Registered vault, or a Key Vault connection, is doing, by its last
+	// test, which Lookout also runs itself. `healthy`: it passed. `failing`:
+	// it found a problem that a person has to fix, or, twice in a row, one that
+	// may pass. `retrying`: it found, for the first time, a problem that may
+	// pass, so Lookout tests again before counting it as failing.
+	// `not_tested`: there's no test of it as its connection is now. `unknown`:
+	// it passed, but too long ago to go by.
+	Health VaultHealth        `json:"health"`
+	Id     openapi_types.UUID `json:"id"`
+
+	// LastTest The last test of the vault with its connection, as when it was registered or its connection changed, or Lookout's own check of it. Null if there wasn't one with the client ID the connection has now.
 	LastTest *RegisteredVaultTest `json:"lastTest"`
 
 	// LastWrittenAt When a rotation of a Rotation binding on it last wrote to it.
@@ -3244,7 +3328,8 @@ type RegisteredVaultName = string
 // RegisteredVaultProblem Why the vault can't be used, or null if it can.
 // `client_secret_unreadable` means Lookout can't decrypt the
 // connection's stored client secret, so it didn't reach the vault at
-// all.
+// all; `not_allowed` that the deployment no longer allows its vault URI,
+// so Lookout doesn't call it.
 type RegisteredVaultProblem string
 
 // RegisteredVaultSharing Which Teams may use the vault. With `allTeams`, every Team, and
@@ -3280,7 +3365,8 @@ type RegisteredVaultTest struct {
 	// Problem Why the vault can't be used, or null if it can.
 	// `client_secret_unreadable` means Lookout can't decrypt the
 	// connection's stored client secret, so it didn't reach the vault at
-	// all.
+	// all; `not_allowed` that the deployment no longer allows its vault URI,
+	// so Lookout doesn't call it.
 	Problem  *RegisteredVaultProblem `json:"problem"`
 	TestedAt time.Time               `json:"testedAt"`
 }
@@ -4311,6 +4397,15 @@ type VaultConnectionUses struct {
 	// Vaults The Registered vaults it reaches, by name.
 	Vaults []BindingRegisteredVault `json:"vaults"`
 }
+
+// VaultHealth How a Registered vault, or a Key Vault connection, is doing, by its last
+// test, which Lookout also runs itself. `healthy`: it passed. `failing`:
+// it found a problem that a person has to fix, or, twice in a row, one that
+// may pass. `retrying`: it found, for the first time, a problem that may
+// pass, so Lookout tests again before counting it as failing.
+// `not_tested`: there's no test of it as its connection is now. `unknown`:
+// it passed, but too long ago to go by.
+type VaultHealth string
 
 // VaultUri A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
 // a DNS suffix the deployment allows for sovereign clouds. Lookout

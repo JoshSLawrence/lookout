@@ -32,6 +32,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/riverqueue/river"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
@@ -41,6 +42,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
 )
 
 // Errors. The HTTP API turns each into a status and a message saying what
@@ -160,9 +162,10 @@ func (e *RateLimitedError) Error() string {
 	return fmt.Sprintf("Lookout checked the Key Vault connection less than %s ago", TestInterval)
 }
 
-// Service manages Key Vault connections for the API. It reaches Entra only to
-// get a token for Key Vault, to check a connection that's being saved or that
-// an Organization admin tests, and calls no vault.
+// Service manages Key Vault connections for the API, and checks them for the
+// worker. It reaches Entra only to get a token for Key Vault, to check a
+// connection that's being saved, that an Organization admin tests, or that's due
+// a check, and calls no vault.
 type Service struct {
 	pool     *pgxpool.Pool
 	q        *dbq.Queries
@@ -174,6 +177,11 @@ type Service struct {
 	// CheckTimeout bounds a check of a connection, which an Organization admin
 	// waits on: by default azure.RequestTimeout. Tests shorten it.
 	CheckTimeout time.Duration
+	// Metrics, if set, counts the checks it records.
+	Metrics *vaulthealth.Metrics
+	// jobs, if set, asks for checks of the vaults of connections that work
+	// again.
+	jobs *river.Client[pgx.Tx]
 
 	// checks is each Organization's budget of checks.
 	checks *ratelimit.Keyed
@@ -182,10 +190,11 @@ type Service struct {
 	lastChecked map[uuid.UUID]time.Time
 }
 
-// New returns a Service that seals client secrets with keys.
-func New(pool *pgxpool.Pool, keys *secretbox.Keyring, keyVault azure.KeyVault, log *slog.Logger) *Service {
+// New returns a Service that seals client secrets with keys, and queues checks
+// for the worker with jobs.
+func New(pool *pgxpool.Pool, keys *secretbox.Keyring, keyVault azure.KeyVault, jobs *river.Client[pgx.Tx], log *slog.Logger) *Service {
 	s := &Service{
-		pool: pool, q: dbq.New(pool), keys: keys, keyVault: keyVault, log: log,
+		pool: pool, q: dbq.New(pool), keys: keys, keyVault: keyVault, jobs: jobs, log: log,
 		Now: time.Now, CheckTimeout: azure.RequestTimeout, lastChecked: map[uuid.UUID]time.Time{},
 	}
 	s.checks = ratelimit.NewKeyed(ratelimit.Limit{Every: CheckInterval, Burst: CheckBurst}, checkKeys, func() time.Time { return s.Now() })
@@ -228,6 +237,20 @@ type Connection struct {
 	Version                      int32
 	CreatedAt                    time.Time
 	Uses                         Uses
+	// State is what its last check found.
+	State vaulthealth.State
+}
+
+// LastTest is the connection's last check, or nil if there wasn't one.
+func (c Connection) LastTest() *TestResult {
+	if c.State.TestedAt == nil {
+		return nil
+	}
+	if c.State.Problem == nil {
+		return &TestResult{OK: true, Message: passedMessage, TestedAt: *c.State.TestedAt}
+	}
+	p := azure.ConnectionProblem(*c.State.Problem)
+	return &TestResult{Problem: p, Message: p.KeyVaultAdvice(), TestedAt: *c.State.TestedAt}
 }
 
 // EntraConnection is an Entra connection, as what may reach vaults too.
@@ -324,6 +347,7 @@ func connections(ctx context.Context, q *dbq.Queries, m tenancy.Membership, id *
 			ClientSecretSetAt: r.ClientSecretSetAt, ClientSecretKeyVersion: r.ClientSecretKeyVersion,
 			ClientSecretUnreadableAt: r.ClientSecretUnreadableAt, ClientSecretUnreadableReason: r.ClientSecretUnreadableReason,
 			Version: r.Version, CreatedAt: r.CreatedAt, Uses: vaults.keyVault[r.ID],
+			State: vaulthealth.State{TestedAt: r.LastCheckedAt, Problem: r.LastCheckProblem, Since: r.FailingSince},
 		}
 		out[i].Uses.Setting, out[i].Uses.UnregisteredBindings = r.Setting, r.UnregisteredBindings
 	}
@@ -579,7 +603,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 	}
 
 	var out Connection
-	err = s.inTx(ctx, func(q *dbq.Queries) error {
+	err = s.inPgxTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
 		if err := tenancy.LockAsAdmin(ctx, q, m); err != nil {
 			return err
 		}
@@ -623,6 +647,9 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 			if err := record(ctx, q, m, audit.KeyVaultConnectionRenewed, id, before.TenantID, map[string]any{
 				"displayName": name, "clientId": before.ClientID.String(),
 			}); err != nil {
+				return err
+			}
+			if err := s.lift(ctx, tx, q, m.OrgID, id); err != nil {
 				return err
 			}
 		}
@@ -723,60 +750,6 @@ func unused(ctx context.Context, q *dbq.Queries, m tenancy.Membership, id uuid.U
 	return inUse
 }
 
-// TestResult is what Test connection found.
-type TestResult struct {
-	// OK means Entra gave the connection a token for Key Vault.
-	OK bool
-	// Problem is why not, when OK is false.
-	Problem azure.ConnectionProblem
-	// Message says what was found and, if something's wrong, what to do.
-	Message string
-}
-
-const passedMessage = "The connection works: Lookout got a Key Vault token with it. Test each vault to check its role there."
-
-// Test gets a token for Key Vault with a Key Vault connection, which is all
-// that can be known without a vault, and stores nothing. Only Organization
-// admins can, and no sooner than TestInterval after the connection's last
-// check, or past the Organization's budget, with a *RateLimitedError.
-func (s *Service) Test(ctx context.Context, m tenancy.Membership, id uuid.UUID) (TestResult, error) {
-	if !m.IsAdmin() {
-		return TestResult{}, tenancy.ErrForbidden
-	}
-	row, err := s.q.GetKeyVaultConnection(ctx, dbq.GetKeyVaultConnectionParams{OrganizationID: m.OrgID, ID: id})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return TestResult{}, tenancy.ErrNotFound
-	}
-	if err != nil {
-		return TestResult{}, fmt.Errorf("read the Key Vault connection: %w", err)
-	}
-	if err := s.allowCheck(ctx, m, &id); err != nil {
-		return TestResult{}, err
-	}
-	creds, err := OpenCredentials(s.q, s.keys, row.ID, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
-	if errors.Is(err, entra.ErrConnectionUnavailable) {
-		s.log.WarnContext(ctx, "Test connection: can't decrypt the Key Vault connection's client secret", "key_vault_connection_id", id,
-			"key_version", row.ClientSecretKeyVersion, "error", err)
-		return TestResult{Problem: azure.ProblemClientSecretUnreadable, Message: UnreadableAdvice(s.keys, row.ClientSecretKeyVersion, err)}, nil
-	}
-	if err != nil {
-		return TestResult{}, err
-	}
-	if row.ClientSecretUnreadableAt != nil {
-		if err := ClearUnreadable(ctx, s.q, row.ID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext); err != nil {
-			return TestResult{}, err
-		}
-	}
-	ctx, cancel := context.WithTimeout(ctx, s.CheckTimeout)
-	defer cancel()
-	if err := s.keyVault.Tenant(creds).CheckToken(ctx); err != nil {
-		s.log.InfoContext(ctx, "Test connection: no token for Key Vault", "key_vault_connection_id", id, "error", err)
-		p := azure.ProblemOf(err)
-		return TestResult{Problem: p, Message: p.KeyVaultAdvice()}, nil
-	}
-	return TestResult{OK: true, Message: passedMessage}, nil
-}
-
 // allowCheck fails with a *RateLimitedError unless Lookout may ask Entra for a
 // token now: for the Key Vault connection with this ID, if it has one yet, and
 // for the Organization. It takes from both limits, or from neither. Each API
@@ -822,12 +795,16 @@ func (s *Service) inSnapshot(ctx context.Context, fn func(q *dbq.Queries) error)
 }
 
 func (s *Service) inTx(ctx context.Context, fn func(q *dbq.Queries) error) error {
+	return s.inPgxTx(ctx, func(_ pgx.Tx, q *dbq.Queries) error { return fn(q) })
+}
+
+func (s *Service) inPgxTx(ctx context.Context, fn func(tx pgx.Tx, q *dbq.Queries) error) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err := fn(s.q.WithTx(tx)); err != nil {
+	if err := fn(tx, s.q.WithTx(tx)); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

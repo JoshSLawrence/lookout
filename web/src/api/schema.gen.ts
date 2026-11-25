@@ -1759,8 +1759,10 @@ export interface paths {
          *     Registered vault checks its role there. It answers 200 whether or not
          *     the connection works: `ok` says which, and `message` says what to do
          *     about a problem. That includes a client secret Lookout can't decrypt,
-         *     the problem `client_secret_unreadable`. It stores nothing. It runs at
-         *     most once every 10 seconds per connection, counting a new client secret,
+         *     the problem `client_secret_unreadable`. The result is stored as the
+         *     connection's last test, unless its client secret changed while it ran,
+         *     and the vaults that failed for want of its token are checked again. It
+         *     runs at most once every 10 seconds per connection, counting a new client secret,
          *     and within the Organization's checks, as when adding a connection;
          *     sooner answers 429 `rate_limited`, with `Retry-After`.
          */
@@ -1910,7 +1912,7 @@ export interface paths {
          *     seconds per vault; sooner answers 429. If the vault's connection changed
          *     while it ran, it stores nothing and answers 409 `key_vault_changed`.
          *     If the deployment no longer allows its vault URI, it answers 400
-         *     `invalid_vault_uri`, calling nothing.
+         *     `invalid_vault_uri`, calling nothing, and stores that.
          */
         post: operations["testRegisteredVault"];
         delete?: never;
@@ -4338,7 +4340,13 @@ export interface components {
             failingBindingCount: number;
             /** @description How many Rotation bindings write to its vault URI without being on it, as an unregistered vault. */
             unregisteredBindingCount: number;
-            /** @description The last test of the vault with its connection, as when it was registered or its connection changed. Null if there wasn't one with the client ID the connection has now. */
+            health: components["schemas"]["VaultHealth"];
+            /**
+             * Format: date-time
+             * @description Since when it's `failing`. Null if it isn't.
+             */
+            failingSince: string | null;
+            /** @description The last test of the vault with its connection, as when it was registered or its connection changed, or Lookout's own check of it. Null if there wasn't one with the client ID the connection has now. */
             lastTest: components["schemas"]["RegisteredVaultTest"] | null;
             /**
              * Format: date-time
@@ -4449,6 +4457,14 @@ export interface components {
             clientSecretUnreadable: components["schemas"]["ClientSecretUnreadable"] | null;
             selfRotation: components["schemas"]["SelfRotation"];
             uses: components["schemas"]["VaultConnectionUses"];
+            health: components["schemas"]["VaultHealth"];
+            /**
+             * Format: date-time
+             * @description Since when it's `failing`. Null if it isn't.
+             */
+            failingSince: string | null;
+            /** @description The last time Lookout got a token with it, or tried to, as when it was added, its client secret was saved, it was tested, or Lookout checked it. Null if it hasn't yet. */
+            lastTest: components["schemas"]["KeyVaultConnectionTest"] | null;
             /** Format: date-time */
             createdAt: string;
         };
@@ -4497,6 +4513,8 @@ export interface components {
             problem: components["schemas"]["ConnectionProblem"];
             /** @description What the test found and, if something's wrong, what to do. */
             message: string;
+            /** Format: date-time */
+            testedAt: string;
         };
         /** @description The Organization's setting for unregistered vaults, for Organization admins. */
         KeyVaultSettings: {
@@ -4599,10 +4617,22 @@ export interface components {
          * @description Why the vault can't be used, or null if it can.
          *     `client_secret_unreadable` means Lookout can't decrypt the
          *     connection's stored client secret, so it didn't reach the vault at
-         *     all.
+         *     all; `not_allowed` that the deployment no longer allows its vault URI,
+         *     so Lookout doesn't call it.
          * @enum {string|null}
          */
-        RegisteredVaultProblem: "unreachable" | "firewall" | "forbidden" | "connection" | "wrong_tenant" | "deleted_secret" | "too_many_versions" | "client_secret_unreadable" | "failed" | null;
+        RegisteredVaultProblem: "unreachable" | "firewall" | "forbidden" | "connection" | "wrong_tenant" | "deleted_secret" | "too_many_versions" | "client_secret_unreadable" | "not_allowed" | "failed" | null;
+        /**
+         * @description How a Registered vault, or a Key Vault connection, is doing, by its last
+         *     test, which Lookout also runs itself. `healthy`: it passed. `failing`:
+         *     it found a problem that a person has to fix, or, twice in a row, one that
+         *     may pass. `retrying`: it found, for the first time, a problem that may
+         *     pass, so Lookout tests again before counting it as failing.
+         *     `not_tested`: there's no test of it as its connection is now. `unknown`:
+         *     it passed, but too long ago to go by.
+         * @enum {string}
+         */
+        VaultHealth: "healthy" | "failing" | "retrying" | "not_tested" | "unknown";
         RegisteredVaultTest: {
             /** @description Whether Lookout reached the vault and may read it. */
             ok: boolean;
@@ -4759,18 +4789,20 @@ export interface components {
             connections?: components["schemas"]["ConnectionCounts"];
         };
         /**
-         * @description What stops the Organization's Entra connections, Mail connection and
-         *     Key Vault connections now, for its Organization admins: of the problems an Organization
+         * @description What stops the Organization's Entra connections, Mail connection,
+         *     Key Vault connections and Registered vaults now, for its Organization admins: of the problems an Organization
          *     admin's Organization digest lists, as of now, those it marks as
          *     danger. An Entra tenant whose last sync failed, or whose Entra
          *     connection's Write mode is Insufficient; and a connection whose
          *     client secret Lookout can't read, whose self-rotation is failing,
-         *     or whose client secret has expired. An orphaned client secret on a
+         *     or whose client secret has expired; and a Key Vault connection or a
+         *     Registered vault whose health checks are failing, a vault only for
+         *     what its connection's own problem doesn't explain. An orphaned client secret on a
          *     connection's app registration, and a client secret that only
          *     expires soon, aren't counted.
          */
         ConnectionCounts: {
-            /** @description The connections there are, an Entra connection for each Entra tenant, the Mail connection if there is one, and the Key Vault connections. */
+            /** @description The connections there are, an Entra connection for each Entra tenant, the Mail connection if there is one, and the Key Vault connections; and the Registered vaults. */
             total: number;
             /** @description Of `total`, those with at least one problem. */
             withProblems: number;
@@ -4778,6 +4810,8 @@ export interface components {
             mailHasProblems: boolean;
             /** @description How many of `withProblems` are Key Vault connections. */
             keyVaultWithProblems: number;
+            /** @description How many of `withProblems` are Registered vaults. */
+            vaultsWithProblems: number;
             first?: components["schemas"]["ConnectionAttention"];
         };
         /**
@@ -4785,9 +4819,12 @@ export interface components {
          *     there's none.
          */
         ConnectionAttention: {
-            /** @enum {string} */
-            connection: "entra" | "mail" | "key_vault";
-            /** @description The Entra tenant's display name for an Entra connection, a Key Vault connection's own, and empty for the Mail connection. */
+            /**
+             * @description Which kind of connection it is, or `vault`, a Registered vault.
+             * @enum {string}
+             */
+            connection: "entra" | "mail" | "key_vault" | "vault";
+            /** @description The Entra tenant's display name for an Entra connection, a Key Vault connection's or a Registered vault's own, and empty for the Mail connection. */
             name: string;
             /**
              * Format: uuid
@@ -4799,8 +4836,21 @@ export interface components {
              * @description The Key Vault connection's ID, for one only.
              */
             keyVaultConnectionId?: string;
+            /**
+             * Format: uuid
+             * @description The Registered vault's ID, for one only.
+             */
+            registeredVaultId?: string;
             /** @enum {string} */
-            problem: "sync_failed" | "write_insufficient" | "client_secret_unreadable" | "self_rotation_failing" | "client_secret_expired";
+            problem: "sync_failed" | "write_insufficient" | "client_secret_unreadable" | "self_rotation_failing" | "client_secret_expired" | "check_failing";
+            /**
+             * @description What the checks found, for `check_failing`: a Registered vault's
+             *     problem or a connection's, such as `unreachable` or
+             *     `invalid_secret`.
+             */
+            checkProblem?: string;
+            /** @description How many Registered vaults a Key Vault connection reaches, for its `check_failing`. */
+            vaultCount?: number;
             /**
              * Format: date-time
              * @description Since when, or, for an expired client secret, when it expired.

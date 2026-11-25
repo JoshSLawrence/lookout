@@ -258,7 +258,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	vault = hookKeyVault{KeyVault: vault, h: hk}
 	rotator, err := bindings.NewRotator(pool, bindings.RotatorOptions{
 		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, KeyVault: vault,
-		Recorder: recorder, PublicBaseURL: base, Log: log,
+		Recorder: recorder, Jobs: jobs, PublicBaseURL: base, Log: log,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -278,8 +278,8 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	syncer.OnSynced = worker.AfterSync(pool, rotator, selfRotator)
 
 	bindingsSvc := bindings.New(pool, keys, vault, jobs, nil, log)
-	keyVaults := keyvaults.New(pool, keys, vault, []string{sovereignSuffix}, log)
-	keyVaultConnections := kvconn.New(pool, keys, vault, log)
+	keyVaults := keyvaults.New(pool, keys, vault, jobs, []string{sovereignSuffix}, log)
+	keyVaultConnections := kvconn.New(pool, keys, vault, jobs, log)
 	digestSettings := digest.New(pool, recorder, base, log)
 	extraAddresses := extraaddress.New(pool, recorder)
 	if opts.auditExports == nil {

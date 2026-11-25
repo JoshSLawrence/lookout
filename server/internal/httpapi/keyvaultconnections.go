@@ -42,7 +42,7 @@ func (s *Server) ListKeyVaultConnections(ctx context.Context, _ api.ListKeyVault
 			// Removed between the two reads.
 			v = selfrotation.Pending(selfrotation.ConnectionKeyVault)
 		}
-		out.Connections[i] = keyVaultConnectionJSON(c, v)
+		out.Connections[i] = s.keyVaultConnectionJSON(c, v)
 	}
 	for i, c := range list.Entra {
 		out.EntraConnections[i] = api.EntraVaultConnection{
@@ -68,7 +68,7 @@ func (s *Server) CreateKeyVaultConnection(ctx context.Context, req api.CreateKey
 	if err != nil {
 		return keyVaultConnectionFailure(err)
 	}
-	return api.CreateKeyVaultConnection201JSONResponse(keyVaultConnectionJSON(created, selfrotation.Pending(selfrotation.ConnectionKeyVault))), nil
+	return api.CreateKeyVaultConnection201JSONResponse(s.keyVaultConnectionJSON(created, selfrotation.Pending(selfrotation.ConnectionKeyVault))), nil
 }
 
 // GetKeyVaultConnection implements GET /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}.
@@ -85,7 +85,7 @@ func (s *Server) GetKeyVaultConnection(ctx context.Context, req api.GetKeyVaultC
 	if err != nil {
 		return keyVaultConnectionFailure(err)
 	}
-	return api.GetKeyVaultConnection200JSONResponse(keyVaultConnectionJSON(c, v)), nil
+	return api.GetKeyVaultConnection200JSONResponse(s.keyVaultConnectionJSON(c, v)), nil
 }
 
 // UpdateKeyVaultConnection implements PATCH /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}.
@@ -108,7 +108,7 @@ func (s *Server) UpdateKeyVaultConnection(ctx context.Context, req api.UpdateKey
 	if err != nil {
 		return keyVaultConnectionFailure(err)
 	}
-	return api.UpdateKeyVaultConnection200JSONResponse(keyVaultConnectionJSON(c, v)), nil
+	return api.UpdateKeyVaultConnection200JSONResponse(s.keyVaultConnectionJSON(c, v)), nil
 }
 
 // RemoveKeyVaultConnection implements DELETE /api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}.
@@ -133,22 +133,32 @@ func (s *Server) TestKeyVaultConnection(ctx context.Context, req api.TestKeyVaul
 	if err != nil {
 		return keyVaultConnectionFailure(err)
 	}
-	out := api.KeyVaultConnectionTest{Ok: res.OK, Message: res.Message}
+	return api.TestKeyVaultConnection200JSONResponse(keyVaultConnectionTestJSON(res)), nil
+}
+
+func keyVaultConnectionTestJSON(res kvconn.TestResult) api.KeyVaultConnectionTest {
+	out := api.KeyVaultConnectionTest{Ok: res.OK, Message: res.Message, TestedAt: res.TestedAt}
 	if !res.OK {
 		p := api.ConnectionProblem(res.Problem)
 		out.Problem = &p
 	}
-	return api.TestKeyVaultConnection200JSONResponse(out), nil
+	return out
 }
 
-func keyVaultConnectionJSON(c kvconn.Connection, v selfrotation.View) api.KeyVaultConnection {
-	return api.KeyVaultConnection{
+func (s *Server) keyVaultConnectionJSON(c kvconn.Connection, v selfrotation.View) api.KeyVaultConnection {
+	out := api.KeyVaultConnection{
 		Id: c.ID, Version: int(c.Version), DisplayName: c.DisplayName, TenantId: c.TenantID, EntraTenantName: c.EntraTenantName,
 		ClientId: c.ClientID, ClientSecretSetAt: c.ClientSecretSetAt,
 		ClientSecretUnreadable: clientSecretUnreadableJSON(c.ClientSecretUnreadableAt, c.ClientSecretUnreadableReason, c.ClientSecretKeyVersion),
 		SelfRotation:           selfRotationJSON(v),
 		Uses:                   vaultConnectionUsesJSON(c.Uses), CreatedAt: c.CreatedAt,
+		Health: api.VaultHealth(c.State.Health(s.KeyVaultConnections.Now())), FailingSince: c.State.FailingSince(),
 	}
+	if last := c.LastTest(); last != nil {
+		test := keyVaultConnectionTestJSON(*last)
+		out.LastTest = &test
+	}
+	return out
 }
 
 func vaultConnectionUsesJSON(u kvconn.Uses) api.VaultConnectionUses {
