@@ -50,7 +50,7 @@ Observations:
 
 So the risk is specific to **rotation**: adding a credential to an app registration whose credentials the token service already has cached per node. That is every rotation Lookout performs, and every rotation-case sample was refused until about 8 m 20 s and never after.
 
-**Later measurement (added 25 Nov 2026).** Measured live while the connection half was being built, the last refusal came 9 m 1 s after the client secret was created. So the 8 m 20 s above is not a bound, and the window is not as fixed as these samples, all within 5 s of each other, suggested.
+**Later measurement (added 25 Nov 2026).** In two live self-rotations of a connection, run for #248, the last token request that Entra refused, and that fell back, came **9 m 1 s** after the switch in the first and **8 m 29 s** in the second. They're timed from the switch, which comes within two minutes after the client secret is created, so from creation they're somewhat longer. So the 8 m 20 s above is not a bound, and the window is not as fixed as these samples, all within 5 s of each other, suggested.
 
 **Microsoft documentation.** No Microsoft page states a bound. Microsoft's identity blog, [Designing for eventual consistency for Microsoft Entra](https://devblogs.microsoft.com/identity/designing-for-eventual-consistency-for-microsoft-entra/) (24 Mar 2026), says directory writes are "accepted first and replicated asynchronously across directory replicas" and recommends retry with backoff, with no time bound. The Graph [application: addPassword](https://learn.microsoft.com/en-us/graph/api/application-addpassword?view=graph-rest-1.0) reference has no propagation note. The [AADSTS error reference](https://learn.microsoft.com/en-us/entra/identity-platform/reference-error-codes) defines 7000215 only as "Invalid client secret is provided". A third-party note estimates 10–30 s, which our data contradicts. Treat the wait as an engineering margin over measurement, not a guarantee.
 
@@ -81,7 +81,7 @@ A **forced rotation still waits by default**. Forcing doesn't revoke the old cli
 
 ### Why 12 minutes
 
-The longest refusal measured so far came **9 m 1 s** after the client secret was created, measured live while the connection half was being built (§2). Twelve minutes is that plus a margin of about 33%.
+The longest refusal measured so far came **9 m 1 s** after the switch, in a connection's self-rotation run live for #248 (§2). Twelve minutes is that plus a margin of about 33%.
 
 The default was first 10 minutes. Three of three rotation-case samples in §2 saw their last refusal between 8 m 16 s and 8 m 21 s (the issue's earlier 3 m 13 s was a shorter poll of the same window), and ten minutes was that bound plus a 20% margin. Against 9 m 1 s it left only about 11%, so it was raised on 25 Nov 2026.
 
@@ -187,7 +187,7 @@ The fallback is the only option that is correct whatever the propagation time tu
 
 ### Why one hour
 
-Measured propagation is about 8 m 20 s and the wait only needs to cover the token endpoint, which the fallback does per call; a token obtained with either secret lasts about an hour, so after an hour every cached token has been refreshed at least once with the new secret preferred. 24 h would only extend how long two secrets are stored. The previous client secret itself stays valid in Entra until its expiry, as today, so the fallback's window changes nothing in Entra.
+Measured propagation is up to about 9 minutes (§2) and the wait only needs to cover the token endpoint, which the fallback does per call; a token obtained with either secret lasts about an hour, so after an hour every cached token has been refreshed at least once with the new secret preferred. 24 h would only extend how long two secrets are stored. The previous client secret itself stays valid in Entra until its expiry, as today, so the fallback's window changes nothing in Entra.
 
 ### Security of two sealed secrets
 
