@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Vault } from "lucide-react";
+import { KeyRound } from "lucide-react";
 import { useEffect, useId, useRef, type ReactNode } from "react";
 
 import type { RegisteredVault, TeamKeyVault, VaultConnectionRef } from "../api/client";
@@ -309,7 +309,7 @@ export function NoVaultShared({
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <span className="text-xs font-medium text-fg-2">Key Vault</span>
-      <EmptyState icon={Vault} title={`No Key Vault is shared with ${teamName}`}>
+      <EmptyState icon={KeyRound} title={`No Key Vault is shared with ${teamName}`}>
         {orgName} only allows new Rotation bindings to Registered vaults.{" "}
         {isAdmin ? (
           <>

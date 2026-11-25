@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate, useParams } from "@tanstack/react-router";
-import { Pencil, Trash2, Vault } from "lucide-react";
+import { KeyRound, Pencil, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 
 import {
@@ -319,7 +319,7 @@ function BindingsSection({
         {bindingsTotal > 0 && <Pill>{bindingsTotal}</Pill>}
       </h2>
       {bindings.length === 0 ? (
-        <EmptyState icon={Vault} title="No Rotation bindings yet">
+        <EmptyState icon={KeyRound} title="No Rotation bindings yet">
           Nothing writes to this vault. Its Rotation bindings will be listed here.
         </EmptyState>
       ) : (

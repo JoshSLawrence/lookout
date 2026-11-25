@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useParams, type LinkProps } from "@tanstack/react-router";
 import {
   Bell,
+  Box,
   Building,
   Building2,
   Check,
@@ -20,7 +21,6 @@ import {
   Sun,
   User,
   Users,
-  Vault,
   type LucideIcon,
 } from "lucide-react";
 import { useId, type ReactNode } from "react";
@@ -130,11 +130,7 @@ export function Sidebar({ onSignOut, signingOut }: { onSignOut: () => void; sign
             >
               Overview
             </NavItem>
-            <NavItem
-              to="/o/$orgSlug/app-registrations"
-              params={{ orgSlug: org.slug }}
-              icon={KeyRound}
-            >
+            <NavItem to="/o/$orgSlug/app-registrations" params={{ orgSlug: org.slug }} icon={Box}>
               App registrations
             </NavItem>
             <NavItem to="/o/$orgSlug/teams" params={{ orgSlug: org.slug }} icon={Users}>
@@ -212,7 +208,7 @@ function AdministrationGroup({ orgSlug }: { orgSlug: string }) {
       <NavItem to="/o/$orgSlug/entra-tenants" params={{ orgSlug }} icon={Building2}>
         Entra tenants
       </NavItem>
-      <NavItem to="/o/$orgSlug/key-vaults" params={{ orgSlug }} icon={Vault}>
+      <NavItem to="/o/$orgSlug/key-vaults" params={{ orgSlug }} icon={KeyRound}>
         Key Vaults
       </NavItem>
       <NavItem to="/o/$orgSlug/defaults" params={{ orgSlug }} icon={SlidersHorizontal}>
