@@ -158,9 +158,9 @@ export function AdminsOnly({ title, children }: { title: string; children?: Reac
       <Callout tone="info">
         {children ?? (
           <p>
-            Only Organization admins can see the Organization’s members and Invitations. To add
-            someone to a Team you own, use Add a member on the Team’s page, which finds them by
-            name.
+            Only Organization admins can see the Organization’s members and Invitations. Ask an
+            Organization admin to invite someone. To add someone to a Team you own, use Add a member
+            on the Team’s page, which finds them by name.
           </p>
         )}
       </Callout>

@@ -45,8 +45,8 @@ export function OrgAuditPage() {
     return (
       <AdminsOnly title="Audit log">
         <p>
-          Only Organization admins can see {org.data.name}’s audit log. To find out what changed,
-          ask one of them.
+          Only Organization admins can see {org.data.name}’s audit log. Ask an Organization admin
+          what changed.
         </p>
       </AdminsOnly>
     );
