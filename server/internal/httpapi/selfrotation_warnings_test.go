@@ -499,7 +499,7 @@ func TestSelfRotationTurnedOffMidRotation(t *testing.T) {
 // TestSelfRotationBlockedWithPendingFails covers a rotation that left a
 // client secret pending when Lookout may no longer write to the app
 // registration: it can neither finish nor remove it, so Organization
-// admins hear Rotation failed, once.
+// admins hear Self-rotation failed, once.
 func TestSelfRotationBlockedWithPendingFails(t *testing.T) {
 	parallel(t)
 	o := newSelfRotationOrg(t)
@@ -513,8 +513,11 @@ func TestSelfRotationBlockedWithPendingFails(t *testing.T) {
 
 	h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
 	h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
-	if got := h.mailTo("Rotation failed: the Entra connection of Contoso"); len(got) != 1 {
-		t.Fatalf("%d Rotation failed emails, want 1", len(got))
+	if got := h.mailTo("Self-rotation failed: the Entra connection of Contoso"); len(got) != 1 {
+		t.Fatalf("%d Self-rotation failed emails, want 1", len(got))
+	}
+	if n := h.count(`SELECT count(*) FROM notification_events WHERE kind = $1 AND data->>'stuck' = 'true'`, string(notify.KindConnectionRotationFailed)); n != 1 {
+		t.Errorf("%d Self-rotation failed events say it's stuck, want 1", n)
 	}
 	sr := h.entraTenant(o.avery, "contoso", contoso).SelfRotation
 	if sr.LastError == nil || !strings.Contains(*sr.LastError, pending.String()) || sr.FailingSince == nil {

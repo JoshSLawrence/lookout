@@ -151,7 +151,7 @@ Whenever Lookout won't rotate, it says so by email to Organization admins:
 - **No client secret matches,** or Lookout can't read the app registration:
   an "Expiry unknown" reminder every week until it can.
 - **Rotations keep failing,** or a rotation left a new client secret that
-  Lookout can no longer remove: Rotation failed.
+  Lookout can no longer remove: Self-rotation failed.
 
 ## 4. Register the Entra tenant in Lookout
 

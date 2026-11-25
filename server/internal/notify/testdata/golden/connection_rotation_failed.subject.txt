@@ -1,1 +1,1 @@
-Rotation failed: the Mail connection
+Self-rotation failed: the Mail connection
