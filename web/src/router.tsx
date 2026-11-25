@@ -19,6 +19,7 @@ import {
   MemberCrumb,
   OrganizationCrumb,
   RegisteredVaultCrumb,
+  RotationBindingCrumb,
   TeamCrumb,
 } from "./components/Breadcrumbs";
 import { AccountPage } from "./pages/AccountPage";
@@ -27,6 +28,7 @@ import { HomePage } from "./pages/HomePage";
 import { NotFoundPage, UnmatchedNotFoundPage } from "./pages/NotFoundPage";
 import { AppRegistrationPage } from "./pages/org/AppRegistrationPage";
 import { AppRegistrationsPage } from "./pages/org/AppRegistrationsPage";
+import { BindingPage } from "./pages/org/BindingPage";
 import { DeliveriesPage } from "./pages/org/DeliveriesPage";
 import { EntraTenantsPage } from "./pages/org/EntraTenantsPage";
 import { validateMasterListSearch, type MasterListSearch } from "./pages/org/masterListSearch";
@@ -188,6 +190,14 @@ const appRegistrationRoute = createRoute({
   path: "/app-registrations/$appRegistrationId",
   staticData: { crumb: AppRegistrationCrumb, crumbParent: appRegistrationsRoute },
   component: AppRegistrationPage,
+});
+
+// One of an app registration's Rotation bindings.
+const rotationBindingRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/app-registrations/$appRegistrationId/bindings/$bindingId",
+  staticData: { crumb: RotationBindingCrumb, crumbParent: appRegistrationRoute },
+  component: BindingPage,
 });
 
 // The member directory and the Invitations, for Organization admins, in
@@ -475,6 +485,7 @@ export const routeTree = rootRoute.addChildren([
       orgIndexRoute,
       appRegistrationsRoute,
       appRegistrationRoute,
+      rotationBindingRoute,
       membersRoute,
       memberRoute,
       teamsRoute,
@@ -518,7 +529,7 @@ declare module "@tanstack/react-router" {
   interface StaticDataRouteOption {
     /** The route's breadcrumb: its name, or a component that names its object, such as the open Team. */
     crumb?: string | ComponentType;
-    /** For a detail page that isn't nested under its list page, that list page, whose crumb comes first. */
+    /** For a detail page that isn't nested under the page it belongs to, such as its list page, that page, whose crumbs come first. */
     crumbParent?: CrumbRoute;
   }
 }
@@ -530,5 +541,5 @@ declare module "@tanstack/react-router" {
 interface CrumbRoute {
   id: string;
   fullPath: string;
-  options: { staticData?: { crumb?: string | ComponentType } };
+  options: { staticData?: { crumb?: string | ComponentType; crumbParent?: CrumbRoute } };
 }

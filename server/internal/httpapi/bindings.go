@@ -57,6 +57,23 @@ func (s *Server) CreateRotationBinding(ctx context.Context, req api.CreateRotati
 	return api.CreateRotationBinding201JSONResponse(out), nil
 }
 
+// GetRotationBinding implements GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}.
+func (s *Server) GetRotationBinding(ctx context.Context, req api.GetRotationBindingRequestObject) (api.GetRotationBindingResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.Bindings.Get(ctx, m, req.AppRegistrationId, req.BindingId)
+	if err != nil {
+		return bindingFailure(err, appRegistrationNotFound)
+	}
+	out, err := s.bindingJSON(ctx, m, b)
+	if err != nil {
+		return bindingFailure(err, appRegistrationNotFound)
+	}
+	return api.GetRotationBinding200JSONResponse(out), nil
+}
+
 // UpdateRotationBinding implements PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}.
 func (s *Server) UpdateRotationBinding(ctx context.Context, req api.UpdateRotationBindingRequestObject) (api.UpdateRotationBindingResponseObject, error) {
 	m, err := membershipFrom(ctx)
@@ -313,25 +330,38 @@ func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note
 		out.RegisteredVault = &api.BindingRegisteredVault{Id: v.ID, Name: v.Name}
 	}
 	out.Warning = bindingWarning(b)
-	if b.Effective != nil {
-		out.Effective = &api.EffectiveValues{
-			LifetimeDays: b.Effective.LifetimeDays, RotationThresholdDays: b.Effective.RotationThresholdDays,
-			HeadsUpOffsetDays: b.Effective.HeadsUpOffsetDays, DeletionWarningOffsetDays: b.Effective.DeletionWarningOffsetDays,
-		}
-	}
+	out.Effective = effectiveJSON(b.Effective)
 	if len(b.Invalid) > 0 {
 		reason := b.Invalid.Error()
 		out.InvalidReason = &reason
 	}
-	if b.Current != nil {
-		c := managedJSON(*b.Current)
-		out.CurrentClientSecret = &c
-	}
+	out.CurrentClientSecret = currentJSON(b.Current)
 	out.Rotation = rotationJSON(b.Rotation)
 	for i, cs := range b.Superseded {
 		out.SupersededClientSecrets[i] = managedJSON(cs)
 	}
 	return out
+}
+
+// effectiveJSON are the values a binding rotates with. It's nil if they no
+// longer resolve.
+func effectiveJSON(e *rotationpolicy.Effective) *api.EffectiveValues {
+	if e == nil {
+		return nil
+	}
+	return &api.EffectiveValues{
+		LifetimeDays: e.LifetimeDays, RotationThresholdDays: e.RotationThresholdDays,
+		HeadsUpOffsetDays: e.HeadsUpOffsetDays, DeletionWarningOffsetDays: e.DeletionWarningOffsetDays,
+	}
+}
+
+// currentJSON is a binding's current client secret. It's nil if it has none.
+func currentJSON(cs *bindings.ManagedClientSecret) *api.ManagedClientSecret {
+	if cs == nil {
+		return nil
+	}
+	out := managedJSON(*cs)
+	return &out
 }
 
 // rotationJSON is a rotation in progress. It's nil if there isn't one.
@@ -471,6 +501,7 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 }
 
 func (e apiError) VisitCreateRotationBindingResponse(w http.ResponseWriter) error  { return e.visit(w) }
+func (e apiError) VisitGetRotationBindingResponse(w http.ResponseWriter) error     { return e.visit(w) }
 func (e apiError) VisitUpdateRotationBindingResponse(w http.ResponseWriter) error  { return e.visit(w) }
 func (e apiError) VisitForceRotationResponse(w http.ResponseWriter) error          { return e.visit(w) }
 func (e apiError) VisitWriteRotationNowResponse(w http.ResponseWriter) error       { return e.visit(w) }

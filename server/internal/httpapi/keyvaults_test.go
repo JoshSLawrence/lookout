@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1314,5 +1315,91 @@ func TestRegisteredVaultDetail(t *testing.T) {
 	d = o.vaultDetail(v.Id)
 	if len(d.Bindings) != keyvaults.MaxBindings || d.BindingsTotal != 253 || d.Vault.BindingCount != 252 || d.Bindings[0].Id != unregistered.Id {
 		t.Errorf("listed %d of %d, %d on it", len(d.Bindings), d.BindingsTotal, d.Vault.BindingCount)
+	}
+}
+
+// TestRegisteredVaultBindingSchedules covers when a vault's page says each
+// binding next rotates, and how its rotations go: as its own app
+// registration says it, whichever Entra tenant that's in.
+func TestRegisteredVaultBindingSchedules(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	v := o.paymentsVault(selectedTeams(o.payments.Id, o.ops.Id))
+	on := func(br *browser, app api.AppRegistration, name string, req api.CreateRotationBindingRequest) api.RotationBinding {
+		t.Helper()
+		req.RegisteredVaultId, req.KeyVaultSecretName, req.AdoptCurrentValue = &v.Id, name, new(true)
+		res := o.createBinding(br, app, *app.ClientSecrets[0].DisplayName, req)
+		wantStatus(t, res, http.StatusCreated)
+		return decode[api.RotationBinding](t, res)
+	}
+	waiting := on(o.blake, o.hr, "waiting", api.CreateRotationBindingRequest{
+		Overrides: &api.BindingOverrides{RotationThresholdDays: new(21)},
+	})
+	if err := o.rotateNow(waiting.Id); err != nil {
+		t.Fatal(err)
+	}
+	failing := on(o.blake, o.build, "failing", api.CreateRotationBindingRequest{})
+	o.failRotations(failing.Id, 1)
+	h.exec(`UPDATE rotation_bindings SET failing_since = now() WHERE id = $1`, failing.Id)
+	// In another Entra tenant, whose policy no longer allows its values.
+	wantStatus(t, h.claim(o.avery, o.fabrOrders.Id, o.ops.Id), http.StatusOK)
+	invalid := on(o.avery, o.detail(o.fabrOrders.Id).AppRegistration, "invalid", api.CreateRotationBindingRequest{})
+	h.exec(`UPDATE entra_tenants SET password_lifetime_status = 'set', password_lifetime_days = 10 WHERE tenant_id = $1`, o.fabr)
+	// A rotation that waits to write, which Blake hurries.
+	h.exec(`UPDATE rotation_bindings SET rotation_requested_at = now(), rotation_lease = gen_random_uuid(), rotation_started_at = now(), rotation_attempt_name = 'waiting',
+		rotation_attempt_end = now() + interval '180 days', rotation_created_at = now(), rotation_writes_at = now() + interval '10 minutes' WHERE id = $1`, waiting.Id)
+	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, waiting.Id)+"/write-now", nil), http.StatusAccepted)
+
+	d := o.vaultDetail(v.Id)
+	got := map[uuid.UUID]api.RegisteredVaultBinding{}
+	for _, b := range d.Bindings {
+		got[b.Id] = b
+	}
+	if len(got) != 3 {
+		t.Fatalf("%d bindings, want 3", len(got))
+	}
+	for _, b := range []api.RotationBinding{waiting, failing, invalid} {
+		want := o.detail(b.AppRegistrationId).Bindings[0]
+		have := got[b.Id]
+		if !reflect.DeepEqual(have.FailingSince, want.FailingSince) || have.ConsecutiveFailures != want.ConsecutiveFailures ||
+			have.RotationQueued != want.RotationQueued || !reflect.DeepEqual(have.Rotation, want.Rotation) ||
+			!reflect.DeepEqual(have.Effective, want.Effective) || !reflect.DeepEqual(have.CurrentClientSecret, want.CurrentClientSecret) {
+			t.Errorf("%s is listed as %+v, and its app registration says %+v", b.KeyVaultSecretName, have, want)
+		}
+	}
+	if b := got[waiting.Id]; b.Rotation == nil || b.Rotation.WriteNow == nil || !b.RotationQueued || b.Effective.RotationThresholdDays != 21 || b.CurrentClientSecret == nil {
+		t.Errorf("waiting is %+v", b)
+	}
+	if b := got[failing.Id]; b.State != api.Failing || b.ConsecutiveFailures != 1 || b.FailingSince == nil {
+		t.Errorf("failing is %+v", b)
+	}
+	if b := got[invalid.Id]; b.Effective != nil {
+		t.Errorf("invalid is %+v", b)
+	}
+}
+
+// TestSchedulesAreForAdmins covers package bindings' own checks of who may
+// list the schedules of bindings across app registrations, and of which.
+func TestSchedulesAreForAdmins(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	res := o.onHR(o.blake, api.CreateRotationBindingRequest{})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	svc := o.h.bindings
+	admin := tenancy.Membership{OrgID: o.orgID, AccountID: o.avery.accountID, Role: tenancy.RoleAdmin}
+	got, err := svc.Schedules(t.Context(), admin, []uuid.UUID{b.Id, uuid.New()})
+	if _, ok := got[b.Id]; err != nil || len(got) != 1 || !ok {
+		t.Errorf("an admin gets %v, %v", got, err)
+	}
+	member := tenancy.Membership{OrgID: o.orgID, AccountID: o.blake.accountID, Role: tenancy.RoleMember}
+	if _, err := svc.Schedules(t.Context(), member, []uuid.UUID{b.Id}); !errors.Is(err, tenancy.ErrForbidden) {
+		t.Errorf("a member gets %v", err)
+	}
+	// Another Organization's admin, naming this one's binding.
+	elsewhere := tenancy.Membership{OrgID: uuid.New(), AccountID: o.avery.accountID, Role: tenancy.RoleAdmin}
+	if got, err := svc.Schedules(t.Context(), elsewhere, []uuid.UUID{b.Id}); err != nil || len(got) != 0 {
+		t.Errorf("another Organization's admin gets %v, %v", got, err)
 	}
 }
