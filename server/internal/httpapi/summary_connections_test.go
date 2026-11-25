@@ -2,7 +2,9 @@ package httpapi_test
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -101,7 +103,7 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 	// Two Entra connections, the Mail connection and two Key Vault
 	// connections, none with a problem.
 	writer := h.addKeyVaultConnection(o.avery, "Vault writer", o.contoso, o.export.AppId, "writer")
-	h.addKeyVaultConnection(o.avery, "Another writer", uuid.New(), uuid.New(), "another")
+	h.addKeyVaultConnection(o.avery, "Another writer", o.contoso, uuid.New(), "another")
 	got, _ := sc.connectionsOf(o.avery, "contoso", "")
 	if got == nil || *got != (api.ConnectionCounts{Total: 5}) {
 		t.Fatalf("with no problems: %+v", got)
@@ -233,17 +235,20 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 	}
 	h.setOrphanHandling(o.avery, api.ReportOnly)
 	all, _ := sc.stopperRows()
-	orphans := map[string]int{}
+	orphans := make([]string, 0, len(all))
 	for _, r := range all {
-		orphans[r.Connection+" "+r.Problem]++
+		orphans = append(orphans, fmt.Sprintf("%s %q: %s %s", r.Connection, r.Name, r.Problem, r.Subject))
 	}
-	for _, connection := range []string{"entra", "mail", "key_vault"} {
-		if orphans[connection+" orphaned_client_secret"] == 0 {
-			t.Fatalf("the digest lists %+v, want an orphan of each kind of connection", all)
-		}
+	slices.Sort(orphans)
+	// Each once, though the Mail connection's app registration has two.
+	want := []string{
+		fmt.Sprintf("entra %q: orphaned_client_secret Lookout connection", contosoName),
+		`key_vault "Vault writer": orphaned_client_secret export`,
+		`mail "": orphaned_client_secret payroll-old`,
+		`mail "": orphaned_client_secret payroll-prod`,
 	}
-	if len(orphans) != 3 {
-		t.Fatalf("the digest lists %+v, want only orphans", all)
+	if !slices.Equal(orphans, want) {
+		t.Fatalf("the digest lists %q, want %q", orphans, want)
 	}
 	got, _ = sc.connectionsOf(o.avery, "contoso", "")
 	if got == nil || *got != (api.ConnectionCounts{Total: 5}) {

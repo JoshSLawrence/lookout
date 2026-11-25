@@ -754,7 +754,7 @@ func orgScopedQuery(method, path, query string, body func(to *orgFixture) any) i
 		strings.Contains(path, "{claimRequestId}") || strings.Contains(path, "{membershipRequestId}") ||
 		strings.Contains(path, "{bindingId}") || strings.Contains(path, "{keyId}") ||
 		strings.Contains(path, "{subscriptionId}") || strings.Contains(path, "{addressId}") ||
-		strings.Contains(path, "{vaultId}")
+		strings.Contains(path, "{vaultId}") || strings.Contains(path, "{connectionId}")
 	return isolationEndpoint{method: method, path: path, attacks: func(from, to *orgFixture) []attack {
 		var b any
 		if body != nil {
