@@ -19,8 +19,8 @@ import (
 // false, so a body with a field the schema doesn't name is rejected with a
 // 400 rather than having that field silently ignored, which would let a
 // misspelt field look like it had been applied. So is a body with anything
-// but white space after its JSON value, and one that leaves out a field
-// presenceRequired or presenceRequiredOrNull lists.
+// but white space after its JSON value, and one that leaves out a required
+// boolean or a field presenceRequiredOrNull or presenceRequiredIfSent lists.
 //
 // Only UnmarshalRead, which decodes whole request bodies, is strict.
 // Unmarshal stays encoding/json's, because the generated union and
@@ -71,29 +71,8 @@ func (strictJSON) UnmarshalRead(r io.Reader, v any) error {
 	return requirePresent(raw, v)
 }
 
-// required are fields that an object must name. as says what to send each as,
-// where their names don't, to end the message refusing an object without them.
-type required struct {
-	fields []string
-	as     string
-}
-
-// booleans are required fields that are true or false.
-func booleans(fields ...string) required {
-	return required{fields: fields, as: ", as true or false"}
-}
-
 // connectionRef are the required fields of a VaultConnectionRef.
-var connectionRef = required{fields: []string{"kind", "id"}}
-
-// presenceRequired are the request bodies whose required fields encoding/json
-// can't tell apart from their zero values, by the fields each must name.
-// The generated types hold a plain bool for a required boolean, so a body
-// that left one out would otherwise mean false: {"digest": true} would turn
-// off Routine updates and Needs attention.
-var presenceRequired = map[reflect.Type]required{
-	reflect.TypeFor[api.TeamEmailReceives](): booleans("digest", "routine", "attention"),
-}
+var connectionRef = []string{"kind", "id"}
 
 // presenceRequiredOrNull are the request bodies with a required field that
 // may be null, by the field. The generated types hold a pointer for it, which
@@ -103,21 +82,18 @@ var presenceRequiredOrNull = map[reflect.Type][]string{
 	reflect.TypeFor[api.UpdateKeyVaultSettingsRequest](): {"unregisteredVaultConnection"},
 }
 
-// presenceRequiredIfSent are the request bodies with an optional object
-// that, once sent, must name each of its fields: by the object's field,
-// and the fields it must name. {"receives": {"digest": true}} would
-// otherwise turn off Routine updates and Needs attention.
-var presenceRequiredIfSent = map[reflect.Type]map[string]required{
-	reflect.TypeFor[api.AddTeamExtraAddressRequest](): {"receives": booleans("digest", "routine", "attention")},
-	// Left out, a connection's ID would otherwise read as the nil UUID.
+// presenceRequiredIfSent are the request bodies with an object that, once
+// sent, must name each of its fields: by the object's field, and the fields it
+// must name. Left out, a connection's ID would otherwise read as the nil UUID.
+var presenceRequiredIfSent = map[reflect.Type]map[string][]string{
 	reflect.TypeFor[api.RegisterKeyVaultRequest]():       {"connection": connectionRef},
 	reflect.TypeFor[api.UpdateRegisteredVaultRequest]():  {"connection": connectionRef},
 	reflect.TypeFor[api.UpdateKeyVaultSettingsRequest](): {"unregisteredVaultConnection": connectionRef},
 }
 
 // requirePresent fails if raw, the body decoded into v, leaves out a field
-// presenceRequired, presenceRequiredOrNull or presenceRequiredIfSent says
-// v's type must name, or sends it as null where that isn't allowed.
+// presenceRequiredOrNull or presenceRequiredIfSent says v's type must name, or
+// a required boolean, or sends it as null where that isn't allowed.
 func requirePresent(raw json.RawMessage, v any) error {
 	t := reflect.TypeOf(v)
 	if t == nil || t.Kind() != reflect.Pointer {
@@ -130,11 +106,21 @@ func requirePresent(raw json.RawMessage, v any) error {
 		}
 		for field, must := range nested {
 			sent, ok := present[field]
-			if !ok || bytes.Equal(bytes.TrimSpace(sent), []byte("null")) {
+			if !ok || isNull(sent) {
 				continue
 			}
-			if err := requireFields(sent, must); err != nil {
-				return fmt.Errorf("%s: %w", field, err)
+			var in map[string]json.RawMessage
+			if err := json.Unmarshal(sent, &in); err != nil {
+				return err
+			}
+			var missing []string
+			for _, f := range must {
+				if v, ok := in[f]; !ok || isNull(v) {
+					missing = append(missing, f)
+				}
+			}
+			if len(missing) > 0 {
+				return leavesOut(field, missing, must, "")
 			}
 		}
 	}
@@ -149,31 +135,123 @@ func requirePresent(raw json.RawMessage, v any) error {
 			}
 		}
 	}
-	must, ok := presenceRequired[t.Elem()]
-	if !ok {
-		return nil
-	}
-	return requireFields(raw, must)
+	return requireBooleans(raw, t.Elem(), "")
 }
 
-// requireFields fails if the JSON object raw leaves out one of must's fields,
-// or sends it as null.
-func requireFields(raw json.RawMessage, must required) error {
+// requireBooleans fails if raw, the JSON at path in a body, which decoded as a
+// t, leaves out a required boolean, or sends it as null: {"digest": true}
+// would otherwise turn off Routine updates and Needs attention.
+//
+// It knows them by their generated types: oapi-codegen makes a required
+// boolean a plain bool with no omitempty, which encoding/json leaves false if
+// the body has none, and an optional one a pointer with it. So no schema has
+// to be listed here, and TestRequestBodiesNeedEveryRequiredBoolean checks
+// every one in openapi.yaml.
+func requireBooleans(raw json.RawMessage, t reflect.Type, path string) error {
+	if t.Kind() == reflect.Pointer {
+		// A pointer is nil if it's null, so it holds nothing.
+		if isNull(raw) {
+			return nil
+		}
+		return requireBooleans(raw, t.Elem(), path)
+	}
+	if reflect.PointerTo(t).Implements(reflect.TypeFor[json.Unmarshaler]()) {
+		return nil
+	}
+	switch t.Kind() {
+	case reflect.Slice:
+		// Most arrays are of strings or IDs, which needn't be read again.
+		if k := t.Elem().Kind(); k != reflect.Struct && k != reflect.Pointer && k != reflect.Slice {
+			return nil
+		}
+		var items []json.RawMessage
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return err
+		}
+		for i, item := range items {
+			if err := requireBooleans(item, t.Elem(), fmt.Sprintf("%s[%d]", path, i)); err != nil {
+				return err
+			}
+		}
+		return nil
+	case reflect.Struct:
+	default:
+		return nil
+	}
+
+	// A null object decodes as one with nothing in it, as one left out does.
 	var present map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &present); err != nil {
 		return err
 	}
-	var missing []string
-	for _, f := range must.fields {
-		// null decodes to false too, so it counts as left out.
-		if v, ok := present[f]; !ok || bytes.Equal(bytes.TrimSpace(v), []byte("null")) {
-			missing = append(missing, f)
+	type object struct {
+		name   string
+		t      reflect.Type
+		values []json.RawMessage
+	}
+	var booleans, missing []string
+	var inside []object
+	for f := range t.Fields() {
+		name, options, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "" {
+			continue
+		}
+		sent := sentAs(present, name)
+		switch {
+		case f.Type.Kind() != reflect.Bool:
+			if len(sent) == 0 {
+				sent = []json.RawMessage{json.RawMessage("null")}
+			}
+			inside = append(inside, object{name, f.Type, sent})
+		case !strings.Contains(options, "omitempty"):
+			booleans = append(booleans, name)
+			if len(sent) == 0 {
+				missing = append(missing, name)
+			}
 		}
 	}
 	if len(missing) > 0 {
-		return fmt.Errorf("the body leaves out %s: send each of %s%s", strings.Join(missing, ", "), strings.Join(must.fields, ", "), must.as)
+		return leavesOut(path, missing, booleans, ", as true or false")
+	}
+	for _, o := range inside {
+		for _, value := range o.values {
+			if err := requireBooleans(value, o.t, strings.TrimPrefix(path+"."+o.name, ".")); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
+}
+
+// sentAs is what an object has for a field, leaving out null: usually one
+// value or none. It matches names whatever their case, as encoding/json does.
+func sentAs(present map[string]json.RawMessage, name string) []json.RawMessage {
+	var sent []json.RawMessage
+	for key, value := range present {
+		if strings.EqualFold(key, name) && !isNull(value) {
+			sent = append(sent, value)
+		}
+	}
+	return sent
+}
+
+func isNull(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+}
+
+// leavesOut is the error for a body whose object at path leaves out some of
+// the fields it must name. as says what to send each as, where their names
+// don't.
+func leavesOut(path string, missing, must []string, as string) error {
+	each := strings.Join(must, ", ")
+	if len(must) > 1 {
+		each = "each of " + each
+	}
+	err := fmt.Errorf("the body leaves out %s: send %s%s", strings.Join(missing, ", "), each, as)
+	if path != "" {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return err
 }
 
 // The codec is process-wide in the runtime package. Setting it here, during
