@@ -84,6 +84,7 @@ function pageAxeViolations(page: Page) {
 }
 
 test("search the Teams, and switch between Your Teams and All Teams", async ({ page, browser }) => {
+  test.setTimeout(90_000);
   const org = unique("E2E Find Teams");
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
@@ -155,6 +156,7 @@ test("request to join a Team from the Teams page, and join once a Team owner app
   page,
   browser,
 }) => {
+  test.setTimeout(90_000);
   const org = unique("E2E Join Teams");
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);

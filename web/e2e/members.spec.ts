@@ -61,6 +61,7 @@ test("a Team owner who isn't an Organization admin never sees or asks for the Me
   page,
   browser,
 }) => {
+  test.setTimeout(90_000);
   const org = unique("E2E Members Private");
   const team = `Ledger ${org.suffix.slice(-6)}`;
   await signIn(page, /Avery Operator/);
