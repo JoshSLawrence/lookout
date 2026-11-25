@@ -2,11 +2,11 @@ package azure
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"golang.org/x/oauth2"
@@ -62,55 +62,52 @@ type Fallback struct {
 	Find func(ctx context.Context) (*PreviousSecret, error)
 }
 
-// SecretPropagatingError means Entra refused a client secret that a
-// self-rotation switched to within FallbackFor, and Lookout got no token with
-// the previous one either, if it tried. It may pass on its own.
-type SecretPropagatingError struct {
-	// Err is Entra's refusal of the current client secret.
-	Err error
-}
-
-func (e *SecretPropagatingError) Error() string {
-	return "the connection was switched to this client secret less than an hour ago: " + e.Err.Error()
-}
-
-func (e *SecretPropagatingError) Unwrap() error { return e.Err }
-
-// FallbackLookupError means Entra refused the current client secret, and
-// Lookout couldn't find out whether there's a previous one to try.
-type FallbackLookupError struct{ Err error }
-
-func (e *FallbackLookupError) Error() string {
-	return "Entra refused the client secret, and looking for the previous one failed: " + e.Err.Error()
-}
-
-func (e *FallbackLookupError) Unwrap() error { return e.Err }
-
-// SecretRefused reports whether err is Entra refusing a token request because
+// secretRefused reports whether err is Entra refusing a token request because
 // the client secret isn't one of the app registration's, as far as the node
 // that answered knows (AADSTS7000215). Expired is another refusal.
-func SecretRefused(err error) bool {
-	var ce *ConnectionError
-	if errors.As(err, &ce) {
-		return ce.TokenRequest && ce.Problem == ProblemInvalidSecret
-	}
-	var re *oauth2.RetrieveError
-	return errors.As(err, &re) && aadstsCode(re) == "7000215"
+func secretRefused(err *ConnectionError) bool {
+	return err.TokenRequest && err.Problem == ProblemInvalidSecret
 }
 
 // TokenRequest is a client-credentials token request that may fall back to the
-// connection's previous client secret.
+// connection's previous client secret. It's the only way Lookout asks Entra for
+// a connection's token: what comes back of a failed one is a *ConnectionError
+// (tokenError), which never holds what Lookout sent, or anything else the answer
+// said, so nothing here can log that.
 type TokenRequest struct {
+	// Authority is the Entra authority, such as
+	// https://login.microsoftonline.com, and TenantID and ClientID whose token
+	// it is, for Scope.
+	Authority, TenantID, ClientID, Scope string
+	// Client makes the requests.
+	Client *http.Client
 	// Current is the connection's client secret.
 	Current logging.Secret
 	// Fallback finds its previous one. Nil means there's none.
 	Fallback *Fallback
-	// Ask asks Entra for a token with a client secret.
-	Ask func(ctx context.Context, secret logging.Secret) (*oauth2.Token, error)
 	// Now is the clock. Metrics and Log, if set, record falling back.
 	Now     func() time.Time
 	Metrics *Metrics
 	Log     *slog.Logger
+	// fake, if set, answers instead of Entra.
+	fake func(secret logging.Secret) (*oauth2.Token, error)
+}
+
+// ask asks Entra for a token with a client secret, and nothing else.
+func (r TokenRequest) ask(ctx context.Context, secret logging.Secret) (*oauth2.Token, *ConnectionError) {
+	if r.fake != nil {
+		tok, err := r.fake(secret)
+		return tok, tokenError(err)
+	}
+	cc := clientcredentials.Config{
+		ClientID:     r.ClientID,
+		ClientSecret: secret.Reveal(),
+		TokenURL:     strings.TrimRight(r.Authority, "/") + "/" + url.PathEscape(r.TenantID) + "/oauth2/v2.0/token",
+		Scopes:       []string{r.Scope},
+		AuthStyle:    oauth2.AuthStyleInParams,
+	}
+	tok, err := cc.Token(context.WithValue(ctx, oauth2.HTTPClient, r.Client))
+	return tok, tokenError(err)
 }
 
 // IssuedToken is a token Entra issued.
@@ -122,15 +119,16 @@ type IssuedToken struct {
 }
 
 // Token asks with the current client secret and, if Entra refuses it
-// (SecretRefused) and there's a previous one that may be used, once with that.
-// It fails with the current one's failure, in a *SecretPropagatingError if a
-// self-rotation switched to it within FallbackFor.
+// (secretRefused) and there's a previous one that may be used, once with that.
+// It fails with a *ConnectionError: the current one's failure, or
+// ProblemSecretPropagating if a self-rotation switched to it within FallbackFor.
 func (r TokenRequest) Token(ctx context.Context) (*IssuedToken, error) {
-	tok, refusal := r.Ask(ctx, r.Current)
+	tok, refusal := r.ask(ctx, r.Current)
 	if refusal == nil {
 		return &IssuedToken{Token: tok}, nil
 	}
-	found := r.Now()
+	// Without its monotonic reading, which stops while the host is suspended.
+	found := r.Now().Round(0)
 	prev, err := r.previous(ctx, refusal)
 	if err != nil {
 		return nil, err
@@ -138,28 +136,27 @@ func (r TokenRequest) Token(ctx context.Context) (*IssuedToken, error) {
 	if prev == nil {
 		return nil, refusal
 	}
-	propagating := &SecretPropagatingError{Err: refusal}
 	if prev.ClientSecret == "" || prev.ClientSecret == r.Current {
-		return nil, propagating
+		return nil, propagating(refusal)
 	}
-	tok, err = r.Ask(ctx, prev.ClientSecret)
-	if err != nil {
+	tok, previousRefusal := r.ask(ctx, prev.ClientSecret)
+	if previousRefusal != nil {
 		if ctx.Err() == nil {
 			r.log().WarnContext(ctx, "Entra refused a connection's new client secret, and Lookout got no token with the previous one either",
-				"connection", r.Fallback.Connection, "connection_id", r.Fallback.ID, "error", refusal, "previous_error", err)
+				"connection", r.Fallback.Connection, "connection_id", r.Fallback.ID, "error", refusal.Err, "previous_error", previousRefusal.Err)
 		}
-		return nil, propagating
+		return nil, propagating(refusal)
 	}
 	r.Metrics.fellBack(r.Fallback.Connection)
 	r.log().InfoContext(ctx, "Entra refused a connection's new client secret; got a token with the previous one",
-		"connection", r.Fallback.Connection, "connection_id", r.Fallback.ID, "usable_for", prev.UsableFor.Round(time.Second).String(), "error", refusal)
+		"connection", r.Fallback.Connection, "connection_id", r.Fallback.ID, "usable_for", prev.UsableFor.Round(time.Second).String(), "error", refusal.Err)
 	return &IssuedToken{Token: tok, UseBefore: found.Add(min(prev.UsableFor, FallbackTokenFor))}, nil
 }
 
 // Check asks with the current client secret only, so it proves that one works.
 // It fails as Token does.
 func (r TokenRequest) Check(ctx context.Context) (*IssuedToken, error) {
-	tok, refusal := r.Ask(ctx, r.Current)
+	tok, refusal := r.ask(ctx, r.Current)
 	if refusal == nil {
 		return &IssuedToken{Token: tok}, nil
 	}
@@ -170,14 +167,21 @@ func (r TokenRequest) Check(ctx context.Context) (*IssuedToken, error) {
 	if prev == nil {
 		return nil, refusal
 	}
-	return nil, &SecretPropagatingError{Err: refusal}
+	return nil, propagating(refusal)
+}
+
+// propagating is refusal, of a client secret that a self-rotation switched to
+// within FallbackFor, with no token got with the previous one either, if Lookout
+// tried. It may pass on its own.
+func propagating(refusal *ConnectionError) *ConnectionError {
+	return &ConnectionError{Problem: ProblemSecretPropagating, Err: refusal.Err, Status: refusal.Status, Retryable: true, TokenRequest: true}
 }
 
 // previous is the previous client secret, if Entra's refusal is for want of
 // the current one, and there's one that may be used. It has no ClientSecret if
 // it can't be opened.
-func (r TokenRequest) previous(ctx context.Context, refusal error) (*PreviousSecret, error) {
-	if r.Fallback == nil || !SecretRefused(refusal) {
+func (r TokenRequest) previous(ctx context.Context, refusal *ConnectionError) (*PreviousSecret, error) {
+	if r.Fallback == nil || !secretRefused(refusal) {
 		return nil, nil
 	}
 	findCtx, cancel := context.WithTimeout(ctx, findTimeout)
@@ -185,7 +189,9 @@ func (r TokenRequest) previous(ctx context.Context, refusal error) (*PreviousSec
 	prev, err := r.Fallback.Find(findCtx)
 	switch {
 	case err != nil && prev == nil:
-		return nil, &FallbackLookupError{Err: err}
+		// Nothing says it's wrong, or propagating: it's tried again.
+		return nil, &ConnectionError{Problem: ProblemFailed, TokenRequest: true,
+			Err: fmt.Errorf("token request: Entra refused the client secret, and looking for the previous one failed: %w", err)}
 	case err != nil:
 		r.log().ErrorContext(ctx, "couldn't open a connection's previous client secret, so can't fall back to it",
 			"connection", r.Fallback.Connection, "connection_id", r.Fallback.ID, "error", err)
@@ -199,64 +205,4 @@ func (r TokenRequest) log() *slog.Logger {
 		return slog.New(slog.DiscardHandler)
 	}
 	return r.Log
-}
-
-// connectionToken is c's token request for scope at authority, for GraphClient
-// and KeyVaultClient. It fails with a *ConnectionError, which never holds what
-// Lookout sent.
-type connectionToken struct {
-	creds            Credentials
-	authority, scope string
-	client           *http.Client
-	now              func() time.Time
-	metrics          *Metrics
-	log              *slog.Logger
-	// ask, if set, asks instead: the fakes'.
-	ask func(ctx context.Context, secret logging.Secret) (*oauth2.Token, error)
-}
-
-func (c connectionToken) request() TokenRequest {
-	r := TokenRequest{Current: c.creds.ClientSecret, Fallback: c.creds.Fallback, Ask: c.ask, Now: c.now, Metrics: c.metrics, Log: c.log}
-	if r.Ask == nil {
-		r.Ask = c.askEntra
-	}
-	return r
-}
-
-func (c connectionToken) askEntra(ctx context.Context, secret logging.Secret) (*oauth2.Token, error) {
-	cc := clientcredentials.Config{
-		ClientID:     c.creds.ClientID.String(),
-		ClientSecret: secret.Reveal(),
-		TokenURL:     c.authority + "/" + url.PathEscape(c.creds.TenantID.String()) + "/oauth2/v2.0/token",
-		Scopes:       []string{c.scope},
-		AuthStyle:    oauth2.AuthStyleInParams,
-	}
-	tok, err := cc.Token(context.WithValue(ctx, oauth2.HTTPClient, c.client))
-	return tok, tokenError(err)
-}
-
-// fetch is a tokenFetcher that may fall back to the previous client secret.
-func (c connectionToken) fetch(ctx context.Context) (*IssuedToken, error) {
-	tok, err := c.request().Token(ctx)
-	return tok, fallbackError(err)
-}
-
-// check is a tokenFetcher that proves the current client secret works.
-func (c connectionToken) check(ctx context.Context) (*IssuedToken, error) {
-	tok, err := c.request().Check(ctx)
-	return tok, fallbackError(err)
-}
-
-// fallbackError turns TokenRequest's failures into *ConnectionErrors.
-func fallbackError(err error) error {
-	var propagating *SecretPropagatingError
-	var lookup *FallbackLookupError
-	var refusal *ConnectionError
-	switch {
-	case errors.As(err, &propagating) && errors.As(err, &refusal):
-		return &ConnectionError{Problem: ProblemSecretPropagating, Err: refusal.Err, Status: refusal.Status, Retryable: true, TokenRequest: true}
-	case errors.As(err, &lookup):
-		return &ConnectionError{Problem: ProblemFailed, Err: fmt.Errorf("token request: %w", lookup), TokenRequest: true}
-	}
-	return err
 }

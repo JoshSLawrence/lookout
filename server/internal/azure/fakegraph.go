@@ -287,8 +287,10 @@ type fakeTenantGraph struct {
 // token asks for a token as the real clients do, falling back to the
 // connection's previous client secret. The fake doesn't cache tokens, so each
 // call asks.
-func (f *fakeTenantGraph) token() connectionToken {
-	return connectionToken{creds: f.creds, now: f.g.now, metrics: f.g.Metrics, log: f.g.Log, ask: func(_ context.Context, secret logging.Secret) (*oauth2.Token, error) {
+func (f *fakeTenantGraph) token() TokenRequest {
+	r := f.creds.tokenRequest()
+	r.Now, r.Metrics, r.Log = f.g.now, f.g.Metrics, f.g.Log
+	r.fake = func(secret logging.Secret) (*oauth2.Token, error) {
 		f.g.mu.Lock()
 		defer f.g.mu.Unlock()
 		c := f.creds
@@ -308,13 +310,14 @@ func (f *fakeTenantGraph) token() connectionToken {
 			f.g.Metrics.throttled(t.seed.TenantID, 0)
 		}
 		return &oauth2.Token{}, nil
-	}}
+	}
+	return r
 }
 
 // tenant checks the credentials as Entra would, and returns the tenant
 // locked. Unlock g.mu when done.
 func (f *fakeTenantGraph) tenant(ctx context.Context, needRead bool) (*fakeTenant, error) {
-	if _, err := f.token().fetch(ctx); err != nil {
+	if _, err := f.token().Token(ctx); err != nil {
 		return nil, err
 	}
 	f.g.mu.Lock()
@@ -382,7 +385,7 @@ func (f *fakeTenantGraph) CheckToken(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	_, err := f.token().check(ctx)
+	_, err := f.token().Check(ctx)
 	return err
 }
 

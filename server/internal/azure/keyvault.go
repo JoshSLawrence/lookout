@@ -450,7 +450,7 @@ func (t *keyVaultTenant) tokens(scope string) *tokenCache {
 // token returns the token for scope that tokens holds, or a new one, waiting
 // for it within ctx.
 func (t *keyVaultTenant) token(ctx context.Context, tokens *tokenCache, scope string) (*cachedToken, error) {
-	tok, err := tokens.get(ctx, t.request(scope).fetch)
+	tok, err := tokens.get(ctx, t.request(scope).Token)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -461,11 +461,11 @@ func (t *keyVaultTenant) token(ctx context.Context, tokens *tokenCache, scope st
 }
 
 // request is the connection's token request for scope.
-func (t *keyVaultTenant) request(scope string) connectionToken {
-	return connectionToken{
-		creds: t.creds, authority: t.k.opts.AuthorityURL, scope: scope,
-		client: t.k.opts.TokenHTTPClient, now: t.k.opts.Now, metrics: t.k.opts.Metrics, log: t.k.opts.Log,
-	}
+func (t *keyVaultTenant) request(scope string) TokenRequest {
+	r := t.creds.tokenRequest()
+	r.Authority, r.Scope = t.k.opts.AuthorityURL, scope
+	r.Client, r.Now, r.Metrics, r.Log = t.k.opts.TokenHTTPClient, t.k.opts.Now, t.k.opts.Metrics, t.k.opts.Log
+	return r
 }
 
 // keyVaultScope is the OAuth scope of the global Azure cloud's Key Vaults.
@@ -476,7 +476,7 @@ const keyVaultScope = "https://" + KeyVaultSuffix + "/.default"
 // from. It always asks Entra, with the connection's current client secret. The
 // token replaces the cached one, as the Graph client's CheckToken does.
 func (t *keyVaultTenant) CheckToken(ctx context.Context) error {
-	_, err := t.tokens(keyVaultScope).request(ctx, t.request(keyVaultScope).check)
+	_, err := t.tokens(keyVaultScope).request(ctx, t.request(keyVaultScope).Check)
 	return err
 }
 

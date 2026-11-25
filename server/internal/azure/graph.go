@@ -45,6 +45,11 @@ func (c Credentials) cacheKey(scope string) [32]byte {
 	return sha256.Sum256([]byte(key))
 }
 
+// tokenRequest is a token request with c's identity.
+func (c Credentials) tokenRequest() TokenRequest {
+	return TokenRequest{TenantID: c.TenantID.String(), ClientID: c.ClientID.String(), Current: c.ClientSecret, Fallback: c.Fallback}
+}
+
 // Graph reaches Entra tenants through Microsoft Graph.
 type Graph interface {
 	// Tenant returns a client for one Entra tenant that authenticates with

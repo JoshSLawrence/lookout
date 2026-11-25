@@ -15,11 +15,7 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/oauth2"
-	"golang.org/x/oauth2/clientcredentials"
-
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
 
 // Graph is the real Mailer. It gets an app-only token for the Mail
@@ -288,17 +284,8 @@ func (g *Graph) ask(ctx context.Context, conn Connection, c *cachedToken, r *tok
 // registration.
 func (g *Graph) newToken(ctx context.Context, conn Connection) (*azure.IssuedToken, error) {
 	r := azure.TokenRequest{
+		Authority: g.login(), TenantID: conn.TenantID, ClientID: conn.ClientID, Scope: graphScope, Client: g.client(),
 		Current: conn.ClientSecret, Fallback: conn.Fallback, Now: time.Now, Metrics: g.Metrics, Log: g.Log,
-		Ask: func(ctx context.Context, secret logging.Secret) (*oauth2.Token, error) {
-			cc := clientcredentials.Config{
-				ClientID:     conn.ClientID,
-				ClientSecret: secret.Reveal(),
-				TokenURL:     strings.TrimRight(g.login(), "/") + "/" + url.PathEscape(conn.TenantID) + "/oauth2/v2.0/token",
-				Scopes:       []string{graphScope},
-				AuthStyle:    oauth2.AuthStyleInParams,
-			}
-			return cc.Token(context.WithValue(ctx, oauth2.HTTPClient, g.client()))
-		},
 	}
 	ask := r.Token
 	if conn.CurrentSecretOnly {
@@ -308,23 +295,21 @@ func (g *Graph) newToken(ctx context.Context, conn Connection) (*azure.IssuedTok
 	if err == nil {
 		return token, nil
 	}
-	var re *oauth2.RetrieveError
-	var lookup *azure.FallbackLookupError
-	if errors.As(err, &lookup) || !errors.As(err, &re) {
+	// It's always one, and holds nothing of what Lookout sent or got but codes.
+	var ce *azure.ConnectionError
+	switch {
+	case !errors.As(err, &ce) || ce.Status == 0:
+		if ce != nil {
+			err = ce.Err
+		}
 		return nil, fmt.Errorf("get a Graph token from Entra: %w", err)
-	}
-	detail := re.ErrorCode
-	if re.ErrorDescription != "" {
-		detail += ": " + firstLine(re.ErrorDescription)
-	}
-	var propagating *azure.SecretPropagatingError
-	if errors.As(err, &propagating) {
+	case ce.Problem == azure.ProblemSecretPropagating:
 		// Entra will accept it, so it's not Permanent.
-		return nil, fmt.Errorf("no token for client ID %s in tenant %s (%s): %s", conn.ClientID, conn.TenantID, detail, azure.ProblemSecretPropagating.Advice())
+		return nil, fmt.Errorf("no token for client ID %s in tenant %s (%w): %s", conn.ClientID, conn.TenantID, ce.Err, ce.Problem.Advice())
 	}
-	wrapped := fmt.Errorf("the Entra token endpoint refused a token for client ID %s in tenant %s (%s): check the Mail connection's tenant ID, client ID and client secret, and that the client secret hasn't expired",
-		conn.ClientID, conn.TenantID, detail)
-	if re.Response != nil && retryable(re.Response.StatusCode) {
+	wrapped := fmt.Errorf("the Entra token endpoint refused a token for client ID %s in tenant %s (%w): check the Mail connection's tenant ID, client ID and client secret, and that the client secret hasn't expired",
+		conn.ClientID, conn.TenantID, ce.Err)
+	if retryable(ce.Status) {
 		return nil, wrapped
 	}
 	return nil, Permanent(wrapped)

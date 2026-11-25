@@ -6,15 +6,18 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	"golang.org/x/oauth2"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure/graphtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
@@ -582,5 +585,126 @@ func TestPropagatingAdvice(t *testing.T) {
 			!strings.Contains(advice, "Ask an Organization admin to test that connection.") {
 			t.Errorf("%s: %s", who, advice)
 		}
+	}
+}
+
+// Whatever a token endpoint, or a proxy, answers with the request it was sent,
+// asking with either client secret, the log, at every level, and the errors hold
+// neither, in any form, and are short.
+func TestEchoedRequestsNeverLeak(t *testing.T) {
+	const current, previous = "canary.cur~a+b/c=d&e%f<g", "canary.prv~a+b/c=d&e%f<g"
+	for _, echo := range graphtest.EchoAnswers() {
+		// The previous one is asked with only once the current one is refused.
+		for _, which := range []string{current, previous} {
+			t.Run(echo.Name+", of "+which[:10], func(t *testing.T) {
+				echoed := 0
+				answer := func(w http.ResponseWriter, r *http.Request) bool {
+					_ = r.ParseForm()
+					secret := r.PostForm.Get("client_secret")
+					if which == previous && secret == current {
+						w.WriteHeader(http.StatusUnauthorized)
+						_, _ = fmt.Fprint(w, `{"error":"invalid_client","error_description":"AADSTS7000215: no"}`)
+						return true
+					}
+					echoed++
+					echo.Answer(w, url.Values{"client_id": {"x"}, "client_secret": {which}}.Encode())
+					return true
+				}
+				s := graphtest.New(t, graphtest.ReadAll)
+				s.OnToken(answer)
+				logs := &syncWriter{b: &strings.Builder{}}
+				// A logger that redacts nothing, unlike Lookout's.
+				log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug - 100}))
+				for connection, call := range map[string]func(c Credentials) []error{
+					ConnectionEntra: func(c Credentials) []error {
+						tg := NewGraphClient(GraphOptions{AuthorityURL: s.URL, GraphURL: s.URL + "/v1.0", Log: log}).Tenant(c)
+						_, err := tg.Application(t.Context(), graphtest.Other)
+						return []error{err, tg.CheckToken(t.Context())}
+					},
+					ConnectionKeyVault: func(c Credentials) []error {
+						kv := NewKeyVaultClient(KeyVaultOptions{AuthorityURL: s.URL, TokenHTTPClient: &http.Client{}, Log: log}).Tenant(c)
+						_, err := kv.Check(t.Context(), testVaultURI, "x")
+						return []error{err, kv.CheckToken(t.Context())}
+					},
+				} {
+					row := &previousRow{prev: &PreviousSecret{ClientSecret: previous, UsableFor: time.Hour}}
+					for _, err := range call(Credentials{TenantID: graphtest.TenantID, ClientID: graphtest.ClientID, ClientSecret: current, Fallback: row.fallback(connection)}) {
+						if err == nil {
+							t.Fatalf("%s: no error", connection)
+						}
+						log.Error("failed", "error", err)
+						text := fmt.Sprintf("%v %+v %#v", err, err, err)
+						for e := err; e != nil; e = errors.Unwrap(e) {
+							text += fmt.Sprintf(" %v %+v", e, e)
+						}
+						noEcho(t, connection+"'s error", text, current, previous)
+						if len(err.Error()) > 1500 {
+							t.Errorf("%s's error is %d bytes", connection, len(err.Error()))
+						}
+					}
+				}
+				logs.mu.Lock()
+				defer logs.mu.Unlock()
+				noEcho(t, "the log", logs.b.String(), current, previous)
+				if logs.b.Len() > 16<<10 {
+					t.Errorf("the log is %d bytes", logs.b.Len())
+				}
+				if echoed == 0 {
+					t.Error("nothing was echoed")
+				}
+			})
+		}
+	}
+}
+
+func noEcho(t *testing.T, what, text string, secrets ...string) {
+	t.Helper()
+	for _, s := range secrets {
+		if form := graphtest.Leaked(text, s); form != "" {
+			t.Errorf("%s holds a client secret, %s: %.300s", what, form, text)
+		}
+	}
+}
+
+// A lookup of the previous client secret that hangs is given up on, so it never
+// holds a token request, and those that share it, for long.
+func TestFindIsBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r := TokenRequest{
+			Current: newValue, Now: time.Now,
+			fake: func(logging.Secret) (*oauth2.Token, error) {
+				return nil, &ConnectionError{Problem: ProblemInvalidSecret}
+			},
+			Fallback: &Fallback{Connection: ConnectionEntra, Find: func(ctx context.Context) (*PreviousSecret, error) {
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}},
+		}
+		start := time.Now()
+		_, err := r.Token(t.Context())
+		if ProblemOf(err) != ProblemFailed || time.Since(start) != findTimeout {
+			t.Errorf("%v after %s", err, time.Since(start))
+		}
+	})
+}
+
+// When a fallback's token stops being used is by the wall clock: the monotonic
+// one stops while the host is suspended.
+func TestFallbackTokensUseEndsByTheWallClock(t *testing.T) {
+	row := &previousRow{prev: &PreviousSecret{ClientSecret: oldValue, UsableFor: time.Hour}}
+	tok, err := TokenRequest{
+		Current: newValue, Now: time.Now, Fallback: row.fallback(ConnectionEntra),
+		fake: func(secret logging.Secret) (*oauth2.Token, error) {
+			if secret == newValue {
+				return nil, &ConnectionError{Problem: ProblemInvalidSecret}
+			}
+			return &oauth2.Token{}, nil
+		},
+	}.Token(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tok.UseBefore.IsZero() || strings.Contains(tok.UseBefore.String(), "m=") {
+		t.Errorf("UseBefore = %s", tok.UseBefore)
 	}
 }

@@ -137,8 +137,10 @@ type FakeVaultCall struct {
 // token asks for a token as the real client does, falling back to the
 // connection's previous client secret. The fake doesn't cache tokens, so each
 // call asks.
-func (f *fakeKeyVaultTenant) token() connectionToken {
-	return connectionToken{creds: f.creds, now: time.Now, metrics: f.k.Metrics, log: f.k.Log, ask: func(_ context.Context, secret logging.Secret) (*oauth2.Token, error) {
+func (f *fakeKeyVaultTenant) token() TokenRequest {
+	r := f.creds.tokenRequest()
+	r.Now, r.Metrics, r.Log = time.Now, f.k.Metrics, f.k.Log
+	r.fake = func(secret logging.Secret) (*oauth2.Token, error) {
 		f.k.mu.Lock()
 		defer f.k.mu.Unlock()
 		p, rejected := f.k.rejected[f.creds.ClientID]
@@ -149,7 +151,8 @@ func (f *fakeKeyVaultTenant) token() connectionToken {
 			return nil, &ConnectionError{Problem: p, Err: errors.New("fake: no token for Key Vault"), TokenRequest: true}
 		}
 		return &oauth2.Token{}, nil
-	}}
+	}
+	return r
 }
 
 // call records a call to v, and fails it if the connection gets no token. The
@@ -158,7 +161,7 @@ func (f *fakeKeyVaultTenant) call(ctx context.Context, v VaultURI, write bool) e
 	f.k.mu.Lock()
 	f.k.calls = append(f.k.calls, FakeVaultCall{Vault: v, Write: write, TenantID: f.creds.TenantID, ClientID: f.creds.ClientID})
 	f.k.mu.Unlock()
-	if _, err := f.token().fetch(ctx); err != nil {
+	if _, err := f.token().Token(ctx); err != nil {
 		return &KeyVaultError{Problem: KeyVaultConnection, Connection: ProblemOf(err), Err: err}
 	}
 	return nil
@@ -172,7 +175,7 @@ func (f *fakeKeyVaultTenant) CheckToken(ctx context.Context) error {
 	f.k.mu.Lock()
 	f.k.tokenChecks = append(f.k.tokenChecks, f.creds)
 	f.k.mu.Unlock()
-	_, err := f.token().check(ctx)
+	_, err := f.token().Check(ctx)
 	return err
 }
 

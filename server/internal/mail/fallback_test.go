@@ -19,6 +19,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/testutil"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure/graphtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	lmail "github.com/JoshSLawrence/lookout-v3/server/internal/mail"
 )
@@ -302,4 +303,60 @@ func TestMailConcurrentEmailsFallBackOnce(t *testing.T) {
 		}
 		r.requireFellBack(t, 1)
 	})
+}
+
+// Whatever a token endpoint, or a proxy, answers with the request it was sent,
+// asking with either client secret, the log, at every level, and the errors,
+// which the Deliveries tab shows, hold neither, in any form, and are short.
+func TestMailEchoedRequestsNeverLeak(t *testing.T) {
+	const current, previous = "canary.cur~a+b/c=d&e%f<g", "canary.prv~a+b/c=d&e%f<g"
+	for _, echo := range graphtest.EchoAnswers() {
+		for _, which := range []string{current, previous} {
+			for _, test := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, of %s, test email %t", echo.Name, which[:10], test), func(t *testing.T) {
+					echoed := 0
+					s := graphtest.New(t)
+					s.OnToken(func(w http.ResponseWriter, r *http.Request) bool {
+						_ = r.ParseForm()
+						if which == previous && r.PostForm.Get("client_secret") == current {
+							w.WriteHeader(http.StatusUnauthorized)
+							_, _ = fmt.Fprint(w, `{"error":"invalid_client","error_description":"AADSTS7000215: no"}`)
+							return true
+						}
+						echoed++
+						echo.Answer(w, url.Values{"client_id": {"x"}, "client_secret": {which}}.Encode())
+						return true
+					})
+					var logs bytes.Buffer
+					log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug - 100}))
+					g := &lmail.Graph{LoginBaseURL: s.URL, GraphBaseURL: s.URL, Log: log}
+					c := conn
+					c.ClientSecret, c.CurrentSecretOnly = current, test
+					c.Fallback = &azure.Fallback{Connection: azure.ConnectionMail, Find: func(context.Context) (*azure.PreviousSecret, error) {
+						return &azure.PreviousSecret{ClientSecret: previous, UsableFor: time.Hour}, nil
+					}}
+					err := g.Send(t.Context(), c, msg)
+					if err == nil {
+						t.Fatal("no error")
+					}
+					log.Error("failed", "error", err)
+					text := fmt.Sprintf("%v %+v %#v %s", err, err, err, logs.String())
+					for e := err; e != nil; e = errors.Unwrap(e) {
+						text += fmt.Sprintf(" %v %+v", e, e)
+					}
+					for _, secret := range []string{current, previous} {
+						if form := graphtest.Leaked(text, secret); form != "" {
+							t.Errorf("a client secret is in it, %s: %.300s", form, text)
+						}
+					}
+					if len(err.Error()) > 1500 || logs.Len() > 8<<10 {
+						t.Errorf("the error is %d bytes, the log %d", len(err.Error()), logs.Len())
+					}
+					if asked := which == current || !test; asked != (echoed > 0) {
+						t.Errorf("%d answers echoed", echoed)
+					}
+				})
+			}
+		}
+	}
 }
