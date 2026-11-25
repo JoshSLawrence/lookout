@@ -236,7 +236,7 @@ func TestExpiryPill(t *testing.T) {
 // TestTemplatesReadRendersClock: the templates read render's clock, and a
 // template executed without one fails rather than counting from year one.
 func TestTemplatesReadRendersClock(t *testing.T) {
-	const src = `{{daysUntil .}} {{(expiryPill .).Text}}`
+	const src = `{{daysUntil .}} {{(expiryPill .).Text}} {{expired .}} {{deadline .}}`
 	tmpl := texttemplate.Must(texttemplate.New("clock").Funcs(textFuncs()).Parse(src))
 	if err := tmpl.Execute(&strings.Builder{}, sampleNow); !errors.Is(err, errClockUnset) {
 		t.Errorf("without a clock: %v, want errClockUnset", err)
@@ -245,11 +245,11 @@ func TestTemplatesReadRendersClock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != "12 Expires in 12 days" {
+	if got != "12 Expires in 12 days false 28 Nov 2026" {
 		t.Errorf("with render's clock: %q", got)
 	}
 	// A later clock, on the same templates, counts from itself.
-	if got, err = executeText(tmpl, at(10, 0), at(12, 0)); err != nil || got != "2 Expires in 2 days" {
+	if got, err = executeText(tmpl, at(10, 0), at(12, 0)); err != nil || got != "2 Expires in 2 days false 28 Nov 2026" {
 		t.Errorf("with a later clock: %q, %v", got, err)
 	}
 }

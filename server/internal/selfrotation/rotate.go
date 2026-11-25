@@ -94,7 +94,7 @@ const (
 )
 
 // RotationError is a failed rotation. Message says what failed and what to
-// do; it's what the self-rotation records and the Rotation failed email
+// do; it's what the self-rotation records and the Self-rotation failed email
 // says. It never holds a value.
 type RotationError struct {
 	Message string
@@ -144,7 +144,7 @@ type RotatorOptions struct {
 	// KeyVault gets the tokens that check a Key Vault connection's new client
 	// secret.
 	KeyVault azure.KeyVault
-	// Recorder records Rotated, Rotation failed, Expiry warning and expiry
+	// Recorder records Rotated, Self-rotation failed, Expiry warning and expiry
 	// unknown events.
 	Recorder Recorder
 	// Jobs, if set, asks for a health check of the Registered vaults that were
@@ -482,7 +482,7 @@ func (r *Rotator) candidates(ctx context.Context, log *slog.Logger, t target, si
 //     Lookout won't rotate it, it sends Organization admins Expiry warnings
 //     at the Organization-default offsets instead (warn), removes a client
 //     secret a rotation left pending if self-rotation was turned off, and
-//     reports Rotation failed if it can't remove one (stuck).
+//     reports Self-rotation failed if it can't remove one (stuck).
 //
 // If an api that doesn't know self-rotation saved a new client secret, it first
 // starts afresh with that one (startAfresh).
@@ -846,8 +846,8 @@ func (r *Rotator) startAfresh(ctx context.Context, log *slog.Logger, t target) (
 
 // stuck records, once, that a rotation left a client secret pending that
 // Lookout can neither switch to nor remove, because it may no longer write
-// to the app registration, and tells Organization admins with Rotation
-// failed.
+// to the app registration, and tells Organization admins with
+// Self-rotation failed.
 func (r *Rotator) stuck(ctx context.Context, t target, b Blocked) error {
 	message := b.advice(t.advice()) + fmt.Sprintf(" An interrupted rotation left a new client secret (key ID %s) on the app registration, "+
 		"and Lookout can't finish or remove it until it may write there again.", *t.row.PendingKeyID)
@@ -871,7 +871,7 @@ func (r *Rotator) stuck(ctx context.Context, t target, b Blocked) error {
 		_, err = r.recorder.Record(ctx, tx, t.row.OrganizationID, notify.Event{
 			Kind: notify.KindConnectionRotationFailed, OrganizationAdmins: true,
 			Data: notify.ConnectionRotationFailedData{
-				ConnectionData: r.connectionData(t), Failures: failures, Error: message, CurrentExpiresAt: t.row.EndAt,
+				ConnectionData: r.connectionData(t), Failures: failures, Error: message, CurrentExpiresAt: t.row.EndAt, Stuck: true,
 			},
 		})
 		return err

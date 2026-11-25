@@ -1,0 +1,32 @@
+Lookout · Contoso
+
+Self-rotation of the Key Vault connection Vault writer is failing
+=================================================================
+
+Lookout couldn’t rotate the client secret of the Key Vault connection
+Vault writer, on the app registration Lookout vault writer. It has
+failed once. Lookout still uses the client secret it has, which keeps
+working until it expires.
+
+  Connection                     Key Vault connection Vault writer
+  App registration               Lookout vault writer
+  Current client secret expires  2 Dec 2026, 09:30 UTC
+
+What went wrong, and what to do:
+The Entra connection only has Application.Read.All, so Lookout can't
+create client secrets. An interrupted rotation left a new client secret
+(key ID 5f0c0000-0000-4000-8000-000000000001) on the app registration,
+and Lookout can't finish or remove it until it may write there again.
+
+Fix this before 2 Dec 2026, 09:30 UTC, when the client secret Lookout
+uses expires. Lookout keeps trying.
+
+Open the connection’s settings:
+https://lookout.contoso.example/o/contoso/key-vaults/connections#7c1d0000-0000-4000-8000-000000000004
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re an Organization admin of Contoso.
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example

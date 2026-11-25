@@ -1,0 +1,30 @@
+Lookout · Contoso
+
+Self-rotation of the Key Vault connection Vault writer is failing
+=================================================================
+
+Lookout couldn’t rotate the client secret of the Key Vault connection
+Vault writer, on the app registration Lookout vault writer. It has
+failed 5 times in a row. Lookout still uses the client secret it has,
+which keeps working until it expires.
+
+  Connection                     Key Vault connection Vault writer
+  App registration               Lookout vault writer
+  Current client secret expires  16 Nov 2026, 07:46 UTC
+
+What went wrong, and what to do:
+Microsoft Graph didn't create the client secret. Lookout tries again; if
+it keeps failing, check Lookout's logs.
+
+Fix this before 16 Nov 2026, 07:46 UTC, when the client secret Lookout
+uses expires. Lookout keeps trying.
+
+Open the connection’s settings:
+https://lookout.contoso.example/o/contoso/key-vaults/connections#7c1d0000-0000-4000-8000-000000000004
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re an Organization admin of Contoso.
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example

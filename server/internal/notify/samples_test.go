@@ -116,6 +116,10 @@ func samples() []sample {
 		OrganizationName: "Contoso", Connection: "the Mail connection",
 		AppRegistrationName: "Lookout Mail", SettingsURL: sampleMailConnURL,
 	}
+	vaultConn := ConnectionData{
+		OrganizationName: "Contoso", Connection: "the Key Vault connection Vault writer",
+		AppRegistrationName: "Lookout vault writer", SettingsURL: "https://lookout.contoso.example/o/contoso/key-vaults/connections#7c1d0000-0000-4000-8000-000000000004",
+	}
 	mailConnUnnamed := mailConn
 	mailConnUnnamed.AppRegistrationName = ""
 
@@ -248,6 +252,21 @@ func samples() []sample {
 			ConnectionData: entraConn, Failures: 1,
 			Error:            "Microsoft Graph didn't create the client secret. Lookout tries again; if it keeps failing, check Lookout's logs.",
 			CurrentExpiresAt: &failingNow,
+		}},
+		{"connection_rotation_failed_expired", KindConnectionRotationFailed, ConnectionRotationFailedData{
+			ConnectionData: vaultConn, Failures: 5,
+			Error:            "Microsoft Graph didn't create the client secret. Lookout tries again; if it keeps failing, check Lookout's logs.",
+			CurrentExpiresAt: &connExpired,
+		}},
+		{"connection_rotation_failed_expiry_unknown", KindConnectionRotationFailed, ConnectionRotationFailedData{
+			ConnectionData: vaultConn, Failures: 5,
+			Error: "Microsoft Graph didn't create the client secret. Lookout tries again; if it keeps failing, check Lookout's logs.",
+		}},
+		{"connection_rotation_failed_stuck", KindConnectionRotationFailed, ConnectionRotationFailedData{
+			ConnectionData: vaultConn, Failures: 1,
+			Error: "The Entra connection only has Application.Read.All, so Lookout can't create client secrets. An interrupted rotation left a new client secret (key ID " +
+				sampleKeyID + ") on the app registration, and Lookout can't finish or remove it until it may write there again.",
+			CurrentExpiresAt: &expiry, Stuck: true,
 		}},
 		{"connection_expiry_warning", KindConnectionExpiryWarning, ConnectionExpiryWarningData{
 			ConnectionData: entraConn, ExpiresAt: expiry,
