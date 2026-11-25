@@ -51,9 +51,9 @@ test("a Team member turns off some of a Team's email, and its Team owner sees it
     await expect(routine).toBeChecked();
     await routine.click();
     await expect(routine).not.toBeChecked();
-    await expect(dana.getByText(`Routine updates from ${team} turned off.`)).toBeVisible();
+    await expect(dana.getByText(`Routine updates from the ${team} Team turned off.`)).toBeVisible();
     await teamSwitch(dana, team, "Team digest").click();
-    await expect(dana.getByText(`Team digest from ${team} turned off.`)).toBeVisible();
+    await expect(dana.getByText(`Team digest from the ${team} Team turned off.`)).toBeVisible();
 
     await dana.reload();
     await expect(teamSwitch(dana, team, "Routine updates")).not.toBeChecked();
@@ -231,7 +231,7 @@ test("a Team member follows an email's stop link, confirms, and the Team digest 
     await dana.goto(link);
     await dana.getByRole("link", { name: /Dana Invitee/ }).click();
     await expect(
-      dana.getByRole("dialog", { name: `Turn off the Team digest from ${team}?` }),
+      dana.getByRole("dialog", { name: `Turn off the Team digest from the ${team} Team?` }),
     ).toBeVisible();
     // Opening it changed nothing; Keep getting them changes nothing either.
     await dana.getByRole("button", { name: "Keep getting them" }).click();
@@ -245,7 +245,9 @@ test("a Team member follows an email's stop link, confirms, and the Team digest 
 
   await test.step("signed in, Dana confirms, and the switch turns off", async () => {
     await dana.goto(link);
-    const dialog = dana.getByRole("dialog", { name: `Turn off the Team digest from ${team}?` });
+    const dialog = dana.getByRole("dialog", {
+      name: `Turn off the Team digest from the ${team} Team?`,
+    });
     await expect(dialog).toContainText(
       `You’ll stop getting the ${team} Team’s Team digest, on its schedule or sent to everyone with Send now. You keep its Routine updates and Needs attention emails.`,
     );
@@ -257,7 +259,7 @@ test("a Team member follows an email's stop link, confirms, and the Team digest 
     );
     expect(await axeViolations(dana, '[role="dialog"]')).toEqual([]);
     await dialog.getByRole("button", { name: "Turn off" }).click();
-    await expect(dana.getByText(`Team digest from ${team} turned off.`)).toBeVisible();
+    await expect(dana.getByText(`Team digest from the ${team} Team turned off.`)).toBeVisible();
     await expect(teamSwitch(dana, team, "Team digest")).not.toBeChecked();
     await expect(teamSwitch(dana, team, "Team digest")).toBeFocused();
     expect(new URL(dana.url()).search).toBe("");
@@ -270,7 +272,7 @@ test("a Team member follows an email's stop link, confirms, and the Team digest 
   await test.step("following it again says it's off already", async () => {
     await dana.goto(link);
     await expect(
-      dana.getByText(`You’ve already turned off the Team digest from ${team}`),
+      dana.getByText(`You’ve already turned off the Team digest from the ${team} Team`),
     ).toBeVisible();
     await expect(dana.getByRole("dialog")).toHaveCount(0);
   });

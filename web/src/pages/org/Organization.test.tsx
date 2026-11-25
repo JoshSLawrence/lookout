@@ -263,7 +263,7 @@ describe("the Members page", () => {
     );
     renderApp("/o/contoso/members");
     const table = await screen.findByRole("table", { name: "Members" });
-    expect(await screen.findByRole("status")).toHaveTextContent("2 members.");
+    expect(await screen.findByRole("status")).toHaveTextContent(/^2 members$/);
     const search = screen.getByRole("searchbox", { name: "Search members" });
 
     // By email, ignoring case.
@@ -274,7 +274,7 @@ describe("the Members page", () => {
         .slice(1)
         .map((r) => r.textContent),
     ).toEqual([expect.stringContaining("Dana Invitee")]);
-    expect(screen.getByRole("status")).toHaveTextContent("1 of 2 members matches “FABRIKAM”.");
+    expect(screen.getByRole("status")).toHaveTextContent(/^1 of 2 members · “FABRIKAM”$/);
 
     // By name.
     await userEvent.clear(search);
@@ -284,7 +284,7 @@ describe("the Members page", () => {
 
     await userEvent.clear(search);
     await userEvent.type(search, "nobody");
-    expect(screen.getByRole("status")).toHaveTextContent("0 of 2 members match “nobody”.");
+    expect(screen.getByRole("status")).toHaveTextContent(/^0 of 2 members · “nobody”$/);
     expect(screen.getByText("No members match")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Clear search" }));
     expect(search).toHaveValue("");

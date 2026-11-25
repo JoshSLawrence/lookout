@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it, vi } from "vitest";
 
 import type {
@@ -254,9 +255,9 @@ describe("Key Vaults", () => {
       ]),
     );
     renderApp("/o/contoso/key-vaults");
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "5 Registered vaults · 205 Rotation bindings · 1 failing",
-    );
+    const status = await screen.findByText("Registered vaults · 205 Rotation bindings · 1 failing");
+    expect(status).toHaveRole("status");
+    expect(status).toHaveTextContent(/^5 Registered vaults · 205 Rotation bindings · 1 failing$/);
     const rows = within(screen.getByRole("table", { name: "Registered vaults" }))
       .getAllByRole("row")
       .slice(1);
@@ -298,9 +299,9 @@ describe("Key Vaults", () => {
     );
     renderApp("/o/contoso/key-vaults");
 
-    expect(await screen.findByText("3 Registered vaults · 42 Rotation bindings")).toHaveRole(
-      "status",
-    );
+    const status = await screen.findByText("Registered vaults · 42 Rotation bindings");
+    expect(status).toHaveRole("status");
+    expect(status).toHaveTextContent(/^3 Registered vaults · 42 Rotation bindings$/);
     const rows = within(screen.getByRole("table", { name: "Registered vaults" })).getAllByRole(
       "row",
     );
@@ -336,6 +337,36 @@ describe("Key Vaults", () => {
       name: "More Teams Storefront sign-in is shared with",
     });
     expect(within(more).getByRole("link", { name: "Storefront" })).toBeInTheDocument();
+  });
+
+  it("has both lists' status lines while they load, empty, so their counts are announced", async () => {
+    let load: () => void = () => undefined;
+    const loaded = new Promise<void>((resolve) => {
+      load = resolve;
+    });
+    asAdmin();
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/key-vaults", async () => {
+        await loaded;
+        return HttpResponse.json({ vaults: [vault()] });
+      }),
+      http.get("*/api/v1/orgs/:orgSlug/unregistered-vaults", async () => {
+        await loaded;
+        return HttpResponse.json({ vaults: [], total: 0, bindingsTotal: 0 });
+      }),
+    );
+    renderApp("/o/contoso/key-vaults");
+    await waitFor(() => {
+      expect(screen.getAllByRole("status")).toHaveLength(2);
+    });
+    const [registered, unregistered] = screen.getAllByRole("status");
+    expect(registered).toBeEmptyDOMElement();
+    expect(unregistered).toBeEmptyDOMElement();
+    load();
+    await waitFor(() => {
+      expect(registered).toHaveTextContent(/^1 Registered vault · /);
+      expect(unregistered).toHaveTextContent(/^0 unregistered vaults$/);
+    });
   });
 
   it("says when there are none", async () => {
@@ -392,7 +423,7 @@ describe("Key Vaults", () => {
         },
       ]);
     });
-    expect(await screen.findByText("Registered Payments production")).toBeInTheDocument();
+    expect(await screen.findByText("Registered Payments production.")).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
@@ -1033,7 +1064,7 @@ describe("A Registered vault", () => {
       expect(removed).toEqual(["Payments production"]);
     });
     expect(await screen.findByRole("heading", { name: "Key Vaults" })).toBeInTheDocument();
-    expect(await screen.findByText("Removed Payments production")).toBeInTheDocument();
+    expect(await screen.findByText("Removed Payments production.")).toBeInTheDocument();
   });
 
   it("says when it isn't there, and to whom it isn't shown", async () => {

@@ -310,7 +310,7 @@ describe("From your Teams", () => {
     });
     release();
     expect(
-      await screen.findByText("Routine updates from Payments turned off."),
+      await screen.findByText("Routine updates from the Payments Team turned off."),
     ).toBeInTheDocument();
     expect(routine).not.toBeChecked();
   });
@@ -371,7 +371,9 @@ describe("From your Teams", () => {
       expect(saved).toEqual([false, true]);
     });
     expect(sent.map((s) => s.body.routine)).toEqual([false, true]);
-    expect(await screen.findByText("Routine updates from Payments turned on.")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Routine updates from the Payments Team turned on."),
+    ).toBeInTheDocument();
     expect(routine).toBeChecked();
   });
 
@@ -408,7 +410,7 @@ describe("From your Teams", () => {
     ).toBeInTheDocument();
     expect(attention).toBeChecked();
     expect(sent).toHaveLength(1);
-    expect(screen.queryByText("Needs attention from Identity turned off.")).toBeNull();
+    expect(screen.queryByText("Needs attention from the Identity Team turned off.")).toBeNull();
   });
 
   describe("an email footer's stop link", () => {
@@ -429,7 +431,7 @@ describe("From your Teams", () => {
       const sent = useServerTeamEmail();
       renderApp(stopLink(identity, "attention"));
       const dialog = await screen.findByRole("dialog", {
-        name: "Turn off Needs attention emails from Identity?",
+        name: "Turn off Needs attention emails from the Identity Team?",
       });
       expect(dialog).toHaveAccessibleDescription(
         "You’ll stop getting Rotation failed, Broken binding, Deleted in Entra, orphaned client secret, Expiry warning and Expired emails from the Identity Team. You’ll get nothing else from it as a Team member. You can turn it back on here.",
@@ -449,7 +451,7 @@ describe("From your Teams", () => {
         ]);
       });
       expect(
-        await screen.findByText("Needs attention from Identity turned off."),
+        await screen.findByText("Needs attention from the Identity Team turned off."),
       ).toBeInTheDocument();
       expect(screen.queryByRole("dialog")).toBeNull();
       // The Team's row stays marked, with its switch now off and focused.
@@ -468,7 +470,7 @@ describe("From your Teams", () => {
       const sent = useServerTeamEmail();
       renderApp(stopLink(payments, "routine"));
       const dialog = await screen.findByRole("dialog", {
-        name: "Turn off Routine updates from Payments?",
+        name: "Turn off Routine updates from the Payments Team?",
       });
       expect(dialog).toHaveAccessibleDescription(
         "You’ll stop getting Heads-up, Rotated, Deletion warning and Deleted emails from the Payments Team. You keep its Team digest and Needs attention emails. You can turn it back on here.",
@@ -501,7 +503,7 @@ describe("From your Teams", () => {
       [
         "a group already off",
         stopLink(identity, "routine"),
-        "You’ve already turned off Routine updates from Identity",
+        "You’ve already turned off Routine updates from the Identity Team",
       ],
       [
         "a Team owner's Needs attention",

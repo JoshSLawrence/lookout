@@ -63,7 +63,7 @@ test("an Organization admin registers an Entra tenant, which syncs", async ({ pa
   await expect(card.getByText(/ago\)/)).toBeVisible({ timeout: 45_000 });
 
   await card.getByRole("button", { name: `Test the connection to ${name}` }).click();
-  await expect(card.getByRole("status")).toContainText("Connection works.");
+  await expect(card.getByRole("status")).toHaveText(/^The connection works\. /);
 
   // The fake Contoso has approved the fake sign-in app registration, and
   // the card links to the tenant's admin-consent endpoint for it.

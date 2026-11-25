@@ -63,12 +63,7 @@ const versionLabel: Record<OrganizationDigestExtraVersion, string> = {
   admin: "Admin",
 };
 
-const head = [
-  "Address",
-  "Version",
-  "Last sent",
-  { label: "Actions", hidden: true, kind: "actions" as const },
-];
+const head = ["Address", "Version", "Last sent", { label: "Actions", kind: "actions" as const }];
 
 /**
  * The Email page's Extra addresses tab, for Organization admins only: the

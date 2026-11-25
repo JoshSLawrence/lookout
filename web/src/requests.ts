@@ -122,13 +122,13 @@ export function requesterName(r: RequestItem): string {
 
 /**
  * What a Request asks, in a few words, for the accessible names of its
- * buttons: "Payments’s request for billing-api", as the Claim request
- * buttons have always said, or "Alex Chen’s request to join Payments".
+ * buttons: "the Payments Team’s request for billing-api", or "Alex Chen’s
+ * request to join the Payments Team".
  */
 export function requestName(r: RequestItem): string {
   return r.kind === "claim"
-    ? `${r.request.team.name}’s request for ${r.request.appRegistration.displayName}`
-    : `${requesterName(r)}’s request to join ${r.request.team.name}`;
+    ? `the ${r.request.team.name} Team’s request for ${r.request.appRegistration.displayName}`
+    : `${requesterName(r)}’s request to join the ${r.request.team.name} Team`;
 }
 
 /** What the requester wrote: a Claim request's justification, or a Membership request's message. */

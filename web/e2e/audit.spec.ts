@@ -31,7 +31,7 @@ test("an Organization admin filters the audit log, and the filters stay in the U
   await expect(page).toHaveURL(/[?&]group=settings/);
   await expect(timeZone).toBeVisible();
   await expect(created).toHaveCount(0);
-  await expect(page.getByRole("status")).toHaveText("1 entry matches these filters.");
+  await expect(page.getByRole("status")).toHaveText("1 entry · matching these filters");
 
   // A shared link opens the same filtered log.
   await page.reload();
@@ -66,7 +66,7 @@ test("an Organization admin downloads the filtered audit log, and the download i
   await orgTab(page, "Audit log").click();
   const filters = page.getByRole("search", { name: "Filter the audit log" });
   await filters.getByRole("combobox", { name: "Action" }).selectOption("group:settings");
-  await expect(page.getByRole("status")).toHaveText("1 entry matches these filters.");
+  await expect(page.getByRole("status")).toHaveText("1 entry · matching these filters");
 
   const downloading = page.waitForEvent("download");
   await filters.getByRole("button", { name: "Export" }).click();

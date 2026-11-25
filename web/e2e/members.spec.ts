@@ -32,20 +32,20 @@ test("an Organization admin invites from the Invitations tab, and searches the m
   );
   const members = page.getByRole("table", { name: "Members" });
   const status = page.getByRole("tabpanel").getByRole("status");
-  await expect(status).toHaveText("2 members.");
+  await expect(status).toHaveText("2 members");
   await expect(members.getByRole("row", { name: /Avery Operator/ })).toBeVisible();
   await expect(members.getByRole("row", { name: /Dana Invitee/ })).toBeVisible();
 
   // The search narrows the rows as you type.
   const search = page.getByRole("searchbox", { name: "Search members" });
   await search.fill("fabrikam");
-  await expect(status).toHaveText("1 of 2 members matches “fabrikam”.");
+  await expect(status).toHaveText("1 of 2 members · “fabrikam”");
   await expect(members.getByRole("row", { name: /Dana Invitee/ })).toBeVisible();
   await expect(members.getByRole("row", { name: /Avery Operator/ })).toHaveCount(0);
   await search.fill("nobody at all");
   await expect(page.getByText("No members match")).toBeVisible();
   await page.getByRole("button", { name: "Clear search" }).click();
-  await expect(status).toHaveText("2 members.");
+  await expect(status).toHaveText("2 members");
 
   // The old Invitations page is now the Invitations tab, which has no
   // pending Invitations left.
@@ -133,7 +133,7 @@ test("a Team owner who isn't an Organization admin never sees or asks for the Me
   await dana.getByRole("button", { name: "Create Team" }).click();
   await expect(dana.getByRole("heading", { name: team })).toBeVisible();
   await dana.getByRole("button", { name: "Add a member" }).click();
-  const add = dana.getByRole("dialog", { name: `Add a member to ${team}` });
+  const add = dana.getByRole("dialog", { name: `Add a member to the ${team} Team` });
   await pickMember(add, "Organization member", "avery", "Avery Operator");
   expect(await axeViolations(dana, '[role="dialog"]')).toEqual([]);
   await add.getByRole("button", { name: "Add to Team" }).click();

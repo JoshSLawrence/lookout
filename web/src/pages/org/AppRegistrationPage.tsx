@@ -503,7 +503,7 @@ function ClientSecretsSection({
     "Client secret",
     ...(compact ? [] : ["Expires", "Managed"]),
     "Note",
-    { label: "Subscribe", kind: "actions", hidden: true, className: stickyActionsHead },
+    { label: "Subscribe", kind: "actions", className: stickyActionsHead },
   ];
   return (
     <Section title="Client secrets">

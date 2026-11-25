@@ -37,6 +37,7 @@ import {
   Expander,
   Field,
   Input,
+  ListStatus,
   Loading,
   PageHeader,
   Pill,
@@ -291,8 +292,14 @@ function Tables() {
   return (
     <Section
       title="Table"
-      description="A container that scrolls wide tables inside it, with a sticky header, num and actions cells, an expander and a foot for totals."
+      description="A container that scrolls wide tables inside it, with a sticky header, num and actions cells, an expander and a foot for totals, under a ListStatus that reports it. An actions column’s heading is always visually hidden."
     >
+      <ListStatus
+        count={3}
+        of={1012}
+        noun="app registration"
+        qualifiers={["matching these filters", "1 failing"]}
+      />
       <Table
         label="Example app registrations"
         maxHeight="16rem"
@@ -301,7 +308,7 @@ function Tables() {
           "Name",
           "Expiry",
           { label: "Client secrets", kind: "num" },
-          { label: "Actions", kind: "actions", hidden: true },
+          { label: "Actions", kind: "actions" },
         ]}
         foot={
           <tr>
@@ -620,7 +627,7 @@ function Overlays() {
                 variant="primary"
                 onClick={() => {
                   setOpen(false);
-                  toast.show({ title: "Claimed Payroll API for Payments" });
+                  toast.show({ title: "Claimed Payroll API for the Payments Team." });
                 }}
               >
                 Claim
@@ -641,7 +648,7 @@ function Overlays() {
           description="Blake Member loses access to this Organization and leaves every Team they’re on."
           icon={Trash2}
           onConfirm={() => {
-            toast.show({ title: "Removed Blake Member", tone: "info" });
+            toast.show({ title: "Removed Blake Member.", tone: "info" });
           }}
         />
         <DropdownMenu trigger={<Button icon={User}>Account</Button>} label="Account">
@@ -678,7 +685,7 @@ function Overlays() {
             key={tone}
             variant="ghost"
             onClick={() => {
-              toast.show({ title: `A ${tone} toast`, description: "Refreshed from Entra.", tone });
+              toast.show({ title: `A ${tone} toast.`, description: "Refreshed from Entra.", tone });
             }}
           >
             Toast: {tone}

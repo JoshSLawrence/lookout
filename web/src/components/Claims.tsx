@@ -311,7 +311,7 @@ export function ClaimDialog({
       const how =
         result.method === "entraOwner" ? " directly, as one of its Entra owners" : " directly";
       toast.show({
-        title: `Claimed ${app.displayName} for ${t.name}${how}.`,
+        title: `Claimed ${app.displayName} for the ${t.name} Team${how}.`,
         ...(result.ownerCheck.message ? { description: result.ownerCheck.message } : {}),
       });
       onOpenChange(false);
@@ -405,7 +405,7 @@ export function RequestDialog({
     onSuccess: async (r) => {
       await reload();
       toast.show({
-        title: `Requested ${app.displayName} for ${r.team.name}.`,
+        title: `Requested ${app.displayName} for the ${r.team.name} Team.`,
         description:
           "Organization admins will approve or deny it, and the Team’s owners will be emailed.",
       });
@@ -437,9 +437,9 @@ export function RequestDialog({
             variant="primary"
             disabled={!team || !justification.trim()}
             loading={request.isPending}
-            loadingLabel="Submitting…"
+            loadingLabel="Sending…"
           >
-            Submit claim request
+            Send request
           </Button>
         </>
       }
@@ -501,7 +501,7 @@ export function ReleaseDialog({
       }}
       onCloseAutoFocus={onCloseAutoFocus}
       title={`Release ${app.displayName}`}
-      description={`Release ${app.displayName} from ${teamName}? Nothing changes in Entra or Key Vault, and its Notes stay.`}
+      description={`Release ${app.displayName} from the ${teamName} Team? Nothing changes in Entra or Key Vault, and its Notes stay.`}
       footer={
         <>
           <DialogClose>
@@ -591,7 +591,7 @@ export function PendingClaimRequests({
                 loading={cancel.isPending && cancel.variables === r.id}
                 loadingLabel="Cancelling…"
                 disabled={cancel.isPending}
-                aria-label={`Cancel the claim request of ${r.team.name}`}
+                aria-label={`Cancel the claim request of the ${r.team.name} Team`}
                 onClick={() => {
                   cancel.mutate(r.id);
                 }}

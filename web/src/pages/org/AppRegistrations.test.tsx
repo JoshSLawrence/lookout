@@ -153,9 +153,11 @@ describe("the master list", () => {
       "/o/contoso/app-registrations?expiringWithinDays=30&claimed=false&name=pay&sort=bogus",
     );
 
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "2 app registrations match these filters.",
-    );
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(
+        /^2 app registrations · matching these filters$/,
+      );
+    });
     expect(screen.getByRole("heading", { level: 1, name: "App registrations" })).toBeVisible();
     expect(Object.fromEntries(asked[0] ?? [])).toEqual({
       expiringWithinDays: "30",
@@ -189,7 +191,9 @@ describe("the master list", () => {
       ),
     );
     renderApp("/o/contoso/app-registrations");
-    expect(await screen.findByRole("status")).toHaveTextContent("1 app registration.");
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(/^1 app registration$/);
+    });
 
     await userEvent.click(screen.getByRole("button", { name: "More filters" }));
     await userEvent.selectOptions(

@@ -441,7 +441,7 @@ function EditDialog({
     onSuccess: async (v) => {
       await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
       setOpen(false);
-      toast.show({ title: `Saved ${v.name}`, tone: "success" });
+      toast.show({ title: `Saved ${v.name}.`, tone: "success" });
     },
     onError: async (error) => {
       // The dialog stays as it is, saying why; reopened, it starts from the
@@ -569,7 +569,7 @@ function RemoveDialog({
     mutationFn: () => removeRegisteredVault(orgSlug, vault.id, typed.trim()),
     onSuccess: async () => {
       setOpen(false);
-      toast.show({ title: `Removed ${vault.name}`, tone: "success" });
+      toast.show({ title: `Removed ${vault.name}.`, tone: "success" });
       await navigate({ to: "/o/$orgSlug/key-vaults", params: { orgSlug } });
       queryClient.removeQueries({ queryKey: ["orgs", orgSlug, "key-vaults", vault.id] });
       await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });

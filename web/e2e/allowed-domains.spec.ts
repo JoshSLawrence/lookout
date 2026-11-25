@@ -56,7 +56,7 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
   await orgTab(page, "App registrations").click();
   await expect(async () => {
     await page.reload();
-    await expect(page.getByRole("status")).toHaveText("6 app registrations.", { timeout: 2_000 });
+    await expect(page.getByRole("status")).toHaveText("6 app registrations", { timeout: 2_000 });
   }).toPass({ timeout: 45_000 });
   await page.getByRole("link", { name: "Contoso HR Portal" }).click();
   const appUrl = new URL(page.url()).pathname;

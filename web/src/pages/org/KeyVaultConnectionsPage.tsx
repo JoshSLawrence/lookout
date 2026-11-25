@@ -427,7 +427,7 @@ function AddDialog({ orgSlug }: { orgSlug: string }) {
       await reload();
       setOpen(false);
       setDraft(noAddition);
-      toast.show({ title: `Added ${c.displayName}`, tone: "success" });
+      toast.show({ title: `Added ${c.displayName}.`, tone: "success" });
     },
   });
   const registered = tenants.data?.find(
@@ -607,7 +607,7 @@ function EditDialog({
       await reload();
       setOpen(false);
       setDraft((d) => ({ ...d, clientSecret: "" }));
-      toast.show({ title: `Saved ${c.displayName}`, tone: "success" });
+      toast.show({ title: `Saved ${c.displayName}.`, tone: "success" });
     },
     onError: async (error) => {
       // The dialog stays as it is, saying why; reopened, it starts from the
@@ -717,7 +717,7 @@ function RemoveDialog({
     onSuccess: async () => {
       removed.current = true;
       setOpen(false);
-      toast.show({ title: `Removed ${c.displayName}`, tone: "success" });
+      toast.show({ title: `Removed ${c.displayName}.`, tone: "success" });
       // Its app registration is no longer marked as a connection's.
       void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] });
       await reload();

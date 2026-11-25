@@ -3,6 +3,7 @@ import { createContext, use } from "react";
 export type ToastTone = "success" | "info" | "warning" | "danger";
 
 export interface ToastOptions {
+  /** A sentence, with its full stop. */
   title: string;
   /** One line. */
   description?: string;
@@ -18,7 +19,7 @@ export const ToastContext = createContext<Toaster | null>(null);
 
 /**
  * Shows toasts: for a success that doesn't change the page, such as
- * "Refreshed from Entra". Errors that need reading stay as Callouts near
+ * "Refreshed from Entra." Errors that need reading stay as Callouts near
  * their cause.
  */
 export function useToast(): Toaster {

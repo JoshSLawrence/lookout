@@ -55,7 +55,7 @@ export function RequestToJoin({
       focusRequestButton.current = true;
       await refresh();
       toast.show({
-        title: `Cancelled your request to join ${team.name}`,
+        title: `Cancelled your request to join the ${team.name} Team.`,
         description: "You can ask again at any time.",
       });
     },
@@ -63,7 +63,7 @@ export function RequestToJoin({
       // Such as a request decided meanwhile: show the Team as it is now.
       await refresh();
       toast.show({
-        title: "Couldn’t cancel the request",
+        title: "Couldn’t cancel the request.",
         description: error.message,
         tone: "danger",
       });
@@ -99,7 +99,7 @@ export function RequestToJoin({
             }}
           >
             <span>
-              Cancel request <span className="sr-only">to join {team.name}</span>
+              Cancel request <span className="sr-only">to join the {team.name} Team</span>
             </span>
           </Button>
         </span>
@@ -115,7 +115,7 @@ export function RequestToJoin({
             }}
           >
             <span>
-              Request to join <span className="sr-only">{team.name}</span>
+              Request to join <span className="sr-only">the {team.name} Team</span>
             </span>
           </Button>
         )
@@ -168,7 +168,7 @@ function RequestToJoinDialog({
     onSuccess: async () => {
       await onRequested();
       toast.show({
-        title: `Asked to join ${team.name}`,
+        title: `Asked to join the ${team.name} Team.`,
         description: "Its Team owners decide, and you’ll get an email when they do.",
       });
       setMessage("");
@@ -196,7 +196,7 @@ function RequestToJoinDialog({
         onOpenChange(o);
       }}
       onCloseAutoFocus={onCloseAutoFocus}
-      title={`Request to join ${team.name}`}
+      title={`Request to join the ${team.name} Team`}
       description="One of its Team owners approves or denies it. As a Team member, you can edit its Notes and get its notification emails."
       footer={
         <>
@@ -217,7 +217,7 @@ function RequestToJoinDialog({
     >
       <form
         id={formId}
-        aria-label={`Request to join ${team.name}`}
+        aria-label={`Request to join the ${team.name} Team`}
         className="flex flex-col gap-3"
         onSubmit={(e) => {
           e.preventDefault();

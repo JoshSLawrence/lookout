@@ -157,8 +157,8 @@ describe("toDecideCount", () => {
 describe("requestName", () => {
   it("names a request as its buttons do", () => {
     const [c, m] = mergeRequests([claim("a")], [membership("b", { requestedBy: null })]);
-    expect(c && requestName(c)).toBe("Payments’s request for Data Export");
-    expect(m && requestName(m)).toBe("a former member’s request to join Payments");
+    expect(c && requestName(c)).toBe("the Payments Team’s request for Data Export");
+    expect(m && requestName(m)).toBe("a former member’s request to join the Payments Team");
   });
 });
 

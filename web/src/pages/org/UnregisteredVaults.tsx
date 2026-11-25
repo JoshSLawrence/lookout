@@ -24,6 +24,7 @@ import {
   DialogClose,
   ErrorAlert,
   Field,
+  ListStatus,
   Pill,
   Radio,
   Select,
@@ -45,7 +46,7 @@ import {
   withKept,
   type ConnectionOption,
 } from "../../keyVaults";
-import { plural } from "../../labels";
+import { counted, plural } from "../../labels";
 
 /**
  * The Key Vaults page's unregistered vaults, for Organization admins:
@@ -184,70 +185,75 @@ function VaultsInUse({
   onRegister: (vaultUri: string, from: HTMLElement) => void;
 }) {
   const list = useQuery(unregisteredVaultsQuery(orgSlug));
-  if (list.isPending) {
-    return (
-      <Table head={head} label="Unregistered vaults">
-        <SkeletonRows columns={head.length} />
-      </Table>
-    );
-  }
-  if (list.isError) return <ErrorAlert error={list.error} />;
-  const { vaults, total, bindingsTotal } = list.data;
-  if (vaults.length === 0) {
-    return (
-      <p className="text-[13px] text-fg-2">No Rotation binding writes to an unregistered vault.</p>
-    );
-  }
+  const data = list.isError ? undefined : list.data;
+  const { vaults, total, bindingsTotal } = data ?? { vaults: [], total: 0, bindingsTotal: 0 };
   return (
     <div>
-      <p className="mb-2.5 text-[13px] text-fg-2">
-        {plural(total, "unregistered vault")} · {plural(bindingsTotal, "Rotation binding")}
-        {total > vaults.length && `. These are the ${String(vaults.length)} most used.`}
-      </p>
-      <Table head={head} label="Unregistered vaults">
-        {vaults.map((v) => (
-          <tr key={v.vaultUri}>
-            <Cell className="min-w-56">
-              <span className="block font-mono text-xs [overflow-wrap:anywhere]">
-                {vaultHost(v.vaultUri)}
-              </span>
-              <Reached orgSlug={orgSlug} vault={v} />
-            </Cell>
-            <Cell className="min-w-40">
-              <LinkedNames
-                items={v.teams}
-                moreLabel={`More Teams with Rotation bindings on ${vaultHost(v.vaultUri)}`}
-                link={(t) => <TeamLink orgSlug={orgSlug} team={t} />}
-              />
-            </Cell>
-            <Cell num>{v.bindings}</Cell>
-            <Cell actions>
-              {v.registeredVault ? (
-                <Link
-                  to="/o/$orgSlug/key-vaults/$vaultId"
-                  params={{ orgSlug, vaultId: v.registeredVault.id }}
-                  hash="bindings"
-                  className={buttonStyles("secondary", "sm")}
-                  aria-label={`Review the Rotation bindings on ${vaultHost(v.vaultUri)}`}
-                >
-                  Review
-                </Link>
-              ) : (
-                <Button
-                  size="sm"
-                  aria-haspopup="dialog"
-                  aria-label={`Register ${vaultHost(v.vaultUri)}`}
-                  onClick={(e) => {
-                    onRegister(v.vaultUri, e.currentTarget);
-                  }}
-                >
-                  Register
-                </Button>
-              )}
-            </Cell>
-          </tr>
-        ))}
-      </Table>
+      <ListStatus
+        count={data?.total}
+        noun="unregistered vault"
+        qualifiers={[
+          total > 0 && counted(bindingsTotal, "Rotation binding"),
+          total > vaults.length && `the ${vaults.length.toLocaleString()} most used shown`,
+        ]}
+      />
+      <ErrorAlert error={list.error} />
+      {list.isPending && (
+        <Table head={head} label="Unregistered vaults">
+          <SkeletonRows columns={head.length} />
+        </Table>
+      )}
+      {data?.vaults.length === 0 && (
+        <p className="text-[13px] text-fg-2">
+          No Rotation binding writes to an unregistered vault.
+        </p>
+      )}
+      {vaults.length > 0 && (
+        <Table head={head} label="Unregistered vaults">
+          {vaults.map((v) => (
+            <tr key={v.vaultUri}>
+              <Cell className="min-w-56">
+                <span className="block font-mono text-xs [overflow-wrap:anywhere]">
+                  {vaultHost(v.vaultUri)}
+                </span>
+                <Reached orgSlug={orgSlug} vault={v} />
+              </Cell>
+              <Cell className="min-w-40">
+                <LinkedNames
+                  items={v.teams}
+                  moreLabel={`More Teams with Rotation bindings on ${vaultHost(v.vaultUri)}`}
+                  link={(t) => <TeamLink orgSlug={orgSlug} team={t} />}
+                />
+              </Cell>
+              <Cell num>{v.bindings}</Cell>
+              <Cell actions>
+                {v.registeredVault ? (
+                  <Link
+                    to="/o/$orgSlug/key-vaults/$vaultId"
+                    params={{ orgSlug, vaultId: v.registeredVault.id }}
+                    hash="bindings"
+                    className={buttonStyles("secondary", "sm")}
+                    aria-label={`Review the Rotation bindings on ${vaultHost(v.vaultUri)}`}
+                  >
+                    Review
+                  </Link>
+                ) : (
+                  <Button
+                    size="sm"
+                    aria-haspopup="dialog"
+                    aria-label={`Register ${vaultHost(v.vaultUri)}`}
+                    onClick={(e) => {
+                      onRegister(v.vaultUri, e.currentTarget);
+                    }}
+                  >
+                    Register
+                  </Button>
+                )}
+              </Cell>
+            </tr>
+          ))}
+        </Table>
+      )}
     </div>
   );
 }
@@ -319,7 +325,7 @@ function SettingsDialog({ orgSlug, settings }: { orgSlug: string; settings: KeyV
     onSuccess: async () => {
       await reload();
       setOpen(false);
-      toast.show({ title: "Saved the setting for unregistered vaults", tone: "success" });
+      toast.show({ title: "Saved the setting for unregistered vaults.", tone: "success" });
     },
     onError: async (error) => {
       // The dialog stays as it is, saying why; reopened, it starts from the

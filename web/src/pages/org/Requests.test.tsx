@@ -125,16 +125,20 @@ describe("the Requests view", () => {
     expect(rows[1]).toHaveTextContent(/Data Export.*Claim request.*Payments.*Avery Operator/);
     expect(rows[2]).toHaveTextContent(/Alex Chen.*Membership request.*Payments.*Alex Chen/);
     expect(
-      within(table).getByRole("button", { name: "Approve Payments’s request for Data Export" }),
+      within(table).getByRole("button", {
+        name: "Approve the Payments Team’s request for Data Export",
+      }),
     ).toBeInTheDocument();
     expect(
-      within(table).getByRole("button", { name: "Deny Alex Chen’s request to join Payments" }),
+      within(table).getByRole("button", {
+        name: "Deny Alex Chen’s request to join the Payments Team",
+      }),
     ).toBeInTheDocument();
 
     // Expanding a row shows what the requester wrote.
     await userEvent.click(
       within(table).getByRole("button", {
-        name: "Show the message of Alex Chen’s request to join Payments",
+        name: "Show the message of Alex Chen’s request to join the Payments Team",
       }),
     );
     expect(within(table).getByText("I run the payments batch.")).toBeVisible();
@@ -151,7 +155,9 @@ describe("the Requests view", () => {
     });
     expect(screen.getByRole("tab", { name: /^To decide, ?1$/ })).toBeInTheDocument();
     const panel = screen.getByRole("tabpanel", { name: /To decide/ });
-    expect(within(panel).getByRole("status")).toHaveTextContent("1 request · Membership requests");
+    expect(within(panel).getByRole("status")).toHaveTextContent(
+      /^1 request · Membership requests$/,
+    );
     expect(within(panel).queryByText("Data Export")).toBeNull();
   });
 
@@ -172,12 +178,14 @@ describe("the Requests view", () => {
     renderApp("/o/contoso/requests");
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "Approve Alex Chen’s request to join Payments" }),
+      await screen.findByRole("button", {
+        name: "Approve Alex Chen’s request to join the Payments Team",
+      }),
     );
     const dialog = screen.getByRole("dialog", {
-      name: "Approve Alex Chen’s request to join Payments?",
+      name: "Approve Alex Chen’s request to join the Payments Team?",
     });
-    expect(dialog).toHaveTextContent("Alex Chen becomes a Team member of Payments");
+    expect(dialog).toHaveTextContent("Alex Chen becomes a Team member of the Payments Team:");
     expect(dialog).toHaveTextContent("I run the payments batch.");
     const before = { ...loads };
     // The Organization's lists are reloaded once it's approved.
@@ -188,7 +196,9 @@ describe("the Requests view", () => {
     );
     await userEvent.click(within(dialog).getByRole("button", { name: "Approve" }));
 
-    expect(await notifications()).toHaveTextContent("Approved: Alex Chen joined Payments.");
+    expect(await notifications()).toHaveTextContent(
+      "Approved: Alex Chen joined the Payments Team.",
+    );
     expect(sent).toEqual([{ reason: "Welcome" }]);
     await waitFor(() => {
       expect(dialog).not.toBeInTheDocument();
@@ -209,14 +219,18 @@ describe("the Requests view", () => {
     renderApp("/o/contoso/requests");
 
     await userEvent.click(
-      await screen.findByRole("button", { name: "Deny Payments’s request for Data Export" }),
+      await screen.findByRole("button", {
+        name: "Deny the Payments Team’s request for Data Export",
+      }),
     );
     const dialog = screen.getByRole("dialog", {
-      name: "Deny Payments’s request for Data Export?",
+      name: "Deny the Payments Team’s request for Data Export?",
     });
     expect(dialog).toHaveTextContent("Payments runs the nightly export.");
     await userEvent.click(within(dialog).getByRole("button", { name: "Deny" }));
-    expect(await notifications()).toHaveTextContent("Denied Payments’s request for Data Export.");
+    expect(await notifications()).toHaveTextContent(
+      "Denied the Payments Team’s request for Data Export.",
+    );
     expect(sent).toEqual([{}]);
   });
 
@@ -232,7 +246,9 @@ describe("the Requests view", () => {
     );
     renderApp("/o/contoso/requests");
     await userEvent.click(
-      await screen.findByRole("button", { name: "Approve Alex Chen’s request to join Payments" }),
+      await screen.findByRole("button", {
+        name: "Approve Alex Chen’s request to join the Payments Team",
+      }),
     );
     const dialog = screen.getByRole("dialog");
     await userEvent.click(within(dialog).getByRole("button", { name: "Approve" }));
@@ -293,15 +309,21 @@ describe("the Requests view", () => {
     expect(within(teamsTable).queryByRole("button", { name: /Cancel/ })).toBeNull();
     await userEvent.click(
       within(table).getByRole("button", {
-        name: "Cancel Avery Operator’s request to join Billing",
+        name: "Cancel Avery Operator’s request to join the Billing Team",
       }),
     );
     const dialog = screen.getByRole("dialog", {
-      name: "Cancel Avery Operator’s request to join Billing?",
+      name: "Cancel Avery Operator’s request to join the Billing Team?",
     });
+    // Cancel is the verb here, so the way out isn't called that too.
+    expect(
+      within(dialog)
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+    ).toEqual(["Keep request", "Cancel request"]);
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel request" }));
     expect(await notifications()).toHaveTextContent(
-      "Cancelled Avery Operator’s request to join Billing.",
+      "Cancelled Avery Operator’s request to join the Billing Team.",
     );
     expect(sent).toEqual([null]);
   });
@@ -381,13 +403,15 @@ describe("the Requests view", () => {
     const panel = await screen.findByRole("tabpanel", { name: /To decide/ });
     await waitFor(() => {
       expect(within(panel).getByRole("status")).toHaveTextContent(
-        "1 request · Membership requests · Payments",
+        /^1 request · Membership requests · Payments$/,
       );
     });
     expect(within(panel).getAllByRole("row")).toHaveLength(2);
 
     await userEvent.click(screen.getByRole("button", { name: "Remove filter: Team: Payments" }));
-    expect(within(panel).getByRole("status")).toHaveTextContent("2 requests · Membership requests");
+    expect(within(panel).getByRole("status")).toHaveTextContent(
+      /^2 requests · Membership requests$/,
+    );
   });
 
   it("offers to clear filters when nothing matches them", async () => {
