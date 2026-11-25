@@ -109,6 +109,10 @@ colour, type, spacing, components and motion, in light and dark themes.
 - Build pages from the components in `web/src/components/ui/`. In
   development, `/dev/components` shows each one in every variant; when you add
   or change a component, add it there too.
+- Follow the page rules in `direction.md` (§3, Page rules) when you add or
+  change a page or section. They're defaults: if a feature truly needs something
+  different, explain why in the pull request. If the same exception comes up
+  twice, change the rule there in that pull request.
 
 ## Commits and pull requests
 

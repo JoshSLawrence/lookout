@@ -101,6 +101,12 @@ The shadows are tokens too, darker in dark mode so they still read against `--bg
 
 ## 3. Component patterns
 
+### Page rules
+
+How a page is laid out is in: When a card, when a table (§2), Buttons and action groups, Page header, Pills, Tables, Dialogs, Empty states, Detail page layout, and Naming (§9). Read them before adding or changing a page or section.
+
+They're defaults. If a feature truly needs something different, its pull request says why, for a reviewer or the owner to judge. If the same exception comes up twice, that pull request changes the rule here rather than working around it.
+
 ### Buttons and action groups
 
 - Variants: `primary` (accent fill), `secondary` (surface + strong border; the default), `ghost` (no border, `--fg-2`), `danger` (ghost in red; confirm in a dialog), `danger-solid` (the dialog's confirm button only).
