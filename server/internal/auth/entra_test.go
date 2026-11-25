@@ -55,6 +55,8 @@ type entraStub struct {
 	challenge string // the code_challenge the test expects
 	claims    map[string]any
 	tokenErr  bool
+	// answer, if set, answers token requests instead.
+	answer http.HandlerFunc
 }
 
 func newEntraStub(t *testing.T) *entraStub {
@@ -99,6 +101,9 @@ func (s *entraStub) token(w http.ResponseWriter, r *http.Request) {
 	}
 	verifier := r.PostForm.Get("code_verifier")
 	switch {
+	case s.answer != nil:
+		s.answer(w, r)
+		return
 	case s.tokenErr:
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)

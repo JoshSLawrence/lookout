@@ -15,7 +15,9 @@ import (
 	"golang.org/x/oauth2"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
 )
 
 const (
@@ -163,15 +165,18 @@ func (e *Entra) Exchange(ctx context.Context, code, codeVerifier, nonce string) 
 	if err != nil {
 		return Identity{}, err
 	}
-	tctx, cancel := context.WithTimeout(context.WithValue(ctx, oauth2.HTTPClient, e.httpClient), entraHTTPTimeout)
+	tctx, cancel := context.WithTimeout(context.WithValue(ctx, oauth2.HTTPClient, azure.SecretClient(e.httpClient)), entraHTTPTimeout)
 	defer cancel()
 	tok, err := oc.Exchange(tctx, code, oauth2.VerifierOption(codeVerifier))
 	if err != nil {
-		var re *oauth2.RetrieveError
-		if errors.As(err, &re) {
+		// What answered may hold the client secret, the code, its verifier or
+		// the tokens, so nothing of it is kept but codes and causes.
+		err = tokenerr.Sanitize(err)
+		var refusal *tokenerr.Refusal
+		if errors.As(err, &refusal) {
 			// Entra refused the code: expired, reused, or the verifier or
-			// client secret is wrong. Only the error code is safe to log.
-			return Identity{}, fmt.Errorf("%w: Entra refused the authorization code: %s %s", ErrInvalidIDToken, re.ErrorCode, re.ErrorDescription)
+			// client secret is wrong.
+			return Identity{}, fmt.Errorf("%w: Entra refused the authorization code: %w", ErrInvalidIDToken, err)
 		}
 		return Identity{}, fmt.Errorf("%w: redeem the authorization code: %w", ErrUnavailable, err)
 	}
