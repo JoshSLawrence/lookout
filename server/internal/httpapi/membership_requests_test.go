@@ -120,6 +120,7 @@ func findTeam(teams []api.Team, id uuid.UUID) *api.Team {
 // Payments, its Team owner is emailed, and approving adds her as a Team
 // member and emails her.
 func TestMembershipRequestApproved(t *testing.T) {
+	parallel(t)
 	o := newMembershipOrg(t)
 	h := o.h
 
@@ -263,6 +264,7 @@ func TestMembershipRequestApproved(t *testing.T) {
 // the requester may ask again, emailing nobody within the hour, and
 // cancels.
 func TestMembershipRequestDeniedAndCancelled(t *testing.T) {
+	parallel(t)
 	o := newMembershipOrg(t)
 	h := o.h
 
@@ -332,6 +334,7 @@ func TestMembershipRequestDeniedAndCancelled(t *testing.T) {
 // nobody decides their own request, even after becoming an Organization
 // admin since asking.
 func TestNoOneDecidesTheirOwnMembershipRequest(t *testing.T) {
+	parallel(t)
 	o := newMembershipOrg(t)
 	h := o.h
 
@@ -361,6 +364,7 @@ func TestNoOneDecidesTheirOwnMembershipRequest(t *testing.T) {
 // replacement Team owner, approves their pending request automatically and
 // emails them.
 func TestMembershipRequestApprovedByJoiningDirectly(t *testing.T) {
+	parallel(t)
 	o := newMembershipOrg(t)
 	h := o.h
 
@@ -408,6 +412,7 @@ func TestMembershipRequestApprovedByJoiningDirectly(t *testing.T) {
 // Deleting the Team cancels its pending requests, and its name stays on
 // them.
 func TestMembershipRequestCancelledWithItsTeam(t *testing.T) {
+	parallel(t)
 	o := newMembershipOrg(t)
 	h := o.h
 
@@ -436,6 +441,7 @@ func TestMembershipRequestCancelledWithItsTeam(t *testing.T) {
 // Removing the requester from the Organization cancels their pending
 // requests.
 func TestMembershipRequestCancelledWhenTheRequesterLeaves(t *testing.T) {
+	parallel(t)
 	o := newMembershipOrg(t)
 	h := o.h
 
@@ -472,6 +478,7 @@ func TestMembershipRequestCancelledWhenTheRequesterLeaves(t *testing.T) {
 // Claim requests and Membership requests share one budget of 10 an hour
 // for each Account in an Organization.
 func TestMembershipRequestBudget(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	// Avery owns Platform, for Blake and Dana to ask to join.
@@ -502,6 +509,7 @@ func TestMembershipRequestBudget(t *testing.T) {
 }
 
 func TestMembershipRequestValidation(t *testing.T) {
+	parallel(t)
 	o := newMembershipOrg(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true, pool: o.h.pool})
 	dana := h.signedIn("invitee")
@@ -532,6 +540,7 @@ func TestMembershipRequestValidation(t *testing.T) {
 // Claim requests say who may decide and cancel them, as Membership requests
 // do.
 func TestClaimRequestsSayWhoMayAct(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	r := decode[api.ClaimRequest](t, h.requestClaim(o.blake, o.export.Id, o.payments.Id, "Ours"))

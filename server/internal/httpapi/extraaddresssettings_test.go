@@ -73,6 +73,7 @@ func (h *harness) setAddresses(b *browser, email, upn string) {
 // marked, and adding is checked against the new domains: exactly, ignoring
 // case, with no subdomains, and none at all when there are no domains.
 func TestExtraAddressSettings(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	h.setAddresses(o.avery, "avery@contoso.example", "avery@contoso.onmicrosoft.example")
@@ -257,6 +258,7 @@ func TestExtraAddressSettings(t *testing.T) {
 // TestExtraAddressSettingsAreForAdmins: only Organization admins read or
 // change the Allowed domains and the Notification contact.
 func TestExtraAddressSettingsAreForAdmins(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	for _, b := range []*browser{o.blake, o.dana} {
@@ -275,6 +277,7 @@ func TestExtraAddressSettingsAreForAdmins(t *testing.T) {
 // unless an Organization admin chose the Allowed domains already, and
 // changing it later allows nothing new.
 func TestFirstMailConnectionSeedsAllowedDomains(t *testing.T) {
+	parallel(t)
 	for _, c := range []struct {
 		name   string
 		before *api.SetExtraAddressSettingsRequest
@@ -331,6 +334,7 @@ func TestFirstMailConnectionSeedsAllowedDomains(t *testing.T) {
 // binding can still be saved. An app registration default refuses what a
 // binding would.
 func TestBindingExtraAddressGuardrails(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	h.setAddresses(o.dana, "dana@contoso.example", "dana.upn@contoso.example")
@@ -455,6 +459,7 @@ func TestBindingExtraAddressGuardrails(t *testing.T) {
 // towards an Account's 20 an hour with its additions to Teams and the
 // Organization digest; a save that would pass it is refused whole.
 func TestBindingExtraAddressRateLimit(t *testing.T) {
+	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	for i := range extraaddress.AdditionsPerWindow - 2 {

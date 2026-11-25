@@ -72,6 +72,7 @@ func (h *harness) wantRateLimited(res *response, retryAfter string) {
 }
 
 func TestSignInStartsBurstThenRefill(t *testing.T) {
+	parallel(t)
 	clock := signInClock()
 	h := newHarness(t, harnessOptions{signInStarts: httpapi.NewSignInStartLimiter(clock.Now)})
 
@@ -99,6 +100,7 @@ func TestSignInStartsBurstThenRefill(t *testing.T) {
 }
 
 func TestSignInStartsAnswerJSONClientsWith429(t *testing.T) {
+	parallel(t)
 	clock := signInClock()
 	h := newHarness(t, harnessOptions{signInStarts: httpapi.NewSignInStartLimiter(clock.Now)})
 	h.spendBurst("")
@@ -127,6 +129,7 @@ func TestSignInStartsAnswerJSONClientsWith429(t *testing.T) {
 var nginx = []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")}
 
 func TestSignInStartsFromBehindATrustedProxy(t *testing.T) {
+	parallel(t)
 	clock := signInClock()
 	h := newHarness(t, harnessOptions{
 		signInStarts: httpapi.NewSignInStartLimiter(clock.Now),
@@ -151,6 +154,7 @@ func TestSignInStartsFromBehindATrustedProxy(t *testing.T) {
 }
 
 func TestSignInStartsFromBehindATrustedFrontProxy(t *testing.T) {
+	parallel(t)
 	clock := signInClock()
 	// A reverse proxy, such as Caddy, in front of nginx. nginx appends its
 	// address to what the front proxy sent.
@@ -173,6 +177,7 @@ func TestSignInStartsFromBehindATrustedFrontProxy(t *testing.T) {
 }
 
 func TestSignInStartsBehindAnUntrustedFrontProxyShareItsBucket(t *testing.T) {
+	parallel(t)
 	clock := signInClock()
 	h := newHarness(t, harnessOptions{
 		signInStarts: httpapi.NewSignInStartLimiter(clock.Now),
@@ -187,6 +192,7 @@ func TestSignInStartsBehindAnUntrustedFrontProxyShareItsBucket(t *testing.T) {
 }
 
 func TestSignInStartsIgnoreForwardedForFromUntrustedPeers(t *testing.T) {
+	parallel(t)
 	clock := signInClock()
 	h := newHarness(t, harnessOptions{signInStarts: httpapi.NewSignInStartLimiter(clock.Now)})
 

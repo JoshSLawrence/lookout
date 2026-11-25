@@ -175,6 +175,7 @@ func atMinute(t time.Time) string { return t.UTC().Format("15:04") }
 // them, audited once per change. And the Organization's time zone, which
 // any member reads and only Organization admins change.
 func TestTeamDigestSettings(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 
@@ -258,6 +259,7 @@ func TestTeamDigestSettings(t *testing.T) {
 // digest: off until they opt in, with their own cadence, time and time
 // zone, audited, and never anyone else's.
 func TestOrganizationDigestSettings(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	const path = "/api/v1/orgs/contoso/organization-digest"
@@ -357,6 +359,7 @@ func newDigestScene(t *testing.T) *digestScene {
 // Team's members once per period, however often and wherever the scheduler
 // runs, and an empty one isn't sent.
 func TestTeamDigestContents(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	x := sc.sendAt
@@ -608,6 +611,7 @@ func noSecretValues(t *testing.T, h *harness, msgs []mail.Message) {
 // again: the first digest after covers from when it was turned on, not
 // what happened while it was off.
 func TestTeamDigestFirstCoversFromEnabling(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	payments, hrID := o.payments.Id, o.hr.Id
@@ -650,6 +654,7 @@ func TestTeamDigestFirstCoversFromEnabling(t *testing.T) {
 // the periods follow on from each other, so no period is sent twice or
 // skipped, even at a time the change skips or repeats.
 func TestTeamDigestAcrossClockChanges(t *testing.T) {
+	parallel(t)
 	o := newClaimsOrg(t)
 	h := o.h
 	wantStatus(t, h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/time-zone", api.OrganizationTimeZone{TimeZone: "America/New_York"}),
@@ -715,6 +720,7 @@ func TestTeamDigestAcrossClockChanges(t *testing.T) {
 // opted in, goes to that member alone, and never includes another
 // Organization's.
 func TestOrganizationDigestContents(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	hrID, payrollID, exportID := o.hr.Id, o.payroll.Id, o.export.Id
@@ -849,6 +855,7 @@ func TestOrganizationDigestContents(t *testing.T) {
 // the MaxAttentionItems that need attention most, most severe first, then
 // soonest, linking to the rest.
 func TestDigestSummarisesBusyPeriods(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	payments, buildID := o.payments.Id, o.build.Id
@@ -920,6 +927,7 @@ func TestDigestSummarisesBusyPeriods(t *testing.T) {
 // events is about the size of one with 5, since it counts them rather than
 // listing them.
 func TestDigestSizeDoesNotGrowWithEvents(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	hrID := o.hr.Id
@@ -958,6 +966,7 @@ func TestDigestSizeDoesNotGrowWithEvents(t *testing.T) {
 // and claims it for another, for real: each Team's digest lists what
 // happened to it while that Team had it, and only that.
 func TestTeamDigestFollowsClaims(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	// Operations' digest goes out with Payments'.
@@ -1005,6 +1014,7 @@ func TestTeamDigestFollowsClaims(t *testing.T) {
 // event of the time it was down, and skips an event it can't read rather
 // than holding up the digest.
 func TestDigestCatchesUpAfterMissedSendTimes(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	x, hrID := sc.sendAt, o.hr.Id
@@ -1052,6 +1062,7 @@ func TestDigestCatchesUpAfterMissedSendTimes(t *testing.T) {
 // Organization admin's Organization digest to the audit log. A member who
 // isn't an Organization admin can open neither, so theirs points nowhere.
 func TestDigestOfOnlyUnreadableEvents(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	// The first period has the scene's rotation; the second only the
@@ -1121,6 +1132,7 @@ func TestDigestOfOnlyUnreadableEvents(t *testing.T) {
 // only an Organization admin's Organization digest has the Organization's
 // connection problems.
 func TestDigestNeedsAttention(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	payments, ops := o.payments.Id, o.ops.Id
@@ -1204,6 +1216,7 @@ func TestDigestNeedsAttention(t *testing.T) {
 // a report and a binding that keeps failing must keep showing up; once
 // nothing needs attention either, it isn't sent, though its period runs.
 func TestScheduledDigestOfOnlyAttention(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	x, payments := sc.sendAt, o.payments.Id
@@ -1255,6 +1268,7 @@ func TestScheduledDigestOfOnlyAttention(t *testing.T) {
 // doesn't fit is counted, and "And N more" points to the master list and
 // to the Entra tenants page for the connection problem left out.
 func TestDigestAttentionRanksConnections(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	wantStatus(t, h.call(o.avery, http.MethodPut, organizationDigestPath, api.SetOrganizationDigestRequest{
@@ -1344,6 +1358,7 @@ func TestDigestAttentionRanksConnections(t *testing.T) {
 // the count's action, and exactly the digest's period. It lists that
 // count's entries, the rotation in the period, and only them.
 func TestTeamDigestCountLinksOpenFilteredActivity(t *testing.T) {
+	parallel(t)
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
 	sc.clock.Set(sc.sendAt.Add(3 * time.Minute))

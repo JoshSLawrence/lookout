@@ -44,6 +44,7 @@ func checkCookieFlags(t *testing.T, c *http.Cookie, maxAge time.Duration) {
 }
 
 func TestSignInAsPlatformOperator(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 
 	callbackURL := h.startSignIn(h.client, "operator")
@@ -91,6 +92,7 @@ func TestSignInAsPlatformOperator(t *testing.T) {
 }
 
 func TestSignInGateRejectsUnregisteredTenant(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	wantSignInError(t, h, h.signIn(h.client, "member"), signin.ReasonTenantNotRegistered)
 	if n := h.count("SELECT count(*) FROM accounts"); n != 0 {
@@ -102,6 +104,7 @@ func TestSignInGateRejectsUnregisteredTenant(t *testing.T) {
 }
 
 func TestSignInRejectsPersonalAccounts(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	wantSignInError(t, h, h.signIn(h.client, "personal"), signin.ReasonPersonalAccount)
 	if n := h.count("SELECT count(*) FROM accounts"); n != 0 {
@@ -116,6 +119,7 @@ func (a allowTenant) AllowsSignIn(_ context.Context, tid uuid.UUID) (bool, error
 }
 
 func TestSignInGateAdmitsAllowedTenant(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{tenants: allowTenant(member.TenantID)})
 	wantStatus(t, h.signIn(h.client, "member"), http.StatusFound)
 	me, res := h.me(h.client)
@@ -129,6 +133,7 @@ func TestSignInGateAdmitsAllowedTenant(t *testing.T) {
 // revokes the role at that Account's next sign-in, and ends the sessions it
 // started as a Platform operator.
 func TestRemovingPlatformOperatorFromConfigRevokesTheRole(t *testing.T) {
+	parallel(t)
 	listed := []config.EntraIdentity{{TenantID: member.TenantID, ObjectID: member.ObjectID}}
 	delisted := []config.EntraIdentity{}
 
@@ -205,6 +210,7 @@ func TestRemovingPlatformOperatorFromConfigRevokesTheRole(t *testing.T) {
 }
 
 func TestSignInAgainUpdatesAccountAndReplacesSession(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	wantStatus(t, h.signIn(h.client, "operator"), http.StatusFound)
 	first, _ := h.me(h.client)
@@ -225,6 +231,7 @@ func TestSignInAgainUpdatesAccountAndReplacesSession(t *testing.T) {
 }
 
 func TestSignInRejectsTamperedOrStaleAttempts(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 
 	t.Run("state mismatch", func(t *testing.T) {
@@ -321,6 +328,7 @@ func (guestIDP) Exchange(context.Context, string, string, string) (auth.Identity
 }
 
 func TestSignInRejectsGuestTokens(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{identity: func(cfg config.Config) auth.IdentityProvider {
 		return guestIDP{callback: cfg.SignInRedirectURI()}
 	}})
@@ -333,17 +341,20 @@ func TestSignInRejectsGuestTokens(t *testing.T) {
 }
 
 func TestSignInWhenEntraIsUnreachable(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{identity: func(config.Config) auth.IdentityProvider { return unavailableIDP{} }})
 	wantSignInError(t, h, h.get(h.client, "/api/v1/auth/login"), signin.ReasonUnavailable)
 }
 
 func TestFakeSignInPageOnlyInFakeMode(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{identity: func(config.Config) auth.IdentityProvider { return unavailableIDP{} }})
 	res := h.get(h.client, "/api/v1/auth/fake/authorize?state=s&nonce=n&code_challenge_method=S256&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
 	wantStatus(t, res, http.StatusNotFound)
 }
 
 func TestFakeSignInPageValidatesTheRequest(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{invalidRequests: true})
 	for _, query := range []string{
 		"state=s&nonce=n&code_challenge_method=plain&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
@@ -364,6 +375,7 @@ func TestFakeSignInPageValidatesTheRequest(t *testing.T) {
 // GET /auth/login elsewhere redirects only to the configured public base
 // URL, keeping just the query, and marks it moved=1.
 func TestSignInMovesToThePublicHost(t *testing.T) {
+	t.Parallel()
 	const public = "https://lookout.contoso.example"
 	h := httpapi.NewHandler(&httpapi.Server{
 		Version:       "1.2.3",
@@ -425,6 +437,7 @@ func TestSignInMovesToThePublicHost(t *testing.T) {
 // Only GET /auth/login moves. Other routes, such as GET /meta, which other
 // services may call by any name, answer on every host.
 func TestOnlySignInMovesToThePublicHost(t *testing.T) {
+	t.Parallel()
 	h := httpapi.NewHandler(&httpapi.Server{
 		Version:       "1.2.3",
 		Log:           slog.New(slog.DiscardHandler),
@@ -442,6 +455,7 @@ func TestOnlySignInMovesToThePublicHost(t *testing.T) {
 // On the public host, sign-in starts whatever the port or letter case, since
 // cookies ignore the port, and a proxy in front may drop it.
 func TestSignInStartsOnThePublicHostOnAnyPort(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	for _, host := range []string{"127.0.0.1", "127.0.0.1:1"} {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, h.base+"/api/v1/auth/login", nil)
@@ -489,6 +503,7 @@ func loginVia(t *testing.T, h *harness, host, target string) *httptest.ResponseR
 // arrives on the wrong host again. The moved=1 marker stops it looping:
 // sign-in starts anyway, and the API warns about the proxy.
 func TestSignInBehindAHostRewritingProxyDoesNotLoop(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	// The proxy always sends this Host, whatever the browser asked for.
 	const proxied = "lookout-web:8080"
@@ -518,6 +533,7 @@ func TestSignInBehindAHostRewritingProxyDoesNotLoop(t *testing.T) {
 // goes to the identity provider, under the public base URL, and never to
 // the request's host.
 func TestSignInMarkerNeverRedirectsToTheRequestHost(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	for _, host := range []string{
 		"evil.example",
@@ -538,6 +554,7 @@ func TestSignInMarkerNeverRedirectsToTheRequestHost(t *testing.T) {
 // The rate limit covers every sign-in start, on any host: the move to the
 // public base URL, and the moved=1 loop breaker, which starts sign-in.
 func TestSignInStartsAreRateLimitedOnEveryHost(t *testing.T) {
+	parallel(t)
 	clock := signInClock()
 	h := newHarness(t, harnessOptions{signInStarts: httpapi.NewSignInStartLimiter(clock.Now)})
 	const proxied = "lookout-web:8080"
@@ -627,6 +644,7 @@ func wantOnPublicOrigin(t *testing.T, h *harness, loc string) {
 // TestSignInMovesToThePublicHost and TestSignInMarkerNeverRedirectsToTheRequestHost
 // cover the move to the public host.
 func TestRedirectsStayOnAllowedOrigins(t *testing.T) {
+	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	signInPage := func(reason signin.Reason) string {
 		return h.base + "/sign-in?" + url.Values{"error": {string(reason)}}.Encode()
