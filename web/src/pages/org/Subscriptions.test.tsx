@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import type { EntraTenant, Subscription, Team } from "../../api/client";
@@ -302,6 +303,35 @@ describe("choosing Teams for a Subscription", () => {
 });
 
 describe("My Subscriptions", () => {
+  it("keeps the focus on New Subscription after the first, as it moves above the list", async () => {
+    useOrg();
+    let created: Subscription[] = [];
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/subscriptions", () =>
+        HttpResponse.json({ subscriptions: created }),
+      ),
+      handlers.createMySubscription(subscription(), () => {
+        created = [subscription()];
+      }),
+    );
+    renderApp("/o/contoso/notifications");
+    const none = (await screen.findByText("No Subscriptions yet")).parentElement;
+    if (!none) throw new Error("no empty state");
+    await userEvent.click(within(none).getByRole("button", { name: "New Subscription" }));
+    const form = screen.getByRole("form", { name: "New Subscription" });
+    expect(form).toContainElement(document.activeElement as HTMLElement);
+
+    await userEvent.click(within(form).getByRole("button", { name: "Subscribe" }));
+    expect(await screen.findByRole("listitem", { name: "Subscription 1" })).toBeInTheDocument();
+    expect(await screen.findByText("Subscribed.")).toBeInTheDocument();
+    expect(form).not.toBeInTheDocument();
+    const heading = screen.getByRole("heading", { name: "Your Subscriptions" });
+    const create = within(heading.parentElement as HTMLElement).getByRole("button", {
+      name: "New Subscription",
+    });
+    expect(create).toHaveFocus();
+  });
+
   it("lists each Subscription with its rule and what it matches now", async () => {
     useOrg();
     server.use(
