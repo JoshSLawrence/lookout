@@ -58,8 +58,15 @@ az role assignment create --role "Key Vault Secrets Officer" \
   --scope "$vault_id"
 ```
 
-Role assignments can take a few minutes to apply. Lookout needs nothing on
-the vault's control plane: no Contributor and no Key Vault Administrator.
+Role assignments can take a few minutes to apply. Assign the role to the
+connection's service principal itself, as above, rather than to an Entra group
+it's in: whoever manages the group's members would manage who may write to the
+vault. Access through a group works too, and so does adding the connection to
+one later, with no restart: when a vault refuses a token more than a minute
+old, Lookout gets a new one, which carries the connection's groups as they are
+now, and tries once more. Entra can take a few minutes to put the group in new
+tokens. Lookout needs nothing on the vault's control plane: no Contributor and
+no Key Vault Administrator.
 
 A vault that still uses the **access policy** permission model works too:
 give the connection's service principal an access policy with the **Get**,
@@ -278,7 +285,8 @@ Adding one claims nothing. Its Entra tenant needn't be registered in Lookout,
 and the connection can do only what the roles you grant it allow. Only
 Organization admins see Key Vault connections; Teams never do.
 
-**Test connection** gets a new Key Vault token. Whether the connection has its
+**Test connection** gets a new Key Vault token, which Lookout's API then uses
+in place of the one it held. Whether the connection has its
 role on a vault, only **Test vault**, on the vault's page, finds out. Lookout
 asks Entra for a token to check one connection at most once every 10 seconds,
 to test it or to save a new client secret, and for all an Organization's,
