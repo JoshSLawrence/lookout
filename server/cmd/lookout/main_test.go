@@ -23,6 +23,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/providers"
 )
 
@@ -31,12 +32,13 @@ import (
 func TestRequestsOutliveAzure(t *testing.T) {
 	const spare = 5 * time.Second
 	for name, timeout := range map[string]time.Duration{
-		"azure.RequestTimeout":   azure.RequestTimeout,
-		"entra.TestTimeout":      entra.TestTimeout,
-		"entra.RefreshTimeout":   entra.RefreshTimeout,
-		"bindings.CheckTimeout":  bindings.New(nil, nil, nil, nil, nil, nil).CheckTimeout,
-		"keyvaults.CheckTimeout": keyvaults.New(nil, nil, nil, nil, nil).CheckTimeout,
-		"kvconn.CheckTimeout":    kvconn.New(nil, nil, nil, nil).CheckTimeout,
+		"azure.RequestTimeout":    azure.RequestTimeout,
+		"entra.TestTimeout":       entra.TestTimeout,
+		"entra.RefreshTimeout":    entra.RefreshTimeout,
+		"bindings.CheckTimeout":   bindings.New(nil, nil, nil, nil, nil, nil).CheckTimeout,
+		"keyvaults.CheckTimeout":  keyvaults.New(nil, nil, nil, nil, nil).CheckTimeout,
+		"kvconn.CheckTimeout":     kvconn.New(nil, nil, nil, nil).CheckTimeout,
+		"notify.TestEmailTimeout": notify.NewService(nil, nil, nil).TestEmailTimeout,
 	} {
 		if timeout <= 0 || timeout+spare > writeTimeout {
 			t.Errorf("%s is %s: make it at least %s shorter than the write timeout, %s", name, timeout, spare, writeTimeout)

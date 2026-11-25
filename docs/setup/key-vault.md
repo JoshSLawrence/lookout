@@ -58,8 +58,15 @@ az role assignment create --role "Key Vault Secrets Officer" \
   --scope "$vault_id"
 ```
 
-Role assignments can take a few minutes to apply. Lookout needs nothing on
-the vault's control plane: no Contributor and no Key Vault Administrator.
+Role assignments can take a few minutes to apply. Assign the role to the
+connection's service principal itself, as above, rather than to an Entra group
+it's in: whoever manages the group's members would manage who may write to the
+vault. Access through a group works too, and so does adding the connection to
+one later, with no restart: when a vault refuses a token more than a minute
+old, Lookout gets a new one, which carries the connection's groups as they are
+now, and tries once more. Entra can take a few minutes to put the group in new
+tokens. Lookout needs nothing on the vault's control plane: no Contributor and
+no Key Vault Administrator.
 
 A vault that still uses the **access policy** permission model works too:
 give the connection's service principal an access policy with the **Get**,
@@ -78,6 +85,8 @@ What Lookout does with the role:
   write. That call reads no values, and a secret that doesn't exist yet is
   fine. It proves Lookout can reach the vault, get past its firewall and
   read it, but **not that it may write**: the first rotation proves that.
+  Nor does it see a Key Vault secret that was deleted and not purged, which
+  the vault lists as if it didn't exist: the first rotation reports that too.
   By default a new binding rotates at once; one that adopts a client secret
   the vault already holds shows a warning until its first rotation.
 - **If the Key Vault secret already exists**, the tags on its latest
@@ -282,7 +291,8 @@ Adding one claims nothing. Its Entra tenant needn't be registered in Lookout,
 and the connection can do only what the roles you grant it allow. Only
 Organization admins see Key Vault connections; Teams never do.
 
-**Test connection** gets a new Key Vault token. Whether the connection has its
+**Test connection** gets a new Key Vault token, which Lookout's API then uses
+in place of the one it held. Whether the connection has its
 role on a vault, only **Test vault**, on the vault's page, finds out. Lookout
 asks Entra for a token to check one connection at most once every 10 seconds,
 to test it or to save a new client secret, and for all an Organization's,
@@ -409,7 +419,7 @@ reach them and the Teams whose bindings they are. **Register** registers one;
 | This Key Vault secret holds the client secret of another app registration  | Its latest version is tagged with another `lookout-app-id`            | Choose another Key Vault secret name                                                    |
 | This Key Vault secret's latest version has a lookout-app-id tag that isn't an application ID | Something other than Lookout set `lookout-app-id` to text that isn't a UUID | Choose another Key Vault secret name, or, once nothing else uses it, set the tag to this app registration's application ID |
 | This Key Vault secret already exists, and Lookout didn't write it          | It exists with no Lookout tags                                        | Confirm it may be overwritten, or choose another name                                   |
-| A deleted Key Vault secret with this name is waiting in soft-delete       | A secret of that name was deleted and not purged                      | Recover or purge it in the vault, or choose another Key Vault secret name               |
+| A deleted Key Vault secret with this name is waiting in soft-delete       | A secret of that name was deleted and not purged. The pre-check can't see it: the first rotation says so | Recover or purge it in the vault, or choose another Key Vault secret name               |
 | This Key Vault secret has more than 500 versions                           | Lookout can't tell which version is the latest                        | Delete and purge the Key Vault secret, or choose another Key Vault secret name          |
 
 ## Reading the Key Vault secret from your application

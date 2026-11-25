@@ -115,6 +115,10 @@ test("sign-in never returns to another site", async ({ page, baseURL }) => {
   for (const start of ["/sign-in", "/api/v1/auth/login"]) {
     for (const returnTo of unsafe) {
       await actAsNewClient(page);
+      // Away from the last round's page first: it may still be loading, and
+      // a request of its own that's refused without the session would start
+      // sign-in by itself, ending this round's navigation.
+      await page.goto("about:blank");
       await page.context().clearCookies();
       await page.goto(`${start}?returnTo=${encodeURIComponent(returnTo)}`);
       await page.getByRole("link", { name: /Avery Operator/ }).click();

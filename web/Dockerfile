@@ -19,9 +19,9 @@ FROM nginxinc/nginx-unprivileged:1.31.7-alpine@sha256:b5047b9b76845eac124358373c
 # The base image is rebuilt less often than Alpine publishes security
 # fixes, so take the fixed packages at build time too. Dependabot proposes
 # each new digest (.github/dependabot.yml). A cached layer would keep the
-# packages of whenever it was first built, so the release and image-scan
-# builds run this stage uncached (no-cache-filter: runtime); other builds
-# may reuse it. Only this step runs as root; nginx runs as the base image's
+# packages of whenever it was first built, so a release runs this stage
+# uncached (no-cache-filter: runtime), and CI's builds keep no layers; local
+# builds may reuse it. Only this step runs as root; nginx runs as the base image's
 # unprivileged user, 101.
 USER root
 RUN apk upgrade --no-cache
