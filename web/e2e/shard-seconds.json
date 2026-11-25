@@ -3,7 +3,7 @@
   "activity.spec.ts": 18,
   "allowed-domains.spec.ts": 22,
   "audit.spec.ts": 4,
-  "bindings.spec.ts": 56,
+  "bindings.spec.ts": 93,
   "claims.spec.ts": 15,
   "components.spec.ts": 37,
   "cross-site.spec.ts": 1,

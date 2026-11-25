@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useMatches, useParams } from "@tanstack/react-router";
+import { Link, useMatches, useParams, type StaticDataRouteOption } from "@tanstack/react-router";
+import type { ComponentType } from "react";
 
 import {
   appRegistrationQuery,
@@ -7,26 +8,24 @@ import {
   memberQuery,
   orgQuery,
   registeredVaultQuery,
+  rotationBindingQuery,
   teamQuery,
 } from "../api/queries";
 import { cx } from "./ui";
 
 /**
  * Where the open page sits, built from the route tree: each route's
- * staticData.crumb, and the list page a detail page belongs to
- * (staticData.crumbParent), such as Contoso / App registrations /
- * billing-api. The last crumb is the open page. On a phone only the last
+ * staticData.crumb, and the page a detail page belongs to
+ * (staticData.crumbParent), and the one that belongs to, such as Contoso /
+ * App registrations / billing-api. The last crumb is the open page. On a phone only the last
  * two show.
  */
 export function Breadcrumbs() {
   const matches = useMatches();
   const crumbs = matches.flatMap((match) => {
     const { crumb, crumbParent } = match.staticData;
-    const parentCrumb = crumbParent?.options.staticData?.crumb;
     return [
-      ...(crumbParent && parentCrumb
-        ? [{ id: crumbParent.id, label: parentCrumb, to: crumbParent.fullPath }]
-        : []),
+      ...parentCrumbs(crumbParent),
       ...(crumb ? [{ id: match.routeId, label: crumb, to: match.fullPath }] : []),
     ].map((c) => ({ ...c, params: match.params }));
   });
@@ -80,6 +79,18 @@ export function Breadcrumbs() {
   );
 }
 
+/** The crumbs of the page a detail page belongs to, and of its parents before it. */
+function parentCrumbs(
+  route: StaticDataRouteOption["crumbParent"],
+): { id: string; label: string | ComponentType; to: string }[] {
+  if (!route) return [];
+  const { crumb, crumbParent } = route.options.staticData ?? {};
+  return [
+    ...parentCrumbs(crumbParent),
+    ...(crumb ? [{ id: route.id, label: crumb, to: route.fullPath }] : []),
+  ];
+}
+
 // The crumbs that name an object. They read the query its page makes, from
 // the cache, and never fetch it themselves. While it loads, or if it fails,
 // they say what kind of object it is. Their return types are spelled out: the routes name these
@@ -101,6 +112,16 @@ export function AppRegistrationCrumb(): string {
   const { orgSlug = "", appRegistrationId = "" } = useParams({ strict: false });
   const app = useQuery({ ...appRegistrationQuery(orgSlug, appRegistrationId), enabled: false });
   return app.data?.appRegistration.displayName ?? "App registration";
+}
+
+/** The Rotation binding in the URL. */
+export function RotationBindingCrumb(): string {
+  const { orgSlug = "", appRegistrationId = "", bindingId = "" } = useParams({ strict: false });
+  const binding = useQuery({
+    ...rotationBindingQuery(orgSlug, appRegistrationId, bindingId),
+    enabled: false,
+  });
+  return binding.data?.keyVaultSecretName ?? "Rotation binding";
 }
 
 /** The Team in the URL. */

@@ -583,7 +583,8 @@ export const handlers = {
 
   registeredVault: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", "get", 200>,
-  ) => json("get", "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", 200, body),
+    onRequest?: () => void,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", 200, body, onRequest),
 
   registeredVaultNotFound: () =>
     json("get", "/api/v1/orgs/{orgSlug}/key-vaults/{vaultId}", 404, {
@@ -891,6 +892,51 @@ export const handlers = {
   appRegistrationError: (status: number, code: string, message: string) =>
     http.get(apiPath("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}"), () =>
       HttpResponse.json({ code, message }, { status }),
+    ),
+
+  rotationBinding: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}",
+      "get",
+      200
+    >,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "get",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}",
+      200,
+      body,
+      onRequest,
+    ),
+
+  /** Never answers. */
+  rotationBindingPending: () =>
+    http.get(
+      apiPath("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}"),
+      () => new Promise<never>(() => undefined),
+    ),
+
+  setBindingNote: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note",
+      "put",
+      200
+    >,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "put",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}/note",
+      200,
+      body,
+      onRequest,
+    ),
+
+  rotationBindingError: (status: number, code: string, message: string) =>
+    http.get(
+      apiPath("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}"),
+      () => HttpResponse.json({ code, message }, { status }),
     ),
 
   refreshAppRegistrationLimited: (message: string) =>
