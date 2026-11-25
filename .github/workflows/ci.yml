@@ -179,15 +179,17 @@ jobs:
 
   # A required check. GitHub counts one that's skipped as passing, and skips
   # a job whose needs failed, so this runs whatever became of images, and
-  # fails at once unless it succeeded. Only a docs-only pull request skips it.
+  # fails at once unless it succeeded, also when the run was cancelled while
+  # images ran. Only a docs-only pull request skips it. Once images has
+  # succeeded, cancelling the run cancels this too.
   contract:
     needs: [changes, images]
-    if: ${{ !cancelled() && !(needs.changes.result == 'success' && needs.changes.outputs.code == 'false') }}
+    if: ${{ (!cancelled() || needs.images.result != 'success') && !(needs.changes.result == 'success' && needs.changes.outputs.code == 'false') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - name: Fail unless the images were built
-        if: needs.images.result != 'success'
+        if: ${{ always() && needs.images.result != 'success' }}
         env:
           IMAGES_RESULT: ${{ needs.images.result }}
         run: |
