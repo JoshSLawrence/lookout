@@ -509,7 +509,8 @@ func TestRefusedEntraConnectionKeepsWorking(t *testing.T) {
 // A binding's rotation moments after its vault's Key Vault connection switched
 // works while Entra refuses the new client secret (the live incident in #228).
 // Test connection says it's propagating. With both refused, the binding says
-// so, and doesn't say to save the client secret again.
+// so, and neither says to save the client secret again nor tells the Team of the
+// connection's self-rotation.
 func TestRefusedKeyVaultConnectionKeepsRotatingBindings(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
@@ -543,8 +544,9 @@ func TestRefusedKeyVaultConnectionKeepsRotatingBindings(t *testing.T) {
 		t.Fatal("it rotated with both refused")
 	}
 	b := o.hrBinding()
-	if b.LastError == nil || !strings.Contains(*b.LastError, "less than an hour ago") || strings.Contains(*b.LastError, "save it again") {
-		t.Errorf("the binding says %v", b.LastError)
+	if b.LastError == nil || !strings.Contains(*b.LastError, "doesn't accept the connection's client secret everywhere yet") || strings.Contains(*b.LastError, "save it again") ||
+		strings.Contains(strings.ToLower(*b.LastError), "rotated") {
+		t.Errorf("the binding tells its Team %v", b.LastError)
 	}
 }
 

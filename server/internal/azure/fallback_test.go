@@ -556,3 +556,31 @@ func TestRandomRefusalsNeverShow(t *testing.T) {
 		}
 	})
 }
+
+// Organization admins are told that Lookout rotated the connection's client
+// secret; Teams only that Entra doesn't accept it everywhere yet, unless it's
+// their own Entra tenant's connection.
+func TestPropagatingAdvice(t *testing.T) {
+	e := &KeyVaultError{Problem: KeyVaultConnection, Connection: ProblemSecretPropagating}
+	const told = "Lookout rotated to less than an hour ago"
+	for who, advice := range map[string]string{
+		"admins, of an Entra connection":     e.AdviceForAdmin("Contoso", "client"),
+		"admins, of a Key Vault connection":  e.AdviceForAdminOfKeyVaultConnection("Writer", "tenant", "client"),
+		"a Team, of its own Entra tenant's":  e.Advice(),
+		"a Team, bound, of its own tenant's": e.AdviceForBound(),
+	} {
+		if !strings.Contains(advice, told) {
+			t.Errorf("%s: %s", who, advice)
+		}
+	}
+	for who, advice := range map[string]string{
+		"a Team, of a Registered vault":    e.AdviceFor("Payments"),
+		"a Team, of a chosen connection":   e.AdviceForChosen(false),
+		"a Team, bound, of a chosen one's": e.AdviceForChosen(true),
+	} {
+		if strings.Contains(advice, "rotated") || strings.Contains(advice, "save it again") || !strings.Contains(advice, "everywhere yet") ||
+			!strings.Contains(advice, "Ask an Organization admin to test that connection.") {
+			t.Errorf("%s: %s", who, advice)
+		}
+	}
+}

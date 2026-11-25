@@ -232,7 +232,7 @@ func (e *KeyVaultError) AdviceForChosen(bound bool) string {
 	case KeyVaultConnection:
 		advice := "Key Vault rejected the token of the " + connection + "."
 		if e.Connection != "" && e.Connection != ProblemFailed {
-			advice = "Lookout reaches this unregistered vault with the " + connection + ". It couldn't get a token for Key Vault. " + e.Connection.KeyVaultAdvice()
+			advice = "Lookout reaches this unregistered vault with the " + connection + ". It couldn't get a token for Key Vault. " + e.Connection.teamAdvice()
 		}
 		return advice + " Ask an Organization admin to test that connection."
 	}
@@ -254,7 +254,7 @@ func (e *KeyVaultError) AdviceFor(registeredVault string) string {
 		case KeyVaultConnection:
 			advice := fmt.Sprintf("Key Vault rejected the token of the connection Lookout reaches the Registered vault %q with.", registeredVault)
 			if e.Connection != "" && e.Connection != ProblemFailed {
-				advice = fmt.Sprintf("The connection Lookout reaches the Registered vault %q with couldn't get a token for Key Vault. ", registeredVault) + e.Connection.KeyVaultAdvice()
+				advice = fmt.Sprintf("The connection Lookout reaches the Registered vault %q with couldn't get a token for Key Vault. ", registeredVault) + e.Connection.teamAdvice()
 			}
 			return advice + " Ask an Organization admin to test that connection."
 		}

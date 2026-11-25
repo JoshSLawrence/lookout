@@ -333,6 +333,16 @@ func (p ConnectionProblem) KeyVaultAdvice() string {
 	return p.Advice()
 }
 
+// teamAdvice is KeyVaultAdvice for Teams, about a connection that isn't their
+// app registration's own Entra tenant's: only Organization admins are told of a
+// Key Vault connection's self-rotation (ADR-0013).
+func (p ConnectionProblem) teamAdvice() string {
+	if p == ProblemSecretPropagating {
+		return "Entra doesn't accept the connection's client secret everywhere yet, which can take a few minutes. Lookout keeps trying."
+	}
+	return p.KeyVaultAdvice()
+}
+
 // AddPasswordMayHaveActed reports whether an AddPassword failure leaves it
 // unclear whether Graph created the client secret: a server error, a
 // timeout or a lost answer, rather than a refusal or a token failure. The
