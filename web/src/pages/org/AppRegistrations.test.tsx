@@ -868,8 +868,35 @@ describe("an app registration", () => {
       }),
     );
     renderApp(`/o/contoso/app-registrations/${payroll.id}`);
-    expect(await screen.findByText(/Lookout shows their object IDs/)).toBeInTheDocument();
+    expect(await screen.findByText("f1f1f1f1-0000-4000-8000-000000000001")).toBeInTheDocument();
     expect(screen.queryByText(/Lookout’s Entra connection is/)).toBeNull();
+  });
+
+  it("says what each list would hold when there's nothing in it", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistration(
+        detail({
+          appRegistration: {
+            ...payroll,
+            clientSecrets: [],
+            certificates: [],
+            ownerObjectIds: [],
+          },
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${payroll.id}`);
+    for (const [heading, title, text] of [
+      ["Client secrets", "No client secrets", /Once it has one in Entra/],
+      ["Certificates", "No certificates", /shows when a certificate expires but never changes it/],
+      ["Entra owners", "No Entra owners", /Add one in the Entra admin center/],
+    ] as const) {
+      const section = (await screen.findByRole("heading", { name: heading })).closest("section");
+      if (!section) throw new Error(`no ${heading} section`);
+      expect(within(section).getByText(title)).toBeVisible();
+      expect(within(section).getByText(text)).toBeVisible();
+    }
   });
 
   it("renders Notes as Markdown, without any HTML", async () => {

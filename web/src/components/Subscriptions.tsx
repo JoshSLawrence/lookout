@@ -42,6 +42,7 @@ import {
   Loading,
   Notice,
   Pill,
+  Section,
   Select,
   Skeleton,
 } from "./ui";
@@ -60,9 +61,10 @@ export interface NewSubscription {
 
 /**
  * The signed-in Account's own Subscriptions, each with what its rule matches
- * now, and the form that creates and edits them.
+ * now, and the form that creates and edits them. Creating one is the
+ * section's action, or the empty list's while there are none.
  */
-export function SubscriptionsPanel({
+export function SubscriptionsSection({
   orgSlug,
   start,
   onStarted,
@@ -113,99 +115,109 @@ export function SubscriptionsPanel({
     },
   });
 
+  const create = (
+    <Button
+      variant="primary"
+      size="sm"
+      icon={Plus}
+      onClick={() => {
+        save.reset();
+        setSaved(null);
+        setDraft(undefined);
+        setEditing("new");
+      }}
+    >
+      New Subscription
+    </Button>
+  );
+  const empty = list.data?.length === 0;
+
   return (
-    <div>
-      {saved && (
-        <Callout tone="success" role="status" className="mt-4">
-          {saved}
-        </Callout>
-      )}
-      <ErrorAlert error={list.error ?? remove.error} />
-      {list.isPending && <Loading />}
-      {list.data?.length === 0 && editing !== "new" && (
-        <EmptyState icon={BellOff} title="No Subscriptions yet" className="mt-4">
-          You have no Subscriptions here yet.
-        </EmptyState>
-      )}
-      <ul className="mt-4 flex flex-col gap-3 empty:hidden" aria-label="Subscriptions">
-        {list.data?.map((sub, i) =>
-          editing === sub.id ? (
-            <li key={sub.id}>
-              <SubscriptionForm
-                orgSlug={orgSlug}
-                label={`Edit Subscription ${String(i + 1)}`}
-                initial={{ eventKinds: sub.eventKinds, rule: sub.rule }}
-                names={sub.names}
-                submitLabel="Save"
-                pending={save.isPending}
-                error={save.error}
-                onSubmit={(body) => {
-                  save.mutate({ body, id: sub.id });
-                }}
-                onCancel={close}
-              />
-            </li>
-          ) : (
-            <SubscriptionCard
-              key={sub.id}
-              sub={sub}
-              label={`Subscription ${String(i + 1)}`}
-              busy={remove.isPending}
-              onEdit={() => {
-                save.reset();
-                setSaved(null);
-                setEditing(sub.id);
-              }}
-              onDelete={() => {
-                setSaved(null);
-                remove.mutate(sub.id);
-              }}
-            />
-          ),
+    <Section
+      title="Your Subscriptions"
+      description="Subscriptions email you about notification events as they happen, by Entra tenant, Team, app registration, client secret and whether something is managed."
+      actions={!list.isPending && !empty && editing !== "new" ? create : undefined}
+    >
+      <div className="flex flex-col gap-4">
+        {saved && (
+          <Callout tone="success" role="status">
+            {saved}
+          </Callout>
         )}
-      </ul>
-      {editing === "new" ? (
-        <div className="mt-4">
-          {draft?.unmapped && draft.unmapped.length > 0 && (
-            <Notice>
-              Some of the master list’s filters can’t be part of a Subscription, so this one leaves
-              them out:
-              <ul className="mt-2 list-disc space-y-1 pl-5">
-                {draft.unmapped.map((k) => (
-                  <li key={k}>{unmappedFilterReason[k]}</li>
-                ))}
-              </ul>
-            </Notice>
+        <ErrorAlert error={list.error ?? remove.error} />
+        {list.isPending && <Loading />}
+        {empty && editing !== "new" && (
+          <EmptyState icon={BellOff} title="No Subscriptions yet" action={create}>
+            Create one to be emailed about the app registrations you choose, whoever claims them.
+          </EmptyState>
+        )}
+        <ul className="flex flex-col gap-3 empty:hidden" aria-label="Subscriptions">
+          {list.data?.map((sub, i) =>
+            editing === sub.id ? (
+              <li key={sub.id}>
+                <SubscriptionForm
+                  orgSlug={orgSlug}
+                  label={`Edit Subscription ${String(i + 1)}`}
+                  initial={{ eventKinds: sub.eventKinds, rule: sub.rule }}
+                  names={sub.names}
+                  submitLabel="Save"
+                  pending={save.isPending}
+                  error={save.error}
+                  onSubmit={(body) => {
+                    save.mutate({ body, id: sub.id });
+                  }}
+                  onCancel={close}
+                />
+              </li>
+            ) : (
+              <SubscriptionCard
+                key={sub.id}
+                sub={sub}
+                label={`Subscription ${String(i + 1)}`}
+                busy={remove.isPending}
+                onEdit={() => {
+                  save.reset();
+                  setSaved(null);
+                  setEditing(sub.id);
+                }}
+                onDelete={() => {
+                  setSaved(null);
+                  remove.mutate(sub.id);
+                }}
+              />
+            ),
           )}
-          <SubscriptionForm
-            orgSlug={orgSlug}
-            label="New Subscription"
-            initial={draft ?? { eventKinds: allEventKinds, rule: {} }}
-            names={{}}
-            submitLabel="Subscribe"
-            pending={save.isPending}
-            error={save.error}
-            onSubmit={(body) => {
-              save.mutate({ body });
-            }}
-            onCancel={close}
-          />
-        </div>
-      ) : (
-        <Button
-          variant="primary"
-          className="mt-4"
-          onClick={() => {
-            save.reset();
-            setSaved(null);
-            setDraft(undefined);
-            setEditing("new");
-          }}
-        >
-          New Subscription
-        </Button>
-      )}
-    </div>
+        </ul>
+        {editing === "new" && (
+          <div>
+            {draft?.unmapped && draft.unmapped.length > 0 && (
+              <Notice>
+                Some of the master list’s filters can’t be part of a Subscription, so this one
+                leaves them out:
+                <ul className="mt-2 list-disc space-y-1 pl-5">
+                  {draft.unmapped.map((k) => (
+                    <li key={k}>{unmappedFilterReason[k]}</li>
+                  ))}
+                </ul>
+              </Notice>
+            )}
+            <SubscriptionForm
+              orgSlug={orgSlug}
+              label="New Subscription"
+              initial={draft ?? { eventKinds: allEventKinds, rule: {} }}
+              names={{}}
+              submitLabel="Subscribe"
+              pending={save.isPending}
+              error={save.error}
+              onSubmit={(body) => {
+                save.mutate({ body });
+              }}
+              onCancel={close}
+            />
+          </div>
+        )}
+      </div>
+    </Section>
   );
 }
 

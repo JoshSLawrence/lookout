@@ -39,8 +39,7 @@ export function DeliveriesPage() {
     <>
       <div className="mb-4 flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <p className="max-w-[70ch] text-sm text-fg-2">
-          The 100 most recent notification emails, newest first. Pending emails are retried with
-          backoff for about four hours before they fail.
+          The 100 most recent notification emails, newest first.
         </p>
         <Button
           icon={RefreshCw}

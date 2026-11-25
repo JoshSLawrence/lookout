@@ -196,6 +196,9 @@ describe("Organizations", () => {
     expect(window.location.pathname).toBe("/o/contoso/members");
     expect(window.location.search).toBe("?tab=invitations");
     await userEvent.click(await screen.findByRole("button", { name: "Invite" }));
+    expect(
+      screen.getByText(/emails them an Invitation to this Organization, which they accept/),
+    ).toBeInTheDocument();
     await userEvent.type(
       await screen.findByRole("textbox", { name: "Email address" }),
       "dana@fabrikam.example",
@@ -210,9 +213,9 @@ describe("Organizations", () => {
         },
       ]);
     });
-    expect(
-      screen.getByText(/emails the Invitation through this Organization’s Mail connection/),
-    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
   });
 });
 

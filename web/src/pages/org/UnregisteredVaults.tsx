@@ -73,8 +73,7 @@ export function UnregisteredVaults({
           Unregistered vaults
         </h2>
         <p className="mt-1 max-w-[72ch] text-sm text-fg-2">
-          Vaults that Rotation bindings write to by URI. This is how every binding worked before
-          Registered vaults.
+          Vaults that Rotation bindings write to by URI.
         </p>
       </div>
       <div className="flex flex-col gap-3">

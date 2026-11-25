@@ -338,6 +338,15 @@ describe("My Subscriptions", () => {
     const second = screen.getByRole("listitem", { name: "Subscription 2" });
     expect(second).toHaveTextContent("Client secret payroll-prod of Payroll API");
     expect(second).toHaveTextContent("Matches 1 client secret now.");
+
+    // Creating another is the section's action, above the list.
+    const heading = screen.getByRole("heading", { name: "Your Subscriptions" });
+    const create = within(heading.parentElement as HTMLElement).getByRole("button", {
+      name: "New Subscription",
+    });
+    await userEvent.click(create);
+    expect(screen.getByRole("form", { name: "New Subscription" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "New Subscription" })).toBeNull();
   });
 
   it("opens a Subscribe shortcut's old link, to the Subscriptions page, pre-filled on Notifications", async () => {

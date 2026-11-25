@@ -185,7 +185,6 @@ export function RotationBindings({
   return (
     <Section
       title="Rotation bindings"
-      description="Each rotates one of this app registration’s client secrets into a Key Vault secret before it expires. Lookout writes the new value to the vault and never keeps it."
       actions={
         canManage && !blocked ? (
           <CreateBindingDialog
@@ -211,7 +210,7 @@ export function RotationBindings({
         <EmptyState icon={KeyRound} title="No Rotation bindings yet">
           {blocked ??
             (canManage
-              ? "Bind a client secret to a Key Vault secret, and Lookout rotates it before it expires."
+              ? "Bind a client secret to a Key Vault secret, and Lookout rotates it before it expires. It writes the new value to the vault and never keeps it."
               : "Its Team owners and Organization admins create them.")}
         </EmptyState>
       ) : (
