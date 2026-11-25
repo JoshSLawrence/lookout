@@ -76,6 +76,7 @@ var classifiedColumns = map[string]string{
 	"mail_connections.client_secret_set_at":                 notSecret + "when the client secret was entered",
 	"mail_connections.client_secret_unreadable_at":          notSecret + "when the client secret stopped decrypting",
 	"mail_connections.client_secret_unreadable_reason":      notSecret + "why it doesn't decrypt, and what to do; never the value",
+	"registered_vaults.last_test_no_token":                  notSecret + "whether Entra gave the connection no token as the vault was last tested",
 
 	// Sessions and sign-in (ADR-0009).
 	"sessions.token_hash":                             hashed + "SHA-256 of the session cookie's token",
