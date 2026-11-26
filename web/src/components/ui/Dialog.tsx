@@ -49,7 +49,8 @@ export function Dialog({
   footer?: ReactNode;
   /**
    * Makes the fields and footer one form, named label, so the verb can be
-   * its submit button and Enter in a field submits it.
+   * its submit button and Enter in a field submits it, except in a Team or
+   * member search, where Enter only picks.
    */
   form?: { label: string; onSubmit: () => void };
   className?: string;

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -402,5 +402,110 @@ describe("claiming in an Organization with more Teams than the API lists at once
       "true",
     );
     expect(within(dialog).getAllByRole("option")).toHaveLength(1);
+  });
+});
+
+describe("the Team search in the Claim and Request dialogs", () => {
+  // A second Team the Account owns, to pick over Payments.
+  const platform: Team = {
+    ...payments,
+    id: "7e7e7e7e-0000-4000-8000-000000000003",
+    name: "Platform",
+  };
+
+  /** Renders the app registration with Payments and Platform to pick from; what's sent, once it is. */
+  function useTeamsToPick() {
+    const sent: unknown[] = [];
+    const record = (r: Request) => {
+      void r
+        .clone()
+        .json()
+        .then((b: unknown) => sent.push(b));
+    };
+    useOrg();
+    server.use(
+      handlers.teams({ teams: [payments, platform, billing] }),
+      handlers.appRegistration(detail()),
+      handlers.claimAppRegistration(
+        {
+          appRegistration: detail({
+            appRegistration: { ...app, teamId: payments.id, teamName: payments.name },
+          }),
+          method: "entraOwner",
+          ownerCheck: { source: "live", message: null },
+        },
+        record,
+      ),
+      handlers.createClaimRequest(request, record),
+    );
+    renderApp(`/o/fabrikam/app-registrations/${app.id}`);
+    return sent;
+  }
+
+  // Each dialog has a Team picked, and another Team's name half typed over it.
+  it.each([
+    ["Claim", "Claim for this Team", { teamId: payments.id }],
+    [
+      "Request",
+      "Send request",
+      { teamId: payments.id, justification: "Payments runs the nightly export." },
+    ],
+  ])(
+    "sends nothing on Enter in the %s dialog's search, and Enter picks the highlighted Team",
+    async (action, submit, body) => {
+      const sent = useTeamsToPick();
+      await userEvent.click(await screen.findByRole("button", { name: `${action} Data Export` }));
+      const dialog = screen.getByRole("dialog", { name: `${action} Data Export` });
+      const justification = within(dialog).queryByRole("textbox", { name: "Justification" });
+      if (justification) await userEvent.type(justification, "Payments runs the nightly export.");
+      const search = within(dialog).getByRole("combobox", { name: "Team" });
+      await userEvent.click(await within(dialog).findByRole("option", { name: "Platform" }));
+      await userEvent.type(search, "Pay{Enter}");
+      // Long enough for a request it sent to have arrived.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(sent).toEqual([]);
+      expect(dialog).toBeInTheDocument();
+      expect(search).toHaveValue("Pay");
+      expect(within(dialog).getByRole("option", { name: "Platform" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+
+      // Enter picks the highlighted Team, and doesn't submit the form either.
+      expect(await within(dialog).findByText("1 Team matches.")).toBeInTheDocument();
+      const option = within(dialog).getByRole("option", { name: "Payments" });
+      await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+      expect(search).toHaveAttribute("aria-activedescendant", option.id);
+      await userEvent.keyboard("{Enter}");
+      expect(option).toHaveAttribute("aria-selected", "true");
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(sent).toEqual([]);
+
+      await userEvent.click(within(dialog).getByRole("button", { name: submit }));
+      await waitFor(() => {
+        expect(sent).toEqual([body]);
+      });
+    },
+  );
+
+  // Most browsers mark an Enter that confirms IME composition, as for
+  // Japanese; Safari sends it with keyCode 229 instead.
+  it.each([
+    ["isComposing", { isComposing: true }],
+    ["keyCode 229", { keyCode: 229 }],
+  ])("doesn't pick on an Enter that confirms IME composition (%s)", async (_, init) => {
+    useTeamsToPick();
+    await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
+    const dialog = screen.getByRole("dialog", { name: "Claim Data Export" });
+    const search = within(dialog).getByRole("combobox", { name: "Team" });
+    const option = await within(dialog).findByRole("option", { name: "Platform" });
+    await userEvent.type(search, "Pla");
+    expect(await within(dialog).findByText("1 Team matches.")).toBeInTheDocument();
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    expect(search).toHaveAttribute("aria-activedescendant", option.id);
+    fireEvent.keyDown(search, { key: "Enter", ...init });
+    // Only the pick is under test: fireEvent never submits a form, and the
+    // userEvent "{Enter}" tests above cover sending.
+    expect(option).toHaveAttribute("aria-selected", "false");
   });
 });
