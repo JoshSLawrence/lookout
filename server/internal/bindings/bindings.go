@@ -975,8 +975,13 @@ var ErrBindingChanged = errors.New("the Rotation binding changed meanwhile")
 //
 // With now, it also asks for the value to be written to Key Vault without the
 // propagation wait, as WriteNow does. If a rotation is in progress already,
-// and hasn't begun to write, that's the one it applies to, and the one asked
-// for here waits as usual.
+// that's the one it applies to, and the one asked for here waits as usual,
+// unless that one was interrupted once it had begun to write, and its job ends
+// by recording what it wrote: then it's for the one asked for here. Lookout
+// can't tell a rotation that's writing from one whose worker was killed, so
+// it's recorded, and audited, either way. A request to write without waiting
+// that the rotation in progress began to write after is for that one, so it's
+// replaced, or, without now, withdrawn (RequestWriteNow).
 func (s *Service) RequestRotation(ctx context.Context, m tenancy.Membership, appRegistrationID, bindingID uuid.UUID, now bool) (Binding, error) {
 	app, err := s.checkManageable(ctx, m, appRegistrationID)
 	if err != nil {
@@ -997,6 +1002,16 @@ func (s *Service) RequestRotation(ctx context.Context, m tenancy.Membership, app
 		if cur.PausedAt != nil {
 			return ErrBindingPaused
 		}
+		// Before the request for the rotation is recorded, which a request to
+		// write without waiting is compared with.
+		var asked int64
+		if now {
+			if asked, err = q.RequestWriteNow(ctx, dbq.RequestWriteNowParams{ID: cur.ID, AccountID: &m.AccountID, Forced: true}); err != nil {
+				return fmt.Errorf("ask for a write without waiting: %w", err)
+			}
+		} else if err := q.ClearSpentWriteNow(ctx, cur.ID); err != nil {
+			return fmt.Errorf("withdraw a request to write without waiting: %w", err)
+		}
 		b, err := q.RequestRotation(ctx, bindingID)
 		if err != nil {
 			return fmt.Errorf("ask for a rotation: %w", err)
@@ -1008,8 +1023,8 @@ func (s *Service) RequestRotation(ctx context.Context, m tenancy.Membership, app
 		}); err != nil {
 			return err
 		}
-		if now {
-			if err := requestWriteNow(ctx, q, m, access, app, b, false, true); err != nil {
+		if asked > 0 {
+			if err := auditWriteNow(ctx, q, m, access, app, b, false); err != nil {
 				return err
 			}
 		}
@@ -1061,7 +1076,11 @@ func (s *Service) WriteNow(ctx context.Context, m tenancy.Membership, appRegistr
 		if r == nil || r.CreatedAt == nil || (r.WritesAt == nil && r.WriteNow == nil) {
 			return ErrNotWaiting
 		}
-		return requestWriteNow(ctx, q, m, access, app, cur, true, false)
+		n, err := q.RequestWriteNow(ctx, dbq.RequestWriteNowParams{ID: cur.ID, AccountID: &m.AccountID})
+		if err != nil || n == 0 {
+			return err
+		}
+		return auditWriteNow(ctx, q, m, access, app, cur, true)
 	})
 	if err != nil {
 		return Binding{}, err
@@ -1070,21 +1089,9 @@ func (s *Service) WriteNow(ctx context.Context, m tenancy.Membership, appRegistr
 	return s.Get(ctx, m, appRegistrationID, bindingID)
 }
 
-// requestWriteNow records a request to write b's next value without the
-// propagation wait, and audits it, unless someone already made one. waiting is
-// whether a rotation was waiting. forced is whether it's for a rotation forced
-// now: then one made for a rotation that has begun to write since doesn't
-// count, as it can't be for this one (RequestWriteNow).
-func requestWriteNow(ctx context.Context, q *dbq.Queries, m tenancy.Membership, access tenancy.TeamAccess, app dbq.AppRegistrationView, b dbq.RotationBinding,
-	waiting, forced bool,
-) error {
-	n, err := q.RequestWriteNow(ctx, dbq.RequestWriteNowParams{ID: b.ID, AccountID: &m.AccountID, Forced: forced})
-	if err != nil {
-		return fmt.Errorf("ask for a write without waiting: %w", err)
-	}
-	if n == 0 {
-		return nil
-	}
+// auditWriteNow audits a request to write b's next value without the
+// propagation wait. waiting is whether a rotation was waiting.
+func auditWriteNow(ctx context.Context, q *dbq.Queries, m tenancy.Membership, access tenancy.TeamAccess, app dbq.AppRegistrationView, b dbq.RotationBinding, waiting bool) error {
 	d := bindingDetails(app, b)
 	d["waiting"] = waiting
 	return audit.Record(ctx, q, audit.Entry{

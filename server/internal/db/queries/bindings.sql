@@ -97,10 +97,26 @@ RETURNING *;
 -- name: RequestWriteNow :execrows
 -- Asks for the next value written to Key Vault to be written without the
 -- propagation wait, unless someone already has. With forced, for a rotation
--- forced now, a request is replaced once the rotation in progress, or the last
--- one, has begun to write: it was for that one.
+-- forced now, before its request is recorded (RequestRotation), it replaces a
+-- request that the rotation in progress, or the last one, began to write
+-- after: that one was for it. Once the rotation has begun to write, the
+-- columns say so (rotation_created_at set, rotation_writes_at not). A request
+-- for a rotation made since its client secret was created, with one to write
+-- without waiting made since too, is for the rotation asked for, and stays.
 UPDATE rotation_bindings SET rotation_write_now_at = now(), rotation_write_now_by = @account_id, updated_at = now()
-WHERE id = @id AND (rotation_write_now_at IS NULL OR (@forced::boolean AND rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL));
+WHERE id = @id AND (rotation_write_now_at IS NULL OR (@forced::boolean
+    AND rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
+    AND NOT (rotation_write_now_at > rotation_created_at AND rotation_requested_at > rotation_created_at)));
+
+-- name: ClearSpentWriteNow :exec
+-- Withdraws, for a rotation forced now without one, before its request is
+-- recorded, a request to write without waiting that the rotation in progress,
+-- or the last one, began to write after, as RequestWriteNow replaces it: it
+-- was for that one.
+UPDATE rotation_bindings SET rotation_write_now_at = NULL, rotation_write_now_by = NULL
+WHERE id = @id AND rotation_write_now_at IS NOT NULL
+  AND rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
+  AND NOT (rotation_write_now_at > rotation_created_at AND rotation_requested_at > rotation_created_at);
 
 -- name: ClearWriteNow :exec
 -- Withdraws a request to write without waiting that has no rotation left to
@@ -352,7 +368,9 @@ WHERE id = @id AND rotation_lease = @lease;
 -- interrupted_at, if it isn't NULL, is when an earlier rotation created the
 -- client secret, which it wrote and, interrupted, never recorded: what's
 -- dated by the rotation counts from then. A request to write without waiting
--- stays if it was made with the request for the rotation that stays asked for.
+-- stays, with the request for a rotation that stays asked for, if it was made
+-- after that client secret was created: by then, forcing a rotation withdraws
+-- or replaces one that the rotation it was for acted on (RequestWriteNow).
 UPDATE rotation_bindings b SET
     failing_since = NULL, broken_at = NULL, consecutive_failures = 0, last_error = NULL,
     last_attempt_at = now(), last_rotated_at = coalesce(sqlc.narg(interrupted_at)::timestamptz, now()),
@@ -368,10 +386,10 @@ UPDATE rotation_bindings b SET
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     rotation_created_at = NULL, rotation_writes_at = NULL,
     rotation_write_now_at = CASE
-        WHEN rotation_requested_at > sqlc.narg(interrupted_at)::timestamptz AND rotation_write_now_at >= rotation_requested_at THEN rotation_write_now_at
+        WHEN rotation_requested_at > sqlc.narg(interrupted_at)::timestamptz AND rotation_write_now_at > sqlc.narg(interrupted_at)::timestamptz THEN rotation_write_now_at
     END,
     rotation_write_now_by = CASE
-        WHEN rotation_requested_at > sqlc.narg(interrupted_at)::timestamptz AND rotation_write_now_at >= rotation_requested_at THEN rotation_write_now_by
+        WHEN rotation_requested_at > sqlc.narg(interrupted_at)::timestamptz AND rotation_write_now_at > sqlc.narg(interrupted_at)::timestamptz THEN rotation_write_now_by
     END,
     updated_at = now()
 WHERE b.id = @id;

@@ -83,12 +83,12 @@ func (o *waitingOrg) crash(at crashAt) uuid.UUID {
 	return created[0]
 }
 
-// crashAfterWriteNow is crash, once it has written, after someone asked for that
+// crashAfterWriteNow is crash, once it has written, after Avery asked for that
 // during its wait.
 func (o *waitingOrg) crashAfterWriteNow() uuid.UUID {
 	o.h.t.Helper()
 	o.during = func(poll func() bool) bool {
-		wantStatus(o.h.t, o.writeNow(o.blake), http.StatusAccepted)
+		wantStatus(o.h.t, o.writeNow(o.avery), http.StatusAccepted)
 		return poll()
 	}
 	key := o.crash(crashWritten)
@@ -553,7 +553,7 @@ func TestInterruptedRotationForcedSince(t *testing.T) {
 			key := o.crashAfterWriteNow()
 			o.later(crashedFor)
 			if since {
-				o.requestRotation()
+				o.forceRotation(o.hr.Id, o.b.Id)
 			}
 			o.waits = nil
 			added := o.added()
@@ -1097,5 +1097,73 @@ func TestFrozenBetweenTheCheckAndTheRemovalForALease(t *testing.T) {
 	key, _ := o.stalled(errAnswerLost, func(uuid.UUID) {})
 	if !o.recorded(key) || o.binding().CurrentClientSecret.KeyId != key || o.exists(key) {
 		t.Errorf("recorded %v, in Entra %v: the test no longer shows what's left, so update the docs that describe it", o.recorded(key), o.exists(key))
+	}
+}
+
+// forceWriteNow forces a rotation, to be written without waiting, as b.
+func (o *waitingOrg) forceWriteNow(b *browser) {
+	o.h.t.Helper()
+	wantStatus(o.h.t, o.h.call(b, http.MethodPost, bindingPath(o.hr.Id, o.b.Id)+"/rotate", api.ForceRotationRequest{WriteNow: new(true)}), http.StatusAccepted)
+}
+
+// TestForcedWithWriteNowTwiceAfterAnInterruptedOnesWriteNow covers two people
+// forcing a rotation with Write now after a hard stop: the first one's request
+// replaces the interrupted rotation's, once, and stands.
+func TestForcedWithWriteNowTwiceAfterAnInterruptedOnesWriteNow(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	o.requestRotation()
+	key := o.crashAfterWriteNow()
+	asked := o.asked()
+	o.forceWriteNow(o.blake)
+	o.forceWriteNow(o.avery)
+	if o.asked() != asked+1 {
+		t.Errorf("audited %d requests to write now for one forced rotation", o.asked()-asked)
+	}
+	// One forced without it after them doesn't withdraw it.
+	o.forceRotation(o.hr.Id, o.b.Id)
+	o.later(crashedFor)
+	o.waits = nil
+	o.next(bindings.OutcomeRotated)
+	if !o.recorded(key) || len(o.waits) != 0 || o.leftover() != 0 {
+		t.Errorf("recorded %v, waits %v, left over %d", o.recorded(key), o.waits, o.leftover())
+	}
+	if d := o.rotated(); d["writeNowBy"] != o.blake.accountID.String() {
+		t.Errorf("Rotated says %v", d)
+	}
+}
+
+// TestForcedWithWriteNowWhileTheLastRotationWrites documents what's left: a
+// rotation forced with Write now while the one in progress writes can't be
+// told from one after a hard stop, so the request is recorded and audited, and
+// that rotation's outcome then clears it, as before: the one forced waits.
+func TestForcedWithWriteNowWhileTheLastRotationWrites(t *testing.T) {
+	t.Parallel()
+	for what, earlier := range map[string]bool{"after an earlier Write now": true, "with none before": false} {
+		t.Run(what, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			h := o.h
+			if earlier {
+				o.during = func(poll func() bool) bool {
+					wantStatus(t, o.writeNow(o.avery), http.StatusAccepted)
+					return poll()
+				}
+			}
+			h.hooks.beforeSetSecret = func() {
+				h.hooks.beforeSetSecret = nil
+				asked := o.asked()
+				o.forceWriteNow(o.blake)
+				if o.asked() != asked+1 {
+					t.Error("the request isn't audited")
+				}
+			}
+			o.rotate(bindings.OutcomeRotated)
+			o.during, o.waits = nil, nil
+			o.next(bindings.OutcomeRotated)
+			if len(o.waits) != 1 {
+				t.Errorf("waits %v: the test no longer shows what's left, so update the docs that describe it", o.waits)
+			}
+		})
 	}
 }

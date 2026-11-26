@@ -2400,8 +2400,9 @@ export interface paths {
          *
          *     With `writeNow`, the rotation writes the new client secret to Key
          *     Vault at once, without the propagation wait, as `write-now` asks. If
-         *     a rotation is in progress already, and hasn't begun to write, that
-         *     applies to it, and the one queued here waits as usual.
+         *     a rotation is in progress already, that applies to it, and the one
+         *     queued here waits as usual, unless that one was interrupted once it
+         *     had begun to write: then it's for the one queued here.
          */
         post: operations["forceRotation"];
         delete?: never;
