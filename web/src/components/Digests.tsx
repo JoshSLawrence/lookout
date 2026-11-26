@@ -576,7 +576,7 @@ export function OrganizationDigestCard({
       region
       title="Organization digest"
       pills={d && <CadencePill cadence={d.cadence} />}
-      description={`A summary email of all of ${orgName ?? "this Organization"}, sent only to you: what needs attention, then how much happened since the last one and how much is due before the next, each count linking to Lookout. It’s off until you turn it on. It isn’t sent when there’s nothing to count and nothing needs attention.`}
+      description={`A summary email of all of ${orgName ?? "this Organization"}, sent only to you.`}
       footer={
         d && (
           <SendDigestNow
@@ -712,9 +712,9 @@ function OrganizationDigestForm({
             disabled={save.isPending}
           />
         )}
+        {/* Secondary: New Subscription is the page's one primary. */}
         <Button
           type="submit"
-          variant="primary"
           disabled={sameSchedule(draft, saved) && draft.timeZone === saved.timeZone}
           loading={save.isPending}
           loadingLabel="Saving…"

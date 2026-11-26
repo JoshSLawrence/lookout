@@ -436,7 +436,10 @@ describe("Organization digest", () => {
     );
     renderApp("/o/fabrikam/notifications");
     const card = await screen.findByRole("region", { name: "Organization digest" });
-    expect(card).toHaveTextContent("A summary email of all of Fabrikam, sent only to you");
+    // Its intro is one line about what it is: the rest is in the form.
+    expect(
+      within(card).getByText("A summary email of all of Fabrikam, sent only to you."),
+    ).toBeVisible();
     // No picker: the page is the Organization's.
     expect(within(card).queryByRole("combobox", { name: "Digest of" })).toBeNull();
     const form = await within(card).findByRole("form", { name: "Organization digest" });

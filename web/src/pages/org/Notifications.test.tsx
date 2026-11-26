@@ -182,6 +182,49 @@ describe("the Notifications page", () => {
     expect(screen.getAllByRole("button", { name: "New Subscription" })).toHaveLength(1);
   });
 
+  it("has one primary action, New Subscription, with or without Subscriptions", async () => {
+    const primaries = () =>
+      within(screen.getByRole("main"))
+        .getAllByRole("button")
+        .filter((b) => b.dataset.variant === "primary");
+    usePage();
+    const { unmount } = renderApp("/o/contoso/notifications");
+    const digest = await screen.findByRole("form", { name: "Organization digest" });
+    await within(await screen.findByRole("region", { name: "From your Teams" })).findByRole(
+      "list",
+      { name: "Your Teams" },
+    );
+    await screen.findByText("No Subscriptions yet");
+    // The digest's Save is the form's, not the page's.
+    expect(within(digest).getByRole("button", { name: "Save" })).toHaveAttribute(
+      "data-variant",
+      "secondary",
+    );
+    expect(primaries()).toEqual([screen.getByRole("button", { name: "New Subscription" })]);
+    unmount();
+
+    server.use(
+      handlers.mySubscriptions({
+        subscriptions: [
+          {
+            id: "5b5b5b5b-0000-4000-8000-000000000001",
+            eventKinds: ["expiry_warning", "expired"],
+            rule: { appRegistrationNamePattern: "*payroll*" },
+            matchCount: 3,
+            matches: "appRegistrations",
+            names: {},
+            createdAt: "2026-11-15T12:00:00Z",
+            updatedAt: "2026-11-15T12:00:00Z",
+          },
+        ],
+      }),
+    );
+    renderApp("/o/contoso/notifications");
+    await screen.findByRole("list", { name: "Subscriptions" });
+    await screen.findByRole("form", { name: "Organization digest" });
+    expect(primaries()).toEqual([screen.getByRole("button", { name: "New Subscription" })]);
+  });
+
   it("says when you're on no Team, and where to find one", async () => {
     usePage();
     server.use(handlers.myTeamEmail({ timeZone: "UTC", teams: [] }));
