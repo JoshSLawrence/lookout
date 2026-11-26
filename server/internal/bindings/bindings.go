@@ -319,10 +319,21 @@ type AppBindings struct {
 // ForApp returns one of the Organization's app registrations' Rotation
 // bindings and app registration default. Any member may read them.
 func (s *Service) ForApp(ctx context.Context, m tenancy.Membership, appRegistrationID uuid.UUID) (AppBindings, error) {
+	return s.ForAppWith(ctx, m, appRegistrationID, func(dbq.DBTX) error { return nil })
+}
+
+// ForAppWith is ForApp, in one snapshot with what with reads through db,
+// which it runs first: the app registration's client secrets, say, so that
+// a rotation that commits meanwhile is in both or in neither (#273). An
+// error from with is returned as it is.
+func (s *Service) ForAppWith(ctx context.Context, m tenancy.Membership, appRegistrationID uuid.UUID, with func(db dbq.DBTX) error) (AppBindings, error) {
 	var out AppBindings
-	err := s.inSnapshot(ctx, func(q *dbq.Queries) error {
+	err := s.inSnapshotTx(ctx, func(tx pgx.Tx) error {
+		if err := with(tx); err != nil {
+			return err
+		}
 		var err error
-		out, err = s.forApp(ctx, q, m, appRegistrationID)
+		out, err = s.forApp(ctx, s.q.WithTx(tx), m, appRegistrationID)
 		return err
 	})
 	return out, err
@@ -357,7 +368,29 @@ func CountsOf(bindings []Binding) Counts {
 // returns of each. One with none, or another Organization's, is left out.
 // Any member may read them, as they may the bindings.
 func (s *Service) Counts(ctx context.Context, m tenancy.Membership, appRegistrationIDs []uuid.UUID) (map[uuid.UUID]Counts, error) {
-	rows, err := s.q.CountBindingsOf(ctx, dbq.CountBindingsOfParams{
+	return s.counts(ctx, s.q, m, appRegistrationIDs)
+}
+
+// CountsWith is Counts of the app registrations that with returns, in one
+// snapshot with what with reads through db, which it runs first: a master
+// list page's client secrets, say, so that a rotation that commits
+// meanwhile is in both or in neither. An error from with is returned as it
+// is.
+func (s *Service) CountsWith(ctx context.Context, m tenancy.Membership, with func(db dbq.DBTX) ([]uuid.UUID, error)) (map[uuid.UUID]Counts, error) {
+	var out map[uuid.UUID]Counts
+	err := s.inSnapshotTx(ctx, func(tx pgx.Tx) error {
+		ids, err := with(tx)
+		if err != nil {
+			return err
+		}
+		out, err = s.counts(ctx, s.q.WithTx(tx), m, ids)
+		return err
+	})
+	return out, err
+}
+
+func (s *Service) counts(ctx context.Context, q *dbq.Queries, m tenancy.Membership, appRegistrationIDs []uuid.UUID) (map[uuid.UUID]Counts, error) {
+	rows, err := q.CountBindingsOf(ctx, dbq.CountBindingsOfParams{
 		OrganizationID: m.OrgID, AppRegistrationIds: appRegistrationIDs,
 		AttentionStates: entra.AttentionBindingStates(), LeaseSecs: LeaseSecs(s.PropagationWait),
 	})
@@ -376,9 +409,15 @@ func (s *Service) Counts(ctx context.Context, m tenancy.Membership, appRegistrat
 // defaults they resolve against are read as they were at one moment, and
 // a Lock that clears the overrides meanwhile never shows half done.
 func (s *Service) inSnapshot(ctx context.Context, fn func(q *dbq.Queries) error) error {
-	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	return s.inSnapshotTx(ctx, func(tx pgx.Tx) error {
 		return fn(s.q.WithTx(tx))
 	})
+}
+
+// inSnapshotTx is inSnapshot, with the transaction itself, which other
+// packages read through too.
+func (s *Service) inSnapshotTx(ctx context.Context, fn func(tx pgx.Tx) error) error {
+	return pgx.BeginTxFunc(ctx, s.pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, fn)
 }
 
 func (s *Service) forApp(ctx context.Context, q *dbq.Queries, m tenancy.Membership, appRegistrationID uuid.UUID) (AppBindings, error) {

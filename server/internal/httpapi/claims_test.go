@@ -37,7 +37,13 @@ type claimsOrg struct {
 
 func newClaimsOrg(t *testing.T) *claimsOrg {
 	t.Helper()
-	o := &claimsOrg{masterListOrg: newMasterListOrg(t)}
+	return newClaimsOrgWith(t, harnessOptions{})
+}
+
+// newClaimsOrgWith is newClaimsOrg, on a harness made with opts.
+func newClaimsOrgWith(t *testing.T, opts harnessOptions) *claimsOrg {
+	t.Helper()
+	o := &claimsOrg{masterListOrg: newMasterListOrgWith(t, opts)}
 	h := o.h
 	o.dana = h.join(o.avery, "contoso", "invitee")
 	o.payments = h.createTeam(o.blake, "contoso", "Payments")
