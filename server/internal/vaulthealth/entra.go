@@ -7,13 +7,16 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 )
 
-// An Entra connection's health has two parts, each kept as Next keeps a Key Vault
-// connection's: its syncs, and, while vaults are reached with it, its Key Vault
-// token, which a check of its own gets, as a Key Vault connection's does. A sync
-// reaches Microsoft Graph alone, and needs a token for it: Entra can give one
-// and refuse the other, as when Azure Key Vault's own enterprise application
-// isn't enabled in the tenant. Organization admins are emailed about the
-// connection as a whole, once, whichever part it is that fails.
+// An Entra connection's health has three parts. Its syncs and, while vaults are
+// reached with it, its Key Vault token, which a check of its own gets, as a Key
+// Vault connection's does, are each kept as Next keeps a Key Vault connection's.
+// A sync reaches Microsoft Graph alone, and needs a token for it: Entra can give
+// one and refuse the other, as when Azure Key Vault's own enterprise application
+// isn't enabled in the tenant. And its permissions: some syncs check them, and
+// stop if its Write mode is Insufficient, which it is from the first such check
+// that finds it until one doesn't, whatever the syncs between find.
+// Organization admins are emailed about the connection as a whole, once,
+// whichever part it is that fails.
 
 // The problems of an Entra connection's syncs that aren't a
 // azure.ConnectionProblem.
@@ -21,6 +24,10 @@ const (
 	// ProblemSyncStopped is a sync that was stopped before it finished: it took
 	// too long, or the worker stopped.
 	ProblemSyncStopped = "stopped"
+	// ProblemWriteInsufficient is an Entra connection whose Write mode is
+	// Insufficient: it has neither Application.Read.All nor
+	// Application.ReadWrite.All.
+	ProblemWriteInsufficient = "write_insufficient"
 	// problemUnchecked is an Entra connection's Key Vault token that wasn't
 	// checked with its client secret, though vaults are reached with it: it
 	// isn't failing, nor does it work. It's never stored.
@@ -50,13 +57,18 @@ const (
 	PartSync
 	// PartKeyVault is its Key Vault token.
 	PartKeyVault
+	// PartPermissions is its permissions, as the checks that some syncs make find
+	// them.
+	PartPermissions
 )
 
 // Entra is what's known of an Entra connection's health.
 type Entra struct {
 	// Sync is what its syncs found: its TestedAt is that of the last, if any.
-	// KeyVault is what its Key Vault token's checks found.
-	Sync, KeyVault State
+	// KeyVault is what its Key Vault token's checks found, and Permissions what
+	// the checks of its permissions did: failing since the first that found its
+	// Write mode Insufficient, while the last did.
+	Sync, KeyVault, Permissions State
 	// Unchecked means that vaults are reached with it, and its Key Vault token
 	// wasn't checked with its client secret: it was never checked, or before
 	// that was saved.
@@ -64,19 +76,25 @@ type Entra struct {
 }
 
 // At is the connection as a whole, as Decide takes it, at at, and which part
-// that's about. Of the parts that are failing, it's the one failing since
-// the earliest, its syncs if both are since the same time; failing since then,
-// with what that part found. Otherwise, one that has a problem: its syncs', or
-// its Key Vault token's, which isn't failing. Otherwise its Key Vault token
-// that wasn't checked: neither failing nor working. Otherwise it works.
+// that's about. Of the parts that are failing, it's the one failing since the
+// earliest, its syncs, then its permissions, if they're since the same time;
+// failing since then, with what that part found. Otherwise, one that has a
+// problem: its syncs', or its Key Vault token's, which isn't failing. Otherwise
+// its Key Vault token that wasn't checked: neither failing nor working.
+// Otherwise it works.
 func (e Entra) At(at time.Time) (State, EntraPart) {
 	part, s := PartNone, State{}
-	sync, kv := e.Sync.FailingSince(), e.KeyVault.FailingSince()
+	var since *time.Time
+	for _, p := range []struct {
+		part EntraPart
+		s    State
+	}{{PartSync, e.Sync}, {PartPermissions, e.Permissions}, {PartKeyVault, e.KeyVault}} {
+		if f := p.s.FailingSince(); f != nil && (since == nil || f.Before(*since)) {
+			part, s, since = p.part, p.s, f
+		}
+	}
 	switch {
-	case sync != nil && (kv == nil || !kv.Before(*sync)):
-		part, s = PartSync, e.Sync
-	case kv != nil:
-		part, s = PartKeyVault, e.KeyVault
+	case since != nil:
 	case e.Sync.Problem != nil:
 		part, s = PartSync, e.Sync
 	case e.KeyVault.Problem != nil:
@@ -137,6 +155,13 @@ var syncCauses = map[string]Cause{
 	},
 }
 
+// insufficient is why an Entra connection's Write mode is Insufficient.
+var insufficient = Cause{
+	"The connection hasn’t been granted Application.Read.All or Application.ReadWrite.All, the Microsoft Graph permissions Lookout needs to read every app registration in the tenant.",
+	"The connection hadn’t been granted Application.Read.All or Application.ReadWrite.All.", false,
+	syncCauses[string(azure.ProblemConsentMissing)].do,
+}
+
 // keyVaultCauses are why an Entra connection gets no Key Vault token, for an
 // email about it, where they differ from a Key Vault connection's.
 var keyVaultCauses = map[string]Cause{
@@ -146,13 +171,15 @@ var keyVaultCauses = map[string]Cause{
 	string(azure.ProblemTenantNotFound):         {do: syncCauses[string(azure.ProblemTenantNotFound)].do},
 	string(azure.ProblemAppNotFound):            {do: syncCauses[string(azure.ProblemAppNotFound)].do},
 	string(azure.ProblemConsentMissing): {
-		do: "Check that Azure Key Vault’s own enterprise application is enabled in the Entra tenant, and that the connection’s app registration may use it. " +
-			"Then press Test vault on the page of one of its vaults in Lookout.",
+		do: "Check that Azure Key Vault’s own enterprise application is enabled in the Entra tenant, and that the connection’s app registration may use it.",
 	},
 }
 
 // CauseOfEntra is why one part of an Entra connection is failing, or was.
 func CauseOfEntra(part EntraPart, problem string) Cause {
+	if part == PartPermissions {
+		return insufficient
+	}
 	if part == PartKeyVault {
 		if problem == problemUnchecked {
 			return Cause{}
@@ -168,6 +195,19 @@ func CauseOfEntra(part EntraPart, problem string) Cause {
 	}
 	return Cause{"Lookout’s syncs of the tenant keep failing.", "Lookout’s syncs of the tenant kept failing.", false,
 		"Lookout keeps trying. If this goes on, check Microsoft’s service health for Entra and Microsoft Graph, and ask whoever runs Lookout to check its logs."}
+}
+
+// EntraAdvice is what to do about c, a cause of one part of an Entra connection
+// that's failing, which reaches so many Registered vaults: a check of its Key
+// Vault token can be seen on a vault's page, if it has one.
+func EntraAdvice(part EntraPart, c Cause, vaults int) string {
+	a := c.Advice("")
+	if part == PartKeyVault && vaults > 0 && a != checkLogs {
+		a += " Then press Test vault on the page of one of its Registered vaults in Lookout, which says whether Entra gives one."
+	} else if part == PartKeyVault {
+		a += " Lookout checks it again on its own, and emails you once it gets one."
+	}
+	return a
 }
 
 // EntraUse is what uses an Entra connection: the Registered vaults reached with
@@ -189,6 +229,19 @@ func EffectOnEntra(part EntraPart, c Cause, problem string, use EntraUse, syncin
 		return e
 	}
 	e := Effect{Verdict: "Fix it: Lookout can’t sync the tenant", Recovered: "Syncs resume"}
+	if part == PartPermissions {
+		e.Verdict = "Fix it: Lookout can’t sync it all"
+		// Only the syncs that check its permissions stop: those between may
+		// pass.
+		e.Stops = "Lookout stops each sync that checks the connection’s permissions, the full syncs among them, so what it shows of the tenant may be " +
+			"incomplete or out of date, and rotations of client secrets in it may fail, until this is fixed."
+		if use.Bindings > 0 {
+			e.Writes = writes(use.Bindings, "use", "the connection")
+			e.Resume = "If rotations that use the connection failed meanwhile, Lookout retries them on its own. " +
+				"Each writes a new value, so anything that reads a Key Vault secret only when it starts may need a restart."
+		}
+		return e
+	}
 	vaults := ""
 	switch use.Vaults {
 	case 0:

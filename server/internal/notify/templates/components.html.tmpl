@@ -87,8 +87,10 @@ after layout.html.tmpl and before its own template.
     "3 attempts"; "Mail connection" for "the Mail connection", for an
     eyebrow's context or a table.
 
-  (sentence .Object), (elapsed .FailingSince .RecoveredAt)
-    "The Mail connection", to start a sentence; "about an hour", "3 days".
+  (sentence .Object), (elapsed .FailingSince .RecoveredAt), (passed .NoVaults .RecoveredAt)
+    "The Mail connection", to start a sentence; "about an hour", "3 days";
+    "Lookout’s check passed at 16 Nov 2026, 09:40 UTC.", or what ended it if it
+    wasn't a check.
 
   {{template "callout" (callout "danger" "What went wrong, and what to do" .Error)}}
     A note in a tone's soft fill. The title may be ""; the body keeps its

@@ -197,7 +197,7 @@ func samples() []sample {
 		c := vaulthealth.CauseOfEntra(part, problem)
 		e := vaulthealth.EffectOnEntra(part, c, problem, use, true)
 		d := CheckFailingData{
-			CheckData: checkedEntra, Stops: e.Stops, Writes: e.Writes, Advice: c.Advice(""),
+			CheckData: checkedEntra, Stops: e.Stops, Writes: e.Writes, Advice: vaulthealth.EntraAdvice(part, c, use.Vaults),
 			FailingSince: time.Date(2026, 11, 16, 8, 40, 0, 0, time.UTC), Bindings: bindings, NextRotationAt: &rotatesNext,
 		}
 		if use.Vaults > 0 {
@@ -211,6 +211,7 @@ func samples() []sample {
 	entraNoToken.Open, entraNoToken.URL = "Open the Key Vaults page", sampleBaseURL+"/o/contoso/key-vaults"
 	entraUnreachable := entraFailing(vaulthealth.PartSync, "unreachable", vaulthealth.EntraUse{Bindings: 4}, 4)
 	entraUnreachable.LastRecoveredAt = new(at(-1, 0))
+	entraInsufficient := entraFailing(vaulthealth.PartPermissions, vaulthealth.ProblemWriteInsufficient, entraUse, entraUse.Bindings)
 	entraWas := vaulthealth.CauseOfEntra(vaulthealth.PartSync, "invalid_secret")
 	entraAgain := vaulthealth.EffectOnEntra(vaulthealth.PartSync, entraWas, "invalid_secret", entraUse, true)
 	entraRecovered := CheckRecoveredData{
@@ -218,6 +219,12 @@ func samples() []sample {
 		How: "An Organization admin saved a new client secret.", Resume: entraAgain.Resume,
 	}
 	entraRecovered.Verdict, entraRecovered.Summary = entraAgain.Recovered, entraWas.Was
+	// Its vaults were removed as Entra gave it no Key Vault token.
+	entraNoVaults := CheckRecoveredData{
+		CheckData: checkedEntra, FailingSince: entraFailingSync.FailingSince, RecoveredAt: workedAt, NoVaults: true,
+	}
+	entraNoVaults.Verdict = "No vault needs its token"
+	entraNoVaults.Summary = vaulthealth.CauseOfEntra(vaulthealth.PartKeyVault, "consent_missing").Was
 
 	entraConn := ConnectionData{
 		OrganizationName: "Contoso", Connection: sampleEntraConn,
@@ -400,11 +407,13 @@ func samples() []sample {
 		{"check_failing_entra", KindCheckFailing, entraFailingSync},
 		{"check_failing_entra_no_token", KindCheckFailing, entraNoToken},
 		{"check_failing_entra_unreachable", KindCheckFailing, entraUnreachable},
+		{"check_failing_entra_insufficient", KindCheckFailing, entraInsufficient},
 		{"check_recovered_vault", KindCheckRecovered, vaultRecovered},
 		{"check_recovered_vault_changed", KindCheckRecovered, vaultChanged},
 		{"check_recovered_connection", KindCheckRecovered, connRecovered},
 		{"check_recovered_connection_rotated", KindCheckRecovered, connRotatedAgain},
 		{"check_recovered_entra", KindCheckRecovered, entraRecovered},
+		{"check_recovered_entra_no_vaults", KindCheckRecovered, entraNoVaults},
 		{"claim_request_submitted", KindClaimRequestSubmitted, claimSubmitted},
 		{"claim_request_submitted_long", KindClaimRequestSubmitted, claimSubmittedLong},
 		{"claim_request_approved", KindClaimRequestDecided, claimDecided},

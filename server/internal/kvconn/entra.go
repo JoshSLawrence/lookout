@@ -40,17 +40,27 @@ func (s *Service) CheckEntra(ctx context.Context, tenantID uuid.UUID, ifDue bool
 	if err != nil {
 		return fmt.Errorf("read the Entra tenant: %w", err)
 	}
-	if read.KeyVaultProblem == nil {
-		reaches, err := s.q.GetEntraConnectionHealth(ctx, dbq.GetEntraConnectionHealthParams{OrganizationID: read.OrganizationID, TenantID: read.TenantID})
-		if err != nil {
-			return fmt.Errorf("read the Entra connection's health: %w", err)
-		}
-		if !reaches.ReachesVaults {
-			// No vault is reached with it, so its Key Vault token is nothing to
-			// it, unless a check found a problem with it, which one that passes
-			// clears.
+	reaches, err := s.q.GetEntraConnectionHealth(ctx, dbq.GetEntraConnectionHealthParams{OrganizationID: read.OrganizationID, TenantID: read.TenantID})
+	if err != nil {
+		return fmt.Errorf("read the Entra connection's health: %w", err)
+	}
+	if !reaches.ReachesVaults {
+		// No vault is reached with it, so its Key Vault token is no part of its
+		// health: it isn't checked, and what was found of it is forgotten.
+		if read.KeyVaultProblem == nil {
 			return nil
 		}
+		return s.inPgxTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+			if err := q.LockOrganizationForKeyShare(ctx, read.OrganizationID); err != nil {
+				return fmt.Errorf("lock the Organization: %w", err)
+			}
+			emailer := entra.HealthEmailer{Recorder: s.Email.Recorder, PublicBaseURL: s.Email.PublicBaseURL}
+			if emailer.Recorder == nil {
+				// What clears it, when it emails.
+				return q.ClearEntraKeyVaultHealth(ctx, dbq.ClearEntraKeyVaultHealthParams{OrganizationID: read.OrganizationID, TenantID: read.TenantID})
+			}
+			return emailer.Connection(ctx, tx, q, read.OrganizationID, read.TenantID, entra.HealthOf(read, false))
+		})
 	}
 	log := s.log.With("organization_id", read.OrganizationID, "tenant_id", tenantID)
 	outcome := vaulthealth.Passed

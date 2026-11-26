@@ -327,7 +327,20 @@ func (f *fakeTenantGraph) tenant(ctx context.Context, needRead bool) (*fakeTenan
 		// Only the connection is granted Microsoft Graph permissions.
 		f.g.mu.Unlock()
 		return nil, &ConnectionError{Problem: ProblemConsentMissing, Err: errors.New("fake: only the connection may read app registrations")}
-	case needRead && t.seed.WriteMode == WriteModeInsufficient:
+	}
+	return t, nil
+}
+
+// permissions is tenant, for a read of service principals and the
+// connection's permissions, which Graph refuses to a connection with neither
+// Application.Read.All nor Application.ReadWrite.All, though it lists app
+// registrations to one with Application.ReadWrite.OwnedBy alone.
+func (f *fakeTenantGraph) permissions(ctx context.Context) (*fakeTenant, error) {
+	t, err := f.tenant(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	if t.seed.WriteMode == WriteModeInsufficient {
 		f.g.mu.Unlock()
 		return nil, &ConnectionError{Problem: ProblemConsentMissing, Err: errors.New("fake: no Application.Read.All")}
 	}
@@ -391,7 +404,7 @@ func (f *fakeTenantGraph) CheckToken(ctx context.Context) error {
 
 // Permissions implements TenantGraph.
 func (f *fakeTenantGraph) Permissions(ctx context.Context) (Permissions, error) {
-	t, err := f.tenant(ctx, true)
+	t, err := f.permissions(ctx)
 	if err != nil {
 		return Permissions{}, err
 	}
@@ -530,7 +543,7 @@ func (f *fakeTenantGraph) PasswordLifetime(ctx context.Context) (PasswordLifetim
 // which every write mode but Insufficient has; DenyServicePrincipalReads
 // makes it answer 403 anyway.
 func (f *fakeTenantGraph) HasServicePrincipal(ctx context.Context, appID uuid.UUID) (bool, error) {
-	t, err := f.tenant(ctx, true)
+	t, err := f.permissions(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -708,7 +721,9 @@ func (g *FakeGraph) SetOwners(tenantID, objectID uuid.UUID, owners []uuid.UUID) 
 }
 
 // SetWriteMode changes the permissions granted to a tenant's connection.
-// WriteModeInsufficient takes away even Application.Read.All.
+// WriteModeInsufficient leaves Application.ReadWrite.OwnedBy alone, as real
+// Graph has it: app registrations are still listed, but the connection's
+// permissions can't be read, so Lookout finds it Insufficient.
 func (g *FakeGraph) SetWriteMode(tenantID uuid.UUID, m WriteMode) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

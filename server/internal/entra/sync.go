@@ -50,6 +50,12 @@ const (
 // errTenantGone means the Entra tenant was removed while it synced.
 var errTenantGone = errors.New("the Entra tenant was removed")
 
+// errWriteInsufficient means the sync checked the connection's permissions and
+// found its Write mode Insufficient, so it stopped. That's the permissions part
+// of the connection's health, not its syncs': the syncs between such checks may
+// pass.
+var errWriteInsufficient = errors.New("the connection's Write mode is Insufficient")
+
 // errStopped means the sync's context ended before it finished.
 var errStopped = errors.New("the sync was stopped before it finished")
 
@@ -311,7 +317,7 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 			return SyncResult{}, nil, err
 		}
 		if perms.WriteMode == azure.WriteModeInsufficient {
-			return SyncResult{}, nil, &azure.ConnectionError{Problem: azure.ProblemConsentMissing}
+			return SyncResult{}, nil, fmt.Errorf("%w: %w", errWriteInsufficient, &azure.ConnectionError{Problem: azure.ProblemConsentMissing})
 		}
 	}
 

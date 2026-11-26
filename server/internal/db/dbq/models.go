@@ -313,6 +313,8 @@ type EntraTenant struct {
 	NotifiedFailingSince         *time.Time
 	RecoveredNotifiedAt          *time.Time
 	NotifiedProblem              *string
+	FailingNotifiedAt            *time.Time
+	WriteInsufficientSince       *time.Time
 }
 
 type Invitation struct {

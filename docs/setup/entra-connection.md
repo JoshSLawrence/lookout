@@ -259,8 +259,13 @@ Organization admin is emailed, once, and once again when it works.
 
 - A problem a person has to fix makes it failing at the first sync that finds
   it: Entra refusing or expiring its client secret, no such tenant or app
-  registration, the Microsoft Graph permissions not granted, or a client secret
-  that Lookout can't decrypt. Lookout checks its Key Vault token as it checks a
+  registration, Microsoft Graph refusing its reads, or a client secret that
+  Lookout can't decrypt.
+- Write mode **Insufficient** (neither `Application.Read.All` nor
+  `Application.ReadWrite.All` granted) makes it failing at the first check of
+  its permissions that finds it, which a full sync, and a delta sync every few
+  minutes, makes, and it works again at the first that doesn't. Only the syncs
+  that check stop for it: those between may pass, and change nothing. Lookout checks its Key Vault token as it checks a
   Key Vault connection's: every 6 hours, at once when a vault that's reached
   with it gets none, and hourly while that's failing.
 - What may pass, such as Entra or Microsoft Graph not answering, throttling, or a
@@ -268,9 +273,11 @@ Organization admin is emailed, once, and once again when it works.
   for 10 minutes or more, with none passing between. One failed sync never does.
 - A client secret saved less than 12 minutes ago, or one that a self-rotation
   switched to and Entra doesn't accept everywhere yet, makes nothing failing.
-- It works again once a sync passes and, while vaults are reached with it, a
-  check of its Key Vault token after it was emailed as failing does: that check
-  is made as soon as a sync passes. Then its vaults that were failing for want of
+- It works again once a sync passes, its permissions are enough and, while
+  vaults are reached with it, a check of its Key Vault token after it was
+  emailed as failing passes: that check is made as soon as a sync passes. Once
+  no vault is reached with it, its Key Vault token no longer counts, and the
+  email that it works again says so. Then its vaults that were failing for want of
   a token are checked at once, so one that's still failing for a reason of its
   own is emailed about within the minute. A vault never sends an email for
   getting no token: that's its connection's.

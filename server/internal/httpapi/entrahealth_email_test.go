@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -93,11 +94,18 @@ var (
 // fails as Entra and Graph make it, which the emails say.
 func (sc *entraScene) sync(err error) {
 	sc.h.t.Helper()
+	_ = sc.syncResult(err)
+}
+
+// syncResult is sync, and returns how the sync ended.
+func (sc *entraScene) syncResult(err error) error {
+	sc.h.t.Helper()
 	sc.graph.set(func() error { return err })
 	_, got := sc.syncer.Sync(sc.h.t.Context(), sc.contoso)
 	if err != nil && got == nil {
 		sc.h.t.Fatal("a sync that Graph failed passed")
 	}
+	return got
 }
 
 // stop syncs the Entra tenant, and stops the sync before it finishes, as the
@@ -176,6 +184,16 @@ func (sc *entraScene) wantListed(what string, want ...string) {
 	if got := sc.listed(); strings.Join(got, ",") != strings.Join(want, ",") {
 		sc.h.t.Errorf("%s: the Overview lists the Entra connection as %q, want %q", what, got, want)
 	}
+}
+
+// dbNowOf is now by the database's clock.
+func (sc *entraScene) dbNowOf() time.Time {
+	sc.h.t.Helper()
+	var at time.Time
+	if err := sc.h.pool.QueryRow(sc.h.t.Context(), `SELECT clock_timestamp()`).Scan(&at); err != nil {
+		sc.h.t.Fatal(err)
+	}
+	return at
 }
 
 func (sc *entraScene) failing() string { return "failing: " + sc.name }
@@ -344,7 +362,7 @@ func TestEntraHealthEmails(t *testing.T) {
 		if got := sc.wantEmails("no Key Vault token", sc.failing()); len(got) == 1 {
 			e := got[0]
 			cause := vaulthealth.CauseOfEntra(vaulthealth.PartKeyVault, string(azure.ProblemConsentMissing))
-			if e.Summary != cause.Is || e.Advice != cause.Advice("") || !strings.Contains(e.Stops, "Lookout still syncs the tenant.") ||
+			if e.Summary != cause.Is || e.Advice != vaulthealth.EntraAdvice(vaulthealth.PartKeyVault, cause, 1) || !strings.Contains(e.Stops, "Lookout still syncs the tenant.") ||
 				!strings.Contains(e.Stops, "out of reach") || !strings.HasSuffix(e.URL, "/o/contoso/key-vaults") {
 				t.Errorf("it says %s", e.raw)
 			}
@@ -414,14 +432,13 @@ func TestEntraHealthEmails(t *testing.T) {
 		sc.h.keyVault.RejectConnection(contosoSeed.ClientID, azure.ProblemConsentMissing)
 		wantStatus(t, sc.h.call(sc.avery, http.MethodPatch, "/api/v1/orgs/contoso/entra-tenants/"+sc.contoso.String(),
 			api.UpdateEntraTenantRequest{ClientSecret: new("the new one")}), http.StatusOK)
-		// It syncs, but its Key Vault token wasn't checked with it yet.
+		// It syncs, but its Key Vault token wasn't checked with it yet, which the
+		// sync asks for.
 		sc.sync(nil)
 		sc.wantEmails("synced")
 		sc.wantListed("synced")
-		sc.run()
-		due, err := sc.h.keyVaultConnections.DueEntra(t.Context())
-		if err != nil || len(due) != 1 {
-			t.Fatalf("due a check of its Key Vault token: %v %v", due, err)
+		if n := sc.entraQueued(); n != 1 {
+			t.Fatalf("the sync asked for %d checks of its Key Vault token", n)
 		}
 		// Entra gives it none: it was failing all along, so nothing new.
 		sc.checkEntra()
@@ -571,4 +588,256 @@ type downRecorder struct{}
 
 func (downRecorder) Record(context.Context, pgx.Tx, uuid.UUID, notify.Event) (uuid.UUID, error) {
 	return uuid.Nil, errors.New("the recorder is down")
+}
+
+// ownedByGraph is a Microsoft Graph whose connections, while insufficient is
+// set, are granted Application.ReadWrite.OwnedBy alone: Graph lists every app
+// registration to them, so delta queries pass, but their Write mode is
+// Insufficient.
+type ownedByGraph struct {
+	azure.Graph
+	insufficient *bool
+}
+
+func (g ownedByGraph) Tenant(c azure.Credentials) azure.TenantGraph {
+	return ownedByTenant{g.Graph.Tenant(c), g.insufficient}
+}
+
+type ownedByTenant struct {
+	azure.TenantGraph
+	insufficient *bool
+}
+
+func (t ownedByTenant) Permissions(ctx context.Context) (azure.Permissions, error) {
+	p, err := t.TenantGraph.Permissions(ctx)
+	if err != nil || !*t.insufficient {
+		return p, err
+	}
+	p.Granted = []string{azure.PermissionApplicationReadWriteOwnedBy}
+	p.WriteMode = azure.DetectWriteMode(p.Granted)
+	return p, nil
+}
+
+// TestEntraHealthEmailOfAnInsufficientWriteMode holds an Entra connection whose
+// Write mode is Insufficient to one email that it's failing, however its syncs
+// between the checks of its permissions go, and to one that it works again once
+// a check finds that it isn't (a review of #263 found a pair a day). The
+// Overview lists it steadily, as that, never as a failing sync.
+func TestEntraHealthEmailOfAnInsufficientWriteMode(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	insufficient := true
+	syncer := entra.NewSyncer(sc.h.pool, sc.h.keys, ownedByGraph{Graph: sc.graph, insufficient: &insufficient}, nil, slog.New(slog.DiscardHandler))
+	syncer.Email, syncer.Jobs = sc.syncer.Email, sc.syncer.Jobs
+	var all []string
+	var since *time.Time
+	for minute := range 2 * 24 * 60 {
+		if minute == 1 {
+			if err := sc.h.pool.QueryRow(t.Context(), `SELECT write_insufficient_since FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&since); err != nil || since == nil {
+				t.Fatalf("Insufficient since %v: %v", since, err)
+			}
+		}
+		if minute%5 == 0 { // entra.WriteModeRecheck
+			sc.h.exec(`UPDATE entra_tenants SET write_mode_checked_at = write_mode_checked_at - interval '5 minutes' WHERE tenant_id = $1`, sc.contoso)
+		}
+		sc.graph.set(nil)
+		_, _ = syncer.Sync(t.Context(), sc.contoso)
+		sc.run()
+		for _, e := range sc.emails() {
+			all = append(all, (time.Duration(minute)*time.Minute).String()+" "+e.String()+" | "+e.Summary)
+		}
+		if listed := sc.listed(); minute > 0 && strings.Join(listed, ",") != "write_insufficient" {
+			t.Fatalf("%s: the Overview lists it as %q", time.Duration(minute)*time.Minute, listed)
+		}
+		sc.pass(time.Minute)
+	}
+	// Since the first check that found it, however many found it since.
+	var still *time.Time
+	if err := sc.h.pool.QueryRow(t.Context(), `SELECT write_insufficient_since + interval '2 days' - interval '1 minute' FROM entra_tenants WHERE tenant_id = $1`,
+		sc.contoso).Scan(&still); err != nil || still == nil || still.Sub(*since).Abs() > time.Second {
+		t.Errorf("Insufficient since %v, then %v: %v", since, still, err)
+	}
+	cause := vaulthealth.CauseOfEntra(vaulthealth.PartPermissions, vaulthealth.ProblemWriteInsufficient)
+	if len(all) != 1 || !strings.HasPrefix(all[0], "0s "+sc.failing()) || !strings.HasSuffix(all[0], cause.Is) {
+		t.Fatalf("over 2 days: %q, want one email that it's failing, at once", all)
+	}
+	// Granted again: the next check of its permissions, and of its Key Vault
+	// token, make it work again.
+	insufficient = false
+	sc.h.exec(`UPDATE entra_tenants SET write_mode_checked_at = write_mode_checked_at - interval '5 minutes' WHERE tenant_id = $1`, sc.contoso)
+	_, _ = syncer.Sync(t.Context(), sc.contoso)
+	sc.run()
+	due, err := sc.h.keyVaultConnections.DueEntra(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(due) > 0 {
+		sc.checkEntra()
+	}
+	if got := sc.wantEmails("granted", sc.works()); len(got) == 1 && got[0].Summary != cause.Was {
+		t.Errorf("it says %s", got[0].raw)
+	}
+	sc.wantListed("granted")
+}
+
+// TestEntraHealthEmailOnceItsVaultsAreGone: an Entra connection failing only for
+// want of a Key Vault token whose vaults are removed is no longer failing for it,
+// and says so, rather than failing for ever, listed with no vault, and checked
+// every hour (a review of #263).
+func TestEntraHealthEmailOnceItsVaultsAreGone(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	sc.h.keyVault.RejectConnection(contosoSeed.ClientID, azure.ProblemConsentMissing)
+	sc.check(sc.vault.Id)
+	sc.checkEntra()
+	sc.wantEmails("no Key Vault token", sc.failing())
+	wantStatus(t, sc.h.call(sc.avery, http.MethodDelete, "/api/v1/orgs/contoso/key-vaults/"+sc.vault.Id.String()+"?confirm="+url.QueryEscape(sc.vault.Name), nil),
+		http.StatusNoContent)
+	// It's no longer listed at once; its next check says so.
+	sc.wantListed("its vaults gone")
+	checks := 0
+	for hour := range 72 {
+		sc.pass(time.Hour)
+		sc.sync(nil)
+		if due, _ := sc.h.keyVaultConnections.DueEntra(t.Context()); len(due) > 0 {
+			sc.checkEntra()
+			checks++
+		}
+		sc.run()
+		if hour == 0 {
+			if got := sc.wantEmails("its next check", sc.works()); len(got) == 1 {
+				e := got[0]
+				if !strings.Contains(e.raw, `"noVaults": true`) || e.Summary != vaulthealth.CauseOfEntra(vaulthealth.PartKeyVault, string(azure.ProblemConsentMissing)).Was {
+					t.Errorf("it says %s", e.raw)
+				}
+			}
+		}
+	}
+	sc.wantEmails("three days after its vaults were removed")
+	sc.wantListed("three days after its vaults were removed")
+	if checks != 1 || len(sc.h.keyVault.TokenChecks()) == 0 {
+		t.Errorf("its Key Vault token was due %d times in three days", checks)
+	}
+}
+
+// TestEntraHealthEmailWorksAgainOnlyAfterTheEmail: a Failing email held back for
+// the quiet period is followed by Working again only once its Key Vault token is
+// checked after the email, not before it (a review of #263).
+func TestEntraHealthEmailWorksAgainOnlyAfterTheEmail(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	sc.h.exec(`UPDATE entra_tenants SET recovered_notified_at = now() - interval '1 hour' WHERE tenant_id = $1`, sc.contoso)
+	for range 11 {
+		sc.sync(errThrottled)
+		sc.pass(time.Minute)
+	}
+	sc.wantEmails("held back")
+	sc.checkEntra() // passes, after it became failing
+	sc.pass(23 * time.Hour)
+	sc.sync(errThrottled)
+	sc.wantEmails("once the day is over", sc.failing())
+	sc.h.keyVault.RejectConnection(contosoSeed.ClientID, azure.ProblemConsentMissing)
+	sc.pass(time.Minute)
+	sc.sync(nil)
+	sc.wantEmails("a sync passes, as Entra refuses its Key Vault token")
+	sc.run()
+	sc.wantEmails("its Key Vault token, checked after the email: refused")
+	sc.h.keyVault.RejectConnection(contosoSeed.ClientID, "")
+	sc.pass(time.Hour)
+	sc.checkEntra()
+	sc.wantEmails("its Key Vault token, given", sc.works())
+}
+
+// TestEntraHealthEmailIsOfItsOrganization: an email about an Entra connection is
+// recorded only for its own Organization, whatever the caller says.
+func TestEntraHealthEmailIsOfItsOrganization(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	sc.h.createOrg(sc.avery, "Northwind", "northwind")
+	var northwind uuid.UUID
+	if err := sc.h.pool.QueryRow(t.Context(), `SELECT id FROM organizations WHERE slug = 'northwind'`).Scan(&northwind); err != nil {
+		t.Fatal(err)
+	}
+	sc.h.exec(syncFailing, sc.contoso)
+	record := func(org uuid.UUID) error {
+		return pgx.BeginFunc(t.Context(), sc.h.pool, func(tx pgx.Tx) error {
+			q := dbq.New(tx)
+			if err := q.LockOrganizationForKeyShare(t.Context(), org); err != nil {
+				return err
+			}
+			return sc.syncer.Email.Connection(t.Context(), tx, q, org, sc.contoso, vaulthealth.Entra{})
+		})
+	}
+	if err := record(northwind); !errors.Is(err, pgx.ErrNoRows) {
+		t.Errorf("as Northwind's: %v", err)
+	}
+	sc.wantEmails("as Northwind's")
+	if err := record(sc.orgID); err != nil {
+		t.Fatal(err)
+	}
+	sc.wantEmails("as Contoso's", sc.failing())
+}
+
+// TestEntraSyncHealthIsStoredOnlyOfItsSync: what a failed sync found is stored
+// only if the connection is still the one it used, no other sync finished
+// meanwhile, and it wasn't stopped by a check of its permissions, which are a
+// part of their own.
+func TestEntraSyncHealthIsStoredOnlyOfItsSync(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	ctx, q := t.Context(), dbqOf(sc.h)
+	row, err := q.GetEntraTenantForSync(ctx, sc.contoso)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := func() *string {
+		t.Helper()
+		var p *string
+		if err := sc.h.pool.QueryRow(ctx, `SELECT last_sync_problem FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	problem, now := "unreachable", time.Now()
+	failed := func(setAt time.Time, finished *time.Time, keep bool) dbq.RecordSyncFailedParams {
+		return dbq.RecordSyncFailedParams{
+			TenantID: sc.contoso, Error: new("x"), FailedAt: now, ConnectionSetAt: setAt, FinishedAt: finished, KeepHealth: keep,
+			Problem: &problem, FirstFailureAt: &now,
+		}
+	}
+	later := row.LastSyncFinishedAt.Add(time.Second)
+	for what, p := range map[string]dbq.RecordSyncFailedParams{
+		"another sync finished meanwhile":       failed(row.ClientSecretSetAt, &later, false),
+		"its connection changed meanwhile":      failed(row.ClientSecretSetAt.Add(-time.Second), row.LastSyncFinishedAt, false),
+		"stopped by a check of its permissions": failed(row.ClientSecretSetAt, row.LastSyncFinishedAt, true),
+	} {
+		if _, err := q.RecordSyncFailed(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+		if got := stored(); got != nil {
+			t.Errorf("%s: stored %q", what, *got)
+		}
+		sc.h.exec(`UPDATE entra_tenants SET last_sync_finished_at = $2 WHERE tenant_id = $1`, sc.contoso, row.LastSyncFinishedAt)
+	}
+	if _, err := q.RecordSyncFailed(ctx, failed(row.ClientSecretSetAt, row.LastSyncFinishedAt, false)); err != nil {
+		t.Fatal(err)
+	}
+	if got := stored(); got == nil || *got != problem {
+		t.Errorf("its own: stored %v", got)
+	}
+}
+
+// TestEntraConnectionListedOnce: the Overview lists an Entra connection once,
+// for what says it doesn't work already, not also for its Key Vault token.
+func TestEntraConnectionListedOnce(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	sc.h.exec(`UPDATE entra_tenants SET key_vault_checked_at = now(), key_vault_problem = 'consent_missing', key_vault_first_failure_at = now(),
+		key_vault_failing_since = now() WHERE tenant_id = $1`, sc.contoso)
+	sc.wantListed("no Key Vault token", "check_failing")
+	sc.h.exec(syncFailing, sc.contoso)
+	sc.wantListed("and its syncs failing", "sync_failed")
+	sc.h.exec(`UPDATE entra_tenants SET last_sync_problem = NULL, first_sync_failure_at = NULL, sync_failing_since = NULL,
+		write_mode = 'insufficient', write_insufficient_since = now() WHERE tenant_id = $1`, sc.contoso)
+	sc.wantListed("and its Write mode Insufficient", "write_insufficient")
 }

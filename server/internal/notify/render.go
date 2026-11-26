@@ -285,6 +285,10 @@ type CheckRecoveredData struct {
 	// Resume is what happens to rotations that failed meanwhile, if any could
 	// have.
 	Resume string `json:"resume,omitempty"`
+	// NoVaults means it isn't that a check passed: an Entra connection that was
+	// failing for want of a Key Vault token reaches no vault any more, so its
+	// token is no part of its health.
+	NoVaults bool `json:"noVaults,omitempty"`
 }
 
 // DeletedData is what the email about a superseded client secret deleted

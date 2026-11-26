@@ -469,11 +469,21 @@ WITH expired AS (
 ), failing_entra_tokens AS (
     -- An Entra connection that gets no Key Vault token, though its syncs aren't
     -- failing, which would say it doesn't work already.
-    SELECT t.tenant_id, t.organization_id, t.display_name, t.users_may_sign_in, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext, t.client_secret_set_at, t.created_by, t.created_at, t.updated_at, t.write_mode, t.granted_permissions, t.service_principal_id, t.write_mode_checked_at, t.password_lifetime_status, t.password_max_lifetime, t.password_lifetime_days, t.delta_link, t.last_sync_started_at, t.last_sync_finished_at, t.last_sync_succeeded_at, t.last_full_sync_at, t.owners_refreshed_at, t.last_sync_error, t.last_sync_error_at, t.client_secret_unreadable_at, t.client_secret_unreadable_reason, t.sign_in_approval, t.sign_in_approval_client_id, t.sign_in_approval_checked_at, t.last_sync_problem, t.first_sync_failure_at, t.sync_failing_since, t.key_vault_checked_at, t.key_vault_problem, t.key_vault_first_failure_at, t.key_vault_failing_since, t.notified_failing_since, t.recovered_notified_at, t.notified_problem
+    SELECT t.tenant_id, t.organization_id, t.display_name, t.users_may_sign_in, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext, t.client_secret_set_at, t.created_by, t.created_at, t.updated_at, t.write_mode, t.granted_permissions, t.service_principal_id, t.write_mode_checked_at, t.password_lifetime_status, t.password_max_lifetime, t.password_lifetime_days, t.delta_link, t.last_sync_started_at, t.last_sync_finished_at, t.last_sync_succeeded_at, t.last_full_sync_at, t.owners_refreshed_at, t.last_sync_error, t.last_sync_error_at, t.client_secret_unreadable_at, t.client_secret_unreadable_reason, t.sign_in_approval, t.sign_in_approval_client_id, t.sign_in_approval_checked_at, t.last_sync_problem, t.first_sync_failure_at, t.sync_failing_since, t.key_vault_checked_at, t.key_vault_problem, t.key_vault_first_failure_at, t.key_vault_failing_since, t.notified_failing_since, t.recovered_notified_at, t.notified_problem, t.failing_notified_at, t.write_insufficient_since
     FROM entra_tenants t
+    -- It's listed once: not while its syncs are failing, its Write mode is
+    -- Insufficient, or its client secret is unreadable or has expired, which say
+    -- it doesn't work already. Nor once no vault is reached with it, which its
+    -- next check forgets.
     WHERE t.organization_id = $1 AND t.key_vault_failing_since IS NOT NULL
-      AND t.sync_failing_since IS NULL AND t.client_secret_unreadable_at IS NULL
+      AND t.sync_failing_since IS NULL AND t.client_secret_unreadable_at IS NULL AND t.write_mode IS DISTINCT FROM 'insufficient'
       AND NOT EXISTS (SELECT 1 FROM expired x WHERE x.connection = 'entra' AND x.entra_tenant_id = t.tenant_id)
+      AND (EXISTS (SELECT 1 FROM registered_vaults v WHERE v.organization_id = t.organization_id AND v.entra_tenant_id = t.tenant_id)
+        OR EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.organization_id = t.organization_id AND b.vault_entra_tenant_id = t.tenant_id)
+        OR EXISTS (SELECT 1 FROM app_registrations a
+            JOIN rotation_bindings b ON b.app_registration_id = a.id AND b.organization_id = a.organization_id
+            WHERE a.organization_id = t.organization_id AND a.entra_tenant_id = t.tenant_id
+              AND b.registered_vault_id IS NULL AND b.vault_entra_tenant_id IS NULL AND b.vault_key_vault_connection_id IS NULL))
 ), problems AS (
     SELECT 'mail'::text AS connection, NULL::uuid AS tenant_id, NULL::uuid AS key_vault_connection_id, ''::text AS name,
         'client_secret_unreadable'::text AS problem, m.client_secret_unreadable_at::timestamptz AS at, ''::text AS subject,
@@ -489,7 +499,7 @@ WITH expired AS (
     FROM entra_tenants t
     WHERE t.organization_id = $1 AND t.sync_failing_since IS NOT NULL
     UNION ALL
-    SELECT 'entra', t.tenant_id, NULL, t.display_name, 'write_insufficient', coalesce(t.write_mode_checked_at, t.created_at), '', NULL, NULL, 0
+    SELECT 'entra', t.tenant_id, NULL, t.display_name, 'write_insufficient', coalesce(t.write_insufficient_since, t.write_mode_checked_at, t.created_at), '', NULL, NULL, 0
     FROM entra_tenants t
     WHERE t.organization_id = $1 AND t.write_mode = 'insufficient'
     UNION ALL

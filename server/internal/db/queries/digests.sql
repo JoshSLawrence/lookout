@@ -415,9 +415,19 @@ WITH expired AS (
     -- failing, which would say it doesn't work already.
     SELECT t.*
     FROM entra_tenants t
+    -- It's listed once: not while its syncs are failing, its Write mode is
+    -- Insufficient, or its client secret is unreadable or has expired, which say
+    -- it doesn't work already. Nor once no vault is reached with it, which its
+    -- next check forgets.
     WHERE t.organization_id = @organization_id AND t.key_vault_failing_since IS NOT NULL
-      AND t.sync_failing_since IS NULL AND t.client_secret_unreadable_at IS NULL
+      AND t.sync_failing_since IS NULL AND t.client_secret_unreadable_at IS NULL AND t.write_mode IS DISTINCT FROM 'insufficient'
       AND NOT EXISTS (SELECT 1 FROM expired x WHERE x.connection = 'entra' AND x.entra_tenant_id = t.tenant_id)
+      AND (EXISTS (SELECT 1 FROM registered_vaults v WHERE v.organization_id = t.organization_id AND v.entra_tenant_id = t.tenant_id)
+        OR EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.organization_id = t.organization_id AND b.vault_entra_tenant_id = t.tenant_id)
+        OR EXISTS (SELECT 1 FROM app_registrations a
+            JOIN rotation_bindings b ON b.app_registration_id = a.id AND b.organization_id = a.organization_id
+            WHERE a.organization_id = t.organization_id AND a.entra_tenant_id = t.tenant_id
+              AND b.registered_vault_id IS NULL AND b.vault_entra_tenant_id IS NULL AND b.vault_key_vault_connection_id IS NULL))
 ), problems AS (
     SELECT 'mail'::text AS connection, NULL::uuid AS tenant_id, NULL::uuid AS key_vault_connection_id, ''::text AS name,
         'client_secret_unreadable'::text AS problem, m.client_secret_unreadable_at::timestamptz AS at, ''::text AS subject,
@@ -433,7 +443,7 @@ WITH expired AS (
     FROM entra_tenants t
     WHERE t.organization_id = @organization_id AND t.sync_failing_since IS NOT NULL
     UNION ALL
-    SELECT 'entra', t.tenant_id, NULL, t.display_name, 'write_insufficient', coalesce(t.write_mode_checked_at, t.created_at), '', NULL, NULL, 0
+    SELECT 'entra', t.tenant_id, NULL, t.display_name, 'write_insufficient', coalesce(t.write_insufficient_since, t.write_mode_checked_at, t.created_at), '', NULL, NULL, 0
     FROM entra_tenants t
     WHERE t.organization_id = @organization_id AND t.write_mode = 'insufficient'
     UNION ALL

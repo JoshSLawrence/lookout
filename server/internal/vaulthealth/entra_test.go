@@ -131,6 +131,14 @@ func TestEntraAt(t *testing.T) {
 		{"propagating", Entra{Sync: State{TestedAt: ago(0), Problem: p("secret_propagating")}}, PartSync, "secret_propagating", false},
 		{"its token not checked with its client secret", Entra{Sync: works, Unchecked: true}, PartKeyVault, problemUnchecked, false},
 		{"syncs failing, its token not checked", Entra{Sync: failing("invalid_secret", time.Hour), Unchecked: true}, PartSync, "invalid_secret", true},
+		{"Write mode Insufficient, its syncs passing", Entra{Sync: works, Permissions: failing(ProblemWriteInsufficient, time.Hour), KeyVault: works},
+			PartPermissions, ProblemWriteInsufficient, true},
+		{"Insufficient, then its syncs failing", Entra{Sync: failing("unreachable", time.Minute), Permissions: failing(ProblemWriteInsufficient, time.Hour)},
+			PartPermissions, ProblemWriteInsufficient, true},
+		{"its syncs failing, then Insufficient", Entra{Sync: failing("unreachable", time.Hour), Permissions: failing(ProblemWriteInsufficient, time.Minute)},
+			PartSync, "unreachable", true},
+		{"Insufficient and its token since the same time", Entra{Permissions: failing(ProblemWriteInsufficient, time.Hour), KeyVault: failing("consent_missing", time.Hour)},
+			PartPermissions, ProblemWriteInsufficient, true},
 	} {
 		s, part := tc.e.At(now)
 		problem := ""
@@ -165,17 +173,17 @@ func TestEntraAt(t *testing.T) {
 func TestEntraWords(t *testing.T) {
 	t.Parallel()
 	uses := []EntraUse{{}, {Vaults: 1, Bindings: 1, VaultBindings: 1}, {Vaults: 2, Bindings: 12, VaultBindings: 3, Unregistered: 1}, {Bindings: 4}}
-	for _, part := range []EntraPart{PartSync, PartKeyVault} {
+	for _, part := range []EntraPart{PartSync, PartKeyVault, PartPermissions} {
 		problems := append(everySyncProblem, "something new")
 		for _, p := range problems {
 			c := CauseOfEntra(part, p)
-			for what, s := range map[string]string{"Is": c.Is, "Was": c.Was, "advice": c.Advice("")} {
+			for what, s := range map[string]string{"Is": c.Is, "Was": c.Was, "advice": EntraAdvice(part, c, 0), "advice with vaults": EntraAdvice(part, c, 2)} {
 				if s == "" || !strings.HasSuffix(s, ".") || strings.Contains(s, "%") {
 					t.Errorf("part %d, %s: %s %q", part, p, what, s)
 				}
 				for _, banned := range []string{"every minute", "every hour", "seconds", "Nothing to do", " it ", "It "} {
 					// Advice follows the sentences that name the connection.
-					if what == "advice" && (banned == " it " || banned == "It ") {
+					if strings.HasPrefix(what, "advice") && (banned == " it " || banned == "It ") {
 						continue
 					}
 					if strings.Contains(s, banned) {
@@ -190,6 +198,9 @@ func TestEntraWords(t *testing.T) {
 						t.Errorf("part %d, %s, %+v: %+v", part, p, use, e)
 					}
 					writes := use.Bindings > 0
+					if part == PartPermissions && strings.Contains(e.Stops, "can’t sync the Entra tenant or rotate") {
+						t.Errorf("Insufficient says nothing syncs: %s", e.Stops)
+					}
 					if part == PartKeyVault {
 						writes = use.VaultBindings > 0
 					}
@@ -201,6 +212,9 @@ func TestEntraWords(t *testing.T) {
 					}
 					// Only a connection that gets no token at all stops everything.
 					certain := c.Stops && part == PartSync
+					if part == PartPermissions {
+						continue
+					}
 					if certain != strings.Contains(e.Stops, "can’t sync the Entra tenant or rotate") {
 						t.Errorf("part %d, %s: %s", part, p, e.Stops)
 					}
@@ -226,6 +240,25 @@ func TestEntraWords(t *testing.T) {
 	for _, p := range []string{string(azure.ProblemInvalidSecret), string(azure.ProblemTenantNotFound)} {
 		if a := CauseOfEntra(PartKeyVault, p).Advice(""); strings.Contains(a, "Key Vault connection") || !strings.Contains(a, "Entra") {
 			t.Errorf("%s: advice for a Key Vault connection: %s", p, a)
+		}
+	}
+}
+
+// TestEntraAdvice says to look at a vault's page only when there's one: a
+// connection may reach unregistered vaults alone.
+func TestEntraAdvice(t *testing.T) {
+	t.Parallel()
+	c := CauseOfEntra(PartKeyVault, string(azure.ProblemConsentMissing))
+	if a := EntraAdvice(PartKeyVault, c, 0); strings.Contains(a, "Test vault") || !strings.Contains(a, "Lookout checks it again on its own") {
+		t.Errorf("with no Registered vault: %s", a)
+	}
+	if a := EntraAdvice(PartKeyVault, c, 1); !strings.Contains(a, "Test vault") {
+		t.Errorf("with a Registered vault: %s", a)
+	}
+	for _, part := range []EntraPart{PartSync, PartPermissions} {
+		c := CauseOfEntra(part, string(azure.ProblemInvalidSecret))
+		if a := EntraAdvice(part, c, 3); a != c.Advice("") {
+			t.Errorf("part %d: %s", part, a)
 		}
 	}
 }

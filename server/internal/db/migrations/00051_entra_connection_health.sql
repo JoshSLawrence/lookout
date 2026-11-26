@@ -13,9 +13,15 @@
 -- key_vault_failing_since are what that found, as those of
 -- key_vault_connections are. notified_failing_since and recovered_notified_at
 -- are as on key_vault_connections; notified_problem is what the connection was
--- last found failing for while that email is the last, as sync:<problem> or
--- key_vault:<problem>, for the one that it works again, which may follow a check
--- after the one that cleared it.
+-- last found failing for while that email is the last, as sync:<problem>,
+-- permissions:<problem> or key_vault:<problem>, for the one that it works again,
+-- which may follow a check after the one that cleared it; failing_notified_at
+-- is when that email was recorded, which a check of its Key Vault token must
+-- follow for it to work again.
+--
+-- write_insufficient_since is since when the checks of its permissions, which
+-- some syncs make, have found its Write mode Insufficient, the third part of its
+-- health, which only those checks decide: the syncs between them pass.
 --
 -- What's failing already is emailed about once it fails again (no backfill):
 -- at the next sync, or, for what may pass, 10 minutes after it.
@@ -29,10 +35,14 @@ ALTER TABLE entra_tenants
     ADD COLUMN key_vault_failing_since timestamptz,
     ADD COLUMN notified_failing_since timestamptz,
     ADD COLUMN recovered_notified_at timestamptz,
-    ADD COLUMN notified_problem text;
+    ADD COLUMN notified_problem text,
+    ADD COLUMN failing_notified_at timestamptz,
+    ADD COLUMN write_insufficient_since timestamptz;
 
 -- +goose Down
 ALTER TABLE entra_tenants
+    DROP COLUMN write_insufficient_since,
+    DROP COLUMN failing_notified_at,
     DROP COLUMN notified_problem,
     DROP COLUMN recovered_notified_at,
     DROP COLUMN notified_failing_since,

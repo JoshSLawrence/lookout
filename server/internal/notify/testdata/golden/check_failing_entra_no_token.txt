@@ -17,7 +17,8 @@ and emails you once the connection works again.
 What to do:
 Check that Azure Key Vault’s own enterprise application is enabled in
 the Entra tenant, and that the connection’s app registration may use it.
-Then press Test vault on the page of one of its vaults in Lookout.
+Then press Test vault on the page of one of its Registered vaults in
+Lookout, which says whether Entra gives one.
 
 Open the Key Vaults page:
 https://lookout.contoso.example/o/contoso/key-vaults

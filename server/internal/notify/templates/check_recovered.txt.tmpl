@@ -1,7 +1,7 @@
 {{define "title"}}{{sentence .Object}} works again{{end}}
 
 {{- define "body" -}}
-Lookout’s check passed at {{date .RecoveredAt}}. {{sentence .Noun}} had been failing for {{elapsed .FailingSince .RecoveredAt}}, since {{date .FailingSince}}.{{if .Summary}} {{.Summary}}{{end}}{{if .How}} {{.How}}{{end}}
+{{passed .NoVaults .RecoveredAt}} {{sentence .Noun}} had been failing for {{elapsed .FailingSince .RecoveredAt}}, since {{date .FailingSince}}.{{if .Summary}} {{.Summary}}{{end}}{{if .How}} {{.How}}{{end}}
 {{- if .Resume}}
 
 {{.Resume}}

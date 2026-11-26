@@ -53,6 +53,7 @@ SET client_id = @client_id,
     client_secret_unreadable_reason = NULL,
     updated_at = now(),
     write_mode = NULL,
+    write_insufficient_since = NULL,
     granted_permissions = '{}',
     service_principal_id = NULL,
     write_mode_checked_at = NULL,
@@ -95,9 +96,13 @@ SELECT EXISTS (
 -- Stores the write mode detected at checked_at through the connection whose
 -- client secret was set at connection_set_at. If the connection has changed
 -- since, the result is stale and nothing changes. checked_at comes from the
--- caller's clock, which also decides when to check again.
+-- caller's clock, which also decides when to check again. insufficient says
+-- that it's Insufficient, which is part of the connection's health (package
+-- vaulthealth), since the first check in a row that found it, by the database's
+-- clock.
 UPDATE entra_tenants
 SET write_mode = @write_mode,
+    write_insufficient_since = CASE WHEN @insufficient::boolean THEN coalesce(write_insufficient_since, now()) END,
     granted_permissions = @granted_permissions,
     service_principal_id = @service_principal_id,
     write_mode_checked_at = sqlc.arg(checked_at)::timestamptz
@@ -178,7 +183,7 @@ WHERE t.tenant_id = @tenant_id AND old.tenant_id = t.tenant_id AND t.client_secr
 RETURNING t.organization_id, old.last_sync_problem AS was_problem, old.first_sync_failure_at AS was_first_failure_at,
     old.sync_failing_since AS was_failing_since,
     t.key_vault_checked_at, t.key_vault_problem, t.key_vault_first_failure_at, t.key_vault_failing_since,
-    t.notified_failing_since;
+    t.write_insufficient_since, t.notified_failing_since;
 
 -- name: RecordSyncFailed :one
 -- Records a failed sync at failed_at, the database's clock (GetClock). If the
@@ -187,20 +192,22 @@ RETURNING t.organization_id, old.last_sync_problem AS was_problem, old.first_syn
 -- it read as the sync started (GetEntraTenantForSync): it's stored only if the
 -- connection is the one the sync used, and no other sync finished meanwhile.
 -- It returns what decides whether Organization admins are due an email about
--- the connection's health.
+-- the connection's health. With keep_health, as for a sync stopped by a check of
+-- its permissions, which that part of its health is, its syncs' is left as it
+-- was.
 UPDATE entra_tenants
 SET last_sync_finished_at = now(),
     last_sync_error = @error,
     last_sync_error_at = sqlc.arg(failed_at)::timestamptz,
     delta_link = CASE WHEN @forget_delta_link::boolean THEN NULL ELSE delta_link END,
-    last_sync_problem = CASE WHEN client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
+    last_sync_problem = CASE WHEN NOT @keep_health::boolean AND client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
         THEN sqlc.narg(problem)::text ELSE last_sync_problem END,
-    first_sync_failure_at = CASE WHEN client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
+    first_sync_failure_at = CASE WHEN NOT @keep_health::boolean AND client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
         THEN sqlc.narg(first_failure_at)::timestamptz ELSE first_sync_failure_at END,
-    sync_failing_since = CASE WHEN client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
+    sync_failing_since = CASE WHEN NOT @keep_health::boolean AND client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
         THEN sqlc.narg(failing_since)::timestamptz ELSE sync_failing_since END
 WHERE tenant_id = @tenant_id
-RETURNING organization_id, sync_failing_since, key_vault_failing_since, notified_failing_since, recovered_notified_at;
+RETURNING organization_id, sync_failing_since, write_insufficient_since, key_vault_failing_since, notified_failing_since, recovered_notified_at;
 
 -- name: GetEntraConnectionHealth :one
 -- What an email about an Entra connection's health says, and what decides
@@ -218,11 +225,13 @@ FROM organizations o
 WHERE o.id = @organization_id;
 
 -- name: SetEntraConnectionEmailed :exec
--- As SetRegisteredVaultEmailed, with what it was found failing for.
+-- As SetRegisteredVaultEmailed, with what it was found failing for, and when the
+-- email that it's failing was recorded.
 UPDATE entra_tenants SET
     notified_failing_since = sqlc.narg(notified_failing_since)::timestamptz,
     recovered_notified_at = sqlc.narg(recovered_notified_at)::timestamptz,
-    notified_problem = sqlc.narg(notified_problem)::text
+    notified_problem = sqlc.narg(notified_problem)::text,
+    failing_notified_at = sqlc.narg(failing_notified_at)::timestamptz
 WHERE organization_id = @organization_id AND tenant_id = @tenant_id;
 
 -- name: SetEntraConnectionNotifiedProblem :exec
@@ -230,6 +239,13 @@ WHERE organization_id = @organization_id AND tenant_id = @tenant_id;
 -- failing for.
 UPDATE entra_tenants SET notified_problem = @notified_problem::text
 WHERE organization_id = @organization_id AND tenant_id = @tenant_id AND notified_failing_since IS NOT NULL;
+
+-- name: ClearEntraKeyVaultHealth :exec
+-- Forgets what the checks of an Entra connection's Key Vault token found, once
+-- no vault is reached with it: its token is no part of its health then.
+UPDATE entra_tenants SET
+    key_vault_checked_at = NULL, key_vault_problem = NULL, key_vault_first_failure_at = NULL, key_vault_failing_since = NULL
+WHERE organization_id = @organization_id AND tenant_id = @tenant_id;
 
 -- name: RecordEntraKeyVaultCheck :exec
 -- Stores what a check of the Entra connection's Key Vault token found, at
@@ -261,7 +277,7 @@ WHERE (sqlc.narg(tenant_id)::uuid IS NULL OR t.tenant_id = sqlc.narg(tenant_id):
   AND (t.key_vault_checked_at IS NULL
     OR t.key_vault_checked_at < t.client_secret_set_at
     OR t.key_vault_checked_at < t.client_secret_unreadable_at
-    OR t.key_vault_checked_at < t.notified_failing_since
+    OR t.key_vault_checked_at < t.failing_notified_at
     OR t.key_vault_checked_at <= sqlc.arg(now)::timestamptz - make_interval(secs => CASE
         WHEN t.key_vault_problem IS NULL THEN sqlc.arg(check_every_secs)::double precision
         WHEN t.key_vault_failing_since IS NULL THEN sqlc.arg(retry_secs)::double precision
