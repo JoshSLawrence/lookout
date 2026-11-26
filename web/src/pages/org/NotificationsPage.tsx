@@ -58,7 +58,7 @@ export function NotificationsPage() {
     <main className={`${pageWidth} py-8`}>
       <PageHeader
         title="Notifications"
-        description={`The email Lookout sends you about ${name ?? "this Organization"}${email ? `, at ${email}` : ""}: your Organization digest, what your Teams send you, and your Subscriptions. You get each event once, however many Subscriptions, Teams and recipient lists include you.`}
+        description={`The email Lookout sends you about ${name ?? "this Organization"}${email ? `, at ${email}` : ""}.`}
       />
       <div className="flex flex-col gap-4">
         <OrganizationDigestCard orgSlug={orgSlug} orgName={name} />

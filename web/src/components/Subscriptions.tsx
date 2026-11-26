@@ -153,7 +153,9 @@ export function SubscriptionsSection({
     <Section
       title="Your Subscriptions"
       description="Subscriptions email you about notification events as they happen, by Entra tenant, Team, app registration, client secret and whether something is managed."
-      actions={!list.isPending && !empty && editing !== "new" ? create : undefined}
+      // While a form is open, its submit is the one primary: New
+      // Subscription waits until it closes, rather than drop its changes.
+      actions={!list.isPending && !empty && editing === null ? create : undefined}
     >
       <div ref={section} className="flex flex-col gap-4">
         {saved && (

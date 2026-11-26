@@ -404,6 +404,27 @@ describe("My Subscriptions", () => {
     expect(screen.getByRole("button", { name: "New Subscription" })).toHaveFocus();
   });
 
+  it("has one primary while a Subscription is edited: its Save, with New Subscription gone until it closes", async () => {
+    useOrg();
+    server.use(handlers.mySubscriptions({ subscriptions: [subscription()] }));
+    renderApp("/o/contoso/notifications");
+    const primaries = () =>
+      within(screen.getByRole("main"))
+        .getAllByRole("button")
+        .filter((b) => b.dataset.variant === "primary");
+    const first = await screen.findByRole("listitem", { name: "Subscription 1" });
+    expect(primaries()).toEqual([screen.getByRole("button", { name: "New Subscription" })]);
+
+    await userEvent.click(within(first).getByRole("button", { name: "Edit Subscription 1" }));
+    const form = screen.getByRole("form", { name: "Edit Subscription 1" });
+    expect(screen.queryByRole("button", { name: "New Subscription" })).toBeNull();
+    expect(primaries()).toEqual([within(form).getByRole("button", { name: "Save" })]);
+
+    await userEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    expect(form).not.toBeInTheDocument();
+    expect(primaries()).toEqual([screen.getByRole("button", { name: "New Subscription" })]);
+  });
+
   it("opens a Subscribe shortcut's old link, to the Subscriptions page, pre-filled on Notifications", async () => {
     useOrg();
     server.use(handlers.mySubscriptions({ subscriptions: [] }), handlers.teamsById([payments]));

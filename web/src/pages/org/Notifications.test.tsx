@@ -133,9 +133,10 @@ describe("the Notifications page", () => {
   it("shows your Organization digest, your Teams’ digests and your Subscriptions", async () => {
     usePage();
     renderApp("/o/contoso/notifications");
+    // Its intro is one line about the page's object.
     expect(
       await screen.findByText(
-        /^The email Lookout sends you about Contoso, at avery@contoso.example: your Organization digest/,
+        "The email Lookout sends you about Contoso, at avery@contoso.example.",
       ),
     ).toBeInTheDocument();
 

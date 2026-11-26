@@ -536,10 +536,10 @@ function TeamDigestForm({
           onChange={setDraft}
           disabled={!saved.canManage || save.isPending}
         />
+        {/* Secondary: the Team page's one primary is Add a member. */}
         {saved.canManage && (
           <Button
             type="submit"
-            variant="primary"
             disabled={sameSchedule(draft, saved)}
             loading={save.isPending}
             loadingLabel="Saving…"

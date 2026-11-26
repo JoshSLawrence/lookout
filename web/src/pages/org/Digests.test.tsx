@@ -112,6 +112,22 @@ describe("Team digest", () => {
     });
   });
 
+  it("leaves the Team page's one primary to Add a member, on its Notifications tab", async () => {
+    useTeam(weeklyDefault);
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const form = await openDigestTab();
+    // The rest of the tab, loaded: who gets the Team's email.
+    await screen.findAllByLabelText("Team members’ choices");
+    expect(within(form).getByRole("button", { name: "Save" })).toHaveAttribute(
+      "data-variant",
+      "secondary",
+    );
+    const primaries = within(screen.getByRole("main"))
+      .getAllByRole("button")
+      .filter((b) => b.dataset.variant === "primary");
+    expect(primaries).toEqual([screen.getByRole("button", { name: "Add a member" })]);
+  });
+
   it("is read-only for those who can't manage the Team", async () => {
     useTeam(
       { ...weeklyDefault, canManage: false },
