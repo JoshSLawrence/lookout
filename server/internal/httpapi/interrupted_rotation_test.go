@@ -1,0 +1,1188 @@
+package httpapi_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+)
+
+// crashAt is when a worker dies in a rotation.
+type crashAt string
+
+const (
+	// The client secret is in Entra, and Lookout hasn't recorded it.
+	crashCreated crashAt = "once Graph created its client secret"
+	crashWaiting crashAt = "during the propagation wait"
+	// The last moment before the value is in Key Vault, and the first after.
+	crashWriting crashAt = "as it wrote to Key Vault"
+	crashWritten crashAt = "once it had written to Key Vault"
+)
+
+// crashedFor is how long ago the worker died, once the next rotation runs.
+const crashedFor = 2 * time.Hour
+
+// newWrittenOrg is a waitingOrg whose binding has rotated, and written to its
+// Key Vault secret.
+func newWrittenOrg(t *testing.T) *waitingOrg {
+	t.Helper()
+	o := newWaitingOrg(t)
+	o.rotate(bindings.OutcomeRotated)
+	o.waits = nil
+	return o
+}
+
+// crash runs a rotation whose worker dies, and returns the client secret it
+// created. Its lease is still held, as time hasn't passed (later).
+func (o *waitingOrg) crash(at crashAt) uuid.UUID {
+	h := o.h
+	h.t.Helper()
+	type died struct{}
+	die := func() { panic(died{}) }
+	switch at {
+	case crashCreated:
+		h.hooks.afterAddPassword = func(string) { die() }
+	case crashWaiting:
+		o.during = func(func() bool) bool { die(); return false }
+	case crashWriting:
+		h.hooks.beforeSetSecret = die
+	case crashWritten:
+		h.hooks.afterSetSecret = func() error { die(); return nil }
+	}
+	before := o.bindingsOrg.inEntra(o.hr.ObjectId)
+	func() {
+		defer func() {
+			if r := recover(); r != any(died{}) {
+				h.t.Fatalf("the rotation didn't die %s: %v", at, r)
+			}
+		}()
+		out, err := h.rotator.Rotate(h.t.Context(), o.b.Id)
+		h.t.Logf("rotation: %s, %v", out, err)
+	}()
+	h.hooks.afterAddPassword, h.hooks.beforeSetSecret, h.hooks.afterSetSecret, o.during = nil, nil, nil, nil
+	var created []uuid.UUID
+	for _, k := range o.bindingsOrg.inEntra(o.hr.ObjectId) {
+		if !slices.Contains(before, k) {
+			created = append(created, k)
+		}
+	}
+	if len(created) != 1 {
+		h.t.Fatalf("the rotation that died created %d client secrets", len(created))
+	}
+	return created[0]
+}
+
+// crashAfterWriteNow is crash, once it has written, after Avery asked for that
+// during its wait.
+func (o *waitingOrg) crashAfterWriteNow() uuid.UUID {
+	o.h.t.Helper()
+	o.during = func(poll func() bool) bool {
+		wantStatus(o.h.t, o.writeNow(o.avery), http.StatusAccepted)
+		return poll()
+	}
+	key := o.crash(crashWritten)
+	if o.asked() == 0 {
+		o.h.t.Fatal("nobody asked")
+	}
+	return key
+}
+
+// later makes everything a rotation goes by d older, as time passing would.
+func (o *waitingOrg) later(d time.Duration) {
+	o.h.t.Helper()
+	o.h.exec(`UPDATE rotation_bindings SET rotation_started_at = rotation_started_at - make_interval(secs => $1),
+		rotation_created_at = rotation_created_at - make_interval(secs => $1), rotation_writes_at = rotation_writes_at - make_interval(secs => $1),
+		rotation_requested_at = rotation_requested_at - make_interval(secs => $1), rotation_write_now_at = rotation_write_now_at - make_interval(secs => $1),
+		vault_verified_at = vault_verified_at - make_interval(secs => $1), last_rotated_at = last_rotated_at - make_interval(secs => $1),
+		last_attempt_at = last_attempt_at - make_interval(secs => $1), broken_at = broken_at - make_interval(secs => $1)`, d.Seconds())
+	o.h.exec(`UPDATE rotation_pending_client_secrets SET created_at = created_at - make_interval(secs => $1)`, d.Seconds())
+	o.h.ageAttempts(d)
+}
+
+// crashed requests a rotation, which dies, and lets its lease expire.
+func (o *waitingOrg) crashed(at crashAt) uuid.UUID {
+	o.h.t.Helper()
+	o.requestRotation()
+	key := o.crash(at)
+	o.later(crashedFor)
+	return key
+}
+
+// next runs the next rotation's job, without asking for a rotation.
+func (o *waitingOrg) next(want bindings.Outcome) {
+	o.h.t.Helper()
+	if out, err := o.h.rotator.Rotate(o.h.t.Context(), o.b.Id); out != want || err != nil {
+		o.h.t.Fatalf("rotation: %s, %v; want %s", out, err, want)
+	}
+}
+
+// nextFails runs the next rotation's job, which fails, and returns why.
+func (o *waitingOrg) nextFails() error {
+	o.h.t.Helper()
+	out, err := o.h.rotator.Rotate(o.h.t.Context(), o.b.Id)
+	if out != bindings.OutcomeFailed || err == nil {
+		o.h.t.Fatalf("rotation: %s, %v; want it to fail", out, err)
+	}
+	return err
+}
+
+func (o *waitingOrg) pending() int {
+	o.h.t.Helper()
+	return o.h.count(`SELECT count(*) FROM rotation_pending_client_secrets`)
+}
+
+func (o *waitingOrg) added() int { return o.h.graph.PasswordsAdded(o.contoso) }
+
+// supersedes reports whether key is one of the binding's superseded client
+// secrets.
+func (o *waitingOrg) supersedes(key uuid.UUID) bool {
+	o.h.t.Helper()
+	return slices.Contains(keysOf(o.binding().SupersededClientSecrets), key)
+}
+
+func (o *waitingOrg) exists(key uuid.UUID) bool {
+	o.h.t.Helper()
+	return slices.Contains(o.bindingsOrg.inEntra(o.hr.ObjectId), key)
+}
+
+// recorded reports whether key was ever recorded as the binding's current
+// client secret.
+func (o *waitingOrg) recorded(key uuid.UUID) bool {
+	o.h.t.Helper()
+	return o.h.count(`SELECT count(*) FROM audit_entries WHERE action = $1 AND details->>'newKeyId' = $2`, string(audit.BindingRotated), key.String()) > 0
+}
+
+// seed adds a version of the binding's Key Vault secret that Lookout's tags
+// may be on, as something other than this deployment would.
+func (o *waitingOrg) seed(tags map[string]string) {
+	o.h.t.Helper()
+	tags = mapsWith(tags, azure.TagAppID, o.hr.AppId.String())
+	o.h.keyVault.SeedSecret(vaultURI(o.h.t, testVault), o.b.KeyVaultSecretName, tags)
+}
+
+func mapsWith(m map[string]string, k, v string) map[string]string {
+	out := map[string]string{k: v}
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+// secretValues counts the values Key Vault was ever given.
+func (o *waitingOrg) secretValues() int { return len(o.h.keyVault.AllValues()) }
+
+// TestInterruptedRotationWroteItsClientSecret covers a worker that dies once
+// it has written its client secret to Key Vault: the next rotation finds, by
+// the Key Vault secret's tags, that it's the one written, and records it as a
+// rotation that succeeds does, with no new client secret.
+func TestInterruptedRotationWroteItsClientSecret(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	old := o.binding().CurrentClientSecret.KeyId
+	// A rotation asked for, as by a person who wants it written at once.
+	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, o.b.Id)+"/rotate", api.ForceRotationRequest{WriteNow: new(true)}), http.StatusAccepted)
+	key := o.crash(crashWritten)
+	h.exec(`UPDATE rotation_bindings SET consecutive_failures = 2, last_error = 'before', failing_since = now()`)
+	// Nothing changes until its lease expires.
+	o.next(bindings.OutcomeSkipped)
+	o.later(crashedFor)
+	var createdAt time.Time
+	if err := h.pool.QueryRow(t.Context(), `SELECT created_at FROM rotation_pending_client_secrets`).Scan(&createdAt); err != nil {
+		t.Fatal(err)
+	}
+	added, versions, values, calls := o.added(), o.versions(), o.secretValues(), len(h.keyVault.Calls())
+	audits := h.count(`SELECT count(*) FROM audit_entries WHERE action = $1`, string(audit.BindingRotated))
+	mails := len(h.mailTo("Contoso HR Portal"))
+	events := h.count(`SELECT count(*) FROM notification_events WHERE kind = 'rotated'`)
+
+	o.next(bindings.OutcomeRotated)
+	if o.added() != added || h.graph.PasswordsRemoved(o.contoso) != 0 || o.versions() != versions || o.secretValues() != values {
+		t.Errorf("%d client secrets created, %d removed, %d versions written", o.added()-added, h.graph.PasswordsRemoved(o.contoso), o.versions()-versions)
+	}
+	if got := h.keyVault.Calls()[calls:]; len(got) != 1 || got[0].Write {
+		t.Errorf("Key Vault calls = %+v, want the tag check alone", got)
+	}
+	b := o.binding()
+	if b.CurrentClientSecret == nil || b.CurrentClientSecret.KeyId != key || !o.supersedes(old) || o.supersedes(key) || o.leftover() != 0 {
+		t.Errorf("current %+v, superseded %v, left over %d; want %s current and %s superseded", b.CurrentClientSecret, keysOf(b.SupersededClientSecrets), o.leftover(), key, old)
+	}
+	if b.State != api.Active || b.RotationQueued || b.ConsecutiveFailures != 0 || b.LastError != nil || b.LastRotatedAt == nil || !b.LastRotatedAt.Equal(createdAt) {
+		t.Errorf("binding = %+v, want it active, and rotated when its client secret was created, %s", b, createdAt)
+	}
+	for _, s := range h.graph.Applications(o.contoso) {
+		for _, c := range s.ClientSecrets {
+			if c.KeyID == key && (b.CurrentClientSecret.EndAt == nil || !b.CurrentClientSecret.EndAt.Equal(*c.End)) {
+				t.Errorf("it expires at %v, and in Entra at %s", b.CurrentClientSecret.EndAt, c.End)
+			}
+		}
+	}
+	if !o.mirrored(o.hr.Id, key) {
+		t.Error("the mirror doesn't have it")
+	}
+	if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE vault_verified_at = $1`, createdAt); n != 1 {
+		t.Error("the vault isn't verified as of the write")
+	}
+	if d := o.rotated(); d["newKeyId"] != key.String() || d["supersededKeyId"] != old.String() || d["forced"] != true || d["interrupted"] != true || d["waited"] != nil {
+		t.Errorf("Rotated says %v", d)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = $1`, string(audit.BindingRotated)) - audits; n != 1 {
+		t.Errorf("%d Rotated entries", n)
+	}
+	if n := h.count(`SELECT count(*) FROM notification_events WHERE kind = 'rotated'`) - events; n != 1 {
+		t.Errorf("%d Rotated events", n)
+	}
+	if len(h.mailTo("Contoso HR Portal")) <= mails {
+		t.Error("nobody was emailed")
+	}
+	// Nothing is due.
+	o.next(bindings.OutcomeSkipped)
+	// The next rotation is as any other: without reading the app registration.
+	h.hooks.beforeApplication = func() { t.Error("a rotation with nothing pending read the app registration") }
+	checks := h.keyVault.Checks()
+	o.rotate(bindings.OutcomeRotated)
+	h.hooks.beforeApplication = nil
+	if o.added() != added+1 || h.keyVault.Checks() != checks+2 || !o.supersedes(key) {
+		t.Errorf("the next rotation created %d client secrets, with %d tag checks", o.added()-added, h.keyVault.Checks()-checks)
+	}
+}
+
+// TestInterruptedFirstRotation covers a worker that dies once it has written a
+// binding's first client secret to Key Vault, where there's no earlier write
+// to go by.
+func TestInterruptedFirstRotation(t *testing.T) {
+	parallel(t)
+	o := newWaitingOrg(t)
+	key := o.crashed(crashWritten)
+	added := o.added()
+	o.next(bindings.OutcomeRotated)
+	if b := o.binding(); o.added() != added || b.CurrentClientSecret.KeyId != key || b.Warning != nil || o.leftover() != 0 {
+		t.Errorf("binding = %+v, left over %d", b, o.leftover())
+	}
+	// It has written to this Key Vault secret: an untagged version isn't its own.
+	o.h.keyVault.SeedSecret(vaultURI(t, testVault), o.b.KeyVaultSecretName, nil)
+	o.requestRotation()
+	if err := o.nextFails(); !errors.Is(err, bindings.ErrVaultSecretUntagged) {
+		t.Errorf("over an untagged version: %v", err)
+	}
+}
+
+// TestInterruptedRotationNotInKeyVault covers an interrupted rotation's client
+// secret that the Key Vault secret's latest version doesn't have, or that isn't
+// surely in use there: the next rotation creates another and supersedes it, and
+// it stays valid until it expires, as a late write of it can't be ruled out.
+func TestInterruptedRotationNotInKeyVault(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		what   string
+		at     crashAt
+		change func(o *waitingOrg)
+	}{
+		{"Lookout never recorded it", crashCreated, nil},
+		{"never written", crashWaiting, nil},
+		{"never written, at the last moment", crashWriting, nil},
+		{"a person wrote a version over it since", crashWritten, func(o *waitingOrg) { o.seed(nil) }},
+		{"another deployment wrote a version over it since", crashWritten, func(o *waitingOrg) {
+			o.seed(map[string]string{azure.TagKeyID: uuid.NewString()})
+		}},
+		{"the tag is missing", crashWaiting, func(o *waitingOrg) { o.seed(nil) }},
+		{"the tag is empty", crashWaiting, func(o *waitingOrg) { o.seed(map[string]string{azure.TagKeyID: " "}) }},
+		{"the tag isn't a key ID", crashWaiting, func(o *waitingOrg) { o.seed(map[string]string{azure.TagKeyID: "contoso"}) }},
+		{"the tag is the nil key ID", crashWaiting, func(o *waitingOrg) { o.seed(map[string]string{azure.TagKeyID: uuid.Nil.String()}) }},
+		{"the Key Vault secret was purged", crashWritten, func(o *waitingOrg) {
+			v := vaultURI(o.h.t, testVault)
+			o.h.keyVault.SoftDeleteSecret(v, o.b.KeyVaultSecretName)
+			o.h.keyVault.PurgeSecret(v, o.b.KeyVaultSecretName)
+		}},
+		{"its version is disabled", crashWritten, func(o *waitingOrg) {
+			o.h.keyVault.SetLatestDisabled(vaultURI(o.h.t, testVault), o.b.KeyVaultSecretName, true)
+		}},
+		{"it's so recent that it may be being removed", crashWritten, func(o *waitingOrg) {
+			o.h.exec(`UPDATE rotation_pending_client_secrets SET created_at = now() - make_interval(secs => $1)`,
+				(bindings.RotateTimeout(propagationWait) + time.Minute).Seconds())
+		}},
+		{"its binding moved, with its client secret written to the old one", crashWritten, func(o *waitingOrg) { o.move() }},
+		{"its binding moved, to one that a copy of it is in", crashWritten, func(o *waitingOrg) {
+			var key string
+			if err := o.h.pool.QueryRow(o.h.t.Context(), `SELECT key_id::text FROM rotation_pending_client_secrets`).Scan(&key); err != nil {
+				o.h.t.Fatal(err)
+			}
+			o.move()
+			o.h.keyVault.SeedSecret(vaultURI(o.h.t, testVault), movedName, map[string]string{azure.TagAppID: o.hr.AppId.String(), azure.TagKeyID: key})
+		}},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			old := o.binding().CurrentClientSecret.KeyId
+			key := o.crashed(tc.at)
+			if tc.change != nil {
+				tc.change(o)
+			}
+			added := o.added()
+			o.next(bindings.OutcomeRotated)
+			if o.added() != added+1 || !o.supersedes(key) || !o.supersedes(old) || o.leftover() != 0 {
+				t.Errorf("%d created, superseded %v, left over %d; want %s superseded", o.added()-added, keysOf(o.binding().SupersededClientSecrets), o.leftover(), key)
+			}
+			if o.recorded(key) {
+				t.Error("it was recorded as current first")
+			}
+			o.h.rereadLater(o.contoso, sweepLater)
+			if !o.exists(key) || o.h.count(`SELECT count(*) FROM orphaned_client_secrets`) != 0 {
+				t.Error("it was handled as orphaned")
+			}
+		})
+	}
+}
+
+// TestInterruptedRotationEnabledVersion covers a disabled version under the
+// enabled one that an interrupted rotation wrote, and one that's enabled again
+// before the next rotation: it's recorded.
+func TestInterruptedRotationEnabledVersion(t *testing.T) {
+	t.Parallel()
+	for what, change := range map[string]func(o *waitingOrg){
+		"over a disabled one": func(o *waitingOrg) {
+			o.h.keyVault.SetLatestDisabled(vaultURI(o.h.t, testVault), o.b.KeyVaultSecretName, true)
+		},
+		"enabled again": nil,
+	} {
+		t.Run(what, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			if change != nil {
+				change(o)
+			}
+			key := o.crashed(crashWritten)
+			if change == nil {
+				for _, disabled := range []bool{true, false} {
+					o.h.keyVault.SetLatestDisabled(vaultURI(t, testVault), o.b.KeyVaultSecretName, disabled)
+				}
+			}
+			added := o.added()
+			o.next(bindings.OutcomeRotated)
+			if o.added() != added || o.binding().CurrentClientSecret.KeyId != key {
+				t.Errorf("binding %+v, %d created", o.binding(), o.added()-added)
+			}
+		})
+	}
+}
+
+// move moves the binding to another Key Vault secret, as a Team owner does.
+func (o *waitingOrg) move() {
+	o.h.t.Helper()
+	wantStatus(o.h.t, o.h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, o.b.Id),
+		api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: movedName}), http.StatusOK)
+	o.h.exec(`UPDATE rotation_bindings SET rotation_started_at = now() - make_interval(secs => $1) WHERE rotation_started_at IS NOT NULL`, crashedFor.Seconds())
+}
+
+// TestInterruptedRotationVaultUnreadable covers a vault that doesn't answer,
+// or refuses, the next rotation's read of its tags: it fails, creates nothing,
+// and the interrupted one's client secret stays as it is, until the vault
+// says.
+func TestInterruptedRotationVaultUnreadable(t *testing.T) {
+	t.Parallel()
+	for _, problem := range []azure.KeyVaultProblem{azure.KeyVaultUnreachable, azure.KeyVaultForbidden, azure.KeyVaultFirewall, azure.KeyVaultTooManyVersions, azure.KeyVaultFailed} {
+		t.Run(string(problem), func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			h := o.h
+			key := o.crashed(crashWritten)
+			old, added := o.binding().CurrentClientSecret.KeyId, o.added()
+			h.keyVault.FailVault(vaultURI(t, testVault).Name, problem)
+			_ = o.nextFails()
+			if o.added() != added || o.pending() != 1 || o.binding().CurrentClientSecret.KeyId != old || !o.exists(key) {
+				t.Errorf("%d created, %d pending", o.added()-added, o.pending())
+			}
+			h.keyVault.FailVault(vaultURI(t, testVault).Name, "")
+			o.next(bindings.OutcomeRotated)
+			if o.added() != added || o.binding().CurrentClientSecret.KeyId != key {
+				t.Error("once the vault answered, it wasn't recorded")
+			}
+		})
+	}
+	// Tagged as another app registration's, or untagged, the rotation is
+	// refused as ever.
+	for what, tags := range map[string]map[string]string{"another app registration's": {azure.TagAppID: uuid.NewString()}, "untagged": nil} {
+		t.Run(what, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			key := o.crashed(crashWaiting)
+			added := o.added()
+			o.h.keyVault.SeedSecret(vaultURI(t, testVault), o.b.KeyVaultSecretName, tags)
+			_ = o.nextFails()
+			if o.added() != added || o.pending() != 1 || !o.exists(key) {
+				t.Errorf("%d created, %d pending", o.added()-added, o.pending())
+			}
+		})
+	}
+	// Soft-deleted, it has no version to read, and refuses the write.
+	t.Run("soft-deleted", func(t *testing.T) {
+		parallel(t)
+		o := newWrittenOrg(t)
+		key := o.crashed(crashWritten)
+		o.h.keyVault.SoftDeleteSecret(vaultURI(t, testVault), o.b.KeyVaultSecretName)
+		_ = o.nextFails()
+		if o.pending() != 1 || !o.exists(key) {
+			t.Error("a client secret in a deleted Key Vault secret, which can be recovered, was given up")
+		}
+	})
+}
+
+// TestInterruptedRotationEntraUnreadable covers Graph not answering when the
+// next rotation reads the client secret the vault has: it fails, rather than
+// create another, and the one after records it.
+func TestInterruptedRotationEntraUnreadable(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	key := o.crashed(crashWritten)
+	added := o.added()
+	h.graph.FailApplicationReads(o.contoso, o.hr.ObjectId, true)
+	err := o.nextFails()
+	var failure *bindings.RotationError
+	if !errors.As(err, &failure) || !strings.Contains(failure.Message, "interrupted after it wrote its client secret") ||
+		!strings.Contains(failure.Message, "record that client secret as current. "+azure.ProblemUnreachable.Advice()) {
+		t.Errorf("rotation = %v", err)
+	}
+	if o.added() != added || o.pending() != 1 {
+		t.Errorf("%d created, %d pending", o.added()-added, o.pending())
+	}
+	h.graph.FailApplicationReads(o.contoso, o.hr.ObjectId, false)
+	o.next(bindings.OutcomeRotated)
+	if o.added() != added || o.binding().CurrentClientSecret.KeyId != key || o.leftover() != 0 {
+		t.Error("the next one didn't record it")
+	}
+}
+
+// TestInterruptedRotationDeadClientSecret covers an interrupted rotation's
+// client secret that the vault has, and that no longer works: it's never
+// recorded as current, and another replaces it.
+func TestInterruptedRotationDeadClientSecret(t *testing.T) {
+	t.Parallel()
+	for what, change := range map[string]func(o *waitingOrg, key uuid.UUID){
+		"gone from Entra": func(o *waitingOrg, key uuid.UUID) {
+			o.h.graph.RemoveClientSecretUnreported(o.contoso, o.hr.ObjectId, key)
+		},
+		"expired": func(o *waitingOrg, _ uuid.UUID) {
+			o.h.rotator.Now = func() time.Time { return time.Now().AddDate(2, 0, 1) }
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			key := o.crashed(crashWritten)
+			change(o, key)
+			added := o.added()
+			o.next(bindings.OutcomeRotated)
+			if o.added() != added+1 || o.binding().CurrentClientSecret.KeyId == key || o.leftover() != 0 {
+				t.Errorf("%d created, current %s, left over %d", o.added()-added, o.binding().CurrentClientSecret.KeyId, o.leftover())
+			}
+			if o.recorded(key) {
+				t.Error("it was recorded as current first")
+			}
+		})
+	}
+}
+
+// TestInterruptedRotationForcedSince covers a rotation that someone asked for
+// after the interrupted one created its client secret, which is then not what
+// they asked for: it's recorded, and the rotation goes on to another, as they
+// asked for it.
+func TestInterruptedRotationForcedSince(t *testing.T) {
+	t.Parallel()
+	for _, writeNow := range []bool{false, true} {
+		t.Run(map[bool]string{false: "waiting", true: "writing at once"}[writeNow], func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			h := o.h
+			old := o.binding().CurrentClientSecret.KeyId
+			key := o.crashed(crashWritten)
+			wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, o.b.Id)+"/rotate", api.ForceRotationRequest{WriteNow: &writeNow}), http.StatusAccepted)
+			added, audits := o.added(), h.count(`SELECT count(*) FROM audit_entries WHERE action = $1`, string(audit.BindingRotated))
+			o.waits = nil
+			o.next(bindings.OutcomeRotated)
+			b := o.binding()
+			if o.added() != added+1 || b.CurrentClientSecret.KeyId == key || !o.supersedes(key) || !o.supersedes(old) || b.RotationQueued || o.leftover() != 0 {
+				t.Errorf("%d created, binding %+v", o.added()-added, b)
+			}
+			if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = $1`, string(audit.BindingRotated)) - audits; n != 2 {
+				t.Errorf("%d Rotated entries, want the interrupted one's and its own", n)
+			}
+			if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = $1 AND details->>'interrupted' = 'true' AND details->>'newKeyId' = $2`,
+				string(audit.BindingRotated), key.String()); n != 1 {
+				t.Errorf("%d Rotated entries of the interrupted one", n)
+			}
+			// A request to write now made before this rotation recorded the
+			// interrupted one's client secret ends with that: press it again.
+			if d := o.rotated(); d["forced"] != true || d["interrupted"] != nil || d["writeNowAt"] != nil || len(o.waits) != 1 {
+				t.Errorf("Rotated says %v after waits of %v", d, o.waits)
+			}
+		})
+	}
+	// One that the scheduler, and nobody, started isn't forced, whoever has
+	// asked since.
+	t.Run("scheduled", func(t *testing.T) {
+		parallel(t)
+		o := newWrittenOrg(t)
+		o.h.exec(`UPDATE binding_client_secrets SET end_at = now() + interval '1 day' WHERE role = 'current'`)
+		key := o.crash(crashWritten)
+		o.later(crashedFor)
+		o.requestRotation()
+		o.next(bindings.OutcomeRotated)
+		if n := o.h.count(`SELECT count(*) FROM audit_entries WHERE action = $1 AND details->>'newKeyId' = $2 AND details->>'forced' = 'false'`,
+			string(audit.BindingRotated), key.String()); n != 1 {
+			t.Errorf("%d entries saying it wasn't forced", n)
+		}
+	})
+	// One pressed as the one that died waited, which then wrote: it's done, and
+	// isn't for the one asked for since.
+	for what, since := range map[string]bool{"Write now, for the one that died": false, "Write now, for the one that died, and another asked for since": true} {
+		t.Run(what, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			o.requestRotation()
+			key := o.crashAfterWriteNow()
+			o.later(crashedFor)
+			if since {
+				o.forceRotation(o.hr.Id, o.b.Id)
+			}
+			o.waits = nil
+			added := o.added()
+			o.next(bindings.OutcomeRotated)
+			want := 0
+			if since {
+				want = 1
+			}
+			if len(o.waits) != want || o.added() != added+want || !o.recorded(key) || o.leftover() != 0 {
+				t.Errorf("waits %v, %d created, left over %d", o.waits, o.added()-added, o.leftover())
+			}
+		})
+	}
+	// A request to write at once, made for the one that died, ends with it.
+	t.Run("a request to write at once, for the one that died", func(t *testing.T) {
+		parallel(t)
+		o := newWrittenOrg(t)
+		wantStatus(t, o.h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, o.b.Id)+"/rotate", api.ForceRotationRequest{WriteNow: new(true)}), http.StatusAccepted)
+		o.crash(crashWritten)
+		o.later(crashedFor)
+		o.requestRotation()
+		o.waits = nil
+		o.next(bindings.OutcomeRotated)
+		if len(o.waits) != 1 || o.leftover() != 0 {
+			t.Errorf("waits %v, left over %d", o.waits, o.leftover())
+		}
+	})
+}
+
+// TestInterruptedRotationOfABrokenBinding covers a binding whose current
+// client secret is gone from Entra, while the vault has an interrupted
+// rotation's: recording that repairs it.
+func TestInterruptedRotationOfABrokenBinding(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	b := o.binding()
+	o.requestRotation()
+	key := o.crash(crashWritten)
+	o.later(crashedFor)
+	o.breakBinding(o.hr, b)
+	if got := o.binding(); got.State != api.Broken {
+		t.Fatalf("state = %s", got.State)
+	}
+	added := o.added()
+	o.next(bindings.OutcomeSkipped)
+	if o.pending() != 1 {
+		t.Error("a broken binding, whose repair nobody asked for, changed")
+	}
+	o.requestRotation()
+	o.next(bindings.OutcomeRotated)
+	got := o.binding()
+	if got.State != api.Active || o.added() != added+1 || !o.supersedes(key) || o.supersedes(b.CurrentClientSecret.KeyId) {
+		t.Errorf("binding %+v, %d created", got, o.added()-added)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = $1 AND details->>'newKeyId' = $2 AND details->>'repaired' = 'true'`,
+		string(audit.BindingRotated), key.String()); n != 1 {
+		t.Errorf("%d repairs", n)
+	}
+}
+
+// TestInterruptedRotationOfAPausedOrDeletedBinding covers a binding that's
+// paused, where nothing happens to an interrupted rotation's client secret
+// until it resumes, or deleted.
+func TestInterruptedRotationOfAPausedOrDeletedBinding(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	key := o.crashed(crashWritten)
+	o.h.exec(`UPDATE rotation_bindings SET paused_at = now()`)
+	o.next(bindings.OutcomeSkipped)
+	if o.pending() != 1 {
+		t.Error("a paused binding changed")
+	}
+	o.h.exec(`UPDATE rotation_bindings SET paused_at = NULL`)
+	o.next(bindings.OutcomeRotated)
+	if o.binding().CurrentClientSecret.KeyId != key {
+		t.Error("it wasn't recorded once the binding resumed")
+	}
+	key = o.crashed(crashWritten)
+	o.h.exec(`DELETE FROM rotation_bindings`)
+	o.next(bindings.OutcomeSkipped)
+	if o.pending() != 0 || !o.exists(key) {
+		t.Error("a deleted binding's client secret was changed")
+	}
+}
+
+// TestInterruptedRotationDiesAgain covers a worker that dies, or a database
+// that fails, as an interrupted rotation's client secret is recorded: nothing
+// is recorded twice, or half.
+func TestInterruptedRotationDiesAgain(t *testing.T) {
+	t.Parallel()
+	for _, table := range []string{"binding_client_secrets", "audit_entries", "notification_events"} {
+		t.Run(table, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			h := o.h
+			old := o.binding().CurrentClientSecret.KeyId
+			key := o.crashed(crashWritten)
+			added, events := o.added(), h.count(`SELECT count(*) FROM notification_events`)
+			restore := failInserts(t, h, table)
+			_ = o.nextFails()
+			if o.pending() != 1 || o.binding().CurrentClientSecret.KeyId != old {
+				t.Error("it's half recorded")
+			}
+			restore()
+			o.later(crashedFor)
+			o.next(bindings.OutcomeRotated)
+			if o.added() != added || o.binding().CurrentClientSecret.KeyId != key || o.leftover() != 0 {
+				t.Errorf("binding %+v", o.binding())
+			}
+			if n := h.count(`SELECT count(*) FROM notification_events`) - events; n != 1 {
+				t.Errorf("%d events", n)
+			}
+		})
+	}
+}
+
+// TestInterruptedRotationTwoWorkers covers a second worker while one records
+// an interrupted rotation's client secret: it does nothing.
+func TestInterruptedRotationTwoWorkers(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	key := o.crashed(crashWritten)
+	added := o.added()
+	ran := false
+	h.hooks.beforeApplication = func() {
+		h.hooks.beforeApplication, ran = nil, true
+		o.next(bindings.OutcomeSkipped)
+	}
+	o.next(bindings.OutcomeRotated)
+	if !ran || o.added() != added || o.binding().CurrentClientSecret.KeyId != key {
+		t.Errorf("ran %v, %d created", ran, o.added()-added)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = $1 AND details->>'newKeyId' = $2`, string(audit.BindingRotated), key.String()); n != 1 {
+		t.Errorf("recorded %d times", n)
+	}
+}
+
+// TestInterruptedRotationBeforeTheConnectionChanged covers a Registered vault
+// whose connection changed since the interrupted rotation wrote to it: the
+// write says nothing of the connection it has now.
+func TestInterruptedRotationBeforeTheConnectionChanged(t *testing.T) {
+	t.Parallel()
+	for what, changed := range map[string]bool{"changed": true, "not changed": false} {
+		t.Run(what, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			h := o.h
+			id := o.registerVault("HR production", testVault, o.contoso)
+			h.exec(`UPDATE rotation_bindings SET registered_vault_id = $1`, id)
+			key := o.crashed(crashWritten)
+			if changed {
+				h.exec(`UPDATE registered_vaults SET connection_changed_at = now() - interval '1 hour' WHERE id = $1`, id)
+			}
+			o.next(bindings.OutcomeRotated)
+			if b := o.binding(); b.CurrentClientSecret.KeyId != key || (b.Warning != nil) != changed {
+				t.Errorf("binding %+v, warning %v", b, b.Warning)
+			}
+		})
+	}
+}
+
+// failQuery fails the first query called name, as a database that's away for a
+// moment does, without ending the context it's made in.
+type failQuery struct {
+	queryHook
+	failed bool
+}
+
+func (q *failQuery) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if q.failed || !strings.HasPrefix(d.SQL, "-- name: "+q.name+" ") {
+		return ctx
+	}
+	q.failed = true
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	return gone
+}
+
+// TestStoppedAsItReadsEntra covers a worker that's stopped, as for a deploy,
+// while a rotation reads the client secret an interrupted one wrote: it counts
+// as no failure, and a request to write without waiting stays.
+func TestStoppedAsItReadsEntra(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	key := o.crashed(crashWritten)
+	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, o.b.Id)+"/rotate", api.ForceRotationRequest{WriteNow: new(true)}), http.StatusAccepted)
+	added := o.added()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	h.hooks.beforeApplication = cancel
+	h.graph.FailApplicationReads(o.contoso, o.hr.ObjectId, true)
+	if out, err := h.rotator.Rotate(ctx, o.b.Id); out != bindings.OutcomeInterrupted || !errors.Is(err, bindings.ErrInterrupted) {
+		t.Fatalf("rotation: %s, %v", out, err)
+	}
+	h.hooks.beforeApplication = nil
+	h.graph.FailApplicationReads(o.contoso, o.hr.ObjectId, false)
+	if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE consecutive_failures = 0 AND last_error IS NULL AND rotation_lease IS NULL
+		AND rotation_requested_at IS NOT NULL AND rotation_write_now_at IS NOT NULL`); n != 1 || o.pending() != 1 || o.added() != added {
+		t.Errorf("it isn't as it was, with %d pending", o.pending())
+	}
+	o.waits = nil
+	o.next(bindings.OutcomeRotated)
+	// The request was for the interrupted one, which has now been recorded.
+	if !o.recorded(key) || o.added() != added+1 || len(o.waits) != 1 {
+		t.Errorf("recorded %v, %d created, waits %v", o.recorded(key), o.added()-added, o.waits)
+	}
+}
+
+// TestInterruptedRotationJobTime covers the rest of a job that recorded an
+// interrupted rotation's client secret: it ends if the worker was stopped
+// meanwhile, and otherwise the rotation it goes on to has all its time.
+func TestInterruptedRotationJobTime(t *testing.T) {
+	t.Parallel()
+	t.Run("stopped", func(t *testing.T) {
+		parallel(t)
+		o := newWrittenOrg(t)
+		h := o.h
+		key := o.crashed(crashWritten)
+		o.requestRotation()
+		added := o.added()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		rotator, err := bindings.NewRotator(o.poolWith(&queryHook{name: "RecordRotationSucceeded", do: cancel}), bindings.RotatorOptions{
+			Keys: h.keys, Graph: o.graph, KeyVault: h.keyVault, Recorder: h.recorder, PropagationWait: propagationWait,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if out, err := rotator.Rotate(ctx, o.b.Id); out != bindings.OutcomeRotated || err != nil {
+			t.Errorf("rotation: %s, %v", out, err)
+		}
+		if b := o.binding(); b.CurrentClientSecret.KeyId != key || o.added() != added || !b.RotationQueued {
+			t.Errorf("binding %+v, %d created", b, o.added()-added)
+		}
+	})
+	t.Run("going on", func(t *testing.T) {
+		parallel(t)
+		o := newWrittenOrg(t)
+		h := o.h
+		o.crashed(crashWritten)
+		o.requestRotation()
+		var first, second time.Time
+		h.hooks.beforeCheck = func(ctx context.Context) {
+			end, _ := ctx.Deadline()
+			if first.IsZero() {
+				first = end
+			}
+			second = end
+		}
+		o.next(bindings.OutcomeRotated)
+		if !second.After(first) {
+			t.Errorf("the rotation it went on to has until %s, as the recording had", second)
+		}
+	})
+}
+
+// TestInterruptedRotationsTwice covers workers that died in two rotations in a
+// row, each leaving a client secret pending: the one the latest version has is
+// recorded, and the other superseded, whether it was written or not.
+func TestInterruptedRotationsTwice(t *testing.T) {
+	t.Parallel()
+	for _, at := range []crashAt{crashWaiting, crashWritten} {
+		t.Run(string(at), func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			first := o.crashed(at)
+			o.h.exec(`DELETE FROM rotation_pending_client_secrets`)
+			second := o.crashed(crashWritten)
+			o.h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, created_at)
+				SELECT binding_id, app_registration_id, $1, end_at, created_at - interval '2 hours' FROM rotation_pending_client_secrets`, first)
+			added := o.added()
+			o.next(bindings.OutcomeRotated)
+			if o.added() != added || o.binding().CurrentClientSecret.KeyId != second || !o.supersedes(first) || o.leftover() != 0 {
+				t.Errorf("binding %+v, %d created", o.binding(), o.added()-added)
+			}
+		})
+	}
+	t.Run("none wrote, then one did", func(t *testing.T) {
+		parallel(t)
+		o := newWrittenOrg(t)
+		first := o.crashed(crashWaiting)
+		second := o.crashed(crashWritten)
+		o.next(bindings.OutcomeRotated)
+		if o.binding().CurrentClientSecret.KeyId != second || !o.supersedes(first) || o.leftover() != 0 {
+			t.Errorf("binding %+v", o.binding())
+		}
+	})
+}
+
+// TestInterruptedRotationLeaseLost covers a rotation whose own lease is taken
+// over before it records an interrupted one's client secret: it records
+// nothing.
+func TestInterruptedRotationLeaseLost(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	old := o.binding().CurrentClientSecret.KeyId
+	key := o.crashed(crashWritten)
+	h.hooks.beforeApplication = func() {
+		h.hooks.beforeApplication = nil
+		h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now()`)
+	}
+	if out, err := h.rotator.Rotate(t.Context(), o.b.Id); err != nil {
+		t.Errorf("rotation: %s, %v", out, err)
+	}
+	if o.pending() != 1 || o.binding().CurrentClientSecret.KeyId != old || o.recorded(key) || !o.exists(key) {
+		t.Errorf("%d pending, binding %+v", o.pending(), o.binding())
+	}
+}
+
+// stalled runs a rotation, whose job is the first, that stalls once Key Vault
+// has its client secret until meanwhile has run. It then hears of it, or, with
+// answer, that the write failed. It returns the client secret, and what the
+// rotation returned.
+func (o *waitingOrg) stalled(answer error, meanwhile func(key uuid.UUID)) (uuid.UUID, error) {
+	h := o.h
+	h.t.Helper()
+	var key uuid.UUID
+	h.hooks.afterSetSecret = func() error {
+		h.hooks.afterSetSecret = nil
+		if err := h.pool.QueryRow(h.t.Context(), `SELECT key_id FROM rotation_pending_client_secrets`).Scan(&key); err != nil {
+			h.t.Fatal(err)
+		}
+		meanwhile(key)
+		return answer
+	}
+	o.requestRotation()
+	_, err := h.rotator.Rotate(h.t.Context(), o.b.Id)
+	if key == uuid.Nil {
+		h.t.Fatalf("the rotation wrote nothing: %v", err)
+	}
+	return key, err
+}
+
+// errAnswerLost is a write's failure that doesn't say whether it happened.
+var errAnswerLost = &azure.KeyVaultError{Problem: azure.KeyVaultUnreachable, Err: errors.New("the answer was lost")}
+
+// TestStalledRotationAfterAnotherRecordedIt covers a rotation that stalls once
+// Key Vault has its client secret, as a suspended process does, until another
+// has taken its lease over and recorded that as current. Once it goes on it
+// records nothing twice, and never removes from Entra a client secret that
+// another rotation recorded, or may be about to.
+func TestStalledRotationAfterAnotherRecordedIt(t *testing.T) {
+	t.Parallel()
+	takesOver := func(o *waitingOrg) {
+		o.later(crashedFor)
+		o.next(bindings.OutcomeRotated)
+	}
+	for _, tc := range []struct {
+		what      string
+		answer    error
+		meanwhile func(o *waitingOrg)
+		exists    bool
+		current   bool
+	}{
+		{"it hears of the write", nil, takesOver, true, true},
+		{"its answer is lost", errAnswerLost, takesOver, true, true},
+		{"its answer is lost, with the other still at work", errAnswerLost, func(o *waitingOrg) {
+			o.h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now()`)
+		}, true, false},
+		{"its answer is lost, with the other done and nothing current of it", errAnswerLost, func(o *waitingOrg) {
+			o.seed(map[string]string{azure.TagKeyID: uuid.NewString()})
+			takesOver(o)
+		}, true, false},
+		{"its answer is lost, and its lease is about to expire", errAnswerLost, func(o *waitingOrg) {
+			o.later(bindings.LeaseTimeout(propagationWait) - time.Minute)
+		}, true, false},
+		{"its answer is lost, and its lease isn't", errAnswerLost, func(o *waitingOrg) {
+			o.later(bindings.LeaseTimeout(propagationWait) - 3*time.Minute)
+		}, false, false},
+		{"its answer is lost, and its binding was deleted", errAnswerLost, func(o *waitingOrg) {
+			o.h.exec(`DELETE FROM rotation_bindings`)
+		}, false, false},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			h := o.h
+			key, err := o.stalled(tc.answer, func(uuid.UUID) { tc.meanwhile(o) })
+			if (err != nil) != (tc.answer != nil) {
+				t.Errorf("the stalled rotation: %v", err)
+			}
+			if tc.exists && tc.answer != nil && !strings.Contains(err.Error(), "left the client secret it had just created") {
+				t.Errorf("the stalled rotation says %v", err)
+			}
+			if o.exists(key) != tc.exists || o.recorded(key) != tc.current {
+				t.Errorf("in Entra: %v, recorded: %v", o.exists(key), o.recorded(key))
+			}
+			if !tc.current {
+				return
+			}
+			if b := o.binding(); b.CurrentClientSecret.KeyId != key || b.State != api.Active || o.leftover() != 0 {
+				t.Errorf("binding %+v, left over %d", b, o.leftover())
+			}
+			if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = $1 AND details->>'newKeyId' = $2`, string(audit.BindingRotated), key.String()); n != 1 {
+				t.Errorf("recorded %d times", n)
+			}
+			if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE consecutive_failures = 0`); n != 1 {
+				t.Error("the stalled rotation counts as a failure")
+			}
+		})
+	}
+	t.Run("its answer is lost, and the database is away", func(t *testing.T) {
+		parallel(t)
+		o := newWrittenOrg(t)
+		h := o.h
+		fail := &failQuery{queryHook: queryHook{name: "MayRemoveWritten"}}
+		rotator, err := bindings.NewRotator(o.poolWith(fail), bindings.RotatorOptions{
+			Keys: h.keys, Graph: o.graph, KeyVault: hookKeyVault{KeyVault: h.keyVault, h: h.hooks}, Recorder: h.recorder,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.rotator = rotator
+		key, err := o.stalled(errAnswerLost, func(uuid.UUID) {})
+		if err == nil || !fail.failed || !o.exists(key) || o.pending() != 1 {
+			t.Errorf("rotation = %v; in Entra: %v, %d pending", err, o.exists(key), o.pending())
+		}
+	})
+}
+
+// TestWrittenClientSecretThatCouldNotBeRemoved covers a write whose answer is
+// lost, where Entra then doesn't answer the removal either, which may still
+// happen: the rotation tried again at once creates another. Once the removal
+// surely hasn't happened, a later one records it.
+func TestWrittenClientSecretThatCouldNotBeRemoved(t *testing.T) {
+	t.Parallel()
+	for what, settled := range map[string]bool{"at once": false, "later": true} {
+		t.Run(what, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			o.h.graph.FailNextRemovePasswords(o.contoso, 10)
+			key, err := o.stalled(errAnswerLost, func(uuid.UUID) {})
+			var failure *bindings.RotationError
+			if !errors.As(err, &failure) || !strings.Contains(failure.Message, "a later rotation records it as current, if it's the one in Key Vault") {
+				t.Errorf("rotation = %v", err)
+			}
+			o.h.graph.FailNextRemovePasswords(o.contoso, 0)
+			if settled {
+				o.later(bindings.RotateTimeout(propagationWait) + 3*time.Minute)
+			}
+			o.next(bindings.OutcomeRotated)
+			if o.recorded(key) != settled || o.supersedes(key) == settled {
+				t.Errorf("recorded: %v, superseded: %v", o.recorded(key), o.supersedes(key))
+			}
+		})
+	}
+}
+
+// TestForcedWithWriteNowWhileOneWaits covers Force rotation with Write now
+// while another request to write now waits with its rotation: that one stands,
+// and isn't audited again.
+func TestForcedWithWriteNowWhileOneWaits(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	var at time.Time
+	o.during = func(poll func() bool) bool {
+		wantStatus(t, o.writeNow(o.avery), http.StatusAccepted)
+		if err := o.h.pool.QueryRow(t.Context(), `SELECT rotation_write_now_at FROM rotation_bindings`).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		asked := o.asked()
+		wantStatus(t, o.h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, o.b.Id)+"/rotate", api.ForceRotationRequest{WriteNow: new(true)}), http.StatusAccepted)
+		if o.asked() != asked || o.h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_write_now_at = $1`, at) != 1 {
+			t.Error("the waiting rotation's request was replaced")
+		}
+		return poll()
+	}
+	o.rotate(bindings.OutcomeRotated)
+	if d := o.rotated(); d["writeNowBy"] != o.avery.accountID.String() {
+		t.Errorf("Rotated says %v", d)
+	}
+}
+
+// TestFrozenBetweenTheCheckAndTheRemoval covers a rotation whose write failed
+// without saying whether it happened, which stalls once it has checked that it
+// may remove its client secret, with little of its lease left: the check
+// renewed the lease, so no other rotation takes it over meanwhile, and the
+// removal is of a client secret nothing records.
+func TestFrozenBetweenTheCheckAndTheRemoval(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	old := o.binding().CurrentClientSecret.KeyId
+	h.hooks.beforeRemovePassword = func(uuid.UUID) {
+		h.hooks.beforeRemovePassword = nil
+		o.later(5 * time.Minute)
+		o.next(bindings.OutcomeSkipped)
+	}
+	key, _ := o.stalled(errAnswerLost, func(uuid.UUID) { o.later(bindings.LeaseTimeout(propagationWait) - 3*time.Minute) })
+	if o.recorded(key) || o.exists(key) || o.binding().CurrentClientSecret.KeyId != old || o.leftover() != 0 {
+		t.Errorf("recorded %v, in Entra %v, left over %d", o.recorded(key), o.exists(key), o.leftover())
+	}
+}
+
+// TestFrozenBetweenTheCheckAndTheRemovalForALease documents what's left: a
+// rotation that stalls there for longer than a whole lease removes the client
+// secret that another has recorded as current since, and the binding is
+// Broken until it's repaired. Key Vault and Graph have no conditional write to
+// close it with.
+func TestFrozenBetweenTheCheckAndTheRemovalForALease(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	h.hooks.beforeRemovePassword = func(uuid.UUID) {
+		h.hooks.beforeRemovePassword = nil
+		o.later(bindings.LeaseTimeout(propagationWait) + time.Minute)
+		o.next(bindings.OutcomeRotated)
+	}
+	key, _ := o.stalled(errAnswerLost, func(uuid.UUID) {})
+	if !o.recorded(key) || o.binding().CurrentClientSecret.KeyId != key || o.exists(key) {
+		t.Errorf("recorded %v, in Entra %v: the test no longer shows what's left, so update the docs that describe it", o.recorded(key), o.exists(key))
+	}
+}
+
+// forceWriteNow forces a rotation, to be written without waiting, as b.
+func (o *waitingOrg) forceWriteNow(b *browser) {
+	o.h.t.Helper()
+	wantStatus(o.h.t, o.h.call(b, http.MethodPost, bindingPath(o.hr.Id, o.b.Id)+"/rotate", api.ForceRotationRequest{WriteNow: new(true)}), http.StatusAccepted)
+}
+
+// TestForcedWithoutWriteNowWhileOneWaits covers a rotation forced without
+// Write now while the one in progress waits, which someone asked to write now:
+// that request still applies to it.
+func TestForcedWithoutWriteNowWhileOneWaits(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	o.during = func(poll func() bool) bool {
+		wantStatus(t, o.writeNow(o.avery), http.StatusAccepted)
+		o.forceRotation(o.hr.Id, o.b.Id)
+		if !poll() {
+			t.Error("the waiting rotation's request to write now was withdrawn")
+		}
+		return true
+	}
+	o.rotate(bindings.OutcomeRotated)
+	if d := o.rotated(); d["writeNowBy"] != o.avery.accountID.String() {
+		t.Errorf("Rotated says %v", d)
+	}
+}
+
+// TestScheduledWriteNowThenForcedWithout covers a scheduled rotation that
+// Avery asked to write now as it waited, which wrote and died, and a rotation
+// forced without Write now since: that one waits, as nobody asked for it not
+// to.
+func TestScheduledWriteNowThenForcedWithout(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	o.h.exec(`UPDATE binding_client_secrets SET end_at = now() + interval '1 day' WHERE role = 'current'`)
+	key := o.crashAfterWriteNow()
+	o.later(crashedFor)
+	o.forceRotation(o.hr.Id, o.b.Id)
+	o.waits = nil
+	o.next(bindings.OutcomeRotated)
+	if !o.recorded(key) {
+		t.Fatal("not recorded")
+	}
+	if d := o.rotated(); len(o.waits) != 1 || d["writeNowBy"] != nil {
+		t.Errorf("the forced rotation, which nobody asked to write now, waited %v; Rotated says %v", o.waits, d)
+	}
+}
+
+// TestScheduledWriteNowThenForcedWith covers the same, with the rotation
+// forced with Write now: Avery's request stands for the interrupted one, so
+// Blake's adds nothing, and ends with it. The forced rotation waits, until
+// someone presses Write now for it.
+func TestScheduledWriteNowThenForcedWith(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	o.h.exec(`UPDATE binding_client_secrets SET end_at = now() + interval '1 day' WHERE role = 'current'`)
+	key := o.crashAfterWriteNow()
+	o.later(crashedFor)
+	asked := o.asked()
+	o.forceWriteNow(o.blake)
+	if o.asked() != asked {
+		t.Errorf("Blake's request audited %d times, with Avery's standing", o.asked()-asked)
+	}
+	o.waits = nil
+	o.during = func(poll func() bool) bool {
+		if poll() {
+			t.Error("the forced rotation didn't wait")
+		}
+		wantStatus(t, o.writeNow(o.blake), http.StatusAccepted)
+		return poll()
+	}
+	o.next(bindings.OutcomeRotated)
+	if !o.recorded(key) || len(o.waits) != 1 {
+		t.Fatalf("recorded %v, waits %v", o.recorded(key), o.waits)
+	}
+	if d := o.rotated(); d["writeNowBy"] != o.blake.accountID.String() || o.asked() != asked+1 {
+		t.Errorf("Rotated credits %v, want Blake, who pressed Write now as it waited; %d requests audited", d["writeNowBy"], o.asked()-asked)
+	}
+}
+
+// TestForcedDuringTheWaitThenWriteNow covers a rotation forced without Write
+// now while the one in progress waits, and Avery pressing Write now for that
+// one, which wrote and died: the rotation forced waits.
+func TestForcedDuringTheWaitThenWriteNow(t *testing.T) {
+	t.Parallel()
+	for what, forceFirst := range map[string]bool{"forced, then Write now": true, "Write now, then forced": false} {
+		t.Run(what, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			o.requestRotation()
+			o.during = func(poll func() bool) bool {
+				if forceFirst {
+					o.forceRotation(o.hr.Id, o.b.Id)
+				}
+				wantStatus(t, o.writeNow(o.avery), http.StatusAccepted)
+				if !forceFirst {
+					o.forceRotation(o.hr.Id, o.b.Id)
+				}
+				return poll()
+			}
+			key := o.crash(crashWritten)
+			o.later(crashedFor)
+			o.waits = nil
+			o.next(bindings.OutcomeRotated)
+			if !o.recorded(key) {
+				t.Fatal("not recorded")
+			}
+			if d := o.rotated(); len(o.waits) != 1 || d["writeNowBy"] != nil {
+				t.Errorf("the rotation forced without Write now waited %v; Rotated says %v", o.waits, d)
+			}
+		})
+	}
+}
