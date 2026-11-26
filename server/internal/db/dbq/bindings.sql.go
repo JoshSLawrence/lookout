@@ -128,22 +128,6 @@ func (q *Queries) ClearRecoveredBindings(ctx context.Context, entraTenantID uuid
 	return items, nil
 }
 
-const clearSpentWriteNow = `-- name: ClearSpentWriteNow :exec
-UPDATE rotation_bindings SET rotation_write_now_at = NULL, rotation_write_now_by = NULL
-WHERE id = $1 AND rotation_write_now_at IS NOT NULL
-  AND rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
-  AND rotation_requested_at <= rotation_created_at
-`
-
-// Withdraws, for a rotation forced now without one, before its request is
-// recorded, a request to write without waiting that the rotation in progress,
-// or the last one, began to write after, as RequestWriteNow replaces it: it
-// was for that one.
-func (q *Queries) ClearSpentWriteNow(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, clearSpentWriteNow, id)
-	return err
-}
-
 const clearWriteNow = `-- name: ClearWriteNow :exec
 UPDATE rotation_bindings SET rotation_write_now_at = NULL, rotation_write_now_by = NULL
 WHERE id = $1 AND rotation_write_now_at IS NOT NULL
@@ -1966,13 +1950,7 @@ UPDATE rotation_bindings b SET
         ELSE vault_verified_at
     END,
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
-    rotation_created_at = NULL, rotation_writes_at = NULL,
-    rotation_write_now_at = CASE
-        WHEN rotation_requested_at > $1::timestamptz AND rotation_write_now_at > $1::timestamptz THEN rotation_write_now_at
-    END,
-    rotation_write_now_by = CASE
-        WHEN rotation_requested_at > $1::timestamptz AND rotation_write_now_at > $1::timestamptz THEN rotation_write_now_by
-    END,
+    rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_at = NULL, rotation_write_now_by = NULL,
     updated_at = now()
 WHERE b.id = $4
 `
@@ -2001,9 +1979,7 @@ type RecordRotationSucceededParams struct {
 // interrupted_at, if it isn't NULL, is when an earlier rotation created the
 // client secret, which it wrote and, interrupted, never recorded: what's
 // dated by the rotation counts from then. A request to write without waiting
-// stays, with the request for a rotation that stays asked for, if it was made
-// after that client secret was created: by then, forcing a rotation withdraws
-// or replaces one that the rotation it was for acted on (RequestWriteNow).
+// was for that one, as for any other.
 func (q *Queries) RecordRotationSucceeded(ctx context.Context, arg RecordRotationSucceededParams) error {
 	_, err := q.db.Exec(ctx, recordRotationSucceeded,
 		arg.InterruptedAt,
@@ -2085,28 +2061,18 @@ func (q *Queries) RequestRotation(ctx context.Context, id uuid.UUID) (RotationBi
 
 const requestWriteNow = `-- name: RequestWriteNow :execrows
 UPDATE rotation_bindings SET rotation_write_now_at = now(), rotation_write_now_by = $1, updated_at = now()
-WHERE id = $2 AND (rotation_write_now_at IS NULL OR ($3::boolean
-    AND rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
-    AND rotation_requested_at <= rotation_created_at))
+WHERE id = $2 AND rotation_write_now_at IS NULL
 `
 
 type RequestWriteNowParams struct {
 	AccountID *uuid.UUID
 	ID        uuid.UUID
-	Forced    bool
 }
 
 // Asks for the next value written to Key Vault to be written without the
-// propagation wait, unless someone already has. With forced, for a rotation
-// forced now, before its request is recorded (RequestRotation), it replaces a
-// request that the rotation in progress, or the last one, began to write
-// after: that one was for it. Once the rotation has begun to write, the
-// columns say so (rotation_created_at set, rotation_writes_at not). Once a
-// rotation has been asked for since its client secret was created, the request
-// has been replaced or withdrawn, or was made since, as one made before it was
-// created skips the wait: it's for the rotation asked for, and stays.
+// propagation wait, unless someone already has.
 func (q *Queries) RequestWriteNow(ctx context.Context, arg RequestWriteNowParams) (int64, error) {
-	result, err := q.db.Exec(ctx, requestWriteNow, arg.AccountID, arg.ID, arg.Forced)
+	result, err := q.db.Exec(ctx, requestWriteNow, arg.AccountID, arg.ID)
 	if err != nil {
 		return 0, err
 	}
