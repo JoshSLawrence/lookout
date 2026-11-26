@@ -320,8 +320,9 @@ LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: ListDigestAttention :many
 -- What needs someone now, in an Organization or, when team_id isn't NULL,
--- one Team's claimed app registrations, as the state is: Broken, failing
--- and paused Rotation bindings; unmanaged client secrets that have expired
+-- one Team's claimed app registrations, as the state is: Rotation bindings
+-- in a state that needs attention (entra.AttentionBindingStates), Broken,
+-- failing and paused; unmanaged client secrets that have expired
 -- or expire by a time (until), as attention_client_secret_view defines
 -- them; and orphaned client secrets still in Entra, under either Orphan
 -- handling, as attention_orphaned_client_secret_view defines them.
@@ -339,7 +340,7 @@ WITH items AS (
     JOIN app_registration_view a ON a.id = b.app_registration_id
     WHERE b.organization_id = @organization_id AND a.organization_id = @organization_id
       AND (sqlc.narg(team_id)::uuid IS NULL OR a.team_id = sqlc.narg(team_id)::uuid)
-      AND b.state IN ('broken', 'failing', 'paused')
+      AND b.state = ANY (@attention_states::text[])
     UNION ALL
     SELECT CASE WHEN s.end_at <= sqlc.arg(now)::timestamptz THEN 3 ELSE 6 END,
         CASE WHEN s.end_at <= sqlc.arg(now)::timestamptz THEN 'expired' ELSE 'expiring' END,

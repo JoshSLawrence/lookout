@@ -261,16 +261,16 @@ const getAppRegistrationSummary = `-- name: GetAppRegistrationSummary :one
 WITH apps AS (
     SELECT a.id, a.entra_tenant_id,
         (a.team_id IS NOT NULL OR a.app_id IN (
-            SELECT r.client_id FROM self_rotated_client_view r WHERE r.organization_id = $3
+            SELECT r.client_id FROM self_rotated_client_view r WHERE r.organization_id = $4
         ))::boolean AS managed,
         (a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.app_id IN (
-            SELECT mc.client_id FROM mail_connections mc WHERE mc.organization_id = $3
+            SELECT mc.client_id FROM mail_connections mc WHERE mc.organization_id = $4
             UNION ALL
-            SELECT k.client_id FROM key_vault_connections k WHERE k.organization_id = $3
+            SELECT k.client_id FROM key_vault_connections k WHERE k.organization_id = $4
         )) AS in_entra
     FROM app_registration_view a
-    WHERE a.organization_id = $3
-      AND ($2::uuid IS NULL OR a.team_id = $2::uuid)
+    WHERE a.organization_id = $4
+      AND ($3::uuid IS NULL OR a.team_id = $3::uuid)
 ), secrets AS (
     -- Each client secret matches at most one row of each table it's joined
     -- to, which are unique by app registration and key ID. Pending ones
@@ -289,7 +289,7 @@ WITH apps AS (
 ), attention AS (
     SELECT s.app_registration_id, s.end_at <= $1::timestamptz AS expired
     FROM secrets s
-    WHERE NOT s.managed AND NOT s.superseded AND NOT s.found_orphaned AND s.end_at <= $4::timestamptz
+    WHERE NOT s.managed AND NOT s.superseded AND NOT s.found_orphaned AND s.end_at <= $5::timestamptz
 ), orphans AS (
     SELECT s.app_registration_id
     FROM secrets s
@@ -304,16 +304,16 @@ WITH apps AS (
     JOIN apps a ON a.id = b.app_registration_id
     JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
     LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
-    WHERE b.organization_id = $3
+    WHERE b.organization_id = $4
       AND c.end_at IS NOT NULL AND b.paused_at IS NULL AND b.broken_at IS NULL
       AND c.end_at - make_interval(hours => 24 * CASE WHEN d.rotation_threshold_locked THEN d.rotation_threshold_days
-          ELSE coalesce(b.rotation_threshold_days, d.rotation_threshold_days, $5::integer)
-          END) <= $4::timestamptz
+          ELSE coalesce(b.rotation_threshold_days, d.rotation_threshold_days, $6::integer)
+          END) <= $5::timestamptz
 ), bindings AS (
     SELECT b.app_registration_id, b.state
     FROM rotation_bindings b
     JOIN apps a ON a.id = b.app_registration_id
-    WHERE b.organization_id = $3
+    WHERE b.organization_id = $4
 )
 SELECT
     (SELECT count(*) FROM secrets WHERE NOT superseded)::integer AS client_secrets,
@@ -331,7 +331,7 @@ SELECT
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE NOT expired)::integer AS with_expiring_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM orphans)::integer AS with_orphaned,
     (SELECT count(DISTINCT app_registration_id) FROM bindings
-        WHERE state IN ('broken', 'failing', 'paused'))::integer AS with_binding_attention,
+        WHERE state = ANY ($2::text[]))::integer AS with_binding_attention,
     (SELECT count(DISTINCT app_registration_id) FROM superseded)::integer AS with_superseded,
     (SELECT count(DISTINCT app_registration_id) FROM rotating)::integer AS with_rotating,
     (SELECT count(*) FROM bindings)::integer AS rotation_bindings,
@@ -340,13 +340,14 @@ SELECT
     (SELECT count(*) FROM bindings WHERE state = 'failing')::integer AS failing,
     (SELECT count(*) FROM bindings WHERE state = 'paused')::integer AS paused,
     (SELECT count(DISTINCT entra_tenant_id) FROM apps)::integer AS entra_tenants,
-    ($2::uuid IS NULL OR EXISTS (
-        SELECT 1 FROM teams t WHERE t.id = $2::uuid AND t.organization_id = $3
+    ($3::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM teams t WHERE t.id = $3::uuid AND t.organization_id = $4
     ))::boolean AS team_found
 `
 
 type GetAppRegistrationSummaryParams struct {
 	Now                  time.Time
+	AttentionStates      []string
 	TeamID               *uuid.UUID
 	OrganizationID       uuid.UUID
 	Until                time.Time
@@ -395,7 +396,7 @@ type GetAppRegistrationSummaryRow struct {
 //     that aren't managed, and those with each kind of client secret above.
 //   - Rotation bindings, and those Broken, failing and paused, as
 //     ListDigestAttention counts them, and the app registrations with any
-//     of those; and those whose current client secret crosses its rotation
+//     in a state that needs attention (entra.AttentionBindingStates); and those whose current client secret crosses its rotation
 //     threshold by until, as ListUpcomingRotations lists them, and the app
 //     registrations with any.
 //   - The Entra tenants the app registrations are in.
@@ -420,6 +421,7 @@ type GetAppRegistrationSummaryRow struct {
 func (q *Queries) GetAppRegistrationSummary(ctx context.Context, arg GetAppRegistrationSummaryParams) (GetAppRegistrationSummaryRow, error) {
 	row := q.db.QueryRow(ctx, getAppRegistrationSummary,
 		arg.Now,
+		arg.AttentionStates,
 		arg.TeamID,
 		arg.OrganizationID,
 		arg.Until,

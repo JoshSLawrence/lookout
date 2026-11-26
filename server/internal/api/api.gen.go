@@ -1384,6 +1384,9 @@ type AppRegistration struct {
 	// RefreshedAt When someone last refreshed it from Entra. Null if nobody has.
 	RefreshedAt *time.Time `json:"refreshedAt"`
 
+	// RotationBindings How many Rotation bindings an app registration has.
+	RotationBindings AppRegistrationBindingCounts `json:"rotationBindings"`
+
 	// SelfRotation For a connection's app registration, how Lookout rotates its
 	// client secret itself. A Key Vault connection's is for Organization
 	// admins, and for the app registration in its own Entra tenant. Null
@@ -1400,6 +1403,22 @@ type AppRegistration struct {
 	// tenant's write mode is Tenant-wide, or Owned-only and Lookout is
 	// one of its Entra owners, and it hasn't been deleted in Entra.
 	WriteAccess bool `json:"writeAccess"`
+}
+
+// AppRegistrationBindingCounts How many Rotation bindings an app registration has.
+type AppRegistrationBindingCounts struct {
+	// NeedingAttention Of `total`, those Broken, failing or paused, as the summary's
+	// `rotationBindings` and a Digest's Needs attention count them, and
+	// the `bindingState=attention` filter keeps them.
+	NeedingAttention int `json:"needingAttention"`
+
+	// Rotating Of `total`, those with a rotation in progress now (`rotation` on
+	// the binding), unlike the summary's `rotationBindings.rotating`,
+	// which are those due to rotate.
+	Rotating int `json:"rotating"`
+
+	// Total Its Rotation bindings.
+	Total int `json:"total"`
 }
 
 // AppRegistrationCounts defines model for AppRegistrationCounts.

@@ -63,6 +63,7 @@ const payroll: AppRegistration = {
   lastSyncedAt: "2026-11-15T12:00:00Z",
   refreshedAt: null,
   clientSecretCount: 2,
+  rotationBindings: { total: 0, needingAttention: 0, rotating: 0 },
   nextExpiryAt: inDays(20),
   clientSecrets: [
     {
@@ -137,6 +138,38 @@ function useOrg() {
     handlers.entraTenants({ entraTenants: [tenant] }),
     handlers.teams({ teams: [] }),
   );
+}
+
+/** Has the list measure its width, which it does with a ResizeObserver, as width. */
+function stubWidth(width: number) {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe() {
+        this.callback(
+          [{ contentRect: { width } } as ResizeObserverEntry],
+          this as unknown as ResizeObserver,
+        );
+      }
+      disconnect() {
+        // Nothing to stop.
+      }
+    },
+  );
+}
+
+/** Payroll API as a Team claims it, with these Rotation bindings. */
+function claimedWith(rotationBindings: AppRegistration["rotationBindings"]): AppRegistration {
+  return {
+    ...payroll,
+    teamId: "0a0a0a0a-0000-4000-8000-000000000001",
+    teamName: "Payments",
+    claimedAt: "2026-11-01T00:00:00Z",
+    managed: true,
+    deletedInEntraAt: null,
+    rotationBindings,
+  };
 }
 
 describe("the master list", () => {
@@ -370,22 +403,7 @@ describe("the master list", () => {
   ])(
     "at %dpx, shows the columns that fit, and the rest when a row is expanded",
     async (width, shown, moved) => {
-      // The list measures its width with a ResizeObserver.
-      vi.stubGlobal(
-        "ResizeObserver",
-        class {
-          constructor(private readonly callback: ResizeObserverCallback) {}
-          observe() {
-            this.callback(
-              [{ contentRect: { width } } as ResizeObserverEntry],
-              this as unknown as ResizeObserver,
-            );
-          }
-          disconnect() {
-            // Nothing to stop.
-          }
-        },
-      );
+      stubWidth(width);
       try {
         useOrg();
         server.use(
@@ -413,6 +431,117 @@ describe("the master list", () => {
       }
     },
   );
+
+  it.each([
+    [
+      "several, one rotating",
+      { total: 6, needingAttention: 3, rotating: 1 },
+      "6 Rotation bindings · 1 rotating",
+      "3 need attention",
+    ],
+    [
+      "one that needs attention",
+      { total: 1, needingAttention: 1, rotating: 0 },
+      "1 Rotation binding",
+      "1 needs attention",
+    ],
+    [
+      "none of concern",
+      { total: 2, needingAttention: 0, rotating: 0 },
+      "2 Rotation bindings",
+      null,
+    ],
+    ["none", { total: 0, needingAttention: 0, rotating: 0 }, "No Rotation bindings", null],
+  ])(
+    "says under its name which Rotation bindings an app registration has: %s",
+    async (_, counts, line, attention) => {
+      useOrg();
+      const app = claimedWith(counts);
+      server.use(
+        handlers.appRegistrations({ appRegistrations: [app], nextCursor: null, total: 1 }),
+      );
+      renderApp("/o/contoso/app-registrations");
+      const row = await screen.findByRole("row", { name: /Payroll API/ });
+      // The line is under the name, in its cell, and nothing else is.
+      const cell = within(row).getByRole("link", { name: "Payroll API" }).closest("td");
+      expect(cell?.lastElementChild).toHaveTextContent(new RegExp(`^${line}$`));
+      expect(within(row).getByText("Managed")).toBeInTheDocument();
+      // The name and the count, and nothing else, open the app registration's
+      // page, on its Rotation bindings.
+      const page = `/o/contoso/app-registrations/${app.id}`;
+      const links = within(row)
+        .getAllByRole("link")
+        .filter((a) => a.getAttribute("href") === page)
+        .map((a) => a.getAttribute("aria-label") ?? a.textContent);
+      const count = `${line.split(" · ")[0] ?? ""} of Payroll API`;
+      expect(links).toEqual([
+        "Payroll API",
+        ...(counts.total > 0 ? [attention ? `${count}, ${attention}` : count] : []),
+      ]);
+      const pills = within(row).queryAllByText(/attention/);
+      expect(pills.map((p) => p.textContent)).toEqual(attention ? [attention] : []);
+    },
+  );
+
+  it("says nothing of Rotation bindings where no Team claims it and there's none", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistrations({
+        // A connection's is managed by its self-rotation.
+        appRegistrations: [payroll, { ...connection, managed: true }],
+        nextCursor: null,
+        total: 2,
+      }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    for (const name of [/Payroll API/, /Lookout Entra connection/]) {
+      const row = await screen.findByRole("row", { name });
+      expect(within(row).queryByText(/Rotation binding/)).toBeNull();
+    }
+  });
+
+  it("still says which Rotation bindings an unclaimed one has", async () => {
+    useOrg();
+    server.use(
+      handlers.appRegistrations({
+        appRegistrations: [
+          { ...payroll, rotationBindings: { total: 1, needingAttention: 1, rotating: 0 } },
+        ],
+        nextCursor: null,
+        total: 1,
+      }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    const row = await screen.findByRole("row", { name: /Payroll API/ });
+    expect(
+      within(row).getByRole("link", {
+        name: "1 Rotation binding of Payroll API, 1 needs attention",
+      }),
+    ).toBeInTheDocument();
+    expect(within(row).getByText("1 needs attention")).toBeInTheDocument();
+  });
+
+  it.each([
+    [1216, "Payroll API"],
+    [1000, "6 Rotation bindings · 1 rotating"],
+    [700, "6 Rotation bindings · 1 rotating"],
+    [358, "Expires in 20 days"],
+  ])("at %dpx, shows once how many need attention, beside “%s”", async (width, beside) => {
+    stubWidth(width);
+    try {
+      useOrg();
+      const app = claimedWith({ total: 6, needingAttention: 3, rotating: 1 });
+      server.use(
+        handlers.appRegistrations({ appRegistrations: [app], nextCursor: null, total: 1 }),
+      );
+      renderApp("/o/contoso/app-registrations");
+      const row = await screen.findByRole("row", { name: /Payroll API/ });
+      const pill = within(row).getByText("3 need attention");
+      expect(pill.parentElement?.firstElementChild).toHaveTextContent(beside);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 
   it("says a connection's app registration can't be claimed", async () => {
     useOrg();

@@ -3430,7 +3430,8 @@ paths:
       description: |
         The master list: the app registrations in the Organization's Entra
         tenants, as Lookout last mirrored them, with their client secrets
-        (never their values) and certificates. Any member can list them.
+        (never their values) and certificates, and how many Rotation bindings
+        each has. Any member can list them.
         Lookout reads them from its own database, never from Entra.
 
         It includes app registrations deleted in Entra, with
@@ -9089,6 +9090,7 @@ components:
         - refreshedAt
         - clientSecretCount
         - nextExpiryAt
+        - rotationBindings
         - clientSecrets
         - certificates
       properties:
@@ -9195,6 +9197,8 @@ components:
           format: date-time
           nullable: true
           description: When its next client secret expires, leaving out superseded client secrets, which are expected to expire. Null if none is still to expire.
+        rotationBindings:
+          $ref: "#/components/schemas/AppRegistrationBindingCounts"
         clientSecrets:
           type: array
           description: Its client secrets, soonest to expire first.
@@ -9204,6 +9208,33 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/Certificate"
+    AppRegistrationBindingCounts:
+      type: object
+      description: How many Rotation bindings an app registration has.
+      additionalProperties: false
+      required:
+        - total
+        - needingAttention
+        - rotating
+      properties:
+        total:
+          type: integer
+          minimum: 0
+          description: Its Rotation bindings.
+        needingAttention:
+          type: integer
+          minimum: 0
+          description: |
+            Of `total`, those Broken, failing or paused, as the summary's
+            `rotationBindings` and a Digest's Needs attention count them, and
+            the `bindingState=attention` filter keeps them.
+        rotating:
+          type: integer
+          minimum: 0
+          description: |
+            Of `total`, those with a rotation in progress now (`rotation` on
+            the binding), unlike the summary's `rotationBindings.rotating`,
+            which are those due to rotate.
     AppRegistrationPage:
       type: object
       additionalProperties: false

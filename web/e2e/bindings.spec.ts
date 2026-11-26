@@ -609,6 +609,148 @@ function cutPills(page: Page) {
     );
 }
 
+test("the master list and the Team's list say how many Rotation bindings an app registration has, and link to them", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const { org } = await bindHrPortal(page, "E2E Binding hint");
+  const name = "Contoso HR Portal";
+  const lists = {
+    "master list": `/o/${org.slug}/app-registrations`,
+    "Team's list": await page
+      .getByRole("main")
+      .locator("header")
+      .getByRole("link", { name: /^Payroll / })
+      .getAttribute("href")
+      .then((team) => `${team ?? ""}?tab=app-registrations`),
+  };
+  const row = page.getByRole("row", { name: /Contoso HR Portal/ });
+
+  for (const [list, path] of Object.entries(lists)) {
+    await test.step(`${list}: what the API counts`, async () => {
+      await page.goto(path);
+      await expect(row).toContainText("1 Rotation binding");
+      await expect(row).not.toContainText(/attention|rotating/);
+      await row.getByRole("link", { name: `1 Rotation binding of ${name}`, exact: true }).click();
+      await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+      await expect(page.getByRole("tab", { name: "Rotation bindings, 1" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+  }
+  await test.step("an unclaimed one with none says nothing of them", async () => {
+    await page.goto(lists["master list"]);
+    await expect(row).toContainText("1 Rotation binding");
+    await expect(page.getByRole("row", { name: /Contoso Payroll API/ })).not.toContainText(
+      "Rotation binding",
+    );
+    await expect(page.getByText("No Rotation bindings")).toHaveCount(0);
+  });
+
+  // The rest as the API would count more, in other states.
+  let counts = { total: 6, needingAttention: 3, rotating: 1 };
+  let displayName = name;
+  await page.route(
+    (url) => url.pathname === `/api/v1/orgs/${org.slug}/app-registrations`,
+    async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as {
+        appRegistrations: { displayName: string; rotationBindings: object }[];
+      };
+      for (const app of body.appRegistrations) {
+        if (app.displayName === name) Object.assign(app, { rotationBindings: counts, displayName });
+      }
+      await route.fulfill({ response, json: body });
+    },
+  );
+  for (const [list, path] of Object.entries(lists)) {
+    await test.step(`${list}: several, some needing attention`, async () => {
+      counts = { total: 6, needingAttention: 3, rotating: 1 };
+      displayName = name;
+      await page.goto(path);
+      await expect(row).toContainText("6 Rotation bindings · 1 rotating");
+      await expect(row.getByText("3 need attention", { exact: true })).toBeVisible();
+      await row
+        .getByRole("link", {
+          name: `6 Rotation bindings of ${name}, 3 need attention`,
+          exact: true,
+        })
+        .click();
+      await expect(page.getByRole("tab", { name: /^Rotation bindings/ })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    });
+
+    await test.step(`${list}: fits, and has no accessibility violations, at every width`, async () => {
+      counts = { total: 128, needingAttention: 112, rotating: 16 };
+      displayName = `${name} ${"eu-west-production-".repeat(4)}`;
+      await page.setViewportSize({ width: 1440, height: 1600 });
+      await page.goto(path);
+      await expect(row).toContainText("128 Rotation bindings · 16 rotating");
+      const pill = row.getByText("112 need attention", { exact: true });
+      for (const theme of themes) {
+        await page.emulateMedia({ colorScheme: theme });
+        for (const width of [1440, 1280, 1024, 800, 390, 320]) {
+          await page.setViewportSize({ width, height: 1600 });
+          await expect.poll(() => pageWidth(page)).toBe(width);
+          expect(await cutPills(page)).toEqual([]);
+          // The pill is whole, inside its cell and clear of the columns beside
+          // it, and the app registration's name is still readable.
+          await expect(pill).toBeInViewport({ ratio: 1 });
+          const fit = await pill.evaluate((a) => {
+            const cell = a.closest("td") as HTMLElement;
+            const link = cell.querySelector("a") as HTMLElement;
+            return {
+              over: a.getBoundingClientRect().right - cell.getBoundingClientRect().right,
+              name: link.clientWidth,
+              cut: [...cell.querySelectorAll("span")]
+                .filter((el) => el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1)
+                .filter((el) => el.textContent.includes("rotating"))
+                .map((el) => el.textContent),
+              // The Pill, the count's link and each unbreakable part of the
+              // line with less than 24px of the cell's content to spare.
+              tight: [
+                a,
+                ...cell.querySelectorAll(
+                  "a[aria-label], span:has(> a[aria-label]) ~ .whitespace-nowrap",
+                ),
+              ]
+                .filter((el) => el.getClientRects().length > 0)
+                .map((el) => ({
+                  text: el.textContent,
+                  spare:
+                    cell.getBoundingClientRect().right -
+                    parseFloat(getComputedStyle(cell).paddingRight) -
+                    el.getBoundingClientRect().right,
+                }))
+                .filter((el) => el.spare < 24),
+            };
+          });
+          expect(fit.cut).toEqual([]);
+          // On the smallest phone, room to spare for fonts that render wider,
+          // as Linux's do in CI.
+          if (width === 320) expect(fit.tight).toEqual([]);
+          expect(fit.over).toBeLessThanOrEqual(0);
+          expect(fit.name).toBeGreaterThanOrEqual(64);
+          // It's beside the name where the list has room for both, as it has
+          // at 1440px without the Team page's rail, and else under it.
+          const [pillBox, nameBox] = [
+            await pill.boundingBox(),
+            await row.getByRole("link", { name: /^Contoso HR Portal/ }).boundingBox(),
+          ];
+          const under = (pillBox?.y ?? 0) >= (nameBox?.y ?? 0) + (nameBox?.height ?? 0);
+          expect(under).toBe(width < 1440 || list !== "master list");
+          if (width !== 800) expect(await pageAxeViolations(page)).toEqual([]);
+        }
+      }
+      await page.emulateMedia({ colorScheme: null });
+      await page.setViewportSize({ width: 1280, height: 800 });
+    });
+  }
+});
+
 /** A Rotation binding, as the API returns it. */
 interface Bound {
   id: string;

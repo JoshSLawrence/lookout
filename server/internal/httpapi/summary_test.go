@@ -11,6 +11,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 )
 
 // summaryScene is a bindingsOrg whose Payments Team claims HR Portal,
@@ -336,6 +337,7 @@ func TestSummaryCountsWhatTheDigestNeedsAttentionFor(t *testing.T) {
 				}
 				rows, err := q.ListDigestAttention(t.Context(), dbq.ListDigestAttentionParams{
 					OrganizationID: o.orgID, TeamID: scope.team, Now: now, Until: until, MaxRows: 1000,
+					AttentionStates: entra.AttentionBindingStates(),
 				})
 				if err != nil {
 					t.Fatal(err)
