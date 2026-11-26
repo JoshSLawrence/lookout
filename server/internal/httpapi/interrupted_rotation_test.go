@@ -523,8 +523,8 @@ func TestInterruptedRotationForcedSince(t *testing.T) {
 				string(audit.BindingRotated), key.String()); n != 1 {
 				t.Errorf("%d Rotated entries of the interrupted one", n)
 			}
-			// Asked for after the interrupted one wrote, while its lease held, a
-			// request to write now ends with it: press it again.
+			// A request to write now made before this rotation recorded the
+			// interrupted one's client secret ends with that: press it again.
 			if d := o.rotated(); d["forced"] != true || d["interrupted"] != nil || d["writeNowAt"] != nil || len(o.waits) != 1 {
 				t.Errorf("Rotated says %v after waits of %v", d, o.waits)
 			}
