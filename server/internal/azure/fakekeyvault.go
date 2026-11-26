@@ -84,6 +84,7 @@ type FakeSecretVersion struct {
 	ContentType string
 	Expires     time.Time
 	Tags        map[string]string
+	Disabled    bool
 }
 
 // NewFakeKeyVault returns an empty FakeKeyVault.
@@ -206,7 +207,8 @@ func (f *fakeKeyVaultTenant) Check(ctx context.Context, v VaultURI, name string)
 	if len(versions) == 0 {
 		return SecretState{}, nil
 	}
-	return SecretState{Exists: true, Tags: maps.Clone(versions[len(versions)-1].Tags)}, nil
+	latest := versions[len(versions)-1]
+	return SecretState{Exists: true, Tags: maps.Clone(latest.Tags), Disabled: latest.Disabled}, nil
 }
 
 // SeedSecret adds a version of a Key Vault secret, as something other than
@@ -309,6 +311,15 @@ func (k *FakeKeyVault) PurgeSecret(vault VaultURI, name string) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	delete(k.deleted, secretKey(vault, name))
+}
+
+// SetLatestDisabled disables the latest version of a Key Vault secret, or
+// enables it again.
+func (k *FakeKeyVault) SetLatestDisabled(vault VaultURI, name string, disabled bool) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	versions := k.secrets[secretKey(vault, name)]
+	versions[len(versions)-1].Disabled = disabled
 }
 
 // SetVaultTenant puts the vault with this name in an Entra tenant: it

@@ -20,6 +20,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
 )
@@ -54,7 +56,7 @@ type TenantKeyVault interface {
 	// reaches the vault, gets past its firewall and may read it. It doesn't
 	// prove Lookout may write; only a write does. The secret not existing
 	// yet is fine. It returns whether the secret exists, and the tags of
-	// its latest version.
+	// its latest version, disabled or not.
 	Check(ctx context.Context, vault VaultURI, name string) (SecretState, error)
 	// SetSecret writes value as a new version of the Key Vault secret
 	// name, as text/plain, expiring at expires, with tags. The value is
@@ -68,6 +70,15 @@ type SecretState struct {
 	Exists bool
 	// Tags are the tags of its latest version.
 	Tags map[string]string
+	// Disabled is whether its latest version is, so nothing can read it.
+	Disabled bool
+}
+
+// KeyID is the key ID that the latest version's lookout-key-id tag names. It
+// reports false if it has no such tag, or one that isn't a key ID.
+func (s SecretState) KeyID() (uuid.UUID, bool) {
+	id, err := uuid.Parse(strings.TrimSpace(s.Tags[TagKeyID]))
+	return id, err == nil && id != uuid.Nil
 }
 
 // The tags Lookout writes on each version of a Key Vault secret.
@@ -509,6 +520,7 @@ func (t *keyVaultTenant) Check(ctx context.Context, v VaultURI, name string) (Se
 			Value []struct {
 				Attributes struct {
 					Created int64 `json:"created"`
+					Enabled *bool `json:"enabled"`
 				} `json:"attributes"`
 				Tags map[string]string `json:"tags"`
 			} `json:"value"`
@@ -520,6 +532,7 @@ func (t *keyVaultTenant) Check(ctx context.Context, v VaultURI, name string) (Se
 		for _, item := range list.Value {
 			if !state.Exists || item.Attributes.Created >= latest {
 				state.Exists, latest, state.Tags = true, item.Attributes.Created, item.Tags
+				state.Disabled = item.Attributes.Enabled != nil && !*item.Attributes.Enabled
 			}
 		}
 		if list.NextLink == nil || *list.NextLink == "" {
