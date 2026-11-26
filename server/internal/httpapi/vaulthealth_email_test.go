@@ -1590,6 +1590,8 @@ func TestHealthEmailOnceOfTwoWorkers(t *testing.T) {
 	h := sc.h
 	log := slog.New(slog.DiscardHandler)
 	pool := dbtest.OtherProcess(t, h.pool)
+	// What watches for the second to wait for a lock, as a third process, one for all.
+	watch := dbtest.OtherProcess(t, h.pool)
 	others := map[string]func(context.Context, uuid.UUID, bool) error{
 		"Payments production": keyvaults.New(pool, h.keys, h.keyVault, h.jobs, nil, log).CheckVault,
 		"Vault writer":        kvconn.New(pool, h.keys, h.keyVault, h.jobs, log).Check,
@@ -1611,7 +1613,7 @@ func TestHealthEmailOnceOfTwoWorkers(t *testing.T) {
 			second := make(chan error, 1)
 			wait := func() {
 				go func() { second <- others[name](t.Context(), id, false) }()
-				sc.waitForLock(dbtest.OtherProcess(t, h.pool))
+				sc.waitForLock(watch)
 			}
 			h.keyVaults.Email.Recorder, h.keyVaultConnections.Email.Recorder = waitingRecorder{vaults, wait}, waitingRecorder{connections, wait}
 			if err := check(t.Context(), id, false); err != nil {
