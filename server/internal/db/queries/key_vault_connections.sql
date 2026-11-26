@@ -159,9 +159,6 @@ SELECT organization_id FROM key_vault_connections WHERE id = @id;
 -- checked_at (GetClock).
 UPDATE key_vault_connections SET
     last_checked_at = @checked_at::timestamptz, last_check_problem = sqlc.narg(problem)::text,
-    -- The epoch, rather than NULL, says that this Lookout, which keeps it, has.
-    working_since = CASE WHEN sqlc.narg(problem)::text IS NULL AND failing_since IS NOT NULL THEN @checked_at::timestamptz
-        ELSE coalesce(working_since, 'epoch') END,
     first_failure_at = sqlc.narg(first_failure_at)::timestamptz, failing_since = sqlc.narg(failing_since)::timestamptz
 WHERE organization_id = @organization_id AND id = @id;
 
@@ -170,7 +167,7 @@ WHERE organization_id = @organization_id AND id = @id;
 -- whether one is due: its last check, as it's just been stored, under the
 -- connection's lock, and what Organization admins were last emailed.
 SELECT k.display_name, k.client_id, k.last_checked_at, k.last_check_problem, k.first_failure_at, k.failing_since,
-    k.failing_notified_at, k.notified_failing_since, k.recovered_notified_at,
+    k.notified_failing_since, k.recovered_notified_at,
     o.name AS organization_name, o.slug AS organization_slug
 FROM key_vault_connections k
 JOIN organizations o ON o.id = k.organization_id
@@ -179,7 +176,6 @@ WHERE k.organization_id = @organization_id AND k.id = @id;
 -- name: SetKeyVaultConnectionEmailed :exec
 -- As SetRegisteredVaultEmailed.
 UPDATE key_vault_connections SET
-    failing_notified_at = sqlc.narg(failing_notified_at)::timestamptz,
     notified_failing_since = sqlc.narg(notified_failing_since)::timestamptz,
     recovered_notified_at = sqlc.narg(recovered_notified_at)::timestamptz
 WHERE organization_id = @organization_id AND id = @id;

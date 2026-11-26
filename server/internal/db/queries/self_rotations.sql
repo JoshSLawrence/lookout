@@ -340,10 +340,9 @@ WHERE id = @id AND lease = @lease;
 -- Replaces the Entra connection's sealed client secret with the one a
 -- self-rotation created. It leaves client_secret_set_at alone: that marks
 -- the connection Lookout detected the write mode of, and the app
--- registration and its permissions are unchanged. The rotation has got a token
--- with the new one.
+-- registration and its permissions are unchanged.
 UPDATE entra_tenants
-SET client_secret_key_version = @key_version, client_secret_ciphertext = @ciphertext, sync_working_since = clock_timestamp(),
+SET client_secret_key_version = @key_version, client_secret_ciphertext = @ciphertext,
     client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL, updated_at = now()
 WHERE tenant_id = @tenant_id AND client_id = @client_id;
 
@@ -367,8 +366,7 @@ WHERE organization_id = @organization_id AND tenant_id = @tenant_id AND client_i
 UPDATE key_vault_connections
 SET client_secret_key_version = @key_version, client_secret_ciphertext = @ciphertext,
     client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL,
-    last_checked_at = clock_timestamp(), last_check_problem = NULL, first_failure_at = NULL, failing_since = NULL,
-    working_since = clock_timestamp()
+    last_checked_at = clock_timestamp(), last_check_problem = NULL, first_failure_at = NULL, failing_since = NULL
 WHERE organization_id = @organization_id AND id = @id AND client_secret_set_at = @saved_at;
 
 -- name: LockEntraConnection :one

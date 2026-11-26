@@ -461,7 +461,7 @@ WITH expired AS (
     FROM connection_self_rotations r
     WHERE r.organization_id = $1 AND r.end_at < $2::timestamptz
 ), failing_connections AS (
-    SELECT k.id, k.organization_id, k.display_name, k.tenant_id, k.client_id, k.client_secret_ciphertext, k.client_secret_key_version, k.client_secret_set_at, k.client_secret_unreadable_at, k.client_secret_unreadable_reason, k.version, k.created_by, k.created_at, k.updated_at, k.last_checked_at, k.last_check_problem, k.first_failure_at, k.failing_since, k.failing_notified_at, k.notified_failing_since, k.recovered_notified_at, k.working_since
+    SELECT k.id, k.organization_id, k.display_name, k.tenant_id, k.client_id, k.client_secret_ciphertext, k.client_secret_key_version, k.client_secret_set_at, k.client_secret_unreadable_at, k.client_secret_unreadable_reason, k.version, k.created_by, k.created_at, k.updated_at, k.last_checked_at, k.last_check_problem, k.first_failure_at, k.failing_since, k.notified_failing_since, k.recovered_notified_at
     FROM key_vault_connections k
     WHERE k.organization_id = $1 AND k.failing_since IS NOT NULL
       AND k.client_secret_unreadable_at IS NULL

@@ -53,7 +53,7 @@ func (e Emailer) Connection(ctx context.Context, tx pgx.Tx, q *dbq.Queries, org,
 		return fmt.Errorf("read the Key Vault connection's health: %w", err)
 	}
 	s := vaulthealth.State{TestedAt: row.LastCheckedAt, Problem: row.LastCheckProblem, FirstFailure: row.FirstFailureAt, Since: row.FailingSince}
-	emailed := vaulthealth.Emailed{FailingAt: row.FailingNotifiedAt, Since: row.NotifiedFailingSince, RecoveredAt: row.RecoveredNotifiedAt}
+	emailed := vaulthealth.Emailed{Since: row.NotifiedFailingSince, RecoveredAt: row.RecoveredNotifiedAt}
 	email := vaulthealth.Decide(s, emailed, false)
 	if email == vaulthealth.NoEmail {
 		return nil
@@ -97,7 +97,7 @@ func (e Emailer) Connection(ctx context.Context, tx pgx.Tx, q *dbq.Queries, org,
 	}
 	after := emailed.After(email, s)
 	if err := q.SetKeyVaultConnectionEmailed(ctx, dbq.SetKeyVaultConnectionEmailedParams{
-		OrganizationID: org, ID: id, FailingNotifiedAt: after.FailingAt, NotifiedFailingSince: after.Since, RecoveredNotifiedAt: after.RecoveredAt,
+		OrganizationID: org, ID: id, NotifiedFailingSince: after.Since, RecoveredNotifiedAt: after.RecoveredAt,
 	}); err != nil {
 		return fmt.Errorf("store that the Key Vault connection's health was emailed: %w", err)
 	}

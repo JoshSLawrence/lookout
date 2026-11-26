@@ -20,21 +20,11 @@ import (
 // RecheckFailingEvery.
 const QuietAfterRecovery = 24 * time.Hour
 
-// TokenLife is longer than a token that Entra gives Lookout works for: an Entra
-// connection that syncs this long after one of its vaults got no token has got
-// another since.
-const TokenLife = 2 * time.Hour
-
-// NoTokenFor is how long Entra has given a vault's connection no token before
-// that's taken to be the vault's own cause, though its connection gets one: as
-// when they're of different clouds. Until then, it's the connection's.
-const NoTokenFor = 24 * time.Hour
-
 // Emailed is what Organization admins were last emailed about something.
 type Emailed struct {
-	// FailingAt is when the email that it's failing was recorded, if none that
-	// it works again was since, and Since since when that said it was.
-	FailingAt, Since *time.Time
+	// Since is since when the email that it was failing said it was, if none that
+	// it works again was recorded since.
+	Since *time.Time
 	// RecoveredAt is when the last email that it works again was recorded.
 	RecoveredAt *time.Time
 }
@@ -59,10 +49,10 @@ func Decide(s State, e Emailed, folded bool) Email {
 	case s.TestedAt == nil:
 	case s.FailingSince() != nil:
 		quiet := e.RecoveredAt != nil && s.TestedAt.Before(e.RecoveredAt.Add(QuietAfterRecovery))
-		if e.FailingAt == nil && !folded && !quiet {
+		if e.Since == nil && !folded && !quiet {
 			return EmailFailing
 		}
-	case s.Problem == nil && e.FailingAt != nil:
+	case s.Problem == nil && e.Since != nil:
 		return EmailRecovered
 	}
 	return NoEmail
@@ -72,7 +62,7 @@ func Decide(s State, e Emailed, folded bool) Email {
 func (e Emailed) After(email Email, s State) Emailed {
 	switch email {
 	case EmailFailing:
-		e.FailingAt, e.Since = s.TestedAt, s.FailingSince()
+		e.Since = s.FailingSince()
 	case EmailRecovered:
 		e = Emailed{RecoveredAt: s.TestedAt}
 	}

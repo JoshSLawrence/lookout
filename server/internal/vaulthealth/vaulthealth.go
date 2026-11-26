@@ -198,25 +198,21 @@ type Vault struct {
 	Own bool
 }
 
-// NextOfVault is Next, for a Registered vault whose connection last came to get a
-// token, after it was failing, or was given a client secret that got one, at
-// worked; and whether o says something new of the connection, so that should be
-// checked: it has come to get no token that the vault accepts, or to be failing
-// for that, or got none again since the connection came to work.
+// NextOfVault is Next, for a Registered vault.
 //
-// That Entra gave the connection no token says nothing of the vault, so a check
-// that gets one finds all that's known: a problem that may pass is a first
+// That Entra gave the vault's connection no token says nothing of the vault, so a
+// check that gets one finds all that's known: a problem that may pass is a first
 // failure, and one that a person has to fix is failing since now, unless the vault
 // was failing on its own before it got none, for one that a person has to fix,
 // as it still is. Getting none again changes nothing: the vault is failing since
 // it was, as it hasn't been reached since.
-func NextOfVault(prev Vault, o Outcome, saved, worked, at time.Time) (next Vault, doubted bool) {
+func NextOfVault(prev Vault, o Outcome, saved, at time.Time) Vault {
 	was := prev.State
 	gotNone := was.Problem != nil && NoToken(*was.Problem) && prev.NoToken
 	if gotNone && o.Problem != "" && !o.NoToken && (!prev.Own || o.Class == MayPass) {
 		was.FirstFailure, was.Since = nil, nil
 	}
-	next = Vault{State: Next(was, o, saved, at), NoToken: o.NoToken}
+	next := Vault{State: Next(was, o, saved, at), NoToken: o.NoToken}
 	began, begins := was.Since, next.Since
 	if next.Since == nil {
 		began, begins = was.FirstFailure, next.FirstFailure
@@ -225,11 +221,14 @@ func NextOfVault(prev Vault, o Outcome, saved, worked, at time.Time) (next Vault
 	if was.Problem != nil && begins != nil && began != nil && begins.Equal(*began) {
 		next.Own = prev.Own
 	}
-	if o.Problem == "" || !NoToken(o.Problem) {
-		return next, false
-	}
-	return next, prev.Problem == nil || !NoToken(*prev.Problem) || prev.TestedAt.Before(worked) || (o.NoToken && !prev.NoToken) ||
-		(next.FailingSince() != nil && was.FailingSince() == nil)
+	return next
+}
+
+// Emails reports whether a vault's state can send the email that it's failing:
+// not while Entra gives its connection no token, which is the connection's
+// problem, and its email's.
+func (v Vault) Emails() bool {
+	return v.Problem == nil || !NoToken(*v.Problem) || !v.NoToken
 }
 
 // vaultProblems is every problem a check of a vault can find but

@@ -229,7 +229,7 @@ func (q *Queries) GetKeyVaultSettings(ctx context.Context, organizationID uuid.U
 }
 
 const getRegisteredVault = `-- name: GetRegisteredVault :one
-SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem, key_vault_connection_id, first_failure_at, failing_since, failing_notified_at, notified_failing_since, recovered_notified_at, connection_check_asked_at, last_test_no_token, failing_own FROM registered_vaults WHERE organization_id = $1 AND id = $2
+SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem, key_vault_connection_id, first_failure_at, failing_since, notified_failing_since, recovered_notified_at, last_test_no_token, failing_own FROM registered_vaults WHERE organization_id = $1 AND id = $2
 `
 
 type GetRegisteredVaultParams struct {
@@ -258,10 +258,8 @@ func (q *Queries) GetRegisteredVault(ctx context.Context, arg GetRegisteredVault
 		&i.KeyVaultConnectionID,
 		&i.FirstFailureAt,
 		&i.FailingSince,
-		&i.FailingNotifiedAt,
 		&i.NotifiedFailingSince,
 		&i.RecoveredNotifiedAt,
-		&i.ConnectionCheckAskedAt,
 		&i.LastTestNoToken,
 		&i.FailingOwn,
 	)
@@ -327,29 +325,17 @@ SELECT v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.tenant_id, t.tenant_id)::uuid AS connection_tenant_id,
     coalesce(k.display_name, t.display_name)::text AS connection_name,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
-    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since,
-    v.failing_notified_at, v.notified_failing_since, v.recovered_notified_at,
-    o.name AS organization_name, o.slug AS organization_slug,
-    coalesce(v.last_test_problem IN ('connection', 'client_secret_unreadable') AND ((
-        coalesce(v.last_test_no_token, true) AND v.connection_check_asked_at > v.last_tested_at - make_interval(secs => $1::double precision)
-    ) OR CASE WHEN k.id IS NOT NULL THEN k.last_check_problem IS NOT NULL OR k.client_secret_unreadable_at IS NOT NULL
-            OR k.last_checked_at IS NULL OR k.last_checked_at < v.connection_check_asked_at
-        ELSE t.client_secret_unreadable_at IS NOT NULL
-            OR t.last_sync_succeeded_at IS NULL OR t.last_sync_error_at > t.last_sync_succeeded_at
-            OR t.last_sync_succeeded_at < v.connection_check_asked_at + make_interval(secs => $2::double precision)
-            OR EXISTS (SELECT 1 FROM connection_self_rotations r
-                WHERE r.connection = 'entra' AND r.entra_tenant_id = t.tenant_id AND r.end_at < v.last_tested_at)
-    END), false)::boolean AS folded
+    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since, v.last_test_no_token,
+    v.notified_failing_since, v.recovered_notified_at,
+    o.name AS organization_name, o.slug AS organization_slug
 FROM registered_vaults v
 JOIN organizations o ON o.id = v.organization_id
 LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
 LEFT JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
-WHERE v.organization_id = $3 AND v.id = $4
+WHERE v.organization_id = $1 AND v.id = $2
 `
 
 type GetRegisteredVaultForEmailParams struct {
-	NoTokenSecs    float64
-	TokenSecs      float64
 	OrganizationID uuid.UUID
 	ID             uuid.UUID
 }
@@ -367,32 +353,18 @@ type GetRegisteredVaultForEmailRow struct {
 	LastTestProblem      *string
 	FirstFailureAt       *time.Time
 	FailingSince         *time.Time
-	FailingNotifiedAt    *time.Time
+	LastTestNoToken      *bool
 	NotifiedFailingSince *time.Time
 	RecoveredNotifiedAt  *time.Time
 	OrganizationName     string
 	OrganizationSlug     string
-	Folded               bool
 }
 
 // What an email about a Registered vault's health says, and what decides
 // whether one is due: its last test, as it's just been stored, under the
-// vault's lock, and what Organization admins were last emailed. folded means
-// it got no token, and its connection may be to blame: a Key Vault connection
-// that gets none either, or hasn't been checked since the vault came to get
-// none, or an Entra connection whose sync fails, whose client secret is
-// unreadable or expired, or that hasn't synced since, by more than how long a
-// token that Entra gave before then works for; or, whatever its connection's
-// checks find, one that Entra has given none for less than no_token_secs, as a
-// connection's check can meet a moment that its vault's doesn't. It covers
-// whatever ListConnectionAttention folds a vault for.
+// vault's lock, and what Organization admins were last emailed.
 func (q *Queries) GetRegisteredVaultForEmail(ctx context.Context, arg GetRegisteredVaultForEmailParams) (GetRegisteredVaultForEmailRow, error) {
-	row := q.db.QueryRow(ctx, getRegisteredVaultForEmail,
-		arg.NoTokenSecs,
-		arg.TokenSecs,
-		arg.OrganizationID,
-		arg.ID,
-	)
+	row := q.db.QueryRow(ctx, getRegisteredVaultForEmail, arg.OrganizationID, arg.ID)
 	var i GetRegisteredVaultForEmailRow
 	err := row.Scan(
 		&i.Name,
@@ -407,18 +379,17 @@ func (q *Queries) GetRegisteredVaultForEmail(ctx context.Context, arg GetRegiste
 		&i.LastTestProblem,
 		&i.FirstFailureAt,
 		&i.FailingSince,
-		&i.FailingNotifiedAt,
+		&i.LastTestNoToken,
 		&i.NotifiedFailingSince,
 		&i.RecoveredNotifiedAt,
 		&i.OrganizationName,
 		&i.OrganizationSlug,
-		&i.Folded,
 	)
 	return i, err
 }
 
 const getRegisteredVaultForUpdate = `-- name: GetRegisteredVaultForUpdate :one
-SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem, key_vault_connection_id, first_failure_at, failing_since, failing_notified_at, notified_failing_since, recovered_notified_at, connection_check_asked_at, last_test_no_token, failing_own FROM registered_vaults WHERE organization_id = $1 AND id = $2 FOR UPDATE
+SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem, key_vault_connection_id, first_failure_at, failing_since, notified_failing_since, recovered_notified_at, last_test_no_token, failing_own FROM registered_vaults WHERE organization_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetRegisteredVaultForUpdateParams struct {
@@ -447,10 +418,8 @@ func (q *Queries) GetRegisteredVaultForUpdate(ctx context.Context, arg GetRegist
 		&i.KeyVaultConnectionID,
 		&i.FirstFailureAt,
 		&i.FailingSince,
-		&i.FailingNotifiedAt,
 		&i.NotifiedFailingSince,
 		&i.RecoveredNotifiedAt,
-		&i.ConnectionCheckAskedAt,
 		&i.LastTestNoToken,
 		&i.FailingOwn,
 	)
@@ -519,11 +488,9 @@ func (q *Queries) GetRegisteredVaultHealth(ctx context.Context, arg GetRegistere
 const getRegisteredVaultHealthForUpdate = `-- name: GetRegisteredVaultHealthForUpdate :one
 SELECT v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
-    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since, v.connection_check_asked_at, v.last_test_no_token, v.failing_own,
+    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since, v.last_test_no_token, v.failing_own,
     k.last_checked_at AS connection_checked_at,
-    coalesce(k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS client_secret_set_at,
-    greatest(coalesce(k.working_since, k.last_checked_at), coalesce(t.sync_working_since, t.last_sync_succeeded_at),
-        k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS connection_worked_at
+    coalesce(k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS client_secret_set_at
 FROM registered_vaults v
 LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
 LEFT JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
@@ -537,29 +504,25 @@ type GetRegisteredVaultHealthForUpdateParams struct {
 }
 
 type GetRegisteredVaultHealthForUpdateRow struct {
-	OrganizationID         uuid.UUID
-	Name                   string
-	VaultUri               string
-	EntraTenantID          *uuid.UUID
-	KeyVaultConnectionID   *uuid.UUID
-	ClientID               uuid.UUID
-	LastTestedAt           *time.Time
-	LastTestedClientID     *uuid.UUID
-	LastTestProblem        *string
-	FirstFailureAt         *time.Time
-	FailingSince           *time.Time
-	ConnectionCheckAskedAt *time.Time
-	LastTestNoToken        *bool
-	FailingOwn             *bool
-	ConnectionCheckedAt    *time.Time
-	ClientSecretSetAt      time.Time
-	ConnectionWorkedAt     time.Time
+	OrganizationID       uuid.UUID
+	Name                 string
+	VaultUri             string
+	EntraTenantID        *uuid.UUID
+	KeyVaultConnectionID *uuid.UUID
+	ClientID             uuid.UUID
+	LastTestedAt         *time.Time
+	LastTestedClientID   *uuid.UUID
+	LastTestProblem      *string
+	FirstFailureAt       *time.Time
+	FailingSince         *time.Time
+	LastTestNoToken      *bool
+	FailingOwn           *bool
+	ConnectionCheckedAt  *time.Time
+	ClientSecretSetAt    time.Time
 }
 
 // GetRegisteredVaultHealth, locking the vault so that a test is recorded after
-// the one before it. connection_worked_at is when its connection last came to get
-// a token after it was failing, or was given a client secret that got one; or,
-// until this Lookout has checked or synced it, when it last did get one.
+// the one before it.
 func (q *Queries) GetRegisteredVaultHealthForUpdate(ctx context.Context, arg GetRegisteredVaultHealthForUpdateParams) (GetRegisteredVaultHealthForUpdateRow, error) {
 	row := q.db.QueryRow(ctx, getRegisteredVaultHealthForUpdate, arg.OrganizationID, arg.ID)
 	var i GetRegisteredVaultHealthForUpdateRow
@@ -575,12 +538,10 @@ func (q *Queries) GetRegisteredVaultHealthForUpdate(ctx context.Context, arg Get
 		&i.LastTestProblem,
 		&i.FirstFailureAt,
 		&i.FailingSince,
-		&i.ConnectionCheckAskedAt,
 		&i.LastTestNoToken,
 		&i.FailingOwn,
 		&i.ConnectionCheckedAt,
 		&i.ClientSecretSetAt,
-		&i.ConnectionWorkedAt,
 	)
 	return i, err
 }
@@ -649,7 +610,7 @@ INSERT INTO registered_vaults (
     $1, $2, $3, $4::uuid, $5::uuid,
     $6, $7, clock_timestamp(), $8::uuid
 )
-RETURNING id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem, key_vault_connection_id, first_failure_at, failing_since, failing_notified_at, notified_failing_since, recovered_notified_at, connection_check_asked_at, last_test_no_token, failing_own
+RETURNING id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem, key_vault_connection_id, first_failure_at, failing_since, notified_failing_since, recovered_notified_at, last_test_no_token, failing_own
 `
 
 type InsertRegisteredVaultParams struct {
@@ -695,10 +656,8 @@ func (q *Queries) InsertRegisteredVault(ctx context.Context, arg InsertRegistere
 		&i.KeyVaultConnectionID,
 		&i.FirstFailureAt,
 		&i.FailingSince,
-		&i.FailingNotifiedAt,
 		&i.NotifiedFailingSince,
 		&i.RecoveredNotifiedAt,
-		&i.ConnectionCheckAskedAt,
 		&i.LastTestNoToken,
 		&i.FailingOwn,
 	)
@@ -863,7 +822,7 @@ func (q *Queries) ListRegisteredVaultTeams(ctx context.Context, arg ListRegister
 }
 
 const listRegisteredVaults = `-- name: ListRegisteredVaults :many
-SELECT v.id, v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.shared_with_all_teams, v.created_by, v.created_at, v.updated_at, v.version, v.connection_changed_at, v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.key_vault_connection_id, v.first_failure_at, v.failing_since, v.failing_notified_at, v.notified_failing_since, v.recovered_notified_at, v.connection_check_asked_at, v.last_test_no_token, v.failing_own, coalesce(k.display_name, t.display_name)::text AS connection_name,
+SELECT v.id, v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.shared_with_all_teams, v.created_by, v.created_at, v.updated_at, v.version, v.connection_changed_at, v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.key_vault_connection_id, v.first_failure_at, v.failing_since, v.notified_failing_since, v.recovered_notified_at, v.last_test_no_token, v.failing_own, coalesce(k.display_name, t.display_name)::text AS connection_name,
     coalesce(k.tenant_id, t.tenant_id)::uuid AS connection_tenant_id, coalesce(k.client_id, t.client_id)::uuid AS client_id,
     n.bindings, n.failing, n.unregistered, w.last_written_at
 FROM registered_vaults v
@@ -936,10 +895,8 @@ func (q *Queries) ListRegisteredVaults(ctx context.Context, arg ListRegisteredVa
 			&i.RegisteredVault.KeyVaultConnectionID,
 			&i.RegisteredVault.FirstFailureAt,
 			&i.RegisteredVault.FailingSince,
-			&i.RegisteredVault.FailingNotifiedAt,
 			&i.RegisteredVault.NotifiedFailingSince,
 			&i.RegisteredVault.RecoveredNotifiedAt,
-			&i.RegisteredVault.ConnectionCheckAskedAt,
 			&i.RegisteredVault.LastTestNoToken,
 			&i.RegisteredVault.FailingOwn,
 			&i.ConnectionName,
@@ -1388,22 +1345,20 @@ const recordRegisteredVaultTest = `-- name: RecordRegisteredVaultTest :exec
 UPDATE registered_vaults SET
     last_tested_at = $1::timestamptz, last_tested_client_id = $2::uuid, last_test_problem = $3::text,
     first_failure_at = $4::timestamptz, failing_since = $5::timestamptz,
-    connection_check_asked_at = $6::timestamptz,
-    last_test_no_token = $7::boolean, failing_own = $8::boolean
-WHERE organization_id = $9 AND id = $10
+    last_test_no_token = $6::boolean, failing_own = $7::boolean
+WHERE organization_id = $8 AND id = $9
 `
 
 type RecordRegisteredVaultTestParams struct {
-	TestedAt               time.Time
-	ClientID               uuid.UUID
-	Problem                *string
-	FirstFailureAt         *time.Time
-	FailingSince           *time.Time
-	ConnectionCheckAskedAt *time.Time
-	NoToken                bool
-	Own                    bool
-	OrganizationID         uuid.UUID
-	ID                     uuid.UUID
+	TestedAt       time.Time
+	ClientID       uuid.UUID
+	Problem        *string
+	FirstFailureAt *time.Time
+	FailingSince   *time.Time
+	NoToken        bool
+	Own            bool
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
 }
 
 // Stores a test of a vault with its connection, when that had client_id. The
@@ -1416,7 +1371,6 @@ func (q *Queries) RecordRegisteredVaultTest(ctx context.Context, arg RecordRegis
 		arg.Problem,
 		arg.FirstFailureAt,
 		arg.FailingSince,
-		arg.ConnectionCheckAskedAt,
 		arg.NoToken,
 		arg.Own,
 		arg.OrganizationID,
@@ -1479,14 +1433,12 @@ func (q *Queries) SetKeyVaultSettings(ctx context.Context, arg SetKeyVaultSettin
 
 const setRegisteredVaultEmailed = `-- name: SetRegisteredVaultEmailed :exec
 UPDATE registered_vaults SET
-    failing_notified_at = $1::timestamptz,
-    notified_failing_since = $2::timestamptz,
-    recovered_notified_at = $3::timestamptz
-WHERE organization_id = $4 AND id = $5
+    notified_failing_since = $1::timestamptz,
+    recovered_notified_at = $2::timestamptz
+WHERE organization_id = $3 AND id = $4
 `
 
 type SetRegisteredVaultEmailedParams struct {
-	FailingNotifiedAt    *time.Time
 	NotifiedFailingSince *time.Time
 	RecoveredNotifiedAt  *time.Time
 	OrganizationID       uuid.UUID
@@ -1497,7 +1449,6 @@ type SetRegisteredVaultEmailedParams struct {
 // in the transaction that records the email.
 func (q *Queries) SetRegisteredVaultEmailed(ctx context.Context, arg SetRegisteredVaultEmailedParams) error {
 	_, err := q.db.Exec(ctx, setRegisteredVaultEmailed,
-		arg.FailingNotifiedAt,
 		arg.NotifiedFailingSince,
 		arg.RecoveredNotifiedAt,
 		arg.OrganizationID,
@@ -1549,7 +1500,6 @@ UPDATE registered_vaults SET
     last_test_problem = CASE WHEN $3::boolean THEN NULL ELSE last_test_problem END,
     first_failure_at = CASE WHEN $3::boolean THEN NULL ELSE first_failure_at END,
     failing_since = CASE WHEN $3::boolean THEN NULL ELSE failing_since END,
-    connection_check_asked_at = CASE WHEN $3::boolean THEN NULL ELSE connection_check_asked_at END,
     entra_tenant_id = $5::uuid,
     key_vault_connection_id = $6::uuid,
     updated_at = now()

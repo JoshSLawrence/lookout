@@ -303,8 +303,6 @@ type EntraTenant struct {
 	SignInApproval               string
 	SignInApprovalClientID       *uuid.UUID
 	SignInApprovalCheckedAt      *time.Time
-	SyncFailingFrom              *time.Time
-	SyncWorkingSince             *time.Time
 }
 
 type Invitation struct {
@@ -339,10 +337,8 @@ type KeyVaultConnection struct {
 	LastCheckProblem             *string
 	FirstFailureAt               *time.Time
 	FailingSince                 *time.Time
-	FailingNotifiedAt            *time.Time
 	NotifiedFailingSince         *time.Time
 	RecoveredNotifiedAt          *time.Time
-	WorkingSince                 *time.Time
 }
 
 type LifecycleOccurrence struct {
@@ -534,29 +530,27 @@ type RefreshBudget struct {
 }
 
 type RegisteredVault struct {
-	ID                     uuid.UUID
-	OrganizationID         uuid.UUID
-	Name                   string
-	VaultUri               string
-	EntraTenantID          *uuid.UUID
-	SharedWithAllTeams     bool
-	CreatedBy              *uuid.UUID
-	CreatedAt              time.Time
-	UpdatedAt              time.Time
-	Version                int32
-	ConnectionChangedAt    *time.Time
-	LastTestedAt           *time.Time
-	LastTestedClientID     *uuid.UUID
-	LastTestProblem        *string
-	KeyVaultConnectionID   *uuid.UUID
-	FirstFailureAt         *time.Time
-	FailingSince           *time.Time
-	FailingNotifiedAt      *time.Time
-	NotifiedFailingSince   *time.Time
-	RecoveredNotifiedAt    *time.Time
-	ConnectionCheckAskedAt *time.Time
-	LastTestNoToken        *bool
-	FailingOwn             *bool
+	ID                   uuid.UUID
+	OrganizationID       uuid.UUID
+	Name                 string
+	VaultUri             string
+	EntraTenantID        *uuid.UUID
+	SharedWithAllTeams   bool
+	CreatedBy            *uuid.UUID
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	Version              int32
+	ConnectionChangedAt  *time.Time
+	LastTestedAt         *time.Time
+	LastTestedClientID   *uuid.UUID
+	LastTestProblem      *string
+	KeyVaultConnectionID *uuid.UUID
+	FirstFailureAt       *time.Time
+	FailingSince         *time.Time
+	NotifiedFailingSince *time.Time
+	RecoveredNotifiedAt  *time.Time
+	LastTestNoToken      *bool
+	FailingOwn           *bool
 }
 
 type RegisteredVaultTeam struct {

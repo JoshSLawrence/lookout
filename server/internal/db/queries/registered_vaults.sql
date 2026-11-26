@@ -162,7 +162,6 @@ UPDATE registered_vaults SET
     last_test_problem = CASE WHEN @connection_changed::boolean THEN NULL ELSE last_test_problem END,
     first_failure_at = CASE WHEN @connection_changed::boolean THEN NULL ELSE first_failure_at END,
     failing_since = CASE WHEN @connection_changed::boolean THEN NULL ELSE failing_since END,
-    connection_check_asked_at = CASE WHEN @connection_changed::boolean THEN NULL ELSE connection_check_asked_at END,
     entra_tenant_id = sqlc.narg(entra_tenant_id)::uuid,
     key_vault_connection_id = sqlc.narg(key_vault_connection_id)::uuid,
     updated_at = now()
@@ -209,16 +208,12 @@ SELECT organization_id FROM registered_vaults WHERE id = @id;
 
 -- name: GetRegisteredVaultHealthForUpdate :one
 -- GetRegisteredVaultHealth, locking the vault so that a test is recorded after
--- the one before it. connection_worked_at is when its connection last came to get
--- a token after it was failing, or was given a client secret that got one; or,
--- until this Lookout has checked or synced it, when it last did get one.
+-- the one before it.
 SELECT v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
-    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since, v.connection_check_asked_at, v.last_test_no_token, v.failing_own,
+    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since, v.last_test_no_token, v.failing_own,
     k.last_checked_at AS connection_checked_at,
-    coalesce(k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS client_secret_set_at,
-    greatest(coalesce(k.working_since, k.last_checked_at), coalesce(t.sync_working_since, t.last_sync_succeeded_at),
-        k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS connection_worked_at
+    coalesce(k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS client_secret_set_at
 FROM registered_vaults v
 LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
 LEFT JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
@@ -236,39 +231,20 @@ SELECT clock_timestamp()::timestamptz AS now;
 UPDATE registered_vaults SET
     last_tested_at = @tested_at::timestamptz, last_tested_client_id = @client_id::uuid, last_test_problem = sqlc.narg(problem)::text,
     first_failure_at = sqlc.narg(first_failure_at)::timestamptz, failing_since = sqlc.narg(failing_since)::timestamptz,
-    connection_check_asked_at = sqlc.narg(connection_check_asked_at)::timestamptz,
     last_test_no_token = @no_token::boolean, failing_own = @own::boolean
 WHERE organization_id = @organization_id AND id = @id;
 
 -- name: GetRegisteredVaultForEmail :one
 -- What an email about a Registered vault's health says, and what decides
 -- whether one is due: its last test, as it's just been stored, under the
--- vault's lock, and what Organization admins were last emailed. folded means
--- it got no token, and its connection may be to blame: a Key Vault connection
--- that gets none either, or hasn't been checked since the vault came to get
--- none, or an Entra connection whose sync fails, whose client secret is
--- unreadable or expired, or that hasn't synced since, by more than how long a
--- token that Entra gave before then works for; or, whatever its connection's
--- checks find, one that Entra has given none for less than no_token_secs, as a
--- connection's check can meet a moment that its vault's doesn't. It covers
--- whatever ListConnectionAttention folds a vault for.
+-- vault's lock, and what Organization admins were last emailed.
 SELECT v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.tenant_id, t.tenant_id)::uuid AS connection_tenant_id,
     coalesce(k.display_name, t.display_name)::text AS connection_name,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
-    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since,
-    v.failing_notified_at, v.notified_failing_since, v.recovered_notified_at,
-    o.name AS organization_name, o.slug AS organization_slug,
-    coalesce(v.last_test_problem IN ('connection', 'client_secret_unreadable') AND ((
-        coalesce(v.last_test_no_token, true) AND v.connection_check_asked_at > v.last_tested_at - make_interval(secs => sqlc.arg(no_token_secs)::double precision)
-    ) OR CASE WHEN k.id IS NOT NULL THEN k.last_check_problem IS NOT NULL OR k.client_secret_unreadable_at IS NOT NULL
-            OR k.last_checked_at IS NULL OR k.last_checked_at < v.connection_check_asked_at
-        ELSE t.client_secret_unreadable_at IS NOT NULL
-            OR t.last_sync_succeeded_at IS NULL OR t.last_sync_error_at > t.last_sync_succeeded_at
-            OR t.last_sync_succeeded_at < v.connection_check_asked_at + make_interval(secs => sqlc.arg(token_secs)::double precision)
-            OR EXISTS (SELECT 1 FROM connection_self_rotations r
-                WHERE r.connection = 'entra' AND r.entra_tenant_id = t.tenant_id AND r.end_at < v.last_tested_at)
-    END), false)::boolean AS folded
+    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since, v.last_test_no_token,
+    v.notified_failing_since, v.recovered_notified_at,
+    o.name AS organization_name, o.slug AS organization_slug
 FROM registered_vaults v
 JOIN organizations o ON o.id = v.organization_id
 LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
@@ -279,7 +255,6 @@ WHERE v.organization_id = @organization_id AND v.id = @id;
 -- Stores what Organization admins were last emailed about the vault's health,
 -- in the transaction that records the email.
 UPDATE registered_vaults SET
-    failing_notified_at = sqlc.narg(failing_notified_at)::timestamptz,
     notified_failing_since = sqlc.narg(notified_failing_since)::timestamptz,
     recovered_notified_at = sqlc.narg(recovered_notified_at)::timestamptz
 WHERE organization_id = @organization_id AND id = @id;

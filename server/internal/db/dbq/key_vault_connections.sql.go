@@ -97,7 +97,7 @@ func (q *Queries) DeleteKeyVaultConnection(ctx context.Context, arg DeleteKeyVau
 }
 
 const getKeyVaultConnection = `-- name: GetKeyVaultConnection :one
-SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, first_failure_at, failing_since, failing_notified_at, notified_failing_since, recovered_notified_at, working_since FROM key_vault_connections WHERE organization_id = $1 AND id = $2
+SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, first_failure_at, failing_since, notified_failing_since, recovered_notified_at FROM key_vault_connections WHERE organization_id = $1 AND id = $2
 `
 
 type GetKeyVaultConnectionParams struct {
@@ -127,17 +127,15 @@ func (q *Queries) GetKeyVaultConnection(ctx context.Context, arg GetKeyVaultConn
 		&i.LastCheckProblem,
 		&i.FirstFailureAt,
 		&i.FailingSince,
-		&i.FailingNotifiedAt,
 		&i.NotifiedFailingSince,
 		&i.RecoveredNotifiedAt,
-		&i.WorkingSince,
 	)
 	return i, err
 }
 
 const getKeyVaultConnectionForEmail = `-- name: GetKeyVaultConnectionForEmail :one
 SELECT k.display_name, k.client_id, k.last_checked_at, k.last_check_problem, k.first_failure_at, k.failing_since,
-    k.failing_notified_at, k.notified_failing_since, k.recovered_notified_at,
+    k.notified_failing_since, k.recovered_notified_at,
     o.name AS organization_name, o.slug AS organization_slug
 FROM key_vault_connections k
 JOIN organizations o ON o.id = k.organization_id
@@ -156,7 +154,6 @@ type GetKeyVaultConnectionForEmailRow struct {
 	LastCheckProblem     *string
 	FirstFailureAt       *time.Time
 	FailingSince         *time.Time
-	FailingNotifiedAt    *time.Time
 	NotifiedFailingSince *time.Time
 	RecoveredNotifiedAt  *time.Time
 	OrganizationName     string
@@ -176,7 +173,6 @@ func (q *Queries) GetKeyVaultConnectionForEmail(ctx context.Context, arg GetKeyV
 		&i.LastCheckProblem,
 		&i.FirstFailureAt,
 		&i.FailingSince,
-		&i.FailingNotifiedAt,
 		&i.NotifiedFailingSince,
 		&i.RecoveredNotifiedAt,
 		&i.OrganizationName,
@@ -186,7 +182,7 @@ func (q *Queries) GetKeyVaultConnectionForEmail(ctx context.Context, arg GetKeyV
 }
 
 const getKeyVaultConnectionForUpdate = `-- name: GetKeyVaultConnectionForUpdate :one
-SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, first_failure_at, failing_since, failing_notified_at, notified_failing_since, recovered_notified_at, working_since FROM key_vault_connections WHERE organization_id = $1 AND id = $2 FOR NO KEY UPDATE
+SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, first_failure_at, failing_since, notified_failing_since, recovered_notified_at FROM key_vault_connections WHERE organization_id = $1 AND id = $2 FOR NO KEY UPDATE
 `
 
 type GetKeyVaultConnectionForUpdateParams struct {
@@ -218,10 +214,8 @@ func (q *Queries) GetKeyVaultConnectionForUpdate(ctx context.Context, arg GetKey
 		&i.LastCheckProblem,
 		&i.FirstFailureAt,
 		&i.FailingSince,
-		&i.FailingNotifiedAt,
 		&i.NotifiedFailingSince,
 		&i.RecoveredNotifiedAt,
-		&i.WorkingSince,
 	)
 	return i, err
 }
@@ -792,9 +786,6 @@ func (q *Queries) MarkKeyVaultConnectionUnreadable(ctx context.Context, arg Mark
 const recordKeyVaultConnectionCheck = `-- name: RecordKeyVaultConnectionCheck :exec
 UPDATE key_vault_connections SET
     last_checked_at = $1::timestamptz, last_check_problem = $2::text,
-    -- The epoch, rather than NULL, says that this Lookout, which keeps it, has.
-    working_since = CASE WHEN $2::text IS NULL AND failing_since IS NOT NULL THEN $1::timestamptz
-        ELSE coalesce(working_since, 'epoch') END,
     first_failure_at = $3::timestamptz, failing_since = $4::timestamptz
 WHERE organization_id = $5 AND id = $6
 `
@@ -860,14 +851,12 @@ func (q *Queries) ResealKeyVaultConnectionSecret(ctx context.Context, arg Reseal
 
 const setKeyVaultConnectionEmailed = `-- name: SetKeyVaultConnectionEmailed :exec
 UPDATE key_vault_connections SET
-    failing_notified_at = $1::timestamptz,
-    notified_failing_since = $2::timestamptz,
-    recovered_notified_at = $3::timestamptz
-WHERE organization_id = $4 AND id = $5
+    notified_failing_since = $1::timestamptz,
+    recovered_notified_at = $2::timestamptz
+WHERE organization_id = $3 AND id = $4
 `
 
 type SetKeyVaultConnectionEmailedParams struct {
-	FailingNotifiedAt    *time.Time
 	NotifiedFailingSince *time.Time
 	RecoveredNotifiedAt  *time.Time
 	OrganizationID       uuid.UUID
@@ -877,7 +866,6 @@ type SetKeyVaultConnectionEmailedParams struct {
 // As SetRegisteredVaultEmailed.
 func (q *Queries) SetKeyVaultConnectionEmailed(ctx context.Context, arg SetKeyVaultConnectionEmailedParams) error {
 	_, err := q.db.Exec(ctx, setKeyVaultConnectionEmailed,
-		arg.FailingNotifiedAt,
 		arg.NotifiedFailingSince,
 		arg.RecoveredNotifiedAt,
 		arg.OrganizationID,

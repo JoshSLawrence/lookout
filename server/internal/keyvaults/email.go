@@ -22,13 +22,16 @@ func (s *Service) email(ctx context.Context, tx pgx.Tx, q *dbq.Queries, org, id 
 	if s.Email.Recorder == nil {
 		return nil
 	}
-	row, err := q.GetRegisteredVaultForEmail(ctx, dbq.GetRegisteredVaultForEmailParams{OrganizationID: org, ID: id, TokenSecs: vaulthealth.TokenLife.Seconds(), NoTokenSecs: vaulthealth.NoTokenFor.Seconds()})
+	row, err := q.GetRegisteredVaultForEmail(ctx, dbq.GetRegisteredVaultForEmailParams{OrganizationID: org, ID: id})
 	if err != nil {
 		return fmt.Errorf("read the Registered vault's health: %w", err)
 	}
 	st := vaulthealth.OfRow(row.LastTestedAt, row.LastTestedClientID, row.ClientID, row.LastTestProblem, row.FirstFailureAt, row.FailingSince)
-	emailed := vaulthealth.Emailed{FailingAt: row.FailingNotifiedAt, Since: row.NotifiedFailingSince, RecoveredAt: row.RecoveredNotifiedAt}
-	email := vaulthealth.Decide(st, emailed, row.Folded)
+	emailed := vaulthealth.Emailed{Since: row.NotifiedFailingSince, RecoveredAt: row.RecoveredNotifiedAt}
+	// One stored by a Lookout from before which knew, if it got no token, is taken
+	// to have got none from Entra.
+	vault := vaulthealth.Vault{State: st, NoToken: row.LastTestNoToken == nil || *row.LastTestNoToken}
+	email := vaulthealth.Decide(st, emailed, !vault.Emails())
 	if email == vaulthealth.NoEmail {
 		return nil
 	}
@@ -72,7 +75,7 @@ func (s *Service) email(ctx context.Context, tx pgx.Tx, q *dbq.Queries, org, id 
 	}
 	after := emailed.After(email, st)
 	if err := q.SetRegisteredVaultEmailed(ctx, dbq.SetRegisteredVaultEmailedParams{
-		OrganizationID: org, ID: id, FailingNotifiedAt: after.FailingAt, NotifiedFailingSince: after.Since, RecoveredNotifiedAt: after.RecoveredAt,
+		OrganizationID: org, ID: id, NotifiedFailingSince: after.Since, RecoveredNotifiedAt: after.RecoveredAt,
 	}); err != nil {
 		return fmt.Errorf("store that the Registered vault's health was emailed: %w", err)
 	}

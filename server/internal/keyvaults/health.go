@@ -249,31 +249,16 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid
 	if cur.FailingOwn != nil {
 		prev.Own = *cur.FailingOwn
 	}
-	next, doubted := vaulthealth.NextOfVault(prev, o, cur.ClientSecretSetAt, cur.ConnectionWorkedAt, at)
-	var asked *time.Time
-	switch {
-	case doubted:
-		asked = &at
-	case next.Problem == nil || !vaulthealth.NoToken(*next.Problem):
-	case cur.ConnectionCheckAskedAt != nil:
-		asked = cur.ConnectionCheckAskedAt
-	default:
-		// Stored by a Lookout from before it was.
-		asked = &at
-		if prev.FirstFailure != nil {
-			asked = prev.FirstFailure
-		}
-	}
+	next := vaulthealth.NextOfVault(prev, o, cur.ClientSecretSetAt, at)
 	if err := q.RecordRegisteredVaultTest(ctx, dbq.RecordRegisteredVaultTestParams{
 		OrganizationID: cur.OrganizationID, ID: id, ClientID: conn.ClientID, TestedAt: at, Problem: next.Problem,
-		FirstFailureAt: next.FirstFailure, FailingSince: next.Since, ConnectionCheckAskedAt: asked, NoToken: next.NoToken, Own: next.Own,
+		FirstFailureAt: next.FirstFailure, FailingSince: next.Since, NoToken: next.NoToken, Own: next.Own,
 	}); err != nil {
 		return time.Time{}, fmt.Errorf("store the test: %w", err)
 	}
-	// Asked for just now, or 10 minutes ago, and not made since, as when the
-	// worker that was making it stopped: the vault's email waits for it.
-	if cur.KeyVaultConnectionID != nil && asked != nil && (asked.Equal(at) ||
-		(!at.Before(asked.Add(vaulthealth.RetryAfterFailure)) && (cur.ConnectionCheckedAt == nil || cur.ConnectionCheckedAt.Before(*asked)))) {
+	justNoToken := prev.Problem == nil || !vaulthealth.NoToken(*prev.Problem) || prev.TestedAt.Before(cur.ClientSecretSetAt)
+	justFailing := next.FailingSince() != nil && prev.FailingSince() == nil
+	if cur.KeyVaultConnectionID != nil && vaulthealth.NoToken(o.Problem) && (justNoToken || justFailing) {
 		if err := vaulthealth.QueueConnection(ctx, s.jobs, tx, *cur.KeyVaultConnectionID); err != nil {
 			return time.Time{}, err
 		}

@@ -275,7 +275,7 @@ func (q *Queries) ForgetSupersededConnectionSecret(ctx context.Context, arg Forg
 }
 
 const getEntraConnection = `-- name: GetEntraConnection :one
-SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, sync_failing_from, sync_working_since FROM entra_tenants WHERE tenant_id = $1
+SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at FROM entra_tenants WHERE tenant_id = $1
 `
 
 func (q *Queries) GetEntraConnection(ctx context.Context, tenantID uuid.UUID) (EntraTenant, error) {
@@ -313,8 +313,6 @@ func (q *Queries) GetEntraConnection(ctx context.Context, tenantID uuid.UUID) (E
 		&i.SignInApproval,
 		&i.SignInApprovalClientID,
 		&i.SignInApprovalCheckedAt,
-		&i.SyncFailingFrom,
-		&i.SyncWorkingSince,
 	)
 	return i, err
 }
@@ -814,7 +812,7 @@ func (q *Queries) ListSupersededConnectionSecretsOf(ctx context.Context, selfRot
 }
 
 const lockEntraConnection = `-- name: LockEntraConnection :one
-SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, sync_failing_from, sync_working_since FROM entra_tenants WHERE tenant_id = $1 FOR UPDATE
+SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at FROM entra_tenants WHERE tenant_id = $1 FOR UPDATE
 `
 
 func (q *Queries) LockEntraConnection(ctx context.Context, tenantID uuid.UUID) (EntraTenant, error) {
@@ -852,8 +850,6 @@ func (q *Queries) LockEntraConnection(ctx context.Context, tenantID uuid.UUID) (
 		&i.SignInApproval,
 		&i.SignInApprovalClientID,
 		&i.SignInApprovalCheckedAt,
-		&i.SyncFailingFrom,
-		&i.SyncWorkingSince,
 	)
 	return i, err
 }
@@ -1344,7 +1340,7 @@ func (q *Queries) StorePendingClientSecret(ctx context.Context, arg StorePending
 
 const switchEntraConnectionSecret = `-- name: SwitchEntraConnectionSecret :execrows
 UPDATE entra_tenants
-SET client_secret_key_version = $1, client_secret_ciphertext = $2, sync_working_since = clock_timestamp(),
+SET client_secret_key_version = $1, client_secret_ciphertext = $2,
     client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL, updated_at = now()
 WHERE tenant_id = $3 AND client_id = $4
 `
@@ -1359,8 +1355,7 @@ type SwitchEntraConnectionSecretParams struct {
 // Replaces the Entra connection's sealed client secret with the one a
 // self-rotation created. It leaves client_secret_set_at alone: that marks
 // the connection Lookout detected the write mode of, and the app
-// registration and its permissions are unchanged. The rotation has got a token
-// with the new one.
+// registration and its permissions are unchanged.
 func (q *Queries) SwitchEntraConnectionSecret(ctx context.Context, arg SwitchEntraConnectionSecretParams) (int64, error) {
 	result, err := q.db.Exec(ctx, switchEntraConnectionSecret,
 		arg.KeyVersion,
@@ -1378,8 +1373,7 @@ const switchKeyVaultConnectionSecret = `-- name: SwitchKeyVaultConnectionSecret 
 UPDATE key_vault_connections
 SET client_secret_key_version = $1, client_secret_ciphertext = $2,
     client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL,
-    last_checked_at = clock_timestamp(), last_check_problem = NULL, first_failure_at = NULL, failing_since = NULL,
-    working_since = clock_timestamp()
+    last_checked_at = clock_timestamp(), last_check_problem = NULL, first_failure_at = NULL, failing_since = NULL
 WHERE organization_id = $3 AND id = $4 AND client_secret_set_at = $5
 `
 

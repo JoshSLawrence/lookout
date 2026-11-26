@@ -42,10 +42,8 @@ type simObject struct {
 	found time.Duration
 	// wasCertain means that one of them found one that a person has to fix.
 	wasCertain bool
-	// worked is when a check last found a vault working, or -1, and seen what the
-	// last check whose connection worked found it to be.
+	// worked is when a check last found a vault working, or -1.
 	worked time.Duration
-	seen   azure.KeyVaultProblem
 }
 
 // simulation plays the worker, Organization admins, Entra and Key Vault for days,
@@ -60,6 +58,8 @@ type simulation struct {
 	objects       []*simObject
 	writer, entra *simObject
 	emails        int
+	// gap is how long after a sync that fails, though Entra works, the next passes.
+	gap time.Duration
 	// tests counts what's rate-limited, each past the last.
 	tests int
 	log   []string
@@ -140,13 +140,16 @@ func (s *simulation) setConnection(o *simObject, p azure.ConnectionProblem) {
 
 func (s *simulation) sc() *emailScene { return s.emailScene }
 
-// nextTest lets the next test or save run: each is a minute after the last, by the
-// clock that rate limits go by.
-func (s *simulation) nextTest() {
+// limited runs a test or a save past its rate limit: each is a minute after the
+// last, by the clock that rate limits go by, which is put back after it, so that
+// nothing else goes by it.
+func (s *simulation) limited(do func()) {
 	s.tests++
 	at := time.Now().Add(time.Duration(s.tests) * time.Minute)
 	s.h.keyVaults.Now = func() time.Time { return at }
 	s.h.keyVaultConnections.Now = s.h.keyVaults.Now
+	defer func() { s.h.keyVaults.Now, s.h.keyVaultConnections.Now = time.Now, time.Now }()
+	do()
 }
 
 // check checks something, by the worker or an Organization admin's test, and
@@ -154,23 +157,20 @@ func (s *simulation) nextTest() {
 func (s *simulation) check(o *simObject) {
 	s.t.Helper()
 	if o.via != nil && o.via.problem == "" {
-		o.seen = o.own
 		if o.own == "" {
 			o.found, o.wasCertain, o.worked = -1, false, s.now
 		} else if o.found < 0 {
 			o.found = s.now
 		}
-		o.wasCertain = o.wasCertain || o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall || o.own == simNone
+		o.wasCertain = o.wasCertain || o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall
 	}
 	switch {
 	case o == s.writer && s.chance(0.2):
-		s.nextTest()
-		s.testWriter()
+		s.limited(func() { s.testWriter() })
 	case o == s.writer:
 		s.checkWriter()
 	case s.chance(0.2):
-		s.nextTest()
-		s.test(o.id)
+		s.limited(func() { s.test(o.id) })
 	default:
 		s.emailScene.check(o.id)
 	}
@@ -200,29 +200,23 @@ func (s *simulation) read(o *simObject, checked bool) {
 			switch {
 			case o.via == nil && o.problem == "":
 				s.fail("%s works, and is emailed as failing", o.name)
-			// Lookout last saw it get no token with a connection that works, which
-			// may have changed unseen since.
-			case o.via != nil && o.seen == simNone && e.Summary == vaulthealth.CauseOfVault("connection").Is:
-			case o.via != nil && dead && o.own != simNone:
-				s.fail("%s is emailed for its connection, which gets no token (%s): %s", o.name, o.via.problem, e.Summary)
+			// Getting no token is its connection's, never the vault's email.
+			case o.via != nil && (dead || o.own == simNone):
+				s.fail("%s is emailed though it gets no token (its connection's: %q): %s", o.name, o.via.problem, e.Summary)
 			case o.via != nil && o.own == "":
 				s.fail("%s works, and is emailed as failing: %s", o.name, e.Summary)
-			case o.via != nil && o.own != simNone && e.Summary != vaulthealth.CauseOfVault(string(o.own)).Is:
+			case o.via != nil && e.Summary != vaulthealth.CauseOfVault(string(o.own)).Is:
 				s.fail("%s is %s, and is emailed as: %s", o.name, o.own, e.Summary)
 			case o.via == nil && (e.Summary != vaulthealth.CauseOfConnection(string(o.problem)).Is || o.problem == azure.ProblemSecretPropagating):
 				s.fail("%s is %s, and is emailed as: %s", o.name, o.problem, e.Summary)
 			}
 			if o.via != nil && !dead && o.own != "" {
 				// The times of a run of checks are a moment apart.
-				// Getting no token, it was failing since it last worked.
 				found := o.found
-				if o.own == simNone {
-					found = o.worked
-				}
 				if since := time.Since(e.FailingSince); found >= 0 && since > s.now-found+time.Minute {
 					s.fail("%s is emailed as failing since %s ago, and was first found to %s ago", o.name, since, s.now-found)
 				}
-				certain := o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall || o.own == simNone
+				certain := o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall
 				if !certain && !o.wasCertain && s.now-o.found < vaulthealth.RetryAfterFailure {
 					s.fail("%s is emailed for %s, %s after it was first found, which may pass", o.name, o.own, s.now-o.found)
 				}
@@ -295,9 +289,9 @@ func (s *simulation) sync() {
 		if err = q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{TenantID: s.contoso, Error: new("x")}); err != nil {
 			s.t.Fatal(err)
 		}
-		// The next, a minute later, passes.
-		s.now += time.Minute
-		s.pass(time.Minute)
+		// The next passes, after a while.
+		s.now += s.gap
+		s.pass(s.gap)
 	}
 	if s.entra.problem != "" && s.entra.problem != azure.ProblemSecretPropagating && s.now-s.entra.since > 50*time.Minute {
 		err = q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{TenantID: s.contoso, Error: new("x")})
@@ -319,8 +313,7 @@ func (s *simulation) fix() {
 	s.setConnection(s.writer, "")
 	if s.chance(0.5) {
 		s.note("saved")
-		s.nextTest()
-		s.saveWriter(uuid.NewString())
+		s.limited(func() { s.saveWriter(uuid.NewString()) })
 	} else {
 		s.note("switched")
 		ctx := s.t.Context()
@@ -357,21 +350,16 @@ func (s *simulation) overdue() {
 	s.t.Helper()
 	// A day's quiet, and an hour until the next check.
 	const long = vaulthealth.QuietAfterRecovery + vaulthealth.RecheckFailingEvery + vaulthealth.CheckEvery
-	// Or, for no token from Entra, a day after it's first found, which may take a
-	// check that's due 6 hours later, and the simulation's longest step.
-	const none = vaulthealth.NoTokenFor + vaulthealth.CheckEvery + vaulthealth.RecheckFailingEvery + 3*time.Hour
 	for _, o := range s.objects {
-		certain := o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall || o.own == simNone
+		certain := o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall
 		if o.via == nil {
 			certain = slices.Contains([]azure.ConnectionProblem{azure.ProblemInvalidSecret, azure.ProblemSecretExpired, azure.ProblemAppNotFound, azure.ProblemConsentMissing}, o.problem)
 		} else if o.via.problem != "" {
 			continue
 		}
-		limit, bound := long, long+time.Hour
-		if o.own == simNone {
-			limit, bound = none, none
-		}
-		if o.via != nil && o.own != "" && !o.emailed && s.now-o.since > bound {
+		// Every cause of its own, but getting no token, which its connection's
+		// email covers.
+		if o.via != nil && o.own != "" && o.own != simNone && !o.emailed && s.now-o.since > long+time.Hour {
 			s.fail("%s has been %s for %s, and wasn't emailed", o.name, o.own, s.now-o.since)
 			o.since = s.now
 		}
@@ -391,7 +379,7 @@ func (s *simulation) overdue() {
 				s.fail("%s has been %s for %s, and is failing since %s ago", o.name, o.own, s.now-o.since, time.Since(*v.FailingSince))
 			}
 		}
-		if certain && s.now-o.since > limit && !o.emailed {
+		if certain && s.now-o.since > long && !o.emailed {
 			s.fail("%s has been %s%s for %s, and wasn't emailed", o.name, o.own, o.problem, s.now-o.since)
 			o.since = s.now
 		}
@@ -406,7 +394,7 @@ func TestHealthEmailSimulation(t *testing.T) {
 		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
 			parallel(t)
 			sc := newEmailScene(t)
-			s := &simulation{emailScene: sc, t: t, rng: simRand(seed * 1_000_003)}
+			s := &simulation{emailScene: sc, t: t, rng: simRand(seed * 1_000_003), gap: []time.Duration{time.Minute, 15 * time.Minute, time.Hour}[seed%3]}
 			s.writer = &simObject{id: sc.writer.Id, name: "Vault writer", recoveredAt: -1, found: -1, worked: -1}
 			s.entra = &simObject{name: "Contoso", recoveredAt: -1, found: -1, worked: -1}
 			s.objects = []*simObject{

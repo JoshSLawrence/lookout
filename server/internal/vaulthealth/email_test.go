@@ -39,7 +39,7 @@ func TestDecide(t *testing.T) {
 				for _, folded := range []bool{false, true} {
 					e := Emailed{RecoveredAt: recovered}
 					if emailed {
-						e.FailingAt, e.Since = ago(time.Minute), ago(3*time.Hour)
+						e.Since = ago(3 * time.Hour)
 					}
 					quiet := recovered != nil && now.Sub(*recovered) < QuietAfterRecovery
 					want := NoEmail
@@ -56,11 +56,11 @@ func TestDecide(t *testing.T) {
 					after := e.After(got, s)
 					switch got {
 					case EmailFailing:
-						if !same(after.FailingAt, &now) || !same(after.Since, s.Since) || !same(after.RecoveredAt, recovered) {
+						if !same(after.Since, s.Since) || !same(after.RecoveredAt, recovered) {
 							t.Errorf("after it's failing: %+v", after)
 						}
 					case EmailRecovered:
-						if after.FailingAt != nil || after.Since != nil || !same(after.RecoveredAt, &now) {
+						if after.Since != nil || !same(after.RecoveredAt, &now) {
 							t.Errorf("after it works again: %+v", after)
 						}
 					default:
@@ -74,6 +74,29 @@ func TestDecide(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+// TestEmails covers which vaults may send the email that they're failing: not
+// while Entra gives their connection no token, which its own email covers.
+func TestEmails(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	for _, tc := range []struct {
+		problem string
+		noToken bool
+		want    bool
+	}{
+		{"", false, true}, {"forbidden", false, true}, {"unreachable", false, true}, {"not_allowed", false, true},
+		{"connection", false, true}, {"connection", true, false}, {"client_secret_unreadable", true, false},
+	} {
+		v := Vault{State: State{TestedAt: &now}, NoToken: tc.noToken}
+		if tc.problem != "" {
+			v.Problem = &tc.problem
+		}
+		if v.Emails() != tc.want {
+			t.Errorf("%s, no token %t: %t", tc.problem, tc.noToken, !tc.want)
 		}
 	}
 }
