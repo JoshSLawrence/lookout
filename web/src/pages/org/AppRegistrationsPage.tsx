@@ -163,8 +163,9 @@ export function AppRegistrationsPage() {
  * Which columns the list has room for. Name with its pill, and the actions,
  * always show. The rest go, least important first, as the list narrows,
  * and the expanded row shows them instead; on a phone the next expiry goes
- * under the name. How many Rotation bindings need attention goes beside the
- * name where there's room for both, and else under it.
+ * under the name, and the actions one over the other. How many Rotation
+ * bindings need attention goes beside the name where there's room for
+ * both, and else under it.
  */
 interface Layout {
   attention: boolean;
@@ -1008,7 +1009,7 @@ function Row({
   return (
     <Fragment>
       <tr className="whitespace-nowrap">
-        <Cell className={cx("w-9 pr-0", phone && "align-top")}>
+        <Cell className={cx("w-9 pr-0", phone && "pl-1.5 align-top")}>
           <Expander
             expanded={open}
             onToggle={() => {
@@ -1023,7 +1024,7 @@ function Row({
             accessible name; its pills never do. Under it go its Rotation
             bindings. Without a tenant column, the tenant goes under the name
             too; on a phone, with the next expiry and the pills. */}
-        <Cell className={cx("max-w-0", phone ? "min-w-44" : "min-w-52")}>
+        <Cell className={cx("max-w-0", phone ? "min-w-40" : "min-w-52")}>
           <div className="flex items-center gap-1.5">
             <Link
               to="/o/$orgSlug/app-registrations/$appRegistrationId"
@@ -1072,11 +1073,22 @@ function Row({
             <WriteAccess app={app} tenant={tenant} />
           </Cell>
         )}
-        <Cell actions className={cx("pl-0.5", phone && "align-top", stickyActions)}>
+        {/* On a phone the actions go one over the other, the note wraps,
+            and the row's outer edges are narrower, so the name and what's
+            under it fit beside them on the smallest phone: the actions stay
+            put while a table scrolls, and would cover them. */}
+        <Cell actions className={cx("pl-0.5", phone && "pr-1.5 align-top", stickyActions)}>
           {isConnection(app) ? (
-            <span className="text-xs text-fg-3">Can’t be claimed</span>
+            <span
+              className={cx(
+                "text-xs text-fg-3",
+                phone && "inline-block max-w-16 whitespace-normal",
+              )}
+            >
+              Can’t be claimed
+            </span>
           ) : (
-            <ClaimActions orgSlug={orgSlug} app={app} size="sm" />
+            <ClaimActions orgSlug={orgSlug} app={app} size="sm" stacked={phone} />
           )}
         </Cell>
       </tr>

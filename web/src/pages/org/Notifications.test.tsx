@@ -133,9 +133,10 @@ describe("the Notifications page", () => {
   it("shows your Organization digest, your Teams’ digests and your Subscriptions", async () => {
     usePage();
     renderApp("/o/contoso/notifications");
+    // Its intro is one line about the page's object.
     expect(
       await screen.findByText(
-        /^The email Lookout sends you about Contoso, at avery@contoso.example: your Organization digest/,
+        "The email Lookout sends you about Contoso, at avery@contoso.example.",
       ),
     ).toBeInTheDocument();
 
@@ -180,6 +181,76 @@ describe("the Notifications page", () => {
     // With none, the empty list offers it rather than the section.
     expect(within(none).getByRole("button", { name: "New Subscription" })).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "New Subscription" })).toHaveLength(1);
+  });
+
+  it("has one primary action, New Subscription, with or without Subscriptions", async () => {
+    const primaries = () =>
+      within(screen.getByRole("main"))
+        .getAllByRole("button")
+        .filter((b) => b.dataset.variant === "primary");
+    usePage();
+    const { unmount } = renderApp("/o/contoso/notifications");
+    const digest = await screen.findByRole("form", { name: "Organization digest" });
+    await within(await screen.findByRole("region", { name: "From your Teams" })).findByRole(
+      "list",
+      { name: "Your Teams" },
+    );
+    await screen.findByText("No Subscriptions yet");
+    // The digest's Save is the form's, not the page's.
+    expect(within(digest).getByRole("button", { name: "Save" })).toHaveAttribute(
+      "data-variant",
+      "secondary",
+    );
+    expect(primaries()).toEqual([screen.getByRole("button", { name: "New Subscription" })]);
+    unmount();
+
+    server.use(
+      handlers.mySubscriptions({
+        subscriptions: [
+          {
+            id: "5b5b5b5b-0000-4000-8000-000000000001",
+            eventKinds: ["expiry_warning", "expired"],
+            rule: { appRegistrationNamePattern: "*payroll*" },
+            matchCount: 3,
+            matches: "appRegistrations",
+            names: {},
+            createdAt: "2026-11-15T12:00:00Z",
+            updatedAt: "2026-11-15T12:00:00Z",
+          },
+        ],
+      }),
+    );
+    renderApp("/o/contoso/notifications");
+    await screen.findByRole("list", { name: "Subscriptions" });
+    await screen.findByRole("form", { name: "Organization digest" });
+    expect(primaries()).toEqual([screen.getByRole("button", { name: "New Subscription" })]);
+  });
+
+  it("gives each section a one-line intro, and says you get each email once", async () => {
+    usePage();
+    renderApp("/o/contoso/notifications");
+    const teams = await screen.findByRole("region", { name: "From your Teams" });
+    expect(
+      within(teams).getByText("What each of your Teams emails you, and whether you get it."),
+    ).toBeVisible();
+    await within(teams).findByRole("list", { name: "Your Teams" });
+    // Turning a Team's email off leaves your own Subscriptions, and nothing
+    // reaches you twice.
+    expect(
+      within(teams).getByText(
+        "Changes save as you make them, and your Teams’ Team owners and Organization admins can see what you turn off. Your own Subscriptions still reach you, and you get each email once, however many Teams and Subscriptions include you.",
+      ),
+    ).toBeVisible();
+    expect(teams).not.toHaveTextContent("you still get that email");
+
+    const subscriptions = screen
+      .getByRole("heading", { name: "Your Subscriptions", level: 2 })
+      .closest("section") as HTMLElement;
+    expect(
+      within(subscriptions).getByText(
+        "Each emails you about the events and app registrations you choose, as they happen.",
+      ),
+    ).toBeVisible();
   });
 
   it("says when you're on no Team, and where to find one", async () => {
