@@ -29,7 +29,13 @@ type masterListOrg struct {
 
 func newMasterListOrg(t *testing.T) *masterListOrg {
 	t.Helper()
-	h := newHarness(t, harnessOptions{})
+	return newMasterListOrgWith(t, harnessOptions{})
+}
+
+// newMasterListOrgWith is newMasterListOrg, on a harness made with opts.
+func newMasterListOrgWith(t *testing.T, opts harnessOptions) *masterListOrg {
+	t.Helper()
+	h := newHarness(t, opts)
 	avery := h.signedIn("operator")
 	h.createOrg(avery, "Contoso", "contoso")
 	blake := h.join(avery, "contoso", "member")

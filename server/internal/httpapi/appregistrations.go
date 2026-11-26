@@ -12,8 +12,10 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/claims"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notes"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
@@ -81,7 +83,25 @@ func (s *Server) ListAppRegistrations(ctx context.Context, req api.ListAppRegist
 	if !o.Sort.Valid() {
 		return badRequest("sort must be name, nextExpiry or clientSecretCount."), nil
 	}
-	page, err := s.Entra.AppRegistrations(ctx, m, o)
+	// The page, its connections' self-rotations and its Rotation bindings'
+	// counts are read in one snapshot, so a row's client secrets agree
+	// with the rest.
+	var page entra.AppRegistrationPage
+	var selfRotations map[selfrotation.AppKey]selfrotation.View
+	counts, err := s.Bindings.CountsWith(ctx, m, func(db dbq.DBTX) ([]uuid.UUID, error) {
+		var err error
+		if page, err = s.Entra.AppRegistrationsIn(ctx, db, m, o); err != nil {
+			return nil, err
+		}
+		if selfRotations, err = s.selfRotationsOf(ctx, db, m, page.Items...); err != nil {
+			return nil, err
+		}
+		ids := make([]uuid.UUID, len(page.Items))
+		for i, a := range page.Items {
+			ids[i] = a.ID
+		}
+		return ids, nil
+	})
 	if errors.Is(err, entra.ErrInvalidFilter) {
 		return badRequest(err.Error() + ". Check the filters against openapi.yaml."), nil
 	}
@@ -90,21 +110,11 @@ func (s *Server) ListAppRegistrations(ctx context.Context, req api.ListAppRegist
 	}
 	out := api.AppRegistrationPage{AppRegistrations: make([]api.AppRegistration, len(page.Items)), Total: page.Total}
 	apps := make([]*api.AppRegistration, len(page.Items))
-	ids := make([]uuid.UUID, len(page.Items))
-	for i, a := range page.Items {
-		ids[i] = a.ID
-	}
-	counts, err := s.Bindings.Counts(ctx, m, ids)
-	if err != nil {
-		return nil, err
-	}
 	for i, a := range page.Items {
 		out.AppRegistrations[i] = appRegistrationJSON(a, counts[a.ID])
 		apps[i] = &out.AppRegistrations[i]
 	}
-	if err := s.withSelfRotation(ctx, m, apps...); err != nil {
-		return nil, err
-	}
+	withSelfRotation(selfRotations, apps...)
 	if page.Next != "" {
 		out.NextCursor = &page.Next
 	}
@@ -263,7 +273,21 @@ func noteFailure(err error, notFound string) (apiError, error) {
 // the member may edit them, and the pending claim requests for it that
 // the member may see.
 func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership, id uuid.UUID) (api.AppRegistrationDetail, error) {
-	a, err := s.Entra.AppRegistration(ctx, m, id)
+	// The client secrets, a connection's self-rotation and the Rotation
+	// bindings are read in one snapshot, so a rotation that commits
+	// meanwhile is in all or in none: read apart, the page could show the
+	// client secrets from before it and nothing rotating, and stop polling
+	// (#273), or a self-rotation naming a client secret it doesn't list.
+	var a entra.AppRegistration
+	var selfRotations map[selfrotation.AppKey]selfrotation.View
+	rotation, err := s.Bindings.ForAppWith(ctx, m, id, func(db dbq.DBTX) error {
+		var err error
+		if a, err = s.Entra.AppRegistrationIn(ctx, db, m, id); err != nil {
+			return err
+		}
+		selfRotations, err = s.selfRotationsOf(ctx, db, m, a)
+		return err
+	})
 	if err != nil {
 		return api.AppRegistrationDetail{}, err
 	}
@@ -276,10 +300,6 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 		return api.AppRegistrationDetail{}, err
 	}
 	requests, err := s.Claims.List(ctx, m, claims.ListOptions{Pending: true, AppRegistrationID: &id, Limit: claims.MaxRequests})
-	if err != nil {
-		return api.AppRegistrationDetail{}, err
-	}
-	rotation, err := s.Bindings.ForApp(ctx, m, id)
 	if err != nil {
 		return api.AppRegistrationDetail{}, err
 	}
@@ -299,9 +319,7 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 		CanSeeActivity:                 canSeeActivity,
 		RotationPropagationWaitSeconds: int(s.Bindings.PropagationWait / time.Second),
 	}
-	if err := s.withSelfRotation(ctx, m, &out.AppRegistration); err != nil {
-		return api.AppRegistrationDetail{}, err
-	}
+	withSelfRotation(selfRotations, &out.AppRegistration)
 	for i, r := range requests {
 		out.ClaimRequests[i] = claimRequestJSON(m, r)
 	}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
@@ -103,7 +104,7 @@ func TestLiveSync(t *testing.T) {
 		t.Errorf("first sync was %s, want full", full.Kind)
 	}
 	t.Logf("full sync: %d app registrations", full.Upserted)
-	checkMirror(t, svc, m, tg, tenantID)
+	checkMirror(t, svc, pool, m, tg, tenantID)
 
 	delta, err := syncer.Sync(ctx, tenantID)
 	if err != nil {
@@ -113,9 +114,9 @@ func TestLiveSync(t *testing.T) {
 		t.Errorf("second sync = %+v, want a delta sync that deletes nothing", delta)
 	}
 	t.Logf("delta sync: %d app registrations changed", delta.Upserted)
-	checkMirror(t, svc, m, tg, tenantID)
-	checkExpiryFilters(t, svc, m, tg, tenantID)
-	checkRefresh(t, svc, m, tenantID)
+	checkMirror(t, svc, pool, m, tg, tenantID)
+	checkExpiryFilters(t, svc, pool, m, tg, tenantID)
+	checkRefresh(t, svc, pool, m, tenantID)
 
 	tenant, err := svc.Get(ctx, m, tenantID)
 	if err != nil {
@@ -149,9 +150,9 @@ func TestLiveSync(t *testing.T) {
 // checkMirror asserts the lookout-test-* app registrations are mirrored,
 // each with exactly the client secrets Graph reports for it now, and the
 // connection's own app registration is flagged.
-func checkMirror(t *testing.T, svc *entra.Service, m tenancy.Membership, tg azure.TenantGraph, tenantID uuid.UUID) {
+func checkMirror(t *testing.T, svc *entra.Service, pool *pgxpool.Pool, m tenancy.Membership, tg azure.TenantGraph, tenantID uuid.UUID) {
 	t.Helper()
-	page, err := svc.AppRegistrations(t.Context(), m, entra.ListOptions{
+	page, err := svc.AppRegistrationsIn(t.Context(), pool, m, entra.ListOptions{
 		Filter: entra.Filter{EntraTenantID: &tenantID}, Size: entra.MaxPageSize,
 	})
 	if err != nil {
@@ -201,10 +202,10 @@ func checkMirror(t *testing.T, svc *entra.Service, m tenancy.Membership, tg azur
 
 // liveTestApps lists the master list's lookout-test-* app registrations
 // that match f, by display name.
-func liveTestApps(t *testing.T, svc *entra.Service, m tenancy.Membership, f entra.Filter) []entra.AppRegistration {
+func liveTestApps(t *testing.T, svc *entra.Service, pool *pgxpool.Pool, m tenancy.Membership, f entra.Filter) []entra.AppRegistration {
 	t.Helper()
 	f.Name = liveTestAppPrefix
-	page, err := svc.AppRegistrations(t.Context(), m, entra.ListOptions{Filter: f, Size: entra.MaxPageSize})
+	page, err := svc.AppRegistrationsIn(t.Context(), pool, m, entra.ListOptions{Filter: f, Size: entra.MaxPageSize})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,11 +215,11 @@ func liveTestApps(t *testing.T, svc *entra.Service, m tenancy.Membership, f entr
 // checkExpiryFilters asserts the master list's expiry filters keep exactly
 // the lookout-test-* app registrations that Graph's client secrets say
 // they should.
-func checkExpiryFilters(t *testing.T, svc *entra.Service, m tenancy.Membership, tg azure.TenantGraph, tenantID uuid.UUID) {
+func checkExpiryFilters(t *testing.T, svc *entra.Service, pool *pgxpool.Pool, m tenancy.Membership, tg azure.TenantGraph, tenantID uuid.UUID) {
 	t.Helper()
 	now := time.Now()
 	live := map[string]azure.Application{}
-	for _, a := range liveTestApps(t, svc, m, entra.Filter{EntraTenantID: &tenantID}) {
+	for _, a := range liveTestApps(t, svc, pool, m, entra.Filter{EntraTenantID: &tenantID}) {
 		app, err := tg.Application(t.Context(), a.ObjectID)
 		if err != nil {
 			t.Fatalf("read %s from Graph: %v", a.DisplayName, err)
@@ -244,7 +245,7 @@ func checkExpiryFilters(t *testing.T, svc *entra.Service, m tenancy.Membership, 
 		return out
 	}
 	for _, days := range []int{7, 30, 90, 365, 730} {
-		got := names(liveTestApps(t, svc, m, entra.Filter{EntraTenantID: &tenantID, ExpiringWithinDays: &days}))
+		got := names(liveTestApps(t, svc, pool, m, entra.Filter{EntraTenantID: &tenantID, ExpiringWithinDays: &days}))
 		want := expect(func(end time.Time) bool { return end.After(now) && !end.After(now.AddDate(0, 0, days)) })
 		if !slices.Equal(got, want) {
 			t.Errorf("expiring within %d days: %v, Graph says %v", days, got, want)
@@ -252,7 +253,7 @@ func checkExpiryFilters(t *testing.T, svc *entra.Service, m tenancy.Membership, 
 		t.Logf("expiring within %d days: %d of %d", days, len(got), len(live))
 	}
 	expired := true
-	got := names(liveTestApps(t, svc, m, entra.Filter{EntraTenantID: &tenantID, HasExpiredClientSecrets: &expired}))
+	got := names(liveTestApps(t, svc, pool, m, entra.Filter{EntraTenantID: &tenantID, HasExpiredClientSecrets: &expired}))
 	if want := expect(func(end time.Time) bool { return !end.After(now) }); !slices.Equal(got, want) {
 		t.Errorf("with expired client secrets: %v, Graph says %v", got, want)
 	}
@@ -261,16 +262,16 @@ func checkExpiryFilters(t *testing.T, svc *entra.Service, m tenancy.Membership, 
 
 // checkRefresh refreshes one lookout-test-* app registration live, and
 // asserts a second refresh at once is refused.
-func checkRefresh(t *testing.T, svc *entra.Service, m tenancy.Membership, tenantID uuid.UUID) {
+func checkRefresh(t *testing.T, svc *entra.Service, pool *pgxpool.Pool, m tenancy.Membership, tenantID uuid.UUID) {
 	t.Helper()
-	apps := liveTestApps(t, svc, m, entra.Filter{EntraTenantID: &tenantID})
+	apps := liveTestApps(t, svc, pool, m, entra.Filter{EntraTenantID: &tenantID})
 	if len(apps) == 0 {
 		t.Fatal("no app registration to refresh")
 	}
 	if err := svc.Refresh(t.Context(), m, apps[0].ID); err != nil {
 		t.Fatalf("refresh %s: %v", apps[0].DisplayName, err)
 	}
-	got, err := svc.AppRegistration(t.Context(), m, apps[0].ID)
+	got, err := svc.AppRegistrationIn(t.Context(), pool, m, apps[0].ID)
 	if err != nil || got.RefreshedAt == nil || got.ClientSecretCount != len(apps[0].ClientSecrets) {
 		t.Errorf("after refreshing %s: %+v, %v", apps[0].DisplayName, got, err)
 	}
