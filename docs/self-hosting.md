@@ -231,13 +231,16 @@ Organization admin can skip the wait for one rotation
   rotation again, which counts as no failure. It takes up to 20 seconds:
   `compose.yaml` and Kubernetes' default allow 30.
 - **Killed sooner, or crashed**, it leaves the client secret valid in Entra, and
-  tracked; its value is lost, and Key Vault keeps the one before. The binding
+  tracked; unless it had just written it, its value is lost, and Key Vault keeps
+  the one before. The binding
   doesn't rotate again for about an hour: the job queue still counts the
   rotation as running until it rescues it, an hour after it began, and that's
   what forcing a rotation, or the schedule, waits for too. The card says
   Rotating until the lease expires (34 minutes with the default wait). The
-  next rotation that succeeds then supersedes the client secret. Nothing needs
-  doing, unless the current client secret expires within the hour.
+  next rotation then records the client secret as current if it's the one in Key
+  Vault; otherwise the next that succeeds supersedes it, and it stays valid until
+  it expires, as a late write of it can't be ruled out. Nothing needs doing,
+  unless the current client secret expires within the hour.
 - While a rotation waits, its app registration can't be released.
 
 ### Web image settings

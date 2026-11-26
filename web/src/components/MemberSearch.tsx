@@ -4,6 +4,7 @@ import { useEffect, useId, useState, type KeyboardEvent } from "react";
 
 import { ApiError, type AccountSummary } from "../api/client";
 import { memberSearchMinLength, memberSearchQuery } from "../api/queries";
+import { isComposing } from "../composing";
 import { useDebounced } from "../useDebounced";
 import { Avatar, Callout, ErrorAlert, Field, Input, cx } from "./ui";
 
@@ -76,6 +77,9 @@ export function MemberSearch({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    // Keys that compose text, such as the Enter that confirms Japanese,
+    // neither pick nor move the highlight.
+    if (isComposing(e)) return;
     if (e.key === "Escape") {
       // Escape closes the list, then clears the text; focus stays here. The
       // Dialog around it leaves Escape to it until both are done.

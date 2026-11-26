@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -197,6 +197,46 @@ describe("a Team's Activity", () => {
     });
     expect(searched.find((q) => q.get("name") === "Pay")?.get("teamId")).toBe(payments.id);
   });
+
+  // Most browsers mark an Enter that confirms IME composition, as for
+  // Japanese; Safari sends it with keyCode 229 instead.
+  it.each([
+    ["isComposing", { isComposing: true }],
+    ["keyCode 229", { keyCode: 229 }],
+  ])(
+    "chooses no app registration on an Enter that confirms IME composition (%s)",
+    async (_, init) => {
+      server.use(
+        handlers.getMe(testMeWithOrgs),
+        handlers.getOrganization(fabrikam),
+        // Ahead of the Team page's, so it answers the search.
+        handlers.appRegistrations({ appRegistrations: [app], nextCursor: null, total: 1 }),
+        ...teamPage(payments),
+        ...filterOptions(),
+        handlers.teamActivity([{ entries: [claimed], nextCursor: null }]),
+      );
+      renderApp(`/o/fabrikam/teams/${payments.id}?tab=activity`);
+      const filters = await screen.findByRole("search", {
+        name: "Filter the Activity of Payments",
+      });
+      await userEvent.click(within(filters).getByRole("button", { name: "More filters" }));
+      const box = within(filters).getByRole("combobox", { name: "App registration" });
+      await userEvent.type(box, "Pay");
+      const option = await within(filters).findByRole("option", { name: "Payroll API" });
+      expect(box).toHaveAttribute("aria-activedescendant", option.id);
+
+      fireEvent.keyDown(box, { key: "Enter", ...init });
+      // Choosing empties the box at once; the URL changes only later.
+      expect(box).toHaveValue("Pay");
+
+      // A plain Enter still chooses it.
+      await userEvent.keyboard("{Enter}");
+      await waitFor(() => {
+        expect(new URLSearchParams(window.location.search).get("appRegistrationId")).toBe(app.id);
+      });
+      expect(box).toHaveValue("");
+    },
+  );
 
   it("opens first from a link with ?tab=activity, as a Team digest's", async () => {
     server.use(

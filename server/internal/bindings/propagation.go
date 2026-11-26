@@ -284,7 +284,7 @@ func (r *Rotator) reconnect(ctx context.Context, row dbq.LockBindingForRotationR
 // so it counts as neither and tells nobody: it removes the client secret it
 // created, whose value went nowhere, and ends its lease. A client secret it
 // can't remove stays pending, and the next successful rotation tracks it as
-// superseded.
+// superseded: its value went nowhere.
 func (r *Rotator) abandon(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, row dbq.LockBindingForRotationRow, lease, keyID uuid.UUID, why string, keepWriteNow bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), interruptTimeout)
 	defer cancel()
@@ -292,10 +292,15 @@ func (r *Rotator) abandon(ctx context.Context, log *slog.Logger, tg azure.Tenant
 	removing, done := context.WithTimeout(ctx, interruptTimeout-3*time.Second)
 	removed := r.removeIn(removing, log, tg, row, keyID)
 	done()
+	r.endAbandoned(ctx, log, row, lease, keepWriteNow)
+	log.InfoContext(ctx, "abandoned a rotation before it wrote to Key Vault", "why", why, "key_id", keyID, "removed", removed)
+}
+
+// endAbandoned ends the lease of a rotation that neither succeeded nor failed.
+func (r *Rotator) endAbandoned(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, keepWriteNow bool) {
 	if _, err := r.q.AbandonRotation(ctx, dbq.AbandonRotationParams{ID: row.ID, Lease: &lease, KeepWriteNow: keepWriteNow}); err != nil {
 		log.WarnContext(ctx, "couldn't end an abandoned rotation's lease; it expires by itself", "error", err)
 	}
-	log.InfoContext(ctx, "abandoned a rotation before it wrote to Key Vault", "why", why, "key_id", keyID, "removed", removed)
 }
 
 // interrupt abandons a rotation that was stopped, as the worker shuts down or
