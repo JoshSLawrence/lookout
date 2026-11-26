@@ -52,9 +52,14 @@ var errTenantGone = errors.New("the Entra tenant was removed")
 
 // errWriteInsufficient means the sync checked the connection's permissions and
 // found its Write mode Insufficient, so it stopped. That's the permissions part
-// of the connection's health, not its syncs': the syncs between such checks may
-// pass.
+// of the connection's health, not its syncs': every full sync, and a delta sync
+// every few minutes, checks them, so once a full sync is due, every sync stops
+// for it.
 var errWriteInsufficient = errors.New("the connection's Write mode is Insufficient")
+
+// errShutdown means the sync was stopped as the worker stopped, which decides
+// nothing of the connection's health: errStopped wraps it.
+var errShutdown = errors.New("the worker stopped")
 
 // errStopped means the sync's context ended before it finished.
 var errStopped = errors.New("the sync was stopped before it finished")
@@ -219,7 +224,8 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	if err != nil {
 		return SyncResult{}, fmt.Errorf("read Entra tenant: %w", err)
 	}
-	if err := s.q.RecordSyncStarted(ctx, tenantID); err != nil {
+	startedAt, err := s.q.RecordSyncStarted(ctx, tenantID)
+	if err != nil {
 		return SyncResult{}, fmt.Errorf("record sync start: %w", err)
 	}
 
@@ -254,10 +260,15 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	// Record the failure even when the sync ran out of time or the worker
 	// is stopping: otherwise the Entra tenant would look due again at once,
 	// and admins would never see why.
-	if ctx.Err() != nil {
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		// The worker is stopping, as at a deploy, which says nothing of the
+		// connection.
+		syncErr = fmt.Errorf("%w: %w: %w", errStopped, errShutdown, syncErr)
+	case ctx.Err() != nil:
 		syncErr = fmt.Errorf("%w: %w", errStopped, syncErr)
 	}
-	rec, prev, at, err := s.recordFailure(context.WithoutCancel(ctx), row, syncErr)
+	rec, at, err := s.recordFailure(context.WithoutCancel(ctx), row, startedAt, syncErr)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Removed meanwhile.
 		return res, syncErr
@@ -265,7 +276,7 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	if err != nil {
 		return res, errors.Join(syncErr, fmt.Errorf("record sync failure: %w", err))
 	}
-	s.afterFailure(ctx, tenantID, rec, prev, at)
+	s.afterFailure(ctx, tenantID, rec, at)
 	return res, syncErr
 }
 

@@ -246,16 +246,21 @@ leaves them and tells their Recipients once (Report only). Deleting one
 needs the same write access as rotating.
 
 Each Entra tenant shows when it last synced, when it last had a full sync,
-and, if the last sync failed, why.
+and, if the last sync failed, why. The worker's `/metrics` export
+`lookout_entra_sync_lag_seconds` (seconds since each tenant last synced),
+`lookout_entra_syncs_total` and `lookout_entra_sync_duration_seconds`, and
+`lookout_graph_throttled_total` and `lookout_graph_throttle_wait_seconds_total`
+for Graph throttling.
 
 ### Health and emails
 
 An Entra connection is **Failing** (GLOSSARY: Health check) when its syncs keep
-failing, or, while vaults are reached with it, Registered or unregistered,
-Entra gives it no Key Vault token, which its syncs don't need: Azure Key Vault's
-own enterprise application not enabled in the tenant, for one. Then the Overview,
-and the Admin version of the Organization digest, list it, and every
-Organization admin is emailed, once, and once again when it works.
+failing, when its Write mode is Insufficient, or, while vaults are reached with
+it, Registered or unregistered, when Entra gives it no Key Vault token, which
+its syncs don't need: Azure Key Vault's own enterprise application not enabled
+in the tenant, for one. Then the Overview, and the Admin version of the
+Organization digest, list it, and every Organization admin is emailed, once,
+and once again when it works.
 
 - A problem a person has to fix makes it failing at the first sync that finds
   it: Entra refusing or expiring its client secret, no such tenant or app
@@ -263,35 +268,39 @@ Organization admin is emailed, once, and once again when it works.
   Lookout can't decrypt.
 - Write mode **Insufficient** (neither `Application.Read.All` nor
   `Application.ReadWrite.All` granted) makes it failing at the first check of
-  its permissions that finds it, which a full sync, and a delta sync every few
-  minutes, makes, and it works again at the first that doesn't. Only the syncs
-  that check stop for it: those between may pass, and change nothing. Lookout checks its Key Vault token as it checks a
-  Key Vault connection's: every 6 hours, at once when a vault that's reached
-  with it gets none, and hourly while that's failing.
+  its permissions that finds it, and it works again at the first that doesn't.
+  Every full sync checks them, and a delta sync every few minutes; a sync that
+  does stops if they're Insufficient. As a full sync is then always due, every
+  sync stops within a day, so Lookout can't sync the tenant.
 - What may pass, such as Entra or Microsoft Graph not answering, throttling, or a
-  sync stopped as the worker stops, makes it failing only once syncs have failed
-  for 10 minutes or more, with none passing between. One failed sync never does.
+  sync that takes too long, makes it failing only once syncs have failed for 10
+  minutes or more, with none passing between. One failed sync never does, nor
+  does a sync stopped as the worker stops, as at a deploy. Nor do failures either
+  side of a time when no sync ran, as while the worker was down.
 - A client secret saved less than 12 minutes ago, or one that a self-rotation
   switched to and Entra doesn't accept everywhere yet, makes nothing failing.
+- Lookout checks its Key Vault token as it checks a Key Vault connection's: every
+  6 hours, at once when a vault that's reached with it gets none, and hourly
+  while that's failing.
 - It works again once a sync passes, its permissions are enough and, while
   vaults are reached with it, a check of its Key Vault token after it was
-  emailed as failing passes: that check is made as soon as a sync passes. Once
-  no vault is reached with it, its Key Vault token no longer counts, and the
-  email that it works again says so. Then its vaults that were failing for want of
-  a token are checked at once, so one that's still failing for a reason of its
-  own is emailed about within the minute. A vault never sends an email for
-  getting no token: that's its connection's.
+  emailed as failing passes: that check is made as soon as a sync passes. A
+  client secret saved meanwhile clears what was known of it, which isn't that it
+  works: a sync with it, and a check of its permissions, come first. Then its
+  vaults that were failing for want of a token are checked at once, so one
+  that's still failing for a reason of its own is emailed about within the
+  minute. A vault never sends an email for getting no token: that's its
+  connection's.
+- Once no vault is reached with it, its Key Vault token no longer counts: if
+  that's what it was failing for, the email says that it no longer needs one,
+  rather than that it works again.
 - After the email that it works again, the next that it's failing waits for 24
   hours: one that comes and goes sends a pair a day.
 
 The email says what's wrong, what that stops (syncs, rotations, and the vaults
 reached with it, when it gets no token at all), its Registered vaults and how
 many Rotation bindings use it, and what to do. Its button opens the Entra tenants
-page, or, when it's Key Vault that refuses it, the Key Vaults page. The worker's `/metrics` export
-`lookout_entra_sync_lag_seconds` (seconds since each tenant last synced),
-`lookout_entra_syncs_total` and `lookout_entra_sync_duration_seconds`, and
-`lookout_graph_throttled_total` and `lookout_graph_throttle_wait_seconds_total`
-for Graph throttling.
+page, or, when it's Key Vault that refuses it, the Key Vaults page.
 
 Removing an Entra tenant deletes its connection and Lookout's copy of its app
 registrations. It changes nothing in Entra.

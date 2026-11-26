@@ -1,8 +1,13 @@
 {{define "preheader"}}{{.Verdict}} · {{.Name}} · {{if .NoVaults}}Lookout found no vault reached with the connection at {{date .RecoveredAt}}{{else}}Lookout’s check passed at {{date .RecoveredAt}}{{end}}, after {{elapsed .FailingSince .RecoveredAt}} of failing.{{end}}
 
 {{- define "content" -}}
+{{if .NoVaults -}}
+{{template "eyebrow" (eyebrow (pill "neutral" "No vaults") (printf "%s · %s" .Kind .Name))}}
+{{template "title" (printf "%s no longer needs a Key Vault token" (sentence .Object))}}
+{{- else -}}
 {{template "eyebrow" (eyebrow (pill "success" "Healthy") (printf "%s · %s" .Kind .Name))}}
 {{template "title" (printf "%s works again" (sentence .Object))}}
+{{- end}}
 {{template "lede" (rich (printf "%s %s had been failing for %s, since %s." (passed .NoVaults .RecoveredAt) (sentence .Noun) (elapsed .FailingSince .RecoveredAt) (date .FailingSince)) (or (and .Summary (printf " %s" .Summary)) "") (or (and .How (printf " %s" .How)) ""))}}
 {{- if .Resume}}
 {{template "lede" .Resume}}
@@ -12,7 +17,7 @@
   (and .VaultURI (row "Vault URI" "mono" .VaultURI))
   (and .Connection (row "Connection" "text" (withoutArticle .Connection)))
   (row "Failing from" "text" (date .FailingSince))
-  (row "Working since" "text" (date .RecoveredAt)))}}
+  (row (or (and .NoVaults "No vaults since") "Working since") "text" (date .RecoveredAt)))}}
 {{- if .URL}}
 {{template "button" (button .Open .URL)}}
 {{- end}}

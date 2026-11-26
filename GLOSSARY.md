@@ -31,7 +31,7 @@ The app registration and client secret that Lookout uses to read and manage one 
 _Avoid_: Credential, service connection, integration
 
 **Write mode**:
-What an Entra connection may change in its Entra tenant, detected from the Microsoft Graph permissions granted to it and never set in Lookout. **Tenant-wide** can rotate client secrets on every app registration; **Owned-only** only on app registrations the connection is an Entra owner of; **Read-only** on none, though Lookout still shows the tenant; and **Insufficient** (neither Application.Read.All nor Application.ReadWrite.All) means Lookout can't read every app registration, and stops each sync that checks the connection's permissions.
+What an Entra connection may change in its Entra tenant, detected from the Microsoft Graph permissions granted to it and never set in Lookout. **Tenant-wide** can rotate client secrets on every app registration; **Owned-only** only on app registrations the connection is an Entra owner of; **Read-only** on none, though Lookout still shows the tenant; and **Insufficient** (neither Application.Read.All nor Application.ReadWrite.All) means Lookout can't sync the tenant: it stops each sync that checks the connection's permissions, as every sync does once a full sync is due.
 _Avoid_: Permission level, access mode
 
 **Mail connection**:

@@ -894,7 +894,7 @@ describe("the Overview's connection callout", () => {
   it.each([
     [
       "write_insufficient",
-      "The Entra connection of Contoso Dev can’t read every app registration (Write mode Insufficient), so Lookout can’t sync all of it.",
+      "The Entra connection of Contoso Dev hasn’t been granted Application.Read.All or Application.ReadWrite.All (Write mode Insufficient), so Lookout can’t sync it.",
     ],
     ["self_rotation_failing", "Self-rotation of the Entra connection of Contoso Dev is failing."],
   ] as const)("says what %s means", async (problem, sentence) => {

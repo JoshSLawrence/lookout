@@ -364,11 +364,13 @@ func (q *Queries) GetEntraTenant(ctx context.Context, arg GetEntraTenantParams) 
 }
 
 const getEntraTenantForSync = `-- name: GetEntraTenantForSync :one
-SELECT tenant_id, organization_id, client_id, client_secret_key_version, client_secret_ciphertext,
-    client_secret_set_at, delta_link, last_full_sync_at, write_mode_checked_at, owners_refreshed_at,
-    last_sync_finished_at, last_sync_problem, first_sync_failure_at, sync_failing_since
-FROM entra_tenants
-WHERE tenant_id = $1
+SELECT t.tenant_id, t.organization_id, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext,
+    t.client_secret_set_at, t.delta_link, t.last_full_sync_at, t.write_mode_checked_at, t.owners_refreshed_at,
+    t.last_sync_finished_at, t.last_sync_problem, t.first_sync_failure_at, t.sync_failing_since,
+    o.sync_interval_seconds
+FROM entra_tenants t
+JOIN organizations o ON o.id = t.organization_id
+WHERE t.tenant_id = $1
 `
 
 type GetEntraTenantForSyncRow struct {
@@ -386,10 +388,11 @@ type GetEntraTenantForSyncRow struct {
 	LastSyncProblem        *string
 	FirstSyncFailureAt     *time.Time
 	SyncFailingSince       *time.Time
+	SyncIntervalSeconds    int32
 }
 
 // last_sync_finished_at and the sync's health are as the sync starts, which
-// it records what it found after.
+// it records what it found after; sync_interval_seconds is its Organization's.
 func (q *Queries) GetEntraTenantForSync(ctx context.Context, tenantID uuid.UUID) (GetEntraTenantForSyncRow, error) {
 	row := q.db.QueryRow(ctx, getEntraTenantForSync, tenantID)
 	var i GetEntraTenantForSyncRow
@@ -408,6 +411,7 @@ func (q *Queries) GetEntraTenantForSync(ctx context.Context, tenantID uuid.UUID)
 		&i.LastSyncProblem,
 		&i.FirstSyncFailureAt,
 		&i.SyncFailingSince,
+		&i.SyncIntervalSeconds,
 	)
 	return i, err
 }
@@ -918,13 +922,17 @@ func (q *Queries) RecordSyncFailed(ctx context.Context, arg RecordSyncFailedPara
 	return i, err
 }
 
-const recordSyncStarted = `-- name: RecordSyncStarted :exec
+const recordSyncStarted = `-- name: RecordSyncStarted :one
 UPDATE entra_tenants SET last_sync_started_at = now() WHERE tenant_id = $1
+RETURNING last_sync_started_at::timestamptz
 `
 
-func (q *Queries) RecordSyncStarted(ctx context.Context, tenantID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, recordSyncStarted, tenantID)
-	return err
+// Returns when, by the database's clock, which what a sync stores is by.
+func (q *Queries) RecordSyncStarted(ctx context.Context, tenantID uuid.UUID) (time.Time, error) {
+	row := q.db.QueryRow(ctx, recordSyncStarted, tenantID)
+	var last_sync_started_at time.Time
+	err := row.Scan(&last_sync_started_at)
+	return last_sync_started_at, err
 }
 
 const recordSyncSucceeded = `-- name: RecordSyncSucceeded :one
@@ -1216,24 +1224,6 @@ func (q *Queries) SetEntraConnectionEmailed(ctx context.Context, arg SetEntraCon
 		arg.OrganizationID,
 		arg.TenantID,
 	)
-	return err
-}
-
-const setEntraConnectionNotifiedProblem = `-- name: SetEntraConnectionNotifiedProblem :exec
-UPDATE entra_tenants SET notified_problem = $1::text
-WHERE organization_id = $2 AND tenant_id = $3 AND notified_failing_since IS NOT NULL
-`
-
-type SetEntraConnectionNotifiedProblemParams struct {
-	NotifiedProblem string
-	OrganizationID  uuid.UUID
-	TenantID        uuid.UUID
-}
-
-// Stores what an Entra connection whose email says it's failing was last found
-// failing for.
-func (q *Queries) SetEntraConnectionNotifiedProblem(ctx context.Context, arg SetEntraConnectionNotifiedProblemParams) error {
-	_, err := q.db.Exec(ctx, setEntraConnectionNotifiedProblem, arg.NotifiedProblem, arg.OrganizationID, arg.TenantID)
 	return err
 }
 

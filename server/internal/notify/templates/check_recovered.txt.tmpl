@@ -1,4 +1,4 @@
-{{define "title"}}{{sentence .Object}} works again{{end}}
+{{define "title"}}{{sentence .Object}}{{if .NoVaults}} no longer needs a Key Vault token{{else}} works again{{end}}{{end}}
 
 {{- define "body" -}}
 {{passed .NoVaults .RecoveredAt}} {{sentence .Noun}} had been failing for {{elapsed .FailingSince .RecoveredAt}}, since {{date .FailingSince}}.{{if .Summary}} {{.Summary}}{{end}}{{if .How}} {{.How}}{{end}}
@@ -12,7 +12,7 @@
   (and .VaultURI (row "Vault URI" "mono" .VaultURI))
   (and .Connection (row "Connection" "text" (withoutArticle .Connection)))
   (row "Failing from" "text" (date .FailingSince))
-  (row "Working since" "text" (date .RecoveredAt))}}
+  (row (or (and .NoVaults "No vaults since") "Working since") "text" (date .RecoveredAt))}}
 {{- if .URL}}
 
 {{.Open}}:

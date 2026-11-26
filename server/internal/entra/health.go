@@ -75,6 +75,10 @@ func HealthOf(t dbq.EntraTenant, reachesVaults bool) vaulthealth.Entra {
 	h := vaulthealth.Entra{
 		Sync:        syncState(t.LastSyncFinishedAt, t.LastSyncProblem, t.FirstSyncFailureAt, t.SyncFailingSince),
 		Permissions: permissionsState(t.WriteModeCheckedAt, t.WriteInsufficientSince),
+		// Nothing is known of it since its client secret was saved, which clears
+		// what was: no sync has finished with it, nor checked its permissions.
+		SyncPending:        t.LastSyncFinishedAt == nil || t.LastSyncFinishedAt.Before(t.ClientSecretSetAt),
+		PermissionsPending: t.WriteModeCheckedAt == nil,
 	}
 	if !reachesVaults {
 		return h
@@ -112,36 +116,46 @@ func syncState(finished *time.Time, problem *string, firstFailure, since *time.T
 }
 
 // recordFailure records a sync that failed with syncErr, as row was read before
-// it, with its health, and returns that.
-func (s *Syncer) recordFailure(ctx context.Context, row dbq.GetEntraTenantForSyncRow, syncErr error) (dbq.RecordSyncFailedRow, vaulthealth.Entra, time.Time, error) {
+// it, which started at startedAt, with its health, and returns that.
+func (s *Syncer) recordFailure(ctx context.Context, row dbq.GetEntraTenantForSyncRow, startedAt time.Time, syncErr error) (dbq.RecordSyncFailedRow, time.Time, error) {
 	params := dbq.RecordSyncFailedParams{
 		TenantID:        row.TenantID,
 		Error:           new(describe(syncErr, s.keys, row.ClientSecretKeyVersion)),
 		ForgetDeltaLink: errors.Is(syncErr, azure.ErrDeltaExpired),
 		ConnectionSetAt: row.ClientSecretSetAt,
 		FinishedAt:      row.LastSyncFinishedAt,
-		// Its permissions' part, which the check that found it stored.
-		KeepHealth: errors.Is(syncErr, errWriteInsufficient),
+		// Its permissions' part, which the check that found it stored; or the
+		// worker stopping, which says nothing of the connection.
+		KeepHealth: errors.Is(syncErr, errWriteInsufficient) || errors.Is(syncErr, errShutdown),
 	}
 	prev := syncState(row.LastSyncFinishedAt, row.LastSyncProblem, row.FirstSyncFailureAt, row.SyncFailingSince)
+	run := prev
+	interval := time.Duration(row.SyncIntervalSeconds) * time.Second
+	if run.Problem != nil && run.FailingSince() == nil && row.LastSyncFinishedAt != nil &&
+		startedAt.Sub(*row.LastSyncFinishedAt) > interval+vaulthealth.RetryAfterFailure {
+		// No sync ran for 10 minutes after one was due, as while the worker was
+		// down: what failed before that starts no run with this, so what may
+		// pass is failing only once syncs have failed for 10 minutes or more.
+		run = vaulthealth.State{TestedAt: row.LastSyncFinishedAt}
+	}
 	at, err := s.q.GetClock(ctx)
 	if err != nil {
 		// Its health stays as it was: no other sync finished at the zero time.
 		s.log.WarnContext(ctx, "couldn't read the database's clock, so a failed sync's health isn't recorded", "tenant_id", row.TenantID, "error", err)
 		at, params.FinishedAt = s.Now(), &time.Time{}
 	}
-	next := vaulthealth.Next(prev, vaulthealth.OfSync(syncProblem(syncErr)), row.ClientSecretSetAt, at)
+	next := vaulthealth.Next(run, vaulthealth.OfSync(syncProblem(syncErr)), row.ClientSecretSetAt, at)
 	params.FailedAt, params.Problem, params.FirstFailureAt, params.FailingSince = at, next.Problem, next.FirstFailure, next.Since
 	rec, err := s.q.RecordSyncFailed(ctx, params)
 	if err != nil {
-		return dbq.RecordSyncFailedRow{}, vaulthealth.Entra{}, at, err
+		return dbq.RecordSyncFailedRow{}, at, err
 	}
-	return rec, vaulthealth.Entra{Sync: prev}, at, nil
+	return rec, at, nil
 }
 
 // afterFailure records the email that a failed sync, as recorded at at, makes
 // due, if it may make one due.
-func (s *Syncer) afterFailure(ctx context.Context, tenantID uuid.UUID, rec dbq.RecordSyncFailedRow, prev vaulthealth.Entra, at time.Time) {
+func (s *Syncer) afterFailure(ctx context.Context, tenantID uuid.UUID, rec dbq.RecordSyncFailedRow, at time.Time) {
 	if s.Email.Recorder == nil || (rec.SyncFailingSince == nil && rec.WriteInsufficientSince == nil) || rec.NotifiedFailingSince != nil {
 		return
 	}
@@ -149,7 +163,7 @@ func (s *Syncer) afterFailure(ctx context.Context, tenantID uuid.UUID, rec dbq.R
 		// Held back: a sync after the quiet period records it.
 		return
 	}
-	s.health(ctx, rec.OrganizationID, tenantID, prev, false)
+	s.health(ctx, rec.OrganizationID, tenantID, false)
 }
 
 // afterPass is afterFailure for a sync that passed, as recorded: if the one
@@ -161,21 +175,14 @@ func (s *Syncer) afterPass(ctx context.Context, tenantID uuid.UUID, rec dbq.Reco
 	if !recheck {
 		return
 	}
-	prev := vaulthealth.Entra{
-		Sync:        syncState(nil, rec.WasProblem, rec.WasFirstFailureAt, rec.WasFailingSince),
-		Permissions: permissionsState(nil, rec.WriteInsufficientSince),
-		KeyVault: vaulthealth.State{
-			TestedAt: rec.KeyVaultCheckedAt, Problem: rec.KeyVaultProblem, FirstFailure: rec.KeyVaultFirstFailureAt, Since: rec.KeyVaultFailingSince,
-		},
-	}
-	s.health(ctx, rec.OrganizationID, tenantID, prev, recheck)
+	s.health(ctx, rec.OrganizationID, tenantID, recheck)
 }
 
 // health records, in a transaction of its own, the email that the Entra
 // connection's health is due, if it's due one, and with recheck, asks for a check
 // of its Key Vault token. What fails is logged, not returned: the next sync
 // does it again.
-func (s *Syncer) health(ctx context.Context, org, tenantID uuid.UUID, prev vaulthealth.Entra, recheck bool) {
+func (s *Syncer) health(ctx context.Context, org, tenantID uuid.UUID, recheck bool) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -197,7 +204,7 @@ func (s *Syncer) health(ctx context.Context, org, tenantID uuid.UUID, prev vault
 				return err
 			}
 		}
-		return s.Email.Connection(ctx, tx, q, org, tenantID, prev)
+		return s.Email.Connection(ctx, tx, q, org, tenantID)
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return
@@ -225,9 +232,10 @@ func Lift(ctx context.Context, jobs *river.Client[pgx.Tx], tx pgx.Tx, q *dbq.Que
 
 // Connection records, in tx, the email that an Entra connection's health is
 // due, if it's due one (vaulthealth.Decide): it's called wherever a sync of it,
-// or a check of its Key Vault token, has just been stored, after prev, with its
-// Organization locked for key share. It locks the Entra tenant.
-func (e HealthEmailer) Connection(ctx context.Context, tx pgx.Tx, q *dbq.Queries, org, tenantID uuid.UUID, prev vaulthealth.Entra) error {
+// or a check of its Key Vault token, has just been stored, with its
+// Organization locked for key share. It locks the Entra tenant. The email that
+// it works again says what the one that it's failing did.
+func (e HealthEmailer) Connection(ctx context.Context, tx pgx.Tx, q *dbq.Queries, org, tenantID uuid.UUID) error {
 	if e.Recorder == nil {
 		return nil
 	}
@@ -254,31 +262,13 @@ func (e HealthEmailer) Connection(ctx context.Context, tx pgx.Tx, q *dbq.Queries
 		if err := q.ClearEntraKeyVaultHealth(ctx, dbq.ClearEntraKeyVaultHealthParams{OrganizationID: org, TenantID: tenantID}); err != nil {
 			return fmt.Errorf("forget the Entra connection's Key Vault token: %w", err)
 		}
-		prev.KeyVault = vaulthealth.State{TestedAt: t.KeyVaultCheckedAt, Problem: t.KeyVaultProblem, FirstFailure: t.KeyVaultFirstFailureAt, Since: t.KeyVaultFailingSince}
 		t.KeyVaultCheckedAt, t.KeyVaultProblem, t.KeyVaultFirstFailureAt, t.KeyVaultFailingSince = nil, nil, nil, nil
 	}
 	health := HealthOf(t, info.ReachesVaults)
 	s, part := health.At(at)
 	emailed := vaulthealth.Emailed{Since: t.NotifiedFailingSince, RecoveredAt: t.RecoveredNotifiedAt}
 	email := vaulthealth.Decide(s, emailed, false)
-	// What it was found failing for last, for the email that it works again,
-	// which may follow another check: what's just been stored, or before it.
-	was, wasPart := s, part
-	if !failingFor(s) {
-		was, wasPart = prev.At(at)
-	}
-	last := deref(t.NotifiedProblem)
-	if failingFor(was) {
-		last = notifiedProblem(wasPart, *was.Problem)
-	}
 	if email == vaulthealth.NoEmail {
-		if emailed.Since != nil && last != deref(t.NotifiedProblem) {
-			if err := q.SetEntraConnectionNotifiedProblem(ctx, dbq.SetEntraConnectionNotifiedProblemParams{
-				OrganizationID: org, TenantID: tenantID, NotifiedProblem: last,
-			}); err != nil {
-				return fmt.Errorf("store what the Entra connection was failing for: %w", err)
-			}
-		}
 		return nil
 	}
 	use, rotations, err := useOf(ctx, q, org, tenantID)
@@ -305,15 +295,17 @@ func (e HealthEmailer) Connection(ctx context.Context, tx pgx.Tx, q *dbq.Queries
 		}
 		err = e.record(ctx, tx, org, notify.KindCheckFailing, rotations.failing(failing, at))
 	} else {
-		how, problem := "", ""
+		// It names what the email that it's failing did.
+		how := ""
 		var cause vaulthealth.Cause
-		if wasPart, problem = parseNotifiedProblem(last); problem != "" {
+		wasPart, problem := parseNotifiedProblem(deref(t.NotifiedProblem))
+		if problem != "" {
 			cause = vaulthealth.CauseOfEntra(wasPart, problem)
 			if t.ClientSecretSetAt.After(*emailed.Since) {
 				how = HowSaved
 			}
 		}
-		// Otherwise another Lookout's sync stored what it found.
+		// Otherwise it was emailed by a Lookout that didn't store it.
 		effect := vaulthealth.EffectOnEntra(wasPart, cause, problem, use, true)
 		data.Summary, data.Verdict = cause.Was, effect.Recovered
 		recovered := notify.CheckRecoveredData{
@@ -332,7 +324,7 @@ func (e HealthEmailer) Connection(ctx context.Context, tx pgx.Tx, q *dbq.Queries
 	var notified *string
 	var notifiedAt *time.Time
 	if email == vaulthealth.EmailFailing {
-		notified, notifiedAt = &last, &at
+		notified, notifiedAt = new(notifiedProblem(part, *s.Problem)), &at
 	}
 	if err := q.SetEntraConnectionEmailed(ctx, dbq.SetEntraConnectionEmailedParams{
 		OrganizationID: org, TenantID: tenantID, NotifiedFailingSince: after.Since, RecoveredNotifiedAt: after.RecoveredAt,
@@ -413,12 +405,6 @@ func someOf(names []string) string {
 		return strings.Join(names, ", ")
 	}
 	return fmt.Sprintf("%s and %d more", strings.Join(names[:maxVaultNames], ", "), len(names)-maxVaultNames)
-}
-
-// failingFor reports whether s has a problem that it was found to have, rather
-// than its Key Vault token not being checked.
-func failingFor(s vaulthealth.State) bool {
-	return s.Problem != nil && (s.FailingSince() != nil || s.FirstFailure != nil)
 }
 
 // notifiedParts are the parts of an Entra connection's health, as

@@ -59,7 +59,7 @@ func (s *Service) CheckEntra(ctx context.Context, tenantID uuid.UUID, ifDue bool
 				// What clears it, when it emails.
 				return q.ClearEntraKeyVaultHealth(ctx, dbq.ClearEntraKeyVaultHealthParams{OrganizationID: read.OrganizationID, TenantID: read.TenantID})
 			}
-			return emailer.Connection(ctx, tx, q, read.OrganizationID, read.TenantID, entra.HealthOf(read, false))
+			return emailer.Connection(ctx, tx, q, read.OrganizationID, read.TenantID)
 		})
 	}
 	log := s.log.With("organization_id", read.OrganizationID, "tenant_id", tenantID)
@@ -136,7 +136,7 @@ func (s *Service) recordEntra(ctx context.Context, tx pgx.Tx, q *dbq.Queries, re
 		}
 	}
 	emailer := entra.HealthEmailer{Recorder: s.Email.Recorder, PublicBaseURL: s.Email.PublicBaseURL}
-	return emailer.Connection(ctx, tx, q, cur.OrganizationID, cur.TenantID, prev)
+	return emailer.Connection(ctx, tx, q, cur.OrganizationID, cur.TenantID)
 }
 
 // DueEntra lists the Entra tenants, of every Organization, whose Entra

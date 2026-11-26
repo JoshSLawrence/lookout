@@ -111,8 +111,14 @@ type simulation struct {
 	// aged is how long the simulation has passed, and start the database's clock
 	// as it began: what's recorded is by that clock, which goes on while the
 	// host pauses, as a laptop's does when it sleeps (drift).
-	aged  time.Duration
-	start time.Time
+	aged   time.Duration
+	start  time.Time
+	drifts []driftAt
+	// secret is the Entra connection's client secret, as last saved; savedAt
+	// when, or -1; lastSyncAt and permCheckedAt when a sync last finished, and
+	// last checked its permissions.
+	secret                             string
+	savedAt, lastSyncAt, permCheckedAt time.Duration
 }
 
 // advance passes d.
@@ -120,15 +126,32 @@ func (s *simulation) advance(d time.Duration) {
 	s.now += d
 	s.pass(d)
 	s.aged += d
+	s.drifts = append(s.drifts, driftAt{s.now, s.drift()})
 }
+
+// driftAt is how far ahead the database's clock was at a time.
+type driftAt struct{ at, drift time.Duration }
 
 // drift is how much longer than the simulation the database's clock has gone,
 // which Lookout counts and the simulation doesn't: a moment, unless the host
-// paused. What's held to the simulation's clock allows for it.
+// paused.
 func (s *simulation) drift() time.Duration {
-	d := s.dbNow().Add(s.aged).Sub(s.start) - s.now
+	return max(s.dbNow().Add(s.aged).Sub(s.start)-s.now, 0)
+}
+
+// driftSince is how much longer than the simulation the database's clock has
+// gone since at, which what's compared with it allows for.
+func (s *simulation) driftSince(at time.Duration) time.Duration {
+	then := time.Duration(0)
+	for _, d := range s.drifts {
+		if d.at > at {
+			break
+		}
+		then = d.drift
+	}
+	d := s.drift() - then
 	if d > time.Minute {
-		s.note("the database's clock is %s ahead: the host paused", d.Round(time.Second))
+		s.note("the database's clock went %s further than the simulation's since %s: the host paused", d.Round(time.Second), at)
 	}
 	return max(d, 0)
 }
@@ -272,6 +295,13 @@ func (s *simulation) setConnection(o *simObject, p azure.ConnectionProblem) {
 
 func (s *simulation) sc() *emailScene { return s.emailScene }
 
+// justSaved reports whether a vault's Entra connection had a client secret saved
+// in the last 2 hours: it decides nothing of a vault that it gets no token for,
+// for JustSavedFor, and then until it's checked again (#252).
+func (s *simulation) justSaved(o *simObject) bool {
+	return o.via == s.entra && s.savedAt >= 0 && s.now-s.savedAt < 2*time.Hour
+}
+
 // syncFails is what the Entra connection's syncs fail for, if they do.
 func (s *simulation) syncFails() azure.ConnectionProblem {
 	switch p := s.entra.problem; {
@@ -376,7 +406,7 @@ func (s *simulation) read(o *simObject, checked bool) {
 			if o.emailed {
 				s.fail("failing twice in a row: %s", o.name)
 			}
-			if o.recoveredAt >= 0 && s.now-o.recoveredAt+s.drift() < vaulthealth.QuietAfterRecovery-time.Minute {
+			if o.recoveredAt >= 0 && s.now-o.recoveredAt+s.driftSince(o.recoveredAt) < vaulthealth.QuietAfterRecovery-time.Minute {
 				s.fail("%s is failing %s after it worked again", o.name, s.now-o.recoveredAt)
 			}
 			if o == s.entra {
@@ -400,11 +430,11 @@ func (s *simulation) read(o *simObject, checked bool) {
 			if o.via != nil && !dead && o.own != "" {
 				// The times of a run of checks are a moment apart.
 				found := o.found
-				if since := s.dbNow().Sub(e.FailingSince); found >= 0 && since > s.now-found+time.Minute+s.drift() {
+				if since := s.dbNow().Sub(e.FailingSince); found >= 0 && since > s.now-found+time.Minute+s.driftSince(found) {
 					s.fail("%s is emailed as failing since %s ago, and was first found to %s ago", o.name, since, s.now-found)
 				}
 				certain := o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall
-				if !certain && !o.wasCertain && s.now-o.found+s.drift() < vaulthealth.RetryAfterFailure {
+				if !certain && !o.wasCertain && s.now-o.found+s.driftSince(o.found) < vaulthealth.RetryAfterFailure {
 					s.fail("%s is emailed for %s, %s after it was first found, which may pass", o.name, o.own, s.now-o.found)
 				}
 			}
@@ -424,6 +454,9 @@ func (s *simulation) read(o *simObject, checked bool) {
 					s.fail("%s reaches a vault, and is emailed as working again as it reaches none", o.name)
 				case s.lastSync != "" || s.lastPerm:
 					s.fail("%s's last sync found %q, Insufficient %t, and it's emailed as working again", o.name, s.lastSync, s.lastPerm)
+				case s.savedAt >= 0 && (s.lastSyncAt < s.savedAt || s.permCheckedAt < s.savedAt):
+					s.fail("%s's client secret was saved %s ago, its last sync was %s ago, and its permissions were checked %s ago, and it's emailed as working again",
+						o.name, s.now-s.savedAt, s.now-s.lastSyncAt, s.now-s.permCheckedAt)
 				case !s.removed && (s.lastToken != "" || s.tokenAt < s.failingAt):
 					s.fail("%s's last check of its token, %s ago, found %q, and it's emailed as working again", o.name, s.now-s.tokenAt, s.lastToken)
 				}
@@ -516,13 +549,18 @@ func (s *simulation) sync() {
 			s.advance(time.Minute)
 		}
 	}
-	var err error
+	s.syncOnce(s.syncErr(), false)
+}
+
+// syncErr is what Graph fails the Entra connection's next sync with.
+func (s *simulation) syncErr() error {
 	if p := s.syncFails(); p != "" {
-		err = &azure.ConnectionError{Problem: p, Err: errors.New("sim")}
-	} else if s.graphDown {
-		err = errUnreachable
+		return &azure.ConnectionError{Problem: p, Err: errors.New("sim")}
 	}
-	s.syncOnce(err, false)
+	if s.graphDown {
+		return errUnreachable
+	}
+	return nil
 }
 
 // syncOnce syncs the Entra connection, failing with err, or stopped, and holds
@@ -545,22 +583,31 @@ func (s *simulation) syncOnce(err error, stop bool) {
 		s.t.Fatal(e)
 	}
 	// A check of its permissions, which comes before the rest, stores when it was.
-	switch rechecked := (before == nil) != (after == nil) || (before != nil && !before.Equal(*after)); {
+	rechecked := (before == nil) != (after == nil) || (before != nil && !before.Equal(*after))
+	if rechecked {
+		s.permCheckedAt = s.now
+	}
+	if !stop {
+		s.lastSyncAt = s.now
+	}
+	// Its permissions are checked first, even in a sync that's stopped later.
+	switch {
 	case rechecked && s.insufficient:
-		// Stopped there, which says nothing of its syncs.
 		s.lastPerm = true
 		if s.permFound < 0 {
 			s.permFound = s.now
 		}
 	case rechecked:
 		s.lastPerm, s.permFound = false, -1
-		fallthrough
+	}
+	switch {
+	case stop:
+		// Stopped as the worker stopped, which decides nothing.
+	case rechecked && s.insufficient:
+		// Stopped there, which says nothing of its syncs.
 	default:
 		p := ""
-		switch {
-		case stop:
-			p = vaulthealth.ProblemSyncStopped
-		case got != nil:
+		if got != nil {
 			p = string(azure.ProblemOf(got))
 		}
 		found(&s.lastSync, &s.syncFound, p, s.now)
@@ -573,6 +620,20 @@ func (s *simulation) syncOnce(err error, stop bool) {
 func (s *simulation) perturb() {
 	s.t.Helper()
 	switch {
+	case s.chance(0.02) && (s.entra.problem == "" || s.entra.problem == azure.ProblemUnreachable || s.entra.problem == azure.ProblemConsentMissing):
+		// An Organization admin saves a new client secret, which fixes nothing
+		// that the simulation makes go wrong (a second review of #263).
+		secret := fmt.Sprintf("saved at %s", s.now)
+		s.h.graph.SetClientSecret(s.contoso, secret)
+		res := s.h.call(s.avery, http.MethodPatch, "/api/v1/orgs/contoso/entra-tenants/"+s.contoso.String(), api.UpdateEntraTenantRequest{ClientSecret: new(secret)})
+		if res.StatusCode != http.StatusOK {
+			// Refused, as its test failed: Entra still takes the one it had.
+			s.h.graph.SetClientSecret(s.contoso, s.secret)
+		} else {
+			s.secret, s.savedAt = secret, s.now
+			s.entraEmails["(saves)"]++
+		}
+		s.note("an Organization admin saves a client secret: %d", res.StatusCode)
 	case s.chance(0.03):
 		s.graphDown, s.changed = !s.graphDown, s.now
 		s.note("Graph down: %t", s.graphDown)
@@ -618,7 +679,7 @@ func (s *simulation) entraFailing(e checkEmail) {
 	if o.emailed {
 		s.fail("failing twice in a row: %s", o.name)
 	}
-	if o.recoveredAt >= 0 && s.now-o.recoveredAt+s.drift() < vaulthealth.QuietAfterRecovery-time.Minute {
+	if o.recoveredAt >= 0 && s.now-o.recoveredAt+s.driftSince(o.recoveredAt) < vaulthealth.QuietAfterRecovery-time.Minute {
 		s.fail("%s is failing %s after it worked again", o.name, s.now-o.recoveredAt)
 	}
 	var p string
@@ -642,10 +703,10 @@ func (s *simulation) entraFailing(e checkEmail) {
 		return
 	}
 	// The times of a run of checks are a moment apart.
-	if since := s.dbNow().Sub(e.FailingSince); since > s.now-first+time.Minute+s.drift() {
+	if since := s.dbNow().Sub(e.FailingSince); since > s.now-first+time.Minute+s.driftSince(first) {
 		s.fail("%s is emailed as failing since %s ago, and was first found to be %s ago", o.name, since, s.now-first)
 	}
-	if p != vaulthealth.ProblemWriteInsufficient && vaulthealth.OfSync(p).Class == vaulthealth.MayPass && s.now-first+s.drift() < vaulthealth.RetryAfterFailure {
+	if p != vaulthealth.ProblemWriteInsufficient && vaulthealth.OfSync(p).Class == vaulthealth.MayPass && s.now-first+s.driftSince(first) < vaulthealth.RetryAfterFailure {
 		s.fail("%s is emailed for %s, %s after it was first found, which may pass", o.name, p, s.now-first)
 	}
 	if len(s.listed()) == 0 {
@@ -718,8 +779,9 @@ func (s *simulation) overdue() {
 		s.changed = s.now
 	}
 	works := e.problem == "" && !s.insufficient && !s.graphDown
-	if works && e.emailed && s.now-max(e.since, s.changed) > 16*time.Hour {
-		s.fail("%s has worked for %s, and was last emailed as failing", e.name, s.now-max(e.since, s.changed))
+	// Since what it was last emailed for: a burst of throttling may have been.
+	if works && e.emailed && s.now-max(e.since, s.changed, s.failingAt) > 16*time.Hour {
+		s.fail("%s has worked for %s, and was last emailed as failing", e.name, s.now-max(e.since, s.changed, s.failingAt))
 		s.changed = s.now
 	}
 	for _, o := range s.objects {
@@ -767,7 +829,7 @@ func (s *simulation) overdue() {
 			switch {
 			case works && v.Health != api.VaultHealthHealthy:
 				s.fail("%s has worked for %s, and is %s", o.name, span, v.Health)
-			case !works && v.Health != api.VaultHealthFailing:
+			case !works && v.Health != api.VaultHealthFailing && !s.justSaved(o):
 				s.fail("%s has been %s for %s, and is %s", o.name, o.own, span, v.Health)
 			case v.FailingSince != nil && !works && span-ago > 16*time.Hour:
 				s.fail("%s has been %s for %s, and is failing since %s ago", o.name, o.own, span, ago)
@@ -792,7 +854,7 @@ func TestHealthEmailSimulation(t *testing.T) {
 		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
 			parallel(t)
 			sc := newEntraScene(t)
-			s := &simulation{entraScene: sc, t: t, syncFound: -1, tokenFound: -1, permFound: -1, deployAt: time.Duration(seed%24) * time.Hour, entraEmails: map[string]int{}, start: sc.dbNowOf(), rng: simRand(seed * 1_000_003), gap: []time.Duration{time.Minute, 15 * time.Minute, time.Hour}[seed%3], flaky: seed%2 == 1}
+			s := &simulation{entraScene: sc, t: t, syncFound: -1, tokenFound: -1, permFound: -1, deployAt: time.Duration(seed%24) * time.Hour, entraEmails: map[string]int{}, start: sc.dbNowOf(), secret: contosoSeed.ClientSecret, savedAt: -1, rng: simRand(seed * 1_000_003), gap: []time.Duration{time.Minute, 15 * time.Minute, time.Hour}[seed%3], flaky: seed%2 == 1}
 			s.writer = &simObject{id: sc.writer.Id, name: "Vault writer", recoveredAt: -1, found: -1, worked: -1, ownSince: -1, itself: -1}
 			s.entra = &simObject{id: sc.contoso, name: sc.name, recoveredAt: -1, found: -1, worked: -1, ownSince: -1, itself: -1}
 			s.objects = []*simObject{
@@ -803,6 +865,12 @@ func TestHealthEmailSimulation(t *testing.T) {
 			}
 			for s.now < 12*24*time.Hour && !t.Failed() {
 				step := pick(s, time.Minute, time.Minute, 5*time.Minute, 10*time.Minute, 20*time.Minute, time.Hour, 3*time.Hour)
+				// The worker syncs it every minute: a sync at least every 9 minutes
+				// stands for those, so that no gap looks like a downtime.
+				for ; step > 9*time.Minute; step -= 9 * time.Minute {
+					s.advance(9 * time.Minute)
+					s.syncOnce(s.syncErr(), false)
+				}
 				s.advance(step)
 				// Entra refuses a new client secret for an hour at most.
 				for _, o := range []*simObject{s.writer, s.entra} {

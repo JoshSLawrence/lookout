@@ -4,12 +4,12 @@ The Entra connection of Contoso is failing
 ==========================================
 
 The connection hasn’t been granted Application.Read.All or
-Application.ReadWrite.All, the Microsoft Graph permissions Lookout needs
-to read every app registration in the tenant. Lookout stops each sync
-that checks the connection’s permissions, the full syncs among them, so
-what it shows of the tenant may be incomplete or out of date, and
-rotations of client secrets in it may fail, until this is fixed. Lookout
-keeps checking, and emails you once the connection works again.
+Application.ReadWrite.All, which Lookout needs to sync the tenant.
+Lookout stops every sync that checks the connection’s permissions, as
+every sync does once a full sync is due, so what it shows of the tenant
+gets out of date, and rotations of client secrets in it may fail, until
+this is fixed. Lookout keeps checking, and emails you once the
+connection works again.
 
   Entra tenant       Contoso
   Client ID          9d4f0000-0000-4000-8000-000000000006

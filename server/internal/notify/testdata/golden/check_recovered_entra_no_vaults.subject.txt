@@ -1,1 +1,1 @@
-Working again: the Entra connection of Contoso
+No longer needs a Key Vault token: the Entra connection of Contoso

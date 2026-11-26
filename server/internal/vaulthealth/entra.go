@@ -28,9 +28,10 @@ const (
 	// Insufficient: it has neither Application.Read.All nor
 	// Application.ReadWrite.All.
 	ProblemWriteInsufficient = "write_insufficient"
-	// problemUnchecked is an Entra connection's Key Vault token that wasn't
-	// checked with its client secret, though vaults are reached with it: it
-	// isn't failing, nor does it work. It's never stored.
+	// problemUnchecked is a part of an Entra connection's health that wasn't
+	// checked since its client secret was saved, or its Key Vault token that never
+	// was, though vaults are reached with it: it isn't failing, nor does it work.
+	// It's never stored.
 	problemUnchecked = "unchecked"
 )
 
@@ -71,8 +72,10 @@ type Entra struct {
 	Sync, KeyVault, Permissions State
 	// Unchecked means that vaults are reached with it, and its Key Vault token
 	// wasn't checked with its client secret: it was never checked, or before
-	// that was saved.
-	Unchecked bool
+	// that was saved. SyncPending and PermissionsPending mean no sync has
+	// finished, or checked its permissions, since its client secret was saved,
+	// which clears what was known of them.
+	Unchecked, SyncPending, PermissionsPending bool
 }
 
 // At is the connection as a whole, as Decide takes it, at at, and which part
@@ -80,8 +83,8 @@ type Entra struct {
 // earliest, its syncs, then its permissions, if they're since the same time;
 // failing since then, with what that part found. Otherwise, one that has a
 // problem: its syncs', or its Key Vault token's, which isn't failing. Otherwise
-// its Key Vault token that wasn't checked: neither failing nor working.
-// Otherwise it works.
+// a part that wasn't checked since its client secret was saved, or its Key Vault
+// token that never was: neither failing nor working. Otherwise it works.
 func (e Entra) At(at time.Time) (State, EntraPart) {
 	part, s := PartNone, State{}
 	var since *time.Time
@@ -99,7 +102,7 @@ func (e Entra) At(at time.Time) (State, EntraPart) {
 		part, s = PartSync, e.Sync
 	case e.KeyVault.Problem != nil:
 		part, s = PartKeyVault, e.KeyVault
-	case e.Unchecked:
+	case e.Unchecked || e.SyncPending || e.PermissionsPending:
 		p := problemUnchecked
 		return State{TestedAt: &at, Problem: &p}, PartKeyVault
 	}
@@ -157,7 +160,7 @@ var syncCauses = map[string]Cause{
 
 // insufficient is why an Entra connection's Write mode is Insufficient.
 var insufficient = Cause{
-	"The connection hasn’t been granted Application.Read.All or Application.ReadWrite.All, the Microsoft Graph permissions Lookout needs to read every app registration in the tenant.",
+	"The connection hasn’t been granted Application.Read.All or Application.ReadWrite.All, which Lookout needs to sync the tenant.",
 	"The connection hadn’t been granted Application.Read.All or Application.ReadWrite.All.", false,
 	syncCauses[string(azure.ProblemConsentMissing)].do,
 }
@@ -230,11 +233,11 @@ func EffectOnEntra(part EntraPart, c Cause, problem string, use EntraUse, syncin
 	}
 	e := Effect{Verdict: "Fix it: Lookout can’t sync the tenant", Recovered: "Syncs resume"}
 	if part == PartPermissions {
-		e.Verdict = "Fix it: Lookout can’t sync it all"
-		// Only the syncs that check its permissions stop: those between may
-		// pass.
-		e.Stops = "Lookout stops each sync that checks the connection’s permissions, the full syncs among them, so what it shows of the tenant may be " +
-			"incomplete or out of date, and rotations of client secrets in it may fail, until this is fixed."
+		e.Verdict = "Fix it: Lookout can’t sync the tenant"
+		// The syncs that check its permissions stop, and every sync does once a
+		// full sync is due, which it then always is.
+		e.Stops = "Lookout stops every sync that checks the connection’s permissions, as every sync does once a full sync is due, so what it shows of " +
+			"the tenant gets out of date, and rotations of client secrets in it may fail, until this is fixed."
 		if use.Bindings > 0 {
 			e.Writes = writes(use.Bindings, "use", "the connection")
 			e.Resume = "If rotations that use the connection failed meanwhile, Lookout retries them on its own. " +

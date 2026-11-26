@@ -133,7 +133,7 @@ function problemSentence(attention: ConnectionAttention): string {
     case "sync_failed":
       return `${It} can’t sync, so its numbers below may be out of date.`;
     case "write_insufficient":
-      return `${It} can’t read every app registration (Write mode Insufficient), so Lookout can’t sync all of it.`;
+      return `${It} hasn’t been granted Application.Read.All or Application.ReadWrite.All (Write mode Insufficient), so Lookout can’t sync it.`;
     case "client_secret_unreadable":
       return `Lookout can’t read the client secret of ${it}, so it doesn’t work.`;
     case "self_rotation_failing":

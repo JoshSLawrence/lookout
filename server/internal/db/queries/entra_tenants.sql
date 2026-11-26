@@ -143,15 +143,19 @@ SELECT tenant_id, created_at, last_sync_succeeded_at FROM entra_tenants;
 
 -- name: GetEntraTenantForSync :one
 -- last_sync_finished_at and the sync's health are as the sync starts, which
--- it records what it found after.
-SELECT tenant_id, organization_id, client_id, client_secret_key_version, client_secret_ciphertext,
-    client_secret_set_at, delta_link, last_full_sync_at, write_mode_checked_at, owners_refreshed_at,
-    last_sync_finished_at, last_sync_problem, first_sync_failure_at, sync_failing_since
-FROM entra_tenants
-WHERE tenant_id = @tenant_id;
+-- it records what it found after; sync_interval_seconds is its Organization's.
+SELECT t.tenant_id, t.organization_id, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext,
+    t.client_secret_set_at, t.delta_link, t.last_full_sync_at, t.write_mode_checked_at, t.owners_refreshed_at,
+    t.last_sync_finished_at, t.last_sync_problem, t.first_sync_failure_at, t.sync_failing_since,
+    o.sync_interval_seconds
+FROM entra_tenants t
+JOIN organizations o ON o.id = t.organization_id
+WHERE t.tenant_id = @tenant_id;
 
--- name: RecordSyncStarted :exec
-UPDATE entra_tenants SET last_sync_started_at = now() WHERE tenant_id = @tenant_id;
+-- name: RecordSyncStarted :one
+-- Returns when, by the database's clock, which what a sync stores is by.
+UPDATE entra_tenants SET last_sync_started_at = now() WHERE tenant_id = @tenant_id
+RETURNING last_sync_started_at::timestamptz;
 
 -- name: RecordSyncSucceeded :one
 -- Records a sync through the connection whose client secret was set at
@@ -233,12 +237,6 @@ UPDATE entra_tenants SET
     notified_problem = sqlc.narg(notified_problem)::text,
     failing_notified_at = sqlc.narg(failing_notified_at)::timestamptz
 WHERE organization_id = @organization_id AND tenant_id = @tenant_id;
-
--- name: SetEntraConnectionNotifiedProblem :exec
--- Stores what an Entra connection whose email says it's failing was last found
--- failing for.
-UPDATE entra_tenants SET notified_problem = @notified_problem::text
-WHERE organization_id = @organization_id AND tenant_id = @tenant_id AND notified_failing_since IS NOT NULL;
 
 -- name: ClearEntraKeyVaultHealth :exec
 -- Forgets what the checks of an Entra connection's Key Vault token found, once

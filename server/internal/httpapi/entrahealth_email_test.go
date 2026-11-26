@@ -765,7 +765,7 @@ func TestEntraHealthEmailIsOfItsOrganization(t *testing.T) {
 			if err := q.LockOrganizationForKeyShare(t.Context(), org); err != nil {
 				return err
 			}
-			return sc.syncer.Email.Connection(t.Context(), tx, q, org, sc.contoso, vaulthealth.Entra{})
+			return sc.syncer.Email.Connection(t.Context(), tx, q, org, sc.contoso)
 		})
 	}
 	if err := record(northwind); !errors.Is(err, pgx.ErrNoRows) {
@@ -840,4 +840,200 @@ func TestEntraConnectionListedOnce(t *testing.T) {
 	sc.h.exec(`UPDATE entra_tenants SET last_sync_problem = NULL, first_sync_failure_at = NULL, sync_failing_since = NULL,
 		write_mode = 'insufficient', write_insufficient_since = now() WHERE tenant_id = $1`, sc.contoso)
 	sc.wantListed("and its Write mode Insufficient", "write_insufficient")
+}
+
+// TestEntraHealthEmailAfterASaveThatFixesNothing: a client secret saved while the
+// connection is failing clears what was known of it, which isn't that it works:
+// Working again waits for a sync with it, and a check of its permissions, and
+// sends nothing if they find what they found before (a second review of #263).
+func TestEntraHealthEmailAfterASaveThatFixesNothing(t *testing.T) {
+	parallel(t)
+	save := func(sc *entraScene) {
+		t.Helper()
+		sc.pass(time.Hour)
+		sc.h.graph.SetClientSecret(sc.contoso, "the new one")
+		wantStatus(t, sc.h.call(sc.avery, http.MethodPatch, "/api/v1/orgs/contoso/entra-tenants/"+sc.contoso.String(),
+			api.UpdateEntraTenantRequest{ClientSecret: new("the new one")}), http.StatusOK)
+		sc.pass(time.Minute)
+		// The check of its Key Vault token, due at once, before the next sync.
+		if due, err := sc.h.keyVaultConnections.DueEntra(t.Context()); err != nil || len(due) != 1 {
+			t.Fatalf("due: %v %v", due, err)
+		}
+		sc.checkEntra()
+		sc.wantEmails("its Key Vault token, checked before any sync with the new client secret")
+	}
+	t.Run("Write mode Insufficient", func(t *testing.T) {
+		parallel(t)
+		sc := newEntraScene(t)
+		insufficient := true
+		syncer := entra.NewSyncer(sc.h.pool, sc.h.keys, ownedByGraph{Graph: sc.graph, insufficient: &insufficient}, nil, slog.New(slog.DiscardHandler))
+		syncer.Email, syncer.Jobs = sc.syncer.Email, sc.syncer.Jobs
+		sc.h.exec(`UPDATE entra_tenants SET write_mode_checked_at = NULL WHERE tenant_id = $1`, sc.contoso)
+		sc.graph.set(nil)
+		_, _ = syncer.Sync(t.Context(), sc.contoso)
+		sc.run()
+		sc.wantEmails("Insufficient", sc.failing())
+		save(sc)
+		_, _ = syncer.Sync(t.Context(), sc.contoso)
+		sc.run()
+		sc.wantEmails("the next sync finds it again")
+		sc.wantListed("the next sync finds it again", "write_insufficient")
+		// Granted: it works again, and says that the save came since.
+		insufficient = false
+		sc.h.exec(`UPDATE entra_tenants SET write_mode_checked_at = write_mode_checked_at - interval '5 minutes' WHERE tenant_id = $1`, sc.contoso)
+		_, _ = syncer.Sync(t.Context(), sc.contoso)
+		sc.run()
+		if got := sc.wantEmails("granted", sc.works()); len(got) == 1 &&
+			got[0].Summary != vaulthealth.CauseOfEntra(vaulthealth.PartPermissions, vaulthealth.ProblemWriteInsufficient).Was {
+			t.Errorf("it says %s", got[0].raw)
+		}
+	})
+	t.Run("Graph refusing its reads", func(t *testing.T) {
+		parallel(t)
+		sc := newEntraScene(t)
+		refused := &azure.ConnectionError{Problem: azure.ProblemConsentMissing}
+		sc.sync(refused)
+		sc.wantEmails("Graph refuses", sc.failing())
+		save(sc)
+		sc.sync(refused)
+		sc.run()
+		sc.wantEmails("the next sync finds it again")
+		sc.wantListed("the next sync finds it again", "sync_failed")
+	})
+}
+
+// TestEntraHealthEmailOfAWorkerThatWasDown: a sync stopped as the worker stops
+// decides nothing, and what failed before the worker was down starts no run with
+// what fails after it: so a deploy, and a restart, either side of a downtime
+// with a sync that fails once, send nothing (a second review of #263).
+func TestEntraHealthEmailOfAWorkerThatWasDown(t *testing.T) {
+	parallel(t)
+	for _, second := range []string{"stopped", "throttled"} {
+		t.Run(second, func(t *testing.T) {
+			parallel(t)
+			sc := newEntraScene(t)
+			sc.stop()
+			sc.pass(15 * time.Minute) // the worker is down: no syncs
+			if second == "stopped" {
+				sc.stop()
+			} else {
+				sc.sync(errThrottled)
+			}
+			sc.wantEmails("the worker's back")
+			sc.wantListed("the worker's back")
+			sc.pass(time.Minute)
+			sc.sync(nil)
+			sc.run()
+			sc.wantEmails("the next sync")
+		})
+	}
+	// But syncs that keep failing either side of it, 10 minutes or more after a
+	// failure after it, are failing.
+	sc := newEntraScene(t)
+	sc.sync(errUnreachable)
+	sc.pass(15 * time.Minute)
+	sc.sync(errUnreachable)
+	sc.wantEmails("the worker's back")
+	sc.pass(vaulthealth.RetryAfterFailure)
+	sc.sync(errUnreachable)
+	sc.wantEmails("10 minutes later", sc.failing())
+
+	// An Organization that syncs once an hour: one an hour after another isn't
+	// one after a downtime.
+	hourly := newEntraScene(t)
+	hourly.h.exec(`UPDATE organizations SET sync_interval_seconds = 3600 WHERE id = $1`, hourly.orgID)
+	hourly.sync(errUnreachable)
+	hourly.pass(time.Hour)
+	hourly.sync(errUnreachable)
+	hourly.wantEmails("an hour later, syncing hourly", hourly.failing())
+}
+
+// TestEntraHealthEmailOfInsufficientPastAFullSync: once a full sync is due, every
+// sync of an Insufficient connection is one, and stops at the check of its
+// permissions, as the email says; it's still one email, about its permissions,
+// and the Overview says that, never that a sync is failing.
+func TestEntraHealthEmailOfInsufficientPastAFullSync(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	insufficient := true
+	syncer := entra.NewSyncer(sc.h.pool, sc.h.keys, ownedByGraph{Graph: sc.graph, insufficient: &insufficient}, nil, slog.New(slog.DiscardHandler))
+	syncer.Email, syncer.Jobs = sc.syncer.Email, sc.syncer.Jobs
+	sc.h.exec(`UPDATE entra_tenants SET last_full_sync_at = now() - interval '25 hours' WHERE tenant_id = $1`, sc.contoso)
+	passed := 0
+	for range 30 {
+		sc.graph.set(nil)
+		if _, err := syncer.Sync(t.Context(), sc.contoso); err == nil {
+			passed++
+		}
+		sc.run()
+		sc.wantListed("Insufficient", "write_insufficient")
+		sc.pass(time.Minute)
+	}
+	if passed != 0 {
+		t.Errorf("%d syncs of 30 passed, though a full sync is due", passed)
+	}
+	got := sc.wantEmails("30 syncs", sc.failing())
+	if len(got) == 1 && !strings.Contains(got[0].Stops, "as every sync does once a full sync is due") {
+		t.Errorf("it says %s", got[0].raw)
+	}
+}
+
+// TestEntraHealthEmailWaitsForASyncAndAPermissionsCheck: after a save, a check of
+// its permissions alone (Test connection) isn't a sync, and a sync that began
+// before the save and finished after it isn't one with it, nor a check of its
+// permissions: neither, with its Key Vault token's check, makes it work again.
+func TestEntraHealthEmailWaitsForASyncAndAPermissionsCheck(t *testing.T) {
+	parallel(t)
+	failSave := func(t *testing.T) (*entraScene, error) {
+		t.Helper()
+		sc := newEntraScene(t)
+		refused := &azure.ConnectionError{Problem: azure.ProblemConsentMissing}
+		sc.sync(refused)
+		sc.wantEmails("Graph refuses", sc.failing())
+		sc.pass(time.Hour)
+		sc.h.graph.SetClientSecret(sc.contoso, "the new one")
+		wantStatus(t, sc.h.call(sc.avery, http.MethodPatch, "/api/v1/orgs/contoso/entra-tenants/"+sc.contoso.String(),
+			api.UpdateEntraTenantRequest{ClientSecret: new("the new one")}), http.StatusOK)
+		sc.pass(time.Minute)
+		return sc, refused
+	}
+	t.Run("Test connection, which checks its permissions", func(t *testing.T) {
+		parallel(t)
+		sc, refused := failSave(t)
+		sc.h.testConnection(sc.avery, "contoso", sc.contoso)
+		sc.checkEntra()
+		sc.wantEmails("its permissions and Key Vault token checked, but no sync")
+		sc.sync(refused)
+		sc.run()
+		sc.wantEmails("a sync, which Graph still refuses")
+	})
+	t.Run("a sync that began before the save", func(t *testing.T) {
+		parallel(t)
+		sc, refused := failSave(t)
+		// As it records when it finishes, though not what it found.
+		sc.h.exec(`UPDATE entra_tenants SET last_sync_finished_at = now() WHERE tenant_id = $1`, sc.contoso)
+		sc.checkEntra()
+		sc.wantEmails("a sync from before the save finished, and its Key Vault token checked")
+		sc.sync(refused)
+		sc.run()
+		sc.wantEmails("a sync, which Graph still refuses")
+	})
+}
+
+// TestEntraHealthEmailOfDeploysWhileFailing: a sync stopped as the worker stops
+// decides nothing, though it's within a run of failures: it neither counts
+// towards the 10 minutes, nor ends them.
+func TestEntraHealthEmailOfDeploysWhileFailing(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	sc.sync(errUnreachable)
+	sc.pass(5 * time.Minute)
+	sc.stop()
+	sc.pass(5 * time.Minute)
+	sc.stop()
+	sc.wantEmails("stopped syncs, 10 minutes after the first failure")
+	sc.wantListed("stopped syncs, 10 minutes after the first failure")
+	sc.pass(time.Minute)
+	sc.sync(errUnreachable)
+	sc.wantEmails("a sync that fails, 11 minutes after the first", sc.failing())
 }
