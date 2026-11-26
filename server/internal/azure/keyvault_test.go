@@ -9,11 +9,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
@@ -431,8 +434,34 @@ func TestKeyVaultCheckReadsLatestTags(t *testing.T) {
 			{"id":"x/2","attributes":{"created":200},"tags":{}}],"nextLink":null}`))
 	}
 	state, err := f.client(KeyVaultOptions{}).Check(t.Context(), testVaultURI, "contoso-secret")
-	if err != nil || !state.Exists || state.Tags[TagAppID] != "newest" || len(f.requests) != 2 {
+	if err != nil || !state.Exists || state.Disabled || state.Tags[TagAppID] != "newest" || len(f.requests) != 2 {
 		t.Errorf("Check = %+v, %v after %d requests; want the newest version's tags", state, err, len(f.requests))
+	}
+
+	// It's the latest version that's disabled, or not, whichever is listed
+	// first, and whatever an earlier one is.
+	for _, disabled := range []bool{true, false} {
+		key := uuid.New()
+		versions := []string{
+			fmt.Sprintf(`{"attributes":{"created":200,"enabled":%t},"tags":{"lookout-key-id":" %s"}}`, !disabled, strings.ToUpper(key.String())),
+			fmt.Sprintf(`{"attributes":{"created":100,"enabled":%t},"tags":{"lookout-key-id":%q}}`, disabled, uuid.New()),
+		}
+		for range versions {
+			slices.Reverse(versions)
+			f = newFakeVaultServer(t)
+			f.handle = func(w http.ResponseWriter, _ *http.Request) {
+				_, _ = w.Write([]byte(`{"value":[` + strings.Join(versions, ",") + `]}`))
+			}
+			state, err := f.client(KeyVaultOptions{}).Check(t.Context(), testVaultURI, "contoso-secret")
+			if id, ok := state.KeyID(); err != nil || !ok || id != key || state.Disabled != disabled {
+				t.Errorf("Check = %+v, %v; want key ID %s, disabled %v", state, err, key, disabled)
+			}
+		}
+	}
+	for tag, want := range map[string]bool{uuid.NewString(): true, "": false, " ": false, "contoso": false, uuid.Nil.String(): false} {
+		if _, ok := (SecretState{Exists: true, Tags: map[string]string{TagKeyID: tag}}).KeyID(); ok != want {
+			t.Errorf("the tag %q is a key ID: %v, want %v", tag, ok, want)
+		}
 	}
 
 	// A next page elsewhere is never followed.

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw/http";
 import { describe, expect, it } from "vitest";
@@ -528,6 +528,34 @@ describe("Teams", () => {
     await waitFor(() => {
       expect(added).toEqual([{ accountId: dana.id, role: "member" }]);
     });
+  });
+
+  // Most browsers mark an Enter that confirms IME composition, as for
+  // Japanese; Safari sends it with keyCode 229 instead.
+  it.each([
+    ["isComposing", { isComposing: true }],
+    ["keyCode 229", { keyCode: 229 }],
+  ])("doesn't pick on an Enter that confirms IME composition (%s)", async (_, init) => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      handlers.searchMembers({ accounts: [account(blake), account(dana)] }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Add a member" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a member to the Payments Team" });
+    const box = within(dialog).getByRole("combobox", { name: "Organization member" });
+    await userEvent.type(box, "in");
+    const option = await within(dialog).findByRole("option", { name: "Blake Member" });
+    await userEvent.keyboard("{ArrowDown}");
+    expect(box).toHaveAttribute("aria-activedescendant", option.id);
+    fireEvent.keyDown(box, { key: "Enter", ...init });
+    // Only the pick is under test: fireEvent never submits a form, and the
+    // userEvent "{Enter}" tests cover sending.
+    expect(option).toHaveAttribute("aria-selected", "false");
   });
 
   it("closes member search's results with Escape, then clears it, before closing the dialog", async () => {

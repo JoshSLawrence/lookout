@@ -4,6 +4,7 @@ import { useEffect, useId, useState, type KeyboardEvent } from "react";
 
 import type { Team } from "../api/client";
 import { TEAM_SEARCH_LIMIT, myOrgTeamsQuery, orgQuery, teamSearchQuery } from "../api/queries";
+import { isComposing } from "../composing";
 import { useDebounced } from "../useDebounced";
 import { ErrorAlert, Field, Input, cx } from "./ui";
 
@@ -16,9 +17,10 @@ export type TeamRef = Pick<Team, "id" | "name">;
 /**
  * Finds a Team by name, and picks one of the results: a combobox, with the
  * results in a listbox under it. The arrow keys move through the results
- * and Enter picks one. An Organization can have more Teams than the API
- * lists at once, so every Team picker searches, a page of Teams at a time,
- * rather than listing them all.
+ * and Enter picks one, never submitting the form around it. An
+ * Organization can have more Teams than the API lists at once, so every
+ * Team picker searches, a page of Teams at a time, rather than listing them
+ * all.
  */
 export function TeamSearch({
   orgSlug,
@@ -46,10 +48,7 @@ export function TeamSearch({
   /** The Team picked, which stays listed while the search changes. */
   value?: TeamRef;
   onChange: (team: TeamRef) => void;
-  /**
-   * Empty the search box on picking, to pick another or to show the pick
-   * elsewhere. Enter then never submits the form around it.
-   */
+  /** Empty the search box on picking, to pick another or to show the pick elsewhere. */
   clearOnPick?: boolean;
   className?: string;
 }) {
@@ -121,6 +120,9 @@ export function TeamSearch({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    // Keys that compose text, such as the Enter that confirms Japanese,
+    // neither pick nor move the highlight.
+    if (isComposing(e)) return;
     if (e.key === "Escape") {
       // Escape closes the list, then clears the text; focus stays here.
       if (expanded) {
@@ -133,9 +135,9 @@ export function TeamSearch({
       }
       return;
     }
-    // Where picks collect elsewhere, Enter only ever picks: submitting the
-    // form would drop what's typed here.
-    if (e.key === "Enter" && clearOnPick) e.preventDefault();
+    // Enter only ever picks: submitting the form around it, with a name half
+    // typed, would act on the Team picked before, or drop what's typed here.
+    if (e.key === "Enter") e.preventDefault();
     if (options.length === 0) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
@@ -145,8 +147,6 @@ export function TeamSearch({
       const next = options[Math.min(Math.max(from + step, 0), options.length - 1)];
       setActiveId(next?.id);
     } else if (e.key === "Enter" && expanded && activeOption) {
-      // Enter picks the highlighted Team, rather than submitting the form.
-      e.preventDefault();
       pick(activeOption);
     }
   };

@@ -535,7 +535,9 @@ A vault that's recovered has lost its role assignments: grant the role again.
 
 If the Key Vault write fails during a rotation, Lookout removes the client
 secret it just created from Entra, so no client secret whose value nobody
-has is left behind, and tries again with backoff.
+has is left behind, and tries again with backoff. If another rotation of the
+binding took over meanwhile, it leaves the client secret, which that one may have
+found in the vault and recorded as current.
 
 Just before it asks Graph for a client secret, a rotation records the
 display name (`Lookout: <Key Vault secret name> <date> · <attempt>`, where
@@ -547,9 +549,13 @@ name and an expiry within an hour of that one, and no binding tracks it,
 that's an orphaned client secret, which it removes, or reports, as the
 Organization's Orphan handling says.
 If the worker stops mid-rotation, the next rotation of the binding finds
-what the interrupted one created the same way. Its value may already be in
-the vault, so it isn't removed: it's tracked as superseded, valid until it
-expires. (A worker that's told to stop, rather than killed, removes it first.)
+what the interrupted one created the same way. If the `lookout-key-id` tag of
+the Key Vault secret's latest version names it, it was written, so Lookout
+records it as current, with no new client secret, and goes on to another only if
+someone asked for a rotation since. Otherwise, its value may still reach the
+vault, so it isn't removed: the next rotation that succeeds tracks it as
+superseded, valid until it expires. (A worker that's told to stop, rather than
+killed, removes it first.)
 Graph's reads can lag its writes by a few seconds, so a client
 secret Graph created silently and didn't show yet can still be missed. It
 then stays, unmanaged, until it expires.
