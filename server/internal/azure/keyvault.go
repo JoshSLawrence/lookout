@@ -189,6 +189,11 @@ type KeyVaultError struct {
 	Problem KeyVaultProblem
 	// Connection is the connection's problem, for KeyVaultConnection.
 	Connection ConnectionProblem
+	// Status is the vault's HTTP status, or 0 if it gave none.
+	Status int
+	// Unsent means the request surely never reached the vault: Lookout got
+	// no token for it, or couldn't resolve, connect to or handshake with it.
+	Unsent bool
 	// Err is what failed, for the log. It never holds a value.
 	Err error
 }
@@ -468,7 +473,7 @@ func (t *keyVaultTenant) token(ctx context.Context, tokens *tokenCache, scope st
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		return nil, &KeyVaultError{Problem: KeyVaultConnection, Connection: ProblemOf(err), Err: err}
+		return nil, &KeyVaultError{Problem: KeyVaultConnection, Connection: ProblemOf(err), Unsent: true, Err: err}
 	}
 	return tok, nil
 }
@@ -631,19 +636,19 @@ func (r kvResponse) err(tenantID string) error {
 	switch {
 	case r.status == http.StatusUnauthorized && (strings.Contains(r.msg, "AKV10032") ||
 		(r.authority != "" && !strings.Contains(strings.ToLower(r.authority), strings.ToLower(tenantID)))):
-		return &KeyVaultError{Problem: KeyVaultWrongTenant, Err: detail}
+		return &KeyVaultError{Problem: KeyVaultWrongTenant, Status: r.status, Err: detail}
 	case r.status == http.StatusUnauthorized:
-		return &KeyVaultError{Problem: KeyVaultConnection, Err: detail}
+		return &KeyVaultError{Problem: KeyVaultConnection, Status: r.status, Err: detail}
 	case r.status == http.StatusForbidden && isFirewallCode(r.inner):
-		return &KeyVaultError{Problem: KeyVaultFirewall, Err: detail}
+		return &KeyVaultError{Problem: KeyVaultFirewall, Status: r.status, Err: detail}
 	case r.status == http.StatusForbidden:
-		return &KeyVaultError{Problem: KeyVaultForbidden, Err: detail}
+		return &KeyVaultError{Problem: KeyVaultForbidden, Status: r.status, Err: detail}
 	case r.status == http.StatusConflict && (isDeletedCode(r.inner) || isDeletedCode(r.code)):
-		return &KeyVaultError{Problem: KeyVaultDeletedSecret, Err: detail}
+		return &KeyVaultError{Problem: KeyVaultDeletedSecret, Status: r.status, Err: detail}
 	case r.vaultNotFound():
-		return &KeyVaultError{Problem: KeyVaultUnreachable, Err: detail}
+		return &KeyVaultError{Problem: KeyVaultUnreachable, Status: r.status, Err: detail}
 	}
-	return &KeyVaultError{Problem: KeyVaultFailed, Err: detail}
+	return &KeyVaultError{Problem: KeyVaultFailed, Status: r.status, Err: detail}
 }
 
 // vaultNotFound reports whether the vault itself was deleted. Azure answers for
@@ -751,7 +756,7 @@ func (t *keyVaultTenant) send(ctx context.Context, tok *cachedToken, v VaultURI,
 		return out, nil
 	}
 	if res.StatusCode >= 300 && res.StatusCode < 400 {
-		return out, &KeyVaultError{Problem: KeyVaultFailed, Err: errNoRedirects}
+		return out, &KeyVaultError{Problem: KeyVaultFailed, Status: res.StatusCode, Err: errNoRedirects}
 	}
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 	var e struct {
@@ -780,9 +785,12 @@ func firstMatch(re *regexp.Regexp, s string) string {
 
 // transportError classifies a request that got no HTTP answer: DNS, TCP
 // and TLS failures all mean Lookout can't reach the vault. It keeps only the
-// cause: what came of an answer may be what was sent, or the token.
+// cause: what came of an answer may be what was sent, or the token. Only a
+// failure to resolve, connect to or handshake with the vault is surely before
+// the request was sent (Unsent).
 func transportError(method, path string, err error) error {
 	kind := "network"
+	unsent := false
 	var dnsErr *net.DNSError
 	var certErr *tls.CertificateVerificationError
 	var unknownCA x509.UnknownAuthorityError
@@ -794,14 +802,41 @@ func transportError(method, path string, err error) error {
 		// Not err: it names where to.
 		return &KeyVaultError{Problem: KeyVaultFailed, Err: errNoRedirects}
 	case errors.As(err, &dnsErr):
-		kind = "DNS"
-	case errors.As(err, &certErr), errors.As(err, &unknownCA), errors.As(err, &hostErr), errors.As(err, &recordErr),
-		strings.Contains(err.Error(), "tls:"):
+		kind, unsent = "DNS", true
+	case errors.As(err, &certErr), errors.As(err, &unknownCA), errors.As(err, &hostErr),
+		errors.As(err, &recordErr) && recordErr.Conn != nil:
+		// A bad record is surely before the request only as the vault's first
+		// one, which alone sets Conn.
+		kind, unsent = "TLS", true
+	case strings.Contains(err.Error(), "tls:"):
+		// A TLS alert, or a bad record, may come after the request was sent.
 		kind = "TLS"
 	case errors.As(err, &opErr):
-		kind = "TCP"
+		kind, unsent = "TCP", opErr.Op == "dial"
 	}
-	return &KeyVaultError{Problem: KeyVaultUnreachable, Err: fmt.Errorf("%s %s: %s failure: %w", method, path, kind, tokenerr.Cause(err))}
+	return &KeyVaultError{Problem: KeyVaultUnreachable, Unsent: unsent, Err: fmt.Errorf("%s %s: %s failure: %w", method, path, kind, tokenerr.Cause(err))}
+}
+
+// SetSecretMayHaveWritten reports whether a SetSecret failure leaves it unclear
+// whether Key Vault wrote the version: anything but a request that surely never
+// reached the vault (Unsent) or a refusal, which is a 4xx answer other than 408
+// Request Timeout. A timeout, a lost or cut-off answer, a 5xx, which a gateway
+// may give for a write the vault goes on to make, a redirect, or a failure
+// Lookout can't place may each come after the vault accepted the write. The
+// caller then reads the secret's tags to find out.
+func SetSecretMayHaveWritten(err error) bool {
+	if err == nil {
+		return false
+	}
+	var ke *KeyVaultError
+	if !errors.As(err, &ke) {
+		// Such as the job's context ending while the request was sent.
+		return true
+	}
+	if ke.Unsent {
+		return false
+	}
+	return ke.Status < 400 || ke.Status >= 500 || ke.Status == http.StatusRequestTimeout
 }
 
 // KeyVaultProblemOf returns the Key Vault problem behind err, or

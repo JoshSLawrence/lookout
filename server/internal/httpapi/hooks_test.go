@@ -25,6 +25,9 @@ type hooks struct {
 	afterCheckToken func()
 	// beforeSetSecret runs before each Key Vault write.
 	beforeSetSecret func()
+	// failSetSecret runs before each Key Vault write, after beforeSetSecret:
+	// if it fails, the write isn't made, and that's its answer.
+	failSetSecret func() error
 	// afterSetSecret runs after each Key Vault write that succeeded, and what it
 	// returns is the write's answer.
 	afterSetSecret func() error
@@ -111,6 +114,11 @@ func (t hookTenantKeyVault) Check(ctx context.Context, vault azure.VaultURI, nam
 func (t hookTenantKeyVault) SetSecret(ctx context.Context, vault azure.VaultURI, name string, value logging.Secret, expires time.Time, tags map[string]string) error {
 	if f := t.h.beforeSetSecret; f != nil {
 		f()
+	}
+	if f := t.h.failSetSecret; f != nil {
+		if err := f(); err != nil {
+			return err
+		}
 	}
 	err := t.TenantKeyVault.SetSecret(ctx, vault, name, value, expires, tags)
 	if f := t.h.afterSetSecret; f != nil && err == nil {

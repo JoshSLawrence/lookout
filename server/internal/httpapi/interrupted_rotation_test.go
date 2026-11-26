@@ -896,52 +896,75 @@ func (o *waitingOrg) stalled(answer error, meanwhile func(key uuid.UUID)) (uuid.
 // errAnswerLost is a write's failure that doesn't say whether it happened.
 var errAnswerLost = &azure.KeyVaultError{Problem: azure.KeyVaultUnreachable, Err: errors.New("the answer was lost")}
 
+// unlisted makes the binding's Key Vault secret list without its latest
+// version, as if the write of it weren't listed yet, until listed.
+func (o *waitingOrg) unlisted() {
+	o.h.t.Helper()
+	o.h.keyVault.LagListing(vaultURI(o.h.t, testVault), o.b.KeyVaultSecretName, o.versions()-1, -1)
+}
+
+// listed ends unlisted.
+func (o *waitingOrg) listed() {
+	o.h.keyVault.LagListing(vaultURI(o.h.t, testVault), o.b.KeyVaultSecretName, 0, 0)
+}
+
 // TestStalledRotationAfterAnotherRecordedIt covers a rotation that stalls once
 // Key Vault has its client secret, as a suspended process does, until another
 // has taken its lease over and recorded that as current. Once it goes on it
 // records nothing twice, and never removes from Entra a client secret that
-// another rotation recorded, or may be about to.
+// another rotation recorded, or may be about to. A lost answer makes it read the
+// Key Vault secret's tags, which have its client secret, unless the listing
+// lags (unlisted): then it decides whether it may remove it.
 func TestStalledRotationAfterAnotherRecordedIt(t *testing.T) {
 	t.Parallel()
 	takesOver := func(o *waitingOrg) {
 		o.later(crashedFor)
 		o.next(bindings.OutcomeRotated)
 	}
+	unlisted := func(meanwhile func(o *waitingOrg)) func(o *waitingOrg) {
+		return func(o *waitingOrg) { meanwhile(o); o.unlisted() }
+	}
+	stillAtWork := func(o *waitingOrg) {
+		o.h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now()`)
+	}
+	aboutToExpire := func(o *waitingOrg) { o.later(bindings.LeaseTimeout(propagationWait) - time.Minute) }
+	held := func(o *waitingOrg) { o.later(bindings.LeaseTimeout(propagationWait) - 3*time.Minute) }
+	deleted := func(o *waitingOrg) { o.h.exec(`DELETE FROM rotation_bindings`) }
 	for _, tc := range []struct {
 		what      string
 		answer    error
 		meanwhile func(o *waitingOrg)
 		exists    bool
 		current   bool
+		// fails is whether the stalled rotation fails.
+		fails bool
 	}{
-		{"it hears of the write", nil, takesOver, true, true},
-		{"its answer is lost", errAnswerLost, takesOver, true, true},
-		{"its answer is lost, with the other still at work", errAnswerLost, func(o *waitingOrg) {
-			o.h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now()`)
-		}, true, false},
+		{"it hears of the write", nil, takesOver, true, true, false},
+		{"its answer is lost", errAnswerLost, takesOver, true, true, false},
+		{"its answer is lost, and its write isn't listed", errAnswerLost, unlisted(takesOver), true, true, true},
+		{"its answer is lost, with the other still at work", errAnswerLost, stillAtWork, true, false, false},
+		{"its answer is lost, unlisted, with the other still at work", errAnswerLost, unlisted(stillAtWork), true, false, true},
 		{"its answer is lost, with the other done and nothing current of it", errAnswerLost, func(o *waitingOrg) {
 			o.seed(map[string]string{azure.TagKeyID: uuid.NewString()})
 			takesOver(o)
-		}, true, false},
-		{"its answer is lost, and its lease is about to expire", errAnswerLost, func(o *waitingOrg) {
-			o.later(bindings.LeaseTimeout(propagationWait) - time.Minute)
-		}, true, false},
-		{"its answer is lost, and its lease isn't", errAnswerLost, func(o *waitingOrg) {
-			o.later(bindings.LeaseTimeout(propagationWait) - 3*time.Minute)
-		}, false, false},
-		{"its answer is lost, and its binding was deleted", errAnswerLost, func(o *waitingOrg) {
-			o.h.exec(`DELETE FROM rotation_bindings`)
-		}, false, false},
+		}, true, false, true},
+		{"its answer is lost, and its lease is about to expire", errAnswerLost, aboutToExpire, true, true, false},
+		{"its answer is lost, unlisted, and its lease is about to expire", errAnswerLost, unlisted(aboutToExpire), true, false, true},
+		{"its answer is lost, and its lease isn't", errAnswerLost, held, true, true, false},
+		{"its answer is lost, unlisted, and its lease isn't", errAnswerLost, unlisted(held), false, false, true},
+		{"its answer is lost, and its binding was deleted", errAnswerLost, deleted, true, false, false},
+		{"its answer is lost, unlisted, and its binding was deleted", errAnswerLost, unlisted(deleted), false, false, true},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
 			parallel(t)
 			o := newWrittenOrg(t)
 			h := o.h
 			key, err := o.stalled(tc.answer, func(uuid.UUID) { tc.meanwhile(o) })
-			if (err != nil) != (tc.answer != nil) {
+			o.listed()
+			if (err != nil) != tc.fails {
 				t.Errorf("the stalled rotation: %v", err)
 			}
-			if tc.exists && tc.answer != nil && !strings.Contains(err.Error(), "left the client secret it had just created") {
+			if tc.exists && tc.fails && !strings.Contains(err.Error(), "left the client secret it had just created") {
 				t.Errorf("the stalled rotation says %v", err)
 			}
 			if o.exists(key) != tc.exists || o.recorded(key) != tc.current {
@@ -973,7 +996,7 @@ func TestStalledRotationAfterAnotherRecordedIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.rotator = rotator
-		key, err := o.stalled(errAnswerLost, func(uuid.UUID) {})
+		key, err := o.stalled(errAnswerLost, func(uuid.UUID) { o.unlisted() })
 		if err == nil || !fail.failed || !o.exists(key) || o.pending() != 1 {
 			t.Errorf("rotation = %v; in Entra: %v, %d pending", err, o.exists(key), o.pending())
 		}
@@ -981,7 +1004,8 @@ func TestStalledRotationAfterAnotherRecordedIt(t *testing.T) {
 }
 
 // TestWrittenClientSecretThatCouldNotBeRemoved covers a write whose answer is
-// lost, where Entra then doesn't answer the removal either, which may still
+// lost, which Key Vault doesn't list in time, where Entra then doesn't answer
+// the removal either, which may still
 // happen: the rotation tried again at once creates another. Once the removal
 // surely hasn't happened, a later one records it.
 func TestWrittenClientSecretThatCouldNotBeRemoved(t *testing.T) {
@@ -991,7 +1015,8 @@ func TestWrittenClientSecretThatCouldNotBeRemoved(t *testing.T) {
 			parallel(t)
 			o := newWrittenOrg(t)
 			o.h.graph.FailNextRemovePasswords(o.contoso, 10)
-			key, err := o.stalled(errAnswerLost, func(uuid.UUID) {})
+			key, err := o.stalled(errAnswerLost, func(uuid.UUID) { o.unlisted() })
+			o.listed()
 			var failure *bindings.RotationError
 			if !errors.As(err, &failure) || !strings.Contains(failure.Message, "a later rotation records it as current, if it's the one in Key Vault") {
 				t.Errorf("rotation = %v", err)
@@ -1034,7 +1059,8 @@ func TestForcedWithWriteNowWhileOneWaits(t *testing.T) {
 }
 
 // TestFrozenBetweenTheCheckAndTheRemoval covers a rotation whose write failed
-// without saying whether it happened, which stalls once it has checked that it
+// without saying whether it happened, which Key Vault didn't list in time, which
+// stalls once it has checked that it
 // may remove its client secret, with little of its lease left: the check
 // renewed the lease, so no other rotation takes it over meanwhile, and the
 // removal is of a client secret nothing records.
@@ -1045,17 +1071,18 @@ func TestFrozenBetweenTheCheckAndTheRemoval(t *testing.T) {
 	old := o.binding().CurrentClientSecret.KeyId
 	h.hooks.beforeRemovePassword = func(uuid.UUID) {
 		h.hooks.beforeRemovePassword = nil
+		o.listed()
 		o.later(5 * time.Minute)
 		o.next(bindings.OutcomeSkipped)
 	}
-	key, _ := o.stalled(errAnswerLost, func(uuid.UUID) { o.later(bindings.LeaseTimeout(propagationWait) - 3*time.Minute) })
+	key, _ := o.stalled(errAnswerLost, func(uuid.UUID) { o.later(bindings.LeaseTimeout(propagationWait) - 3*time.Minute); o.unlisted() })
 	if o.recorded(key) || o.exists(key) || o.binding().CurrentClientSecret.KeyId != old || o.leftover() != 0 {
 		t.Errorf("recorded %v, in Entra %v, left over %d", o.recorded(key), o.exists(key), o.leftover())
 	}
 }
 
 // TestFrozenBetweenTheCheckAndTheRemovalForALease documents what's left: a
-// rotation that stalls there for longer than a whole lease removes the client
+// rotation whose write Key Vault didn't list in time, which stalls there for longer than a whole lease removes the client
 // secret that another has recorded as current since, and the binding is
 // Broken until it's repaired. Key Vault and Graph have no conditional write to
 // close it with.
@@ -1065,10 +1092,11 @@ func TestFrozenBetweenTheCheckAndTheRemovalForALease(t *testing.T) {
 	h := o.h
 	h.hooks.beforeRemovePassword = func(uuid.UUID) {
 		h.hooks.beforeRemovePassword = nil
+		o.listed()
 		o.later(bindings.LeaseTimeout(propagationWait) + time.Minute)
 		o.next(bindings.OutcomeRotated)
 	}
-	key, _ := o.stalled(errAnswerLost, func(uuid.UUID) {})
+	key, _ := o.stalled(errAnswerLost, func(uuid.UUID) { o.unlisted() })
 	if !o.recorded(key) || o.binding().CurrentClientSecret.KeyId != key || o.exists(key) {
 		t.Errorf("recorded %v, in Entra %v: the test no longer shows what's left, so update the docs that describe it", o.recorded(key), o.exists(key))
 	}
