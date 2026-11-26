@@ -5,6 +5,7 @@ import { useEffect, useId, useState, type KeyboardEvent, type ReactNode } from "
 import type { AuditActionGroup } from "../api/client";
 import { appRegistrationQuery, appRegistrationSearchQuery, teamQuery } from "../api/queries";
 import { auditRangeError, earliestToDay, type AuditFilters } from "../auditFilters";
+import { isComposing } from "../composing";
 import { auditActionLabel, auditGroupLabel } from "../labels";
 import { TeamSearch } from "./TeamSearch";
 import { Button, Field, Input, cx, linkStyles } from "./ui";
@@ -489,6 +490,9 @@ function AppRegistrationPicker({
     setOpen(false);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    // Keys that compose text, such as the Enter that confirms Japanese,
+    // neither choose nor move the highlight.
+    if (isComposing(e)) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();
       setOpen(true);

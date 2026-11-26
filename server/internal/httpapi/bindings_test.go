@@ -38,7 +38,13 @@ type bindingsOrg struct {
 
 func newBindingsOrg(t *testing.T) *bindingsOrg {
 	t.Helper()
-	o := &bindingsOrg{claimsOrg: newClaimsOrg(t)}
+	return newBindingsOrgWith(t, harnessOptions{})
+}
+
+// newBindingsOrgWith is newBindingsOrg, on a harness made with opts.
+func newBindingsOrgWith(t *testing.T, opts harnessOptions) *bindingsOrg {
+	t.Helper()
+	o := &bindingsOrg{claimsOrg: newClaimsOrgWith(t, opts)}
 	h := o.h
 	h.allowUnregisteredVaults(o.avery, "contoso")
 	wantStatus(t, h.claim(o.blake, o.hr.Id, o.payments.Id), http.StatusOK)

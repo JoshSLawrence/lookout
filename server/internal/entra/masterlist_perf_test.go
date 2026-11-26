@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/perftest"
@@ -172,18 +173,21 @@ func TestMasterListPerformance(t *testing.T) {
 	svc := entra.New(pool, nil, nil, slog.New(slog.DiscardHandler))
 	bindingsSvc := bindings.New(pool, nil, nil, nil, nil, nil)
 	// list is one master list request: its page and the Rotation bindings of
-	// each app registration on it.
+	// each app registration on it, in one snapshot, as the API reads them.
 	list := func(o entra.ListOptions) (entra.AppRegistrationPage, map[uuid.UUID]bindings.Counts) {
 		t.Helper()
-		page, err := svc.AppRegistrations(ctx, m, o)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids := make([]uuid.UUID, len(page.Items))
-		for i, a := range page.Items {
-			ids[i] = a.ID
-		}
-		counts, err := bindingsSvc.Counts(ctx, m, ids)
+		var page entra.AppRegistrationPage
+		counts, err := bindingsSvc.CountsWith(ctx, m, func(db dbq.DBTX) ([]uuid.UUID, error) {
+			var err error
+			if page, err = svc.AppRegistrationsIn(ctx, db, m, o); err != nil {
+				return nil, err
+			}
+			ids := make([]uuid.UUID, len(page.Items))
+			for i, a := range page.Items {
+				ids[i] = a.ID
+			}
+			return ids, nil
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

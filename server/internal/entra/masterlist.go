@@ -557,10 +557,13 @@ func (s *Service) CountAppRegistrations(ctx context.Context, orgID uuid.UUID, f 
 	return n, nil
 }
 
-// AppRegistrations returns a page of the master list: the Organization's
-// mirrored app registrations, including those deleted in Entra, filtered
-// and sorted. Any Organization member can read them.
-func (s *Service) AppRegistrations(ctx context.Context, m tenancy.Membership, o ListOptions) (AppRegistrationPage, error) {
+// AppRegistrationsIn returns a page of the master list: the
+// Organization's mirrored app registrations, including those deleted in
+// Entra, filtered and sorted. Any Organization member can read them. It
+// reads through db: for anything read with them, such as the page's
+// Rotation bindings, a caller's REPEATABLE READ transaction, so that the
+// page agrees with it (#273).
+func (s *Service) AppRegistrationsIn(ctx context.Context, db dbq.DBTX, m tenancy.Membership, o ListOptions) (AppRegistrationPage, error) {
 	if o.Size < 1 || o.Size > MaxPageSize {
 		return AppRegistrationPage{}, fmt.Errorf("page size %d is outside 1 to %d", o.Size, MaxPageSize)
 	}
@@ -592,10 +595,10 @@ func (s *Service) AppRegistrations(ctx context.Context, m tenancy.Membership, o 
 	}
 	q := o.Filter.build(m.OrgID, now)
 	var page AppRegistrationPage
-	if err := s.pool.QueryRow(ctx, q.countSQL(), q.args).Scan(&page.Total); err != nil {
+	if err := db.QueryRow(ctx, q.countSQL(), q.args).Scan(&page.Total); err != nil {
 		return AppRegistrationPage{}, fmt.Errorf("count app registrations: %w", err)
 	}
-	rows, err := s.pool.Query(ctx, q.pageSQL(o.Sort, o.Descending, after, o.Size+1), q.args)
+	rows, err := db.Query(ctx, q.pageSQL(o.Sort, o.Descending, after, o.Size+1), q.args)
 	if err != nil {
 		return AppRegistrationPage{}, fmt.Errorf("list app registrations: %w", err)
 	}
@@ -618,7 +621,7 @@ func (s *Service) AppRegistrations(ctx context.Context, m tenancy.Membership, o 
 	for i, r := range items {
 		views[i] = r.AppRegistrationView
 	}
-	page.Items, err = s.withCredentials(ctx, views)
+	page.Items, err = withCredentials(ctx, dbq.New(db), views)
 	if err != nil {
 		return AppRegistrationPage{}, err
 	}
@@ -628,17 +631,20 @@ func (s *Service) AppRegistrations(ctx context.Context, m tenancy.Membership, o 
 	return page, nil
 }
 
-// AppRegistration returns one of the Organization's app registrations, or
-// tenancy.ErrNotFound.
-func (s *Service) AppRegistration(ctx context.Context, m tenancy.Membership, id uuid.UUID) (AppRegistration, error) {
-	row, err := s.q.GetAppRegistration(ctx, dbq.GetAppRegistrationParams{OrganizationID: m.OrgID, ID: id})
+// AppRegistrationIn returns one of the Organization's app registrations,
+// or tenancy.ErrNotFound. It reads through db: for anything read with it,
+// such as its Rotation bindings, a caller's REPEATABLE READ transaction,
+// so that its client secrets agree with it (#273).
+func (s *Service) AppRegistrationIn(ctx context.Context, db dbq.DBTX, m tenancy.Membership, id uuid.UUID) (AppRegistration, error) {
+	q := dbq.New(db)
+	row, err := q.GetAppRegistration(ctx, dbq.GetAppRegistrationParams{OrganizationID: m.OrgID, ID: id})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return AppRegistration{}, tenancy.ErrNotFound
 	}
 	if err != nil {
 		return AppRegistration{}, fmt.Errorf("read app registration: %w", err)
 	}
-	items, err := s.withCredentials(ctx, []dbq.AppRegistrationView{row})
+	items, err := withCredentials(ctx, q, []dbq.AppRegistrationView{row})
 	if err != nil {
 		return AppRegistration{}, err
 	}
@@ -654,17 +660,17 @@ func (s *Service) AppRegistration(ctx context.Context, m tenancy.Membership, id 
 }
 
 // withCredentials adds each app registration's client secrets and
-// certificates.
-func (s *Service) withCredentials(ctx context.Context, rows []dbq.AppRegistrationView) ([]AppRegistration, error) {
+// certificates, read through q.
+func withCredentials(ctx context.Context, q *dbq.Queries, rows []dbq.AppRegistrationView) ([]AppRegistration, error) {
 	ids := make([]uuid.UUID, len(rows))
 	for i, r := range rows {
 		ids[i] = r.ID
 	}
-	secrets, err := s.q.ListClientSecretsOf(ctx, ids)
+	secrets, err := q.ListClientSecretsOf(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list client secrets: %w", err)
 	}
-	certs, err := s.q.ListCertificatesOf(ctx, ids)
+	certs, err := q.ListCertificatesOf(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list certificates: %w", err)
 	}

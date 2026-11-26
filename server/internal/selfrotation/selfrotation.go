@@ -315,16 +315,24 @@ func New(pool *pgxpool.Pool) *Service {
 // its self-rotation, and only they get the Key Vault connections', which
 // nobody else may learn anything of.
 func (s *Service) ForOrganization(ctx context.Context, m tenancy.Membership) (map[AppKey]View, error) {
+	return s.ForOrganizationIn(ctx, s.pool, m)
+}
+
+// ForOrganizationIn is ForOrganization, read through db: a caller's
+// REPEATABLE READ transaction, so that the client secret each self-rotation
+// names is among the app registration's that the caller reads in it.
+func (s *Service) ForOrganizationIn(ctx context.Context, db dbq.DBTX, m tenancy.Membership) (map[AppKey]View, error) {
+	q := dbq.New(db)
 	orgID := m.OrgID
-	tenants, err := s.q.ListEntraTenants(ctx, orgID)
+	tenants, err := q.ListEntraTenants(ctx, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("list Entra tenants: %w", err)
 	}
-	rows, err := s.q.ListSelfRotationsOfOrganization(ctx, orgID)
+	rows, err := q.ListSelfRotationsOfOrganization(ctx, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("list self-rotations: %w", err)
 	}
-	superseded, err := s.q.ListSupersededConnectionSecrets(ctx, orgID)
+	superseded, err := q.ListSupersededConnectionSecrets(ctx, orgID)
 	if err != nil {
 		return nil, fmt.Errorf("list superseded connection client secrets: %w", err)
 	}
@@ -334,7 +342,7 @@ func (s *Service) ForOrganization(ctx context.Context, m tenancy.Membership) (ma
 		spOf[t.TenantID] = t.ServicePrincipalID
 		out[AppKey{t.TenantID, t.ClientID}] = Pending(ConnectionEntra)
 	}
-	mail, err := s.q.GetMailConnectionByOrganization(ctx, orgID)
+	mail, err := q.GetMailConnectionByOrganization(ctx, orgID)
 	hasMail := err == nil
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("read the Mail connection: %w", err)
@@ -343,7 +351,7 @@ func (s *Service) ForOrganization(ctx context.Context, m tenancy.Membership) (ma
 		out[AppKey{mail.TenantID, mail.ClientID}] = Pending(ConnectionMail)
 	}
 	if m.IsAdmin() {
-		connections, err := s.q.ListKeyVaultConnections(ctx, dbq.ListKeyVaultConnectionsParams{OrganizationID: orgID})
+		connections, err := q.ListKeyVaultConnections(ctx, dbq.ListKeyVaultConnectionsParams{OrganizationID: orgID})
 		if err != nil {
 			return nil, fmt.Errorf("list Key Vault connections: %w", err)
 		}
