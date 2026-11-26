@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -487,4 +487,24 @@ describe("the Team search in the Claim and Request dialogs", () => {
       });
     },
   );
+
+  // Most browsers mark an Enter that confirms IME composition, as for
+  // Japanese; Safari sends it with keyCode 229 instead.
+  it.each([
+    ["isComposing", { isComposing: true }],
+    ["keyCode 229", { keyCode: 229 }],
+  ])("neither picks nor sends on an Enter that confirms IME composition (%s)", async (_, init) => {
+    const sent = useTeamsToPick();
+    await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
+    const dialog = screen.getByRole("dialog", { name: "Claim Data Export" });
+    const search = within(dialog).getByRole("combobox", { name: "Team" });
+    const option = await within(dialog).findByRole("option", { name: "Platform" });
+    await userEvent.type(search, "Pla");
+    expect(await within(dialog).findByText("1 Team matches.")).toBeInTheDocument();
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    expect(search).toHaveAttribute("aria-activedescendant", option.id);
+    fireEvent.keyDown(search, { key: "Enter", ...init });
+    expect(option).toHaveAttribute("aria-selected", "false");
+    expect(sent).toEqual([]);
+  });
 });

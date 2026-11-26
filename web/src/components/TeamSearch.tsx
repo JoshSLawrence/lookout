@@ -4,6 +4,7 @@ import { useEffect, useId, useState, type KeyboardEvent } from "react";
 
 import type { Team } from "../api/client";
 import { TEAM_SEARCH_LIMIT, myOrgTeamsQuery, orgQuery, teamSearchQuery } from "../api/queries";
+import { isComposing } from "../composing";
 import { useDebounced } from "../useDebounced";
 import { ErrorAlert, Field, Input, cx } from "./ui";
 
@@ -119,6 +120,9 @@ export function TeamSearch({
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    // Keys that compose text, such as the Enter that confirms Japanese,
+    // neither pick nor move the highlight.
+    if (isComposing(e)) return;
     if (e.key === "Escape") {
       // Escape closes the list, then clears the text; focus stays here.
       if (expanded) {

@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw/http";
 import { describe, expect, it } from "vitest";
@@ -528,6 +528,39 @@ describe("Teams", () => {
     await waitFor(() => {
       expect(added).toEqual([{ accountId: dana.id, role: "member" }]);
     });
+  });
+
+  // Most browsers mark an Enter that confirms IME composition, as for
+  // Japanese; Safari sends it with keyCode 229 instead.
+  it.each([
+    ["isComposing", { isComposing: true }],
+    ["keyCode 229", { keyCode: 229 }],
+  ])("neither picks nor adds on an Enter that confirms IME composition (%s)", async (_, init) => {
+    const added: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.team(payments),
+      handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
+      handlers.searchMembers({ accounts: [account(blake), account(dana)] }),
+      handlers.addTeamMember(teamMember(dana, "member"), (r) => {
+        void r.json().then((b: unknown) => added.push(b));
+      }),
+      ...teamPageExtras(),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Add a member" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a member to the Payments Team" });
+    const box = within(dialog).getByRole("combobox", { name: "Organization member" });
+    await userEvent.type(box, "in");
+    const option = await within(dialog).findByRole("option", { name: "Blake Member" });
+    await userEvent.keyboard("{ArrowDown}");
+    expect(box).toHaveAttribute("aria-activedescendant", option.id);
+    fireEvent.keyDown(box, { key: "Enter", ...init });
+    expect(option).toHaveAttribute("aria-selected", "false");
+    // Long enough for a request it sent to have arrived.
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(added).toEqual([]);
   });
 
   it("closes member search's results with Escape, then clears it, before closing the dialog", async () => {
