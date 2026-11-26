@@ -275,6 +275,51 @@ describe("The Organization digest's extra addresses", () => {
     });
   });
 
+  it("has nothing to save when what the schedule shows is what's saved", async () => {
+    const body = extra([leadership]);
+    useAdmin({ ...body, schedule: { ...body.schedule, cadence: "daily" } });
+    const card = await openTab();
+    await userEvent.click(await within(card).findByRole("button", { name: "Change schedule" }));
+    const dialog = await screen.findByRole("dialog");
+    const often = within(dialog).getByRole("combobox", { name: "How often" });
+    // A Day picked, then hidden again by the saved cadence, Daily.
+    await userEvent.selectOptions(often, "weekly");
+    await userEvent.selectOptions(within(dialog).getByRole("combobox", { name: "Day" }), "friday");
+    await userEvent.selectOptions(often, "daily");
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("saves the saved value of a schedule field its cadence hides", async () => {
+    const body = extra([leadership]);
+    useAdmin({ ...body, schedule: { ...body.schedule, cadence: "daily" } });
+    let saved: unknown;
+    server.use(
+      handlers.setOrganizationDigestExtraSchedule(
+        { ...body.schedule, cadence: "daily", time: "09:45" },
+        (r) => {
+          void r.json().then((b: unknown) => {
+            saved = b;
+          });
+        },
+      ),
+    );
+    const card = await openTab();
+    await userEvent.click(await within(card).findByRole("button", { name: "Change schedule" }));
+    const dialog = await screen.findByRole("dialog");
+    const often = within(dialog).getByRole("combobox", { name: "How often" });
+    await userEvent.selectOptions(often, "weekly");
+    await userEvent.selectOptions(within(dialog).getByRole("combobox", { name: "Day" }), "friday");
+    await userEvent.selectOptions(often, "daily");
+    const time = within(dialog).getByLabelText("Time of day");
+    await userEvent.clear(time);
+    await userEvent.type(time, "09:45");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save" }));
+    // The saved Day, not the hidden Friday.
+    await waitFor(() => {
+      expect(saved).toEqual({ cadence: "daily", time: "09:45", weekday: "monday" });
+    });
+  });
+
   it("puts focus back on the version after the confirmation, or on the card while it saves", async () => {
     useAdmin(extra([leadership]));
     let release = () => {};
