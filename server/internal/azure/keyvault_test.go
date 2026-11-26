@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -345,6 +346,109 @@ func TestKeyVaultSetSecret(t *testing.T) {
 	}
 }
 
+// TestSetSecretMayHaveWritten covers which failed writes leave it unclear
+// whether the vault wrote the version: only a refusal, or a request that never
+// reached the vault, says it didn't.
+func TestSetSecretMayHaveWritten(t *testing.T) {
+	exp := time.Now().Add(time.Hour)
+	closed := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	closedURL := closed.URL
+	closed.Close()
+	tlsServer := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	t.Cleanup(tlsServer.Close)
+	// Until Lookout gives up on the answer.
+	stuck := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+	for name, tc := range map[string]struct {
+		handle  func(http.ResponseWriter, *http.Request)
+		client  *http.Client
+		rewrite string
+		ctx     func(context.Context) (context.Context, context.CancelFunc)
+		token   bool
+		may     bool
+	}{
+		"bad request":           {handle: kvError(400, "BadParameter", "")},
+		"token rejected":        {handle: kvError(401, "Unauthorized", "AKV10022")},
+		"forbidden":             {handle: kvError(403, "Forbidden", "ForbiddenByRbac")},
+		"firewall":              {handle: kvError(403, "Forbidden", "ForbiddenByFirewall")},
+		"a deleted vault":       {handle: kvDeletedVault},
+		"a deleted secret":      {handle: kvDeletedSecret},
+		"another conflict":      {handle: kvError(409, "Conflict", "")},
+		"throttled":             {handle: kvError(429, "Throttled", "")},
+		"no token":              {token: true},
+		"the vault refuses TCP": {client: &http.Client{Timeout: 5 * time.Second}, rewrite: closedURL},
+		"the vault's TLS fails": {client: &http.Client{Timeout: 5 * time.Second}, rewrite: tlsServer.URL},
+		"DNS": {client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, &net.DNSError{Err: "no such host", Name: "contoso-prod.vault.azure.net", IsNotFound: true}
+		})}},
+		"the vault refuses TCP, through a transport": {client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
+		})}},
+		"the connection is reset": {client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}
+		})}, may: true},
+		"a TLS alert": {client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return nil, errors.New("local error: tls: bad record MAC")
+		})}, may: true},
+		"request timeout":     {handle: kvError(408, "RequestTimeout", ""), may: true},
+		"server error":        {handle: kvError(500, "InternalServerError", ""), may: true},
+		"bad gateway":         {handle: kvError(502, "BadGateway", ""), may: true},
+		"service unavailable": {handle: kvError(503, "ServiceUnavailable", ""), may: true},
+		"gateway timeout":     {handle: kvError(504, "GatewayTimeout", ""), may: true},
+		"a redirect": {handle: func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "https://attacker.example/", http.StatusFound)
+		}, may: true},
+		"the answer is cut off": {handle: func(w http.ResponseWriter, _ *http.Request) {
+			conn, _, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			_ = conn.Close()
+		}, may: true},
+		"no answer in time": {handle: stuck, client: &http.Client{Timeout: 200 * time.Millisecond}, may: true},
+		"the caller stops waiting": {handle: stuck, ctx: func(ctx context.Context) (context.Context, context.CancelFunc) {
+			return context.WithTimeout(ctx, 200*time.Millisecond)
+		}, may: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeVaultServer(t)
+			f.handle = tc.handle
+			if tc.handle == nil {
+				f.handle = func(http.ResponseWriter, *http.Request) { t.Error("the vault was reached") }
+			}
+			if tc.token {
+				f.tokenError = `{"error":"invalid_client","error_description":"AADSTS7000222: expired."}`
+			}
+			opts := KeyVaultOptions{HTTPClient: tc.client, rewrite: tc.rewrite}
+			if tc.rewrite == "" && (tc.client == nil || tc.client.Transport == nil) {
+				opts.rewrite = f.srv.URL
+			}
+			opts.AuthorityURL = f.srv.URL
+			opts.TokenHTTPClient = f.srv.Client()
+			kv := NewKeyVaultClient(opts).Tenant(Credentials{TenantID: testTenant, ClientID: testClient, ClientSecret: logging.Secret("s3cret")})
+			ctx := t.Context()
+			if tc.ctx != nil {
+				var cancel context.CancelFunc
+				ctx, cancel = tc.ctx(ctx)
+				defer cancel()
+			}
+			err := kv.SetSecret(ctx, testVaultURI, "contoso-secret", logging.Secret("generated-value-789"), exp, nil)
+			if err == nil {
+				t.Fatal("SetSecret worked")
+			}
+			if got := SetSecretMayHaveWritten(err); got != tc.may {
+				t.Errorf("SetSecretMayHaveWritten(%v) = %v, want %v", err, got, tc.may)
+			}
+			if strings.Contains(err.Error(), "generated-value-789") {
+				t.Errorf("the error holds the value: %v", err)
+			}
+		})
+	}
+	if SetSecretMayHaveWritten(nil) {
+		t.Error("a write that worked may have written")
+	}
+}
+
 // TestFakeKeyVaultSoftDelete covers the fake's deleted secrets: like a real
 // vault, it lists no versions of one, and refuses to write it until it's
 // purged.
@@ -390,6 +494,12 @@ func TestFakeKeyVault(t *testing.T) {
 	if KeyVaultProblemOf(kv.SetSecret(ctx, testVaultURI, "x", "v1", time.Now(), nil)) != KeyVaultForbidden {
 		t.Error("FailWrites didn't fail the write")
 	}
+	for _, p := range []KeyVaultProblem{KeyVaultUnreachable, KeyVaultFirewall, KeyVaultForbidden, KeyVaultConnection, KeyVaultWrongTenant, KeyVaultDeletedSecret, KeyVaultFailed} {
+		k.FailWrites(testVaultURI.Name, p)
+		if err := kv.SetSecret(ctx, testVaultURI, "x", "v1", time.Now(), nil); KeyVaultProblemOf(err) != p || SetSecretMayHaveWritten(err) {
+			t.Errorf("FailWrites(%s): the write fails with %v, which may have written", p, err)
+		}
+	}
 	k.FailWrites(testVaultURI.Name, "")
 	if err := kv.SetSecret(ctx, testVaultURI, "X", "v2", time.Now(), map[string]string{"a": "b"}); err != nil {
 		t.Fatal(err)
@@ -397,11 +507,32 @@ func TestFakeKeyVault(t *testing.T) {
 	if v := k.Versions(testVaultURI, "x"); len(v) != 1 || v[0].Value != "v2" || v[0].ContentType != "text/plain" {
 		t.Errorf("versions = %+v", v)
 	}
-	if v := k.AllValues(); len(v) != 2 {
+	if v := k.AllValues(); len(v) != 9 {
 		t.Errorf("AllValues = %d, want both writes", len(v))
 	}
 	if state, err := kv.Check(ctx, testVaultURI, "x"); err != nil || !state.Exists || state.Tags["a"] != "b" {
 		t.Errorf("Check after a write = %+v, %v", state, err)
+	}
+	// A listing that lags lists the versions it's told to.
+	if err := kv.SetSecret(ctx, testVaultURI, "x", "v3", time.Now(), map[string]string{"a": "c"}); err != nil {
+		t.Fatal(err)
+	}
+	k.LagListing(testVaultURI, "x", 1, 2)
+	for i := range 3 {
+		want := map[bool]string{true: "b", false: "c"}[i < 2]
+		if state, err := kv.Check(ctx, testVaultURI, "x"); err != nil || state.Tags["a"] != want {
+			t.Errorf("Check %d of a lagging listing = %+v, %v; want %s", i, state, err, want)
+		}
+	}
+	k.LagListing(testVaultURI, "x", 0, -1)
+	for range 3 {
+		if state, err := kv.Check(ctx, testVaultURI, "x"); err != nil || state.Exists {
+			t.Errorf("Check of a listing that lags until it's called again = %+v, %v", state, err)
+		}
+	}
+	k.LagListing(testVaultURI, "x", 0, 0)
+	if state, _ := kv.Check(ctx, testVaultURI, "x"); state.Tags["a"] != "c" {
+		t.Errorf("Check once the listing caught up = %+v", state)
 	}
 	k.SeedSecret(testVaultURI, "seeded", nil)
 	if state, _ := kv.Check(ctx, testVaultURI, "seeded"); !state.Exists || len(state.Tags) != 0 {

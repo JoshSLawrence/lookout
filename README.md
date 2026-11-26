@@ -392,7 +392,8 @@ or someone has it written now
 A scheduler queues a rotation when a current client
 secret comes within its rotation threshold; a River job, unique per binding
 and holding a lease, rotates it. If the Key Vault write fails, Lookout
-removes the new client secret from Entra and retries with backoff; if Graph's
+removes the new client secret from Entra and retries with backoff, unless Key
+Vault may have written it after all, which Lookout checks by the tags; if Graph's
 answer to `addPassword` is lost, Lookout finds what it created by name and
 expiry and removes it. After 5 failures in a row, or the first once the
 current client secret expires within 3 days, the binding is **failing**,

@@ -524,6 +524,29 @@ has is left behind, and tries again with backoff. If another rotation of the
 binding took over meanwhile, it leaves the client secret, which that one may have
 found in the vault and recorded as current.
 
+A refusal (a 4xx answer such as 400, 401, 403, 409 or 429), or a request that
+never reached the vault, means Key Vault didn't write it. Anything else, such
+as a timeout, a broken connection or a 5xx, doesn't say: Key Vault may have
+written it. Lookout then reads the tags of the Key Vault secret's versions,
+never their values, for a few seconds, as a version just written may not be
+listed at once:
+
+- If the latest version's `lookout-key-id` tag names the new client secret, the
+  write happened: the rotation succeeds, as if Key Vault had said so.
+- If it names another, or the latest version is another app registration's,
+  the client secret is removed and the rotation fails, as for a refusal. The
+  error says that Key Vault didn't say whether it wrote it.
+- If Lookout can't read the tags, it leaves the client secret in Entra and the
+  rotation fails, saying so with its key ID. The next rotation records it as
+  current, if the Key Vault secret's latest version has it and it's older
+  than the rotation timeout and two minutes, or, as for a worker that stopped
+  mid-rotation, tracks it as superseded, valid until it expires.
+
+What's left: a write that Key Vault makes, or lists, only after those few
+seconds has its client secret removed, so applications that read the Key Vault
+secret are refused until the next rotation, which the job tries again with
+backoff, replaces it. Key Vault can't be asked whether a write is still on its way.
+
 Just before it asks Graph for a client secret, a rotation records the
 display name (`Lookout: <Key Vault secret name> <date> · <attempt>`, where
 `<attempt>` is 8 hex digits that name that one attempt) and expiry it asks

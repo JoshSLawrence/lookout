@@ -113,3 +113,57 @@ func (r *Rotator) mayRemoveWritten(ctx context.Context, log *slog.Logger, id, le
 	}
 	return may
 }
+
+// WrittenReads is how often a rotation whose write Key Vault may have made
+// without saying so reads the Key Vault secret's tags looking for it, RemoveWait
+// apart: a version just written may not be listed at once.
+const WrittenReads = 5
+
+// ownWrite is what a rotation found of its own write, which Key Vault didn't
+// say whether it had made.
+type ownWrite int
+
+const (
+	// writeUnknown means the last read failed: Key Vault may have it.
+	writeUnknown ownWrite = iota
+	// writeFound means a read found it in the latest version.
+	writeFound
+	// writeMissing means the last read worked and found another in the latest
+	// version, or none.
+	writeMissing
+)
+
+// findOwnWrite reads, up to WrittenReads times, the tags of the latest version
+// of the binding's Key Vault secret, with the tag check (checkVaultSecret),
+// looking for the client secret keyID, which the rotation tried to write
+// there. It never reads a value. It reads until it finds it, then stops, and
+// otherwise goes by the last read, which says the most: a version, once listed,
+// stays so until another is written. A refusal is a read that found another
+// application's version, or one that isn't Lookout's.
+func (r *Rotator) findOwnWrite(ctx context.Context, log *slog.Logger, kv azure.TenantKeyVault, vault azure.VaultURI, row dbq.LockBindingForRotationRow, keyID uuid.UUID) ownWrite {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	var found ownWrite
+	for read := 1; ; read++ {
+		state, err := checkVaultSecret(ctx, kv, vault, row)
+		switch {
+		case err == nil:
+			if id, ok := state.KeyID(); ok && id == keyID {
+				return writeFound
+			}
+			found = writeMissing
+		case refusalOf(err) != nil:
+			found = writeMissing
+		default:
+			log.WarnContext(ctx, "couldn't read the Key Vault secret's tags to find out whether a write Key Vault didn't answer happened", "key_id", keyID, "error", err)
+			found = writeUnknown
+		}
+		if read == WrittenReads {
+			return found
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(r.RemoveWait):
+		}
+	}
+}

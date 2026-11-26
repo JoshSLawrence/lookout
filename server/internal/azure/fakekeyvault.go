@@ -22,8 +22,8 @@ import (
 // controls say: FailVault makes a vault fail each call with a problem,
 // FailWrites makes only its writes fail, SetVaultTenant puts it in one Entra
 // tenant, whose connections alone it then accepts, SoftDeleteSecret deletes
-// a secret without purging it, and OnSet runs a hook
-// inside each write. It keeps every version written, values included, so tests can
+// a secret without purging it, LagListing makes its listings lag its
+// writes, and OnSet runs a hook inside each write. It keeps every version written, values included, so tests can
 // check them: it stands in for the vault.
 //
 // In a running fake-mode deployment, which tests can't reach into, the
@@ -59,6 +59,16 @@ type FakeKeyVault struct {
 	// fake's lock held; tests use it to hold a write while something else
 	// happens.
 	OnSet func(vault VaultURI, name string)
+	// lags are the secrets whose listings lag their writes, by secretKey.
+	lags map[string]*fakeLag
+}
+
+// fakeLag is a listing that lags (LagListing).
+type fakeLag struct {
+	// visible is how many versions Check lists.
+	visible int
+	// checks is how many Checks still lag, or -1 for every one.
+	checks int
 }
 
 var _ KeyVault = (*FakeKeyVault)(nil)
@@ -89,7 +99,7 @@ type FakeSecretVersion struct {
 
 // NewFakeKeyVault returns an empty FakeKeyVault.
 func NewFakeKeyVault() *FakeKeyVault {
-	k := &FakeKeyVault{secrets: map[string][]FakeSecretVersion{}, deleted: map[string]bool{}, problems: map[string]KeyVaultProblem{}, writes: map[string]KeyVaultProblem{}, tenants: map[string]uuid.UUID{}, rejected: map[uuid.UUID]ConnectionProblem{}, refused: map[string]bool{}}
+	k := &FakeKeyVault{secrets: map[string][]FakeSecretVersion{}, deleted: map[string]bool{}, problems: map[string]KeyVaultProblem{}, writes: map[string]KeyVaultProblem{}, tenants: map[string]uuid.UUID{}, rejected: map[uuid.UUID]ConnectionProblem{}, refused: map[string]bool{}, lags: map[string]*fakeLag{}}
 	for name, p := range FakeVaultProblems {
 		k.problems[name] = p
 	}
@@ -109,11 +119,24 @@ type fakeKeyVaultTenant struct {
 
 func secretKey(v VaultURI, name string) string { return v.Host() + "/" + strings.ToLower(name) }
 
-// failure is the error a vault's problem gives.
+// fakeFailure is the error a vault's problem gives: a refusal, or a request
+// that never reached the vault, so a write that fails so surely didn't happen
+// (SetSecretMayHaveWritten).
 func fakeFailure(p KeyVaultProblem) error {
 	err := &KeyVaultError{Problem: p, Err: fmt.Errorf("fake: the vault fails with %s", p)}
-	if p == KeyVaultConnection {
-		err.Connection = ProblemInvalidSecret
+	switch p {
+	case KeyVaultConnection:
+		err.Connection, err.Unsent = ProblemInvalidSecret, true
+	case KeyVaultUnreachable:
+		err.Unsent = true
+	case KeyVaultWrongTenant:
+		err.Status = http.StatusUnauthorized
+	case KeyVaultFirewall, KeyVaultForbidden:
+		err.Status = http.StatusForbidden
+	case KeyVaultDeletedSecret:
+		err.Status = http.StatusConflict
+	default:
+		err.Status = http.StatusBadRequest
 	}
 	return err
 }
@@ -167,7 +190,7 @@ func (f *fakeKeyVaultTenant) call(ctx context.Context, v VaultURI, write bool) e
 	f.k.calls = append(f.k.calls, FakeVaultCall{Vault: v, Write: write, TenantID: f.creds.TenantID, ClientID: f.creds.ClientID})
 	f.k.mu.Unlock()
 	if _, err := f.token().Token(ctx); err != nil {
-		return &KeyVaultError{Problem: KeyVaultConnection, Connection: ProblemOf(err), Err: err}
+		return &KeyVaultError{Problem: KeyVaultConnection, Connection: ProblemOf(err), Unsent: true, Err: err}
 	}
 	return nil
 }
@@ -203,7 +226,17 @@ func (f *fakeKeyVaultTenant) Check(ctx context.Context, v VaultURI, name string)
 	if p, ok := f.k.problems[v.Name]; ok {
 		return SecretState{}, fakeFailure(p)
 	}
-	versions := f.k.secrets[secretKey(v, name)]
+	key := secretKey(v, name)
+	versions := f.k.secrets[key]
+	if lag := f.k.lags[key]; lag != nil {
+		versions = versions[:min(lag.visible, len(versions))]
+		if lag.checks > 0 {
+			lag.checks--
+		}
+		if lag.checks == 0 {
+			delete(f.k.lags, key)
+		}
+	}
 	if len(versions) == 0 {
 		return SecretState{}, nil
 	}
@@ -292,6 +325,20 @@ func (k *FakeKeyVault) FailWrites(name string, p KeyVaultProblem) {
 		return
 	}
 	k.writes[name] = p
+}
+
+// LagListing makes the next checks Checks of a Key Vault secret, or with checks
+// -1 every one until it's called with 0, list only its first visible versions, as a
+// real vault may for moments after a write.
+func (k *FakeKeyVault) LagListing(vault VaultURI, name string, visible, checks int) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	key := secretKey(vault, name)
+	if checks == 0 {
+		delete(k.lags, key)
+		return
+	}
+	k.lags[key] = &fakeLag{visible: visible, checks: checks}
 }
 
 // SoftDeleteSecret deletes a Key Vault secret without purging it: a real
