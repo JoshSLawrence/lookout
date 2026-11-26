@@ -132,7 +132,7 @@ const clearSpentWriteNow = `-- name: ClearSpentWriteNow :exec
 UPDATE rotation_bindings SET rotation_write_now_at = NULL, rotation_write_now_by = NULL
 WHERE id = $1 AND rotation_write_now_at IS NOT NULL
   AND rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
-  AND NOT (rotation_write_now_at > rotation_created_at AND rotation_requested_at > rotation_created_at)
+  AND rotation_requested_at <= rotation_created_at
 `
 
 // Withdraws, for a rotation forced now without one, before its request is
@@ -2087,7 +2087,7 @@ const requestWriteNow = `-- name: RequestWriteNow :execrows
 UPDATE rotation_bindings SET rotation_write_now_at = now(), rotation_write_now_by = $1, updated_at = now()
 WHERE id = $2 AND (rotation_write_now_at IS NULL OR ($3::boolean
     AND rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
-    AND NOT (rotation_write_now_at > rotation_created_at AND rotation_requested_at > rotation_created_at)))
+    AND rotation_requested_at <= rotation_created_at))
 `
 
 type RequestWriteNowParams struct {
@@ -2101,9 +2101,10 @@ type RequestWriteNowParams struct {
 // forced now, before its request is recorded (RequestRotation), it replaces a
 // request that the rotation in progress, or the last one, began to write
 // after: that one was for it. Once the rotation has begun to write, the
-// columns say so (rotation_created_at set, rotation_writes_at not). A request
-// for a rotation made since its client secret was created, with one to write
-// without waiting made since too, is for the rotation asked for, and stays.
+// columns say so (rotation_created_at set, rotation_writes_at not). Once a
+// rotation has been asked for since its client secret was created, the request
+// has been replaced or withdrawn, or was made since, as one made before it was
+// created skips the wait: it's for the rotation asked for, and stays.
 func (q *Queries) RequestWriteNow(ctx context.Context, arg RequestWriteNowParams) (int64, error) {
 	result, err := q.db.Exec(ctx, requestWriteNow, arg.AccountID, arg.ID, arg.Forced)
 	if err != nil {

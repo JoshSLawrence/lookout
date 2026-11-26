@@ -100,13 +100,14 @@ RETURNING *;
 -- forced now, before its request is recorded (RequestRotation), it replaces a
 -- request that the rotation in progress, or the last one, began to write
 -- after: that one was for it. Once the rotation has begun to write, the
--- columns say so (rotation_created_at set, rotation_writes_at not). A request
--- for a rotation made since its client secret was created, with one to write
--- without waiting made since too, is for the rotation asked for, and stays.
+-- columns say so (rotation_created_at set, rotation_writes_at not). Once a
+-- rotation has been asked for since its client secret was created, the request
+-- has been replaced or withdrawn, or was made since, as one made before it was
+-- created skips the wait: it's for the rotation asked for, and stays.
 UPDATE rotation_bindings SET rotation_write_now_at = now(), rotation_write_now_by = @account_id, updated_at = now()
 WHERE id = @id AND (rotation_write_now_at IS NULL OR (@forced::boolean
     AND rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
-    AND NOT (rotation_write_now_at > rotation_created_at AND rotation_requested_at > rotation_created_at)));
+    AND rotation_requested_at <= rotation_created_at));
 
 -- name: ClearSpentWriteNow :exec
 -- Withdraws, for a rotation forced now without one, before its request is
@@ -116,7 +117,7 @@ WHERE id = @id AND (rotation_write_now_at IS NULL OR (@forced::boolean
 UPDATE rotation_bindings SET rotation_write_now_at = NULL, rotation_write_now_by = NULL
 WHERE id = @id AND rotation_write_now_at IS NOT NULL
   AND rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
-  AND NOT (rotation_write_now_at > rotation_created_at AND rotation_requested_at > rotation_created_at);
+  AND rotation_requested_at <= rotation_created_at;
 
 -- name: ClearWriteNow :exec
 -- Withdraws a request to write without waiting that has no rotation left to
