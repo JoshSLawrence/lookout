@@ -803,10 +803,13 @@ func transportError(method, path string, err error) error {
 		return &KeyVaultError{Problem: KeyVaultFailed, Err: errNoRedirects}
 	case errors.As(err, &dnsErr):
 		kind, unsent = "DNS", true
-	case errors.As(err, &certErr), errors.As(err, &unknownCA), errors.As(err, &hostErr), errors.As(err, &recordErr):
+	case errors.As(err, &certErr), errors.As(err, &unknownCA), errors.As(err, &hostErr),
+		errors.As(err, &recordErr) && recordErr.Conn != nil:
+		// A bad record is surely before the request only as the vault's first
+		// one, which alone sets Conn.
 		kind, unsent = "TLS", true
 	case strings.Contains(err.Error(), "tls:"):
-		// A TLS alert may come after the request was sent.
+		// A TLS alert, or a bad record, may come after the request was sent.
 		kind = "TLS"
 	case errors.As(err, &opErr):
 		kind, unsent = "TCP", opErr.Op == "dial"

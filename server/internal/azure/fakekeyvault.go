@@ -69,6 +69,8 @@ type fakeLag struct {
 	visible int
 	// checks is how many Checks still lag, or -1 for every one.
 	checks int
+	// until, if set, is when Checks stop lagging, whatever checks says.
+	until time.Time
 }
 
 var _ KeyVault = (*FakeKeyVault)(nil)
@@ -228,6 +230,9 @@ func (f *fakeKeyVaultTenant) Check(ctx context.Context, v VaultURI, name string)
 	}
 	key := secretKey(v, name)
 	versions := f.k.secrets[key]
+	if lag := f.k.lags[key]; lag != nil && !lag.until.IsZero() && !time.Now().Before(lag.until) {
+		delete(f.k.lags, key)
+	}
 	if lag := f.k.lags[key]; lag != nil {
 		versions = versions[:min(lag.visible, len(versions))]
 		if lag.checks > 0 {
@@ -339,6 +344,14 @@ func (k *FakeKeyVault) LagListing(vault VaultURI, name string, visible, checks i
 		return
 	}
 	k.lags[key] = &fakeLag{visible: visible, checks: checks}
+}
+
+// LagListingFor makes the Checks of a Key Vault secret list only its first
+// visible versions for d from now.
+func (k *FakeKeyVault) LagListingFor(vault VaultURI, name string, visible int, d time.Duration) {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	k.lags[secretKey(vault, name)] = &fakeLag{visible: visible, checks: -1, until: time.Now().Add(d)}
 }
 
 // SoftDeleteSecret deletes a Key Vault secret without purging it: a real

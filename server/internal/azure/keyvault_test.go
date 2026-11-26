@@ -2,6 +2,7 @@ package azure
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -358,13 +359,48 @@ func TestSetSecretMayHaveWritten(t *testing.T) {
 	t.Cleanup(tlsServer.Close)
 	// Until Lookout gives up on the answer.
 	stuck := func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+	// Something other than a vault, which greets before any TLS.
+	notTLS, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = notTLS.Close() })
+	go func() {
+		for {
+			conn, err := notTLS.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = conn.Write([]byte("SSH-2.0-example\r\n"))
+			_ = conn.Close()
+		}
+	}()
+	// A vault, or a middlebox, that reads the whole write, then answers with
+	// the record it's given, as TLS doesn't allow.
+	var record []byte
+	var recordMu sync.Mutex
+	badRecord := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.ReadAll(r.Body)
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		recordMu.Lock()
+		_, _ = conn.(*tls.Conn).NetConn().Write(record)
+		recordMu.Unlock()
+		_ = conn.Close()
+	}))
+	t.Cleanup(badRecord.Close)
 	for name, tc := range map[string]struct {
 		handle  func(http.ResponseWriter, *http.Request)
 		client  *http.Client
 		rewrite string
 		ctx     func(context.Context) (context.Context, context.CancelFunc)
 		token   bool
-		may     bool
+		// record is what badRecord answers with.
+		record []byte
+		may    bool
 	}{
 		"bad request":           {handle: kvError(400, "BadParameter", "")},
 		"token rejected":        {handle: kvError(401, "Unauthorized", "AKV10022")},
@@ -389,6 +425,9 @@ func TestSetSecretMayHaveWritten(t *testing.T) {
 		"a TLS alert": {client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return nil, errors.New("local error: tls: bad record MAC")
 		})}, may: true},
+		"the vault doesn't speak TLS":                            {client: &http.Client{Timeout: 5 * time.Second}, rewrite: "https://" + notTLS.Addr().String()},
+		"an oversized record once it read the request":           {client: badRecord.Client(), rewrite: badRecord.URL, record: []byte{23, 3, 3, 0xff, 0xff}, may: true},
+		"a record of the wrong version once it read the request": {client: badRecord.Client(), rewrite: badRecord.URL, record: []byte{23, 3, 1, 0, 5, 1, 2, 3, 4, 5}, may: true},
 		"request timeout":     {handle: kvError(408, "RequestTimeout", ""), may: true},
 		"server error":        {handle: kvError(500, "InternalServerError", ""), may: true},
 		"bad gateway":         {handle: kvError(502, "BadGateway", ""), may: true},
@@ -416,6 +455,9 @@ func TestSetSecretMayHaveWritten(t *testing.T) {
 			if tc.handle == nil {
 				f.handle = func(http.ResponseWriter, *http.Request) { t.Error("the vault was reached") }
 			}
+			recordMu.Lock()
+			record = tc.record
+			recordMu.Unlock()
 			if tc.token {
 				f.tokenError = `{"error":"invalid_client","error_description":"AADSTS7000222: expired."}`
 			}
@@ -508,7 +550,7 @@ func TestFakeKeyVault(t *testing.T) {
 		t.Errorf("versions = %+v", v)
 	}
 	if v := k.AllValues(); len(v) != 9 {
-		t.Errorf("AllValues = %d, want both writes", len(v))
+		t.Errorf("AllValues = %d, want every write, failed or not", len(v))
 	}
 	if state, err := kv.Check(ctx, testVaultURI, "x"); err != nil || !state.Exists || state.Tags["a"] != "b" {
 		t.Errorf("Check after a write = %+v, %v", state, err)
@@ -533,6 +575,14 @@ func TestFakeKeyVault(t *testing.T) {
 	k.LagListing(testVaultURI, "x", 0, 0)
 	if state, _ := kv.Check(ctx, testVaultURI, "x"); state.Tags["a"] != "c" {
 		t.Errorf("Check once the listing caught up = %+v", state)
+	}
+	k.LagListingFor(testVaultURI, "x", 1, 50*time.Millisecond)
+	if state, _ := kv.Check(ctx, testVaultURI, "x"); state.Tags["a"] != "b" {
+		t.Errorf("Check of a listing that lags for a while = %+v", state)
+	}
+	time.Sleep(60 * time.Millisecond)
+	if state, _ := kv.Check(ctx, testVaultURI, "x"); state.Tags["a"] != "c" {
+		t.Errorf("Check once a listing's lag is over = %+v", state)
 	}
 	k.SeedSecret(testVaultURI, "seeded", nil)
 	if state, _ := kv.Check(ctx, testVaultURI, "seeded"); !state.Exists || len(state.Tags) != 0 {

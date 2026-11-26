@@ -49,8 +49,16 @@ func (f failedWrite) message() string {
 // answer: once Key Vault made it, if applied, or before it could. meanwhile, if
 // set, runs as it fails.
 func (o *waitingOrg) failingWrite(answer error, applied bool, meanwhile func()) failedWrite {
+	o.h.t.Helper()
+	return o.failingWriteOf(answer, applied, meanwhile, false)
+}
+
+// failingWriteOf is failingWrite, whose job is stopped as it fails, if stops.
+func (o *waitingOrg) failingWriteOf(answer error, applied bool, meanwhile func(), stops bool) failedWrite {
 	h := o.h
 	h.t.Helper()
+	ctx, stop := context.WithCancel(h.t.Context())
+	defer stop()
 	var f failedWrite
 	var checks int
 	fail := func() error {
@@ -58,6 +66,9 @@ func (o *waitingOrg) failingWrite(answer error, applied bool, meanwhile func()) 
 			h.t.Fatal(err)
 		}
 		checks = h.keyVault.Checks()
+		if stops {
+			stop()
+		}
 		if meanwhile != nil {
 			meanwhile()
 		}
@@ -69,7 +80,7 @@ func (o *waitingOrg) failingWrite(answer error, applied bool, meanwhile func()) 
 		h.hooks.failSetSecret = func() error { h.hooks.failSetSecret = nil; return fail() }
 	}
 	o.requestRotation()
-	f.out, f.err = h.rotator.Rotate(h.t.Context(), o.b.Id)
+	f.out, f.err = h.rotator.Rotate(ctx, o.b.Id)
 	if f.key == uuid.Nil {
 		h.t.Fatalf("the rotation never wrote: %s, %v", f.out, f.err)
 	}
@@ -430,4 +441,80 @@ func TestAmbiguousWriteWithWriteNow(t *testing.T) {
 			t.Errorf("the next rotation waited %v; Rotated says %v", o.waits, o.rotated())
 		}
 	})
+}
+
+// TestAmbiguousWriteLastReadDecides covers reads after an ambiguous write that
+// disagree: the last one decides, as the one that says the most.
+func TestAmbiguousWriteLastReadDecides(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		what string
+		// failsFirst is whether the reads fail but the last, rather than the
+		// last alone.
+		failsFirst bool
+	}{
+		{"missing, then unreadable", false},
+		{"unreadable, then missing", true},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			h := o.h
+			vault := vaultURI(t, testVault).Name
+			f := o.failingWrite(errAnswerLost, false, func() {
+				reads := 0
+				if tc.failsFirst {
+					h.keyVault.FailVault(vault, azure.KeyVaultUnreachable)
+				}
+				h.hooks.beforeCheck = func(context.Context) {
+					if reads++; reads < bindings.WrittenReads {
+						return
+					}
+					h.hooks.beforeCheck = nil
+					if tc.failsFirst {
+						h.keyVault.FailVault(vault, "")
+					} else {
+						h.keyVault.FailVault(vault, azure.KeyVaultUnreachable)
+					}
+				}
+			})
+			h.keyVault.FailVault(vault, "")
+			if f.err == nil || f.checks != bindings.WrittenReads || o.exists(f.key) == tc.failsFirst || o.pending() == 1 == tc.failsFirst ||
+				strings.Contains(f.message(), "couldn't read the Key Vault secret's tags") == tc.failsFirst {
+				t.Errorf("rotation: %v; in Entra: %v, %d pending, %d checks", f.err, o.exists(f.key), o.pending(), f.checks)
+			}
+		})
+	}
+}
+
+// TestAmbiguousWriteAsTheJobStops covers a job that's stopped as it writes:
+// the reads, and what follows, go on regardless, so a write Key Vault made is
+// recorded, and one it didn't is removed.
+func TestAmbiguousWriteAsTheJobStops(t *testing.T) {
+	t.Parallel()
+	for what, applied := range map[string]bool{"made": true, "not made": false} {
+		t.Run(what, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			f := o.failingWriteOf(context.Canceled, applied, nil, true)
+			if (f.err == nil) != applied || o.recorded(f.key) != applied || o.exists(f.key) != applied || o.pending() != 0 || f.checks != map[bool]int{true: 1, false: bindings.WrittenReads}[applied] {
+				t.Errorf("rotation: %s, %v; recorded: %v, in Entra: %v, %d pending, %d checks", f.out, f.err, o.recorded(f.key), o.exists(f.key), o.pending(), f.checks)
+			}
+		})
+	}
+}
+
+// TestAmbiguousWriteReadsApart covers a write that Key Vault lists only a while
+// after it made it: the reads, RemoveWait apart, find it.
+func TestAmbiguousWriteReadsApart(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	gap := 100 * time.Millisecond
+	o.h.rotator.RemoveWait = gap
+	f := o.failingWrite(errAnswerLost, true, func() {
+		o.h.keyVault.LagListingFor(vaultURI(t, testVault), o.b.KeyVaultSecretName, o.versions()-1, time.Duration(bindings.WrittenReads-2)*gap)
+	})
+	if f.err != nil || !o.recorded(f.key) || f.checks < 2 {
+		t.Errorf("rotation: %s, %v; recorded: %v, %d checks", f.out, f.err, o.recorded(f.key), f.checks)
+	}
 }
