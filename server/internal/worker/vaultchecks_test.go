@@ -423,8 +423,8 @@ func TestCheckOfAVaultThatIsGone(t *testing.T) {
 func TestHealthEmailsOfWorkers(t *testing.T) {
 	t.Parallel()
 	for what, connectionDue := range map[string]bool{"the connection's check is due too": true, "its vaults' ask for it": false} {
+		// One at a time: each has two workers, with pools of their own.
 		t.Run(what, func(t *testing.T) {
-			t.Parallel()
 			sc := newVaultsScene(t)
 			for i := range 5 {
 				sc.vault(fmt.Sprintf("vault-%d", i), sc.org, sc.writer)

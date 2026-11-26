@@ -1511,12 +1511,16 @@ func TestHealthEmailExpired(t *testing.T) {
 // TestHealthEmailOnce covers many at once, in several processes: a change of
 // state sends one email.
 func TestHealthEmailOnce(t *testing.T) {
-	parallel(t)
+	// It has another process's pool too, as much as a harness's.
+	t.Parallel()
+	holdHarnesses(t, 2)
 	sc := newEmailScene(t)
 	h := sc.h
 	h.keyVaults.CheckTimeout = azure.RequestTimeout
-	other := keyvaults.New(dbtest.OtherProcess(t, h.pool), h.keys, h.keyVault, h.jobs, nil, slog.New(slog.DiscardHandler))
-	otherConnections := kvconn.New(dbtest.OtherProcess(t, h.pool), h.keys, h.keyVault, h.jobs, slog.New(slog.DiscardHandler))
+	// Another process, with a pool of its own.
+	process := dbtest.OtherProcess(t, h.pool)
+	other := keyvaults.New(process, h.keys, h.keyVault, h.jobs, nil, slog.New(slog.DiscardHandler))
+	otherConnections := kvconn.New(process, h.keys, h.keyVault, h.jobs, slog.New(slog.DiscardHandler))
 	at := time.Now().Add(time.Hour)
 	// Each manual test is of another process, past its rate limit.
 	all := func() {
@@ -1585,7 +1589,9 @@ func (r waitingRecorder) Record(ctx context.Context, tx pgx.Tx, org uuid.UUID, e
 // another's, which found the same, is about to record its email: it waits for it,
 // and sends none.
 func TestHealthEmailOnceOfTwoWorkers(t *testing.T) {
-	parallel(t)
+	// It has another process's pool too, as much as a harness's.
+	t.Parallel()
+	holdHarnesses(t, 2)
 	sc := newEmailScene(t)
 	h := sc.h
 	log := slog.New(slog.DiscardHandler)
@@ -1706,12 +1712,15 @@ func TestHealthEmailIsTheCheck(t *testing.T) {
 // changes the vault, or the connection: it waits before it locks either, so the
 // two never deadlock.
 func TestHealthEmailLocks(t *testing.T) {
-	parallel(t)
+	// It has another process's pool too, as much as a harness's.
+	t.Parallel()
+	holdHarnesses(t, 2)
 	sc := newEmailScene(t)
 	h := sc.h
 	ctx := t.Context()
 	sc.failURI(testVault, azure.KeyVaultForbidden)
 	h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemAppNotFound)
+	other := dbtest.OtherProcess(t, h.pool)
 	for what, check := range map[string]struct {
 		lock string
 		id   uuid.UUID
@@ -1720,7 +1729,6 @@ func TestHealthEmailLocks(t *testing.T) {
 		"a vault":      {`SELECT 1 FROM registered_vaults WHERE id = $1 FOR UPDATE`, sc.vault.Id, h.keyVaults.CheckVault},
 		"a connection": {`SELECT 1 FROM key_vault_connections WHERE id = $1 FOR UPDATE`, sc.writer.Id, h.keyVaultConnections.Check},
 	} {
-		other := dbtest.OtherProcess(t, h.pool)
 		tx, err := other.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
