@@ -146,7 +146,7 @@ export function ClaimActions({
 
   return (
     <>
-      <ActionGroup ref={group} className={stacked ? "flex-col items-end!" : undefined}>
+      <ActionGroup ref={group} stacked={stacked}>
         {claimable && (
           <>
             <Button

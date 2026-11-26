@@ -113,6 +113,22 @@ test("an icon-only button is a square with no side padding, at every size", asyn
   }
 });
 
+test("a stacked action group is one column of buttons as wide as each other, primary first", async ({
+  page,
+}) => {
+  await openGallery(page);
+  const group = page.getByTestId("stacked-action-group");
+  const [claim, request] = [
+    await group.getByRole("button", { name: "Claim" }).boundingBox(),
+    await group.getByRole("button", { name: "Request" }).boundingBox(),
+  ];
+  if (!claim || !request) throw new Error("the stacked action group isn't rendered");
+  // One over the other, Claim on top, at one width and one left edge.
+  expect(request.y).toBeGreaterThanOrEqual(claim.y + claim.height);
+  expect(claim.x).toBe(request.x);
+  expect(claim.width).toBe(request.width);
+});
+
 test("a link in running text is underlined", async ({ page }) => {
   await openGallery(page);
   const link = page.getByRole("link", { name: "Members page" });

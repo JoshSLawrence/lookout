@@ -192,6 +192,14 @@ function Buttons() {
           </Button>
         </ActionGroup>
       </Demo>
+      <Demo label="stacked">
+        <ActionGroup stacked data-testid="stacked-action-group">
+          <Button variant="primary" size="sm">
+            Claim
+          </Button>
+          <Button size="sm">Request</Button>
+        </ActionGroup>
+      </Demo>
     </Section>
   );
 }

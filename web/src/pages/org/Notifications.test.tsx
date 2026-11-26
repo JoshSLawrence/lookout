@@ -226,6 +226,33 @@ describe("the Notifications page", () => {
     expect(primaries()).toEqual([screen.getByRole("button", { name: "New Subscription" })]);
   });
 
+  it("gives each section a one-line intro, and says you get each email once", async () => {
+    usePage();
+    renderApp("/o/contoso/notifications");
+    const teams = await screen.findByRole("region", { name: "From your Teams" });
+    expect(
+      within(teams).getByText("What each of your Teams emails you, and whether you get it."),
+    ).toBeVisible();
+    await within(teams).findByRole("list", { name: "Your Teams" });
+    // Turning a Team's email off leaves your own Subscriptions, and nothing
+    // reaches you twice.
+    expect(
+      within(teams).getByText(
+        "Changes save as you make them, and your Teams’ Team owners and Organization admins can see what you turn off. Your own Subscriptions still reach you, and you get each email once, however many Teams and Subscriptions include you.",
+      ),
+    ).toBeVisible();
+    expect(teams).not.toHaveTextContent("you still get that email");
+
+    const subscriptions = screen
+      .getByRole("heading", { name: "Your Subscriptions", level: 2 })
+      .closest("section") as HTMLElement;
+    expect(
+      within(subscriptions).getByText(
+        "Each emails you about the events and app registrations you choose, as they happen.",
+      ),
+    ).toBeVisible();
+  });
+
   it("says when you're on no Team, and where to find one", async () => {
     usePage();
     server.use(handlers.myTeamEmail({ timeZone: "UTC", teams: [] }));

@@ -419,10 +419,31 @@ describe("My Subscriptions", () => {
     const form = screen.getByRole("form", { name: "Edit Subscription 1" });
     expect(screen.queryByRole("button", { name: "New Subscription" })).toBeNull();
     expect(primaries()).toEqual([within(form).getByRole("button", { name: "Save" })]);
+    // The focus goes to its form's first field.
+    expect(form.querySelector("input")).toHaveFocus();
 
+    // Cancelled, focus goes back to its Edit button.
     await userEvent.click(within(form).getByRole("button", { name: "Cancel" }));
     expect(form).not.toBeInTheDocument();
     expect(primaries()).toEqual([screen.getByRole("button", { name: "New Subscription" })]);
+    expect(screen.getByRole("button", { name: "Edit Subscription 1" })).toHaveFocus();
+  });
+
+  it("puts the focus back on a Subscription's Edit button once its changes are saved", async () => {
+    useOrg();
+    server.use(
+      handlers.mySubscriptions({ subscriptions: [subscription()] }),
+      http.put("*/api/v1/orgs/:orgSlug/subscriptions/:id", () => HttpResponse.json(subscription())),
+    );
+    renderApp("/o/contoso/notifications");
+    const first = await screen.findByRole("listitem", { name: "Subscription 1" });
+    await userEvent.click(within(first).getByRole("button", { name: "Edit Subscription 1" }));
+    const form = screen.getByRole("form", { name: "Edit Subscription 1" });
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(form).not.toBeInTheDocument();
+    });
+    expect(screen.getByRole("button", { name: "Edit Subscription 1" })).toHaveFocus();
   });
 
   it("opens a Subscribe shortcut's old link, to the Subscriptions page, pre-filled on Notifications", async () => {

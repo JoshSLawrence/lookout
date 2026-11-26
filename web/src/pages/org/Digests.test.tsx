@@ -112,6 +112,39 @@ describe("Team digest", () => {
     });
   });
 
+  it("says when a change isn't saved yet, until it is", async () => {
+    useTeam(weeklyDefault);
+    server.use(handlers.setTeamDigest({ ...weeklyDefault, cadence: "daily" }));
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const form = await openDigestTab();
+    const save = within(form).getByRole("button", { name: "Save" });
+    expect(within(form).queryByText("Not saved yet.")).toBeNull();
+    expect(save).not.toHaveAccessibleDescription();
+
+    await userEvent.selectOptions(
+      within(form).getByRole("combobox", { name: "How often" }),
+      "daily",
+    );
+    expect(within(form).getByText("Not saved yet.")).toBeVisible();
+    expect(save).toHaveAccessibleDescription("Not saved yet.");
+
+    // Back as it was, there's nothing to save.
+    await userEvent.selectOptions(
+      within(form).getByRole("combobox", { name: "How often" }),
+      "weekly",
+    );
+    expect(within(form).queryByText("Not saved yet.")).toBeNull();
+
+    await userEvent.selectOptions(
+      within(form).getByRole("combobox", { name: "How often" }),
+      "daily",
+    );
+    await userEvent.click(save);
+    await waitFor(() => {
+      expect(screen.queryByText("Not saved yet.")).toBeNull();
+    });
+  });
+
   it("leaves the Team page's one primary to Add a member, on its Notifications tab", async () => {
     useTeam(weeklyDefault);
     renderApp(`/o/contoso/teams/${payments.id}`);
@@ -483,6 +516,46 @@ describe("Organization digest", () => {
           body: { cadence: "weekly", time: "07:30", weekday: "tuesday", timeZone: "Asia/Tokyo" },
         },
       ]);
+    });
+  });
+
+  it("says when a change isn't saved yet, the time zone too, until it is", async () => {
+    useNotificationsPage(fabrikam);
+    server.use(
+      handlers.organizationDigest(off),
+      handlers.setOrganizationDigest({ ...off, cadence: "daily" }),
+    );
+    renderApp("/o/fabrikam/notifications");
+    const form = await screen.findByRole("form", { name: "Organization digest" });
+    const save = within(form).getByRole("button", { name: "Save" });
+    // What's saved: it's off, with nothing to save.
+    expect(form).toHaveTextContent(/^.*It’s off\.$/);
+    expect(save).not.toHaveAccessibleDescription();
+
+    await userEvent.selectOptions(
+      within(form).getByRole("combobox", { name: "How often" }),
+      "daily",
+    );
+    // Beside what's saved, as the card's Pill still says it's off.
+    expect(within(form).getByText("Not saved yet.")).toBeVisible();
+    expect(form).toHaveTextContent("It’s off. Not saved yet.");
+    expect(save).toHaveAccessibleDescription("Not saved yet.");
+
+    await userEvent.selectOptions(within(form).getByRole("combobox", { name: "How often" }), "off");
+    expect(within(form).queryByText("Not saved yet.")).toBeNull();
+    await userEvent.selectOptions(
+      within(form).getByRole("combobox", { name: "How often" }),
+      "daily",
+    );
+    await userEvent.selectOptions(
+      within(form).getByRole("combobox", { name: "Time zone" }),
+      "Asia/Tokyo",
+    );
+    expect(within(form).getByText("Not saved yet.")).toBeVisible();
+
+    await userEvent.click(save);
+    await waitFor(() => {
+      expect(screen.queryByText("Not saved yet.")).toBeNull();
     });
   });
 
