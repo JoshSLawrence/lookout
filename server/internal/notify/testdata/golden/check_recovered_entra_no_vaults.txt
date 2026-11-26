@@ -8,9 +8,9 @@ UTC, so its Key Vault token no longer counts. The connection had been
 failing for about an hour, since 16 Nov 2026, 08:40 UTC. Entra gave the
 connection no Key Vault token.
 
-  Entra tenant     Contoso
-  Failing from     16 Nov 2026, 08:40 UTC
-  No vaults since  16 Nov 2026, 09:40 UTC
+  Entra tenant    Contoso
+  Failing from    16 Nov 2026, 08:40 UTC
+  Found no vault  16 Nov 2026, 09:40 UTC
 
 Open the Entra tenants page:
 https://lookout.contoso.example/o/contoso/entra-tenants

@@ -273,10 +273,12 @@ and once again when it works.
   does stops if they're Insufficient. As a full sync is then always due, every
   sync stops within a day, so Lookout can't sync the tenant.
 - What may pass, such as Entra or Microsoft Graph not answering, throttling, or a
-  sync that takes too long, makes it failing only once syncs have failed for 10
-  minutes or more, with none passing between. One failed sync never does, nor
-  does a sync stopped as the worker stops, as at a deploy. Nor do failures either
-  side of a time when no sync ran, as while the worker was down.
+  sync that runs out of time, makes it failing only once at least 3 syncs in a
+  row have failed, over 10 minutes or more, with none passing between, however
+  far apart they ran. One or two failed syncs never do. A sync stopped as the
+  worker stops, as at a deploy, decides nothing. A worker that keeps crashing
+  stops every sync: the Entra tenants page shows when the tenant last synced,
+  and `lookout_entra_sync_lag_seconds` grows.
 - A client secret saved less than 12 minutes ago, or one that a self-rotation
   switched to and Entra doesn't accept everywhere yet, makes nothing failing.
 - Lookout checks its Key Vault token as it checks a Key Vault connection's: every
@@ -286,7 +288,8 @@ and once again when it works.
   vaults are reached with it, a check of its Key Vault token after it was
   emailed as failing passes: that check is made as soon as a sync passes. A
   client secret saved meanwhile clears what was known of it, which isn't that it
-  works: a sync with it, and a check of its permissions, come first. Then its
+  works: a sync with it, whose outcome is stored, and a check of its
+  permissions, come first. Then its
   vaults that were failing for want of a token are checked at once, so one
   that's still failing for a reason of its own is emailed about within the
   minute. A vault never sends an email for getting no token: that's its

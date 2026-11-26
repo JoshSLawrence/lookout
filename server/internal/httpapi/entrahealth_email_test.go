@@ -540,9 +540,11 @@ func TestEntraHealthEmails(t *testing.T) {
 		sc.wantListed("as it was")
 		sc.sync(errUnreachable)
 		sc.wantEmails("its first sync since")
-		sc.pass(10 * time.Minute)
+		sc.pass(5 * time.Minute)
 		sc.sync(errUnreachable)
-		sc.wantEmails("10 minutes later", sc.failing())
+		sc.pass(5 * time.Minute)
+		sc.sync(errUnreachable)
+		sc.wantEmails("10 minutes later, the third", sc.failing())
 	})
 }
 
@@ -903,9 +905,9 @@ func TestEntraHealthEmailAfterASaveThatFixesNothing(t *testing.T) {
 }
 
 // TestEntraHealthEmailOfAWorkerThatWasDown: a sync stopped as the worker stops
-// decides nothing, and what failed before the worker was down starts no run with
-// what fails after it: so a deploy, and a restart, either side of a downtime
-// with a sync that fails once, send nothing (a second review of #263).
+// decides nothing, and what may pass needs three syncs in a row to have failed:
+// so a deploy, and a restart, either side of a downtime with a sync that fails
+// once, send nothing (a second review of #263).
 func TestEntraHealthEmailOfAWorkerThatWasDown(t *testing.T) {
 	parallel(t)
 	for _, second := range []string{"stopped", "throttled"} {
@@ -927,25 +929,26 @@ func TestEntraHealthEmailOfAWorkerThatWasDown(t *testing.T) {
 			sc.wantEmails("the next sync")
 		})
 	}
-	// But syncs that keep failing either side of it, 10 minutes or more after a
-	// failure after it, are failing.
+	// But syncs that keep failing either side of it are failing, at the third.
 	sc := newEntraScene(t)
 	sc.sync(errUnreachable)
 	sc.pass(15 * time.Minute)
 	sc.sync(errUnreachable)
 	sc.wantEmails("the worker's back")
-	sc.pass(vaulthealth.RetryAfterFailure)
+	sc.pass(time.Minute)
 	sc.sync(errUnreachable)
-	sc.wantEmails("10 minutes later", sc.failing())
+	sc.wantEmails("the third", sc.failing())
 
-	// An Organization that syncs once an hour: one an hour after another isn't
-	// one after a downtime.
+	// However far apart they run: an Organization that syncs once an hour.
 	hourly := newEntraScene(t)
 	hourly.h.exec(`UPDATE organizations SET sync_interval_seconds = 3600 WHERE id = $1`, hourly.orgID)
+	for range 2 {
+		hourly.sync(errUnreachable)
+		hourly.pass(time.Hour)
+	}
+	hourly.wantEmails("two, an hour apart")
 	hourly.sync(errUnreachable)
-	hourly.pass(time.Hour)
-	hourly.sync(errUnreachable)
-	hourly.wantEmails("an hour later, syncing hourly", hourly.failing())
+	hourly.wantEmails("the third, syncing hourly", hourly.failing())
 }
 
 // TestEntraHealthEmailOfInsufficientPastAFullSync: once a full sync is due, every
@@ -1035,5 +1038,133 @@ func TestEntraHealthEmailOfDeploysWhileFailing(t *testing.T) {
 	sc.wantListed("stopped syncs, 10 minutes after the first failure")
 	sc.pass(time.Minute)
 	sc.sync(errUnreachable)
-	sc.wantEmails("a sync that fails, 11 minutes after the first", sc.failing())
+	sc.wantEmails("the second sync that fails, 11 minutes after the first")
+	sc.pass(time.Minute)
+	sc.sync(errUnreachable)
+	sc.wantEmails("the third", sc.failing())
+}
+
+// failThenSave is a connection emailed as failing as Graph refuses its reads,
+// whose client secret an Organization admin then saves, which fixes nothing.
+func failThenSave(t *testing.T) (*entraScene, error) {
+	t.Helper()
+	sc := newEntraScene(t)
+	refused := &azure.ConnectionError{Problem: azure.ProblemConsentMissing}
+	sc.sync(refused)
+	sc.wantEmails("Graph refuses", sc.failing())
+	sc.pass(time.Hour)
+	sc.h.graph.SetClientSecret(sc.contoso, "the new one")
+	wantStatus(t, sc.h.call(sc.avery, http.MethodPatch, "/api/v1/orgs/contoso/entra-tenants/"+sc.contoso.String(),
+		api.UpdateEntraTenantRequest{ClientSecret: new("the new one")}), http.StatusOK)
+	sc.pass(time.Minute)
+	return sc, refused
+}
+
+// TestEntraHealthEmailOfSyncsThatSayNothingOfASave: a sync counts after a save
+// only once its outcome is stored with the new client secret: not one stopped as
+// the worker stops, though it checked the permissions first, nor one with the
+// old client secret that finished after the save (a third review of #263).
+func TestEntraHealthEmailOfSyncsThatSayNothingOfASave(t *testing.T) {
+	parallel(t)
+	t.Run("a deploy stops the first sync", func(t *testing.T) {
+		parallel(t)
+		sc, refused := failThenSave(t)
+		sc.stop()
+		sc.checkEntra()
+		sc.wantEmails("a stopped sync, and its Key Vault token checked")
+		sc.sync(refused)
+		sc.run()
+		sc.wantEmails("a sync, which Graph still refuses")
+	})
+	t.Run("a sync with the old client secret, and Test connection", func(t *testing.T) {
+		parallel(t)
+		sc, refused := failThenSave(t)
+		sc.h.exec(`UPDATE entra_tenants SET last_sync_finished_at = now() WHERE tenant_id = $1`, sc.contoso)
+		sc.h.testConnection(sc.avery, "contoso", sc.contoso)
+		sc.checkEntra()
+		sc.wantEmails("an old sync finished, Test connection, and its Key Vault token checked")
+		sc.sync(refused)
+		sc.run()
+		sc.wantEmails("a sync, which Graph still refuses")
+	})
+}
+
+// TestEntraHealthEmailOfAShortDeploy: two syncs throttled either side of a deploy
+// of 9 minutes are no outage (a third review of #263).
+func TestEntraHealthEmailOfAShortDeploy(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	sc.sync(errThrottled)
+	sc.pass(time.Minute)
+	sc.stop()
+	sc.pass(9 * time.Minute)
+	sc.sync(errThrottled)
+	sc.wantEmails("two throttled syncs either side of a 9-minute deploy")
+	sc.pass(time.Minute)
+	sc.sync(nil)
+	sc.run()
+	sc.wantEmails("the next sync passes")
+}
+
+// TestEntraHealthEmailOfSlowSyncs: syncs that keep failing are an outage however
+// slowly they run, as when the queue is backed up (a third review of #263).
+func TestEntraHealthEmailOfSlowSyncs(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	for range 30 {
+		sc.sync(errUnreachable)
+		sc.pass(12 * time.Minute)
+	}
+	sc.wantEmails("30 failed syncs over 6 hours, 12 minutes apart", sc.failing())
+	sc.wantListed("30 failed syncs over 6 hours", "sync_failed")
+}
+
+// TestEntraHealthEmailOfSyncsThatRunOutOfTime: a sync that runs out of time,
+// unlike one the worker stops, is a failure that may pass, which counts.
+func TestEntraHealthEmailOfSyncsThatRunOutOfTime(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	late := func() {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+		defer cancel()
+		sc.graph.set(func() error { <-ctx.Done(); return ctx.Err() })
+		if _, err := sc.syncer.Sync(ctx, sc.contoso); err == nil {
+			t.Fatal("a sync that ran out of time passed")
+		}
+	}
+	for range 2 {
+		late()
+		sc.pass(5 * time.Minute)
+	}
+	sc.wantEmails("two")
+	late()
+	if got := sc.wantEmails("the third, 10 minutes after the first", sc.failing()); len(got) == 1 &&
+		got[0].Summary != vaulthealth.CauseOfEntra(vaulthealth.PartSync, vaulthealth.ProblemSyncStopped).Is {
+		t.Errorf("it says %s", got[0].raw)
+	}
+}
+
+// TestEntraHealthEmailOnceItsVaultsAreGoneAndASyncFails: the email that a
+// connection emailed for want of a Key Vault token no longer needs one goes,
+// though a sync forgot its token's health before a check of it did (a third
+// review of #263).
+func TestEntraHealthEmailOnceItsVaultsAreGoneAndASyncFails(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	sc.h.keyVault.RejectConnection(contosoSeed.ClientID, azure.ProblemConsentMissing)
+	sc.check(sc.vault.Id)
+	sc.checkEntra()
+	sc.wantEmails("no Key Vault token", sc.failing())
+	wantStatus(t, sc.h.call(sc.avery, http.MethodDelete, "/api/v1/orgs/contoso/key-vaults/"+sc.vault.Id.String()+"?confirm="+url.QueryEscape(sc.vault.Name), nil),
+		http.StatusNoContent)
+	sc.sync(&azure.ConnectionError{Problem: azure.ProblemInvalidSecret})
+	sc.run()
+	sc.wantEmails("a sync fails")
+	sc.pass(time.Minute)
+	sc.sync(nil)
+	sc.run()
+	if got := sc.wantEmails("its syncs pass", sc.works()); len(got) == 1 && !strings.Contains(got[0].raw, `"noVaults": true`) {
+		t.Errorf("it says %s", got[0].raw)
+	}
 }

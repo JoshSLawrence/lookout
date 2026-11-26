@@ -305,6 +305,7 @@ type EntraTenant struct {
 	SignInApprovalCheckedAt      *time.Time
 	LastSyncProblem              *string
 	FirstSyncFailureAt           *time.Time
+	SyncFailures                 int32
 	SyncFailingSince             *time.Time
 	KeyVaultCheckedAt            *time.Time
 	KeyVaultProblem              *string

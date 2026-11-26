@@ -17,7 +17,7 @@
   (and .VaultURI (row "Vault URI" "mono" .VaultURI))
   (and .Connection (row "Connection" "text" (withoutArticle .Connection)))
   (row "Failing from" "text" (date .FailingSince))
-  (row (or (and .NoVaults "No vaults since") "Working since") "text" (date .RecoveredAt)))}}
+  (row (or (and .NoVaults "Found no vault") "Working since") "text" (date .RecoveredAt)))}}
 {{- if .URL}}
 {{template "button" (button .Open .URL)}}
 {{- end}}

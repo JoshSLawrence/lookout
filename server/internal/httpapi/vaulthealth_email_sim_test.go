@@ -91,6 +91,9 @@ type simulation struct {
 	// that it worked when no sync or check found it working.
 	lastSync, lastToken   string
 	syncFound, tokenFound time.Duration
+	// syncRun counts the syncs that have failed in a row, but for those the worker
+	// stopped, which decide nothing.
+	syncRun int32
 	// tokenAt is when its Key Vault token was last checked, and failingAt when it
 	// was last emailed as failing.
 	tokenAt, failingAt time.Duration
@@ -295,11 +298,18 @@ func (s *simulation) setConnection(o *simObject, p azure.ConnectionProblem) {
 
 func (s *simulation) sc() *emailScene { return s.emailScene }
 
-// justSaved reports whether a vault's Entra connection had a client secret saved
-// in the last 2 hours: it decides nothing of a vault that it gets no token for,
-// for JustSavedFor, and then until it's checked again (#252).
-func (s *simulation) justSaved(o *simObject) bool {
-	return o.via == s.entra && s.savedAt >= 0 && s.now-s.savedAt < 2*time.Hour
+// clock is now by the database's clock, which what's recorded is by, rather
+// than the host's: what's due is then the same every time a seed is played.
+func (s *simulation) clock() time.Time { return s.dbNow() }
+
+// order is where what has this ID is among the simulation's objects.
+func (s *simulation) order(id uuid.UUID) int {
+	for i, o := range append(slices.Clone(s.objects), s.entra) {
+		if o.id == id {
+			return i
+		}
+	}
+	return len(s.objects) + 1
 }
 
 // syncFails is what the Entra connection's syncs fail for, if they do.
@@ -318,10 +328,10 @@ func (s *simulation) syncFails() azure.ConnectionProblem {
 // nothing else goes by it.
 func (s *simulation) limited(do func()) {
 	s.tests++
-	at := time.Now().Add(time.Duration(s.tests) * time.Minute)
+	at := s.dbNow().Add(time.Duration(s.tests) * time.Minute)
 	s.h.keyVaults.Now = func() time.Time { return at }
 	s.h.keyVaultConnections.Now = s.h.keyVaults.Now
-	defer func() { s.h.keyVaults.Now, s.h.keyVaultConnections.Now = time.Now, time.Now }()
+	defer func() { s.h.keyVaults.Now, s.h.keyVaultConnections.Now = s.clock, s.clock }()
 	do()
 }
 
@@ -336,7 +346,8 @@ func (s *simulation) check(o *simObject) {
 	if o.via != nil && o.via.problem == "" {
 		if o.own == "" {
 			o.found, o.wasCertain, o.worked = -1, false, s.now
-		} else if o.found < 0 {
+		} else if o.found < 0 && o.own != simNone {
+			// Getting no token says nothing of the vault (a third review of #263).
 			o.found = s.now
 		}
 		o.wasCertain = o.wasCertain || o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall
@@ -476,7 +487,7 @@ func (s *simulation) read(o *simObject, checked bool) {
 func (s *simulation) worker() {
 	s.t.Helper()
 	ctx := s.t.Context()
-	s.h.keyVaults.Now, s.h.keyVaultConnections.Now = time.Now, time.Now
+	s.h.keyVaults.Now, s.h.keyVaultConnections.Now = s.clock, s.clock
 	due, err := s.h.keyVaultConnections.Due(ctx)
 	if err != nil {
 		s.t.Fatal(err)
@@ -496,6 +507,9 @@ func (s *simulation) worker() {
 			s.fail("checks ask for each other for ever: %v", due)
 			return
 		}
+		// In the simulation's order, not their IDs', which differ from run to run,
+		// so that a seed plays the same every time.
+		slices.SortFunc(due, func(a, b uuid.UUID) int { return s.order(a) - s.order(b) })
 		for i := len(due) - 1; i > 0; i-- {
 			j := s.rng.intN(i + 1)
 			due[i], due[j] = due[j], due[i]
@@ -611,6 +625,11 @@ func (s *simulation) syncOnce(err error, stop bool) {
 			p = string(azure.ProblemOf(got))
 		}
 		found(&s.lastSync, &s.syncFound, p, s.now)
+		if s.syncFound < 0 {
+			s.syncRun = 0
+		} else {
+			s.syncRun++
+		}
 	}
 	s.read(s.entra, true)
 }
@@ -684,9 +703,10 @@ func (s *simulation) entraFailing(e checkEmail) {
 	}
 	var p string
 	var first time.Duration
+	ofSyncs := false
 	switch {
 	case s.lastSync != "" && e.Summary == vaulthealth.CauseOfEntra(vaulthealth.PartSync, s.lastSync).Is:
-		p, first = s.lastSync, s.syncFound
+		p, first, ofSyncs = s.lastSync, s.syncFound, true
 	case s.lastPerm && e.Summary == vaulthealth.CauseOfEntra(vaulthealth.PartPermissions, vaulthealth.ProblemWriteInsufficient).Is:
 		p, first = vaulthealth.ProblemWriteInsufficient, s.permFound
 	case s.removed && e.Summary == vaulthealth.CauseOfEntra(vaulthealth.PartKeyVault, s.lastToken).Is:
@@ -708,6 +728,9 @@ func (s *simulation) entraFailing(e checkEmail) {
 	}
 	if p != vaulthealth.ProblemWriteInsufficient && vaulthealth.OfSync(p).Class == vaulthealth.MayPass && s.now-first+s.driftSince(first) < vaulthealth.RetryAfterFailure {
 		s.fail("%s is emailed for %s, %s after it was first found, which may pass", o.name, p, s.now-first)
+	}
+	if ofSyncs && vaulthealth.OfSync(p).Class == vaulthealth.MayPass && s.syncRun < vaulthealth.MinFailedSyncs {
+		s.fail("%s is emailed for %s after %d syncs in a row failed", o.name, p, s.syncRun)
 	}
 	if len(s.listed()) == 0 {
 		s.fail("%s is emailed as failing, and the Overview doesn't list it", o.name)
@@ -820,6 +843,12 @@ func (s *simulation) overdue() {
 				span = 0
 			}
 		}
+		// A client secret saved for its Entra connection decides nothing of a
+		// vault that got no token with the one before, which starts afresh
+		// (#252): it's held to what's been since.
+		if o.via == s.entra && s.savedAt >= 0 && s.now-s.savedAt < span {
+			span = s.now - s.savedAt
+		}
 		if o.via != nil && o.via.problem == "" && !o.dead && span > 16*time.Hour {
 			v := s.vaultDetail(o.id).Vault
 			var ago time.Duration
@@ -829,7 +858,7 @@ func (s *simulation) overdue() {
 			switch {
 			case works && v.Health != api.VaultHealthHealthy:
 				s.fail("%s has worked for %s, and is %s", o.name, span, v.Health)
-			case !works && v.Health != api.VaultHealthFailing && !s.justSaved(o):
+			case !works && v.Health != api.VaultHealthFailing:
 				s.fail("%s has been %s for %s, and is %s", o.name, o.own, span, v.Health)
 			case v.FailingSince != nil && !works && span-ago > 16*time.Hour:
 				s.fail("%s has been %s for %s, and is failing since %s ago", o.name, o.own, span, ago)
@@ -854,7 +883,8 @@ func TestHealthEmailSimulation(t *testing.T) {
 		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
 			parallel(t)
 			sc := newEntraScene(t)
-			s := &simulation{entraScene: sc, t: t, syncFound: -1, tokenFound: -1, permFound: -1, deployAt: time.Duration(seed%24) * time.Hour, entraEmails: map[string]int{}, start: sc.dbNowOf(), secret: contosoSeed.ClientSecret, savedAt: -1, rng: simRand(seed * 1_000_003), gap: []time.Duration{time.Minute, 15 * time.Minute, time.Hour}[seed%3], flaky: seed%2 == 1}
+			s := &simulation{entraScene: sc, t: t, syncFound: -1, tokenFound: -1, permFound: -1, deployAt: time.Duration(seed%24) * time.Hour, entraEmails: map[string]int{}, start: sc.dbNowOf(), syncRun: 0, secret: contosoSeed.ClientSecret, savedAt: -1, rng: simRand(seed * 1_000_003), gap: []time.Duration{time.Minute, 15 * time.Minute, time.Hour}[seed%3], flaky: seed%2 == 1}
+			sc.syncer.Now = s.clock
 			s.writer = &simObject{id: sc.writer.Id, name: "Vault writer", recoveredAt: -1, found: -1, worked: -1, ownSince: -1, itself: -1}
 			s.entra = &simObject{id: sc.contoso, name: sc.name, recoveredAt: -1, found: -1, worked: -1, ownSince: -1, itself: -1}
 			s.objects = []*simObject{
@@ -865,12 +895,6 @@ func TestHealthEmailSimulation(t *testing.T) {
 			}
 			for s.now < 12*24*time.Hour && !t.Failed() {
 				step := pick(s, time.Minute, time.Minute, 5*time.Minute, 10*time.Minute, 20*time.Minute, time.Hour, 3*time.Hour)
-				// The worker syncs it every minute: a sync at least every 9 minutes
-				// stands for those, so that no gap looks like a downtime.
-				for ; step > 9*time.Minute; step -= 9 * time.Minute {
-					s.advance(9 * time.Minute)
-					s.syncOnce(s.syncErr(), false)
-				}
 				s.advance(step)
 				// Entra refuses a new client secret for an hour at most.
 				for _, o := range []*simObject{s.writer, s.entra} {

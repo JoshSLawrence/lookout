@@ -224,8 +224,7 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	if err != nil {
 		return SyncResult{}, fmt.Errorf("read Entra tenant: %w", err)
 	}
-	startedAt, err := s.q.RecordSyncStarted(ctx, tenantID)
-	if err != nil {
+	if err := s.q.RecordSyncStarted(ctx, tenantID); err != nil {
 		return SyncResult{}, fmt.Errorf("record sync start: %w", err)
 	}
 
@@ -268,7 +267,7 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	case ctx.Err() != nil:
 		syncErr = fmt.Errorf("%w: %w", errStopped, syncErr)
 	}
-	rec, at, err := s.recordFailure(context.WithoutCancel(ctx), row, startedAt, syncErr)
+	rec, at, err := s.recordFailure(context.WithoutCancel(ctx), row, syncErr)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Removed meanwhile.
 		return res, syncErr
@@ -276,7 +275,11 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	if err != nil {
 		return res, errors.Join(syncErr, fmt.Errorf("record sync failure: %w", err))
 	}
-	s.afterFailure(ctx, tenantID, rec, at)
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		// One that ran out of time is recorded, and so is its email; the worker
+		// stopping decides nothing.
+		s.afterFailure(context.WithoutCancel(ctx), tenantID, rec, at)
+	}
 	return res, syncErr
 }
 

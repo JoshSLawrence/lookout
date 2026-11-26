@@ -72,6 +72,7 @@ SET client_id = @client_id,
     -- emailed stays: the next sync that passes, or check, says it works again.
     last_sync_problem = NULL,
     first_sync_failure_at = NULL,
+    sync_failures = 0,
     sync_failing_since = NULL,
     key_vault_checked_at = NULL,
     key_vault_problem = NULL,
@@ -143,19 +144,16 @@ SELECT tenant_id, created_at, last_sync_succeeded_at FROM entra_tenants;
 
 -- name: GetEntraTenantForSync :one
 -- last_sync_finished_at and the sync's health are as the sync starts, which
--- it records what it found after; sync_interval_seconds is its Organization's.
+-- it records what it found after.
 SELECT t.tenant_id, t.organization_id, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext,
     t.client_secret_set_at, t.delta_link, t.last_full_sync_at, t.write_mode_checked_at, t.owners_refreshed_at,
-    t.last_sync_finished_at, t.last_sync_problem, t.first_sync_failure_at, t.sync_failing_since,
-    o.sync_interval_seconds
+    t.last_sync_finished_at, t.last_sync_problem, t.first_sync_failure_at, t.sync_failures, t.sync_failing_since
 FROM entra_tenants t
 JOIN organizations o ON o.id = t.organization_id
 WHERE t.tenant_id = @tenant_id;
 
--- name: RecordSyncStarted :one
--- Returns when, by the database's clock, which what a sync stores is by.
-UPDATE entra_tenants SET last_sync_started_at = now() WHERE tenant_id = @tenant_id
-RETURNING last_sync_started_at::timestamptz;
+-- name: RecordSyncStarted :exec
+UPDATE entra_tenants SET last_sync_started_at = now() WHERE tenant_id = @tenant_id;
 
 -- name: RecordSyncSucceeded :one
 -- Records a sync through the connection whose client secret was set at
@@ -178,6 +176,7 @@ SET delta_link = @delta_link,
     last_sync_error_at = NULL,
     last_sync_problem = NULL,
     first_sync_failure_at = NULL,
+    sync_failures = 0,
     sync_failing_since = NULL,
     -- The sync reached Entra, so its client secret decrypted.
     client_secret_unreadable_at = NULL,
@@ -208,6 +207,8 @@ SET last_sync_finished_at = now(),
         THEN sqlc.narg(problem)::text ELSE last_sync_problem END,
     first_sync_failure_at = CASE WHEN NOT @keep_health::boolean AND client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
         THEN sqlc.narg(first_failure_at)::timestamptz ELSE first_sync_failure_at END,
+    sync_failures = CASE WHEN NOT @keep_health::boolean AND client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
+        THEN sqlc.arg(failures)::integer ELSE sync_failures END,
     sync_failing_since = CASE WHEN NOT @keep_health::boolean AND client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
         THEN sqlc.narg(failing_since)::timestamptz ELSE sync_failing_since END
 WHERE tenant_id = @tenant_id

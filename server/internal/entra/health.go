@@ -77,7 +77,9 @@ func HealthOf(t dbq.EntraTenant, reachesVaults bool) vaulthealth.Entra {
 		Permissions: permissionsState(t.WriteModeCheckedAt, t.WriteInsufficientSince),
 		// Nothing is known of it since its client secret was saved, which clears
 		// what was: no sync has finished with it, nor checked its permissions.
-		SyncPending:        t.LastSyncFinishedAt == nil || t.LastSyncFinishedAt.Before(t.ClientSecretSetAt),
+		// A sync that passed is stored only if it was with the client secret as
+		// it is now (one that failed stores its problem, which decides first).
+		SyncPending:        t.LastSyncSucceededAt == nil || t.LastSyncSucceededAt.Before(t.ClientSecretSetAt),
 		PermissionsPending: t.WriteModeCheckedAt == nil,
 	}
 	if !reachesVaults {
@@ -116,8 +118,8 @@ func syncState(finished *time.Time, problem *string, firstFailure, since *time.T
 }
 
 // recordFailure records a sync that failed with syncErr, as row was read before
-// it, which started at startedAt, with its health, and returns that.
-func (s *Syncer) recordFailure(ctx context.Context, row dbq.GetEntraTenantForSyncRow, startedAt time.Time, syncErr error) (dbq.RecordSyncFailedRow, time.Time, error) {
+// it, with its health, and returns that.
+func (s *Syncer) recordFailure(ctx context.Context, row dbq.GetEntraTenantForSyncRow, syncErr error) (dbq.RecordSyncFailedRow, time.Time, error) {
 	params := dbq.RecordSyncFailedParams{
 		TenantID:        row.TenantID,
 		Error:           new(describe(syncErr, s.keys, row.ClientSecretKeyVersion)),
@@ -129,23 +131,15 @@ func (s *Syncer) recordFailure(ctx context.Context, row dbq.GetEntraTenantForSyn
 		KeepHealth: errors.Is(syncErr, errWriteInsufficient) || errors.Is(syncErr, errShutdown),
 	}
 	prev := syncState(row.LastSyncFinishedAt, row.LastSyncProblem, row.FirstSyncFailureAt, row.SyncFailingSince)
-	run := prev
-	interval := time.Duration(row.SyncIntervalSeconds) * time.Second
-	if run.Problem != nil && run.FailingSince() == nil && row.LastSyncFinishedAt != nil &&
-		startedAt.Sub(*row.LastSyncFinishedAt) > interval+vaulthealth.RetryAfterFailure {
-		// No sync ran for 10 minutes after one was due, as while the worker was
-		// down: what failed before that starts no run with this, so what may
-		// pass is failing only once syncs have failed for 10 minutes or more.
-		run = vaulthealth.State{TestedAt: row.LastSyncFinishedAt}
-	}
 	at, err := s.q.GetClock(ctx)
 	if err != nil {
 		// Its health stays as it was: no other sync finished at the zero time.
 		s.log.WarnContext(ctx, "couldn't read the database's clock, so a failed sync's health isn't recorded", "tenant_id", row.TenantID, "error", err)
 		at, params.FinishedAt = s.Now(), &time.Time{}
 	}
-	next := vaulthealth.Next(run, vaulthealth.OfSync(syncProblem(syncErr)), row.ClientSecretSetAt, at)
+	next, failures := vaulthealth.NextOfSync(prev, row.SyncFailures, vaulthealth.OfSync(syncProblem(syncErr)), row.ClientSecretSetAt, at)
 	params.FailedAt, params.Problem, params.FirstFailureAt, params.FailingSince = at, next.Problem, next.FirstFailure, next.Since
+	params.Failures = failures
 	rec, err := s.q.RecordSyncFailed(ctx, params)
 	if err != nil {
 		return dbq.RecordSyncFailedRow{}, at, err
@@ -311,7 +305,7 @@ func (e HealthEmailer) Connection(ctx context.Context, tx pgx.Tx, q *dbq.Queries
 		recovered := notify.CheckRecoveredData{
 			CheckData: data, FailingSince: *emailed.Since, RecoveredAt: at, How: how, Resume: effect.Resume,
 		}
-		if dropped && wasPart == vaulthealth.PartKeyVault {
+		if !info.ReachesVaults && wasPart == vaulthealth.PartKeyVault {
 			// Its token wasn't checked: it's no part of its health any more.
 			recovered.NoVaults, recovered.Verdict, recovered.How, recovered.Resume = true, "No vault needs its token", "", ""
 		}

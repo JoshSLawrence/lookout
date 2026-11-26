@@ -6,8 +6,8 @@
 --
 -- It has two parts. Its syncs: last_sync_problem is what the last sync that
 -- failed found, NULL once one passes; first_sync_failure_at when the first of
--- the syncs that have failed in a row did; sync_failing_since since when that
--- has counted as failing. And, while vaults are reached with it, its Key Vault
+-- the syncs that have failed in a row did; sync_failures how many of them
+-- there are; sync_failing_since since when that has counted as failing. And, while vaults are reached with it, its Key Vault
 -- token, which a check of its own gets, as a Key Vault connection's does:
 -- key_vault_checked_at, key_vault_problem, key_vault_first_failure_at and
 -- key_vault_failing_since are what that found, as those of
@@ -28,6 +28,7 @@
 ALTER TABLE entra_tenants
     ADD COLUMN last_sync_problem text,
     ADD COLUMN first_sync_failure_at timestamptz,
+    ADD COLUMN sync_failures integer NOT NULL DEFAULT 0,
     ADD COLUMN sync_failing_since timestamptz,
     ADD COLUMN key_vault_checked_at timestamptz,
     ADD COLUMN key_vault_problem text,
@@ -51,5 +52,6 @@ ALTER TABLE entra_tenants
     DROP COLUMN key_vault_problem,
     DROP COLUMN key_vault_checked_at,
     DROP COLUMN sync_failing_since,
+    DROP COLUMN sync_failures,
     DROP COLUMN first_sync_failure_at,
     DROP COLUMN last_sync_problem;

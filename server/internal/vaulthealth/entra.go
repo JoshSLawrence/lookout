@@ -47,6 +47,32 @@ func OfSync(p string) Outcome {
 	return OfConnection(azure.ConnectionProblem(p))
 }
 
+// MinFailedSyncs is how many syncs of an Entra connection in a row must have
+// failed, for what may pass, for it to be failing, besides RetryAfterFailure from
+// the first to the latest: one that ran late, or two either side of a deploy, are
+// no outage, and syncs that keep failing are one, however far apart they run.
+const MinFailedSyncs int32 = 3
+
+// NextOfSync is Next, for an Entra connection's syncs, after failures had
+// failed in a row: what may pass makes it failing once MinFailedSyncs have
+// failed in a row, with none passing between, and RetryAfterFailure has passed
+// from the first to the latest, whatever the gaps between them. It returns how
+// many have failed in a row now.
+func NextOfSync(prev State, failures int32, o Outcome, saved, at time.Time) (State, int32) {
+	next := Next(prev, o, saved, at)
+	n := int32(0)
+	if next.FirstFailure != nil {
+		n = 1
+		if prev.Problem != nil && prev.FirstFailure != nil && next.FirstFailure.Equal(*prev.FirstFailure) {
+			n = failures + 1
+		}
+	}
+	if o.Class == MayPass && prev.FailingSince() == nil && next.Since != nil && n < MinFailedSyncs {
+		next.Since = nil
+	}
+	return next, n
+}
+
 // EntraPart is which part of an Entra connection's health something is about.
 type EntraPart int
 

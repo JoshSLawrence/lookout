@@ -265,3 +265,45 @@ func TestEntraAdvice(t *testing.T) {
 		}
 	}
 }
+
+// TestNextOfSync holds what may pass to three syncs in a row that failed, and 10
+// minutes from the first to the latest, however far apart they ran (a third
+// review of #263): a sync that ran late, or failures either side of a deploy,
+// are no outage, and syncs that keep failing are, however slowly they run.
+func TestNextOfSync(t *testing.T) {
+	t.Parallel()
+	saved := time.Now().Add(-48 * time.Hour)
+	unreachable, expired := OfSync(string(azure.ProblemUnreachable)), OfSync(string(azure.ProblemSecretExpired))
+	type step struct {
+		after   time.Duration
+		o       Outcome
+		failing bool
+		n       int32
+	}
+	for _, tc := range []struct {
+		what  string
+		steps []step
+	}{
+		{"two, far apart", []step{{0, unreachable, false, 1}, {time.Hour, unreachable, false, 2}, {time.Hour, unreachable, true, 3}}},
+		{"three, close together", []step{{0, unreachable, false, 1}, {time.Minute, unreachable, false, 2}, {time.Minute, unreachable, false, 3},
+			{7 * time.Minute, unreachable, false, 4}, {time.Minute, unreachable, true, 5}}},
+		{"12 minutes apart", []step{{0, unreachable, false, 1}, {12 * time.Minute, unreachable, false, 2}, {12 * time.Minute, unreachable, true, 3}}},
+		{"a pass between", []step{{0, unreachable, false, 1}, {time.Hour, unreachable, false, 2}, {time.Minute, Passed, false, 0},
+			{time.Hour, unreachable, false, 1}, {time.Hour, unreachable, false, 2}}},
+		{"what a person has to fix, at once", []step{{0, expired, true, 1}}},
+		{"failing, and then may pass", []step{{0, expired, true, 1}, {time.Minute, unreachable, true, 2}}},
+		{"propagating, between", []step{{0, unreachable, false, 1}, {time.Hour, OfSync(string(azure.ProblemSecretPropagating)), false, 0},
+			{time.Hour, unreachable, false, 1}}},
+	} {
+		var s State
+		n := int32(0)
+		at := time.Now()
+		for i, st := range tc.steps {
+			at = at.Add(st.after)
+			s, n = NextOfSync(s, n, st.o, saved, at)
+			if (s.FailingSince() != nil) != st.failing || n != st.n {
+				t.Errorf("%s, step %d: failing %t, %d in a row; want %t, %d", tc.what, i, s.FailingSince() != nil, n, st.failing, st.n)
+			}
+		}
+	}
+}
