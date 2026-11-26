@@ -415,3 +415,94 @@ func TestCheckOfAVaultThatIsGone(t *testing.T) {
 		}
 	}
 }
+
+// TestHealthEmailsOfWorkers runs two real River workers against a connection that
+// gets no token, checked before its vaults and after them: whichever worker runs
+// which check, and in whatever order, Organization admins are emailed once, and
+// once more when it works again; and the workers deliver it.
+func TestHealthEmailsOfWorkers(t *testing.T) {
+	t.Parallel()
+	for what, connectionDue := range map[string]bool{"the connection's check is due too": true, "its vaults' ask for it": false} {
+		// One at a time: each has two workers, with pools of their own.
+		t.Run(what, func(t *testing.T) {
+			sc := newVaultsScene(t)
+			for i := range 5 {
+				sc.vault(fmt.Sprintf("vault-%d", i), sc.org, sc.writer)
+			}
+			if !connectionDue {
+				sc.exec(`UPDATE key_vault_connections SET last_checked_at = now()`)
+			}
+			fake, ok := sc.keyVault.KeyVault.(*azure.FakeKeyVault)
+			if !ok {
+				t.Fatal("it isn't the fake")
+			}
+			sc.exec(`UPDATE key_vault_connections SET client_secret_set_at = now() - interval '1 day'`)
+			fake.RejectConnection(sc.client, azure.ProblemAppNotFound)
+			one, oneEvents := sc.worker(prometheus.NewRegistry())
+			two, twoEvents := sc.worker(prometheus.NewRegistry())
+			events := make(chan *river.Event)
+			done := make(chan struct{})
+			t.Cleanup(func() { close(done) })
+			for _, from := range []<-chan *river.Event{oneEvents, twoEvents} {
+				go func() {
+					for ev := range from {
+						select {
+						case events <- ev:
+						case <-done:
+							return
+						}
+					}
+				}()
+			}
+			run(t, one)
+			run(t, two)
+			idle := func(what string) {
+				t.Helper()
+				await(t, events, what, func(*river.Event) bool {
+					var left int
+					if err := sc.pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM river_job WHERE queue = $1 OR kind = 'deliver_notification')
+						- (SELECT count(*) FROM river_job WHERE (queue = $1 OR kind = 'deliver_notification') AND state = 'completed')`, vaulthealth.Queue).Scan(&left); err != nil {
+						t.Fatal(err)
+					}
+					var checked int
+					if err := sc.pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM registered_vaults WHERE last_tested_at IS NOT NULL)
+						+ (SELECT count(*) FROM river_job WHERE kind = 'check_key_vault_connection' AND state = 'completed')`).Scan(&checked); err != nil {
+						t.Fatal(err)
+					}
+					return left == 0 && checked >= 6
+				})
+			}
+			emails := func(what string, want ...string) {
+				t.Helper()
+				rows, err := sc.pool.Query(t.Context(), `SELECT kind || ' ' || (data->>'name') || ', of ' || coalesce(data->>'vaults', '') FROM notification_events ORDER BY created_at`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("%s: %q, want %q", what, got, want)
+				}
+			}
+			idle("the checks")
+			failing := "check_failing Writer, of vault-0, vault-1, vault-2, vault-3, vault-4"
+			emails("failing", failing)
+
+			fake.RejectConnection(sc.client, "")
+			if _, err := one.Insert(t.Context(), vaulthealth.CheckConnectionArgs{ConnectionID: sc.writer}, nil); err != nil {
+				t.Fatal(err)
+			}
+			idle("the checks again")
+			emails("works again", failing, "check_recovered Writer, of ")
+			var lifted int
+			if err := sc.pool.QueryRow(t.Context(), `SELECT count(*) FROM registered_vaults WHERE last_test_problem IS NULL AND failing_since IS NULL`).Scan(&lifted); err != nil {
+				t.Fatal(err)
+			}
+			if lifted != 5 {
+				t.Errorf("%d vaults lifted", lifted)
+			}
+		})
+	}
+}

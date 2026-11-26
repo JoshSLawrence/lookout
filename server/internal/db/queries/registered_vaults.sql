@@ -211,7 +211,7 @@ SELECT organization_id FROM registered_vaults WHERE id = @id;
 -- the one before it.
 SELECT v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
-    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since,
+    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since, v.last_test_no_token, v.failing_own,
     k.last_checked_at AS connection_checked_at,
     coalesce(k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS client_secret_set_at
 FROM registered_vaults v
@@ -230,8 +230,55 @@ SELECT clock_timestamp()::timestamptz AS now;
 -- tested_at (GetClock).
 UPDATE registered_vaults SET
     last_tested_at = @tested_at::timestamptz, last_tested_client_id = @client_id::uuid, last_test_problem = sqlc.narg(problem)::text,
-    first_failure_at = sqlc.narg(first_failure_at)::timestamptz, failing_since = sqlc.narg(failing_since)::timestamptz
+    first_failure_at = sqlc.narg(first_failure_at)::timestamptz, failing_since = sqlc.narg(failing_since)::timestamptz,
+    last_test_no_token = @no_token::boolean, failing_own = @own::boolean
 WHERE organization_id = @organization_id AND id = @id;
+
+-- name: GetRegisteredVaultForEmail :one
+-- What an email about a Registered vault's health says, and what decides
+-- whether one is due: its last test, as it's just been stored, under the
+-- vault's lock, and what Organization admins were last emailed.
+SELECT v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
+    coalesce(k.tenant_id, t.tenant_id)::uuid AS connection_tenant_id,
+    coalesce(k.display_name, t.display_name)::text AS connection_name,
+    coalesce(k.client_id, t.client_id)::uuid AS client_id,
+    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since,
+    -- Set by the test this follows, or one that passed.
+    coalesce(v.last_test_no_token, false)::boolean AS last_test_no_token,
+    v.notified_failing_since, v.recovered_notified_at,
+    o.name AS organization_name, o.slug AS organization_slug
+FROM registered_vaults v
+JOIN organizations o ON o.id = v.organization_id
+LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
+LEFT JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
+WHERE v.organization_id = @organization_id AND v.id = @id;
+
+-- name: SetRegisteredVaultEmailed :exec
+-- Stores what Organization admins were last emailed about the vault's health,
+-- in the transaction that records the email.
+UPDATE registered_vaults SET
+    notified_failing_since = sqlc.narg(notified_failing_since)::timestamptz,
+    recovered_notified_at = sqlc.narg(recovered_notified_at)::timestamptz
+WHERE organization_id = @organization_id AND id = @id;
+
+-- name: CountRotationsReaching :one
+-- The Rotation bindings on a Registered vault, or, for a Key Vault connection,
+-- on the Registered vaults it reaches and on unregistered vaults that record
+-- it, counted, and when the first of them is due to rotate, as
+-- ListDueHeadsUps: none while paused or broken, and the zero time if none is.
+SELECT count(*)::bigint AS bindings,
+    count(*) FILTER (WHERE b.registered_vault_id IS NULL)::bigint AS unregistered,
+    coalesce(min(c.end_at - make_interval(hours => 24 * CASE WHEN d.rotation_threshold_locked THEN d.rotation_threshold_days
+        ELSE coalesce(b.rotation_threshold_days, d.rotation_threshold_days, sqlc.arg(builtin_threshold_days)::integer) END))
+        FILTER (WHERE b.paused_at IS NULL AND b.broken_at IS NULL), '0001-01-01 00:00:00+00')::timestamptz AS next_rotation_at
+FROM rotation_bindings b
+LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
+LEFT JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
+LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
+WHERE b.organization_id = @organization_id
+  AND (b.registered_vault_id = sqlc.narg(registered_vault_id)::uuid
+    OR v.key_vault_connection_id = sqlc.narg(key_vault_connection_id)::uuid
+    OR b.vault_key_vault_connection_id = sqlc.narg(key_vault_connection_id)::uuid);
 
 -- name: ListRegisteredVaultsDueCheck :many
 -- The Registered vaults, of every Organization, that are due a check at now,

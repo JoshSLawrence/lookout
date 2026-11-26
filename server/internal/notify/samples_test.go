@@ -108,6 +108,80 @@ func samples() []sample {
 	alreadyGone := deleted
 	alreadyGone.DisplayName, alreadyGone.Hint, alreadyGone.ExpiresAt, alreadyGone.AlreadyGone = "", "", nil, true
 
+	// As packages keyvaults and kvconn word them (vaulthealth's email.go).
+	checkedVault := CheckData{
+		OrganizationName: "Contoso", Kind: "Registered vault", Label: "Vault", Name: "Payments prod",
+		Object: "the Registered vault Payments prod", Noun: "the vault",
+		VaultURI: sampleVaultURI, Connection: "the Key Vault connection Vault writer",
+		Open: "Open the vault’s page", URL: sampleBaseURL + "/o/contoso/key-vaults/3f2a0000-0000-4000-8000-000000000003",
+	}
+	rotatesNext := time.Date(2026, 11, 17, 2, 0, 0, 0, time.UTC)
+	vaultFailing := CheckFailingData{
+		CheckData: checkedVault, Stops: "Rotations into the vault fail until this is fixed.",
+		Advice:       "Check DNS and private endpoint line-of-sight from Lookout to the vault, and whether the vault still exists: a deleted vault’s name no longer resolves.",
+		FailingSince: time.Date(2026, 11, 16, 8, 40, 0, 0, time.UTC),
+		Bindings:     3, Writes: "3 Rotation bindings write to it.", NextRotationAt: &rotatesNext,
+	}
+	vaultFailing.Summary = "Lookout can’t reach the vault: check DNS and the private endpoint, or the vault was deleted."
+	vaultFailing.Verdict = "Fix it: rotations into it fail"
+	vaultHeldBack := vaultFailing
+	vaultHeldBack.Name, vaultHeldBack.Object = "HR archive", "the Registered vault HR archive"
+	vaultHeldBack.VaultURI = "https://contoso-hr-archive.vault.azure.net/"
+	vaultHeldBack.Summary = "Lookout’s connection lacks permissions on this vault."
+	vaultHeldBack.Advice = "Grant the Key Vault connection Vault writer (client ID 2b9e0000-0000-4000-8000-000000000005) Key Vault Secrets Officer on this vault (scoped to the vault only), " +
+		"or, if the vault uses access policies, an access policy with the Get, List and Set secret permissions."
+	vaultHeldBack.FailingSince = at(0, -3)
+	vaultHeldBack.LastRecoveredAt = new(at(-1, 0))
+	vaultHeldBack.Bindings, vaultHeldBack.Writes = 1, "1 Rotation binding writes to it."
+	vaultHeldBack.NextRotationAt, vaultHeldBack.RotationDue = nil, true
+	vaultUnused := vaultHeldBack
+	vaultUnused.Verdict = "Fix it: rotations into it would fail"
+	vaultUnused.Stops = "No Rotation binding is on the vault now; a rotation into it would fail until this is fixed."
+	vaultUnused.LastRecoveredAt, vaultUnused.Bindings, vaultUnused.Writes, vaultUnused.RotationDue = nil, 0, "", false
+
+	checkedConn := CheckData{
+		OrganizationName: "Contoso", Kind: "Key Vault connection", Label: "Connection", Name: "Vault writer",
+		Object: "the Key Vault connection Vault writer", Noun: "the connection",
+		Open: "Open the connection’s settings", URL: sampleBaseURL + "/o/contoso/key-vaults/connections#7c1d0000-0000-4000-8000-000000000004",
+	}
+	connFailing := CheckFailingData{
+		CheckData: checkedConn, Stops: "The connection’s 3 Registered vaults are out of reach, so rotations into them fail until this is fixed.",
+		Advice: "Check that what was saved is the client secret’s value, not its ID, that it belongs to the connection’s client ID, and that it wasn’t removed in Entra. " +
+			"If it isn’t right, save a new one in the connection’s settings in Lookout.",
+		FailingSince: time.Date(2026, 11, 13, 17, 5, 0, 0, time.UTC),
+		Vaults:       "Payments prod, Payroll, HR archive", Bindings: 7, Writes: "7 Rotation bindings write to its vaults.", NextRotationAt: &rotatesNext,
+	}
+	connFailing.ClientID = "2b9e0000-0000-4000-8000-000000000005"
+	connFailing.Summary = "Entra refuses the connection’s client secret, so Lookout gets no Key Vault token with it."
+	connFailing.Verdict = "Fix it: its 3 vaults are out of reach"
+	connUnused := connFailing
+	connUnused.Verdict, connUnused.Stops = "Fix it before you need it", "Lookout reaches no vault with the connection now, so no rotation fails for this."
+	connUnused.Summary = "The connection’s client secret has expired, so Lookout gets no Key Vault token with it."
+	connUnused.Advice = "Create a new client secret on the connection’s app registration in Entra, and save it in the connection’s settings in Lookout."
+	connUnused.Vaults, connUnused.Bindings, connUnused.Writes, connUnused.NextRotationAt = "", 0, "", nil
+
+	workedAt := time.Date(2026, 11, 16, 9, 40, 0, 0, time.UTC)
+	vaultRecovered := CheckRecoveredData{
+		CheckData: checkedVault, FailingSince: vaultFailing.FailingSince, RecoveredAt: workedAt,
+		Resume: "If a rotation into the vault failed meanwhile, Lookout retries it on its own. " +
+			"That writes a new value, so anything that reads the Key Vault secret only when it starts may need a restart.",
+	}
+	vaultRecovered.Verdict, vaultRecovered.Summary = "Rotations resume", "Lookout couldn’t reach the vault."
+	vaultChanged := vaultRecovered
+	vaultChanged.Connection = sampleEntraConn
+	vaultChanged.Summary = "Lookout’s connection lacked permissions on this vault."
+	vaultChanged.How = "An Organization admin changed the vault’s connection to the Entra connection of Contoso."
+	connRecovered := CheckRecoveredData{
+		CheckData: checkedConn, FailingSince: connFailing.FailingSince, RecoveredAt: workedAt,
+		How: "An Organization admin saved a new client secret.",
+		Resume: "If rotations that use the connection failed meanwhile, Lookout retries them on its own. " +
+			"Each writes a new value, so anything that reads a Key Vault secret only when it starts may need a restart.",
+	}
+	connRecovered.Verdict, connRecovered.Summary = "Rotations resume", "Entra was refusing the connection’s client secret."
+	connRotatedAgain := connRecovered
+	connRotatedAgain.How, connRotatedAgain.Resume = "Lookout rotated the connection’s client secret.", ""
+	connRotatedAgain.Verdict, connRotatedAgain.Summary = "Checks pass again", "The connection’s client secret had expired."
+
 	entraConn := ConnectionData{
 		OrganizationName: "Contoso", Connection: sampleEntraConn,
 		AppRegistrationName: "Lookout (Contoso)", SettingsURL: sampleEntraConnURL,
@@ -281,6 +355,15 @@ func samples() []sample {
 			Reason: "The Entra connection of Contoso is Read-only, so Lookout can't list the Mail connection's client secrets and doesn't know which one it uses. " +
 				"Grant the Entra connection Application.ReadWrite.OwnedBy, or enter the client secret's expiry by hand.",
 		}},
+		{"check_failing_vault", KindCheckFailing, vaultFailing},
+		{"check_failing_vault_held_back", KindCheckFailing, vaultHeldBack},
+		{"check_failing_vault_no_bindings", KindCheckFailing, vaultUnused},
+		{"check_failing_connection", KindCheckFailing, connFailing},
+		{"check_failing_connection_unused", KindCheckFailing, connUnused},
+		{"check_recovered_vault", KindCheckRecovered, vaultRecovered},
+		{"check_recovered_vault_changed", KindCheckRecovered, vaultChanged},
+		{"check_recovered_connection", KindCheckRecovered, connRecovered},
+		{"check_recovered_connection_rotated", KindCheckRecovered, connRotatedAgain},
 		{"claim_request_submitted", KindClaimRequestSubmitted, claimSubmitted},
 		{"claim_request_submitted_long", KindClaimRequestSubmitted, claimSubmittedLong},
 		{"claim_request_approved", KindClaimRequestDecided, claimDecided},
@@ -513,7 +596,7 @@ func sampleReason(s sample) Reason {
 	case KindOrganizationDigest:
 		return Reason{Kind: ReasonOrganizationDigest}
 	case KindClaimRequestSubmitted, KindConnectionRotated, KindConnectionRotationFailed,
-		KindConnectionExpiryWarning, KindConnectionExpiryUnknown:
+		KindConnectionExpiryWarning, KindConnectionExpiryUnknown, KindCheckFailing, KindCheckRecovered:
 		return Reason{Kind: ReasonOrganizationAdmin}
 	case KindClaimRequestDecided, KindMembershipRequestSubmitted:
 		return Reason{Kind: ReasonTeamOwner, TeamName: "Payments"}

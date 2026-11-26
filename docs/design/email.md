@@ -240,6 +240,8 @@ Tone map (the web app's rule: red for < 7 days, destructive and errors; amber fo
 | `connection_rotation_failed` | `Failing · 2 attempts` | danger |
 | `connection_expiry_warning` | `Expires in N days` / `Expired` | warning / danger |
 | `connection_expiry_unknown` | `Expiry unknown` | warning |
+| `check_failing` | `Failing` | danger |
+| `check_recovered` | `Healthy` (the web's health pill) | success |
 | `claim_request_submitted` | `Request pending` | accent |
 | `claim_request_decided` | `Approved` / `Denied` | success / neutral |
 | `membership_request_submitted` | `Request pending` | accent |
@@ -500,6 +502,8 @@ All HTML templates: adopt the layout frame (§3.3), header (§3.4), footer (§3.
 | `connection_rotation_failed` | Subject `Self-rotation failed: <connection>`, so it can't be taken for a binding's `Rotation failed: …`; preheader leads with the verdict ("Fix before 2 Dec 2026, when the connection stops working"; "Fix it; Lookout keeps trying" if the expiry isn't known, "Fix it; Lookout can’t rotate its client secret until you do" if it's stuck too; "Fix now: the connection stopped working on …" once expired), then what happened, without the connection's name; with the time too on the day it expires. Pill `Failing · N attempts` (danger); danger callout; label the URL in text. |
 | `connection_expiry_warning` | Pill `Expires in N days` / `Expired`; warning callout "Why Lookout isn't rotating it". |
 | `connection_expiry_unknown` | Pill `Expiry unknown` (warning); warning callout for `.Reason` with a title ("Why"). |
+| `check_failing` | (#255, after this review.) Pill `Failing` (danger), eyebrow "Registered vault · Payments prod"; the lede says what's wrong, what that stops and that Lookout keeps checking; definition table: Vault or Connection, Vault URI and Connection, or Client ID and Registered vaults, Rotation bindings, Failing since; danger callout "What to do". The preheader is a verdict, the name and what's wrong, joined by " · ". |
+| `check_recovered` | (#255.) Pill `Healthy` (success); a lede with when the check passed, how long it had been failing, what was wrong and how it was fixed if Lookout knows, and one saying that a rotation that's retried writes a new value; definition table: Vault or Connection, Failing from, Working since. |
 | `claim_request_submitted` | Pill `Request pending` (accent); neutral callout "Justification" quoting Sam Rivera; definition rows: Team, App registration, Requested by. Text: add a title line. |
 | `claim_request_decided` | Pill `Approved` (success) / `Denied` (neutral); neutral callout "Reason" when present; text title line. |
 | `membership_request_submitted`, `membership_request_decided` | As the claim-request pair: pill `Request pending` (accent) / `Approved` (success) / `Denied` (neutral); definition rows Team, Requested by; neutral callouts "Message" and "Reason". |

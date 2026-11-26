@@ -507,8 +507,23 @@ before checked within a minute. Checks aren't in the audit log.
 What's failing is on the Overview, for Organization admins, and in the Admin
 version of the Organization digest, until it isn't. One cause is listed once: a
 vault that fails only because its connection gets no token is listed as that
-connection. Lookout sends no other email about it, though a rotation that fails
-for it still does.
+connection.
+
+Organization admins are emailed too, once when a vault or a Key Vault connection
+becomes **Failing** and once when it works again, however long that takes: never
+for one that's only being tried again. The first says what's wrong, which
+rotations it stops and what to do; the second, what to expect of rotations that
+failed meanwhile. A vault that gets no Key Vault token is never emailed about:
+a token is its connection's, so that's reported through its connection. A Key
+Vault connection's email names its vaults; an Entra connection's failing sync,
+and a vault that gets no token, are on the Overview. After an email that
+something works again, the next one that it's failing waits for 24 hours, and
+then for the hourly check, so about 25 at most: one that comes and goes sends a
+pair a day.
+A vault that refuses the token Lookout gets for it is emailed about on its own,
+as is any other problem of a vault's own. These emails go out
+through the Mail connection: if that's down too, **Email › Deliveries** has
+them, with why they weren't sent. A rotation that fails is emailed as ever.
 
 What to do about each is what the vault's page, or the connection's card, says;
 the table [above](#what-each-pre-check-failure-means) has the causes. A vault

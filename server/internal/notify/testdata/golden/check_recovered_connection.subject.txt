@@ -1,0 +1,1 @@
+Working again: the Key Vault connection Vault writer

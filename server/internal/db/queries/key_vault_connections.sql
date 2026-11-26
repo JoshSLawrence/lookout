@@ -162,17 +162,35 @@ UPDATE key_vault_connections SET
     first_failure_at = sqlc.narg(first_failure_at)::timestamptz, failing_since = sqlc.narg(failing_since)::timestamptz
 WHERE organization_id = @organization_id AND id = @id;
 
+-- name: GetKeyVaultConnectionForEmail :one
+-- What an email about a Key Vault connection's health says, and what decides
+-- whether one is due: its last check, as it's just been stored, under the
+-- connection's lock, and what Organization admins were last emailed.
+SELECT k.display_name, k.client_id, k.last_checked_at, k.last_check_problem, k.first_failure_at, k.failing_since,
+    k.notified_failing_since, k.recovered_notified_at,
+    o.name AS organization_name, o.slug AS organization_slug
+FROM key_vault_connections k
+JOIN organizations o ON o.id = k.organization_id
+WHERE k.organization_id = @organization_id AND k.id = @id;
+
+-- name: SetKeyVaultConnectionEmailed :exec
+-- As SetRegisteredVaultEmailed.
+UPDATE key_vault_connections SET
+    notified_failing_since = sqlc.narg(notified_failing_since)::timestamptz,
+    recovered_notified_at = sqlc.narg(recovered_notified_at)::timestamptz
+WHERE organization_id = @organization_id AND id = @id;
+
 -- name: ListKeyVaultConnectionsDueCheck :many
 -- The Key Vault connections, of every Organization, that are due a check at
 -- now, or only the one with this id, as ListRegisteredVaultsDueCheck: saving a
 -- client secret checks it, so it's due again for that only if Entra refused it
--- while it was new. One whose client secret Lookout can't read isn't: there's
--- nothing to check it with.
+-- while it was new. One whose client secret the worker has found it can't read
+-- is due once for that, and then as any that's failing: its check calls nothing.
 SELECT k.id
 FROM key_vault_connections k
 WHERE (sqlc.narg(id)::uuid IS NULL OR k.id = sqlc.narg(id)::uuid)
-  AND k.client_secret_unreadable_at IS NULL
   AND (k.last_checked_at IS NULL
+    OR k.last_checked_at < k.client_secret_unreadable_at
     OR k.last_checked_at <= sqlc.arg(now)::timestamptz - make_interval(secs => CASE
         WHEN k.last_check_problem IS NULL THEN sqlc.arg(check_every_secs)::double precision
         WHEN k.failing_since IS NULL THEN sqlc.arg(retry_secs)::double precision

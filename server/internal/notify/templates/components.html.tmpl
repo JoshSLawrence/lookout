@@ -87,6 +87,9 @@ after layout.html.tmpl and before its own template.
     "3 attempts"; "Mail connection" for "the Mail connection", for an
     eyebrow's context or a table.
 
+  (sentence .Object), (elapsed .FailingSince .RecoveredAt)
+    "The Mail connection", to start a sentence; "about an hour", "3 days".
+
   {{template "callout" (callout "danger" "What went wrong, and what to do" .Error)}}
     A note in a tone's soft fill. The title may be ""; the body keeps its
     line breaks. A neutral callout's body, which quotes a person, is in fg.

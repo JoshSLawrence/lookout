@@ -97,7 +97,7 @@ func (q *Queries) DeleteKeyVaultConnection(ctx context.Context, arg DeleteKeyVau
 }
 
 const getKeyVaultConnection = `-- name: GetKeyVaultConnection :one
-SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, first_failure_at, failing_since FROM key_vault_connections WHERE organization_id = $1 AND id = $2
+SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, first_failure_at, failing_since, notified_failing_since, recovered_notified_at FROM key_vault_connections WHERE organization_id = $1 AND id = $2
 `
 
 type GetKeyVaultConnectionParams struct {
@@ -127,12 +127,62 @@ func (q *Queries) GetKeyVaultConnection(ctx context.Context, arg GetKeyVaultConn
 		&i.LastCheckProblem,
 		&i.FirstFailureAt,
 		&i.FailingSince,
+		&i.NotifiedFailingSince,
+		&i.RecoveredNotifiedAt,
+	)
+	return i, err
+}
+
+const getKeyVaultConnectionForEmail = `-- name: GetKeyVaultConnectionForEmail :one
+SELECT k.display_name, k.client_id, k.last_checked_at, k.last_check_problem, k.first_failure_at, k.failing_since,
+    k.notified_failing_since, k.recovered_notified_at,
+    o.name AS organization_name, o.slug AS organization_slug
+FROM key_vault_connections k
+JOIN organizations o ON o.id = k.organization_id
+WHERE k.organization_id = $1 AND k.id = $2
+`
+
+type GetKeyVaultConnectionForEmailParams struct {
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+}
+
+type GetKeyVaultConnectionForEmailRow struct {
+	DisplayName          string
+	ClientID             uuid.UUID
+	LastCheckedAt        *time.Time
+	LastCheckProblem     *string
+	FirstFailureAt       *time.Time
+	FailingSince         *time.Time
+	NotifiedFailingSince *time.Time
+	RecoveredNotifiedAt  *time.Time
+	OrganizationName     string
+	OrganizationSlug     string
+}
+
+// What an email about a Key Vault connection's health says, and what decides
+// whether one is due: its last check, as it's just been stored, under the
+// connection's lock, and what Organization admins were last emailed.
+func (q *Queries) GetKeyVaultConnectionForEmail(ctx context.Context, arg GetKeyVaultConnectionForEmailParams) (GetKeyVaultConnectionForEmailRow, error) {
+	row := q.db.QueryRow(ctx, getKeyVaultConnectionForEmail, arg.OrganizationID, arg.ID)
+	var i GetKeyVaultConnectionForEmailRow
+	err := row.Scan(
+		&i.DisplayName,
+		&i.ClientID,
+		&i.LastCheckedAt,
+		&i.LastCheckProblem,
+		&i.FirstFailureAt,
+		&i.FailingSince,
+		&i.NotifiedFailingSince,
+		&i.RecoveredNotifiedAt,
+		&i.OrganizationName,
+		&i.OrganizationSlug,
 	)
 	return i, err
 }
 
 const getKeyVaultConnectionForUpdate = `-- name: GetKeyVaultConnectionForUpdate :one
-SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, first_failure_at, failing_since FROM key_vault_connections WHERE organization_id = $1 AND id = $2 FOR NO KEY UPDATE
+SELECT id, organization_id, display_name, tenant_id, client_id, client_secret_ciphertext, client_secret_key_version, client_secret_set_at, client_secret_unreadable_at, client_secret_unreadable_reason, version, created_by, created_at, updated_at, last_checked_at, last_check_problem, first_failure_at, failing_since, notified_failing_since, recovered_notified_at FROM key_vault_connections WHERE organization_id = $1 AND id = $2 FOR NO KEY UPDATE
 `
 
 type GetKeyVaultConnectionForUpdateParams struct {
@@ -164,6 +214,8 @@ func (q *Queries) GetKeyVaultConnectionForUpdate(ctx context.Context, arg GetKey
 		&i.LastCheckProblem,
 		&i.FirstFailureAt,
 		&i.FailingSince,
+		&i.NotifiedFailingSince,
+		&i.RecoveredNotifiedAt,
 	)
 	return i, err
 }
@@ -532,8 +584,8 @@ const listKeyVaultConnectionsDueCheck = `-- name: ListKeyVaultConnectionsDueChec
 SELECT k.id
 FROM key_vault_connections k
 WHERE ($1::uuid IS NULL OR k.id = $1::uuid)
-  AND k.client_secret_unreadable_at IS NULL
   AND (k.last_checked_at IS NULL
+    OR k.last_checked_at < k.client_secret_unreadable_at
     OR k.last_checked_at <= $2::timestamptz - make_interval(secs => CASE
         WHEN k.last_check_problem IS NULL THEN $3::double precision
         WHEN k.failing_since IS NULL THEN $4::double precision
@@ -561,8 +613,8 @@ type ListKeyVaultConnectionsDueCheckParams struct {
 // The Key Vault connections, of every Organization, that are due a check at
 // now, or only the one with this id, as ListRegisteredVaultsDueCheck: saving a
 // client secret checks it, so it's due again for that only if Entra refused it
-// while it was new. One whose client secret Lookout can't read isn't: there's
-// nothing to check it with.
+// while it was new. One whose client secret the worker has found it can't read
+// is due once for that, and then as any that's failing: its check calls nothing.
 func (q *Queries) ListKeyVaultConnectionsDueCheck(ctx context.Context, arg ListKeyVaultConnectionsDueCheckParams) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, listKeyVaultConnectionsDueCheck,
 		arg.ID,
@@ -795,6 +847,31 @@ func (q *Queries) ResealKeyVaultConnectionSecret(ctx context.Context, arg Reseal
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setKeyVaultConnectionEmailed = `-- name: SetKeyVaultConnectionEmailed :exec
+UPDATE key_vault_connections SET
+    notified_failing_since = $1::timestamptz,
+    recovered_notified_at = $2::timestamptz
+WHERE organization_id = $3 AND id = $4
+`
+
+type SetKeyVaultConnectionEmailedParams struct {
+	NotifiedFailingSince *time.Time
+	RecoveredNotifiedAt  *time.Time
+	OrganizationID       uuid.UUID
+	ID                   uuid.UUID
+}
+
+// As SetRegisteredVaultEmailed.
+func (q *Queries) SetKeyVaultConnectionEmailed(ctx context.Context, arg SetKeyVaultConnectionEmailedParams) error {
+	_, err := q.db.Exec(ctx, setKeyVaultConnectionEmailed,
+		arg.NotifiedFailingSince,
+		arg.RecoveredNotifiedAt,
+		arg.OrganizationID,
+		arg.ID,
+	)
+	return err
 }
 
 const updateKeyVaultConnection = `-- name: UpdateKeyVaultConnection :exec

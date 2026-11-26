@@ -40,6 +40,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ratelimit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
@@ -179,6 +180,8 @@ type Service struct {
 	CheckTimeout time.Duration
 	// Metrics, if set, counts the checks it records.
 	Metrics *vaulthealth.Metrics
+	// Email records the emails about connections' health, with jobs.
+	Email Emailer
 	// jobs, if set, asks for checks of the vaults of connections that work
 	// again.
 	jobs *river.Client[pgx.Tx]
@@ -190,12 +193,15 @@ type Service struct {
 	lastChecked map[uuid.UUID]time.Time
 }
 
-// New returns a Service that seals client secrets with keys, and queues checks
-// for the worker with jobs.
+// New returns a Service that seals client secrets with keys, and queues checks,
+// and emails about them, for the worker with jobs.
 func New(pool *pgxpool.Pool, keys *secretbox.Keyring, keyVault azure.KeyVault, jobs *river.Client[pgx.Tx], log *slog.Logger) *Service {
 	s := &Service{
 		pool: pool, q: dbq.New(pool), keys: keys, keyVault: keyVault, jobs: jobs, log: log,
 		Now: time.Now, CheckTimeout: azure.RequestTimeout, lastChecked: map[uuid.UUID]time.Time{},
+	}
+	if jobs != nil {
+		s.Email.Recorder = notify.NewRecorder(jobs)
 	}
 	s.checks = ratelimit.NewKeyed(ratelimit.Limit{Every: CheckInterval, Burst: CheckBurst}, checkKeys, func() time.Time { return s.Now() })
 	return s
@@ -650,6 +656,9 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 				return err
 			}
 			if err := Lift(ctx, s.jobs, tx, q, m.OrgID, id); err != nil {
+				return err
+			}
+			if err := s.Email.Connection(ctx, tx, q, m.OrgID, id, StateOf(before), HowSaved); err != nil {
 				return err
 			}
 		}

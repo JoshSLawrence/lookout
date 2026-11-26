@@ -272,6 +272,7 @@ func newVaultChecks(cfg config.Config, pool *pgxpool.Pool, set providers.Set, jo
 		Connections: kvconn.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, log),
 	}
 	c.Vaults.Metrics, c.Connections.Metrics = metrics, metrics
+	c.Vaults.Email.PublicBaseURL, c.Connections.Email.PublicBaseURL = cfg.PublicBaseURL, cfg.PublicBaseURL
 	return c, nil
 }
 

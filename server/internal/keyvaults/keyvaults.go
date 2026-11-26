@@ -30,6 +30,8 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/kvconn"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaultcreds"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
@@ -143,6 +145,8 @@ type Service struct {
 	CheckTimeout time.Duration
 	// Metrics, if set, counts the checks it records.
 	Metrics *vaulthealth.Metrics
+	// Email records the emails about vaults' health, with jobs.
+	Email kvconn.Emailer
 	// jobs, if set, asks for checks of the connections of vaults that get no
 	// token.
 	jobs *river.Client[pgx.Tx]
@@ -152,13 +156,17 @@ type Service struct {
 }
 
 // New returns a Service. keys opens connections' client secrets; jobs queues
-// checks for the worker; extraSuffixes are the Key Vault DNS suffixes allowed
+// checks, and emails about them, for the worker; extraSuffixes are the Key Vault DNS suffixes allowed
 // besides vault.azure.net.
 func New(pool *pgxpool.Pool, keys *secretbox.Keyring, keyVault azure.KeyVault, jobs *river.Client[pgx.Tx], extraSuffixes []string, log *slog.Logger) *Service {
-	return &Service{
+	s := &Service{
 		pool: pool, q: dbq.New(pool), keys: keys, keyVault: keyVault, jobs: jobs, suffixes: extraSuffixes, log: log,
 		Now: time.Now, CheckTimeout: azure.RequestTimeout, lastTested: map[uuid.UUID]time.Time{},
 	}
+	if jobs != nil {
+		s.Email.Recorder = notify.NewRecorder(jobs)
+	}
+	return s
 }
 
 // Team is a Team a vault is shared with.
@@ -564,7 +572,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 	}
 
 	var out Vault
-	err = s.inTx(ctx, func(q *dbq.Queries) error {
+	err = s.inPgxTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
 		if err := tenancy.LockAsAdmin(ctx, q, m); err != nil {
 			return err
 		}
@@ -631,6 +639,11 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, id uuid.UUID
 					"clientId":       map[string]any{"from": old.Connection.ClientID.String(), "to": checked.ClientID.String()},
 				},
 			}); err != nil {
+				return err
+			}
+			prev := vaulthealth.OfRow(before.LastTestedAt, before.LastTestedClientID, old.Connection.ClientID, before.LastTestProblem, before.FirstFailureAt, before.FailingSince)
+			how := "An Organization admin changed the vault’s connection to " + emailName(*checked) + "."
+			if err := s.email(ctx, tx, q, m.OrgID, id, prev, how); err != nil {
 				return err
 			}
 		}

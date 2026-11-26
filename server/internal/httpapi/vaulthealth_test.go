@@ -226,8 +226,12 @@ func TestVaultHealthTransitions(t *testing.T) {
 	if h.lastAuditID() != audited {
 		t.Error("a check was audited")
 	}
-	if n := h.count(`SELECT count(*) FROM notification_events WHERE organization_id = $1 AND created_at > now() - interval '1 minute' AND kind LIKE '%check%'`, sc.orgID); n != 0 {
-		t.Error("a check notified someone")
+	// However often it flapped: what follows is quiet (vaulthealth_email_test.go).
+	if n := h.count(`SELECT count(*) FROM notification_events WHERE organization_id = $1 AND kind = 'check_failing'`, sc.orgID); n != 1 {
+		t.Errorf("%d emails that it's failing", n)
+	}
+	if n := h.count(`SELECT count(*) FROM notification_events WHERE organization_id = $1 AND kind = 'check_recovered'`, sc.orgID); n != 1 {
+		t.Errorf("%d emails that it works again", n)
 	}
 
 	// What its connection gets no token for, by why.
@@ -373,8 +377,8 @@ func TestConnectionHealth(t *testing.T) {
 	wantStatus(t, sc.patchKeyVaultConnection(id, api.UpdateKeyVaultConnectionRequest{Version: c.Version, ClientSecret: new("renewed")}), http.StatusOK)
 	sc.wantWriter("renewed", healthy)
 
-	// A client secret that doesn't open fails at once, and while the worker has
-	// marked it, there's nothing to check.
+	// A client secret that doesn't open fails at once, and is due again as any that's
+	// failing, whether or not the worker has marked it, which calls nothing.
 	var sealed []byte
 	if err := h.pool.QueryRow(t.Context(), `SELECT client_secret_ciphertext FROM key_vault_connections WHERE id = $1`, id).Scan(&sealed); err != nil {
 		t.Fatal(err)
@@ -386,9 +390,22 @@ func TestConnectionHealth(t *testing.T) {
 	}
 	sc.age(id, 100*time.Hour)
 	h.exec(`UPDATE key_vault_connections SET client_secret_unreadable_at = now(), client_secret_unreadable_reason = 'x' WHERE id = $1`, id)
-	if due, err := h.keyVaultConnections.Due(t.Context()); err != nil || len(due) != 0 {
-		t.Errorf("unreadable, it's due: %v, %v", due, err)
+	if due, err := h.keyVaultConnections.Due(t.Context()); err != nil || !slices.Contains(due, id) {
+		t.Errorf("unreadable, it isn't due: %v, %v", due, err)
 	}
+	tokens = len(h.keyVault.TokenChecks())
+	for range 2 {
+		if err := h.keyVaultConnections.Check(t.Context(), id, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sc.wantWriter("marked unreadable", failing)
+	h.keyVaultConnections.Now = time.Now
+	if due, err := h.keyVaultConnections.Due(t.Context()); err != nil || len(due) != 0 || len(h.keyVault.TokenChecks()) != tokens {
+		t.Errorf("unreadable, and just checked, it's due: %v, %v", due, err)
+	}
+	h.keyVaultConnections.Now = h.keyVaults.Now
+	sc.age(id, 100*time.Hour)
 	h.exec(`UPDATE key_vault_connections SET client_secret_ciphertext = $2, client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL WHERE id = $1`, id, sealed)
 	if due, err := h.keyVaultConnections.Due(t.Context()); err != nil || !slices.Contains(due, id) {
 		t.Errorf("readable again, it isn't due: %v, %v", due, err)

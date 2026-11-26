@@ -1,10 +1,12 @@
 // Package vaulthealth is how Lookout tells whether a Registered vault or a Key
 // Vault connection works (GLOSSARY.md, Health check): the rules that tests by
-// Organization admins and the worker's scheduled checks share, and the jobs
-// that ask for a check.
+// Organization admins and the worker's scheduled checks share, the jobs that
+// ask for a check, and when Organization admins are emailed about one, and in
+// what words (email.go).
 //
 // Packages keyvaults and kvconn make the checks, of vaults and of connections,
-// and record them by these rules. Nothing here calls Azure or the database.
+// and record them, and the emails, by these rules. Nothing here calls Azure or
+// the database.
 //
 // A problem that a person has to fix makes what was checked failing at once. One
 // that may pass, such as a lost answer, makes it failing only once it's found
@@ -144,6 +146,9 @@ type Outcome struct {
 	// Problem is "" if it passed.
 	Problem string
 	Class   Class
+	// NoToken means, of a vault, that Entra gave its connection no token, so it
+	// says nothing of the vault, rather than that the vault refused one.
+	NoToken bool
 }
 
 // Passed is the outcome of a check that found nothing wrong.
@@ -183,6 +188,61 @@ func Next(prev State, o Outcome, saved, at time.Time) State {
 	return next
 }
 
+// Vault is what the last check of a Registered vault found.
+type Vault struct {
+	State
+	// NoToken is that check's Outcome.NoToken.
+	NoToken bool
+	// Own means that since when it's failing, or its first failure if it isn't, is
+	// the vault's own, though its last check may have got no token to look with.
+	Own bool
+}
+
+// NextOfVault is Next, for a Registered vault.
+//
+// That Entra gave the vault's connection no token says nothing of the vault, so a
+// check that gets one finds all that's known: a problem that may pass is a first
+// failure, and one that a person has to fix is failing since now, unless the vault
+// was failing, or had first failed, on its own before it got none: that goes on,
+// as #252 has it. Getting none again changes nothing: the vault is failing since
+// it was, as it hasn't been reached since.
+func NextOfVault(prev Vault, o Outcome, saved, at time.Time) Vault {
+	was := prev.State
+	gotNone := was.Problem != nil && NoToken(*was.Problem) && prev.NoToken
+	if gotNone && o.Problem != "" && !o.NoToken && !prev.Own {
+		was.FirstFailure, was.Since = nil, nil
+	}
+	next := Vault{State: Next(was, o, saved, at), NoToken: o.NoToken}
+	began, begins := was.Since, next.Since
+	if next.Since == nil {
+		began, begins = was.FirstFailure, next.FirstFailure
+	}
+	next.Own = begins != nil && !o.NoToken
+	if was.Problem != nil && begins != nil && began != nil && begins.Equal(*began) {
+		next.Own = prev.Own
+	}
+	// A check that got no token, which may pass, goes on from the vault's own first
+	// failure, so what's failing since then is the vault's, as Next counts two
+	// failures 10 minutes apart that may pass: failing since that first failure,
+	// the earliest that Lookout knows it didn't work, as the check that made it so
+	// says nothing of the vault. One that a person has to fix, such as an expired
+	// client secret, is the connection's.
+	if o.NoToken && o.Class == MayPass && was.Problem != nil && was.FirstFailure != nil {
+		next.Own = prev.Own
+		if prev.Own && was.Since == nil && next.Since != nil {
+			next.Since = was.FirstFailure
+		}
+	}
+	return next
+}
+
+// Emails reports whether a vault's state can send the email that it's failing:
+// not while Entra gives its connection no token, which is the connection's
+// problem, and its email's.
+func (v Vault) Emails() bool {
+	return v.Problem == nil || !NoToken(*v.Problem) || !v.NoToken
+}
+
 // vaultProblems is every problem a check of a vault can find but
 // azure.KeyVaultConnection, which is as its connection's.
 var vaultProblems = map[azure.KeyVaultProblem]Class{
@@ -219,6 +279,7 @@ var connectionProblems = map[azure.ConnectionProblem]Class{
 // token that the vault didn't accept.
 func OfVault(p azure.KeyVaultProblem, connection azure.ConnectionProblem) Outcome {
 	o := Outcome{Problem: string(p), Class: MayPass}
+	o.NoToken = p == ProblemClientSecretUnreadable || (p == azure.KeyVaultConnection && connection != "")
 	if c, ok := vaultProblems[p]; ok {
 		o.Class = c
 	} else if p == azure.KeyVaultConnection {

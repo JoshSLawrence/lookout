@@ -139,6 +139,11 @@ func (s *Service) checkAndRecord(ctx context.Context, id uuid.UUID, read dbq.Get
 		return outcome, err
 	}
 	return outcome, s.inPgxTx(ctx, func(tx pgx.Tx, q *dbq.Queries) error {
+		// Before the vault's, as an Organization admin's Test takes them:
+		// recording an email locks the Organization too.
+		if err := q.LockOrganizationForKeyShare(ctx, read.OrganizationID); err != nil {
+			return fmt.Errorf("lock the Organization: %w", err)
+		}
 		_, err := s.record(ctx, tx, q, id, read, conn, outcome, true)
 		return err
 	})
@@ -205,6 +210,8 @@ func outcomeOf(err error) (o vaulthealth.Outcome, advice string, ok bool) {
 // connection is listed once, and not as each of its vaults. Only when it has
 // just: a connection that passes has its failing vaults checked again (package
 // kvconn), and one whose vaults refuse its token must not go round and round.
+//
+// The email that the vault's health is due, if any, is recorded with it.
 func (s *Service) record(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid.UUID, read dbq.GetRegisteredVaultHealthRow,
 	conn vaultcreds.Connection, o vaulthealth.Outcome, scheduled bool,
 ) (time.Time, error) {
@@ -231,11 +238,21 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid
 	if err != nil {
 		return time.Time{}, fmt.Errorf("read the clock: %w", err)
 	}
-	prev := vaulthealth.OfRow(cur.LastTestedAt, cur.LastTestedClientID, cur.ClientID, cur.LastTestProblem, cur.FirstFailureAt, cur.FailingSince)
-	next := vaulthealth.Next(prev, o, cur.ClientSecretSetAt, at)
+	prev := vaulthealth.Vault{State: vaulthealth.OfRow(cur.LastTestedAt, cur.LastTestedClientID, cur.ClientID, cur.LastTestProblem, cur.FirstFailureAt, cur.FailingSince)}
+	noToken := prev.Problem != nil && vaulthealth.NoToken(*prev.Problem)
+	// One stored by a Lookout from before these were, if it got no token, is taken
+	// to say nothing of the vault.
+	prev.NoToken, prev.Own = noToken, !noToken
+	if cur.LastTestNoToken != nil {
+		prev.NoToken = *cur.LastTestNoToken
+	}
+	if cur.FailingOwn != nil {
+		prev.Own = *cur.FailingOwn
+	}
+	next := vaulthealth.NextOfVault(prev, o, cur.ClientSecretSetAt, at)
 	if err := q.RecordRegisteredVaultTest(ctx, dbq.RecordRegisteredVaultTestParams{
-		OrganizationID: cur.OrganizationID, ID: id, ClientID: conn.ClientID, TestedAt: at,
-		Problem: next.Problem, FirstFailureAt: next.FirstFailure, FailingSince: next.Since,
+		OrganizationID: cur.OrganizationID, ID: id, ClientID: conn.ClientID, TestedAt: at, Problem: next.Problem,
+		FirstFailureAt: next.FirstFailure, FailingSince: next.Since, NoToken: next.NoToken, Own: next.Own,
 	}); err != nil {
 		return time.Time{}, fmt.Errorf("store the test: %w", err)
 	}
@@ -246,7 +263,7 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid
 			return time.Time{}, err
 		}
 	}
-	return at, nil
+	return at, s.email(ctx, tx, q, cur.OrganizationID, id, prev.State, "")
 }
 
 func sameTime(a, b *time.Time) bool {

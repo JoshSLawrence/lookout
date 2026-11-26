@@ -280,6 +280,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	bindingsSvc := bindings.New(pool, keys, vault, jobs, nil, log)
 	keyVaults := keyvaults.New(pool, keys, vault, jobs, []string{sovereignSuffix}, log)
 	keyVaultConnections := kvconn.New(pool, keys, vault, jobs, log)
+	keyVaults.Email.PublicBaseURL, keyVaultConnections.Email.PublicBaseURL = base, base
 	digestSettings := digest.New(pool, recorder, base, log)
 	extraAddresses := extraaddress.New(pool, recorder)
 	if opts.auditExports == nil {

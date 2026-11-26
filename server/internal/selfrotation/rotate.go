@@ -29,6 +29,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
 )
 
 // Timing. Failures follow the same rules as Rotation bindings'.
@@ -1301,6 +1302,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease
 		// it, then the self-rotation's. Its client secret, as it is now, is
 		// about to be the previous one.
 		var replaced sealedSecret
+		var health vaulthealth.State
 		switch t.connection {
 		case ConnectionEntra:
 			e, err := q.LockEntraConnection(ctx, t.tenantID)
@@ -1322,7 +1324,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease
 			if err != nil {
 				return errors.Join(errChanged, err)
 			}
-			replaced = sealedSecret{k.ClientSecretKeyVersion, k.ClientSecretCiphertext}
+			replaced, health = sealedSecret{k.ClientSecretKeyVersion, k.ClientSecretCiphertext}, kvconn.StateOf(k)
 		}
 		locked, err := q.LockSelfRotation(ctx, dbq.LockSelfRotationParams{ID: t.row.ID, LeaseSecs: int32(LeaseTimeout / time.Second)})
 		if err != nil {
@@ -1370,6 +1372,10 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease
 		if t.connection == ConnectionKeyVault {
 			// It's got a token, as a check of it that passes has.
 			if err := kvconn.Lift(ctx, r.jobs, tx, q, t.row.OrganizationID, *t.row.KeyVaultConnectionID); err != nil {
+				return err
+			}
+			emailer := kvconn.Emailer{Recorder: r.recorder, PublicBaseURL: r.baseURL}
+			if err := emailer.Connection(ctx, tx, q, t.row.OrganizationID, *t.row.KeyVaultConnectionID, health, kvconn.HowRotated); err != nil {
 				return err
 			}
 		}

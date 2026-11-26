@@ -98,6 +98,13 @@ const (
 	// the connection's app registration's client secrets is the stored
 	// one, so when it expires. It goes to every Organization admin.
 	KindConnectionExpiryUnknown Kind = "connection_expiry_unknown"
+	// KindCheckFailing is Lookout's health checks of a Registered vault or a
+	// Key Vault connection failing (package vaulthealth). It goes to every
+	// Organization admin, once for as long as it fails.
+	KindCheckFailing Kind = "check_failing"
+	// KindCheckRecovered is one that KindCheckFailing was about working again.
+	// It goes to every Organization admin.
+	KindCheckRecovered Kind = "check_recovered"
 	// KindDeleted is a superseded client secret being deleted from Entra
 	// by cleanup, on schedule or forced. It goes to the owning Team's
 	// members and the binding's extra recipients.

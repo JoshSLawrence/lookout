@@ -203,6 +203,90 @@ type ConnectionExpiryUnknownData struct {
 	Reason string `json:"reason"`
 }
 
+// CheckData names the vault or connection that an email about its health checks
+// is about, and says what was found, in words that whoever records the event
+// chooses for its kind of thing (package vaulthealth), from what the check's
+// problem is: never from what an endpoint answered.
+type CheckData struct {
+	OrganizationName string `json:"organizationName"`
+	// Kind is what it is, such as "Registered vault" or "Key Vault
+	// connection", and Label what its row in the email is called: "Vault" or
+	// "Connection".
+	Kind  string `json:"kind"`
+	Label string `json:"label"`
+	// Name is its name, and Object how the email names it, such as "the
+	// Registered vault Payments prod".
+	Name   string `json:"name"`
+	Object string `json:"object"`
+	// Noun is it in a sentence that follows, such as "the vault".
+	Noun string `json:"noun"`
+	// VaultURI is a vault's, and Connection what reaches it, such as "the Key
+	// Vault connection Vault writer"; ClientID is a connection's.
+	VaultURI   string `json:"vaultUri,omitempty"`
+	Connection string `json:"connection,omitempty"`
+	ClientID   string `json:"clientId,omitempty"`
+	// Summary is what's wrong, or was, in a sentence. It may be empty once it's
+	// over.
+	Summary string `json:"summary,omitempty"`
+	// Verdict is the first words of the preview.
+	Verdict string `json:"verdict"`
+	// URL is the page of it, which the button, labelled Open, opens.
+	Open string `json:"open"`
+	URL  string `json:"url,omitempty"`
+}
+
+// CheckFailingData is what the email about a vault or connection whose health
+// checks are failing says.
+type CheckFailingData struct {
+	CheckData
+	// Stops is what that stops, and Advice what to do about it.
+	Stops  string `json:"stops"`
+	Advice string `json:"advice"`
+	// FailingSince is since when.
+	FailingSince time.Time `json:"failingSince"`
+	// LastRecoveredAt is when Lookout last reported it working again, if the
+	// email was held back for that.
+	LastRecoveredAt *time.Time `json:"lastRecoveredAt,omitempty"`
+	// Vaults are the names of the Registered vaults a connection reaches, the
+	// first few.
+	Vaults string `json:"vaults,omitempty"`
+	// Bindings counts the Rotation bindings that write there, Writes says so in
+	// a sentence, if there are any, and NextRotationAt is when the first of them
+	// is due to rotate, if one is, or RotationDue that it's due now.
+	Bindings       int        `json:"bindings,omitempty"`
+	Writes         string     `json:"writes,omitempty"`
+	NextRotationAt *time.Time `json:"nextRotationAt,omitempty"`
+	RotationDue    bool       `json:"rotationDue,omitempty"`
+}
+
+// RotationBindings is Bindings, as the email says them: "3 · next rotation due
+// 17 Nov 2026, 02:00 UTC".
+func (d CheckFailingData) RotationBindings() string {
+	switch n := fmt.Sprintf("%d", d.Bindings); {
+	case d.Bindings == 0:
+		return ""
+	case d.RotationDue:
+		return n + " · a rotation is due now"
+	case d.NextRotationAt != nil:
+		return n + " · next rotation due " + formatDate(*d.NextRotationAt)
+	default:
+		return n
+	}
+}
+
+// CheckRecoveredData is what the email about a vault or connection that works
+// again says.
+type CheckRecoveredData struct {
+	CheckData
+	FailingSince time.Time `json:"failingSince"`
+	RecoveredAt  time.Time `json:"recoveredAt"`
+	// How is what made it work, in a sentence, if Lookout knows.
+	How string `json:"how,omitempty"`
+	// Resume is what happens to rotations that failed meanwhile, if any could
+	// have.
+	Resume string `json:"resume,omitempty"`
+}
+
 // DeletedData is what the email about a superseded client secret deleted
 // from Entra says. It names the client secret by display name, key ID and
 // hint; its value never reaches an event.
@@ -575,6 +659,8 @@ var kinds = map[Kind]kind{
 	}),
 	KindConnectionExpiryWarning: parse("connection_expiry_warning", func() any { return &ConnectionExpiryWarningData{} }),
 	KindConnectionExpiryUnknown: parse("connection_expiry_unknown", func() any { return &ConnectionExpiryUnknownData{} }),
+	KindCheckFailing:            parse("check_failing", func() any { return &CheckFailingData{} }),
+	KindCheckRecovered:          parse("check_recovered", func() any { return &CheckRecoveredData{} }),
 	KindDeleted:                 parse("deleted", func() any { return &DeletedData{} }),
 	KindBrokenBinding:           parse("broken_binding", func() any { return &BrokenBindingData{} }),
 	KindDeletedInEntra:          parse("deleted_in_entra", func() any { return &DeletedInEntraData{} }),

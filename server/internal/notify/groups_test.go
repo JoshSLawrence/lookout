@@ -42,6 +42,8 @@ var notTeamEmail = map[notify.Kind]string{
 	notify.KindConnectionRotationFailed:   "goes to Organization admins",
 	notify.KindConnectionExpiryWarning:    "goes to Organization admins",
 	notify.KindConnectionExpiryUnknown:    "goes to Organization admins",
+	notify.KindCheckFailing:               "goes to Organization admins",
+	notify.KindCheckRecovered:             "goes to Organization admins",
 	notify.KindOrganizationDigest:         "each member opts in to their own",
 	notify.KindOrphanDeleted:              "emails no one: it's for digests only",
 	notify.KindExtraAddressAdded:          "goes once to the extra address just added, to say so",

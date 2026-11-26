@@ -103,6 +103,51 @@ func (q *Queries) CountRegisteredVaultBindingsByTeam(ctx context.Context, arg Co
 	return items, nil
 }
 
+const countRotationsReaching = `-- name: CountRotationsReaching :one
+SELECT count(*)::bigint AS bindings,
+    count(*) FILTER (WHERE b.registered_vault_id IS NULL)::bigint AS unregistered,
+    coalesce(min(c.end_at - make_interval(hours => 24 * CASE WHEN d.rotation_threshold_locked THEN d.rotation_threshold_days
+        ELSE coalesce(b.rotation_threshold_days, d.rotation_threshold_days, $1::integer) END))
+        FILTER (WHERE b.paused_at IS NULL AND b.broken_at IS NULL), '0001-01-01 00:00:00+00')::timestamptz AS next_rotation_at
+FROM rotation_bindings b
+LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
+LEFT JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
+LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
+WHERE b.organization_id = $2
+  AND (b.registered_vault_id = $3::uuid
+    OR v.key_vault_connection_id = $4::uuid
+    OR b.vault_key_vault_connection_id = $4::uuid)
+`
+
+type CountRotationsReachingParams struct {
+	BuiltinThresholdDays int32
+	OrganizationID       uuid.UUID
+	RegisteredVaultID    *uuid.UUID
+	KeyVaultConnectionID *uuid.UUID
+}
+
+type CountRotationsReachingRow struct {
+	Bindings       int64
+	Unregistered   int64
+	NextRotationAt time.Time
+}
+
+// The Rotation bindings on a Registered vault, or, for a Key Vault connection,
+// on the Registered vaults it reaches and on unregistered vaults that record
+// it, counted, and when the first of them is due to rotate, as
+// ListDueHeadsUps: none while paused or broken, and the zero time if none is.
+func (q *Queries) CountRotationsReaching(ctx context.Context, arg CountRotationsReachingParams) (CountRotationsReachingRow, error) {
+	row := q.db.QueryRow(ctx, countRotationsReaching,
+		arg.BuiltinThresholdDays,
+		arg.OrganizationID,
+		arg.RegisteredVaultID,
+		arg.KeyVaultConnectionID,
+	)
+	var i CountRotationsReachingRow
+	err := row.Scan(&i.Bindings, &i.Unregistered, &i.NextRotationAt)
+	return i, err
+}
+
 const countUnregisteredBindings = `-- name: CountUnregisteredBindings :one
 SELECT count(*)::bigint FROM rotation_bindings WHERE organization_id = $1 AND registered_vault_id IS NULL
 `
@@ -184,7 +229,7 @@ func (q *Queries) GetKeyVaultSettings(ctx context.Context, organizationID uuid.U
 }
 
 const getRegisteredVault = `-- name: GetRegisteredVault :one
-SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem, key_vault_connection_id, first_failure_at, failing_since FROM registered_vaults WHERE organization_id = $1 AND id = $2
+SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem, key_vault_connection_id, first_failure_at, failing_since, notified_failing_since, recovered_notified_at, last_test_no_token, failing_own FROM registered_vaults WHERE organization_id = $1 AND id = $2
 `
 
 type GetRegisteredVaultParams struct {
@@ -213,6 +258,10 @@ func (q *Queries) GetRegisteredVault(ctx context.Context, arg GetRegisteredVault
 		&i.KeyVaultConnectionID,
 		&i.FirstFailureAt,
 		&i.FailingSince,
+		&i.NotifiedFailingSince,
+		&i.RecoveredNotifiedAt,
+		&i.LastTestNoToken,
+		&i.FailingOwn,
 	)
 	return i, err
 }
@@ -271,8 +320,78 @@ func (q *Queries) GetRegisteredVaultConnection(ctx context.Context, arg GetRegis
 	return i, err
 }
 
+const getRegisteredVaultForEmail = `-- name: GetRegisteredVaultForEmail :one
+SELECT v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
+    coalesce(k.tenant_id, t.tenant_id)::uuid AS connection_tenant_id,
+    coalesce(k.display_name, t.display_name)::text AS connection_name,
+    coalesce(k.client_id, t.client_id)::uuid AS client_id,
+    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since,
+    -- Set by the test this follows, or one that passed.
+    coalesce(v.last_test_no_token, false)::boolean AS last_test_no_token,
+    v.notified_failing_since, v.recovered_notified_at,
+    o.name AS organization_name, o.slug AS organization_slug
+FROM registered_vaults v
+JOIN organizations o ON o.id = v.organization_id
+LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
+LEFT JOIN entra_tenants t ON t.tenant_id = v.entra_tenant_id AND t.organization_id = v.organization_id
+WHERE v.organization_id = $1 AND v.id = $2
+`
+
+type GetRegisteredVaultForEmailParams struct {
+	OrganizationID uuid.UUID
+	ID             uuid.UUID
+}
+
+type GetRegisteredVaultForEmailRow struct {
+	Name                 string
+	VaultUri             string
+	EntraTenantID        *uuid.UUID
+	KeyVaultConnectionID *uuid.UUID
+	ConnectionTenantID   uuid.UUID
+	ConnectionName       string
+	ClientID             uuid.UUID
+	LastTestedAt         *time.Time
+	LastTestedClientID   *uuid.UUID
+	LastTestProblem      *string
+	FirstFailureAt       *time.Time
+	FailingSince         *time.Time
+	LastTestNoToken      bool
+	NotifiedFailingSince *time.Time
+	RecoveredNotifiedAt  *time.Time
+	OrganizationName     string
+	OrganizationSlug     string
+}
+
+// What an email about a Registered vault's health says, and what decides
+// whether one is due: its last test, as it's just been stored, under the
+// vault's lock, and what Organization admins were last emailed.
+func (q *Queries) GetRegisteredVaultForEmail(ctx context.Context, arg GetRegisteredVaultForEmailParams) (GetRegisteredVaultForEmailRow, error) {
+	row := q.db.QueryRow(ctx, getRegisteredVaultForEmail, arg.OrganizationID, arg.ID)
+	var i GetRegisteredVaultForEmailRow
+	err := row.Scan(
+		&i.Name,
+		&i.VaultUri,
+		&i.EntraTenantID,
+		&i.KeyVaultConnectionID,
+		&i.ConnectionTenantID,
+		&i.ConnectionName,
+		&i.ClientID,
+		&i.LastTestedAt,
+		&i.LastTestedClientID,
+		&i.LastTestProblem,
+		&i.FirstFailureAt,
+		&i.FailingSince,
+		&i.LastTestNoToken,
+		&i.NotifiedFailingSince,
+		&i.RecoveredNotifiedAt,
+		&i.OrganizationName,
+		&i.OrganizationSlug,
+	)
+	return i, err
+}
+
 const getRegisteredVaultForUpdate = `-- name: GetRegisteredVaultForUpdate :one
-SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem, key_vault_connection_id, first_failure_at, failing_since FROM registered_vaults WHERE organization_id = $1 AND id = $2 FOR UPDATE
+SELECT id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem, key_vault_connection_id, first_failure_at, failing_since, notified_failing_since, recovered_notified_at, last_test_no_token, failing_own FROM registered_vaults WHERE organization_id = $1 AND id = $2 FOR UPDATE
 `
 
 type GetRegisteredVaultForUpdateParams struct {
@@ -301,6 +420,10 @@ func (q *Queries) GetRegisteredVaultForUpdate(ctx context.Context, arg GetRegist
 		&i.KeyVaultConnectionID,
 		&i.FirstFailureAt,
 		&i.FailingSince,
+		&i.NotifiedFailingSince,
+		&i.RecoveredNotifiedAt,
+		&i.LastTestNoToken,
+		&i.FailingOwn,
 	)
 	return i, err
 }
@@ -367,7 +490,7 @@ func (q *Queries) GetRegisteredVaultHealth(ctx context.Context, arg GetRegistere
 const getRegisteredVaultHealthForUpdate = `-- name: GetRegisteredVaultHealthForUpdate :one
 SELECT v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
-    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since,
+    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since, v.last_test_no_token, v.failing_own,
     k.last_checked_at AS connection_checked_at,
     coalesce(k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS client_secret_set_at
 FROM registered_vaults v
@@ -394,6 +517,8 @@ type GetRegisteredVaultHealthForUpdateRow struct {
 	LastTestProblem      *string
 	FirstFailureAt       *time.Time
 	FailingSince         *time.Time
+	LastTestNoToken      *bool
+	FailingOwn           *bool
 	ConnectionCheckedAt  *time.Time
 	ClientSecretSetAt    time.Time
 }
@@ -415,6 +540,8 @@ func (q *Queries) GetRegisteredVaultHealthForUpdate(ctx context.Context, arg Get
 		&i.LastTestProblem,
 		&i.FirstFailureAt,
 		&i.FailingSince,
+		&i.LastTestNoToken,
+		&i.FailingOwn,
 		&i.ConnectionCheckedAt,
 		&i.ClientSecretSetAt,
 	)
@@ -485,7 +612,7 @@ INSERT INTO registered_vaults (
     $1, $2, $3, $4::uuid, $5::uuid,
     $6, $7, clock_timestamp(), $8::uuid
 )
-RETURNING id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem, key_vault_connection_id, first_failure_at, failing_since
+RETURNING id, organization_id, name, vault_uri, entra_tenant_id, shared_with_all_teams, created_by, created_at, updated_at, version, connection_changed_at, last_tested_at, last_tested_client_id, last_test_problem, key_vault_connection_id, first_failure_at, failing_since, notified_failing_since, recovered_notified_at, last_test_no_token, failing_own
 `
 
 type InsertRegisteredVaultParams struct {
@@ -531,6 +658,10 @@ func (q *Queries) InsertRegisteredVault(ctx context.Context, arg InsertRegistere
 		&i.KeyVaultConnectionID,
 		&i.FirstFailureAt,
 		&i.FailingSince,
+		&i.NotifiedFailingSince,
+		&i.RecoveredNotifiedAt,
+		&i.LastTestNoToken,
+		&i.FailingOwn,
 	)
 	return i, err
 }
@@ -693,7 +824,7 @@ func (q *Queries) ListRegisteredVaultTeams(ctx context.Context, arg ListRegister
 }
 
 const listRegisteredVaults = `-- name: ListRegisteredVaults :many
-SELECT v.id, v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.shared_with_all_teams, v.created_by, v.created_at, v.updated_at, v.version, v.connection_changed_at, v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.key_vault_connection_id, v.first_failure_at, v.failing_since, coalesce(k.display_name, t.display_name)::text AS connection_name,
+SELECT v.id, v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.shared_with_all_teams, v.created_by, v.created_at, v.updated_at, v.version, v.connection_changed_at, v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.key_vault_connection_id, v.first_failure_at, v.failing_since, v.notified_failing_since, v.recovered_notified_at, v.last_test_no_token, v.failing_own, coalesce(k.display_name, t.display_name)::text AS connection_name,
     coalesce(k.tenant_id, t.tenant_id)::uuid AS connection_tenant_id, coalesce(k.client_id, t.client_id)::uuid AS client_id,
     n.bindings, n.failing, n.unregistered, w.last_written_at
 FROM registered_vaults v
@@ -766,6 +897,10 @@ func (q *Queries) ListRegisteredVaults(ctx context.Context, arg ListRegisteredVa
 			&i.RegisteredVault.KeyVaultConnectionID,
 			&i.RegisteredVault.FirstFailureAt,
 			&i.RegisteredVault.FailingSince,
+			&i.RegisteredVault.NotifiedFailingSince,
+			&i.RegisteredVault.RecoveredNotifiedAt,
+			&i.RegisteredVault.LastTestNoToken,
+			&i.RegisteredVault.FailingOwn,
 			&i.ConnectionName,
 			&i.ConnectionTenantID,
 			&i.ClientID,
@@ -1211,8 +1346,9 @@ func (q *Queries) ListVaultsForTeam(ctx context.Context, arg ListVaultsForTeamPa
 const recordRegisteredVaultTest = `-- name: RecordRegisteredVaultTest :exec
 UPDATE registered_vaults SET
     last_tested_at = $1::timestamptz, last_tested_client_id = $2::uuid, last_test_problem = $3::text,
-    first_failure_at = $4::timestamptz, failing_since = $5::timestamptz
-WHERE organization_id = $6 AND id = $7
+    first_failure_at = $4::timestamptz, failing_since = $5::timestamptz,
+    last_test_no_token = $6::boolean, failing_own = $7::boolean
+WHERE organization_id = $8 AND id = $9
 `
 
 type RecordRegisteredVaultTestParams struct {
@@ -1221,6 +1357,8 @@ type RecordRegisteredVaultTestParams struct {
 	Problem        *string
 	FirstFailureAt *time.Time
 	FailingSince   *time.Time
+	NoToken        bool
+	Own            bool
 	OrganizationID uuid.UUID
 	ID             uuid.UUID
 }
@@ -1235,6 +1373,8 @@ func (q *Queries) RecordRegisteredVaultTest(ctx context.Context, arg RecordRegis
 		arg.Problem,
 		arg.FirstFailureAt,
 		arg.FailingSince,
+		arg.NoToken,
+		arg.Own,
 		arg.OrganizationID,
 		arg.ID,
 	)
@@ -1289,6 +1429,32 @@ func (q *Queries) SetKeyVaultSettings(ctx context.Context, arg SetKeyVaultSettin
 		arg.UnregisteredVaultEntraTenantID,
 		arg.UnregisteredVaultKeyVaultConnectionID,
 		arg.OrganizationID,
+	)
+	return err
+}
+
+const setRegisteredVaultEmailed = `-- name: SetRegisteredVaultEmailed :exec
+UPDATE registered_vaults SET
+    notified_failing_since = $1::timestamptz,
+    recovered_notified_at = $2::timestamptz
+WHERE organization_id = $3 AND id = $4
+`
+
+type SetRegisteredVaultEmailedParams struct {
+	NotifiedFailingSince *time.Time
+	RecoveredNotifiedAt  *time.Time
+	OrganizationID       uuid.UUID
+	ID                   uuid.UUID
+}
+
+// Stores what Organization admins were last emailed about the vault's health,
+// in the transaction that records the email.
+func (q *Queries) SetRegisteredVaultEmailed(ctx context.Context, arg SetRegisteredVaultEmailedParams) error {
+	_, err := q.db.Exec(ctx, setRegisteredVaultEmailed,
+		arg.NotifiedFailingSince,
+		arg.RecoveredNotifiedAt,
+		arg.OrganizationID,
+		arg.ID,
 	)
 	return err
 }

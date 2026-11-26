@@ -516,9 +516,12 @@ func TestKeyVaultConnectionTest(t *testing.T) {
 	test := func() api.KeyVaultConnectionTest {
 		t.Helper()
 		now = now.Add(kvconn.TestInterval)
-		// Whatever it finds, it stores that, and nothing else.
+		// Whatever it finds, it stores that, and what it emails Organization
+		// admins of it, and nothing else.
 		forget := func() {
-			h.exec(`UPDATE key_vault_connections SET last_checked_at = NULL, last_check_problem = NULL, first_failure_at = NULL, failing_since = NULL WHERE id = $1`, c.Id)
+			h.exec(`UPDATE key_vault_connections SET last_checked_at = NULL, last_check_problem = NULL, first_failure_at = NULL, failing_since = NULL,
+				notified_failing_since = NULL, recovered_notified_at = NULL WHERE id = $1`, c.Id)
+			h.exec(`DELETE FROM notification_events WHERE kind IN ('check_failing', 'check_recovered')`)
 		}
 		forget()
 		state := h.orgState(t, o.orgID)
