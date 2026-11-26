@@ -226,8 +226,8 @@ describe("a Team's Activity", () => {
       expect(box).toHaveAttribute("aria-activedescendant", option.id);
 
       fireEvent.keyDown(box, { key: "Enter", ...init });
+      // Choosing empties the box at once; the URL changes only later.
       expect(box).toHaveValue("Pay");
-      expect(new URLSearchParams(window.location.search).has("appRegistrationId")).toBe(false);
 
       // A plain Enter still chooses it.
       await userEvent.keyboard("{Enter}");

@@ -535,17 +535,13 @@ describe("Teams", () => {
   it.each([
     ["isComposing", { isComposing: true }],
     ["keyCode 229", { keyCode: 229 }],
-  ])("neither picks nor adds on an Enter that confirms IME composition (%s)", async (_, init) => {
-    const added: unknown[] = [];
+  ])("doesn't pick on an Enter that confirms IME composition (%s)", async (_, init) => {
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(contoso),
       handlers.team(payments),
       handlers.teamMembers({ members: [teamMember(avery, "owner")] }),
       handlers.searchMembers({ accounts: [account(blake), account(dana)] }),
-      handlers.addTeamMember(teamMember(dana, "member"), (r) => {
-        void r.json().then((b: unknown) => added.push(b));
-      }),
       ...teamPageExtras(),
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
@@ -557,10 +553,9 @@ describe("Teams", () => {
     await userEvent.keyboard("{ArrowDown}");
     expect(box).toHaveAttribute("aria-activedescendant", option.id);
     fireEvent.keyDown(box, { key: "Enter", ...init });
+    // Only the pick is under test: fireEvent never submits a form, and the
+    // userEvent "{Enter}" tests cover sending.
     expect(option).toHaveAttribute("aria-selected", "false");
-    // Long enough for a request it sent to have arrived.
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(added).toEqual([]);
   });
 
   it("closes member search's results with Escape, then clears it, before closing the dialog", async () => {

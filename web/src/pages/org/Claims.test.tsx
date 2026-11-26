@@ -493,8 +493,8 @@ describe("the Team search in the Claim and Request dialogs", () => {
   it.each([
     ["isComposing", { isComposing: true }],
     ["keyCode 229", { keyCode: 229 }],
-  ])("neither picks nor sends on an Enter that confirms IME composition (%s)", async (_, init) => {
-    const sent = useTeamsToPick();
+  ])("doesn't pick on an Enter that confirms IME composition (%s)", async (_, init) => {
+    useTeamsToPick();
     await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
     const dialog = screen.getByRole("dialog", { name: "Claim Data Export" });
     const search = within(dialog).getByRole("combobox", { name: "Team" });
@@ -504,7 +504,8 @@ describe("the Team search in the Claim and Request dialogs", () => {
     await userEvent.keyboard("{ArrowDown}{ArrowDown}");
     expect(search).toHaveAttribute("aria-activedescendant", option.id);
     fireEvent.keyDown(search, { key: "Enter", ...init });
+    // Only the pick is under test: fireEvent never submits a form, and the
+    // userEvent "{Enter}" tests above cover sending.
     expect(option).toHaveAttribute("aria-selected", "false");
-    expect(sent).toEqual([]);
   });
 });
