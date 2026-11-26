@@ -232,7 +232,13 @@ func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
 //
 // If the Key Vault write fails, or the second tag check stops it, it
 // removes the new client secret from Entra again (ADR-0002) and returns a
-// *RotationError, so the job retries the whole rotation with backoff. If it's
+// *RotationError, so the job retries the whole rotation with backoff. If Key
+// Vault doesn't say whether it wrote it (azure.SetSecretMayHaveWritten), as when
+// its answer is lost, it first reads the tags again, for a few seconds
+// (findOwnWrite): if the latest version has the new client secret, it records
+// that as step 6 does; if Lookout can't read them, it leaves it in Entra,
+// pending, for the next rotation to find (findWritten); only if they surely
+// name another does it remove it. If it's
 // stopped while it waits, or the binding changed meanwhile, it removes it too,
 // but that's no failure: it returns ErrInterrupted, or skips. If
 // Graph's answer to addPassword is lost, so Graph may have created a client
@@ -518,7 +524,26 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	created.Value = ""
 	r.vaultEvidence(ctx, log, row, err)
 	if err != nil {
-		message := "Lookout couldn't write the new client secret to Key Vault. " + describeKeyVault(err, conn)
+		if !azure.SetSecretMayHaveWritten(err) {
+			// Key Vault refused it, or never had it: its value went nowhere.
+			message := "Lookout couldn't write the new client secret to Key Vault. " + describeKeyVault(err, conn)
+			if !r.mayRemoveWritten(ctx, log, row.ID, lease, newSecret.KeyID) {
+				return r.fail(ctx, log, row, lease, message+fmt.Sprintf(" Lookout left the client secret it had just created (key ID %s) in Entra, "+
+					"as it couldn't make sure that no other rotation of this binding tracks it: it stays valid until it expires, and a later rotation tracks it as superseded.", newSecret.KeyID), err)
+			}
+			return r.failRemoving(ctx, log, tg, row, lease, newSecret.KeyID, message, err)
+		}
+		message := "Key Vault didn't say whether it wrote the new client secret. " + describeKeyVault(err, conn)
+		switch r.findOwnWrite(ctx, log, kv, vault, row, newSecret.KeyID) {
+		case writeFound:
+			log.WarnContext(ctx, "Key Vault didn't say whether it wrote the new client secret, but the Key Vault secret's latest version has it, so it's current",
+				"key_id", newSecret.KeyID, "error", err)
+			return r.succeed(ctx, log, row, lease, conn.Connection.Ref, newSecret, how, nil)
+		case writeUnknown:
+			return r.fail(ctx, log, row, lease, message+fmt.Sprintf(" Lookout couldn't read the Key Vault secret's tags to find out, so it left the client secret it had just created "+
+				"(key ID %s) in Entra: a later rotation records it as current, if it's the one in Key Vault, or tracks it as superseded.", newSecret.KeyID), err)
+		}
+		message += " Its latest version still didn't have it seconds later."
 		if !r.mayRemoveWritten(ctx, log, row.ID, lease, newSecret.KeyID) {
 			return r.fail(ctx, log, row, lease, message+fmt.Sprintf(" Lookout left the client secret it had just created (key ID %s) in Entra, as Key Vault may have it.", newSecret.KeyID), err)
 		}

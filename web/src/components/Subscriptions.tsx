@@ -93,21 +93,26 @@ export function SubscriptionsSection({
 
   const refresh = () =>
     queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "subscriptions"] });
-  // Where focus goes once the form for a new one opens, or closes.
+  // Where focus goes once a form opens, or closes: into the form, then
+  // back to what opened it, New Subscription or that Subscription's Edit.
   const section = useRef<HTMLDivElement>(null);
   const createButton = useRef<HTMLButtonElement>(null);
-  const focusNext = useRef<"form" | "button" | null>(null);
+  const editButtons = useRef(new Map<string, HTMLButtonElement>());
+  const focusNext = useRef<"form" | "button" | { edit: string } | null>(null);
   useEffect(() => {
     const next = focusNext.current;
     focusNext.current = null;
-    if (next === "form" && editing === "new") {
+    if (next === "form" && editing !== null) {
       section.current?.querySelector<HTMLElement>("form input")?.focus();
     } else if (next === "button") {
       createButton.current?.focus();
+    } else if (next !== null && typeof next === "object") {
+      (editButtons.current.get(next.edit) ?? createButton.current)?.focus();
     }
   }, [editing]);
   const close = () => {
     if (editing === "new") focusNext.current = "button";
+    else if (editing !== null) focusNext.current = { edit: editing };
     setEditing(null);
     setDraft(undefined);
     onStarted?.();
@@ -129,6 +134,17 @@ export function SubscriptionsSection({
       await refresh();
     },
   });
+  // Once one is deleted, and the list has it no more, focus goes from the
+  // section's heading, where the confirm dialog left it, to the Edit of the
+  // Subscription after it, or else New Subscription: an ID, or null.
+  const afterDelete = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (remove.isPending || !remove.isSuccess) return;
+    const next = afterDelete.current;
+    afterDelete.current = undefined;
+    if (next === undefined) return;
+    ((next === null ? null : editButtons.current.get(next)) ?? createButton.current)?.focus();
+  }, [remove.isPending, remove.isSuccess]);
 
   const create = (
     <Button
@@ -152,8 +168,10 @@ export function SubscriptionsSection({
   return (
     <Section
       title="Your Subscriptions"
-      description="Subscriptions email you about notification events as they happen, by Entra tenant, Team, app registration, client secret and whether something is managed."
-      actions={!list.isPending && !empty && editing !== "new" ? create : undefined}
+      description="Each emails you about the events and app registrations you choose, as they happen."
+      // While a form is open, its submit is the one primary: New
+      // Subscription waits until it closes, rather than drop its changes.
+      actions={!list.isPending && !empty && editing === null ? create : undefined}
     >
       <div ref={section} className="flex flex-col gap-4">
         {saved && (
@@ -220,13 +238,19 @@ export function SubscriptionsSection({
                 sub={sub}
                 label={`Subscription ${String(i + 1)}`}
                 busy={remove.isPending}
+                editRef={(el) => {
+                  if (el) editButtons.current.set(sub.id, el);
+                  else editButtons.current.delete(sub.id);
+                }}
                 onEdit={() => {
                   save.reset();
                   setSaved(null);
+                  focusNext.current = "form";
                   setEditing(sub.id);
                 }}
                 onDelete={() => {
                   setSaved(null);
+                  afterDelete.current = list.data[i + 1]?.id ?? null;
                   remove.mutate(sub.id);
                 }}
               />
@@ -242,12 +266,15 @@ function SubscriptionCard({
   sub,
   label,
   busy,
+  editRef,
   onEdit,
   onDelete,
 }: {
   sub: Subscription;
   label: string;
   busy: boolean;
+  /** The Edit button, which focus goes back to once its form closes. */
+  editRef: (el: HTMLButtonElement | null) => void;
   onEdit: () => void;
   onDelete: () => void;
 }) {
@@ -274,6 +301,7 @@ function SubscriptionCard({
         </div>
         <ActionGroup>
           <Button
+            ref={editRef}
             size="sm"
             icon={Pencil}
             disabled={busy}
@@ -491,6 +519,8 @@ export function SubscriptionForm({
       className="overflow-hidden rounded-lg border border-border bg-surface shadow-sm"
       onSubmit={(e) => {
         e.preventDefault();
+        // Its submit stays focusable while it saves: once is enough.
+        if (pending) return;
         // In the order the API keeps them.
         onSubmit({ eventKinds: allEventKinds.filter((k) => kinds.includes(k)), rule });
       }}
@@ -789,6 +819,8 @@ export function SubscriptionForm({
             variant="primary"
             disabled={noKinds}
             loading={pending}
+            // Focusable while it saves, so a failure leaves the focus here.
+            keepFocus
             loadingLabel={submitLabel === "Save" ? "Saving…" : "Subscribing…"}
           >
             {submitLabel}

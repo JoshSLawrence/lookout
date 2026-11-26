@@ -91,12 +91,21 @@ export function Button({
 
 /**
  * A row of actions: primary first, then secondary, then ghost utilities.
- * It never wraps inside itself.
+ * It never wraps inside itself. Stacked, it's one column instead, primary
+ * on top, each button as wide as the widest, for a table row on a phone.
  */
-export function ActionGroup({ className, ...props }: ComponentProps<"div">) {
+export function ActionGroup({
+  stacked = false,
+  className,
+  ...props
+}: ComponentProps<"div"> & { stacked?: boolean }) {
   return (
     <div
-      className={cx("inline-flex items-center gap-1.5 whitespace-nowrap", className)}
+      className={cx(
+        stacked ? "inline-grid justify-items-stretch gap-1.5" : "inline-flex items-center gap-1.5",
+        "whitespace-nowrap",
+        className,
+      )}
       {...props}
     />
   );

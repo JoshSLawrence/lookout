@@ -116,13 +116,14 @@ export function YourTeamsEmail({
     <Card
       region
       title="From your Teams"
-      description="Team owners decide what a Team sends. You decide whether you get it. Everything is on until you turn it off, and a Team’s Team owners and Organization admins can see what you’ve turned off."
+      description="What each of your Teams emails you, and whether you get it."
       bodyClassName="p-0!"
       footer={
         teams !== undefined && teams.length > 0 ? (
           <p className="text-[12.5px] text-fg-2">
-            Changes save as you make them. Your own Subscriptions are separate: if one matches, you
-            still get that email.
+            Changes save as you make them, and your Teams’ Team owners and Organization admins can
+            see what you turn off. Your own Subscriptions still reach you, and you get each email
+            once, however many Teams and Subscriptions include you.
           </p>
         ) : undefined
       }

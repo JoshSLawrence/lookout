@@ -36,7 +36,7 @@ import {
   Time,
   useToast,
 } from "../../components/ui";
-import { sameSchedule, type Schedule } from "../../digests";
+import { sameSchedule, scheduleToSave, type Schedule } from "../../digests";
 import {
   allowedHelp,
   blockedNote,
@@ -162,6 +162,8 @@ function EditSchedule({ orgSlug, saved }: { orgSlug: string; saved: Organization
       void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "organization-digest"] });
     },
   });
+  // Only what its cadence shows is compared and saved.
+  const toSave = scheduleToSave(draft, scheduleOf(saved));
   return (
     <Dialog
       open={open}
@@ -180,7 +182,7 @@ function EditSchedule({ orgSlug, saved }: { orgSlug: string; saved: Organization
       form={{
         label: "The extra addresses’ schedule",
         onSubmit: () => {
-          save.mutate(draft);
+          save.mutate(toSave);
         },
       }}
       footer={
@@ -191,7 +193,7 @@ function EditSchedule({ orgSlug, saved }: { orgSlug: string; saved: Organization
           <Button
             type="submit"
             variant="primary"
-            disabled={sameSchedule(draft, saved.schedule)}
+            disabled={sameSchedule(toSave, saved.schedule)}
             loading={save.isPending}
             loadingLabel="Saving…"
           >
