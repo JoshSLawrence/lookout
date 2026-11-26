@@ -10,6 +10,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 )
 
 // The counts of Rotation bindings on each app registration of the master
@@ -223,7 +224,7 @@ func TestBindingCountsStayInTheOrganization(t *testing.T) {
 		"contoso":   {o.hr.Id: {2, 1, 0}},
 		"northwind": {theirs[0].Id: {1, 1, 0}},
 	} {
-		counts, err := h.bindings.Counts(t.Context(), h.membership(slug, o.avery), ids)
+		counts, err := h.bindings.CountsWith(t.Context(), h.membership(slug, o.avery), func(dbq.DBTX) ([]uuid.UUID, error) { return ids, nil })
 		if err != nil {
 			t.Fatal(err)
 		}

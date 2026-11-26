@@ -3,8 +3,11 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"slices"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
@@ -58,20 +61,22 @@ func (s *Server) selfRotations(ctx context.Context, m tenancy.Membership) (map[s
 	return s.SelfRotation.ForOrganization(ctx, m)
 }
 
-// withSelfRotation fills in the self-rotation of each connection app
-// registration among apps.
-func (s *Server) withSelfRotation(ctx context.Context, m tenancy.Membership, apps ...*api.AppRegistration) error {
-	connections := false
-	for _, a := range apps {
-		connections = connections || isConnection(a)
+// selfRotationsOf reads, through db, the self-rotations of the
+// Organization's connections, by app registration, if any of apps is a
+// connection's; otherwise it reads nothing and returns none. Read in the
+// snapshot apps were, the client secret each names is among theirs.
+func (s *Server) selfRotationsOf(ctx context.Context, db dbq.DBTX, m tenancy.Membership, apps ...entra.AppRegistration) (map[selfrotation.AppKey]selfrotation.View, error) {
+	if !slices.ContainsFunc(apps, func(a entra.AppRegistration) bool {
+		return a.IsEntraConnection || a.IsMailConnection || a.IsKeyVaultConnection
+	}) {
+		return map[selfrotation.AppKey]selfrotation.View{}, nil
 	}
-	if !connections {
-		return nil
-	}
-	views, err := s.selfRotations(ctx, m)
-	if err != nil {
-		return err
-	}
+	return s.SelfRotation.ForOrganizationIn(ctx, db, m)
+}
+
+// withSelfRotation fills in, from views, the self-rotation of each
+// connection app registration among apps.
+func withSelfRotation(views map[selfrotation.AppKey]selfrotation.View, apps ...*api.AppRegistration) {
 	for _, a := range apps {
 		if !isConnection(a) {
 			continue
@@ -81,7 +86,6 @@ func (s *Server) withSelfRotation(ctx context.Context, m tenancy.Membership, app
 			a.SelfRotation = &j
 		}
 	}
-	return nil
 }
 
 // isConnection reports whether the app registration is a connection's.
