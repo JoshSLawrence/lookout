@@ -209,12 +209,11 @@ func TestNextOfVault(t *testing.T) {
 		o            Outcome
 		first, since *time.Time
 	}{
-		// What it was failing for before, which a person has to fix, isn't over if
-		// that's what's found. A blip says nothing of it.
+		// What it was failing for on its own before isn't over, whatever is found.
 		{"its own hidden, then that", hidden, broken, ago(6 * time.Hour), since},
-		{"its own hidden, then a blip", hidden, blip, &now, nil},
+		{"its own hidden, then a blip", hidden, blip, ago(6 * time.Hour), since},
 		{"its own hidden, and none", hidden, noToken(azure.ProblemUnreachable), ago(6 * time.Hour), since},
-		{"its own hidden, then a token refused", hidden, noToken(""), &now, nil},
+		{"its own hidden, then a token refused", hidden, noToken(""), ago(6 * time.Hour), since},
 		// Its own problem is found with a token, however that came.
 		{"no token, then a blip", none, blip, &now, nil},
 		{"no token, then broken", none, broken, &now, &now},
@@ -257,6 +256,7 @@ func TestNextOfVault(t *testing.T) {
 		{"hidden, then none", hidden, noToken(azure.ProblemAppNotFound), true}, {"none again", none, noToken(azure.ProblemAppNotFound), false},
 		{"none, then its own", none, broken, true}, {"none, then its own blip", none, blip, true},
 		{"its own blip, then failing for none", retrying(time.Minute, false), noToken(azure.ProblemAppNotFound), false},
+		{"its own blip, then failing for none, which may pass", retrying(RetryAfterFailure, false), noToken(azure.ProblemUnreachable), true},
 		{"its own blip, then none, which may pass", retrying(time.Minute, false), noToken(azure.ProblemUnreachable), true},
 		{"propagating, and just saved", healthy, Outcome{Problem: "connection", Class: Refused, NoToken: true}, false},
 	} {
@@ -266,6 +266,25 @@ func TestNextOfVault(t *testing.T) {
 		}
 		if got := NextOfVault(tc.prev, tc.o, saved, now); got.Own != tc.want || got.NoToken != tc.o.NoToken {
 			t.Errorf("%s: its own %t, no token %t", tc.what, got.Own, got.NoToken)
+		}
+	}
+	// A first failure of its own, a token that Entra doesn't give for a moment 10
+	// minutes later, and the same again: failing since the second, on its own. But
+	// failing for an expired client secret is the connection's, which says nothing of
+	// the vault: the same again then is a first failure.
+	for _, tc := range []struct {
+		what         string
+		none         Outcome
+		first, since *time.Time
+	}{
+		{"none that may pass", noToken(azure.ProblemUnreachable), ago(2 * RetryAfterFailure), ago(RetryAfterFailure)},
+		{"none that a person has to fix", noToken(azure.ProblemSecretExpired), &now, nil},
+	} {
+		v := NextOfVault(healthy, blip, now.Add(-old), now.Add(-2*RetryAfterFailure))
+		v = NextOfVault(v, tc.none, now.Add(-old), now.Add(-RetryAfterFailure))
+		v = NextOfVault(v, blip, now.Add(-old), now)
+		if !same(v.FirstFailure, tc.first) || !same(v.Since, tc.since) {
+			t.Errorf("%s: %+v, want its first failure at %v, failing since %v", tc.what, v, tc.first, tc.since)
 		}
 	}
 	// What's stored isn't changed.

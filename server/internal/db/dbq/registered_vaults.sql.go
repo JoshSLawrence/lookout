@@ -325,7 +325,9 @@ SELECT v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.tenant_id, t.tenant_id)::uuid AS connection_tenant_id,
     coalesce(k.display_name, t.display_name)::text AS connection_name,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
-    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since, v.last_test_no_token,
+    v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since,
+    -- Set by the test this follows, or one that passed.
+    coalesce(v.last_test_no_token, false)::boolean AS last_test_no_token,
     v.notified_failing_since, v.recovered_notified_at,
     o.name AS organization_name, o.slug AS organization_slug
 FROM registered_vaults v
@@ -353,7 +355,7 @@ type GetRegisteredVaultForEmailRow struct {
 	LastTestProblem      *string
 	FirstFailureAt       *time.Time
 	FailingSince         *time.Time
-	LastTestNoToken      *bool
+	LastTestNoToken      bool
 	NotifiedFailingSince *time.Time
 	RecoveredNotifiedAt  *time.Time
 	OrganizationName     string

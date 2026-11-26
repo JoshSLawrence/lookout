@@ -559,7 +559,7 @@ func TestHealthEmailOfAVaultsOwnCause(t *testing.T) {
 	sc.checkWriter()
 	sc.work(true)
 	sc.wantEmails("only the connection", "works again: Vault writer")
-	// A blip as it's lifted says nothing of its own cause, nor that it's over.
+	// A blip as it's lifted says nothing new: it's failing on its own, as it was.
 	sc.failURI(firstVault, azure.KeyVaultUnreachable)
 	h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemAppNotFound)
 	sc.check(sc.first.Id)
@@ -567,7 +567,7 @@ func TestHealthEmailOfAVaultsOwnCause(t *testing.T) {
 	h.keyVault.RejectConnection(sc.writer.ClientId, "")
 	sc.checkWriter()
 	sc.work(true)
-	sc.wantHealth("a blip", sc.first.Id, api.VaultHealthRetrying)
+	sc.wantHealth("a blip", sc.first.Id, api.VaultHealthFailing)
 	sc.wantEmails("a blip of one that was emailed")
 	sc.failURI(firstVault, "")
 	sc.check(sc.first.Id)
@@ -1123,8 +1123,9 @@ func TestHealthEmailsAgreeWithTheOverview(t *testing.T) {
 						t.Fatal(err)
 					}
 					st := vaulthealth.OfRow(row.LastTestedAt, row.LastTestedClientID, row.ClientID, row.LastTestProblem, row.FirstFailureAt, row.FailingSince)
-					emails := vaulthealth.Vault{State: st, NoToken: row.LastTestNoToken == nil || *row.LastTestNoToken}.Emails()
-					own := !vaulthealth.NoToken(problem) || noToken == false
+					emails := vaulthealth.Vault{State: st, NoToken: row.LastTestNoToken}.Emails()
+					// What it is, unless no test this Lookout made says.
+					own := !vaulthealth.NoToken(problem) || noToken != true
 					if emails != own {
 						t.Errorf("%s of %s, no token %v: emails %t", problem, v.Name, noToken, emails)
 					}

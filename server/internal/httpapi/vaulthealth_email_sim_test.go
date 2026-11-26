@@ -42,6 +42,10 @@ type simObject struct {
 	found time.Duration
 	// wasCertain means that one of them found one that a person has to fix.
 	wasCertain bool
+	// ownSince is since when a vault's own problem has been what it is, whatever
+	// its connection's, and revived when a connection last stopped getting no token
+	// for more than a moment's reason.
+	ownSince, revived time.Duration
 	// worked is when a check last found a vault working, or -1.
 	worked time.Duration
 }
@@ -60,6 +64,9 @@ type simulation struct {
 	emails        int
 	// gap is how long after a sync that fails, though Entra works, the next passes.
 	gap time.Duration
+	// flaky makes the Key Vault connection, and the Entra connection, come and go
+	// every few minutes, as Entra might, while what's wrong with a vault lasts.
+	flaky bool
 	// tests counts what's rate-limited, each past the last.
 	tests int
 	log   []string
@@ -88,6 +95,17 @@ func (s *simulation) chance(p float64) bool { return float64(s.rng.intN(1_000_00
 
 func pick[T any](s *simulation, of ...T) T { return of[s.rng.intN(len(of))] }
 
+// ownIs makes a vault's own problem p. What checks found of the one before goes
+// on counting, as a vault failing for one reason is failing since then, though
+// it's failing for another now, until a check finds it working (found, worked):
+// Lookout can't know it worked when no check did.
+func (s *simulation) ownIs(o *simObject, p azure.KeyVaultProblem) {
+	if p != o.own {
+		o.ownSince = s.now
+	}
+	o.own, o.since = p, s.now
+}
+
 // change makes something break, or work again.
 func (s *simulation) change() {
 	s.t.Helper()
@@ -103,7 +121,7 @@ func (s *simulation) change() {
 	}
 	// Entra gives no token for the vault alone, as when it's of another cloud.
 	if s.chance(0.2) {
-		o.own, o.since = simNone, s.now
+		s.ownIs(o, simNone)
 		s.h.keyVault.RefuseTokens(vaultURI(s.t, o.uri).Name, false)
 		s.failURI(o.uri, azure.KeyVaultConnection)
 		s.note("%s gets no token", o.name)
@@ -113,7 +131,7 @@ func (s *simulation) change() {
 	if o.own == "" || s.chance(0.3) {
 		p = pick(s, azure.KeyVaultForbidden, azure.KeyVaultFirewall, azure.KeyVaultUnreachable, azure.KeyVaultFailed, azure.KeyVaultConnection)
 	}
-	o.own, o.since = p, s.now
+	s.ownIs(o, p)
 	s.h.keyVault.RefuseTokens(vaultURI(s.t, o.uri).Name, p == azure.KeyVaultConnection)
 	if p == azure.KeyVaultConnection {
 		p = ""
@@ -122,7 +140,20 @@ func (s *simulation) change() {
 	s.note("%s is %q", o.name, o.own)
 }
 
+// flap makes a connection that works get no token, which may pass, or one that
+// gets none for that work again.
+func (s *simulation) flap(c *simObject) {
+	p := azure.ProblemUnreachable
+	if c.problem != "" {
+		p = ""
+	}
+	s.setConnection(c, p)
+}
+
 func (s *simulation) setConnection(o *simObject, p azure.ConnectionProblem) {
+	if o.problem != "" && o.problem != azure.ProblemUnreachable {
+		o.revived = s.now
+	}
 	o.problem, o.since = p, s.now
 	client := s.sc().writer.ClientId
 	if o == s.entra {
@@ -351,6 +382,13 @@ func (s *simulation) overdue() {
 	// A day's quiet, and an hour until the next check.
 	const long = vaulthealth.QuietAfterRecovery + vaulthealth.RecheckFailingEvery + vaulthealth.CheckEvery
 	for _, o := range s.objects {
+		// Its own problem, through a connection that comes and goes, by the day after
+		// a quiet period, and the hours that checks that met no token may take.
+		if s.flaky && o.via != nil && o.own != "" && o.own != simNone && !o.emailed && o.via.problem == "" &&
+			s.now-max(o.ownSince, o.via.revived) > long+6*time.Hour {
+			s.fail("%s has been %s for %s, through a connection that comes and goes, and wasn't emailed", o.name, o.own, s.now-max(o.ownSince, o.via.revived))
+			o.ownSince = s.now
+		}
 		certain := o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall
 		if o.via == nil {
 			certain = slices.Contains([]azure.ConnectionProblem{azure.ProblemInvalidSecret, azure.ProblemSecretExpired, azure.ProblemAppNotFound, azure.ProblemConsentMissing}, o.problem)
@@ -394,14 +432,14 @@ func TestHealthEmailSimulation(t *testing.T) {
 		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
 			parallel(t)
 			sc := newEmailScene(t)
-			s := &simulation{emailScene: sc, t: t, rng: simRand(seed * 1_000_003), gap: []time.Duration{time.Minute, 15 * time.Minute, time.Hour}[seed%3]}
-			s.writer = &simObject{id: sc.writer.Id, name: "Vault writer", recoveredAt: -1, found: -1, worked: -1}
-			s.entra = &simObject{name: "Contoso", recoveredAt: -1, found: -1, worked: -1}
+			s := &simulation{emailScene: sc, t: t, rng: simRand(seed * 1_000_003), gap: []time.Duration{time.Minute, 15 * time.Minute, time.Hour}[seed%3], flaky: seed%2 == 1}
+			s.writer = &simObject{id: sc.writer.Id, name: "Vault writer", recoveredAt: -1, found: -1, worked: -1, ownSince: -1}
+			s.entra = &simObject{name: "Contoso", recoveredAt: -1, found: -1, worked: -1, ownSince: -1}
 			s.objects = []*simObject{
 				s.writer,
-				{id: sc.first.Id, name: "First", uri: firstVault, via: s.writer, recoveredAt: -1, found: -1, worked: -1},
-				{id: sc.second.Id, name: "Second", uri: secondVault, via: s.writer, recoveredAt: -1, found: -1, worked: -1},
-				{id: sc.vault.Id, name: "Payments production", uri: testVault, via: s.entra, recoveredAt: -1, found: -1, worked: -1},
+				{id: sc.first.Id, name: "First", uri: firstVault, via: s.writer, recoveredAt: -1, found: -1, worked: -1, ownSince: -1},
+				{id: sc.second.Id, name: "Second", uri: secondVault, via: s.writer, recoveredAt: -1, found: -1, worked: -1, ownSince: -1},
+				{id: sc.vault.Id, name: "Payments production", uri: testVault, via: s.entra, recoveredAt: -1, found: -1, worked: -1, ownSince: -1},
 			}
 			for s.now < 12*24*time.Hour && !t.Failed() {
 				step := pick(s, time.Minute, time.Minute, 5*time.Minute, 10*time.Minute, 20*time.Minute, time.Hour, 3*time.Hour)
@@ -414,6 +452,14 @@ func TestHealthEmailSimulation(t *testing.T) {
 					}
 				}
 				s.sync()
+				// Entra comes and goes, though nothing else changes.
+				if s.flaky && s.chance(0.5) {
+					for _, c := range []*simObject{s.writer, s.entra} {
+						if c.problem == "" || c.problem == azure.ProblemUnreachable {
+							s.flap(c)
+						}
+					}
+				}
 				if s.chance(0.12) {
 					s.change()
 				}

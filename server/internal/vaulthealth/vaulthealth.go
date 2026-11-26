@@ -203,13 +203,13 @@ type Vault struct {
 // That Entra gave the vault's connection no token says nothing of the vault, so a
 // check that gets one finds all that's known: a problem that may pass is a first
 // failure, and one that a person has to fix is failing since now, unless the vault
-// was failing on its own before it got none, for one that a person has to fix,
-// as it still is. Getting none again changes nothing: the vault is failing since
+// was failing, or had first failed, on its own before it got none: that goes on,
+// as #252 has it. Getting none again changes nothing: the vault is failing since
 // it was, as it hasn't been reached since.
 func NextOfVault(prev Vault, o Outcome, saved, at time.Time) Vault {
 	was := prev.State
 	gotNone := was.Problem != nil && NoToken(*was.Problem) && prev.NoToken
-	if gotNone && o.Problem != "" && !o.NoToken && (!prev.Own || o.Class == MayPass) {
+	if gotNone && o.Problem != "" && !o.NoToken && !prev.Own {
 		was.FirstFailure, was.Since = nil, nil
 	}
 	next := Vault{State: Next(was, o, saved, at), NoToken: o.NoToken}
@@ -219,6 +219,13 @@ func NextOfVault(prev Vault, o Outcome, saved, at time.Time) Vault {
 	}
 	next.Own = begins != nil && !o.NoToken
 	if was.Problem != nil && begins != nil && began != nil && begins.Equal(*began) {
+		next.Own = prev.Own
+	}
+	// A check that got no token, which may pass, goes on from the vault's own first
+	// failure, so what's failing since then is the vault's, as Next counts two
+	// failures 10 minutes apart that may pass. One that a person has to fix, such as
+	// an expired client secret, is the connection's.
+	if o.NoToken && o.Class == MayPass && was.Problem != nil && was.FirstFailure != nil {
 		next.Own = prev.Own
 	}
 	return next

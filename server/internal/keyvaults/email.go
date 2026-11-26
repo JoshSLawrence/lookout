@@ -28,9 +28,7 @@ func (s *Service) email(ctx context.Context, tx pgx.Tx, q *dbq.Queries, org, id 
 	}
 	st := vaulthealth.OfRow(row.LastTestedAt, row.LastTestedClientID, row.ClientID, row.LastTestProblem, row.FirstFailureAt, row.FailingSince)
 	emailed := vaulthealth.Emailed{Since: row.NotifiedFailingSince, RecoveredAt: row.RecoveredNotifiedAt}
-	// One stored by a Lookout from before which knew, if it got no token, is taken
-	// to have got none from Entra.
-	vault := vaulthealth.Vault{State: st, NoToken: row.LastTestNoToken == nil || *row.LastTestNoToken}
+	vault := vaulthealth.Vault{State: st, NoToken: row.LastTestNoToken}
 	email := vaulthealth.Decide(st, emailed, !vault.Emails())
 	if email == vaulthealth.NoEmail {
 		return nil
