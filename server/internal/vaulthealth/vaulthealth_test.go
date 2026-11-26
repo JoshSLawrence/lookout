@@ -269,7 +269,7 @@ func TestNextOfVault(t *testing.T) {
 		}
 	}
 	// A first failure of its own, a token that Entra doesn't give for a moment 10
-	// minutes later, and the same again: failing since the second, on its own. But
+	// minutes later, and the same again: failing since the first, on its own. But
 	// failing for an expired client secret is the connection's, which says nothing of
 	// the vault: the same again then is a first failure.
 	for _, tc := range []struct {
@@ -277,7 +277,7 @@ func TestNextOfVault(t *testing.T) {
 		none         Outcome
 		first, since *time.Time
 	}{
-		{"none that may pass", noToken(azure.ProblemUnreachable), ago(2 * RetryAfterFailure), ago(RetryAfterFailure)},
+		{"none that may pass", noToken(azure.ProblemUnreachable), ago(2 * RetryAfterFailure), ago(2 * RetryAfterFailure)},
 		{"none that a person has to fix", noToken(azure.ProblemSecretExpired), &now, nil},
 	} {
 		v := NextOfVault(healthy, blip, now.Add(-old), now.Add(-2*RetryAfterFailure))

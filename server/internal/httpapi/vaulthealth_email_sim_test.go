@@ -46,6 +46,9 @@ type simObject struct {
 	// its connection's, and revived when a connection last stopped getting no token
 	// for more than a moment's reason.
 	ownSince, revived time.Duration
+	// dead is whether a vault's last check was while its connection got no token,
+	// so found nothing of the vault.
+	dead bool
 	// worked is when a check last found a vault working, or -1.
 	worked time.Duration
 }
@@ -141,13 +144,34 @@ func (s *simulation) change() {
 }
 
 // flap makes a connection that works get no token, which may pass, or one that
-// gets none for that work again.
+// gets none for that work again, leaving what its vaults' own problems are, and
+// since when, so that what holds for those is still held to.
 func (s *simulation) flap(c *simObject) {
 	p := azure.ProblemUnreachable
 	if c.problem != "" {
 		p = ""
 	}
+	since := map[*simObject]time.Duration{}
+	for _, v := range s.objects {
+		since[v] = v.since
+	}
 	s.setConnection(c, p)
+	for _, v := range s.objects {
+		if v.via == c {
+			v.since = since[v]
+		}
+	}
+}
+
+// dbNow is now by the database's clock, which what's recorded is by: the host's
+// may step apart from it, as a virtual machine's does.
+func (s *simulation) dbNow() time.Time {
+	s.t.Helper()
+	var at time.Time
+	if err := s.h.pool.QueryRow(s.t.Context(), `SELECT clock_timestamp()`).Scan(&at); err != nil {
+		s.t.Fatal(err)
+	}
+	return at
 }
 
 func (s *simulation) setConnection(o *simObject, p azure.ConnectionProblem) {
@@ -187,6 +211,7 @@ func (s *simulation) limited(do func()) {
 // holds the emails it sends, if any, to what's true.
 func (s *simulation) check(o *simObject) {
 	s.t.Helper()
+	o.dead = o.via != nil && o.via.problem != ""
 	if o.via != nil && o.via.problem == "" {
 		if o.own == "" {
 			o.found, o.wasCertain, o.worked = -1, false, s.now
@@ -244,7 +269,7 @@ func (s *simulation) read(o *simObject, checked bool) {
 			if o.via != nil && !dead && o.own != "" {
 				// The times of a run of checks are a moment apart.
 				found := o.found
-				if since := time.Since(e.FailingSince); found >= 0 && since > s.now-found+time.Minute {
+				if since := s.dbNow().Sub(e.FailingSince); found >= 0 && since > s.now-found+time.Minute {
 					s.fail("%s is emailed as failing since %s ago, and was first found to %s ago", o.name, since, s.now-found)
 				}
 				certain := o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall
@@ -397,27 +422,39 @@ func (s *simulation) overdue() {
 		}
 		// Every cause of its own, but getting no token, which its connection's
 		// email covers.
-		if o.via != nil && o.own != "" && o.own != simNone && !o.emailed && s.now-o.since > long+time.Hour {
+		if !s.flaky && o.via != nil && o.own != "" && o.own != simNone && !o.emailed && s.now-o.since > long+time.Hour {
 			s.fail("%s has been %s for %s, and wasn't emailed", o.name, o.own, s.now-o.since)
 			o.since = s.now
 		}
 		works := o.own == "" && o.problem == "" && (o.via == nil || o.via.problem == "")
-		if works && o.emailed && s.now-o.since > 16*time.Hour {
+		if works && o.emailed && !o.dead && s.now-o.since > 16*time.Hour {
 			s.fail("%s has worked for %s, and was last emailed as failing", o.name, s.now-o.since)
 		}
-		// The pages, too.
-		if o.via != nil && o.via.problem == "" && s.now-o.since > 16*time.Hour {
-			v := s.vaultDetail(o.id).Vault
-			switch {
-			case works && v.Health != api.VaultHealthHealthy:
-				s.fail("%s has worked for %s, and is %s", o.name, s.now-o.since, v.Health)
-			case !works && v.Health != api.VaultHealthFailing:
-				s.fail("%s has been %s for %s, and is %s", o.name, o.own, s.now-o.since, v.Health)
-			case v.FailingSince != nil && !works && s.now-o.since-time.Since(*v.FailingSince) > 16*time.Hour:
-				s.fail("%s has been %s for %s, and is failing since %s ago", o.name, o.own, s.now-o.since, time.Since(*v.FailingSince))
+		// The pages, too. Through a connection that comes and goes, as long as checks
+		// that got a token have found it, from the first: the others found nothing.
+		span := s.now - o.since
+		if s.flaky && !works {
+			span = min(span, s.now-o.found)
+			if o.found < 0 {
+				span = 0
 			}
 		}
-		if certain && s.now-o.since > long && !o.emailed {
+		if o.via != nil && o.via.problem == "" && !o.dead && span > 16*time.Hour {
+			v := s.vaultDetail(o.id).Vault
+			var ago time.Duration
+			if v.FailingSince != nil {
+				ago = s.dbNow().Sub(*v.FailingSince)
+			}
+			switch {
+			case works && v.Health != api.VaultHealthHealthy:
+				s.fail("%s has worked for %s, and is %s", o.name, span, v.Health)
+			case !works && v.Health != api.VaultHealthFailing:
+				s.fail("%s has been %s for %s, and is %s", o.name, o.own, span, v.Health)
+			case v.FailingSince != nil && !works && span-ago > 16*time.Hour:
+				s.fail("%s has been %s for %s, and is failing since %s ago", o.name, o.own, span, ago)
+			}
+		}
+		if !s.flaky && certain && s.now-o.since > long && !o.emailed {
 			s.fail("%s has been %s%s for %s, and wasn't emailed", o.name, o.own, o.problem, s.now-o.since)
 			o.since = s.now
 		}

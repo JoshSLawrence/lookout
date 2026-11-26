@@ -6,6 +6,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
 
 // First is truly unreachable (its vault was deleted) for three days. Entra
@@ -186,4 +187,136 @@ func TestHealthEmailOfOwnCauseAfterASave(t *testing.T) {
 	if after.Health != api.VaultHealthFailing {
 		t.Errorf("First, unreachable all along, is %s right after its connection's new client secret works", after.Health)
 	}
+}
+
+// TestHealthEmailOfBlipsEitherSideOfAnOutage covers one blip of a vault's own, then
+// its connection getting no token for a while, however long, then one more blip of
+// its own on the first check with a token: two failures 10 minutes or more apart
+// with no pass between, so failing, and emailed, since the first, the earliest
+// that Lookout knows it didn't work; and once the second passes, Working again.
+func TestHealthEmailOfBlipsEitherSideOfAnOutage(t *testing.T) {
+	t.Parallel()
+	for _, outage := range []time.Duration{20 * time.Minute, 3 * time.Hour, 72 * time.Hour} {
+		for _, forced := range []bool{false, true} {
+			t.Run(outage.String()+map[bool]string{true: ", the connection checked first"}[forced], func(t *testing.T) {
+				parallel(t)
+				sc := newEmailScene(t)
+				sc.work(false)
+				sc.emails()
+				sc.failURI(firstVault, azure.KeyVaultUnreachable)
+				sc.check(sc.first.Id)
+				sc.wantEmails("one blip")
+				// When it was, as passing time moves it.
+				first := sc.vaultDetail(sc.first.Id).Vault.LastTest.TestedAt
+				sc.failURI(firstVault, "")
+				sc.pass(10 * time.Minute)
+				first = first.Add(-10 * time.Minute)
+				sc.h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemUnreachable)
+				for el := time.Duration(0); el < outage; el += 5 * time.Minute {
+					sc.pass(5 * time.Minute)
+					first = first.Add(-5 * time.Minute)
+					sc.work(false)
+				}
+				sc.wantEmails("during the outage", "failing: Vault writer")
+				if v := sc.wantHealth("during the outage", sc.first.Id, api.VaultHealthFailing); !v.FailingSince.Equal(first) {
+					t.Errorf("during the outage: failing since %s, want %s", v.FailingSince, first)
+				}
+				sc.h.keyVault.RejectConnection(sc.writer.ClientId, "")
+				sc.failURI(firstVault, azure.KeyVaultUnreachable)
+				if forced {
+					sc.checkWriter()
+					sc.work(true)
+				}
+				sc.check(sc.first.Id)
+				sc.work(true)
+				emailed := 0
+				for _, e := range sc.emails() {
+					if e.Name != "First" {
+						continue
+					}
+					emailed++
+					if e.kind != notify.KindCheckFailing || !e.FailingSince.Equal(first) {
+						t.Errorf("after: %s since %s, want failing since %s", e, e.FailingSince, first)
+					}
+				}
+				if emailed != 1 {
+					t.Errorf("after: First emailed %d times", emailed)
+				}
+				sc.wantHealth("after", sc.first.Id, api.VaultHealthFailing)
+				// The blip passes.
+				sc.failURI(firstVault, "")
+				sc.pass(time.Hour)
+				sc.work(true)
+				// And its connection, unless it was checked as the outage ended.
+				if forced {
+					sc.wantEmails("an hour later", "works again: First")
+				} else {
+					sc.wantEmails("an hour later", "works again: Vault writer", "works again: First")
+				}
+			})
+		}
+	}
+}
+
+// First is failing on its own (forbidden) and emailed. Its connection's
+// client secret expires; meanwhile someone fixes First. The connection is fixed,
+// and First's first check passes: Healthy at once, and Working again.
+func TestHealthEmailOfOwnFixedDuringOutage(t *testing.T) {
+	parallel(t)
+	sc := newEmailScene(t)
+	sc.work(false)
+	sc.emails()
+	sc.failURI(firstVault, azure.KeyVaultForbidden)
+	sc.check(sc.first.Id)
+	sc.wantEmails("forbidden", "failing: First")
+	sc.pass(time.Hour)
+	sc.h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemSecretExpired)
+	sc.work(false)
+	sc.wantEmails("expired", "failing: Vault writer")
+	sc.failURI(firstVault, "")
+	for range 5 {
+		sc.pass(time.Hour)
+		sc.work(false)
+	}
+	sc.wantEmails("while expired")
+	sc.wantHealth("hidden", sc.first.Id, api.VaultHealthFailing)
+	sc.h.keyVault.RejectConnection(sc.writer.ClientId, "")
+	sc.saveWriter("fresh")
+	sc.work(true)
+	sc.wantEmails("fixed", "works again: Vault writer", "works again: First")
+	sc.wantHealth("fixed", sc.first.Id, api.VaultHealthHealthy)
+}
+
+// As TestHealthEmailOfOwnFixedDuringOutage, but First's first check after the fix is a blip: Failing since it
+// was, and an hour later healthy, Working again.
+func TestHealthEmailOfOwnFixedThenBlip(t *testing.T) {
+	parallel(t)
+	sc := newEmailScene(t)
+	sc.work(false)
+	sc.emails()
+	sc.failURI(firstVault, azure.KeyVaultForbidden)
+	sc.check(sc.first.Id)
+	sc.wantEmails("forbidden", "failing: First")
+	sc.pass(time.Hour)
+	sc.h.keyVault.RejectConnection(sc.writer.ClientId, azure.ProblemUnreachable)
+	for range 6 {
+		sc.pass(time.Hour)
+		sc.work(false)
+	}
+	sc.emails()
+	sc.h.keyVault.RejectConnection(sc.writer.ClientId, "")
+	sc.failURI(firstVault, azure.KeyVaultFailed)
+	sc.work(true)
+	for _, e := range sc.emails() {
+		t.Logf("after: %s", e)
+		if e.Name == "First" {
+			t.Errorf("First emailed again: %s", e)
+		}
+	}
+	sc.wantHealth("blip", sc.first.Id, api.VaultHealthFailing)
+	sc.failURI(firstVault, "")
+	sc.pass(time.Hour)
+	sc.work(true)
+	sc.wantEmails("an hour later", "works again: Vault writer", "works again: First")
+	sc.wantHealth("then", sc.first.Id, api.VaultHealthHealthy)
 }

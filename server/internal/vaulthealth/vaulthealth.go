@@ -223,10 +223,15 @@ func NextOfVault(prev Vault, o Outcome, saved, at time.Time) Vault {
 	}
 	// A check that got no token, which may pass, goes on from the vault's own first
 	// failure, so what's failing since then is the vault's, as Next counts two
-	// failures 10 minutes apart that may pass. One that a person has to fix, such as
-	// an expired client secret, is the connection's.
+	// failures 10 minutes apart that may pass: failing since that first failure,
+	// the earliest that Lookout knows it didn't work, as the check that made it so
+	// says nothing of the vault. One that a person has to fix, such as an expired
+	// client secret, is the connection's.
 	if o.NoToken && o.Class == MayPass && was.Problem != nil && was.FirstFailure != nil {
 		next.Own = prev.Own
+		if prev.Own && was.Since == nil && next.Since != nil {
+			next.Since = was.FirstFailure
+		}
 	}
 	return next
 }
