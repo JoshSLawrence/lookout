@@ -20,7 +20,7 @@ import {
   setTeamDigest,
   teamDigestQuery,
 } from "../api/queries";
-import { sameSchedule, type Schedule } from "../digests";
+import { sameSchedule, scheduleToSave, type Schedule } from "../digests";
 import { describeDigestSchedule } from "../labels";
 import { timeZoneOptions } from "../timeZones";
 import {
@@ -536,13 +536,14 @@ function TeamDigestForm({
       queryClient.setQueryData(teamDigestQuery(orgSlug, teamId).queryKey, d);
     },
   });
-  const unsaved = !sameSchedule(draft, saved);
+  const toSave = scheduleToSave(draft, saved);
+  const unsaved = !sameSchedule(toSave, saved);
   return (
     <form
       aria-label="Team digest"
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate(draft);
+        save.mutate(toSave);
       }}
     >
       <p className="text-sm text-fg-2">
@@ -712,13 +713,18 @@ function OrganizationDigestForm({
       queryClient.setQueryData(organizationDigestQuery(orgSlug).queryKey, d);
     },
   });
-  const unsaved = !sameSchedule(draft, saved) || draft.timeZone !== saved.timeZone;
+  // The time zone shows, and so is saved, unless it's off.
+  const toSave = {
+    ...scheduleToSave(draft, saved),
+    timeZone: draft.cadence === "off" ? saved.timeZone : draft.timeZone,
+  };
+  const unsaved = !sameSchedule(toSave, saved) || toSave.timeZone !== saved.timeZone;
   return (
     <form
       aria-label="Organization digest"
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate(draft);
+        save.mutate(toSave);
       }}
     >
       <div className="flex flex-wrap items-end gap-3">

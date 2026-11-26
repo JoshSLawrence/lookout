@@ -145,6 +145,37 @@ describe("Team digest", () => {
     });
   });
 
+  it("compares and saves only the fields its cadence shows", async () => {
+    const daily: TeamDigest = { ...weeklyDefault, cadence: "daily" };
+    const sent: unknown[] = [];
+    useTeam(daily);
+    server.use(
+      handlers.setTeamDigest({ ...daily, time: "09:15" }, (r) => {
+        void r.json().then((b: unknown) => sent.push(b));
+      }),
+    );
+    renderApp(`/o/contoso/teams/${payments.id}`);
+    const form = await openDigestTab();
+    const often = within(form).getByRole("combobox", { name: "How often" });
+    const save = within(form).getByRole("button", { name: "Save" });
+
+    // A Day picked, then hidden again: what shows is what's saved.
+    await userEvent.selectOptions(often, "weekly");
+    await userEvent.selectOptions(within(form).getByRole("combobox", { name: "Day" }), "friday");
+    await userEvent.selectOptions(often, "daily");
+    expect(within(form).queryByText("Not saved yet.")).toBeNull();
+    expect(save).toBeDisabled();
+
+    // Saving a change sends the saved Day, not the hidden one.
+    const time = within(form).getByLabelText("Time of day");
+    await userEvent.clear(time);
+    await userEvent.type(time, "09:15");
+    await userEvent.click(save);
+    await waitFor(() => {
+      expect(sent).toEqual([{ cadence: "daily", time: "09:15", weekday: "monday" }]);
+    });
+  });
+
   it("leaves the Team page's one primary to Add a member, on its Notifications tab", async () => {
     useTeam(weeklyDefault);
     renderApp(`/o/contoso/teams/${payments.id}`);
@@ -556,6 +587,52 @@ describe("Organization digest", () => {
     await userEvent.click(save);
     await waitFor(() => {
       expect(screen.queryByText("Not saved yet.")).toBeNull();
+    });
+  });
+
+  it("has nothing to save when what it shows is what's saved", async () => {
+    useNotificationsPage(fabrikam);
+    server.use(handlers.organizationDigest(off));
+    renderApp("/o/fabrikam/notifications");
+    const form = await screen.findByRole("form", { name: "Organization digest" });
+    const often = within(form).getByRole("combobox", { name: "How often" });
+
+    // A Day and a time zone picked, then hidden again by Off.
+    await userEvent.selectOptions(often, "weekly");
+    await userEvent.selectOptions(within(form).getByRole("combobox", { name: "Day" }), "friday");
+    await userEvent.selectOptions(
+      within(form).getByRole("combobox", { name: "Time zone" }),
+      "Asia/Tokyo",
+    );
+    await userEvent.selectOptions(often, "off");
+    expect(within(form).queryByText("Not saved yet.")).toBeNull();
+    expect(within(form).getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("saves the saved value of a field its cadence hides", async () => {
+    const sent: unknown[] = [];
+    const weekly: OrganizationDigest = { ...off, cadence: "weekly" };
+    useNotificationsPage(fabrikam);
+    server.use(
+      handlers.organizationDigest(weekly),
+      handlers.setOrganizationDigest({ ...weekly, cadence: "daily" }, (r) => {
+        void r.json().then((b: unknown) => sent.push(b));
+      }),
+    );
+    renderApp("/o/fabrikam/notifications");
+    const form = await screen.findByRole("form", { name: "Organization digest" });
+    // A Day changed, then hidden by Daily.
+    await userEvent.selectOptions(within(form).getByRole("combobox", { name: "Day" }), "friday");
+    await userEvent.selectOptions(
+      within(form).getByRole("combobox", { name: "How often" }),
+      "daily",
+    );
+    expect(within(form).getByText("Not saved yet.")).toBeVisible();
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toEqual([
+        { cadence: "daily", time: "08:00", weekday: "monday", timeZone: "UTC" },
+      ]);
     });
   });
 

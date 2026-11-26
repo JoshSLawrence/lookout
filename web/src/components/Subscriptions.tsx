@@ -134,6 +134,17 @@ export function SubscriptionsSection({
       await refresh();
     },
   });
+  // Once one is deleted, and the list has it no more, focus goes from the
+  // section's heading, where the confirm dialog left it, to the Edit of the
+  // Subscription after it, or else New Subscription: an ID, or null.
+  const afterDelete = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (remove.isPending || !remove.isSuccess) return;
+    const next = afterDelete.current;
+    afterDelete.current = undefined;
+    if (next === undefined) return;
+    ((next === null ? null : editButtons.current.get(next)) ?? createButton.current)?.focus();
+  }, [remove.isPending, remove.isSuccess]);
 
   const create = (
     <Button
@@ -239,6 +250,7 @@ export function SubscriptionsSection({
                 }}
                 onDelete={() => {
                   setSaved(null);
+                  afterDelete.current = list.data[i + 1]?.id ?? null;
                   remove.mutate(sub.id);
                 }}
               />
@@ -507,6 +519,8 @@ export function SubscriptionForm({
       className="overflow-hidden rounded-lg border border-border bg-surface shadow-sm"
       onSubmit={(e) => {
         e.preventDefault();
+        // Its submit stays focusable while it saves: once is enough.
+        if (pending) return;
         // In the order the API keeps them.
         onSubmit({ eventKinds: allEventKinds.filter((k) => kinds.includes(k)), rule });
       }}
@@ -805,6 +819,8 @@ export function SubscriptionForm({
             variant="primary"
             disabled={noKinds}
             loading={pending}
+            // Focusable while it saves, so a failure leaves the focus here.
+            keepFocus
             loadingLabel={submitLabel === "Save" ? "Saving…" : "Subscribing…"}
           >
             {submitLabel}

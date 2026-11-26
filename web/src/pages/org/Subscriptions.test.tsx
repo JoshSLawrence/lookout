@@ -446,6 +446,86 @@ describe("My Subscriptions", () => {
     expect(screen.getByRole("button", { name: "Edit Subscription 1" })).toHaveFocus();
   });
 
+  it("keeps the focus on Save while it saves, and when saving fails", async () => {
+    useOrg();
+    let puts = 0;
+    let answer = () => {};
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    server.use(
+      handlers.mySubscriptions({ subscriptions: [subscription()] }),
+      http.put("*/api/v1/orgs/:orgSlug/subscriptions/:id", async () => {
+        puts++;
+        await answered;
+        return HttpResponse.json(
+          {
+            code: "invalid_rule",
+            message: "That rule matches nothing. Choose another, then save.",
+          },
+          { status: 422 },
+        );
+      }),
+    );
+    renderApp("/o/contoso/notifications");
+    const first = await screen.findByRole("listitem", { name: "Subscription 1" });
+    await userEvent.click(within(first).getByRole("button", { name: "Edit Subscription 1" }));
+    const form = screen.getByRole("form", { name: "Edit Subscription 1" });
+    const save = within(form).getByRole("button", { name: "Save" });
+    await userEvent.click(save);
+    // Saving, it stays focusable, so the focus doesn't drop to the page.
+    await waitFor(() => {
+      expect(save).toHaveAttribute("aria-busy", "true");
+    });
+    expect(save).not.toBeDisabled();
+    expect(save).toHaveAttribute("aria-disabled", "true");
+    expect(save).toHaveFocus();
+    // Pressed again meanwhile, it doesn't save twice.
+    await userEvent.click(save);
+    expect(puts).toBe(1);
+
+    answer();
+    expect(await within(form).findByText(/That rule matches nothing/)).toBeInTheDocument();
+    expect(save).toHaveFocus();
+  });
+
+  it("moves the focus to the next Subscription's Edit once one is deleted, else New Subscription", async () => {
+    useOrg();
+    const second = subscription({ id: "5b5b5b5b-0000-4000-8000-000000000002" });
+    let subscriptions = [subscription(), second];
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/subscriptions", () => HttpResponse.json({ subscriptions })),
+      http.delete("*/api/v1/orgs/:orgSlug/subscriptions/:id", ({ params }) => {
+        subscriptions = subscriptions.filter((x) => x.id !== params.id);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderApp("/o/contoso/notifications");
+    const deleteOne = async (label: string) => {
+      const item = await screen.findByRole("listitem", { name: label });
+      await userEvent.click(within(item).getByRole("button", { name: "Delete" }));
+      await userEvent.click(
+        within(await screen.findByRole("dialog")).getByRole("button", { name: `Delete ${label}` }),
+      );
+    };
+
+    // The second is the first now, and has the focus.
+    await deleteOne("Subscription 1");
+    await waitFor(() => {
+      expect(screen.getAllByRole("listitem", { name: /^Subscription \d$/ })).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Edit Subscription 1" })).toHaveFocus();
+    });
+
+    // With none after it, New Subscription has it.
+    await deleteOne("Subscription 1");
+    await screen.findByText("No Subscriptions yet");
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "New Subscription" })).toHaveFocus();
+    });
+  });
+
   it("opens a Subscribe shortcut's old link, to the Subscriptions page, pre-filled on Notifications", async () => {
     useOrg();
     server.use(handlers.mySubscriptions({ subscriptions: [] }), handlers.teamsById([payments]));
