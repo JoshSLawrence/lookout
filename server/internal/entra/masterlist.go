@@ -557,16 +557,12 @@ func (s *Service) CountAppRegistrations(ctx context.Context, orgID uuid.UUID, f 
 	return n, nil
 }
 
-// AppRegistrations returns a page of the master list: the Organization's
-// mirrored app registrations, including those deleted in Entra, filtered
-// and sorted. Any Organization member can read them.
-func (s *Service) AppRegistrations(ctx context.Context, m tenancy.Membership, o ListOptions) (AppRegistrationPage, error) {
-	return s.AppRegistrationsIn(ctx, s.pool, m, o)
-}
-
-// AppRegistrationsIn is AppRegistrations, read through db: a caller's
-// REPEATABLE READ transaction, so that the page agrees with what else the
-// caller reads in it, such as the page's Rotation bindings.
+// AppRegistrationsIn returns a page of the master list: the
+// Organization's mirrored app registrations, including those deleted in
+// Entra, filtered and sorted. Any Organization member can read them. It
+// reads through db: for anything read with them, such as the page's
+// Rotation bindings, a caller's REPEATABLE READ transaction, so that the
+// page agrees with it (#273).
 func (s *Service) AppRegistrationsIn(ctx context.Context, db dbq.DBTX, m tenancy.Membership, o ListOptions) (AppRegistrationPage, error) {
 	if o.Size < 1 || o.Size > MaxPageSize {
 		return AppRegistrationPage{}, fmt.Errorf("page size %d is outside 1 to %d", o.Size, MaxPageSize)
@@ -635,15 +631,10 @@ func (s *Service) AppRegistrationsIn(ctx context.Context, db dbq.DBTX, m tenancy
 	return page, nil
 }
 
-// AppRegistration returns one of the Organization's app registrations, or
-// tenancy.ErrNotFound.
-func (s *Service) AppRegistration(ctx context.Context, m tenancy.Membership, id uuid.UUID) (AppRegistration, error) {
-	return s.AppRegistrationIn(ctx, s.pool, m, id)
-}
-
-// AppRegistrationIn is AppRegistration, read through db: a caller's
-// REPEATABLE READ transaction, so that its client secrets agree with what
-// else the caller reads in it, such as its Rotation bindings.
+// AppRegistrationIn returns one of the Organization's app registrations,
+// or tenancy.ErrNotFound. It reads through db: for anything read with it,
+// such as its Rotation bindings, a caller's REPEATABLE READ transaction,
+// so that its client secrets agree with it (#273).
 func (s *Service) AppRegistrationIn(ctx context.Context, db dbq.DBTX, m tenancy.Membership, id uuid.UUID) (AppRegistration, error) {
 	q := dbq.New(db)
 	row, err := q.GetAppRegistration(ctx, dbq.GetAppRegistrationParams{OrganizationID: m.OrgID, ID: id})
