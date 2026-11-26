@@ -1,0 +1,27 @@
+Lookout · Contoso
+
+The Entra connection of Contoso works again
+===========================================
+
+Lookout’s check passed at 16 Nov 2026, 09:40 UTC. The connection had
+been failing for about an hour, since 16 Nov 2026, 08:40 UTC. Entra was
+refusing the connection’s client secret. An Organization admin saved a
+new client secret.
+
+If rotations that use the connection failed meanwhile, Lookout retries
+them on its own. Each writes a new value, so anything that reads a Key
+Vault secret only when it starts may need a restart.
+
+  Entra tenant   Contoso
+  Failing from   16 Nov 2026, 08:40 UTC
+  Working since  16 Nov 2026, 09:40 UTC
+
+Open the Entra tenants page:
+https://lookout.contoso.example/o/contoso/entra-tenants
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re an Organization admin of Contoso.
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example

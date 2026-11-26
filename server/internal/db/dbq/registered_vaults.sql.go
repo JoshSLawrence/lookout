@@ -432,7 +432,7 @@ const getRegisteredVaultHealth = `-- name: GetRegisteredVaultHealth :one
 SELECT v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
     v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since,
-    k.last_checked_at AS connection_checked_at,
+    coalesce(k.last_checked_at, t.key_vault_checked_at) AS connection_checked_at,
     coalesce(k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS client_secret_set_at
 FROM registered_vaults v
 LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
@@ -463,7 +463,7 @@ type GetRegisteredVaultHealthRow struct {
 
 // A Registered vault's last test, with its connection, and the client ID that
 // has now: what the test was of, unless they differ; when its Key Vault
-// connection, if that's what it is, was last checked; and when an Organization
+// connection was last checked, or its Entra connection's Key Vault token; and when an Organization
 // admin last saved its connection's client secret, which a self-rotation doesn't
 // change.
 func (q *Queries) GetRegisteredVaultHealth(ctx context.Context, arg GetRegisteredVaultHealthParams) (GetRegisteredVaultHealthRow, error) {
@@ -491,7 +491,7 @@ const getRegisteredVaultHealthForUpdate = `-- name: GetRegisteredVaultHealthForU
 SELECT v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
     v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since, v.last_test_no_token, v.failing_own,
-    k.last_checked_at AS connection_checked_at,
+    coalesce(k.last_checked_at, t.key_vault_checked_at) AS connection_checked_at,
     coalesce(k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS client_secret_set_at
 FROM registered_vaults v
 LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
@@ -1276,6 +1276,39 @@ type ListVaultsFailingForConnectionParams struct {
 // for want of a token, or of its client secret.
 func (q *Queries) ListVaultsFailingForConnection(ctx context.Context, arg ListVaultsFailingForConnectionParams) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, listVaultsFailingForConnection, arg.OrganizationID, arg.KeyVaultConnectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listVaultsFailingForEntraConnection = `-- name: ListVaultsFailingForEntraConnection :many
+SELECT id FROM registered_vaults
+WHERE organization_id = $1 AND entra_tenant_id = $2::uuid
+  AND failing_since IS NOT NULL AND last_test_problem IN ('connection', 'client_secret_unreadable')
+ORDER BY id
+`
+
+type ListVaultsFailingForEntraConnectionParams struct {
+	OrganizationID uuid.UUID
+	EntraTenantID  uuid.UUID
+}
+
+// ListVaultsFailingForConnection, of an Entra tenant's Entra connection.
+func (q *Queries) ListVaultsFailingForEntraConnection(ctx context.Context, arg ListVaultsFailingForEntraConnectionParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listVaultsFailingForEntraConnection, arg.OrganizationID, arg.EntraTenantID)
 	if err != nil {
 		return nil, err
 	}

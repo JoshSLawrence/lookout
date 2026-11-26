@@ -128,7 +128,12 @@ func (sc *emailScene) pass(by time.Duration) {
 	sc.h.exec(`UPDATE key_vault_connections SET last_checked_at = last_checked_at - $1::interval, first_failure_at = first_failure_at - $1::interval,
 		failing_since = failing_since - $1::interval, notified_failing_since = notified_failing_since - $1::interval, recovered_notified_at = recovered_notified_at - $1::interval,
 		client_secret_unreadable_at = client_secret_unreadable_at - $1::interval`, by)
-	sc.h.exec(`UPDATE entra_tenants SET last_sync_succeeded_at = last_sync_succeeded_at - $1::interval, last_sync_error_at = last_sync_error_at - $1::interval`, by)
+	sc.h.exec(`UPDATE entra_tenants SET last_sync_succeeded_at = last_sync_succeeded_at - $1::interval, last_sync_error_at = last_sync_error_at - $1::interval,
+		last_sync_finished_at = last_sync_finished_at - $1::interval, first_sync_failure_at = first_sync_failure_at - $1::interval,
+		sync_failing_since = sync_failing_since - $1::interval, key_vault_checked_at = key_vault_checked_at - $1::interval,
+		key_vault_first_failure_at = key_vault_first_failure_at - $1::interval, key_vault_failing_since = key_vault_failing_since - $1::interval,
+		notified_failing_since = notified_failing_since - $1::interval, recovered_notified_at = recovered_notified_at - $1::interval,
+		client_secret_unreadable_at = client_secret_unreadable_at - $1::interval`, by)
 }
 
 // work runs the checks that are due, and those queued, until there are none, as
@@ -821,7 +826,7 @@ func TestHealthEmailsOfLiftedVaults(t *testing.T) {
 			t.Helper()
 			err := error(nil)
 			if !ok {
-				err = q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{TenantID: sc.contoso, Error: new("x")})
+				_, err = q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{TenantID: sc.contoso, Error: new("x"), FailedAt: time.Now()})
 			} else if err = sc.h.pool.QueryRow(ctx, `SELECT client_secret_set_at FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&set); err == nil {
 				_, err = q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{TenantID: sc.contoso, ConnectionSetAt: set, DeltaLink: new("x")})
 			}
@@ -899,8 +904,8 @@ func TestHealthEmailNeverForNoToken(t *testing.T) {
 				if err := sc.h.pool.QueryRow(ctx, `SELECT client_secret_set_at FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&set); err != nil {
 					t.Fatal(err)
 				}
-				if n, err := q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{TenantID: sc.contoso, ConnectionSetAt: set, DeltaLink: new("x")}); err != nil || n != 1 {
-					t.Fatalf("recorded %d syncs: %v", n, err)
+				if _, err := q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{TenantID: sc.contoso, ConnectionSetAt: set, DeltaLink: new("x")}); err != nil {
+					t.Fatalf("recorded no sync: %v", err)
 				}
 			}
 			synced()
@@ -911,7 +916,7 @@ func TestHealthEmailNeverForNoToken(t *testing.T) {
 				sc.pass(time.Hour)
 				since = since.Add(-time.Hour)
 				if every > 0 && hour%every == 0 {
-					if err := q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{TenantID: sc.contoso, Error: new("x")}); err != nil {
+					if _, err := q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{TenantID: sc.contoso, Error: new("x"), FailedAt: time.Now()}); err != nil {
 						t.Fatal(err)
 					}
 					sc.pass(time.Minute)

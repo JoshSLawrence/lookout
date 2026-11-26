@@ -9351,6 +9351,13 @@ components:
           description: The Registered vault's ID, for one only.
         problem:
           type: string
+          description: |
+            What's wrong. `sync_failed` is an Entra connection whose syncs are
+            failing: not after one that failed, nor for less than 10 minutes
+            for what may pass, as its email isn't sent. `check_failing` is a
+            Registered vault's or a Key Vault connection's health checks
+            failing, or an Entra connection that syncs but gets no Key Vault
+            token.
           enum:
             - sync_failed
             - write_insufficient
@@ -9367,7 +9374,7 @@ components:
         vaultCount:
           type: integer
           minimum: 0
-          description: How many Registered vaults a Key Vault connection reaches, for its `check_failing`.
+          description: How many Registered vaults a Key Vault connection, or an Entra connection, reaches, for its `check_failing`.
         at:
           type: string
           format: date-time

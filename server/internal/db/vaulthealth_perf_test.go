@@ -12,8 +12,8 @@ import (
 )
 
 // TestVaultHealthQueriesPerformance times what health checks read, of far more
-// vaults than any deployment has: 10,000 of them, and 1,000 Key Vault
-// connections, over ten Organizations.
+// vaults than any deployment has: 11,000 of them, 1,000 Key Vault connections
+// and ten Entra connections, over ten Organizations.
 func TestVaultHealthQueriesPerformance(t *testing.T) {
 	d := dbtest.Migrated(t)
 	ctx := t.Context()
@@ -26,6 +26,12 @@ func TestVaultHealthQueriesPerformance(t *testing.T) {
 			SELECT o.id, 'Writer ' || n, gen_random_uuid(), gen_random_uuid(), 1, '\x00', now() - n * interval '4 minutes',
 				CASE WHEN n % 10 = 0 THEN 'invalid_secret' END, CASE WHEN n % 10 = 0 THEN now() - interval '1 day' END
 			FROM organizations o, generate_series(1, 100) n`,
+		// Each Organization's Entra connection reaches 100 vaults, and its Key
+		// Vault token was last checked 7 hours ago, so it's due.
+		`INSERT INTO registered_vaults (organization_id, name, vault_uri, entra_tenant_id)
+			SELECT t.organization_id, 'Entra-' || n, 'https://kv-' || t.tenant_id || '-' || n || '.vault.azure.net/', t.tenant_id
+			FROM entra_tenants t, generate_series(1, 100) n`,
+		`UPDATE entra_tenants SET key_vault_checked_at = now() - interval '7 hours'`,
 		`INSERT INTO registered_vaults (organization_id, name, vault_uri, key_vault_connection_id, last_tested_at, last_tested_client_id, last_test_problem, failing_since)
 			SELECT k.organization_id, k.display_name || '-' || n, 'https://kv-' || k.id || '-' || n || '.vault.azure.net/', k.id,
 				now() - n * interval '40 minutes', k.client_id,
@@ -56,6 +62,10 @@ func TestVaultHealthQueriesPerformance(t *testing.T) {
 		}},
 		{"the Key Vault connections due a check", 20 * time.Millisecond, func() (int, error) {
 			ids, err := q.ListKeyVaultConnectionsDueCheck(ctx, dbq.ListKeyVaultConnectionsDueCheckParams{Now: now, CheckEverySecs: 6 * 3600, RetrySecs: 600, RecheckFailingSecs: 3600, JustSavedSecs: 720, MaxRows: 200})
+			return len(ids), err
+		}},
+		{"the Entra connections whose Key Vault token is due a check", 20 * time.Millisecond, func() (int, error) {
+			ids, err := q.ListEntraConnectionsDueKeyVaultCheck(ctx, dbq.ListEntraConnectionsDueKeyVaultCheckParams{Now: now, CheckEverySecs: 6 * 3600, RetrySecs: 600, RecheckFailingSecs: 3600, JustSavedSecs: 720, MaxRows: 200})
 			return len(ids), err
 		}},
 		{"what's wrong with an Organization's connections and vaults", 50 * time.Millisecond, func() (int, error) {

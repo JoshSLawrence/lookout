@@ -466,6 +466,14 @@ WITH expired AS (
     WHERE k.organization_id = $1 AND k.failing_since IS NOT NULL
       AND k.client_secret_unreadable_at IS NULL
       AND NOT EXISTS (SELECT 1 FROM expired x WHERE x.key_vault_connection_id = k.id)
+), failing_entra_tokens AS (
+    -- An Entra connection that gets no Key Vault token, though its syncs aren't
+    -- failing, which would say it doesn't work already.
+    SELECT t.tenant_id, t.organization_id, t.display_name, t.users_may_sign_in, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext, t.client_secret_set_at, t.created_by, t.created_at, t.updated_at, t.write_mode, t.granted_permissions, t.service_principal_id, t.write_mode_checked_at, t.password_lifetime_status, t.password_max_lifetime, t.password_lifetime_days, t.delta_link, t.last_sync_started_at, t.last_sync_finished_at, t.last_sync_succeeded_at, t.last_full_sync_at, t.owners_refreshed_at, t.last_sync_error, t.last_sync_error_at, t.client_secret_unreadable_at, t.client_secret_unreadable_reason, t.sign_in_approval, t.sign_in_approval_client_id, t.sign_in_approval_checked_at, t.last_sync_problem, t.first_sync_failure_at, t.sync_failing_since, t.key_vault_checked_at, t.key_vault_problem, t.key_vault_first_failure_at, t.key_vault_failing_since, t.notified_failing_since, t.recovered_notified_at, t.notified_problem
+    FROM entra_tenants t
+    WHERE t.organization_id = $1 AND t.key_vault_failing_since IS NOT NULL
+      AND t.sync_failing_since IS NULL AND t.client_secret_unreadable_at IS NULL
+      AND NOT EXISTS (SELECT 1 FROM expired x WHERE x.connection = 'entra' AND x.entra_tenant_id = t.tenant_id)
 ), problems AS (
     SELECT 'mail'::text AS connection, NULL::uuid AS tenant_id, NULL::uuid AS key_vault_connection_id, ''::text AS name,
         'client_secret_unreadable'::text AS problem, m.client_secret_unreadable_at::timestamptz AS at, ''::text AS subject,
@@ -477,10 +485,9 @@ WITH expired AS (
     FROM key_vault_connections k
     WHERE k.organization_id = $1 AND k.client_secret_unreadable_at IS NOT NULL
     UNION ALL
-    SELECT 'entra', t.tenant_id, NULL, t.display_name, 'sync_failed', t.last_sync_error_at, '', NULL, NULL, 0
+    SELECT 'entra', t.tenant_id, NULL, t.display_name, 'sync_failed', t.sync_failing_since, '', NULL, NULL, 0
     FROM entra_tenants t
-    WHERE t.organization_id = $1 AND t.last_sync_error_at IS NOT NULL
-      AND (t.last_sync_succeeded_at IS NULL OR t.last_sync_error_at > t.last_sync_succeeded_at)
+    WHERE t.organization_id = $1 AND t.sync_failing_since IS NOT NULL
     UNION ALL
     SELECT 'entra', t.tenant_id, NULL, t.display_name, 'write_insufficient', coalesce(t.write_mode_checked_at, t.created_at), '', NULL, NULL, 0
     FROM entra_tenants t
@@ -532,6 +539,10 @@ WITH expired AS (
         (SELECT count(*) FROM registered_vaults v WHERE v.organization_id = k.organization_id AND v.key_vault_connection_id = k.id)
     FROM failing_connections k
     UNION ALL
+    SELECT 'entra', t.tenant_id, NULL, t.display_name, 'check_failing', t.key_vault_failing_since, '', NULL, t.key_vault_problem,
+        (SELECT count(*) FROM registered_vaults v WHERE v.organization_id = t.organization_id AND v.entra_tenant_id = t.tenant_id)
+    FROM failing_entra_tokens t
+    UNION ALL
     SELECT 'vault', NULL, NULL, v.name, 'check_failing', v.failing_since, '', v.id, v.last_test_problem, 0
     FROM registered_vaults v
     LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
@@ -542,7 +553,7 @@ WITH expired AS (
           k.failing_since IS NOT NULL OR k.client_secret_unreadable_at IS NOT NULL
           OR EXISTS (SELECT 1 FROM expired x WHERE x.key_vault_connection_id = k.id)
           OR t.client_secret_unreadable_at IS NOT NULL
-          OR (t.last_sync_error_at IS NOT NULL AND (t.last_sync_succeeded_at IS NULL OR t.last_sync_error_at > t.last_sync_succeeded_at))
+          OR t.sync_failing_since IS NOT NULL OR t.key_vault_failing_since IS NOT NULL
           OR EXISTS (SELECT 1 FROM expired x WHERE x.connection = 'entra' AND x.entra_tenant_id = t.tenant_id)))
 )
 SELECT p.connection::text AS connection, p.tenant_id, p.key_vault_connection_id, p.name::text AS name,
@@ -575,8 +586,9 @@ type ListConnectionAttentionRow struct {
 
 // What's wrong with an Organization's Entra connections, Mail connection,
 // Key Vault connections and Registered vaults, for its Organization admins: an
-// Entra tenant whose last sync failed, or whose Entra connection may write too little to rotate
-// anything, a connection whose client secret Lookout can't read, whose
+// Entra tenant whose syncs are failing (package vaulthealth: not after one
+// that failed, as its email isn't), or whose Entra connection gets no Key Vault
+// token, or may write too little to rotate anything, a connection whose client secret Lookout can't read, whose
 // self-rotation is failing, or whose client secret has expired or expires
 // before a time (until); and, under either Orphan handling, each orphaned
 // client secret still on a connection's app registration in Entra, which
@@ -597,7 +609,7 @@ type ListConnectionAttentionRow struct {
 // connection; at is since
 // when, or when it expires; check_problem is what a failing check found, and
 // vaults how many Registered vaults a Key Vault connection whose checks are
-// failing reaches; subject
+// failing, or an Entra connection that gets no Key Vault token, reaches; subject
 // is an orphaned client secret's display name, or its key ID, and empty
 // for every other problem. severity ranks each on ListDigestAttention's
 // scale (1 Broken, 2 failing, 3 expired, 4 paused, 5 orphaned, 6

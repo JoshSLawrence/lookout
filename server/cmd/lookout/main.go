@@ -331,6 +331,9 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		return fmt.Errorf("create River client: %w", err)
 	}
 	recorder := notify.NewRecorder(jobs)
+	// The sync emails Organization admins about its connection's health, and
+	// asks for checks of what works again with it.
+	syncer.Email, syncer.Jobs = entra.HealthEmailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL}, jobs
 	rotator, err := newRotator(cfg, pool, set, recorder, jobs, reg, log)
 	if err != nil {
 		return err

@@ -37,7 +37,9 @@ func (a *attentionScene) reset() {
 	a.h.exec(`UPDATE registered_vaults SET last_tested_at = now(), last_test_problem = NULL, first_failure_at = NULL, failing_since = NULL`)
 	a.h.exec(`UPDATE key_vault_connections SET last_checked_at = now(), last_check_problem = NULL, first_failure_at = NULL, failing_since = NULL,
 		client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL`)
-	a.h.exec(`UPDATE entra_tenants SET last_sync_error = NULL, last_sync_error_at = NULL, client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL`)
+	a.h.exec(`UPDATE entra_tenants SET last_sync_error = NULL, last_sync_error_at = NULL, client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL,
+		last_sync_problem = NULL, first_sync_failure_at = NULL, sync_failing_since = NULL,
+		key_vault_checked_at = NULL, key_vault_problem = NULL, key_vault_first_failure_at = NULL, key_vault_failing_since = NULL`)
 	a.h.exec(`DELETE FROM connection_self_rotations`)
 }
 
@@ -173,8 +175,20 @@ func TestVaultHealthNeedsAttention(t *testing.T) {
 		}, []string{"Checks failing (no token): Payments production (Registered vault)"}},
 		{"an Entra connection that can't sync", func() {
 			a.failVault(a.vault.Id, "connection", 2*time.Hour)
-			h.exec(`UPDATE entra_tenants SET last_sync_error = 'x', last_sync_error_at = $2, last_sync_succeeded_at = $2::timestamptz - interval '1 day' WHERE tenant_id = $1`, a.contoso, a.sum.now.Add(-time.Minute))
+			h.exec(`UPDATE entra_tenants SET last_sync_error = 'x', last_sync_error_at = $2, last_sync_succeeded_at = $2::timestamptz - interval '1 day',
+				last_sync_problem = 'invalid_secret', first_sync_failure_at = $2, sync_failing_since = $2 WHERE tenant_id = $1`, a.contoso, a.sum.now.Add(-time.Minute))
 		}, []string{"Sync failing: Contoso (Entra connection)"}},
+		// Its email isn't sent either, until it's failing (D12).
+		{"an Entra connection whose last sync failed, a moment ago", func() {
+			a.failVault(a.vault.Id, "connection", 2*time.Hour)
+			h.exec(`UPDATE entra_tenants SET last_sync_error = 'x', last_sync_error_at = $2, last_sync_succeeded_at = $2::timestamptz - interval '1 day',
+				last_sync_problem = 'unreachable', first_sync_failure_at = $2 WHERE tenant_id = $1`, a.contoso, a.sum.now.Add(-time.Minute))
+		}, []string{"Checks failing (no token): Payments production (Registered vault)"}},
+		{"an Entra connection that syncs, and gets no Key Vault token", func() {
+			a.failVault(a.vault.Id, "connection", 2*time.Hour)
+			h.exec(`UPDATE entra_tenants SET key_vault_checked_at = $2, key_vault_problem = 'consent_missing', key_vault_first_failure_at = $2,
+				key_vault_failing_since = $2 WHERE tenant_id = $1`, a.contoso, a.sum.now.Add(-time.Minute))
+		}, []string{"No Key Vault token: Contoso (Entra connection)"}},
 		{"an Entra connection whose client secret is unreadable", func() {
 			a.failVault(a.vault.Id, "client_secret_unreadable", 2*time.Hour)
 			h.exec(`UPDATE entra_tenants SET client_secret_unreadable_at = $2, client_secret_unreadable_reason = 'x' WHERE tenant_id = $1`, a.contoso, a.sum.now.Add(-time.Minute))

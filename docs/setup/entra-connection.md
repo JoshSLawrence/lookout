@@ -246,7 +246,41 @@ leaves them and tells their Recipients once (Report only). Deleting one
 needs the same write access as rotating.
 
 Each Entra tenant shows when it last synced, when it last had a full sync,
-and, if the last sync failed, why. The worker's `/metrics` export
+and, if the last sync failed, why.
+
+### Health and emails
+
+An Entra connection is **Failing** (GLOSSARY: Health check) when its syncs keep
+failing, or, while vaults are reached with it, Registered or unregistered,
+Entra gives it no Key Vault token, which its syncs don't need: Azure Key Vault's
+own enterprise application not enabled in the tenant, for one. Then the Overview,
+and the Admin version of the Organization digest, list it, and every
+Organization admin is emailed, once, and once again when it works.
+
+- A problem a person has to fix makes it failing at the first sync that finds
+  it: Entra refusing or expiring its client secret, no such tenant or app
+  registration, the Microsoft Graph permissions not granted, or a client secret
+  that Lookout can't decrypt. Lookout checks its Key Vault token as it checks a
+  Key Vault connection's: every 6 hours, at once when a vault that's reached
+  with it gets none, and hourly while that's failing.
+- What may pass, such as Entra or Microsoft Graph not answering, throttling, or a
+  sync stopped as the worker stops, makes it failing only once syncs have failed
+  for 10 minutes or more, with none passing between. One failed sync never does.
+- A client secret saved less than 12 minutes ago, or one that a self-rotation
+  switched to and Entra doesn't accept everywhere yet, makes nothing failing.
+- It works again once a sync passes and, while vaults are reached with it, a
+  check of its Key Vault token after it was emailed as failing does: that check
+  is made as soon as a sync passes. Then its vaults that were failing for want of
+  a token are checked at once, so one that's still failing for a reason of its
+  own is emailed about within the minute. A vault never sends an email for
+  getting no token: that's its connection's.
+- After the email that it works again, the next that it's failing waits for 24
+  hours: one that comes and goes sends a pair a day.
+
+The email says what's wrong, what that stops (syncs, rotations, and the vaults
+reached with it, when it gets no token at all), its Registered vaults and how
+many Rotation bindings use it, and what to do. Its button opens the Entra tenants
+page, or, when it's Key Vault that refuses it, the Key Vaults page. The worker's `/metrics` export
 `lookout_entra_sync_lag_seconds` (seconds since each tenant last synced),
 `lookout_entra_syncs_total` and `lookout_entra_sync_duration_seconds`, and
 `lookout_graph_throttled_total` and `lookout_graph_throttle_wait_seconds_total`

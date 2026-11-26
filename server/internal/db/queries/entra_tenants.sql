@@ -65,7 +65,17 @@ SET client_id = @client_id,
     delta_link = NULL,
     last_sync_finished_at = NULL,
     last_sync_error = NULL,
-    last_sync_error_at = NULL
+    last_sync_error_at = NULL,
+    -- What its syncs and Key Vault token checks found says nothing of the new
+    -- one, which is checked again at once. What Organization admins were
+    -- emailed stays: the next sync that passes, or check, says it works again.
+    last_sync_problem = NULL,
+    first_sync_failure_at = NULL,
+    sync_failing_since = NULL,
+    key_vault_checked_at = NULL,
+    key_vault_problem = NULL,
+    key_vault_first_failure_at = NULL,
+    key_vault_failing_since = NULL
 WHERE organization_id = @organization_id AND tenant_id = @tenant_id
 RETURNING *;
 
@@ -127,42 +137,176 @@ ORDER BY entra_tenants.last_sync_finished_at NULLS FIRST, entra_tenants.tenant_i
 SELECT tenant_id, created_at, last_sync_succeeded_at FROM entra_tenants;
 
 -- name: GetEntraTenantForSync :one
+-- last_sync_finished_at and the sync's health are as the sync starts, which
+-- it records what it found after.
 SELECT tenant_id, organization_id, client_id, client_secret_key_version, client_secret_ciphertext,
-    client_secret_set_at, delta_link, last_full_sync_at, write_mode_checked_at, owners_refreshed_at
+    client_secret_set_at, delta_link, last_full_sync_at, write_mode_checked_at, owners_refreshed_at,
+    last_sync_finished_at, last_sync_problem, first_sync_failure_at, sync_failing_since
 FROM entra_tenants
 WHERE tenant_id = @tenant_id;
 
 -- name: RecordSyncStarted :exec
 UPDATE entra_tenants SET last_sync_started_at = now() WHERE tenant_id = @tenant_id;
 
--- name: RecordSyncSucceeded :execrows
+-- name: RecordSyncSucceeded :one
 -- Records a sync through the connection whose client secret was set at
 -- connection_set_at. If the connection changed while it ran, nothing
--- changes, so the next sync starts afresh with the new connection.
+-- changes, so the next sync starts afresh with the new connection, and no row
+-- is returned.
 -- started_at, when the sync started by the syncer's clock, dates the full
 -- sync and the owners refresh, since that clock decides when each is due.
-UPDATE entra_tenants
+-- A sync that passes clears its health (package vaulthealth). It returns what
+-- decides whether Organization admins are due an email about the connection's
+-- health, and what the last sync had found, if it failed, which says why it was
+-- failing.
+UPDATE entra_tenants t
 SET delta_link = @delta_link,
     last_sync_finished_at = now(),
     last_sync_succeeded_at = now(),
-    last_full_sync_at = CASE WHEN sqlc.arg(full_sync)::boolean THEN sqlc.arg(started_at)::timestamptz ELSE last_full_sync_at END,
-    owners_refreshed_at = CASE WHEN sqlc.arg(owners_refreshed)::boolean THEN sqlc.arg(started_at)::timestamptz ELSE owners_refreshed_at END,
+    last_full_sync_at = CASE WHEN sqlc.arg(full_sync)::boolean THEN sqlc.arg(started_at)::timestamptz ELSE t.last_full_sync_at END,
+    owners_refreshed_at = CASE WHEN sqlc.arg(owners_refreshed)::boolean THEN sqlc.arg(started_at)::timestamptz ELSE t.owners_refreshed_at END,
     last_sync_error = NULL,
     last_sync_error_at = NULL,
+    last_sync_problem = NULL,
+    first_sync_failure_at = NULL,
+    sync_failing_since = NULL,
     -- The sync reached Entra, so its client secret decrypted.
     client_secret_unreadable_at = NULL,
     client_secret_unreadable_reason = NULL
-WHERE tenant_id = @tenant_id AND client_secret_set_at = @connection_set_at;
+FROM (SELECT o.tenant_id, o.last_sync_problem, o.first_sync_failure_at, o.sync_failing_since FROM entra_tenants o WHERE o.tenant_id = @tenant_id) old
+WHERE t.tenant_id = @tenant_id AND old.tenant_id = t.tenant_id AND t.client_secret_set_at = @connection_set_at
+RETURNING t.organization_id, old.last_sync_problem AS was_problem, old.first_sync_failure_at AS was_first_failure_at,
+    old.sync_failing_since AS was_failing_since,
+    t.key_vault_checked_at, t.key_vault_problem, t.key_vault_first_failure_at, t.key_vault_failing_since,
+    t.notified_failing_since;
 
--- name: RecordSyncFailed :exec
--- Records a failed sync. If the delta link has expired, forget it, so the
--- next sync is a full sync.
+-- name: RecordSyncFailed :one
+-- Records a failed sync at failed_at, the database's clock (GetClock). If the
+-- delta link has expired, forget it, so the next sync is a full sync. The
+-- sync's health (package vaulthealth) is what the syncer worked out from what
+-- it read as the sync started (GetEntraTenantForSync): it's stored only if the
+-- connection is the one the sync used, and no other sync finished meanwhile.
+-- It returns what decides whether Organization admins are due an email about
+-- the connection's health.
 UPDATE entra_tenants
 SET last_sync_finished_at = now(),
     last_sync_error = @error,
-    last_sync_error_at = now(),
-    delta_link = CASE WHEN @forget_delta_link::boolean THEN NULL ELSE delta_link END
-WHERE tenant_id = @tenant_id;
+    last_sync_error_at = sqlc.arg(failed_at)::timestamptz,
+    delta_link = CASE WHEN @forget_delta_link::boolean THEN NULL ELSE delta_link END,
+    last_sync_problem = CASE WHEN client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
+        THEN sqlc.narg(problem)::text ELSE last_sync_problem END,
+    first_sync_failure_at = CASE WHEN client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
+        THEN sqlc.narg(first_failure_at)::timestamptz ELSE first_sync_failure_at END,
+    sync_failing_since = CASE WHEN client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
+        THEN sqlc.narg(failing_since)::timestamptz ELSE sync_failing_since END
+WHERE tenant_id = @tenant_id
+RETURNING organization_id, sync_failing_since, key_vault_failing_since, notified_failing_since, recovered_notified_at;
+
+-- name: GetEntraConnectionHealth :one
+-- What an email about an Entra connection's health says, and what decides
+-- whether one is due, with the tenant locked (LockEntraConnection): whether
+-- vaults are reached with it, so that its Key Vault token is part of its
+-- health, and its Organization's name.
+SELECT o.name AS organization_name, o.slug AS organization_slug,
+    (EXISTS (SELECT 1 FROM registered_vaults v WHERE v.organization_id = @organization_id AND v.entra_tenant_id = @tenant_id::uuid)
+        OR EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.organization_id = @organization_id AND b.vault_entra_tenant_id = @tenant_id::uuid)
+        OR EXISTS (SELECT 1 FROM app_registrations a
+            JOIN rotation_bindings b ON b.app_registration_id = a.id AND b.organization_id = a.organization_id
+            WHERE a.organization_id = @organization_id AND a.entra_tenant_id = @tenant_id::uuid
+              AND b.registered_vault_id IS NULL AND b.vault_entra_tenant_id IS NULL AND b.vault_key_vault_connection_id IS NULL))::boolean AS reaches_vaults
+FROM organizations o
+WHERE o.id = @organization_id;
+
+-- name: SetEntraConnectionEmailed :exec
+-- As SetRegisteredVaultEmailed, with what it was found failing for.
+UPDATE entra_tenants SET
+    notified_failing_since = sqlc.narg(notified_failing_since)::timestamptz,
+    recovered_notified_at = sqlc.narg(recovered_notified_at)::timestamptz,
+    notified_problem = sqlc.narg(notified_problem)::text
+WHERE organization_id = @organization_id AND tenant_id = @tenant_id;
+
+-- name: SetEntraConnectionNotifiedProblem :exec
+-- Stores what an Entra connection whose email says it's failing was last found
+-- failing for.
+UPDATE entra_tenants SET notified_problem = @notified_problem::text
+WHERE organization_id = @organization_id AND tenant_id = @tenant_id AND notified_failing_since IS NOT NULL;
+
+-- name: RecordEntraKeyVaultCheck :exec
+-- Stores what a check of the Entra connection's Key Vault token found, at
+-- checked_at (GetClock), as RecordKeyVaultConnectionCheck.
+UPDATE entra_tenants SET
+    key_vault_checked_at = @checked_at::timestamptz, key_vault_problem = sqlc.narg(problem)::text,
+    key_vault_first_failure_at = sqlc.narg(first_failure_at)::timestamptz, key_vault_failing_since = sqlc.narg(failing_since)::timestamptz
+WHERE organization_id = @organization_id AND tenant_id = @tenant_id;
+
+-- name: ListEntraConnectionsDueKeyVaultCheck :many
+-- The Entra connections, of every Organization, whose Key Vault token is due a
+-- check at now, or only the one of this Entra tenant, as
+-- ListKeyVaultConnectionsDueCheck: those that vaults are reached with,
+-- Registered or unregistered, and those whose last check failed, until one
+-- passes. One whose client secret is new, or the worker found it can't read, or
+-- that Organization admins were emailed is failing since it was last checked, is
+-- due at once: it's working again only once it's checked.
+SELECT t.tenant_id
+FROM entra_tenants t
+WHERE (sqlc.narg(tenant_id)::uuid IS NULL OR t.tenant_id = sqlc.narg(tenant_id)::uuid)
+  AND (t.key_vault_problem IS NOT NULL
+    -- As GetEntraConnectionHealth's reaches_vaults.
+    OR EXISTS (SELECT 1 FROM registered_vaults v WHERE v.organization_id = t.organization_id AND v.entra_tenant_id = t.tenant_id)
+    OR EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.organization_id = t.organization_id AND b.vault_entra_tenant_id = t.tenant_id)
+    OR EXISTS (SELECT 1 FROM app_registrations a
+        JOIN rotation_bindings b ON b.app_registration_id = a.id AND b.organization_id = a.organization_id
+        WHERE a.organization_id = t.organization_id AND a.entra_tenant_id = t.tenant_id
+          AND b.registered_vault_id IS NULL AND b.vault_entra_tenant_id IS NULL AND b.vault_key_vault_connection_id IS NULL))
+  AND (t.key_vault_checked_at IS NULL
+    OR t.key_vault_checked_at < t.client_secret_set_at
+    OR t.key_vault_checked_at < t.client_secret_unreadable_at
+    OR t.key_vault_checked_at < t.notified_failing_since
+    OR t.key_vault_checked_at <= sqlc.arg(now)::timestamptz - make_interval(secs => CASE
+        WHEN t.key_vault_problem IS NULL THEN sqlc.arg(check_every_secs)::double precision
+        WHEN t.key_vault_failing_since IS NULL THEN sqlc.arg(retry_secs)::double precision
+        ELSE sqlc.arg(recheck_failing_secs)::double precision END)
+    OR (t.key_vault_problem IS NOT NULL AND t.key_vault_failing_since IS NULL
+        AND t.key_vault_first_failure_at <= sqlc.arg(now)::timestamptz - make_interval(secs => sqlc.arg(retry_secs)::double precision)
+        AND t.key_vault_checked_at < t.key_vault_first_failure_at + make_interval(secs => sqlc.arg(retry_secs)::double precision))
+    OR (t.key_vault_problem = 'invalid_secret'
+        AND t.key_vault_checked_at < t.client_secret_set_at + make_interval(secs => sqlc.arg(just_saved_secs)::double precision)
+        AND t.client_secret_set_at <= sqlc.arg(now)::timestamptz - make_interval(secs => sqlc.arg(just_saved_secs)::double precision)))
+ORDER BY t.key_vault_checked_at NULLS FIRST, t.tenant_id
+LIMIT sqlc.arg(max_rows);
+
+-- name: CountRotationsUsingEntraConnection :one
+-- The Rotation bindings that use an Entra tenant's Entra connection, counted:
+-- those of its app registrations, whose client secrets Lookout creates with
+-- it, and those whose vault it reaches, Registered or unregistered (of which
+-- vault_bindings counts both, and unregistered the second); and when the first
+-- of them, and of those on its vaults, is due to rotate, as
+-- CountRotationsReaching, or the zero time if none is.
+WITH b AS (
+    SELECT b.paused_at, b.broken_at, b.rotation_threshold_days, c.end_at,
+        a.entra_tenant_id = @tenant_id::uuid AS in_tenant,
+        coalesce(v.entra_tenant_id = @tenant_id::uuid, false) AS on_vault,
+        (b.registered_vault_id IS NULL AND b.vault_key_vault_connection_id IS NULL
+            AND coalesce(b.vault_entra_tenant_id, a.entra_tenant_id) = @tenant_id::uuid) AS on_unregistered
+    FROM rotation_bindings b
+    JOIN app_registrations a ON a.id = b.app_registration_id AND a.organization_id = b.organization_id
+    LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
+    LEFT JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
+    WHERE b.organization_id = @organization_id
+), due AS (
+    SELECT b.*, b.end_at - make_interval(hours => 24 * CASE WHEN d.rotation_threshold_locked THEN d.rotation_threshold_days
+            ELSE coalesce(b.rotation_threshold_days, d.rotation_threshold_days, sqlc.arg(builtin_threshold_days)::integer) END) AS rotate_at,
+        b.paused_at IS NULL AND b.broken_at IS NULL AS rotates
+    FROM b
+    LEFT JOIN organization_defaults d ON d.organization_id = @organization_id
+    WHERE b.in_tenant OR b.on_vault OR b.on_unregistered
+)
+SELECT count(*)::bigint AS bindings,
+    count(*) FILTER (WHERE on_vault OR on_unregistered)::bigint AS vault_bindings,
+    count(*) FILTER (WHERE on_unregistered)::bigint AS unregistered,
+    coalesce(min(rotate_at) FILTER (WHERE rotates), '0001-01-01 00:00:00+00')::timestamptz AS next_rotation_at,
+    coalesce(min(rotate_at) FILTER (WHERE rotates AND (on_vault OR on_unregistered)), '0001-01-01 00:00:00+00')::timestamptz AS vault_next_rotation_at
+FROM due;
 
 -- name: ListEntraConnectionSecrets :many
 -- Every Entra connection's sealed client secret, for the worker to check

@@ -1,6 +1,8 @@
 package httpapi_test
 
 import (
+	"errors"
+	"flag"
 	"fmt"
 	"slices"
 	"strings"
@@ -56,12 +58,15 @@ type simObject struct {
 // simulation plays the worker, Organization admins, Entra and Key Vault for days,
 // at random, and holds every email to what's true as it's recorded.
 type simulation struct {
-	*emailScene
+	*entraScene
 	t   *testing.T
 	rng simRand
 	now time.Duration
-	// objects are the vaults and connections, and entra the Entra connection,
-	// which sends no email of its own.
+	// objects are the vaults and the Key Vault connection, and entra the Entra
+	// connection, whose problem is that Entra gives it no Key Vault token for it,
+	// and, once that has lasted 50 minutes, as its token for Microsoft Graph runs
+	// out, that its syncs fail for it, but for consent_missing, which is Key
+	// Vault's, and secret_propagating.
 	objects       []*simObject
 	writer, entra *simObject
 	emails        int
@@ -73,6 +78,28 @@ type simulation struct {
 	// tests counts what's rate-limited, each past the last.
 	tests int
 	log   []string
+	// lastSync and lastToken are what the Entra connection's last sync, and last
+	// check of its Key Vault token, found, or "", and syncFound and tokenFound
+	// when the first of those in a row that failed did, or -1: Lookout can't know
+	// that it worked when no sync or check found it working.
+	lastSync, lastToken   string
+	syncFound, tokenFound time.Duration
+	// tokenAt is when its Key Vault token was last checked, and failingAt when it
+	// was last emailed as failing.
+	tokenAt, failingAt time.Duration
+}
+
+// found records what a sync of the Entra connection, or a check of its Key Vault
+// token, found.
+func found(last *string, first *time.Duration, p string, now time.Duration) {
+	*last = p
+	switch {
+	case p == "", p == string(azure.ProblemSecretPropagating):
+		// Which decides nothing, and isn't the first of two.
+		*first = -1
+	case *first < 0:
+		*first = now
+	}
 }
 
 func (s *simulation) note(format string, args ...any) {
@@ -195,6 +222,17 @@ func (s *simulation) setConnection(o *simObject, p azure.ConnectionProblem) {
 
 func (s *simulation) sc() *emailScene { return s.emailScene }
 
+// syncFails is what the Entra connection's syncs fail for, if they do.
+func (s *simulation) syncFails() azure.ConnectionProblem {
+	switch p := s.entra.problem; {
+	case p == "", p == azure.ProblemSecretPropagating, p == azure.ProblemConsentMissing:
+		return ""
+	case s.now-s.entra.since > 50*time.Minute:
+		return p
+	}
+	return ""
+}
+
 // limited runs a test or a save past its rate limit: each is a minute after the
 // last, by the clock that rate limits go by, which is put back after it, so that
 // nothing else goes by it.
@@ -221,6 +259,10 @@ func (s *simulation) check(o *simObject) {
 		o.wasCertain = o.wasCertain || o.own == azure.KeyVaultForbidden || o.own == azure.KeyVaultFirewall
 	}
 	switch {
+	case o == s.entra:
+		s.checkEntra()
+		found(&s.lastToken, &s.tokenFound, string(o.problem), s.now)
+		s.tokenAt = s.now
 	case o == s.writer && s.chance(0.2):
 		s.limited(func() { s.testWriter() })
 	case o == s.writer:
@@ -253,6 +295,11 @@ func (s *simulation) read(o *simObject, checked bool) {
 			if o.recoveredAt >= 0 && s.now-o.recoveredAt < vaulthealth.QuietAfterRecovery-time.Minute {
 				s.fail("%s is failing %s after it worked again", o.name, s.now-o.recoveredAt)
 			}
+			if o == s.entra {
+				s.entraFailing(e)
+				o.emailed, s.failingAt = true, s.now
+				continue
+			}
 			switch {
 			case o.via == nil && o.problem == "":
 				s.fail("%s works, and is emailed as failing", o.name)
@@ -282,7 +329,17 @@ func (s *simulation) read(o *simObject, checked bool) {
 			if !o.emailed {
 				s.fail("%s works again, and wasn't emailed as failing", o.name)
 			}
-			if o.problem != "" || (checked && o.via != nil && (dead || o.own != "")) {
+			switch {
+			case o == s.entra:
+				// As far as its syncs and checks found: a sync passed, and so did a
+				// check of its Key Vault token, after it was emailed as failing.
+				if s.lastSync != "" || s.lastToken != "" || s.tokenAt < s.failingAt {
+					s.fail("%s's last sync found %q, and its last check, %s ago, %q, and it's emailed as working again", o.name, s.lastSync, s.now-s.tokenAt, s.lastToken)
+				}
+				if len(s.listed()) > 0 {
+					s.fail("%s is emailed as working again, and the Overview lists it as %q", o.name, s.listed())
+				}
+			case o.problem != "" || (checked && o.via != nil && (dead || o.own != "")):
 				s.fail("%s is %q, %q, its connection's %t, and is emailed as working again", o.name, o.problem, o.own, dead)
 			}
 			o.emailed, o.recoveredAt = false, s.now
@@ -305,6 +362,11 @@ func (s *simulation) worker() {
 		s.t.Fatal(err)
 	}
 	due = append(due, vaults...)
+	tenants, err := s.h.keyVaultConnections.DueEntra(ctx)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	due = append(due, tenants...)
 	for round := 0; len(due) > 0; round++ {
 		if round == 20 {
 			s.fail("checks ask for each other for ever: %v", due)
@@ -321,7 +383,7 @@ func (s *simulation) worker() {
 			if s.chance(0.02) {
 				continue
 			}
-			for _, o := range s.objects {
+			for _, o := range append(slices.Clone(s.objects), s.entra) {
 				if o.id == id {
 					s.check(o)
 				}
@@ -331,34 +393,79 @@ func (s *simulation) worker() {
 		for _, id := range s.queued() {
 			due = append(due, uuid.MustParse(id))
 		}
+		if s.entraQueued() > 0 {
+			due = append(due, s.contoso)
+		}
 	}
 }
 
-// sync is the Entra connection's, which goes on with the token it has for a while.
+// sync is the Entra connection's, through the syncer, which goes on with the
+// token it has for Microsoft Graph for a while.
 func (s *simulation) sync() {
 	s.t.Helper()
-	ctx, q := s.t.Context(), dbqOf(s.h)
-	var err error
-	// A sync that fails once, though Entra works: throttled, or its worker stopped.
+	// A sync that fails once, though Entra works: throttled, or its worker stopped,
+	// as at a deploy.
 	if s.entra.problem == "" && s.chance(0.05) {
 		s.note("a sync fails")
-		if err = q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{TenantID: s.contoso, Error: new("x")}); err != nil {
-			s.t.Fatal(err)
+		if s.chance(0.5) {
+			s.entraScene.sync(errThrottled)
+			found(&s.lastSync, &s.syncFound, string(azure.ProblemFailed), s.now)
+		} else {
+			s.stop()
+			found(&s.lastSync, &s.syncFound, vaulthealth.ProblemSyncStopped, s.now)
 		}
+		s.read(s.entra, true)
 		// The next passes, after a while.
 		s.now += s.gap
 		s.pass(s.gap)
 	}
-	if s.entra.problem != "" && s.entra.problem != azure.ProblemSecretPropagating && s.now-s.entra.since > 50*time.Minute {
-		err = q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{TenantID: s.contoso, Error: new("x")})
-	} else {
-		var set time.Time
-		if err = s.h.pool.QueryRow(ctx, `SELECT client_secret_set_at FROM entra_tenants WHERE tenant_id = $1`, s.contoso).Scan(&set); err == nil {
-			_, err = q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{TenantID: s.contoso, ConnectionSetAt: set, DeltaLink: new("x")})
-		}
+	var err error
+	p := s.syncFails()
+	if p != "" {
+		err = &azure.ConnectionError{Problem: p, Err: errors.New("sim")}
 	}
-	if err != nil {
-		s.t.Fatal(err)
+	s.entraScene.sync(err)
+	found(&s.lastSync, &s.syncFound, string(p), s.now)
+	s.read(s.entra, true)
+}
+
+// entraFailing holds the email that the Entra connection is failing to what's
+// true, as far as its syncs and checks of its Key Vault token found: that the
+// last of one of them failed, for what it says, since when it says, for 10
+// minutes for what may pass, and that the Overview lists it.
+func (s *simulation) entraFailing(e checkEmail) {
+	s.t.Helper()
+	o := s.entra
+	if o.emailed {
+		s.fail("failing twice in a row: %s", o.name)
+	}
+	if o.recoveredAt >= 0 && s.now-o.recoveredAt < vaulthealth.QuietAfterRecovery-time.Minute {
+		s.fail("%s is failing %s after it worked again", o.name, s.now-o.recoveredAt)
+	}
+	var p string
+	var first time.Duration
+	switch {
+	case s.lastSync != "" && e.Summary == vaulthealth.CauseOfEntra(vaulthealth.PartSync, s.lastSync).Is:
+		p, first = s.lastSync, s.syncFound
+	case s.lastToken != "" && e.Summary == vaulthealth.CauseOfEntra(vaulthealth.PartKeyVault, s.lastToken).Is:
+		p, first = s.lastToken, s.tokenFound
+	default:
+		s.fail("%s's last sync found %q, and its last check %q (it's %q), and it's emailed as: %s", o.name, s.lastSync, s.lastToken, o.problem, e.Summary)
+		return
+	}
+	if first < 0 {
+		s.fail("%s is emailed for %s, which decides nothing", o.name, p)
+		return
+	}
+	// The times of a run of checks are a moment apart.
+	if since := s.dbNow().Sub(e.FailingSince); since > s.now-first+time.Minute {
+		s.fail("%s is emailed as failing since %s ago, and was first found to be %s ago", o.name, since, s.now-first)
+	}
+	if vaulthealth.OfSync(p).Class == vaulthealth.MayPass && s.now-first < vaulthealth.RetryAfterFailure {
+		s.fail("%s is emailed for %s, %s after it was first found, which may pass", o.name, p, s.now-first)
+	}
+	if len(s.listed()) == 0 {
+		s.fail("%s is emailed as failing, and the Overview doesn't list it", o.name)
 	}
 }
 
@@ -406,6 +513,21 @@ func (s *simulation) overdue() {
 	s.t.Helper()
 	// A day's quiet, and an hour until the next check.
 	const long = vaulthealth.QuietAfterRecovery + vaulthealth.RecheckFailingEvery + vaulthealth.CheckEvery
+	// The Entra connection: what a person has to fix is emailed, and what the
+	// Overview lists, unless it's held back for a day; and once it works, it's
+	// listed no more.
+	if e := s.entra; e.problem != "" {
+		certain := slices.Contains([]azure.ConnectionProblem{azure.ProblemInvalidSecret, azure.ProblemSecretExpired, azure.ProblemAppNotFound, azure.ProblemConsentMissing}, e.problem)
+		if certain && s.now-e.since > long && !e.emailed {
+			s.fail("%s has been %s for %s, and wasn't emailed", e.name, e.problem, s.now-e.since)
+			e.since = s.now
+		}
+	}
+	if listed := s.listed(); len(listed) > 0 && !s.entra.emailed && (s.entra.recoveredAt < 0 || s.now-s.entra.recoveredAt > vaulthealth.QuietAfterRecovery+3*time.Hour) {
+		s.fail("%s is listed as %q, and wasn't emailed", s.entra.name, listed)
+	} else if len(listed) > 0 && s.entra.problem == "" && s.now-s.entra.since > 8*time.Hour {
+		s.fail("%s has worked for %s, and is listed as %q", s.entra.name, s.now-s.entra.since, listed)
+	}
 	for _, o := range s.objects {
 		// Its own problem, through a connection that comes and goes, by the day after
 		// a quiet period, and the hours that checks that met no token may take.
@@ -461,17 +583,21 @@ func (s *simulation) overdue() {
 	}
 }
 
+// simSeeds is how many seeds TestHealthEmailSimulation plays: more with
+// `-args -sim-seeds=500`.
+var simSeeds = flag.Int("sim-seeds", 6, "how many seeds TestHealthEmailSimulation plays")
+
 // TestHealthEmailSimulation plays days at random, each from its own seed: how it
 // goes is the same every time.
 func TestHealthEmailSimulation(t *testing.T) {
 	t.Parallel()
-	for seed := range 6 {
+	for seed := range *simSeeds {
 		t.Run(fmt.Sprintf("seed %d", seed), func(t *testing.T) {
 			parallel(t)
-			sc := newEmailScene(t)
-			s := &simulation{emailScene: sc, t: t, rng: simRand(seed * 1_000_003), gap: []time.Duration{time.Minute, 15 * time.Minute, time.Hour}[seed%3], flaky: seed%2 == 1}
+			sc := newEntraScene(t)
+			s := &simulation{entraScene: sc, t: t, syncFound: -1, tokenFound: -1, rng: simRand(seed * 1_000_003), gap: []time.Duration{time.Minute, 15 * time.Minute, time.Hour}[seed%3], flaky: seed%2 == 1}
 			s.writer = &simObject{id: sc.writer.Id, name: "Vault writer", recoveredAt: -1, found: -1, worked: -1, ownSince: -1}
-			s.entra = &simObject{name: "Contoso", recoveredAt: -1, found: -1, worked: -1, ownSince: -1}
+			s.entra = &simObject{id: sc.contoso, name: sc.name, recoveredAt: -1, found: -1, worked: -1, ownSince: -1}
 			s.objects = []*simObject{
 				s.writer,
 				{id: sc.first.Id, name: "First", uri: firstVault, via: s.writer, recoveredAt: -1, found: -1, worked: -1, ownSince: -1},

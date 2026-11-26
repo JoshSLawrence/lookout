@@ -303,6 +303,16 @@ type EntraTenant struct {
 	SignInApproval               string
 	SignInApprovalClientID       *uuid.UUID
 	SignInApprovalCheckedAt      *time.Time
+	LastSyncProblem              *string
+	FirstSyncFailureAt           *time.Time
+	SyncFailingSince             *time.Time
+	KeyVaultCheckedAt            *time.Time
+	KeyVaultProblem              *string
+	KeyVaultFirstFailureAt       *time.Time
+	KeyVaultFailingSince         *time.Time
+	NotifiedFailingSince         *time.Time
+	RecoveredNotifiedAt          *time.Time
+	NotifiedProblem              *string
 }
 
 type Invitation struct {

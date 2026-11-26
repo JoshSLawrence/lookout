@@ -69,6 +69,67 @@ func (q *Queries) CountAppRegistrationsByEntraTenant(ctx context.Context, organi
 	return items, nil
 }
 
+const countRotationsUsingEntraConnection = `-- name: CountRotationsUsingEntraConnection :one
+WITH b AS (
+    SELECT b.paused_at, b.broken_at, b.rotation_threshold_days, c.end_at,
+        a.entra_tenant_id = $1::uuid AS in_tenant,
+        coalesce(v.entra_tenant_id = $1::uuid, false) AS on_vault,
+        (b.registered_vault_id IS NULL AND b.vault_key_vault_connection_id IS NULL
+            AND coalesce(b.vault_entra_tenant_id, a.entra_tenant_id) = $1::uuid) AS on_unregistered
+    FROM rotation_bindings b
+    JOIN app_registrations a ON a.id = b.app_registration_id AND a.organization_id = b.organization_id
+    LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
+    LEFT JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
+    WHERE b.organization_id = $2
+), due AS (
+    SELECT b.paused_at, b.broken_at, b.rotation_threshold_days, b.end_at, b.in_tenant, b.on_vault, b.on_unregistered, b.end_at - make_interval(hours => 24 * CASE WHEN d.rotation_threshold_locked THEN d.rotation_threshold_days
+            ELSE coalesce(b.rotation_threshold_days, d.rotation_threshold_days, $3::integer) END) AS rotate_at,
+        b.paused_at IS NULL AND b.broken_at IS NULL AS rotates
+    FROM b
+    LEFT JOIN organization_defaults d ON d.organization_id = $2
+    WHERE b.in_tenant OR b.on_vault OR b.on_unregistered
+)
+SELECT count(*)::bigint AS bindings,
+    count(*) FILTER (WHERE on_vault OR on_unregistered)::bigint AS vault_bindings,
+    count(*) FILTER (WHERE on_unregistered)::bigint AS unregistered,
+    coalesce(min(rotate_at) FILTER (WHERE rotates), '0001-01-01 00:00:00+00')::timestamptz AS next_rotation_at,
+    coalesce(min(rotate_at) FILTER (WHERE rotates AND (on_vault OR on_unregistered)), '0001-01-01 00:00:00+00')::timestamptz AS vault_next_rotation_at
+FROM due
+`
+
+type CountRotationsUsingEntraConnectionParams struct {
+	TenantID             uuid.UUID
+	OrganizationID       uuid.UUID
+	BuiltinThresholdDays int32
+}
+
+type CountRotationsUsingEntraConnectionRow struct {
+	Bindings            int64
+	VaultBindings       int64
+	Unregistered        int64
+	NextRotationAt      time.Time
+	VaultNextRotationAt time.Time
+}
+
+// The Rotation bindings that use an Entra tenant's Entra connection, counted:
+// those of its app registrations, whose client secrets Lookout creates with
+// it, and those whose vault it reaches, Registered or unregistered (of which
+// vault_bindings counts both, and unregistered the second); and when the first
+// of them, and of those on its vaults, is due to rotate, as
+// CountRotationsReaching, or the zero time if none is.
+func (q *Queries) CountRotationsUsingEntraConnection(ctx context.Context, arg CountRotationsUsingEntraConnectionParams) (CountRotationsUsingEntraConnectionRow, error) {
+	row := q.db.QueryRow(ctx, countRotationsUsingEntraConnection, arg.TenantID, arg.OrganizationID, arg.BuiltinThresholdDays)
+	var i CountRotationsUsingEntraConnectionRow
+	err := row.Scan(
+		&i.Bindings,
+		&i.VaultBindings,
+		&i.Unregistered,
+		&i.NextRotationAt,
+		&i.VaultNextRotationAt,
+	)
+	return i, err
+}
+
 const createEntraTenant = `-- name: CreateEntraTenant :one
 
 INSERT INTO entra_tenants (
@@ -78,7 +139,7 @@ INSERT INTO entra_tenants (
     $1, $2, $3, $4,
     $5, $6, $7, $8
 )
-RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at
+RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem
 `
 
 type CreateEntraTenantParams struct {
@@ -139,6 +200,16 @@ func (q *Queries) CreateEntraTenant(ctx context.Context, arg CreateEntraTenantPa
 		&i.SignInApproval,
 		&i.SignInApprovalClientID,
 		&i.SignInApprovalCheckedAt,
+		&i.LastSyncProblem,
+		&i.FirstSyncFailureAt,
+		&i.SyncFailingSince,
+		&i.KeyVaultCheckedAt,
+		&i.KeyVaultProblem,
+		&i.KeyVaultFirstFailureAt,
+		&i.KeyVaultFailingSince,
+		&i.NotifiedFailingSince,
+		&i.RecoveredNotifiedAt,
+		&i.NotifiedProblem,
 	)
 	return i, err
 }
@@ -177,8 +248,42 @@ func (q *Queries) EntraTenantAllowsSignIn(ctx context.Context, tenantID uuid.UUI
 	return exists, err
 }
 
+const getEntraConnectionHealth = `-- name: GetEntraConnectionHealth :one
+SELECT o.name AS organization_name, o.slug AS organization_slug,
+    (EXISTS (SELECT 1 FROM registered_vaults v WHERE v.organization_id = $1 AND v.entra_tenant_id = $2::uuid)
+        OR EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.organization_id = $1 AND b.vault_entra_tenant_id = $2::uuid)
+        OR EXISTS (SELECT 1 FROM app_registrations a
+            JOIN rotation_bindings b ON b.app_registration_id = a.id AND b.organization_id = a.organization_id
+            WHERE a.organization_id = $1 AND a.entra_tenant_id = $2::uuid
+              AND b.registered_vault_id IS NULL AND b.vault_entra_tenant_id IS NULL AND b.vault_key_vault_connection_id IS NULL))::boolean AS reaches_vaults
+FROM organizations o
+WHERE o.id = $1
+`
+
+type GetEntraConnectionHealthParams struct {
+	OrganizationID uuid.UUID
+	TenantID       uuid.UUID
+}
+
+type GetEntraConnectionHealthRow struct {
+	OrganizationName string
+	OrganizationSlug string
+	ReachesVaults    bool
+}
+
+// What an email about an Entra connection's health says, and what decides
+// whether one is due, with the tenant locked (LockEntraConnection): whether
+// vaults are reached with it, so that its Key Vault token is part of its
+// health, and its Organization's name.
+func (q *Queries) GetEntraConnectionHealth(ctx context.Context, arg GetEntraConnectionHealthParams) (GetEntraConnectionHealthRow, error) {
+	row := q.db.QueryRow(ctx, getEntraConnectionHealth, arg.OrganizationID, arg.TenantID)
+	var i GetEntraConnectionHealthRow
+	err := row.Scan(&i.OrganizationName, &i.OrganizationSlug, &i.ReachesVaults)
+	return i, err
+}
+
 const getEntraTenant = `-- name: GetEntraTenant :one
-SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at FROM entra_tenants
+SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem FROM entra_tenants
 WHERE organization_id = $1 AND tenant_id = $2
 `
 
@@ -222,13 +327,24 @@ func (q *Queries) GetEntraTenant(ctx context.Context, arg GetEntraTenantParams) 
 		&i.SignInApproval,
 		&i.SignInApprovalClientID,
 		&i.SignInApprovalCheckedAt,
+		&i.LastSyncProblem,
+		&i.FirstSyncFailureAt,
+		&i.SyncFailingSince,
+		&i.KeyVaultCheckedAt,
+		&i.KeyVaultProblem,
+		&i.KeyVaultFirstFailureAt,
+		&i.KeyVaultFailingSince,
+		&i.NotifiedFailingSince,
+		&i.RecoveredNotifiedAt,
+		&i.NotifiedProblem,
 	)
 	return i, err
 }
 
 const getEntraTenantForSync = `-- name: GetEntraTenantForSync :one
 SELECT tenant_id, organization_id, client_id, client_secret_key_version, client_secret_ciphertext,
-    client_secret_set_at, delta_link, last_full_sync_at, write_mode_checked_at, owners_refreshed_at
+    client_secret_set_at, delta_link, last_full_sync_at, write_mode_checked_at, owners_refreshed_at,
+    last_sync_finished_at, last_sync_problem, first_sync_failure_at, sync_failing_since
 FROM entra_tenants
 WHERE tenant_id = $1
 `
@@ -244,8 +360,14 @@ type GetEntraTenantForSyncRow struct {
 	LastFullSyncAt         *time.Time
 	WriteModeCheckedAt     *time.Time
 	OwnersRefreshedAt      *time.Time
+	LastSyncFinishedAt     *time.Time
+	LastSyncProblem        *string
+	FirstSyncFailureAt     *time.Time
+	SyncFailingSince       *time.Time
 }
 
+// last_sync_finished_at and the sync's health are as the sync starts, which
+// it records what it found after.
 func (q *Queries) GetEntraTenantForSync(ctx context.Context, tenantID uuid.UUID) (GetEntraTenantForSyncRow, error) {
 	row := q.db.QueryRow(ctx, getEntraTenantForSync, tenantID)
 	var i GetEntraTenantForSyncRow
@@ -260,12 +382,16 @@ func (q *Queries) GetEntraTenantForSync(ctx context.Context, tenantID uuid.UUID)
 		&i.LastFullSyncAt,
 		&i.WriteModeCheckedAt,
 		&i.OwnersRefreshedAt,
+		&i.LastSyncFinishedAt,
+		&i.LastSyncProblem,
+		&i.FirstSyncFailureAt,
+		&i.SyncFailingSince,
 	)
 	return i, err
 }
 
 const getEntraTenantForUpdate = `-- name: GetEntraTenantForUpdate :one
-SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at FROM entra_tenants
+SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem FROM entra_tenants
 WHERE organization_id = $1 AND tenant_id = $2
 FOR UPDATE
 `
@@ -310,6 +436,16 @@ func (q *Queries) GetEntraTenantForUpdate(ctx context.Context, arg GetEntraTenan
 		&i.SignInApproval,
 		&i.SignInApprovalClientID,
 		&i.SignInApprovalCheckedAt,
+		&i.LastSyncProblem,
+		&i.FirstSyncFailureAt,
+		&i.SyncFailingSince,
+		&i.KeyVaultCheckedAt,
+		&i.KeyVaultProblem,
+		&i.KeyVaultFirstFailureAt,
+		&i.KeyVaultFailingSince,
+		&i.NotifiedFailingSince,
+		&i.RecoveredNotifiedAt,
+		&i.NotifiedProblem,
 	)
 	return i, err
 }
@@ -359,6 +495,81 @@ func (q *Queries) ListEntraConnectionSecrets(ctx context.Context) ([]ListEntraCo
 	return items, nil
 }
 
+const listEntraConnectionsDueKeyVaultCheck = `-- name: ListEntraConnectionsDueKeyVaultCheck :many
+SELECT t.tenant_id
+FROM entra_tenants t
+WHERE ($1::uuid IS NULL OR t.tenant_id = $1::uuid)
+  AND (t.key_vault_problem IS NOT NULL
+    -- As GetEntraConnectionHealth's reaches_vaults.
+    OR EXISTS (SELECT 1 FROM registered_vaults v WHERE v.organization_id = t.organization_id AND v.entra_tenant_id = t.tenant_id)
+    OR EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.organization_id = t.organization_id AND b.vault_entra_tenant_id = t.tenant_id)
+    OR EXISTS (SELECT 1 FROM app_registrations a
+        JOIN rotation_bindings b ON b.app_registration_id = a.id AND b.organization_id = a.organization_id
+        WHERE a.organization_id = t.organization_id AND a.entra_tenant_id = t.tenant_id
+          AND b.registered_vault_id IS NULL AND b.vault_entra_tenant_id IS NULL AND b.vault_key_vault_connection_id IS NULL))
+  AND (t.key_vault_checked_at IS NULL
+    OR t.key_vault_checked_at < t.client_secret_set_at
+    OR t.key_vault_checked_at < t.client_secret_unreadable_at
+    OR t.key_vault_checked_at < t.notified_failing_since
+    OR t.key_vault_checked_at <= $2::timestamptz - make_interval(secs => CASE
+        WHEN t.key_vault_problem IS NULL THEN $3::double precision
+        WHEN t.key_vault_failing_since IS NULL THEN $4::double precision
+        ELSE $5::double precision END)
+    OR (t.key_vault_problem IS NOT NULL AND t.key_vault_failing_since IS NULL
+        AND t.key_vault_first_failure_at <= $2::timestamptz - make_interval(secs => $4::double precision)
+        AND t.key_vault_checked_at < t.key_vault_first_failure_at + make_interval(secs => $4::double precision))
+    OR (t.key_vault_problem = 'invalid_secret'
+        AND t.key_vault_checked_at < t.client_secret_set_at + make_interval(secs => $6::double precision)
+        AND t.client_secret_set_at <= $2::timestamptz - make_interval(secs => $6::double precision)))
+ORDER BY t.key_vault_checked_at NULLS FIRST, t.tenant_id
+LIMIT $7
+`
+
+type ListEntraConnectionsDueKeyVaultCheckParams struct {
+	TenantID           *uuid.UUID
+	Now                time.Time
+	CheckEverySecs     float64
+	RetrySecs          float64
+	RecheckFailingSecs float64
+	JustSavedSecs      float64
+	MaxRows            int32
+}
+
+// The Entra connections, of every Organization, whose Key Vault token is due a
+// check at now, or only the one of this Entra tenant, as
+// ListKeyVaultConnectionsDueCheck: those that vaults are reached with,
+// Registered or unregistered, and those whose last check failed, until one
+// passes. One whose client secret is new, or the worker found it can't read, or
+// that Organization admins were emailed is failing since it was last checked, is
+// due at once: it's working again only once it's checked.
+func (q *Queries) ListEntraConnectionsDueKeyVaultCheck(ctx context.Context, arg ListEntraConnectionsDueKeyVaultCheckParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listEntraConnectionsDueKeyVaultCheck,
+		arg.TenantID,
+		arg.Now,
+		arg.CheckEverySecs,
+		arg.RetrySecs,
+		arg.RecheckFailingSecs,
+		arg.JustSavedSecs,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var tenant_id uuid.UUID
+		if err := rows.Scan(&tenant_id); err != nil {
+			return nil, err
+		}
+		items = append(items, tenant_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listEntraTenantSyncTimes = `-- name: ListEntraTenantSyncTimes :many
 SELECT tenant_id, created_at, last_sync_succeeded_at FROM entra_tenants
 `
@@ -391,7 +602,7 @@ func (q *Queries) ListEntraTenantSyncTimes(ctx context.Context) ([]ListEntraTena
 }
 
 const listEntraTenants = `-- name: ListEntraTenants :many
-SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at FROM entra_tenants
+SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem FROM entra_tenants
 WHERE organization_id = $1
 ORDER BY display_name, tenant_id
 `
@@ -437,6 +648,16 @@ func (q *Queries) ListEntraTenants(ctx context.Context, organizationID uuid.UUID
 			&i.SignInApproval,
 			&i.SignInApprovalClientID,
 			&i.SignInApprovalCheckedAt,
+			&i.LastSyncProblem,
+			&i.FirstSyncFailureAt,
+			&i.SyncFailingSince,
+			&i.KeyVaultCheckedAt,
+			&i.KeyVaultProblem,
+			&i.KeyVaultFirstFailureAt,
+			&i.KeyVaultFailingSince,
+			&i.NotifiedFailingSince,
+			&i.RecoveredNotifiedAt,
+			&i.NotifiedProblem,
 		); err != nil {
 			return nil, err
 		}
@@ -510,6 +731,36 @@ func (q *Queries) MarkEntraConnectionUnreadable(ctx context.Context, arg MarkEnt
 	return result.RowsAffected(), nil
 }
 
+const recordEntraKeyVaultCheck = `-- name: RecordEntraKeyVaultCheck :exec
+UPDATE entra_tenants SET
+    key_vault_checked_at = $1::timestamptz, key_vault_problem = $2::text,
+    key_vault_first_failure_at = $3::timestamptz, key_vault_failing_since = $4::timestamptz
+WHERE organization_id = $5 AND tenant_id = $6
+`
+
+type RecordEntraKeyVaultCheckParams struct {
+	CheckedAt      time.Time
+	Problem        *string
+	FirstFailureAt *time.Time
+	FailingSince   *time.Time
+	OrganizationID uuid.UUID
+	TenantID       uuid.UUID
+}
+
+// Stores what a check of the Entra connection's Key Vault token found, at
+// checked_at (GetClock), as RecordKeyVaultConnectionCheck.
+func (q *Queries) RecordEntraKeyVaultCheck(ctx context.Context, arg RecordEntraKeyVaultCheckParams) error {
+	_, err := q.db.Exec(ctx, recordEntraKeyVaultCheck,
+		arg.CheckedAt,
+		arg.Problem,
+		arg.FirstFailureAt,
+		arg.FailingSince,
+		arg.OrganizationID,
+		arg.TenantID,
+	)
+	return err
+}
+
 const recordPasswordLifetime = `-- name: RecordPasswordLifetime :exec
 UPDATE entra_tenants
 SET password_lifetime_status = $1,
@@ -569,26 +820,70 @@ func (q *Queries) RecordSignInApproval(ctx context.Context, arg RecordSignInAppr
 	return err
 }
 
-const recordSyncFailed = `-- name: RecordSyncFailed :exec
+const recordSyncFailed = `-- name: RecordSyncFailed :one
 UPDATE entra_tenants
 SET last_sync_finished_at = now(),
     last_sync_error = $1,
-    last_sync_error_at = now(),
-    delta_link = CASE WHEN $2::boolean THEN NULL ELSE delta_link END
-WHERE tenant_id = $3
+    last_sync_error_at = $2::timestamptz,
+    delta_link = CASE WHEN $3::boolean THEN NULL ELSE delta_link END,
+    last_sync_problem = CASE WHEN client_secret_set_at = $4 AND last_sync_finished_at IS NOT DISTINCT FROM $5::timestamptz
+        THEN $6::text ELSE last_sync_problem END,
+    first_sync_failure_at = CASE WHEN client_secret_set_at = $4 AND last_sync_finished_at IS NOT DISTINCT FROM $5::timestamptz
+        THEN $7::timestamptz ELSE first_sync_failure_at END,
+    sync_failing_since = CASE WHEN client_secret_set_at = $4 AND last_sync_finished_at IS NOT DISTINCT FROM $5::timestamptz
+        THEN $8::timestamptz ELSE sync_failing_since END
+WHERE tenant_id = $9
+RETURNING organization_id, sync_failing_since, key_vault_failing_since, notified_failing_since, recovered_notified_at
 `
 
 type RecordSyncFailedParams struct {
 	Error           *string
+	FailedAt        time.Time
 	ForgetDeltaLink bool
+	ConnectionSetAt time.Time
+	FinishedAt      *time.Time
+	Problem         *string
+	FirstFailureAt  *time.Time
+	FailingSince    *time.Time
 	TenantID        uuid.UUID
 }
 
-// Records a failed sync. If the delta link has expired, forget it, so the
-// next sync is a full sync.
-func (q *Queries) RecordSyncFailed(ctx context.Context, arg RecordSyncFailedParams) error {
-	_, err := q.db.Exec(ctx, recordSyncFailed, arg.Error, arg.ForgetDeltaLink, arg.TenantID)
-	return err
+type RecordSyncFailedRow struct {
+	OrganizationID       uuid.UUID
+	SyncFailingSince     *time.Time
+	KeyVaultFailingSince *time.Time
+	NotifiedFailingSince *time.Time
+	RecoveredNotifiedAt  *time.Time
+}
+
+// Records a failed sync at failed_at, the database's clock (GetClock). If the
+// delta link has expired, forget it, so the next sync is a full sync. The
+// sync's health (package vaulthealth) is what the syncer worked out from what
+// it read as the sync started (GetEntraTenantForSync): it's stored only if the
+// connection is the one the sync used, and no other sync finished meanwhile.
+// It returns what decides whether Organization admins are due an email about
+// the connection's health.
+func (q *Queries) RecordSyncFailed(ctx context.Context, arg RecordSyncFailedParams) (RecordSyncFailedRow, error) {
+	row := q.db.QueryRow(ctx, recordSyncFailed,
+		arg.Error,
+		arg.FailedAt,
+		arg.ForgetDeltaLink,
+		arg.ConnectionSetAt,
+		arg.FinishedAt,
+		arg.Problem,
+		arg.FirstFailureAt,
+		arg.FailingSince,
+		arg.TenantID,
+	)
+	var i RecordSyncFailedRow
+	err := row.Scan(
+		&i.OrganizationID,
+		&i.SyncFailingSince,
+		&i.KeyVaultFailingSince,
+		&i.NotifiedFailingSince,
+		&i.RecoveredNotifiedAt,
+	)
+	return i, err
 }
 
 const recordSyncStarted = `-- name: RecordSyncStarted :exec
@@ -600,19 +895,27 @@ func (q *Queries) RecordSyncStarted(ctx context.Context, tenantID uuid.UUID) err
 	return err
 }
 
-const recordSyncSucceeded = `-- name: RecordSyncSucceeded :execrows
-UPDATE entra_tenants
+const recordSyncSucceeded = `-- name: RecordSyncSucceeded :one
+UPDATE entra_tenants t
 SET delta_link = $1,
     last_sync_finished_at = now(),
     last_sync_succeeded_at = now(),
-    last_full_sync_at = CASE WHEN $2::boolean THEN $3::timestamptz ELSE last_full_sync_at END,
-    owners_refreshed_at = CASE WHEN $4::boolean THEN $3::timestamptz ELSE owners_refreshed_at END,
+    last_full_sync_at = CASE WHEN $2::boolean THEN $3::timestamptz ELSE t.last_full_sync_at END,
+    owners_refreshed_at = CASE WHEN $4::boolean THEN $3::timestamptz ELSE t.owners_refreshed_at END,
     last_sync_error = NULL,
     last_sync_error_at = NULL,
+    last_sync_problem = NULL,
+    first_sync_failure_at = NULL,
+    sync_failing_since = NULL,
     -- The sync reached Entra, so its client secret decrypted.
     client_secret_unreadable_at = NULL,
     client_secret_unreadable_reason = NULL
-WHERE tenant_id = $5 AND client_secret_set_at = $6
+FROM (SELECT o.tenant_id, o.last_sync_problem, o.first_sync_failure_at, o.sync_failing_since FROM entra_tenants o WHERE o.tenant_id = $5) old
+WHERE t.tenant_id = $5 AND old.tenant_id = t.tenant_id AND t.client_secret_set_at = $6
+RETURNING t.organization_id, old.last_sync_problem AS was_problem, old.first_sync_failure_at AS was_first_failure_at,
+    old.sync_failing_since AS was_failing_since,
+    t.key_vault_checked_at, t.key_vault_problem, t.key_vault_first_failure_at, t.key_vault_failing_since,
+    t.notified_failing_since
 `
 
 type RecordSyncSucceededParams struct {
@@ -624,13 +927,30 @@ type RecordSyncSucceededParams struct {
 	ConnectionSetAt time.Time
 }
 
+type RecordSyncSucceededRow struct {
+	OrganizationID         uuid.UUID
+	WasProblem             *string
+	WasFirstFailureAt      *time.Time
+	WasFailingSince        *time.Time
+	KeyVaultCheckedAt      *time.Time
+	KeyVaultProblem        *string
+	KeyVaultFirstFailureAt *time.Time
+	KeyVaultFailingSince   *time.Time
+	NotifiedFailingSince   *time.Time
+}
+
 // Records a sync through the connection whose client secret was set at
 // connection_set_at. If the connection changed while it ran, nothing
-// changes, so the next sync starts afresh with the new connection.
+// changes, so the next sync starts afresh with the new connection, and no row
+// is returned.
 // started_at, when the sync started by the syncer's clock, dates the full
 // sync and the owners refresh, since that clock decides when each is due.
-func (q *Queries) RecordSyncSucceeded(ctx context.Context, arg RecordSyncSucceededParams) (int64, error) {
-	result, err := q.db.Exec(ctx, recordSyncSucceeded,
+// A sync that passes clears its health (package vaulthealth). It returns what
+// decides whether Organization admins are due an email about the connection's
+// health, and what the last sync had found, if it failed, which says why it was
+// failing.
+func (q *Queries) RecordSyncSucceeded(ctx context.Context, arg RecordSyncSucceededParams) (RecordSyncSucceededRow, error) {
+	row := q.db.QueryRow(ctx, recordSyncSucceeded,
 		arg.DeltaLink,
 		arg.FullSync,
 		arg.StartedAt,
@@ -638,10 +958,19 @@ func (q *Queries) RecordSyncSucceeded(ctx context.Context, arg RecordSyncSucceed
 		arg.TenantID,
 		arg.ConnectionSetAt,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var i RecordSyncSucceededRow
+	err := row.Scan(
+		&i.OrganizationID,
+		&i.WasProblem,
+		&i.WasFirstFailureAt,
+		&i.WasFailingSince,
+		&i.KeyVaultCheckedAt,
+		&i.KeyVaultProblem,
+		&i.KeyVaultFirstFailureAt,
+		&i.KeyVaultFailingSince,
+		&i.NotifiedFailingSince,
+	)
+	return i, err
 }
 
 const recordWriteMode = `-- name: RecordWriteMode :exec
@@ -734,9 +1063,19 @@ SET client_id = $1,
     delta_link = NULL,
     last_sync_finished_at = NULL,
     last_sync_error = NULL,
-    last_sync_error_at = NULL
+    last_sync_error_at = NULL,
+    -- What its syncs and Key Vault token checks found says nothing of the new
+    -- one, which is checked again at once. What Organization admins were
+    -- emailed stays: the next sync that passes, or check, says it works again.
+    last_sync_problem = NULL,
+    first_sync_failure_at = NULL,
+    sync_failing_since = NULL,
+    key_vault_checked_at = NULL,
+    key_vault_problem = NULL,
+    key_vault_first_failure_at = NULL,
+    key_vault_failing_since = NULL
 WHERE organization_id = $4 AND tenant_id = $5
-RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at
+RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem
 `
 
 type SetEntraConnectionParams struct {
@@ -791,15 +1130,71 @@ func (q *Queries) SetEntraConnection(ctx context.Context, arg SetEntraConnection
 		&i.SignInApproval,
 		&i.SignInApprovalClientID,
 		&i.SignInApprovalCheckedAt,
+		&i.LastSyncProblem,
+		&i.FirstSyncFailureAt,
+		&i.SyncFailingSince,
+		&i.KeyVaultCheckedAt,
+		&i.KeyVaultProblem,
+		&i.KeyVaultFirstFailureAt,
+		&i.KeyVaultFailingSince,
+		&i.NotifiedFailingSince,
+		&i.RecoveredNotifiedAt,
+		&i.NotifiedProblem,
 	)
 	return i, err
+}
+
+const setEntraConnectionEmailed = `-- name: SetEntraConnectionEmailed :exec
+UPDATE entra_tenants SET
+    notified_failing_since = $1::timestamptz,
+    recovered_notified_at = $2::timestamptz,
+    notified_problem = $3::text
+WHERE organization_id = $4 AND tenant_id = $5
+`
+
+type SetEntraConnectionEmailedParams struct {
+	NotifiedFailingSince *time.Time
+	RecoveredNotifiedAt  *time.Time
+	NotifiedProblem      *string
+	OrganizationID       uuid.UUID
+	TenantID             uuid.UUID
+}
+
+// As SetRegisteredVaultEmailed, with what it was found failing for.
+func (q *Queries) SetEntraConnectionEmailed(ctx context.Context, arg SetEntraConnectionEmailedParams) error {
+	_, err := q.db.Exec(ctx, setEntraConnectionEmailed,
+		arg.NotifiedFailingSince,
+		arg.RecoveredNotifiedAt,
+		arg.NotifiedProblem,
+		arg.OrganizationID,
+		arg.TenantID,
+	)
+	return err
+}
+
+const setEntraConnectionNotifiedProblem = `-- name: SetEntraConnectionNotifiedProblem :exec
+UPDATE entra_tenants SET notified_problem = $1::text
+WHERE organization_id = $2 AND tenant_id = $3 AND notified_failing_since IS NOT NULL
+`
+
+type SetEntraConnectionNotifiedProblemParams struct {
+	NotifiedProblem string
+	OrganizationID  uuid.UUID
+	TenantID        uuid.UUID
+}
+
+// Stores what an Entra connection whose email says it's failing was last found
+// failing for.
+func (q *Queries) SetEntraConnectionNotifiedProblem(ctx context.Context, arg SetEntraConnectionNotifiedProblemParams) error {
+	_, err := q.db.Exec(ctx, setEntraConnectionNotifiedProblem, arg.NotifiedProblem, arg.OrganizationID, arg.TenantID)
+	return err
 }
 
 const updateEntraTenant = `-- name: UpdateEntraTenant :one
 UPDATE entra_tenants
 SET display_name = $1, users_may_sign_in = $2, updated_at = now()
 WHERE organization_id = $3 AND tenant_id = $4
-RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at
+RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem
 `
 
 type UpdateEntraTenantParams struct {
@@ -849,6 +1244,16 @@ func (q *Queries) UpdateEntraTenant(ctx context.Context, arg UpdateEntraTenantPa
 		&i.SignInApproval,
 		&i.SignInApprovalClientID,
 		&i.SignInApprovalCheckedAt,
+		&i.LastSyncProblem,
+		&i.FirstSyncFailureAt,
+		&i.SyncFailingSince,
+		&i.KeyVaultCheckedAt,
+		&i.KeyVaultProblem,
+		&i.KeyVaultFirstFailureAt,
+		&i.KeyVaultFailingSince,
+		&i.NotifiedFailingSince,
+		&i.RecoveredNotifiedAt,
+		&i.NotifiedProblem,
 	)
 	return i, err
 }

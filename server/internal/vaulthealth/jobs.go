@@ -68,6 +68,19 @@ func (CheckConnectionArgs) Kind() string { return "check_key_vault_connection" }
 // InsertOpts implements river.JobArgsWithInsertOpts.
 func (CheckConnectionArgs) InsertOpts() river.InsertOpts { return insertOpts() }
 
+// CheckEntraConnectionArgs are the arguments of the job that checks an Entra
+// connection's Key Vault token, as CheckVaultArgs. Its syncs check the rest.
+type CheckEntraConnectionArgs struct {
+	TenantID uuid.UUID `json:"tenantId" river:"unique"`
+	IfDue    bool      `json:"ifDue,omitempty"`
+}
+
+// Kind implements river.JobArgs.
+func (CheckEntraConnectionArgs) Kind() string { return "check_entra_connection" }
+
+// InsertOpts implements river.JobArgsWithInsertOpts.
+func (CheckEntraConnectionArgs) InsertOpts() river.InsertOpts { return insertOpts() }
+
 // QueueVaults asks, in tx, for a check of each of some Registered vaults now.
 // With no client, it does nothing.
 func QueueVaults(ctx context.Context, jobs *river.Client[pgx.Tx], tx pgx.Tx, ids ...uuid.UUID) error {
@@ -92,6 +105,18 @@ func QueueConnection(ctx context.Context, jobs *river.Client[pgx.Tx], tx pgx.Tx,
 	}
 	if _, err := jobs.InsertTx(ctx, tx, CheckConnectionArgs{ConnectionID: id}, nil); err != nil {
 		return fmt.Errorf("queue a check of a Key Vault connection: %w", err)
+	}
+	return nil
+}
+
+// QueueEntraConnection asks, in tx, for a check of an Entra connection's Key
+// Vault token now. With no client, it does nothing.
+func QueueEntraConnection(ctx context.Context, jobs *river.Client[pgx.Tx], tx pgx.Tx, tenantID uuid.UUID) error {
+	if jobs == nil {
+		return nil
+	}
+	if _, err := jobs.InsertTx(ctx, tx, CheckEntraConnectionArgs{TenantID: tenantID}, nil); err != nil {
+		return fmt.Errorf("queue a check of an Entra connection's Key Vault token: %w", err)
 	}
 	return nil
 }

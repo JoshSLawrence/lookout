@@ -1869,7 +1869,14 @@ type ConnectionAttention struct {
 	KeyVaultConnectionId *openapi_types.UUID `json:"keyVaultConnectionId,omitempty"`
 
 	// Name The Entra tenant's display name for an Entra connection, a Key Vault connection's or a Registered vault's own, and empty for the Mail connection.
-	Name    string                     `json:"name"`
+	Name string `json:"name"`
+
+	// Problem What's wrong. `sync_failed` is an Entra connection whose syncs are
+	// failing: not after one that failed, nor for less than 10 minutes
+	// for what may pass, as its email isn't sent. `check_failing` is a
+	// Registered vault's or a Key Vault connection's health checks
+	// failing, or an Entra connection that syncs but gets no Key Vault
+	// token.
 	Problem ConnectionAttentionProblem `json:"problem"`
 
 	// RegisteredVaultId The Registered vault's ID, for one only.
@@ -1878,14 +1885,19 @@ type ConnectionAttention struct {
 	// TenantId The Entra tenant's ID, for an Entra connection only.
 	TenantId *openapi_types.UUID `json:"tenantId,omitempty"`
 
-	// VaultCount How many Registered vaults a Key Vault connection reaches, for its `check_failing`.
+	// VaultCount How many Registered vaults a Key Vault connection, or an Entra connection, reaches, for its `check_failing`.
 	VaultCount *int `json:"vaultCount,omitempty"`
 }
 
 // ConnectionAttentionConnection Which kind of connection it is, or `vault`, a Registered vault.
 type ConnectionAttentionConnection string
 
-// ConnectionAttentionProblem defines model for ConnectionAttention.Problem.
+// ConnectionAttentionProblem What's wrong. `sync_failed` is an Entra connection whose syncs are
+// failing: not after one that failed, nor for less than 10 minutes
+// for what may pass, as its email isn't sent. `check_failing` is a
+// Registered vault's or a Key Vault connection's health checks
+// failing, or an Entra connection that syncs but gets no Key Vault
+// token.
 type ConnectionAttentionProblem string
 
 // ConnectionCounts What stops the Organization's Entra connections, Mail connection,

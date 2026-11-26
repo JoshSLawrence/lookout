@@ -76,6 +76,10 @@ var classifiedColumns = map[string]string{
 	"mail_connections.client_secret_set_at":                 notSecret + "when the client secret was entered",
 	"mail_connections.client_secret_unreadable_at":          notSecret + "when the client secret stopped decrypting",
 	"mail_connections.client_secret_unreadable_reason":      notSecret + "why it doesn't decrypt, and what to do; never the value",
+	"entra_tenants.key_vault_checked_at":                    notSecret + "when Lookout last got a Key Vault token with the Entra connection, or tried",
+	"entra_tenants.key_vault_problem":                       notSecret + "why the Entra connection got no Key Vault token, as a problem code",
+	"entra_tenants.key_vault_first_failure_at":              notSecret + "when it first got none, of the checks that failed in a row",
+	"entra_tenants.key_vault_failing_since":                 notSecret + "since when getting none has counted as failing",
 	"registered_vaults.last_test_no_token":                  notSecret + "whether Entra gave the connection no token as the vault was last tested",
 
 	// Sessions and sign-in (ADR-0009).

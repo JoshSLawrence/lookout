@@ -328,6 +328,10 @@ func (s *Scheduler) connectionItem(t target, c dbq.ListConnectionAttentionRow) n
 		it.What, it.AtIs, it.Danger = "Client secret expiring", notify.AttentionExpires, false
 	case "check_failing":
 		it.What = "Checks failing"
+		if c.Connection == "entra" {
+			// Its syncs work, but it gets no Key Vault token.
+			it.What = "No Key Vault token"
+		}
 		if c.RegisteredVaultID != nil && c.CheckProblem != nil {
 			if word, ok := checkProblems[*c.CheckProblem]; ok {
 				it.What += " (" + word + ")"

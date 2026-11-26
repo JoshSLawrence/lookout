@@ -283,6 +283,9 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 		if err := river.AddWorkerSafely(workers, &CheckConnectionWorker{Checks: *checks}); err != nil {
 			return nil, fmt.Errorf("register Key Vault connection check worker: %w", err)
 		}
+		if err := river.AddWorkerSafely(workers, &CheckEntraConnectionWorker{Checks: *checks}); err != nil {
+			return nil, fmt.Errorf("register Entra connection check worker: %w", err)
+		}
 		periodic = append(periodic, river.NewPeriodicJob(
 			VaultCheckSchedule,
 			func() (river.JobArgs, *river.InsertOpts) { return ScheduleVaultChecksArgs{}, nil },
