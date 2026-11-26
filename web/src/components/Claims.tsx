@@ -93,12 +93,15 @@ export function ClaimActions({
   app,
   bindings = [],
   size = "md",
+  stacked = false,
 }: {
   orgSlug: string;
   app: AppRegistration;
   bindings?: BindingToDelete[];
   /** sm in a table row, md in a page header. */
   size?: ButtonSize;
+  /** One over the other, for a row on a phone, which leaves its name more room. */
+  stacked?: boolean;
 }) {
   const manageable = useManageableTeams(orgSlug);
   const [mode, setMode] = useState<Mode>(null);
@@ -143,7 +146,7 @@ export function ClaimActions({
 
   return (
     <>
-      <ActionGroup ref={group}>
+      <ActionGroup ref={group} stacked={stacked}>
         {claimable && (
           <>
             <Button

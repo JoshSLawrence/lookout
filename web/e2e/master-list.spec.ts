@@ -243,12 +243,35 @@ test.describe("at 1280px", () => {
     // answers in the rows, and each row's next expiry and actions show
     // without scrolling the table.
     const days = await buildPipelineDays(page, org.slug, now);
-    for (const width of [1024, 390]) {
+    for (const width of [1024, 390, 320]) {
       // Tall enough for every row, so nothing needs scrolling into view.
       await page.setViewportSize({ width, height: 1600 });
       await expect
         .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
         .toBe(width);
+      // The actions stay put while a table scrolls sideways, so each row's
+      // name, and everything under it, is clear of them, with room to spare
+      // for fonts that render wider, as Linux's do in CI.
+      const covered = () =>
+        page
+          .getByRole("table")
+          .first()
+          .evaluate((t) =>
+            [...t.querySelectorAll(":scope > tbody > tr")]
+              .filter((tr) => tr.children.length >= 3)
+              .flatMap((tr) => {
+                const actions = (tr.lastElementChild as HTMLElement).getBoundingClientRect().left;
+                return [...(tr.children[1] as HTMLElement).querySelectorAll("a, span, button")]
+                  .filter((el) => el.getClientRects().length > 0)
+                  .map((el) => ({
+                    text: el.textContent,
+                    spare: Math.round(actions - el.getBoundingClientRect().right),
+                  }))
+                  .filter((el) => el.spare < 8);
+              }),
+          );
+      // Polled, as the list lays itself out again for its new width.
+      await expect.poll(covered, { message: `at ${String(width)}px` }).toEqual([]);
       const soonest = page.getByRole("row", { name: /Contoso Build Pipeline/ });
       await expect(soonest.getByText(`Expires in ${String(days)} days`)).toBeInViewport({
         ratio: 1,

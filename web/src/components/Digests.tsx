@@ -20,7 +20,7 @@ import {
   setTeamDigest,
   teamDigestQuery,
 } from "../api/queries";
-import { sameSchedule, type Schedule } from "../digests";
+import { sameSchedule, scheduleToSave, type Schedule } from "../digests";
 import { describeDigestSchedule } from "../labels";
 import { timeZoneOptions } from "../timeZones";
 import {
@@ -151,9 +151,19 @@ function TimeZoneSelect({
 
 /**
  * Says when a digest next goes out, if it's on, in the time zone its
- * schedule is in.
+ * schedule is in: what's saved. While its form differs from that, it says
+ * so beside it, in the element unsavedId names, which describes Save.
  */
-export function NextDigest({ at, timeZone }: { at: string | null; timeZone: string }) {
+export function NextDigest({
+  at,
+  timeZone,
+  unsavedId,
+}: {
+  at: string | null;
+  timeZone: string;
+  /** While the form has changes to save, the ID of the line that says so. */
+  unsavedId?: string;
+}) {
   return (
     <p className="mt-3 text-sm text-fg-2">
       {at === null ? (
@@ -162,6 +172,14 @@ export function NextDigest({ at, timeZone }: { at: string | null; timeZone: stri
         <>
           The next one is due <Time at={at} timeZone={timeZone} />, unless it would have nothing to
           report.
+        </>
+      )}
+      {unsavedId && (
+        <>
+          {" "}
+          <span id={unsavedId} className="font-medium text-fg">
+            Not saved yet.
+          </span>
         </>
       )}
     </p>
@@ -511,18 +529,21 @@ function TeamDigestForm({
     time: saved.time,
     weekday: saved.weekday,
   });
+  const unsavedId = useId();
   const save = useMutation({
     mutationFn: (s: Schedule) => setTeamDigest(orgSlug, teamId, s),
     onSuccess: (d) => {
       queryClient.setQueryData(teamDigestQuery(orgSlug, teamId).queryKey, d);
     },
   });
+  const toSave = scheduleToSave(draft, saved);
+  const unsaved = !sameSchedule(toSave, saved);
   return (
     <form
       aria-label="Team digest"
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate(draft);
+        save.mutate(toSave);
       }}
     >
       <p className="text-sm text-fg-2">
@@ -536,11 +557,12 @@ function TeamDigestForm({
           onChange={setDraft}
           disabled={!saved.canManage || save.isPending}
         />
+        {/* Secondary: the Team page's one primary is Add a member. */}
         {saved.canManage && (
           <Button
             type="submit"
-            variant="primary"
-            disabled={sameSchedule(draft, saved)}
+            disabled={!unsaved}
+            aria-describedby={unsaved ? unsavedId : undefined}
             loading={save.isPending}
             loadingLabel="Saving…"
           >
@@ -548,7 +570,11 @@ function TeamDigestForm({
           </Button>
         )}
       </div>
-      <NextDigest at={saved.nextDigestAt} timeZone={saved.timeZone} />
+      <NextDigest
+        at={saved.nextDigestAt}
+        timeZone={saved.timeZone}
+        unsavedId={unsaved ? unsavedId : undefined}
+      />
       <ErrorAlert error={save.error} />
     </form>
   );
@@ -576,7 +602,7 @@ export function OrganizationDigestCard({
       region
       title="Organization digest"
       pills={d && <CadencePill cadence={d.cadence} />}
-      description={`A summary email of all of ${orgName ?? "this Organization"}, sent only to you: what needs attention, then how much happened since the last one and how much is due before the next, each count linking to Lookout. It’s off until you turn it on. It isn’t sent when there’s nothing to count and nothing needs attention.`}
+      description={`A summary email of all of ${orgName ?? "this Organization"}, sent only to you.`}
       footer={
         d && (
           <SendDigestNow
@@ -680,18 +706,25 @@ function OrganizationDigestForm({
     weekday: saved.weekday,
     timeZone: saved.timeZone,
   });
+  const unsavedId = useId();
   const save = useMutation({
     mutationFn: (d: Schedule & { timeZone: string }) => setOrganizationDigest(orgSlug, d),
     onSuccess: (d) => {
       queryClient.setQueryData(organizationDigestQuery(orgSlug).queryKey, d);
     },
   });
+  // The time zone shows, and so is saved, unless it's off.
+  const toSave = {
+    ...scheduleToSave(draft, saved),
+    timeZone: draft.cadence === "off" ? saved.timeZone : draft.timeZone,
+  };
+  const unsaved = !sameSchedule(toSave, saved) || toSave.timeZone !== saved.timeZone;
   return (
     <form
       aria-label="Organization digest"
       onSubmit={(e) => {
         e.preventDefault();
-        save.mutate(draft);
+        save.mutate(toSave);
       }}
     >
       <div className="flex flex-wrap items-end gap-3">
@@ -712,17 +745,22 @@ function OrganizationDigestForm({
             disabled={save.isPending}
           />
         )}
+        {/* Secondary: New Subscription is the page's one primary. */}
         <Button
           type="submit"
-          variant="primary"
-          disabled={sameSchedule(draft, saved) && draft.timeZone === saved.timeZone}
+          disabled={!unsaved}
+          aria-describedby={unsaved ? unsavedId : undefined}
           loading={save.isPending}
           loadingLabel="Saving…"
         >
           Save
         </Button>
       </div>
-      <NextDigest at={saved.nextDigestAt} timeZone={saved.timeZone} />
+      <NextDigest
+        at={saved.nextDigestAt}
+        timeZone={saved.timeZone}
+        unsavedId={unsaved ? unsavedId : undefined}
+      />
       <ErrorAlert error={save.error} />
     </form>
   );
