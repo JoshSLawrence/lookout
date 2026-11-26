@@ -207,7 +207,11 @@ SET last_sync_finished_at = now(),
         THEN sqlc.narg(problem)::text ELSE last_sync_problem END,
     first_sync_failure_at = CASE WHEN NOT @keep_health::boolean AND client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
         THEN sqlc.narg(first_failure_at)::timestamptz ELSE first_sync_failure_at END,
-    sync_failures = CASE WHEN NOT @keep_health::boolean AND client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
+    -- A sync that keep_health is for counts no failure, and starts the count
+    -- again: what failed before it and after are no outage of three in a row,
+    -- though since when they failed stays (vaulthealth.NextOfSync).
+    sync_failures = CASE WHEN @keep_health::boolean THEN 0
+        WHEN client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
         THEN sqlc.arg(failures)::integer ELSE sync_failures END,
     sync_failing_since = CASE WHEN NOT @keep_health::boolean AND client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
         THEN sqlc.narg(failing_since)::timestamptz ELSE sync_failing_since END

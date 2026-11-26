@@ -863,7 +863,11 @@ SET last_sync_finished_at = now(),
         THEN $7::text ELSE last_sync_problem END,
     first_sync_failure_at = CASE WHEN NOT $4::boolean AND client_secret_set_at = $5 AND last_sync_finished_at IS NOT DISTINCT FROM $6::timestamptz
         THEN $8::timestamptz ELSE first_sync_failure_at END,
-    sync_failures = CASE WHEN NOT $4::boolean AND client_secret_set_at = $5 AND last_sync_finished_at IS NOT DISTINCT FROM $6::timestamptz
+    -- A sync that keep_health is for counts no failure, and starts the count
+    -- again: what failed before it and after are no outage of three in a row,
+    -- though since when they failed stays (vaulthealth.NextOfSync).
+    sync_failures = CASE WHEN $4::boolean THEN 0
+        WHEN client_secret_set_at = $5 AND last_sync_finished_at IS NOT DISTINCT FROM $6::timestamptz
         THEN $9::integer ELSE sync_failures END,
     sync_failing_since = CASE WHEN NOT $4::boolean AND client_secret_set_at = $5 AND last_sync_finished_at IS NOT DISTINCT FROM $6::timestamptz
         THEN $10::timestamptz ELSE sync_failing_since END

@@ -135,6 +135,9 @@ type Syncer struct {
 	// again asks for (Lift).
 	Email HealthEmailer
 	Jobs  *river.Client[pgx.Tx]
+	// RecordTimeout bounds recording a sync that failed, and its email, once its
+	// own context has ended. Zero means a minute; tests shorten it.
+	RecordTimeout time.Duration
 	// RereadSyncWait is how long a re-read of client secrets waits for a
 	// running sync of the same Entra tenant to finish before it stops; tests
 	// shorten it. Zero means rereadSyncWait.
@@ -267,7 +270,11 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	case ctx.Err() != nil:
 		syncErr = fmt.Errorf("%w: %w", errStopped, syncErr)
 	}
-	rec, at, err := s.recordFailure(context.WithoutCancel(ctx), row, syncErr)
+	// Recorded though the sync ran out of time, or the worker is stopping, but
+	// not for ever: the Organization's row may be locked.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.recordTimeout())
+	defer cancel()
+	rec, at, err := s.recordFailure(recordCtx, row, syncErr)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Removed meanwhile.
 		return res, syncErr
@@ -278,9 +285,16 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	if !errors.Is(ctx.Err(), context.Canceled) {
 		// One that ran out of time is recorded, and so is its email; the worker
 		// stopping decides nothing.
-		s.afterFailure(context.WithoutCancel(ctx), tenantID, rec, at)
+		s.afterFailure(recordCtx, tenantID, rec, at)
 	}
 	return res, syncErr
+}
+
+func (s *Syncer) recordTimeout() time.Duration {
+	if s.RecordTimeout > 0 {
+		return s.RecordTimeout
+	}
+	return time.Minute
 }
 
 // describe turns a sync error into what the Entra tenant's sync status

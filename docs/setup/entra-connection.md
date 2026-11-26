@@ -276,7 +276,8 @@ and once again when it works.
   sync that runs out of time, makes it failing only once at least 3 syncs in a
   row have failed, over 10 minutes or more, with none passing between, however
   far apart they ran. One or two failed syncs never do. A sync stopped as the
-  worker stops, as at a deploy, decides nothing. A worker that keeps crashing
+  worker stops, as at a deploy, decides nothing, and starts the count again, as
+  does one stopped by Write mode Insufficient. A worker that keeps crashing
   stops every sync: the Entra tenants page shows when the tenant last synced,
   and `lookout_entra_sync_lag_seconds` grows.
 - A client secret saved less than 12 minutes ago, or one that a self-rotation

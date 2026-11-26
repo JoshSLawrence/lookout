@@ -82,18 +82,22 @@ type simulation struct {
 	// flaky makes the Key Vault connection, and the Entra connection, come and go
 	// every few minutes, as Entra might, while what's wrong with a vault lasts.
 	flaky bool
-	// tests counts what's rate-limited, each past the last.
-	tests int
-	log   []string
+	// tests counts what's rate-limited, each past the last, the last at
+	// limitedAt.
+	tests     int
+	limitedAt time.Time
+	log       []string
 	// lastSync and lastToken are what the Entra connection's last sync, and last
 	// check of its Key Vault token, found, or "", and syncFound and tokenFound
 	// when the first of those in a row that failed did, or -1: Lookout can't know
 	// that it worked when no sync or check found it working.
 	lastSync, lastToken   string
 	syncFound, tokenFound time.Duration
-	// syncRun counts the syncs that have failed in a row, but for those the worker
-	// stopped, which decide nothing.
-	syncRun int32
+	// syncRun counts the syncs that have failed in a row, which one the worker
+	// stopped, or that stopped at its permissions, starts again, and syncRunMax
+	// the most it has counted since the first of them: what's failing once 3
+	// have stays so, though the count starts again.
+	syncRun, syncRunMax int32
 	// tokenAt is when its Key Vault token was last checked, and failingAt when it
 	// was last emailed as failing.
 	tokenAt, failingAt time.Duration
@@ -328,7 +332,13 @@ func (s *simulation) syncFails() azure.ConnectionProblem {
 // nothing else goes by it.
 func (s *simulation) limited(do func()) {
 	s.tests++
+	// Each past the last, though the database's clock steps back, as a virtual
+	// machine's may once its host wakes.
 	at := s.dbNow().Add(time.Duration(s.tests) * time.Minute)
+	if next := s.limitedAt.Add(time.Minute); at.Before(next) {
+		at = next
+	}
+	s.limitedAt = at
 	s.h.keyVaults.Now = func() time.Time { return at }
 	s.h.keyVaultConnections.Now = s.h.keyVaults.Now
 	defer func() { s.h.keyVaults.Now, s.h.keyVaultConnections.Now = s.clock, s.clock }()
@@ -615,10 +625,10 @@ func (s *simulation) syncOnce(err error, stop bool) {
 		s.lastPerm, s.permFound = false, -1
 	}
 	switch {
-	case stop:
-		// Stopped as the worker stopped, which decides nothing.
-	case rechecked && s.insufficient:
-		// Stopped there, which says nothing of its syncs.
+	case stop, rechecked && s.insufficient:
+		// Stopped as the worker stopped, or at the check of its permissions,
+		// which says nothing of its syncs, but starts their count again.
+		s.syncRun = 0
 	default:
 		p := ""
 		if got != nil {
@@ -626,9 +636,10 @@ func (s *simulation) syncOnce(err error, stop bool) {
 		}
 		found(&s.lastSync, &s.syncFound, p, s.now)
 		if s.syncFound < 0 {
-			s.syncRun = 0
+			s.syncRun, s.syncRunMax = 0, 0
 		} else {
 			s.syncRun++
+			s.syncRunMax = max(s.syncRunMax, s.syncRun)
 		}
 	}
 	s.read(s.entra, true)
@@ -650,6 +661,8 @@ func (s *simulation) perturb() {
 			s.h.graph.SetClientSecret(s.contoso, s.secret)
 		} else {
 			s.secret, s.savedAt = secret, s.now
+			// What its syncs found is forgotten, and starts again.
+			s.lastSync, s.syncFound, s.syncRun, s.syncRunMax = "", -1, 0, 0
 			s.entraEmails["(saves)"]++
 		}
 		s.note("an Organization admin saves a client secret: %d", res.StatusCode)
@@ -729,8 +742,8 @@ func (s *simulation) entraFailing(e checkEmail) {
 	if p != vaulthealth.ProblemWriteInsufficient && vaulthealth.OfSync(p).Class == vaulthealth.MayPass && s.now-first+s.driftSince(first) < vaulthealth.RetryAfterFailure {
 		s.fail("%s is emailed for %s, %s after it was first found, which may pass", o.name, p, s.now-first)
 	}
-	if ofSyncs && vaulthealth.OfSync(p).Class == vaulthealth.MayPass && s.syncRun < vaulthealth.MinFailedSyncs {
-		s.fail("%s is emailed for %s after %d syncs in a row failed", o.name, p, s.syncRun)
+	if ofSyncs && vaulthealth.OfSync(p).Class == vaulthealth.MayPass && s.syncRunMax < vaulthealth.MinFailedSyncs {
+		s.fail("%s is emailed for %s after at most %d syncs in a row failed", o.name, p, s.syncRunMax)
 	}
 	if len(s.listed()) == 0 {
 		s.fail("%s is emailed as failing, and the Overview doesn't list it", o.name)

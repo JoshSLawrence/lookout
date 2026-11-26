@@ -277,9 +277,13 @@ func TestEntraHealthEmails(t *testing.T) {
 		}
 		sc.wantEmails("9 minutes")
 		sc.wantListed("9 minutes")
+		// The deploy started the count again: 3 more, the first 10 minutes ago.
 		sc.pass(time.Minute)
 		sc.sync(errUnreachable)
-		if got := sc.wantEmails("10 minutes", sc.failing()); len(got) == 1 {
+		sc.wantEmails("10 minutes, the second after the deploy")
+		sc.pass(time.Minute)
+		sc.sync(errUnreachable)
+		if got := sc.wantEmails("the third after the deploy", sc.failing()); len(got) == 1 {
 			e := got[0]
 			if e.Summary != vaulthealth.CauseOfEntra(vaulthealth.PartSync, string(azure.ProblemUnreachable)).Is ||
 				!strings.Contains(e.Stops, "may fail") || strings.Contains(e.Stops, "out of reach") {
@@ -1024,8 +1028,8 @@ func TestEntraHealthEmailWaitsForASyncAndAPermissionsCheck(t *testing.T) {
 }
 
 // TestEntraHealthEmailOfDeploysWhileFailing: a sync stopped as the worker stops
-// decides nothing, though it's within a run of failures: it neither counts
-// towards the 10 minutes, nor ends them.
+// decides nothing, though it's within a run of failures: it counts no failure,
+// and starts the count again, keeping since when they failed.
 func TestEntraHealthEmailOfDeploysWhileFailing(t *testing.T) {
 	parallel(t)
 	sc := newEntraScene(t)
@@ -1041,7 +1045,11 @@ func TestEntraHealthEmailOfDeploysWhileFailing(t *testing.T) {
 	sc.wantEmails("the second sync that fails, 11 minutes after the first")
 	sc.pass(time.Minute)
 	sc.sync(errUnreachable)
-	sc.wantEmails("the third", sc.failing())
+	// The stopped syncs started the count again, keeping since when.
+	sc.wantEmails("the second since the deploys")
+	sc.pass(time.Minute)
+	sc.sync(errUnreachable)
+	sc.wantEmails("the third since the deploys", sc.failing())
 }
 
 // failThenSave is a connection emailed as failing as Graph refuses its reads,
@@ -1167,4 +1175,200 @@ func TestEntraHealthEmailOnceItsVaultsAreGoneAndASyncFails(t *testing.T) {
 	if got := sc.wantEmails("its syncs pass", sc.works()); len(got) == 1 && !strings.Contains(got[0].raw, `"noVaults": true`) {
 		t.Errorf("it says %s", got[0].raw)
 	}
+}
+
+func (sc *entraScene) syncFailures() int32 {
+	sc.h.t.Helper()
+	var n int32
+	if err := sc.h.pool.QueryRow(sc.h.t.Context(), `SELECT sync_failures FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&n); err != nil {
+		sc.h.t.Fatal(err)
+	}
+	return n
+}
+
+// TestEntraHealthEmailOfFailuresEitherSideOfADeploy: a sync the worker stops
+// starts the count of failures again, keeping since when they failed: so 2
+// failed syncs, a deploy and 1 more are no outage, and an outage that a deploy
+// comes in the middle of is failing 3 failed syncs after it (a fourth review of
+// #263).
+func TestEntraHealthEmailOfFailuresEitherSideOfADeploy(t *testing.T) {
+	parallel(t)
+	t.Run("two, and one", func(t *testing.T) {
+		parallel(t)
+		sc := newEntraScene(t)
+		sc.sync(errThrottled)
+		sc.pass(time.Minute)
+		sc.sync(errThrottled)
+		sc.pass(time.Minute)
+		sc.stop()
+		sc.pass(15 * time.Minute)
+		sc.sync(errThrottled)
+		sc.wantEmails("2 throttled, a deploy of 15 minutes, 1 throttled")
+		sc.wantListed("2 throttled, a deploy of 15 minutes, 1 throttled")
+		sc.pass(time.Minute)
+		sc.sync(nil)
+		sc.run()
+		sc.wantEmails("the next sync passes")
+	})
+	t.Run("an outage, with a deploy", func(t *testing.T) {
+		parallel(t)
+		sc := newEntraScene(t)
+		sc.sync(errUnreachable)
+		sc.pass(time.Minute)
+		sc.sync(errUnreachable)
+		sc.pass(time.Minute)
+		sc.stop()
+		sc.pass(15 * time.Minute)
+		for range 2 {
+			sc.sync(errUnreachable)
+			sc.pass(time.Minute)
+		}
+		sc.wantEmails("2 failed syncs after the restart")
+		sc.sync(errUnreachable)
+		if got := sc.wantEmails("the third after the restart", sc.failing()); len(got) == 1 && time.Since(got[0].FailingSince) > time.Minute {
+			t.Errorf("failing since %s, want now: it's the third after the restart that makes it so", got[0].FailingSince)
+		}
+	})
+}
+
+// TestEntraHealthEmailOfFailuresEitherSideOfInsufficient: days of Write mode
+// Insufficient, whose syncs stop at the check of its permissions, start the
+// count again too.
+func TestEntraHealthEmailOfFailuresEitherSideOfInsufficient(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	sc.sync(errThrottled)
+	sc.pass(time.Minute)
+	sc.sync(errThrottled)
+	sc.h.graph.SetWriteMode(sc.contoso, azure.WriteModeInsufficient)
+	sc.h.exec(`UPDATE entra_tenants SET last_full_sync_at = now() - interval '3 days', write_mode_checked_at = now() - interval '3 days' WHERE tenant_id = $1`, sc.contoso)
+	sc.sync(nil)
+	sc.run()
+	sc.wantEmails("Insufficient", sc.failing())
+	if n := sc.syncFailures(); n != 0 {
+		t.Errorf("Insufficient: %d failures counted, want 0", n)
+	}
+	sc.pass(48 * time.Hour)
+	sc.h.graph.SetWriteMode(sc.contoso, azure.WriteModeTenantWide)
+	sc.h.exec(`UPDATE entra_tenants SET write_mode_checked_at = now() - interval '3 days' WHERE tenant_id = $1`, sc.contoso)
+	sc.sync(errThrottled)
+	sc.run()
+	sc.wantEmails("granted, and one sync throttled")
+	sc.wantListed("granted, and one sync throttled")
+	sc.pass(time.Minute)
+	sc.sync(nil)
+	sc.run()
+	sc.wantEmails("a sync passes", sc.works())
+}
+
+// TestEntraHealthEmailOfSyncsAtOnce: two syncs of one tenant at once, both
+// failing, count once.
+func TestEntraHealthEmailOfSyncsAtOnce(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	for round := range 3 {
+		release := make(chan struct{})
+		var entered sync.WaitGroup
+		entered.Add(2)
+		sc.graph.set(func() error { entered.Done(); <-release; return errUnreachable })
+		var wg sync.WaitGroup
+		for range 2 {
+			wg.Go(func() { _, _ = sc.syncer.Sync(t.Context(), sc.contoso) })
+		}
+		entered.Wait()
+		close(release)
+		wg.Wait()
+		if n := sc.syncFailures(); n != int32(round+1) {
+			t.Errorf("round %d: %d failures counted, want %d", round, n, round+1)
+		}
+		sc.run()
+		if round < 2 {
+			sc.wantEmails("concurrent round")
+		}
+		sc.pass(5 * time.Minute)
+	}
+	sc.wantEmails("third round, 10 minutes", sc.failing())
+}
+
+// TestEntraHealthEmailOfASaveBetweenFailures: a save starts the count again,
+// though a sync with the old client secret fails after it (a fourth review of
+// #263).
+func TestEntraHealthEmailOfASaveBetweenFailures(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	sc.sync(errUnreachable)
+	sc.pass(5 * time.Minute)
+	release := make(chan struct{})
+	entered := make(chan struct{})
+	sc.graph.set(func() error { close(entered); <-release; return errUnreachable })
+	done := make(chan struct{})
+	go func() { defer close(done); _, _ = sc.syncer.Sync(t.Context(), sc.contoso) }()
+	<-entered
+	sc.h.graph.SetClientSecret(sc.contoso, "the new one")
+	wantStatus(t, sc.h.call(sc.avery, http.MethodPatch, "/api/v1/orgs/contoso/entra-tenants/"+sc.contoso.String(),
+		api.UpdateEntraTenantRequest{ClientSecret: new("the new one")}), http.StatusOK)
+	close(release)
+	<-done
+	if n := sc.syncFailures(); n != 0 {
+		t.Errorf("a sync with the old client secret, after the save, counted: %d", n)
+	}
+	sc.pass(20 * time.Minute)
+	sc.sync(errUnreachable)
+	sc.pass(time.Minute)
+	sc.sync(errUnreachable)
+	sc.run()
+	sc.wantEmails("two after the save")
+	sc.pass(10 * time.Minute)
+	sc.sync(errUnreachable)
+	sc.run()
+	sc.wantEmails("three after the save", sc.failing())
+}
+
+// TestEntraHealthEmailOfASyncThatRanOutOfTimeWhileLocked: recording a sync that
+// ran out of time, and its email, waits for a locked Organization row only so
+// long: the email is then recorded at the next sync.
+func TestEntraHealthEmailOfASyncThatRanOutOfTimeWhileLocked(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	sc.syncer.RecordTimeout = 500 * time.Millisecond
+	sc.sync(errUnreachable)
+	sc.pass(5 * time.Minute)
+	sc.sync(errUnreachable)
+	sc.pass(6 * time.Minute)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	locked := make(chan pgx.Tx, 1)
+	// An admin's change, holding the Organization's row past the sync's deadline.
+	admin := t.Context()
+	sc.graph.set(func() error {
+		tx, err := sc.h.pool.Begin(admin)
+		if err != nil {
+			t.Error(err)
+		}
+		if _, err := tx.Exec(admin, `SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE`, sc.orgID); err != nil {
+			t.Error(err)
+		}
+		locked <- tx
+		<-ctx.Done()
+		return ctx.Err()
+	})
+	done := make(chan struct{})
+	start := time.Now()
+	go func() { defer close(done); _, _ = sc.syncer.Sync(ctx, sc.contoso) }()
+	tx := <-locked
+	select {
+	case <-done:
+		if took := time.Since(start); took > 3*time.Second {
+			t.Errorf("returned after %s", took)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("still waiting for the Organization's row 5 seconds after its deadline")
+		_ = tx.Rollback(t.Context())
+		<-done
+	}
+	_ = tx.Rollback(t.Context())
+	sc.wantEmails("its email waited for the lock no longer")
+	sc.pass(time.Minute)
+	sc.sync(errUnreachable)
+	sc.wantEmails("the next sync", sc.failing())
 }

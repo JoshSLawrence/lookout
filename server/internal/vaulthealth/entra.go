@@ -21,8 +21,8 @@ import (
 // The problems of an Entra connection's syncs that aren't a
 // azure.ConnectionProblem.
 const (
-	// ProblemSyncStopped is a sync that was stopped before it finished: it took
-	// too long, or the worker stopped.
+	// ProblemSyncStopped is a sync that ran out of time before it finished. One
+	// that the worker stopped decides nothing, and isn't stored.
 	ProblemSyncStopped = "stopped"
 	// ProblemWriteInsufficient is an Entra connection whose Write mode is
 	// Insufficient: it has neither Application.Read.All nor
@@ -177,10 +177,12 @@ var syncCauses = map[string]Cause{
 		"Lookout can’t reach Entra or Microsoft Graph.", "Lookout couldn’t reach Entra or Microsoft Graph.", false,
 		"Check the network path and DNS from Lookout to login.microsoftonline.com and graph.microsoft.com.",
 	},
+	// Only a sync that runs out of time: one that the worker stops decides
+	// nothing.
 	ProblemSyncStopped: {
-		"Lookout’s syncs of the tenant keep stopping before they finish.", "Lookout’s syncs of the tenant kept stopping before they finished.", false,
-		"Lookout keeps trying. A sync stops when it takes too long, or when Lookout’s worker stops. " +
-			"If this goes on, ask whoever runs Lookout to check its logs, and whether Microsoft Graph throttles it.",
+		"Lookout’s syncs of the tenant keep running out of time.", "Lookout’s syncs of the tenant kept running out of time.", false,
+		"Lookout keeps trying. A sync runs out of time when Microsoft Graph answers slowly or throttles Lookout, which a tenant with many app registrations makes likelier. " +
+			"If this goes on, ask whoever runs Lookout to check its logs, and its metrics of Graph throttling and of how long syncs take.",
 	},
 }
 
