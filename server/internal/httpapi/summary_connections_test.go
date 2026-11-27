@@ -138,11 +138,22 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 		tenantName       string
 	}{
 		{
-			name: "an Entra tenant's last sync failed",
-			set: `UPDATE entra_tenants SET last_sync_error = 'Entra refused the token', last_sync_error_at = @at::timestamptz,
-				last_sync_succeeded_at = @at::timestamptz - interval '1 hour' WHERE tenant_id = @tenant`,
-			clear:      `UPDATE entra_tenants SET last_sync_error = NULL, last_sync_error_at = NULL WHERE tenant_id = @tenant`,
+			// Since when it's failing, not when its last sync failed (D12).
+			name: "an Entra tenant's syncs are failing",
+			set: `UPDATE entra_tenants SET last_sync_error = 'Entra refused the token', last_sync_error_at = @at::timestamptz + interval '50 minutes',
+				last_sync_succeeded_at = @at::timestamptz - interval '1 hour', last_sync_problem = 'unreachable',
+				first_sync_failure_at = @at::timestamptz - interval '10 minutes', sync_failing_since = @at WHERE tenant_id = @tenant`,
+			clear: `UPDATE entra_tenants SET last_sync_error = NULL, last_sync_error_at = NULL, last_sync_problem = NULL, first_sync_failure_at = NULL,
+				sync_failing_since = NULL WHERE tenant_id = @tenant`,
 			connection: api.Entra, problem: api.ConnectionAttentionProblemSyncFailed, tenantName: contosoName,
+		},
+		{
+			name: "an Entra connection that syncs gets no Key Vault token",
+			set: `UPDATE entra_tenants SET key_vault_checked_at = @at, key_vault_problem = 'consent_missing', key_vault_first_failure_at = @at,
+				key_vault_failing_since = @at WHERE tenant_id = @tenant`,
+			clear: `UPDATE entra_tenants SET key_vault_checked_at = NULL, key_vault_problem = NULL, key_vault_first_failure_at = NULL,
+				key_vault_failing_since = NULL WHERE tenant_id = @tenant`,
+			connection: api.Entra, problem: api.ConnectionAttentionProblemCheckFailing, tenantName: contosoName,
 		},
 		{
 			name:       "an Entra connection's Write mode is Insufficient",
@@ -224,6 +235,17 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 		h.exec(tc.clear, args)
 	}
 
+	// One failed sync, or syncs that have failed for less than 10 minutes, as
+	// when Entra is briefly unavailable, isn't a problem yet: nor is its email
+	// sent (D12).
+	h.exec(`UPDATE entra_tenants SET last_sync_error = 'x', last_sync_error_at = $2, last_sync_succeeded_at = $2::timestamptz - interval '9 minutes',
+		last_sync_problem = 'unreachable', first_sync_failure_at = $2::timestamptz - interval '8 minutes' WHERE tenant_id = $1`, o.contoso, now.Add(-time.Minute))
+	if got, _ := sc.connectionsOf(o.avery, "contoso", ""); got == nil || got.WithProblems != 0 || got.First != nil {
+		t.Errorf("with syncs that have failed for 9 minutes: %+v", got)
+	}
+	h.exec(`UPDATE entra_tenants SET last_sync_error = NULL, last_sync_error_at = NULL, last_sync_problem = NULL, first_sync_failure_at = NULL
+		WHERE tenant_id = $1`, o.contoso)
+
 	// A client secret that only expires soon isn't a problem yet, though
 	// the digest warns of it before its next one.
 	h.exec(`INSERT INTO connection_self_rotations (organization_id, connection, entra_tenant_id, end_at) VALUES ($1, 'entra', $2, $3)`,
@@ -267,7 +289,8 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 	// Several problems, with the orphans still there: one connection is
 	// counted once, however many it has, and the orphans not at all; the
 	// longest-standing problem first.
-	h.exec(`UPDATE entra_tenants SET last_sync_error = 'x', last_sync_error_at = $2::timestamptz, last_sync_succeeded_at = $2::timestamptz - interval '1 day' WHERE tenant_id = $1`, o.fabr, now.Add(-time.Minute))
+	h.exec(`UPDATE entra_tenants SET last_sync_error = 'x', last_sync_error_at = $2::timestamptz, last_sync_succeeded_at = $2::timestamptz - interval '1 day',
+		last_sync_problem = 'failed', first_sync_failure_at = $2::timestamptz - interval '10 minutes', sync_failing_since = $2 WHERE tenant_id = $1`, o.fabr, now.Add(-time.Minute))
 	h.exec(`UPDATE entra_tenants SET write_mode = 'insufficient', write_mode_checked_at = $2 WHERE tenant_id = $1`, o.fabr, now.Add(-2*time.Minute))
 	h.exec(`UPDATE entra_tenants SET client_secret_unreadable_at = $2, client_secret_unreadable_reason = 'unreadable' WHERE tenant_id = $1`,
 		o.contoso, now.Add(-30*time.Second))
@@ -294,9 +317,11 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 	h.createOrg(o.avery, "Northwind", "northwind")
 	tailspin := azure.FakeTenants[2]
 	h.registerFakeTenant(o.avery, "northwind", tailspin, "Tailspin Toys")
-	h.exec(`UPDATE entra_tenants SET last_sync_error = 'x', last_sync_error_at = $2 WHERE tenant_id = $1`, tailspin.TenantID, now.Add(-24*time.Hour))
+	h.exec(`UPDATE entra_tenants SET last_sync_error = 'x', last_sync_error_at = $2, last_sync_problem = 'failed', first_sync_failure_at = $2,
+		sync_failing_since = $2 WHERE tenant_id = $1`, tailspin.TenantID, now.Add(-24*time.Hour))
 	h.exec(`UPDATE entra_tenants SET client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL,
-		last_sync_error = NULL, last_sync_error_at = NULL, write_mode = 'tenant_wide' WHERE organization_id = $1`, o.orgID)
+		last_sync_error = NULL, last_sync_error_at = NULL, last_sync_problem = NULL, first_sync_failure_at = NULL, sync_failing_since = NULL,
+		write_mode = 'tenant_wide' WHERE organization_id = $1`, o.orgID)
 	h.exec(`DELETE FROM orphaned_client_secrets WHERE organization_id = $1`, o.orgID)
 	h.exec(`DELETE FROM connection_self_rotations WHERE organization_id = $1`, o.orgID)
 	got, _ = sc.connectionsOf(o.avery, "contoso", "")

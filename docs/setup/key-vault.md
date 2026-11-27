@@ -515,8 +515,9 @@ for one that's only being tried again. The first says what's wrong, which
 rotations it stops and what to do; the second, what to expect of rotations that
 failed meanwhile. A vault that gets no Key Vault token is never emailed about:
 a token is its connection's, so that's reported through its connection. A Key
-Vault connection's email names its vaults; an Entra connection's failing sync,
-and a vault that gets no token, are on the Overview. After an email that
+Vault connection's email names its vaults, and so does an Entra connection's,
+whose syncs failing, or Entra giving it no Key Vault token, are emailed as one
+([Entra connection health](entra-connection.md#health-and-emails)). After an email that
 something works again, the next one that it's failing waits for 24 hours, and
 then for the hourly check, so about 25 at most: one that comes and goes sends a
 pair a day.

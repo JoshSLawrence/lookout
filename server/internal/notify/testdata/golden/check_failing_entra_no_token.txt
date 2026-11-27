@@ -1,0 +1,31 @@
+Lookout · Contoso
+
+The Entra connection of Contoso is failing
+==========================================
+
+Entra gives the connection no Key Vault token. The connection’s 2
+Registered vaults are out of reach, so rotations into them fail until
+this is fixed. Lookout still syncs the tenant. Lookout keeps checking,
+and emails you once the connection works again.
+
+  Entra tenant       Contoso
+  Client ID          9d4f0000-0000-4000-8000-000000000006
+  Registered vaults  Payroll, Payments prod
+  Rotation bindings  3 · next rotation due 17 Nov 2026, 02:00 UTC
+  Failing since      16 Nov 2026, 08:40 UTC
+
+What to do:
+Check that Azure Key Vault’s own enterprise application is enabled in
+the Entra tenant, and that the connection’s app registration may use it.
+Then press Test vault on the page of one of its Registered vaults in
+Lookout, which says whether Entra gives one.
+
+Open the Key Vaults page:
+https://lookout.contoso.example/o/contoso/key-vaults
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re an Organization admin of Contoso.
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example

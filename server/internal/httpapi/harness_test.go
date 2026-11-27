@@ -265,6 +265,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	}
 	syncer := entra.NewSyncer(pool, keys, reach, nil, log)
 	syncer.SignInClientID = uuid.MustParse(cfg.SignInClientID)
+	syncer.Email, syncer.Jobs = entra.HealthEmailer{Recorder: recorder, PublicBaseURL: base}, jobs
 
 	selfRotator, err := selfrotation.NewRotator(pool, selfrotation.RotatorOptions{
 		Keys: keys, Graph: hookGraph{Graph: reach, h: hk}, KeyVault: vault, Recorder: recorder, Jobs: jobs, PublicBaseURL: base, Log: log,

@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/riverqueue/river"
 	"golang.org/x/sync/errgroup"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
@@ -48,6 +49,17 @@ const (
 
 // errTenantGone means the Entra tenant was removed while it synced.
 var errTenantGone = errors.New("the Entra tenant was removed")
+
+// errWriteInsufficient means the sync checked the connection's permissions and
+// found its Write mode Insufficient, so it stopped. That's the permissions part
+// of the connection's health, not its syncs': every full sync, and a delta sync
+// every few minutes, checks them, so once a full sync is due, every sync stops
+// for it.
+var errWriteInsufficient = errors.New("the connection's Write mode is Insufficient")
+
+// errShutdown means the sync was stopped as the worker stopped, which decides
+// nothing of the connection's health: errStopped wraps it.
+var errShutdown = errors.New("the worker stopped")
 
 // errStopped means the sync's context ended before it finished.
 var errStopped = errors.New("the sync was stopped before it finished")
@@ -118,6 +130,14 @@ type Syncer struct {
 	// bindings whose client secrets or app registrations have gone. Its
 	// error is returned, but doesn't make the sync a failure.
 	OnSynced func(ctx context.Context, tenantID uuid.UUID) error
+	// Email records the emails about the health of the Entra connections it
+	// syncs, and Jobs, if set, queues the checks that a connection that works
+	// again asks for (Lift).
+	Email HealthEmailer
+	Jobs  *river.Client[pgx.Tx]
+	// RecordTimeout bounds recording a sync that failed, and its email, once its
+	// own context has ended. Zero means a minute; tests shorten it.
+	RecordTimeout time.Duration
 	// RereadSyncWait is how long a re-read of client secrets waits for a
 	// running sync of the same Entra tenant to finish before it stops; tests
 	// shorten it. Zero means rereadSyncWait.
@@ -216,7 +236,7 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	if row.DeltaLink == nil || row.LastFullSyncAt == nil || row.LastFullSyncAt.Before(LastNightly(start)) {
 		kind = KindFull
 	}
-	res, syncErr := s.sync(ctx, row, kind, start)
+	res, passed, syncErr := s.sync(ctx, row, kind, start)
 	if res.Kind == "" {
 		res.Kind = kind
 	}
@@ -229,6 +249,9 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 		s.metrics.duration.WithLabelValues(string(res.Kind)).Observe(s.Now().Sub(start).Seconds())
 	}
 	if syncErr == nil {
+		if passed != nil {
+			s.afterPass(ctx, tenantID, *passed)
+		}
 		if s.OnSynced != nil {
 			if err := s.OnSynced(ctx, tenantID); err != nil {
 				return res, fmt.Errorf("after syncing: %w", err)
@@ -239,17 +262,39 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	// Record the failure even when the sync ran out of time or the worker
 	// is stopping: otherwise the Entra tenant would look due again at once,
 	// and admins would never see why.
-	if ctx.Err() != nil {
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled):
+		// The worker is stopping, as at a deploy, which says nothing of the
+		// connection.
+		syncErr = fmt.Errorf("%w: %w: %w", errStopped, errShutdown, syncErr)
+	case ctx.Err() != nil:
 		syncErr = fmt.Errorf("%w: %w", errStopped, syncErr)
 	}
-	if err := s.q.RecordSyncFailed(context.WithoutCancel(ctx), dbq.RecordSyncFailedParams{
-		TenantID:        tenantID,
-		Error:           new(describe(syncErr, s.keys, row.ClientSecretKeyVersion)),
-		ForgetDeltaLink: errors.Is(syncErr, azure.ErrDeltaExpired),
-	}); err != nil {
+	// Recorded though the sync ran out of time, or the worker is stopping, but
+	// not for ever: the Organization's row may be locked.
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.recordTimeout())
+	defer cancel()
+	rec, at, err := s.recordFailure(recordCtx, row, syncErr)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Removed meanwhile.
+		return res, syncErr
+	}
+	if err != nil {
 		return res, errors.Join(syncErr, fmt.Errorf("record sync failure: %w", err))
 	}
+	if !errors.Is(ctx.Err(), context.Canceled) {
+		// One that ran out of time is recorded, and so is its email; the worker
+		// stopping decides nothing.
+		s.afterFailure(recordCtx, tenantID, rec, at)
+	}
 	return res, syncErr
+}
+
+func (s *Syncer) recordTimeout() time.Duration {
+	if s.RecordTimeout > 0 {
+		return s.RecordTimeout
+	}
+	return time.Minute
 }
 
 // describe turns a sync error into what the Entra tenant's sync status
@@ -274,10 +319,13 @@ func describe(err error, keys *secretbox.Keyring, keyVersion int32) string {
 // sync runs one sync of kind, which started at start by s.Now. The times
 // it records, which later syncs compare with s.Now, come from s.Now too, so
 // the schedule follows one clock.
-func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kind Kind, start time.Time) (SyncResult, error) {
+//
+// It returns what it recorded of a sync that passed, which is nil if the
+// connection changed meanwhile, or the Entra tenant was removed.
+func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kind Kind, start time.Time) (SyncResult, *dbq.RecordSyncSucceededRow, error) {
 	creds, err := OpenCredentials(s.q, s.keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 	if err != nil {
-		return SyncResult{}, err
+		return SyncResult{}, nil, err
 	}
 	tg := s.graph.Tenant(creds)
 
@@ -288,26 +336,26 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 			perms, err = azure.Permissions{WriteMode: azure.WriteModeInsufficient}, nil
 		}
 		if err != nil {
-			return SyncResult{}, fmt.Errorf("read the connection's permissions: %w", err)
+			return SyncResult{}, nil, fmt.Errorf("read the connection's permissions: %w", err)
 		}
 		if err := recordWriteMode(ctx, s.q, row.TenantID, row.ClientSecretSetAt, s.Now(), perms); err != nil {
-			return SyncResult{}, err
+			return SyncResult{}, nil, err
 		}
 		if err := s.checkSignInApproval(ctx, tg, row, perms.WriteMode); err != nil {
-			return SyncResult{}, err
+			return SyncResult{}, nil, err
 		}
 		if perms.WriteMode == azure.WriteModeInsufficient {
-			return SyncResult{}, &azure.ConnectionError{Problem: azure.ProblemConsentMissing}
+			return SyncResult{}, nil, fmt.Errorf("%w: %w", errWriteInsufficient, &azure.ConnectionError{Problem: azure.ProblemConsentMissing})
 		}
 	}
 
 	if kind == KindFull {
 		pl, err := tg.PasswordLifetime(ctx)
 		if err != nil {
-			return SyncResult{}, fmt.Errorf("read the app management policy: %w", err)
+			return SyncResult{}, nil, fmt.Errorf("read the app management policy: %w", err)
 		}
 		if err := s.recordPasswordLifetime(ctx, row, pl); err != nil {
-			return SyncResult{}, err
+			return SyncResult{}, nil, err
 		}
 	}
 
@@ -322,7 +370,7 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 		delta, err = tg.ApplicationsDelta(ctx, "")
 	}
 	if err != nil {
-		return SyncResult{Kind: kind}, fmt.Errorf("query app registrations: %w", err)
+		return SyncResult{Kind: kind}, nil, fmt.Errorf("query app registrations: %w", err)
 	}
 
 	apps, removed := delta.Changed, delta.Removed
@@ -331,7 +379,7 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 		// app registration whole.
 		apps, removed, err = s.refetch(ctx, tg, delta)
 		if err != nil {
-			return SyncResult{Kind: kind}, err
+			return SyncResult{Kind: kind}, nil, err
 		}
 	}
 	// Delta queries don't report owner changes, so every app registration's
@@ -340,14 +388,15 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 	refreshOwners := kind == KindFull || row.OwnersRefreshedAt == nil || s.Now().Sub(*row.OwnersRefreshedAt) >= OwnersRefreshInterval
 	owners, err := s.owners(ctx, tg, apps, refreshOwners)
 	if err != nil {
-		return SyncResult{Kind: kind}, err
+		return SyncResult{Kind: kind}, nil, err
 	}
 	ownersJSON, err := json.Marshal(owners)
 	if err != nil {
-		return SyncResult{Kind: kind}, fmt.Errorf("encode owners: %w", err)
+		return SyncResult{Kind: kind}, nil, fmt.Errorf("encode owners: %w", err)
 	}
 
 	res := SyncResult{Kind: kind}
+	var passed *dbq.RecordSyncSucceededRow
 	err = inTx(ctx, s.pool, s.q, func(q *dbq.Queries) error {
 		seen := make([]uuid.UUID, 0, len(apps))
 		for _, a := range apps {
@@ -382,24 +431,29 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 			}
 			res.OwnersChanged = int(n)
 		}
-		_, err := q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{
+		rec, err := q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{
 			TenantID: row.TenantID, DeltaLink: &delta.DeltaLink, FullSync: kind == KindFull, StartedAt: start,
 			OwnersRefreshed: refreshOwners, ConnectionSetAt: row.ClientSecretSetAt,
 		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			// The connection changed meanwhile.
+			return nil
+		}
 		if err != nil {
 			return fmt.Errorf("record sync success: %w", err)
 		}
+		passed = &rec
 		return nil
 	})
 	if errors.Is(err, errTenantGone) {
 		s.log.InfoContext(ctx, "the Entra tenant was removed while it synced", "tenant_id", row.TenantID)
-		return SyncResult{Kind: kind}, nil
+		return SyncResult{Kind: kind}, nil, nil
 	}
 	if err != nil {
-		return res, err
+		return res, nil, err
 	}
 	s.log.DebugContext(ctx, "synced Entra tenant", "tenant_id", row.TenantID, "kind", kind, "upserted", res.Upserted, "deleted", res.Deleted)
-	return res, nil
+	return res, passed, nil
 }
 
 // checkSignInApproval records whether the Entra tenant has approved the

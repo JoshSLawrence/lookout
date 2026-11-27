@@ -133,7 +133,7 @@ function problemSentence(attention: ConnectionAttention): string {
     case "sync_failed":
       return `${It} can’t sync, so its numbers below may be out of date.`;
     case "write_insufficient":
-      return `${It} can’t read every app registration (Write mode Insufficient), so Lookout can’t sync it.`;
+      return `${It} hasn’t been granted Application.Read.All or Application.ReadWrite.All (Write mode Insufficient), so Lookout can’t sync it.`;
     case "client_secret_unreadable":
       return `Lookout can’t read the client secret of ${it}, so it doesn’t work.`;
     case "self_rotation_failing":
@@ -141,7 +141,11 @@ function problemSentence(attention: ConnectionAttention): string {
     case "client_secret_expired":
       return `The client secret of ${it} has expired, so it doesn’t work.`;
     case "check_failing":
-      return connection === "vault" ? vaultSentence(attention) : connectionSentence(attention);
+      return connection === "vault"
+        ? vaultSentence(attention)
+        : connection === "entra"
+          ? entraTokenSentence(attention, it)
+          : connectionSentence(attention);
   }
 }
 
@@ -162,6 +166,23 @@ function vaultSentence({ name, checkProblem }: ConnectionAttention): string {
     default:
       return `Lookout’s checks of ${it} are failing.`;
   }
+}
+
+/**
+ * An Entra connection whose syncs work but that gets no Key Vault token, and
+ * what that stops.
+ */
+function entraTokenSentence(
+  { checkProblem, vaultCount = 0 }: ConnectionAttention,
+  it: string,
+): string {
+  const so =
+    vaultCount === 0
+      ? "."
+      : `, so its ${vaultCount === 1 ? "vault is" : `${counted(vaultCount, "vault")} are`} out of reach.`;
+  return checkProblem === "consent_missing"
+    ? `Entra gives ${it} no Key Vault token, though it syncs${so}`
+    : `${it.charAt(0).toUpperCase() + it.slice(1)} gets no Key Vault token, though it syncs${so}`;
 }
 
 /** Why a Key Vault connection's checks are failing, and what that stops. */

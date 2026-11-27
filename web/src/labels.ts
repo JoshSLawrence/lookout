@@ -787,7 +787,7 @@ export const writeModeHelp: Record<WriteMode, string> = {
   read_only:
     "Application.Read.All only: Lookout shows the app registrations but can’t rotate client secrets.",
   insufficient:
-    "The connection can’t read every app registration. Grant it Application.ReadWrite.All, or Application.Read.All and Application.ReadWrite.OwnedBy.",
+    "The connection has neither Application.Read.All nor Application.ReadWrite.All, so Lookout can’t sync the tenant. Grant it Application.ReadWrite.All, or Application.Read.All and Application.ReadWrite.OwnedBy.",
 };
 
 const HOUR_MS = 60 * 60 * 1000;

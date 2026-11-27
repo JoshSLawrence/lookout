@@ -122,7 +122,8 @@ func TestDigestRanksConnectionProblemsBySeverity(t *testing.T) {
 	h.exec(`INSERT INTO orphaned_client_secrets (app_registration_id, organization_id, key_id, found_at)
 		VALUES ($1, $2, $3, now() - interval '1 day')`, o.conn.Id, o.orgID, orphan)
 	h.exec(`UPDATE entra_tenants SET last_sync_error = 'Entra refused the token', last_sync_error_at = now() - interval '1 minute',
-		last_sync_succeeded_at = now() - interval '1 day' WHERE tenant_id = $1`, o.contoso)
+		last_sync_succeeded_at = now() - interval '1 day', last_sync_problem = 'invalid_secret', first_sync_failure_at = now() - interval '1 minute',
+		sync_failing_since = now() - interval '1 minute' WHERE tenant_id = $1`, o.contoso)
 	// Payroll API's payroll-old has expired already; ci-next expires
 	// before the next digest, and ci long after.
 	h.exec(`UPDATE client_secrets SET end_at = now() + interval '10 minutes' WHERE key_id = $1`, sc.otherKey)

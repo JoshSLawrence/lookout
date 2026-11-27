@@ -11,6 +11,8 @@ import (
 const (
 	KindVault      = "vault"
 	KindConnection = "connection"
+	// KindEntraConnection is an Entra connection's Key Vault token.
+	KindEntraConnection = "entra_connection"
 )
 
 // Metrics count checks. A nil *Metrics counts nothing.
@@ -22,7 +24,7 @@ type Metrics struct {
 func NewMetrics(reg prometheus.Registerer) (*Metrics, error) {
 	m := &Metrics{checks: prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "lookout_vault_checks_total",
-		Help: "Health checks of Registered vaults and Key Vault connections, scheduled or asked for, by kind (vault or connection) and outcome (passed or failed).",
+		Help: "Health checks of Registered vaults, Key Vault connections and Entra connections' Key Vault tokens, scheduled or asked for, by kind (vault, connection or entra_connection) and outcome (passed or failed).",
 	}, []string{"kind", "outcome"})}
 	if err := reg.Register(m.checks); err != nil {
 		already, ok := errors.AsType[prometheus.AlreadyRegisteredError](err)

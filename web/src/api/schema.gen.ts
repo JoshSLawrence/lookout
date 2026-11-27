@@ -4881,7 +4881,15 @@ export interface components {
              * @description The Registered vault's ID, for one only.
              */
             registeredVaultId?: string;
-            /** @enum {string} */
+            /**
+             * @description What's wrong. `sync_failed` is an Entra connection whose syncs are
+             *     failing: not after one that failed, nor for less than 10 minutes
+             *     for what may pass, as its email isn't sent. `check_failing` is a
+             *     Registered vault's or a Key Vault connection's health checks
+             *     failing, or an Entra connection that syncs but gets no Key Vault
+             *     token.
+             * @enum {string}
+             */
             problem: "sync_failed" | "write_insufficient" | "client_secret_unreadable" | "self_rotation_failing" | "client_secret_expired" | "check_failing";
             /**
              * @description What the checks found, for `check_failing`: a Registered vault's
@@ -4889,7 +4897,7 @@ export interface components {
              *     `invalid_secret`.
              */
             checkProblem?: string;
-            /** @description How many Registered vaults a Key Vault connection reaches, for its `check_failing`. */
+            /** @description How many Registered vaults a Key Vault connection, or an Entra connection, reaches, for its `check_failing`. */
             vaultCount?: number;
             /**
              * Format: date-time

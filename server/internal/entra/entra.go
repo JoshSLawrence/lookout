@@ -845,7 +845,7 @@ func recordWriteMode(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, co
 	}
 	if err := q.RecordWriteMode(ctx, dbq.RecordWriteModeParams{
 		TenantID: tenantID, ConnectionSetAt: connectionSetAt, CheckedAt: checkedAt,
-		WriteMode: &mode, GrantedPermissions: granted, ServicePrincipalID: sp,
+		WriteMode: &mode, GrantedPermissions: granted, ServicePrincipalID: sp, Insufficient: p.WriteMode == azure.WriteModeInsufficient,
 	}); err != nil {
 		return fmt.Errorf("store the write mode: %w", err)
 	}

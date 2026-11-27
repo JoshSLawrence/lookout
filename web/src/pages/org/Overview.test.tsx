@@ -894,7 +894,7 @@ describe("the Overview's connection callout", () => {
   it.each([
     [
       "write_insufficient",
-      "The Entra connection of Contoso Dev can’t read every app registration (Write mode Insufficient), so Lookout can’t sync it.",
+      "The Entra connection of Contoso Dev hasn’t been granted Application.Read.All or Application.ReadWrite.All (Write mode Insufficient), so Lookout can’t sync it.",
     ],
     ["self_rotation_failing", "Self-rotation of the Entra connection of Contoso Dev is failing."],
   ] as const)("says what %s means", async (problem, sentence) => {
@@ -1020,6 +1020,51 @@ describe("the Overview's connection callout", () => {
       const c = await shownCallout();
       expect(visibleText(c)).toBe(
         `4 of 9 connections and vaults have problems${says} 1 more connection and 2 more vaults have problems too.Open the Key Vault connectionsOpen Entra tenantsOpen Key Vaults`,
+      );
+    },
+  );
+
+  it.each([
+    [
+      "consent_missing",
+      2,
+      "Entra gives the Entra connection of Contoso no Key Vault token, though it syncs, so its 2 vaults are out of reach.",
+    ],
+    [
+      "unreachable",
+      1,
+      "The Entra connection of Contoso gets no Key Vault token, though it syncs, so its vault is out of reach.",
+    ],
+    ["failed", 0, "The Entra connection of Contoso gets no Key Vault token, though it syncs."],
+  ])(
+    "says why an Entra connection gets no Key Vault token: %s",
+    async (checkProblem, vaultCount, says) => {
+      serve({
+        org: contoso,
+        teams: [],
+        counts: summary({
+          connections: {
+            total: 9,
+            withProblems: 1,
+            mailHasProblems: false,
+            keyVaultWithProblems: 0,
+            vaultsWithProblems: 0,
+            first: {
+              connection: "entra",
+              name: "Contoso",
+              tenantId: "aaaaaaaa-1111-4111-8111-111111111111",
+              problem: "check_failing",
+              checkProblem,
+              vaultCount,
+              at,
+            },
+          },
+        }),
+      });
+      renderApp("/o/contoso");
+      const c = await shownCallout();
+      expect(visibleText(c)).toBe(
+        `1 of 9 connections and vaults has a problem${says}Open Entra tenants`,
       );
     },
   );

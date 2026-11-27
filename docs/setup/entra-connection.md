@@ -252,6 +252,65 @@ and, if the last sync failed, why. The worker's `/metrics` export
 `lookout_graph_throttled_total` and `lookout_graph_throttle_wait_seconds_total`
 for Graph throttling.
 
+### Health and emails
+
+An Entra connection is **Failing** (GLOSSARY: Health check) when its syncs keep
+failing, when its Write mode is Insufficient, or, while vaults are reached with
+it, Registered or unregistered, when Entra gives it no Key Vault token, which
+its syncs don't need: Azure Key Vault's own enterprise application not enabled
+in the tenant, for one. Then the Overview, and the Admin version of the
+Organization digest, list it, and every Organization admin is emailed, once,
+and once again when it works.
+
+- A problem a person has to fix makes it failing at the first sync that finds
+  it: Entra refusing or expiring its client secret, no such tenant or app
+  registration, Microsoft Graph refusing its reads, or a client secret that
+  Lookout can't decrypt.
+- Write mode **Insufficient** (neither `Application.Read.All` nor
+  `Application.ReadWrite.All` granted) makes it failing at the first check of
+  its permissions that finds it, and it works again at the first that doesn't.
+  Every full sync checks them, and a delta sync every few minutes; a sync that
+  does stops if they're Insufficient. As a full sync is then always due, every
+  sync stops within a day, so Lookout can't sync the tenant.
+- What may pass, such as Entra or Microsoft Graph not answering, throttling, or a
+  sync that runs out of time, makes it failing only once at least 3 syncs in a
+  row have failed, over 10 minutes or more, with none passing between, however
+  far apart they ran. One or two failed syncs never do. A sync stopped as the
+  worker stops, as at a deploy, or by Write mode Insufficient, counts no
+  failure: until its syncs are failing, it starts the run again, so they're
+  failing once 3 syncs after it have failed over 10 minutes or more, and the
+  time before it doesn't count; once they're failing, they stay failing until a
+  sync passes. A downtime that stopped no sync, such as a deploy between syncs
+  or a hard kill, records nothing, and its time counts. A worker restarted more
+  often than every 10 minutes, each restart stopping a sync, never makes them
+  failing: the Entra tenants page shows when the tenant last synced,
+  and `lookout_entra_sync_lag_seconds` grows.
+- A client secret saved less than 12 minutes ago, or one that a self-rotation
+  switched to and Entra doesn't accept everywhere yet, makes nothing failing.
+- Lookout checks its Key Vault token as it checks a Key Vault connection's: every
+  6 hours, at once when a vault that's reached with it gets none, and hourly
+  while that's failing.
+- It works again once a sync passes, its permissions are enough and, while
+  vaults are reached with it, a check of its Key Vault token after it was
+  emailed as failing passes: that check is made as soon as a sync passes. A
+  client secret saved meanwhile clears what was known of it, which isn't that it
+  works: a sync with it, whose outcome is stored, and a check of its
+  permissions, come first. Then its
+  vaults that were failing for want of a token are checked at once, so one
+  that's still failing for a reason of its own is emailed about within the
+  minute. A vault never sends an email for getting no token: that's its
+  connection's.
+- Once no vault is reached with it, its Key Vault token no longer counts: if
+  that's what it was failing for, the email says that it no longer needs one,
+  rather than that it works again.
+- After the email that it works again, the next that it's failing waits for 24
+  hours: one that comes and goes sends a pair a day.
+
+The email says what's wrong, what that stops (syncs, rotations, and the vaults
+reached with it, when it gets no token at all), its Registered vaults and how
+many Rotation bindings use it, and what to do. Its button opens the Entra tenants
+page, or, when it's Key Vault that refuses it, the Key Vaults page.
+
 Removing an Entra tenant deletes its connection and Lookout's copy of its app
 registrations. It changes nothing in Entra.
 

@@ -189,13 +189,13 @@ DELETE FROM registered_vaults WHERE organization_id = @organization_id AND id = 
 -- name: GetRegisteredVaultHealth :one
 -- A Registered vault's last test, with its connection, and the client ID that
 -- has now: what the test was of, unless they differ; when its Key Vault
--- connection, if that's what it is, was last checked; and when an Organization
+-- connection was last checked, or its Entra connection's Key Vault token; and when an Organization
 -- admin last saved its connection's client secret, which a self-rotation doesn't
 -- change.
 SELECT v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
     v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since,
-    k.last_checked_at AS connection_checked_at,
+    coalesce(k.last_checked_at, t.key_vault_checked_at) AS connection_checked_at,
     coalesce(k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS client_secret_set_at
 FROM registered_vaults v
 LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
@@ -212,7 +212,7 @@ SELECT organization_id FROM registered_vaults WHERE id = @id;
 SELECT v.organization_id, v.name, v.vault_uri, v.entra_tenant_id, v.key_vault_connection_id,
     coalesce(k.client_id, t.client_id)::uuid AS client_id,
     v.last_tested_at, v.last_tested_client_id, v.last_test_problem, v.first_failure_at, v.failing_since, v.last_test_no_token, v.failing_own,
-    k.last_checked_at AS connection_checked_at,
+    coalesce(k.last_checked_at, t.key_vault_checked_at) AS connection_checked_at,
     coalesce(k.client_secret_set_at, t.client_secret_set_at)::timestamptz AS client_secret_set_at
 FROM registered_vaults v
 LEFT JOIN key_vault_connections k ON k.id = v.key_vault_connection_id AND k.organization_id = v.organization_id
@@ -315,6 +315,13 @@ LIMIT sqlc.arg(max_rows);
 -- for want of a token, or of its client secret.
 SELECT id FROM registered_vaults
 WHERE organization_id = @organization_id AND key_vault_connection_id = @key_vault_connection_id::uuid
+  AND failing_since IS NOT NULL AND last_test_problem IN ('connection', 'client_secret_unreadable')
+ORDER BY id;
+
+-- name: ListVaultsFailingForEntraConnection :many
+-- ListVaultsFailingForConnection, of an Entra tenant's Entra connection.
+SELECT id FROM registered_vaults
+WHERE organization_id = @organization_id AND entra_tenant_id = @entra_tenant_id::uuid
   AND failing_since IS NOT NULL AND last_test_problem IN ('connection', 'client_secret_unreadable')
 ORDER BY id;
 

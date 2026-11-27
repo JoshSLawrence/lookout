@@ -476,7 +476,7 @@ func TestMetrics(t *testing.T) {
 	var none *Metrics
 	none.Count(KindVault, Passed)
 	if err := testutil.GatherAndCompare(reg, strings.NewReader(`
-# HELP lookout_vault_checks_total Health checks of Registered vaults and Key Vault connections, scheduled or asked for, by kind (vault or connection) and outcome (passed or failed).
+# HELP lookout_vault_checks_total Health checks of Registered vaults, Key Vault connections and Entra connections' Key Vault tokens, scheduled or asked for, by kind (vault, connection or entra_connection) and outcome (passed or failed).
 # TYPE lookout_vault_checks_total counter
 lookout_vault_checks_total{kind="connection",outcome="failed"} 1
 lookout_vault_checks_total{kind="vault",outcome="passed"} 2

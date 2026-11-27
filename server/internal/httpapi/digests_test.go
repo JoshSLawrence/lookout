@@ -1160,9 +1160,10 @@ func TestDigestNeedsAttention(t *testing.T) {
 		t.Errorf("Payments needs attention: %v, want the binding paused", got)
 	}
 
-	// The Entra tenant's last sync failed: Avery's Organization digest
+	// The Entra tenant's syncs are failing: Avery's Organization digest
 	// says so first; Dana's, and the Team digest, don't.
-	h.exec(`UPDATE entra_tenants SET last_sync_error = 'Entra refused the token', last_sync_error_at = now() WHERE organization_id = $1`, o.orgID)
+	h.exec(`UPDATE entra_tenants SET last_sync_error = 'Entra refused the token', last_sync_error_at = now(), last_sync_problem = 'invalid_secret',
+		first_sync_failure_at = now(), sync_failing_since = now() WHERE organization_id = $1`, o.orgID)
 	for _, b := range []*browser{o.avery, o.dana} {
 		wantStatus(t, h.call(b, http.MethodPut, organizationDigestPath, api.SetOrganizationDigestRequest{
 			Cadence: api.Daily, Time: atMinute(sc.sendAt), Weekday: api.Monday, TimeZone: "UTC",

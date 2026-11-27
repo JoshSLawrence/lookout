@@ -128,7 +128,13 @@ func (sc *emailScene) pass(by time.Duration) {
 	sc.h.exec(`UPDATE key_vault_connections SET last_checked_at = last_checked_at - $1::interval, first_failure_at = first_failure_at - $1::interval,
 		failing_since = failing_since - $1::interval, notified_failing_since = notified_failing_since - $1::interval, recovered_notified_at = recovered_notified_at - $1::interval,
 		client_secret_unreadable_at = client_secret_unreadable_at - $1::interval`, by)
-	sc.h.exec(`UPDATE entra_tenants SET last_sync_succeeded_at = last_sync_succeeded_at - $1::interval, last_sync_error_at = last_sync_error_at - $1::interval`, by)
+	sc.h.exec(`UPDATE entra_tenants SET last_sync_succeeded_at = last_sync_succeeded_at - $1::interval, last_sync_error_at = last_sync_error_at - $1::interval,
+		last_sync_finished_at = last_sync_finished_at - $1::interval, first_sync_failure_at = first_sync_failure_at - $1::interval,
+		sync_failing_since = sync_failing_since - $1::interval, key_vault_checked_at = key_vault_checked_at - $1::interval,
+		key_vault_first_failure_at = key_vault_first_failure_at - $1::interval, key_vault_failing_since = key_vault_failing_since - $1::interval,
+		notified_failing_since = notified_failing_since - $1::interval, recovered_notified_at = recovered_notified_at - $1::interval,
+		client_secret_unreadable_at = client_secret_unreadable_at - $1::interval, failing_notified_at = failing_notified_at - $1::interval,
+		write_mode_checked_at = write_mode_checked_at - $1::interval, write_insufficient_since = write_insufficient_since - $1::interval`, by)
 }
 
 // work runs the checks that are due, and those queued, until there are none, as
@@ -617,6 +623,12 @@ func TestHealthEmailOfAVaultsOwnCause(t *testing.T) {
 
 }
 
+// syncFailing stores a failed sync of an Entra tenant, and its syncs' health as
+// failing, as a sync does once they've failed for a while.
+const syncFailing = `UPDATE entra_tenants SET last_sync_finished_at = now(), last_sync_error = 'x', last_sync_error_at = now(),
+	last_sync_problem = 'unreachable', first_sync_failure_at = coalesce(first_sync_failure_at, now() - interval '10 minutes'),
+	sync_failing_since = coalesce(sync_failing_since, now()) WHERE tenant_id = $1`
+
 // TestHealthEmailsOfLiftedVaults covers vaults that were failing for want of a token
 // when their connection comes to get one, and meet something that may pass: that's
 // a first failure, so nothing's failing, listed or emailed for it unless it's still
@@ -821,7 +833,7 @@ func TestHealthEmailsOfLiftedVaults(t *testing.T) {
 			t.Helper()
 			err := error(nil)
 			if !ok {
-				err = q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{TenantID: sc.contoso, Error: new("x")})
+				_, err = sc.h.pool.Exec(ctx, syncFailing, sc.contoso)
 			} else if err = sc.h.pool.QueryRow(ctx, `SELECT client_secret_set_at FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&set); err == nil {
 				_, err = q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{TenantID: sc.contoso, ConnectionSetAt: set, DeltaLink: new("x")})
 			}
@@ -899,8 +911,8 @@ func TestHealthEmailNeverForNoToken(t *testing.T) {
 				if err := sc.h.pool.QueryRow(ctx, `SELECT client_secret_set_at FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&set); err != nil {
 					t.Fatal(err)
 				}
-				if n, err := q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{TenantID: sc.contoso, ConnectionSetAt: set, DeltaLink: new("x")}); err != nil || n != 1 {
-					t.Fatalf("recorded %d syncs: %v", n, err)
+				if _, err := q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{TenantID: sc.contoso, ConnectionSetAt: set, DeltaLink: new("x")}); err != nil {
+					t.Fatalf("recorded no sync: %v", err)
 				}
 			}
 			synced()
@@ -911,9 +923,7 @@ func TestHealthEmailNeverForNoToken(t *testing.T) {
 				sc.pass(time.Hour)
 				since = since.Add(-time.Hour)
 				if every > 0 && hour%every == 0 {
-					if err := q.RecordSyncFailed(ctx, dbq.RecordSyncFailedParams{TenantID: sc.contoso, Error: new("x")}); err != nil {
-						t.Fatal(err)
-					}
+					sc.h.exec(syncFailing, sc.contoso)
 					sc.pass(time.Minute)
 					since = since.Add(-time.Minute)
 				}
@@ -1026,7 +1036,9 @@ func TestHealthEmailCountsRotations(t *testing.T) {
 // refuses the token, or has a problem of its own, is emailed as any.
 func TestHealthEmailUnderAnEntraConnection(t *testing.T) {
 	t.Parallel()
-	const syncs, fails = `UPDATE entra_tenants SET last_sync_succeeded_at = now()`, `UPDATE entra_tenants SET last_sync_error = 'x', last_sync_error_at = now()`
+	const syncs = `UPDATE entra_tenants SET last_sync_succeeded_at = now(), last_sync_problem = NULL, first_sync_failure_at = NULL, sync_failing_since = NULL`
+	const fails = `UPDATE entra_tenants SET last_sync_error = 'x', last_sync_error_at = now(), last_sync_problem = 'unreachable',
+		first_sync_failure_at = coalesce(first_sync_failure_at, now() - interval '10 minutes'), sync_failing_since = coalesce(sync_failing_since, now())`
 	t.Run("that's dead", func(t *testing.T) {
 		parallel(t)
 		sc := newEmailScene(t)
@@ -1105,13 +1117,15 @@ func TestHealthEmailsAgreeWithTheOverview(t *testing.T) {
 	}
 	// What's true of each connection, one thing at a time.
 	writer := []string{"true", `last_check_problem = 'failed', failing_since = $1`, `client_secret_unreadable_at = $1, client_secret_unreadable_reason = 'x'`}
-	entra := []string{"true", `last_sync_error = 'x', last_sync_error_at = $1`, `client_secret_unreadable_at = $1, client_secret_unreadable_reason = 'x'`}
+	entra := []string{"true", `last_sync_error = 'x', last_sync_error_at = $1, last_sync_problem = 'unreachable', first_sync_failure_at = $1, sync_failing_since = $1`,
+		`client_secret_unreadable_at = $1, client_secret_unreadable_reason = 'x'`}
 	checked := 0
 	for _, problem := range []string{"connection", "client_secret_unreadable", "forbidden", "unreachable", "not_allowed", "failed"} {
 		for i := range writer {
 			for _, noToken := range []any{true, false, nil} {
 				h.exec(`UPDATE key_vault_connections SET last_checked_at = $1, last_check_problem = NULL, failing_since = NULL, client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL`, at)
-				h.exec(`UPDATE entra_tenants SET last_sync_succeeded_at = $1::timestamptz - interval '1 second', last_sync_error = NULL, last_sync_error_at = NULL, client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL`, at)
+				h.exec(`UPDATE entra_tenants SET last_sync_succeeded_at = $1::timestamptz - interval '1 second', last_sync_error = NULL, last_sync_error_at = NULL, client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL,
+					last_sync_problem = NULL, first_sync_failure_at = NULL, sync_failing_since = NULL`, at)
 				h.exec(`UPDATE registered_vaults SET last_tested_at = $1, last_test_problem = $2, failing_since = $1, last_test_no_token = $3`, at, problem, noToken)
 				if i > 0 {
 					h.exec(`UPDATE key_vault_connections SET `+writer[i], at)

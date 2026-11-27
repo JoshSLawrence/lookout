@@ -202,11 +202,12 @@ func outcomeOf(err error) (o vaulthealth.Outcome, advice string, ok bool) {
 // with conn, and returns when. It fails with ErrConnectionChanged if conn isn't
 // the vault's connection any more, or it has another client ID, and, for a
 // scheduled check, with errSuperseded if another was recorded since, or the
-// connection it got no token with has a new client secret, or, a Key Vault
-// connection, was checked since.
+// connection it got no token with has a new client secret, or was checked since
+// (a Key Vault connection, or an Entra connection's Key Vault token).
 //
-// A vault that has just come to get no token with a Key Vault connection's client
-// secret, or to be failing for that, has that checked too, so that one dead
+// A vault that has just come to get no token with its connection's client
+// secret, or to be failing for that, has that checked too (an Entra
+// connection's Key Vault token), so that one dead
 // connection is listed once, and not as each of its vaults. Only when it has
 // just: a connection that passes has its failing vaults checked again (package
 // kvconn), and one whose vaults refuse its token must not go round and round.
@@ -226,9 +227,9 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid
 		return time.Time{}, ErrConnectionChanged
 	}
 	overlapped := !sameTime(cur.LastTestedAt, read.LastTestedAt)
-	// Its connection was given a client secret meanwhile, or, for a Key Vault
-	// connection, checked, as a self-rotation's switch is, so what it got no
-	// token with may be gone.
+	// Its connection was given a client secret meanwhile, or checked, as a Key
+	// Vault connection's self-rotation's switch is, so what it got no token with
+	// may be gone.
 	renewed := vaulthealth.NoToken(o.Problem) &&
 		(!cur.ClientSecretSetAt.Equal(read.ClientSecretSetAt) || !sameTime(cur.ConnectionCheckedAt, read.ConnectionCheckedAt))
 	if scheduled && (overlapped || renewed) {
@@ -258,8 +259,15 @@ func (s *Service) record(ctx context.Context, tx pgx.Tx, q *dbq.Queries, id uuid
 	}
 	justNoToken := prev.Problem == nil || !vaulthealth.NoToken(*prev.Problem) || prev.TestedAt.Before(cur.ClientSecretSetAt)
 	justFailing := next.FailingSince() != nil && prev.FailingSince() == nil
-	if cur.KeyVaultConnectionID != nil && vaulthealth.NoToken(o.Problem) && (justNoToken || justFailing) {
-		if err := vaulthealth.QueueConnection(ctx, s.jobs, tx, *cur.KeyVaultConnectionID); err != nil {
+	if vaulthealth.NoToken(o.Problem) && (justNoToken || justFailing) {
+		switch {
+		case cur.KeyVaultConnectionID != nil:
+			err = vaulthealth.QueueConnection(ctx, s.jobs, tx, *cur.KeyVaultConnectionID)
+		case cur.EntraTenantID != nil:
+			// Its Entra connection's Key Vault token, which its syncs don't get.
+			err = vaulthealth.QueueEntraConnection(ctx, s.jobs, tx, *cur.EntraTenantID)
+		}
+		if err != nil {
 			return time.Time{}, err
 		}
 	}
