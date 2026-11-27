@@ -58,7 +58,7 @@ describe("A Key Vault connection's page", () => {
     expect(within(header).getByText("Self-rotation: On")).toBeInTheDocument();
     expect(within(header).getAllByRole("link", { name: "Contoso workforce" })[0]).toHaveAttribute(
       "href",
-      "/o/contoso/entra-tenants",
+      `/o/contoso/entra-tenants/${id(10)}`,
     );
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(within(crumbs).getByRole("link", { name: "Key Vaults" })).toHaveAttribute(
@@ -592,7 +592,7 @@ describe("A Key Vault connection's page", () => {
     const details = within(panel()).getByRole("region", { name: "Details" });
     expect(within(details).getByRole("link", { name: "Contoso workforce" })).toHaveAttribute(
       "href",
-      "/o/contoso/entra-tenants",
+      `/o/contoso/entra-tenants/${id(10)}`,
     );
     for (const value of [id(10), id(11), id(1)]) {
       expect(within(details).getByText(value)).toBeInTheDocument();

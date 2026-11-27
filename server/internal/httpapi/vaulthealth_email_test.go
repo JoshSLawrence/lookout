@@ -222,7 +222,7 @@ func TestHealthEmails(t *testing.T) {
 			OrganizationName: "Contoso", Kind: "Registered vault", Label: "Vault", Name: "Payments production", Object: "the Registered vault Payments production",
 			Noun: "the vault", VaultURI: testVault, Connection: "the Entra connection of " + sc.tenantName(sc.contoso),
 			Summary: "Lookout can’t reach the vault: check DNS and the private endpoint, or the vault was deleted.", Verdict: "Fix it: rotations into it fail",
-			Open: "Open the vault’s page", URL: page,
+			Open: "Open the Registered vault", URL: page,
 		},
 		Stops:        "Rotations into the vault fail until this is fixed.",
 		Advice:       "Check DNS and private endpoint line-of-sight from Lookout to the vault, and whether the vault still exists: a deleted vault’s name no longer resolves.",
@@ -244,7 +244,7 @@ func TestHealthEmails(t *testing.T) {
 	got = sc.wantEmails("once it passes", "works again: Payments production")
 	v := sc.vaultDetail(sc.vault.Id).Vault
 	if e := got[0]; e.Summary != "Lookout couldn’t reach the vault." || e.Verdict != "Rotations resume" || e.how != "" || !strings.Contains(e.resume, "writes a new value") ||
-		!e.FailingSince.Equal(failing.Add(-3*vaulthealth.RecheckFailingEvery)) || !e.recoveredAt.Equal(v.LastTest.TestedAt) || e.URL != page {
+		!e.FailingSince.Equal(failing.Add(-3*vaulthealth.RecheckFailingEvery)) || !e.recoveredAt.Equal(v.LastTest.TestedAt) || e.URL != page || e.Open != "Open the Registered vault" {
 		t.Errorf("works again: %+v", e)
 	}
 	sc.pass(vaulthealth.CheckEvery)
@@ -260,13 +260,14 @@ func TestHealthEmails(t *testing.T) {
 		e.Summary != "The connection’s client secret has expired, so Lookout gets no Key Vault token with it." || e.Verdict != "Fix it: its 2 vaults are out of reach" ||
 		e.Stops != "The connection’s 2 Registered vaults are out of reach, so a rotation into them would fail until this is fixed." ||
 		e.Advice != vaulthealth.CauseOfConnection("secret_expired").Advice("") || !e.FailingSince.Equal(*c.FailingSince) || e.LastRecoveredAt != nil ||
-		e.URL != h.base+"/o/contoso/key-vaults/connections#"+sc.writer.Id.String() {
+		e.Open != "Open the Key Vault connection" || e.URL != h.base+"/o/contoso/key-vaults/connections/"+sc.writer.Id.String() {
 		t.Errorf("the connection: %s", e.raw)
 	}
 	h.keyVault.RejectConnection(sc.writer.ClientId, "")
 	sc.checkWriter()
 	got = sc.wantEmails("a connection that works again", "works again: Vault writer")
-	if e := got[0]; e.Summary != "The connection’s client secret had expired." || e.how != "" || e.resume != "" || e.Verdict != "Checks pass again" {
+	if e := got[0]; e.Summary != "The connection’s client secret had expired." || e.how != "" || e.resume != "" || e.Verdict != "Checks pass again" ||
+		e.Open != "Open the Key Vault connection" || e.URL != h.base+"/o/contoso/key-vaults/connections/"+sc.writer.Id.String() {
 		t.Errorf("works again: %s", e.raw)
 	}
 

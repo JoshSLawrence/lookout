@@ -4863,10 +4863,20 @@ export interface components {
             /** @description How many of `withProblems` are Registered vaults. */
             vaultsWithProblems: number;
             first?: components["schemas"]["ConnectionAttention"];
+            /**
+             * @description Each of `withProblems` once, by its most severe problem, ranked
+             *     as `first` is (so `first` is the first of them), for the Overview
+             *     to link to each one's page: an Entra connection by its
+             *     `tenantId`, a Key Vault connection by its `keyVaultConnectionId`
+             *     and a Registered vault by its `registeredVaultId`. Absent when
+             *     there's none.
+             */
+            objects?: components["schemas"]["ConnectionAttention"][];
         };
         /**
-         * @description The longest-standing problem, as the digest ranks them. Absent when
-         *     there's none.
+         * @description A problem with a connection or a Registered vault. As `first`, the
+         *     most severe and of those the longest-standing, as the digest ranks
+         *     them, absent when there's none.
          */
         ConnectionAttention: {
             /**

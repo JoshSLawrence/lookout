@@ -272,14 +272,20 @@ func (e HealthEmailer) Connection(ctx context.Context, tx pgx.Tx, q *dbq.Queries
 	data := notify.CheckData{
 		OrganizationName: info.OrganizationName, Kind: "Entra connection", Label: "Entra tenant",
 		Name: t.DisplayName, Object: "the Entra connection of " + t.DisplayName, Noun: "the connection",
-		Open: "Open the Entra tenants page", URL: e.url(info.OrganizationSlug, "/entra-tenants"),
+		// Its page is its Entra tenant's, for what that page shows.
+		Open: "Open the Entra connection", URL: e.url(info.OrganizationSlug, "/entra-tenants/"+tenantID.String()),
+	}
+	// That page doesn't show its Key Vault token; the Key Vaults page shows
+	// the vaults it leaves out of reach. A Failing and its Working again open
+	// the same one.
+	keyVaults := func() {
+		data.Open, data.URL = "Open the Key Vaults page", e.url(info.OrganizationSlug, "/key-vaults")
 	}
 	if email == vaulthealth.EmailFailing {
 		cause := vaulthealth.CauseOfEntra(part, *s.Problem)
 		effect := vaulthealth.EffectOnEntra(part, cause, *s.Problem, use, health.Sync.Problem == nil)
 		if part == vaulthealth.PartKeyVault {
-			// The Entra tenants page doesn't show it; its vaults' pages do.
-			data.Open, data.URL = "Open the Key Vaults page", e.url(info.OrganizationSlug, "/key-vaults")
+			keyVaults()
 			rotations.Bindings, rotations.NextAt = use.VaultBindings, rotations.VaultNextAt
 		}
 		data.ClientID, data.Summary, data.Verdict = t.ClientID.String(), cause.Is, effect.Verdict
@@ -298,6 +304,9 @@ func (e HealthEmailer) Connection(ctx context.Context, tx pgx.Tx, q *dbq.Queries
 			if t.ClientSecretSetAt.After(*emailed.Since) {
 				how = HowSaved
 			}
+		}
+		if wasPart == vaulthealth.PartKeyVault {
+			keyVaults()
 		}
 		// Otherwise it was emailed by a Lookout that didn't store it.
 		effect := vaulthealth.EffectOnEntra(wasPart, cause, problem, use, true)

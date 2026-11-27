@@ -197,11 +197,13 @@ type target struct {
 	savedAt            time.Time
 	entraTenantName    string
 	// keyVaultName is a Key Vault connection's display name.
-	keyVaultName        string
-	writer              *dbq.EntraTenant
-	app                 *dbq.AppRegistrationView
-	secrets             []dbq.ClientSecretView
-	settingsPath, label string
+	keyVaultName string
+	writer       *dbq.EntraTenant
+	app          *dbq.AppRegistrationView
+	secrets      []dbq.ClientSecretView
+	// settingsPath is the connection's page, under the Organization's, and
+	// openLabel its button's label.
+	settingsPath, openLabel, label string
 }
 
 func (t target) advice() adviceContext {
@@ -234,7 +236,8 @@ func (r *Rotator) load(ctx context.Context, id uuid.UUID) (target, error) {
 		t.tenantID, t.clientID, t.version, t.ciphertext, t.savedAt = e.TenantID, e.ClientID, e.ClientSecretKeyVersion, e.ClientSecretCiphertext, e.ClientSecretSetAt
 		t.writer, t.entraTenantName = &e, e.DisplayName
 		t.label = "the Entra connection of " + e.DisplayName
-		t.settingsPath = "/entra-tenants"
+		// Its page is its Entra tenant's.
+		t.settingsPath, t.openLabel = "/entra-tenants/"+e.TenantID.String(), "Open the Entra connection"
 	case ConnectionMail:
 		m, err := r.q.GetMailConnectionByOrganization(ctx, row.OrganizationID)
 		if err != nil {
@@ -242,7 +245,8 @@ func (r *Rotator) load(ctx context.Context, id uuid.UUID) (target, error) {
 		}
 		t.tenantID, t.clientID, t.version, t.ciphertext, t.savedAt = m.TenantID, m.ClientID, m.ClientSecretKeyVersion, m.ClientSecretCiphertext, m.ClientSecretSetAt
 		t.label = "the Mail connection"
-		t.settingsPath = "/email"
+		// It has no page of its own: it's on the Email page.
+		t.settingsPath, t.openLabel = "/email", "Open the Mail connection"
 		if err := r.loadWriter(ctx, &t); err != nil {
 			return target{}, err
 		}
@@ -254,7 +258,7 @@ func (r *Rotator) load(ctx context.Context, id uuid.UUID) (target, error) {
 		t.tenantID, t.clientID, t.version, t.ciphertext, t.savedAt = k.TenantID, k.ClientID, k.ClientSecretKeyVersion, k.ClientSecretCiphertext, k.ClientSecretSetAt
 		t.keyVaultName = k.DisplayName
 		t.label = "the Key Vault connection " + k.DisplayName
-		t.settingsPath = "/key-vaults/connections#" + k.ID.String()
+		t.settingsPath, t.openLabel = "/key-vaults/connections/"+k.ID.String(), "Open the Key Vault connection"
 		if err := r.loadWriter(ctx, &t); err != nil {
 			return target{}, err
 		}
@@ -1592,7 +1596,7 @@ func (r *Rotator) connectionData(t target) notify.ConnectionData {
 		d.AppRegistrationName = t.app.DisplayName
 	}
 	if r.baseURL != "" {
-		d.SettingsURL = r.baseURL + "/o/" + t.orgSlug + t.settingsPath
+		d.SettingsURL, d.Open = r.baseURL+"/o/"+t.orgSlug+t.settingsPath, t.openLabel
 	}
 	return d
 }

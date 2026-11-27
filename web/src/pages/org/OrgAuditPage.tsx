@@ -122,6 +122,7 @@ function OrgAuditLog({ orgSlug }: { orgSlug: string }) {
       {rangeError === null && (
         <AuditTable
           query={audit}
+          orgSlug={orgSlug}
           filtered={isFiltered(filters)}
           onClearFilters={() => {
             setFilters({});

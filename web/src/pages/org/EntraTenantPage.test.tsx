@@ -222,6 +222,35 @@ describe("an Entra tenant's page", () => {
     expect(asked.map((u) => u.searchParams.get("entraTenantId"))).toEqual([synced.tenantId]);
   });
 
+  it("links a Key Vault connection in its Activity to that connection's page", async () => {
+    const connectionId = "bbbbbbbb-0000-4000-8000-000000000001";
+    const entry: AuditEntry = {
+      id: "1",
+      at: "2026-11-16T09:46:00Z",
+      action: "key_vault_connection.created",
+      actor: { type: "system", account: null },
+      actingRole: "organization_admin",
+      target: { type: "key_vault_connection", id: connectionId },
+      organizationId: contoso.id,
+      appRegistrationId: null,
+      teamId: null,
+      entraTenantId: synced.tenantId,
+      details: { displayName: "Vault writer", clientId: "c0c0c0c0-0000-4000-8000-000000000001" },
+    };
+    server.use(
+      ...tenantHandlers(),
+      handlers.auditActions({ groups: [] }),
+      handlers.members({ members: [] }),
+      handlers.orgAudit([{ entries: [entry], nextCursor: null }]),
+    );
+    renderApp(`${path}?tab=activity`);
+    const panel = await screen.findByRole("tabpanel", { name: "Activity" });
+    expect(await within(panel).findByRole("link", { name: "Vault writer" })).toHaveAttribute(
+      "href",
+      `/o/contoso/key-vaults/connections/${connectionId}`,
+    );
+  });
+
   it("filters its Activity by one of its own app registrations", async () => {
     const asked: URL[] = [];
     const searched: URL[] = [];

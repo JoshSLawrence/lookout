@@ -129,6 +129,59 @@ test("an Entra tenant's page opens on its connection, and a link opens each tab"
   );
 });
 
+test("the Overview and the audit log open an Entra tenant's page", async ({ page }) => {
+  const org = unique("E2E Tenant links");
+  const name = `Contoso ${org.suffix}`;
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  const { tenantId, path } = await registerTenant(page, org.slug, name);
+
+  await test.step("the audit log names it, a link to its page", async () => {
+    await page.goto(`/o/${org.slug}/audit`);
+    const row = page.getByRole("row", { name: `Registered the Entra tenant ${name}` });
+    await row.getByRole("link", { name, exact: true }).click();
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+  });
+
+  await test.step("the Overview's Callout opens it when its Entra connection has a problem", async () => {
+    // The fake Graph can't make a sync fail, so the summary is patched.
+    await page.route(
+      (url) =>
+        url.pathname.endsWith("/app-registration-summary") &&
+        url.searchParams.get("includeConnections") === "true",
+      async (route) => {
+        const response = await route.fetch();
+        const summary = (await response.json()) as Record<string, unknown>;
+        const problem = {
+          connection: "entra",
+          name,
+          tenantId,
+          problem: "sync_failed",
+          at: new Date().toISOString(),
+        };
+        summary.connections = {
+          total: 1,
+          withProblems: 1,
+          mailHasProblems: false,
+          keyVaultWithProblems: 0,
+          vaultsWithProblems: 0,
+          first: problem,
+          objects: [problem],
+        };
+        await route.fulfill({ response, json: summary });
+      },
+    );
+    await page.goto(`/o/${org.slug}`);
+    await page
+      .getByRole("alert")
+      .getByRole("link", { name: `Open ${name}` })
+      .click();
+    await expect(page).toHaveURL(new RegExp(`${path}$`));
+    await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+  });
+});
+
 test("an Entra tenant's page says what stops its sync", async ({ page }) => {
   test.setTimeout(120_000);
   const org = unique("E2E Tenant states");

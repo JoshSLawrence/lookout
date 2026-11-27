@@ -5,6 +5,6 @@
 {{template "title" "This is a test email from Lookout"}}
 {{template "lede" (printf "%s sent it to check the Mail connection of %s. It arrived, so Lookout can send notification email through it." .SentBy .OrganizationName)}}
 {{- if .SettingsURL}}
-{{template "button" (button "Open the Mail connection’s settings" .SettingsURL)}}
+{{template "button" (button "Open the Mail connection" .SettingsURL)}}
 {{- end}}
 {{- end}}

@@ -11,7 +11,7 @@ Needs attention
 
 Since Sun 15 Nov · Sync failing · Contoso
   Entra connection
-  https://lookout.contoso.example/o/contoso/entra-tenants
+  https://lookout.contoso.example/o/contoso/entra-tenants/1e2d0000-0000-4000-8000-000000000005
 
 Since Mon 16 Nov · Broken binding · Ledger Export (Finance Team)
   Key Vault secret ledger-export

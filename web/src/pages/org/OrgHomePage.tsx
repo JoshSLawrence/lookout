@@ -1,7 +1,7 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { Link, type LinkProps } from "@tanstack/react-router";
 import { Users } from "lucide-react";
-import { Fragment, type ReactNode } from "react";
+import { type ReactNode } from "react";
 
 import type {
   AppRegistrationSummary,
@@ -47,6 +47,7 @@ import {
   type Column,
   type StatCardTone,
 } from "../../components/ui";
+import { connectionList, connectionPage } from "../../connectionPages";
 import { counted, teamRoleLabel } from "../../labels";
 import { toDecideCount } from "../../requests";
 import { formatShare, severity, severityWord, type Severity } from "../../severity";
@@ -211,12 +212,85 @@ function connectionSentence({ name, checkProblem, vaultCount = 0 }: ConnectionAt
 }
 
 /**
+ * How many connections and vaults with problems the Callout links to one
+ * by one; the rest it links to by their lists.
+ */
+const linkedProblems = 3;
+
+/** A link in the Callout, and, for an object's, its words with its kind. */
+interface ProblemLink {
+  link: LinkProps;
+  label: string;
+  /** Such as "Open the Registered vault Payments", for when two share a label. */
+  qualified?: string;
+}
+
+/** What an object's name is with its kind, as the Glossary says it. */
+const objectKind: Record<ConnectionAttention["connection"], string> = {
+  entra: "the Entra tenant",
+  key_vault: "the Key Vault connection",
+  vault: "the Registered vault",
+  mail: "the Mail connection",
+};
+
+/**
+ * An object's link in the Callout: "Open Contoso" to its page, or the Mail
+ * connection's. An Entra connection's Key Vault token isn't on its Entra
+ * tenant's page, so that opens the Key Vaults page, which shows the vaults
+ * it leaves out of reach.
+ */
+function problemLink(orgSlug: string, a: ConnectionAttention): ProblemLink {
+  if (a.connection === "entra" && a.problem === "check_failing") {
+    return connectionList(orgSlug, "vault");
+  }
+  const id =
+    a.connection === "entra"
+      ? a.tenantId
+      : a.connection === "key_vault"
+        ? a.keyVaultConnectionId
+        : a.registeredVaultId;
+  const link = connectionPage(orgSlug, a.connection, id);
+  // Without its ID, as no API sends, its list.
+  if (link === undefined) return connectionList(orgSlug, a.connection);
+  if (a.connection === "mail") return { link, label: "Open the Mail connection" };
+  const name = a.name || (id ?? "");
+  return { link, label: `Open ${name}`, qualified: `Open ${objectKind[a.connection]} ${name}` };
+}
+
+/** Where a link goes, to tell two apart. */
+function destination({ to, params }: LinkProps): string {
+  return `${String(to)} ${JSON.stringify(params)}`;
+}
+
+/**
+ * The links, each place once, and any two that would read the same, such as
+ * a Key Vault connection and a Registered vault both called Payments, with
+ * their kinds.
+ */
+function distinct(links: ProblemLink[]): ProblemLink[] {
+  const seen = new Set<string>();
+  const once = links.filter((l) => {
+    const key = `${l.label} ${destination(l.link)}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return once.map((l) =>
+    l.qualified !== undefined && once.filter((o) => o.label === l.label).length > 1
+      ? { ...l, label: l.qualified }
+      : l,
+  );
+}
+
+/**
  * For an Organization admin, what stops the Organization's Entra
  * connections, Mail connection, Key Vault connections and Registered vaults now,
  * as its Organization digest lists it
  * as danger: the longest-standing problem, how many more connections and vaults
- * have one, and where to act on them. Nothing when there's no such problem, or
- * the counts didn't load, which the cards say.
+ * have one, and a link to each one's page, in the API's order, the first
+ * problem's first. Past three, the rest are linked by their lists, each
+ * once; no place is linked twice, and no two links read the same. Nothing when there's no such problem, or the counts didn't load,
+ * which the cards say.
  */
 function ConnectionsCallout({
   orgSlug,
@@ -226,69 +300,19 @@ function ConnectionsCallout({
   connections: ConnectionCounts | undefined;
 }) {
   if (!connections?.first) return null;
-  const { total, withProblems, mailHasProblems, keyVaultWithProblems, vaultsWithProblems, first } =
-    connections;
+  const { total, withProblems, vaultsWithProblems, first } = connections;
   const moreVaults = vaultsWithProblems - (first.connection === "vault" ? 1 : 0);
   const moreConnections = withProblems - 1 - moreVaults;
   const more = [
     moreConnections > 0 && counted(moreConnections, "more connection"),
     moreVaults > 0 && counted(moreVaults, "more vault"),
   ].filter((m) => m !== false);
-  const entra = withProblems >
-    (mailHasProblems ? 1 : 0) + keyVaultWithProblems + vaultsWithProblems && (
-    <Link
-      key="entra"
-      to="/o/$orgSlug/entra-tenants"
-      params={{ orgSlug }}
-      className={`font-medium ${linkStyles}`}
-    >
-      Open Entra tenants
-    </Link>
-  );
-  const mail = mailHasProblems && (
-    <Link
-      key="mail"
-      to="/o/$orgSlug/email"
-      params={{ orgSlug }}
-      className={`font-medium ${linkStyles}`}
-    >
-      Open the Mail connection
-    </Link>
-  );
-  const keyVault = keyVaultWithProblems > 0 && (
-    <Link
-      key="key_vault"
-      to="/o/$orgSlug/key-vaults/connections"
-      params={{ orgSlug }}
-      className={`font-medium ${linkStyles}`}
-    >
-      Open the Key Vault connections
-    </Link>
-  );
-  const firstVault = first.registeredVaultId;
-  const vault = vaultsWithProblems > 0 && (
-    <Fragment key="vault">
-      {firstVault !== undefined && (
-        <Link
-          to="/o/$orgSlug/key-vaults/$vaultId"
-          params={{ orgSlug, vaultId: firstVault }}
-          className={`font-medium ${linkStyles}`}
-        >
-          Open {first.name}
-        </Link>
-      )}
-      {moreVaults > 0 && (
-        <Link
-          to="/o/$orgSlug/key-vaults"
-          params={{ orgSlug }}
-          className={`font-medium ${linkStyles}`}
-        >
-          Open Key Vaults
-        </Link>
-      )}
-    </Fragment>
-  );
-  const links = { entra, mail, key_vault: keyVault, vault };
+  const objects = connections.objects ?? [first];
+  const rest = [...new Set(objects.slice(linkedProblems).map((a) => a.connection))];
+  const links = distinct([
+    ...objects.slice(0, linkedProblems).map((a) => problemLink(orgSlug, a)),
+    ...rest.map((kind) => connectionList(orgSlug, kind)),
+  ]);
 
   return (
     <Callout
@@ -301,12 +325,12 @@ function ConnectionsCallout({
         {more.length > 0 &&
           ` ${more.join(" and ")} ${moreConnections + moreVaults === 1 ? "has a problem" : "have problems"} too.`}
       </p>
-      {/* The first problem's page first. */}
       <p className="mt-1 flex flex-wrap gap-x-4">
-        {links[first.connection]}
-        {(["entra", "mail", "key_vault", "vault"] as const)
-          .filter((c) => c !== first.connection)
-          .map((c) => links[c])}
+        {links.map(({ link, label }) => (
+          <Link key={destination(link)} {...link} className={`font-medium ${linkStyles}`}>
+            {label}
+          </Link>
+        ))}
       </p>
     </Callout>
   );

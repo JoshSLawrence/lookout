@@ -18,8 +18,8 @@ it keeps failing, check Lookout's logs.
 
 Lookout keeps trying.
 
-Open the connection’s settings:
-https://lookout.contoso.example/o/contoso/entra-tenants
+Open the Entra connection:
+https://lookout.contoso.example/o/contoso/entra-tenants/1e2d0000-0000-4000-8000-000000000005
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail

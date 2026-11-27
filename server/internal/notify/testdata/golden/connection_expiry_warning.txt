@@ -19,8 +19,8 @@ Turn on self-rotation, or enter a new client secret before 2 Dec 2026.
 Self-rotation is off for this connection, so Lookout won't replace the
 client secret on its own.
 
-Open the connection’s settings:
-https://lookout.contoso.example/o/contoso/entra-tenants
+Open the Entra connection:
+https://lookout.contoso.example/o/contoso/entra-tenants/1e2d0000-0000-4000-8000-000000000005
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail

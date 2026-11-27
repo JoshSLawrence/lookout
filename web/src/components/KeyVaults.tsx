@@ -31,8 +31,8 @@ import {
 } from "./ui";
 
 /**
- * A connection's name, a link to where it's managed: its Entra tenant, or the
- * Key Vault connection's page.
+ * A connection's name, a link to its page: an Entra connection's Entra
+ * tenant's page, which is its, or the Key Vault connection's page.
  */
 export function ConnectionLink({
   orgSlug,
@@ -44,7 +44,11 @@ export function ConnectionLink({
   className?: string;
 }) {
   return c.kind === "entra" ? (
-    <Link to="/o/$orgSlug/entra-tenants" params={{ orgSlug }} className={className}>
+    <Link
+      to="/o/$orgSlug/entra-tenants/$tenantId"
+      params={{ orgSlug, tenantId: c.id }}
+      className={className}
+    >
       {c.name}
     </Link>
   ) : (

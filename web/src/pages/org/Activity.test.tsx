@@ -238,6 +238,29 @@ describe("a Team's Activity", () => {
     },
   );
 
+  it("doesn't link an Entra tenant for a Team's members, whose page it isn't", async () => {
+    const tenantId = "aaaaaaaa-1111-4111-8111-111111111111";
+    const rotated: AuditEntry = {
+      ...claimed,
+      id: "20",
+      action: "connection.rotated",
+      target: { type: "entra_tenant", id: tenantId },
+      entraTenantId: tenantId,
+      details: { connection: "entra", displayName: "Contoso workforce" },
+    };
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      ...teamPage(payments),
+      ...filterOptions(),
+      handlers.teamActivity([{ entries: [rotated], nextCursor: null }]),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}?tab=activity`);
+    const table = await screen.findByRole("table", { name: "Activity of Payments" });
+    const row = await within(table).findByRole("row", { name: /Contoso workforce/ });
+    expect(within(row).queryAllByRole("link")).toEqual([]);
+  });
+
   it("opens first from a link with ?tab=activity, as a Team digest's", async () => {
     server.use(
       handlers.getMe(testMeWithOrgs),

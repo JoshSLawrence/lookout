@@ -224,3 +224,33 @@ func TestConnectionItemWords(t *testing.T) {
 		}
 	}
 }
+
+// TestConnectionItemLinks: a connection's or a Registered vault's row opens
+// its own page: an Entra connection's Entra tenant's, a Key Vault
+// connection's and a Registered vault's own, and the Email page for the Mail
+// connection, which lives there.
+func TestConnectionItemLinks(t *testing.T) {
+	s := &Scheduler{baseURL: "https://lookout.contoso.example"}
+	tenant, vault, conn := uuid.New(), uuid.New(), uuid.New()
+	org := "https://lookout.contoso.example/o/contoso"
+	for _, c := range []struct {
+		row  dbq.ListConnectionAttentionRow
+		want string
+	}{
+		{dbq.ListConnectionAttentionRow{Connection: "entra", Name: "Contoso", TenantID: &tenant, Problem: "sync_failed"}, org + "/entra-tenants/" + tenant.String()},
+		{dbq.ListConnectionAttentionRow{Connection: "entra", Name: "Contoso", TenantID: &tenant, Problem: "write_insufficient"}, org + "/entra-tenants/" + tenant.String()},
+		{dbq.ListConnectionAttentionRow{Connection: "entra", Name: "Contoso", TenantID: &tenant, Problem: "self_rotation_failing"}, org + "/entra-tenants/" + tenant.String()},
+		// Its Key Vault token, which the Entra tenant's page doesn't show: the
+		// Key Vaults page shows the vaults it leaves out of reach.
+		{dbq.ListConnectionAttentionRow{Connection: "entra", Name: "Contoso", TenantID: &tenant, Problem: "check_failing"}, org + "/key-vaults"},
+		{dbq.ListConnectionAttentionRow{Connection: "mail", Name: "Lookout Mail", TenantID: &tenant, Problem: "client_secret_expired"}, org + "/email"},
+		{dbq.ListConnectionAttentionRow{Connection: "key_vault", Name: "Vault writer", TenantID: &tenant, KeyVaultConnectionID: &conn, Problem: "check_failing"},
+			org + "/key-vaults/connections/" + conn.String()},
+		{dbq.ListConnectionAttentionRow{Connection: "vault", Name: "Payments production", RegisteredVaultID: &vault, Problem: "check_failing"},
+			org + "/key-vaults/" + vault.String()},
+	} {
+		if got := s.connectionItem(target{orgSlug: "contoso"}, c.row).URL; got != c.want {
+			t.Errorf("%s %s links to %s, want %s", c.row.Connection, c.row.Name, got, c.want)
+		}
+	}
+}

@@ -23,8 +23,8 @@ Lookout.
 
 Lookout keeps checking, and emails you once the connection works again.
 
-Open the connection’s settings:
-https://lookout.contoso.example/o/contoso/key-vaults/connections#7c1d0000-0000-4000-8000-000000000004
+Open the Key Vault connection:
+https://lookout.contoso.example/o/contoso/key-vaults/connections/7c1d0000-0000-4000-8000-000000000004
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail

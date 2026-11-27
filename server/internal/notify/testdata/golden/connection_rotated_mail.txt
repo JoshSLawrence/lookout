@@ -13,7 +13,7 @@ expires on 31 May 2027, 09:30 UTC.
   New key ID        5f0c0000-0000-4000-8000-000000000001
   Expires           31 May 2027, 09:30 UTC
 
-Open the connection’s settings:
+Open the Mail connection:
 https://lookout.contoso.example/o/contoso/email
 
 -- 

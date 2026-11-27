@@ -137,6 +137,10 @@ type ConnectionCounts struct {
 	// First is the most severe problem, and of those the longest-standing,
 	// as the digest ranks them; nil if there's none.
 	First *ConnectionProblem
+	// Objects is each connection and vault with a problem once, by its
+	// most severe problem, ranked as First is, so First is Objects[0]: the
+	// Overview links to each one's page.
+	Objects []ConnectionProblem
 }
 
 // ConnectionProblem is one problem with a connection or a Registered vault.
@@ -212,18 +216,21 @@ func (s *Service) Connections(ctx context.Context, m tenancy.Membership) (Connec
 			case "vault":
 				out.VaultsWithProblems++
 			}
-		}
-		out.MailHasProblems = out.MailHasProblems || r.Connection == "mail"
-		// The rows come most severe first, then longest-standing.
-		if out.First == nil {
-			out.First = &ConnectionProblem{
+			// The rows come most severe first, then longest-standing, so
+			// an object's first row is its most severe problem.
+			p := ConnectionProblem{
 				Connection: r.Connection, Name: r.Name, TenantID: r.TenantID, KeyVaultConnectionID: r.KeyVaultConnectionID,
 				RegisteredVaultID: r.RegisteredVaultID, Problem: r.Problem, CheckProblem: r.CheckProblem, Vaults: int(r.Vaults), At: r.At,
 			}
 			if r.Connection == "mail" {
-				out.First.Name = ""
+				p.Name = ""
 			}
+			out.Objects = append(out.Objects, p)
 		}
+		out.MailHasProblems = out.MailHasProblems || r.Connection == "mail"
+	}
+	if len(out.Objects) > 0 {
+		out.First = &out.Objects[0]
 	}
 	return out, nil
 }

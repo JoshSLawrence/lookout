@@ -182,7 +182,7 @@ describe("The Connections tab", () => {
     ];
     expect(within(first).getByRole("link", { name: "Contoso workforce" })).toHaveAttribute(
       "href",
-      "/o/contoso/entra-tenants",
+      `/o/contoso/entra-tenants/${id(10)}`,
     );
     expect(within(first).getByText("Tenant-wide")).toBeInTheDocument();
     expect(within(first).getByRole("link", { name: "Shared platform" })).toBeInTheDocument();

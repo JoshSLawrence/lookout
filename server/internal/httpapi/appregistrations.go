@@ -163,14 +163,21 @@ func (s *Server) GetAppRegistrationSummary(ctx context.Context, req api.GetAppRe
 			Total: conns.Total, WithProblems: conns.WithProblems, MailHasProblems: conns.MailHasProblems,
 			KeyVaultWithProblems: conns.KeyVaultWithProblems, VaultsWithProblems: conns.VaultsWithProblems,
 		}
-		if f := conns.First; f != nil {
-			out.Connections.First = &api.ConnectionAttention{
-				Connection: api.ConnectionAttentionConnection(f.Connection), Name: f.Name, TenantId: f.TenantID, KeyVaultConnectionId: f.KeyVaultConnectionID,
-				RegisteredVaultId: f.RegisteredVaultID, Problem: api.ConnectionAttentionProblem(f.Problem), CheckProblem: f.CheckProblem, At: f.At,
+		if len(conns.Objects) > 0 {
+			objects := make([]api.ConnectionAttention, 0, len(conns.Objects))
+			for _, f := range conns.Objects {
+				o := api.ConnectionAttention{
+					Connection: api.ConnectionAttentionConnection(f.Connection), Name: f.Name, TenantId: f.TenantID, KeyVaultConnectionId: f.KeyVaultConnectionID,
+					RegisteredVaultId: f.RegisteredVaultID, Problem: api.ConnectionAttentionProblem(f.Problem), CheckProblem: f.CheckProblem, At: f.At,
+				}
+				if f.Vaults > 0 {
+					o.VaultCount = &f.Vaults
+				}
+				objects = append(objects, o)
 			}
-			if f.Vaults > 0 {
-				out.Connections.First.VaultCount = &f.Vaults
-			}
+			// The first problem is the first object's.
+			first := objects[0]
+			out.Connections.First, out.Connections.Objects = &first, &objects
 		}
 	}
 	return out, nil
