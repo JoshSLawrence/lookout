@@ -605,6 +605,51 @@ func TestAFailedFallbackRecordsNoSwitch(t *testing.T) {
 	}
 }
 
+// A tenant that has had delta queries, and so has a delta link, never switches
+// to list sync, even when Graph refuses a delta query from the start, at its
+// nightly full sync or once its delta link has expired: the sync fails as any
+// other. Only a tenant that has never had a delta link switches.
+func TestADeltaTenantNeverSwitchesByAccident(t *testing.T) {
+	parallel(t)
+	for name, refuse := range map[string]func(h *harness, tid uuid.UUID){
+		"the nightly full sync": func(h *harness, tid uuid.UUID) {
+			h.exec(`UPDATE entra_tenants SET last_full_sync_at = now() - interval '2 days' WHERE tenant_id = $1`, tid)
+		},
+		"after its delta link expired": func(h *harness, tid uuid.UUID) { h.graph.ExpireDeltaLinks(tid) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, harnessOptions{})
+			avery := h.signedIn("operator")
+			h.createOrg(avery, "Contoso", "contoso")
+			h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
+			tid := contosoSeed.TenantID
+			h.sync(tid)
+			h.sync(tid)
+			before := h.graph.DeltaQueries(tid)
+
+			h.graph.SetDeltaUnsupported(tid, true)
+			refuse(h, tid)
+			last := h.lastAuditID()
+			res, err := h.syncer.Sync(rivertest.WorkContext(t.Context(), h.jobs), tid)
+			if !errors.Is(err, azure.ErrDeltaUnsupported) || res.Kind != entra.KindFull {
+				t.Errorf("sync = %+v, %v; want a full sync that fails, refused", res, err)
+			}
+			if got := h.graph.DeltaQueries(tid) - before; got < 1 {
+				t.Errorf("sent %d delta queries, want the one from the start", got)
+			}
+			if mode := h.syncMode(tid); mode != "delta" {
+				t.Errorf("sync_mode = %q, want delta", mode)
+			}
+			if n := len(h.switchedToListSync(last)); n != 0 {
+				t.Errorf("wrote %d switch entries, want none", n)
+			}
+			if s := h.entraTenant(avery, "contoso", tid).Sync; s.LastError == nil || !strings.Contains(*s.LastError, "Request_UnsupportedQuery") {
+				t.Errorf("sync status = %+v, want Graph's refusal as the last error", s)
+			}
+		})
+	}
+}
+
 // A cleanup that deletes a superseded client secret from Entra while a list
 // sync of the Entra tenant is between its read and its write waits for the
 // sync: otherwise the sync would put the client secret back in the mirror

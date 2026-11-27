@@ -429,9 +429,12 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 			delta, err = tg.ApplicationsDelta(ctx, "")
 		}
 		switch {
-		case errors.Is(err, azure.ErrDeltaUnsupported):
-			// Only a refusal of delta queries as unsupported: anything else
-			// fails the sync, as ever.
+		case errors.Is(err, azure.ErrDeltaUnsupported) && row.DeltaLink == nil:
+			// Only a refusal of delta queries as unsupported, for a tenant that
+			// has never had a delta link: anything else fails the sync, as
+			// ever. A tenant that has had delta queries, such as a workforce
+			// tenant refused at its nightly full sync, never switches by
+			// accident; saving its connection forgets the link.
 			s.log.InfoContext(ctx, "Microsoft Graph refused delta queries for the Entra tenant: running a list sync, as it will from now on",
 				"tenant_id", row.TenantID, "error", err)
 			kind = KindList

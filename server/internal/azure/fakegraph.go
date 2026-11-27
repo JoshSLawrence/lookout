@@ -443,15 +443,6 @@ func (f *fakeTenantGraph) ApplicationsDelta(ctx context.Context, deltaLink strin
 	}
 	defer f.g.mu.Unlock()
 	t.deltaQueries++
-	if t.noDelta {
-		refusal := &GraphError{Status: 400, Code: "Request_UnsupportedQuery", Message: "Change enumeration is not supported for requested tenant."}
-		if deltaLink != "" {
-			// As GraphClient has it: only a delta query from the start says
-			// the tenant has none.
-			return Delta{}, refusal
-		}
-		return Delta{}, fmt.Errorf("%w: %w", ErrDeltaUnsupported, refusal)
-	}
 	from := int64(-1)
 	if deltaLink != "" {
 		token, ok := strings.CutPrefix(deltaLink, fakeDeltaPrefix)
@@ -460,10 +451,21 @@ func (f *fakeTenantGraph) ApplicationsDelta(ctx context.Context, deltaLink strin
 		if !ok || !ok2 || err != nil || tenant != t.seed.TenantID.String() {
 			return Delta{}, fmt.Errorf("fake: %q isn't a delta link for this tenant", deltaLink)
 		}
+		// An expired link is refused as such first, so a sync goes on to a
+		// delta query from the start, which noDelta refuses.
 		if n < t.minDelta {
 			return Delta{}, fmt.Errorf("%w: fake: delta links before %d have expired", ErrDeltaExpired, t.minDelta)
 		}
 		from = n
+	}
+	if t.noDelta {
+		refusal := &GraphError{Status: 400, Code: "Request_UnsupportedQuery", Message: "Change enumeration is not supported for requested tenant."}
+		if deltaLink != "" {
+			// As GraphClient has it: only a delta query from the start says
+			// the tenant has none.
+			return Delta{}, refusal
+		}
+		return Delta{}, fmt.Errorf("%w: %w", ErrDeltaUnsupported, refusal)
 	}
 	d := Delta{DeltaLink: fakeDeltaPrefix + t.seed.TenantID.String() + "." + strconv.FormatInt(t.seq, 10)}
 	for _, id := range sortedIDs(t.apps) {

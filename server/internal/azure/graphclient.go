@@ -526,10 +526,11 @@ func (t *graphTenant) ApplicationsDelta(ctx context.Context, deltaLink string) (
 		next = deltaLink
 	}
 	var d Delta
-	// Only the first request of a delta query from the start says whether the
-	// tenant has delta queries: a refusal of a stored delta link, or of a
-	// later page, is an ordinary failure, which never switches a tenant that
-	// had them to a list sync.
+	// Only the first request of a delta query from the start can say the
+	// tenant has no delta queries (ErrDeltaUnsupported): a refusal of a delta
+	// link, or of a later page, is an ordinary failure. Whether the refusal
+	// switches the tenant to a list sync is the sync's to decide: only one that
+	// has never had a delta link does.
 	first := deltaLink == ""
 	for next != "" {
 		var page graphPage[graphApplication]

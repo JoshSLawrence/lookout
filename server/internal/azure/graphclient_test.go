@@ -534,9 +534,10 @@ func TestApplicationsList(t *testing.T) {
 }
 
 // Only a 400 with the code Request_UnsupportedQuery, on the first request of a
-// delta query from the start, says the tenant has no delta queries. The same
-// refusal of a stored delta link, or of a later page, is an ordinary failure:
-// it never switches a tenant that had delta queries to a list sync.
+// delta query from the start, is ErrDeltaUnsupported. The same refusal of a
+// delta link, or of a later page, is an ordinary failure. (The sync switches a
+// tenant to list sync on ErrDeltaUnsupported only if it has never had a delta
+// link: TestADeltaTenantNeverSwitchesByAccident.)
 func TestApplicationsDeltaUnsupported(t *testing.T) {
 	const refusal = `{"error":{"code":"Request_UnsupportedQuery","message":"Change enumeration is not supported for requested tenant."}}`
 	for _, tc := range []struct {
