@@ -1,4 +1,4 @@
-{{define "preheader"}}{{.RequestedBy}} asked to join the {{.TeamName}} Team. One of its Team owners, or an Organization admin, must approve or deny the request.{{end}}
+{{define "preheader"}}Decide on the Requests page · {{.TeamName}} Team · {{if .Message}}{{.RequestedBy}}’s message is inside.{{else}}{{.RequestedBy}} asked to join.{{end}}{{end}}
 
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "accent" "Request pending") (printf "%s Team" .TeamName))}}
