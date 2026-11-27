@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -686,6 +687,40 @@ func TestSelfRotationSwitchesOnOneToken(t *testing.T) {
 	}
 	if _, now := h.entraConnection(contoso); now.ClientSecret != switched.ClientSecret {
 		t.Fatal("Lookout switched without a token")
+	}
+
+	// A Key Vault connection's check asks Key Vault's own client, which calls
+	// a request it cut off unreachable, rather than giving the context's
+	// error. Stopped as its request waits, it says that, with no advice.
+	k := o.addKeyVaultApp(contoso, "Vault writer", 90)
+	stopping := newEndingContext(t.Context(), time.Now().Add(30*time.Minute))
+	// Entra never answers. The client asks on a context of its own, which
+	// others asking for the same token may share, so the request outlasts
+	// the rotation's, until the test is over.
+	over := make(chan struct{})
+	authority := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		stopping.stop()
+		select {
+		case <-r.Context().Done():
+		case <-over:
+		}
+	}))
+	defer authority.Close()
+	defer close(over)
+	vaults, err := selfrotation.NewRotator(h.pool, selfrotation.RotatorOptions{
+		Keys: h.keys, Graph: h.graph, KeyVault: azure.NewKeyVaultClient(azure.KeyVaultOptions{AuthorityURL: authority.URL}),
+		Recorder: h.recorder, PublicBaseURL: h.base, Log: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vaults.VerifyFor, vaults.VerifyEvery, vaults.RemoveWait = time.Hour, h.selfRotator.VerifyEvery, h.selfRotator.RemoveWait
+	if got, err := vaults.Check(t.Context(), k.rotation, false); got != selfrotation.OutcomeChecked || err != nil {
+		t.Fatalf("the Key Vault connection's first look: %s, %v", got, err)
+	}
+	out, err = vaults.Check(stopping, k.rotation, true)
+	if out != selfrotation.OutcomeFailed || !errors.As(err, &failure) || failure.Message != stopped {
+		t.Errorf("a Key Vault connection's, stopped as it asks: %s, %v; want it to say %q", out, err, stopped)
 	}
 }
 

@@ -1124,8 +1124,10 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 			message = why + " Lookout keeps the current one, and will try again. " +
 				fmt.Sprintf("It couldn't remove the new one (key ID %s): it stays valid until it expires.", created.KeyID)
 		}
-		// The rotation's context ending, as a request waited, says nothing of
-		// Entra, so there's nothing to do about it.
+		// A check that ended before Entra answered at all, as its time ran out
+		// or the rotation was stopped while it asked, says nothing of Entra:
+		// verify then gives the context's error, whichever client asked, and
+		// there's nothing to advise.
 		var answered *azure.ConnectionError
 		cut := !errors.As(err, &answered) && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
 		if advice := verifyAdvice(t.connection, azure.ProblemOf(err)); advice != "" && !cut {
@@ -1197,10 +1199,18 @@ func (r *Rotator) verify(ctx context.Context, t target, secret logging.Secret) (
 		if err == nil {
 			return verifyRefused, nil
 		}
-		// Running out of time while it asks says less than what Entra answered.
-		if refused == nil || ctx.Err() == nil {
+		switch {
+		case ctx.Err() == nil:
 			refused = err
+		case refused == nil:
+			// The check's time ran out, or the rotation was stopped, as it
+			// asked: that's all there is to say, whatever the client made of
+			// the request it cut off, such as Key Vault's, which calls it
+			// unreachable.
+			refused = ctx.Err()
 		}
+		// Otherwise, running out of time while it asks says less than what
+		// Entra answered.
 		select {
 		case <-ctx.Done():
 			// Canceled only as the rotation's context was: its own deadline,
