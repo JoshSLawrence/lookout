@@ -2,15 +2,20 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { actAsNewClient, createOrganization, orgTab, unique } from "./helpers";
+import { axeInBothThemes } from "./axe";
+import {
+  actAsNewClient,
+  createOrganization,
+  csrf,
+  entraTenantFleet,
+  fakeContoso,
+  orgTab,
+  unique,
+} from "./helpers";
 
-// The fake Graph's Contoso connection (docs/setup/entra-connection.md). In
-// fake mode any tenant ID works with it, as a copy of the fake Contoso
-// tenant, so each run registers an Entra tenant of its own.
-const fakeContoso = {
-  clientId: "5b0c1d2e-3f40-4a51-8b62-c7d8e9f0a1b2",
-  clientSecret: "fake-contoso-connection-secret",
-};
+// In fake mode any tenant ID works with fake Contoso's connection
+// (fakeContoso), as a copy of the fake Contoso tenant, so each run
+// registers an Entra tenant of its own.
 
 // The fake Tailspin Toys connection, whose tenant hasn't approved the fake
 // sign-in app registration.
@@ -57,17 +62,23 @@ test("an Organization admin registers an Entra tenant, which syncs", async ({ pa
   await form.getByRole("button", { name: "Register" }).click();
 
   // The worker syncs it within seconds, and the page refreshes itself.
-  const card = page.getByRole("region", { name });
-  await expect(card).toBeVisible();
-  await expect(card.getByText("Tenant-wide")).toBeVisible({ timeout: 45_000 });
-  await expect(card.getByText(/ago\)/)).toBeVisible({ timeout: 45_000 });
+  const row = page.getByRole("row", { name: new RegExp(name) });
+  await expect(row).toBeVisible();
+  await expect(row.getByText("Tenant-wide")).toBeVisible({ timeout: 45_000 });
+  await expect(row.getByText("Synced", { exact: true })).toBeVisible({ timeout: 45_000 });
+  await expect(page.getByRole("status").first()).toHaveText("1 Entra tenant");
 
-  await card.getByRole("button", { name: `Test the connection to ${name}` }).click();
-  await expect(card.getByRole("status")).toHaveText(/^The connection works\. /);
+  await row.getByRole("button", { name: `Actions for ${name}` }).click();
+  await page.getByRole("menuitem", { name: "Test the connection" }).click();
+  await expect(
+    page.getByRole("status").filter({ hasText: `${name}: The connection works.` }),
+  ).toBeVisible();
 
   // The fake Contoso has approved the fake sign-in app registration, and
-  // the card links to the tenant's admin-consent endpoint for it.
-  const approval = card.getByRole("group", { name: `Sign-in approval of ${name}` });
+  // its page links to the tenant's admin-consent endpoint for it.
+  await row.getByRole("link", { name, exact: true }).click();
+  await page.getByRole("tab", { name: "Details" }).click();
+  const approval = page.getByRole("region", { name: "Sign-in" });
   await expect(approval.getByText("Sign-in approved")).toBeVisible();
   await expect(approval).toContainText(
     "People from this tenant may need an admin to approve Lookout’s sign-in first.",
@@ -81,12 +92,13 @@ test("an Organization admin registers an Entra tenant, which syncs", async ({ pa
   expect(href.searchParams.get("redirect_uri")).toMatch(/\/api\/v1\/auth\/callback$/);
   expect(href.searchParams.get("scope")).toBe("openid profile email");
 
-  await card.getByRole("button", { name: `Remove ${name}` }).click();
-  // It asks in a dialog, outside the card.
+  // Removing it from its page goes back to the list, without it.
+  await page.getByRole("button", { name: `Remove ${name}` }).click();
   const remove = page.getByRole("dialog").getByRole("form", { name: `Remove ${name}` });
   await remove.getByRole("textbox").fill(name);
   await remove.getByRole("button", { name: "Remove Entra tenant" }).click();
-  await expect(page.getByRole("region", { name })).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(`/o/${org.slug}/entra-tenants$`));
+  await expect(page.getByText("No Entra tenants yet")).toBeVisible();
 
   await page
     .getByRole("navigation", { name: "Organization" })
@@ -112,9 +124,9 @@ test("an Entra tenant that hasn't approved Lookout's sign-in says so", async ({ 
   await form.getByRole("button", { name: "Register" }).click();
 
   // Unknown until the worker checks, within seconds.
-  const approval = page
-    .getByRole("region", { name })
-    .getByRole("group", { name: `Sign-in approval of ${name}` });
+  await page.getByRole("link", { name, exact: true }).click();
+  await page.getByRole("tab", { name: "Details" }).click();
+  const approval = page.getByRole("region", { name: "Sign-in" });
   await expect(approval.getByText("Not yet approved")).toBeVisible({ timeout: 45_000 });
   await expect(approval).toContainText("Need admin approval");
   await expect(approval.getByRole("button", { name: /Copy the admin-consent link/ })).toBeVisible();
@@ -129,4 +141,86 @@ test("Entra's return from an admin-consent link says the approval went through",
     "Lookout’s sign-in is approved for your organization",
   );
   await expect(page.getByRole("link", { name: "Sign in with Microsoft" })).toBeVisible();
+});
+
+test("Entra tenants are a table: one, three or ten, those that can't sync first", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const org = unique("E2E Tenant table");
+  await signIn(page);
+  await createOrganization(page, org);
+  const tenantId = randomUUID();
+  const res = await page.request.post(`/api/v1/orgs/${org.slug}/entra-tenants`, {
+    headers: await csrf(page),
+    data: { tenantId, displayName: "Contoso", ...fakeContoso },
+  });
+  expect(res.status()).toBe(201);
+  // The copies below are made from it once it has synced.
+  await expect
+    .poll(
+      async () => {
+        const got = await page.request.get(`/api/v1/orgs/${org.slug}/entra-tenants/${tenantId}`);
+        return ((await got.json()) as { sync: { lastSucceededAt: string | null } }).sync
+          .lastSucceededAt;
+      },
+      { timeout: 45_000 },
+    )
+    .not.toBeNull();
+
+  // The fake Graph can't be made to fail, so the list the API answers is
+  // made into three or ten, each in a state of its own.
+  let n: 1 | 3 | 10 = 1;
+  await page.route("**/api/v1/orgs/*/entra-tenants", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as {
+      entraTenants: Parameters<typeof entraTenantFleet>[0][];
+    };
+    const [real] = body.entraTenants;
+    if (real) body.entraTenants = entraTenantFleet(real, n);
+    await route.fulfill({ response, json: body });
+  });
+  const names = async () =>
+    (await page.getByRole("table", { name: "Entra tenants" }).getByRole("row").all()).length - 1;
+  const status = page.getByRole("status").filter({ hasText: /Entra tenants?/ });
+
+  await page.goto(`/o/${org.slug}/entra-tenants`);
+  await expect(status).toHaveText("1 Entra tenant");
+  expect(await names()).toBe(1);
+
+  n = 3;
+  await page.reload();
+  await expect(status).toHaveText("3 Entra tenants · 1 can’t sync");
+  await expect(
+    page.getByRole("table", { name: "Entra tenants" }).getByRole("row").nth(1),
+  ).toContainText("Tailspin Toys");
+  await expect(page.getByText("1 Entra tenant can’t sync.")).toBeVisible();
+
+  n = 10;
+  await page.reload();
+  await expect(status).toHaveText("10 Entra tenants · 2 can’t sync · 2 never synced");
+  const rows = page.getByRole("table", { name: "Entra tenants" }).getByRole("row");
+  await expect(rows.nth(1)).toContainText("Northwind Traders");
+  await expect(rows.nth(2)).toContainText("Tailspin Toys");
+  await expect(rows.nth(3)).toContainText("Adatum");
+  await expect(rows.nth(4)).toContainText("Fabrikam B2C");
+  await expect(rows.nth(2)).toContainText("Insufficient");
+  await expect(rows.nth(4)).toContainText("Never synced");
+  expect(await axeInBothThemes(page)).toEqual([]);
+
+  await page.getByRole("button", { name: "Show only those" }).click();
+  await expect(status).toHaveText("2 of 10 Entra tenants · 2 can’t sync · 2 never synced");
+  expect(await names()).toBe(2);
+  await page.getByRole("button", { name: "Show all" }).click();
+  expect(await names()).toBe(10);
+
+  // On a phone, all but the menu go under the name, and nothing scrolls sideways.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.getByRole("columnheader", { name: "Sync" })).toHaveCount(0);
+  await expect(rows.nth(1)).toContainText("41 app registrations");
+  await expect(
+    rows.nth(1).getByRole("button", { name: "Actions for Northwind Traders" }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  expect(await axeInBothThemes(page)).toEqual([]);
 });

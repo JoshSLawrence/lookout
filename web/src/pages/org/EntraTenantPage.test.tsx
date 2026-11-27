@@ -274,6 +274,56 @@ describe("an Entra tenant's page", () => {
     expect(panel).toHaveTextContent("Lookout syncs within a minute of registering.");
   });
 
+  it("says above the tabs when Lookout can't decrypt its connection's client secret", async () => {
+    const unreadable: EntraTenant = {
+      ...synced,
+      connection: {
+        ...synced.connection,
+        clientSecretUnreadable: {
+          since: "2026-11-16T08:00:00Z",
+          keyVersion: 7,
+          message:
+            "Enter the connection's client secret again, or check that LOOKOUT_MASTER_KEY lists master key version 7.",
+        },
+      },
+    };
+    server.use(...tenantHandlers(unreadable));
+    renderApp(path);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Lookout can’t decrypt the client secret of the Entra connection of Contoso production",
+    );
+    expect(alert).toHaveTextContent("lists master key version 7");
+    expect(screen.getByRole("tabpanel", { name: "Connection" })).not.toContainElement(alert);
+  });
+
+  it.each([
+    ["approved", "Sign-in approved", "so its people can sign in without asking an admin"],
+    ["not_approved", "Not yet approved", "Need admin approval"],
+    ["unknown", "Unknown", "Lookout can’t tell whether this Entra tenant has approved it"],
+  ] as const)("says on Details whether it has approved sign-in: %s", async (status, pill, says) => {
+    const tenant: EntraTenant = {
+      ...synced,
+      signInApproval: {
+        status,
+        checkedAt: status === "unknown" ? null : "2026-11-15T12:00:00Z",
+        signInClientId: "dddddddd-4444-4444-8444-444444444444",
+        adminConsentUrl,
+      },
+    };
+    server.use(...tenantHandlers(tenant));
+    renderApp(`${path}?tab=details`);
+    const signIn = await screen.findByRole("region", { name: "Sign-in" });
+    expect(within(signIn).getByText(pill)).toBeInTheDocument();
+    expect(signIn).toHaveTextContent(
+      "People from this tenant may need an admin to approve Lookout’s sign-in first.",
+    );
+    expect(signIn).toHaveTextContent(says);
+    expect(within(signIn).getByRole("link", { name: adminConsentUrl })).toBeInTheDocument();
+    if (status === "unknown")
+      expect(within(signIn).getByText("Not checked yet")).toBeInTheDocument();
+  });
+
   it("says when there's no such Entra tenant", async () => {
     server.use(
       handlers.getMe(testMeWithOrgs),

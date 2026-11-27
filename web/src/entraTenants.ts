@@ -49,6 +49,25 @@ export function cantSync(t: EntraTenant): boolean {
   return syncState(t) === "failing" || t.writeMode.mode === "insufficient";
 }
 
+/** Whether the Entra tenant has never synced, whether or not its first sync runs now. */
+export function neverSynced(t: EntraTenant): boolean {
+  const state = syncState(t);
+  return state === "never" || state === "first";
+}
+
+/**
+ * The Entra tenants table's order: those that can't sync first, then those
+ * never synced, then the rest, each by name.
+ */
+export function sortTenants(tenants: readonly EntraTenant[]): EntraTenant[] {
+  const rank = (t: EntraTenant) => (cantSync(t) ? 0 : neverSynced(t) ? 1 : 2);
+  return [...tenants].sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      a.displayName.localeCompare(b.displayName, undefined, { sensitivity: "base" }),
+  );
+}
+
 /** Reloads the Entra tenants, and each one's own page with them. */
 export function useRefreshTenants(orgSlug: string) {
   const queryClient = useQueryClient();

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { EntraTenant } from "./api/client";
-import { cantSync, syncState, validateEntraTenantSearch } from "./entraTenants";
+import { cantSync, sortTenants, syncState, validateEntraTenantSearch } from "./entraTenants";
 import { selfRotation } from "./test/handlers";
 
 const never: EntraTenant = {
@@ -66,6 +66,25 @@ describe("an Entra tenant's sync", () => {
     expect(cantSync(with_({ mode: "read_only" }))).toBe(false);
     expect(cantSync(with_({ mode: "insufficient" }))).toBe(true);
     expect(cantSync(with_({ sync: { lastError: "Entra refused." } }))).toBe(true);
+  });
+});
+
+describe("the Entra tenants table's order", () => {
+  it("puts those that can't sync first, then those never synced, then the rest, each by name", () => {
+    const named = (displayName: string, t: EntraTenant = never) => ({ ...t, displayName });
+    const synced = with_({ sync: { lastSucceededAt: "2026-11-15T12:00:02Z" } });
+    const failing = with_({ sync: { lastError: "Entra refused." } });
+    const insufficient = with_({ mode: "insufficient", sync: synced.sync });
+    const first = with_({ sync: { inProgress: true } });
+    const order = sortTenants([
+      named("contoso", synced),
+      named("Adatum", synced),
+      named("Wide World", first),
+      named("Fabrikam", never),
+      named("Tailspin", insufficient),
+      named("Northwind", failing),
+    ]).map((t) => t.displayName);
+    expect(order).toEqual(["Northwind", "Tailspin", "Fabrikam", "Wide World", "Adatum", "contoso"]);
   });
 });
 

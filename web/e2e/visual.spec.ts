@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import {
   allowUnregisteredVaults,
   createTeam,
+  entraTenantFleet,
   registerFakeContoso,
   requireScreenshotBrowser,
   signIn,
@@ -863,11 +864,32 @@ test.describe("the key pages", { tag: "@visual" }, () => {
 
     test("Entra tenants", async ({ page }) => {
       await compare(page, "entra-tenants", sample.entraTenants, () =>
-        expect(
-          page.getByRole("region", { name: "Contoso" }).getByText("Tenant-wide"),
-        ).toBeVisible(),
+        expect(page.getByRole("row", { name: /Contoso/ }).getByText("Tenant-wide")).toBeVisible(),
       );
     });
+
+    for (const n of [3, 10] as const) {
+      test(`Entra tenants, ${String(n)} of them`, async ({ page }) => {
+        // Made from the one there is, each in a state of its own.
+        await page.route("**/api/v1/orgs/*/entra-tenants", async (route) => {
+          const response = await route.fetch();
+          const body = (await response.json()) as {
+            entraTenants: (FixedTenant & Parameters<typeof entraTenantFleet>[0])[];
+          };
+          const [real] = body.entraTenants;
+          if (real) {
+            fixTenant(real);
+            body.entraTenants = entraTenantFleet(real, n);
+          }
+          await route.fulfill({ response, json: body });
+        });
+        await compare(page, `entra-tenants-${String(n)}`, sample.entraTenants, () =>
+          expect(page.getByRole("table", { name: "Entra tenants" }).getByRole("row")).toHaveCount(
+            n + 1,
+          ),
+        );
+      });
+    }
 
     test("an Entra tenant", async ({ page }) => {
       await compare(page, "entra-tenant", sample.entraTenant, () =>

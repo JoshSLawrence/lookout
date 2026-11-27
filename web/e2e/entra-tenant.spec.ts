@@ -215,7 +215,7 @@ test("an Entra tenant that isn't the Organization's has no page", async ({ page 
   expect(await axeInBothThemes(page)).toEqual([]);
 });
 
-test("only Organization admins see an Entra tenant's page", async ({ page, browser }) => {
+test("only Organization admins see Entra tenants and their pages", async ({ page, browser }) => {
   test.setTimeout(120_000);
   const org = unique("E2E Tenant admins");
   await signIn(page, /Avery Operator/);
@@ -226,6 +226,10 @@ test("only Organization admins see an Entra tenant's page", async ({ page, brows
   await expect(mallory.getByText(/^Only Organization admins can see/)).toBeVisible();
   await expect(mallory.getByRole("tablist")).toHaveCount(0);
   expect(await axeInBothThemes(mallory)).toEqual([]);
+  // Nor the list of them.
+  await mallory.goto(`/o/${org.slug}/entra-tenants`);
+  await expect(mallory.getByText(/^Only Organization admins can see/)).toBeVisible();
+  await expect(mallory.getByRole("table")).toHaveCount(0);
   await mallory.context().close();
 });
 

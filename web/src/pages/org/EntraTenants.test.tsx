@@ -1,6 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import type { EntraTenant } from "../../api/client";
 import { CSRF_HEADER } from "../../api/client";
@@ -55,55 +55,148 @@ const failing: EntraTenant = {
   },
 };
 
+/** The rows of the table, in order, by the Entra tenant each names. */
+async function rowNames() {
+  const table = await screen.findByRole("table", { name: "Entra tenants" });
+  return within(table)
+    .getAllByRole("row")
+    .slice(1)
+    .map((r) => within(r).getAllByRole("link")[0]?.textContent);
+}
+
+function row(name: string) {
+  const link = screen.getByRole("link", { name });
+  const tr = link.closest("tr");
+  if (!tr) throw new Error(`${name} isn't in a row`);
+  return tr;
+}
+
+/** Opens a row's ⋯ and picks item from it. */
+async function rowAction(name: string, item: string) {
+  await userEvent.click(await screen.findByRole("button", { name: `Actions for ${name}` }));
+  await userEvent.click(await screen.findByRole("menuitem", { name: item }));
+}
+
+/** n Entra tenants that sync, named Tenant 01 to Tenant n. */
+function many(n: number): EntraTenant[] {
+  return Array.from({ length: n }, (_, i) => ({
+    ...synced,
+    tenantId: `aaaaaaaa-1111-4111-8111-${String(i).padStart(12, "0")}`,
+    displayName: `Tenant ${String(i + 1).padStart(2, "0")}`,
+  }));
+}
+
+const never: EntraTenant = {
+  ...synced,
+  tenantId: "dddddddd-4444-4444-8444-444444444444",
+  displayName: "Adatum",
+  usersMaySignIn: false,
+  writeMode: { mode: null, grantedPermissions: [], checkedAt: null },
+  sync: {
+    inProgress: false,
+    lastStartedAt: null,
+    lastFinishedAt: null,
+    lastSucceededAt: null,
+    lastFullSyncAt: null,
+    lastError: null,
+    lastErrorAt: null,
+    lagSeconds: null,
+  },
+  appRegistrationCount: 0,
+};
+
+const insufficient: EntraTenant = {
+  ...synced,
+  tenantId: "eeeeeeee-5555-4555-8555-555555555555",
+  displayName: "Tailspin Toys",
+  writeMode: { mode: "insufficient", grantedPermissions: [], checkedAt: "2026-11-15T12:00:00Z" },
+};
+
 describe("Entra tenants", () => {
-  it("shows each Entra tenant's write mode and sync status", async () => {
+  it("lists each Entra tenant as a row, those that can't sync first, then those never synced", async () => {
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(contoso),
-      handlers.entraTenants({ entraTenants: [synced, failing] }),
+      handlers.entraTenants({ entraTenants: [synced, never, failing] }),
     );
     renderApp("/o/contoso/entra-tenants");
 
-    const card = await screen.findByRole("region", { name: "Contoso production" });
-    expect(within(card).getByText("Owned-only")).toBeInTheDocument();
-    expect(within(card).getByText("Users may sign in")).toBeInTheDocument();
-    expect(within(card).getByText("17")).toBeInTheDocument();
-    expect(within(card).getByText(/42 s ago/)).toBeInTheDocument();
-    expect(within(card).getByText("180 days (app management policy)")).toBeInTheDocument();
-    expect(within(card).queryByRole("alert")).not.toBeInTheDocument();
+    expect(await rowNames()).toEqual(["Fabrikam", "Adatum", "Contoso production"]);
+    expect(screen.getByRole("link", { name: "Contoso production" })).toHaveAttribute(
+      "href",
+      `/o/contoso/entra-tenants/${synced.tenantId}`,
+    );
 
-    const broken = screen.getByRole("region", { name: "Fabrikam" });
-    expect(within(broken).getByText("Write mode not checked yet")).toBeInTheDocument();
-    expect(within(broken).getByText("Not synced yet")).toBeInTheDocument();
-    expect(within(broken).getByRole("alert")).toHaveTextContent("Entra rejected the client secret");
+    const ok = within(row("Contoso production"));
+    expect(ok.getByText(synced.tenantId)).toBeInTheDocument();
+    expect(ok.getByText("Owned-only")).toBeInTheDocument();
+    expect(ok.getByText("17")).toBeInTheDocument();
+    expect(ok.getByText("Synced")).toBeInTheDocument();
+    expect(ok.getByText(/^42 s ago · full sync/)).toBeInTheDocument();
+    expect(ok.getByText("Allowed")).toBeInTheDocument();
+
+    const broken = within(row("Fabrikam"));
+    expect(broken.getByText("Not checked yet")).toBeInTheDocument();
+    expect(broken.getByText("Failing")).toBeInTheDocument();
+    expect(broken.getByText("Never synced")).toBeInTheDocument();
+    expect(broken.getAllByText("—")).toHaveLength(2);
+
+    const waiting = within(row("Adatum"));
+    expect(waiting.getByText("Never synced")).toBeInTheDocument();
+    expect(waiting.getByText(/^Registered/)).toBeInTheDocument();
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /^3 Entra tenants · 1 can’t sync · 1 never synced$/,
+    );
   });
 
-  it("says when Lookout can't decrypt a connection's client secret", async () => {
-    const unreadable: EntraTenant = {
-      ...synced,
-      connection: {
-        ...synced.connection,
-        clientSecretUnreadable: {
-          since: "2026-11-16T08:00:00Z",
-          keyVersion: 7,
-          message:
-            "Enter the connection's client secret again, or check that LOOKOUT_MASTER_KEY lists master key version 7.",
-        },
-      },
-    };
+  it("says how many can't sync, Insufficient ones too, and shows only those", async () => {
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(contoso),
-      handlers.entraTenants({ entraTenants: [unreadable] }),
+      handlers.entraTenants({ entraTenants: [synced, insufficient, failing] }),
     );
     renderApp("/o/contoso/entra-tenants");
 
-    const card = await screen.findByRole("region", { name: "Contoso production" });
-    const alert = within(card).getByRole("alert");
-    expect(alert).toHaveTextContent(
-      "Lookout can’t decrypt the client secret of the Entra connection of Contoso production",
+    expect(await rowNames()).toEqual(["Fabrikam", "Tailspin Toys", "Contoso production"]);
+    expect(screen.getByText("2 Entra tenants can’t sync.")).toBeInTheDocument();
+    // It isn't an alert: it was so when the page loaded.
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Show only those" }));
+    expect(await rowNames()).toEqual(["Fabrikam", "Tailspin Toys"]);
+    expect(screen.getByRole("status")).toHaveTextContent(/^2 of 3 Entra tenants · 2 can’t sync$/);
+
+    await userEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(await rowNames()).toHaveLength(3);
+  });
+
+  it("is the same table for one Entra tenant, three and ten", async () => {
+    for (const n of [1, 3, 10]) {
+      server.use(
+        handlers.getMe(testMeWithOrgs),
+        handlers.getOrganization(contoso),
+        handlers.entraTenants({ entraTenants: many(n).reverse() }),
+      );
+      const { unmount } = renderApp("/o/contoso/entra-tenants");
+      expect(await rowNames()).toEqual(many(n).map((t) => t.displayName));
+      expect(screen.getByRole("status")).toHaveTextContent(
+        new RegExp(`^${String(n)} Entra tenants?$`),
+      );
+      expect(screen.queryByText(/can’t sync/)).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it("says when there are none yet", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.entraTenants({ entraTenants: [] }),
     );
-    expect(alert).toHaveTextContent("lists master key version 7");
+    renderApp("/o/contoso/entra-tenants");
+    expect(await screen.findByText("No Entra tenants yet")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
   it("registers an Entra tenant with the CSRF token", async () => {
@@ -152,7 +245,7 @@ describe("Entra tenants", () => {
     });
   });
 
-  it("tests a connection and says what's wrong", async () => {
+  it("tests a connection from its row, and says which and what's wrong", async () => {
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(contoso),
@@ -166,11 +259,15 @@ describe("Entra tenants", () => {
       }),
     );
     renderApp("/o/contoso/entra-tenants");
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Test the connection to Contoso production" }),
-    );
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Connection failed. Grant Application.ReadWrite.All",
+    await rowAction("Contoso production", "Test the connection");
+    expect(
+      await screen.findByText(/Connection failed\. Grant Application\.ReadWrite\.All/),
+    ).toBeInTheDocument();
+    const result = screen
+      .getAllByRole("status")
+      .find((s) => /Connection failed/.test(s.textContent));
+    expect(result).toHaveTextContent(
+      /^Contoso production: Connection failed\. Grant Application\.ReadWrite\.All/,
     );
   });
 
@@ -188,11 +285,10 @@ describe("Entra tenants", () => {
       }),
     );
     renderApp("/o/contoso/entra-tenants");
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Test the connection to Contoso production" }),
-    );
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      /^The connection works\. It has Application\.ReadWrite\.All\.$/,
+    await rowAction("Contoso production", "Test the connection");
+    const result = await screen.findByText(/The connection works/);
+    expect(result.closest("[role=status]")).toHaveTextContent(
+      /^Contoso production: The connection works\. It has Application\.ReadWrite\.All\.$/,
     );
   });
 
@@ -210,15 +306,30 @@ describe("Entra tenants", () => {
       }),
     );
     renderApp("/o/contoso/entra-tenants");
-    await userEvent.click(
-      await screen.findByRole("button", { name: "Test the connection to Contoso production" }),
-    );
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      /^Entra refused the client secret Lookout rotated to/,
+    await rowAction("Contoso production", "Test the connection");
+    const result = await screen.findByText(/Entra refused the client secret/);
+    expect(result.closest("[role=status]")).toHaveTextContent(
+      /^Contoso production: Entra refused the client secret Lookout rotated to/,
     );
   });
 
-  it("removes an Entra tenant only once its name is typed", async () => {
+  it("edits an Entra tenant from its row", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.entraTenants({ entraTenants: [synced] }),
+    );
+    renderApp("/o/contoso/entra-tenants");
+    await rowAction("Contoso production", "Edit…");
+    const form = screen.getByRole("form", { name: "Edit Contoso production" });
+    expect(within(form).getByLabelText("Display name")).toHaveValue("Contoso production");
+    await userEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Actions for Contoso production" })).toHaveFocus();
+    });
+  });
+
+  it("removes an Entra tenant from its row only once its name is typed", async () => {
     const removed: { tenantId: string | undefined; confirm: string | null }[] = [];
     server.use(
       handlers.getMe(testMeWithOrgs),
@@ -232,7 +343,7 @@ describe("Entra tenants", () => {
       }),
     );
     renderApp("/o/contoso/entra-tenants");
-    await userEvent.click(await screen.findByRole("button", { name: "Remove Contoso production" }));
+    await rowAction("Contoso production", "Remove…");
     const form = screen.getByRole("form", { name: "Remove Contoso production" });
     expect(within(form).getByText(/17 app registrations/)).toBeInTheDocument();
     const confirm = within(form).getByRole("button", { name: "Remove Entra tenant" });
@@ -240,95 +351,15 @@ describe("Entra tenants", () => {
     await userEvent.type(within(form).getByRole("textbox"), "Contoso");
     expect(confirm).toBeDisabled();
     await userEvent.type(within(form).getByRole("textbox"), " production");
+    server.use(handlers.entraTenants({ entraTenants: [] }));
     await userEvent.click(confirm);
     await waitFor(() => {
       expect(removed).toEqual([{ tenantId: synced.tenantId, confirm: "Contoso production" }]);
     });
-  });
-
-  it("shows Organization admins each Entra tenant's sign-in approval and admin-consent link", async () => {
-    const adminConsentUrl =
-      "https://login.microsoftonline.com/aaaaaaaa-1111-4111-8111-111111111111/v2.0/adminconsent?client_id=dddddddd-4444-4444-8444-444444444444&redirect_uri=https%3A%2F%2Flookout.contoso.example%2Fapi%2Fv1%2Fauth%2Fcallback&scope=openid%20profile%20email";
-    const approval = {
-      checkedAt: "2026-11-15T12:00:00Z",
-      signInClientId: "dddddddd-4444-4444-8444-444444444444",
-      adminConsentUrl,
-    };
-    const approved: EntraTenant = {
-      ...synced,
-      signInApproval: { ...approval, status: "approved" },
-    };
-    const notApproved: EntraTenant = {
-      ...failing,
-      signInApproval: { ...approval, status: "not_approved" },
-    };
-    const unknown: EntraTenant = {
-      ...synced,
-      tenantId: "eeeeeeee-5555-4555-8555-555555555555",
-      displayName: "Tailspin Toys",
-      signInApproval: { ...approval, status: "unknown", checkedAt: null },
-    };
-    const writeText = vi.fn(() => Promise.resolve());
-    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
-    server.use(
-      handlers.getMe(testMeWithOrgs),
-      handlers.getOrganization(contoso),
-      handlers.entraTenants({ entraTenants: [approved, notApproved, unknown] }),
-    );
-    renderApp("/o/contoso/entra-tenants");
-
-    const group = await screen.findByRole("group", {
-      name: "Sign-in approval of Contoso production",
+    // Its row, and what opened the dialog, are gone: focus goes to the title.
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Entra tenants", level: 1 })).toHaveFocus();
     });
-    expect(within(group).getByText("Sign-in approved")).toBeInTheDocument();
-    expect(group).toHaveTextContent(
-      "People from this tenant may need an admin to approve Lookout’s sign-in first.",
-    );
-    expect(within(group).getByRole("link", { name: adminConsentUrl })).toHaveAttribute(
-      "href",
-      adminConsentUrl,
-    );
-    expect(within(group).getByText(approval.signInClientId)).toBeInTheDocument();
-    await userEvent.click(
-      within(group).getByRole("button", {
-        name: "Copy the admin-consent link for Contoso production",
-      }),
-    );
-    expect(writeText).toHaveBeenCalledWith(adminConsentUrl);
-    expect(await screen.findByText("Copied the admin-consent link.")).toBeInTheDocument();
-
-    const fabrikamGroup = screen.getByRole("group", { name: "Sign-in approval of Fabrikam" });
-    expect(within(fabrikamGroup).getByText("Not yet approved")).toBeInTheDocument();
-    expect(fabrikamGroup).toHaveTextContent("Need admin approval");
-
-    const tailspinGroup = screen.getByRole("group", { name: "Sign-in approval of Tailspin Toys" });
-    expect(within(tailspinGroup).getByText("Unknown")).toBeInTheDocument();
-    expect(within(tailspinGroup).getByText("Not checked yet")).toBeInTheDocument();
-    expect(within(tailspinGroup).getByRole("link", { name: adminConsentUrl })).toBeInTheDocument();
-  });
-
-  it("shows no sign-in approval to members who aren't Organization admins", async () => {
-    server.use(
-      handlers.getMe(testMeWithOrgs),
-      handlers.getOrganization(fabrikam),
-      handlers.entraTenants({
-        entraTenants: [
-          {
-            ...synced,
-            signInApproval: {
-              status: "approved",
-              checkedAt: null,
-              signInClientId: "dddddddd-4444-4444-8444-444444444444",
-              adminConsentUrl: "https://login.microsoftonline.com/x/v2.0/adminconsent",
-            },
-          },
-        ],
-      }),
-    );
-    renderApp("/o/fabrikam/entra-tenants");
-    await screen.findByRole("region", { name: "Contoso production" });
-    expect(screen.queryByRole("group", { name: /Sign-in approval/ })).not.toBeInTheDocument();
-    expect(screen.queryByText(/admin-consent/)).not.toBeInTheDocument();
   });
 
   it("says what reaches vaults with its Entra connection, and links to Key Vaults", async () => {
@@ -340,7 +371,7 @@ describe("Entra tenants", () => {
       handlers.removeEntraTenantFails("connection_in_use", message),
     );
     renderApp("/o/contoso/entra-tenants");
-    await userEvent.click(await screen.findByRole("button", { name: "Remove Contoso production" }));
+    await rowAction("Contoso production", "Remove…");
     const dialog = screen.getByRole("dialog");
     await userEvent.type(within(dialog).getByLabelText(/to confirm/), "Contoso production");
     await userEvent.click(within(dialog).getByRole("button", { name: "Remove Entra tenant" }));
@@ -352,6 +383,20 @@ describe("Entra tenants", () => {
       "href",
       "/o/contoso/key-vaults",
     );
+  });
+
+  it("is for Organization admins only", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.entraTenants({ entraTenants: [synced] }),
+    );
+    renderApp("/o/fabrikam/entra-tenants");
+    expect(await screen.findByText(/^Only Organization admins can see/)).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Register an Entra tenant" }),
+    ).not.toBeInTheDocument();
   });
 
   it("shows the tab to Organization admins only", async () => {

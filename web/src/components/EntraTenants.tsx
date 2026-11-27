@@ -84,21 +84,13 @@ export function TestResult({
 
 /**
  * The last sync's failure, with the API's message, which says what to do.
- * By default it isn't an alert: it was so when the page loaded.
+ * It isn't an alert: it was so when the page loaded.
  */
-export function SyncFailure({
-  tenant,
-  role = "none",
-  className,
-}: {
-  tenant: EntraTenant;
-  role?: "alert" | "none";
-  className?: string;
-}) {
+export function SyncFailure({ tenant, className }: { tenant: EntraTenant; className?: string }) {
   const s = tenant.sync;
   if (!s.lastError) return null;
   return (
-    <Callout tone="danger" role={role} className={className}>
+    <Callout tone="danger" role="none" className={className}>
       <p>
         <span className="font-semibold">
           The last sync failed
