@@ -98,11 +98,11 @@ type SyncEntraTenantWorker struct {
 }
 
 // Timeout implements river.Worker. A sync that runs out of time still records
-// that, for up to entra.DefaultRecordTimeout, so its job outlasts it by as
+// that, for up to its syncer's RecordingTimeout, so its job outlasts it by as
 // long, and rescue.Margin, and River doesn't rescue it as it records
 // (RescueStuckJobsAfter).
 func (w *SyncEntraTenantWorker) Timeout(*river.Job[SyncEntraTenantArgs]) time.Duration {
-	return EntraSyncTimeout + entra.DefaultRecordTimeout + rescue.Margin
+	return EntraSyncTimeout + w.Syncer.RecordingTimeout() + rescue.Margin
 }
 
 // Work implements river.Worker. A failed sync is recorded on the Entra

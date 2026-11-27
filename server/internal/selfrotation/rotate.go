@@ -59,13 +59,17 @@ const (
 	// outcomeTimeout bounds recording what came of a rotation (succeed, fail,
 	// endLease), on a context of its own.
 	outcomeTimeout = time.Minute
+	// orphansTimeout bounds finding, and removing, a client secret that
+	// Graph may have created without saying so (findOrphans), on a context
+	// of its own.
+	orphansTimeout = time.Minute
 	// RotateTail is the longest a look goes on after its own deadline. That's
 	// a rotation whose time runs out as it records that it succeeded, and
 	// finds the connection changed meanwhile: it removes the client secret it
 	// created and ends its lease, each on a context of its own, as the
 	// recording was. Every other way a look ends takes at most two of those
-	// steps, or finding orphaned client secrets (findOrphans, a minute) and
-	// recording the failure.
+	// steps, or finding orphaned client secrets and removing them
+	// (findOrphans, orphansTimeout in all) and recording the failure.
 	RotateTail = outcomeTimeout + removeTimeout + outcomeTimeout
 	// JobTimeout is the timeout of a look's job: CheckTimeout, then
 	// RotateTail, and rescue.Margin, so that River doesn't rescue a look that's
@@ -1194,7 +1198,7 @@ func (r *Rotator) verify(ctx context.Context, t target, secret logging.Secret) e
 // leaves it in Entra and reports it once to Organization admins
 // (orphans.RecordFound), returning 1 if it found it.
 func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, t target, a orphans.Attempt, reads int) (int, orphans.Handling) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), orphansTimeout)
 	defer cancel()
 	handling, err := orphans.HandlingOf(ctx, r.q, t.row.OrganizationID)
 	if err != nil {
@@ -1259,7 +1263,8 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 		return 1, handling
 	}
 	log.WarnContext(ctx, "found a client secret a self-rotation created without hearing of it; removing it", "key_id", s.KeyID)
-	if !r.remove(ctx, log, tg, t, s.KeyID) {
+	// Within the look's own time, not a minute more.
+	if !r.removeIn(ctx, log, tg, t, s.KeyID) {
 		// The next cleanup run's sweep tries again.
 		if err := r.q.ReopenAttempt(ctx, dbq.ReopenAttemptParams{ID: a.ID, KeyID: &s.KeyID}); err != nil {
 			log.WarnContext(ctx, "couldn't reopen a self-rotation's attempt", "error", err)
@@ -1293,6 +1298,11 @@ func (r *Rotator) orphan(t target, s azure.ClientSecret) orphans.Orphan {
 func (r *Rotator) remove(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, t target, keyID uuid.UUID) bool {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTimeout)
 	defer cancel()
+	return r.removeIn(ctx, log, tg, t, keyID)
+}
+
+// removeIn is remove, within ctx: for a step that already has time of its own.
+func (r *Rotator) removeIn(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, t target, keyID uuid.UUID) bool {
 	var err error
 	for try := 1; ; try++ {
 		if err = tg.RemovePassword(ctx, t.app.ObjectID, keyID); err == nil || try == removeAttempts {

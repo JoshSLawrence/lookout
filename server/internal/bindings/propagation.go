@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
@@ -77,6 +78,9 @@ const (
 	removeTimeout = time.Minute
 	// outcomeTimeout bounds recording a rotation's outcome (succeed, record).
 	outcomeTimeout = time.Minute
+	// orphansTimeout bounds finding, and removing, a client secret that
+	// Graph may have created without saying so (findOrphans).
+	orphansTimeout = time.Minute
 )
 
 // RotateTail is the longest a rotation may go on after its own deadline. That's
@@ -85,20 +89,24 @@ const (
 // makes sure it may remove the client secret, removes it and records the
 // failure, each on a context of its own. Every other way a rotation ends takes
 // at most two of the longer of those steps, or finding orphaned client secrets
-// (findOrphans, a minute) and recording the failure.
+// and removing them (findOrphans, orphansTimeout in all) and recording the
+// failure.
 const RotateTail = evidenceTimeout + ownWriteTimeout + mayRemoveTimeout + removeTimeout + outcomeTimeout
 
-// JobTimeout is the timeout of a rotation's job, where rotations may wait for
-// wait. The job bounds its rotation, and the one that rotation may go on to
-// once it has recorded an interrupted rotation's write (Rotate), by
-// RotateTimeout from the job's start; what they do after that takes up to
-// RotateTail, and rescue.Margin is the rest. So River doesn't rescue a
-// rotation that's still running (worker.RescueStuckJobsAfter). It's shorter
-// than the lease (LeaseTimeout), so a rotation's job ends before another
-// rotation of the binding may take its lease over.
-func JobTimeout(wait time.Duration) time.Duration {
-	return RotateTimeout(wait) + RotateTail + rescue.Margin
-}
+// JobTimeout is the timeout of a rotation's job. The job bounds its rotation,
+// and the one that rotation may go on to once it has recorded an interrupted
+// rotation's write (Rotate), by RotateTimeout of its worker's wait from the
+// job's start; what they do after that takes up to RotateTail, and
+// rescue.Margin is the rest. So River doesn't rescue a rotation that's still
+// running (worker.RescueStuckJobsAfter).
+//
+// It's for config.MaxPropagationWait, not the worker's own wait: River rescues
+// jobs by the timeout of the worker that leads, which may have a shorter wait
+// than the one running the rotation, as while the setting changes worker by
+// worker. What a job does ends within RotateTimeout and RotateTail of its
+// start, before its rotation's lease expires (LeaseTimeout), so no other
+// rotation of the binding takes the lease over while it still records.
+const JobTimeout = config.MaxPropagationWait + rotateWork + RotateTail + rescue.Margin
 
 // LeaseTimeout is how long a rotation's lease lasts, where rotations may wait
 // for wait: a rotation that started longer ago than this was interrupted, so

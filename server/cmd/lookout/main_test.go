@@ -67,8 +67,8 @@ func TestServicesHaveThePropagationWait(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := (&bindings.RotateWorker{Rotator: rotator}).Timeout(nil), bindings.JobTimeout(wait); got != want {
-		t.Errorf("a rotation's job may take %s, want %s", got, want)
+	if got := rotator.PropagationWait(); got != wait {
+		t.Errorf("rotator: %s, want %s", got, wait)
 	}
 }
 

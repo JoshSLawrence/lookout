@@ -99,8 +99,8 @@ import (
 //
 // So a crashed worker's health checks can be queued again about 5 minutes
 // after they began, its syncs after their own timeout, about 32 minutes, and
-// its rotations after their jobs' (bindings.JobTimeout). Without it, River
-// waits an hour for each.
+// its rotations after their jobs', about 40 minutes (bindings.JobTimeout).
+// Without it, River waits an hour for each.
 const RescueStuckJobsAfter = 5 * time.Minute
 
 // HeartbeatInterval is how often the heartbeat job runs.

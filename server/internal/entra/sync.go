@@ -332,7 +332,7 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	}
 	// Recorded though the sync ran out of time, or the worker is stopping, but
 	// not for ever: the Organization's row may be locked.
-	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.recordTimeout())
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.RecordingTimeout())
 	defer cancel()
 	rec, at, err := s.recordFailure(recordCtx, row, syncErr)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -350,7 +350,10 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	return res, syncErr
 }
 
-func (s *Syncer) recordTimeout() time.Duration {
+// RecordingTimeout is how long a sync that failed may take to record that,
+// and its email, once its own context has ended: RecordTimeout, or
+// DefaultRecordTimeout.
+func (s *Syncer) RecordingTimeout() time.Duration {
 	if s.RecordTimeout > 0 {
 		return s.RecordTimeout
 	}

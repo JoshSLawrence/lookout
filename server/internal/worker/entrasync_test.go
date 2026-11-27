@@ -137,13 +137,22 @@ func registerContoso(t *testing.T, pool *pgxpool.Pool) (*secretbox.Keyring, *azu
 }
 
 // TestEntraSyncTimeouts covers how long a sync and its job may last: the sync
-// for entra.SyncTimeout, and its job for as long again as recording a sync
-// that ran out of time may take, and rescue.Margin, so that a sync still
-// recording that isn't rescued (worker.RescueStuckJobsAfter).
+// for entra.SyncTimeout, and its job for as long again as its syncer may take
+// to record a sync that ran out of time, and rescue.Margin, so that a sync
+// still recording that isn't rescued (worker.RescueStuckJobsAfter).
 func TestEntraSyncTimeouts(t *testing.T) {
 	t.Parallel()
-	if job := (&worker.SyncEntraTenantWorker{}).Timeout(nil); job != entra.SyncTimeout+entra.DefaultRecordTimeout+rescue.Margin || job <= worker.RescueStuckJobsAfter {
-		t.Errorf("a sync's job may run for %s", job)
+	for _, record := range []time.Duration{0, 3 * time.Minute} {
+		s := entra.NewSyncer(nil, nil, nil, nil, slog.New(slog.DiscardHandler))
+		s.RecordTimeout = record
+		want := entra.SyncTimeout + entra.DefaultRecordTimeout + rescue.Margin
+		if record > 0 {
+			want = entra.SyncTimeout + record + rescue.Margin
+		}
+		if job := (&worker.SyncEntraTenantWorker{Syncer: s}).Timeout(nil); job != want || s.RecordingTimeout() != want-entra.SyncTimeout-rescue.Margin ||
+			job <= worker.RescueStuckJobsAfter {
+			t.Errorf("recording in %s: a sync's job may run for %s, want %s", record, job, want)
+		}
 	}
 
 	pool := dbtest.Pool(t)

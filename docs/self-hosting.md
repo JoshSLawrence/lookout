@@ -235,11 +235,11 @@ Organization admin can skip the wait for one rotation
 - **Killed sooner, or crashed**, it leaves the client secret valid in Entra, and
   tracked; unless it had just written it, its value is lost, and Key Vault keeps
   the one before. The binding
-  doesn't rotate again until the rotation's lease expires, 34 minutes after it
-  began with the default wait, and the card says Rotating until then. The job
-  queue rescues the rotation's job sooner, once it has run for longer than a
-  rotation may (about 21 minutes with the default wait), so forcing a rotation,
-  or the schedule, waits for the lease alone. The
+  doesn't rotate again for about 40 minutes: the job queue counts the rotation
+  as running until it rescues it, once it has run for longer than a rotation
+  with the longest wait, `30m`, may, and that's what forcing a rotation, or the
+  schedule, waits for. The card says Rotating until the rotation's lease
+  expires, 34 minutes after it began with the default wait. The
   next rotation then records the client secret as current if it's the one in Key
   Vault; otherwise the next that succeeds supersedes it, and it stays valid until
   it expires, as a late write of it can't be ruled out. Nothing needs doing,
@@ -1277,7 +1277,8 @@ WHERE queue = 'rotations' AND state IN ('available', 'pending', 'retryable', 'ru
 ```
 
 `running` takes in those a `worker` was killed in the middle of, which are
-rescued into the queue they were on, about an hour after they began. The new
+rescued into the queue they were on, by the older release about an hour after
+they began. The new
 release runs the jobs of both queues, so moving them back isn't needed.
 
 ### Upgrading to the fallback to a connection's previous client secret

@@ -831,7 +831,7 @@ func TestInterruptedRotationJobTime(t *testing.T) {
 		}
 		// River's own deadline for the job.
 		start := time.Now()
-		ctx, cancel := context.WithDeadline(t.Context(), start.Add(bindings.JobTimeout(propagationWait)))
+		ctx, cancel := context.WithDeadline(t.Context(), start.Add(bindings.JobTimeout))
 		defer cancel()
 		if err := (&bindings.RotateWorker{Rotator: h.rotator}).Work(ctx, &river.Job[bindings.RotateArgs]{Args: bindings.RotateArgs{BindingID: o.b.Id}}); err != nil {
 			t.Fatal(err)

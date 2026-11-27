@@ -177,6 +177,10 @@ type RotatorOptions struct {
 	Log     *slog.Logger
 }
 
+// PropagationWait is how long its rotations wait before they write to Key
+// Vault: RotatorOptions.PropagationWait.
+func (r *Rotator) PropagationWait() time.Duration { return r.propagationWait }
+
 // NewRotator returns a Rotator.
 func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
 	if o.Log == nil {
@@ -775,7 +779,7 @@ func (r *Rotator) resolveAttempt(ctx context.Context, log *slog.Logger, q *dbq.Q
 func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, row dbq.LockBindingForRotationRow,
 	attempt orphans.Attempt, reads int, remove bool,
 ) (int, orphans.Handling) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), orphansTimeout)
 	defer cancel()
 	handling := orphans.Delete
 	if remove {
@@ -845,7 +849,8 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 	if !remove {
 		return 1, handling
 	}
-	if !r.remove(ctx, log, tg, row, s.KeyID) {
+	// Within the look's own time, not a minute more.
+	if !r.removeIn(ctx, log, tg, row, s.KeyID) {
 		return 0, handling
 	}
 	if err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
@@ -1352,7 +1357,7 @@ type RotateWorker struct {
 
 // Timeout implements river.Worker (JobTimeout).
 func (w *RotateWorker) Timeout(*river.Job[RotateArgs]) time.Duration {
-	return JobTimeout(w.Rotator.propagationWait)
+	return JobTimeout
 }
 
 // Work implements river.Worker. A failed rotation returns its error, so
