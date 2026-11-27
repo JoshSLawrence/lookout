@@ -100,6 +100,7 @@ var classifiedColumns = map[string]string{
 	"client_secrets.key_id":                                    identifier + "a client secret's key ID in Entra",
 	"certificates.key_id":                                      identifier + "a certificate's key ID in Entra",
 	"binding_client_secrets.key_id":                            identifier + "a client secret's key ID in Entra",
+	"removed_client_secrets.key_id":                            identifier + "the key ID of a client secret Lookout removed from Entra; never its value",
 	"rotation_pending_client_secrets.key_id":                   identifier + "a client secret's key ID in Entra; never its value (ADR-0002)",
 	"connection_self_rotations.key_id":                         identifier + "the connection's current client secret's key ID",
 	"connection_self_rotations.pending_key_id":                 identifier + "the pending client secret's key ID",
