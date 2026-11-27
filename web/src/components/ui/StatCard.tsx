@@ -6,6 +6,7 @@ import {
   TriangleAlert,
   type LucideIcon,
 } from "lucide-react";
+import type { ReactNode } from "react";
 
 import { severityTone, severityWord, type Severity } from "../../severity";
 import { Pill } from "./Pill";
@@ -54,6 +55,9 @@ export interface StatCardTone {
  * an icon, a bar of its share, if it has one, and a Pill that say the same in shape and
  * words. Until the count loads it shows a placeholder, and a dash if it
  * couldn't be counted; the page says why once, not on each card.
+ *
+ * It goes in a StatCardGrid, whose rows it shares, so each part lines up
+ * with the same part of the cards beside it.
  */
 export function StatCard({
   label,
@@ -82,11 +86,18 @@ export function StatCard({
   // client secrets". Screen readers get the punctuation, and words for the
   // dash and the Pill's dot.
   return (
-    <li>
+    // Three rows, the label, the figures and the detail, each the grid's
+    // own (subgrid), so the tallest label or detail in a row of cards sets
+    // that row's height for all of them, and each starts level with the
+    // same part of the cards beside it. The link's 4px gap replaces the
+    // grid's 12px one between its rows, so the parts are as far apart as
+    // in a card on its own. The figures have fixed heights until the
+    // Pills, so they line up within theirs.
+    <li className="row-span-3 grid grid-cols-1 grid-rows-subgrid">
       <Link
         {...link}
         className={cx(
-          "group flex h-full flex-col gap-1 rounded-lg border border-border bg-surface p-4 shadow-sm",
+          "group row-span-3 grid grid-cols-1 grid-rows-subgrid gap-1 rounded-lg border border-border bg-surface p-4 shadow-sm",
           "transition-colors duration-[120ms] ease-out hover:border-border-strong hover:bg-surface-2",
         )}
       >
@@ -101,74 +112,76 @@ export function StatCard({
             className="mt-px size-3.5 shrink-0 transition-colors duration-[120ms] ease-out group-hover:text-link"
           />
         </span>{" "}
-        <span className="flex min-h-8 items-center justify-between gap-2">
-          <span
-            className={cx(
-              "text-[28px] leading-8 font-semibold tracking-[-0.01em] tabular-nums",
-              colour ? severityText[colour.severity] : "text-fg",
-            )}
-          >
-            {loaded ? (
-              shown
-            ) : failed ? (
-              <>
-                <span aria-hidden>–</span>
-                <span className="sr-only">couldn’t count them</span>
-              </>
-            ) : (
-              <>
-                <Skeleton className="h-6 w-12" />
-                <span className="sr-only">loading</span>
-              </>
+        <span className="flex flex-col gap-1">
+          <span className="flex min-h-8 items-center justify-between gap-2">
+            <span
+              className={cx(
+                "text-[28px] leading-8 font-semibold tracking-[-0.01em] tabular-nums",
+                colour ? severityText[colour.severity] : "text-fg",
+              )}
+            >
+              {loaded ? (
+                shown
+              ) : failed ? (
+                <>
+                  <span aria-hidden>–</span>
+                  <span className="sr-only">couldn’t count them</span>
+                </>
+              ) : (
+                <>
+                  <Skeleton className="h-6 w-12" />
+                  <span className="sr-only">loading</span>
+                </>
+              )}
+            </span>
+            {colour && (
+              <SeverityIcon
+                severity={colour.severity}
+                className={cx("size-[18px] shrink-0", severityText[colour.severity])}
+              />
             )}
           </span>
           {colour && (
-            <SeverityIcon
-              severity={colour.severity}
-              className={cx("size-[18px] shrink-0", severityText[colour.severity])}
-            />
+            <>
+              <span
+                aria-hidden
+                className={cx(
+                  "mt-0.5 mb-1 block h-1 overflow-hidden rounded-pill",
+                  colour.share !== undefined && "bg-surface-3",
+                )}
+              >
+                {colour.share !== undefined && (
+                  <span
+                    className={cx("block h-full rounded-pill", severityBar[colour.severity])}
+                    style={{ width: `${String(barWidth(colour.share))}%` }}
+                  />
+                )}
+              </span>
+              <span className="sr-only">,</span>{" "}
+              {/* One Pill per part, wrapping onto more lines as the card
+                  narrows; one that's still too wide is cut short, so none
+                  ever runs past the card. */}
+              <span className="mb-0.5 flex min-w-0 flex-wrap gap-1">
+                {pills.map((p) => (
+                  <Pill
+                    key={p}
+                    tone={severityTone[colour.severity]}
+                    dot
+                    className="max-w-full min-w-0"
+                  >
+                    <span aria-hidden className="min-w-0 truncate">
+                      {p}
+                    </span>
+                  </Pill>
+                ))}
+                <span className="sr-only">
+                  {pills.map((p) => p.replaceAll(" · ", ", ")).join(", ")}
+                </span>
+              </span>
+            </>
           )}
         </span>
-        {colour && (
-          <>
-            <span
-              aria-hidden
-              className={cx(
-                "mt-0.5 mb-1 block h-1 overflow-hidden rounded-pill",
-                colour.share !== undefined && "bg-surface-3",
-              )}
-            >
-              {colour.share !== undefined && (
-                <span
-                  className={cx("block h-full rounded-pill", severityBar[colour.severity])}
-                  style={{ width: `${String(barWidth(colour.share))}%` }}
-                />
-              )}
-            </span>
-            <span className="sr-only">,</span>{" "}
-            {/* One Pill per part, wrapping onto more lines as the card
-                narrows; one that's still too wide is cut short, so none
-                ever runs past the card. */}
-            <span className="mb-0.5 flex min-w-0 flex-wrap gap-1">
-              {pills.map((p) => (
-                <Pill
-                  key={p}
-                  tone={severityTone[colour.severity]}
-                  dot
-                  className="max-w-full min-w-0"
-                >
-                  <span aria-hidden className="min-w-0 truncate">
-                    {p}
-                  </span>
-                </Pill>
-              ))}
-              <span className="sr-only">
-                {pills.map((p) => p.replaceAll(" · ", ", ")).join(", ")}
-              </span>
-            </span>
-          </>
-        )}
-        <span className="mt-auto min-h-4 pt-0.5 text-xs text-fg-2">
+        <span className="min-h-4 self-start pt-0.5 text-xs text-fg-2">
           {detail ? (
             <>
               <span className="sr-only">,</span> {detail}
@@ -180,6 +193,14 @@ export function StatCard({
       </Link>
     </li>
   );
+}
+
+/**
+ * A row of StatCards: two across, and four from 1180px. Each card takes
+ * three of its rows, so the cards side by side share them and line up.
+ */
+export function StatCardGrid({ children }: { children: ReactNode }) {
+  return <ul className="grid grid-cols-2 gap-3 min-[1180px]:grid-cols-4">{children}</ul>;
 }
 
 /** The bar's width, in percent: none at 0, and otherwise wide enough to see. */
