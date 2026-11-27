@@ -5,19 +5,14 @@ A client secret of Payroll API was rotated
 
 Forced rotation · Payments Team · Payroll API
 
-Someone forced a rotation: Lookout rotated the client secret of the app
-registration Payroll API, claimed by the Payments Team, into the Key
-Vault secret payroll-client-secret.
+Someone forced a rotation: the new value is in the Key Vault secret
+payroll-client-secret. Anything that reads it from there gets the new
+one; restart anything that reads it only when it starts.
 
   New key ID  5f0c0000-0000-4000-8000-000000000001
   Expires     31 May 2027, 09:30 UTC
   Writes to   payroll-client-secret
               https://contoso-payments.vault.azure.net/
-
-What happens next
------------------
-Anything that reads the value from the Key Vault secret gets the new
-one.
 
 Open the Rotation binding:
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e/bindings/3c2d0000-0000-4000-8000-000000000003

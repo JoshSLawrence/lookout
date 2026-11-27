@@ -217,6 +217,9 @@ type ConnectionExpiryWarningData struct {
 	Expired bool `json:"expired"`
 	// Reason says why Lookout isn't rotating it, and what to do.
 	Reason string `json:"reason"`
+	// SelfRotationOff is whether that's because an Organization admin
+	// turned self-rotation off, so the email can say to turn it on.
+	SelfRotationOff bool `json:"selfRotationOff,omitempty"`
 }
 
 // ConnectionExpiryUnknownData is what the email telling Organization admins

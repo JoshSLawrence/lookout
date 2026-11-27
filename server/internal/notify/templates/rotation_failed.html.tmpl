@@ -1,14 +1,29 @@
-{{define "preheader"}}Lookout couldn’t rotate the client secret of {{.AppRegistrationName}} into the Key Vault secret {{.KeyVaultSecretName}}, so the Rotation binding is failing. Lookout keeps trying.{{end}}
+{{define "preheader"}}
+{{- $tries := or (and (eq .Failures 1) "1 attempt has failed") (printf "%d attempts in a row have failed" .Failures)}}
+{{- if and .CurrentExpiresAt (expired .CurrentExpiresAt)}}Fix now · {{.TeamName}} Team. {{$tries}}, and the current client secret expired on {{day .CurrentExpiresAt}}.
+{{- else if .CurrentExpiresAt}}Fix before {{deadline .CurrentExpiresAt}} · {{.TeamName}} Team. {{$tries}}; the current client secret works until then.
+{{- else}}Fix it; Lookout keeps trying · {{.TeamName}} Team. {{$tries}}.
+{{- end}}
+{{- end}}
 
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "danger" (printf "Failing · %s" (plural .Failures "attempt"))) (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
 {{template "title" (printf "A Rotation binding of %s is failing" .AppRegistrationName)}}
-{{template "lede" (rich "Lookout couldn’t rotate the client secret of the app registration " (strong .AppRegistrationName) (printf ", claimed by the %s Team, into the Key Vault secret " .TeamName) (strong .KeyVaultSecretName) (printf ". It has failed %s%s, so the Rotation binding is now failing." (or (and (eq .Failures 1) "once") (printf "%d times in a row" .Failures)) (or (and (lt .Failures failingAfter) .CurrentExpiresAt ", and its current client secret expires within three days") "")))}}
+{{- $gone := and .CurrentExpiresAt (expired .CurrentExpiresAt)}}
+{{- $byExpiry := and (lt .Failures failingAfter) .CurrentExpiresAt (not $gone)}}
+{{- $failed := rich "Lookout couldn’t write a new client secret to the Key Vault secret " (strong .KeyVaultSecretName) (printf ": %s%s" (or (and (eq .Failures 1) "it has failed once") (printf "%d attempts in a row have failed" .Failures)) (or (and $byExpiry ", and the current client secret expires within three days.") ", so the Rotation binding is now failing."))}}
+{{- if $gone}}
+{{template "lede" (rich $failed " The current client secret expired on " (strong (date .CurrentExpiresAt)) ", so anything still using it can’t sign in. Fix this now.")}}
+{{- else if .CurrentExpiresAt}}
+{{template "lede" (rich $failed (or (and $byExpiry " It") " The current client secret") " keeps working until " (strong (date .CurrentExpiresAt)) ". Fix this before then.")}}
+{{- else}}
+{{template "lede" $failed}}
+{{- end}}
 {{template "deftable" (deftable "Failing Rotation binding"
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)
-  (and .CurrentExpiresAt (row "Current client secret expires" "text" (date .CurrentExpiresAt))))}}
-{{template "callout" (callout "danger" "What went wrong, and what to do" .Error)}}
-{{template "lede" (rich (or (and .CurrentExpiresAt "Nothing using the current client secret breaks before it expires, but fix this before then. ") "") "Lookout keeps trying. Once it’s fixed, you can force a rotation from the app registration’s page.")}}
+  (and .CurrentExpiresAt (row (or (and $gone "Current client secret expired") "Current client secret expires") "text" (date .CurrentExpiresAt))))}}
+{{template "callout" (callout "danger" "What to do" .Error)}}
+{{template "lede" "Lookout keeps trying. Once it’s fixed, force a rotation from the Rotation binding."}}
 {{- if .RotationBindingURL}}
 {{template "button" (button "Open the Rotation binding" .RotationBindingURL)}}
 {{- else if .AppRegistrationURL}}

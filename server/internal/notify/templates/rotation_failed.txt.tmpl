@@ -1,16 +1,21 @@
 {{define "title"}}A Rotation binding of {{.AppRegistrationName}} is failing{{end}}
 
 {{- define "body" -}}
-Lookout couldn’t rotate the client secret of the app registration {{.AppRegistrationName}}, claimed by the {{.TeamName}} Team, into the Key Vault secret {{.KeyVaultSecretName}}. It has failed {{if eq .Failures 1}}once{{else}}{{.Failures}} times in a row{{end}}{{if and (lt .Failures failingAfter) .CurrentExpiresAt}}, and its current client secret expires within three days{{end}}, so the Rotation binding is now failing.
+{{- $gone := and .CurrentExpiresAt (expired .CurrentExpiresAt)}}
+{{- $byExpiry := and (lt .Failures failingAfter) .CurrentExpiresAt (not $gone) -}}
+Lookout couldn’t write a new client secret to the Key Vault secret {{.KeyVaultSecretName}}: {{if eq .Failures 1}}it has failed once{{else}}{{.Failures}} attempts in a row have failed{{end}}{{if $byExpiry}}, and the current client secret expires within three days.{{else}}, so the Rotation binding is now failing.{{end}}
+{{- if $gone}} The current client secret expired on {{date .CurrentExpiresAt}}, so anything still using it can’t sign in. Fix this now.
+{{- else if .CurrentExpiresAt}}{{if $byExpiry}} It{{else}} The current client secret{{end}} keeps working until {{date .CurrentExpiresAt}}. Fix this before then.
+{{- end}}
 
 {{deflist
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)
-  (and .CurrentExpiresAt (row "Current client secret expires" "text" (date .CurrentExpiresAt)))}}
+  (and .CurrentExpiresAt (row (or (and $gone "Current client secret expired") "Current client secret expires") "text" (date .CurrentExpiresAt)))}}
 
-What went wrong, and what to do:
+What to do:
 {{.Error}}
 
-{{if .CurrentExpiresAt}}Nothing using the current client secret breaks before it expires, but fix this before then. {{end}}Lookout keeps trying. Once it’s fixed, you can force a rotation from the app registration’s page.
+Lookout keeps trying. Once it’s fixed, force a rotation from the Rotation binding.
 {{- if .RotationBindingURL}}
 
 Open the Rotation binding:

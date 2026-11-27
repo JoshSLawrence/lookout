@@ -169,24 +169,59 @@ func bindingRows(label string, bindings []string) []defRow {
 	return rows
 }
 
-// calloutView is a callout:(callout "danger" "What went wrong" .Error).
-// Title may be empty. Body keeps its line breaks.
+// calloutView is a callout: (callout "danger" "What to do" .Error). Title
+// may be empty. Its body is one or more parts: text, which keeps its line
+// breaks, or (code "az …"), a command on a line of its own in the mono
+// stack, as (callout "warning" "What to do" "Delete it:" (code .Command)
+// "Or ask an Organization admin.").
 type calloutView struct {
 	toneView
 	Title string
-	Lines []string
+	Parts []calloutPart
 	// BodyClass and BodyText are the body's colour class and light value,
 	// if not the tone's: fg, for a neutral callout, which quotes what a
 	// person wrote.
 	BodyClass, BodyText string
 }
 
-func newCallout(name, title, body string) (calloutView, error) {
+// calloutPart is a paragraph of a callout's body: Lines of text, or a Code
+// line, with the Margin around it.
+type calloutPart struct {
+	Lines        []string
+	Code, Margin string
+}
+
+// codeText is a callout's line in the mono stack: (code "az login").
+type codeText string
+
+func newCallout(name, title string, body ...any) (calloutView, error) {
 	t, err := tone("callout", name)
 	if err != nil {
 		return calloutView{}, err
 	}
-	c := calloutView{toneView: t, Title: title, Lines: strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")}
+	if len(body) == 0 {
+		return calloutView{}, fmt.Errorf("the callout %q has no body", title)
+	}
+	c := calloutView{toneView: t, Title: title}
+	for i, b := range body {
+		switch b := b.(type) {
+		case string:
+			c.Parts = append(c.Parts, calloutPart{Lines: strings.Split(strings.ReplaceAll(b, "\r\n", "\n"), "\n")})
+		case codeText:
+			if b == "" {
+				return calloutView{}, fmt.Errorf("the callout %q has an empty code line", title)
+			}
+			// It keeps no margin under it when it's last, inside the
+			// callout's padding.
+			margin := "8px 0"
+			if i == len(body)-1 {
+				margin = "8px 0 0"
+			}
+			c.Parts = append(c.Parts, calloutPart{Code: string(b), Margin: margin})
+		default:
+			return calloutView{}, fmt.Errorf("argument %d of the callout %q is %T %v: pass text or (code …)", i+1, title, b, b)
+		}
+	}
 	if name == "neutral" {
 		c.BodyClass, c.BodyText = "lo-fg", emailTokens["fg"].Light
 	}
@@ -265,6 +300,7 @@ func componentFuncs() map[string]any {
 		"row":      newRow,
 		"deftable": newDefTable,
 		"callout":  newCallout,
+		"code":     func(s string) codeText { return codeText(s) },
 		"rich":     newRich,
 		"strong":   func(s string) strongText { return strongText(s) },
 		"link":     func(text, url string) linkText { return linkText{Text: text, URL: url} },
@@ -294,17 +330,15 @@ func componentFuncs() map[string]any {
 			}
 			return s
 		},
+		// connectionFrame is a connection's name as an eyebrow frames it,
+		// for a vault's Connection row: "the Key Vault connection Vault
+		// writer" is "Key Vault connection · Vault writer".
+		"connectionFrame": func(s string) string { return ConnectionData{Connection: s}.Context() },
+		// clause is a sentence as a table row's value, without its full
+		// stop: "Lookout couldn’t reach the vault".
+		"clause": func(s string) string { return strings.TrimSuffix(s, ".") },
 		// elapsed is how long something took, roughly: "about an hour".
 		"elapsed": elapsed,
-		// passed is how a check_recovered email says what ended the failure: a
-		// check that passed, or, for an Entra connection's Key Vault token, that
-		// no vault is reached with the connection any more.
-		"passed": func(noVaults bool, at time.Time) string {
-			if noVaults {
-				return "Lookout found no vault reached with the connection at " + formatDate(at) + ", so its Key Vault token no longer counts."
-			}
-			return "Lookout’s check passed at " + formatDate(at) + "."
-		},
 	}
 }
 

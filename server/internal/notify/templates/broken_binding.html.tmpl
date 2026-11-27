@@ -1,15 +1,13 @@
-{{define "preheader"}}The current client secret of the Rotation binding {{.KeyVaultSecretName}} on {{.AppRegistrationName}} no longer exists in Entra. A Team owner needs to repair it.{{end}}
+{{define "preheader"}}Repair it now · {{.TeamName}} Team. The value in {{.KeyVaultSecretName}} no longer works: force a rotation or adopt another client secret.{{end}}
 
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "danger" "Broken") (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
 {{template "title" (printf "A Rotation binding of %s is broken" .AppRegistrationName)}}
-{{template "lede" (rich "The current client secret of the Rotation binding that writes to the Key Vault secret " (strong .KeyVaultSecretName) ", on the app registration " (strong .AppRegistrationName) (printf ", claimed by the %s Team, no longer exists in Entra." .TeamName))}}
+{{template "lede" (rich "Its current client secret no longer exists in Entra, so the value in the Key Vault secret " (strong .KeyVaultSecretName) " no longer works. Lookout has stopped rotating and cleaning up this binding until a Team owner repairs it.")}}
 {{template "deftable" (deftable "Broken Rotation binding"
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)
   (row "Missing key ID" "mono" .MissingKeyID))}}
-{{template "lede" "Something outside Lookout removed it, so the value in that Key Vault secret no longer works. Lookout has stopped rotating this binding and cleaning up its superseded client secrets until a Team owner repairs it."}}
-{{template "h2" "How to repair it"}}
-{{template "lede" "From the app registration’s page, either rotate now, which writes a new client secret to the vault, or adopt another existing client secret whose value the vault already holds."}}
+{{template "callout" (callout "danger" "What to do" "From the Rotation binding, either force a rotation, which writes a new client secret to the vault, or adopt another existing client secret whose value the vault already holds.")}}
 {{- if .RotationBindingURL}}
 {{template "button" (button "Open the Rotation binding" .RotationBindingURL)}}
 {{- else if .AppRegistrationURL}}

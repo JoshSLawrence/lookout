@@ -960,8 +960,8 @@ func TestEntraHealthEmailOfAWorkerThatWasDown(t *testing.T) {
 
 // TestEntraHealthEmailOfInsufficientPastAFullSync: once a full sync is due, every
 // sync of an Insufficient connection is one, and stops at the check of its
-// permissions, as the email says; it's still one email, about its permissions,
-// and the Overview says that, never that a sync is failing.
+// permissions; it's still one email, about its permissions, which says what
+// that does, and the Overview says that, never that a sync is failing.
 func TestEntraHealthEmailOfInsufficientPastAFullSync(t *testing.T) {
 	parallel(t)
 	sc := newEntraScene(t)
@@ -983,7 +983,7 @@ func TestEntraHealthEmailOfInsufficientPastAFullSync(t *testing.T) {
 		t.Errorf("%d syncs of 30 passed, though a full sync is due", passed)
 	}
 	got := sc.wantEmails("30 syncs", sc.failing())
-	if len(got) == 1 && !strings.Contains(got[0].Stops, "as every sync does once a full sync is due") {
+	if len(got) == 1 && !strings.Contains(got[0].Stops, "What Lookout shows of the tenant gets out of date") {
 		t.Errorf("it says %s", got[0].raw)
 	}
 }

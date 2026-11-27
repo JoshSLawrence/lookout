@@ -1,9 +1,9 @@
-{{define "preheader"}}Lookout now uses a new client secret for {{.Connection}}, which expires on {{date .ExpiresAt}}.{{end}}
+{{define "preheader"}}Nothing to do · {{.Context}} · Lookout uses the new client secret itself; it expires on {{day .ExpiresAt}}.{{end}}
 
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "success" "Rotated") .Context)}}
 {{template "title" (printf "Lookout rotated the client secret of %s" .Connection)}}
-{{template "lede" (rich "Lookout now uses the new client secret" (or (and .AppRegistrationName (rich " of the app registration " (strong .AppRegistrationName))) "") ", which it keeps encrypted. It expires on " (strong (date .ExpiresAt)) ".")}}
+{{template "lede" (rich "Lookout now uses the new client secret, which it keeps encrypted. It expires on " (strong (date .ExpiresAt)) ".")}}
 {{template "deftable" (deftable "New client secret"
   (row "Connection" "text" (withoutArticle .Connection))
   (and .AppRegistrationName (row "App registration" "text" .AppRegistrationName))

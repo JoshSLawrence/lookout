@@ -540,7 +540,7 @@ func TestDeletedInEntraPausesBindings(t *testing.T) {
 	}) {
 		t.Errorf("Deleted in Entra went to %v", to)
 	}
-	if body := lastMail(h, "Deleted in Entra:"); !strings.Contains(body, b.KeyVaultSecretName) || !strings.Contains(body, "restored in") {
+	if body := lastMail(h, "Deleted in Entra:"); !strings.Contains(body, b.KeyVaultSecretName) || !strings.Contains(body, "Restore the app registration in Entra") {
 		t.Errorf("the Deleted in Entra email:\n%s", body)
 	}
 	h.sync(o.contoso)

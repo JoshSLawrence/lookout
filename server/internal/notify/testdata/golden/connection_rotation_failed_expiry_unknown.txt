@@ -11,7 +11,7 @@ failed. Lookout still uses the client secret it has.
   Connection        Key Vault connection Vault writer
   App registration  Lookout vault writer
 
-What went wrong, and what to do:
+What to do:
 Microsoft Graph didn't create the client secret. Lookout tries again; if
 it keeps failing, check Lookout's logs.
 

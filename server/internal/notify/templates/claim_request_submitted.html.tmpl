@@ -1,4 +1,4 @@
-{{define "preheader"}}{{.RequestedBy}} asked for the {{.TeamName}} Team to claim {{.AppRegistrationName}}. An Organization admin must approve or deny the request.{{end}}
+{{define "preheader"}}Decide on the Requests page · {{.TeamName}} Team · {{.AppRegistrationName}}. {{.RequestedBy}}’s justification is inside.{{end}}
 
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "accent" "Request pending") (printf "%s Team · %s" .TeamName .AppRegistrationName))}}

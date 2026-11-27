@@ -5,9 +5,8 @@ Lookout rotated the client secret of the Entra connection of Contoso
 
 Rotated · Entra connection · Contoso
 
-Lookout now uses the new client secret of the app registration Lookout
-(Contoso), which it keeps encrypted. It expires on 31 May 2027, 09:30
-UTC.
+Lookout now uses the new client secret, which it keeps encrypted. It
+expires on 31 May 2027, 09:30 UTC.
 
   Connection         Entra connection of Contoso
   App registration   Lookout (Contoso)

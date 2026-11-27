@@ -1,7 +1,7 @@
 {{define "title"}}Lookout rotated the client secret of {{.Connection}}{{end}}
 
 {{- define "body" -}}
-Lookout now uses the new client secret{{if .AppRegistrationName}} of the app registration {{.AppRegistrationName}}{{end}}, which it keeps encrypted. It expires on {{date .ExpiresAt}}.
+Lookout now uses the new client secret, which it keeps encrypted. It expires on {{date .ExpiresAt}}.
 
 {{deflist
   (row "Connection" "text" (withoutArticle .Connection))

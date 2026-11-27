@@ -57,11 +57,12 @@ const axeRules = [
 const screenshotted = [
   "heads_up", // info pill, definition table, h2, button
   "rotation_failed", // danger pill and callout
-  "deleted_in_entra", // warning pill, a row per Rotation binding
+  "deleted_in_entra", // danger callout without an error, a row per Rotation binding
   "expiry_warning_soon", // the expiry pill under 7 days
-  "connection_expiry_unknown", // warning callout
+  "connection_expiry_unknown", // warning pill and callout
+  "orphan_reported", // a command as a mono line in a callout
   "check_failing_connection", // every row of a failing check's table, a long callout
-  "check_recovered_connection", // success pill, two ledes
+  "check_recovered_connection", // success pill, Working again's table and What happens next
   "claim_request_submitted_long", // accent pill, a long neutral callout
   "membership_request_denied", // neutral pill and callout
   "invitation_long_name", // long names in the header, title and table

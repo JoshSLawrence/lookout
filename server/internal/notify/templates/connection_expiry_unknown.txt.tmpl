@@ -1,9 +1,15 @@
 {{define "title"}}Lookout can’t tell when the client secret of {{.Connection}} expires{{end}}
 
 {{- define "body" -}}
-Lookout doesn’t know when the client secret of {{.Connection}}{{if .AppRegistrationName}}, on the app registration {{.AppRegistrationName}},{{end}} expires, so it doesn’t rotate it.
+Lookout doesn’t know when it expires, so it doesn’t rotate it.
+{{- if .AppRegistrationName}}
 
-Why:
+{{deflist
+  (row "Connection" "text" (withoutArticle .Connection))
+  (row "App registration" "text" .AppRegistrationName)}}
+{{- end}}
+
+What to do:
 {{.Reason}}
 {{- if .SettingsURL}}
 

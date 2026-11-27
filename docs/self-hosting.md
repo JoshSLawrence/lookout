@@ -1435,7 +1435,7 @@ soft-delete and purge protection on there. Lookout's copy of each Entra
 tenant is rebuilt by sync, so it needs no backup of its own. Restoring an
 older backup does lose what Lookout did since: a rotation it made after the
 backup looks like a change made outside Lookout, so its binding may show as
-broken, to be repaired from the app registration's page.
+broken, to be repaired from the Rotation binding's page.
 
 A backup, or a snapshot you clone, taken in the middle of a rotation can hold
 that rotation's attempt to create a client secret without the record that it

@@ -263,9 +263,9 @@ func EffectOnEntra(part EntraPart, c Cause, problem string, use EntraUse, syncin
 	if part == PartPermissions {
 		e.Verdict = "Fix it: Lookout can’t sync the tenant"
 		// The syncs that check its permissions stop, and every sync does once a
-		// full sync is due, which it then always is.
-		e.Stops = "Lookout stops every sync that checks the connection’s permissions, as every sync does once a full sync is due, so what it shows of " +
-			"the tenant gets out of date, and rotations of client secrets in it may fail, until this is fixed."
+		// full sync is due, which it then always is. The cause says that Lookout
+		// needs the permissions to sync, so this says only what that does.
+		e.Stops = "What Lookout shows of the tenant gets out of date, and rotations in it may fail, until this is fixed."
 		if use.Bindings > 0 {
 			e.Writes = writes(use.Bindings, "use", "the connection")
 			e.Resume = "If rotations that use the connection failed meanwhile, Lookout retries them on its own. " +

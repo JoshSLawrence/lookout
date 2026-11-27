@@ -1,16 +1,15 @@
-{{define "preheader"}}A client secret of {{.AppRegistrationName}} expired on {{date .ExpiresAt}}. Lookout never deletes unmanaged client secrets: once nothing uses it, remove it in Entra.{{end}}
+{{define "preheader"}}Remove it in Entra · {{if .TeamName}}{{.TeamName}} Team{{else}}{{.AppRegistrationName}}{{end}}. Anything still using it can’t sign in; Lookout never deletes unmanaged client secrets.{{end}}
 
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "danger" "Expired") (or (and .TeamName (printf "%s Team · %s" .TeamName .AppRegistrationName)) .AppRegistrationName))}}
 {{template "title" (printf "An unmanaged client secret of %s has expired" .AppRegistrationName)}}
-{{template "lede" (rich "A client secret of the app registration " (strong .AppRegistrationName) (or (and .TeamName (printf ", claimed by the %s Team," .TeamName)) "") " expired on " (strong (date .ExpiresAt)) ".")}}
+{{template "lede" (rich "It expired on " (strong (date .ExpiresAt)) ", so anything still using it can no longer sign in with it.")}}
 {{template "deftable" (deftable "Client secret"
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
   (row "Key ID" "mono" .KeyID)
   (and .Hint (row "Hint" "mono" .Hint))
   (row "Expired" "text" (date .ExpiresAt)))}}
-{{template "h2" "What happens next"}}
-{{template "lede" "Anything still using it can no longer sign in with it. It’s unmanaged, and Lookout never deletes unmanaged client secrets: once nothing uses it, remove it from the app registration in Entra."}}
+{{template "callout" (callout "danger" "What to do" "Once nothing uses it, remove it from the app registration in Entra: it’s unmanaged, and Lookout never deletes unmanaged client secrets.")}}
 {{- if .AppRegistrationURL}}
 {{template "button" (button "Open the app registration" .AppRegistrationURL)}}
 {{- end}}

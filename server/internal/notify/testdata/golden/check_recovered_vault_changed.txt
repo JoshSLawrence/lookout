@@ -5,20 +5,22 @@ The Registered vault Payments prod works again
 
 Healthy · Registered vault · Payments prod
 
-Lookout’s check passed at 16 Nov 2026, 09:40 UTC. The vault had been
-failing for about an hour, since 16 Nov 2026, 08:40 UTC. Lookout’s
-connection lacked permissions on this vault. An Organization admin
-changed the vault’s connection to the Entra connection of Contoso.
+Lookout’s check passed at 16 Nov 2026, 09:40 UTC, after about an hour of
+failing. An Organization admin changed the vault’s connection to the
+Entra connection of Contoso.
 
+  Vault            Payments prod
+  Vault URI        https://contoso-payments.vault.azure.net/
+  Connection       Entra connection · Contoso
+  Was failing for  Lookout’s connection lacked permissions on this vault
+  Failing from     16 Nov 2026, 08:40 UTC
+  Working since    16 Nov 2026, 09:40 UTC
+
+What happens next
+-----------------
 If a rotation into the vault failed meanwhile, Lookout retries it on its
 own. That writes a new value, so anything that reads the Key Vault
 secret only when it starts may need a restart.
-
-  Vault          Payments prod
-  Vault URI      https://contoso-payments.vault.azure.net/
-  Connection     Entra connection of Contoso
-  Failing from   16 Nov 2026, 08:40 UTC
-  Working since  16 Nov 2026, 09:40 UTC
 
 Open the vault’s page:
 https://lookout.contoso.example/o/contoso/key-vaults/3f2a0000-0000-4000-8000-000000000003

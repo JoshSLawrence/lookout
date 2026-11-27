@@ -1,19 +1,26 @@
-{{define "preheader"}}The client secret of {{.Connection}} {{if .Expired}}expired{{else}}expires{{end}} on {{date .ExpiresAt}}, and Lookout isn’t rotating it.{{end}}
+{{define "preheader"}}
+{{- if .Expired}}Enter a new client secret · {{.Context}} · It expired on {{day .ExpiresAt}}, and {{if .SelfRotationOff}}self-rotation is off{{else}}Lookout can’t rotate it{{end}}.
+{{- else if .SelfRotationOff}}Act before {{deadline .ExpiresAt}} · {{.Context}} · Self-rotation is off, so Lookout won’t replace its client secret: turn it on, or enter a new one.
+{{- else}}Act before {{deadline .ExpiresAt}} · {{.Context}} · Lookout can’t rotate its client secret: enter a new one, or fix what stops it.
+{{- end}}
+{{- end}}
 
 {{- define "content" -}}
-{{template "eyebrow" (eyebrow (expiryPill .ExpiresAt) .Context)}}
+{{- $pill := expiryPill .ExpiresAt}}
+{{template "eyebrow" (eyebrow $pill .Context)}}
 {{- if .Expired}}
 {{template "title" (printf "The client secret of %s has expired" .Connection)}}
-{{template "lede" (rich (printf "The client secret of %s" .Connection) (or (and .AppRegistrationName (rich ", on the app registration " (strong .AppRegistrationName) ",")) "") " expired on " (strong (date .ExpiresAt)) ". Lookout can’t use the connection until an Organization admin enters a new client secret.")}}
+{{template "lede" (rich "Its client secret expired on " (strong (date .ExpiresAt)) ", and Lookout isn’t rotating it. Lookout can’t use the connection until an Organization admin enters a new client secret.")}}
 {{- else}}
-{{template "title" (printf "The client secret of %s expires soon" .Connection)}}
-{{template "lede" (rich (printf "The client secret of %s" .Connection) (or (and .AppRegistrationName (rich ", on the app registration " (strong .AppRegistrationName) ",")) "") " expires on " (strong (date .ExpiresAt)) ". Once it expires, Lookout can’t use the connection until an Organization admin enters a new client secret.")}}
+{{template "title" (printf "The client secret of %s expires on %s" .Connection (day .ExpiresAt))}}
+{{template "lede" (rich "Its client secret expires on " (strong (date .ExpiresAt)) ", and Lookout isn’t rotating it. After that, Lookout can’t use the connection until an Organization admin enters a new client secret.")}}
 {{- end}}
 {{template "deftable" (deftable "Client secret"
   (row "Connection" "text" (withoutArticle .Connection))
   (and .AppRegistrationName (row "App registration" "text" .AppRegistrationName))
   (row (or (and .Expired "Expired") "Expires") "text" (date .ExpiresAt)))}}
-{{template "callout" (callout "warning" "Why Lookout isn’t rotating it" .Reason)}}
+{{- $do := or (and .Expired "Enter a new client secret.") (and .SelfRotationOff (printf "Turn on self-rotation, or enter a new client secret before %s." (deadline .ExpiresAt))) (printf "Enter a new client secret before %s, or fix what stops Lookout rotating it." (deadline .ExpiresAt))}}
+{{template "callout" (callout $pill.Tone "What to do" (printf "%s\n%s" $do .Reason))}}
 {{- if .SettingsURL}}
 {{template "button" (button "Open the connection’s settings" .SettingsURL)}}
 {{- end}}

@@ -7,18 +7,19 @@ Failing · Entra connection · Contoso
 
 Lookout can’t reach Entra or Microsoft Graph. Lookout can’t sync the
 Entra tenant until this is fixed, and rotations of client secrets in it
-may fail too. Lookout keeps checking, and emails you once the connection
-works again. Lookout last reported the connection working again at 15
-Nov 2026, 09:46 UTC.
+may fail too.
 
   Entra tenant       Contoso
   Client ID          9d4f0000-0000-4000-8000-000000000006
   Rotation bindings  4 · next rotation due 17 Nov 2026, 02:00 UTC
   Failing since      16 Nov 2026, 08:40 UTC
+  Last worked        15 Nov 2026, 09:46 UTC
 
 What to do:
 Check the network path and DNS from Lookout to login.microsoftonline.com
 and graph.microsoft.com.
+
+Lookout keeps checking, and emails you once the connection works again.
 
 Open the Entra tenants page:
 https://lookout.contoso.example/o/contoso/entra-tenants

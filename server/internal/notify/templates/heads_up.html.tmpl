@@ -1,9 +1,9 @@
-{{define "preheader"}}Lookout will rotate the current client secret of {{.AppRegistrationName}} {{if .RotatesAt}}on {{date .RotatesAt}}{{else}}soon{{end}}, into the Key Vault secret {{.KeyVaultSecretName}}.{{end}}
+{{define "preheader"}}{{if .RotatesAt}}Rotates on {{day .RotatesAt}}{{else}}Rotates soon{{end}} · {{.TeamName}} Team. Anything given the value directly must read the Key Vault secret {{.KeyVaultSecretName}} before {{if .RotatesAt}}then{{else}}it rotates{{end}}.{{end}}
 
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "info" (or (and .RotatesAt (printf "Rotates on %s" (day .RotatesAt))) "Rotates soon")) (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
-{{template "title" (printf "A client secret of %s rotates soon" .AppRegistrationName)}}
-{{template "lede" (rich "Lookout will rotate the current client secret of the app registration " (strong .AppRegistrationName) (printf ", claimed by the %s Team, " .TeamName) (or (and .RotatesAt (rich "on " (strong (date .RotatesAt)))) "soon") ".")}}
+{{template "title" (printf "A client secret of %s rotates %s" .AppRegistrationName (or (and .RotatesAt (printf "on %s" (day .RotatesAt))) "soon"))}}
+{{template "lede" (rich "Lookout will " (or (and .RotatesAt (rich "replace the current client secret on " (strong (date .RotatesAt)) " and")) "soon replace the current client secret and") " write the new value to the Key Vault secret " (strong .KeyVaultSecretName) ". Anything reading it from there carries on; anything given this value directly must read it from there before then.")}}
 {{template "deftable" (deftable "Client secret"
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
   (row "Key ID" "mono" .KeyID)
@@ -11,7 +11,7 @@
   (row "Expires" "text" (date .ExpiresAt))
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI))}}
 {{template "h2" "What happens next"}}
-{{template "lede" "Lookout creates a new client secret, writes its value to the Key Vault secret, and marks this one superseded. This one stays valid until it expires, and Lookout then deletes it. Anything that reads the value from the Key Vault secret gets the new one; anything given this value directly should read it from the Key Vault secret instead before then."}}
+{{template "lede" (printf "After the rotation this client secret is superseded: it stays valid until it expires, on %s, and Lookout then deletes it. Lookout emails again when it has rotated, with the new key ID." (day .ExpiresAt))}}
 {{- if .RotationBindingURL}}
 {{template "button" (button "Open the Rotation binding" .RotationBindingURL)}}
 {{- else if .AppRegistrationURL}}

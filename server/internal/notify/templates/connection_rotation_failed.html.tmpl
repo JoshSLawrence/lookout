@@ -23,7 +23,7 @@
   (row "Connection" "text" (withoutArticle .Connection))
   (and .AppRegistrationName (row "App registration" "text" .AppRegistrationName))
   (and .CurrentExpiresAt (row (or (and (expired .CurrentExpiresAt) "Expired") "Current client secret expires") "text" (date .CurrentExpiresAt))))}}
-{{template "callout" (callout "danger" "What went wrong, and what to do" .Error)}}
+{{template "callout" (callout "danger" "What to do" .Error)}}
 {{template "lede" "Lookout keeps trying."}}
 {{- if .SettingsURL}}
 {{template "button" (button "Open the connection’s settings" .SettingsURL)}}

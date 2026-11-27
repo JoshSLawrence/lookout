@@ -7,8 +7,7 @@ Failing · Key Vault connection · Vault writer
 
 The connection’s client secret has expired, so Lookout gets no Key Vault
 token with it. Lookout reaches no vault with the connection now, so no
-rotation fails for this. Lookout keeps checking, and emails you once the
-connection works again.
+rotation fails for this.
 
   Connection     Vault writer
   Client ID      2b9e0000-0000-4000-8000-000000000005
@@ -17,6 +16,8 @@ connection works again.
 What to do:
 Create a new client secret on the connection’s app registration in
 Entra, and save it in the connection’s settings in Lookout.
+
+Lookout keeps checking, and emails you once the connection works again.
 
 Open the connection’s settings:
 https://lookout.contoso.example/o/contoso/key-vaults/connections#7c1d0000-0000-4000-8000-000000000004

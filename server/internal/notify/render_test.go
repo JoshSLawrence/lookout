@@ -100,8 +100,10 @@ func TestLifecycleTemplates(t *testing.T) {
 			if !strings.Contains(msg.HTML, `<td class="lo-pill-`+tone+`"`) || !strings.Contains(msg.HTML, `>`+text+`</td>`) {
 				t.Errorf("HTML has no %s pill %q:\n%s", tone, text, msg.HTML)
 			}
-			if !strings.Contains(msg.Text, "Payroll <API>") || strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, "<strong>Payroll &lt;API&gt;</strong>") {
-				t.Errorf("the app registration's name isn't escaped, and bold in the lede, in HTML only:\n%s", msg.HTML)
+			// The title names the app registration, and the lede doesn't
+			// again (TestLedesDontRepeatTheEyebrow).
+			if !strings.Contains(msg.Text, "Payroll <API>") || strings.Contains(msg.HTML, "Payroll <API>") || !regexp.MustCompile(`<h1[^>]*>[^<]*Payroll &lt;API&gt;[^<]*</h1>`).MatchString(msg.HTML) {
+				t.Errorf("the app registration's name isn't escaped, in the title, in HTML only:\n%s", msg.HTML)
 			}
 			if strings.Contains(msg.HTML, "<code") {
 				t.Errorf("HTML has a <code> element: IDs belong in the definition table:\n%s", msg.HTML)
@@ -267,8 +269,8 @@ func TestSelfRotationFailedLede(t *testing.T) {
 // binding failing: FailingAfter failures in a row, or a failure once its
 // current client secret expires within three days.
 func TestRotationFailedSaysWhy(t *testing.T) {
-	soon, later := sampleNow.Add(2*24*time.Hour), sampleNow.Add(20*24*time.Hour)
-	const byExpiry = "and its current client secret expires within"
+	soon, later, past := sampleNow.Add(2*24*time.Hour), sampleNow.Add(20*24*time.Hour), sampleNow.Add(-2*24*time.Hour)
+	const byExpiry = "and the current client secret expires within"
 	for _, c := range []struct {
 		name     string
 		failures int
@@ -276,11 +278,13 @@ func TestRotationFailedSaysWhy(t *testing.T) {
 		says     string
 		byExpiry bool
 	}{
-		{"once, near expiry", 1, &soon, "It has failed once, " + byExpiry, true},
-		{"three times, near expiry", 3, &soon, "It has failed 3 times in a row, " + byExpiry, true},
-		{"five times", FailingAfter, &later, "It has failed 5 times in a row, so the Rotation binding is now failing.", false},
-		{"five times, near expiry", FailingAfter, &soon, "It has failed 5 times in a row, so the Rotation binding is now failing.", false},
-		{"five times, expiry unknown", FailingAfter, nil, "It has failed 5 times in a row, so the Rotation binding is now failing.", false},
+		{"once, near expiry", 1, &soon, "it has failed once, " + byExpiry, true},
+		{"three times, near expiry", 3, &soon, "3 attempts in a row have failed, " + byExpiry, true},
+		{"five times", FailingAfter, &later, "5 attempts in a row have failed, so the Rotation binding is now failing.", false},
+		{"five times, near expiry", FailingAfter, &soon, "5 attempts in a row have failed, so the Rotation binding is now failing.", false},
+		{"five times, expiry unknown", FailingAfter, nil, "5 attempts in a row have failed, so the Rotation binding is now failing.", false},
+		// Once the current client secret has expired, it's no longer about to.
+		{"once, expired", 1, &past, "it has failed once, so the Rotation binding is now failing. The current client secret expired on", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			raw, err := json.Marshal(RotationFailedData{
@@ -302,6 +306,13 @@ func TestRotationFailedSaysWhy(t *testing.T) {
 				}
 				if strings.Contains(s, byExpiry) != c.byExpiry {
 					t.Errorf("%s says %q: %v, want %v", part, byExpiry, !c.byExpiry, c.byExpiry)
+				}
+				// An expired one says so, in the lede and the table, and to fix it now.
+				gone := c.expires != nil && !c.expires.After(sampleNow)
+				for _, w := range []string{"Fix this now.", "Current client secret expired"} {
+					if strings.Contains(s, w) != gone {
+						t.Errorf("%s says %q: %v, want %v", part, w, !gone, gone)
+					}
 				}
 			}
 		})
@@ -348,7 +359,7 @@ func TestHealthTemplates(t *testing.T) {
 		// link is the text part's labelled link.
 		link string
 	}{
-		{"rotation failed", KindRotationFailed, failed, []string{"3 times in a row", "payroll-client-secret", "18 Nov 2026, 09:46 UTC"},
+		{"rotation failed", KindRotationFailed, failed, []string{"3 attempts in a row", "payroll-client-secret", "18 Nov 2026, 09:46 UTC"},
 			[2]string{"danger", "Failing · 3 attempts"}, "danger", appLink},
 		{"rotation failed once", KindRotationFailed, once, []string{"failed once"},
 			[2]string{"danger", "Failing · 1 attempt"}, "danger", appLink},
@@ -370,9 +381,9 @@ func TestHealthTemplates(t *testing.T) {
 		}, []string{"2 attempts in a row", "18 Nov 2026, 09:46 UTC"}, [2]string{"danger", "Failing · 2 attempts"}, "danger", settingsLink},
 		{"connection expiry warning", KindConnectionExpiryWarning, ConnectionExpiryWarningData{
 			ConnectionData: conn, ExpiresAt: soon, Reason: multiline,
-		}, []string{"18 Nov 2026, 09:46 UTC"}, [2]string{"danger", "Expires in 2 days"}, "warning", settingsLink},
+		}, []string{"18 Nov 2026, 09:46 UTC"}, [2]string{"danger", "Expires in 2 days"}, "danger", settingsLink},
 		{"connection expired", KindConnectionExpiryWarning, expired, []string{"expired"},
-			[2]string{"danger", "Expired"}, "warning", settingsLink},
+			[2]string{"danger", "Expired"}, "danger", settingsLink},
 		{"connection expiry unknown", KindConnectionExpiryUnknown, ConnectionExpiryUnknownData{ConnectionData: conn, Reason: multiline},
 			[]string{"the Mail connection"}, [2]string{"warning", "Expiry unknown"}, "warning", settingsLink},
 	} {
@@ -409,13 +420,14 @@ func TestHealthTemplates(t *testing.T) {
 			if !strings.Contains(msg.Text, c.link) {
 				t.Errorf("text doesn't label its link %q:\n%s", c.link, msg.Text)
 			}
-			// Self-rotation failed's lede doesn't repeat what its eyebrow
-			// and table say, so its app registration is in the table alone.
-			named := "<strong>Payroll &lt;API&gt;</strong>"
-			if c.kind == KindConnectionRotationFailed {
-				named = ">Payroll &lt;API&gt;</td>"
+			// A lede doesn't repeat what the eyebrow and table say
+			// (TestLedesDontRepeatTheEyebrow), so a binding's app
+			// registration is in its title, and a connection's in its table.
+			named := regexp.MustCompile(`<h1[^>]*>[^<]*Payroll &lt;API&gt;[^<]*</h1>`)
+			if strings.HasPrefix(string(c.kind), "connection_") {
+				named = regexp.MustCompile(`>Payroll &lt;API&gt;</td>`)
 			}
-			if !strings.Contains(msg.Text, "Payroll <API>") || strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, named) {
+			if !strings.Contains(msg.Text, "Payroll <API>") || strings.Contains(msg.HTML, "Payroll <API>") || !named.MatchString(msg.HTML) {
 				t.Errorf("the app registration's name isn't escaped, as %s, in HTML only:\n%s", named, msg.HTML)
 			}
 			if strings.Contains(msg.HTML, "<code") || strings.Contains(msg.HTML, "border-left:3px") {
@@ -622,16 +634,35 @@ func TestCheckTemplates(t *testing.T) {
 		Summary: "The summary.", Verdict: "Fix it", Open: "Open the vault’s page",
 	}
 	failing := CheckFailingData{CheckData: data, Stops: "What stops.", Advice: "What to do about it.", FailingSince: sampleNow}
-	never := []string{"Vault URI", "Client ID", "Registered vaults", "Rotation bindings", "last reported", "<no value>", "every"}
-	says(KindCheckFailing, failing, []string{"The Registered vault Payments is failing", "The summary. What stops. Lookout keeps checking, and emails you once the vault works again.", "16 Nov 2026, 09:46 UTC"}, never)
+	never := []string{"Vault URI", "Client ID", "Registered vaults", "Rotation bindings", "Last worked", "last reported", "<no value>", "every"}
+	// The lede is what's wrong and what it stops; that Lookout keeps
+	// checking is the closing line, after what to do.
+	says(KindCheckFailing, failing, []string{"The Registered vault Payments is failing", "The summary. What stops.", "What to do about it.", "16 Nov 2026, 09:46 UTC"}, never)
+	if msg := renderSample(t, sample{"check", KindCheckFailing, failing}); !regexp.MustCompile(`(?s)What to do about it\.</p>\s*</td>.*Lookout keeps checking, and emails you once the vault works again\.</p>`).MatchString(msg.HTML) ||
+		!strings.Contains(flatText(msg.Text), "What to do about it. Lookout keeps checking, and emails you once the vault works again.") {
+		t.Errorf("that Lookout keeps checking isn't the closing line, after what to do:\n%s", msg.Text)
+	}
 	failing.LastRecoveredAt, failing.Bindings, failing.RotationDue = &later, 1, true
-	says(KindCheckFailing, failing, []string{"1 · a rotation is due now", "once the vault works again. Lookout last reported the vault working again at 18 Nov 2026, 09:46 UTC."}, nil)
+	says(KindCheckFailing, failing, []string{"1 · a rotation is due now", "Last worked", "18 Nov 2026, 09:46 UTC"}, []string{"last reported"})
 	recovered := CheckRecoveredData{CheckData: data, FailingSince: sampleNow, RecoveredAt: later}
 	recovered.Summary = ""
-	const lede = "Lookout’s check passed at 18 Nov 2026, 09:46 UTC. The vault had been failing for 2 days, since 16 Nov 2026, 09:46 UTC."
-	says(KindCheckRecovered, recovered, []string{"The Registered vault Payments works again", lede}, []string{"restart", "<no value>"})
+	// The lede says when, in bold in the HTML, and after how long.
+	lede := func(rest string) {
+		t.Helper()
+		msg := renderSample(t, sample{"check", KindCheckRecovered, recovered})
+		const text = "Lookout’s check passed at 18 Nov 2026, 09:46 UTC, after 2 days of failing."
+		const html = "Lookout’s check passed at <strong>18 Nov 2026, 09:46 UTC</strong>, after 2 days of failing."
+		if !strings.Contains(flatText(msg.Text), text+rest) || !strings.Contains(msg.HTML, html+rest) {
+			t.Errorf("the lede isn't %q:\n%s", text+rest, msg.Text)
+		}
+	}
+	lede("")
+	says(KindCheckRecovered, recovered, []string{"The Registered vault Payments works again", "Failing from", "Working since"}, []string{"restart", "Was failing for", "What happens next", "<no value>"})
+	// What was wrong is a row, as the Failing email's lede said it, and
+	// what happens to rotations meanwhile is What happens next.
 	recovered.Summary, recovered.How, recovered.Resume = "What was.", "How.", "What resumes."
-	says(KindCheckRecovered, recovered, []string{lede + " What was. How.", "What resumes."}, nil)
+	lede(" How.")
+	says(KindCheckRecovered, recovered, []string{"Was failing for", "What was", "What happens next", "What resumes."}, []string{"What was."})
 }
 
 // TestHealthEmailsEscape covers a vault whose name is markup, and Lookout not
@@ -845,5 +876,297 @@ func TestSubjectsNameTheTeam(t *testing.T) {
 	}
 	for name := range want {
 		t.Errorf("no sample %s", name)
+	}
+}
+
+// The parts of an email's card that its first lines are: the preheader,
+// the title and the lede, the paragraph under the title.
+var (
+	preheaderPattern = regexp.MustCompile(`(?s)mso-hide:all;font-size:1px;line-height:1px;">(.*?)` + regexp.QuoteMeta(string(preheaderFill)) + `</div>`)
+	titlePattern     = regexp.MustCompile(`(?s)<h1[^>]*>(.*?)</h1>`)
+	ledePattern      = regexp.MustCompile(`(?s)</h1>\s*<p class="lo-fg" style="margin:0 0 16px;[^"]*">(.*?)</p>`)
+)
+
+// cardText is a part of an email's HTML as text: no tags, nothing escaped.
+func cardText(t *testing.T, p *regexp.Regexp, name, html_ string) string {
+	t.Helper()
+	m := p.FindStringSubmatch(html_)
+	if m == nil {
+		t.Fatalf("%s: no match for %s", name, p)
+	}
+	return html.UnescapeString(tagPattern.ReplaceAllString(m[1], ""))
+}
+
+// sampleNamed is the sample of that name.
+func sampleNamed(t *testing.T, name string) sample {
+	t.Helper()
+	for _, s := range samples() {
+		if s.name == name {
+			return s
+		}
+	}
+	t.Fatalf("no sample %s", name)
+	return sample{}
+}
+
+// TestPreheaderVerdicts: the inbox line's preview starts with a verdict
+// that's true for every reader, the deadline or the effect in a few words,
+// then the Team, or the connection as its eyebrow frames it, or the app
+// registration when no Team claims it, then a sentence of detail.
+func TestPreheaderVerdicts(t *testing.T) {
+	for name, want := range map[string]string{
+		"heads_up":                           "Rotates on 23 Nov 2026 · Payments Team. ",
+		"heads_up_soon":                      "Rotates soon · Payments Team. ",
+		"deletion_warning":                   "Old value deleted on 2 Dec 2026 · Payments Team. ",
+		"rotated":                            "Restart apps by 2 Dec 2026 · Payments Team. ",
+		"rotated_undated":                    "Restart apps before the old value expires · Payments Team. ",
+		"rotated_late":                       "Restart apps now · Payments Team. ",
+		"rotated_forced":                     "New value in Key Vault · Payments Team. ",
+		"deleted":                            "Old value no longer works · Payments Team. ",
+		"deleted_forced":                     "Old value no longer works · Payments Team. ",
+		"deleted_already_gone":               "Old value no longer works · Payments Team. ",
+		"rotation_failed":                    "Fix before 18 Nov 2026 · Payments Team. ",
+		"rotation_failed_once":               "Fix before 17 Nov 2026 · Payments Team. ",
+		"rotation_failed_five_times":         "Fix before 2 Dec 2026 · Payments Team. ",
+		"rotation_failed_expired":            "Fix now · Payments Team. ",
+		"rotation_failed_expiry_unknown":     "Fix it; Lookout keeps trying · Payments Team. ",
+		"broken_binding":                     "Repair it now · Payments Team. ",
+		"deleted_in_entra":                   "Restore by 16 Dec 2026 · Payments Team. ",
+		"expiry_warning":                     "Act before 2 Dec 2026 · Payments Team. ",
+		"expiry_warning_soon":                "Act before 21 Nov 2026 · Payments Team. ",
+		"expiry_warning_unclaimed":           "Act before 2 Dec 2026 · Fabrikam Connector. ",
+		"expired":                            "Remove it in Entra · Payments Team. ",
+		"orphan_reported":                    "Delete it in Entra · Payments Team. ",
+		"orphan_reported_connection":         "Delete it in Entra · Lookout mail sender. ",
+		"connection_rotated":                 "Nothing to do · Entra connection · Contoso · ",
+		"connection_rotated_mail":            "Nothing to do · Mail connection · ",
+		"connection_expiry_warning":          "Act before 2 Dec 2026 · Entra connection · Contoso · ",
+		"connection_expired":                 "Enter a new client secret · Entra connection · Contoso · ",
+		"connection_expiry_unknown":          "Fix it; Lookout can’t rotate it · Mail connection · ",
+		"claim_request_submitted":            "Decide on the Requests page · Payments Team · Fabrikam Connector. ",
+		"claim_request_submitted_long":       "Decide on the Requests page · Payments Team · Fabrikam Connector. ",
+		"membership_request_submitted":       "Decide on the Requests page · Payments Team · ",
+		"membership_request_submitted_quiet": "Decide on the Requests page · Payments Team · ",
+	} {
+		msg := renderSample(t, sampleNamed(t, name))
+		if got := cardText(t, preheaderPattern, name, msg.HTML); !strings.HasPrefix(got, want) || len(got) == len(want) {
+			t.Errorf("%s: preheader %q, want it to start %q, then say more", name, got, want)
+		}
+	}
+}
+
+// TestTitlesSayTheDate: a title says the date its subject and pill give,
+// never "soon" when the date is known, in both parts.
+func TestTitlesSayTheDate(t *testing.T) {
+	for name, want := range map[string]string{
+		"heads_up":                  "A client secret of Payroll API rotates on 23 Nov 2026",
+		"heads_up_soon":             "A client secret of Payroll API rotates soon",
+		"deletion_warning":          "A superseded client secret of Payroll API is deleted on 2 Dec 2026",
+		"expiry_warning":            "An unmanaged client secret of Fabrikam Connector expires on 2 Dec 2026",
+		"expiry_warning_soon":       "An unmanaged client secret of Fabrikam Connector expires on 21 Nov 2026",
+		"connection_expiry_warning": "The client secret of the Entra connection of Contoso expires on 2 Dec 2026",
+	} {
+		msg := renderSample(t, sampleNamed(t, name))
+		if got := cardText(t, titlePattern, name, msg.HTML); got != want {
+			t.Errorf("%s: title %q, want %q", name, got, want)
+		}
+		// TestTextFrame checks that the text part's title is the <h1>.
+		if !strings.Contains(flatText(msg.Text), want) {
+			t.Errorf("%s: the text part doesn't say %q:\n%s", name, want, msg.Text)
+		}
+	}
+}
+
+// TestLedesDontRepeatTheEyebrow: the eyebrow says the Team and the app
+// registration, or the connection, and the table its app registration, so
+// a lede says what it means for the reader without naming them again.
+func TestLedesDontRepeatTheEyebrow(t *testing.T) {
+	kinds := []Kind{
+		KindHeadsUp, KindRotated, KindDeletionWarning, KindDeleted, KindRotationFailed, KindBrokenBinding,
+		KindDeletedInEntra, KindExpiryWarning, KindExpired, KindOrphanReported,
+		KindConnectionRotated, KindConnectionExpiryWarning, KindConnectionExpiryUnknown,
+	}
+	seen := map[Kind]bool{}
+	for _, s := range samples() {
+		if !slices.Contains(kinds, s.kind) {
+			continue
+		}
+		seen[s.kind] = true
+		raw, err := json.Marshal(s.data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names struct {
+			AppRegistrationName string `json:"appRegistrationName"`
+		}
+		if err := json.Unmarshal(raw, &names); err != nil {
+			t.Fatal(err)
+		}
+		msg := renderSample(t, s)
+		lede := cardText(t, ledePattern, s.name, msg.HTML)
+		for _, never := range []string{names.AppRegistrationName, "claimed by", "Team claims", "the app registration "} {
+			if never != "" && strings.Contains(lede, never) {
+				t.Errorf("%s: the lede says %q: %s", s.name, never, lede)
+			}
+		}
+		for _, never := range []string{"claimed by the", "Team claims", ", on the app registration "} {
+			if strings.Contains(flatText(msg.Text), never) {
+				t.Errorf("%s: the text part says %q:\n%s", s.name, never, msg.Text)
+			}
+		}
+	}
+	for _, k := range kinds {
+		if !seen[k] {
+			t.Errorf("no sample of %s", k)
+		}
+	}
+}
+
+// calloutPattern is a callout: its tone, and its title.
+var calloutPattern = regexp.MustCompile(`(?s)<td class="lo-callout-([a-z]+)"[^>]*>\s*(?:<p style="margin:0 0 4px;[^"]*">([^<]*)</p>)?`)
+
+// TestNeedsAttentionSaysWhatToDo: a Needs attention email says what to do
+// in one callout, titled What to do, in its pill's tone, after the facts,
+// with no other heading; the text part says the same under "What to do:".
+// The orphan's title is a sentence, and its command a line of its own in
+// the mono stack. A binding's emails point at the Rotation binding, which
+// their button opens, for Force rotation and Repair.
+func TestNeedsAttentionSaysWhatToDo(t *testing.T) {
+	kinds := []Kind{
+		KindRotationFailed, KindConnectionRotationFailed, KindBrokenBinding, KindExpiryWarning, KindExpired,
+		KindDeletedInEntra, KindOrphanReported, KindConnectionExpiryWarning, KindConnectionExpiryUnknown,
+	}
+	seen := map[Kind]bool{}
+	for _, s := range samples() {
+		if !slices.Contains(kinds, s.kind) {
+			continue
+		}
+		seen[s.kind] = true
+		msg := renderSample(t, s)
+		pill := regexp.MustCompile(`<td class="lo-pill-([a-z]+)"`).FindStringSubmatch(msg.HTML)
+		callouts := calloutPattern.FindAllStringSubmatch(msg.HTML, -1)
+		if len(callouts) != 1 {
+			t.Errorf("%s: %d callouts, want 1", s.name, len(callouts))
+			continue
+		}
+		if tone, title := callouts[0][1], callouts[0][2]; title != "What to do" || pill == nil || tone != pill[1] {
+			t.Errorf("%s: a %s callout titled %q, want What to do in the pill's tone, %v", s.name, tone, title, pill)
+		}
+		if strings.Contains(msg.HTML, "<h2") {
+			t.Errorf("%s: a heading besides the title:\n%s", s.name, msg.HTML)
+		}
+		if !strings.Contains(msg.Text, "\nWhat to do:\n") {
+			t.Errorf("%s: the text part doesn't say What to do:\n%s", s.name, msg.Text)
+		}
+		for _, never := range []string{"What went wrong", "How to repair", "Why:", "Why Lookout", "app registration’s page", "app registration's page"} {
+			if strings.Contains(msg.HTML, never) || strings.Contains(msg.Text, never) {
+				t.Errorf("%s says %q", s.name, never)
+			}
+		}
+	}
+	for _, k := range kinds {
+		if !seen[k] {
+			t.Errorf("no sample of %s", k)
+		}
+	}
+
+	orphan := renderSample(t, sampleNamed(t, "orphan_reported"))
+	if got := cardText(t, titlePattern, "orphan_reported", orphan.HTML); got != "An orphaned client secret was left on Payroll API" {
+		t.Errorf("orphan_reported: title %q", got)
+	}
+	if !regexp.MustCompile(`<p style="margin:8px 0;font-family:'SF Mono',[^"]*">az ad app credential delete --id [0-9a-f-]+ --key-id [0-9a-f-]+</p>`).MatchString(orphan.HTML) {
+		t.Errorf("orphan_reported: the command isn't a mono line in the callout:\n%s", orphan.HTML)
+	}
+	for name, want := range map[string]string{
+		"rotation_failed": "force a rotation from the Rotation binding",
+		"broken_binding":  "From the Rotation binding, either force a rotation",
+	} {
+		msg := renderSample(t, sampleNamed(t, name))
+		if !strings.Contains(msg.HTML, want) || !strings.Contains(flatText(msg.Text), want) {
+			t.Errorf("%s doesn't say %q", name, want)
+		}
+	}
+}
+
+// TestHealthEmailsShape: a health email takes its group's shape. Failing
+// is Needs attention: a lede of what's wrong and what it stops, the
+// facts, What to do, then the one closing line that Lookout keeps
+// checking. Working again is a Routine update: when and after how long it
+// passed, and how, then the facts, with what was wrong as a row, then
+// What happens next. Both name what reaches a vault as its eyebrow would.
+func TestHealthEmailsShape(t *testing.T) {
+	for _, s := range samples() {
+		if s.kind != KindCheckFailing && s.kind != KindCheckRecovered {
+			continue
+		}
+		msg := renderSample(t, s)
+		lede := cardText(t, ledePattern, s.name, msg.HTML)
+		if strings.Contains(msg.HTML, "Key Vault connection Vault writer</td>") {
+			t.Errorf("%s: a Connection row not framed as Kind · Name", s.name)
+		}
+		d := s.data
+		switch s.kind {
+		case KindCheckFailing:
+			if f := d.(CheckFailingData); lede != f.Summary+" "+f.Stops {
+				t.Errorf("%s: the lede %q, want what's wrong and what it stops", s.name, lede)
+			}
+			if !regexp.MustCompile(`(?s)</td>\s*</tr>\s*</table>\s*<p class="lo-fg"[^>]*>Lookout keeps checking, and emails you once [^<]+ works again\.</p>`).MatchString(msg.HTML) {
+				t.Errorf("%s: no closing line after What to do:\n%s", s.name, msg.HTML)
+			}
+			if f := d.(CheckFailingData); (f.LastRecoveredAt != nil) != strings.Contains(msg.HTML, ">Last worked</th>") {
+				t.Errorf("%s: a Last worked row isn't there exactly when the email was held back", s.name)
+			}
+		case KindCheckRecovered:
+			r := d.(CheckRecoveredData)
+			want := "Lookout’s check passed at " + formatDate(r.RecoveredAt) + ", after " + elapsed(r.FailingSince, r.RecoveredAt) + " of failing."
+			if r.NoVaults {
+				want = "Lookout found no vault reached with the connection at " + formatDate(r.RecoveredAt) + ", so its Key Vault token no longer counts."
+			} else if r.How != "" {
+				want += " " + r.How
+			}
+			if lede != want {
+				t.Errorf("%s: the lede %q, want %q", s.name, lede, want)
+			}
+			if (r.Summary != "") != strings.Contains(msg.HTML, ">Was failing for</th>") {
+				t.Errorf("%s: a Was failing for row isn't there exactly when there's a summary", s.name)
+			}
+			if (r.Resume != "") != strings.Contains(msg.HTML, ">What happens next</h2>") {
+				t.Errorf("%s: What happens next isn't there exactly when rotations resume", s.name)
+			}
+		}
+	}
+	held := renderSample(t, sampleNamed(t, "check_failing_vault_held_back"))
+	if !strings.Contains(held.HTML, ">Key Vault connection · Vault writer</td>") || !strings.Contains(flatText(held.Text), "Connection Key Vault connection · Vault writer") {
+		t.Errorf("a vault's Connection row isn't Kind · Name:\n%s", held.Text)
+	}
+}
+
+// TestRoutineEmailsSayWhatCleanupDoes: Rotated says what becomes of the
+// superseded client secret as cleanup treats it: deleted once it expires
+// if Lookout knows when, and otherwise left until someone cleans it up,
+// since cleanup deletes only what has expired or what someone forced, and
+// a Deletion warning needs an expiry. It never promises a Deletion warning,
+// which a superseded client secret that expires sooner than the offset
+// never gets. Deleted says nothing it can't know of the binding: a forced
+// cleanup may be of a Broken binding's.
+func TestRoutineEmailsSayWhatCleanupDoes(t *testing.T) {
+	for name, want := range map[string]string{
+		"rotated":              "Lookout deletes the superseded client secret once it expires.",
+		"rotated_forced":       "",
+		"rotated_late":         "Lookout deletes the client secret it replaced.",
+		"rotated_undated":      "Lookout doesn’t know when the superseded client secret expires, so it doesn’t delete it on its own: once nothing uses it, clean it up from the Rotation binding. Anything given its value directly, rather than reading the Key Vault secret, must switch to the new value.",
+		"deleted":              "Lookout changed nothing else: the Rotation binding and its other client secrets are as they were.",
+		"deleted_forced":       "Lookout changed nothing else: the Rotation binding and its other client secrets are as they were.",
+		"deleted_already_gone": "Lookout changed nothing else: the Rotation binding and its other client secrets are as they were.",
+	} {
+		msg := renderSample(t, sampleNamed(t, name))
+		if want != "" && (!strings.Contains(msg.HTML, want) || !strings.Contains(flatText(msg.Text), want)) {
+			t.Errorf("%s doesn't say %q:\n%s", name, want, msg.Text)
+		}
+		for _, never := range []string{"emails before it does", "keeps rotating"} {
+			if strings.Contains(msg.HTML, never) || strings.Contains(flatText(msg.Text), never) {
+				t.Errorf("%s says %q", name, never)
+			}
+		}
 	}
 }

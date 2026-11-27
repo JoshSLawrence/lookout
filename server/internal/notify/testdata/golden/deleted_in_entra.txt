@@ -5,8 +5,9 @@ Payroll API was deleted in Entra
 
 Deleted in Entra · bindings paused · Payments Team · Payroll API
 
-The app registration Payroll API, which the Payments Team claims, was
-deleted in Entra, so Lookout has paused its Rotation bindings.
+Its Rotation bindings are paused: nothing rotates or is cleaned up while
+it’s deleted. Restore it by 16 Dec 2026, 09:46 UTC, or Lookout drops it,
+with its bindings.
 
   Rotation binding  payroll-client-secret
                     https://contoso-payments.vault.azure.net/
@@ -14,11 +15,9 @@ deleted in Entra, so Lookout has paused its Rotation bindings.
                     https://contoso-reporting.vault.azure.net/
   Restore by        16 Dec 2026, 09:46 UTC
 
-What happens next
------------------
-Nothing rotates or is cleaned up while it’s deleted. If it’s restored in
-Entra by 16 Dec 2026, 09:46 UTC, the bindings resume, with its claim and
-Notes. After that, Lookout drops it, with its bindings.
+What to do:
+Restore the app registration in Entra before then. The bindings resume,
+with its claim and Notes.
 
 Open the app registration:
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e

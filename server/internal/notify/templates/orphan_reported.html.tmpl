@@ -1,17 +1,16 @@
-{{define "preheader"}}Lookout found an orphaned client secret on {{.AppRegistrationName}}: a working credential that nothing uses. As Orphan handling is Report only, it left it in Entra.{{end}}
+{{define "preheader"}}Delete it in Entra · {{if .TeamName}}{{.TeamName}} Team{{else}}{{.AppRegistrationName}}{{end}}. A working credential nothing uses, left there under Report only.{{end}}
 
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "warning" "Orphaned · left in Entra") (or (and .TeamName (printf "%s Team · %s" .TeamName .AppRegistrationName)) .AppRegistrationName))}}
-{{template "title" (printf "Orphaned client secret: %s" .AppRegistrationName)}}
-{{template "lede" (rich "Lookout found an orphaned client secret on the app registration " (strong .AppRegistrationName) (printf " in %s" .OrganizationName) (or (and .TeamName (printf ", claimed by the %s Team" .TeamName)) "") (printf ". Lookout created it, but never received its value, so no Key Vault secret%s holds it: it’s a working credential that nothing uses." (or (and .Connection " or Lookout connection") "")))}}
+{{template "title" (printf "An orphaned client secret was left on %s" .AppRegistrationName)}}
+{{template "lede" (printf "Lookout created it but never received its value, so no Key Vault secret%s holds it: a working credential that nothing uses. Orphan handling is Report only, so Lookout left it in Entra, and won’t email about this client secret again." (or (and .Connection " or Lookout connection") ""))}}
 {{template "deftable" (deftable "Orphaned client secret"
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
   (row "Key ID" "mono" .KeyID)
   (and .Hint (row "Hint" "mono" .Hint))
   (and .CreatedAt (row "Created" "text" (date .CreatedAt)))
   (and .ExpiresAt (row "Expiry" "text" (date .ExpiresAt))))}}
-{{template "callout" (callout "warning" "Delete it in Entra" (printf "Your Organization’s Orphan handling is Report only, so Lookout left it in Entra. Lookout won’t email about this client secret again.\n\nDelete it in Entra, for example with the Azure CLI:\naz ad app credential delete --id %s --key-id %s" .AppID .KeyID))}}
-{{template "lede" "Or ask an Organization admin to set Orphan handling to Delete, on the Organization defaults page, and Lookout deletes it on its next cleanup run."}}
+{{template "callout" (callout "warning" "What to do" "Delete it in Entra, for example with the Azure CLI:" (code (printf "az ad app credential delete --id %s --key-id %s" .AppID .KeyID)) "Or ask an Organization admin to set Orphan handling to Delete, on the Organization defaults page, and Lookout deletes it on its next cleanup run.")}}
 {{- if .AppRegistrationURL}}
 {{template "button" (button "Open the app registration" .AppRegistrationURL)}}
 {{- end}}

@@ -5,19 +5,17 @@ An unmanaged client secret of Fabrikam Connector has expired
 
 Expired · Payments Team · Fabrikam Connector
 
-A client secret of the app registration Fabrikam Connector, claimed by
-the Payments Team, expired on 16 Nov 2026, 07:46 UTC.
+It expired on 16 Nov 2026, 07:46 UTC, so anything still using it can no
+longer sign in with it.
 
   Client secret  fabrikam-sync
   Key ID         5f0c0000-0000-4000-8000-000000000001
   Hint           Qz9
   Expired        16 Nov 2026, 07:46 UTC
 
-What happens next
------------------
-Anything still using it can no longer sign in with it. It’s unmanaged,
-and Lookout never deletes unmanaged client secrets: once nothing uses
-it, remove it from the app registration in Entra.
+What to do:
+Once nothing uses it, remove it from the app registration in Entra: it’s
+unmanaged, and Lookout never deletes unmanaged client secrets.
 
 Open the app registration:
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e

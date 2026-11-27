@@ -132,15 +132,23 @@
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin:0 0 16px;border-collapse:separate;">
   <tr>
     <td class="lo-callout-warning" style="background-color:#fdf3dc;color:#8a4b06;border-radius:10px;padding:12px 14px;font-size:14px;line-height:20px;word-break:break-word;overflow-wrap:anywhere;" bgcolor="#fdf3dc">
-      <p style="margin:0 0 4px;font-size:13px;line-height:18px;font-weight:600;">Why Lookout isn’t rotating it</p>
-      <p style="margin:0;white-space:pre-wrap;">Self-rotation is off for this connection. Turn it on, or enter a new client secret before it expires.</p>
+      <p style="margin:0 0 4px;font-size:13px;line-height:18px;font-weight:600;">What to do</p>
+      <p style="margin:0;white-space:pre-wrap;">Turn on self-rotation, or enter a new client secret before 2 Dec 2026.<br>Self-rotation is off for this connection, so Lookout won’t replace the client secret on its own.</p>
+    </td>
+  </tr>
+</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin:0 0 16px;border-collapse:separate;">
+  <tr>
+    <td class="lo-callout-warning" style="background-color:#fdf3dc;color:#8a4b06;border-radius:10px;padding:12px 14px;font-size:14px;line-height:20px;word-break:break-word;overflow-wrap:anywhere;" bgcolor="#fdf3dc">
+      <p style="margin:0 0 4px;font-size:13px;line-height:18px;font-weight:600;">What to do</p>
+      <p style="margin:0;white-space:pre-wrap;">Delete it in Entra, for example with the Azure CLI:</p><p style="margin:8px 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;word-break:break-all;">az ad app credential delete --id 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d --key-id 5f0c0000-0000-4000-8000-000000000001</p><p style="margin:0;white-space:pre-wrap;">Or ask an Organization admin to set Orphan handling to Delete.</p>
     </td>
   </tr>
 </table>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin:0 0 16px;border-collapse:separate;">
   <tr>
     <td class="lo-callout-danger" style="background-color:#fdecec;color:#991b1b;border-radius:10px;padding:12px 14px;font-size:14px;line-height:20px;word-break:break-word;overflow-wrap:anywhere;" bgcolor="#fdecec">
-      <p style="margin:0 0 4px;font-size:13px;line-height:18px;font-weight:600;">What went wrong, and what to do</p>
+      <p style="margin:0 0 4px;font-size:13px;line-height:18px;font-weight:600;">What to do</p>
       <p style="margin:0;white-space:pre-wrap;">Key Vault answered HTTP 403 (Forbidden): the Entra connection of Contoso can’t set secrets in contoso-payments.<br>Grant it the Key Vault Secrets Officer role on the vault, then force a rotation.</p>
     </td>
   </tr>
@@ -165,6 +173,13 @@
     <td class="lo-callout-neutral" style="background-color:#efede9;color:#4a443e;border-radius:10px;padding:12px 14px;font-size:14px;line-height:20px;word-break:break-word;overflow-wrap:anywhere;" bgcolor="#efede9">
       <p style="margin:0 0 4px;font-size:13px;line-height:18px;font-weight:600;">Payroll &lt;script&gt;alert(&#34;x&#34;)&lt;/script&gt; &amp; &#34;Ledger&#34; &#39;API&#39;</p>
       <p class="lo-fg" style="margin:0;white-space:pre-wrap;color:#1c1917;">First line &lt;b&gt;not bold&lt;/b&gt;<br>  Indented second line &amp; more<br><br>After a blank line.</p>
+    </td>
+  </tr>
+</table>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin:0 0 16px;border-collapse:separate;">
+  <tr>
+    <td class="lo-callout-neutral" style="background-color:#efede9;color:#4a443e;border-radius:10px;padding:12px 14px;font-size:14px;line-height:20px;word-break:break-word;overflow-wrap:anywhere;" bgcolor="#efede9">
+      <p class="lo-fg" style="margin:0;white-space:pre-wrap;color:#1c1917;">Payroll &lt;script&gt;alert(&#34;x&#34;)&lt;/script&gt; &amp; &#34;Ledger&#34; &#39;API&#39;</p><p class="lo-fg" style="margin:8px 0 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;word-break:break-all;color:#1c1917;">Payroll &lt;script&gt;alert(&#34;x&#34;)&lt;/script&gt; &amp; &#34;Ledger&#34; &#39;API&#39;</p>
     </td>
   </tr>
 </table>

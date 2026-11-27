@@ -7,12 +7,11 @@ Failing · Registered vault · Payments prod
 
 Lookout can’t reach the vault: check DNS and the private endpoint, or
 the vault was deleted. Rotations into the vault fail until this is
-fixed. Lookout keeps checking, and emails you once the vault works
-again.
+fixed.
 
   Vault              Payments prod
   Vault URI          https://contoso-payments.vault.azure.net/
-  Connection         Key Vault connection Vault writer
+  Connection         Key Vault connection · Vault writer
   Rotation bindings  3 · next rotation due 17 Nov 2026, 02:00 UTC
   Failing since      16 Nov 2026, 08:40 UTC
 
@@ -20,6 +19,8 @@ What to do:
 Check DNS and private endpoint line-of-sight from Lookout to the vault,
 and whether the vault still exists: a deleted vault’s name no longer
 resolves.
+
+Lookout keeps checking, and emails you once the vault works again.
 
 Open the vault’s page:
 https://lookout.contoso.example/o/contoso/key-vaults/3f2a0000-0000-4000-8000-000000000003

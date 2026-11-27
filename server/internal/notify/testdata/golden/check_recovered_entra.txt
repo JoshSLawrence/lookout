@@ -5,18 +5,19 @@ The Entra connection of Contoso works again
 
 Healthy · Entra connection · Contoso
 
-Lookout’s check passed at 16 Nov 2026, 09:40 UTC. The connection had
-been failing for about an hour, since 16 Nov 2026, 08:40 UTC. Entra was
-refusing the connection’s client secret. An Organization admin saved a
-new client secret.
+Lookout’s check passed at 16 Nov 2026, 09:40 UTC, after about an hour of
+failing. An Organization admin saved a new client secret.
 
+  Entra tenant     Contoso
+  Was failing for  Entra was refusing the connection’s client secret
+  Failing from     16 Nov 2026, 08:40 UTC
+  Working since    16 Nov 2026, 09:40 UTC
+
+What happens next
+-----------------
 If rotations that use the connection failed meanwhile, Lookout retries
 them on its own. Each writes a new value, so anything that reads a Key
 Vault secret only when it starts may need a restart.
-
-  Entra tenant   Contoso
-  Failing from   16 Nov 2026, 08:40 UTC
-  Working since  16 Nov 2026, 09:40 UTC
 
 Open the Entra tenants page:
 https://lookout.contoso.example/o/contoso/entra-tenants

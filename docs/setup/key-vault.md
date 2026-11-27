@@ -592,7 +592,7 @@ failed is emailed to the Team,
 the binding's extra addresses and every Organization admin. A failing
 binding is tried once an hour, a single attempt each time, or when someone
 forces a rotation. The current client secret stays valid meanwhile. Once
-it's fixed, force a rotation from the app registration's page.
+it's fixed, force a rotation from the Rotation binding's page.
 
 Releasing an app registration, or deleting its Team, is refused while one
 of its bindings is rotating, since that would leave the new client secret
