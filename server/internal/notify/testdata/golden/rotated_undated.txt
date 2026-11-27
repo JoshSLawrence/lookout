@@ -5,9 +5,10 @@ A client secret of Payroll API was rotated
 
 Rotated · Payments Team · Payroll API
 
-Lookout rotated the client secret of the app registration Payroll API,
-claimed by the Payments Team, into the Key Vault secret
-payroll-client-secret.
+The new value is in the Key Vault secret payroll-client-secret. The
+superseded client secret works until it expires: before then, make sure
+everything reads the new value, and restart anything that reads it only
+when it starts.
 
   New key ID         5f0c0000-0000-4000-8000-000000000001
   Expires            31 May 2027, 09:30 UTC
@@ -17,12 +18,9 @@ payroll-client-secret.
 
 What happens next
 -----------------
-Anything that reads the value from the Key Vault secret gets the new
-one. The client secret it replaced is superseded: it stays valid until
-it expires, so anything still using it keeps working until then, and
-Lookout then deletes it. Before then, make sure everything reads the new
-value from Key Vault, and restart anything that reads it only when it
-starts.
+Lookout deletes the superseded client secret once it expires, and emails
+before it does. Anything given its value directly, rather than reading
+the Key Vault secret, must switch before then.
 
 Open the Rotation binding:
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e/bindings/3c2d0000-0000-4000-8000-000000000003

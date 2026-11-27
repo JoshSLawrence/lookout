@@ -5,17 +5,14 @@ Orphaned client secret: Lookout mail sender
 
 Orphaned · left in Entra · Lookout mail sender
 
-Lookout found an orphaned client secret on the app registration Lookout
-mail sender in Contoso. Lookout created it, but never received its
-value, so no Key Vault secret or Lookout connection holds it: it’s a
-working credential that nothing uses.
+Lookout created it but never received its value, so no Key Vault secret
+or Lookout connection holds it: a working credential that nothing uses.
+Orphan handling is Report only, so Lookout left it in Entra, and won’t
+email about this client secret again.
 
   Client secret  Lookout: mail connection 2026-11-14
   Key ID         9a8b0000-0000-4000-8000-000000000002
   Created        14 Nov 2026, 09:46 UTC
-
-Your Organization’s Orphan handling is Report only, so Lookout left it
-in Entra. Lookout won’t email about this client secret again.
 
 Delete it in Entra, for example with the Azure CLI:
 

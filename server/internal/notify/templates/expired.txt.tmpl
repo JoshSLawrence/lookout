@@ -1,7 +1,7 @@
 {{define "title"}}An unmanaged client secret of {{.AppRegistrationName}} has expired{{end}}
 
 {{- define "body" -}}
-A client secret of the app registration {{.AppRegistrationName}}{{if .TeamName}}, claimed by the {{.TeamName}} Team,{{end}} expired on {{date .ExpiresAt}}.
+It expired on {{date .ExpiresAt}}, so anything still using it can no longer sign in with it.
 
 {{deflist
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
@@ -10,7 +10,7 @@ A client secret of the app registration {{.AppRegistrationName}}{{if .TeamName}}
   (row "Expired" "text" (date .ExpiresAt))}}
 
 {{h2 "What happens next"}}
-Anything still using it can no longer sign in with it. It’s unmanaged, and Lookout never deletes unmanaged client secrets: once nothing uses it, remove it from the app registration in Entra.
+It’s unmanaged, and Lookout never deletes unmanaged client secrets: once nothing uses it, remove it from the app registration in Entra.
 {{- if .AppRegistrationURL}}
 
 Open the app registration:

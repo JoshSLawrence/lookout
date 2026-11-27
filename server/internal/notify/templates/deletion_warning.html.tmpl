@@ -1,9 +1,9 @@
-{{define "preheader"}}Lookout will delete a superseded client secret of {{.AppRegistrationName}} when it expires, on {{date .ExpiresAt}}.{{end}}
+{{define "preheader"}}Old value deleted on {{day .ExpiresAt}} · {{.TeamName}} Team. Anything still using the superseded client secret must read {{.KeyVaultSecretName}} before then.{{end}}
 
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "warning" (printf "Deletes on %s" (day .ExpiresAt))) (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
-{{template "title" (printf "A superseded client secret of %s is deleted when it expires" .AppRegistrationName)}}
-{{template "lede" (rich "Lookout will delete a superseded client secret from the app registration " (strong .AppRegistrationName) (printf ", claimed by the %s Team, when it expires, on " .TeamName) (strong (date .ExpiresAt)) ".")}}
+{{template "title" (printf "A superseded client secret of %s is deleted on %s" .AppRegistrationName (day .ExpiresAt))}}
+{{template "lede" (rich "Lookout deletes it when it expires, on " (strong (date .ExpiresAt)) ". Anything still using it must read the current value from the Key Vault secret " (strong .KeyVaultSecretName) " before then.")}}
 {{template "deftable" (deftable "Superseded client secret"
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
   (row "Key ID" "mono" .KeyID)
@@ -11,7 +11,7 @@
   (row "Expires" "text" (date .ExpiresAt))
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI))}}
 {{template "h2" "What happens next"}}
-{{template "lede" "Once it expires, Lookout’s cleanup deletes it from the app registration. Anything still using it can’t sign in with it after that: it should read the current value from the Rotation binding’s Key Vault secret."}}
+{{template "lede" "Once it expires, Lookout’s cleanup deletes it from the app registration, and emails when it has. Anything still using it can’t sign in with it after that."}}
 {{- if .RotationBindingURL}}
 {{template "button" (button "Open the Rotation binding" .RotationBindingURL)}}
 {{- else if .AppRegistrationURL}}

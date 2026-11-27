@@ -1,9 +1,14 @@
-{{define "preheader"}}Lookout can’t tell when the client secret of {{.Connection}} expires, so it doesn’t rotate it.{{end}}
+{{define "preheader"}}Fix it; Lookout can’t rotate it · {{.Context}} · Lookout can’t tell when its client secret expires.{{end}}
 
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "warning" "Expiry unknown") .Context)}}
 {{template "title" (printf "Lookout can’t tell when the client secret of %s expires" .Connection)}}
-{{template "lede" (rich (printf "Lookout doesn’t know when the client secret of %s" .Connection) (or (and .AppRegistrationName (rich ", on the app registration " (strong .AppRegistrationName) ",")) "") " expires, so it doesn’t rotate it.")}}
+{{template "lede" "Lookout doesn’t know when it expires, so it doesn’t rotate it."}}
+{{- if .AppRegistrationName}}
+{{template "deftable" (deftable "Connection"
+  (row "Connection" "text" (withoutArticle .Connection))
+  (row "App registration" "text" .AppRegistrationName))}}
+{{- end}}
 {{template "callout" (callout "warning" "Why" .Reason)}}
 {{- if .SettingsURL}}
 {{template "button" (button "Open the connection’s settings" .SettingsURL)}}

@@ -393,11 +393,19 @@ func samples() []sample {
 			CurrentExpiresAt: &expiry, Stuck: true,
 		}},
 		{"connection_expiry_warning", KindConnectionExpiryWarning, ConnectionExpiryWarningData{
-			ConnectionData: entraConn, ExpiresAt: expiry,
+			ConnectionData: entraConn, ExpiresAt: expiry, SelfRotationOff: true,
 			Reason: "Self-rotation is off for this connection. Turn it on, or enter a new client secret before it expires.",
 		}},
+		// Lookout may not rotate it, rather than an admin turning it off.
+		{"connection_expiry_warning_blocked", KindConnectionExpiryWarning, ConnectionExpiryWarningData{
+			ConnectionData: vaultConn, ExpiresAt: expiry,
+			Reason: "The Entra connection is Owned-only, and isn't an Entra owner of the Key Vault connection's app registration (client ID 2b9e0000-0000-4000-8000-000000000005), " +
+				"so Lookout can't create a client secret on it. Add the Entra connection's service principal as an owner of that app registration in Entra, " +
+				"then refresh the app registration in Lookout. Until then, Lookout emails Organization admins Expiry warnings before the client secret expires, " +
+				"or, while it can't see when it expires, a weekly reminder.",
+		}},
 		{"connection_expired", KindConnectionExpiryWarning, ConnectionExpiryWarningData{
-			ConnectionData: entraConn, ExpiresAt: connExpired, Expired: true,
+			ConnectionData: entraConn, ExpiresAt: connExpired, Expired: true, SelfRotationOff: true,
 			Reason: "Self-rotation is off for this connection. Enter a new client secret.",
 		}},
 		{"connection_expiry_unknown", KindConnectionExpiryUnknown, ConnectionExpiryUnknownData{

@@ -5,8 +5,7 @@ Lookout can’t tell when the client secret of the Mail connection expires
 
 Expiry unknown · Mail connection
 
-Lookout doesn’t know when the client secret of the Mail connection
-expires, so it doesn’t rotate it.
+Lookout doesn’t know when it expires, so it doesn’t rotate it.
 
 Why:
 The Entra connection of Contoso is Read-only, so Lookout can't list the

@@ -94,7 +94,7 @@
     </style>
   </head>
   <body class="lo-bg" style="margin:0;padding:0;background-color:#f7f5f2;" bgcolor="#f7f5f2">
-    <div aria-hidden="true" style="display:none;max-height:0;max-width:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;">Lookout will rotate the current client secret of Payroll API soon, into the Key Vault secret payroll-client-secret.&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;</div>
+    <div aria-hidden="true" style="display:none;max-height:0;max-width:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;">Rotates soon · Payments Team. Anything given the value directly must read the Key Vault secret payroll-client-secret before it rotates.&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;&zwnj;&nbsp;</div>
     <div role="article" aria-roledescription="email" aria-label="Heads-up: a client secret of Payroll API rotates soon" lang="en" dir="ltr">
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-bg" style="width:100%;background-color:#f7f5f2;" bgcolor="#f7f5f2">
         <tr>
@@ -127,7 +127,7 @@
   </tr>
 </table>
 <h1 class="lo-fg" style="margin:0 0 12px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-0.01em;color:#1c1917;">A client secret of Payroll API rotates soon</h1>
-<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">Lookout will rotate the current client secret of the app registration <strong>Payroll API</strong>, claimed by the Payments Team, soon.</p>
+<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">Lookout will soon replace the current client secret and write the new value to the Key Vault secret <strong>payroll-client-secret</strong>. Anything reading it from there carries on; anything given this value directly must read it from there before then.</p>
 <table width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-surface2" style="width:100%;margin:0 0 16px;background-color:#f4f2ee;border:1px solid #e4e1dc;border-radius:10px;border-collapse:separate;" bgcolor="#f4f2ee">
   <caption style="font-size:0;line-height:0;max-height:0;overflow:hidden;mso-hide:all;">Client secret</caption>
   <tr>
@@ -148,7 +148,7 @@
   </tr>
 </table>
 <h2 class="lo-fg" style="margin:24px 0 6px;font-size:15px;line-height:22px;font-weight:600;color:#1c1917;">What happens next</h2>
-<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">Lookout creates a new client secret, writes its value to the Key Vault secret, and marks this one superseded. This one stays valid until it expires, and Lookout then deletes it. Anything that reads the value from the Key Vault secret gets the new one; anything given this value directly should read it from the Key Vault secret instead before then.</p>
+<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">After the rotation this client secret is superseded: it stays valid until it expires, on 2 Dec 2026, and Lookout then deletes it. Lookout emails again when it has rotated, with the new key ID.</p>
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" class="lo-btn-table" style="margin:24px 0 12px;border-collapse:separate;">
   <tr>
     <td align="center" class="lo-btn" style="background-color:#c2410c;border:1px solid #c2410c;border-radius:6px;mso-padding-alt:9px 16px;" bgcolor="#c2410c"><a class="lo-btn-label" href="https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e/bindings/3c2d0000-0000-4000-8000-000000000003" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;">Open the Rotation binding</a></td>

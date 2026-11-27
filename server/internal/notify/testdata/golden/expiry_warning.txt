@@ -1,12 +1,12 @@
 Lookout · Contoso
 
-An unmanaged client secret of Fabrikam Connector expires soon
-=============================================================
+An unmanaged client secret of Fabrikam Connector expires on 2 Dec 2026
+======================================================================
 
 Expires in 16 days · Payments Team · Fabrikam Connector
 
-A client secret of the app registration Fabrikam Connector, claimed by
-the Payments Team, expires on 2 Dec 2026, 09:30 UTC.
+Lookout won’t replace it: it’s unmanaged. Anything still using it can’t
+sign in after 2 Dec 2026, 09:30 UTC.
 
   Client secret  fabrikam-sync
   Key ID         5f0c0000-0000-4000-8000-000000000001
@@ -15,10 +15,9 @@ the Payments Team, expires on 2 Dec 2026, 09:30 UTC.
 
 What happens next
 -----------------
-It’s unmanaged, so Lookout won’t replace it, and anything still using it
-can’t sign in with it once it expires. A Team owner of Payments can
-create a Rotation binding for it, so that Lookout rotates it into Key
-Vault, or replace it in Entra before then.
+A Team owner of the Payments Team can create a Rotation binding for it,
+so that Lookout rotates it into Key Vault, or replace it in Entra before
+then.
 
 Open the app registration:
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e

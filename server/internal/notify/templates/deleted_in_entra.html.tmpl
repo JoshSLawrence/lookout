@@ -1,14 +1,14 @@
-{{define "preheader"}}The app registration {{.AppRegistrationName}} was deleted in Entra, so Lookout has paused its Rotation bindings. Restore it by {{day .RestoreBy}} to resume them.{{end}}
+{{define "preheader"}}Restore by {{deadline .RestoreBy}} · {{.TeamName}} Team. Its Rotation bindings are paused until then; after that Lookout drops it.{{end}}
 
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "danger" "Deleted in Entra · bindings paused") (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
 {{template "title" (printf "%s was deleted in Entra" .AppRegistrationName)}}
-{{template "lede" (rich "The app registration " (strong .AppRegistrationName) (printf ", which the %s Team claims, was deleted in Entra, so Lookout has paused its Rotation bindings." .TeamName))}}
+{{template "lede" (rich "Its Rotation bindings are paused: nothing rotates or is cleaned up while it’s deleted. Restore it by " (strong (date .RestoreBy)) ", or Lookout drops it, with its bindings.")}}
 {{template "deftable" (deftable "Paused Rotation bindings"
   (bindingRows "Rotation binding" .Bindings)
   (row "Restore by" "text" (date .RestoreBy)))}}
 {{template "h2" "What happens next"}}
-{{template "lede" (rich "Nothing rotates or is cleaned up while it’s deleted. If it’s restored in Entra by " (strong (date .RestoreBy)) ", the bindings resume, with its claim and Notes. After that, Lookout drops it, with its bindings.")}}
+{{template "lede" "If it’s restored in Entra before then, the bindings resume, with its claim and Notes."}}
 {{- if .AppRegistrationURL}}
 {{template "button" (button "Open the app registration" .AppRegistrationURL)}}
 {{- end}}

@@ -1,18 +1,14 @@
-{{define "preheader"}}
-{{- if .AlreadyGone}}A superseded client secret of {{.AppRegistrationName}} was already gone from Entra, so Lookout no longer tracks it.
-{{- else if .Forced}}Someone forced a cleanup: Lookout deleted a superseded client secret of {{.AppRegistrationName}} before it expired.
-{{- else}}Lookout deleted a superseded client secret of {{.AppRegistrationName}}, now that it has expired.
-{{- end}}
-{{- end}}
+{{define "preheader"}}Old value no longer works · {{.TeamName}} Team. {{if .AlreadyGone}}The superseded client secret was already gone from Entra; anything still using it must read {{.KeyVaultSecretName}}.{{else}}Anything still using the superseded client secret can’t sign in; it must read {{.KeyVaultSecretName}}.{{end}}{{end}}
 
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "neutral" (or (and .AlreadyGone "Already gone") (and .Forced "Forced cleanup") "Deleted")) (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
+{{- $read := rich " Anything still using it can’t sign in: it must read the current value from the Key Vault secret " (strong .KeyVaultSecretName) "."}}
 {{- if .AlreadyGone}}
 {{template "title" (printf "A superseded client secret of %s was already gone" .AppRegistrationName)}}
-{{template "lede" (rich "Lookout came to clean up a superseded client secret of the app registration " (strong .AppRegistrationName) (printf ", claimed by the %s Team, and found it already gone from Entra, so it no longer tracks it." .TeamName))}}
+{{template "lede" (rich "Lookout came to clean it up and found it already gone from Entra, so it no longer tracks it." $read)}}
 {{- else}}
 {{template "title" (printf "A superseded client secret of %s was deleted" .AppRegistrationName)}}
-{{template "lede" (rich (or (and .Forced "Someone forced a cleanup: Lookout deleted") "Lookout deleted") " a superseded client secret from the app registration " (strong .AppRegistrationName) (printf ", claimed by the %s Team, %s." .TeamName (or (and .Forced "before it expired") "now that it has expired")))}}
+{{template "lede" (rich (or (and .Forced "Someone forced a cleanup: Lookout deleted it before it expired.") "Lookout deleted it now that it has expired.") $read)}}
 {{- end}}
 {{template "deftable" (deftable "Superseded client secret"
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
@@ -21,7 +17,7 @@
   (and .ExpiresAt (row (or (and .Forced "Would have expired") "Expired") "text" (date .ExpiresAt)))
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI))}}
 {{template "h2" "What happens next"}}
-{{template "lede" "Anything still using it can’t sign in with it any more: it should read the current value from the Rotation binding’s Key Vault secret."}}
+{{template "lede" "Nothing else changes: the Rotation binding keeps rotating into that Key Vault secret."}}
 {{- if .RotationBindingURL}}
 {{template "button" (button "Open the Rotation binding" .RotationBindingURL)}}
 {{- else if .AppRegistrationURL}}

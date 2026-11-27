@@ -1,7 +1,7 @@
 {{define "title"}}Orphaned client secret: {{.AppRegistrationName}}{{end}}
 
 {{- define "body" -}}
-Lookout found an orphaned client secret on the app registration {{.AppRegistrationName}} in {{.OrganizationName}}{{if .TeamName}}, claimed by the {{.TeamName}} Team{{end}}. Lookout created it, but never received its value, so no Key Vault secret{{if .Connection}} or Lookout connection{{end}} holds it: it’s a working credential that nothing uses.
+Lookout created it but never received its value, so no Key Vault secret{{if .Connection}} or Lookout connection{{end}} holds it: a working credential that nothing uses. Orphan handling is Report only, so Lookout left it in Entra, and won’t email about this client secret again.
 
 {{deflist
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
@@ -9,8 +9,6 @@ Lookout found an orphaned client secret on the app registration {{.AppRegistrati
   (and .Hint (row "Hint" "mono" .Hint))
   (and .CreatedAt (row "Created" "text" (date .CreatedAt)))
   (and .ExpiresAt (row "Expiry" "text" (date .ExpiresAt)))}}
-
-Your Organization’s Orphan handling is Report only, so Lookout left it in Entra. Lookout won’t email about this client secret again.
 
 Delete it in Entra, for example with the Azure CLI:
 

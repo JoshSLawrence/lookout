@@ -5,17 +5,14 @@ A Rotation binding of Payroll API is broken
 
 Broken · Payments Team · Payroll API
 
-The current client secret of the Rotation binding that writes to the Key
-Vault secret payroll-client-secret, on the app registration Payroll API,
-claimed by the Payments Team, no longer exists in Entra.
+Its current client secret no longer exists in Entra, so the value in the
+Key Vault secret payroll-client-secret no longer works. Lookout has
+stopped rotating and cleaning up this binding until a Team owner repairs
+it.
 
   Writes to       payroll-client-secret
                   https://contoso-payments.vault.azure.net/
   Missing key ID  5f0c0000-0000-4000-8000-000000000001
-
-Something outside Lookout removed it, so the value in that Key Vault
-secret no longer works. Lookout has stopped rotating this binding and
-cleaning up its superseded client secrets until a Team owner repairs it.
 
 How to repair it
 ----------------

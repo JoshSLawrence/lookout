@@ -100,8 +100,10 @@ func TestLifecycleTemplates(t *testing.T) {
 			if !strings.Contains(msg.HTML, `<td class="lo-pill-`+tone+`"`) || !strings.Contains(msg.HTML, `>`+text+`</td>`) {
 				t.Errorf("HTML has no %s pill %q:\n%s", tone, text, msg.HTML)
 			}
-			if !strings.Contains(msg.Text, "Payroll <API>") || strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, "<strong>Payroll &lt;API&gt;</strong>") {
-				t.Errorf("the app registration's name isn't escaped, and bold in the lede, in HTML only:\n%s", msg.HTML)
+			// The title names the app registration, and the lede doesn't
+			// again (TestLedesDontRepeatTheEyebrow).
+			if !strings.Contains(msg.Text, "Payroll <API>") || strings.Contains(msg.HTML, "Payroll <API>") || !regexp.MustCompile(`<h1[^>]*>[^<]*Payroll &lt;API&gt;[^<]*</h1>`).MatchString(msg.HTML) {
+				t.Errorf("the app registration's name isn't escaped, in the title, in HTML only:\n%s", msg.HTML)
 			}
 			if strings.Contains(msg.HTML, "<code") {
 				t.Errorf("HTML has a <code> element: IDs belong in the definition table:\n%s", msg.HTML)
@@ -268,7 +270,7 @@ func TestSelfRotationFailedLede(t *testing.T) {
 // current client secret expires within three days.
 func TestRotationFailedSaysWhy(t *testing.T) {
 	soon, later := sampleNow.Add(2*24*time.Hour), sampleNow.Add(20*24*time.Hour)
-	const byExpiry = "and its current client secret expires within"
+	const byExpiry = "and the current client secret expires within"
 	for _, c := range []struct {
 		name     string
 		failures int
@@ -276,11 +278,11 @@ func TestRotationFailedSaysWhy(t *testing.T) {
 		says     string
 		byExpiry bool
 	}{
-		{"once, near expiry", 1, &soon, "It has failed once, " + byExpiry, true},
-		{"three times, near expiry", 3, &soon, "It has failed 3 times in a row, " + byExpiry, true},
-		{"five times", FailingAfter, &later, "It has failed 5 times in a row, so the Rotation binding is now failing.", false},
-		{"five times, near expiry", FailingAfter, &soon, "It has failed 5 times in a row, so the Rotation binding is now failing.", false},
-		{"five times, expiry unknown", FailingAfter, nil, "It has failed 5 times in a row, so the Rotation binding is now failing.", false},
+		{"once, near expiry", 1, &soon, "it has failed once, " + byExpiry, true},
+		{"three times, near expiry", 3, &soon, "3 attempts in a row have failed, " + byExpiry, true},
+		{"five times", FailingAfter, &later, "5 attempts in a row have failed, so the Rotation binding is now failing.", false},
+		{"five times, near expiry", FailingAfter, &soon, "5 attempts in a row have failed, so the Rotation binding is now failing.", false},
+		{"five times, expiry unknown", FailingAfter, nil, "5 attempts in a row have failed, so the Rotation binding is now failing.", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			raw, err := json.Marshal(RotationFailedData{
@@ -348,7 +350,7 @@ func TestHealthTemplates(t *testing.T) {
 		// link is the text part's labelled link.
 		link string
 	}{
-		{"rotation failed", KindRotationFailed, failed, []string{"3 times in a row", "payroll-client-secret", "18 Nov 2026, 09:46 UTC"},
+		{"rotation failed", KindRotationFailed, failed, []string{"3 attempts in a row", "payroll-client-secret", "18 Nov 2026, 09:46 UTC"},
 			[2]string{"danger", "Failing · 3 attempts"}, "danger", appLink},
 		{"rotation failed once", KindRotationFailed, once, []string{"failed once"},
 			[2]string{"danger", "Failing · 1 attempt"}, "danger", appLink},
@@ -409,13 +411,14 @@ func TestHealthTemplates(t *testing.T) {
 			if !strings.Contains(msg.Text, c.link) {
 				t.Errorf("text doesn't label its link %q:\n%s", c.link, msg.Text)
 			}
-			// Self-rotation failed's lede doesn't repeat what its eyebrow
-			// and table say, so its app registration is in the table alone.
-			named := "<strong>Payroll &lt;API&gt;</strong>"
-			if c.kind == KindConnectionRotationFailed {
-				named = ">Payroll &lt;API&gt;</td>"
+			// A lede doesn't repeat what the eyebrow and table say
+			// (TestLedesDontRepeatTheEyebrow), so a binding's app
+			// registration is in its title, and a connection's in its table.
+			named := regexp.MustCompile(`<h1[^>]*>[^<]*Payroll &lt;API&gt;[^<]*</h1>`)
+			if strings.HasPrefix(string(c.kind), "connection_") {
+				named = regexp.MustCompile(`>Payroll &lt;API&gt;</td>`)
 			}
-			if !strings.Contains(msg.Text, "Payroll <API>") || strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, named) {
+			if !strings.Contains(msg.Text, "Payroll <API>") || strings.Contains(msg.HTML, "Payroll <API>") || !named.MatchString(msg.HTML) {
 				t.Errorf("the app registration's name isn't escaped, as %s, in HTML only:\n%s", named, msg.HTML)
 			}
 			if strings.Contains(msg.HTML, "<code") || strings.Contains(msg.HTML, "border-left:3px") {
@@ -845,5 +848,142 @@ func TestSubjectsNameTheTeam(t *testing.T) {
 	}
 	for name := range want {
 		t.Errorf("no sample %s", name)
+	}
+}
+
+// The parts of an email's card that its first lines are: the preheader,
+// the title and the lede, the paragraph under the title.
+var (
+	preheaderPattern = regexp.MustCompile(`(?s)mso-hide:all;font-size:1px;line-height:1px;">(.*?)` + regexp.QuoteMeta(string(preheaderFill)) + `</div>`)
+	titlePattern     = regexp.MustCompile(`(?s)<h1[^>]*>(.*?)</h1>`)
+	ledePattern      = regexp.MustCompile(`(?s)</h1>\s*<p class="lo-fg" style="margin:0 0 16px;[^"]*">(.*?)</p>`)
+)
+
+// cardText is a part of an email's HTML as text: no tags, nothing escaped.
+func cardText(t *testing.T, p *regexp.Regexp, name, html_ string) string {
+	t.Helper()
+	m := p.FindStringSubmatch(html_)
+	if m == nil {
+		t.Fatalf("%s: no match for %s", name, p)
+	}
+	return html.UnescapeString(tagPattern.ReplaceAllString(m[1], ""))
+}
+
+// sampleNamed is the sample of that name.
+func sampleNamed(t *testing.T, name string) sample {
+	t.Helper()
+	for _, s := range samples() {
+		if s.name == name {
+			return s
+		}
+	}
+	t.Fatalf("no sample %s", name)
+	return sample{}
+}
+
+// TestPreheaderVerdicts: the inbox line's preview starts with a verdict
+// that's true for every reader, the deadline or the effect in a few words,
+// then the Team, or the connection as its eyebrow frames it, or the app
+// registration when no Team claims it, then a sentence of detail.
+func TestPreheaderVerdicts(t *testing.T) {
+	for name, want := range map[string]string{
+		"heads_up":                   "Rotates on 23 Nov 2026 · Payments Team. ",
+		"heads_up_soon":              "Rotates soon · Payments Team. ",
+		"deletion_warning":           "Old value deleted on 2 Dec 2026 · Payments Team. ",
+		"rotated":                    "Restart apps by 2 Dec 2026 · Payments Team. ",
+		"rotated_undated":            "Restart apps before the old value expires · Payments Team. ",
+		"rotated_late":               "Restart apps now · Payments Team. ",
+		"rotated_forced":             "New value in Key Vault · Payments Team. ",
+		"deleted":                    "Old value no longer works · Payments Team. ",
+		"deleted_forced":             "Old value no longer works · Payments Team. ",
+		"deleted_already_gone":       "Old value no longer works · Payments Team. ",
+		"rotation_failed":            "Fix before 18 Nov 2026 · Payments Team. ",
+		"rotation_failed_once":       "Fix before 17 Nov 2026 · Payments Team. ",
+		"rotation_failed_five_times": "Fix before 2 Dec 2026 · Payments Team. ",
+		"broken_binding":             "Repair it now · Payments Team. ",
+		"deleted_in_entra":           "Restore by 16 Dec 2026 · Payments Team. ",
+		"expiry_warning":             "Act before 2 Dec 2026 · Payments Team. ",
+		"expiry_warning_soon":        "Act before 21 Nov 2026 · Payments Team. ",
+		"expiry_warning_unclaimed":   "Act before 2 Dec 2026 · Fabrikam Connector. ",
+		"expired":                    "Remove it in Entra · Payments Team. ",
+		"orphan_reported":            "Delete it in Entra · Payments Team. ",
+		"orphan_reported_connection": "Delete it in Entra · Lookout mail sender. ",
+		"connection_rotated":         "Nothing to do · Entra connection · Contoso · ",
+		"connection_rotated_mail":    "Nothing to do · Mail connection · ",
+		"connection_expiry_warning":  "Act before 2 Dec 2026 · Entra connection · Contoso · ",
+		"connection_expired":         "Enter a new client secret · Entra connection · Contoso · ",
+		"connection_expiry_unknown":  "Fix it; Lookout can’t rotate it · Mail connection · ",
+	} {
+		msg := renderSample(t, sampleNamed(t, name))
+		if got := cardText(t, preheaderPattern, name, msg.HTML); !strings.HasPrefix(got, want) || len(got) == len(want) {
+			t.Errorf("%s: preheader %q, want it to start %q, then say more", name, got, want)
+		}
+	}
+}
+
+// TestTitlesSayTheDate: a title says the date its subject and pill give,
+// never "soon" when the date is known, in both parts.
+func TestTitlesSayTheDate(t *testing.T) {
+	for name, want := range map[string]string{
+		"heads_up":                  "A client secret of Payroll API rotates on 23 Nov 2026",
+		"heads_up_soon":             "A client secret of Payroll API rotates soon",
+		"deletion_warning":          "A superseded client secret of Payroll API is deleted on 2 Dec 2026",
+		"expiry_warning":            "An unmanaged client secret of Fabrikam Connector expires on 2 Dec 2026",
+		"expiry_warning_soon":       "An unmanaged client secret of Fabrikam Connector expires on 21 Nov 2026",
+		"connection_expiry_warning": "The client secret of the Entra connection of Contoso expires on 2 Dec 2026",
+	} {
+		msg := renderSample(t, sampleNamed(t, name))
+		if got := cardText(t, titlePattern, name, msg.HTML); got != want {
+			t.Errorf("%s: title %q, want %q", name, got, want)
+		}
+		// TestTextFrame checks that the text part's title is the <h1>.
+		if !strings.Contains(flatText(msg.Text), want) {
+			t.Errorf("%s: the text part doesn't say %q:\n%s", name, want, msg.Text)
+		}
+	}
+}
+
+// TestLedesDontRepeatTheEyebrow: the eyebrow says the Team and the app
+// registration, or the connection, and the table its app registration, so
+// a lede says what it means for the reader without naming them again.
+func TestLedesDontRepeatTheEyebrow(t *testing.T) {
+	kinds := []Kind{
+		KindHeadsUp, KindRotated, KindDeletionWarning, KindDeleted, KindRotationFailed, KindBrokenBinding,
+		KindDeletedInEntra, KindExpiryWarning, KindExpired, KindOrphanReported,
+		KindConnectionRotated, KindConnectionExpiryWarning, KindConnectionExpiryUnknown,
+	}
+	seen := map[Kind]bool{}
+	for _, s := range samples() {
+		if !slices.Contains(kinds, s.kind) {
+			continue
+		}
+		seen[s.kind] = true
+		raw, err := json.Marshal(s.data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names struct {
+			AppRegistrationName string `json:"appRegistrationName"`
+		}
+		if err := json.Unmarshal(raw, &names); err != nil {
+			t.Fatal(err)
+		}
+		msg := renderSample(t, s)
+		lede := cardText(t, ledePattern, s.name, msg.HTML)
+		for _, never := range []string{names.AppRegistrationName, "claimed by", "Team claims", "the app registration "} {
+			if never != "" && strings.Contains(lede, never) {
+				t.Errorf("%s: the lede says %q: %s", s.name, never, lede)
+			}
+		}
+		for _, never := range []string{"claimed by the", "Team claims", ", on the app registration "} {
+			if strings.Contains(flatText(msg.Text), never) {
+				t.Errorf("%s: the text part says %q:\n%s", s.name, never, msg.Text)
+			}
+		}
+	}
+	for _, k := range kinds {
+		if !seen[k] {
+			t.Errorf("no sample of %s", k)
+		}
 	}
 }

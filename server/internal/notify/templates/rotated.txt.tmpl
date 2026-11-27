@@ -1,7 +1,12 @@
 {{define "title"}}A client secret of {{.AppRegistrationName}} was rotated{{end}}
 
 {{- define "body" -}}
-{{if .Forced}}Someone forced a rotation: Lookout rotated{{else}}Lookout rotated{{end}} the client secret of the app registration {{.AppRegistrationName}}, claimed by the {{.TeamName}} Team, into the Key Vault secret {{.KeyVaultSecretName}}.
+{{if .Forced}}Someone forced a rotation: the{{else}}The{{end}} new value is in the Key Vault secret {{.KeyVaultSecretName}}.
+{{- if and .SupersededKeyID .SupersededExpired}} The client secret it replaced had already expired, so anything still using it can’t sign in: make sure everything reads the new value now, and restart anything that reads it only when it starts.
+{{- else if and .SupersededKeyID .SupersededExpiresAt}} The superseded client secret works until {{date .SupersededExpiresAt}}: before then, make sure everything reads the new value, and restart anything that reads it only when it starts.
+{{- else if .SupersededKeyID}} The superseded client secret works until it expires: before then, make sure everything reads the new value, and restart anything that reads it only when it starts.
+{{- else}} Anything that reads it from there gets the new one; restart anything that reads it only when it starts.
+{{- end}}
 
 {{deflist
   (row "New key ID" "mono" .NewKeyID)
@@ -9,14 +14,14 @@
   (and .SupersededKeyID (row "Superseded key ID" "mono" .SupersededKeyID))
   (and .SupersededExpiresAt (row (or (and .SupersededExpired "Superseded expired") "Superseded works until") "text" (date .SupersededExpiresAt)))
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)}}
+{{- if and .SupersededKeyID .SupersededExpired}}
 
 {{h2 "What happens next"}}
-{{if and .SupersededKeyID .SupersededExpired -}}
-Anything that reads the value from the Key Vault secret gets the new one. The client secret it replaced had already expired, so anything still using it can’t sign in, and Lookout deletes it. Make sure everything reads the new value from Key Vault, and restart anything that reads it only when it starts.
-{{- else if .SupersededKeyID -}}
-Anything that reads the value from the Key Vault secret gets the new one. The client secret it replaced is superseded: it stays valid until it expires{{if .SupersededExpiresAt}}, on {{date .SupersededExpiresAt}}{{end}}, so anything still using it keeps working until then, and Lookout then deletes it. Before then, make sure everything reads the new value from Key Vault, and restart anything that reads it only when it starts.
-{{- else -}}
-Anything that reads the value from the Key Vault secret gets the new one.
+Lookout deletes the client secret it replaced. Anything given its value directly, rather than reading the Key Vault secret, must switch to reading it now.
+{{- else if .SupersededKeyID}}
+
+{{h2 "What happens next"}}
+Lookout deletes the superseded client secret once it expires, and emails before it does. Anything given its value directly, rather than reading the Key Vault secret, must switch before then.
 {{- end}}
 {{- if .RotationBindingURL}}
 

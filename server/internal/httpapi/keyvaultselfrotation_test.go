@@ -802,6 +802,10 @@ func TestKeyVaultSelfRotationWriteAccess(t *testing.T) {
 	if got := h.mailTo("Expired: the Key Vault connection Vault writer"); !slices.Equal(got, []string{"avery@contoso.example"}) {
 		t.Errorf("Expired went to %v, want the Organization admin once", got)
 	}
+	// Self-rotation is on, so the warnings don't say to turn it on.
+	if n := h.count(`SELECT count(*) FROM notification_events WHERE kind = 'connection_expiry_warning' AND (data->>'selfRotationOff')::bool`); n != 0 {
+		t.Errorf("%d Expiry warnings say self-rotation is off, want none", n)
+	}
 	own(sp)
 	h.mustSelfRotate(k.rotation, false, selfrotation.OutcomeRotated)
 }
@@ -847,6 +851,10 @@ func TestKeyVaultSelfRotationToggle(t *testing.T) {
 	}
 	if got := h.mailTo("Expiry warning: the Key Vault connection Vault writer"); len(got) != 1 {
 		t.Errorf("%d Expiry warnings while it's off, want 1", len(got))
+	}
+	// It says that self-rotation is off, so that it can say to turn it on.
+	if n := h.count(`SELECT count(*) FROM notification_events WHERE kind = 'connection_expiry_warning' AND (data->>'selfRotationOff')::bool`); n != 1 {
+		t.Errorf("%d Expiry warnings say self-rotation is off, want 1", n)
 	}
 	wantStatus(t, h.call(o.avery, http.MethodPut, path, on), http.StatusOK)
 	h.mustSelfRotate(k.rotation, false, selfrotation.OutcomeRotated)

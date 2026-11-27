@@ -1,0 +1,35 @@
+Lookout · Contoso
+
+The client secret of the Key Vault connection Vault writer expires on 2
+Dec 2026
+=======================================================================
+
+Expires in 16 days · Key Vault connection · Vault writer
+
+Its client secret expires on 2 Dec 2026, 09:30 UTC, and Lookout isn’t
+rotating it. After that, Lookout can’t use the connection until an
+Organization admin enters a new client secret.
+
+  Connection        Key Vault connection Vault writer
+  App registration  Lookout vault writer
+  Expires           2 Dec 2026, 09:30 UTC
+
+Why Lookout isn’t rotating it:
+The Entra connection is Owned-only, and isn't an Entra owner of the Key
+Vault connection's app registration (client ID
+2b9e0000-0000-4000-8000-000000000005), so Lookout can't create a client
+secret on it. Add the Entra connection's service principal as an owner
+of that app registration in Entra, then refresh the app registration in
+Lookout. Until then, Lookout emails Organization admins Expiry warnings
+before the client secret expires, or, while it can't see when it
+expires, a weekly reminder.
+
+Open the connection’s settings:
+https://lookout.contoso.example/o/contoso/key-vaults/connections#7c1d0000-0000-4000-8000-000000000004
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re an Organization admin of Contoso.
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example

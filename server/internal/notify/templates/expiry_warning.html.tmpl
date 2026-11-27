@@ -1,9 +1,9 @@
-{{define "preheader"}}A client secret of {{.AppRegistrationName}} expires on {{date .ExpiresAt}}. It’s unmanaged, so Lookout won’t replace it.{{end}}
+{{define "preheader"}}Act before {{deadline .ExpiresAt}} · {{if .TeamName}}{{.TeamName}} Team. It’s unmanaged, so Lookout won’t replace it: create a Rotation binding or replace it in Entra.{{else}}{{.AppRegistrationName}}. It’s unmanaged and unclaimed, so Lookout won’t replace it: claim it and create a Rotation binding, or replace it in Entra.{{end}}{{end}}
 
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (expiryPill .ExpiresAt) (or (and .TeamName (printf "%s Team · %s" .TeamName .AppRegistrationName)) .AppRegistrationName))}}
-{{template "title" (printf "An unmanaged client secret of %s expires soon" .AppRegistrationName)}}
-{{template "lede" (rich "A client secret of the app registration " (strong .AppRegistrationName) (or (and .TeamName (printf ", claimed by the %s Team," .TeamName)) "") " expires on " (strong (date .ExpiresAt)) ".")}}
+{{template "title" (printf "An unmanaged client secret of %s expires on %s" .AppRegistrationName (day .ExpiresAt))}}
+{{template "lede" (rich "Lookout won’t replace it: it’s unmanaged. Anything still using it can’t sign in after " (strong (date .ExpiresAt)) ".")}}
 {{template "deftable" (deftable "Client secret"
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
   (row "Key ID" "mono" .KeyID)
@@ -11,9 +11,9 @@
   (row "Expires" "text" (date .ExpiresAt)))}}
 {{template "h2" "What happens next"}}
 {{- if .TeamName}}
-{{template "lede" (printf "It’s unmanaged, so Lookout won’t replace it, and anything still using it can’t sign in with it once it expires. A Team owner of %s can create a Rotation binding for it, so that Lookout rotates it into Key Vault, or replace it in Entra before then." .TeamName)}}
+{{template "lede" (printf "A Team owner of the %s Team can create a Rotation binding for it, so that Lookout rotates it into Key Vault, or replace it in Entra before then." .TeamName)}}
 {{- else}}
-{{template "lede" "It’s unmanaged, so Lookout won’t replace it, and anything still using it can’t sign in with it once it expires. The app registration is unclaimed: a Team can claim it and create a Rotation binding for it, so that Lookout rotates it into Key Vault, or someone can replace it in Entra before then."}}
+{{template "lede" "The app registration is unclaimed: a Team can claim it and create a Rotation binding for it, so that Lookout rotates it into Key Vault, or someone can replace it in Entra before then."}}
 {{- end}}
 {{- if .AppRegistrationURL}}
 {{template "button" (button "Open the app registration" .AppRegistrationURL)}}

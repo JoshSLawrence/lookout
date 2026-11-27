@@ -1,7 +1,7 @@
-{{define "title"}}A client secret of {{.AppRegistrationName}} rotates soon{{end}}
+{{define "title"}}A client secret of {{.AppRegistrationName}} rotates {{if .RotatesAt}}on {{day .RotatesAt}}{{else}}soon{{end}}{{end}}
 
 {{- define "body" -}}
-Lookout will rotate the current client secret of the app registration {{.AppRegistrationName}}, claimed by the {{.TeamName}} Team, {{if .RotatesAt}}on {{date .RotatesAt}}{{else}}soon{{end}}.
+Lookout will {{if .RotatesAt}}replace the current client secret on {{date .RotatesAt}} and{{else}}soon replace the current client secret and{{end}} write the new value to the Key Vault secret {{.KeyVaultSecretName}}. Anything reading it from there carries on; anything given this value directly must read it from there before then.
 
 {{deflist
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
@@ -11,7 +11,7 @@ Lookout will rotate the current client secret of the app registration {{.AppRegi
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)}}
 
 {{h2 "What happens next"}}
-Lookout creates a new client secret, writes its value to the Key Vault secret, and marks this one superseded. This one stays valid until it expires, and Lookout then deletes it. Anything that reads the value from the Key Vault secret gets the new one; anything given this value directly should read it from the Key Vault secret instead before then.
+After the rotation this client secret is superseded: it stays valid until it expires, on {{day .ExpiresAt}}, and Lookout then deletes it. Lookout emails again when it has rotated, with the new key ID.
 {{- if .RotationBindingURL}}
 
 Open the Rotation binding:

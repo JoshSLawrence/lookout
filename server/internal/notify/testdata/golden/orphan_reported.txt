@@ -5,19 +5,16 @@ Orphaned client secret: Payroll API
 
 Orphaned · left in Entra · Payments Team · Payroll API
 
-Lookout found an orphaned client secret on the app registration Payroll
-API in Contoso, claimed by the Payments Team. Lookout created it, but
-never received its value, so no Key Vault secret holds it: it’s a
-working credential that nothing uses.
+Lookout created it but never received its value, so no Key Vault secret
+holds it: a working credential that nothing uses. Orphan handling is
+Report only, so Lookout left it in Entra, and won’t email about this
+client secret again.
 
   Client secret  Lookout: payroll-client-secret 2026-11-14
   Key ID         5f0c0000-0000-4000-8000-000000000001
   Hint           Ab1
   Created        14 Nov 2026, 09:46 UTC
   Expiry         13 May 2027, 09:46 UTC
-
-Your Organization’s Orphan handling is Report only, so Lookout left it
-in Entra. Lookout won’t email about this client secret again.
 
 Delete it in Entra, for example with the Azure CLI:
 

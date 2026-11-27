@@ -601,11 +601,12 @@ func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome,
 	r.cleanUp(ctx, log, t, superseded, now)
 
 	// 3. Rotate, or warn. Whenever Lookout won't rotate, it warns.
-	reason := ""
+	reason, off := "", false
 	switch {
 	case blocked != nil:
 		reason = blocked.advice(t.advice())
 	case !t.row.Enabled:
+		off = true
 		reason = "An Organization admin turned self-rotation off for this connection. Turn it back on, or enter a new client secret before this one expires."
 	}
 	if t.row.PendingKeyID != nil && reason != "" {
@@ -620,7 +621,7 @@ func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome,
 		reason = "Lookout only rotates a client secret it can tell apart. Enter a new client secret for the connection in Lookout, or remove the client secrets it no longer uses in Entra."
 	}
 	if reason != "" {
-		return OutcomeChecked, r.warn(ctx, t, d.Defaults, now, reason)
+		return OutcomeChecked, r.warn(ctx, t, d.Defaults, now, reason, off)
 	}
 	threshold := d.RotationThreshold.Days
 	due := force || t.row.PendingKeyID != nil ||
@@ -679,7 +680,8 @@ func (r *Rotator) noticeExpiryUnknown(ctx context.Context, t target, outage erro
 // it has expired. If several client secrets may be the stored one, it warns
 // about the soonest of them to expire, and says so. If Lookout doesn't know
 // when it expires, noticeExpiryUnknown reminds Organization admins instead.
-func (r *Rotator) warn(ctx context.Context, t target, d rotationpolicy.Defaults, now time.Time, reason string) error {
+// off means that it's because an Organization admin turned self-rotation off.
+func (r *Rotator) warn(ctx context.Context, t target, d rotationpolicy.Defaults, now time.Time, reason string, off bool) error {
 	if (t.row.ExpiryStatus != ExpiryKnown && t.row.ExpiryStatus != ExpiryAmbiguous) || t.row.EndAt == nil {
 		return nil
 	}
@@ -712,7 +714,9 @@ func (r *Rotator) warn(ctx context.Context, t target, d rotationpolicy.Defaults,
 		}
 		_, err = r.recorder.Record(ctx, tx, t.row.OrganizationID, notify.Event{
 			Kind: notify.KindConnectionExpiryWarning, OrganizationAdmins: true,
-			Data: notify.ConnectionExpiryWarningData{ConnectionData: r.connectionData(t), ExpiresAt: end, Expired: offset == 0, Reason: reason},
+			Data: notify.ConnectionExpiryWarningData{
+				ConnectionData: r.connectionData(t), ExpiresAt: end, Expired: offset == 0, Reason: reason, SelfRotationOff: off,
+			},
 		})
 		return err
 	})
