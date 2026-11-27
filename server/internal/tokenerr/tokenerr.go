@@ -190,13 +190,43 @@ func RefuseRedirect(req *http.Request, _ []*http.Request) error {
 }
 
 // SafeCode is code, an error code from an answer, such as Forbidden, AKV10022 or
-// Authorization_RequestDenied, or "" if it isn't like one. A client secret isn't.
-func SafeCode(code string) string {
+// Authorization_RequestDenied, or "" if it isn't like one, or if it may hold an
+// echo of sent, the secrets the request carried: it is one, holds one of two
+// characters or more, or has minEcho characters in a row of one, in any case,
+// wherever they are in either. A secret of one character is in most codes, and
+// they don't say which it is. An answer may echo what it was sent as its code,
+// whole or in part, and a secret may be shaped like a code: Entra's aren't, but
+// nothing else promises that, so a request that carried one names it here. A
+// code dropped by chance only says less: what the answer meant is read from the
+// code as it came. It doesn't catch an echo that leaves out the characters a code
+// can't have: written ab~cd~ef~gh, the code abcdefgh is kept. No vault is known
+// to answer like that, and a proxy that echoes a request quotes it as it came.
+func SafeCode(code string, sent ...string) string {
 	if len(code) > 64 || !errorCode.MatchString(code) {
 		return ""
 	}
+	lower := strings.ToLower(code)
+	for _, s := range sent {
+		s = strings.ToLower(s)
+		if s == lower || len(s) >= 2 && strings.Contains(lower, s) {
+			return ""
+		}
+		for i := 0; i+minEcho <= len(lower); i++ {
+			if strings.Contains(s, lower[i:i+minEcho]) {
+				return ""
+			}
+		}
+	}
 	return code
 }
+
+// minEcho is how many characters in a row a code must have in common with a
+// secret to be taken for an echo of it. Fewer are common by chance, and say
+// little: Entra shows a secret's first three characters, as its hint, to anyone
+// who can read its app registration. Four in common with a random secret of
+// Entra's shape are rare: about once in a thousand or so for Key Vault's longest
+// codes, such as ObjectIsDeletedButRecoverable, and less often for shorter ones.
+const minEcho = 4
 
 // errorCode is what Azure's error codes are like: one or two words, and a number.
 var errorCode = regexp.MustCompile(`^[A-Za-z]{2,}(_[A-Za-z]{2,})?\d{0,6}$`)

@@ -120,7 +120,9 @@ func VaultEchoAnswers(t testing.TB) []EchoAnswer {
 			out, _ := url.QueryUnescape(form)
 			quoted, _ := json.Marshal(out)
 			_, secret, _ := strings.Cut(out, "client_secret=")
-			_, _ = fmt.Fprint(w, strings.NewReplacer("FORM", strings.Trim(string(quoted), `"`), "SECRET", secret).Replace(body))
+			// As much of it as Leaked looks for "in part".
+			part := secret[:min(len(secret), 12)]
+			_, _ = fmt.Fprint(w, strings.NewReplacer("FORM", strings.Trim(string(quoted), `"`), "SECRET", secret, "PART", part).Replace(body))
 		}
 	}
 	out := EchoAnswers(t)
@@ -129,6 +131,8 @@ func VaultEchoAnswers(t testing.TB) []EchoAnswer {
 			`{"error":{"code":"BadParameter","message":"FORM"}}`,
 			`{"error":{"code":"SECRET","message":"no"}}`,
 			`{"error":{"code":"Forbidden","message":"no","innererror":{"code":"SECRET"}}}`,
+			// A word, and part of it.
+			`{"error":{"code":"ErrorPART","message":"no"}}`,
 		} {
 			out = append(out, EchoAnswer{fmt.Sprintf("a %d of %.40s", status, body), answer(status, body)})
 		}

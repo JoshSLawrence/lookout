@@ -603,7 +603,7 @@ func (t *keyVaultTenant) SetSecret(ctx context.Context, v VaultURI, name string,
 	if res.status < 300 {
 		return nil
 	}
-	return res.err(t.creds.TenantID.String())
+	return res.err(t.creds.TenantID.String(), value.Reveal())
 }
 
 // kvResponse is a vault's answer. A successful body is kept only when asked
@@ -626,12 +626,14 @@ type kvResponse struct {
 var challengeAuthority = regexp.MustCompile(`authorization(?:_uri)?="([^"]+)"`)
 
 // err classifies a failed answer. tenantID is the connection's Entra
-// tenant, which a 401 from a vault in another tenant names differently.
-func (r kvResponse) err(tenantID string) error {
+// tenant, which a 401 from a vault in another tenant names differently. secrets
+// are what the request carried, if it carried any: no code that may echo one is
+// kept.
+func (r kvResponse) err(tenantID string, secrets ...string) error {
 	detail := fmt.Errorf("the vault answered %d %s/%s: %s", r.status, r.code, r.inner, r.msg)
 	if r.sent {
 		// It may hold what was sent.
-		detail = fmt.Errorf("the vault answered %d %s/%s", r.status, tokenerr.SafeCode(r.code), tokenerr.SafeCode(r.inner))
+		detail = fmt.Errorf("the vault answered %d %s/%s", r.status, tokenerr.SafeCode(r.code, secrets...), tokenerr.SafeCode(r.inner, secrets...))
 	}
 	switch {
 	case r.status == http.StatusUnauthorized && (strings.Contains(r.msg, "AKV10032") ||
@@ -685,6 +687,8 @@ func (r kvResponse) renewable(tenantID string) bool {
 	if !refused(r.status) {
 		return false
 	}
+	// Only the problem is read. The error itself is made without the secrets
+	// the request carried, so it may hold one: never keep or return it.
 	p := KeyVaultProblemOf(r.err(tenantID))
 	return p == KeyVaultForbidden || p == KeyVaultConnection
 }
