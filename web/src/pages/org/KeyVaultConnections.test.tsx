@@ -506,4 +506,47 @@ describe("The Connections tab", () => {
       ).toBeFalsy();
     });
   });
+
+  it("says what the last test a row's menu started found, whichever answers last", async () => {
+    open({ connections: [writer(), writer({ id: id(2), displayName: "Other writer" })] });
+    let answerFirst: () => void = () => undefined;
+    const firstAnswered = new Promise<void>((resolve) => {
+      answerFirst = resolve;
+    });
+    server.use(
+      http.post(
+        "*/api/v1/orgs/:orgSlug/key-vault-connections/:connectionId/test",
+        async ({ params }) => {
+          if (params.connectionId === id(1)) await firstAnswered;
+          return HttpResponse.json({
+            ok: true,
+            problem: null,
+            message: `Tested ${String(params.connectionId)}.`,
+            testedAt: "2026-11-23T10:00:00Z",
+          });
+        },
+      ),
+    );
+    await row();
+    const region = screen.getAllByRole("status").find((s) => s.textContent === "");
+    await userEvent.click(
+      within(await menu()).getByRole("menuitem", { name: "Test the connection" }),
+    );
+    await userEvent.click(
+      within(await menu("Other writer")).getByRole("menuitem", { name: "Test the connection" }),
+    );
+    await waitFor(() => {
+      expect(region).toHaveTextContent(`Other writer: Tested ${id(2)}.`);
+    });
+    answerFirst();
+    // Vault writer's answer arrives, and changes nothing.
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole("row", { name: /^Vault writer/ })).getByRole("button", {
+          name: "Actions for Vault writer",
+        }),
+      ).not.toHaveAttribute("aria-busy", "true");
+    });
+    expect(region).toHaveTextContent(`Other writer: Tested ${id(2)}.`);
+  });
 });

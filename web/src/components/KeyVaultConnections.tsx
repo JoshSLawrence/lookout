@@ -57,9 +57,9 @@ export function TestResult({
   // Not a failure to fix: calls go on with the previous client secret.
   const propagating = result?.problem === "secret_propagating";
   return (
-    <div role="status" className={cx("empty:hidden", className)}>
+    <div role="status">
       {error ? (
-        <Callout tone="danger" role="none">
+        <Callout tone="danger" role="none" className={className}>
           <p>
             {prefix}
             {error.message}
@@ -67,7 +67,11 @@ export function TestResult({
         </Callout>
       ) : (
         result && (
-          <Callout tone={result.ok ? "success" : propagating ? "warning" : "danger"} role="none">
+          <Callout
+            tone={result.ok ? "success" : propagating ? "warning" : "danger"}
+            role="none"
+            className={className}
+          >
             <p>
               {prefix}
               {result.ok || propagating ? "" : "Connection failed. "}

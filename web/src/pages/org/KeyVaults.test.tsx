@@ -743,7 +743,24 @@ describe("A Registered vault", () => {
       }),
     );
     await userEvent.click(screen.getByRole("button", { name: "Test vault" }));
-    expect(await screen.findByText(/The test passed/)).toBeInTheDocument();
+    await waitFor(() => {
+      expect(region).toHaveTextContent(/^The test passed\./);
+    });
+
+    // Why it couldn't run is said there too.
+    server.use(
+      http.post("*/api/v1/orgs/:orgSlug/key-vaults/:vaultId/test", () =>
+        HttpResponse.json(
+          { code: "rate_limited", message: "Lookout tests a vault at most once a minute." },
+          { status: 429 },
+        ),
+      ),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Test vault" }));
+    await waitFor(() => {
+      expect(region).toHaveTextContent("Lookout tests a vault at most once a minute.");
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it.each<[string, Partial<RegisteredVault>, string, string[]]>([

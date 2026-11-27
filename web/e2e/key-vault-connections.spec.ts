@@ -95,6 +95,9 @@ test("Organization admins see Key Vault connections as rows, and each on its own
       "Remove…",
     ]);
     expect(await axeInBothThemes(page)).toEqual([]);
+    // What the test finds is said in a status region that's there, empty,
+    // before it's pressed, so a screen reader announces it.
+    await expect(page.getByRole("status").and(page.locator(":empty"))).toHaveCount(1);
     await menu.getByRole("menuitem", { name: "Test the connection" }).click();
     await expect(page.getByRole("status").filter({ hasText: /^Vault writer: / })).toContainText(
       "Lookout got a Key Vault token with it",
@@ -135,6 +138,8 @@ test("Organization admins see Key Vault connections as rows, and each on its own
   // Testing it from its page is in key-vaults.spec.ts: Lookout tests a
   // connection at most once every 10 seconds, and its row's menu just did.
   await test.step("it has self-rotation turned off from its page", async () => {
+    // Its page has its Test's status region before Test is pressed.
+    await expect(page.getByRole("status").and(page.locator(":empty"))).toHaveCount(1);
     await page
       .getByRole("button", {
         name: "Turn off self-rotation of the Key Vault connection Vault writer",
@@ -253,14 +258,27 @@ test("Organization admins see Key Vault connections as rows, and each on its own
     expect(await axeInBothThemes(page)).toEqual([]);
     // The narrowest phone too: the table, the page and each of its tabs.
     await page.setViewportSize({ width: 320, height: 640 });
-    for (const path of [
-      tab,
-      pagePath,
-      ...["vaults", "details", "activity"].map((t) => `${pagePath}?tab=${t}`),
-    ]) {
+    // Each with its own content loaded, which is what could be too wide.
+    for (const [path, loaded] of [
+      [tab, table.getByRole("link", { name: "Vault writer", exact: true })],
+      [pagePath, page.getByRole("region", { name: "Client secret" })],
+      [
+        `${pagePath}?tab=vaults`,
+        page
+          .getByRole("table", { name: "Vaults that use Vault writer" })
+          .getByRole("link", { name: "Payments production" }),
+      ],
+      [
+        `${pagePath}?tab=details`,
+        page.getByRole("region", { name: "Details" }).getByText(writer.id),
+      ],
+      [
+        `${pagePath}?tab=activity`,
+        page.getByText(/^Added the Key Vault connection Vault writer/).first(),
+      ],
+    ] as const) {
       await page.goto(path);
-      await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toBeVisible();
-      await expect(page.getByRole("table").or(page.getByRole("tabpanel")).first()).toBeVisible();
+      await expect(loaded).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBe(320);
     }
     await page.setViewportSize({ width: 1280, height: 800 });

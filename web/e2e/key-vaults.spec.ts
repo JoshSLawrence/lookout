@@ -223,11 +223,16 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
       .last();
     expect((await state.boundingBox())?.width).toBeGreaterThanOrEqual(248);
     await page.setViewportSize({ width: 1280, height: 720 });
+    // What the test finds is said in a status region that's there, empty,
+    // before it's pressed, so a screen reader announces it.
+    const result = page.getByRole("status").and(page.locator(":empty"));
+    await expect(result).toHaveCount(1);
     await page.getByRole("button", { name: "Test vault" }).click();
     await expect(page.getByRole("status").getByText("The test passed.")).toBeVisible();
     expect(await axeInBothThemes(page)).toEqual([]);
     await page.getByRole("button", { name: "Test vault" }).click();
-    await expect(page.getByRole("alert")).toContainText("at most once every 10 seconds");
+    // Why it couldn't run, too.
+    await expect(page.getByRole("status")).toContainText("at most once every 10 seconds");
   });
 
   await test.step("edit the vault", async () => {
