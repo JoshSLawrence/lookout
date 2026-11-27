@@ -397,8 +397,10 @@ func samples() []sample {
 			ConnectionData: vaultConn, Failures: 5,
 			Error: "Microsoft Graph didn't create the client secret. Lookout tries again; if it keeps failing, check Lookout's logs.",
 		}},
+		// Stuck after a failed attempt, as an interrupted rotation leaves
+		// it: the email counts no attempts.
 		{"connection_rotation_failed_stuck", KindConnectionRotationFailed, ConnectionRotationFailedData{
-			ConnectionData: vaultConn, Failures: 1,
+			ConnectionData: vaultConn, Failures: 2,
 			Error: "The Entra connection only has Application.Read.All, so Lookout can't create client secrets. An interrupted rotation left a new client secret (key ID " +
 				sampleKeyID + ") on the app registration, and Lookout can't finish or remove it until it may write there again.",
 			CurrentExpiresAt: &expiry, Stuck: true,

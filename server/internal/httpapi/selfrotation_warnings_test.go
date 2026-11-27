@@ -525,6 +525,59 @@ func TestSelfRotationBlockedWithPendingFails(t *testing.T) {
 	}
 }
 
+// TestSelfRotationStuckLeavesOutAnAmbiguousExpiry covers a stuck rotation
+// whose stored client secret shares its hint with another: Lookout can't
+// tell when it expires, so Self-rotation failed gives no date, rather than
+// the soonest of theirs as if it were the stored one's.
+func TestSelfRotationStuckLeavesOutAnAmbiguousExpiry(t *testing.T) {
+	parallel(t)
+	o := newSelfRotationOrg(t)
+	h := o.h
+	contoso := o.contoso
+	id := h.entraSelfRotationID(contoso)
+	_, creds := h.entraConnection(contoso)
+	twin, err := h.graph.Tenant(azure.FakeConnection(contoso)).AddPassword(t.Context(), connectionAppID(contoso), "its twin", time.Now().AddDate(0, 0, 20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.graph.SetClientSecretHint(contoso, connectionAppID(contoso), twin.KeyID, creds.ClientSecret.Reveal()[:3])
+	// As after a client secret is saved, Lookout hasn't matched it yet.
+	h.exec(`UPDATE connection_self_rotations SET key_id = NULL, end_at = NULL, expiry_status = 'unchecked' WHERE id = $1`, id)
+	h.sync(contoso)
+	o.leavePending(id)
+	h.graph.SetWriteMode(contoso, azure.WriteModeReadOnly)
+	h.exec(`UPDATE entra_tenants SET write_mode_checked_at = NULL WHERE tenant_id = $1`, contoso)
+	h.sync(contoso)
+	h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
+
+	if sr := h.entraTenant(o.avery, "contoso", contoso).SelfRotation; sr.ExpiryStatus != api.SelfRotationExpiryStatusAmbiguous {
+		t.Fatalf("self-rotation = %+v, want its expiry ambiguous", sr)
+	}
+	if n := h.count(`SELECT count(*) FROM notification_events WHERE kind = $1 AND data->>'stuck' = 'true' AND NOT data ? 'currentExpiresAt'`, string(notify.KindConnectionRotationFailed)); n != 1 {
+		t.Errorf("%d stuck Self-rotation failed events without an expiry, want 1", n)
+	}
+	h.deliverAll()
+	sent := 0
+	for _, s := range h.mail.Sent() {
+		if !strings.Contains(s.Message.Subject, "Self-rotation failed: the Entra connection of Contoso") {
+			continue
+		}
+		sent++
+		text := flatText(s.Message.Text)
+		if !strings.Contains(text, "Lookout still uses the client secret it has.") {
+			t.Errorf("Self-rotation failed doesn't say Lookout still uses its client secret:\n%s", s.Message.Text)
+		}
+		for _, never := range []string{"keeps working until", "Current client secret expires", "Fix before"} {
+			if strings.Contains(text, never) || strings.Contains(s.Message.HTML, never) {
+				t.Errorf("Self-rotation failed says %q of an expiry Lookout doesn't know:\n%s", never, s.Message.Text)
+			}
+		}
+	}
+	if sent != 1 {
+		t.Fatalf("%d Self-rotation failed emails, want 1", sent)
+	}
+}
+
 // TestSelfRotationSwitchesOnOneToken covers Entra accepting a new client secret
 // only now and again, as it does on an app registration that's signing in:
 // Lookout switches as soon as Entra has issued one token with it, however many

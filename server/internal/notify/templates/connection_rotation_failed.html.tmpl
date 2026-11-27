@@ -8,12 +8,14 @@
 {{- end}}{{end}}
 
 {{- define "content" -}}
-{{template "eyebrow" (eyebrow (pill "danger" (printf "Failing · %s" (plural .Failures "attempt"))) .Context)}}
+{{- /* Stuck, Lookout makes no attempts, so the pill counts none. */ -}}
+{{template "eyebrow" (eyebrow (pill "danger" (or (and .Stuck "Failing") (printf "Failing · %s" (plural .Failures "attempt")))) .Context)}}
 {{template "title" (printf "Self-rotation of %s is failing" .Connection)}}
 {{- $stuck := or (and .Stuck " Lookout can’t rotate it until you do.") ""}}
-{{- $failed := or (and (eq .Failures 1) "Lookout couldn’t rotate its client secret.") (printf "Lookout couldn’t rotate its client secret: %d attempts in a row have failed." .Failures)}}
+{{- $couldnt := or (and .Stuck "Lookout couldn’t finish rotating its client secret or remove the new one") "Lookout couldn’t rotate its client secret"}}
+{{- $failed := or (and (or .Stuck (eq .Failures 1)) (printf "%s." $couldnt)) (printf "%s: %d attempts in a row have failed." $couldnt .Failures)}}
 {{- if and .CurrentExpiresAt (expired .CurrentExpiresAt)}}
-{{template "lede" (rich "Lookout couldn’t rotate its client secret, and the one it uses expired on " (strong (date .CurrentExpiresAt)) ", so the connection has stopped working. Fix this now." $stuck)}}
+{{template "lede" (rich $couldnt ", and the one it uses expired on " (strong (date .CurrentExpiresAt)) ", so the connection has stopped working. Fix this now." $stuck)}}
 {{- else if .CurrentExpiresAt}}
 {{template "lede" (rich $failed " The client secret it uses keeps working until " (strong (date .CurrentExpiresAt)) "; fix this before then." $stuck)}}
 {{- else}}
@@ -24,7 +26,7 @@
   (and .AppRegistrationName (row "App registration" "text" .AppRegistrationName))
   (and .CurrentExpiresAt (row (or (and (expired .CurrentExpiresAt) "Expired") "Current client secret expires") "text" (date .CurrentExpiresAt))))}}
 {{template "callout" (callout "danger" "What to do" .Error)}}
-{{template "lede" "Lookout keeps trying."}}
+{{template "lede" (or (and .Stuck "Once it can write there again, Lookout finishes the rotation on its own.") "Lookout keeps trying.")}}
 {{- if .SettingsURL}}
 {{template "button" (button .OpenLabel .SettingsURL)}}
 {{- end}}

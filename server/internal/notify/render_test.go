@@ -213,7 +213,9 @@ func TestConnectionFamilyFrame(t *testing.T) {
 // now: until when the client secret keeps working and to fix it before
 // then; that the connection has stopped working once it has expired,
 // whose table then says Expired; and that a stuck rotation waits for
-// someone. Its only closing line is that Lookout keeps trying.
+// someone, and counts no attempts, since it makes none. Its only closing
+// line is that Lookout keeps trying, or, stuck, that it finishes the
+// rotation once it can write to the app registration again.
 func TestSelfRotationFailedLede(t *testing.T) {
 	for _, c := range []struct {
 		sample    string
@@ -234,8 +236,10 @@ func TestSelfRotationFailedLede(t *testing.T) {
 			"Lookout couldn’t rotate its client secret. The client secret it uses keeps working until <strong>",
 		}, []string{"attempts in a row", "Fix this before"}},
 		{"connection_rotation_failed_stuck", []string{
+			"Lookout couldn’t finish rotating its client secret or remove the new one. The client secret it uses keeps working until <strong>",
 			"; fix this before then. Lookout can’t rotate it until you do.",
-		}, []string{"Fix this before"}},
+			">Failing</td>",
+		}, []string{"Fix this before", "attempt", "keeps trying"}},
 	} {
 		var msg mail.Message
 		for _, s := range samples() {
@@ -259,8 +263,17 @@ func TestSelfRotationFailedLede(t *testing.T) {
 				t.Errorf("%s says %q", c.sample, never)
 			}
 		}
-		if !strings.Contains(msg.HTML, `<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">Lookout keeps trying.</p>`) {
-			t.Errorf("%s doesn't close with \"Lookout keeps trying.\" alone", c.sample)
+		// Stuck, Lookout makes no attempts until it may write to the app
+		// registration again, then finishes the rotation on its next run.
+		closing := "Lookout keeps trying."
+		if strings.HasSuffix(c.sample, "_stuck") {
+			closing = "Once it can write there again, Lookout finishes the rotation on its own."
+		}
+		if !strings.Contains(msg.HTML, `<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">`+closing+`</p>`) {
+			t.Errorf("%s doesn't close with %q alone", c.sample, closing)
+		}
+		if !strings.Contains(msg.Text, "\n\n"+closing+"\n") {
+			t.Errorf("%s's text doesn't close with %q", c.sample, closing)
 		}
 	}
 }
