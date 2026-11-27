@@ -656,7 +656,8 @@ type LockEntraTenantForRereadParams struct {
 }
 
 // Locks the Entra tenant's row while a re-read of client secrets writes
-// the mirror, and says whether a sync of it is running: started, not
+// the mirror, or a cleanup records the client secrets it deleted from Entra,
+// and says whether a sync of it is running: started, not
 // finished, and started less than stale_secs ago, after which it's taken
 // to have died. A sync records its start, and its success in the
 // transaction that writes the mirror, on this row, so while the lock is

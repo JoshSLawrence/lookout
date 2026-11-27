@@ -16,6 +16,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 )
 
@@ -601,5 +602,76 @@ func TestAFailedFallbackRecordsNoSwitch(t *testing.T) {
 				t.Errorf("after a sync that passed: %d switch entries, sync_mode %q; want 1 and list", n, h.syncMode(tid))
 			}
 		})
+	}
+}
+
+// A cleanup that deletes a superseded client secret from Entra while a list
+// sync of the Entra tenant is between its read and its write waits for the
+// sync: otherwise the sync would put the client secret back in the mirror
+// with no binding to track it, an unmanaged client secret, which, expired,
+// the lifecycle scheduler would announce as Expired. One that waits in vain
+// gives up for now; the next finds it gone from Entra and records it.
+func TestCleanupWaitsForAListSync(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	tid := o.build.EntraTenantId
+	b := o.rotatedBinding(o.build, "ci", api.CreateRotationBindingRequest{})
+	ci := b.SupersededClientSecrets[0].KeyId
+	h.graph.SetDeltaUnsupported(tid, true)
+	h.exec(`UPDATE entra_tenants SET delta_link = NULL WHERE tenant_id = $1`, tid)
+	h.sync(tid)
+	if mode := h.syncMode(tid); mode != "list" {
+		t.Fatalf("sync_mode = %q, want list", mode)
+	}
+	wantStatus(t, h.call(o.blake, http.MethodPost, cleanupPath(o.build.Id, b.Id, ci),
+		api.ForceCleanupRequest{ConfirmAppRegistrationName: o.build.DisplayName}), http.StatusAccepted)
+
+	h.rotator.CleanupSyncWait = 300 * time.Millisecond
+	t.Cleanup(func() { h.rotator.CleanupSyncWait = 0 })
+	removed := h.graph.PasswordsRemoved(tid)
+	var during bindings.CleanupResult
+	var duringErr error
+	ran := false
+	race := func() {
+		if ran {
+			return
+		}
+		ran = true
+		// The sync has read Entra, ci among it; the cleanup deletes ci.
+		during, duringErr = h.rotator.Cleanup(t.Context(), b.Id)
+	}
+	syncer := entra.NewSyncer(h.pool, h.keys, racingGraph{h.graph, race}, nil, slog.New(slog.DiscardHandler))
+	if _, err := syncer.Sync(rivertest.WorkContext(t.Context(), h.jobs), tid); err != nil {
+		t.Fatalf("sync: %v", err)
+	}
+	if !ran {
+		t.Fatal("the cleanup didn't run during the sync")
+	}
+	if duringErr != nil || !during.Busy || during.Removed != 0 {
+		t.Errorf("a cleanup during the sync = %+v, %v; want it to wait, record nothing, and be busy", during, duringErr)
+	}
+	if got := h.graph.PasswordsRemoved(tid) - removed; got != 1 {
+		t.Errorf("removePassword ran %d times, want 1", got)
+	}
+	// ci is gone from Entra, and the mirror still has it, as the sync read
+	// it; but the binding still tracks it, so nothing takes it for unmanaged.
+	var tracked bool
+	if err := h.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM binding_client_secrets WHERE binding_id = $1 AND key_id = $2)`, b.Id, ci).
+		Scan(&tracked); err != nil {
+		t.Fatal(err)
+	}
+	if !tracked {
+		t.Error("after the sync, the binding no longer tracks the client secret the sync put back: it's unmanaged")
+	}
+
+	// With no sync running, the next cleanup finds it gone and records it.
+	res, err := h.rotator.Cleanup(t.Context(), b.Id)
+	if err != nil || res.Removed != 1 || res.Busy {
+		t.Errorf("the next cleanup = %+v, %v; want 1 removed", res, err)
+	}
+	h.sync(tid)
+	if h.mirroredSecret(tid, o.build.ObjectId, ci) {
+		t.Error("the mirror still has a client secret the cleanup deleted from Entra")
 	}
 }

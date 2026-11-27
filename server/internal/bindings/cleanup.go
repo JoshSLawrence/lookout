@@ -39,7 +39,17 @@ const (
 	// cleanupBusyWait is how long a cleanup job waits for a rotation of the
 	// same binding to finish before it tries again.
 	cleanupBusyWait = time.Minute
+	// cleanupSyncWait is how long a cleanup waits for a running sync of the
+	// binding's Entra tenant to finish before it records what it deleted,
+	// trying every cleanupSyncPoll. A delta or list sync takes seconds; a
+	// full sync of a large tenant may run on, and then the cleanup gives up
+	// for now (Busy), and its job tries again.
+	cleanupSyncWait = 2 * time.Minute
+	cleanupSyncPoll = 2 * time.Second
 )
+
+// errSyncing means a sync of the binding's Entra tenant is running.
+var errSyncing = errors.New("a sync of the Entra tenant is running")
 
 // CleanupResult is what a call to Cleanup did.
 type CleanupResult struct {
@@ -49,7 +59,9 @@ type CleanupResult struct {
 	// Failed counts those Entra wouldn't delete.
 	Failed int
 	// Busy means a rotation of the binding held its lease, so nothing was
-	// done: try again shortly.
+	// done, or a sync of its Entra tenant ran throughout cleanupSyncWait, so
+	// what was deleted wasn't recorded yet: try again shortly. A client
+	// secret deleted then is found already gone from Entra next time.
 	Busy bool
 }
 
@@ -195,14 +207,66 @@ func removeSuperseded(ctx context.Context, tg azure.TenantGraph, objectID, keyID
 // recordCleanup records what a cleanup did and ends its lease: each
 // superseded client secret deleted is forgotten, audited and announced
 // with Deleted; each one that wasn't records why.
+//
+// It records only while no sync of the binding's Entra tenant is running,
+// with the tenant's row locked, as a re-read of client secrets writes: a sync
+// that read Entra before removePassword, and wrote after the cleanup, would
+// put the deleted client secret back in the mirror with no binding to track
+// it, an unmanaged client secret that has expired, which the lifecycle
+// scheduler would announce as Expired. It waits up to cleanupSyncWait; if the
+// sync runs on, it ends its lease, records nothing, and is Busy. Locking the
+// tenant first, and giving up at once while a sync runs, never holds a lock a
+// sync's transaction is waiting for while waiting for one it holds.
 func (r *Rotator) recordCleanup(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, targets []*cleanupTarget) (CleanupResult, error) {
 	// Record it even if the job's context ends now: Entra has changed.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.cleanupSyncWait()+time.Minute)
 	defer cancel()
+	giveUp := time.After(r.cleanupSyncWait())
+	for {
+		res, err := r.recordCleanupOnce(ctx, log, row, lease, targets)
+		if !errors.Is(err, errSyncing) {
+			return res, err
+		}
+		select {
+		case <-ctx.Done():
+			return CleanupResult{}, ctx.Err()
+		case <-giveUp:
+			log.InfoContext(ctx, "a sync of the Entra tenant ran throughout a cleanup's wait: it tries again shortly", "wait", r.cleanupSyncWait())
+			if err := r.q.EndCleanupLease(ctx, dbq.EndCleanupLeaseParams{ID: row.ID, Lease: &lease}); err != nil {
+				return CleanupResult{}, fmt.Errorf("end the binding's lease: %w", err)
+			}
+			return CleanupResult{Busy: true}, nil
+		case <-time.After(cleanupSyncPoll):
+		}
+	}
+}
+
+// cleanupSyncWait is how long a cleanup waits for a running sync.
+func (r *Rotator) cleanupSyncWait() time.Duration {
+	if r.CleanupSyncWait > 0 {
+		return r.CleanupSyncWait
+	}
+	return cleanupSyncWait
+}
+
+// recordCleanupOnce is recordCleanup's transaction. It fails with errSyncing,
+// having changed nothing, while a sync of the Entra tenant is running.
+func (r *Rotator) recordCleanupOnce(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, targets []*cleanupTarget) (CleanupResult, error) {
 	var res CleanupResult
 	var failure error
 	err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
 		res, failure = CleanupResult{}, nil
+		syncing, err := q.LockEntraTenantForReread(ctx, dbq.LockEntraTenantForRereadParams{
+			TenantID: row.EntraTenantID, StaleSecs: int32(entra.SyncTimeout / time.Second),
+		})
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			// The Entra tenant was removed: there's no sync to wait for.
+		case err != nil:
+			return fmt.Errorf("lock the Entra tenant: %w", err)
+		case syncing:
+			return errSyncing
+		}
 		cur, ok, err := r.lockOutcome(ctx, q, row, lease)
 		if err != nil {
 			return err
@@ -387,13 +451,15 @@ type CleanupWorker struct {
 	Rotator *Rotator
 }
 
-// Timeout implements river.Worker.
+// Timeout implements river.Worker: the cleanup, then recording it, which may
+// wait for a sync of the Entra tenant.
 func (w *CleanupWorker) Timeout(*river.Job[CleanupArgs]) time.Duration {
-	return CleanupTimeout + time.Minute
+	return CleanupTimeout + w.Rotator.cleanupSyncWait() + time.Minute
 }
 
 // Work implements river.Worker. While a rotation of the binding holds its
-// lease, it waits and tries again, up to maxCleanupSnoozes times; then it
+// lease, or a sync of its Entra tenant runs on past cleanupSyncWait (Busy), it
+// waits and tries again, up to maxCleanupSnoozes times; then it
 // gives up, and the scheduler queues it again, since what's due stays due.
 // A cleanup that failed returns its error, so River retries it with
 // backoff.
@@ -403,7 +469,7 @@ func (w *CleanupWorker) Work(ctx context.Context, job *river.Job[CleanupArgs]) e
 		return err
 	}
 	if snoozes(job.Metadata) >= maxCleanupSnoozes {
-		return river.JobCancel(fmt.Errorf("a rotation of Rotation binding %s held its lease through %d tries: the cleanup scheduler queues it again",
+		return river.JobCancel(fmt.Errorf("a rotation of Rotation binding %s held its lease, or a sync of its Entra tenant ran, through %d tries: the cleanup scheduler queues it again",
 			job.Args.BindingID, maxCleanupSnoozes))
 	}
 	return river.JobSnooze(cleanupBusyWait)
