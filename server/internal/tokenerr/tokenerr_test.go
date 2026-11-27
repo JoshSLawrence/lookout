@@ -190,14 +190,23 @@ func TestSafeCodeDropsEchoes(t *testing.T) {
 		t.Fatalf("%q isn't shaped like a code, so this tests nothing", secret)
 	}
 	for name, code := range map[string]string{
-		"the secret":           secret,
-		"the secret, recased":  strings.ToUpper(secret),
-		"part of it":           "canaryLikeA",
-		"its end":              "Code123456",
-		"the secret, and more": "Error" + secret,
+		"the secret":            secret,
+		"the secret, recased":   strings.ToUpper(secret),
+		"part of it":            "canaryLikeA",
+		"its end":               "Code123456",
+		"the secret, and more":  "Error" + secret,
+		"a word, and its start": "Error" + secret[:10],
+		"a word, and its end":   "Bad" + secret[len(secret)-8:],
 	} {
 		if got := SafeCode(code, "other", secret); got != "" {
 			t.Errorf("%s: %q is kept", name, got)
+		}
+	}
+	// As a vault's answer may echo a generated value.
+	const generated = "canaryVaultEcho_Value000001"
+	for _, code := range []string{"ErrorcanaryVault", "ErrorValue000001"} {
+		if got := SafeCode(code, generated); got != "" {
+			t.Errorf("%q, sent %q, is kept", got, generated)
 		}
 	}
 	for _, code := range []string{"Forbidden", "ForbiddenByRbac", "AKV10022"} {
@@ -213,6 +222,8 @@ func TestSafeCodeDropsEchoes(t *testing.T) {
 	}{
 		{"InternalServerError", "v", true}, {"InternalServerError", "Int", true}, {"Int", "canaryInt", true},
 		{"InternalServerError", "Inte", false}, {"Inte", "canaryInte", false}, {"ab", "AB", false},
+		// Four characters in a row, or three, in common.
+		{"Errorcana", "canary", false}, {"Errorcan", "canary", true},
 	} {
 		if got := SafeCode(tc.code, tc.secret); (got != "") != tc.kept {
 			t.Errorf("%q, sent %q: %q, want it kept: %v", tc.code, tc.secret, got, tc.kept)

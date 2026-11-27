@@ -190,11 +190,13 @@ func RefuseRedirect(req *http.Request, _ []*http.Request) error {
 }
 
 // SafeCode is code, an error code from an answer, such as Forbidden, AKV10022 or
-// Authorization_RequestDenied, or "" if it isn't like one, or if it may be an
-// echo of sent, the secrets the request carried: it holds one, or is part of
-// one, in any case. An answer may echo what it was sent as its code, and a
-// secret may be shaped like a code: Entra's aren't, but nothing else promises
-// that, so a request that carried one names it here.
+// Authorization_RequestDenied, or "" if it isn't like one, or if it may hold an
+// echo of sent, the secrets the request carried: it is one, or has minEcho
+// characters in a row of one, in any case, wherever they are in either. An
+// answer may echo what it was sent as its code, whole or in part, and a secret
+// may be shaped like a code: Entra's aren't, but nothing else promises that, so
+// a request that carried one names it here. A code dropped by chance only says
+// less: what the answer meant is read from the code as it came.
 func SafeCode(code string, sent ...string) string {
 	if len(code) > 64 || !errorCode.MatchString(code) {
 		return ""
@@ -202,17 +204,24 @@ func SafeCode(code string, sent ...string) string {
 	lower := strings.ToLower(code)
 	for _, s := range sent {
 		s = strings.ToLower(s)
-		if s == lower || len(s) >= minEcho && strings.Contains(lower, s) || len(lower) >= minEcho && strings.Contains(s, lower) {
+		if s == lower {
 			return ""
+		}
+		for i := 0; i+minEcho <= len(lower); i++ {
+			if strings.Contains(s, lower[i:i+minEcho]) {
+				return ""
+			}
 		}
 	}
 	return code
 }
 
-// minEcho is how long a part of a secret must be for a code that holds it, or
-// is it, to be taken for an echo of it. Shorter parts are common by chance, and
-// say little: Entra shows a secret's first three characters, as its hint, to
-// anyone who can read its app registration.
+// minEcho is how many characters in a row a code must have in common with a
+// secret to be taken for an echo of it. Fewer are common by chance, and say
+// little: Entra shows a secret's first three characters, as its hint, to anyone
+// who can read its app registration. Four in common with a random secret of
+// Entra's shape are rare: about once in 2,000 for a code of 19 characters, such
+// as InternalServerError, and once in 6,000 for Forbidden.
 const minEcho = 4
 
 // errorCode is what Azure's error codes are like: one or two words, and a number.
