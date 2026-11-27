@@ -3,6 +3,7 @@ package selfrotation
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -64,12 +65,65 @@ func TestVerify(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				g := &answering{answers: tc.answers, start: time.Now()}
 				r := &Rotator{graph: g, VerifyFor: VerifyFor, VerifyEvery: VerifyEvery}
-				err := r.verify(t.Context(), target{connection: ConnectionEntra}, "value")
-				if !errors.Is(err, tc.want) {
-					t.Errorf("%v, want %v", err, tc.want)
+				ended, err := r.verify(t.Context(), target{connection: ConnectionEntra}, "value")
+				if !errors.Is(err, tc.want) || (err != nil && ended != verifyRefused) {
+					t.Errorf("%v, ended %d; want %v", err, ended, tc.want)
 				}
 				if took := time.Since(g.start); len(g.asked) != tc.asked || took != tc.after {
 					t.Errorf("asked %d times in %s, want %d in %s: %v", len(g.asked), took, tc.asked, tc.after, g.asked)
+				}
+			})
+		})
+	}
+}
+
+// TestVerifyEnds covers what ends a check that gets no token, which is what a
+// rotation then says: VerifyFor, or the rotation's own time running out first,
+// or its being stopped. Which of the first two is known as the check starts,
+// so a rotation that runs out of time later, as it removes the client secret,
+// still says Entra had all of VerifyFor; one whose time ends with VerifyFor,
+// to the instant, did too.
+func TestVerifyEnds(t *testing.T) {
+	invalid := &azure.ConnectionError{Problem: azure.ProblemInvalidSecret}
+	for name, tc := range map[string]struct {
+		// deadline is the rotation's, from the check's start, if it has one,
+		// and stop, if set, stops it then.
+		deadline, stop time.Duration
+		want           verifyEnd
+		after          time.Duration
+	}{
+		"no deadline":             {want: verifyRefused, after: VerifyFor},
+		"time enough":             {deadline: VerifyFor + time.Minute, want: verifyRefused, after: VerifyFor},
+		"ending with VerifyFor":   {deadline: VerifyFor, want: verifyRefused, after: VerifyFor},
+		"ending before VerifyFor": {deadline: VerifyFor - time.Second, want: verifyOutOfTime, after: VerifyFor - time.Second},
+		"stopped":                 {deadline: VerifyFor - time.Second, stop: 10 * time.Second, want: verifyStopped, after: 10 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g := &answering{answers: []answer{{invalid, time.Millisecond}}, start: time.Now()}
+				r := &Rotator{graph: g, VerifyFor: VerifyFor, VerifyEvery: VerifyEvery}
+				ctx := t.Context()
+				if tc.deadline > 0 {
+					var cancel context.CancelFunc
+					ctx, cancel = context.WithTimeout(ctx, tc.deadline)
+					defer cancel()
+				}
+				if tc.stop > 0 {
+					var stop context.CancelFunc
+					ctx, stop = context.WithCancel(ctx)
+					defer stop()
+					time.AfterFunc(tc.stop, stop)
+				}
+				ended, err := r.verify(ctx, target{connection: ConnectionEntra}, "value")
+				if !errors.Is(err, invalid) || ended != tc.want {
+					t.Errorf("%v, ended %d; want %v, ended %d", err, ended, invalid, tc.want)
+				}
+				if took := time.Since(g.start); took != tc.after {
+					t.Errorf("it ended after %s, want %s", took, tc.after)
+				}
+				// What a rotation says of it doesn't change once its time is up.
+				if tc.want == verifyRefused && !strings.Contains(r.unverified(ended), "issued no token with it within "+VerifyFor.String()) {
+					t.Errorf("a rotation says %q", r.unverified(ended))
 				}
 			})
 		})

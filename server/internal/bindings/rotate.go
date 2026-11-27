@@ -150,6 +150,12 @@ type Rotator struct {
 	// client secret, and between tries to remove one: by default
 	// removeWait. Tests shorten it.
 	RemoveWait time.Duration
+	// OrphansFor is how long a look for a client secret that Graph may have
+	// created without saying so may take, removing it included, and
+	// OrphanRecordFor how much of that is kept for recording what came of
+	// the removal (findOrphans): by default orphansTimeout and
+	// orphanRecordTimeout. Tests shorten them.
+	OrphansFor, OrphanRecordFor time.Duration
 }
 
 // RotatorOptions configure a Rotator.
@@ -779,8 +785,14 @@ func (r *Rotator) resolveAttempt(ctx context.Context, log *slog.Logger, q *dbq.Q
 func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, row dbq.LockBindingForRotationRow,
 	attempt orphans.Attempt, reads int, remove bool,
 ) (int, orphans.Handling) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), orphansTimeout)
+	look, record := r.orphansFor()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), look)
 	defer cancel()
+	// What it records once it has removed the client secret, or couldn't,
+	// has the end of the look's time kept for it: the removal can't use it.
+	recordCtx := ctx
+	ctx, done := context.WithTimeout(recordCtx, look-record)
+	defer done()
 	handling := orphans.Delete
 	if remove {
 		h, err := orphans.HandlingOf(ctx, r.q, row.OrganizationID)
@@ -853,12 +865,21 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 	if !r.removeIn(ctx, log, tg, row, s.KeyID) {
 		return 0, handling
 	}
-	if err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
-		return orphans.Deleted(ctx, tx, q, r.recorder, r.orphan(row, s))
+	if err := inTx(recordCtx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+		return orphans.Deleted(recordCtx, tx, q, r.recorder, r.orphan(row, s))
 	}); err != nil {
 		log.WarnContext(ctx, "couldn't record the deletion of an orphaned client secret", "key_id", s.KeyID, "error", err)
 	}
 	return 1, handling
+}
+
+// orphansFor is OrphansFor and OrphanRecordFor, or their defaults.
+func (r *Rotator) orphansFor() (look, record time.Duration) {
+	look, record = orphansTimeout, orphanRecordTimeout
+	if r.OrphansFor > 0 && r.OrphanRecordFor > 0 && r.OrphanRecordFor < r.OrphansFor {
+		look, record = r.OrphansFor, r.OrphanRecordFor
+	}
+	return look, record
 }
 
 // orphan is s, an orphaned client secret on the binding's app registration,

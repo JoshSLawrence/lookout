@@ -79,8 +79,12 @@ const (
 	// outcomeTimeout bounds recording a rotation's outcome (succeed, record).
 	outcomeTimeout = time.Minute
 	// orphansTimeout bounds finding, and removing, a client secret that
-	// Graph may have created without saying so (findOrphans).
+	// Graph may have created without saying so, and recording that
+	// (findOrphans).
 	orphansTimeout = time.Minute
+	// orphanRecordTimeout is the part of orphansTimeout kept for recording
+	// what came of the removal, which the removal can't use.
+	orphanRecordTimeout = 10 * time.Second
 )
 
 // RotateTail is the longest a rotation may go on after its own deadline. That's

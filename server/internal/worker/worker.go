@@ -92,9 +92,11 @@ import (
 // job's start, and their timeouts outlast that, with the steps that run after
 // it on contexts of their own, by rescue.Margin (bindings.JobTimeout,
 // selfrotation.JobTimeout). The other jobs' timeouts, at which River ends
-// their contexts, leave them the rest of RescueStuckJobsAfter for what they
-// record after that: a notification delivery, each write within
-// notify.RecordTimeout.
+// their contexts, leave them the rest of RescueStuckJobsAfter, with
+// rescue.Margin, for what they record after that: a notification delivery,
+// each write within notify.RecordTimeout, and a Rotation binding's cleanup,
+// what it removed within a minute of its own (bindings.CleanupWorker), so up
+// to a minute past its timeout.
 //
 // So a crashed worker's health checks can be queued again about 5 minutes
 // after they began, its syncs after their own timeout, about 32 minutes, and

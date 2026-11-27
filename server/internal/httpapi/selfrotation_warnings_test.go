@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -628,21 +629,88 @@ func TestSelfRotationSwitchesOnOneToken(t *testing.T) {
 		t.Fatal("Lookout switched without a token")
 	}
 
-	// The rotation's own time runs out before VerifyFor, as after a slow
-	// look at the connection: that's what it says, not that Entra refused.
-	r.VerifyFor = time.Hour
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	out, err = r.Check(ctx, id, true)
-	if out != selfrotation.OutcomeFailed || !errors.As(err, &failure) {
-		t.Fatalf("out of time: %s, %v", out, err)
+	// What ended the check is what it says: the rotation's own time running
+	// out before VerifyFor, as after a slow look at the connection, or its
+	// being stopped, rather than that Entra refused. The test ends the
+	// rotation's context as the check begins, not by the clock.
+	slowGraph := &tokenHookGraph{Graph: hookGraph{Graph: h.graph, h: h.hooks}}
+	slow := h.selfRotatorWith(slowGraph)
+	slow.VerifyFor = time.Hour
+	for name, tc := range map[string]struct {
+		end  func(c *endingContext)
+		want string
+	}{
+		"out of time": {(*endingContext).expire, "Lookout ran out of time to check that Entra accepts the new client secret: this rotation's time was up " +
+			"before Entra had issued a token with it, and before the 1h0m0s that Lookout gives it. Lookout removed it and keeps the current one, and will try again."},
+		"stopped": {(*endingContext).stop, "The rotation was stopped, as the worker stopped, before Entra had issued a token with the new client secret. " +
+			"Lookout removed it and keeps the current one, and will try again."},
+	} {
+		ctx := newEndingContext(t.Context(), time.Now().Add(30*time.Minute))
+		slowGraph.onToken = func(azure.Credentials) error {
+			tc.end(ctx)
+			return &azure.ConnectionError{Problem: azure.ProblemInvalidSecret, Err: errors.New("fake: not everywhere in Entra yet")}
+		}
+		out, err = slow.Check(ctx, id, true)
+		if out != selfrotation.OutcomeFailed || !errors.As(err, &failure) || failure.Message != tc.want {
+			t.Errorf("%s: %s, %v; want it to say %q", name, out, err, tc.want)
+		}
 	}
-	want = "Lookout ran out of time to check that Entra accepts the new client secret: this rotation's time was up before Entra had issued a token with it, " +
-		"and before the 1h0m0s that Lookout gives it. Lookout removed it and keeps the current one, and will try again."
-	if failure.Message != want {
-		t.Errorf("out of time, it says %q, want %q", failure.Message, want)
+
+	// Entra refused it for all of VerifyFor; the rotation's time then runs
+	// out as it fails to remove the client secret, which says nothing of
+	// what Entra did.
+	ctx := newEndingContext(t.Context(), time.Now().Add(30*time.Minute))
+	full := h.selfRotatorWith(&tokenHookGraph{Graph: hookGraph{Graph: h.graph, h: h.hooks}, onToken: func(azure.Credentials) error {
+		return &azure.ConnectionError{Problem: azure.ProblemInvalidSecret, Err: errors.New("fake: not everywhere in Entra yet")}
+	}})
+	h.hooks.removePassword = func(context.Context, func(context.Context) error) error {
+		ctx.expire()
+		return errors.New("fake: Graph didn't answer")
+	}
+	defer func() { h.hooks.removePassword = nil }()
+	out, err = full.Check(ctx, id, true)
+	want = "Entra didn't accept the new client secret yet: it issued no token with it within " + full.VerifyFor.String() + "."
+	if out != selfrotation.OutcomeFailed || !errors.As(err, &failure) || !strings.HasPrefix(failure.Message, want) ||
+		!strings.Contains(failure.Message, "It couldn't remove the new one") {
+		t.Errorf("removal outlasting the rotation: %s, %v; want it to say %q, and that it couldn't remove it", out, err, want)
 	}
 	if _, now := h.entraConnection(contoso); now.ClientSecret != switched.ClientSecret {
 		t.Fatal("Lookout switched without a token")
 	}
 }
+
+// endingContext is a context with a deadline, which a test ends when it
+// chooses, as that deadline passing does (expire), or as the worker stopping
+// does (stop).
+type endingContext struct {
+	context.Context
+	deadline time.Time
+	mu       sync.Mutex
+	done     chan struct{}
+	err      error
+}
+
+func newEndingContext(parent context.Context, deadline time.Time) *endingContext {
+	return &endingContext{Context: parent, deadline: deadline, done: make(chan struct{})}
+}
+
+func (c *endingContext) Deadline() (time.Time, bool) { return c.deadline, true }
+func (c *endingContext) Done() <-chan struct{}       { return c.done }
+
+func (c *endingContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+func (c *endingContext) end(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err == nil {
+		c.err = err
+		close(c.done)
+	}
+}
+
+func (c *endingContext) expire() { c.end(context.DeadlineExceeded) }
+func (c *endingContext) stop()   { c.end(context.Canceled) }

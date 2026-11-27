@@ -90,6 +90,11 @@ func TestLongJobTimeouts(t *testing.T) {
 	if job := (&bindings.RereadWorker{}).Timeout(nil); job != bindings.RereadTimeout+rescue.Margin || job <= worker.RescueStuckJobsAfter {
 		t.Errorf("a re-read's job may run for %s", job)
 	}
+	// A cleanup records what it removed for up to a minute past its job's
+	// timeout, which RescueStuckJobsAfter leaves room for.
+	if job := (&bindings.CleanupWorker{}).Timeout(nil); job != bindings.CleanupTimeout+time.Minute || job+time.Minute+rescue.Margin > worker.RescueStuckJobsAfter {
+		t.Errorf("a cleanup's job may run for %s, and record for a minute more", job)
+	}
 
 	// River's own deadline for each job is its timeout: what the job does has
 	// less.
