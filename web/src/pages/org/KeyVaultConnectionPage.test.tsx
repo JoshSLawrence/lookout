@@ -690,4 +690,21 @@ describe("A Key Vault connection's page", () => {
       "Lookout couldn't read the connection. Try again.",
     );
   });
+
+  it("keeps the vaults it loaded when loading them again fails, and says so", async () => {
+    const { queryClient } = open(
+      writer({ uses: { ...noUses, vaults: [payments], vaultBindingCount: 4 } }),
+      { at: `${path}?tab=vaults`, registered: [vault(payments)] },
+    );
+    await heading();
+    expect(
+      await within(panel()).findByRole("link", { name: "Payments production" }),
+    ).toBeInTheDocument();
+    server.use(handlers.registeredVaultsFails("Lookout couldn't list the vaults. Try again."));
+    await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "key-vaults"] });
+    expect(await within(panel()).findByRole("alert")).toHaveTextContent(
+      "Lookout couldn't list the vaults. Try again.",
+    );
+    expect(within(panel()).getByRole("link", { name: "Payments production" })).toBeInTheDocument();
+  });
 });

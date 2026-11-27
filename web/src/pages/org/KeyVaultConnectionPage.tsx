@@ -206,7 +206,12 @@ function ConnectionView({
             orgSlug={orgSlug}
             connection={c}
             onRemoved={async () => {
-              // The list shows it gone at once, however long it takes to load again.
+              // The list shows it gone at once, however long it takes to load
+              // again, and no load already under way puts it back.
+              await queryClient.cancelQueries({
+                queryKey: keyVaultConnectionsQuery(orgSlug).queryKey,
+                exact: true,
+              });
               queryClient.setQueryData(
                 keyVaultConnectionsQuery(orgSlug).queryKey,
                 (list) =>
@@ -455,7 +460,8 @@ function VaultsTab({
   return (
     <div ref={root}>
       <ErrorAlert error={vaults.error} />
-      {!vaults.isError && (
+      {/* A reload that fails keeps what loaded, under what went wrong. */}
+      {!(vaults.isError && vaults.data === undefined) && (
         <Table head={columns} label={`Vaults that use ${c.displayName}`}>
           {mine === undefined ? (
             <SkeletonRows columns={columns.length} />
