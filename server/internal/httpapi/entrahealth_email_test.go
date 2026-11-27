@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
@@ -277,13 +279,14 @@ func TestEntraHealthEmails(t *testing.T) {
 		}
 		sc.wantEmails("9 minutes")
 		sc.wantListed("9 minutes")
-		// The deploy started the count again: 3 more, the first 10 minutes ago.
-		sc.pass(time.Minute)
+		// The deploy started the run again: the throttled sync after it is its
+		// first, and the third after it, 10 minutes after that, makes it failing.
+		sc.pass(5 * time.Minute)
 		sc.sync(errUnreachable)
-		sc.wantEmails("10 minutes, the second after the deploy")
-		sc.pass(time.Minute)
+		sc.wantEmails("14 minutes, the second after the deploy")
+		sc.pass(5 * time.Minute)
 		sc.sync(errUnreachable)
-		if got := sc.wantEmails("the third after the deploy", sc.failing()); len(got) == 1 {
+		if got := sc.wantEmails("the third after the deploy, 10 minutes after the first", sc.failing()); len(got) == 1 {
 			e := got[0]
 			if e.Summary != vaulthealth.CauseOfEntra(vaulthealth.PartSync, string(azure.ProblemUnreachable)).Is ||
 				!strings.Contains(e.Stops, "may fail") || strings.Contains(e.Stops, "out of reach") {
@@ -1041,15 +1044,18 @@ func TestEntraHealthEmailOfDeploysWhileFailing(t *testing.T) {
 	sc.wantEmails("stopped syncs, 10 minutes after the first failure")
 	sc.wantListed("stopped syncs, 10 minutes after the first failure")
 	sc.pass(time.Minute)
+	// The stopped syncs started the run again, as it wasn't failing yet: this is
+	// its first failure, and the 10 minutes are counted from it.
 	sc.sync(errUnreachable)
-	sc.wantEmails("the second sync that fails, 11 minutes after the first")
-	sc.pass(time.Minute)
+	sc.wantEmails("the first sync that fails since the deploys, 11 minutes after the one before them")
+	for i := 2; i <= 3; i++ {
+		sc.pass(4 * time.Minute)
+		sc.sync(errUnreachable)
+		sc.wantEmails(fmt.Sprintf("failure %d since the deploys, %d minutes after the first", i, 4*(i-1)))
+	}
+	sc.pass(2 * time.Minute)
 	sc.sync(errUnreachable)
-	// The stopped syncs started the count again, keeping since when.
-	sc.wantEmails("the second since the deploys")
-	sc.pass(time.Minute)
-	sc.sync(errUnreachable)
-	sc.wantEmails("the third since the deploys", sc.failing())
+	sc.wantEmails("the fourth since the deploys, 10 minutes after the first", sc.failing())
 }
 
 // failThenSave is a connection emailed as failing as Graph refuses its reads,
@@ -1186,11 +1192,20 @@ func (sc *entraScene) syncFailures() int32 {
 	return n
 }
 
+func (sc *entraScene) firstSyncFailure() *time.Time {
+	sc.h.t.Helper()
+	var first *time.Time
+	if err := sc.h.pool.QueryRow(sc.h.t.Context(), `SELECT first_sync_failure_at FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&first); err != nil {
+		sc.h.t.Fatal(err)
+	}
+	return first
+}
+
 // TestEntraHealthEmailOfFailuresEitherSideOfADeploy: a sync the worker stops
-// starts the count of failures again, keeping since when they failed: so 2
-// failed syncs, a deploy and 1 more are no outage, and an outage that a deploy
-// comes in the middle of is failing 3 failed syncs after it (a fourth review of
-// #263).
+// starts the run of failures again, until they're failing: so 2 failed syncs, a
+// deploy and 1 more are no outage, and an outage that a deploy comes in the
+// middle of is failing once 3 syncs after it have failed over 10 minutes (the
+// fourth and fifth reviews of #263).
 func TestEntraHealthEmailOfFailuresEitherSideOfADeploy(t *testing.T) {
 	parallel(t)
 	t.Run("two, and one", func(t *testing.T) {
@@ -1221,11 +1236,11 @@ func TestEntraHealthEmailOfFailuresEitherSideOfADeploy(t *testing.T) {
 		sc.pass(15 * time.Minute)
 		for range 2 {
 			sc.sync(errUnreachable)
-			sc.pass(time.Minute)
+			sc.pass(5 * time.Minute)
 		}
 		sc.wantEmails("2 failed syncs after the restart")
 		sc.sync(errUnreachable)
-		if got := sc.wantEmails("the third after the restart", sc.failing()); len(got) == 1 && time.Since(got[0].FailingSince) > time.Minute {
+		if got := sc.wantEmails("the third after the restart, 10 minutes after the first", sc.failing()); len(got) == 1 && time.Since(got[0].FailingSince) > time.Minute {
 			t.Errorf("failing since %s, want now: it's the third after the restart that makes it so", got[0].FailingSince)
 		}
 	})
@@ -1326,11 +1341,19 @@ func TestEntraHealthEmailOfASaveBetweenFailures(t *testing.T) {
 
 // TestEntraHealthEmailOfASyncThatRanOutOfTimeWhileLocked: recording a sync that
 // ran out of time, and its email, waits for a locked Organization row only so
-// long: the email is then recorded at the next sync.
+// long: the failure is stored, and the email is recorded at the next sync,
+// though a deploy stops one between (the fourth and fifth reviews of #263).
 func TestEntraHealthEmailOfASyncThatRanOutOfTimeWhileLocked(t *testing.T) {
 	parallel(t)
+	t.Run("the next sync fails", func(t *testing.T) { parallel(t); ranOutOfTimeWhileLocked(t, false) })
+	t.Run("a deploy, then a sync fails", func(t *testing.T) { parallel(t); ranOutOfTimeWhileLocked(t, true) })
+}
+
+func ranOutOfTimeWhileLocked(t *testing.T, deploy bool) {
 	sc := newEntraScene(t)
 	sc.syncer.RecordTimeout = 500 * time.Millisecond
+	// An admin's change, in a connection of its own, as the test pool has one.
+	other := dbtest.OtherProcess(t, sc.h.pool)
 	sc.sync(errUnreachable)
 	sc.pass(5 * time.Minute)
 	sc.sync(errUnreachable)
@@ -1338,12 +1361,12 @@ func TestEntraHealthEmailOfASyncThatRanOutOfTimeWhileLocked(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
 	locked := make(chan pgx.Tx, 1)
-	// An admin's change, holding the Organization's row past the sync's deadline.
 	admin := t.Context()
 	sc.graph.set(func() error {
-		tx, err := sc.h.pool.Begin(admin)
+		tx, err := other.Begin(admin)
 		if err != nil {
 			t.Error(err)
+			return err
 		}
 		if _, err := tx.Exec(admin, `SELECT 1 FROM organizations WHERE id = $1 FOR UPDATE`, sc.orgID); err != nil {
 			t.Error(err)
@@ -1367,8 +1390,93 @@ func TestEntraHealthEmailOfASyncThatRanOutOfTimeWhileLocked(t *testing.T) {
 		<-done
 	}
 	_ = tx.Rollback(t.Context())
+	var problem *string
+	var failures int32
+	var since *time.Time
+	if err := sc.h.pool.QueryRow(t.Context(), `SELECT last_sync_problem, sync_failures, sync_failing_since FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&problem, &failures, &since); err != nil {
+		t.Fatal(err)
+	}
+	if problem == nil || *problem != vaulthealth.ProblemSyncStopped || failures != 3 || since == nil {
+		t.Errorf("the sync that ran out of time stored problem %v, %d failures, failing since %v; want %q, 3 and set", problem, failures, since, vaulthealth.ProblemSyncStopped)
+	}
 	sc.wantEmails("its email waited for the lock no longer")
+	if deploy {
+		sc.pass(time.Minute)
+		sc.stop()
+		sc.run()
+		sc.wantEmails("a deploy stops the next sync")
+	}
 	sc.pass(time.Minute)
 	sc.sync(errUnreachable)
-	sc.wantEmails("the next sync", sc.failing())
+	sc.run()
+	sc.wantEmails("the next sync that fails", sc.failing())
+	sc.pass(time.Minute)
+	sc.sync(errUnreachable)
+	sc.run()
+	sc.wantEmails("and the one after")
+}
+
+// TestEntraHealthEmailOfFailuresEitherSideOfADowntime: the time a deploy took
+// isn't counted towards the 10 minutes: a throttled sync, 15 minutes down and 3
+// throttled syncs a minute apart are no outage, as 4 throttled syncs over 3
+// minutes aren't (a fifth review of #263).
+func TestEntraHealthEmailOfFailuresEitherSideOfADowntime(t *testing.T) {
+	parallel(t)
+	t.Run("no downtime", func(t *testing.T) {
+		parallel(t)
+		sc := newEntraScene(t)
+		for range 4 {
+			sc.sync(errThrottled)
+			sc.run()
+			sc.pass(time.Minute)
+		}
+		sc.wantEmails("4 throttled over 3 minutes")
+		sc.sync(nil)
+		sc.run()
+		sc.wantEmails("passes")
+	})
+	t.Run("downtime", func(t *testing.T) {
+		parallel(t)
+		sc := newEntraScene(t)
+		sc.sync(errThrottled)
+		sc.pass(time.Minute)
+		sc.stop()
+		sc.pass(15 * time.Minute)
+		for range 3 {
+			sc.sync(errThrottled)
+			sc.run()
+			sc.pass(time.Minute)
+		}
+		sc.wantEmails("1 throttled, 15 minutes down, 3 throttled over 2 minutes")
+		sc.wantListed("1 throttled, 15 minutes down, 3 throttled over 2 minutes")
+		sc.sync(nil)
+		sc.run()
+		sc.wantEmails("passes")
+	})
+}
+
+// TestEntraHealthEmailOfADeployOnceFailing: a deploy leaves a connection that's
+// failing failing, and the next sync that passes says it works again.
+func TestEntraHealthEmailOfADeployOnceFailing(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	sc.sync(errUnreachable)
+	sc.pass(5 * time.Minute)
+	sc.sync(errUnreachable)
+	sc.pass(6 * time.Minute)
+	sc.sync(errUnreachable)
+	sc.run()
+	sc.wantEmails("failing", sc.failing())
+	first := sc.firstSyncFailure()
+	sc.stop()
+	sc.run()
+	sc.wantEmails("a deploy")
+	sc.wantListed("a deploy", "sync_failed")
+	if got := sc.firstSyncFailure(); first == nil || got == nil || !got.Equal(*first) {
+		t.Errorf("a deploy once failing: the first failure is %v, want %v, as it was", got, first)
+	}
+	sc.pass(time.Minute)
+	sc.sync(nil)
+	sc.run()
+	sc.wantEmails("passes", sc.works())
 }

@@ -94,10 +94,12 @@ type simulation struct {
 	lastSync, lastToken   string
 	syncFound, tokenFound time.Duration
 	// syncRun counts the syncs that have failed in a row, which one the worker
-	// stopped, or that stopped at its permissions, starts again, and syncRunMax
-	// the most it has counted since the first of them: what's failing once 3
-	// have stays so, though the count starts again.
-	syncRun, syncRunMax int32
+	// stopped, or that stopped at its permissions, starts again; until its syncs
+	// are failing, such a sync starts the run again too, forgetting syncFound.
+	// syncFailing is whether Lookout stored them as failing, after the last sync:
+	// what's checked is that they became so only once the run was long enough.
+	syncRun     int32
+	syncFailing bool
 	// tokenAt is when its Key Vault token was last checked, and failingAt when it
 	// was last emailed as failing.
 	tokenAt, failingAt time.Duration
@@ -627,8 +629,12 @@ func (s *simulation) syncOnce(err error, stop bool) {
 	switch {
 	case stop, rechecked && s.insufficient:
 		// Stopped as the worker stopped, or at the check of its permissions,
-		// which says nothing of its syncs, but starts their count again.
+		// which says nothing of its syncs, but starts their count again, and,
+		// until they're failing, their run (a fifth review of #263).
 		s.syncRun = 0
+		if !s.syncFailing && s.syncFound >= 0 {
+			s.syncFound = -1
+		}
 	default:
 		p := ""
 		if got != nil {
@@ -636,12 +642,12 @@ func (s *simulation) syncOnce(err error, stop bool) {
 		}
 		found(&s.lastSync, &s.syncFound, p, s.now)
 		if s.syncFound < 0 {
-			s.syncRun, s.syncRunMax = 0, 0
+			s.syncRun = 0
 		} else {
 			s.syncRun++
-			s.syncRunMax = max(s.syncRunMax, s.syncRun)
 		}
 	}
+	s.syncFailed()
 	s.read(s.entra, true)
 }
 
@@ -662,7 +668,7 @@ func (s *simulation) perturb() {
 		} else {
 			s.secret, s.savedAt = secret, s.now
 			// What its syncs found is forgotten, and starts again.
-			s.lastSync, s.syncFound, s.syncRun, s.syncRunMax = "", -1, 0, 0
+			s.lastSync, s.syncFound, s.syncRun, s.syncFailing = "", -1, 0, false
 			s.entraEmails["(saves)"]++
 		}
 		s.note("an Organization admin saves a client secret: %d", res.StatusCode)
@@ -698,6 +704,32 @@ func (s *simulation) perturb() {
 			own: v.own}
 		s.removed = false
 		s.note("%s is registered again", v.name)
+	}
+}
+
+// syncFailed holds the Entra connection's syncs becoming failing, after a sync, to
+// what's true: what its last sync found, which may pass only once 3 syncs in a
+// row have failed, 10 minutes or more from the first of their run.
+func (s *simulation) syncFailed() {
+	s.t.Helper()
+	var since *time.Time
+	if e := s.h.pool.QueryRow(s.t.Context(), `SELECT sync_failing_since FROM entra_tenants WHERE tenant_id = $1`, s.contoso).Scan(&since); e != nil {
+		s.t.Fatal(e)
+	}
+	was := s.syncFailing
+	s.syncFailing = since != nil
+	if was || !s.syncFailing {
+		return
+	}
+	p := s.lastSync
+	switch {
+	case p == "" || s.syncFound < 0:
+		s.fail("%s's syncs are failing, and its last sync found %q", s.entra.name, p)
+	case vaulthealth.OfSync(p).Class != vaulthealth.MayPass:
+	case s.syncRun < vaulthealth.MinFailedSyncs:
+		s.fail("%s's syncs are failing for %s after %d in a row failed", s.entra.name, p, s.syncRun)
+	case s.now-s.syncFound+s.driftSince(s.syncFound) < vaulthealth.RetryAfterFailure:
+		s.fail("%s's syncs are failing for %s, %s after the first of the run failed", s.entra.name, p, s.now-s.syncFound)
 	}
 }
 
@@ -742,8 +774,8 @@ func (s *simulation) entraFailing(e checkEmail) {
 	if p != vaulthealth.ProblemWriteInsufficient && vaulthealth.OfSync(p).Class == vaulthealth.MayPass && s.now-first+s.driftSince(first) < vaulthealth.RetryAfterFailure {
 		s.fail("%s is emailed for %s, %s after it was first found, which may pass", o.name, p, s.now-first)
 	}
-	if ofSyncs && vaulthealth.OfSync(p).Class == vaulthealth.MayPass && s.syncRunMax < vaulthealth.MinFailedSyncs {
-		s.fail("%s is emailed for %s after at most %d syncs in a row failed", o.name, p, s.syncRunMax)
+	if ofSyncs && !s.syncFailing {
+		s.fail("%s is emailed for %s, and its syncs aren't failing", o.name, p)
 	}
 	if len(s.listed()) == 0 {
 		s.fail("%s is emailed as failing, and the Overview doesn't list it", o.name)
