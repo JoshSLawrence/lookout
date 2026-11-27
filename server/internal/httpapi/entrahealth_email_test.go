@@ -1395,7 +1395,8 @@ func TestEntraHealthEmailOfASaveBetweenFailures(t *testing.T) {
 // long: the failure is stored, and the email is recorded at the next sync,
 // though a deploy stops one between (the fourth and fifth reviews of #263).
 func TestEntraHealthEmailOfASyncThatRanOutOfTimeWhileLocked(t *testing.T) {
-	parallel(t)
+	// Its subtests each make a harness, so it holds no slot of its own.
+	t.Parallel()
 	t.Run("the next sync fails", func(t *testing.T) { parallel(t); ranOutOfTimeWhileLocked(t, false) })
 	t.Run("a deploy, then a sync fails", func(t *testing.T) { parallel(t); ranOutOfTimeWhileLocked(t, true) })
 }

@@ -31,3 +31,18 @@ func TestEveryTestIsParallel(t *testing.T) {
 	t.Parallel()
 	paralleltest.Check(t, serialTests, "parallel")
 }
+
+// slotOwners take harness slots for harnesses of their own, and have subtests
+// that take slots too.
+var slotOwners = paralleltest.Owners{
+	"TestEntraHealthEmailOfAWorkerThatWasDown": "makes two harnesses itself, sc's and hourly's, beside its subtests'",
+}
+
+// TestNoTestHoldsASlotItsSubtestsWaitFor checks that no test holds harness
+// slots that it doesn't use while its subtests wait for theirs: enough such
+// tests would hold every slot, and the package would deadlock until it timed
+// out (#290).
+func TestNoTestHoldsASlotItsSubtestsWaitFor(t *testing.T) {
+	t.Parallel()
+	paralleltest.CheckHeldSlots(t, slotOwners, "parallel", "holdHarnesses")
+}
