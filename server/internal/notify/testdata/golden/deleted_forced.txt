@@ -3,9 +3,11 @@ Lookout · Contoso
 A superseded client secret of Payroll API was deleted
 =====================================================
 
-Lookout deleted a superseded client secret from the app registration
-Payroll API, claimed by the Payments Team, as someone asked, before it
-expired.
+Forced cleanup · Payments Team · Payroll API
+
+Someone forced a cleanup: Lookout deleted a superseded client secret
+from the app registration Payroll API, claimed by the Payments Team,
+before it expired.
 
   Client secret       payroll-prod
   Key ID              9a8b0000-0000-4000-8000-000000000002

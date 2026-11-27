@@ -346,7 +346,7 @@ func TestClaimRequestBudget(t *testing.T) {
 	first := decode[api.ClaimRequest](t, h.requestClaim(o.blake, o.export.Id, o.payments.Id, "Ours"))
 	wantStatus(t, h.decideClaimRequest(o.blake, first.Id, "cancel", ""), http.StatusOK)
 	wantStatus(t, h.requestClaim(o.blake, o.export.Id, o.payments.Id, "Ours, really"), http.StatusCreated)
-	if got := h.mailTo("Claim request: Payments wants Contoso Data Export"); len(got) != 1 {
+	if got := h.mailTo("Claim request: the Payments Team wants Contoso Data Export"); len(got) != 1 {
 		t.Errorf("a resubmission within the hour emailed again: %v", got)
 	}
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'claim_request.submitted'
@@ -355,7 +355,7 @@ func TestClaimRequestBudget(t *testing.T) {
 	}
 	// Another Team's request for it emails them.
 	wantStatus(t, h.requestClaim(o.dana, o.export.Id, o.ops.Id, "Ours too"), http.StatusCreated)
-	if got := h.mailTo("Claim request: Operations wants Contoso Data Export"); len(got) != 1 {
+	if got := h.mailTo("Claim request: the Operations Team wants Contoso Data Export"); len(got) != 1 {
 		t.Errorf("another Team's request emailed %v", got)
 	}
 
@@ -473,7 +473,7 @@ func TestClaimRequests(t *testing.T) {
 		blakes.AppRegistration.DisplayName != "Contoso Data Export" || blakes.DecidedAt != nil {
 		t.Errorf("claim request: %+v", blakes)
 	}
-	if got := h.mailTo("Claim request: Payments wants Contoso Data Export"); !slices.Equal(got, []string{"avery@contoso.example", "erin@contoso.example"}) {
+	if got := h.mailTo("Claim request: the Payments Team wants Contoso Data Export"); !slices.Equal(got, []string{"avery@contoso.example", "erin@contoso.example"}) {
 		t.Errorf("the claim request emailed %v, want every Organization admin", got)
 	}
 	wantError(t, h.requestClaim(o.blake, o.export.Id, o.payments.Id, "Again"), http.StatusConflict, "claim_request_pending")

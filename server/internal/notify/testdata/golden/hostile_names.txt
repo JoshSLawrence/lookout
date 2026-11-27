@@ -3,6 +3,8 @@ Lookout · Contoso <R&D> "Labs"
 This is a test email from Lookout
 =================================
 
+Test email · Mail connection
+
 Alex "Al" <Morgan> & co sent it to check the Mail connection of Contoso
 <R&D> "Labs". It arrived, so Lookout can send notification email through
 it.

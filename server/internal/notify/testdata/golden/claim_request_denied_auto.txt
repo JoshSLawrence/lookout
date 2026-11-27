@@ -3,6 +3,8 @@ Lookout · Contoso
 The Payments Team’s claim request for Fabrikam Connector was denied
 ===================================================================
 
+Denied · Payments Team · Fabrikam Connector
+
 The Payments Team’s request to claim the app registration Fabrikam
 Connector was denied automatically.
 

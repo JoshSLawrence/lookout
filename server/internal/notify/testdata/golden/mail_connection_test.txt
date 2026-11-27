@@ -3,6 +3,8 @@ Lookout · Contoso
 This is a test email from Lookout
 =================================
 
+Test email · Mail connection
+
 Alex Morgan sent it to check the Mail connection of Contoso. It arrived,
 so Lookout can send notification email through it.
 

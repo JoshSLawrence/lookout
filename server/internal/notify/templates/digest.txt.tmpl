@@ -1,13 +1,17 @@
 {{define "title"}}{{(digest .).Title}}{{end}}
 
-{{- define "body" -}}
+{{- define "under-eyebrow" -}}
 {{- $d := digest . -}}
-{{$d.Cadence}} · {{$d.Context}}
 {{- with $d.AsOf}}
 {{.}}
 {{- end}}
+{{- with $d.ScheduleOff}}
+{{.}}
+{{- end}}
+{{- end}}
 
-{{$d.Lede}}
+{{- define "body" -}}
+{{- $d := digest . -}}
 {{- with $d.Attention}}
 
 {{h2 .Heading}}

@@ -1,7 +1,7 @@
 {{define "preheader"}}The app registration {{.AppRegistrationName}} was deleted in Entra, so Lookout has paused its Rotation bindings. Restore it by {{day .RestoreBy}} to resume them.{{end}}
 
 {{- define "content" -}}
-{{template "eyebrow" (eyebrow (pill "warning" "Deleted in Entra · bindings paused") (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
+{{template "eyebrow" (eyebrow (pill "danger" "Deleted in Entra · bindings paused") (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
 {{template "title" (printf "%s was deleted in Entra" .AppRegistrationName)}}
 {{template "lede" (rich "The app registration " (strong .AppRegistrationName) (printf ", which the %s Team claims, was deleted in Entra, so Lookout has paused its Rotation bindings." .TeamName))}}
 {{template "deftable" (deftable "Paused Rotation bindings"

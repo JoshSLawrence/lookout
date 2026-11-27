@@ -3,10 +3,10 @@ Lookout · Contoso
 Self-rotation of the Entra connection of Contoso is failing
 ===========================================================
 
-Lookout couldn’t rotate the client secret of the Entra connection of
-Contoso, on the app registration Lookout (Contoso). It has failed once.
-Lookout still uses the client secret it has, which keeps working until
-it expires.
+Failing · 1 attempt · Entra connection · Contoso
+
+Lookout couldn’t rotate its client secret. The client secret it uses
+keeps working until 17 Nov 2026, 09:46 UTC; fix this before then.
 
   Connection                     Entra connection of Contoso
   App registration               Lookout (Contoso)
@@ -16,11 +16,10 @@ What went wrong, and what to do:
 Microsoft Graph didn't create the client secret. Lookout tries again; if
 it keeps failing, check Lookout's logs.
 
-Fix this before 17 Nov 2026, 09:46 UTC, when the client secret Lookout
-uses expires. Lookout keeps trying.
+Lookout keeps trying.
 
 Open the connection’s settings:
-https://lookout.contoso.example/o/contoso/settings/entra-tenants
+https://lookout.contoso.example/o/contoso/entra-tenants
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail

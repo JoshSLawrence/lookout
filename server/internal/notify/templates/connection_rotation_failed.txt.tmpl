@@ -1,17 +1,25 @@
 {{define "title"}}Self-rotation of {{.Connection}} is failing{{end}}
 
 {{- define "body" -}}
-Lookout couldn’t rotate the client secret of {{.Connection}}{{if .AppRegistrationName}}, on the app registration {{.AppRegistrationName}}{{end}}. It has failed {{if eq .Failures 1}}once{{else}}{{.Failures}} times in a row{{end}}. Lookout still uses the client secret it has, which keeps working until it expires.
+{{if and .CurrentExpiresAt (expired .CurrentExpiresAt) -}}
+Lookout couldn’t rotate its client secret, and the one it uses expired on {{date .CurrentExpiresAt}}, so the connection has stopped working. Fix this now.
+{{- else -}}
+Lookout couldn’t rotate its client secret{{if eq .Failures 1}}.{{else}}: {{.Failures}} attempts in a row have failed.{{end}}
+{{- if .CurrentExpiresAt}} The client secret it uses keeps working until {{date .CurrentExpiresAt}}; fix this before then.
+{{- else}} Lookout still uses the client secret it has.
+{{- end}}
+{{- end}}
+{{- if .Stuck}} Lookout can’t rotate it until you do.{{end}}
 
 {{deflist
   (row "Connection" "text" (withoutArticle .Connection))
   (and .AppRegistrationName (row "App registration" "text" .AppRegistrationName))
-  (and .CurrentExpiresAt (row "Current client secret expires" "text" (date .CurrentExpiresAt)))}}
+  (and .CurrentExpiresAt (row (or (and (expired .CurrentExpiresAt) "Expired") "Current client secret expires") "text" (date .CurrentExpiresAt)))}}
 
 What went wrong, and what to do:
 {{.Error}}
 
-{{if .CurrentExpiresAt}}Fix this before {{date .CurrentExpiresAt}}, when the client secret Lookout uses expires. {{end}}Lookout keeps trying.
+Lookout keeps trying.
 {{- if .SettingsURL}}
 
 Open the connection’s settings:

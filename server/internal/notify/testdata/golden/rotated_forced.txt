@@ -3,7 +3,9 @@ Lookout · Contoso
 A client secret of Payroll API was rotated
 ==========================================
 
-As someone asked, Lookout rotated the client secret of the app
+Forced rotation · Payments Team · Payroll API
+
+Someone forced a rotation: Lookout rotated the client secret of the app
 registration Payroll API, claimed by the Payments Team, into the Key
 Vault secret payroll-client-secret.
 

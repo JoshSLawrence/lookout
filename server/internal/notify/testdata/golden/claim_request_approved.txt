@@ -3,6 +3,8 @@ Lookout · Contoso
 The Payments Team’s claim request for Fabrikam Connector was approved
 =====================================================================
 
+Approved · Payments Team · Fabrikam Connector
+
 Alex Morgan approved the Payments Team’s request to claim the app
 registration Fabrikam Connector. The Team now claims it.
 

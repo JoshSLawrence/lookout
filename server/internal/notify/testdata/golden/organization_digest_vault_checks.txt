@@ -6,17 +6,14 @@ Organization digest for Contoso
 Daily digest · Contoso · times in America/New_York
 As of Mon 16 Nov, 04:48 EST
 
-What needs attention across Contoso, what happened, and what’s due
-before the next digest.
-
 Needs attention
 ---------------
 
-Since Sun 15 Nov · Checks failing (unreachable) · Payments production
+Since Sun 15 Nov · Failing (unreachable) · Payments production
   Registered vault
   https://lookout.contoso.example/o/contoso/key-vaults/7a1c0f52-4e0b-4c5d-9d2e-000000000001
 
-Since Sun 15 Nov · Checks failing · Vault writer
+Since Sun 15 Nov · Failing · Vault writer
   Key Vault connection
   https://lookout.contoso.example/o/contoso/key-vaults/connections#7a1c0f52-4e0b-4c5d-9d2e-000000000002
 

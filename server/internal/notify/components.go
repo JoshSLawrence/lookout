@@ -62,6 +62,15 @@ func newEyebrow(p pillView, context string) eyebrowView {
 	return eyebrowView{Pill: p, Context: context}
 }
 
+// line is the eyebrow as the text part says it, under its title: the
+// pill's text, then the context, "Rotated · Payments Team · Payroll API".
+func (e eyebrowView) line() string {
+	if e.Context == "" {
+		return e.Pill.Text
+	}
+	return e.Pill.Text + " · " + e.Context
+}
+
 // The kinds of definition table row.
 const (
 	// rowText is a value in body text.
@@ -273,8 +282,9 @@ func componentFuncs() map[string]any {
 		// plural counts: (plural .Failures "attempt") is "1 attempt", or
 		// "3 attempts".
 		"plural": plural,
-		// withoutArticle drops a connection name's leading "the ", for an
-		// eyebrow or a table: "the Mail connection" is "Mail connection".
+		// withoutArticle drops a connection name's leading "the ", for a
+		// table row: "the Mail connection" is "Mail connection". An eyebrow
+		// frames a connection with ConnectionData.Context instead.
 		"withoutArticle": func(s string) string { return strings.TrimPrefix(s, "the ") },
 		// sentence starts a sentence with a connection's name, or a vault's:
 		// "The Mail connection".

@@ -38,7 +38,7 @@ const (
 	sampleVaultURI     = "https://contoso-payments.vault.azure.net/"
 	sampleSecretName   = "payroll-client-secret"
 	sampleEntraConn    = "the Entra connection of Contoso"
-	sampleEntraConnURL = sampleBaseURL + "/o/contoso/settings/entra-tenants"
+	sampleEntraConnURL = sampleBaseURL + "/o/contoso/entra-tenants"
 	sampleMailConnURL  = sampleBaseURL + "/o/contoso/email"
 	sampleTeamListURL  = sampleBaseURL + "/o/contoso/app-registrations?teamId=1"
 	// hostileOrg is an Organization name with characters HTML must escape.
@@ -824,9 +824,9 @@ func vaultChecksDigest() DigestData {
 	d := organizationDigest()
 	url := sampleBaseURL + "/o/contoso/key-vaults"
 	d.Attention.Items = append([]DigestAttentionItem{
-		{What: "Checks failing (unreachable)", Name: "Payments production", Detail: "Registered vault", At: at(0, -12), AtIs: AttentionSince,
+		{What: "Failing (unreachable)", Name: "Payments production", Detail: "Registered vault", At: at(0, -12), AtIs: AttentionSince,
 			URL: url + "/7a1c0f52-4e0b-4c5d-9d2e-000000000001", Danger: true},
-		{What: "Checks failing", Name: "Vault writer", Detail: "Key Vault connection", At: at(0, -6), AtIs: AttentionSince,
+		{What: "Failing", Name: "Vault writer", Detail: "Key Vault connection", At: at(0, -6), AtIs: AttentionSince,
 			URL: url + "/connections#7a1c0f52-4e0b-4c5d-9d2e-000000000002", Danger: true},
 	}, d.Attention.Items...)
 	return d

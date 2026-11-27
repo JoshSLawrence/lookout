@@ -3,6 +3,8 @@ Lookout · Contoso
 A superseded client secret of Payroll API was already gone
 ==========================================================
 
+Already gone · Payments Team · Payroll API
+
 Lookout came to clean up a superseded client secret of the app
 registration Payroll API, claimed by the Payments Team, and found it
 already gone from Entra, so it no longer tracks it.

@@ -134,7 +134,7 @@ func TestMembershipRequestApproved(t *testing.T) {
 		t.Errorf("Membership request: %+v", r)
 	}
 	// Only the Team's owner is emailed, not the Organization admin.
-	sent := h.sentTo("Dana Invitee asks to join Payments")
+	sent := h.sentTo("Dana Invitee asks to join the Payments Team")
 	if len(sent) != 1 || sent["blake@contoso.example"] == "" {
 		t.Fatalf("the request emailed %v, want only Payments' Team owner", sent)
 	}
@@ -217,7 +217,7 @@ func TestMembershipRequestApproved(t *testing.T) {
 		team.MyRole == nil || *team.MyRole != api.TeamMyRoleMember {
 		t.Errorf("Dana's view of Payments once approved: %+v", team)
 	}
-	sent = h.sentTo("You've joined Payments")
+	sent = h.sentTo("You've joined the Payments Team")
 	if len(sent) != 1 || !strings.Contains(sent["dana@fabrikam.example"], "Blake Member approved") ||
 		!strings.Contains(sent["dana@fabrikam.example"], "Welcome aboard.") ||
 		!strings.Contains(sent["dana@fabrikam.example"], h.base+"/o/contoso/teams/"+o.payments.Id.String()) {
@@ -278,7 +278,7 @@ func TestMembershipRequestDeniedAndCancelled(t *testing.T) {
 		got.DecidedBy.Id != o.avery.accountID || got.Reason == nil || got.Automatic {
 		t.Errorf("denied: %+v", got)
 	}
-	sent := h.sentTo("Your request to join Payments was denied")
+	sent := h.sentTo("Your request to join the Payments Team was denied")
 	if len(sent) != 1 || !strings.Contains(sent["dana@fabrikam.example"], "Payments is for the payroll squad.") {
 		t.Errorf("the denial emailed %v, want Dana with the reason", sent)
 	}
@@ -288,7 +288,7 @@ func TestMembershipRequestDeniedAndCancelled(t *testing.T) {
 	res = h.askToJoin(o.dana, o.payments.Id, "Please reconsider.")
 	wantStatus(t, res, http.StatusCreated)
 	second := decode[api.MembershipRequest](t, res)
-	if sent := h.sentTo("Dana Invitee asks to join Payments"); len(sent) != 1 {
+	if sent := h.sentTo("Dana Invitee asks to join the Payments Team"); len(sent) != 1 {
 		t.Errorf("asking again within the hour emailed again: %v", sent)
 	}
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'membership_request.submitted' AND details->>'emailed' = 'false'`); n != 1 {
@@ -375,7 +375,7 @@ func TestMembershipRequestApprovedByJoiningDirectly(t *testing.T) {
 		got[0].Reason == nil || *got[0].Reason != "Added to the Team by Blake Member." || got[0].DecidedBy == nil || got[0].DecidedBy.Id != o.blake.accountID {
 		t.Errorf("Dana's request once she was added: %+v", got)
 	}
-	sent := h.sentTo("You've joined Payments")
+	sent := h.sentTo("You've joined the Payments Team")
 	if text := sent["dana@fabrikam.example"]; len(sent) != 1 || !strings.Contains(text, "Blake Member added you") ||
 		strings.Count(text, "Blake Member") != 1 {
 		t.Errorf("being added emailed %v, want Dana told once who added her", sent)
@@ -401,7 +401,7 @@ func TestMembershipRequestApprovedByJoiningDirectly(t *testing.T) {
 		got[0].Status != api.ClaimRequestStatusApproved || !got[0].Automatic {
 		t.Errorf("Dana's request to join Operations once she took it over: %+v", got)
 	}
-	if sent := h.sentTo("You've joined Operations"); len(sent) != 1 {
+	if sent := h.sentTo("You've joined the Operations Team"); len(sent) != 1 {
 		t.Errorf("taking over emailed %v, want Dana", sent)
 	}
 	if got := h.membershipRequests(o.avery, "status=pending"); len(got) != 0 {

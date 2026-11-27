@@ -3,6 +3,8 @@ Lookout · Contoso
 Orphaned client secret: Payroll API
 ===================================
 
+Orphaned · left in Entra · Payments Team · Payroll API
+
 Lookout found an orphaned client secret on the app registration Payroll
 API in Contoso, claimed by the Payments Team. Lookout created it, but
 never received its value, so no Key Vault secret holds it: it’s a

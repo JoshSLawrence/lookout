@@ -50,7 +50,7 @@ func TestDigestTemplates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "Weekly Team digest for Pay<ments>: 27 since the last digest, 0 coming up"; msg.Subject != want {
+	if want := "Weekly Team digest for Pay<ments>: 2 need attention"; msg.Subject != want {
 		t.Errorf("subject = %q, want %q", msg.Subject, want)
 	}
 	for _, want := range []string{
@@ -61,6 +61,12 @@ func TestDigestTemplates(t *testing.T) {
 	} {
 		if !strings.Contains(flatText(msg.Text), want) || !strings.Contains(msg.HTML, strings.ReplaceAll(want, "<", "&lt;")) {
 			t.Errorf("the digest doesn't say %q:\n%s", want, msg.Text)
+		}
+	}
+	// No lede lists the sections under it: Needs attention comes next.
+	for _, never := range []string{"What needs attention in", "what happened to them"} {
+		if strings.Contains(msg.Text, never) || strings.Contains(msg.HTML, never) {
+			t.Errorf("the digest still has a lede that lists its sections, %q", never)
 		}
 	}
 	// Needs attention comes first.
@@ -130,10 +136,10 @@ func TestDigestTemplates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "Daily Organization digest for Contoso: 27 since the last digest, 0 coming up"; msg.Subject != want {
+	if want := "Daily Organization digest for Contoso: 2 need attention"; msg.Subject != want {
 		t.Errorf("subject = %q, want %q", msg.Subject, want)
 	}
-	for _, want := range []string{"What needs attention across Contoso", "Daily digest · Contoso · times in America/New_York", "Payroll <API> (Payments Team)"} {
+	for _, want := range []string{"Organization digest for Contoso", "Daily digest · Contoso · times in America/New_York", "Payroll <API> (Payments Team)"} {
 		if !strings.Contains(flatText(msg.Text), want) {
 			t.Errorf("the text doesn't say %q:\n%s", want, msg.Text)
 		}
@@ -340,11 +346,14 @@ func TestDigestSeeAll(t *testing.T) {
 	}
 }
 
-// TestDigestSubject: a digest whose only news is events it couldn't read
-// says so, rather than "0 since the last digest, 0 coming up".
+// TestDigestSubject: a digest's subject says how many things need
+// attention, the one count a reader acts on; the other counts are in the
+// preheader. One whose only news is events it couldn't read says so,
+// rather than that nothing needs attention, and one recorded before
+// digests had Needs attention keeps the counts it had.
 func TestDigestSubject(t *testing.T) {
 	for skipped, want := range map[int]string{
-		0: "Weekly Team digest for Payments: 0 since the last digest, 0 coming up",
+		0: "Weekly Team digest for Payments: nothing needs attention",
 		1: "Weekly Team digest for Payments: 1 event Lookout couldn’t read",
 		3: "Weekly Team digest for Payments: 3 events Lookout couldn’t read",
 	} {
@@ -356,23 +365,46 @@ func TestDigestSubject(t *testing.T) {
 	}
 	d := sampleDigest()
 	d.Since.Skipped = 2
-	if got, want := renderSample(t, sample{"subject", KindTeamDigest, d}).Subject,
-		"Weekly Team digest for Payments: 5 since the last digest, 2 coming up"; got != want {
+	msg := renderSample(t, sample{"subject", KindTeamDigest, d})
+	if got, want := msg.Subject, "Weekly Team digest for Payments: 2 need attention"; got != want {
 		t.Errorf("subject %q, want %q", got, want)
+	}
+	for _, want := range []string{"Since the last digest: Rotations 3", "Coming up: Scheduled rotations 1"} {
+		if !strings.Contains(msg.HTML, want) {
+			t.Errorf("the preheader doesn't say %q", want)
+		}
+	}
+	d.Attention.Items = d.Attention.Items[:1]
+	if got, want := renderSample(t, sample{"subject", KindTeamDigest, d}).Subject, "Weekly Team digest for Payments: 1 needs attention"; got != want {
+		t.Errorf("subject %q, want %q", got, want)
+	}
+	// Some aren't listed, and count all the same.
+	d.Attention.More = 6
+	if got, want := renderSample(t, sample{"subject", KindTeamDigest, d}).Subject, "Weekly Team digest for Payments: 7 need attention"; got != want {
+		t.Errorf("subject %q, want %q", got, want)
+	}
+	// Nothing needs attention, though things happened.
+	d.Attention = &DigestAttention{Items: []DigestAttentionItem{}}
+	if got, want := renderSample(t, sample{"subject", KindTeamDigest, d}).Subject, "Weekly Team digest for Payments: nothing needs attention"; got != want {
+		t.Errorf("subject %q, want %q", got, want)
+	}
+	d.Attention = nil
+	if got, want := renderSample(t, sample{"subject", KindTeamDigest, d}).Subject, "Weekly Team digest for Payments: 5 since the last digest, 2 coming up"; got != want {
+		t.Errorf("recorded before Needs attention: subject %q, want %q", got, want)
 	}
 }
 
 // TestOffScheduleDigest: a digest whose schedule is off, sent on demand,
 // names no cadence and promises no next digest: its subject and eyebrow
-// say no cadence, its lede says the schedule is off, and its "coming up"
+// say no cadence, a line under its title says the schedule is off, and its "coming up"
 // section is what's due in the next 7 days.
 func TestOffScheduleDigest(t *testing.T) {
 	for _, kind := range []Kind{KindTeamDigest, KindOrganizationDigest} {
 		d := offScheduleDigest()
-		want := "Team digest for Payments: 5 since the last digest, 2 coming up"
+		want := "Team digest for Payments: 2 need attention"
 		if kind == KindOrganizationDigest {
 			d.TeamName = ""
-			want = "Organization digest for Contoso: 5 since the last digest, 2 coming up"
+			want = "Organization digest for Contoso: 2 need attention"
 		}
 		msg := renderSample(t, sample{"off", kind, d})
 		if msg.Subject != want {
@@ -380,10 +412,13 @@ func TestOffScheduleDigest(t *testing.T) {
 		}
 		text := flatText(msg.Text)
 		for _, w := range []string{"Schedule off", "This digest’s schedule is off, so no digest is due next.",
-			"what’s due in the next 7 days", "Due in the next 7 days", "Until Mon 23 Nov, 09:46 GMT"} {
+			"Due in the next 7 days", "Until Mon 23 Nov, 09:46 GMT"} {
 			if !strings.Contains(text, w) || !strings.Contains(msg.HTML, w) {
 				t.Errorf("%s doesn't say %q:\n%s", kind, w, text)
 			}
+		}
+		if !strings.Contains(msg.HTML, `color:#6f685f;">This digest’s schedule is off, so no digest is due next.</p>`) {
+			t.Errorf("%s doesn't say its schedule is off in a muted line", kind)
 		}
 		for _, never := range []string{"Weekly", "Daily", "before the next digest", "Coming up before"} {
 			if strings.Contains(text, never) || strings.Contains(msg.HTML, never) {

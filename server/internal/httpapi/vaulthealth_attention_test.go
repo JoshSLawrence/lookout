@@ -84,10 +84,10 @@ func TestVaultHealthNeedsAttention(t *testing.T) {
 	a := newAttentionScene(t)
 	h := a.h
 	const (
-		unreachable = "Checks failing (unreachable): Payments production (Registered vault)"
-		first       = "Checks failing (no token): First (Registered vault)"
-		second      = "Checks failing (no token): Second (Registered vault)"
-		writer      = "Checks failing: Vault writer (Key Vault connection)"
+		unreachable = "Failing (unreachable): Payments production (Registered vault)"
+		first       = "Failing (no token): First (Registered vault)"
+		second      = "Failing (no token): Second (Registered vault)"
+		writer      = "Failing: Vault writer (Key Vault connection)"
 	)
 	// The digest's lines about connections and vaults.
 	digest := func(b *browser) (notify.DigestData, []string) {
@@ -120,13 +120,13 @@ func TestVaultHealthNeedsAttention(t *testing.T) {
 			a.failVault(a.first.Id, "forbidden", 2*time.Hour)
 			a.failVault(a.second.Id, "wrong_tenant", time.Hour)
 		}, []string{
-			"Checks failing (firewall): Payments production (Registered vault)", "Checks failing (lacks permissions): First (Registered vault)",
-			"Checks failing (wrong Entra tenant): Second (Registered vault)",
+			"Failing (firewall): Payments production (Registered vault)", "Failing (lacks permissions): First (Registered vault)",
+			"Failing (wrong Entra tenant): Second (Registered vault)",
 		}},
 		{"a vault URI that isn't allowed, and something else", func() {
 			a.failVault(a.vault.Id, "not_allowed", 2*time.Hour)
 			a.failVault(a.first.Id, "failed", time.Hour)
-		}, []string{"Checks failing (vault URI not allowed): Payments production (Registered vault)", "Checks failing: First (Registered vault)"}},
+		}, []string{"Failing (vault URI not allowed): Payments production (Registered vault)", "Failing: First (Registered vault)"}},
 		{"a connection", func() { a.failWriter("invalid_secret", time.Hour) }, []string{writer}},
 		{"a connection and its vaults that get no token", func() {
 			a.failWriter("invalid_secret", time.Hour)
@@ -137,7 +137,7 @@ func TestVaultHealthNeedsAttention(t *testing.T) {
 			a.failWriter("invalid_secret", 3*time.Hour)
 			a.failVault(a.first.Id, "connection", 2*time.Hour)
 			a.failVault(a.second.Id, "forbidden", 2*time.Hour)
-		}, []string{writer, "Checks failing (lacks permissions): Second (Registered vault)"}},
+		}, []string{writer, "Failing (lacks permissions): Second (Registered vault)"}},
 		{"vaults with no token of a connection that isn't failing", func() {
 			a.failVault(a.first.Id, "connection", 2*time.Hour)
 			a.failVault(a.second.Id, "connection", time.Hour)
@@ -172,7 +172,7 @@ func TestVaultHealthNeedsAttention(t *testing.T) {
 		{"an Entra connection that could not sync, and can again", func() {
 			a.failVault(a.vault.Id, "connection", 2*time.Hour)
 			h.exec(`UPDATE entra_tenants SET last_sync_error = 'x', last_sync_error_at = $2, last_sync_succeeded_at = $2::timestamptz + interval '1 minute' WHERE tenant_id = $1`, a.contoso, a.sum.now.Add(-time.Hour))
-		}, []string{"Checks failing (no token): Payments production (Registered vault)"}},
+		}, []string{"Failing (no token): Payments production (Registered vault)"}},
 		{"an Entra connection that can't sync", func() {
 			a.failVault(a.vault.Id, "connection", 2*time.Hour)
 			h.exec(`UPDATE entra_tenants SET last_sync_error = 'x', last_sync_error_at = $2, last_sync_succeeded_at = $2::timestamptz - interval '1 day',
@@ -183,7 +183,7 @@ func TestVaultHealthNeedsAttention(t *testing.T) {
 			a.failVault(a.vault.Id, "connection", 2*time.Hour)
 			h.exec(`UPDATE entra_tenants SET last_sync_error = 'x', last_sync_error_at = $2, last_sync_succeeded_at = $2::timestamptz - interval '1 day',
 				last_sync_problem = 'unreachable', first_sync_failure_at = $2 WHERE tenant_id = $1`, a.contoso, a.sum.now.Add(-time.Minute))
-		}, []string{"Checks failing (no token): Payments production (Registered vault)"}},
+		}, []string{"Failing (no token): Payments production (Registered vault)"}},
 		{"an Entra connection that syncs, and gets no Key Vault token", func() {
 			a.failVault(a.vault.Id, "connection", 2*time.Hour)
 			h.exec(`UPDATE entra_tenants SET key_vault_checked_at = $2, key_vault_problem = 'consent_missing', key_vault_first_failure_at = $2,
@@ -198,7 +198,7 @@ func TestVaultHealthNeedsAttention(t *testing.T) {
 			h.exec(`INSERT INTO connection_self_rotations (organization_id, connection, entra_tenant_id, end_at) VALUES ($1, 'entra', $2, $3)`, a.orgID, a.contoso, a.sum.now.Add(-time.Minute))
 		}, []string{"Client secret expired: Contoso (Entra connection)"}},
 		{"an Entra connection that syncs, whose Key Vault token is refused", func() { a.failVault(a.vault.Id, "connection", 2*time.Hour) },
-			[]string{"Checks failing (no token): Payments production (Registered vault)"}},
+			[]string{"Failing (no token): Payments production (Registered vault)"}},
 		{"a vault that was failing with another client ID", func() {
 			a.failVault(a.vault.Id, "forbidden", time.Hour)
 			h.exec(`UPDATE registered_vaults SET last_tested_client_id = gen_random_uuid() WHERE id = $1`, a.vault.Id)
@@ -215,7 +215,7 @@ func TestVaultHealthNeedsAttention(t *testing.T) {
 			t.Errorf("%s: Avery's digest has\n%q\nwant\n%q", tc.what, got, tc.want)
 		}
 		for _, it := range d.Attention.Items {
-			if strings.HasPrefix(it.What, "Checks failing") && (!it.Danger || it.AtIs != notify.AttentionSince) {
+			if strings.HasPrefix(it.What, "Failing") && (!it.Danger || it.AtIs != notify.AttentionSince) {
 				t.Errorf("%s: %+v", tc.what, it)
 			}
 		}

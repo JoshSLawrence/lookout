@@ -3,6 +3,8 @@ Lookout · Contoso
 The Entra connection of Contoso is failing
 ==========================================
 
+Failing · Entra connection · Contoso
+
 Entra refuses the connection’s client secret. Lookout can’t sync the
 Entra tenant or rotate client secrets in it, and the connection’s 2
 Registered vaults are out of reach, until this is fixed. Lookout keeps

@@ -3,6 +3,8 @@ Lookout · Contoso
 Payroll API was deleted in Entra
 ================================
 
+Deleted in Entra · bindings paused · Payments Team · Payroll API
+
 The app registration Payroll API, which the Payments Team claims, was
 deleted in Entra, so Lookout has paused its Rotation bindings.
 

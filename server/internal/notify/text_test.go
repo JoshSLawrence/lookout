@@ -80,9 +80,17 @@ func TestTextLinesFit(t *testing.T) {
 	}
 }
 
+// eyebrowPattern is an email's eyebrow: its pill's text, and its context,
+// if any.
+var eyebrowPattern = regexp.MustCompile(`(?s)style="margin:0 0 10px;border-collapse:separate;">\s*<tr>\s*<td valign="top">\s*<table[^>]*>\s*<tr>\s*<td class="lo-pill-[a-z]+"[^>]*>(.*?)</td>\s*</tr>\s*</table>\s*</td>(?:\s*<td valign="top" class="lo-fg3"[^>]*>([^<]*)</td>)?`)
+
+// tagPattern is an HTML tag.
+var tagPattern = regexp.MustCompile(`<[^>]+>`)
+
 // TestTextFrame: every sample's text part has layout.txt.tmpl's frame:
-// the header, the HTML's title underlined, one labelled link at most per
-// URL line, and the footer after the signature separator.
+// the header, the HTML's title underlined, the HTML's eyebrow under it,
+// one labelled link at most per URL line, and the footer after the
+// signature separator.
 func TestTextFrame(t *testing.T) {
 	for _, s := range samples() {
 		t.Run(s.name, func(t *testing.T) {
@@ -103,6 +111,25 @@ func TestTextFrame(t *testing.T) {
 			}
 			if want := strings.Join(strings.Fields(html.UnescapeString(regexp.MustCompile(`<[^>]+>`).ReplaceAllString(h1[1], ""))), " "); title != want {
 				t.Errorf("the text's title is %q, the HTML's %q", title, want)
+			}
+			// Under the title, the HTML's eyebrow: its pill's text, then
+			// its context, on lines of its own; a digest's "As of" line
+			// follows it.
+			eb := eyebrowPattern.FindStringSubmatch(msg.HTML)
+			if eb == nil {
+				t.Fatal("the HTML has no eyebrow")
+			}
+			want := html.UnescapeString(tagPattern.ReplaceAllString(eb[1], ""))
+			if eb[2] != "" {
+				want += " · " + html.UnescapeString(eb[2])
+			}
+			_, afterTitle, _ := strings.Cut(rest, titleBlock+"\n\n")
+			eyebrow, _, _ := strings.Cut(afterTitle, "\n\n")
+			if w := wrapText(want); eyebrow != w && !strings.HasPrefix(eyebrow, w+"\n") {
+				t.Errorf("the text's lines under the title are %q, want the eyebrow %q", eyebrow, w)
+			}
+			if strings.Count(msg.Text, "\n"+wrapText(want)+"\n") != 1 {
+				t.Errorf("the text says its eyebrow more than once:\n%s", msg.Text)
 			}
 			_, footer, ok := strings.Cut(msg.Text, "\n\n-- \n")
 			if !ok {

@@ -3,6 +3,8 @@ Lookout · Contoso
 The Key Vault connection Vault writer is failing
 ================================================
 
+Failing · Key Vault connection · Vault writer
+
 Entra refuses the connection’s client secret, so Lookout gets no Key
 Vault token with it. The connection’s 3 Registered vaults are out of
 reach, so rotations into them fail until this is fixed. Lookout keeps

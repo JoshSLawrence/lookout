@@ -7,6 +7,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 )
 
@@ -194,5 +196,31 @@ func TestConnectionOrphanSinceLinks(t *testing.T) {
 	found := []notify.DigestCount{{Label: orphanedCount, Count: 1}}
 	if got, _ := s.sinceListURL(member, found, map[uuid.UUID]bool{}, true); got != want {
 		t.Errorf("a member sees a connection's orphan at %q, want %q", got, want)
+	}
+}
+
+// TestConnectionItemWords: an Organization admin's digest names a
+// connection's or a Registered vault's problem with the words the pages
+// use: the pill's Failing, with the cause in a word where that tells one
+// from another, and the Glossary's "can't sync" for Write mode
+// Insufficient.
+func TestConnectionItemWords(t *testing.T) {
+	s := &Scheduler{}
+	vault, conn := uuid.New(), uuid.New()
+	unreachable, forbidden := string(azure.KeyVaultUnreachable), string(azure.KeyVaultForbidden)
+	for _, c := range []struct {
+		row  dbq.ListConnectionAttentionRow
+		want string
+	}{
+		{dbq.ListConnectionAttentionRow{Connection: "entra", Name: "Contoso", Problem: "write_insufficient"}, "Can’t sync (Write mode Insufficient)"},
+		{dbq.ListConnectionAttentionRow{Connection: "entra", Name: "Contoso", Problem: "sync_failed"}, "Sync failing"},
+		{dbq.ListConnectionAttentionRow{Connection: "entra", Name: "Contoso", Problem: "check_failing"}, "No Key Vault token"},
+		{dbq.ListConnectionAttentionRow{Name: "Payments production", Problem: "check_failing", RegisteredVaultID: &vault, CheckProblem: &unreachable}, "Failing (unreachable)"},
+		{dbq.ListConnectionAttentionRow{Name: "Payments production", Problem: "check_failing", RegisteredVaultID: &vault, CheckProblem: &forbidden}, "Failing (lacks permissions)"},
+		{dbq.ListConnectionAttentionRow{Name: "Vault writer", Problem: "check_failing", KeyVaultConnectionID: &conn}, "Failing"},
+	} {
+		if got := s.connectionItem(target{orgSlug: "contoso"}, c.row).What; got != c.want {
+			t.Errorf("%s, %s: %q, want %q", c.row.Name, c.row.Problem, got, c.want)
+		}
 	}
 }

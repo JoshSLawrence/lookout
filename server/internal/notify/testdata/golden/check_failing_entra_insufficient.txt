@@ -3,6 +3,8 @@ Lookout · Contoso
 The Entra connection of Contoso is failing
 ==========================================
 
+Failing · Entra connection · Contoso
+
 The connection hasn’t been granted Application.Read.All or
 Application.ReadWrite.All, which Lookout needs to sync the tenant.
 Lookout stops every sync that checks the connection’s permissions, as

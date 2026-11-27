@@ -3,6 +3,8 @@ Lookout · Contoso
 A superseded client secret of Payroll API is deleted when it expires
 ====================================================================
 
+Deletes on 2 Dec 2026 · Payments Team · Payroll API
+
 Lookout will delete a superseded client secret from the app registration
 Payroll API, claimed by the Payments Team, when it expires, on 2 Dec
 2026, 09:30 UTC.

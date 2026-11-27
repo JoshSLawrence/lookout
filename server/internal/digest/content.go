@@ -322,7 +322,7 @@ func (s *Scheduler) connectionItem(t target, c dbq.ListConnectionAttentionRow) n
 	case "sync_failed":
 		it.What = "Sync failing"
 	case "write_insufficient":
-		it.What = "Can’t write"
+		it.What = "Can’t sync (Write mode Insufficient)"
 	case "client_secret_unreadable":
 		it.What = "Client secret unreadable"
 	case "self_rotation_failing":
@@ -332,7 +332,7 @@ func (s *Scheduler) connectionItem(t target, c dbq.ListConnectionAttentionRow) n
 	case "client_secret_expiring":
 		it.What, it.AtIs, it.Danger = "Client secret expiring", notify.AttentionExpires, false
 	case "check_failing":
-		it.What = "Checks failing"
+		it.What = "Failing"
 		if c.Connection == "entra" {
 			// Its syncs work, but it gets no Key Vault token.
 			it.What = "No Key Vault token"
