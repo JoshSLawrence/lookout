@@ -199,7 +199,13 @@ func (sc *entraScene) dbNowOf() time.Time {
 }
 
 func (sc *entraScene) failing() string { return "failing: " + sc.name }
-func (sc *entraScene) works() string   { return "works again: " + sc.name }
+
+// entraPage is the Entra tenant's page, its Entra connection's, which its
+// emails open.
+func (sc *entraScene) entraPage() string {
+	return sc.h.base + "/o/contoso/entra-tenants/" + sc.contoso.String()
+}
+func (sc *entraScene) works() string { return "works again: " + sc.name }
 
 // TestEntraHealthEmails covers an Entra connection's: one email when it becomes
 // failing, at once for what a person has to fix and after 10 minutes for what may
@@ -218,7 +224,7 @@ func TestEntraHealthEmails(t *testing.T) {
 			e := got[0]
 			cause := vaulthealth.CauseOfEntra(vaulthealth.PartSync, string(azure.ProblemInvalidSecret))
 			if e.Summary != cause.Is || e.Advice != cause.Advice("") || e.Kind != "Entra connection" || e.Object != "the Entra connection of "+sc.name ||
-				!strings.HasSuffix(e.URL, "/o/contoso/entra-tenants") || e.ClientID != contosoSeed.ClientID.String() ||
+				e.Open != "Open the Entra connection" || e.URL != sc.entraPage() || e.ClientID != contosoSeed.ClientID.String() ||
 				!strings.Contains(e.Stops, "can’t sync the Entra tenant or rotate client secrets in it") || !strings.Contains(e.Vaults, "Payments production") ||
 				time.Since(e.FailingSince) > time.Minute || e.LastRecoveredAt != nil {
 				t.Errorf("it says %s", e.raw)
@@ -240,7 +246,8 @@ func TestEntraHealthEmails(t *testing.T) {
 		sc.run()
 		if got := sc.wantEmails("once it works", sc.works()); len(got) == 1 {
 			cause := vaulthealth.CauseOfEntra(vaulthealth.PartSync, string(azure.ProblemInvalidSecret))
-			if got[0].Summary != cause.Was || got[0].how != "" || got[0].Verdict != "Syncs resume" {
+			// The same page as its Failing email, in the same words.
+			if got[0].Summary != cause.Was || got[0].how != "" || got[0].Verdict != "Syncs resume" || got[0].Open != "Open the Entra connection" || got[0].URL != sc.entraPage() {
 				t.Errorf("it says %s", got[0].raw)
 			}
 		}
@@ -370,7 +377,7 @@ func TestEntraHealthEmails(t *testing.T) {
 			e := got[0]
 			cause := vaulthealth.CauseOfEntra(vaulthealth.PartKeyVault, string(azure.ProblemConsentMissing))
 			if e.Summary != cause.Is || e.Advice != vaulthealth.EntraAdvice(vaulthealth.PartKeyVault, cause, 1) || !strings.Contains(e.Stops, "Lookout still syncs the tenant.") ||
-				!strings.Contains(e.Stops, "out of reach") || !strings.HasSuffix(e.URL, "/o/contoso/key-vaults") {
+				!strings.Contains(e.Stops, "out of reach") || e.Open != "Open the Entra connection" || e.URL != sc.entraPage() {
 				t.Errorf("it says %s", e.raw)
 			}
 		}
@@ -390,7 +397,9 @@ func TestEntraHealthEmails(t *testing.T) {
 			t.Fatalf("due a check of its Key Vault token: %v %v", due, err)
 		}
 		sc.checkEntra()
-		sc.wantEmails("a token again", sc.works())
+		if got := sc.wantEmails("a token again", sc.works()); len(got) == 1 && (got[0].Open != "Open the Entra connection" || got[0].URL != sc.entraPage()) {
+			t.Errorf("it opens %q, %s", got[0].Open, got[0].URL)
+		}
 		// Its vault, which failed for that, is checked again at once, and passes.
 		sc.wantQueued("lifted", sc.vault.Id)
 		sc.check(sc.vault.Id)

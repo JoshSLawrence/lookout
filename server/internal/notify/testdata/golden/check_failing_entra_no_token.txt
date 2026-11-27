@@ -23,8 +23,8 @@ Lookout, which says whether Entra gives one.
 
 Lookout keeps checking, and emails you once the connection works again.
 
-Open the Key Vaults page:
-https://lookout.contoso.example/o/contoso/key-vaults
+Open the Entra connection:
+https://lookout.contoso.example/o/contoso/entra-tenants/1e2d0000-0000-4000-8000-000000000005
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail

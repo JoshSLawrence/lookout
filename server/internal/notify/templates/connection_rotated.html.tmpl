@@ -15,6 +15,6 @@
 {{template "lede" "The client secret it replaced is superseded: it stays valid until it expires, and then Lookout removes it from the app registration."}}
 {{- end}}
 {{- if .SettingsURL}}
-{{template "button" (button "Open the connection’s settings" .SettingsURL)}}
+{{template "button" (button .OpenLabel .SettingsURL)}}
 {{- end}}
 {{- end}}

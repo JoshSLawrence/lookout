@@ -13,7 +13,7 @@ Mail connection's client secrets and doesn't know which one it uses.
 Grant the Entra connection Application.ReadWrite.OwnedBy, or enter the
 client secret's expiry by hand.
 
-Open the connection’s settings:
+Open the Mail connection:
 https://lookout.contoso.example/o/contoso/email
 
 -- 

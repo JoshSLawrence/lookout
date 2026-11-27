@@ -13,8 +13,8 @@ UTC, so its Key Vault token no longer counts.
   Failing from     16 Nov 2026, 08:40 UTC
   Found no vault   16 Nov 2026, 09:40 UTC
 
-Open the Entra tenants page:
-https://lookout.contoso.example/o/contoso/entra-tenants
+Open the Entra connection:
+https://lookout.contoso.example/o/contoso/entra-tenants/1e2d0000-0000-4000-8000-000000000005
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail

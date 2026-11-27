@@ -20,7 +20,7 @@ Add it as an owner in Entra, then force a rotation.
 
 Lookout keeps trying.
 
-Open the connection’s settings:
+Open the Mail connection:
 https://lookout.contoso.example/o/contoso/email
 
 -- 

@@ -22,7 +22,7 @@ an access policy with the Get, List and Set secret permissions.
 
 Lookout keeps checking, and emails you once the vault works again.
 
-Open the vault’s page:
+Open the Registered vault:
 https://lookout.contoso.example/o/contoso/key-vaults/3f2a0000-0000-4000-8000-000000000003
 
 -- 

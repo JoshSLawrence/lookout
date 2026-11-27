@@ -22,6 +22,6 @@
 {{- $do := or (and .Expired "Enter a new client secret.") (and .SelfRotationOff (printf "Turn on self-rotation, or enter a new client secret before %s." (deadline .ExpiresAt))) (printf "Enter a new client secret before %s, or fix what stops Lookout rotating it." (deadline .ExpiresAt))}}
 {{template "callout" (callout $pill.Tone "What to do" (printf "%s\n%s" $do .Reason))}}
 {{- if .SettingsURL}}
-{{template "button" (button "Open the connection’s settings" .SettingsURL)}}
+{{template "button" (button .OpenLabel .SettingsURL)}}
 {{- end}}
 {{- end}}

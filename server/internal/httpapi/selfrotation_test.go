@@ -231,6 +231,10 @@ func TestEntraConnectionSelfRotation(t *testing.T) {
 	if got := h.mailTo("Rotated: the Entra connection of Contoso"); !slices.Equal(got, []string{"avery@contoso.example"}) {
 		t.Fatalf("Rotated went to %v, want the Organization admin only", got)
 	}
+	// It opens the Entra tenant's page, which is its Entra connection's.
+	if text := h.lastText("Rotated: the Entra connection of Contoso"); !strings.Contains(text, "Open the Entra connection:\n"+h.base+"/o/contoso/entra-tenants/"+contoso.String()) {
+		t.Errorf("the email doesn't link to the Entra connection:\n%s", text)
+	}
 	if !slices.Contains(h.auditActions(o.orgID), "connection.rotated") {
 		t.Fatal("no connection.rotated audit entry")
 	}
@@ -431,6 +435,10 @@ func TestMailConnectionSelfRotation(t *testing.T) {
 	}
 	if got := h.mailTo("Rotated: the Mail connection"); !slices.Equal(got, []string{"avery@contoso.example"}) {
 		t.Fatalf("Rotated went to %v", got)
+	}
+	// It opens the Email page, where the Mail connection is.
+	if text := h.lastText("Rotated: the Mail connection"); !strings.Contains(text, "Open the Mail connection:\n"+h.base+"/o/contoso/email\n") {
+		t.Errorf("the email doesn't link to the Mail connection:\n%s", text)
 	}
 	a := findApp(h.appRegistrations(o.blake, "contoso", ""), "Lookout mail")
 	if a == nil || !a.IsMailConnection || a.SelfRotation == nil || a.SelfRotation.LastRotatedAt == nil {

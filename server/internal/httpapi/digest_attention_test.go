@@ -33,7 +33,9 @@ func TestDigestNeedsAttentionForConnectionOrphans(t *testing.T) {
 func testConnectionOrphanDigest(t *testing.T, kind string) {
 	sc := newDigestScene(t)
 	o, h := sc.bindingsOrg, sc.h
-	app, name, link := o.conn, "Contoso", h.base+"/o/contoso/entra-tenants"
+	// Its row opens the connection's page: an Entra connection's is its
+	// Entra tenant's.
+	app, name, link := o.conn, "Contoso", h.base+"/o/contoso/entra-tenants/"+o.contoso.String()
 	if kind == "Key Vault connection" {
 		c := h.addKeyVaultConnection(o.avery, "Vault writer", o.contoso, o.export.AppId, "writer")
 		// Another with its client ID, which doesn't make it two lines.
@@ -44,7 +46,7 @@ func testConnectionOrphanDigest(t *testing.T, kind string) {
 		wantStatus(t, h.call(o.avery, http.MethodPost, "/api/v1/orgs/holdings/key-vault-connections", api.CreateKeyVaultConnectionRequest{
 			DisplayName: "A holdings writer", TenantId: o.contoso, ClientId: o.export.AppId, ClientSecret: new("writer"),
 		}), http.StatusCreated)
-		app, name, link = o.export, "Vault writer", h.base+"/o/contoso/key-vaults/connections#"+c.Id.String()
+		app, name, link = o.export, "Vault writer", h.base+"/o/contoso/key-vaults/connections/"+c.Id.String()
 	}
 	key := uuid.New()
 	h.exec(`INSERT INTO client_secrets (app_registration_id, key_id, display_name, end_at)

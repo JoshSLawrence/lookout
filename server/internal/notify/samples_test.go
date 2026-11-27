@@ -38,8 +38,9 @@ const (
 	sampleVaultURI     = "https://contoso-payments.vault.azure.net/"
 	sampleSecretName   = "payroll-client-secret"
 	sampleEntraConn    = "the Entra connection of Contoso"
-	sampleEntraConnURL = sampleBaseURL + "/o/contoso/entra-tenants"
+	sampleEntraConnURL = sampleBaseURL + "/o/contoso/entra-tenants/1e2d0000-0000-4000-8000-000000000005"
 	sampleMailConnURL  = sampleBaseURL + "/o/contoso/email"
+	sampleVaultConnURL = sampleBaseURL + "/o/contoso/key-vaults/connections/7c1d0000-0000-4000-8000-000000000004"
 	sampleTeamListURL  = sampleBaseURL + "/o/contoso/app-registrations?teamId=1"
 	// hostileOrg is an Organization name with characters HTML must escape.
 	hostileOrg = `Contoso <R&D> "Labs"`
@@ -123,7 +124,7 @@ func samples() []sample {
 		OrganizationName: "Contoso", Kind: "Registered vault", Label: "Vault", Name: "Payments prod",
 		Object: "the Registered vault Payments prod", Noun: "the vault",
 		VaultURI: sampleVaultURI, Connection: "the Key Vault connection Vault writer",
-		Open: "Open the vault’s page", URL: sampleBaseURL + "/o/contoso/key-vaults/3f2a0000-0000-4000-8000-000000000003",
+		Open: "Open the Registered vault", URL: sampleBaseURL + "/o/contoso/key-vaults/3f2a0000-0000-4000-8000-000000000003",
 	}
 	rotatesNext := time.Date(2026, 11, 17, 2, 0, 0, 0, time.UTC)
 	vaultFailing := CheckFailingData{
@@ -152,7 +153,7 @@ func samples() []sample {
 	checkedConn := CheckData{
 		OrganizationName: "Contoso", Kind: "Key Vault connection", Label: "Connection", Name: "Vault writer",
 		Object: "the Key Vault connection Vault writer", Noun: "the connection",
-		Open: "Open the connection’s settings", URL: sampleBaseURL + "/o/contoso/key-vaults/connections#7c1d0000-0000-4000-8000-000000000004",
+		Open: "Open the Key Vault connection", URL: sampleVaultConnURL,
 	}
 	connFailing := CheckFailingData{
 		CheckData: checkedConn, Stops: "The connection’s 3 Registered vaults are out of reach, so rotations into them fail until this is fixed.",
@@ -196,7 +197,7 @@ func samples() []sample {
 	// these are what's sent.
 	checkedEntra := CheckData{
 		OrganizationName: "Contoso", Kind: "Entra connection", Label: "Entra tenant", Name: "Contoso",
-		Object: sampleEntraConn, Noun: "the connection", Open: "Open the Entra tenants page", URL: sampleBaseURL + "/o/contoso/entra-tenants",
+		Object: sampleEntraConn, Noun: "the connection", Open: "Open the Entra connection", URL: sampleEntraConnURL,
 	}
 	entraUse := vaulthealth.EntraUse{Vaults: 2, Bindings: 12, VaultBindings: 3}
 	entraFailing := func(part vaulthealth.EntraPart, problem string, use vaulthealth.EntraUse, bindings int) CheckFailingData {
@@ -214,7 +215,6 @@ func samples() []sample {
 	}
 	entraFailingSync := entraFailing(vaulthealth.PartSync, "invalid_secret", entraUse, entraUse.Bindings)
 	entraNoToken := entraFailing(vaulthealth.PartKeyVault, "consent_missing", entraUse, entraUse.VaultBindings)
-	entraNoToken.Open, entraNoToken.URL = "Open the Key Vaults page", sampleBaseURL+"/o/contoso/key-vaults"
 	entraUnreachable := entraFailing(vaulthealth.PartSync, "unreachable", vaulthealth.EntraUse{Bindings: 4}, 4)
 	entraUnreachable.LastRecoveredAt = new(at(-1, 0))
 	entraInsufficient := entraFailing(vaulthealth.PartPermissions, vaulthealth.ProblemWriteInsufficient, entraUse, entraUse.Bindings)
@@ -234,15 +234,15 @@ func samples() []sample {
 
 	entraConn := ConnectionData{
 		OrganizationName: "Contoso", Connection: sampleEntraConn,
-		AppRegistrationName: "Lookout (Contoso)", SettingsURL: sampleEntraConnURL,
+		AppRegistrationName: "Lookout (Contoso)", SettingsURL: sampleEntraConnURL, Open: "Open the Entra connection",
 	}
 	mailConn := ConnectionData{
 		OrganizationName: "Contoso", Connection: "the Mail connection",
-		AppRegistrationName: "Lookout Mail", SettingsURL: sampleMailConnURL,
+		AppRegistrationName: "Lookout Mail", SettingsURL: sampleMailConnURL, Open: "Open the Mail connection",
 	}
 	vaultConn := ConnectionData{
 		OrganizationName: "Contoso", Connection: "the Key Vault connection Vault writer",
-		AppRegistrationName: "Lookout vault writer", SettingsURL: "https://lookout.contoso.example/o/contoso/key-vaults/connections#7c1d0000-0000-4000-8000-000000000004",
+		AppRegistrationName: "Lookout vault writer", SettingsURL: sampleVaultConnURL, Open: "Open the Key Vault connection",
 	}
 	mailConnUnnamed := mailConn
 	mailConnUnnamed.AppRegistrationName = ""
@@ -805,7 +805,7 @@ func organizationDigest() DigestData {
 	d.PeriodStart, d.NextDigestAt = at(-1, 0), at(1, 0)
 	d.SettingsURL = sampleBaseURL + sampleManagePath
 	conn := DigestAttentionItem{What: "Sync failing", Name: "Contoso", Detail: "Entra connection", At: at(0, -5), AtIs: AttentionSince,
-		URL: sampleBaseURL + "/o/contoso/entra-tenants", Danger: true}
+		URL: sampleEntraConnURL, Danger: true}
 	d.Attention = &DigestAttention{Items: []DigestAttentionItem{
 		conn,
 		attentionItem("Broken binding", "Ledger Export", "Finance", "Key Vault secret ledger-export", at(0, -4), AttentionSince, true),
@@ -843,7 +843,7 @@ func vaultChecksDigest() DigestData {
 		{What: "Failing (unreachable)", Name: "Payments production", Detail: "Registered vault", At: at(0, -12), AtIs: AttentionSince,
 			URL: url + "/7a1c0f52-4e0b-4c5d-9d2e-000000000001", Danger: true},
 		{What: "Failing", Name: "Vault writer", Detail: "Key Vault connection", At: at(0, -6), AtIs: AttentionSince,
-			URL: url + "/connections#7a1c0f52-4e0b-4c5d-9d2e-000000000002", Danger: true},
+			URL: url + "/connections/7a1c0f52-4e0b-4c5d-9d2e-000000000002", Danger: true},
 	}, d.Attention.Items...)
 	return d
 }

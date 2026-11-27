@@ -21,7 +21,7 @@ If a rotation into the vault failed meanwhile, Lookout retries it on its
 own. That writes a new value, so anything that reads the Key Vault
 secret only when it starts may need a restart.
 
-Open the vault’s page:
+Open the Registered vault:
 https://lookout.contoso.example/o/contoso/key-vaults/3f2a0000-0000-4000-8000-000000000003
 
 -- 

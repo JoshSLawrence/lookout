@@ -1208,9 +1208,18 @@ func TestDigestNeedsAttention(t *testing.T) {
 		t.Fatal(err)
 	}
 	admin, member := byAddress[averyAddr], byAddress[danaAddr]
-	if a := admin.Attention; a == nil || len(a.Items) == 0 || a.Items[0].What != "Sync failing" || a.Items[0].Detail != "Entra connection" ||
-		a.Items[0].URL != h.base+"/o/contoso/entra-tenants" {
+	if a := admin.Attention; a == nil || len(a.Items) == 0 || a.Items[0].What != "Sync failing" || a.Items[0].Detail != "Entra connection" {
 		t.Errorf("Avery's Organization digest needs attention: %v", attentionOf(admin))
+	} else {
+		// Its row opens the Entra tenant's page, its Entra connection's.
+		var tenant uuid.UUID
+		if err := h.pool.QueryRow(t.Context(), `SELECT tenant_id FROM entra_tenants WHERE organization_id = $1 AND display_name = $2`,
+			o.orgID, a.Items[0].Name).Scan(&tenant); err != nil {
+			t.Fatal(err)
+		}
+		if want := h.base + "/o/contoso/entra-tenants/" + tenant.String(); a.Items[0].URL != want {
+			t.Errorf("the Entra connection's row links to %s, want %s", a.Items[0].URL, want)
+		}
 	}
 	for _, d := range []notify.DigestData{member, h.lastDigest(notify.KindTeamDigest)} {
 		if slices.ContainsFunc(attentionOf(d), func(s string) bool { return strings.HasPrefix(s, "Sync failing") }) {
@@ -1380,7 +1389,13 @@ func TestDigestAttentionRanksConnections(t *testing.T) {
 		if it.Detail != "Entra connection" {
 			break
 		}
-		if it.What != "Client secret expiring" || it.Danger || it.URL != h.base+"/o/contoso/entra-tenants" {
+		// Its row opens its Entra tenant's page, its Entra connection's.
+		var tenant uuid.UUID
+		if err := h.pool.QueryRow(t.Context(), `SELECT tenant_id FROM entra_tenants WHERE organization_id = $1 AND display_name = $2`,
+			o.orgID, it.Name).Scan(&tenant); err != nil {
+			t.Fatal(err)
+		}
+		if it.What != "Client secret expiring" || it.Danger || it.URL != h.base+"/o/contoso/entra-tenants/"+tenant.String() {
 			t.Errorf("a connection's client secret expiring: %+v", it)
 		}
 	}

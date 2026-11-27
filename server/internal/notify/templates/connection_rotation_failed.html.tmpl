@@ -26,6 +26,6 @@
 {{template "callout" (callout "danger" "What to do" .Error)}}
 {{template "lede" "Lookout keeps trying."}}
 {{- if .SettingsURL}}
-{{template "button" (button "Open the connection’s settings" .SettingsURL)}}
+{{template "button" (button .OpenLabel .SettingsURL)}}
 {{- end}}
 {{- end}}

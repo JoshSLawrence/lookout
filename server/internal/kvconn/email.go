@@ -69,8 +69,8 @@ func (e Emailer) Connection(ctx context.Context, tx pgx.Tx, q *dbq.Queries, org,
 	effect := vaulthealth.EffectOnConnection(len(vaults), rotations.Bindings, rotations.Unregistered)
 	data := notify.CheckData{
 		OrganizationName: row.OrganizationName, Kind: "Key Vault connection", Label: "Connection",
-		Name: row.DisplayName, Object: "the Key Vault connection " + row.DisplayName, Noun: "the connection", Open: "Open the connection’s settings",
-		URL: e.URL(row.OrganizationSlug, "/key-vaults/connections#"+id.String()),
+		Name: row.DisplayName, Object: "the Key Vault connection " + row.DisplayName, Noun: "the connection", Open: "Open the Key Vault connection",
+		URL: e.URL(row.OrganizationSlug, "/key-vaults/connections/"+id.String()),
 	}
 	if email == vaulthealth.EmailFailing {
 		cause := vaulthealth.CauseOfConnection(*s.Problem)

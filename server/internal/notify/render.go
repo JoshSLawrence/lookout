@@ -162,8 +162,24 @@ type ConnectionData struct {
 	// name, if Lookout mirrors it.
 	AppRegistrationName string `json:"appRegistrationName,omitempty"`
 	// SettingsURL is the page where Organization admins manage the
-	// connection.
+	// connection: an Entra connection's Entra tenant's page, a Key Vault
+	// connection's own page, or the Email page, the Mail connection's.
 	SettingsURL string `json:"settingsUrl"`
+	// Open is the button's label, which names that page: "Open the Entra
+	// connection", "Open the Key Vault connection" or "Open the Mail
+	// connection" (OpenLabel).
+	Open string `json:"open,omitempty"`
+}
+
+// OpenLabel is the button's label. An event recorded before connections had
+// pages of their own has none: its SettingsURL opens the list, or the
+// settings, it was on then (an old link to a Key Vault connection on the
+// list opens its page), so it says so.
+func (d ConnectionData) OpenLabel() string {
+	if d.Open == "" {
+		return "Open the connection’s settings"
+	}
+	return d.Open
 }
 
 // Context is the connection as an email's eyebrow and preheader frame it,

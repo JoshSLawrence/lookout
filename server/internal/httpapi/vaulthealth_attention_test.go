@@ -256,7 +256,7 @@ func TestVaultHealthNeedsAttention(t *testing.T) {
 	for _, it := range d.Attention.Items {
 		want := map[string]string{
 			"Payments production": h.base + "/o/contoso/key-vaults/" + a.vault.Id.String(),
-			"Vault writer":        h.base + "/o/contoso/key-vaults/connections#" + a.writer.Id.String(),
+			"Vault writer":        h.base + "/o/contoso/key-vaults/connections/" + a.writer.Id.String(),
 		}[it.Name]
 		if want != "" && it.URL != want {
 			t.Errorf("%s links to %s, want %s", it.Name, it.URL, want)

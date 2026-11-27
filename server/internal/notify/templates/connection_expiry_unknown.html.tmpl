@@ -11,6 +11,6 @@
 {{- end}}
 {{template "callout" (callout "warning" "What to do" .Reason)}}
 {{- if .SettingsURL}}
-{{template "button" (button "Open the connection’s settings" .SettingsURL)}}
+{{template "button" (button .OpenLabel .SettingsURL)}}
 {{- end}}
 {{- end}}

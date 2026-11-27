@@ -272,7 +272,7 @@ func TestKeyVaultConnectionSelfRotation(t *testing.T) {
 	if got := h.mailTo("Rotated: the Key Vault connection Vault writer"); !slices.Equal(got, []string{"avery@contoso.example"}) {
 		t.Errorf("Rotated went to %v, want the Organization admin only", got)
 	}
-	if text := h.lastText("Rotated: the Key Vault connection Vault writer"); !strings.Contains(text, h.base+"/o/contoso/key-vaults/connections#"+k.Id.String()) {
+	if text := h.lastText("Rotated: the Key Vault connection Vault writer"); !strings.Contains(text, "Open the Key Vault connection:\n"+h.base+"/o/contoso/key-vaults/connections/"+k.Id.String()) {
 		t.Errorf("the email doesn't link to the connection:\n%s", text)
 	}
 	e := o.lastAudit(audit.ConnectionRotated)

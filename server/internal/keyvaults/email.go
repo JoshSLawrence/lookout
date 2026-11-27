@@ -44,7 +44,7 @@ func (s *Service) email(ctx context.Context, tx pgx.Tx, q *dbq.Queries, org, id 
 	data := notify.CheckData{
 		OrganizationName: row.OrganizationName, Kind: "Registered vault", Label: "Vault",
 		Name: row.Name, Object: "the Registered vault " + row.Name, Noun: "the vault", VaultURI: row.VaultUri, Connection: emailName(conn),
-		Open: "Open the vault’s page", URL: s.Email.URL(row.OrganizationSlug, "/key-vaults/"+id.String()),
+		Open: "Open the Registered vault", URL: s.Email.URL(row.OrganizationSlug, "/key-vaults/"+id.String()),
 	}
 	if email == vaulthealth.EmailFailing {
 		cause := vaulthealth.CauseOfVault(*st.Problem)

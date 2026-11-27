@@ -306,14 +306,20 @@ var checkProblems = map[string]string{
 // Registered vault's, problem.
 func (s *Scheduler) connectionItem(t target, c dbq.ListConnectionAttentionRow) notify.DigestAttentionItem {
 	it := notify.DigestAttentionItem{Name: c.Name, Detail: "Entra connection", At: c.At, AtIs: notify.AttentionSince, Danger: true}
-	page := "/entra-tenants"
+	// Each opens its own page: an Entra connection's is its Entra tenant's,
+	// and the Mail connection's the Email page, where it is.
+	page := ""
 	switch {
 	case c.Connection == "mail":
 		it.Name, it.Detail, page = "Mail connection", "", "/email"
 	case c.RegisteredVaultID != nil:
 		it.Detail, page = "Registered vault", keyVaultsPath+"/"+c.RegisteredVaultID.String()
 	case c.KeyVaultConnectionID != nil:
-		it.Detail, page = "Key Vault connection", keyVaultConnectionsPath+"#"+c.KeyVaultConnectionID.String()
+		it.Detail, page = "Key Vault connection", keyVaultConnectionsPath+"/"+c.KeyVaultConnectionID.String()
+	case c.TenantID != nil:
+		page = "/entra-tenants/" + c.TenantID.String()
+	default:
+		page = "/entra-tenants"
 	}
 	if s.baseURL != "" {
 		it.URL = s.baseURL + "/o/" + t.orgSlug + page
