@@ -32,17 +32,38 @@ func TestEveryTestIsParallel(t *testing.T) {
 	paralleltest.Check(t, serialTests, "parallel")
 }
 
-// slotOwners take harness slots for harnesses of their own, and have subtests
-// that take slots too.
-var slotOwners = paralleltest.Owners{
-	"TestEntraHealthEmailOfAWorkerThatWasDown": "makes two harnesses itself, sc's and hourly's, beside its subtests'",
-}
-
-// TestNoTestHoldsASlotItsSubtestsWaitFor checks that no test holds harness
-// slots that it doesn't use while its subtests wait for theirs: enough such
-// tests would hold every slot, and the package would deadlock until it timed
-// out (#290).
-func TestNoTestHoldsASlotItsSubtestsWaitFor(t *testing.T) {
+// The slot guard finds a test above that holds slots, by the test's name,
+// whatever its subtests are called, and only until it releases them.
+func TestSlotGuard(t *testing.T) {
 	t.Parallel()
-	paralleltest.CheckHeldSlots(t, slotOwners, "parallel", "holdHarnesses")
+	g := newSlotGuard(map[string]string{"TestOwner": "why"})
+	for _, name := range []string{"TestP", "TestOwner", "TestR/a/b", "TestS/a"} {
+		g.hold(name)
+	}
+	for name, want := range map[string]string{
+		"TestP":            "", // not above itself
+		"TestP/sub":        "TestP",
+		"TestP/x/y":        "TestP", // a subtest called x/y
+		"TestP/sub/deeper": "TestP",
+		"TestPX/sub":       "", // a prefix of its name isn't a parent
+		"TestQ/sub":        "",
+		"TestOwner/sub":    "",
+		"TestR/a/b/c":      "TestR/a/b", // a held subtest called a/b
+		"TestR/a":          "",
+		// a beside a/b is taken for a/b's parent: it fails, but never waits.
+		"TestS/a/b": "TestS/a",
+	} {
+		if got := g.heldAbove(name); got != want {
+			t.Errorf("above %q: %q, want %q", name, got, want)
+		}
+	}
+	g.hold("TestP")
+	g.release("TestP")
+	if got := g.heldAbove("TestP/sub"); got != "TestP" {
+		t.Errorf("once TestP releases one of two holds: %q", got)
+	}
+	g.release("TestP")
+	if got := g.heldAbove("TestP/sub"); got != "" {
+		t.Errorf("once TestP releases its slots: %q", got)
+	}
 }

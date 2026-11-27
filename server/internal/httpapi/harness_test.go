@@ -356,14 +356,72 @@ var (
 	// parallelSlotsMu lets one test at a time take slots, so that two that
 	// each take several can't each wait for the other's.
 	parallelSlotsMu sync.Mutex
+	// slotHolders are the tests that hold slots, so that a subtest of one
+	// fails at once rather than wait for a slot while it holds its own.
+	slotHolders = newSlotGuard(slotOwners)
 )
+
+// slotOwners are the tests that hold harness slots for harnesses of their own,
+// and have subtests that take slots too, each with why.
+var slotOwners = map[string]string{
+	"TestEntraHealthEmailOfAWorkerThatWasDown": "makes two harnesses itself, sc's and hourly's, beside its subtests'",
+}
+
+// slotGuard knows which tests hold harness slots, by name. A test that holds a
+// slot while its subtests wait for theirs, without a harness of its own to use
+// it for, makes them fewer: enough such tests hold every slot, and the package
+// deadlocks until it times out, with every test waiting for a slot (#290).
+type slotGuard struct {
+	mu      sync.Mutex
+	holders map[string]int
+	owners  map[string]string
+}
+
+func newSlotGuard(owners map[string]string) *slotGuard {
+	return &slotGuard{holders: map[string]int{}, owners: owners}
+}
+
+// heldAbove is the test above the one called name, its parent or one above
+// that, that holds slots and isn't an owner, or "". A test's name is its
+// parent's, a slash, and its own, which may hold slashes too, so each prefix
+// that ends before a slash may be a parent: one that's a sibling's name, as
+// "a" is beside "a/b", is taken for a parent too, so a test like that would
+// fail when it needn't, but never wait.
+func (g *slotGuard) heldAbove(name string) string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for i := range len(name) {
+		if name[i] != '/' {
+			continue
+		}
+		if above := name[:i]; g.holders[above] > 0 && g.owners[above] == "" {
+			return above
+		}
+	}
+	return ""
+}
+
+func (g *slotGuard) hold(name string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.holders[name]++
+}
+
+func (g *slotGuard) release(name string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.holders[name]--; g.holders[name] <= 0 {
+		delete(g.holders, name)
+	}
+}
 
 // parallel runs the test alongside others that call it, once the package's
 // other tests have run. Such a test makes its own harness, after this, and
 // touches no state but the harness's: no package variable, environment variable
 // or file. A test whose subtests each call it, for a harness each, calls
-// t.Parallel instead, since it would hold a slot that they wait for.
-// TestEveryTestIsParallel checks that every test starts with one or the other.
+// t.Parallel instead, since it would hold a slot that they wait for: they fail
+// if it doesn't (holdHarnesses). TestEveryTestIsParallel checks that every test
+// starts with one or the other.
 func parallel(t *testing.T) {
 	t.Helper()
 	t.Parallel()
@@ -371,17 +429,28 @@ func parallel(t *testing.T) {
 }
 
 // holdHarnesses waits until the test, which is parallel, may make n harnesses,
-// and keeps those slots until it ends.
+// and keeps those slots until it ends. It fails the test instead, at once, if a
+// test above it holds slots and isn't one of slotOwners. A parent takes its
+// slots before it runs its subtests, so it's known to hold them by then, however
+// they're run.
 func holdHarnesses(t *testing.T, n int) {
 	t.Helper()
+	name := t.Name()
+	if above := slotHolders.heldAbove(name); above != "" {
+		t.Fatalf("%s holds a harness slot while this subtest waits for one: enough tests like it hold every slot, and the package deadlocks (#290). "+
+			"If it makes no harness itself, have it call t.Parallel() instead of parallel(t) or holdHarnesses. "+
+			"If it does, add it to slotOwners and say why", above)
+	}
 	parallelSlotsMu.Lock()
 	for range n {
 		parallelSlots <- struct{}{}
 	}
 	parallelSlotsMu.Unlock()
+	slotHolders.hold(name)
 	// Run last: once the harnesses' connections are closed, and their databases
 	// are being dropped, or are gone.
 	t.Cleanup(func() {
+		slotHolders.release(name)
 		for range n {
 			<-parallelSlots
 		}
