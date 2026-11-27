@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -60,6 +61,7 @@ func TestLeakSweepFindsPlantedCanaries(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOptions{})
 	sw := newLeakSweep(h)
+	sw.log("the standard log", stdLog.tap(t))
 	c := canaries{}
 	for _, stmt := range []string{
 		`CREATE TABLE leak_probe (t text, b bytea)`,
@@ -80,6 +82,8 @@ func TestLeakSweepFindsPlantedCanaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, _ = h.logs.Write([]byte(`{"level":"DEBUG","msg":"probe","x":"` + c.add(t, "log") + `"}` + "\n"))
+	// As package net/http logs what it can't use of an answer.
+	log.Printf("Unsolicited response received on idle HTTP channel starting with %q", c.add(t, "standard log"))
 	sw.keep(&response{Header: http.Header{"Location": {"https://example/?v=" + url.QueryEscape(c.add(t, "header"))}}})
 	sw.err("probe", errors.New("wrapped: "+c.add(t, "error")))
 	// An email whose send fails still counts.
@@ -93,6 +97,7 @@ func TestLeakSweepFindsPlantedCanaries(t *testing.T) {
 	want := map[string]string{
 		"text": "table leak_probe", "bytea": "table leak_probe", "job": "table river_job", "log": "Lookout's logs",
 		"header": "the HTTP responses", "error": "the errors returned", "failed email": "the emails",
+		"standard log": "the standard log",
 	}
 	got := map[string]string{}
 	for _, f := range sw.find(c) {
