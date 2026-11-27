@@ -238,6 +238,11 @@ func TestConnectionItemLinks(t *testing.T) {
 		want string
 	}{
 		{dbq.ListConnectionAttentionRow{Connection: "entra", Name: "Contoso", TenantID: &tenant, Problem: "sync_failed"}, org + "/entra-tenants/" + tenant.String()},
+		{dbq.ListConnectionAttentionRow{Connection: "entra", Name: "Contoso", TenantID: &tenant, Problem: "write_insufficient"}, org + "/entra-tenants/" + tenant.String()},
+		{dbq.ListConnectionAttentionRow{Connection: "entra", Name: "Contoso", TenantID: &tenant, Problem: "self_rotation_failing"}, org + "/entra-tenants/" + tenant.String()},
+		// Its Key Vault token, which the Entra tenant's page doesn't show: the
+		// Key Vaults page shows the vaults it leaves out of reach.
+		{dbq.ListConnectionAttentionRow{Connection: "entra", Name: "Contoso", TenantID: &tenant, Problem: "check_failing"}, org + "/key-vaults"},
 		{dbq.ListConnectionAttentionRow{Connection: "mail", Name: "Lookout Mail", TenantID: &tenant, Problem: "client_secret_expired"}, org + "/email"},
 		{dbq.ListConnectionAttentionRow{Connection: "key_vault", Name: "Vault writer", TenantID: &tenant, KeyVaultConnectionID: &conn, Problem: "check_failing"},
 			org + "/key-vaults/connections/" + conn.String()},

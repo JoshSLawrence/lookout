@@ -307,9 +307,13 @@ var checkProblems = map[string]string{
 func (s *Scheduler) connectionItem(t target, c dbq.ListConnectionAttentionRow) notify.DigestAttentionItem {
 	it := notify.DigestAttentionItem{Name: c.Name, Detail: "Entra connection", At: c.At, AtIs: notify.AttentionSince, Danger: true}
 	// Each opens its own page: an Entra connection's is its Entra tenant's,
-	// and the Mail connection's the Email page, where it is.
+	// and the Mail connection's the Email page, where it is. An Entra
+	// connection's Key Vault token isn't on its page: the Key Vaults page shows
+	// the vaults it leaves out of reach.
 	page := ""
 	switch {
+	case c.Connection == "entra" && c.Problem == "check_failing":
+		page = keyVaultsPath
 	case c.Connection == "mail":
 		it.Name, it.Detail, page = "Mail connection", "", "/email"
 	case c.RegisteredVaultID != nil:

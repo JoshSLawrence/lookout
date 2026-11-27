@@ -215,6 +215,8 @@ func samples() []sample {
 	}
 	entraFailingSync := entraFailing(vaulthealth.PartSync, "invalid_secret", entraUse, entraUse.Bindings)
 	entraNoToken := entraFailing(vaulthealth.PartKeyVault, "consent_missing", entraUse, entraUse.VaultBindings)
+	// The Entra tenant's page doesn't show its Key Vault token (package entra).
+	entraNoToken.Open, entraNoToken.URL = "Open the Key Vaults page", sampleBaseURL+"/o/contoso/key-vaults"
 	entraUnreachable := entraFailing(vaulthealth.PartSync, "unreachable", vaulthealth.EntraUse{Bindings: 4}, 4)
 	entraUnreachable.LastRecoveredAt = new(at(-1, 0))
 	entraInsufficient := entraFailing(vaulthealth.PartPermissions, vaulthealth.ProblemWriteInsufficient, entraUse, entraUse.Bindings)
@@ -230,6 +232,7 @@ func samples() []sample {
 		CheckData: checkedEntra, FailingSince: entraFailingSync.FailingSince, RecoveredAt: workedAt, NoVaults: true,
 	}
 	entraNoVaults.Verdict = "No vault needs its token"
+	entraNoVaults.Open, entraNoVaults.URL = entraNoToken.Open, entraNoToken.URL
 	entraNoVaults.Summary = vaulthealth.CauseOfEntra(vaulthealth.PartKeyVault, "consent_missing").Was
 
 	entraConn := ConnectionData{

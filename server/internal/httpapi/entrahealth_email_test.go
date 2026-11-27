@@ -205,6 +205,34 @@ func (sc *entraScene) failing() string { return "failing: " + sc.name }
 func (sc *entraScene) entraPage() string {
 	return sc.h.base + "/o/contoso/entra-tenants/" + sc.contoso.String()
 }
+
+// keyVaultsPage is the Key Vaults page, which the emails about its Key Vault
+// token open, as the Entra tenant's page doesn't show it.
+func (sc *entraScene) keyVaultsPage() string {
+	return sc.h.base + "/o/contoso/key-vaults"
+}
+
+// object is how its emails name the Entra connection.
+func (sc *entraScene) object() string { return "the Entra connection of " + sc.name }
+
+// wantButton checks the last email whose subject is subject: its button, and
+// its text part's labelled link, say label and open url.
+func (sc *entraScene) wantButton(subject, label, url string) {
+	sc.h.t.Helper()
+	sc.h.deliverAll()
+	var html, text string
+	for _, s := range sc.h.mail.Sent() {
+		if s.Message.Subject == subject {
+			html, text = s.Message.HTML, s.Message.Text
+		}
+	}
+	if !strings.Contains(html, `class="lo-btn-label" href="`+url+`"`) || !strings.Contains(html, `>`+label+`</a>`) {
+		sc.h.t.Errorf("%s: no button %q to %s in its HTML:\n%s", subject, label, url, html)
+	}
+	if !strings.Contains(text, label+":\n"+url+"\n") {
+		sc.h.t.Errorf("%s: its text doesn't link %q to %s:\n%s", subject, label, url, text)
+	}
+}
 func (sc *entraScene) works() string { return "works again: " + sc.name }
 
 // TestEntraHealthEmails covers an Entra connection's: one email when it becomes
@@ -377,10 +405,13 @@ func TestEntraHealthEmails(t *testing.T) {
 			e := got[0]
 			cause := vaulthealth.CauseOfEntra(vaulthealth.PartKeyVault, string(azure.ProblemConsentMissing))
 			if e.Summary != cause.Is || e.Advice != vaulthealth.EntraAdvice(vaulthealth.PartKeyVault, cause, 1) || !strings.Contains(e.Stops, "Lookout still syncs the tenant.") ||
-				!strings.Contains(e.Stops, "out of reach") || e.Open != "Open the Entra connection" || e.URL != sc.entraPage() {
+				!strings.Contains(e.Stops, "out of reach") || e.Open != "Open the Key Vaults page" || e.URL != sc.keyVaultsPage() {
 				t.Errorf("it says %s", e.raw)
 			}
 		}
+		// The Entra tenant's page says nothing of its Key Vault token; the
+		// Key Vaults page shows the vaults it leaves out of reach.
+		sc.wantButton("Failing: "+sc.object(), "Open the Key Vaults page", sc.keyVaultsPage())
 		sc.wantListed("no Key Vault token", "check_failing")
 		// Syncs that pass, and checks of its vault and token, say nothing new.
 		for range 3 {
@@ -397,9 +428,11 @@ func TestEntraHealthEmails(t *testing.T) {
 			t.Fatalf("due a check of its Key Vault token: %v %v", due, err)
 		}
 		sc.checkEntra()
-		if got := sc.wantEmails("a token again", sc.works()); len(got) == 1 && (got[0].Open != "Open the Entra connection" || got[0].URL != sc.entraPage()) {
+		// The same page as its Failing email, in the same words.
+		if got := sc.wantEmails("a token again", sc.works()); len(got) == 1 && (got[0].Open != "Open the Key Vaults page" || got[0].URL != sc.keyVaultsPage()) {
 			t.Errorf("it opens %q, %s", got[0].Open, got[0].URL)
 		}
+		sc.wantButton("Working again: "+sc.object(), "Open the Key Vaults page", sc.keyVaultsPage())
 		// Its vault, which failed for that, is checked again at once, and passes.
 		sc.wantQueued("lifted", sc.vault.Id)
 		sc.check(sc.vault.Id)
@@ -725,7 +758,8 @@ func TestEntraHealthEmailOnceItsVaultsAreGone(t *testing.T) {
 		if hour == 0 {
 			if got := sc.wantEmails("its next check", sc.works()); len(got) == 1 {
 				e := got[0]
-				if !strings.Contains(e.raw, `"noVaults": true`) || e.Summary != vaulthealth.CauseOfEntra(vaulthealth.PartKeyVault, string(azure.ProblemConsentMissing)).Was {
+				if !strings.Contains(e.raw, `"noVaults": true`) || e.Summary != vaulthealth.CauseOfEntra(vaulthealth.PartKeyVault, string(azure.ProblemConsentMissing)).Was ||
+					e.Open != "Open the Key Vaults page" || e.URL != sc.keyVaultsPage() {
 					t.Errorf("it says %s", e.raw)
 				}
 			}
