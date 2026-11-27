@@ -138,23 +138,60 @@ func (s *leakSweep) places() map[string]string {
 	return out
 }
 
-// find returns every place each value appears, in any encoding.
+// inPart is how much of the start of a value the sweep looks for on its own,
+// as graphtest.Leaked does: an answer may echo part of a value, which Lookout
+// may keep, cut short or after a word of its own.
+const inPart = 12
+
+// find returns every place each value appears, in any encoding, or its first
+// inPart characters do. Values may start alike, as a test's fixed values and
+// its canaries of one kind do, so those are looked for in each place with
+// every value that's there whole taken out: a part counts only where it isn't
+// part of a whole value, which is found as itself.
 func (s *leakSweep) find(values map[string]string) []finding {
 	s.h.t.Helper()
 	places := s.places()
-	var out []finding
+	var wholes []string
 	for _, name := range sortedKeys(values) {
 		v := values[name]
 		if len(v) < minCanaryLength {
 			s.h.t.Fatalf("canary %q is %d characters: too short to search for", name, len(v))
 		}
+		for _, form := range encodings(v) {
+			wholes = append(wholes, form)
+		}
+	}
+	// The longest first, so that none is taken out in part.
+	sort.Slice(wholes, func(i, j int) bool { return len(wholes[i]) > len(wholes[j]) })
+	pairs := make([]string, 0, 2*len(wholes))
+	for _, w := range wholes {
+		pairs = append(pairs, w, "")
+	}
+	withoutWholes := strings.NewReplacer(pairs...)
+	rest := map[string]string{}
+	var out []finding
+	for _, name := range sortedKeys(values) {
+		v := values[name]
 		encs := encodings(v)
 		for _, where := range sortedKeys(places) {
+			found := false
 			for _, enc := range sortedKeys(encs) {
 				if strings.Contains(places[where], encs[enc]) {
 					out = append(out, finding{value: name, encoding: enc, where: where})
+					found = true
 					break
 				}
+			}
+			if found {
+				continue
+			}
+			r, ok := rest[where]
+			if !ok {
+				r = withoutWholes.Replace(places[where])
+				rest[where] = r
+			}
+			if strings.Contains(r, v[:inPart]) {
+				out = append(out, finding{value: name, encoding: "in part", where: where})
 			}
 		}
 	}

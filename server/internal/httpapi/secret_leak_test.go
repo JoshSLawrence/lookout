@@ -86,6 +86,8 @@ func TestLeakSweepFindsPlantedCanaries(t *testing.T) {
 	log.Printf("Unsolicited response received on idle HTTP channel starting with %q", c.add(t, "standard log"))
 	sw.keep(&response{Header: http.Header{"Location": {"https://example/?v=" + url.QueryEscape(c.add(t, "header"))}}})
 	sw.err("probe", errors.New("wrapped: "+c.add(t, "error")))
+	// The start of one, after a word, as an answer may echo it as a code.
+	sw.err("probe in part", errors.New("Error"+c.add(t, "part")[:inPart]))
 	// An email whose send fails still counts.
 	h.mail.SetFail(func(mail.Connection, mail.Message) error { return mail.Permanent(errors.New("refused")) })
 	if err := h.mail.Send(t.Context(), mail.Connection{Sender: "lookout@contoso.example"},
@@ -97,7 +99,7 @@ func TestLeakSweepFindsPlantedCanaries(t *testing.T) {
 	want := map[string]string{
 		"text": "table leak_probe", "bytea": "table leak_probe", "job": "table river_job", "log": "Lookout's logs",
 		"header": "the HTTP responses", "error": "the errors returned", "failed email": "the emails",
-		"standard log": "the standard log",
+		"standard log": "the standard log", "part": "the errors returned",
 	}
 	got := map[string]string{}
 	for _, f := range sw.find(c) {

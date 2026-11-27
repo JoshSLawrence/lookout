@@ -2,7 +2,6 @@ package httpapi_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -152,13 +151,18 @@ func TestVaultEchoesNeverReachTheDatabaseOrLogs(t *testing.T) {
 	h := o.h
 	sw := newLeakSweep(h)
 	sw.log("the standard log", stdLog.tap(t))
-	shapes := []struct{ name, format string }{
-		{"Entra's", "abc8Q~vault.echo-%06d.of-Entra_shape"},
-		{"an error code's", "canaryVaultEcho_Value%06d"},
+	// Each value says which it is in its first inPart characters, so that a
+	// sweep that finds only those names it.
+	shapes := []struct {
+		name  string
+		value func(n int) string
+	}{
+		{"Entra's", func(n int) string { return lettersOf(n, 3) + "8Q~vault.echo.of-Entra_shape" }},
+		{"an error code's", func(n int) string { return "canary" + lettersOf(n, 4) + "VaultEcho_Value" }},
 	}
 	for _, s := range shapes {
-		if v := fmt.Sprintf(s.format, 1); (tokenerr.SafeCode(v) != "") != (s.name == "an error code's") {
-			t.Fatalf("%q isn't shaped like %s", v, s.name)
+		if v := s.value(1); (tokenerr.SafeCode(v) != "") != (s.name == "an error code's") || s.value(1)[:inPart] == s.value(2)[:inPart] {
+			t.Fatalf("%q isn't shaped like %s, or doesn't start with its number", v, s.name)
 		}
 	}
 	vault := newEchoServer(t, func(r *http.Request, body []byte) string {
@@ -191,7 +195,7 @@ func TestVaultEchoesNeverReachTheDatabaseOrLogs(t *testing.T) {
 	answers := graphtest.VaultEchoAnswers(t)
 	failed := 0
 	for _, s := range shapes {
-		h.graph.SetNewClientSecretValues(func(n int) string { return fmt.Sprintf(s.format, n) })
+		h.graph.SetNewClientSecretValues(s.value)
 		for _, e := range answers {
 			vault.answer(e)
 			what := e.Name + ", to a value shaped like " + s.name
@@ -218,6 +222,16 @@ func TestVaultEchoesNeverReachTheDatabaseOrLogs(t *testing.T) {
 		t.Error("no failed rotation was audited: the sweep has none to search")
 	}
 	sw.check(generated(graph))
+}
+
+// lettersOf is n in base 26, as width letters from a.
+func lettersOf(n, width int) string {
+	out := make([]byte, width)
+	for i := width - 1; i >= 0; i-- {
+		out[i] = byte('a' + n%26)
+		n /= 26
+	}
+	return string(out)
 }
 
 // A Mail connection whose token endpoint, or a proxy before it, answers with what
