@@ -1124,10 +1124,10 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 			message = why + " Lookout keeps the current one, and will try again. " +
 				fmt.Sprintf("It couldn't remove the new one (key ID %s): it stays valid until it expires.", created.KeyID)
 		}
-		// A check that ended before Entra answered at all, as its time ran out
-		// or the rotation was stopped while it asked, says nothing of Entra:
-		// verify then gives the context's error, whichever client asked, and
-		// there's nothing to advise.
+		// A check whose time ran out, or that was stopped, while it asked, before
+		// any earlier request had failed, says nothing of Entra: verify then
+		// gives the context's error, whichever client asked, and there's
+		// nothing to advise.
 		var answered *azure.ConnectionError
 		cut := !errors.As(err, &answered) && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
 		if advice := verifyAdvice(t.connection, azure.ProblemOf(err)); advice != "" && !cut {

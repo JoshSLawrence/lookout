@@ -694,9 +694,10 @@ func TestSelfRotationSwitchesOnOneToken(t *testing.T) {
 	// error. Stopped as its request waits, it says that, with no advice.
 	k := o.addKeyVaultApp(contoso, "Vault writer", 90)
 	stopping := newEndingContext(t.Context(), time.Now().Add(30*time.Minute))
-	// Entra never answers. The client asks on a context of its own, which
-	// others asking for the same token may share, so the request outlasts
-	// the rotation's, until the test is over.
+	// Entra never answers: the handler waits for the client to give up, which
+	// it does as the rotation stops, since the request has the rotation's
+	// context. The server may not see that, as the handler leaves the body
+	// unread, so over makes sure it returns once the test ends.
 	over := make(chan struct{})
 	authority := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		stopping.stop()
