@@ -9,6 +9,8 @@ import { createOrganization, csrf, inviteMallory, signIn, unique } from "./helpe
 // table, and each has a page of its own, in tabs: what an Organization admin
 // sees and does there, at 1280px and on a phone, and what nobody else can.
 // States that take Lookout hours to reach are the API's answers, changed.
+// Each test has an Organization of its own, set up through the API, so each
+// stays well inside the time a test may take, axe checks and all.
 
 async function post(page: Page, path: string, data: object) {
   const res = await page.request.post(path, { headers: await csrf(page), data });
@@ -33,10 +35,12 @@ async function change(
 
 const minutesAgo = (n: number) => new Date(Date.now() - n * 60_000).toISOString();
 
-test("Organization admins see Key Vault connections as rows, and each on its own page", async ({
-  page,
-  browser,
-}) => {
+/**
+ * Signs in as an Organization admin of a new Organization with two Key Vault
+ * connections, Vault writer, which two Registered vaults are reached with,
+ * and Spare writer, which nothing uses.
+ */
+async function setUp(page: Page) {
   const org = unique("E2E Vault writers");
   const api = `/api/v1/orgs/${org.slug}`;
   await signIn(page, /Avery Operator/);
@@ -64,11 +68,25 @@ test("Organization admins see Key Vault connections as rows, and each on its own
     });
   }
   const tab = `/o/${org.slug}/key-vaults/connections`;
-  const pagePath = `${tab}/${writer.id}`;
   const table = page.getByRole("table", { name: "Key Vault connections" });
-  const row = (name: string) => table.getByRole("row", { name: new RegExp(`^${name}`) });
-  const tabs = page.getByRole("tablist", { name: "Vault writer" });
-  const heading = (name = "Vault writer") => page.getByRole("heading", { level: 1, name });
+  return {
+    org,
+    api,
+    writer,
+    spare,
+    tab,
+    pagePath: `${tab}/${writer.id}`,
+    table,
+    row: (name: string) => table.getByRole("row", { name: new RegExp(`^${name}`) }),
+    tabs: page.getByRole("tablist", { name: "Vault writer" }),
+    heading: (name = "Vault writer") => page.getByRole("heading", { level: 1, name }),
+  };
+}
+
+test("the Connections tab lists Key Vault connections as rows, and a row's menu tests one", async ({
+  page,
+}) => {
+  const { tab, pagePath, row } = await setUp(page);
 
   await test.step("the Connections tab lists them as rows", async () => {
     await page.goto(tab);
@@ -103,6 +121,13 @@ test("Organization admins see Key Vault connections as rows, and each on its own
       "Lookout got a Key Vault token with it",
     );
   });
+});
+
+test("a Key Vault connection's page has its tabs in the URL, and is linked to", async ({
+  page,
+}) => {
+  const { org, writer, tab, pagePath, row, tabs, heading } = await setUp(page);
+  await page.goto(tab);
 
   await test.step("its name opens its page, on the Connection tab", async () => {
     await row("Vault writer").getByRole("link", { name: "Vault writer", exact: true }).click();
@@ -135,8 +160,6 @@ test("Organization admins see Key Vault connections as rows, and each on its own
     expect(await axeInBothThemes(page)).toEqual([]);
   });
 
-  // Testing it from its page is in key-vaults.spec.ts: Lookout tests a
-  // connection at most once every 10 seconds, and its row's menu just did.
   await test.step("it has self-rotation turned off from its page", async () => {
     // Its page has its Test's status region before Test is pressed.
     await expect(page.getByRole("status").and(page.locator(":empty"))).toHaveCount(1);
@@ -184,6 +207,12 @@ test("Organization admins see Key Vault connections as rows, and each on its own
     await page.getByRole("link", { name: "Vault writer", exact: true }).click();
     await expect(heading()).toBeVisible();
   });
+});
+
+test("a Key Vault connection no vault uses, and an ID there's no connection for", async ({
+  page,
+}) => {
+  const { spare, tab, heading } = await setUp(page);
 
   await test.step("a connection no vault uses says so on its Vaults tab", async () => {
     await page.goto(`${tab}/${spare.id}?tab=vaults`);
@@ -197,6 +226,12 @@ test("Organization admins see Key Vault connections as rows, and each on its own
     await expect(heading("Key Vault connection not found")).toBeVisible();
     await expect(page.getByRole("alert")).toBeVisible();
   });
+});
+
+test("a failing Key Vault connection whose client secret Lookout can't rotate, and on a phone", async ({
+  page,
+}) => {
+  const { api, writer, tab, pagePath, table, row, heading } = await setUp(page);
 
   await test.step("a failing connection whose client secret Lookout can't rotate", async () => {
     const unreachable = "Entra rejected the client secret.";
@@ -284,6 +319,12 @@ test("Organization admins see Key Vault connections as rows, and each on its own
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.unrouteAll();
   });
+});
+
+test("a Key Vault connection removed from its page goes back to the Connections tab", async ({
+  page,
+}) => {
+  const { spare, tab, row } = await setUp(page);
 
   await test.step("removed from its page, it goes back to the Connections tab", async () => {
     await page.goto(`${tab}/${spare.id}`);
@@ -295,6 +336,10 @@ test("Organization admins see Key Vault connections as rows, and each on its own
     await expect(page.getByRole("heading", { name: "Key Vault connections" })).toBeFocused();
     await expect(row("Spare writer")).toHaveCount(0);
   });
+});
+
+test("nobody but Organization admins sees Key Vault connections", async ({ page, browser }) => {
+  const { org, pagePath } = await setUp(page);
 
   await test.step("nobody else sees them", async () => {
     const mallory = await inviteMallory(page, browser, org);
