@@ -1125,3 +1125,33 @@ func TestHealthEmailsShape(t *testing.T) {
 		t.Errorf("a vault's Connection row isn't Kind · Name:\n%s", held.Text)
 	}
 }
+
+// TestRoutineEmailsSayWhatCleanupDoes: Rotated says what becomes of the
+// superseded client secret as cleanup treats it: deleted once it expires
+// if Lookout knows when, and otherwise left until someone cleans it up,
+// since cleanup deletes only what has expired or what someone forced, and
+// a Deletion warning needs an expiry. It never promises a Deletion warning,
+// which a superseded client secret that expires sooner than the offset
+// never gets. Deleted says nothing it can't know of the binding: a forced
+// cleanup may be of a Broken binding's.
+func TestRoutineEmailsSayWhatCleanupDoes(t *testing.T) {
+	for name, want := range map[string]string{
+		"rotated":              "Lookout deletes the superseded client secret once it expires.",
+		"rotated_forced":       "",
+		"rotated_late":         "Lookout deletes the client secret it replaced.",
+		"rotated_undated":      "Lookout doesn’t know when the superseded client secret expires, so it doesn’t delete it on its own: once nothing uses it, clean it up from the Rotation binding.",
+		"deleted":              "Lookout changed nothing else: the Rotation binding and its other client secrets are as they were.",
+		"deleted_forced":       "Lookout changed nothing else: the Rotation binding and its other client secrets are as they were.",
+		"deleted_already_gone": "Lookout changed nothing else: the Rotation binding and its other client secrets are as they were.",
+	} {
+		msg := renderSample(t, sampleNamed(t, name))
+		if want != "" && (!strings.Contains(msg.HTML, want) || !strings.Contains(flatText(msg.Text), want)) {
+			t.Errorf("%s doesn't say %q:\n%s", name, want, msg.Text)
+		}
+		for _, never := range []string{"emails before it does", "keeps rotating"} {
+			if strings.Contains(msg.HTML, never) || strings.Contains(flatText(msg.Text), never) {
+				t.Errorf("%s says %q", name, never)
+			}
+		}
+	}
+}

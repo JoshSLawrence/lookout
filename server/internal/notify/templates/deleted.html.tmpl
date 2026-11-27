@@ -17,7 +17,7 @@
   (and .ExpiresAt (row (or (and .Forced "Would have expired") "Expired") "text" (date .ExpiresAt)))
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI))}}
 {{template "h2" "What happens next"}}
-{{template "lede" "Nothing else changes: the Rotation binding keeps rotating into that Key Vault secret."}}
+{{template "lede" "Lookout changed nothing else: the Rotation binding and its other client secrets are as they were."}}
 {{- if .RotationBindingURL}}
 {{template "button" (button "Open the Rotation binding" .RotationBindingURL)}}
 {{- else if .AppRegistrationURL}}

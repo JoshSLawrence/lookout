@@ -18,8 +18,8 @@ payroll-client-secret.
 
 What happens next
 -----------------
-Nothing else changes: the Rotation binding keeps rotating into that Key
-Vault secret.
+Lookout changed nothing else: the Rotation binding and its other client
+secrets are as they were.
 
 Open the Rotation binding:
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e/bindings/3c2d0000-0000-4000-8000-000000000003

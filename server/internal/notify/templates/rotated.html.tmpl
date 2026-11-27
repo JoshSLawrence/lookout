@@ -28,9 +28,12 @@
 {{- if and .SupersededKeyID .SupersededExpired}}
 {{template "h2" "What happens next"}}
 {{template "lede" "Lookout deletes the client secret it replaced. Anything given its value directly, rather than reading the Key Vault secret, must switch to reading it now."}}
+{{- else if and .SupersededKeyID .SupersededExpiresAt}}
+{{template "h2" "What happens next"}}
+{{template "lede" "Lookout deletes the superseded client secret once it expires. Anything given its value directly, rather than reading the Key Vault secret, must switch before then."}}
 {{- else if .SupersededKeyID}}
 {{template "h2" "What happens next"}}
-{{template "lede" "Lookout deletes the superseded client secret once it expires, and emails before it does. Anything given its value directly, rather than reading the Key Vault secret, must switch before then."}}
+{{template "lede" "Lookout doesn’t know when the superseded client secret expires, so it doesn’t delete it on its own: once nothing uses it, clean it up from the Rotation binding. Anything given its value directly, rather than reading the Key Vault secret, must switch before it expires."}}
 {{- end}}
 {{- if .RotationBindingURL}}
 {{template "button" (button "Open the Rotation binding" .RotationBindingURL)}}
