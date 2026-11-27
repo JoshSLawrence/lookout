@@ -41,6 +41,7 @@ import {
 } from "../../components/ui";
 import {
   cantSync,
+  lastSyncFailed,
   neverSynced,
   sortTenants,
   syncState,
@@ -293,11 +294,26 @@ function CantSyncLine({
   );
 }
 
-/** Where its sync is: a Pill, over a line of when. */
-function syncOf(t: EntraTenant): { pill: ReactNode; line: ReactNode; danger?: boolean } {
+/**
+ * Where its sync is: a Pill, over a line of when. Failing is the Overview's
+ * rule, failingSince; a sync that failed once keeps its Pill, and its line
+ * says so in warning, as a Rotation binding's last failed rotation does.
+ */
+function syncOf(t: EntraTenant): { pill: ReactNode; line: ReactNode; tone?: "danger" | "warning" } {
   const ago = (seconds: number | null, at: string) =>
     seconds === null ? <Time at={at} ago /> : `${formatLag(seconds)} ago`;
   const s = t.sync;
+  const failedOnce =
+    lastSyncFailed(t) && s.lastErrorAt !== null
+      ? {
+          line: (
+            <>
+              Last sync failed <Time at={s.lastErrorAt} ago />
+            </>
+          ),
+          tone: "warning" as const,
+        }
+      : {};
   switch (syncState(t)) {
     case "failing":
       return {
@@ -306,12 +322,12 @@ function syncOf(t: EntraTenant): { pill: ReactNode; line: ReactNode; danger?: bo
             Failing
           </Pill>
         ),
-        line: s.lastSucceededAt ? (
-          <>Last synced {ago(s.lagSeconds, s.lastSucceededAt)}</>
-        ) : (
-          "Never synced"
+        line: s.failingSince && (
+          <>
+            Since <Time at={s.failingSince} />
+          </>
         ),
-        danger: true,
+        tone: "danger",
       };
     case "first":
       return {
@@ -321,6 +337,7 @@ function syncOf(t: EntraTenant): { pill: ReactNode; line: ReactNode; danger?: bo
           </Pill>
         ),
         line: "First sync running",
+        ...failedOnce,
       };
     case "never":
       return {
@@ -330,6 +347,7 @@ function syncOf(t: EntraTenant): { pill: ReactNode; line: ReactNode; danger?: bo
             Registered <Time at={t.createdAt} ago />
           </>
         ),
+        ...failedOnce,
       };
     default:
       return {
@@ -349,9 +367,16 @@ function syncOf(t: EntraTenant): { pill: ReactNode; line: ReactNode; danger?: bo
             )}
           </>
         ),
+        ...failedOnce,
       };
   }
 }
+
+/** The colour of a sync's line, by its tone, or plain. */
+const lineTone = {
+  danger: "text-danger",
+  warning: "text-warning-soft-fg",
+} as const;
 
 /** What each sign-in approval says under Allowed. */
 const approvalWords: Record<SignInApproval["status"], string> = {
@@ -431,7 +456,7 @@ function TenantRow({
         {compact && (
           <>
             {pills}
-            <p className={cx("mt-1 text-xs", sync.danger ? "text-danger" : "text-fg-2")}>
+            <p className={cx("mt-1 text-xs", sync.tone ? lineTone[sync.tone] : "text-fg-2")}>
               {sync.line}
               {" · "}
               {synced
@@ -452,7 +477,9 @@ function TenantRow({
           </Cell>
           <Cell className="align-top whitespace-nowrap">
             {sync.pill}
-            <span className={cx("mt-1 block text-xs", sync.danger ? "text-danger" : "text-fg-3")}>
+            <span
+              className={cx("mt-1 block text-xs", sync.tone ? lineTone[sync.tone] : "text-fg-3")}
+            >
               {sync.line}
             </span>
           </Cell>

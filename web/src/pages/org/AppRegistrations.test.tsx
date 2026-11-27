@@ -34,6 +34,7 @@ const tenant: EntraTenant = {
     lastFullSyncAt: null,
     lastError: null,
     lastErrorAt: null,
+    failingSince: null,
     lagSeconds: null,
   },
   selfRotation: selfRotation(),

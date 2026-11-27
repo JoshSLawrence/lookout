@@ -54,6 +54,7 @@ const tenant: EntraTenant = {
     lastFullSyncAt: "2026-11-15T02:00:05Z",
     lastError: null,
     lastErrorAt: null,
+    failingSince: null,
     lagSeconds: 42,
   },
   selfRotation: selfRotation(),

@@ -1,4 +1,5 @@
 import { HttpResponse, http } from "msw/http";
+import { delay } from "msw";
 
 import type { paths } from "../api/schema.gen";
 
@@ -417,6 +418,16 @@ export const handlers = {
 
   entraTenants: (body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants", "get", 200>) =>
     json("get", "/api/v1/orgs/{orgSlug}/entra-tenants", 200, body),
+
+  /** Answers the list of Entra tenants with body, but only after ms. */
+  entraTenantsAfter: (
+    ms: number,
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants", "get", 200>,
+  ) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/entra-tenants"), async () => {
+      await delay(ms);
+      return HttpResponse.json(body, { status: 200 });
+    }),
 
   entraTenantsFails: () =>
     json("get", "/api/v1/orgs/{orgSlug}/entra-tenants", 404, {

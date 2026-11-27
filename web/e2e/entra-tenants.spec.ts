@@ -206,6 +206,13 @@ test("Entra tenants are a table: one, three or ten, those that can't sync first"
   await expect(rows.nth(4)).toContainText("Fabrikam B2C");
   await expect(rows.nth(2)).toContainText("Insufficient");
   await expect(rows.nth(4)).toContainText("Never synced");
+  // Failing since when, as the Overview says; a sync that failed once
+  // isn't counted, and sorts by name.
+  await expect(rows.nth(1)).toContainText(/Failing\s*Since/);
+  const once = page.getByRole("row", { name: /Contoso B2C/ });
+  await expect(once).toContainText("Synced");
+  await expect(once).toContainText("Last sync failed");
+  await expect(once).not.toContainText("Failing");
   expect(await axeInBothThemes(page)).toEqual([]);
 
   await page.getByRole("button", { name: "Show only those" }).click();
@@ -223,4 +230,8 @@ test("Entra tenants are a table: one, three or ten, those that can't sync first"
   ).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   expect(await axeInBothThemes(page)).toEqual([]);
+  // Nor at 320px, the narrowest phone.
+  await page.setViewportSize({ width: 320, height: 700 });
+  await expect(rows.nth(1)).toContainText("41 app registrations");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
 });

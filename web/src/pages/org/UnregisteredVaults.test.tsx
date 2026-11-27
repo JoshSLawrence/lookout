@@ -38,6 +38,7 @@ const tenant = (n: number, displayName: string): EntraTenant => ({
     lastFullSyncAt: null,
     lastError: null,
     lastErrorAt: null,
+    failingSince: null,
     lagSeconds: null,
   },
   selfRotation: selfRotation(),

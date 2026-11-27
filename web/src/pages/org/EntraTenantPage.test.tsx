@@ -2,7 +2,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import type { AuditEntry, EntraTenant } from "../../api/client";
+import type { AppRegistration, AuditEntry, EntraTenant } from "../../api/client";
 import { contoso, fabrikam, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
@@ -33,6 +33,7 @@ const synced: EntraTenant = {
     lastFullSyncAt: "2026-11-15T02:00:05Z",
     lastError: null,
     lastErrorAt: null,
+    failingSince: null,
     lagSeconds: 42,
   },
   selfRotation: selfRotation(),
@@ -47,6 +48,34 @@ const synced: EntraTenant = {
 };
 
 const path = `/o/contoso/entra-tenants/${synced.tenantId}`;
+
+const payroll: AppRegistration = {
+  id: "c1c1c1c1-0000-4000-8000-000000000001",
+  entraTenantId: synced.tenantId,
+  objectId: "d1d1d1d1-0000-4000-8000-000000000001",
+  appId: "e1e1e1e1-0000-4000-8000-000000000001",
+  displayName: "Payroll API",
+  createdInEntraAt: null,
+  ownerObjectIds: [],
+  isEntraConnection: false,
+  isMailConnection: false,
+  isKeyVaultConnection: false,
+  selfRotation: null,
+  lookoutIsOwner: false,
+  writeAccess: true,
+  teamId: null,
+  teamName: null,
+  claimedAt: null,
+  managed: false,
+  deletedInEntraAt: null,
+  lastSyncedAt: "2026-11-15T12:00:00Z",
+  refreshedAt: null,
+  clientSecretCount: 0,
+  rotationBindings: { total: 0, needingAttention: 0, rotating: 0 },
+  nextExpiryAt: null,
+  clientSecrets: [],
+  certificates: [],
+};
 
 /** The page's header, once the page has loaded. */
 async function pageHeader() {
@@ -193,6 +222,76 @@ describe("an Entra tenant's page", () => {
     expect(asked.map((u) => u.searchParams.get("entraTenantId"))).toEqual([synced.tenantId]);
   });
 
+  it("filters its Activity by one of its own app registrations", async () => {
+    const asked: URL[] = [];
+    const searched: URL[] = [];
+    server.use(
+      ...tenantHandlers(),
+      handlers.auditActions({ groups: [] }),
+      handlers.members({ members: [] }),
+      handlers.appRegistrations(
+        { appRegistrations: [payroll], nextCursor: null, total: 1 },
+        (r) => {
+          searched.push(new URL(r.url));
+        },
+      ),
+      handlers.orgAudit([{ entries: [], nextCursor: null }], (url) => {
+        asked.push(url);
+      }),
+    );
+    renderApp(`${path}?tab=activity`);
+    const filters = await screen.findByRole("search", {
+      name: "Filter the Activity of Contoso production",
+    });
+    await userEvent.click(within(filters).getByRole("button", { name: "More filters" }));
+    await userEvent.type(
+      within(filters).getByRole("combobox", { name: "App registration" }),
+      "Pay",
+    );
+    // It searches this Entra tenant's app registrations only.
+    await waitFor(() => {
+      expect(searched.some((u) => u.searchParams.get("name") === "Pay")).toBe(true);
+    });
+    expect(
+      searched.find((u) => u.searchParams.get("name") === "Pay")?.searchParams.get("entraTenantId"),
+    ).toBe(synced.tenantId);
+    await userEvent.click(await within(filters).findByRole("option", { name: "Payroll API" }));
+    await waitFor(() => {
+      expect(asked.at(-1)?.searchParams.get("appRegistrationId")).toBe(payroll.id);
+    });
+    expect(asked.at(-1)?.searchParams.get("entraTenantId")).toBe(synced.tenantId);
+  });
+
+  it("reloads its Activity after a test of its connection, which the audit log records", async () => {
+    const asked: URL[] = [];
+    server.use(
+      ...tenantHandlers(),
+      handlers.auditActions({ groups: [] }),
+      handlers.members({ members: [] }),
+      handlers.orgAudit([{ entries: [], nextCursor: null }], (url) => {
+        asked.push(url);
+      }),
+      handlers.testEntraConnection({
+        ok: true,
+        problem: null,
+        message: "The connection works.",
+        writeMode: "owned_only",
+        grantedPermissions: [],
+      }),
+    );
+    renderApp(`${path}?tab=activity`);
+    await screen.findByRole("tabpanel", { name: "Activity" });
+    await waitFor(() => {
+      expect(asked).toHaveLength(1);
+    });
+    await userEvent.click(
+      screen.getByRole("button", { name: "Test the connection to Contoso production" }),
+    );
+    await waitFor(() => {
+      expect(asked).toHaveLength(2);
+    });
+  });
+
   it("says, on the Connection tab, that an Insufficient connection can't sync", async () => {
     const insufficient: EntraTenant = {
       ...synced,
@@ -223,6 +322,7 @@ describe("an Entra tenant's page", () => {
         ...synced.sync,
         lastError: "Entra rejected the client secret. Check that you copied its value.",
         lastErrorAt: "2026-11-15T12:01:00Z",
+        failingSince: "2026-11-15T11:40:00Z",
       },
     };
     server.use(...tenantHandlers(failing));
@@ -230,9 +330,8 @@ describe("an Entra tenant's page", () => {
 
     const header = await pageHeader();
     expect(within(header).getByText("Can’t sync")).toBeInTheDocument();
-    expect(
-      within(header).getByText(/17 app registrations · failing, last synced 42 s ago/),
-    ).toBeVisible();
+    expect(within(header).getByText(/17 app registrations · failing since/)).toBeVisible();
+    expect(header.querySelector("time")).toHaveAttribute("datetime", "2026-11-15T11:40:00Z");
     const notice = screen.getByText(/The last sync failed/).closest("p");
     expect(notice).toHaveTextContent("Entra rejected the client secret");
     // Above the tabs, not in one, and not an alert.
@@ -241,6 +340,29 @@ describe("an Entra tenant's page", () => {
       Node.DOCUMENT_POSITION_PRECEDING,
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says a sync that failed once above the tabs, but not that it can't sync", async () => {
+    const once: EntraTenant = {
+      ...synced,
+      sync: {
+        ...synced.sync,
+        lastError: "Microsoft Graph throttled the request. Lookout tries again.",
+        lastErrorAt: "2026-11-15T12:01:00Z",
+        failingSince: null,
+      },
+    };
+    server.use(...tenantHandlers(once));
+    renderApp(path);
+
+    const header = await pageHeader();
+    expect(within(header).queryByText("Can’t sync")).not.toBeInTheDocument();
+    expect(
+      within(header).getByText(/17 app registrations · synced 42 s ago · last sync failed/),
+    ).toBeVisible();
+    expect(screen.getByText(/The last sync failed/).closest("p")).toHaveTextContent(
+      "Microsoft Graph throttled the request",
+    );
   });
 
   it("says when it has never synced, and that its app registrations are on their way", async () => {
@@ -255,6 +377,7 @@ describe("an Entra tenant's page", () => {
         lastFullSyncAt: null,
         lastError: null,
         lastErrorAt: null,
+        failingSince: null,
         lagSeconds: null,
       },
       appRegistrationCount: 0,
@@ -266,7 +389,9 @@ describe("an Entra tenant's page", () => {
     renderApp(`${path}?tab=app-registrations`);
 
     const header = await pageHeader();
-    expect(within(header).getByText(/0 app registrations · never synced/)).toBeVisible();
+    // No count before it has synced: none isn't known to be 0.
+    expect(within(header).getByText(/^· never synced$/)).toBeVisible();
+    expect(header).not.toHaveTextContent("app registrations");
     expect(within(header).getByText("Write mode not checked yet")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     const panel = screen.getByRole("tabpanel", { name: /App registrations/ });
@@ -447,13 +572,19 @@ describe("an Entra tenant's page", () => {
     expect(within(form).getByText(/17 app registrations/)).toBeInTheDocument();
     const confirm = within(form).getByRole("button", { name: "Remove Entra tenant" });
     expect(confirm).toBeDisabled();
-    // The list it goes back to no longer has it.
-    server.use(handlers.entraTenants({ entraTenants: [] }));
+    // The list it goes back to no longer has it, though the API is slow to say so.
+    server.use(handlers.entraTenantsAfter(2_000, { entraTenants: [] }));
     await userEvent.type(within(form).getByRole("textbox"), "Contoso production");
     await userEvent.click(confirm);
     await waitFor(() => {
       expect(window.location.pathname).toBe("/o/contoso/entra-tenants");
     });
     expect(removed).toEqual(["Contoso production"]);
+    expect(await screen.findByText("No Entra tenants yet")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Contoso production" })).not.toBeInTheDocument();
+    // Focus goes to the list's title, as what opened the dialog has gone.
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Entra tenants", level: 1 })).toHaveFocus();
+    });
   });
 });

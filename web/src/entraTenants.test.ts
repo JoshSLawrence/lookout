@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 
 import type { EntraTenant } from "./api/client";
-import { cantSync, sortTenants, syncState, validateEntraTenantSearch } from "./entraTenants";
+import { ApiError } from "./api/client";
+import {
+  cantSync,
+  keepsReloading,
+  lastSyncFailed,
+  sortTenants,
+  syncState,
+  validateEntraTenantSearch,
+} from "./entraTenants";
 import { selfRotation } from "./test/handlers";
 
 const never: EntraTenant = {
@@ -23,6 +31,7 @@ const never: EntraTenant = {
     lastFullSyncAt: null,
     lastError: null,
     lastErrorAt: null,
+    failingSince: null,
     lagSeconds: null,
   },
   selfRotation: selfRotation(),
@@ -53,19 +62,42 @@ describe("an Entra tenant's sync", () => {
     expect(syncState(with_({ sync: { ...ok, inProgress: true } }))).toBe("synced");
   });
 
-  it("is failing while the last sync failed, whether or not one ever succeeded", () => {
-    const failed = { lastError: "Entra refused.", lastErrorAt: "2026-11-15T12:01:00Z" };
-    expect(syncState(with_({ sync: failed }))).toBe("failing");
-    expect(syncState(with_({ sync: { ...failed, lastSucceededAt: "2026-11-15T12:00:02Z" } }))).toBe(
-      "failing",
-    );
+  it("is failing once the worker counts its syncs as failing, as the Overview does", () => {
+    const failing = { lastError: "Entra refused.", failingSince: "2026-11-15T11:40:00Z" };
+    expect(syncState(with_({ sync: failing }))).toBe("failing");
+    expect(
+      syncState(with_({ sync: { ...failing, lastSucceededAt: "2026-11-15T11:00:02Z" } })),
+    ).toBe("failing");
+    expect(cantSync(with_({ sync: failing }))).toBe(true);
+    expect(lastSyncFailed(with_({ sync: failing }))).toBe(false);
+  });
+
+  it("isn't failing after one sync that failed: its last sync failed, and that's all", () => {
+    const once = { lastError: "Entra refused.", lastErrorAt: "2026-11-15T12:01:00Z" };
+    const after = with_({ sync: { ...once, lastSucceededAt: "2026-11-15T12:00:02Z" } });
+    expect(syncState(after)).toBe("synced");
+    expect(syncState(with_({ sync: once }))).toBe("never");
+    expect(cantSync(after)).toBe(false);
+    expect(lastSyncFailed(after)).toBe(true);
+    expect(lastSyncFailed(never)).toBe(false);
   });
 
   it("can't sync while it's failing or its write mode is Insufficient", () => {
     expect(cantSync(never)).toBe(false);
     expect(cantSync(with_({ mode: "read_only" }))).toBe(false);
     expect(cantSync(with_({ mode: "insufficient" }))).toBe(true);
-    expect(cantSync(with_({ sync: { lastError: "Entra refused." } }))).toBe(true);
+    expect(cantSync(with_({ sync: { failingSince: "2026-11-15T11:40:00Z" } }))).toBe(true);
+  });
+});
+
+describe("an Entra tenant's page", () => {
+  it("stops reloading once the API refuses it, and keeps on through what may pass", () => {
+    expect(keepsReloading(null)).toBe(true);
+    expect(keepsReloading(new ApiError(404, "not_found", "No such Entra tenant."))).toBe(false);
+    expect(keepsReloading(new ApiError(403, "forbidden", "Admins only."))).toBe(false);
+    expect(keepsReloading(new ApiError(400, "bad_request", "Not a tenant ID."))).toBe(false);
+    expect(keepsReloading(new ApiError(503, "unavailable", "Try again."))).toBe(true);
+    expect(keepsReloading(new Error("offline"))).toBe(true);
   });
 });
 
@@ -73,7 +105,9 @@ describe("the Entra tenants table's order", () => {
   it("puts those that can't sync first, then those never synced, then the rest, each by name", () => {
     const named = (displayName: string, t: EntraTenant = never) => ({ ...t, displayName });
     const synced = with_({ sync: { lastSucceededAt: "2026-11-15T12:00:02Z" } });
-    const failing = with_({ sync: { lastError: "Entra refused." } });
+    const failing = with_({ sync: { failingSince: "2026-11-15T11:40:00Z" } });
+    // One failed sync is just synced, sorted by name.
+    const once = with_({ sync: { ...synced.sync, lastError: "Entra refused." } });
     const insufficient = with_({ mode: "insufficient", sync: synced.sync });
     const first = with_({ sync: { inProgress: true } });
     const order = sortTenants([
@@ -83,8 +117,17 @@ describe("the Entra tenants table's order", () => {
       named("Fabrikam", never),
       named("Tailspin", insufficient),
       named("Northwind", failing),
+      named("Alpine", once),
     ]).map((t) => t.displayName);
-    expect(order).toEqual(["Northwind", "Tailspin", "Fabrikam", "Wide World", "Adatum", "contoso"]);
+    expect(order).toEqual([
+      "Northwind",
+      "Tailspin",
+      "Fabrikam",
+      "Wide World",
+      "Adatum",
+      "Alpine",
+      "contoso",
+    ]);
   });
 });
 

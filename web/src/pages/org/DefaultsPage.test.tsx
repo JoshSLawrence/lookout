@@ -45,6 +45,7 @@ function entraTenant(displayName: string, days: number | null): EntraTenant {
       lastFullSyncAt: null,
       lastError: null,
       lastErrorAt: null,
+      failingSince: null,
       lagSeconds: null,
     },
     selfRotation: selfRotation(),

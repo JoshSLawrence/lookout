@@ -31,6 +31,7 @@ const synced: EntraTenant = {
     lastFullSyncAt: "2026-11-15T02:00:05Z",
     lastError: null,
     lastErrorAt: null,
+    failingSince: null,
     lagSeconds: 42,
   },
   selfRotation: selfRotation(),
@@ -52,6 +53,20 @@ const failing: EntraTenant = {
     lagSeconds: null,
     lastError: "Entra rejected the client secret. Check that you copied the client secret's value.",
     lastErrorAt: "2026-11-15T12:01:00Z",
+    failingSince: "2026-11-15T11:40:00Z",
+  },
+};
+
+/** One whose last sync failed, once: the worker doesn't count it as failing yet. */
+const once: EntraTenant = {
+  ...synced,
+  tenantId: "ffffffff-6666-4666-8666-666666666666",
+  displayName: "Alpine Ski House",
+  sync: {
+    ...synced.sync,
+    lastError: "Microsoft Graph throttled the request. Lookout tries again.",
+    lastErrorAt: "2026-11-15T12:01:00Z",
+    failingSince: null,
   },
 };
 
@@ -100,6 +115,7 @@ const never: EntraTenant = {
     lastFullSyncAt: null,
     lastError: null,
     lastErrorAt: null,
+    failingSince: null,
     lagSeconds: null,
   },
   appRegistrationCount: 0,
@@ -138,7 +154,12 @@ describe("Entra tenants", () => {
     const broken = within(row("Fabrikam"));
     expect(broken.getByText("Not checked yet")).toBeInTheDocument();
     expect(broken.getByText("Failing")).toBeInTheDocument();
-    expect(broken.getByText("Never synced")).toBeInTheDocument();
+    // Since when, as the Overview says it.
+    expect(broken.getByText(/^Since/)).toBeInTheDocument();
+    expect(row("Fabrikam").querySelector("time")).toHaveAttribute(
+      "datetime",
+      "2026-11-15T11:40:00Z",
+    );
     expect(broken.getAllByText("—")).toHaveLength(2);
 
     const waiting = within(row("Adatum"));
@@ -148,6 +169,24 @@ describe("Entra tenants", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       /^3 Entra tenants · 1 can’t sync · 1 never synced$/,
     );
+  });
+
+  it("doesn't count a sync that failed once as can't sync, and says it failed", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.entraTenants({ entraTenants: [synced, once] }),
+    );
+    renderApp("/o/contoso/entra-tenants");
+
+    // By name, not first.
+    expect(await rowNames()).toEqual(["Alpine Ski House", "Contoso production"]);
+    expect(screen.queryByText(/can’t sync/)).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(/^2 Entra tenants$/);
+    const r = within(row("Alpine Ski House"));
+    expect(r.getByText("Synced")).toBeInTheDocument();
+    expect(r.queryByText("Failing")).not.toBeInTheDocument();
+    expect(r.getByText(/^Last sync failed/)).toBeInTheDocument();
   });
 
   it("says how many can't sync, Insufficient ones too, and shows only those", async () => {

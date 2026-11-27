@@ -4,7 +4,12 @@ import { Pencil, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { ApiError, type ConnectionTest, type EntraTenant } from "../api/client";
-import { entraTenantQuery, removeEntraTenant, updateEntraTenant } from "../api/queries";
+import {
+  entraTenantQuery,
+  entraTenantsQuery,
+  removeEntraTenant,
+  updateEntraTenant,
+} from "../api/queries";
 import { useRefreshTenants } from "../entraTenants";
 import { formatLag, writeModeLabel, writeModeTone } from "../labels";
 import { useOpen, type OpenedBy } from "./openedBy";
@@ -302,9 +307,20 @@ export function RemoveEntraTenantDialog({
     mutationFn: () => removeEntraTenant(orgSlug, tenant.tenantId, typed),
     onSuccess: async () => {
       removed.current = true;
-      // Leave its page first, so the page doesn't ask for it again.
-      if (onRemoved) await onRemoved();
-      else setOpen(false);
+      // The list no longer has it, before it reloads, so a page that goes
+      // there doesn't show it for a moment.
+      queryClient.setQueryData(entraTenantsQuery(orgSlug).queryKey, (list) =>
+        list?.filter((t) => t.tenantId !== tenant.tenantId),
+      );
+      if (onRemoved) {
+        // Leave its page first, so the page doesn't ask for it again. What
+        // opened the dialog goes with the page: focus goes to the next
+        // page's title.
+        await onRemoved();
+        setTimeout(() => pageTitle()?.focus({ preventScroll: true }));
+      } else {
+        setOpen(false);
+      }
       queryClient.removeQueries({
         queryKey: entraTenantQuery(orgSlug, tenant.tenantId).queryKey,
       });

@@ -22,6 +22,8 @@ interface ActivityFilterOptions {
   /** Whether to offer the app registration search, and of which Team's. */
   appRegistrations?: boolean;
   appRegistrationTeamId?: string;
+  /** With appRegistrations, searches only this Entra tenant's app registrations. */
+  appRegistrationEntraTenantId?: string;
 }
 
 /** An Activity's filters, kept by its page, such as in the URL. */

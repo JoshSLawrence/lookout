@@ -294,6 +294,7 @@ interface FleetTenant {
     lastFullSyncAt: string | null;
     lastError: string | null;
     lastErrorAt: string | null;
+    failingSince: string | null;
     lagSeconds: number | null;
   };
   signInApproval?: { status: string };
@@ -304,7 +305,8 @@ interface FleetTenant {
  * n Entra tenants (1, 3 or 10) made from real, one the API answered with,
  * for the Entra tenants table: the first three in the three write modes,
  * one of them Insufficient, and then one whose syncs fail, one never
- * synced, one syncing for the first time, and more that sync. Each has a
+ * synced, one syncing for the first time, and more that sync, one of them
+ * after a sync that failed once. Each has a
  * fixed ID of its own, as the fake Graph can't be made to show these.
  */
 export function entraTenantFleet<T extends FleetTenant>(real: T, n: 1 | 3 | 10): T[] {
@@ -323,6 +325,7 @@ export function entraTenantFleet<T extends FleetTenant>(real: T, n: 1 | 3 | 10):
       lastFullSyncAt: null,
       lastError: null,
       lastErrorAt: null,
+      failingSince: null,
       lagSeconds: null,
     };
     t.appRegistrationCount = 0;
@@ -344,6 +347,7 @@ export function entraTenantFleet<T extends FleetTenant>(real: T, n: 1 | 3 | 10):
       t.sync.lastError =
         "Microsoft Graph refused the request (403 Authorization_RequestDenied). Grant the connection Application.ReadWrite.All, then Test the connection.";
       t.sync.lastErrorAt = t.sync.lastSucceededAt;
+      t.sync.failingSince = t.sync.lastSucceededAt;
       t.sync.lastSucceededAt = null;
       t.sync.lagSeconds = null;
       t.appRegistrationCount = 0;
@@ -351,6 +355,7 @@ export function entraTenantFleet<T extends FleetTenant>(real: T, n: 1 | 3 | 10):
     copy(3, "Northwind Traders", (t) => {
       t.sync.lastError = "Entra rejected the client secret. Enter a new one with Edit.";
       t.sync.lastErrorAt = t.sync.lastSucceededAt;
+      t.sync.failingSince = t.sync.lastSucceededAt;
       t.appRegistrationCount = 41;
     }),
     copy(4, "Fabrikam B2C", neverSynced),
@@ -363,6 +368,9 @@ export function entraTenantFleet<T extends FleetTenant>(real: T, n: 1 | 3 | 10):
       t.appRegistrationCount = 9;
     }),
     copy(7, "Contoso B2C", (t) => {
+      // Its last sync failed, once: it isn't failing.
+      t.sync.lastError = "Microsoft Graph throttled the request. Lookout tries again.";
+      t.sync.lastErrorAt = t.sync.lastSucceededAt;
       t.appRegistrationCount = 12;
     }),
     copy(8, "Litware", (t) => {

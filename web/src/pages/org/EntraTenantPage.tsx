@@ -38,6 +38,7 @@ import {
 } from "../../components/ui";
 import {
   cantSync,
+  keepsReloading,
   passwordLifetime,
   signInApprovalHelp,
   signInApprovalPill,
@@ -74,10 +75,8 @@ export function EntraTenantPage() {
     // Only Organization admins see it: nobody else asks.
     enabled: isAdmin,
     // Not while the tab is hidden: that's refetchInterval's default.
-    refetchInterval: (query) =>
-      query.state.error instanceof ApiError && query.state.error.status === 404
-        ? false
-        : REFRESH_MS,
+    // Nor once the API refuses it, such as one that isn't there.
+    refetchInterval: (query) => (keepsReloading(query.state.error) ? REFRESH_MS : false),
   });
 
   if (org.data && !isAdmin) {
@@ -177,7 +176,11 @@ function EntraTenantView({
             orgSlug={orgSlug}
             label={`Activity of ${name}`}
             of={{ entraTenantId: t.tenantId }}
-            options={{ teams: true, appRegistrations: true }}
+            options={{
+              teams: true,
+              appRegistrations: true,
+              appRegistrationEntraTenantId: t.tenantId,
+            }}
           />
         </>
       ),
@@ -202,7 +205,17 @@ function EntraTenantView({
       description={
         <span className="[overflow-wrap:anywhere]">
           <code className="text-[0.92em]">{t.tenantId}</code>
-          {` · ${String(t.appRegistrationCount)} app registration${t.appRegistrationCount === 1 ? "" : "s"} · ${syncWords(t)}`}
+          {/* No count before it has synced: none isn't known to be 0. */}
+          {t.sync.lastSucceededAt !== null &&
+            ` · ${String(t.appRegistrationCount)} app registration${t.appRegistrationCount === 1 ? "" : "s"}`}
+          {t.sync.failingSince !== null ? (
+            <>
+              {" · failing since "}
+              <Time at={t.sync.failingSince} dateOnly />
+            </>
+          ) : (
+            ` · ${syncWords(t)}`
+          )}
         </span>
       }
       actions={
@@ -350,10 +363,11 @@ function ConnectionTab({
               label={label}
               onToggle={async (enabled) => {
                 await setEntraSelfRotation(orgSlug, t.tenantId, enabled);
-                // This page's, and the list's.
-                await queryClient.invalidateQueries({
-                  queryKey: ["orgs", orgSlug, "entra-tenants"],
-                });
+                // This page's, the list's, and the audit log's, which records it.
+                await Promise.all([
+                  queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "entra-tenants"] }),
+                  queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "audit"] }),
+                ]);
               }}
             />
           </div>

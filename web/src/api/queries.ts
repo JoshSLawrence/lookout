@@ -310,18 +310,37 @@ export const mySubscriptionsQuery = (orgSlug: string) =>
 
 /**
  * Up to 10 app registrations whose names contain name, to choose from: with
- * teamId, only those that Team claims.
+ * teamId, only those that Team claims; with entraTenantId, only those in
+ * that Entra tenant.
  */
-export const appRegistrationSearchQuery = (orgSlug: string, name: string, teamId?: string) =>
+export const appRegistrationSearchQuery = (
+  orgSlug: string,
+  name: string,
+  teamId?: string,
+  entraTenantId?: string,
+) =>
   queryOptions({
-    queryKey: ["orgs", orgSlug, "app-registrations", "search", name, teamId ?? null],
+    queryKey: [
+      "orgs",
+      orgSlug,
+      "app-registrations",
+      "search",
+      name,
+      teamId ?? null,
+      entraTenantId ?? null,
+    ],
     queryFn: async () =>
       unwrap(
         "Searching app registrations",
         await api.GET("/api/v1/orgs/{orgSlug}/app-registrations", {
           params: {
             path: { orgSlug },
-            query: { name, limit: 10, ...(teamId !== undefined ? { teamId } : {}) },
+            query: {
+              name,
+              limit: 10,
+              ...(teamId !== undefined ? { teamId } : {}),
+              ...(entraTenantId !== undefined ? { entraTenantId } : {}),
+            },
           },
         }),
       ).appRegistrations,
@@ -689,8 +708,9 @@ export type ActivityOf =
  */
 export const activityQuery = (orgSlug: string, of: ActivityOf, filters: AuditQuery = {}) => {
   const query = { ...filters };
+  // Each fixes only what it's of, and keeps every other filter: an Entra
+  // tenant's may still be filtered by one of its app registrations.
   if ("entraTenantId" in of) {
-    delete query.appRegistrationId;
     // The audit log's own, filtered to the Entra tenant: it's shared with
     // the audit log page's, as it's the same.
     return orgAuditQuery(orgSlug, { ...query, entraTenantId: of.entraTenantId });
@@ -698,6 +718,7 @@ export const activityQuery = (orgSlug: string, of: ActivityOf, filters: AuditQue
   if ("teamId" in of) {
     delete query.teamId;
   } else if ("appRegistrationId" in of) {
+    // It fixes its Entra tenant too.
     delete query.appRegistrationId;
     delete query.entraTenantId;
   } else {

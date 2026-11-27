@@ -55,6 +55,7 @@ interface Tenant {
     lastFullSyncAt: string | null;
     lastError: string | null;
     lastErrorAt: string | null;
+    failingSince: string | null;
     lagSeconds: number | null;
   };
   appRegistrationCount: number;
@@ -151,15 +152,30 @@ test("an Entra tenant's page says what stops its sync", async ({ page }) => {
     await page.unrouteAll();
   });
 
+  await test.step("a sync that failed once", async () => {
+    const message = "Microsoft Graph throttled the request. Lookout tries again.";
+    await patchTenant(page, tenantId, (t) => {
+      t.sync.lastError = message;
+      t.sync.lastErrorAt = new Date().toISOString();
+    });
+    await page.goto(path);
+    await expect(page.getByText(/^The last sync failed at/).locator("..")).toContainText(message);
+    // It isn't failing yet, as the Overview counts it.
+    await expect(header(page).getByText("Can’t sync")).toHaveCount(0);
+    await expect(header(page)).toContainText("· last sync failed");
+    await page.unrouteAll();
+  });
+
   await test.step("a failing sync", async () => {
     const message = "Entra rejected the client secret. Enter a new one with Edit.";
     await patchTenant(page, tenantId, (t) => {
       t.sync.lastError = message;
       t.sync.lastErrorAt = new Date().toISOString();
+      t.sync.failingSince = new Date(Date.now() - 20 * 60_000).toISOString();
     });
     await page.goto(`${path}?tab=details`);
     await expect(header(page).getByText("Can’t sync")).toBeVisible();
-    await expect(header(page)).toContainText(/failing, last synced/);
+    await expect(header(page)).toContainText(/failing since/);
     // Between the header and the tabs, whichever is open.
     const notice = page.getByText(/^The last sync failed at/).locator("..");
     await expect(notice).toContainText(message);
@@ -183,6 +199,7 @@ test("an Entra tenant's page says what stops its sync", async ({ page }) => {
         lastFullSyncAt: null,
         lastError: null,
         lastErrorAt: null,
+        failingSince: null,
         lagSeconds: null,
       };
       t.appRegistrationCount = 0;
@@ -193,7 +210,9 @@ test("an Entra tenant's page says what stops its sync", async ({ page }) => {
       (route) => route.fulfill({ json: { appRegistrations: [], nextCursor: null, total: 0 } }),
     );
     await page.goto(`${path}?tab=app-registrations`);
-    await expect(header(page)).toContainText("0 app registrations · never synced");
+    await expect(header(page)).toContainText("· never synced");
+    // No count before it has synced.
+    await expect(header(page)).not.toContainText("app registrations");
     await expect(header(page).getByText("Write mode not checked yet")).toBeVisible();
     await expect(header(page).getByText("Can’t sync")).toHaveCount(0);
     const apps = page.getByRole("tabpanel", { name: /App registrations/ });
@@ -252,4 +271,13 @@ test("on a phone, an Entra tenant's actions go under its name", async ({ page })
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await expect(page.getByRole("tab", { name: "Activity" })).toBeAttached();
   expect(await axeInBothThemes(page)).toEqual([]);
+
+  // Nor at 320px, the narrowest phone, on each tab.
+  await page.setViewportSize({ width: 320, height: 700 });
+  for (const tab of ["", "?tab=details", "?tab=app-registrations", "?tab=activity"]) {
+    await page.goto(`${path}${tab}`);
+    await expect(title).toBeVisible();
+    await expect(page.getByRole("tabpanel")).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), tab).toBe(320);
+  }
 });
