@@ -444,9 +444,13 @@ func (f *fakeTenantGraph) ApplicationsDelta(ctx context.Context, deltaLink strin
 	defer f.g.mu.Unlock()
 	t.deltaQueries++
 	if t.noDelta {
-		return Delta{}, fmt.Errorf("%w: %w", ErrDeltaUnsupported, &GraphError{
-			Status: 400, Code: "Request_UnsupportedQuery", Message: "Change enumeration is not supported for requested tenant.",
-		})
+		refusal := &GraphError{Status: 400, Code: "Request_UnsupportedQuery", Message: "Change enumeration is not supported for requested tenant."}
+		if deltaLink != "" {
+			// As GraphClient has it: only a delta query from the start says
+			// the tenant has none.
+			return Delta{}, refusal
+		}
+		return Delta{}, fmt.Errorf("%w: %w", ErrDeltaUnsupported, refusal)
 	}
 	from := int64(-1)
 	if deltaLink != "" {
@@ -822,7 +826,8 @@ func (g *FakeGraph) ExpireDeltaLinks(tenantID uuid.UUID) {
 
 // SetDeltaUnsupported makes a tenant refuse delta queries, as Graph refuses
 // an Azure AD B2C tenant's, with a 400 Request_UnsupportedQuery, or with false
-// answers them again.
+// answers them again. Only a delta query from the start fails with
+// ErrDeltaUnsupported; one from a delta link fails with the 400 alone.
 func (g *FakeGraph) SetDeltaUnsupported(tenantID uuid.UUID, unsupported bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

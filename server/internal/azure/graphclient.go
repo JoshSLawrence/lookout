@@ -526,10 +526,15 @@ func (t *graphTenant) ApplicationsDelta(ctx context.Context, deltaLink string) (
 		next = deltaLink
 	}
 	var d Delta
+	// Only the first request of a delta query from the start says whether the
+	// tenant has delta queries: a refusal of a stored delta link, or of a
+	// later page, is an ordinary failure, which never switches a tenant that
+	// had them to a list sync.
+	first := deltaLink == ""
 	for next != "" {
 		var page graphPage[graphApplication]
 		if err := t.get(ctx, next, &page); err != nil {
-			if deltaUnsupported(err) {
+			if first && deltaUnsupported(err) {
 				return Delta{}, fmt.Errorf("%w: %w", ErrDeltaUnsupported, err)
 			}
 			if deltaLink != "" && deltaExpired(err) {
@@ -544,6 +549,7 @@ func (t *graphTenant) ApplicationsDelta(ctx context.Context, deltaLink string) (
 			}
 			d.Changed = append(d.Changed, a.toApplication())
 		}
+		first = false
 		next = page.NextLink
 		if next == "" {
 			d.DeltaLink = page.DeltaLink
@@ -558,8 +564,9 @@ func (t *graphTenant) ApplicationsDelta(ctx context.Context, deltaLink string) (
 // deltaUnsupported reports whether Graph refused a delta query because the
 // tenant has none: a 400 with the code Request_UnsupportedQuery, as Graph
 // answers an Azure AD B2C tenant ("Change enumeration is not supported for
-// requested tenant."). It matches the code, never the message, and only on a
-// delta query, which sends nothing else Graph could find unsupported.
+// requested tenant."). It matches the code, never the message, and only on the
+// first request of a delta query, which sends nothing else Graph could find
+// unsupported.
 func deltaUnsupported(err error) bool {
 	var ge *GraphError
 	return errors.As(err, &ge) && ge.Status == http.StatusBadRequest && ge.Code == "Request_UnsupportedQuery"

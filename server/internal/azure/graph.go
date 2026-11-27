@@ -77,8 +77,9 @@ type TenantGraph interface {
 	// returns every app registration, complete. Applications changed since
 	// deltaLink may carry only their changed properties: fetch them again
 	// with Application. It fails with ErrDeltaExpired when Graph no longer
-	// accepts deltaLink, and with ErrDeltaUnsupported when the tenant has no
-	// delta queries, as an Azure AD B2C tenant hasn't.
+	// accepts deltaLink, and, on its first request from the start only, with
+	// ErrDeltaUnsupported when the tenant has no delta queries, as an Azure AD
+	// B2C tenant hasn't.
 	ApplicationsDelta(ctx context.Context, deltaLink string) (Delta, error)
 	// Applications lists every app registration, complete, in pages of 999,
 	// for a list sync of a tenant that has no delta queries. The pages aren't

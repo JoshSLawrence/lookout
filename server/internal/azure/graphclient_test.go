@@ -533,8 +533,10 @@ func TestApplicationsList(t *testing.T) {
 	}
 }
 
-// Only a 400 with the code Request_UnsupportedQuery, on a delta query, says
-// the tenant has no delta queries.
+// Only a 400 with the code Request_UnsupportedQuery, on the first request of a
+// delta query from the start, says the tenant has no delta queries. The same
+// refusal of a stored delta link, or of a later page, is an ordinary failure:
+// it never switches a tenant that had delta queries to a list sync.
 func TestApplicationsDeltaUnsupported(t *testing.T) {
 	const refusal = `{"error":{"code":"Request_UnsupportedQuery","message":"Change enumeration is not supported for requested tenant."}}`
 	for _, tc := range []struct {
@@ -553,20 +555,33 @@ func TestApplicationsDeltaUnsupported(t *testing.T) {
 			f.json("/applications/delta"+appSelect, tc.status, tc.body)
 			f.json("/applications/delta?$deltatoken=d1", tc.status, tc.body)
 			tg, _ := f.client(t, GraphOptions{MaxRetries: 1})
-			for _, link := range []string{"", f.srv.URL + "/v1.0/applications/delta?$deltatoken=d1"} {
-				_, err := tg.ApplicationsDelta(t.Context(), link)
-				if err == nil {
-					t.Fatal("no error")
-				}
-				if errors.Is(err, ErrDeltaUnsupported) != tc.want {
-					t.Errorf("link %q: err = %v, ErrDeltaUnsupported %v, want %v", link, err, !tc.want, tc.want)
-				}
-				if tc.want && !strings.Contains(err.Error(), "Request_UnsupportedQuery") {
-					t.Errorf("err = %v, want Graph's answer in it", err)
-				}
+			_, err := tg.ApplicationsDelta(t.Context(), "")
+			if err == nil {
+				t.Fatal("no error")
+			}
+			if errors.Is(err, ErrDeltaUnsupported) != tc.want {
+				t.Errorf("from the start: err = %v, want ErrDeltaUnsupported %v", err, tc.want)
+			}
+			if tc.want && !strings.Contains(err.Error(), "Request_UnsupportedQuery") {
+				t.Errorf("err = %v, want Graph's answer in it", err)
+			}
+			// A stored delta link: never.
+			_, err = tg.ApplicationsDelta(t.Context(), f.srv.URL+"/v1.0/applications/delta?$deltatoken=d1")
+			if err == nil || errors.Is(err, ErrDeltaUnsupported) {
+				t.Errorf("from a delta link: err = %v, want a failure that isn't ErrDeltaUnsupported", err)
 			}
 		})
 	}
+
+	t.Run("a later page", func(t *testing.T) {
+		f := newFakeMicrosoft(t)
+		f.json("/applications/delta"+appSelect, 200, `{"value":[],"@odata.nextLink":"{base}/applications/delta?$skiptoken=page2"}`)
+		f.json("/applications/delta?$skiptoken=page2", 400, refusal)
+		tg, _ := f.client(t, GraphOptions{})
+		if _, err := tg.ApplicationsDelta(t.Context(), ""); err == nil || errors.Is(err, ErrDeltaUnsupported) {
+			t.Errorf("a refused second page: err = %v, want a failure that isn't ErrDeltaUnsupported", err)
+		}
+	})
 }
 
 func TestDurationDays(t *testing.T) {

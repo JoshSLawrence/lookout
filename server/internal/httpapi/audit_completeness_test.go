@@ -718,6 +718,8 @@ func TestEveryWorkerChangeIsAudited(t *testing.T) {
 	// Last: the Entra tenant has list syncs from then on.
 	t.Run("switched to list sync", func(t *testing.T) {
 		h.graph.SetDeltaUnsupported(o.tenant.TenantID, true)
+		// As an Entra tenant that never had delta queries has no delta link.
+		h.exec(`UPDATE entra_tenants SET delta_link = NULL WHERE tenant_id = $1`, o.tenant.TenantID)
 		last := h.lastAuditID()
 		h.sync(o.tenant.TenantID)
 		connection(t, h.auditEntriesAfter(last), audit.EntraTenantSwitchedToListSync)
