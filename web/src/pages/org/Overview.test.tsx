@@ -316,8 +316,8 @@ describe("the Overview", () => {
     ]);
     expect(cardLabels("Organization")).toEqual([
       "App registrations",
-      "Unmanaged app registrations",
-      "Unmanaged client secrets",
+      "Managed app registrations",
+      "Managed client secrets",
       "Requests to decide",
     ]);
 
@@ -386,26 +386,27 @@ describe("the Overview", () => {
     const all = await card("App registrations");
     expect(all).toHaveAccessibleName("App registrations: 412, In 3 Entra tenants");
     expect(all).toHaveAttribute("href", "/o/contoso/app-registrations");
-    const unmanagedApps = await card("Unmanaged app registrations");
-    expect(unmanagedApps).toHaveAccessibleName(
-      "Unmanaged app registrations: 36%, 148 of 412. 264 managed by a Team or Lookout",
+    // Each leads with the managed share, but opens the unmanaged ones.
+    const managedApps = await card("Managed app registrations");
+    expect(managedApps).toHaveAccessibleName(
+      "Managed app registrations: 64%, 264 of 412 managed by a Team or Lookout",
     );
-    expect(unmanagedApps).toHaveAttribute("href", "/o/contoso/app-registrations?managed=false");
-    const unmanagedSecrets = await card("Unmanaged client secrets");
-    expect(unmanagedSecrets).toHaveAccessibleName(
-      "Unmanaged client secrets: 94%, 655 of 700 active client secrets. 45 have a Rotation binding",
+    expect(managedApps).toHaveAttribute("href", "/o/contoso/app-registrations?managed=false");
+    const managedSecrets = await card("Managed client secrets");
+    expect(managedSecrets).toHaveAccessibleName(
+      "Managed client secrets: 6%, 45 of 700 active client secrets have a Rotation binding",
     );
-    expect(unmanagedSecrets).toHaveAttribute(
+    expect(managedSecrets).toHaveAttribute(
       "href",
       "/o/contoso/app-registrations?hasUnmanagedClientSecrets=true",
     );
-    for (const c of [all, unmanagedApps, unmanagedSecrets]) {
+    for (const c of [all, managedApps, managedSecrets]) {
       expect(tone(c)).toBe("none");
       expect(severityIcon(c)).toBeNull();
     }
   });
 
-  it("shows unmanaged client secrets as a share of the active ones, however many have expired", async () => {
+  it("shows managed client secrets as a share of the active ones, however many have expired", async () => {
     serve({
       org: contoso,
       teams: [],
@@ -415,8 +416,65 @@ describe("the Overview", () => {
     });
     renderApp("/o/contoso");
 
-    expect(await card("Unmanaged client secrets")).toHaveAccessibleName(
-      "Unmanaged client secrets: 99%, 475 of 476 active client secrets. 1 has a Rotation binding",
+    expect(await card("Managed client secrets")).toHaveAccessibleName(
+      "Managed client secrets: <1%, 1 of 476 active client secrets has a Rotation binding",
+    );
+  });
+
+  it("never shows 0% or 100% of the managed ones unless it's exact", async () => {
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        clientSecrets: { total: 474, active: 474, unmanagedActive: 470 },
+        appRegistrations: { total: 5138, unmanaged: 5134 },
+      }),
+    });
+    renderApp("/o/contoso");
+
+    expect(await card("Managed app registrations")).toHaveAccessibleName(
+      "Managed app registrations: <1%, 4 of 5,138 managed by a Team or Lookout",
+    );
+    expect(await card("Managed client secrets")).toHaveAccessibleName(
+      "Managed client secrets: <1%, 4 of 474 active client secrets have a Rotation binding",
+    );
+  });
+
+  it("says >99% when nearly all are managed, and 0% or 100% when it's exact", async () => {
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        clientSecrets: { total: 474, active: 474, unmanagedActive: 0 },
+        appRegistrations: { total: 5138, unmanaged: 1 },
+      }),
+    });
+    renderApp("/o/contoso");
+
+    expect(await card("Managed app registrations")).toHaveAccessibleName(
+      "Managed app registrations: >99%, 5,137 of 5,138 managed by a Team or Lookout",
+    );
+    expect(await card("Managed client secrets")).toHaveAccessibleName(
+      "Managed client secrets: 100%, 474 of 474 active client secrets have a Rotation binding",
+    );
+  });
+
+  it("shows 0% when there are some and none are managed", async () => {
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        clientSecrets: { total: 474, active: 474, unmanagedActive: 474 },
+        appRegistrations: { total: 5138, unmanaged: 5138 },
+      }),
+    });
+    renderApp("/o/contoso");
+
+    expect(await card("Managed app registrations")).toHaveAccessibleName(
+      "Managed app registrations: 0%, 0 of 5,138 managed by a Team or Lookout",
+    );
+    expect(await card("Managed client secrets")).toHaveAccessibleName(
+      "Managed client secrets: 0%, 0 of 474 active client secrets have a Rotation binding",
     );
   });
 
@@ -510,11 +568,11 @@ describe("the Overview", () => {
     expect(await card("Bindings needing attention")).toHaveAccessibleName(
       "Bindings needing attention: 0, No Rotation bindings yet",
     );
-    expect(await card("Unmanaged client secrets")).toHaveAccessibleName(
-      "Unmanaged client secrets: 0, No active client secrets",
+    expect(await card("Managed client secrets")).toHaveAccessibleName(
+      "Managed client secrets: 0, No active client secrets",
     );
-    expect(await card("Unmanaged app registrations")).toHaveAccessibleName(
-      "Unmanaged app registrations: 0, No app registrations yet",
+    expect(await card("Managed app registrations")).toHaveAccessibleName(
+      "Managed app registrations: 0, No app registrations yet",
     );
     const expiring = await card("Expiring in 30 days, unmanaged");
     expect(expiring).toHaveAccessibleName(
@@ -543,8 +601,8 @@ describe("the Overview", () => {
       "Bindings needing attention",
       "Orphaned client secrets",
       "App registrations",
-      "Unmanaged app registrations",
-      "Unmanaged client secrets",
+      "Managed app registrations",
+      "Managed client secrets",
     ];
     for (const label of counted) {
       const c = await card(label);

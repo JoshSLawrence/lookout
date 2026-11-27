@@ -51,7 +51,7 @@ import {
 import { connectionList, connectionPage } from "../../connectionPages";
 import { counted, teamRoleLabel } from "../../labels";
 import { toDecideCount } from "../../requests";
-import { formatShare, severity, severityWord, type Severity } from "../../severity";
+import { formatCoverage, formatShare, severity, severityWord, type Severity } from "../../severity";
 import { useOrgSlug } from "./useOrgSlug";
 
 // The Requests lists load at most this many of each kind at once.
@@ -495,14 +495,9 @@ function NeedsAttention({ orgSlug, summary }: { orgSlug: string; summary: Summar
 
 // --- Organization -----------------------------------------------------------
 
-/** A coverage card's share, or a plain 0 when there's nothing to share: 0% would read as full coverage. */
-function coverage(unmanaged: number, total: number): string | number {
-  return total === 0 ? 0 : formatShare(unmanaged, total);
-}
-
-/** "4 have a Rotation binding", for the managed client secrets. */
-function bound(n: number): string {
-  return `${n.toLocaleString()} ${n === 1 ? "has" : "have"} a Rotation binding`;
+/** "4 of 474 active client secrets have a Rotation binding", for the managed client secrets. */
+function bound(n: number, active: number): string {
+  return `${n.toLocaleString()} of ${counted(active, "active client secret")} ${n === 1 ? "has" : "have"} a Rotation binding`;
 }
 
 /**
@@ -548,36 +543,38 @@ function Organization({
           link={masterList(orgSlug)}
         />
         <StatCard
-          label="Unmanaged app registrations"
+          label="Managed app registrations"
           // Managed by a Team's claim or, for Lookout's own connections, by
-          // Self-rotation.
-          count={apps && coverage(apps.unmanaged, apps.total)}
+          // Self-rotation. The share is of the managed ones, so higher is
+          // better, but it opens the unmanaged ones: they're the work to do.
+          count={apps && formatCoverage(apps.total - apps.unmanaged, apps.total)}
           failed={failed}
           detail={
             apps === undefined
               ? failed
-                ? "Not managed by a Team or Lookout"
+                ? "Managed by a Team or Lookout"
                 : undefined
               : apps.total === 0
                 ? "No app registrations yet"
-                : `${apps.unmanaged.toLocaleString()} of ${apps.total.toLocaleString()}. ${(apps.total - apps.unmanaged).toLocaleString()} managed by a Team or Lookout`
+                : `${(apps.total - apps.unmanaged).toLocaleString()} of ${apps.total.toLocaleString()} managed by a Team or Lookout`
           }
           link={masterList(orgSlug, { managed: false })}
         />
         <StatCard
-          label="Unmanaged client secrets"
+          label="Managed client secrets"
           // A share of the active ones alone: the expired ones have a card of
           // their own, and counting them here would hide how few are managed.
-          count={cs && coverage(cs.unmanagedActive, cs.active)}
+          // Like the card before it, it opens the unmanaged ones.
+          count={cs && formatCoverage(cs.active - cs.unmanagedActive, cs.active)}
           failed={failed}
           detail={
             cs === undefined
               ? failed
-                ? "No Rotation binding"
+                ? "With a Rotation binding"
                 : undefined
               : cs.active === 0
                 ? "No active client secrets"
-                : `${cs.unmanagedActive.toLocaleString()} of ${counted(cs.active, "active client secret")}. ${bound(cs.active - cs.unmanagedActive)}`
+                : bound(cs.active - cs.unmanagedActive, cs.active)
           }
           link={masterList(orgSlug, { hasUnmanagedClientSecrets: true })}
         />
