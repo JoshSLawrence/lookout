@@ -286,7 +286,11 @@ function TenantAndClient({
           Entra tenant <code>{c.tenantId}</code> (not registered)
         </>
       ) : (
-        <Link to="/o/$orgSlug/entra-tenants" params={{ orgSlug }} className={dataLinkStyles}>
+        <Link
+          to="/o/$orgSlug/entra-tenants/$tenantId"
+          params={{ orgSlug, tenantId: c.tenantId }}
+          className={dataLinkStyles}
+        >
           {c.entraTenantName}
         </Link>
       )}
@@ -536,8 +540,8 @@ function DetailsTab({
                   "Not registered in Lookout"
                 ) : (
                   <Link
-                    to="/o/$orgSlug/entra-tenants"
-                    params={{ orgSlug }}
+                    to="/o/$orgSlug/entra-tenants/$tenantId"
+                    params={{ orgSlug, tenantId: c.tenantId }}
                     className={dataLinkStyles}
                   >
                     {c.entraTenantName}

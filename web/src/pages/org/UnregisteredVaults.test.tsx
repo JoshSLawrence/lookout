@@ -188,7 +188,7 @@ describe("the setting for unregistered vaults", () => {
     );
     expect(within(c).getByRole("link", { name: "Contoso workforce" })).toHaveAttribute(
       "href",
-      "/o/contoso/entra-tenants",
+      `/o/contoso/entra-tenants/${id(10)}`,
     );
   });
 
@@ -459,7 +459,7 @@ describe("the unregistered vaults in use", () => {
     expect(first).not.toHaveTextContent("Registered as");
     expect(within(first).getByRole("link", { name: "Contoso workforce" })).toHaveAttribute(
       "href",
-      "/o/contoso/entra-tenants",
+      `/o/contoso/entra-tenants/${id(10)}`,
     );
     expect(within(first).getByRole("link", { name: "Identity" })).toHaveAttribute(
       "href",

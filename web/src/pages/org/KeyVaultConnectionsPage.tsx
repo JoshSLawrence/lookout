@@ -460,8 +460,8 @@ function EntraConnections({
               <tr key={c.entraTenantId}>
                 <Cell className="min-w-44">
                   <Link
-                    to="/o/$orgSlug/entra-tenants"
-                    params={{ orgSlug }}
+                    to="/o/$orgSlug/entra-tenants/$tenantId"
+                    params={{ orgSlug, tenantId: c.entraTenantId }}
                     className={cx("font-medium", dataLinkStyles)}
                   >
                     {c.displayName}

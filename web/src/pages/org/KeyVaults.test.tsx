@@ -314,7 +314,7 @@ describe("Key Vaults", () => {
     expect(within(first).getByText("kv-contoso-pay.vault.azure.net")).toBeInTheDocument();
     expect(within(first).getByRole("link", { name: "Contoso workforce" })).toHaveAttribute(
       "href",
-      "/o/contoso/entra-tenants",
+      `/o/contoso/entra-tenants/${id(10)}`,
     );
     expect(within(first).getByRole("link", { name: "Platform" })).toHaveAttribute(
       "href",
