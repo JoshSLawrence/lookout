@@ -26,6 +26,11 @@ const textWidth = 72
 type textView struct {
 	// Title is the kind's "title", on one line; Body is its "body".
 	Title, Body string
+	// Eyebrow is the HTML's eyebrow as a line of text, which the layout
+	// prints under the title, or "" for an email without one, and
+	// UnderEyebrow the kind's "under-eyebrow", if it has one: lines that
+	// belong with it, such as when a digest was built.
+	Eyebrow, UnderEyebrow string
 	// To is the recipient's address, which the footer names, and Reason
 	// why they got the email.
 	To               string
@@ -90,6 +95,13 @@ func executeTextEmail(t *texttemplate.Template, now time.Time, view textView, da
 	}
 	if err := c.ExecuteTemplate(&body, "body", data); err != nil {
 		return "", err
+	}
+	if c.Lookup("under-eyebrow") != nil {
+		var under bytes.Buffer
+		if err := c.ExecuteTemplate(&under, "under-eyebrow", data); err != nil {
+			return "", err
+		}
+		view.UnderEyebrow = strings.Trim(under.String(), "\n")
 	}
 	view.Title = strings.Join(strings.Fields(title.String()), " ")
 	view.Body = blankLines.ReplaceAllString(strings.Trim(body.String(), "\n"), "\n\n")

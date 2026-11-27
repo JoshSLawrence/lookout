@@ -3,6 +3,8 @@ Lookout · Contoso
 The Entra connection of Contoso no longer needs a Key Vault token
 =================================================================
 
+No vaults · Entra connection · Contoso
+
 Lookout found no vault reached with the connection at 16 Nov 2026, 09:40
 UTC, so its Key Vault token no longer counts. The connection had been
 failing for about an hour, since 16 Nov 2026, 08:40 UTC. Entra gave the

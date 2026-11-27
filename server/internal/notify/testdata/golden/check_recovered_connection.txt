@@ -3,6 +3,8 @@ Lookout · Contoso
 The Key Vault connection Vault writer works again
 =================================================
 
+Healthy · Key Vault connection · Vault writer
+
 Lookout’s check passed at 16 Nov 2026, 09:40 UTC. The connection had
 been failing for 3 days, since 13 Nov 2026, 17:05 UTC. Entra was
 refusing the connection’s client secret. An Organization admin saved a

@@ -2,7 +2,7 @@
 
 {{- define "content" -}}
 {{- $d := digest . -}}
-{{template "eyebrow" $d.Eyebrow}}
+{{template "eyebrow" (eyebrow $d.Eyebrow.Pill $d.Eyebrow.Context)}}
 {{template "title" $d.Title}}
 {{- with $d.AsOf}}
 {{template "muted" .}}

@@ -3,6 +3,8 @@ Lookout · Contoso
 Your request to join the Payments Team was denied
 =================================================
 
+Denied · Payments Team
+
 Alex Morgan denied your request to join the Payments Team. You can ask
 one of its Team owners why, or ask again.
 

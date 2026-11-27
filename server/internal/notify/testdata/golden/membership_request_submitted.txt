@@ -3,6 +3,8 @@ Lookout · Contoso
 Sam Rivera asks to join the Payments Team
 =========================================
 
+Request pending · Payments Team
+
 Sam Rivera asked to join the Payments Team as a Team member. One of its
 Team owners, or an Organization admin, must approve or deny the request.
 

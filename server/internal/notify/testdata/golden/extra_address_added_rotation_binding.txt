@@ -3,6 +3,8 @@ Lookout · Contoso
 This address was added to a Rotation binding of payroll-api
 ===========================================================
 
+Extra address · Payments Team
+
 A Team owner of the Payments Team at Contoso added
 vendor-ops@contoso.example to the Rotation binding payroll-client-secret
 of payroll-api in Lookout, which tracks and rotates Contoso’s app

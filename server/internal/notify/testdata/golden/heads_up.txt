@@ -3,6 +3,8 @@ Lookout · Contoso
 A client secret of Payroll API rotates soon
 ===========================================
 
+Rotates on 23 Nov 2026 · Payments Team · Payroll API
+
 Lookout will rotate the current client secret of the app registration
 Payroll API, claimed by the Payments Team, on 23 Nov 2026, 09:30 UTC.
 

@@ -3,6 +3,8 @@ Lookout · Contoso
 The Registered vault HR archive is failing
 ==========================================
 
+Failing · Registered vault · HR archive
+
 Lookout’s connection lacks permissions on this vault. Rotations into the
 vault fail until this is fixed. Lookout keeps checking, and emails you
 once the vault works again. Lookout last reported the vault working

@@ -3,6 +3,8 @@ Lookout · Contoso
 The client secret of the Entra connection of Contoso has expired
 ================================================================
 
+Expired · Entra connection of Contoso
+
 The client secret of the Entra connection of Contoso, on the app
 registration Lookout (Contoso), expired on 16 Nov 2026, 07:46 UTC.
 Lookout can’t use the connection until an Organization admin enters a

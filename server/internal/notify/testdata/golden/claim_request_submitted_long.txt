@@ -3,6 +3,8 @@ Lookout · Contoso
 The Payments Team wants to claim Fabrikam Connector
 ===================================================
 
+Request pending · Payments Team · Fabrikam Connector
+
 Sam Rivera asked for the Payments Team to claim the app registration
 Fabrikam Connector. They aren’t one of its Entra owners, so an
 Organization admin must approve or deny the request.

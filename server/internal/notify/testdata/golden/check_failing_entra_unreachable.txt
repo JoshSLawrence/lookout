@@ -3,6 +3,8 @@ Lookout · Contoso
 The Entra connection of Contoso is failing
 ==========================================
 
+Failing · Entra connection · Contoso
+
 Lookout can’t reach Entra or Microsoft Graph. Lookout can’t sync the
 Entra tenant until this is fixed, and rotations of client secrets in it
 may fail too. Lookout keeps checking, and emails you once the connection

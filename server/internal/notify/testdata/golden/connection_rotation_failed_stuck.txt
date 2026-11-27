@@ -3,6 +3,8 @@ Lookout · Contoso
 Self-rotation of the Key Vault connection Vault writer is failing
 =================================================================
 
+Failing · 1 attempt · Key Vault connection Vault writer
+
 Lookout couldn’t rotate the client secret of the Key Vault connection
 Vault writer, on the app registration Lookout vault writer. It has
 failed once. Lookout still uses the client secret it has, which keeps

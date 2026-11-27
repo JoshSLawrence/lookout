@@ -3,6 +3,8 @@ Lookout · Contoso
 Orphaned client secret: Lookout mail sender
 ===========================================
 
+Orphaned · left in Entra · Lookout mail sender
+
 Lookout found an orphaned client secret on the app registration Lookout
 mail sender in Contoso. Lookout created it, but never received its
 value, so no Key Vault secret or Lookout connection holds it: it’s a

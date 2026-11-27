@@ -3,6 +3,8 @@ Lookout · Contoso
 Lookout can’t tell when the client secret of the Mail connection expires
 ========================================================================
 
+Expiry unknown · Mail connection
+
 Lookout doesn’t know when the client secret of the Mail connection
 expires, so it doesn’t rotate it.
 

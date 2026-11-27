@@ -3,6 +3,8 @@ Lookout · Contoso
 Self-rotation of the Entra connection of Contoso is failing
 ===========================================================
 
+Failing · 1 attempt · Entra connection of Contoso
+
 Lookout couldn’t rotate the client secret of the Entra connection of
 Contoso, on the app registration Lookout (Contoso). It has failed once.
 Lookout still uses the client secret it has, which keeps working until

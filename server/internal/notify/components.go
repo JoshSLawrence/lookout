@@ -62,6 +62,15 @@ func newEyebrow(p pillView, context string) eyebrowView {
 	return eyebrowView{Pill: p, Context: context}
 }
 
+// line is the eyebrow as the text part says it, under its title: the
+// pill's text, then the context, "Rotated · Payments Team · Payroll API".
+func (e eyebrowView) line() string {
+	if e.Context == "" {
+		return e.Pill.Text
+	}
+	return e.Pill.Text + " · " + e.Context
+}
+
 // The kinds of definition table row.
 const (
 	// rowText is a value in body text.

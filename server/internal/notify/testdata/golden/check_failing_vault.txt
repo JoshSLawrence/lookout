@@ -3,6 +3,8 @@ Lookout · Contoso
 The Registered vault Payments prod is failing
 =============================================
 
+Failing · Registered vault · Payments prod
+
 Lookout can’t reach the vault: check DNS and the private endpoint, or
 the vault was deleted. Rotations into the vault fail until this is
 fixed. Lookout keeps checking, and emails you once the vault works

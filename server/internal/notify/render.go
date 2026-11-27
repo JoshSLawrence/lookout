@@ -648,22 +648,35 @@ func executeText(t *texttemplate.Template, now time.Time, data any) (string, err
 }
 
 // executeHTML executes the "layout" of a clone of t, bound to now: the
-// kind's "preheader", then the frame around its "content".
-func executeHTML(t *htmltemplate.Template, now time.Time, view emailView) (string, error) {
+// kind's "preheader", then the frame around its "content". It returns the
+// HTML and the first eyebrow the content made, as a line of text, which
+// the text part prints under its title, so both say the same status and
+// context from one source.
+func executeHTML(t *htmltemplate.Template, now time.Time, view emailView) (html, eyebrow string, err error) {
 	c, err := t.Clone()
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	c.Funcs(clockFuncs(now))
+	var first *eyebrowView
+	c.Funcs(clockFuncs(now)).Funcs(map[string]any{"eyebrow": func(p pillView, context string) eyebrowView {
+		e := newEyebrow(p, context)
+		if first == nil {
+			first = &e
+		}
+		return e
+	}})
 	var pre, b bytes.Buffer
 	if err := c.ExecuteTemplate(&pre, "preheader", view.Data); err != nil {
-		return "", err
+		return "", "", err
 	}
 	view.HasPreheader = strings.TrimSpace(pre.String()) != ""
 	if err := c.ExecuteTemplate(&b, "layout", view); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return b.String(), nil
+	if first != nil {
+		eyebrow = first.line()
+	}
+	return b.String(), eyebrow, nil
 }
 
 var kinds = map[Kind]kind{
@@ -813,13 +826,14 @@ func render(k Kind, raw []byte, to string, reason Reason, sc sendContext, now ti
 		view := emailView{
 			Subject: subj, To: to, Reason: why, OrganizationName: org.OrganizationName, Links: links, Data: data,
 		}
+		html, eyebrow, err := executeHTML(spec.html, now, view)
+		if err != nil {
+			return "", "", fmt.Errorf("render the %s HTML: %w", k, err)
+		}
 		if text, err = executeTextEmail(spec.text, now, textView{
-			To: to, Reason: why, OrganizationName: org.OrganizationName, Links: links,
+			Eyebrow: eyebrow, To: to, Reason: why, OrganizationName: org.OrganizationName, Links: links,
 		}, data); err != nil {
 			return "", "", fmt.Errorf("render the %s text: %w", k, err)
-		}
-		if html, err = executeHTML(spec.html, now, view); err != nil {
-			return "", "", fmt.Errorf("render the %s HTML: %w", k, err)
 		}
 		return text, html, nil
 	}

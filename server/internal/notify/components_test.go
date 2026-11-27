@@ -89,7 +89,7 @@ func galleryTemplates(t *testing.T, name, content string) *htmltemplate.Template
 func renderContent(t *testing.T, name, content string, data any) (mail.Message, error) {
 	t.Helper()
 	subject := "Lookout components: " + name
-	html, err := executeHTML(galleryTemplates(t, name, content), sampleNow, emailView{
+	html, _, err := executeHTML(galleryTemplates(t, name, content), sampleNow, emailView{
 		Subject: subject, To: sampleTo, OrganizationName: "Contoso", Data: data,
 		Links: footerLinks(KindMailConnectionTest, ReasonNone, reasonView{}, buttonView{}, sampleContext),
 	})

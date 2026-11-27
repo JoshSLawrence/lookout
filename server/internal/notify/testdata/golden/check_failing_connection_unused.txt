@@ -3,6 +3,8 @@ Lookout · Contoso
 The Key Vault connection Vault writer is failing
 ================================================
 
+Failing · Key Vault connection · Vault writer
+
 The connection’s client secret has expired, so Lookout gets no Key Vault
 token with it. Lookout reaches no vault with the connection now, so no
 rotation fails for this. Lookout keeps checking, and emails you once the

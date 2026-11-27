@@ -3,6 +3,8 @@ Lookout · Contoso
 This address was added to Contoso’s Organization digest
 =======================================================
 
+Extra address · Organization digest
+
 An Organization admin of Contoso added it-stakeholders@contoso.example
 to the Organization digest in Lookout, which tracks and rotates
 Contoso’s app registration client secrets.

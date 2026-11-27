@@ -3,6 +3,8 @@ Lookout · Contoso
 You’ve joined the Payments Team
 ===============================
 
+Approved · Payments Team
+
 Alex Morgan added you to the Payments Team, so your request to join it
 is approved. You’re a Team member now: you can edit the Notes on the
 Team’s app registrations, and you receive its notification emails.

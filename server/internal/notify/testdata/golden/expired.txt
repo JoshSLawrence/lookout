@@ -3,6 +3,8 @@ Lookout · Contoso
 An unmanaged client secret of Fabrikam Connector has expired
 ============================================================
 
+Expired · Payments Team · Fabrikam Connector
+
 A client secret of the app registration Fabrikam Connector, claimed by
 the Payments Team, expired on 16 Nov 2026, 07:46 UTC.
 

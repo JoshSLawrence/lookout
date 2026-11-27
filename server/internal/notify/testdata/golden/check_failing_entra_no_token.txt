@@ -3,6 +3,8 @@ Lookout · Contoso
 The Entra connection of Contoso is failing
 ==========================================
 
+Failing · Entra connection · Contoso
+
 Entra gives the connection no Key Vault token. The connection’s 2
 Registered vaults are out of reach, so rotations into them fail until
 this is fixed. Lookout still syncs the tenant. Lookout keeps checking,

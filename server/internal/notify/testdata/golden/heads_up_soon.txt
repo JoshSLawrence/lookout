@@ -3,6 +3,8 @@ Lookout · Contoso
 A client secret of Payroll API rotates soon
 ===========================================
 
+Rotates soon · Payments Team · Payroll API
+
 Lookout will rotate the current client secret of the app registration
 Payroll API, claimed by the Payments Team, soon.
 

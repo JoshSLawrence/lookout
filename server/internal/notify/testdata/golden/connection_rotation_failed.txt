@@ -3,6 +3,8 @@ Lookout · Contoso
 Self-rotation of the Mail connection is failing
 ===============================================
 
+Failing · 2 attempts · Mail connection
+
 Lookout couldn’t rotate the client secret of the Mail connection, on the
 app registration Lookout Mail. It has failed 2 times in a row. Lookout
 still uses the client secret it has, which keeps working until it
