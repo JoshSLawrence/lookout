@@ -732,6 +732,53 @@ describe("the Overview's connection callout", () => {
   }
 
   const at = "2026-11-18T09:00:00Z";
+  const contosoDev = {
+    connection: "entra",
+    name: "Contoso Dev",
+    tenantId: "aaaaaaaa-1111-4111-8111-111111111111",
+    problem: "sync_failed",
+    at,
+  } as const;
+  const fabrikamTenant = {
+    connection: "entra",
+    name: "Fabrikam",
+    tenantId: "aaaaaaaa-2222-4222-8222-222222222222",
+    problem: "write_insufficient",
+    at,
+  } as const;
+  const mail = { connection: "mail", name: "", problem: "client_secret_unreadable", at } as const;
+  const vaultWriter = {
+    connection: "key_vault",
+    name: "Vault writer",
+    keyVaultConnectionId: "bbbbbbbb-0000-4000-8000-000000000001",
+    problem: "self_rotation_failing",
+    at,
+  } as const;
+  const anotherWriter = {
+    connection: "key_vault",
+    name: "Another writer",
+    keyVaultConnectionId: "bbbbbbbb-0000-4000-8000-000000000002",
+    problem: "client_secret_expired",
+    at,
+  } as const;
+  /** A Registered vault whose checks fail. */
+  function vault(n: number, name: string) {
+    return {
+      connection: "vault",
+      name,
+      registeredVaultId: `cccccccc-0000-4000-8000-00000000000${String(n)}`,
+      problem: "check_failing",
+      checkProblem: "unreachable",
+      at,
+    } as const;
+  }
+
+  /** The callout's links, as text and where each goes. */
+  function linksOf(c: HTMLElement): [string, string | null][] {
+    return within(c)
+      .getAllByRole("link")
+      .map((l) => [l.textContent, l.getAttribute("href")]);
+  }
 
   it("tells an Organization admin which connection has a problem, and where to act", async () => {
     const summariesAsked: URLSearchParams[] = [];
@@ -747,7 +794,8 @@ describe("the Overview's connection callout", () => {
           mailHasProblems: false,
           keyVaultWithProblems: 0,
           vaultsWithProblems: 0,
-          first: { connection: "entra", name: "Contoso Dev", problem: "sync_failed", at },
+          first: contosoDev,
+          objects: [contosoDev],
         },
       },
     });
@@ -755,11 +803,12 @@ describe("the Overview's connection callout", () => {
 
     const c = await shownCallout();
     expect(visibleText(c)).toBe(
-      "1 of 3 connections and vaults has a problemThe Entra connection of Contoso Dev can’t sync, so its numbers below may be out of date.Open Entra tenants",
+      "1 of 3 connections and vaults has a problemThe Entra connection of Contoso Dev can’t sync, so its numbers below may be out of date.Open Contoso Dev",
     );
-    expect(within(c).getByRole("link", { name: "Open Entra tenants" })).toHaveAttribute(
+    // The Entra tenant's page, which is its Entra connection's.
+    expect(within(c).getByRole("link", { name: "Open Contoso Dev" })).toHaveAttribute(
       "href",
-      "/o/contoso/entra-tenants",
+      `/o/contoso/entra-tenants/${contosoDev.tenantId}`,
     );
     expect(within(c).queryByRole("link", { name: "Open the Mail connection" })).toBeNull();
     // Above the cards.
@@ -787,7 +836,8 @@ describe("the Overview's connection callout", () => {
           mailHasProblems: true,
           keyVaultWithProblems: 0,
           vaultsWithProblems: 0,
-          first: { connection: "mail", name: "", problem: "client_secret_expired", at },
+          first: { ...mail, problem: "client_secret_expired" },
+          objects: [{ ...mail, problem: "client_secret_expired" }],
         },
       }),
     });
@@ -797,6 +847,7 @@ describe("the Overview's connection callout", () => {
     expect(c).toHaveTextContent(
       "The client secret of the Mail connection has expired, so it doesn’t work.",
     );
+    expect(linksOf(c)).toEqual([["Open the Mail connection", "/o/contoso/email"]]);
     expect(
       within(c)
         .getAllByRole("link")
@@ -804,7 +855,7 @@ describe("the Overview's connection callout", () => {
     ).toEqual(["/o/contoso/email"]);
   });
 
-  it("names the first problem, counts the rest, and links to each page with one", async () => {
+  it("names the first problem, counts the rest, and links to each one's page", async () => {
     serve({
       org: contoso,
       teams: [],
@@ -815,7 +866,8 @@ describe("the Overview's connection callout", () => {
           mailHasProblems: true,
           keyVaultWithProblems: 0,
           vaultsWithProblems: 0,
-          first: { connection: "mail", name: "", problem: "client_secret_unreadable", at },
+          first: mail,
+          objects: [mail, contosoDev, fabrikamTenant],
         },
       }),
     });
@@ -826,22 +878,15 @@ describe("the Overview's connection callout", () => {
     expect(c).toHaveTextContent(
       "Lookout can’t read the client secret of the Mail connection, so it doesn’t work. 2 more connections have problems too.",
     );
-    // The first problem's page first.
-    expect(
-      within(c)
-        .getAllByRole("link")
-        .map((l) => l.textContent),
-    ).toEqual(["Open the Mail connection", "Open Entra tenants"]);
+    // In the API's order, the first problem's first: one link each.
+    expect(linksOf(c)).toEqual([
+      ["Open the Mail connection", "/o/contoso/email"],
+      ["Open Contoso Dev", `/o/contoso/entra-tenants/${contosoDev.tenantId}`],
+      ["Open Fabrikam", `/o/contoso/entra-tenants/${fabrikamTenant.tenantId}`],
+    ]);
   });
 
-  it("names a Key Vault connection by its own name, and links to the Connections tab", async () => {
-    const problem = {
-      connection: "key_vault",
-      name: "Vault writer",
-      keyVaultConnectionId: "bbbbbbbb-0000-4000-8000-000000000001",
-      problem: "self_rotation_failing",
-      at,
-    } as const;
+  it("names a Key Vault connection by its own name, and links to its page", async () => {
     serve({
       org: contoso,
       teams: [],
@@ -852,7 +897,8 @@ describe("the Overview's connection callout", () => {
           mailHasProblems: false,
           keyVaultWithProblems: 2,
           vaultsWithProblems: 0,
-          first: problem,
+          first: vaultWriter,
+          objects: [vaultWriter, anotherWriter],
         },
       }),
     });
@@ -861,34 +907,88 @@ describe("the Overview's connection callout", () => {
     expect(c).toHaveTextContent(
       "Self-rotation of the Key Vault connection Vault writer is failing. 1 more connection has a problem too.",
     );
-    // Both are Key Vault connections, so nothing else is linked to.
-    const links = within(c).getAllByRole("link");
-    expect(links.map((l) => l.textContent)).toEqual(["Open the Key Vault connections"]);
-    expect(links[0]).toHaveAttribute("href", "/o/contoso/key-vaults/connections");
+    expect(linksOf(c)).toEqual([
+      [
+        "Open Vault writer",
+        `/o/contoso/key-vaults/connections/${vaultWriter.keyVaultConnectionId}`,
+      ],
+      [
+        "Open Another writer",
+        `/o/contoso/key-vaults/connections/${anotherWriter.keyVaultConnectionId}`,
+      ],
+    ]);
   });
 
-  it("links to every page with a problem, a Key Vault connection's last unless it's first", async () => {
+  it("links to three, and to the list of each kind of the rest", async () => {
+    const [payments, billingVault, hr] = [
+      vault(1, "Payments prod"),
+      vault(2, "Billing prod"),
+      vault(3, "HR prod"),
+    ];
     serve({
       org: contoso,
       teams: [],
       counts: summary({
         connections: {
-          total: 5,
-          withProblems: 3,
+          total: 12,
+          withProblems: 7,
           mailHasProblems: true,
           keyVaultWithProblems: 1,
-          vaultsWithProblems: 0,
-          first: { connection: "mail", name: "", problem: "client_secret_expired", at },
+          vaultsWithProblems: 3,
+          first: vaultWriter,
+          objects: [vaultWriter, payments, contosoDev, billingVault, mail, fabrikamTenant, hr],
         },
       }),
     });
     renderApp("/o/contoso");
     const c = await shownCallout();
-    expect(
-      within(c)
-        .getAllByRole("link")
-        .map((l) => l.textContent),
-    ).toEqual(["Open the Mail connection", "Open Entra tenants", "Open the Key Vault connections"]);
+    expect(c).toHaveTextContent("3 more connections and 3 more vaults have problems too.");
+    expect(linksOf(c)).toEqual([
+      [
+        "Open Vault writer",
+        `/o/contoso/key-vaults/connections/${vaultWriter.keyVaultConnectionId}`,
+      ],
+      ["Open Payments prod", `/o/contoso/key-vaults/${payments.registeredVaultId}`],
+      ["Open Contoso Dev", `/o/contoso/entra-tenants/${contosoDev.tenantId}`],
+      // The rest: the Mail connection's own page, and each list once.
+      ["Open Key Vaults", "/o/contoso/key-vaults"],
+      ["Open the Mail connection", "/o/contoso/email"],
+      ["Open Entra tenants", "/o/contoso/entra-tenants"],
+    ]);
+  });
+
+  it("links to the list of the Key Vault connections when more than three have problems", async () => {
+    const writers = [1, 2, 3, 4].map((n) => ({
+      ...vaultWriter,
+      name: `Writer ${String(n)}`,
+      keyVaultConnectionId: `bbbbbbbb-0000-4000-8000-00000000001${String(n)}`,
+    }));
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        connections: {
+          total: 4,
+          withProblems: 4,
+          mailHasProblems: false,
+          keyVaultWithProblems: 4,
+          vaultsWithProblems: 0,
+          first: writers[0],
+          objects: writers,
+        },
+      }),
+    });
+    renderApp("/o/contoso");
+    const c = await shownCallout();
+    expect(linksOf(c)).toEqual([
+      ...writers
+        .slice(0, 3)
+        .map((w) => [
+          `Open ${w.name}`,
+          `/o/contoso/key-vaults/connections/${w.keyVaultConnectionId}`,
+        ]),
+      ["Open the Key Vault connections", "/o/contoso/key-vaults/connections"],
+    ]);
   });
 
   it.each([
@@ -908,14 +1008,15 @@ describe("the Overview's connection callout", () => {
           mailHasProblems: false,
           keyVaultWithProblems: 0,
           vaultsWithProblems: 0,
-          first: { connection: "entra", name: "Contoso Dev", problem, at },
+          first: { ...contosoDev, problem },
+          objects: [{ ...contosoDev, problem }],
         },
       }),
     });
     renderApp("/o/contoso");
 
     expect(await shownCallout()).toHaveTextContent(
-      `1 of 1 connections and vaults has a problem${sentence}Open Entra tenants`,
+      `1 of 1 connections and vaults has a problem${sentence}Open Contoso Dev`,
     );
   });
 
@@ -955,6 +1056,16 @@ describe("the Overview's connection callout", () => {
             checkProblem,
             at,
           },
+          objects: [
+            {
+              connection: "vault",
+              name: "Payments prod",
+              registeredVaultId,
+              problem: "check_failing",
+              checkProblem,
+              at,
+            },
+          ],
         },
       }),
     });
@@ -994,6 +1105,15 @@ describe("the Overview's connection callout", () => {
   ])(
     "says why a Key Vault connection's checks fail: %s",
     async (checkProblem, vaultCount, says) => {
+      const rotator = {
+        connection: "key_vault",
+        name: "kv-rotator",
+        keyVaultConnectionId: "bbbbbbbb-0000-4000-8000-000000000001",
+        problem: "check_failing",
+        checkProblem,
+        vaultCount,
+        at,
+      } as const;
       serve({
         org: contoso,
         teams: [],
@@ -1004,22 +1124,15 @@ describe("the Overview's connection callout", () => {
             mailHasProblems: false,
             keyVaultWithProblems: 1,
             vaultsWithProblems: 2,
-            first: {
-              connection: "key_vault",
-              name: "kv-rotator",
-              keyVaultConnectionId: "bbbbbbbb-0000-4000-8000-000000000001",
-              problem: "check_failing",
-              checkProblem,
-              vaultCount,
-              at,
-            },
+            first: rotator,
+            objects: [rotator, contosoDev, vault(1, "Payments prod"), vault(2, "Billing prod")],
           },
         }),
       });
       renderApp("/o/contoso");
       const c = await shownCallout();
       expect(visibleText(c)).toBe(
-        `4 of 9 connections and vaults have problems${says} 1 more connection and 2 more vaults have problems too.Open the Key Vault connectionsOpen Entra tenantsOpen Key Vaults`,
+        `4 of 9 connections and vaults have problems${says} 1 more connection and 2 more vaults have problems too.Open kv-rotatorOpen Contoso DevOpen Payments prodOpen Key Vaults`,
       );
     },
   );
@@ -1050,22 +1163,27 @@ describe("the Overview's connection callout", () => {
             keyVaultWithProblems: 0,
             vaultsWithProblems: 0,
             first: {
-              connection: "entra",
+              ...contosoDev,
               name: "Contoso",
-              tenantId: "aaaaaaaa-1111-4111-8111-111111111111",
               problem: "check_failing",
               checkProblem,
               vaultCount,
-              at,
             },
+            objects: [
+              {
+                ...contosoDev,
+                name: "Contoso",
+                problem: "check_failing",
+                checkProblem,
+                vaultCount,
+              },
+            ],
           },
         }),
       });
       renderApp("/o/contoso");
       const c = await shownCallout();
-      expect(visibleText(c)).toBe(
-        `1 of 9 connections and vaults has a problem${says}Open Entra tenants`,
-      );
+      expect(visibleText(c)).toBe(`1 of 9 connections and vaults has a problem${says}Open Contoso`);
     },
   );
 
@@ -1082,6 +1200,7 @@ describe("the Overview's connection callout", () => {
           keyVaultWithProblems: 0,
           vaultsWithProblems: 0,
           first: { connection: "entra", name: "", tenantId, problem: "sync_failed", at },
+          objects: [{ connection: "entra", name: "", tenantId, problem: "sync_failed", at }],
         },
       }),
     });
@@ -1092,6 +1211,7 @@ describe("the Overview's connection callout", () => {
       `The Entra connection of ${tenantId} can’t sync, so its numbers below may be out of date.`,
     );
     expect(c).not.toHaveTextContent("connection of can’t");
+    expect(linksOf(c)).toEqual([[`Open ${tenantId}`, `/o/contoso/entra-tenants/${tenantId}`]]);
   });
 
   it("shows nothing when no connection has a problem", async () => {

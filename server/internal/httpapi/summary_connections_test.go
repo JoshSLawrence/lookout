@@ -59,6 +59,9 @@ func (sc *summaryScene) wantConnectionParity(what string, got *api.ConnectionCou
 		id         uuid.UUID
 	}
 	with, mail, keyVault, vaults := map[key]bool{}, false, 0, 0
+	// Each connection and vault with a problem, once, by its first row:
+	// the Overview links to each one's page.
+	var objects []dbq.ListConnectionAttentionRow
 	for _, r := range rows {
 		k := key{connection: r.Connection}
 		switch r.Connection {
@@ -73,7 +76,31 @@ func (sc *summaryScene) wantConnectionParity(what string, got *api.ConnectionCou
 			k.id = *r.RegisteredVaultID
 			vaults++
 		}
+		if !with[k] {
+			objects = append(objects, r)
+		}
 		with[k], mail = true, mail || r.Connection == "mail"
+	}
+	if got != nil {
+		var gotObjects []api.ConnectionAttention
+		if got.Objects != nil {
+			gotObjects = *got.Objects
+		}
+		if len(gotObjects) != len(objects) || (got.Objects != nil && len(objects) == 0) {
+			t.Fatalf("%s: objects %+v, want one each of %+v", what, gotObjects, objects)
+		}
+		for i, r := range objects {
+			o, name := gotObjects[i], r.Name
+			if r.Connection == "mail" {
+				name = ""
+			}
+			if string(o.Connection) != r.Connection || o.Name != name || string(o.Problem) != r.Problem || !o.At.Equal(r.At) ||
+				!equalID(o.TenantId, r.TenantID, r.Connection == "entra") ||
+				!equalID(o.KeyVaultConnectionId, r.KeyVaultConnectionID, r.Connection == "key_vault") ||
+				!equalID(o.RegisteredVaultId, r.RegisteredVaultID, r.Connection == "vault") {
+				t.Errorf("%s: object %d is %+v, want %+v", what, i, o, r)
+			}
+		}
 	}
 	if got == nil || got.WithProblems != len(with) || got.KeyVaultWithProblems != keyVault || got.VaultsWithProblems != vaults || got.MailHasProblems != mail || (got.First == nil) != (len(rows) == 0) {
 		t.Fatalf("%s: connections %+v, want %d with problems (mail %t) from %+v", what, got, len(with), mail, rows)
@@ -91,6 +118,14 @@ func (sc *summaryScene) wantConnectionParity(what string, got *api.ConnectionCou
 			t.Errorf("%s: first %+v, want %+v", what, *got.First, r)
 		}
 	}
+}
+
+// equalID is whether an object's ID is the row's, given only when want.
+func equalID(got, row *uuid.UUID, want bool) bool {
+	if !want {
+		return got == nil
+	}
+	return got != nil && row != nil && *got == *row
 }
 
 // TestAppRegistrationSummaryConnections: an Organization admin's Overview

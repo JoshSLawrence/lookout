@@ -1851,8 +1851,9 @@ type ClientSecretUnreadable struct {
 // Lookout stores it encrypted and never returns it.
 type ClientSecretValue = string
 
-// ConnectionAttention The longest-standing problem, as the digest ranks them. Absent when
-// there's none.
+// ConnectionAttention A problem with a connection or a Registered vault. As `first`, the
+// most severe and of those the longest-standing, as the digest ranks
+// them, absent when there's none.
 type ConnectionAttention struct {
 	// At Since when, or, for an expired client secret, when it expired.
 	At time.Time `json:"at"`
@@ -1912,8 +1913,9 @@ type ConnectionAttentionProblem string
 // connection's app registration, and a client secret that only
 // expires soon, aren't counted.
 type ConnectionCounts struct {
-	// First The longest-standing problem, as the digest ranks them. Absent when
-	// there's none.
+	// First A problem with a connection or a Registered vault. As `first`, the
+	// most severe and of those the longest-standing, as the digest ranks
+	// them, absent when there's none.
 	First *ConnectionAttention `json:"first,omitempty"`
 
 	// KeyVaultWithProblems How many of `withProblems` are Key Vault connections.
@@ -1921,6 +1923,14 @@ type ConnectionCounts struct {
 
 	// MailHasProblems Whether the Mail connection is one of `withProblems`.
 	MailHasProblems bool `json:"mailHasProblems"`
+
+	// Objects Each of `withProblems` once, by its most severe problem, ranked
+	// as `first` is (so `first` is the first of them), for the Overview
+	// to link to each one's page: an Entra connection by its
+	// `tenantId`, a Key Vault connection by its `keyVaultConnectionId`
+	// and a Registered vault by its `registeredVaultId`. Absent when
+	// there's none.
+	Objects *[]ConnectionAttention `json:"objects,omitempty"`
 
 	// Total The connections there are, an Entra connection for each Entra tenant, the Mail connection if there is one, and the Key Vault connections; and the Registered vaults.
 	Total int `json:"total"`

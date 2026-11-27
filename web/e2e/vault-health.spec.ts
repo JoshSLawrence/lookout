@@ -121,20 +121,22 @@ test("Organization admins see how vaults and connections are doing", async ({ pa
     page,
     `${api}/app-registration-summary?expiringWithinDays=30&includeConnections=true`,
     (summary) => {
+      const first = {
+        connection: "vault",
+        name: "Payments production",
+        registeredVaultId: payments.id,
+        problem: "check_failing",
+        checkProblem: "unreachable",
+        at: minutesAgo(24 * 60),
+      };
       summary.connections = {
         total: 3,
         withProblems: 1,
         mailHasProblems: false,
         keyVaultWithProblems: 0,
         vaultsWithProblems: 1,
-        first: {
-          connection: "vault",
-          name: "Payments production",
-          registeredVaultId: payments.id,
-          problem: "check_failing",
-          checkProblem: "unreachable",
-          at: minutesAgo(24 * 60),
-        },
+        first,
+        objects: [first],
       };
     },
   );
