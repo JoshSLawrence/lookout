@@ -251,6 +251,18 @@ test("Organization admins see Key Vault connections as rows, and each on its own
     await expect(page.getByRole("button", { name: "Remove…" })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     expect(await axeInBothThemes(page)).toEqual([]);
+    // The narrowest phone too: the table, the page and each of its tabs.
+    await page.setViewportSize({ width: 320, height: 640 });
+    for (const path of [
+      tab,
+      pagePath,
+      ...["vaults", "details", "activity"].map((t) => `${pagePath}?tab=${t}`),
+    ]) {
+      await page.goto(path);
+      await expect(page.getByRole("main").getByRole("heading", { level: 1 })).toBeVisible();
+      await expect(page.getByRole("table").or(page.getByRole("tabpanel")).first()).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBe(320);
+    }
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.unrouteAll();
   });

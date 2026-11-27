@@ -6,6 +6,7 @@ import type { AppRegistration, AppRegistrationDetail, EntraTenant } from "../../
 import { CSRF_HEADER } from "../../api/client";
 import { builtinDefaults } from "../../rotationPolicy";
 import { contoso, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
+import { writer } from "../../test/keyVaultConnections";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -108,7 +109,24 @@ function useOrg() {
 describe("self-rotation", () => {
   it("shows Organization admins a Key Vault connection's on its app registration", async () => {
     useOrg();
+    const kvConnectionId = "bbbbbbbb-0000-4000-8000-000000000001";
     server.use(
+      handlers.keyVaultConnections({
+        connections: [
+          // Another one of the same app registration, in another Entra tenant.
+          writer({
+            id: "bbbbbbbb-0000-4000-8000-000000000009",
+            tenantId: "bbbbbbbb-0000-4000-8000-000000000099",
+            clientId: connectionApp.appId,
+          }),
+          writer({
+            id: kvConnectionId,
+            tenantId: connectionApp.entraTenantId,
+            clientId: connectionApp.appId,
+          }),
+        ],
+        entraConnections: [],
+      }),
       handlers.appRegistration(
         detail({
           appRegistration: {
@@ -127,9 +145,11 @@ describe("self-rotation", () => {
     expect(group).toHaveTextContent("Add it as an owner.");
     // It's turned on and off with the connection.
     expect(within(group).queryByRole("button")).not.toBeInTheDocument();
+    // It's managed on its Key Vault connection's page, which it links to.
+    expect(screen.getByText(/manage it on its/)).toBeInTheDocument();
     expect(
-      screen.getByText(/manage it on the Key Vaults page’s Connections tab/),
-    ).toBeInTheDocument();
+      await screen.findByRole("link", { name: "Key Vault connection’s page" }),
+    ).toHaveAttribute("href", `/o/contoso/key-vaults/connections/${kvConnectionId}`);
   });
 
   it("shows an Entra connection's self-rotation, and lets an admin turn it off", async () => {

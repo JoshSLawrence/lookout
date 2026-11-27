@@ -639,4 +639,55 @@ describe("A Key Vault connection's page", () => {
     expect(screen.queryByRole("button", { name: "Test connection" })).not.toBeInTheDocument();
     expect(asked).toBe(false);
   });
+
+  it("says when it can't load the vaults, with no table that never loads", async () => {
+    open(writer({ uses: { ...noUses, vaults: [payments], vaultBindingCount: 4 } }), {
+      at: `${path}?tab=vaults`,
+    });
+    server.use(handlers.registeredVaultsFails("Only Organization admins can list vaults."));
+    await heading();
+    expect(await within(panel()).findByRole("alert")).toHaveTextContent(
+      "Only Organization admins can list vaults.",
+    );
+    expect(within(panel()).queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("has a status region before Test says anything, and says it there", async () => {
+    open();
+    server.use(
+      handlers.testKeyVaultConnection({
+        ok: false,
+        problem: "secret_expired",
+        message: "The client secret has expired.",
+        testedAt: "2026-11-23T10:00:00Z",
+      }),
+    );
+    await heading();
+    // A live region announces what's put in it, not what's added with it.
+    const region = screen.getAllByRole("status").find((s) => s.textContent === "");
+    expect(region).toBeDefined();
+    await userEvent.click(screen.getByRole("button", { name: "Test connection" }));
+    await waitFor(() => {
+      expect(region).toHaveTextContent("Connection failed. The client secret has expired.");
+    });
+    expect(region).toBeInTheDocument();
+  });
+
+  it("says when it can't load the connection for another reason", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.keyVaultConnectionFails("Lookout couldn't read the connection. Try again."),
+    );
+    renderApp(path);
+    expect(
+      await screen.findByRole("heading", {
+        level: 1,
+        name: "Couldn’t load the Key Vault connection",
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Lookout couldn't read the connection. Try again.",
+    );
+  });
 });

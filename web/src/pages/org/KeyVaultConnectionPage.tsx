@@ -6,6 +6,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { ApiError, type KeyVaultConnection } from "../../api/client";
 import {
   keyVaultConnectionQuery,
+  keyVaultConnectionsQuery,
   orgQuery,
   registeredVaultsQuery,
   setKeyVaultConnectionSelfRotation,
@@ -205,6 +206,15 @@ function ConnectionView({
             orgSlug={orgSlug}
             connection={c}
             onRemoved={async () => {
+              // The list shows it gone at once, however long it takes to load again.
+              queryClient.setQueryData(
+                keyVaultConnectionsQuery(orgSlug).queryKey,
+                (list) =>
+                  list && {
+                    ...list,
+                    connections: list.connections.filter((other) => other.id !== c.id),
+                  },
+              );
               await navigate({
                 to: "/o/$orgSlug/key-vaults/connections",
                 params: { orgSlug },
@@ -445,49 +455,51 @@ function VaultsTab({
   return (
     <div ref={root}>
       <ErrorAlert error={vaults.error} />
-      <Table head={columns} label={`Vaults that use ${c.displayName}`}>
-        {mine === undefined ? (
-          <SkeletonRows columns={columns.length} />
-        ) : (
-          mine.map((v) => (
-            <tr key={v.id}>
-              <Cell className={compact ? "w-full max-w-0" : "min-w-56"}>
-                <Link
-                  to="/o/$orgSlug/key-vaults/$vaultId"
-                  params={{ orgSlug, vaultId: v.id }}
-                  className={`font-medium [overflow-wrap:anywhere] ${dataLinkStyles}`}
-                >
-                  {v.name}
-                </Link>
-                <span className="block font-mono text-xs text-fg-3 [overflow-wrap:anywhere]">
-                  {vaultHost(v.vaultUri)}
-                </span>
-                {compact && (
-                  <div className="mt-2">
-                    <HealthSummary of={v} />
-                    <span className="mt-1 block text-xs text-fg-2">
-                      {plural(v.bindingCount, "Rotation binding")}
-                    </span>
-                  </div>
+      {!vaults.isError && (
+        <Table head={columns} label={`Vaults that use ${c.displayName}`}>
+          {mine === undefined ? (
+            <SkeletonRows columns={columns.length} />
+          ) : (
+            mine.map((v) => (
+              <tr key={v.id}>
+                <Cell className={compact ? "w-full max-w-0" : "min-w-56"}>
+                  <Link
+                    to="/o/$orgSlug/key-vaults/$vaultId"
+                    params={{ orgSlug, vaultId: v.id }}
+                    className={`font-medium [overflow-wrap:anywhere] ${dataLinkStyles}`}
+                  >
+                    {v.name}
+                  </Link>
+                  <span className="block font-mono text-xs text-fg-3 [overflow-wrap:anywhere]">
+                    {vaultHost(v.vaultUri)}
+                  </span>
+                  {compact && (
+                    <div className="mt-2">
+                      <HealthSummary of={v} />
+                      <span className="mt-1 block text-xs text-fg-2">
+                        {plural(v.bindingCount, "Rotation binding")}
+                      </span>
+                    </div>
+                  )}
+                </Cell>
+                {!compact && (
+                  <>
+                    <Cell className="min-w-40">
+                      <SharedWith orgSlug={orgSlug} vault={v} />
+                    </Cell>
+                    <Cell className="whitespace-nowrap">
+                      <HealthSummary of={v} />
+                    </Cell>
+                    <Cell num className="whitespace-nowrap">
+                      {v.bindingCount.toLocaleString()}
+                    </Cell>
+                  </>
                 )}
-              </Cell>
-              {!compact && (
-                <>
-                  <Cell className="min-w-40">
-                    <SharedWith orgSlug={orgSlug} vault={v} />
-                  </Cell>
-                  <Cell className="whitespace-nowrap">
-                    <HealthSummary of={v} />
-                  </Cell>
-                  <Cell num className="whitespace-nowrap">
-                    {v.bindingCount.toLocaleString()}
-                  </Cell>
-                </>
-              )}
-            </tr>
-          ))
-        )}
-      </Table>
+              </tr>
+            ))
+          )}
+        </Table>
+      )}
       <div className="mt-3 flex flex-col gap-1 text-[13px] text-fg-2 empty:hidden">
         {unregistered}
       </div>
