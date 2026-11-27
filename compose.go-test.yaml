@@ -12,7 +12,12 @@ services:
     image: postgres:17.12-trixie@sha256:0d938e975177bef9f1f61f3f9dbcf2e0aa0a139568f66d3415ed8892eb97f6ac
     # What the tests rely on keeps its default: some check that their commits
     # still wait for the log to be written (dbtest.CheckServerSettings).
-    command: [postgres, -c, fsync=off, -c, full_page_writes=off, -c, max_wal_size=256MB]
+    #
+    # max_connections is twice the default of 100: a full run at 14-way
+    # parallelism, on the whole of a 14-core machine, had 96 open at its
+    # busiest on main, so a few more tests took it to 100, and the next
+    # failed to connect.
+    command: [postgres, -c, fsync=off, -c, full_page_writes=off, -c, max_wal_size=256MB, -c, max_connections=200]
     # Its size is a limit, which a full run stays well under.
     tmpfs: /var/lib/postgresql/data:size=2g
     environment:

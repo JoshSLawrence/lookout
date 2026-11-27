@@ -346,9 +346,9 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 
 // parallelHarnesses is how many harnesses the tests that run in parallel have at
 // once, however many CPUs there are: each has its own database, and about 4
-// connections to Postgres, or 10 if it plays other processes. Postgres allows
-// 100 by default, and serves the other packages' tests too: about 60 are open at
-// the busiest.
+// connections to Postgres, or 10 if it plays other processes. The test Postgres
+// allows 200 (compose.go-test.yaml), and serves the other packages' tests too: a
+// full run at 14-way parallelism had about 100 open at the busiest.
 const parallelHarnesses = 10
 
 var (
