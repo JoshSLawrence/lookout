@@ -251,7 +251,8 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
 
   await test.step("its Entra tenant stays while it uses its connection", async () => {
     await orgTab(page, "Entra tenants").click();
-    await page.getByRole("button", { name: `Remove ${tenant}` }).click();
+    await page.getByRole("button", { name: `Actions for ${tenant}` }).click();
+    await page.getByRole("menuitem", { name: "Remove…" }).click();
     const form = page.getByRole("form", { name: `Remove ${tenant}` });
     await form.getByLabel(/to confirm/).fill(tenant);
     await form.getByRole("button", { name: "Remove Entra tenant" }).click();

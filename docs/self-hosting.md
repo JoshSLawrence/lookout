@@ -526,8 +526,9 @@ see **Need admin approval** ("needs permission to access resources in your
 organization that only an admin can grant") and can't sign in until one of
 that tenant's admins approves Lookout once, for everyone there.
 
-Each Entra tenant's card on the **Entra tenants** page shows Organization
-admins what they need:
+Each Entra tenant's page (**Entra tenants**, then the tenant) shows
+Organization admins what they need on its **Details** tab, and its **⋯** menu
+copies the admin-consent link:
 
 - The note "People from this tenant may need an admin to approve Lookout's
   sign-in first."
@@ -1093,7 +1094,7 @@ give a new key a version higher than any you've used before.
    secret doesn't open with a verified key, it was tampered with or
    corrupted: `worker` logs an error naming the Organization, Entra tenant or
    Key Vault connection, skips it, and starts anyway, so only that connection
-   stops working. The Entra tenants page, the Email page's Mail connection tab
+   stops working. The Entra tenant's page, the Email page's Mail connection tab
    or the Key Vault connection's page shows the client secret as
    unreadable, with what to do. The mark clears once Lookout uses the client
    secret successfully again, at a later start, sync, email or rotation, or
@@ -1586,7 +1587,7 @@ reason and Entra's error code.
 | ---------------------------------------------------------------- | --- |
 | Entra: `AADSTS50011`, the redirect URI doesn't match             | Register exactly `<LOOKOUT_PUBLIC_BASE_URL>/api/v1/auth/callback` as a **Web** redirect URI. `api` logs the one it uses at start-up. |
 | Entra: `AADSTS50194` (not configured as multi-tenant) or `AADSTS700016` (application not found) | The sign-in app registration must accept accounts in any organizational directory, and `LOOKOUT_SIGNIN_CLIENT_ID` must be its client ID. |
-| Entra: "Need admin approval"                                     | The person's tenant lets people consent only to apps from verified publishers, or not at all. Send one of its admins the tenant's admin-consent link from its card on the **Entra tenants** page, or, for a tenant no Organization registers, build it with the tenant's ID; see [Sign-in from other Entra tenants](#sign-in-from-other-entra-tenants). |
+| Entra: "Need admin approval"                                     | The person's tenant lets people consent only to apps from verified publishers, or not at all. Send one of its admins the tenant's admin-consent link from its page's **Details** tab (**Entra tenants**, then the tenant), or, for a tenant no Organization registers, build it with the tenant's ID; see [Sign-in from other Entra tenants](#sign-in-from-other-entra-tenants). |
 | Lookout: sign-in failed, with `AADSTS7000215` in the log         | The sign-in client secret is wrong or expired. Use its **Value**, not its Secret ID. To replace it, see [Rotating the sign-in client secret](#rotating-the-sign-in-client-secret). |
 | Lookout: couldn't reach Microsoft Entra                          | `api` can't reach `login.microsoftonline.com`. Check its egress and DNS. |
 | Lookout: doesn't know you yet                                    | The person isn't a Platform operator or Organization member, has no pending Invitation to their UPN, and their Entra tenant isn't registered with **Users may sign in**. For the first operator, check `LOOKOUT_PLATFORM_OPERATORS` against [step 3](#3-name-the-first-platform-operator). |

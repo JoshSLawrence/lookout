@@ -205,6 +205,7 @@ func entraTenantJSON(t entra.Tenant, now time.Time, views map[selfrotation.AppKe
 			LastFullSyncAt:  t.LastFullSyncAt,
 			LastError:       t.LastSyncError,
 			LastErrorAt:     t.LastSyncErrorAt,
+			FailingSince:    t.SyncFailingSince,
 		},
 		SelfRotation:         selfRotationJSON(views[selfrotation.AppKey{TenantID: t.TenantID, ClientID: t.ClientID}]),
 		AppRegistrationCount: int(t.AppRegistrations),

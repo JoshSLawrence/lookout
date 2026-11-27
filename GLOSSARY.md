@@ -27,7 +27,7 @@ A Microsoft Entra directory registered to an Organization so that Lookout can se
 _Avoid_: Tenant (unqualified), directory, Azure tenant
 
 **Entra connection**:
-The app registration and client secret that Lookout uses to read and manage one Entra tenant. It can also be the connection of a Registered vault in its Entra tenant, or the one an Organization admin chose for unregistered vaults. Lookout rotates that client secret itself, and the app registration can't be claimed by a Team.
+The app registration and client secret that Lookout uses to read and manage one Entra tenant. It can also be the connection of a Registered vault in its Entra tenant, or the one an Organization admin chose for unregistered vaults. Lookout rotates that client secret itself, and the app registration can't be claimed by a Team. Its page is its Entra tenant's.
 _Avoid_: Credential, service connection, integration
 
 **Write mode**:

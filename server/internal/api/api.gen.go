@@ -2211,7 +2211,14 @@ type EntraTenantList struct {
 
 // EntraTenantSync defines model for EntraTenantSync.
 type EntraTenantSync struct {
-	InProgress bool `json:"inProgress"`
+	// FailingSince Since when its syncs have been failing, as the Overview and the
+	// Entra connection's emails count them: not after one that failed,
+	// nor for less than 10 minutes for what may pass, nor while a client
+	// secret saved less than 12 minutes ago may not work everywhere yet.
+	// Null while they aren't failing, even if the last sync failed
+	// (`lastError`).
+	FailingSince *time.Time `json:"failingSince"`
+	InProgress   bool       `json:"inProgress"`
 
 	// LagSeconds Seconds since the last successful sync. Null if it has never synced.
 	LagSeconds *int `json:"lagSeconds"`

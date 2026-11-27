@@ -497,6 +497,50 @@ func TestWriteModeDetected(t *testing.T) {
 	}
 }
 
+// An Entra tenant says since when its syncs have been failing, as the
+// Overview counts them: not after one that failed, and only once the worker
+// has recorded them as failing (docs/setup/entra-connection.md).
+func TestEntraTenantSaysSinceWhenItsSyncsFail(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOptions{})
+	clock := h.useSyncClock()
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
+	tid := contosoSeed.TenantID
+	h.sync(tid)
+	if got := h.entraTenant(avery, "contoso", tid); got.Sync.FailingSince != nil {
+		t.Errorf("after a sync that passed: failingSince = %v, want none", got.Sync.FailingSince)
+	}
+
+	// One failed sync isn't failing.
+	h.graph.SetWriteMode(tid, azure.WriteModeInsufficient)
+	clock.Set(clock.Now().Add(entra.WriteModeRecheck + time.Minute))
+	if _, err := h.syncer.Sync(t.Context(), tid); err == nil {
+		t.Fatal("sync without consent passed")
+	}
+	if got := h.entraTenant(avery, "contoso", tid); got.Sync.LastError == nil || got.Sync.FailingSince != nil {
+		t.Errorf("after one failed sync: lastError = %v, failingSince = %v; want an error and not failing",
+			got.Sync.LastError, got.Sync.FailingSince)
+	}
+
+	// Once the worker records its syncs as failing, the page and the list say since when.
+	since := time.Date(2026, 11, 24, 21, 40, 0, 0, time.UTC)
+	if _, err := h.pool.Exec(t.Context(), `UPDATE entra_tenants SET sync_failing_since = $1 WHERE tenant_id = $2`, since, tid); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.entraTenant(avery, "contoso", tid); got.Sync.FailingSince == nil || !got.Sync.FailingSince.Equal(since) {
+		t.Errorf("failing: failingSince = %v, want %v", got.Sync.FailingSince, since)
+	}
+	res := h.get(avery.Client, "/api/v1/orgs/contoso/entra-tenants")
+	wantStatus(t, res, http.StatusOK)
+	list := decode[api.EntraTenantList](t, res)
+	if len(list.EntraTenants) != 1 || list.EntraTenants[0].Sync.FailingSince == nil ||
+		!list.EntraTenants[0].Sync.FailingSince.Equal(since) {
+		t.Errorf("list = %+v, want failingSince %v", list.EntraTenants, since)
+	}
+}
+
 // Acceptance: against the fake, an app registration added between sync
 // cycles appears within one cycle, and a deleted one is detected.
 func TestSyncMirrorsEntraTenant(t *testing.T) {

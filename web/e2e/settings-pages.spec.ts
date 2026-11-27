@@ -45,15 +45,17 @@ for (const theme of ["light", "dark"] as const) {
       await form.getByLabel("Client ID").fill(fakeContoso.clientId);
       await form.getByLabel("Client secret").fill(fakeContoso.clientSecret);
       await form.getByRole("button", { name: "Register" }).click();
-      const card = page.getByRole("region", { name: tenant });
-      await expect(card.getByText("Tenant-wide")).toBeVisible({ timeout: 45_000 });
+      const row = page.getByRole("row", { name: new RegExp(tenant) });
+      await expect(row.getByText("Tenant-wide")).toBeVisible({ timeout: 45_000 });
       expect(await pageAxeViolations(page)).toEqual([]);
 
-      await card.getByRole("button", { name: `Remove ${tenant}` }).click();
+      const actions = row.getByRole("button", { name: `Actions for ${tenant}` });
+      await actions.click();
+      await page.getByRole("menuitem", { name: "Remove…" }).click();
       await expect(page.getByRole("form", { name: `Remove ${tenant}` })).toBeVisible();
       expect(await pageAxeViolations(page)).toEqual([]);
       await page.keyboard.press("Escape");
-      await expect(card.getByRole("button", { name: `Remove ${tenant}` })).toBeFocused();
+      await expect(actions).toBeFocused();
     });
 
     await test.step("Mail connection", async () => {

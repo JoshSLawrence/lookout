@@ -1,0 +1,200 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+
+import { ApiError, type EntraTenant, type SignInApproval } from "./api/client";
+import { testEntraConnection } from "./api/queries";
+import { useToast, type PillTone } from "./components/ui";
+import { formatLag } from "./labels";
+
+/** An Entra tenant page's tabs. Connection, its Entra connection, is the one it opens on. */
+export const entraTenantTabs = ["connection", "app-registrations", "details", "activity"] as const;
+
+/** A tab of an Entra tenant's page. */
+export type EntraTenantTab = (typeof entraTenantTabs)[number];
+
+/**
+ * An Entra tenant page's search: the open tab, such as ?tab=details, unless
+ * it's Connection, the default. So /o/<slug>/entra-tenants/<tenant ID> opens
+ * its Entra connection.
+ */
+export interface EntraTenantSearch {
+  tab?: Exclude<EntraTenantTab, "connection">;
+}
+
+/** Keeps a known tab from a URL's search. */
+export function validateEntraTenantSearch(search: Record<string, unknown>): EntraTenantSearch {
+  const tab = entraTenantTabs.find((t) => t === search.tab);
+  return tab === undefined || tab === "connection" ? {} : { tab };
+}
+
+/**
+ * Where an Entra tenant's sync is: stopped, while its write mode is
+ * Insufficient, which stops each sync until its permissions are granted (a
+ * sync it stops keeps its error and counts no failure, and failingSince stays
+ * as it was, often set, as a sync that lost consent fails before the next
+ * permission check finds Insufficient); failing,
+ * once the worker counts its syncs as failing (`failingSince`), as the
+ * Overview and the Entra connection's emails do; first, while its first sync
+ * runs; never, until one succeeds; and synced once one has, even while the
+ * next runs. A sync that failed once isn't failing: lastSyncFailed says that.
+ */
+export type SyncState = "stopped" | "failing" | "first" | "never" | "synced";
+
+export function syncState(t: EntraTenant): SyncState {
+  const s = t.sync;
+  if (t.writeMode.mode === "insufficient") return "stopped";
+  // Left out, as by an older API, it isn't failing.
+  if (s.failingSince != null) return "failing";
+  if (s.lastSucceededAt === null) return s.inProgress ? "first" : "never";
+  return "synced";
+}
+
+/**
+ * Whether its last sync failed though its syncs aren't failing yet: after
+ * one failure, for less than 10 minutes of what may pass, or with a client
+ * secret saved minutes ago. Lookout tries again; nothing counts it.
+ */
+export function lastSyncFailed(t: EntraTenant): boolean {
+  const state = syncState(t);
+  return t.sync.lastError !== null && state !== "failing" && state !== "stopped";
+}
+
+/**
+ * Whether Lookout can't sync the Entra tenant: its syncs are failing, or its
+ * write mode is Insufficient, which stops them (ADR-0005). It's the
+ * Overview's rule for an Entra connection's sync_failed and
+ * write_insufficient.
+ */
+export function cantSync(t: EntraTenant): boolean {
+  const state = syncState(t);
+  return state === "failing" || state === "stopped";
+}
+
+/**
+ * Whether a page should keep reloading after error: not once the API has
+ * refused it (4xx), such as an Entra tenant that isn't there; through
+ * anything that may pass, a timeout (408) and too many requests (429) among
+ * them.
+ */
+export function keepsReloading(error: Error | null): boolean {
+  if (!(error instanceof ApiError)) return true;
+  return error.status < 400 || error.status >= 500 || error.status === 408 || error.status === 429;
+}
+
+/** Whether the Entra tenant has never synced, whether or not its first sync runs now. */
+export function neverSynced(t: EntraTenant): boolean {
+  const state = syncState(t);
+  return state === "never" || state === "first";
+}
+
+/**
+ * The Entra tenants table's order: those that can't sync first, then those
+ * never synced, then the rest, each by name.
+ */
+export function sortTenants(tenants: readonly EntraTenant[]): EntraTenant[] {
+  const rank = (t: EntraTenant) => (cantSync(t) ? 0 : neverSynced(t) ? 1 : 2);
+  return [...tenants].sort(
+    (a, b) =>
+      rank(a) - rank(b) ||
+      a.displayName.localeCompare(b.displayName, undefined, { sensitivity: "base" }),
+  );
+}
+
+/**
+ * Reloads the Entra tenants, and each one's own page with them, and the
+ * audit log, as what changed them is recorded there: its Activity tab shows
+ * it.
+ */
+export function useRefreshTenants(orgSlug: string) {
+  const queryClient = useQueryClient();
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "entra-tenants"] }),
+      queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "audit"] }),
+    ]);
+}
+
+/** Tests an Entra tenant's connection, and reloads it, as its write mode may change. */
+export function useTestConnection(orgSlug: string, tenantId: string) {
+  const refresh = useRefreshTenants(orgSlug);
+  return useMutation({
+    mutationFn: () => testEntraConnection(orgSlug, tenantId),
+    onSuccess: refresh,
+  });
+}
+
+/**
+ * The client secret lifetime limit of the Entra tenant's app management
+ * policy, in words.
+ */
+export function passwordLifetime(t: EntraTenant): string {
+  const p = t.passwordLifetime;
+  switch (p.status) {
+    case "set":
+      return `${String(p.days)} days (app management policy)`;
+    case "not_set":
+      return "None set";
+    case "unreadable":
+      return "Unknown: grant the connection Policy.Read.ApplicationConfiguration to read it";
+    default:
+      return "Not checked yet";
+  }
+}
+
+/**
+ * Where the Entra tenant's sync is, in a few words for a line under its
+ * name, unless it's failing, whose line says since when: "synced 19 s ago",
+ * "never synced", "synced 2 min ago · last sync failed".
+ */
+export function syncWords(t: EntraTenant): string {
+  const ago = t.sync.lagSeconds === null ? null : `${formatLag(t.sync.lagSeconds)} ago`;
+  const failed = lastSyncFailed(t) ? " · last sync failed" : "";
+  switch (syncState(t)) {
+    case "stopped":
+      // When it last synced, if it did, still says how stale its copy is.
+      return `stopped: write mode Insufficient${ago === null ? "" : ` · last synced ${ago}`}`;
+    case "failing":
+      return "failing";
+    case "first":
+      return `syncing for the first time${failed}`;
+    case "never":
+      return `never synced${failed}`;
+    default:
+      return `${ago === null ? "synced" : `synced ${ago}`}${failed}`;
+  }
+}
+
+/** Each sign-in approval's pill: its tone and what it says. */
+export const signInApprovalPill: Record<
+  SignInApproval["status"],
+  { tone: PillTone; label: string }
+> = {
+  approved: { tone: "success", label: "Sign-in approved" },
+  not_approved: { tone: "warning", label: "Not yet approved" },
+  unknown: { tone: "neutral", label: "Unknown" },
+};
+
+/** What each sign-in approval means, after the note every one shows. */
+export const signInApprovalHelp: Record<SignInApproval["status"], string> = {
+  approved: "This Entra tenant has approved it, so its people can sign in without asking an admin.",
+  not_approved:
+    "This Entra tenant hasn’t approved it yet. If its people see “Need admin approval” when they sign in, send one of its admins the admin-consent link.",
+  unknown:
+    "Lookout can’t tell whether this Entra tenant has approved it: the Entra connection can’t read its service principals, or Lookout hasn’t checked yet. If its people see “Need admin approval”, send one of its admins the admin-consent link.",
+};
+
+/** Copies an admin-consent link, and says whether it could. */
+export function useCopyAdminConsentLink() {
+  const toast = useToast();
+  return async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast.show({ title: "Copied the admin-consent link.", tone: "success" });
+    } catch {
+      toast.show({
+        title: "Couldn’t copy the link.",
+        description: "Select the link and copy it yourself.",
+        tone: "warning",
+      });
+    }
+  };
+}

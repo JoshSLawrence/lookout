@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 import {
   allowUnregisteredVaults,
   createTeam,
+  entraTenantFleet,
   registerFakeContoso,
   requireScreenshotBrowser,
   signIn,
@@ -320,8 +321,27 @@ let sample: {
   team: string;
   defaults: string;
   entraTenants: string;
+  entraTenant: string;
   keyVaults: string;
 };
+
+/** What these tests fix of an Entra tenant the API answers with. */
+interface FixedTenant {
+  sync: { lagSeconds: number | null; inProgress: boolean };
+  selfRotation: SelfRotationState | null;
+}
+
+/**
+ * Fixes how long ago the worker last synced the tenant, which the API works
+ * out, and that no sync is in progress; and shows its connection's
+ * self-rotation as checked, which the worker gets to as soon as the first
+ * sync finishes.
+ */
+function fixTenant(tenant: FixedTenant) {
+  tenant.sync.lagSeconds = 12;
+  tenant.sync.inProgress = false;
+  settle(tenant.selfRotation, sample.connectionSecret);
+}
 
 test.describe("the key pages", { tag: "@visual" }, () => {
   test.beforeAll(async ({ browser }, testInfo) => {
@@ -393,6 +413,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       team,
       defaults: `${base}/defaults`,
       entraTenants: `${base}/entra-tenants`,
+      entraTenant: `${base}/entra-tenants/${tenantId}`,
       keyVaults: `${base}/key-vaults`,
     };
     await page.close();
@@ -408,17 +429,16 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     // worker gets to as soon as the first sync finishes.
     await page.route("**/api/v1/orgs/*/entra-tenants", async (route) => {
       const response = await route.fetch();
-      const body = (await response.json()) as {
-        entraTenants: {
-          sync: { lagSeconds: number | null; inProgress: boolean };
-          selfRotation: SelfRotationState | null;
-        }[];
-      };
-      for (const tenant of body.entraTenants) {
-        tenant.sync.lagSeconds = 12;
-        tenant.sync.inProgress = false;
-        settle(tenant.selfRotation, sample.connectionSecret);
-      }
+      const body = (await response.json()) as { entraTenants: FixedTenant[] };
+      for (const tenant of body.entraTenants) fixTenant(tenant);
+      await route.fulfill({ response, json: body });
+    });
+    // And so is one Entra tenant's, on its page.
+    await page.route("**/api/v1/orgs/*/entra-tenants/*", async (route) => {
+      if (route.request().method() !== "GET") return route.fallback();
+      const response = await route.fetch();
+      const body = (await response.json()) as FixedTenant;
+      fixTenant(body);
       await route.fulfill({ response, json: body });
     });
     await page.route(
@@ -844,9 +864,48 @@ test.describe("the key pages", { tag: "@visual" }, () => {
 
     test("Entra tenants", async ({ page }) => {
       await compare(page, "entra-tenants", sample.entraTenants, () =>
+        expect(page.getByRole("row", { name: /Contoso/ }).getByText("Tenant-wide")).toBeVisible(),
+      );
+    });
+
+    for (const n of [3, 10] as const) {
+      test(`Entra tenants, ${String(n)} of them`, async ({ page }) => {
+        // Made from the one there is, each in a state of its own.
+        await page.route("**/api/v1/orgs/*/entra-tenants", async (route) => {
+          const response = await route.fetch();
+          const body = (await response.json()) as {
+            entraTenants: (FixedTenant & Parameters<typeof entraTenantFleet>[0])[];
+          };
+          const [real] = body.entraTenants;
+          if (real) {
+            fixTenant(real);
+            body.entraTenants = entraTenantFleet(real, n);
+          }
+          await route.fulfill({ response, json: body });
+        });
+        await compare(page, `entra-tenants-${String(n)}`, sample.entraTenants, () =>
+          expect(page.getByRole("table", { name: "Entra tenants" }).getByRole("row")).toHaveCount(
+            n + 1,
+          ),
+        );
+      });
+    }
+
+    test("an Entra tenant", async ({ page }) => {
+      await compare(page, "entra-tenant", sample.entraTenant, () =>
         expect(
-          page.getByRole("region", { name: "Contoso" }).getByText("Tenant-wide"),
-        ).toBeVisible(),
+          page
+            .getByRole("tabpanel", { name: "Connection" })
+            .getByRole("region", { name: "Access" }),
+        ).toContainText("Application.ReadWrite.All"),
+      );
+    });
+
+    test("an Entra tenant's details", async ({ page }) => {
+      await compare(page, "entra-tenant-details", `${sample.entraTenant}?tab=details`, () =>
+        expect(
+          page.getByRole("tabpanel", { name: "Details" }).getByRole("region", { name: "Sign-in" }),
+        ).toContainText("Sign-in approved"),
       );
     });
 

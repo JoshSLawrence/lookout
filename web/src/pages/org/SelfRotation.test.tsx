@@ -34,6 +34,7 @@ const tenant: EntraTenant = {
     lastFullSyncAt: "2026-11-15T02:00:05Z",
     lastError: null,
     lastErrorAt: null,
+    failingSince: null,
     lagSeconds: 5,
   },
   selfRotation: selfRotation({
@@ -181,6 +182,7 @@ describe("self-rotation", () => {
     const sent: { csrf: string | null; body: unknown; tenantId: string | undefined }[] = [];
     useOrg();
     server.use(
+      handlers.entraTenant(tenant),
       handlers.setEntraSelfRotation(
         selfRotation({ enabled: false, status: "disabled" }),
         (request, params) => {
@@ -197,7 +199,8 @@ describe("self-rotation", () => {
         },
       ),
     );
-    renderApp("/o/contoso/entra-tenants");
+    // On its Entra tenant's page, which is the Entra connection's.
+    renderApp(`/o/contoso/entra-tenants/${tenant.tenantId}`);
 
     const section = await screen.findByRole("group", {
       name: "Self-rotation of the Entra connection of Contoso",

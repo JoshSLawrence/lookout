@@ -281,3 +281,107 @@ export async function expectRailBesideThenAfter(page: Page, name: string) {
     })
     .toBe(true);
 }
+
+/** The parts of an Entra tenant, as the API answers, that entraTenantFleet varies. */
+interface FleetTenant {
+  tenantId: string;
+  displayName: string;
+  usersMaySignIn: boolean;
+  writeMode: { mode: string | null; grantedPermissions: string[]; checkedAt: string | null };
+  sync: {
+    inProgress: boolean;
+    lastSucceededAt: string | null;
+    lastFullSyncAt: string | null;
+    lastError: string | null;
+    lastErrorAt: string | null;
+    failingSince: string | null;
+    lagSeconds: number | null;
+  };
+  signInApproval?: { status: string };
+  appRegistrationCount: number;
+}
+
+/**
+ * n Entra tenants (1, 3 or 10) made from real, one the API answered with,
+ * for the Entra tenants table: the first three in the three write modes,
+ * one of them Insufficient, and then one whose syncs fail, one never
+ * synced, one syncing for the first time, and more that sync, one of them
+ * after a sync that failed once. Each has a
+ * fixed ID of its own, as the fake Graph can't be made to show these.
+ */
+export function entraTenantFleet<T extends FleetTenant>(real: T, n: 1 | 3 | 10): T[] {
+  const copy = (i: number, displayName: string, change: (t: T) => void = () => undefined) => {
+    const t = structuredClone(real);
+    t.tenantId = `8f2c1e0a-5b7d-4c3e-9a1f-${String(i).padStart(12, "0")}`;
+    t.displayName = displayName;
+    change(t);
+    return t;
+  };
+  const neverSynced = (t: T) => {
+    t.writeMode = { mode: null, grantedPermissions: [], checkedAt: null };
+    t.sync = {
+      inProgress: false,
+      lastSucceededAt: null,
+      lastFullSyncAt: null,
+      lastError: null,
+      lastErrorAt: null,
+      failingSince: null,
+      lagSeconds: null,
+    };
+    t.appRegistrationCount = 0;
+    t.usersMaySignIn = false;
+  };
+  const mode = (m: string, permissions: string[]) => (t: T) => {
+    t.writeMode = { ...t.writeMode, mode: m, grantedPermissions: permissions };
+  };
+  const fleet = [
+    real,
+    copy(1, "Fabrikam", (t) => {
+      mode("owned_only", ["Application.Read.All", "Application.ReadWrite.OwnedBy"])(t);
+      t.appRegistrationCount = 3;
+      t.usersMaySignIn = true;
+      if (t.signInApproval) t.signInApproval.status = "not_approved";
+    }),
+    copy(2, "Tailspin Toys", (t) => {
+      // It synced, then lost consent: a sync failed, which made its syncs
+      // failing, before the next permission check found Insufficient. A
+      // sync Insufficient stops keeps its error and counts no failure, so
+      // failingSince stays set.
+      mode("insufficient", ["Directory.Read.All"])(t);
+      t.sync.lastError =
+        "Microsoft Graph refused the request (403 Authorization_RequestDenied). Grant the connection Application.ReadWrite.All, then Test the connection.";
+      t.sync.lastErrorAt = t.sync.lastSucceededAt;
+      t.sync.failingSince = t.sync.lastSucceededAt;
+      t.appRegistrationCount = 7;
+    }),
+    copy(3, "Northwind Traders", (t) => {
+      t.sync.lastError = "Entra rejected the client secret. Enter a new one with Edit.";
+      t.sync.lastErrorAt = t.sync.lastSucceededAt;
+      t.sync.failingSince = t.sync.lastSucceededAt;
+      t.appRegistrationCount = 41;
+    }),
+    copy(4, "Fabrikam B2C", neverSynced),
+    copy(5, "Adatum", (t) => {
+      neverSynced(t);
+      t.sync.inProgress = true;
+    }),
+    copy(6, "Alpine Ski House", (t) => {
+      mode("read_only", ["Application.Read.All"])(t);
+      t.appRegistrationCount = 9;
+    }),
+    copy(7, "Contoso B2C", (t) => {
+      // Its last sync failed, once: it isn't failing.
+      t.sync.lastError = "Microsoft Graph throttled the request. Lookout tries again.";
+      t.sync.lastErrorAt = t.sync.lastSucceededAt;
+      t.appRegistrationCount = 12;
+    }),
+    copy(8, "Litware", (t) => {
+      t.appRegistrationCount = 128;
+    }),
+    copy(9, "Wide World Importers", (t) => {
+      mode("owned_only", ["Application.Read.All", "Application.ReadWrite.OwnedBy"])(t);
+      t.appRegistrationCount = 57;
+    }),
+  ];
+  return fleet.slice(0, n);
+}

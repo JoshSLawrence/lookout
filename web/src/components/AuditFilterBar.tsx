@@ -39,6 +39,7 @@ export function AuditFilterBar({
   entraTenants,
   appRegistrations = false,
   appRegistrationTeamId,
+  appRegistrationEntraTenantId,
   actions,
 }: {
   label?: string;
@@ -57,6 +58,8 @@ export function AuditFilterBar({
   appRegistrations?: boolean;
   /** With appRegistrations, searches only the app registrations this Team claims. */
   appRegistrationTeamId?: string;
+  /** With appRegistrations, searches only the app registrations in this Entra tenant. */
+  appRegistrationEntraTenantId?: string;
   /** Controls for what the filters keep, at the end of the row. */
   actions?: ReactNode;
 }) {
@@ -201,6 +204,7 @@ export function AuditFilterBar({
           <AppRegistrationPicker
             orgSlug={orgSlug}
             teamId={appRegistrationTeamId}
+            entraTenantId={appRegistrationEntraTenantId}
             onChoose={(appRegistrationId) => {
               set({ appRegistrationId });
             }}
@@ -469,11 +473,14 @@ function useDebounced<T>(value: T, ms: number): T {
 function AppRegistrationPicker({
   orgSlug,
   teamId,
+  entraTenantId,
   onChoose,
 }: {
   orgSlug: string;
   /** Searches only the app registrations this Team claims. */
   teamId?: string;
+  /** Searches only the app registrations in this Entra tenant. */
+  entraTenantId?: string;
   onChoose: (appRegistrationId: string) => void;
 }) {
   const listId = useId();
@@ -481,7 +488,7 @@ function AppRegistrationPicker({
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const name = useDebounced(text.trim(), SEARCH_DEBOUNCE_MS);
-  const found = useQuery(appRegistrationSearchQuery(orgSlug, name, teamId));
+  const found = useQuery(appRegistrationSearchQuery(orgSlug, name, teamId, entraTenantId));
   const options = name === text.trim() ? (found.data ?? []) : [];
   const showList = open && text.trim() !== "";
   const choose = (id: string) => {

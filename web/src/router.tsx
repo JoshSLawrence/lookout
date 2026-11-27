@@ -14,9 +14,11 @@ import { UnauthorizedError } from "./api/client";
 import { meQuery } from "./api/queries";
 import { validateAppRegistrationSearch, type AppRegistrationSearch } from "./appRegistrationSearch";
 import { validateAuditSearch, type AuditFilters } from "./auditFilters";
+import { validateEntraTenantSearch, type EntraTenantSearch } from "./entraTenants";
 import { AppShell } from "./components/AppShell";
 import {
   AppRegistrationCrumb,
+  EntraTenantCrumb,
   KeyVaultConnectionCrumb,
   MemberCrumb,
   OrganizationCrumb,
@@ -32,6 +34,7 @@ import { AppRegistrationPage } from "./pages/org/AppRegistrationPage";
 import { AppRegistrationsPage } from "./pages/org/AppRegistrationsPage";
 import { BindingPage } from "./pages/org/BindingPage";
 import { DeliveriesPage } from "./pages/org/DeliveriesPage";
+import { EntraTenantPage } from "./pages/org/EntraTenantPage";
 import { EntraTenantsPage } from "./pages/org/EntraTenantsPage";
 import { validateMasterListSearch, type MasterListSearch } from "./pages/org/masterListSearch";
 import { DefaultsPage } from "./pages/org/DefaultsPage";
@@ -266,6 +269,18 @@ const entraTenantsRoute = createRoute({
   path: "/entra-tenants",
   staticData: { crumb: "Entra tenants" },
   component: EntraTenantsPage,
+});
+
+// One Entra tenant, whose page is its Entra connection's too, for
+// Organization admins. Its open tab lives in the URL, so a link can open
+// one: /o/<slug>/entra-tenants/<tenant ID> opens the Connection tab.
+const entraTenantRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/entra-tenants/$tenantId",
+  staticData: { crumb: EntraTenantCrumb, crumbParent: entraTenantsRoute },
+  validateSearch: (search: Record<string, unknown>): EntraTenantSearch =>
+    validateEntraTenantSearch(search),
+  component: EntraTenantPage,
 });
 
 // The Organization's Key Vaults, for Organization admins (ADR-0013), in two
@@ -539,6 +554,7 @@ export const routeTree = rootRoute.addChildren([
       teamRoute,
       invitationsRoute,
       entraTenantsRoute,
+      entraTenantRoute,
       keyVaultsRoute.addChildren([vaultsRoute, keyVaultConnectionsRoute]),
       keyVaultConnectionRoute,
       registeredVaultRoute,

@@ -249,10 +249,16 @@ test("names, Notes and reasons with script in them render as text everywhere", a
 
   // A dialog that names the Entra tenant.
   await orgTab(page, "Entra tenants").click();
-  await page.getByRole("button", { name: `Remove ${tenantName}` }).click();
+  await page.getByRole("button", { name: `Actions for ${tenantName}` }).click();
+  await page.getByRole("menuitem", { name: "Remove…" }).click();
   await expect(page.getByRole("dialog")).toContainText(tenantName);
   await expectInert(page, "the Remove dialog");
   await page.keyboard.press("Escape");
+
+  // Its page, whose title and crumb name it.
+  await page.getByRole("link", { name: tenantName, exact: true }).click();
+  await expect(page.getByRole("heading", { name: tenantName, level: 1 })).toBeVisible();
+  await expectInert(page, "the Entra tenant's page");
 
   // The emails: the Invitation, and the claim request's to Organization
   // admins and back to the Team. Their HTML holds the payloads as text, so
