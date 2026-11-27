@@ -96,14 +96,18 @@ type SyncEntraTenantWorker struct {
 	Log    *slog.Logger
 }
 
-// Timeout implements river.Worker.
+// Timeout implements river.Worker. A sync that runs out of time still records
+// that, for up to entra.DefaultRecordTimeout, so its job outlasts it by as
+// long, and isn't rescued as it does (RescueStuckJobsAfter).
 func (w *SyncEntraTenantWorker) Timeout(*river.Job[SyncEntraTenantArgs]) time.Duration {
-	return EntraSyncTimeout
+	return EntraSyncTimeout + entra.DefaultRecordTimeout
 }
 
 // Work implements river.Worker. A failed sync is recorded on the Entra
 // tenant, where Organization admins see it, so it isn't a failed job.
 func (w *SyncEntraTenantWorker) Work(ctx context.Context, job *river.Job[SyncEntraTenantArgs]) error {
+	ctx, cancel := context.WithTimeout(ctx, EntraSyncTimeout)
+	defer cancel()
 	res, err := w.Syncer.Sync(ctx, job.Args.TenantID)
 	if err != nil {
 		w.Log.WarnContext(ctx, "Entra tenant sync failed", "tenant_id", job.Args.TenantID, "kind", res.Kind, "error", err)

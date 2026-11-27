@@ -235,10 +235,11 @@ Organization admin can skip the wait for one rotation
 - **Killed sooner, or crashed**, it leaves the client secret valid in Entra, and
   tracked; unless it had just written it, its value is lost, and Key Vault keeps
   the one before. The binding
-  doesn't rotate again for about an hour: the job queue still counts the
-  rotation as running until it rescues it, an hour after it began, and that's
-  what forcing a rotation, or the schedule, waits for too. The card says
-  Rotating until the lease expires (34 minutes with the default wait). The
+  doesn't rotate again until the rotation's lease expires, 34 minutes after it
+  began with the default wait, and the card says Rotating until then. The job
+  queue rescues the rotation's job sooner, once it has run for longer than a
+  rotation may (about 18 minutes with the default wait), so forcing a rotation,
+  or the schedule, waits for the lease alone. The
   next rotation then records the client secret as current if it's the one in Key
   Vault; otherwise the next that succeeds supersedes it, and it stays valid until
   it expires, as a late write of it can't be ruled out. Nothing needs doing,

@@ -81,6 +81,19 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
 )
 
+// RescueStuckJobsAfter is how long a job may stay running before River takes
+// its worker to have died and rescues it: it runs again if it has attempts
+// left, and is discarded if not, so another of its kind can be queued. River
+// rescues no job within its own timeout, as it can't tell one whose worker
+// died from one that's still at work, so a job whose timeout is longer is
+// rescued only after that. Each job's timeout outlasts what it does, including
+// recording what came of it once its time is up, so a job still at work is
+// never rescued.
+//
+// Without it, River waits an hour, and a crashed worker's checks and syncs
+// keep the next from being queued for that long.
+const RescueStuckJobsAfter = 5 * time.Minute
+
 // HeartbeatInterval is how often the heartbeat job runs.
 const HeartbeatInterval = time.Minute
 
@@ -304,8 +317,9 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 			// other jobs.
 			vaulthealth.Queue: {MaxWorkers: vaulthealth.Workers},
 		},
-		Workers:      workers,
-		PeriodicJobs: periodic,
+		Workers:              workers,
+		PeriodicJobs:         periodic,
+		RescueStuckJobsAfter: RescueStuckJobsAfter,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create River client: %w", err)
