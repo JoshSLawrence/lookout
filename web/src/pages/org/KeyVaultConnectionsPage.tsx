@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { ArrowRight, Ellipsis, KeyRound, Pencil, Plus, Trash2, Zap } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -65,10 +65,20 @@ export function KeyVaultConnectionsPage() {
   const heading = useRef<HTMLHeadingElement>(null);
   // A connection removed on its own page sends focus here.
   const focusList = useLocation({ select: (l) => l.state.focusConnections === true });
+  const navigate = useNavigate();
   const loaded = list.data !== undefined;
   useEffect(() => {
-    if (focusList && loaded) heading.current?.focus();
-  }, [focusList, loaded]);
+    if (!focusList || !loaded) return;
+    heading.current?.focus();
+    // Once, not again on a reload.
+    void navigate({
+      to: "/o/$orgSlug/key-vaults/connections",
+      params: { orgSlug },
+      replace: true,
+      resetScroll: false,
+      state: (prev) => ({ ...prev, focusConnections: undefined }),
+    });
+  }, [focusList, loaded, navigate, orgSlug]);
   return (
     <>
       <PageAction>
@@ -152,14 +162,12 @@ function ConnectionTable({
         noun="Key Vault connection"
         qualifiers={[failing > 0 && `${failing.toLocaleString()} failing`]}
       />
-      {tested && (
-        <TestResult
-          result={tested.result}
-          error={tested.error}
-          named={tested.name}
-          className="mb-3"
-        />
-      )}
+      <TestResult
+        result={tested?.result}
+        error={tested?.error ?? null}
+        named={tested?.name}
+        className="mb-3"
+      />
       <Table head={columns} label="Key Vault connections">
         {connections === undefined ? (
           <SkeletonRows columns={columns.length} />
@@ -221,6 +229,12 @@ function ConnectionRow({
         <span className="mt-0.5 block font-mono text-xs text-fg-3 [overflow-wrap:anywhere]">
           {c.clientId}
         </span>
+        {/* It's broken whatever its last check found: nothing has been checked since. */}
+        {c.clientSecretUnreadable && (
+          <Pill tone="danger" dot className="mt-1">
+            Can’t read its client secret
+          </Pill>
+        )}
         {compact && (
           <div className="mt-2 flex flex-col items-start gap-1">
             <div className="flex flex-wrap items-center gap-1">
@@ -350,6 +364,13 @@ function VaultCount({
 }) {
   const n = c.uses.vaults.length;
   const unregistered = c.uses.unregisteredVaults || c.uses.unregisteredBindingCount > 0;
+  if (n === 0 && unregistered) {
+    return (
+      <span className={cx("block", compact ? "text-xs" : "text-[13px]")}>
+        Unregistered vaults only
+      </span>
+    );
+  }
   return (
     <span className={cx("block", compact && "text-xs")}>
       {n === 0 ? (

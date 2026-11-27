@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, delay, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import type { KeyVaultConnectionList } from "../../api/client";
@@ -126,7 +127,9 @@ describe("The Connections tab", () => {
       ],
     });
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent(/^3 Key Vault connections · 1 failing$/);
+      expect(
+        screen.getAllByRole("status").find((s) => /Key Vault connection/.test(s.textContent)),
+      ).toHaveTextContent(/^3 Key Vault connections · 1 failing$/);
     });
     const first = await row();
     expect(within(first).getByRole("link", { name: "Vault writer" })).toHaveAttribute(
@@ -419,5 +422,88 @@ describe("The Connections tab", () => {
     await userEvent.type(within(form).getByLabelText("Tenant ID"), id(10));
     expect(form).toHaveTextContent(/if the tenant is registered/);
     expect(form).not.toHaveTextContent(/The tenant isn’t registered/);
+  });
+
+  it("says when Lookout can't read a connection's client secret, however it last checked", async () => {
+    open({
+      connections: [
+        writer({
+          clientSecretUnreadable: {
+            since: "2026-11-23T09:00:00Z",
+            keyVersion: 1,
+            message: "Lookout can't decrypt this Key Vault connection's client secret.",
+          },
+        }),
+      ],
+    });
+    const first = await row();
+    expect(within(first).getByText("Healthy")).toBeInTheDocument();
+    expect(within(first).getByText("Can’t read its client secret")).toBeInTheDocument();
+  });
+
+  it("says a connection reaches only unregistered vaults", async () => {
+    open({
+      connections: [
+        writer({ uses: { ...noUses, unregisteredBindingCount: 2 } }),
+        writer({
+          id: id(2),
+          displayName: "Chosen",
+          uses: { ...noUses, unregisteredVaults: true },
+        }),
+      ],
+    });
+    for (const name of ["Vault writer", "Chosen"]) {
+      const r = await row(name);
+      expect(r).toHaveTextContent("Unregistered vaults only");
+      expect(r).not.toHaveTextContent(/No vaults|\b0\b/);
+    }
+  });
+
+  it("names the connection a row's test couldn't run for, in the status region", async () => {
+    open();
+    const limited =
+      "Lookout checks each Key Vault connection at most once every 10 seconds. Try again in 10 seconds.";
+    server.use(handlers.testKeyVaultConnectionFails(429, "rate_limited", limited));
+    await row();
+    const region = screen.getAllByRole("status").find((s) => s.textContent === "");
+    expect(region).toBeDefined();
+    await userEvent.click(
+      within(await menu()).getByRole("menuitem", { name: "Test the connection" }),
+    );
+    await waitFor(() => {
+      expect(region).toHaveTextContent(`Vault writer: ${limited}`);
+    });
+  });
+
+  it("drops a connection removed on its page from the list at once, and focuses the list once", async () => {
+    open();
+    server.use(handlers.keyVaultConnection(writer()), handlers.registeredVaults([]));
+    await userEvent.click(within(await row()).getByRole("link", { name: "Vault writer" }));
+    await screen.findByRole("heading", { level: 1, name: "Vault writer" });
+    server.use(
+      handlers.removeKeyVaultConnection(),
+      // The list loads again slowly: what's shown meanwhile is without it.
+      http.get("*/api/v1/orgs/:orgSlug/key-vault-connections", async () => {
+        await delay("infinite");
+        return HttpResponse.json({});
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Remove…" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove Vault writer?" });
+    await userEvent.type(
+      within(dialog).getByLabelText("Type Vault writer to confirm"),
+      "Vault writer",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove connection" }));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Key Vault connections" })).toHaveFocus();
+    });
+    expect(screen.queryByRole("link", { name: "Vault writer" })).not.toBeInTheDocument();
+    // A reload doesn't focus it again.
+    await waitFor(() => {
+      expect(
+        (window.history.state as { focusConnections?: boolean } | null)?.focusConnections,
+      ).toBeFalsy();
+    });
   });
 });
