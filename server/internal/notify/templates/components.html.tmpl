@@ -88,14 +88,22 @@ after layout.html.tmpl and before its own template.
     table row. An eyebrow's context frames a connection with .Context
     (ConnectionData.Context) instead: "Key Vault connection · Vault writer".
 
-  (sentence .Object), (elapsed .FailingSince .RecoveredAt), (passed .NoVaults .RecoveredAt)
-    "The Mail connection", to start a sentence; "about an hour", "3 days";
-    "Lookout’s check passed at 16 Nov 2026, 09:40 UTC.", or what ended it if it
-    wasn't a check.
+  (sentence .Object), (elapsed .FailingSince .RecoveredAt)
+    "The Mail connection", to start a sentence; "about an hour", "3 days".
 
-  {{template "callout" (callout "danger" "What went wrong, and what to do" .Error)}}
-    A note in a tone's soft fill. The title may be ""; the body keeps its
-    line breaks. A neutral callout's body, which quotes a person, is in fg.
+  (connectionFrame .Connection), (clause .Summary)
+    "Key Vault connection · Vault writer" for "the Key Vault connection
+    Vault writer", as an eyebrow frames it, for a vault's Connection row;
+    a sentence without its full stop, for a row: "Lookout couldn’t reach
+    the vault".
+
+  {{template "callout" (callout "danger" "What to do" .Error)}}
+    A note in a tone's soft fill. The title may be ""; text keeps its line
+    breaks. The body is one or more parts, text or (code …), a command on a
+    line of its own in the mono stack: (callout "warning" "What to do"
+    "Delete it, for example:" (code "az ad app credential delete …") "Or
+    ask an Organization admin."). A neutral callout's body, which quotes a
+    person, is in fg.
 
   {{template "button" (button "Open the app registration" .AppRegistrationURL)}}
     The email's one primary button, and the "If the button doesn't open,
