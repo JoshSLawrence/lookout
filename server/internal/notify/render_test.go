@@ -269,7 +269,7 @@ func TestSelfRotationFailedLede(t *testing.T) {
 // binding failing: FailingAfter failures in a row, or a failure once its
 // current client secret expires within three days.
 func TestRotationFailedSaysWhy(t *testing.T) {
-	soon, later := sampleNow.Add(2*24*time.Hour), sampleNow.Add(20*24*time.Hour)
+	soon, later, past := sampleNow.Add(2*24*time.Hour), sampleNow.Add(20*24*time.Hour), sampleNow.Add(-2*24*time.Hour)
 	const byExpiry = "and the current client secret expires within"
 	for _, c := range []struct {
 		name     string
@@ -283,6 +283,8 @@ func TestRotationFailedSaysWhy(t *testing.T) {
 		{"five times", FailingAfter, &later, "5 attempts in a row have failed, so the Rotation binding is now failing.", false},
 		{"five times, near expiry", FailingAfter, &soon, "5 attempts in a row have failed, so the Rotation binding is now failing.", false},
 		{"five times, expiry unknown", FailingAfter, nil, "5 attempts in a row have failed, so the Rotation binding is now failing.", false},
+		// Once the current client secret has expired, it's no longer about to.
+		{"once, expired", 1, &past, "it has failed once, so the Rotation binding is now failing. The current client secret expired on", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			raw, err := json.Marshal(RotationFailedData{
@@ -304,6 +306,13 @@ func TestRotationFailedSaysWhy(t *testing.T) {
 				}
 				if strings.Contains(s, byExpiry) != c.byExpiry {
 					t.Errorf("%s says %q: %v, want %v", part, byExpiry, !c.byExpiry, c.byExpiry)
+				}
+				// An expired one says so, in the lede and the table, and to fix it now.
+				gone := c.expires != nil && !c.expires.After(sampleNow)
+				for _, w := range []string{"Fix this now.", "Current client secret expired"} {
+					if strings.Contains(s, w) != gone {
+						t.Errorf("%s says %q: %v, want %v", part, w, !gone, gone)
+					}
 				}
 			}
 		})
@@ -906,32 +915,34 @@ func sampleNamed(t *testing.T, name string) sample {
 // registration when no Team claims it, then a sentence of detail.
 func TestPreheaderVerdicts(t *testing.T) {
 	for name, want := range map[string]string{
-		"heads_up":                   "Rotates on 23 Nov 2026 · Payments Team. ",
-		"heads_up_soon":              "Rotates soon · Payments Team. ",
-		"deletion_warning":           "Old value deleted on 2 Dec 2026 · Payments Team. ",
-		"rotated":                    "Restart apps by 2 Dec 2026 · Payments Team. ",
-		"rotated_undated":            "Restart apps before the old value expires · Payments Team. ",
-		"rotated_late":               "Restart apps now · Payments Team. ",
-		"rotated_forced":             "New value in Key Vault · Payments Team. ",
-		"deleted":                    "Old value no longer works · Payments Team. ",
-		"deleted_forced":             "Old value no longer works · Payments Team. ",
-		"deleted_already_gone":       "Old value no longer works · Payments Team. ",
-		"rotation_failed":            "Fix before 18 Nov 2026 · Payments Team. ",
-		"rotation_failed_once":       "Fix before 17 Nov 2026 · Payments Team. ",
-		"rotation_failed_five_times": "Fix before 2 Dec 2026 · Payments Team. ",
-		"broken_binding":             "Repair it now · Payments Team. ",
-		"deleted_in_entra":           "Restore by 16 Dec 2026 · Payments Team. ",
-		"expiry_warning":             "Act before 2 Dec 2026 · Payments Team. ",
-		"expiry_warning_soon":        "Act before 21 Nov 2026 · Payments Team. ",
-		"expiry_warning_unclaimed":   "Act before 2 Dec 2026 · Fabrikam Connector. ",
-		"expired":                    "Remove it in Entra · Payments Team. ",
-		"orphan_reported":            "Delete it in Entra · Payments Team. ",
-		"orphan_reported_connection": "Delete it in Entra · Lookout mail sender. ",
-		"connection_rotated":         "Nothing to do · Entra connection · Contoso · ",
-		"connection_rotated_mail":    "Nothing to do · Mail connection · ",
-		"connection_expiry_warning":  "Act before 2 Dec 2026 · Entra connection · Contoso · ",
-		"connection_expired":         "Enter a new client secret · Entra connection · Contoso · ",
-		"connection_expiry_unknown":  "Fix it; Lookout can’t rotate it · Mail connection · ",
+		"heads_up":                       "Rotates on 23 Nov 2026 · Payments Team. ",
+		"heads_up_soon":                  "Rotates soon · Payments Team. ",
+		"deletion_warning":               "Old value deleted on 2 Dec 2026 · Payments Team. ",
+		"rotated":                        "Restart apps by 2 Dec 2026 · Payments Team. ",
+		"rotated_undated":                "Restart apps before the old value expires · Payments Team. ",
+		"rotated_late":                   "Restart apps now · Payments Team. ",
+		"rotated_forced":                 "New value in Key Vault · Payments Team. ",
+		"deleted":                        "Old value no longer works · Payments Team. ",
+		"deleted_forced":                 "Old value no longer works · Payments Team. ",
+		"deleted_already_gone":           "Old value no longer works · Payments Team. ",
+		"rotation_failed":                "Fix before 18 Nov 2026 · Payments Team. ",
+		"rotation_failed_once":           "Fix before 17 Nov 2026 · Payments Team. ",
+		"rotation_failed_five_times":     "Fix before 2 Dec 2026 · Payments Team. ",
+		"rotation_failed_expired":        "Fix now · Payments Team. ",
+		"rotation_failed_expiry_unknown": "Fix it; Lookout keeps trying · Payments Team. ",
+		"broken_binding":                 "Repair it now · Payments Team. ",
+		"deleted_in_entra":               "Restore by 16 Dec 2026 · Payments Team. ",
+		"expiry_warning":                 "Act before 2 Dec 2026 · Payments Team. ",
+		"expiry_warning_soon":            "Act before 21 Nov 2026 · Payments Team. ",
+		"expiry_warning_unclaimed":       "Act before 2 Dec 2026 · Fabrikam Connector. ",
+		"expired":                        "Remove it in Entra · Payments Team. ",
+		"orphan_reported":                "Delete it in Entra · Payments Team. ",
+		"orphan_reported_connection":     "Delete it in Entra · Lookout mail sender. ",
+		"connection_rotated":             "Nothing to do · Entra connection · Contoso · ",
+		"connection_rotated_mail":        "Nothing to do · Mail connection · ",
+		"connection_expiry_warning":      "Act before 2 Dec 2026 · Entra connection · Contoso · ",
+		"connection_expired":             "Enter a new client secret · Entra connection · Contoso · ",
+		"connection_expiry_unknown":      "Fix it; Lookout can’t rotate it · Mail connection · ",
 	} {
 		msg := renderSample(t, sampleNamed(t, name))
 		if got := cardText(t, preheaderPattern, name, msg.HTML); !strings.HasPrefix(got, want) || len(got) == len(want) {

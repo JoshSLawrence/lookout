@@ -266,6 +266,12 @@ func samples() []sample {
 	// Failing by the count, with its expiry weeks away.
 	rotationFailedFive := rotationFailed
 	rotationFailedFive.Failures, rotationFailedFive.CurrentExpiresAt = FailingAfter, &expiry
+	// Failing once the current client secret has expired, so nothing that
+	// uses it signs in now, and when Lookout doesn't know when it expires.
+	rotationFailedExpired := rotationFailed
+	rotationFailedExpired.Failures, rotationFailedExpired.CurrentExpiresAt = FailingAfter, &justExpired
+	rotationFailedUnknown := rotationFailed
+	rotationFailedUnknown.Failures, rotationFailedUnknown.CurrentExpiresAt = FailingAfter, nil
 	connRotatedMail := ConnectionRotatedData{ConnectionData: mailConn, NewKeyID: sampleKeyID, ExpiresAt: renewed}
 
 	claimDecided := ClaimRequestDecidedData{
@@ -335,6 +341,8 @@ func samples() []sample {
 		{"rotation_failed", KindRotationFailed, rotationFailed},
 		{"rotation_failed_once", KindRotationFailed, rotationFailedOnce},
 		{"rotation_failed_five_times", KindRotationFailed, rotationFailedFive},
+		{"rotation_failed_expired", KindRotationFailed, rotationFailedExpired},
+		{"rotation_failed_expiry_unknown", KindRotationFailed, rotationFailedUnknown},
 		{"broken_binding", KindBrokenBinding, BrokenBindingData{
 			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
 			VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, MissingKeyID: sampleKeyID,
