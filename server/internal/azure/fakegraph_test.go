@@ -239,14 +239,21 @@ func TestFakeGraphClientSecretValues(t *testing.T) {
 	if v := add(); v[3:6] != "8Q~" {
 		t.Errorf("%q, once values aren't chosen", v)
 	}
-	// It refuses a value it can't make, or made before, whoever chose it.
+	// It refuses a value it can't make, or made before, whoever chose it,
+	// saying which it was by its number, not the value, which a leak sweep
+	// would find.
 	random := add()
-	for name, value := range map[string]string{"too short": "ab", "chosen before": "chosen1", "made at random before": random} {
-		g.SetNewClientSecretValues(func(int) string { return value })
+	for name, tc := range map[string]struct{ value, says string }{
+		"too short":             {"ab", "value 1 is 2 characters"},
+		"chosen before":         {"chosen1", "value 1 was made before"},
+		"made at random before": {random, "value 1 was made before"},
+	} {
+		g.SetNewClientSecretValues(func(int) string { return tc.value })
 		func() {
 			defer func() {
-				if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), value) {
-					t.Errorf("%s: %q panicked with %v", name, value, r)
+				r := fmt.Sprint(recover())
+				if !strings.Contains(r, tc.says) || strings.Contains(r, tc.value) {
+					t.Errorf("%s: %q panicked with %s", name, tc.value, r)
 				}
 			}()
 			add()

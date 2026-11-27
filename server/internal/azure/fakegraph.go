@@ -870,13 +870,15 @@ func (f *fakeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, d
 func (g *FakeGraph) newValueLocked() (string, error) {
 	g.made++
 	if g.values != nil {
+		// The panics don't quote the value: a test's leak sweep would report
+		// it, in place of why.
 		v := g.values(g.made)
 		if len(v) < 3 {
-			panic(fmt.Sprintf("fake Graph: the chosen client secret value %q is shorter than its hint, which is 3 characters", v))
+			panic(fmt.Sprintf("fake Graph: chosen client secret value %d is %d characters, shorter than its hint, which is 3", g.made, len(v)))
 		}
 		for _, t := range g.tenants {
 			if _, ok := t.values[v]; ok {
-				panic(fmt.Sprintf("fake Graph: the chosen client secret value %q was made before: choose a new one each time", v))
+				panic(fmt.Sprintf("fake Graph: chosen client secret value %d was made before: choose a new one each time", g.made))
 			}
 		}
 		return v, nil
