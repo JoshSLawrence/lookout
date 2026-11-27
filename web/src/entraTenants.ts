@@ -28,8 +28,10 @@ export function validateEntraTenantSearch(search: Record<string, unknown>): Entr
 
 /**
  * Where an Entra tenant's sync is: stopped, while its write mode is
- * Insufficient, which stops each sync until its permissions are granted (the
- * server keeps its error, and never counts its syncs as failing); failing,
+ * Insufficient, which stops each sync until its permissions are granted (a
+ * sync it stops keeps its error and counts no failure, and failingSince stays
+ * as it was, often set, as a sync that lost consent fails before the next
+ * permission check finds Insufficient); failing,
  * once the worker counts its syncs as failing (`failingSince`), as the
  * Overview and the Entra connection's emails do; first, while its first sync
  * runs; never, until one succeeds; and synced once one has, even while the
@@ -148,7 +150,8 @@ export function syncWords(t: EntraTenant): string {
   const failed = lastSyncFailed(t) ? " · last sync failed" : "";
   switch (syncState(t)) {
     case "stopped":
-      return "stopped: write mode Insufficient";
+      // When it last synced, if it did, still says how stale its copy is.
+      return `stopped: write mode Insufficient${ago === null ? "" : ` · last synced ${ago}`}`;
     case "failing":
       return "failing";
     case "first":

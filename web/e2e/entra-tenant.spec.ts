@@ -139,8 +139,8 @@ test("an Entra tenant's page says what stops its sync", async ({ page }) => {
   await waitForSync(page, org.slug, tenantId);
 
   await test.step("an Insufficient connection", async () => {
-    // As the server records it: the sync it stopped keeps its error, and its
-    // syncs never count as failing.
+    // As the server records it: a sync it stops keeps its error and counts no
+    // failure; failingSince stays as it was.
     await patchTenant(page, tenantId, (t) => {
       t.writeMode = { mode: "insufficient", grantedPermissions: [], checkedAt: t.sync.lastErrorAt };
       t.sync.lastError =

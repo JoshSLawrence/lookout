@@ -323,7 +323,12 @@ function syncOf(t: EntraTenant): { pill: ReactNode; line: ReactNode; tone?: "dan
             Stopped
           </Pill>
         ),
-        line: "Write mode Insufficient",
+        // When it last synced, if it did, still says how stale its copy is.
+        line: s.lastSucceededAt ? (
+          <>Write mode Insufficient · last synced {ago(s.lagSeconds, s.lastSucceededAt)}</>
+        ) : (
+          "Write mode Insufficient"
+        ),
         tone: "danger",
       };
     case "failing":

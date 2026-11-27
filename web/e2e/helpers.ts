@@ -343,15 +343,16 @@ export function entraTenantFleet<T extends FleetTenant>(real: T, n: 1 | 3 | 10):
       if (t.signInApproval) t.signInApproval.status = "not_approved";
     }),
     copy(2, "Tailspin Toys", (t) => {
+      // It synced, then lost consent: a sync failed, which made its syncs
+      // failing, before the next permission check found Insufficient. A
+      // sync Insufficient stops keeps its error and counts no failure, so
+      // failingSince stays set.
       mode("insufficient", ["Directory.Read.All"])(t);
       t.sync.lastError =
         "Microsoft Graph refused the request (403 Authorization_RequestDenied). Grant the connection Application.ReadWrite.All, then Test the connection.";
       t.sync.lastErrorAt = t.sync.lastSucceededAt;
-      // As the server records a sync Insufficient stops: never failing.
-      t.sync.failingSince = null;
-      t.sync.lastSucceededAt = null;
-      t.sync.lagSeconds = null;
-      t.appRegistrationCount = 0;
+      t.sync.failingSince = t.sync.lastSucceededAt;
+      t.appRegistrationCount = 7;
     }),
     copy(3, "Northwind Traders", (t) => {
       t.sync.lastError = "Entra rejected the client secret. Enter a new one with Edit.";

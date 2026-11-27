@@ -205,7 +205,7 @@ test("Entra tenants are a table: one, three or ten, those that can't sync first"
   await expect(rows.nth(3)).toContainText("Adatum");
   await expect(rows.nth(4)).toContainText("Fabrikam B2C");
   await expect(rows.nth(2)).toContainText("Insufficient");
-  await expect(rows.nth(2)).toContainText("Write mode Insufficient");
+  await expect(rows.nth(2)).toContainText(/Write mode Insufficient · last synced/);
   await expect(rows.nth(2)).not.toContainText("Last sync failed");
   await expect(rows.nth(4)).toContainText("Never synced");
   // Failing since when, as the Overview says; a sync that failed once

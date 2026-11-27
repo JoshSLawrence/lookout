@@ -138,6 +138,8 @@ function EntraTenantView({
   const test = useTestConnection(orgSlug, t.tenantId);
   const copy = useCopyAdminConsentLink();
   const name = t.displayName;
+  // Since when its syncs have been failing, while that's its state.
+  const failingSince = syncState(t) === "failing" ? (t.sync.failingSince ?? null) : null;
   const connectionLabel = `the Entra connection of ${name}`;
 
   const tabs: (Tab & { value: EntraTenantTab })[] = [
@@ -216,10 +218,10 @@ function EntraTenantView({
           {/* No count before it has synced: none isn't known to be 0. */}
           {t.sync.lastSucceededAt !== null &&
             ` · ${String(t.appRegistrationCount)} app registration${t.appRegistrationCount === 1 ? "" : "s"}`}
-          {syncState(t) === "failing" && t.sync.failingSince != null ? (
+          {failingSince !== null ? (
             <>
               {" · failing since "}
-              <Time at={t.sync.failingSince} dateOnly />
+              <Time at={failingSince} dateOnly />
             </>
           ) : (
             ` · ${syncWords(t)}`

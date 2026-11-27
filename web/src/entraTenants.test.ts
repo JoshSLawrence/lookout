@@ -83,8 +83,8 @@ describe("an Entra tenant's sync", () => {
   });
 
   it("is stopped while its write mode is Insufficient, as the server records it", () => {
-    // A sync that Insufficient stops keeps the connection's health: its
-    // error stays, and its syncs never count as failing.
+    // A sync that Insufficient stops keeps its error and counts no failure:
+    // failingSince stays as it was, null here.
     const stopped = with_({
       mode: "insufficient",
       sync: { lastError: "Grant Application.Read.All.", lastErrorAt: "2026-11-15T12:01:00Z" },

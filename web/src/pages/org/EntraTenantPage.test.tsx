@@ -300,12 +300,15 @@ describe("an Entra tenant's page", () => {
         grantedPermissions: [],
         checkedAt: synced.sync.lastErrorAt,
       },
-      // As the server records it: the error stays, and its syncs never count as failing.
+      // As the server records it, in the usual case: a sync that lost consent
+      // failed before the permission check found Insufficient, so
+      // failingSince is set; a sync it stops keeps its error and counts no
+      // failure.
       sync: {
         ...synced.sync,
         lastError: "Microsoft Graph refused the request (403). Grant Application.Read.All.",
         lastErrorAt: "2026-11-15T12:01:00Z",
-        failingSince: null,
+        failingSince: "2026-11-15T11:40:00Z",
       },
     };
     server.use(...tenantHandlers(insufficient));
@@ -315,7 +318,10 @@ describe("an Entra tenant's page", () => {
     expect(within(header).getByText("Can’t sync")).toBeInTheDocument();
     expect(within(header).queryByText("Last sync failed")).not.toBeInTheDocument();
     expect(
-      within(header).getByText(/17 app registrations · stopped: write mode Insufficient$/),
+      // It synced before: when, still.
+      within(header).getByText(
+        /17 app registrations · stopped: write mode Insufficient · last synced 42 s ago$/,
+      ),
     ).toBeVisible();
     const panel = screen.getByRole("tabpanel", { name: "Connection" });
     expect(
@@ -641,12 +647,9 @@ describe("an Entra tenant's page", () => {
     expect(await screen.findByText("No Entra tenants yet")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Contoso production" })).not.toBeInTheDocument();
     // The audit log records the removal: what it held is out of date.
-    expect(
-      queryClient
-        .getQueryCache()
-        .findAll({ queryKey: ["orgs", "contoso", "audit"] })
-        .every((q) => q.state.isInvalidated),
-    ).toBe(true);
+    const audit = queryClient.getQueryCache().findAll({ queryKey: ["orgs", "contoso", "audit"] });
+    expect(audit.length).toBeGreaterThan(0);
+    expect(audit.every((q) => q.state.isInvalidated)).toBe(true);
     // Focus goes to the list's title, as what opened the dialog has gone.
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Entra tenants", level: 1 })).toHaveFocus();
