@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -25,15 +26,60 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
 )
 
-// stdLog is everything the standard logger was given while the tests ran: what
-// package net/http writes, whatever logger Lookout uses.
-var stdLog = func() *lockedBuffer {
-	b := &lockedBuffer{}
-	log.SetOutput(io.MultiWriter(os.Stderr, b))
-	return b
+// stdLog is the standard logger, which package net/http writes to, whatever
+// logger Lookout uses.
+var stdLog = func() *teeLog {
+	l := &teeLog{taps: map[*lockedBuffer]bool{}}
+	log.SetOutput(io.MultiWriter(os.Stderr, l))
+	return l
 }()
+
+// teeLog copies what it's written to each of its taps.
+type teeLog struct {
+	mu   sync.Mutex
+	taps map[*lockedBuffer]bool
+}
+
+func (l *teeLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for b := range l.taps {
+		_, _ = b.Write(p)
+	}
+	return len(p), nil
+}
+
+// tap is everything the log is given while the test runs, from now on. The
+// standard logger is the whole process's, so it holds what tests running
+// alongside log too, but not what tests that ran before it did.
+func (l *teeLog) tap(t *testing.T) *lockedBuffer {
+	b := &lockedBuffer{}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.taps[b] = true
+	t.Cleanup(func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		delete(l.taps, b)
+	})
+	return b
+}
+
+// A tap of the standard log holds what the standard logger is given while its
+// test runs, and nothing from before.
+func TestStdLogTap(t *testing.T) {
+	t.Parallel()
+	before, during := "canary-std-log-tap-before-"+t.Name(), "canary-std-log-tap-during-"+t.Name()
+	log.Print(before)
+	tap := stdLog.tap(t)
+	log.Print(during)
+	if got := tap.String(); !strings.Contains(got, during) || strings.Contains(got, before) {
+		t.Errorf("the tap holds %q", got)
+	}
+}
 
 // echoServer is a vault, or Entra's and Graph's endpoints, that answers with
 // echoes of what it was sent.
@@ -95,12 +141,26 @@ func (t toServer) RoundTrip(req *http.Request) (*http.Response, error) {
 // what it was sent, in every way: the generated client secret is nowhere but in
 // that request. Not in the binding's last error, the job's errors, the audit log,
 // an email, an API response, or any log, net/http's own included.
+//
+// Each answer is given to a write of a value shaped like Entra's, and to one of
+// a value shaped like an error code, which Entra's aren't, but which an answer
+// may echo as its code. The values are the test's own, so nothing else can log
+// them, and none is left to chance.
 func TestVaultEchoesNeverReachTheDatabaseOrLogs(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
 	h := o.h
 	sw := newLeakSweep(h)
-	sw.log("the standard log", stdLog)
+	sw.log("the standard log", stdLog.tap(t))
+	shapes := []struct{ name, format string }{
+		{"Entra's", "abc8Q~vault.echo-%06d.of-Entra_shape"},
+		{"an error code's", "canaryVaultEcho_Value%06d"},
+	}
+	for _, s := range shapes {
+		if v := fmt.Sprintf(s.format, 1); (tokenerr.SafeCode(v) != "") != (s.name == "an error code's") {
+			t.Fatalf("%q isn't shaped like %s", v, s.name)
+		}
+	}
 	vault := newEchoServer(t, func(r *http.Request, body []byte) string {
 		var in struct{ Value string }
 		if r.Method == http.MethodPut {
@@ -130,16 +190,20 @@ func TestVaultEchoesNeverReachTheDatabaseOrLogs(t *testing.T) {
 	b := decode[api.RotationBinding](t, res)
 	answers := graphtest.VaultEchoAnswers(t)
 	failed := 0
-	for _, e := range answers {
-		vault.answer(e)
-		err := w.run(e.Name, func() river.JobArgs { return bindings.RotateArgs{BindingID: b.Id} }, func() {
-			wantStatus(t, sw.keep(h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil)), http.StatusAccepted)
-		})
-		sw.err(e.Name, err)
-		if err != nil {
-			failed++
+	for _, s := range shapes {
+		h.graph.SetNewClientSecretValues(func(n int) string { return fmt.Sprintf(s.format, n) })
+		for _, e := range answers {
+			vault.answer(e)
+			what := e.Name + ", to a value shaped like " + s.name
+			err := w.run(what, func() river.JobArgs { return bindings.RotateArgs{BindingID: b.Id} }, func() {
+				wantStatus(t, sw.keep(h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil)), http.StatusAccepted)
+			})
+			sw.err(what, err)
+			if err != nil {
+				failed++
+			}
+			sw.keep(h.get(o.avery.Client, appPath(o.hr.Id)))
 		}
-		sw.keep(h.get(o.avery.Client, appPath(o.hr.Id)))
 	}
 	w.stop()
 	h.deliverAll()
@@ -147,8 +211,8 @@ func TestVaultEchoesNeverReachTheDatabaseOrLogs(t *testing.T) {
 		sw.keep(h.get(o.avery.Client, path))
 	}
 	// Some 200s are successful writes, whatever the body.
-	if vault.sent < len(answers) || failed < len(answers)/2 {
-		t.Fatalf("%d writes and %d failures for %d answers", vault.sent, failed, len(answers))
+	if writes := len(shapes) * len(answers); vault.sent < writes || failed < writes/2 {
+		t.Fatalf("%d writes and %d failures for %d answers", vault.sent, failed, writes)
 	}
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'rotation_binding.rotation_failed'`); n == 0 {
 		t.Error("no failed rotation was audited: the sweep has none to search")
@@ -164,7 +228,7 @@ func TestMailEchoesNeverReachTheDatabaseOrLogs(t *testing.T) {
 	o := newSelfRotationOrg(t)
 	h := o.h
 	sw := newLeakSweep(h)
-	sw.log("the standard log", stdLog)
+	sw.log("the standard log", stdLog.tap(t))
 	c := canaries{}
 	secret := c.add(t, "mail client secret")
 	wantStatus(t, h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/mail-connection", api.SetMailConnectionRequest{
