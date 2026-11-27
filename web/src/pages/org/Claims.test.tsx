@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import type { AppRegistration, AppRegistrationDetail, ClaimRequest, Team } from "../../api/client";
@@ -198,7 +199,12 @@ describe("claiming an app registration", () => {
 
   it("offers no claim or binding on a Key Vault connection's, and shows members nothing of its self-rotation", async () => {
     useOrg();
+    let asked = false;
     server.use(
+      http.get("*/api/v1/orgs/:orgSlug/key-vault-connections", () => {
+        asked = true;
+        return HttpResponse.json({ connections: [], entraConnections: [] });
+      }),
       handlers.appRegistration(
         detail({ appRegistration: { ...app, isKeyVaultConnection: true, managed: true } }),
       ),
@@ -213,6 +219,14 @@ describe("claiming an app registration", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/Self-rotation/)).toBeNull();
     expect(screen.queryByText(/Lookout rotates/)).toBeNull();
+    // Where admins manage it, in words: a member can't open it, nor ask for it.
+    expect(
+      screen.getByText(/Organization admins manage it on the Key Vaults page’s Connections tab\./),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("link", { name: /Connections|Key Vault connection’s page/ }),
+    ).toBeNull();
+    expect(asked).toBe(false);
     expect(screen.queryByRole("button", { name: /Claim|Request|Bind/ })).toBeNull();
   });
 

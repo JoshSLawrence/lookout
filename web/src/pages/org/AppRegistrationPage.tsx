@@ -548,14 +548,17 @@ function ConnectionRotation({ orgSlug, app }: { orgSlug: string; app: AppRegistr
 /**
  * Where a Key Vault connection's app registration is managed: on the page of
  * the Key Vault connection with its client ID in its Entra tenant, which only
- * Organization admins can see; else on the Connections tab.
+ * Organization admins can see, so only they get a link, once it's known which;
+ * else the Connections tab. Anyone else is told where, in words.
  */
 function KeyVaultConnectionLink({ orgSlug, app }: { orgSlug: string; app: AppRegistration }) {
   const org = useQuery(orgQuery(orgSlug));
-  const connections = useQuery({
-    ...keyVaultConnectionsQuery(orgSlug),
-    enabled: org.data?.role === "admin",
-  });
+  const admin = org.data?.role === "admin";
+  const connections = useQuery({ ...keyVaultConnectionsQuery(orgSlug), enabled: admin });
+  if (!org.data) return null;
+  if (!admin) return "Organization admins manage it on the Key Vaults page’s Connections tab.";
+  // Nothing, rather than words that change, until it's known which.
+  if (connections.isPending) return null;
   const connection = connections.data?.connections.find(
     (c) => c.clientId === app.appId && c.tenantId === app.entraTenantId,
   );
