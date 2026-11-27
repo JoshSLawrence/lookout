@@ -83,15 +83,24 @@ import (
 
 // RescueStuckJobsAfter is how long a job may stay running before River takes
 // its worker to have died and rescues it: it runs again if it has attempts
-// left, and is discarded if not, so another of its kind can be queued. River
-// rescues no job within its own timeout, as it can't tell one whose worker
-// died from one that's still at work, so a job whose timeout is longer is
-// rescued only after that. Each job's timeout outlasts what it does, including
-// recording what came of it once its time is up, so a job still at work is
-// never rescued.
+// left, and is discarded if not, so another of its kind can be queued.
 //
-// Without it, River waits an hour, and a crashed worker's checks and syncs
-// keep the next from being queued for that long.
+// River can't tell a job whose worker died from one that's still at work, so
+// it rescues no job within its own timeout either: a job whose timeout is
+// longer is rescued only after that. Those jobs, the rotations, looks at
+// connections' client secrets, syncs and re-reads, bound what they do from the
+// job's start, and their timeouts outlast that, with the steps that run after
+// it on contexts of their own, by rescue.Margin (bindings.JobTimeout,
+// selfrotation.JobTimeout). The other jobs' timeouts, at which River ends
+// their contexts, leave them the rest of RescueStuckJobsAfter for what they
+// record after that. Only a notification delivery's writes of what came of it
+// have no bound of their own; a rescued delivery that runs again skips the
+// emails the first run claimed.
+//
+// So a crashed worker's health checks can be queued again about 5 minutes
+// after they began, its syncs after their own timeout, about 32 minutes, and
+// its rotations after their jobs' (bindings.JobTimeout). Without it, River
+// waits an hour for each.
 const RescueStuckJobsAfter = 5 * time.Minute
 
 // HeartbeatInterval is how often the heartbeat job runs.

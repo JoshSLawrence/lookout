@@ -27,6 +27,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/rescue"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
@@ -48,6 +49,31 @@ const (
 	RotateTimeout = 5 * time.Minute
 	// LeaseTimeout is how long a rotation's lease lasts.
 	LeaseTimeout = 2 * RotateTimeout
+	// CheckTimeout bounds one look at a connection's client secret and the
+	// rotation it may go on to, from the job's start: a minute to look, and
+	// RotateTimeout for the rotation, which has less if the look took longer.
+	CheckTimeout = time.Minute + RotateTimeout
+	// removeTimeout bounds removing a client secret from Entra (remove), on a
+	// context of its own.
+	removeTimeout = time.Minute
+	// outcomeTimeout bounds recording what came of a rotation (succeed, fail,
+	// endLease), on a context of its own.
+	outcomeTimeout = time.Minute
+	// RotateTail is the longest a look goes on after its own deadline. That's
+	// a rotation whose time runs out as it records that it succeeded, and
+	// finds the connection changed meanwhile: it removes the client secret it
+	// created and ends its lease, each on a context of its own, as the
+	// recording was. Every other way a look ends takes at most two of those
+	// steps, or finding orphaned client secrets (findOrphans, a minute) and
+	// recording the failure.
+	RotateTail = outcomeTimeout + removeTimeout + outcomeTimeout
+	// JobTimeout is the timeout of a look's job: CheckTimeout, then
+	// RotateTail, and rescue.Margin, so that River doesn't rescue a look that's
+	// still running (worker.RescueStuckJobsAfter). What the job does ends
+	// within CheckTimeout and RotateTail of its start, before the lease its
+	// rotation takes during the job expires (LeaseTimeout), so no other
+	// rotation takes the lease over while this one still records.
+	JobTimeout = CheckTimeout + RotateTail + rescue.Margin
 	// VerifyFor is how long a rotation keeps asking Entra for a token with
 	// the new client secret, until it gets one: a new client secret can take a
 	// while to work everywhere in Entra.
@@ -1265,7 +1291,7 @@ func (r *Rotator) orphan(t target, s azure.ClientSecret) orphans.Orphan {
 // remove deletes a client secret a failed rotation created, and forgets it
 // was pending. It reports whether Entra removed it.
 func (r *Rotator) remove(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, t target, keyID uuid.UUID) bool {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTimeout)
 	defer cancel()
 	var err error
 	for try := 1; ; try++ {
@@ -1288,7 +1314,7 @@ func (r *Rotator) remove(ctx context.Context, log *slog.Logger, tg azure.TenantG
 }
 
 func (r *Rotator) endLease(ctx context.Context, log *slog.Logger, t target, lease uuid.UUID) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomeTimeout)
 	defer cancel()
 	if err := r.q.EndSelfRotationLease(ctx, dbq.EndSelfRotationLeaseParams{ID: t.row.ID, Lease: &lease}); err != nil {
 		log.WarnContext(ctx, "couldn't end the self-rotation lease; it expires on its own", "error", err)
@@ -1313,7 +1339,7 @@ var (
 func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease uuid.UUID, tg azure.TenantGraph, secret azure.ClientSecret) (Outcome, error) {
 	// Record it even if the job's context ends now: Entra accepts the new
 	// client secret.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomeTimeout)
 	defer cancel()
 	var old dbq.ConnectionSelfRotation
 	err := r.inOrgTx(ctx, t.row.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
@@ -1493,7 +1519,7 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, t target, lease uu
 		message = string([]rune(message)[:maxErrorLength])
 	}
 	failure := &RotationError{Message: message, Err: cause}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomeTimeout)
 	defer cancel()
 	err := r.inOrgTx(ctx, t.row.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
 		locked, err := q.LockSelfRotation(ctx, dbq.LockSelfRotationParams{ID: t.row.ID, LeaseSecs: int32(LeaseTimeout / time.Second)})

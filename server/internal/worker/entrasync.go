@@ -12,6 +12,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/rescue"
 )
 
 // ScheduleEntraSyncsInterval is how often the worker looks for Entra
@@ -98,9 +99,10 @@ type SyncEntraTenantWorker struct {
 
 // Timeout implements river.Worker. A sync that runs out of time still records
 // that, for up to entra.DefaultRecordTimeout, so its job outlasts it by as
-// long, and isn't rescued as it does (RescueStuckJobsAfter).
+// long, and rescue.Margin, and River doesn't rescue it as it records
+// (RescueStuckJobsAfter).
 func (w *SyncEntraTenantWorker) Timeout(*river.Job[SyncEntraTenantArgs]) time.Duration {
-	return EntraSyncTimeout + entra.DefaultRecordTimeout
+	return EntraSyncTimeout + entra.DefaultRecordTimeout + rescue.Margin
 }
 
 // Work implements river.Worker. A failed sync is recorded on the Entra

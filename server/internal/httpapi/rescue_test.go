@@ -17,6 +17,27 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
 )
 
+// How long River's maintenance takes to run a job again that it rescued, at
+// most, by its defaults, which it doesn't export (riverqueue/river
+// internal/maintenance and rivershared/retrypolicy, v0.51.2).
+const (
+	// riverRescueEvery is how often River looks for jobs to rescue
+	// (JobRescuerIntervalDefault). It looks once as the client starts, which
+	// may be before a test's job is stuck.
+	riverRescueEvery = 30 * time.Second
+	// riverScheduleEvery is how often River makes jobs due to retry available
+	// (JobSchedulerIntervalDefault).
+	riverScheduleEvery = 5 * time.Second
+	// riverFirstRetry is how long a job with no errors waits before its retry:
+	// a second, with jitter.
+	riverFirstRetry = 2 * time.Second
+	// slowMachine is room for a machine running many tests at once.
+	slowMachine = 15 * time.Second
+	// rescuedWithin is how long a job that's stuck takes to run again, at
+	// most.
+	rescuedWithin = riverRescueEvery + riverScheduleEvery + riverFirstRetry + river.FetchPollIntervalDefault + slowMachine
+)
+
 // TestRescueLeavesAWaitingRotation runs the real River worker while a rotation
 // waits, and a worker that died left another rotation running. River can't
 // tell a job whose worker died from one that's still at work, so it rescues
@@ -86,9 +107,9 @@ func TestRescueLeavesAWaitingRotation(t *testing.T) {
 	h.exec(`UPDATE river_job SET state = 'running', attempt = 1, attempted_at = now() - make_interval(secs => $2),
 		attempted_by = ARRAY['a-worker-that-died'] WHERE id = $1`, crashed.Job.ID, (timeout + 15*time.Second).Seconds())
 
-	await := func(what string, id int64) *river.Event {
+	await := func(what string, id int64, within time.Duration) *river.Event {
 		t.Helper()
-		deadline := time.After(30 * time.Second)
+		deadline := time.After(within)
 		for {
 			select {
 			case ev := <-completed:
@@ -96,11 +117,11 @@ func TestRescueLeavesAWaitingRotation(t *testing.T) {
 					return ev
 				}
 			case <-deadline:
-				t.Fatalf("%s didn't complete within 30s", what)
+				t.Fatalf("%s didn't complete within %s", what, within)
 			}
 		}
 	}
-	if ev := await("the crashed rotation", crashed.Job.ID); ev.Job.Attempt != 2 {
+	if ev := await("the crashed rotation", crashed.Job.ID, rescuedWithin); ev.Job.Attempt != 2 {
 		t.Errorf("the crashed rotation ran on attempt %d, want 2: rescued, then run again", ev.Job.Attempt)
 	}
 	// The rescue that took it looked at the waiting one too, and left it.
@@ -115,7 +136,7 @@ func TestRescueLeavesAWaitingRotation(t *testing.T) {
 
 	before := o.versions()
 	released.Do(func() { close(release) })
-	if ev := await("the waiting rotation", live); ev.Job.Attempt != 1 {
+	if ev := await("the waiting rotation", live, 30*time.Second); ev.Job.Attempt != 1 {
 		t.Errorf("the waiting rotation completed on attempt %d", ev.Job.Attempt)
 	}
 	if o.versions() != before+1 || waits.Load() != 1 || h.graph.PasswordsAdded(o.contoso) != 1 {

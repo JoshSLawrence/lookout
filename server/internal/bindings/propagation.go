@@ -15,6 +15,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/rescue"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaultcreds"
 )
 
@@ -58,6 +59,46 @@ var (
 // RotateTimeout bounds one rotation that may wait for wait before it writes
 // to Key Vault.
 func RotateTimeout(wait time.Duration) time.Duration { return wait + rotateWork }
+
+// How long each step that a rotation may go on with after its own deadline, on
+// a context of its own, may take: so that what it did is recorded, and a
+// client secret it created whose value went nowhere is removed.
+const (
+	// evidenceTimeout bounds asking for a check of the binding's Registered
+	// vault (vaultEvidence).
+	evidenceTimeout = 10 * time.Second
+	// mayRemoveTimeout bounds making sure that a rotation may remove a client
+	// secret that Key Vault may have (mayRemoveWritten).
+	mayRemoveTimeout = 10 * time.Second
+	// ownWriteTimeout bounds looking for a write that Key Vault didn't say it
+	// made (findOwnWrite).
+	ownWriteTimeout = time.Minute
+	// removeTimeout bounds removing a client secret from Entra (remove).
+	removeTimeout = time.Minute
+	// outcomeTimeout bounds recording a rotation's outcome (succeed, record).
+	outcomeTimeout = time.Minute
+)
+
+// RotateTail is the longest a rotation may go on after its own deadline. That's
+// a rotation whose time runs out as it writes, so that Key Vault doesn't say
+// whether it wrote: it asks for a check of the vault, looks for the write,
+// makes sure it may remove the client secret, removes it and records the
+// failure, each on a context of its own. Every other way a rotation ends takes
+// at most two of the longer of those steps, or finding orphaned client secrets
+// (findOrphans, a minute) and recording the failure.
+const RotateTail = evidenceTimeout + ownWriteTimeout + mayRemoveTimeout + removeTimeout + outcomeTimeout
+
+// JobTimeout is the timeout of a rotation's job, where rotations may wait for
+// wait. The job bounds its rotation, and the one that rotation may go on to
+// once it has recorded an interrupted rotation's write (Rotate), by
+// RotateTimeout from the job's start; what they do after that takes up to
+// RotateTail, and rescue.Margin is the rest. So River doesn't rescue a
+// rotation that's still running (worker.RescueStuckJobsAfter). It's shorter
+// than the lease (LeaseTimeout), so a rotation's job ends before another
+// rotation of the binding may take its lease over.
+func JobTimeout(wait time.Duration) time.Duration {
+	return RotateTimeout(wait) + RotateTail + rescue.Margin
+}
 
 // LeaseTimeout is how long a rotation's lease lasts, where rotations may wait
 // for wait: a rotation that started longer ago than this was interrupted, so

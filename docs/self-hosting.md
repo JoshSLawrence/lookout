@@ -238,7 +238,7 @@ Organization admin can skip the wait for one rotation
   doesn't rotate again until the rotation's lease expires, 34 minutes after it
   began with the default wait, and the card says Rotating until then. The job
   queue rescues the rotation's job sooner, once it has run for longer than a
-  rotation may (about 18 minutes with the default wait), so forcing a rotation,
+  rotation may (about 21 minutes with the default wait), so forcing a rotation,
   or the schedule, waits for the lease alone. The
   next rotation then records the client secret as current if it's the one in Key
   Vault; otherwise the next that succeeds supersedes it, and it stays valid until

@@ -20,6 +20,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/rescue"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
 
@@ -947,9 +948,15 @@ func TestRotationTimeouts(t *testing.T) {
 	for _, wait := range []time.Duration{0, 30 * time.Second, propagationWait, 30 * time.Minute} {
 		rotate, lease := bindings.RotateTimeout(wait), bindings.LeaseTimeout(wait)
 		job := (&bindings.RotateWorker{Rotator: o.rotatorWith(wait)}).Timeout(nil)
-		if rotate != wait+5*time.Minute || lease != 2*rotate || job != rotate+time.Minute {
+		if rotate != wait+5*time.Minute || lease != 2*rotate || job != rotate+bindings.RotateTail+rescue.Margin || job != bindings.JobTimeout(wait) || job >= lease {
 			t.Errorf("wait %s: rotation %s, lease %s, job %s", wait, rotate, lease, job)
 		}
+	}
+	// What a rotation does after its own deadline, at most: asking for a
+	// vault's check, looking for its write, making sure it may remove its
+	// client secret, removing it and recording the failure.
+	if bindings.RotateTail != 3*time.Minute+20*time.Second {
+		t.Errorf("a rotation may go on for %s after its deadline", bindings.RotateTail)
 	}
 	if q := (bindings.RotateArgs{}).InsertOpts().Queue; q != bindings.QueueRotations || q == river.QueueDefault {
 		t.Errorf("rotations run on the queue %q", q)

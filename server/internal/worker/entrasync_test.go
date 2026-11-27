@@ -23,6 +23,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/rescue"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
 )
@@ -137,11 +138,11 @@ func registerContoso(t *testing.T, pool *pgxpool.Pool) (*secretbox.Keyring, *azu
 
 // TestEntraSyncTimeouts covers how long a sync and its job may last: the sync
 // for entra.SyncTimeout, and its job for as long again as recording a sync
-// that ran out of time may take, so that a sync still recording that isn't
-// rescued (worker.RescueStuckJobsAfter).
+// that ran out of time may take, and rescue.Margin, so that a sync still
+// recording that isn't rescued (worker.RescueStuckJobsAfter).
 func TestEntraSyncTimeouts(t *testing.T) {
 	t.Parallel()
-	if job := (&worker.SyncEntraTenantWorker{}).Timeout(nil); job != entra.SyncTimeout+entra.DefaultRecordTimeout || job <= worker.RescueStuckJobsAfter {
+	if job := (&worker.SyncEntraTenantWorker{}).Timeout(nil); job != entra.SyncTimeout+entra.DefaultRecordTimeout+rescue.Margin || job <= worker.RescueStuckJobsAfter {
 		t.Errorf("a sync's job may run for %s", job)
 	}
 
