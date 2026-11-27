@@ -420,7 +420,8 @@ func TestBrokenBinding(t *testing.T) {
 	}) {
 		t.Errorf("Broken binding went to %v", to)
 	}
-	if body := lastMail(h, "Broken binding:"); !strings.Contains(body, missing.String()) || !strings.Contains(body, "repairs it") {
+	if body := lastMail(h, "Broken binding:"); !strings.Contains(body, missing.String()) || !strings.Contains(body, "repairs it") ||
+		!strings.Contains(body, "Open the Rotation binding:\n"+h.base+"/o/contoso/app-registrations/"+o.hr.Id.String()+"/bindings/"+b.Id.String()) {
 		t.Errorf("the Broken binding email:\n%s", body)
 	}
 	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'rotation_binding.broken' AND acting_role = 'system'

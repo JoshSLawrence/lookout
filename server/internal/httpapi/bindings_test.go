@@ -495,6 +495,10 @@ func TestRotationRollsBackOnKeyVaultFailure(t *testing.T) {
 	}) {
 		t.Errorf("Rotation failed went to %v", got)
 	}
+	if text := h.lastText("Rotation failed: Contoso HR Portal"); !strings.Contains(text,
+		"Open the Rotation binding:\n"+h.base+"/o/contoso/app-registrations/"+o.hr.Id.String()+"/bindings/"+b.Id.String()) {
+		t.Errorf("Rotation failed doesn't open the binding's page:\n%s", text)
+	}
 
 	// Fixed, a forced rotation succeeds and it's active again.
 	h.keyVault.FailWrites(vaultURI(t, testVault).Name, "")

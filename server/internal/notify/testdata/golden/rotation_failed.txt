@@ -23,8 +23,8 @@ Nothing using the current client secret breaks before it expires, but
 fix this before then. Lookout keeps trying. Once it’s fixed, you can
 force a rotation from the app registration’s page.
 
-Open the app registration:
-https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+Open the Rotation binding:
+https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e/bindings/3c2d0000-0000-4000-8000-000000000003
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail

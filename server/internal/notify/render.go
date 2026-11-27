@@ -120,6 +120,10 @@ type RotatedData struct {
 	Forced bool `json:"forced"`
 	// AppRegistrationURL is the app registration's page.
 	AppRegistrationURL string `json:"appRegistrationUrl"`
+	// RotationBindingURL is the Rotation binding's page, which the button
+	// opens. Empty in an event recorded before events had it, whose button
+	// opens the app registration's page.
+	RotationBindingURL string `json:"rotationBindingUrl,omitempty"`
 }
 
 // RotationFailedData is what the email about a failing Rotation binding
@@ -139,6 +143,10 @@ type RotationFailedData struct {
 	CurrentExpiresAt *time.Time `json:"currentExpiresAt,omitempty"`
 	// AppRegistrationURL is the app registration's page.
 	AppRegistrationURL string `json:"appRegistrationUrl"`
+	// RotationBindingURL is the Rotation binding's page, which the button
+	// opens. Empty in an event recorded before events had it, whose button
+	// opens the app registration's page.
+	RotationBindingURL string `json:"rotationBindingUrl,omitempty"`
 }
 
 // ConnectionData names the connection an email about self-rotation is
@@ -312,6 +320,10 @@ type DeletedData struct {
 	AlreadyGone bool `json:"alreadyGone"`
 	// AppRegistrationURL is the app registration's page.
 	AppRegistrationURL string `json:"appRegistrationUrl"`
+	// RotationBindingURL is the Rotation binding's page, which the button
+	// opens. Empty in an event recorded before events had it, whose button
+	// opens the app registration's page.
+	RotationBindingURL string `json:"rotationBindingUrl,omitempty"`
 }
 
 // BrokenBindingData is what the email about a Broken binding says.
@@ -326,6 +338,10 @@ type BrokenBindingData struct {
 	MissingKeyID string `json:"missingKeyId"`
 	// AppRegistrationURL is the app registration's page.
 	AppRegistrationURL string `json:"appRegistrationUrl"`
+	// RotationBindingURL is the Rotation binding's page, which the button
+	// opens. Empty in an event recorded before events had it, whose button
+	// opens the app registration's page.
+	RotationBindingURL string `json:"rotationBindingUrl,omitempty"`
 }
 
 // DeletedInEntraData is what the email about an app registration deleted
@@ -362,6 +378,10 @@ type ManagedClientSecretData struct {
 	RotatesAt *time.Time `json:"rotatesAt,omitempty"`
 	// AppRegistrationURL is the app registration's page.
 	AppRegistrationURL string `json:"appRegistrationUrl"`
+	// RotationBindingURL is the Rotation binding's page, which the button
+	// opens. Empty in an event recorded before events had it, whose button
+	// opens the app registration's page.
+	RotationBindingURL string `json:"rotationBindingUrl,omitempty"`
 }
 
 // UnmanagedClientSecretData is what the Expiry warning and Expired emails
@@ -740,7 +760,7 @@ type sendContext struct {
 
 // withheldError is a Rotation failed email's error, for a recipient who may
 // not know it. It's the same whatever the error is.
-const withheldError = "Its Team members and Organization admins can see why on the app registration’s page. Ask one of them."
+const withheldError = "Its Team members and Organization admins can see why on the Rotation binding’s page. Ask one of them."
 
 // render renders an event of kind k, whose data is raw, for one recipient,
 // to, whose footer says why they got it (reason), and links where sc

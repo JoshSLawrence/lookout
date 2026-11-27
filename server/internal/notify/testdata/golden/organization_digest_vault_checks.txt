@@ -26,7 +26,7 @@ Since Sun 15 Nov · Sync failing · Contoso
 
 Since Mon 16 Nov · Broken binding · Ledger Export (Finance Team)
   Key Vault secret ledger-export
-  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e?binding=3c2d0000-0000-4000-8000-000000000003
 
 Expired Sun 15 Nov · Client secret expired · Legacy Reporting
   reporting-2025, unmanaged

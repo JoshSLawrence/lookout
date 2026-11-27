@@ -25,6 +25,12 @@ const (
 	sampleOrgSlug    = "contoso"
 	sampleManagePath = "/o/contoso/notifications"
 	sampleAppRegURL  = sampleBaseURL + "/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e"
+	// sampleBindingURL is a Rotation binding's page, which a binding's
+	// email opens, and sampleBindingRowURL the app registration's page on
+	// that binding, which a digest's row about it opens.
+	sampleBindingID     = "3c2d0000-0000-4000-8000-000000000003"
+	sampleBindingURL    = sampleAppRegURL + "/bindings/" + sampleBindingID
+	sampleBindingRowURL = sampleAppRegURL + "?binding=" + sampleBindingID
 	// Key IDs that look made up, so secret scanning doesn't take
 	// "Key ID: <random-looking UUID>" in a golden file for a credential.
 	sampleKeyID        = "5f0c0000-0000-4000-8000-000000000001"
@@ -66,7 +72,7 @@ func samples() []sample {
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
 		VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName,
 		KeyID: sampleKeyID, DisplayName: "payroll-prod", Hint: "Ab1",
-		ExpiresAt: expiry, AppRegistrationURL: sampleAppRegURL,
+		ExpiresAt: expiry, AppRegistrationURL: sampleAppRegURL, RotationBindingURL: sampleBindingURL,
 	}
 	headsUp := managed
 	headsUp.RotatesAt = &rotatesAt
@@ -90,7 +96,7 @@ func samples() []sample {
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
 		VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName,
 		NewKeyID: sampleKeyID, ExpiresAt: renewed, SupersededKeyID: sampleOldKeyID, SupersededExpiresAt: &expiry,
-		AppRegistrationURL: sampleAppRegURL,
+		AppRegistrationURL: sampleAppRegURL, RotationBindingURL: sampleBindingURL,
 	}
 	// rotatedUndated was recorded before events said when the superseded
 	// client secret expires.
@@ -105,7 +111,7 @@ func samples() []sample {
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
 		VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName,
 		KeyID: sampleOldKeyID, DisplayName: "payroll-prod", Hint: "Ab1", ExpiresAt: &justExpired,
-		AppRegistrationURL: sampleAppRegURL,
+		AppRegistrationURL: sampleAppRegURL, RotationBindingURL: sampleBindingURL,
 	}
 	deletedForced := deleted
 	deletedForced.Forced, deletedForced.ExpiresAt = true, &expiry
@@ -250,7 +256,7 @@ func samples() []sample {
 		VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, Failures: 3,
 		Error: "Key Vault answered HTTP 403 (Forbidden): " + sampleEntraConn + " can't set secrets in contoso-payments.\n" +
 			"Grant it the Key Vault Secrets Officer role on the vault, or add it to an access policy with Set on secrets, then force a rotation.",
-		CurrentExpiresAt: &failingSoon, AppRegistrationURL: sampleAppRegURL,
+		CurrentExpiresAt: &failingSoon, AppRegistrationURL: sampleAppRegURL, RotationBindingURL: sampleBindingURL,
 	}
 	rotationFailedOnce := rotationFailed
 	rotationFailedOnce.Failures, rotationFailedOnce.CurrentExpiresAt = 1, &failingNow
@@ -332,7 +338,7 @@ func samples() []sample {
 		{"broken_binding", KindBrokenBinding, BrokenBindingData{
 			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
 			VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, MissingKeyID: sampleKeyID,
-			AppRegistrationURL: sampleAppRegURL,
+			AppRegistrationURL: sampleAppRegURL, RotationBindingURL: sampleBindingURL,
 		}},
 		{"deleted", KindDeleted, deleted},
 		{"deleted_forced", KindDeleted, deletedForced},
@@ -679,7 +685,13 @@ func sampleTeamCountURL(action string) string {
 // app registration claimed by team, which only an Organization digest
 // names.
 func attentionItem(what, app, team, detail string, at time.Time, atIs string, danger bool) DigestAttentionItem {
-	return DigestAttentionItem{What: what, Name: app, TeamName: team, Detail: detail, At: at, AtIs: atIs, URL: sampleAppRegURL, Danger: danger}
+	link := sampleAppRegURL
+	switch what {
+	case "Broken binding", "Rotation failing", "Deleted in Entra":
+		// About a Rotation binding.
+		link = sampleBindingRowURL
+	}
+	return DigestAttentionItem{What: what, Name: app, TeamName: team, Detail: detail, At: at, AtIs: atIs, URL: link, Danger: danger}
 }
 
 // sampleAttention is what needs attention in the sample Team digest: a

@@ -9,7 +9,9 @@
   (and .CurrentExpiresAt (row "Current client secret expires" "text" (date .CurrentExpiresAt))))}}
 {{template "callout" (callout "danger" "What went wrong, and what to do" .Error)}}
 {{template "lede" (rich (or (and .CurrentExpiresAt "Nothing using the current client secret breaks before it expires, but fix this before then. ") "") "Lookout keeps trying. Once it’s fixed, you can force a rotation from the app registration’s page.")}}
-{{- if .AppRegistrationURL}}
+{{- if .RotationBindingURL}}
+{{template "button" (button "Open the Rotation binding" .RotationBindingURL)}}
+{{- else if .AppRegistrationURL}}
 {{template "button" (button "Open the app registration" .AppRegistrationURL)}}
 {{- end}}
 {{- end}}

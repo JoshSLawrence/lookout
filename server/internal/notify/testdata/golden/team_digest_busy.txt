@@ -14,11 +14,11 @@ Needs attention
 
 Since Sat 14 Nov · Broken binding · HR Portal
   Key Vault secret hr-portal-client-secret
-  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e?binding=3c2d0000-0000-4000-8000-000000000003
 
 Since Sun 15 Nov · Rotation failing · Ledger Export
   Key Vault secret ledger-export
-  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e?binding=3c2d0000-0000-4000-8000-000000000003
 
 Expired Fri 13 Nov · Client secret expired · Legacy Reporting
   reporting-2025, unmanaged
@@ -26,7 +26,7 @@ Expired Fri 13 Nov · Client secret expired · Legacy Reporting
 
 Since Sun 15 Nov · Deleted in Entra · Fabrikam Connector
   Key Vault secret fabrikam-sync, paused
-  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e?binding=3c2d0000-0000-4000-8000-000000000003
 
 Since Thu 12 Nov · Orphaned client secret · Payroll API
   Lookout: payroll 2026-11-14, still in Entra

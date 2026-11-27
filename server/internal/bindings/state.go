@@ -318,7 +318,7 @@ func (r *Rotator) recordBroken(ctx context.Context, tx pgx.Tx, q *dbq.Queries, i
 		Data: notify.BrokenBindingData{
 			OrganizationName: row.OrganizationName, TeamName: deref(row.TeamName), AppRegistrationName: row.AppRegistrationName,
 			VaultURI: row.VaultUri, KeyVaultSecretName: row.KeyVaultSecretName, MissingKeyID: missing.String(),
-			AppRegistrationURL: r.appRegistrationURL(row),
+			AppRegistrationURL: r.appRegistrationURL(row), RotationBindingURL: r.bindingURL(row),
 		},
 	})
 	return err

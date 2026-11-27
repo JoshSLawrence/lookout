@@ -1034,7 +1034,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 		data := notify.RotatedData{
 			OrganizationName: cur.OrganizationName, TeamName: deref(cur.TeamName), AppRegistrationName: cur.AppRegistrationName,
 			VaultURI: cur.VaultUri, KeyVaultSecretName: cur.KeyVaultSecretName, NewKeyID: secret.KeyID.String(),
-			Forced: forced, AppRegistrationURL: r.appRegistrationURL(cur),
+			Forced: forced, AppRegistrationURL: r.appRegistrationURL(cur), RotationBindingURL: r.bindingURL(cur),
 		}
 		if secret.End != nil {
 			data.ExpiresAt = *secret.End
@@ -1133,6 +1133,7 @@ func (r *Rotator) record(ctx context.Context, log *slog.Logger, row dbq.LockBind
 				OrganizationName: cur.OrganizationName, TeamName: deref(cur.TeamName), AppRegistrationName: cur.AppRegistrationName,
 				VaultURI: cur.VaultUri, KeyVaultSecretName: cur.KeyVaultSecretName, Failures: int(updated.ConsecutiveFailures),
 				Error: message, CurrentExpiresAt: cur.CurrentEndAt, AppRegistrationURL: r.appRegistrationURL(cur),
+				RotationBindingURL: r.bindingURL(cur),
 			},
 		})
 		return err
@@ -1213,6 +1214,15 @@ func (r *Rotator) appRegistrationURL(row dbq.LockBindingForRotationRow) string {
 		return ""
 	}
 	return r.baseURL + "/o/" + row.OrganizationSlug + "/app-registrations/" + row.AppRegistrationID.String()
+}
+
+// bindingURL is the binding's page, or "" if the worker doesn't know
+// LOOKOUT_PUBLIC_BASE_URL.
+func (r *Rotator) bindingURL(row dbq.LockBindingForRotationRow) string {
+	if r.baseURL == "" {
+		return ""
+	}
+	return r.appRegistrationURL(row) + "/bindings/" + row.ID.String()
 }
 
 // thresholdDays is a binding's rotation threshold: the Organization

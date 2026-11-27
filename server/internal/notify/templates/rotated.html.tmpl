@@ -18,7 +18,9 @@
 {{- else}}
 {{template "lede" "Anything that reads the value from the Key Vault secret gets the new one."}}
 {{- end}}
-{{- if .AppRegistrationURL}}
+{{- if .RotationBindingURL}}
+{{template "button" (button "Open the Rotation binding" .RotationBindingURL)}}
+{{- else if .AppRegistrationURL}}
 {{template "button" (button "Open the app registration" .AppRegistrationURL)}}
 {{- end}}
 {{- end}}
