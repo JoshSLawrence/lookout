@@ -7,7 +7,7 @@ Failing · Key Vault connection · Vault writer
 
 Lookout couldn’t finish rotating its client secret or remove the new
 one. The client secret it uses keeps working until 2 Dec 2026, 09:30
-UTC; fix this before then. Lookout can’t rotate it until you do.
+UTC; fix this before then.
 
   Connection                     Key Vault connection Vault writer
   App registration               Lookout vault writer

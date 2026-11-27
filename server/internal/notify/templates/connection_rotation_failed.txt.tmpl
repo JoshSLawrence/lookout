@@ -10,7 +10,6 @@
 {{- else}} Lookout still uses the client secret it has.
 {{- end}}
 {{- end}}
-{{- if .Stuck}} Lookout can’t rotate it until you do.{{end}}
 
 {{deflist
   (row "Connection" "text" (withoutArticle .Connection))

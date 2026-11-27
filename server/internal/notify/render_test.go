@@ -212,8 +212,8 @@ func TestConnectionFamilyFrame(t *testing.T) {
 // TestSelfRotationFailedLede: Self-rotation failed's lede says what's true
 // now: until when the client secret keeps working and to fix it before
 // then; that the connection has stopped working once it has expired,
-// whose table then says Expired; and that a stuck rotation waits for
-// someone, and counts no attempts, since it makes none. Its only closing
+// whose table then says Expired; and that a stuck rotation couldn’t
+// finish, and counts no attempts, since it makes none. Its only closing
 // line is that Lookout keeps trying, or, stuck, that it finishes the
 // rotation once it can write to the app registration again.
 func TestSelfRotationFailedLede(t *testing.T) {
@@ -237,9 +237,9 @@ func TestSelfRotationFailedLede(t *testing.T) {
 		}, []string{"attempts in a row", "Fix this before"}},
 		{"connection_rotation_failed_stuck", []string{
 			"Lookout couldn’t finish rotating its client secret or remove the new one. The client secret it uses keeps working until <strong>",
-			"; fix this before then. Lookout can’t rotate it until you do.",
+			"; fix this before then.",
 			">Failing</td>",
-		}, []string{"Fix this before", "attempt", "keeps trying"}},
+		}, []string{"Fix this before", "attempt", "keeps trying", "can’t rotate it until you do"}},
 	} {
 		var msg mail.Message
 		for _, s := range samples() {

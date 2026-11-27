@@ -452,7 +452,8 @@ func newSectionHeading(text, aside string) sectionHeadingView {
 // such as a Team, and a sentence of detail.
 type itemRow struct {
 	When, What, Name, URL, Context, Detail string
-	// Danger shows What in the danger colour, for a failure.
+	// Danger shows What in the danger colour: in a digest, all but an
+	// expiring or orphaned client secret.
 	Danger bool
 }
 
