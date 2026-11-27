@@ -316,8 +316,8 @@ What happens next
 -----------------
 Lookout creates a new client secret, ...
 
-Open the app registration:
-https://lookout.contoso.example/o/contoso/app-registrations/0b7c…
+Open the Rotation binding:
+https://lookout.contoso.example/o/contoso/app-registrations/0b7c…/bindings/3c2d…
 
 --
 Lookout sent this to blake@contoso.example through Contoso’s Mail

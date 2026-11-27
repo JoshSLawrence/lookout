@@ -1322,6 +1322,21 @@ func TestDigestAttentionRanksConnections(t *testing.T) {
 			break
 		}
 	}
+	// The Broken binding's row opens the app registration's page on the
+	// binding; a client secret's, the app registration's page alone.
+	appURL := map[string]string{}
+	for _, app := range []api.AppRegistration{o.payroll, o.hr, o.build} {
+		appURL[app.DisplayName] = h.base + "/o/contoso/app-registrations/" + app.Id.String()
+	}
+	for i, it := range a.Items {
+		want := appURL[it.Name]
+		if i == 0 {
+			want += "?binding=" + sc.binding.Id.String()
+		}
+		if it.URL != want {
+			t.Errorf("%s: %s links to %q, want %q", it.What, it.Name, it.URL, want)
+		}
+	}
 	// The rest: two expired client secrets, the connections', and
 	// whatever else expires before the next digest.
 	if a.More < 3 {
