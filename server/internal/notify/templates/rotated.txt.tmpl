@@ -18,7 +18,11 @@ Anything that reads the value from the Key Vault secret gets the new one. The cl
 {{- else -}}
 Anything that reads the value from the Key Vault secret gets the new one.
 {{- end}}
-{{- if .AppRegistrationURL}}
+{{- if .RotationBindingURL}}
+
+Open the Rotation binding:
+{{.RotationBindingURL}}
+{{- else if .AppRegistrationURL}}
 
 Open the app registration:
 {{.AppRegistrationURL}}

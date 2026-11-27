@@ -180,7 +180,9 @@ func TestLifecycleEventsOfABinding(t *testing.T) {
 	key, end := cur.KeyId, *cur.EndAt
 	clock := h.useClock()
 	everyone := []string{"blake@contoso.example", "dana@fabrikam.example", "oncall@contoso.example"}
-	appURL := h.base + "/o/contoso/app-registrations/" + o.hr.Id.String()
+	// Each email is about the binding, so its button opens the binding's
+	// page.
+	bindingURL := h.base + "/o/contoso/app-registrations/" + o.hr.Id.String() + "/bindings/" + b.Id.String()
 
 	// A day before the heads-up offset (40 days before expiry): nothing.
 	clock.Set(end.Add(-41 * day))
@@ -211,7 +213,7 @@ func TestLifecycleEventsOfABinding(t *testing.T) {
 	if !strings.HasSuffix(m.Subject, "rotates on "+rotatesOn.Format("2 Jan 2006")) {
 		t.Errorf("Heads-up subject = %q", m.Subject)
 	}
-	wantMentions(t, m, "hr-portal", key.String(), *cur.Hint, appURL, "contoso-hr-portal-client-secret",
+	wantMentions(t, m, "hr-portal", key.String(), *cur.Hint, "Open the Rotation binding", bindingURL, "contoso-hr-portal-client-secret",
 		rotatesOn.Format("2 Jan 2006, 15:04 UTC"), end.UTC().Format("2 Jan 2006, 15:04 UTC"))
 
 	// The rotation threshold (30 days) trips: Rotated, to the same people.
@@ -220,9 +222,11 @@ func TestLifecycleEventsOfABinding(t *testing.T) {
 	if out, err := h.rotator.Rotate(t.Context(), b.Id); out != bindings.OutcomeRotated || err != nil {
 		t.Fatalf("rotate: %s, %v", out, err)
 	}
-	if got := recipients(h.mailSince(sent, "Rotated: Contoso HR Portal")); !slices.Equal(got, everyone) {
-		t.Errorf("Rotated went to %v, want %v", got, everyone)
+	rotated := h.mailSince(sent, "Rotated: Contoso HR Portal")
+	if got := recipients(rotated); !slices.Equal(got, everyone) {
+		t.Fatalf("Rotated went to %v, want %v", got, everyone)
 	}
+	wantMentions(t, rotated[0], "Open the Rotation binding", bindingURL)
 	next := o.binding(o.hr.Id, b.Id).CurrentClientSecret.KeyId
 	h.fire(h.lifecycle)
 	if got := h.occurrences(next); len(got) != 0 {
@@ -248,7 +252,7 @@ func TestLifecycleEventsOfABinding(t *testing.T) {
 	if got := recipients(warning); !slices.Equal(got, everyone) {
 		t.Fatalf("Deletion warning went to %v, want %v", got, everyone)
 	}
-	wantMentions(t, warning[0], "hr-portal", key.String(), *cur.Hint, appURL, "cleanup deletes it",
+	wantMentions(t, warning[0], "hr-portal", key.String(), *cur.Hint, "Open the Rotation binding", bindingURL, "cleanup deletes it",
 		end.UTC().Format("2 Jan 2006, 15:04 UTC"))
 
 	// It expires: cleanup deletes it, and Deleted goes out. Nothing more is
@@ -258,9 +262,11 @@ func TestLifecycleEventsOfABinding(t *testing.T) {
 	if res, err := h.rotator.Cleanup(t.Context(), b.Id); err != nil || res.Removed != 1 {
 		t.Fatalf("cleanup: %+v, %v", res, err)
 	}
-	if got := recipients(h.mailSince(sent, "Deleted: a superseded client secret of Contoso HR Portal")); !slices.Equal(got, everyone) {
-		t.Errorf("Deleted went to %v, want %v", got, everyone)
+	deleted := h.mailSince(sent, "Deleted: a superseded client secret of Contoso HR Portal")
+	if got := recipients(deleted); !slices.Equal(got, everyone) {
+		t.Fatalf("Deleted went to %v, want %v", got, everyone)
 	}
+	wantMentions(t, deleted[0], "Open the Rotation binding", bindingURL)
 	h.fire(h.lifecycle)
 	h.fire(h.restarted(clock))
 	if got := h.occurrences(key); !slices.Equal(got, []string{"deletion_warning:15", "heads_up:40"}) {

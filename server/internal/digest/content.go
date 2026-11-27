@@ -260,6 +260,11 @@ func (s *Scheduler) attentionItem(t target, r dbq.ListDigestAttentionRow) notify
 	if r.TeamName != nil {
 		it.TeamName = *r.TeamName
 	}
+	// A row about a Rotation binding opens the app registration's page on
+	// that binding: a digest lists several things, so it lands on the list.
+	if r.BindingID != nil && it.URL != "" {
+		it.URL += "?" + url.Values{"binding": {r.BindingID.String()}}.Encode()
+	}
 	switch r.Kind {
 	case "broken":
 		it.What, it.Detail, it.Danger = "Broken binding", "Key Vault secret "+r.Subject, true

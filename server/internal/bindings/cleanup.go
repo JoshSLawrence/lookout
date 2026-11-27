@@ -301,6 +301,7 @@ func (r *Rotator) recordCleanup(ctx context.Context, log *slog.Logger, row dbq.L
 				VaultURI: cur.VaultUri, KeyVaultSecretName: cur.KeyVaultSecretName, KeyID: t.KeyID.String(),
 				DisplayName: deref(t.DisplayName), Hint: deref(t.Hint), ExpiresAt: t.EndAt,
 				Forced: t.forced, AlreadyGone: t.alreadyGone, AppRegistrationURL: r.appRegistrationURL(cur),
+				RotationBindingURL: r.bindingURL(cur),
 			}
 			if _, err := r.recorder.Record(ctx, tx, cur.OrganizationID, notify.Event{
 				Kind: notify.KindDeleted, Addresses: cur.ExtraRecipients, TeamMembersOf: cur.TeamID,

@@ -663,9 +663,16 @@ func (q *Queries) ListConnectionAttention(ctx context.Context, arg ListConnectio
 
 const listDigestAttention = `-- name: ListDigestAttention :many
 WITH items AS (
-    SELECT CASE b.state WHEN 'broken' THEN 1 WHEN 'failing' THEN 2 ELSE 4 END AS severity,
-        b.state AS kind, a.id AS app_registration_id, a.display_name AS app_registration_name, a.team_name,
-        coalesce(b.paused_at, b.broken_at, b.failing_since) AS at, b.key_vault_secret_name AS subject
+    -- First, so that binding_id may be NULL.
+    SELECT 5 AS severity, 'orphaned' AS kind, o.app_registration_id, o.app_registration_name, o.team_name, o.found_at AS at,
+        coalesce(o.display_name, o.key_id::text) AS subject, NULL::uuid AS binding_id
+    FROM attention_orphaned_client_secret_view o
+    WHERE o.organization_id = $2
+      AND ($3::uuid IS NULL OR o.team_id = $3::uuid)
+    UNION ALL
+    SELECT CASE b.state WHEN 'broken' THEN 1 WHEN 'failing' THEN 2 ELSE 4 END,
+        b.state, a.id, a.display_name, a.team_name,
+        coalesce(b.paused_at, b.broken_at, b.failing_since), b.key_vault_secret_name, b.id
     FROM rotation_bindings b
     JOIN app_registration_view a ON a.id = b.app_registration_id
     WHERE b.organization_id = $2 AND a.organization_id = $2
@@ -674,21 +681,16 @@ WITH items AS (
     UNION ALL
     SELECT CASE WHEN s.end_at <= $5::timestamptz THEN 3 ELSE 6 END,
         CASE WHEN s.end_at <= $5::timestamptz THEN 'expired' ELSE 'expiring' END,
-        s.app_registration_id, s.app_registration_name, s.team_name, s.end_at, coalesce(s.display_name, s.key_id::text)
+        s.app_registration_id, s.app_registration_name, s.team_name, s.end_at, coalesce(s.display_name, s.key_id::text),
+        NULL::uuid
     FROM attention_client_secret_view s
     WHERE s.organization_id = $2
       AND ($3::uuid IS NULL OR s.team_id = $3::uuid)
       AND s.end_at <= $6::timestamptz
-    UNION ALL
-    SELECT 5, 'orphaned', o.app_registration_id, o.app_registration_name, o.team_name, o.found_at,
-        coalesce(o.display_name, o.key_id::text)
-    FROM attention_orphaned_client_secret_view o
-    WHERE o.organization_id = $2
-      AND ($3::uuid IS NULL OR o.team_id = $3::uuid)
 )
 SELECT i.severity::integer AS severity, i.kind::text AS kind, i.app_registration_id::uuid AS app_registration_id,
     i.app_registration_name::text AS app_registration_name, i.team_name AS team_name,
-    i.at::timestamptz AS at, i.subject::text AS subject,
+    i.at::timestamptz AS at, i.subject::text AS subject, i.binding_id,
     count(*) OVER ()::integer AS total
 FROM items i
 ORDER BY i.severity, i.at, i.app_registration_name, i.subject
@@ -712,6 +714,7 @@ type ListDigestAttentionRow struct {
 	TeamName            *string
 	At                  time.Time
 	Subject             string
+	BindingID           *uuid.UUID
 	Total               int32
 }
 
@@ -727,7 +730,8 @@ type ListDigestAttentionRow struct {
 // 6 expiring), then soonest, up to max_rows, with how many there are in
 // all. at is since when (a binding's state, an orphan's finding) or when
 // the client secret expires; subject is the binding's Key Vault secret
-// name or the client secret's display name, or its key ID.
+// name or the client secret's display name, or its key ID; binding_id is
+// the Rotation binding's, and NULL for a client secret.
 func (q *Queries) ListDigestAttention(ctx context.Context, arg ListDigestAttentionParams) ([]ListDigestAttentionRow, error) {
 	rows, err := q.db.Query(ctx, listDigestAttention,
 		arg.MaxRows,
@@ -752,6 +756,7 @@ func (q *Queries) ListDigestAttention(ctx context.Context, arg ListDigestAttenti
 			&i.TeamName,
 			&i.At,
 			&i.Subject,
+			&i.BindingID,
 			&i.Total,
 		); err != nil {
 			return nil, err

@@ -11,7 +11,11 @@ Something outside Lookout removed it, so the value in that Key Vault secret no l
 
 {{h2 "How to repair it"}}
 From the app registration’s page, either rotate now, which writes a new client secret to the vault, or adopt another existing client secret whose value the vault already holds.
-{{- if .AppRegistrationURL}}
+{{- if .RotationBindingURL}}
+
+Open the Rotation binding:
+{{.RotationBindingURL}}
+{{- else if .AppRegistrationURL}}
 
 Open the app registration:
 {{.AppRegistrationURL}}

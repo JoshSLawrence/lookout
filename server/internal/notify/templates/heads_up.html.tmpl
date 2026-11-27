@@ -12,7 +12,9 @@
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI))}}
 {{template "h2" "What happens next"}}
 {{template "lede" "Lookout creates a new client secret, writes its value to the Key Vault secret, and marks this one superseded. This one stays valid until it expires, and Lookout then deletes it. Anything that reads the value from the Key Vault secret gets the new one; anything given this value directly should read it from the Key Vault secret instead before then."}}
-{{- if .AppRegistrationURL}}
+{{- if .RotationBindingURL}}
+{{template "button" (button "Open the Rotation binding" .RotationBindingURL)}}
+{{- else if .AppRegistrationURL}}
 {{template "button" (button "Open the app registration" .AppRegistrationURL)}}
 {{- end}}
 {{- end}}

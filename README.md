@@ -244,8 +244,10 @@ worker restarts and several workers, and none fires for an offset that passed
 more than a day before Lookout first saw the client secret, so connecting an
 Entra tenant, or upgrading an existing install, doesn't flood anyone. Events
 about a binding go to the Team's members and the binding's extra addresses;
-unmanaged ones go to the claiming Team's members, if any. Each email
-links to the app registration's page under `LOOKOUT_PUBLIC_BASE_URL`.
+unmanaged ones go to the claiming Team's members, if any. Under
+`LOOKOUT_PUBLIC_BASE_URL`, an email about a binding opens that Rotation
+binding's page, and an Expiry warning or Expired opens the app
+registration's page.
 
 **Digests** are scheduled summary emails, separate from the immediate ones.
 A digest summarises, so it's the same size however busy the period was. A

@@ -1149,6 +1149,22 @@ func TestDigestNeedsAttention(t *testing.T) {
 	if got := teamAttention(payments, o.blake); !slices.Contains(got, "Rotation failing: Contoso HR Portal (Key Vault secret "+secret+")") {
 		t.Errorf("Payments needs attention: %v", got)
 	}
+	// A row about a binding opens the app registration's page on that
+	// binding: a digest lists several things, so it lands on the list.
+	bindingRow := h.base + "/o/contoso/app-registrations/" + o.hr.Id.String() + "?binding=" + sc.binding.Id.String()
+	wantBindingRow := func(what string) {
+		t.Helper()
+		for _, it := range h.lastDigest(notify.KindTeamDigest).Attention.Items {
+			if it.What == what {
+				if it.URL != bindingRow {
+					t.Errorf("%s links to %q, want %q", what, it.URL, bindingRow)
+				}
+				return
+			}
+		}
+		t.Errorf("no %s row", what)
+	}
+	wantBindingRow("Rotation failing")
 	// Operations claims none of it.
 	if got := teamAttention(ops, o.dana); slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "HR Portal") }) {
 		t.Errorf("Operations needs attention for Payments' binding: %v", got)
@@ -1159,6 +1175,7 @@ func TestDigestNeedsAttention(t *testing.T) {
 		slices.ContainsFunc(got, func(s string) bool { return strings.HasPrefix(s, "Rotation failing") }) {
 		t.Errorf("Payments needs attention: %v, want the binding paused", got)
 	}
+	wantBindingRow("Deleted in Entra")
 
 	// The Entra tenant's syncs are failing: Avery's Organization digest
 	// says so first; Dana's, and the Team digest, don't.
@@ -1303,6 +1320,21 @@ func TestDigestAttentionRanksConnections(t *testing.T) {
 		if !strings.HasPrefix(g, "Client secret expired: ") {
 			t.Errorf("an expired client secret doesn't follow the Broken binding: %v", got)
 			break
+		}
+	}
+	// The Broken binding's row opens the app registration's page on the
+	// binding; a client secret's, the app registration's page alone.
+	appURL := map[string]string{}
+	for _, app := range []api.AppRegistration{o.payroll, o.hr, o.build} {
+		appURL[app.DisplayName] = h.base + "/o/contoso/app-registrations/" + app.Id.String()
+	}
+	for i, it := range a.Items {
+		want := appURL[it.Name]
+		if i == 0 {
+			want += "?binding=" + sc.binding.Id.String()
+		}
+		if it.URL != want {
+			t.Errorf("%s: %s links to %q, want %q", it.What, it.Name, it.URL, want)
 		}
 	}
 	// The rest: two expired client secrets, the connections', and

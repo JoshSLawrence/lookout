@@ -14,7 +14,7 @@ Needs attention
 
 Since Sun 15 Nov · Rotation failing · Ledger Export
   Key Vault secret ledger-export
-  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+  https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e?binding=3c2d0000-0000-4000-8000-000000000003
 
 Expires Fri 20 Nov · Client secret expiring · Fabrikam Connector
   fabrikam-sync, unmanaged

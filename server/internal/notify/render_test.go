@@ -563,3 +563,105 @@ func TestRotationBindings(t *testing.T) {
 		}
 	}
 }
+
+// TestBindingEmailsOpenTheRotationBinding: an email about one Rotation
+// binding has one button, "Open the Rotation binding", to that binding's
+// page, in both parts, as the event's rotationBindingUrl says. An event
+// recorded before events carried it still opens the app registration's
+// page. A Rotation failed email whose error is withheld says why is on the
+// Rotation binding's page.
+func TestBindingEmailsOpenTheRotationBinding(t *testing.T) {
+	const appURL = "https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e"
+	const bindingURL = appURL + "/bindings/3c2d0000-0000-4000-8000-000000000003"
+	expires := sampleNow.Add(10 * 24 * time.Hour)
+	managed := ManagedClientSecretData{
+		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
+		VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, KeyID: sampleKeyID,
+		ExpiresAt: expires, AppRegistrationURL: appURL,
+	}
+	for _, c := range []struct {
+		kind Kind
+		data any
+	}{
+		{KindHeadsUp, managed},
+		{KindDeletionWarning, managed},
+		{KindRotated, RotatedData{
+			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
+			VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, NewKeyID: sampleKeyID, ExpiresAt: expires,
+			AppRegistrationURL: appURL,
+		}},
+		{KindDeleted, DeletedData{
+			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
+			VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, KeyID: sampleOldKeyID,
+			AppRegistrationURL: appURL,
+		}},
+		{KindRotationFailed, RotationFailedData{
+			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
+			VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, Failures: 3, Error: "x",
+			AppRegistrationURL: appURL,
+		}},
+		{KindBrokenBinding, BrokenBindingData{
+			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
+			VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, MissingKeyID: sampleKeyID,
+			AppRegistrationURL: appURL,
+		}},
+	} {
+		t.Run(string(c.kind), func(t *testing.T) {
+			// What the event says, with and without the binding's page, as
+			// JSON: an event's data is stored, and read back to send it.
+			before, err := json.Marshal(c.data)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields map[string]any
+			if err := json.Unmarshal(before, &fields); err != nil {
+				t.Fatal(err)
+			}
+			fields["rotationBindingUrl"] = bindingURL
+			now, err := json.Marshal(fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range []struct {
+				name, label, url string
+				raw              []byte
+			}{
+				{"with the binding's page", "Open the Rotation binding", bindingURL, now},
+				{"recorded before events had it", "Open the app registration", appURL, before},
+			} {
+				msg, err := render(c.kind, w.raw, sampleTo, Reason{}, sendContext{}, sampleNow)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !strings.Contains(msg.HTML, `href="`+w.url+`"`) || !strings.Contains(msg.HTML, ">"+w.label+"</a>") {
+					t.Errorf("%s: HTML has no button %q to %s:\n%s", w.name, w.label, w.url, msg.HTML)
+				}
+				if !strings.Contains(msg.Text, w.label+":\n"+w.url+"\n") {
+					t.Errorf("%s: text has no link %q to %s:\n%s", w.name, w.label, w.url, msg.Text)
+				}
+				if n := strings.Count(msg.HTML, `class="lo-btn-label"`); n != 1 {
+					t.Errorf("%s: %d buttons, want 1", w.name, n)
+				}
+			}
+		})
+	}
+
+	t.Run("withheld error", func(t *testing.T) {
+		raw, err := json.Marshal(RotationFailedData{
+			OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
+			VaultURI: sampleVaultURI, KeyVaultSecretName: sampleSecretName, Failures: 3, Error: "x",
+			AppRegistrationURL: appURL,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		msg, err := render(KindRotationFailed, raw, sampleTo, Reason{}, sendContext{WithholdError: true}, sampleNow)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const want = "can see why on the Rotation binding’s page."
+		if !strings.Contains(flatText(msg.Text), want) || !strings.Contains(msg.HTML, want) {
+			t.Errorf("the withheld error doesn't say %q:\n%s", want, msg.Text)
+		}
+	})
+}

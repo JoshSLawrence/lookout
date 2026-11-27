@@ -10,7 +10,9 @@
 {{template "lede" "Something outside Lookout removed it, so the value in that Key Vault secret no longer works. Lookout has stopped rotating this binding and cleaning up its superseded client secrets until a Team owner repairs it."}}
 {{template "h2" "How to repair it"}}
 {{template "lede" "From the app registration’s page, either rotate now, which writes a new client secret to the vault, or adopt another existing client secret whose value the vault already holds."}}
-{{- if .AppRegistrationURL}}
+{{- if .RotationBindingURL}}
+{{template "button" (button "Open the Rotation binding" .RotationBindingURL)}}
+{{- else if .AppRegistrationURL}}
 {{template "button" (button "Open the app registration" .AppRegistrationURL)}}
 {{- end}}
 {{- end}}

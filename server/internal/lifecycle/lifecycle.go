@@ -343,6 +343,7 @@ func (s *Scheduler) managed(kind notify.Kind, offset int32, dueAt time.Time, r m
 				VaultURI: r.vault, KeyVaultSecretName: r.secretName,
 				KeyID: r.keyID.String(), DisplayName: deref(r.displayName), Hint: deref(r.hint),
 				ExpiresAt: r.endAt, RotatesAt: r.rotatesAt, AppRegistrationURL: s.appRegistrationURL(r.orgSlug, r.appID),
+				RotationBindingURL: s.bindingURL(r.orgSlug, r.appID, r.bindingID),
 			},
 		},
 	}
@@ -384,6 +385,14 @@ func (s *Scheduler) appRegistrationURL(orgSlug string, appID uuid.UUID) string {
 		return ""
 	}
 	return s.baseURL + "/o/" + orgSlug + "/app-registrations/" + appID.String()
+}
+
+// bindingURL is a Rotation binding's page in Lookout.
+func (s *Scheduler) bindingURL(orgSlug string, appID, bindingID uuid.UUID) string {
+	if s.baseURL == "" {
+		return ""
+	}
+	return s.appRegistrationURL(orgSlug, appID) + "/bindings/" + bindingID.String()
 }
 
 func deref(s *string) string {
