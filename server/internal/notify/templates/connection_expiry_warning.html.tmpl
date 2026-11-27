@@ -1,7 +1,7 @@
 {{define "preheader"}}The client secret of {{.Connection}} {{if .Expired}}expired{{else}}expires{{end}} on {{date .ExpiresAt}}, and Lookout isn’t rotating it.{{end}}
 
 {{- define "content" -}}
-{{template "eyebrow" (eyebrow (expiryPill .ExpiresAt) (withoutArticle .Connection))}}
+{{template "eyebrow" (eyebrow (expiryPill .ExpiresAt) .Context)}}
 {{- if .Expired}}
 {{template "title" (printf "The client secret of %s has expired" .Connection)}}
 {{template "lede" (rich (printf "The client secret of %s" .Connection) (or (and .AppRegistrationName (rich ", on the app registration " (strong .AppRegistrationName) ",")) "") " expired on " (strong (date .ExpiresAt)) ". Lookout can’t use the connection until an Organization admin enters a new client secret.")}}

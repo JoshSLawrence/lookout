@@ -5,10 +5,9 @@ Self-rotation of the Mail connection is failing
 
 Failing · 2 attempts · Mail connection
 
-Lookout couldn’t rotate the client secret of the Mail connection, on the
-app registration Lookout Mail. It has failed 2 times in a row. Lookout
-still uses the client secret it has, which keeps working until it
-expires.
+Lookout couldn’t rotate its client secret: 2 attempts in a row have
+failed. The client secret it uses keeps working until 18 Nov 2026, 09:46
+UTC; fix this before then.
 
   Connection                     Mail connection
   App registration               Lookout Mail
@@ -19,8 +18,7 @@ Graph answered HTTP 403 (Forbidden) to addPassword: the Entra connection
 of Contoso isn't an owner of the Mail connection's app registration.
 Add it as an owner in Entra, then force a rotation.
 
-Fix this before 18 Nov 2026, 09:46 UTC, when the client secret Lookout
-uses expires. Lookout keeps trying.
+Lookout keeps trying.
 
 Open the connection’s settings:
 https://lookout.contoso.example/o/contoso/email

@@ -2,7 +2,10 @@ package notify
 
 import (
 	"encoding/json"
+	"fmt"
+	"html"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -108,31 +111,39 @@ func TestLifecycleTemplates(t *testing.T) {
 }
 
 // TestSelfRotationFailedPreheader: Self-rotation failed's subject names the
-// connection, and its preheader gives the verdict and then what happened,
-// without naming the connection again.
+// connection, and its preheader gives a short verdict, then the connection
+// as its eyebrow frames it, then what the deadline means and what
+// happened, so the verdict and the name fit a desktop list's preview.
 func TestSelfRotationFailedPreheader(t *testing.T) {
 	const (
-		failed = " · Lookout couldn’t rotate its client secret and still uses the one it has."
-		stuck  = " · Lookout couldn’t finish rotating its client secret or remove the new one, and still uses the one it has."
+		then    = " · Then the connection stops working: "
+		failed  = "Lookout couldn’t rotate its client secret and still uses the one it has."
+		stuck   = "Lookout couldn’t finish rotating its client secret or remove the new one, and still uses the one it has."
+		stopped = " · The connection stopped working on %s: its client secret expired and Lookout couldn’t "
 	)
 	later, today, past := sampleNow.Add(16*24*time.Hour), sampleNow.Add(6*time.Hour), sampleNow.Add(-2*24*time.Hour)
 	for _, c := range []struct {
 		name    string
 		expires *time.Time
 		stuck   bool
-		want    string
+		// verdict comes before the connection, and rest after it.
+		verdict, rest string
 	}{
-		{"expires", &later, false, "Fix before 2 Dec 2026, when the connection stops working" + failed},
-		{"expires today", &today, false, "Fix before 16 Nov 2026, 15:46 UTC, when the connection stops working" + failed},
-		{"expiry unknown", nil, false, "Fix it; Lookout keeps trying" + failed},
-		{"expired", &past, false, "Fix now: the connection stopped working on 14 Nov 2026 · Its client secret expired, and Lookout couldn’t rotate it."},
-		{"expires this instant", &sampleNow, false, "Fix now: the connection stopped working on 16 Nov 2026 · Its client secret expired, and Lookout couldn’t rotate it."},
-		{"stuck", &later, true, "Fix before 2 Dec 2026, when the connection stops working" + stuck},
-		{"stuck, expiry unknown", nil, true, "Fix it; Lookout can’t rotate its client secret until you do" + stuck},
-		{"stuck, expired", &past, true, "Fix now: the connection stopped working on 14 Nov 2026 · Its client secret expired, and Lookout couldn’t finish rotating it or remove the new one."},
+		{"expires", &later, false, "Fix before 2 Dec 2026", then + failed},
+		{"expires today", &today, false, "Fix before 16 Nov 2026, 15:46 UTC", then + failed},
+		{"expiry unknown", nil, false, "Fix it; Lookout keeps trying", " · " + failed},
+		{"expired", &past, false, "Fix now", fmt.Sprintf(stopped, "14 Nov 2026") + "rotate it."},
+		{"expires this instant", &sampleNow, false, "Fix now", fmt.Sprintf(stopped, "16 Nov 2026") + "rotate it."},
+		{"stuck", &later, true, "Fix before 2 Dec 2026", then + stuck},
+		{"stuck, expiry unknown", nil, true, "Fix it; Lookout can’t rotate until you do", " · " + stuck},
+		{"stuck, expired", &past, true, "Fix now", fmt.Sprintf(stopped, "14 Nov 2026") + "finish rotating it or remove the new one."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			for _, connection := range []string{"the Key Vault connection Vault writer", "the Entra connection of Contoso", "the Mail connection"} {
+			for connection, context := range map[string]string{
+				"the Key Vault connection Vault writer": "Key Vault connection · Vault writer",
+				"the Entra connection of Contoso":       "Entra connection · Contoso",
+				"the Mail connection":                   "Mail connection",
+			} {
 				raw, err := json.Marshal(ConnectionRotationFailedData{
 					ConnectionData: ConnectionData{OrganizationName: "Contoso", Connection: connection},
 					Failures:       2, Error: "x", CurrentExpiresAt: c.expires, Stuck: c.stuck,
@@ -147,11 +158,108 @@ func TestSelfRotationFailedPreheader(t *testing.T) {
 				if want := "Self-rotation failed: " + connection; msg.Subject != want {
 					t.Errorf("subject %q, want %q", msg.Subject, want)
 				}
-				if want := `line-height:1px;">` + c.want + string(preheaderFill); !strings.Contains(msg.HTML, want) {
-					t.Errorf("no preheader %q:\n%s", c.want, msg.HTML)
+				pre := c.verdict + " · " + context + c.rest
+				if want := `line-height:1px;">` + pre + string(preheaderFill); !strings.Contains(msg.HTML, want) {
+					t.Errorf("no preheader %q:\n%s", pre, msg.HTML)
 				}
 			}
 		})
+	}
+}
+
+// TestConnectionFamilyFrame: every email about a connection frames it the
+// same way, as an eyebrow's context: "Entra connection · Contoso", "Key
+// Vault connection · Vault writer" or "Mail connection", as a Team's email
+// says "Payments Team · Payroll API".
+func TestConnectionFamilyFrame(t *testing.T) {
+	families := []Kind{KindConnectionRotated, KindConnectionRotationFailed, KindConnectionExpiryWarning, KindConnectionExpiryUnknown, KindCheckFailing, KindCheckRecovered}
+	frame := regexp.MustCompile(`^(Entra connection · Contoso|Key Vault connection · Vault writer|Mail connection|Registered vault · .+)$`)
+	seen := map[Kind]bool{}
+	for _, s := range samples() {
+		if !slices.Contains(families, s.kind) {
+			continue
+		}
+		seen[s.kind] = true
+		msg := renderSample(t, s)
+		eb := eyebrowPattern.FindStringSubmatch(msg.HTML)
+		if eb == nil {
+			t.Fatalf("%s has no eyebrow", s.name)
+		}
+		if context := html.UnescapeString(eb[2]); !frame.MatchString(context) {
+			t.Errorf("%s frames its connection as %q", s.name, context)
+		}
+	}
+	for _, k := range families {
+		if !seen[k] {
+			t.Errorf("no sample of %s", k)
+		}
+	}
+	// One recorded with another name still says it in two parts.
+	for connection, want := range map[string]string{
+		"the Key Vault connection of Payments": "Key Vault connection · of Payments",
+		"the Entra connection of Fabrikam":     "Entra connection · Fabrikam",
+		"the Mail connection":                  "Mail connection",
+		"something else":                       "something else",
+	} {
+		if got := (ConnectionData{Connection: connection}).Context(); got != want {
+			t.Errorf("%q: context %q, want %q", connection, got, want)
+		}
+	}
+}
+
+// TestSelfRotationFailedLede: Self-rotation failed's lede says what's true
+// now: until when the client secret keeps working and to fix it before
+// then; that the connection has stopped working once it has expired,
+// whose table then says Expired; and that a stuck rotation waits for
+// someone. Its only closing line is that Lookout keeps trying.
+func TestSelfRotationFailedLede(t *testing.T) {
+	for _, c := range []struct {
+		sample    string
+		says, not []string
+	}{
+		{"connection_rotation_failed", []string{
+			"Lookout couldn’t rotate its client secret: 2 attempts in a row have failed. The client secret it uses keeps working until <strong>18 Nov 2026, 09:46 UTC</strong>; fix this before then.",
+			">Current client secret expires</th>",
+		}, []string{"Fix this before", ">Expired</th>"}},
+		{"connection_rotation_failed_expired", []string{
+			"Lookout couldn’t rotate its client secret, and the one it uses expired on <strong>16 Nov 2026, 07:46 UTC</strong>, so the connection has stopped working. Fix this now.",
+			">Expired</th>",
+		}, []string{"keeps working", "Fix this before", ">Current client secret expires</th>"}},
+		{"connection_rotation_failed_expiry_unknown", []string{
+			"Lookout couldn’t rotate its client secret: 5 attempts in a row have failed. Lookout still uses the client secret it has.",
+		}, []string{"Fix this before", "keeps working until"}},
+		{"connection_rotation_failed_once", []string{
+			"Lookout couldn’t rotate its client secret. The client secret it uses keeps working until <strong>",
+		}, []string{"attempts in a row", "Fix this before"}},
+		{"connection_rotation_failed_stuck", []string{
+			"; fix this before then. Lookout can’t rotate it until you do.",
+		}, []string{"Fix this before"}},
+	} {
+		var msg mail.Message
+		for _, s := range samples() {
+			if s.name == c.sample {
+				msg = renderSample(t, s)
+			}
+		}
+		if msg.HTML == "" {
+			t.Fatalf("no sample %s", c.sample)
+		}
+		for _, want := range c.says {
+			if !strings.Contains(msg.HTML, want) {
+				t.Errorf("%s doesn't say %q", c.sample, want)
+			}
+			if plain := tagPattern.ReplaceAllString(want, ""); !strings.HasPrefix(plain, ">") && !strings.Contains(flatText(msg.Text), plain) {
+				t.Errorf("%s's text doesn't say %q", c.sample, plain)
+			}
+		}
+		for _, never := range c.not {
+			if strings.Contains(msg.HTML, never) || strings.Contains(msg.Text, never) {
+				t.Errorf("%s says %q", c.sample, never)
+			}
+		}
+		if !strings.Contains(msg.HTML, `<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">Lookout keeps trying.</p>`) {
+			t.Errorf("%s doesn't close with \"Lookout keeps trying.\" alone", c.sample)
+		}
 	}
 }
 
@@ -259,7 +367,7 @@ func TestHealthTemplates(t *testing.T) {
 		}, []string{sampleKeyID, "the Mail connection"}, [2]string{"success", "Rotated"}, "", settingsLink},
 		{"connection rotation failed", KindConnectionRotationFailed, ConnectionRotationFailedData{
 			ConnectionData: conn, Failures: 2, Error: multiline, CurrentExpiresAt: &soon,
-		}, []string{"2 times in a row", "18 Nov 2026, 09:46 UTC"}, [2]string{"danger", "Failing · 2 attempts"}, "danger", settingsLink},
+		}, []string{"2 attempts in a row", "18 Nov 2026, 09:46 UTC"}, [2]string{"danger", "Failing · 2 attempts"}, "danger", settingsLink},
 		{"connection expiry warning", KindConnectionExpiryWarning, ConnectionExpiryWarningData{
 			ConnectionData: conn, ExpiresAt: soon, Reason: multiline,
 		}, []string{"18 Nov 2026, 09:46 UTC"}, [2]string{"danger", "Expires in 2 days"}, "warning", settingsLink},
@@ -301,8 +409,14 @@ func TestHealthTemplates(t *testing.T) {
 			if !strings.Contains(msg.Text, c.link) {
 				t.Errorf("text doesn't label its link %q:\n%s", c.link, msg.Text)
 			}
-			if !strings.Contains(msg.Text, "Payroll <API>") || strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, "<strong>Payroll &lt;API&gt;</strong>") {
-				t.Errorf("the app registration's name isn't escaped, and bold, in HTML only:\n%s", msg.HTML)
+			// Self-rotation failed's lede doesn't repeat what its eyebrow
+			// and table say, so its app registration is in the table alone.
+			named := "<strong>Payroll &lt;API&gt;</strong>"
+			if c.kind == KindConnectionRotationFailed {
+				named = ">Payroll &lt;API&gt;</td>"
+			}
+			if !strings.Contains(msg.Text, "Payroll <API>") || strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, named) {
+				t.Errorf("the app registration's name isn't escaped, as %s, in HTML only:\n%s", named, msg.HTML)
 			}
 			if strings.Contains(msg.HTML, "<code") || strings.Contains(msg.HTML, "border-left:3px") {
 				t.Errorf("HTML has a <code> element or a quote bar: use the definition table and callouts:\n%s", msg.HTML)

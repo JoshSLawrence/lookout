@@ -166,6 +166,22 @@ type ConnectionData struct {
 	SettingsURL string `json:"settingsUrl"`
 }
 
+// Context is the connection as an email's eyebrow and preheader frame it,
+// its kind then its name, as a Team's email frames "Payments Team ·
+// Payroll API": "Entra connection · Contoso", "Key Vault connection ·
+// Vault writer", or "Mail connection", which has no name of its own. It's
+// read from Connection, so an event recorded before emails framed it says
+// it the same way.
+func (d ConnectionData) Context() string {
+	c := strings.TrimPrefix(d.Connection, "the ")
+	for _, kind := range []string{"Entra connection of ", "Key Vault connection "} {
+		if name, ok := strings.CutPrefix(c, kind); ok && name != "" {
+			return strings.TrimSuffix(strings.TrimSuffix(kind, " "), " of") + " · " + name
+		}
+	}
+	return c
+}
+
 // ConnectionRotatedData is what the email about a self-rotated connection
 // client secret says.
 type ConnectionRotatedData struct {
