@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -17,7 +18,9 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
 )
 
 // List sync: an Entra tenant that has no delta queries, such as an Azure AD
@@ -650,31 +653,119 @@ func TestADeltaTenantNeverSwitchesByAccident(t *testing.T) {
 	}
 }
 
-// A cleanup that deletes a superseded client secret from Entra while a list
-// sync of the Entra tenant is between its read and its write waits for the
-// sync: otherwise the sync would put the client secret back in the mirror
-// with no binding to track it, an unmanaged client secret, which, expired,
-// the lifecycle scheduler would announce as Expired. One that waits in vain
-// gives up for now; the next finds it gone from Entra and records it.
-func TestCleanupWaitsForAListSync(t *testing.T) {
-	parallel(t)
+// laggingGraph is the fake Graph, except that, once lagging is set, every
+// read of the app registration objectID still lists ghost, a client secret
+// Lookout removed, as a Graph replica that hasn't caught up with the removal
+// would. listed counts the reads that listed it.
+type laggingGraph struct {
+	azure.Graph
+	objectID uuid.UUID
+	ghost    azure.ClientSecret
+	lagging  *bool
+	listed   *int
+}
+
+func (g laggingGraph) Tenant(c azure.Credentials) azure.TenantGraph {
+	return laggingTenant{TenantGraph: g.Graph.Tenant(c), g: g}
+}
+
+type laggingTenant struct {
+	azure.TenantGraph
+	g laggingGraph
+}
+
+func (t laggingTenant) haunt(a azure.Application) azure.Application {
+	if *t.g.lagging && a.ObjectID == t.g.objectID && !slices.ContainsFunc(a.ClientSecrets, func(s azure.ClientSecret) bool { return s.KeyID == t.g.ghost.KeyID }) {
+		a.ClientSecrets = append(a.ClientSecrets, t.g.ghost)
+		*t.g.listed++
+	}
+	return a
+}
+
+func (t laggingTenant) Applications(ctx context.Context) ([]azure.Application, error) {
+	apps, err := t.TenantGraph.Applications(ctx)
+	for i := range apps {
+		apps[i] = t.haunt(apps[i])
+	}
+	return apps, err
+}
+
+func (t laggingTenant) ApplicationsDelta(ctx context.Context, link string) (azure.Delta, error) {
+	d, err := t.TenantGraph.ApplicationsDelta(ctx, link)
+	for i := range d.Changed {
+		d.Changed[i] = t.haunt(d.Changed[i])
+	}
+	return d, err
+}
+
+func (t laggingTenant) Application(ctx context.Context, objectID uuid.UUID) (azure.Application, error) {
+	a, err := t.TenantGraph.Application(ctx, objectID)
+	return t.haunt(a), err
+}
+
+// cleanupScene is a Rotation binding on Contoso Build Pipeline, rotated once,
+// whose superseded client secret ci an Organization admin asked to clean up.
+// With list, its Entra tenant has list syncs.
+func cleanupScene(t *testing.T, list bool) (*bindingsOrg, api.RotationBinding, uuid.UUID) {
+	t.Helper()
 	o := newBindingsOrg(t)
 	h := o.h
 	tid := o.build.EntraTenantId
 	b := o.rotatedBinding(o.build, "ci", api.CreateRotationBindingRequest{})
-	ci := b.SupersededClientSecrets[0].KeyId
-	h.graph.SetDeltaUnsupported(tid, true)
-	h.exec(`UPDATE entra_tenants SET delta_link = NULL WHERE tenant_id = $1`, tid)
-	h.sync(tid)
-	if mode := h.syncMode(tid); mode != "list" {
-		t.Fatalf("sync_mode = %q, want list", mode)
+	if list {
+		h.graph.SetDeltaUnsupported(tid, true)
+		h.exec(`UPDATE entra_tenants SET delta_link = NULL WHERE tenant_id = $1`, tid)
+		h.sync(tid)
+		if mode := h.syncMode(tid); mode != "list" {
+			t.Fatalf("sync_mode = %q, want list", mode)
+		}
 	}
+	ci := b.SupersededClientSecrets[0].KeyId
 	wantStatus(t, h.call(o.blake, http.MethodPost, cleanupPath(o.build.Id, b.Id, ci),
 		api.ForceCleanupRequest{ConfirmAppRegistrationName: o.build.DisplayName}), http.StatusAccepted)
+	return o, b, ci
+}
 
-	h.rotator.CleanupSyncWait = 300 * time.Millisecond
-	t.Cleanup(func() { h.rotator.CleanupSyncWait = 0 })
-	removed := h.graph.PasswordsRemoved(tid)
+// cleanedUp returns the details of the cleaned-up audit entries since last.
+func (h *harness) cleanedUp(last int64) []map[string]any {
+	h.t.Helper()
+	var out []map[string]any
+	for _, e := range h.auditEntriesAfter(last) {
+		if e.action != string(audit.ClientSecretCleanedUp) {
+			continue
+		}
+		var d map[string]any
+		if err := json.Unmarshal(e.details, &d); err != nil {
+			h.t.Fatal(err)
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// dueExpired reports whether the lifecycle scheduler would announce the
+// client secret as Expired now.
+func (h *harness) dueExpired(keyID uuid.UUID) bool {
+	h.t.Helper()
+	rows, err := dbq.New(h.pool).ListDueExpired(h.t.Context(), dbq.ListDueExpiredParams{
+		Now: time.Now(), CatchUpSecs: int32(lifecycle.CatchUpWindow / time.Second), MaxRows: 1000,
+	})
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return slices.ContainsFunc(rows, func(r dbq.ListDueExpiredRow) bool { return r.KeyID == keyID })
+}
+
+// A cleanup that deletes a superseded client secret from Entra while a list
+// sync of the Entra tenant is between its read and its write records at once,
+// and the sync doesn't put the client secret back: the cleanup's tombstone
+// keeps it out (#299).
+func TestASyncThatReadBeforeACleanupPutsNothingBack(t *testing.T) {
+	parallel(t)
+	o, b, ci := cleanupScene(t, true)
+	h := o.h
+	tid := o.build.EntraTenantId
+	last := h.lastAuditID()
 	var during bindings.CleanupResult
 	var duringErr error
 	ran := false
@@ -687,36 +778,82 @@ func TestCleanupWaitsForAListSync(t *testing.T) {
 		during, duringErr = h.rotator.Cleanup(t.Context(), b.Id)
 	}
 	syncer := entra.NewSyncer(h.pool, h.keys, racingGraph{h.graph, race}, nil, slog.New(slog.DiscardHandler))
-	if _, err := syncer.Sync(rivertest.WorkContext(t.Context(), h.jobs), tid); err != nil {
-		t.Fatalf("sync: %v", err)
+	if res, err := syncer.Sync(rivertest.WorkContext(t.Context(), h.jobs), tid); err != nil || res.Kind != entra.KindList {
+		t.Fatalf("sync = %+v, %v", res, err)
 	}
 	if !ran {
 		t.Fatal("the cleanup didn't run during the sync")
 	}
-	if duringErr != nil || !during.Busy || during.Removed != 0 {
-		t.Errorf("a cleanup during the sync = %+v, %v; want it to wait, record nothing, and be busy", during, duringErr)
+	if duringErr != nil || during.Busy || during.Removed != 1 {
+		t.Errorf("a cleanup during the sync = %+v, %v; want 1 removed", during, duringErr)
 	}
-	if got := h.graph.PasswordsRemoved(tid) - removed; got != 1 {
-		t.Errorf("removePassword ran %d times, want 1", got)
+	if o.mirrored(o.build.Id, ci) {
+		t.Error("a sync that read Entra before the cleanup put the deleted client secret back in the mirror")
 	}
-	// ci is gone from Entra, and the mirror still has it, as the sync read
-	// it; but the binding still tracks it, so nothing takes it for unmanaged.
-	var tracked bool
-	if err := h.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM binding_client_secrets WHERE binding_id = $1 AND key_id = $2)`, b.Id, ci).
-		Scan(&tracked); err != nil {
-		t.Fatal(err)
+	if n := h.count(`SELECT count(*) FROM removed_client_secrets WHERE app_registration_id = $1 AND key_id = $2`, o.build.Id, ci); n != 1 {
+		t.Errorf("%d tombstones of the deleted client secret, want 1", n)
 	}
-	if !tracked {
-		t.Error("after the sync, the binding no longer tracks the client secret the sync put back: it's unmanaged")
+	// The tombstone hides that key only.
+	if !o.mirrored(o.build.Id, b.CurrentClientSecret.KeyId) {
+		t.Error("the binding's current client secret is gone from the mirror")
 	}
-
-	// With no sync running, the next cleanup finds it gone and records it.
-	res, err := h.rotator.Cleanup(t.Context(), b.Id)
-	if err != nil || res.Removed != 1 || res.Busy {
-		t.Errorf("the next cleanup = %+v, %v; want 1 removed", res, err)
+	// Recorded as it happened: forced by a person, and deleted by Lookout.
+	entries := h.cleanedUp(last)
+	if len(entries) != 1 || entries[0]["forced"] != true || entries[0]["alreadyGone"] != false {
+		t.Errorf("cleaned-up entries = %v, want one, forced and not already gone", entries)
 	}
 	h.sync(tid)
-	if h.mirroredSecret(tid, o.build.ObjectId, ci) {
-		t.Error("the mirror still has a client secret the cleanup deleted from Entra")
+	if o.mirrored(o.build.Id, ci) {
+		t.Error("the next sync put it back")
+	}
+}
+
+// A sync that starts after a cleanup has recorded, and reads a Graph replica
+// that still lists the deleted client secret, doesn't put it back either, so
+// the lifecycle scheduler never announces it as Expired; in every kind of
+// sync (#299).
+func TestASyncThatReadsALaggingReplicaPutsNothingBack(t *testing.T) {
+	parallel(t)
+	for _, kind := range []entra.Kind{entra.KindList, entra.KindFull, entra.KindDelta} {
+		t.Run(string(kind), func(t *testing.T) {
+			o, b, ci := cleanupScene(t, kind == entra.KindList)
+			h := o.h
+			tid := o.build.EntraTenantId
+			if res, err := h.rotator.Cleanup(t.Context(), b.Id); err != nil || res.Removed != 1 {
+				t.Fatalf("cleanup = %+v, %v", res, err)
+			}
+			// What a lagging replica lists: ci, as if it had expired just now.
+			name, start, end := "ci", time.Now().Add(-90*24*time.Hour), time.Now().Add(-5*time.Minute)
+			lagging, listed := true, 0
+			g := laggingGraph{Graph: h.graph, objectID: o.build.ObjectId, lagging: &lagging, listed: &listed,
+				ghost: azure.ClientSecret{KeyID: ci, DisplayName: &name, Start: &start, End: &end}}
+			switch kind {
+			case entra.KindFull:
+				h.exec(`UPDATE entra_tenants SET delta_link = NULL WHERE tenant_id = $1`, tid)
+			case entra.KindDelta:
+				// So the delta reports it changed, and the sync reads it.
+				h.graph.RenameApplication(tid, o.build.ObjectId, o.build.DisplayName+" ")
+			}
+			// An old tombstone of another key, which the sync purges.
+			h.exec(`INSERT INTO removed_client_secrets (app_registration_id, key_id, removed_at) VALUES ($1, $2, now() - interval '2 hours')`,
+				o.build.Id, uuid.New())
+			syncer := entra.NewSyncer(h.pool, h.keys, g, nil, slog.New(slog.DiscardHandler))
+			res, err := syncer.Sync(rivertest.WorkContext(t.Context(), h.jobs), tid)
+			if err != nil || res.Kind != kind {
+				t.Fatalf("sync = %+v, %v; want a %s sync", res, err, kind)
+			}
+			if listed == 0 {
+				t.Fatal("the sync never read the lagging app registration")
+			}
+			if o.mirrored(o.build.Id, ci) {
+				t.Errorf("a %s sync put back a client secret Lookout deleted, which a lagging replica listed", kind)
+			}
+			if h.dueExpired(ci) {
+				t.Errorf("after a %s sync, the deleted client secret is due an Expired announcement", kind)
+			}
+			if n := h.count(`SELECT count(*) FROM removed_client_secrets WHERE app_registration_id = $1`, o.build.Id); n != 1 {
+				t.Errorf("%d tombstones left, want only the recent one", n)
+			}
+		})
 	}
 }

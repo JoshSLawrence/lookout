@@ -47,21 +47,26 @@ func (q *Queries) ClearPendingClientSecret(ctx context.Context, arg ClearPending
 }
 
 const deleteMirroredClientSecretByObject = `-- name: DeleteMirroredClientSecretByObject :exec
-DELETE FROM client_secrets c
-USING app_registrations a
-WHERE c.app_registration_id = a.id AND a.entra_tenant_id = $1 AND a.object_id = $2
-  AND c.key_id = $3
+WITH app AS (
+    SELECT a.id FROM app_registrations a WHERE a.entra_tenant_id = $2 AND a.object_id = $3
+), dropped AS (
+    DELETE FROM client_secrets c USING app WHERE c.app_registration_id = app.id AND c.key_id = $1
+)
+INSERT INTO removed_client_secrets (app_registration_id, key_id)
+SELECT app.id, $1 FROM app
+ON CONFLICT (app_registration_id, key_id) DO NOTHING
 `
 
 type DeleteMirroredClientSecretByObjectParams struct {
+	KeyID    uuid.UUID
 	TenantID uuid.UUID
 	ObjectID uuid.UUID
-	KeyID    uuid.UUID
 }
 
-// Removes a client secret Lookout deleted in Entra from the mirror at once.
+// Removes a client secret Lookout deleted in Entra from the mirror at once,
+// and leaves a tombstone of it, as DeleteMirroredClientSecret does.
 func (q *Queries) DeleteMirroredClientSecretByObject(ctx context.Context, arg DeleteMirroredClientSecretByObjectParams) error {
-	_, err := q.db.Exec(ctx, deleteMirroredClientSecretByObject, arg.TenantID, arg.ObjectID, arg.KeyID)
+	_, err := q.db.Exec(ctx, deleteMirroredClientSecretByObject, arg.KeyID, arg.TenantID, arg.ObjectID)
 	return err
 }
 

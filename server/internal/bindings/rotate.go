@@ -150,10 +150,6 @@ type Rotator struct {
 	// client secret, and between tries to remove one: by default
 	// removeWait. Tests shorten it.
 	RemoveWait time.Duration
-	// CleanupSyncWait is how long a cleanup waits for a running sync of the
-	// Entra tenant before it records what it deleted: by default
-	// cleanupSyncWait. Tests shorten it.
-	CleanupSyncWait time.Duration
 }
 
 // RotatorOptions configure a Rotator.

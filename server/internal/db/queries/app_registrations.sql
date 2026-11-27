@@ -80,6 +80,42 @@ SET display_name = EXCLUDED.display_name,
     start_at = EXCLUDED.start_at,
     end_at = EXCLUDED.end_at;
 
+-- name: MirrorClientSecret :exec
+-- UpsertClientSecret, for what a sync or a refresh read from Entra: a client
+-- secret Lookout removed from Entra less than removed_window_secs ago
+-- (removed_client_secrets) isn't put back, as the read may predate the
+-- removal, or come from a Graph replica that hasn't caught up with it.
+INSERT INTO client_secrets (app_registration_id, key_id, display_name, hint, start_at, end_at)
+SELECT @app_registration_id, @key_id, @display_name, @hint, @start_at, @end_at
+WHERE NOT EXISTS (
+    SELECT 1 FROM removed_client_secrets r
+    WHERE r.app_registration_id = @app_registration_id AND r.key_id = @key_id
+      AND r.removed_at > now() - make_interval(secs => sqlc.arg(removed_window_secs)::integer)
+)
+ON CONFLICT (app_registration_id, key_id) DO UPDATE
+SET display_name = EXCLUDED.display_name,
+    hint = EXCLUDED.hint,
+    start_at = EXCLUDED.start_at,
+    end_at = EXCLUDED.end_at;
+
+-- name: DropRemovedClientSecrets :execrows
+-- Drops from the mirror any client secret of one app registration that Lookout
+-- removed from Entra less than removed_window_secs ago, should one have got
+-- back in: a sync's write that raced the removal's own.
+DELETE FROM client_secrets c
+USING removed_client_secrets r
+WHERE c.app_registration_id = @app_registration_id
+  AND r.app_registration_id = c.app_registration_id AND r.key_id = c.key_id
+  AND r.removed_at > now() - make_interval(secs => sqlc.arg(removed_window_secs)::integer);
+
+-- name: PurgeRemovedClientSecrets :execrows
+-- Deletes the Entra tenant's tombstones older than removed_window_secs, which
+-- no longer keep anything out of the mirror.
+DELETE FROM removed_client_secrets r
+USING app_registrations a
+WHERE a.id = r.app_registration_id AND a.entra_tenant_id = @entra_tenant_id
+  AND r.removed_at <= now() - make_interval(secs => sqlc.arg(removed_window_secs)::integer);
+
 -- name: DeleteClientSecretsExcept :execrows
 -- Drops the client secrets of one app registration that a read of it didn't
 -- list (keep). With mirrored_before, one first mirrored at or after it is kept:
@@ -215,8 +251,7 @@ LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: LockEntraTenantForReread :one
 -- Locks the Entra tenant's row while a re-read of client secrets writes
--- the mirror, or a cleanup records the client secrets it deleted from Entra,
--- and says whether a sync of it is running: started, not
+-- the mirror, and says whether a sync of it is running: started, not
 -- finished, and started less than stale_secs ago, after which it's taken
 -- to have died. A sync records its start, and its success in the
 -- transaction that writes the mirror, on this row, so while the lock is

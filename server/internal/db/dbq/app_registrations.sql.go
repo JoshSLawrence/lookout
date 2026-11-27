@@ -201,6 +201,30 @@ func (q *Queries) DropClientSecretsGoneFromEntra(ctx context.Context, arg DropCl
 	return items, nil
 }
 
+const dropRemovedClientSecrets = `-- name: DropRemovedClientSecrets :execrows
+DELETE FROM client_secrets c
+USING removed_client_secrets r
+WHERE c.app_registration_id = $1
+  AND r.app_registration_id = c.app_registration_id AND r.key_id = c.key_id
+  AND r.removed_at > now() - make_interval(secs => $2::integer)
+`
+
+type DropRemovedClientSecretsParams struct {
+	AppRegistrationID uuid.UUID
+	RemovedWindowSecs int32
+}
+
+// Drops from the mirror any client secret of one app registration that Lookout
+// removed from Entra less than removed_window_secs ago, should one have got
+// back in: a sync's write that raced the removal's own.
+func (q *Queries) DropRemovedClientSecrets(ctx context.Context, arg DropRemovedClientSecretsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, dropRemovedClientSecrets, arg.AppRegistrationID, arg.RemovedWindowSecs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getAppRegistration = `-- name: GetAppRegistration :one
 SELECT id, organization_id, entra_tenant_id, object_id, app_id, display_name, sort_name, created_in_entra_at, owner_object_ids, deleted_in_entra_at, first_synced_at, last_synced_at, refreshed_at, team_id, managed, is_entra_connection, lookout_is_owner, write_access, team_name, claimed_at, is_mail_connection, is_key_vault_connection FROM app_registration_view
 WHERE organization_id = $1 AND id = $2
@@ -656,8 +680,7 @@ type LockEntraTenantForRereadParams struct {
 }
 
 // Locks the Entra tenant's row while a re-read of client secrets writes
-// the mirror, or a cleanup records the client secrets it deleted from Entra,
-// and says whether a sync of it is running: started, not
+// the mirror, and says whether a sync of it is running: started, not
 // finished, and started less than stale_secs ago, after which it's taken
 // to have died. A sync records its start, and its success in the
 // transaction that writes the mirror, on this row, so while the lock is
@@ -735,6 +758,70 @@ type MarkAppRegistrationsDeletedExceptParams struct {
 // A full sync saw every app registration in seen; the rest are gone.
 func (q *Queries) MarkAppRegistrationsDeletedExcept(ctx context.Context, arg MarkAppRegistrationsDeletedExceptParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markAppRegistrationsDeletedExcept, arg.EntraTenantID, arg.Seen)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const mirrorClientSecret = `-- name: MirrorClientSecret :exec
+INSERT INTO client_secrets (app_registration_id, key_id, display_name, hint, start_at, end_at)
+SELECT $1, $2, $3, $4, $5, $6
+WHERE NOT EXISTS (
+    SELECT 1 FROM removed_client_secrets r
+    WHERE r.app_registration_id = $1 AND r.key_id = $2
+      AND r.removed_at > now() - make_interval(secs => $7::integer)
+)
+ON CONFLICT (app_registration_id, key_id) DO UPDATE
+SET display_name = EXCLUDED.display_name,
+    hint = EXCLUDED.hint,
+    start_at = EXCLUDED.start_at,
+    end_at = EXCLUDED.end_at
+`
+
+type MirrorClientSecretParams struct {
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+	DisplayName       *string
+	Hint              *string
+	StartAt           *time.Time
+	EndAt             *time.Time
+	RemovedWindowSecs int32
+}
+
+// UpsertClientSecret, for what a sync or a refresh read from Entra: a client
+// secret Lookout removed from Entra less than removed_window_secs ago
+// (removed_client_secrets) isn't put back, as the read may predate the
+// removal, or come from a Graph replica that hasn't caught up with it.
+func (q *Queries) MirrorClientSecret(ctx context.Context, arg MirrorClientSecretParams) error {
+	_, err := q.db.Exec(ctx, mirrorClientSecret,
+		arg.AppRegistrationID,
+		arg.KeyID,
+		arg.DisplayName,
+		arg.Hint,
+		arg.StartAt,
+		arg.EndAt,
+		arg.RemovedWindowSecs,
+	)
+	return err
+}
+
+const purgeRemovedClientSecrets = `-- name: PurgeRemovedClientSecrets :execrows
+DELETE FROM removed_client_secrets r
+USING app_registrations a
+WHERE a.id = r.app_registration_id AND a.entra_tenant_id = $1
+  AND r.removed_at <= now() - make_interval(secs => $2::integer)
+`
+
+type PurgeRemovedClientSecretsParams struct {
+	EntraTenantID     uuid.UUID
+	RemovedWindowSecs int32
+}
+
+// Deletes the Entra tenant's tombstones older than removed_window_secs, which
+// no longer keep anything out of the mirror.
+func (q *Queries) PurgeRemovedClientSecrets(ctx context.Context, arg PurgeRemovedClientSecretsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, purgeRemovedClientSecrets, arg.EntraTenantID, arg.RemovedWindowSecs)
 	if err != nil {
 		return 0, err
 	}

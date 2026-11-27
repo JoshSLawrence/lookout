@@ -51,6 +51,16 @@ const (
 	// so a list may lack a client secret just created, such as a rotation's,
 	// which goes into the mirror at once. The next list sync looks again.
 	ListSyncGrace = RereadGrace
+	// RemovedWindow is how long a client secret Lookout removed from Entra
+	// (removed_client_secrets) is kept out of the mirror: no sync or refresh
+	// puts it back, whatever it read. It must outlast any sync that read
+	// Entra before the removal and writes after it, which SyncTimeout (30
+	// minutes) bounds, and any read of a Graph replica that lags the removal,
+	// which a list sync makes every ListSyncInterval and keeps for
+	// ListSyncGrace: an hour covers both with room to spare. A tombstone hides
+	// only that key, which Entra never gives another client secret, so a
+	// longer window costs nothing but the rows each sync purges.
+	RemovedWindow = time.Hour
 	// SyncTimeout bounds one sync of an Entra tenant. A full sync of a
 	// large tenant reads every app registration's Entra owners, so it can
 	// take minutes.
@@ -523,6 +533,11 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 			}
 			res.Deleted += int(n)
 		}
+		if _, err := q.PurgeRemovedClientSecrets(ctx, dbq.PurgeRemovedClientSecretsParams{
+			EntraTenantID: row.TenantID, RemovedWindowSecs: removedWindowSecs,
+		}); err != nil {
+			return fmt.Errorf("purge old tombstones of removed client secrets: %w", err)
+		}
 		if refreshOwners {
 			n, err := q.UpdateAppRegistrationOwners(ctx, dbq.UpdateAppRegistrationOwnersParams{EntraTenantID: row.TenantID, Owners: ownersJSON})
 			if err != nil {
@@ -786,13 +801,18 @@ func sortedOwners(o []uuid.UUID) []uuid.UUID {
 	return o
 }
 
+// removedWindowSecs is RemovedWindow, as the queries take it.
+const removedWindowSecs = int32(RemovedWindow / time.Second)
+
 // mirror writes one app registration, its client secrets and its
 // certificates. It reports false if the Entra tenant is gone. With
 // keepOwners, an app registration already mirrored keeps its Entra owners,
 // and owners is used only for a new one. With secretsBefore, it drops only
 // the client secrets that a was read without and that the mirror first had
 // before then: a read can predate the write of a client secret Lookout just
-// created.
+// created. It never puts back a client secret Lookout removed from Entra
+// within RemovedWindow, which a read can predate too, or which a lagging
+// Graph replica can still list, and drops one that got back in.
 func mirror(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, a azure.Application, owners []uuid.UUID, keepOwners bool, secretsBefore *time.Time) (bool, error) {
 	if owners == nil {
 		owners = []uuid.UUID{}
@@ -816,14 +836,18 @@ func mirror(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, a azure.App
 	keep := make([]uuid.UUID, 0, len(a.ClientSecrets))
 	for _, cs := range a.ClientSecrets {
 		keep = append(keep, cs.KeyID)
-		if err := q.UpsertClientSecret(ctx, dbq.UpsertClientSecretParams{
+		if err := q.MirrorClientSecret(ctx, dbq.MirrorClientSecretParams{
 			AppRegistrationID: id, KeyID: cs.KeyID, DisplayName: cs.DisplayName, Hint: cs.Hint, StartAt: cs.Start, EndAt: cs.End,
+			RemovedWindowSecs: removedWindowSecs,
 		}); err != nil {
 			return false, fmt.Errorf("mirror client secret %s: %w", cs.KeyID, err)
 		}
 	}
 	if _, err := q.DeleteClientSecretsExcept(ctx, dbq.DeleteClientSecretsExceptParams{AppRegistrationID: id, Keep: keep, MirroredBefore: secretsBefore}); err != nil {
 		return false, fmt.Errorf("drop removed client secrets: %w", err)
+	}
+	if _, err := q.DropRemovedClientSecrets(ctx, dbq.DropRemovedClientSecretsParams{AppRegistrationID: id, RemovedWindowSecs: removedWindowSecs}); err != nil {
+		return false, fmt.Errorf("drop client secrets Lookout removed from Entra: %w", err)
 	}
 
 	keep = make([]uuid.UUID, 0, len(a.Certificates))

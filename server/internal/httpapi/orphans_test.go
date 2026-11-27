@@ -201,6 +201,10 @@ func TestSweepDeletesOrphans(t *testing.T) {
 	if o.mirrored(o.hr.Id, orphan) {
 		t.Error("the mirror still has the deleted orphaned client secret")
 	}
+	// It leaves a tombstone, so no sync puts it back (#299).
+	if n := h.count(`SELECT count(*) FROM removed_client_secrets WHERE app_registration_id = $1 AND key_id = $2`, o.hr.Id, orphan); n != 1 {
+		t.Errorf("%d tombstones of the deleted orphan, want 1", n)
+	}
 	if n := h.orphanAudits("client_secret.orphan_deleted", orphan); n != 1 {
 		t.Errorf("%d deletions audited, want 1", n)
 	}

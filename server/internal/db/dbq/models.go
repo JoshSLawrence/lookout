@@ -573,6 +573,12 @@ type RegisteredVaultTeam struct {
 	OrganizationID    uuid.UUID
 }
 
+type RemovedClientSecret struct {
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+	RemovedAt         time.Time
+}
+
 type RotationBinding struct {
 	ID                        uuid.UUID
 	OrganizationID            uuid.UUID

@@ -399,8 +399,13 @@ DELETE FROM connection_superseded_client_secrets
 WHERE self_rotation_id = @self_rotation_id AND key_id = @key_id;
 
 -- name: DeleteMirroredClientSecretByObject :exec
--- Removes a client secret Lookout deleted in Entra from the mirror at once.
-DELETE FROM client_secrets c
-USING app_registrations a
-WHERE c.app_registration_id = a.id AND a.entra_tenant_id = @tenant_id AND a.object_id = @object_id
-  AND c.key_id = @key_id;
+-- Removes a client secret Lookout deleted in Entra from the mirror at once,
+-- and leaves a tombstone of it, as DeleteMirroredClientSecret does.
+WITH app AS (
+    SELECT a.id FROM app_registrations a WHERE a.entra_tenant_id = @tenant_id AND a.object_id = @object_id
+), dropped AS (
+    DELETE FROM client_secrets c USING app WHERE c.app_registration_id = app.id AND c.key_id = @key_id
+)
+INSERT INTO removed_client_secrets (app_registration_id, key_id)
+SELECT app.id, @key_id FROM app
+ON CONFLICT (app_registration_id, key_id) DO NOTHING;
