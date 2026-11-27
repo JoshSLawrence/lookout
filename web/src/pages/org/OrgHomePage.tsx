@@ -37,6 +37,7 @@ import {
   Section,
   SkeletonRows,
   StatCard,
+  StatCardGrid,
   Table,
   Tooltip,
   buttonStyles,
@@ -336,9 +337,6 @@ function ConnectionsCallout({
   );
 }
 
-/** The four cards across from 1180px, and two below. */
-const cardGrid = "grid grid-cols-2 gap-3 min-[1180px]:grid-cols-4";
-
 /** The master list, filtered. */
 function masterList(orgSlug: string, search: LinkProps["search"] = {}): LinkProps {
   return { to: "/o/$orgSlug/app-registrations", params: { orgSlug }, search };
@@ -455,7 +453,7 @@ function NeedsAttention({ orgSlug, summary }: { orgSlug: string; summary: Summar
       description="What someone has to act on now"
       className="first-of-type:mt-0"
     >
-      <ul className={cardGrid}>
+      <StatCardGrid>
         <StatCard
           label={expiredLabel}
           count={cs?.expiredUnmanaged}
@@ -489,7 +487,7 @@ function NeedsAttention({ orgSlug, summary }: { orgSlug: string; summary: Summar
           {...orphaned}
           link={masterList(orgSlug, { hasOrphanedAttentionClientSecrets: true })}
         />
-      </ul>
+      </StatCardGrid>
       <ErrorAlert error={summary.error} />
     </Section>
   );
@@ -533,7 +531,7 @@ function Organization({
 
   return (
     <Section title="Organization" className="first-of-type:mt-0">
-      <ul className={cardGrid}>
+      <StatCardGrid>
         <StatCard
           label="App registrations"
           count={apps?.total}
@@ -584,7 +582,7 @@ function Organization({
           link={masterList(orgSlug, { hasUnmanagedClientSecrets: true })}
         />
         <RequestsCount orgSlug={orgSlug} isAdmin={isAdmin} ownsATeam={ownsATeam} />
-      </ul>
+      </StatCardGrid>
     </Section>
   );
 }

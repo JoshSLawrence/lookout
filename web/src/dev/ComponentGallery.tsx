@@ -48,6 +48,7 @@ import {
   Skeleton,
   SkeletonRows,
   StatCard,
+  StatCardGrid,
   SuggestionChip,
   Switch,
   TabCount,
@@ -789,7 +790,7 @@ function StatCards() {
       title="Stat cards"
       description="A count linking to its list. Coloured by severity, an icon, a bar, a Pill and the total say it too. Plain, loading and failed."
     >
-      <ul className="grid grid-cols-2 gap-3 min-[1180px]:grid-cols-4">
+      <StatCardGrid>
         <StatCard
           label="None"
           count={0}
@@ -859,7 +860,35 @@ function StatCards() {
         />
         <StatCard label="Loading" count={undefined} link={statLink} />
         <StatCard label="Failed" count={undefined} failed link={statLink} />
-      </ul>
+      </StatCardGrid>
+      {/* One label wraps onto two lines: the counts, bars, Pills and
+          details of the row still line up across the cards. */}
+      <div className="mt-3">
+        <StatCardGrid>
+          <StatCard
+            label="A long label, which wraps onto a second line in a narrow card"
+            count={312}
+            detail="of 1,012 client secrets, on 97 app registrations"
+            tone={{ severity: "many", pill: "Many · 31%", share: 312 / 1012 }}
+            link={statLink}
+          />
+          <StatCard
+            label="Short"
+            count={10}
+            detail="of 1,012 client secrets, on 8 app registrations"
+            tone={{ severity: "some", pill: "Some · <1%", share: 10 / 1012 }}
+            link={statLink}
+          />
+          <StatCard
+            label="No share"
+            count={4}
+            detail="on 3 app registrations"
+            tone={{ severity: "some", pill: "Some" }}
+            link={statLink}
+          />
+          <StatCard label="Plain" count={412} detail="In 3 Entra tenants" link={statLink} />
+        </StatCardGrid>
+      </div>
       <Demo label="in a table">
         <SeverityCount count={0} severity="none" share="0%" />
         <SeverityCount count={4} severity="some" share="5%" />
