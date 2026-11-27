@@ -870,7 +870,16 @@ func (f *fakeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, d
 func (g *FakeGraph) newValueLocked() (string, error) {
 	g.made++
 	if g.values != nil {
-		return g.values(g.made), nil
+		v := g.values(g.made)
+		if len(v) < 3 {
+			panic(fmt.Sprintf("fake Graph: the chosen client secret value %q is shorter than its hint, which is 3 characters", v))
+		}
+		for _, t := range g.tenants {
+			if _, ok := t.values[v]; ok {
+				panic(fmt.Sprintf("fake Graph: the chosen client secret value %q was made before: choose a new one each time", v))
+			}
+		}
+		return v, nil
 	}
 	raw := make([]byte, 30)
 	if _, err := rand.Read(raw); err != nil {
@@ -882,8 +891,8 @@ func (g *FakeGraph) newValueLocked() (string, error) {
 
 // SetNewClientSecretValues makes the values of the client secrets that
 // AddPassword creates from now on, in any tenant, values(n) for the nth, from
-// 1, or with nil random ones again. Each must be a value it hasn't made
-// before.
+// 1, or with nil random ones again. AddPassword panics if a value is shorter
+// than 3 characters, its hint, or is one the fake made before, in any tenant.
 func (g *FakeGraph) SetNewClientSecretValues(values func(n int) string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()

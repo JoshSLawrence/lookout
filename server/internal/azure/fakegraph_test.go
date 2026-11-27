@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -237,5 +238,18 @@ func TestFakeGraphClientSecretValues(t *testing.T) {
 	g.SetNewClientSecretValues(nil)
 	if v := add(); v[3:6] != "8Q~" {
 		t.Errorf("%q, once values aren't chosen", v)
+	}
+	// It refuses a value it can't make, or made before, whoever chose it.
+	random := add()
+	for name, value := range map[string]string{"too short": "ab", "chosen before": "chosen1", "made at random before": random} {
+		g.SetNewClientSecretValues(func(int) string { return value })
+		func() {
+			defer func() {
+				if r := recover(); r == nil || !strings.Contains(fmt.Sprint(r), value) {
+					t.Errorf("%s: %q panicked with %v", name, value, r)
+				}
+			}()
+			add()
+		}()
 	}
 }
