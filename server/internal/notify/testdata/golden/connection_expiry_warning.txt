@@ -17,7 +17,7 @@ Self-rotation is off for this connection. Turn it on, or enter a new
 client secret before it expires.
 
 Open the connection’s settings:
-https://lookout.contoso.example/o/contoso/settings/entra-tenants
+https://lookout.contoso.example/o/contoso/entra-tenants
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail

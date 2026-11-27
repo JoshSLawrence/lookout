@@ -1,9 +1,9 @@
 {{define "preheader"}}The new client secret of {{.AppRegistrationName}} is in the Key Vault secret {{.KeyVaultSecretName}}, and expires on {{date .ExpiresAt}}.{{end}}
 
 {{- define "content" -}}
-{{template "eyebrow" (eyebrow (pill "success" (or (and .Forced "Rotated on request") "Rotated")) (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
+{{template "eyebrow" (eyebrow (pill "success" (or (and .Forced "Forced rotation") "Rotated")) (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
 {{template "title" (printf "A client secret of %s was rotated" .AppRegistrationName)}}
-{{template "lede" (rich (or (and .Forced "As someone asked, Lookout rotated") "Lookout rotated") " the client secret of the app registration " (strong .AppRegistrationName) (printf ", claimed by the %s Team, into the Key Vault secret %s." .TeamName .KeyVaultSecretName))}}
+{{template "lede" (rich (or (and .Forced "Someone forced a rotation: Lookout rotated") "Lookout rotated") " the client secret of the app registration " (strong .AppRegistrationName) (printf ", claimed by the %s Team, into the Key Vault secret %s." .TeamName .KeyVaultSecretName))}}
 {{template "deftable" (deftable "New client secret"
   (row "New key ID" "mono" .NewKeyID)
   (row "Expires" "text" (date .ExpiresAt))

@@ -20,7 +20,7 @@ Fix this before 17 Nov 2026, 09:46 UTC, when the client secret Lookout
 uses expires. Lookout keeps trying.
 
 Open the connection’s settings:
-https://lookout.contoso.example/o/contoso/settings/entra-tenants
+https://lookout.contoso.example/o/contoso/entra-tenants
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail

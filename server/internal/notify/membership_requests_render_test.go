@@ -35,16 +35,16 @@ func TestMembershipRequestTemplates(t *testing.T) {
 		says    []string
 		not     []string
 	}{
-		{"submitted", KindMembershipRequestSubmitted, submitted, "Dana Invitee asks to join Pay <ments>",
+		{"submitted", KindMembershipRequestSubmitted, submitted, "Dana Invitee asks to join the Pay <ments> Team",
 			[]string{"Dana Invitee asked to join", "One of its Team owners", "I run", requests}, nil},
-		{"submitted without a message", KindMembershipRequestSubmitted, noMessage, "Dana Invitee asks to join Pay <ments>",
+		{"submitted without a message", KindMembershipRequestSubmitted, noMessage, "Dana Invitee asks to join the Pay <ments> Team",
 			[]string{requests}, []string{"Message"}},
-		{"approved", KindMembershipRequestDecided, decided, "You've joined Pay <ments>",
+		{"approved", KindMembershipRequestDecided, decided, "You've joined the Pay <ments> Team",
 			[]string{"Blake Member approved", "Team member", "Welcome", team}, nil},
 		// It names who added them once, not again as the reason.
-		{"approved automatically", KindMembershipRequestDecided, automatic, "You've joined Pay <ments>",
+		{"approved automatically", KindMembershipRequestDecided, automatic, "You've joined the Pay <ments> Team",
 			[]string{"Blake Member added you", team}, []string{"Added to the Team by", "Reason"}},
-		{"denied", KindMembershipRequestDecided, denied, "Your request to join Pay <ments> was denied",
+		{"denied", KindMembershipRequestDecided, denied, "Your request to join the Pay <ments> Team was denied",
 			[]string{"Blake Member denied", "Welcome", team}, []string{"Team member now"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

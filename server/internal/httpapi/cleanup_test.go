@@ -366,7 +366,7 @@ func TestForcedCleanup(t *testing.T) {
 		t.Errorf("still superseded: %+v", got.SupersededClientSecrets)
 	}
 	body := lastMail(h, "Deleted: a superseded client secret of Contoso HR Portal")
-	for _, want := range []string{"as someone asked", old.KeyId.String(), "hr-portal"} {
+	for _, want := range []string{"Someone forced a cleanup", old.KeyId.String(), "hr-portal"} {
 		if !strings.Contains(flatText(body), want) {
 			t.Errorf("the Deleted email doesn't say %q:\n%s", want, body)
 		}

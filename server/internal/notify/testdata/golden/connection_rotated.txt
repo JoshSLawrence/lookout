@@ -19,7 +19,7 @@ The client secret it replaced is superseded: it stays valid until it
 expires, and then Lookout removes it from the app registration.
 
 Open the connection’s settings:
-https://lookout.contoso.example/o/contoso/settings/entra-tenants
+https://lookout.contoso.example/o/contoso/entra-tenants
 
 -- 
 Lookout sent this to blake@contoso.example through Contoso’s Mail

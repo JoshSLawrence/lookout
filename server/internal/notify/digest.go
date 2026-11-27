@@ -201,7 +201,7 @@ var digestCountTones = map[string]string{
 	"Rotation failures":                 "danger",
 	"Expired client secrets":            "danger",
 	"Broken bindings":                   "danger",
-	"Deleted in Entra":                  "warning",
+	"Deleted in Entra":                  "danger",
 	"Scheduled rotations":               "info",
 	"Unmanaged client secrets expiring": "warning",
 	// Left in Entra, awaiting someone's deletion, as superseded client

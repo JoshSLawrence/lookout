@@ -2,9 +2,12 @@ package notify
 
 import (
 	"encoding/json"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/mail"
 )
 
 // TestLifecycleTemplates renders each scheduled event's email: each names
@@ -250,7 +253,7 @@ func TestHealthTemplates(t *testing.T) {
 			Bindings:  []string{"payroll-client-secret in " + vaultURI},
 			RestoreBy: sampleNow.Add(30 * 24 * time.Hour), AppRegistrationURL: appURL,
 		}, []string{"payroll-client-secret", vaultURI, "16 Dec 2026, 09:46 UTC"},
-			[2]string{"warning", "Deleted in Entra · bindings paused"}, "", appLink},
+			[2]string{"danger", "Deleted in Entra · bindings paused"}, "", appLink},
 		{"connection rotated", KindConnectionRotated, ConnectionRotatedData{
 			ConnectionData: conn, NewKeyID: sampleKeyID, ExpiresAt: sampleNow.Add(180 * 24 * time.Hour),
 		}, []string{sampleKeyID, "the Mail connection"}, [2]string{"success", "Rotated"}, "", settingsLink},
@@ -664,4 +667,69 @@ func TestBindingEmailsOpenTheRotationBinding(t *testing.T) {
 			t.Errorf("the withheld error doesn't say %q:\n%s", want, msg.Text)
 		}
 	})
+}
+
+// TestStatusWordsMatchTheApp: an email's pill says what the web app says
+// for the same state, in its tone, and its sentences use the Glossary's
+// terms: Deleted in Entra is danger, as the app registration's pill is,
+// in the email and in a digest's count; a Forced rotation and a Forced
+// cleanup are called that, not "on request" or "as someone asked".
+func TestStatusWordsMatchTheApp(t *testing.T) {
+	for _, c := range []struct {
+		sample, tone, pill, says string
+	}{
+		{"rotated_forced", "success", "Forced rotation", "Someone forced a rotation"},
+		{"deleted_forced", "neutral", "Forced cleanup", "Someone forced a cleanup"},
+		{"deleted_in_entra", "danger", "Deleted in Entra · bindings paused", "was deleted in Entra"},
+	} {
+		var msg mail.Message
+		for _, s := range samples() {
+			if s.name == c.sample {
+				msg = renderSample(t, s)
+			}
+		}
+		if msg.HTML == "" {
+			t.Fatalf("no sample %s", c.sample)
+		}
+		if !regexp.MustCompile(`<td class="lo-pill-` + c.tone + `"[^>]*>` + regexp.QuoteMeta(c.pill) + `</td>`).MatchString(msg.HTML) {
+			t.Errorf("%s has no %s pill %q", c.sample, c.tone, c.pill)
+		}
+		if !strings.Contains(msg.HTML, c.says) || !strings.Contains(flatText(msg.Text), c.says) {
+			t.Errorf("%s doesn't say %q:\n%s", c.sample, c.says, msg.Text)
+		}
+		for _, never := range []string{"on request", "as someone asked", "As someone asked"} {
+			if strings.Contains(msg.HTML, never) || strings.Contains(msg.Text, never) {
+				t.Errorf("%s says %q", c.sample, never)
+			}
+		}
+	}
+	if tone, _ := DigestCountTone("Deleted in Entra"); tone != "danger" {
+		t.Errorf("a digest's Deleted in Entra count is %s, want danger", tone)
+	}
+}
+
+// TestSubjectsNameTheTeam: a subject that's a sentence names a Team as a
+// sentence does, "the Payments Team" (direction.md §9); a digest's "for
+// Payments" is data, and stays.
+func TestSubjectsNameTheTeam(t *testing.T) {
+	want := map[string]string{
+		"claim_request_submitted":      "Claim request: the Payments Team wants Fabrikam Connector",
+		"membership_request_submitted": "Sam Rivera asks to join the Payments Team",
+		"membership_request_approved":  "You've joined the Payments Team",
+		"membership_request_denied":    "Your request to join the Payments Team was denied",
+		"team_digest":                  "Weekly Team digest for Payments: 2 need attention",
+	}
+	for _, s := range samples() {
+		w, ok := want[s.name]
+		if !ok {
+			continue
+		}
+		delete(want, s.name)
+		if got := renderSample(t, s).Subject; got != w {
+			t.Errorf("%s: subject %q, want %q", s.name, got, w)
+		}
+	}
+	for name := range want {
+		t.Errorf("no sample %s", name)
+	}
 }

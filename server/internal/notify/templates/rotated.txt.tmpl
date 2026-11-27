@@ -1,7 +1,7 @@
 {{define "title"}}A client secret of {{.AppRegistrationName}} was rotated{{end}}
 
 {{- define "body" -}}
-{{if .Forced}}As someone asked, Lookout rotated{{else}}Lookout rotated{{end}} the client secret of the app registration {{.AppRegistrationName}}, claimed by the {{.TeamName}} Team, into the Key Vault secret {{.KeyVaultSecretName}}.
+{{if .Forced}}Someone forced a rotation: Lookout rotated{{else}}Lookout rotated{{end}} the client secret of the app registration {{.AppRegistrationName}}, claimed by the {{.TeamName}} Team, into the Key Vault secret {{.KeyVaultSecretName}}.
 
 {{deflist
   (row "New key ID" "mono" .NewKeyID)
