@@ -217,8 +217,32 @@ function connectionSentence({ name, checkProblem, vaultCount = 0 }: ConnectionAt
  */
 const linkedProblems = 3;
 
-/** An object's link in the Callout: "Open Contoso", or the Mail connection's. */
-function problemLink(orgSlug: string, a: ConnectionAttention): { link: LinkProps; label: string } {
+/** A link in the Callout, and, for an object's, its words with its kind. */
+interface ProblemLink {
+  link: LinkProps;
+  label: string;
+  /** Such as "Open the Registered vault Payments", for when two share a label. */
+  qualified?: string;
+}
+
+/** What an object's name is with its kind, as the Glossary says it. */
+const objectKind: Record<ConnectionAttention["connection"], string> = {
+  entra: "the Entra tenant",
+  key_vault: "the Key Vault connection",
+  vault: "the Registered vault",
+  mail: "the Mail connection",
+};
+
+/**
+ * An object's link in the Callout: "Open Contoso" to its page, or the Mail
+ * connection's. An Entra connection's Key Vault token isn't on its Entra
+ * tenant's page, so that opens the Key Vaults page, which shows the vaults
+ * it leaves out of reach.
+ */
+function problemLink(orgSlug: string, a: ConnectionAttention): ProblemLink {
+  if (a.connection === "entra" && a.problem === "check_failing") {
+    return connectionList(orgSlug, "vault");
+  }
   const id =
     a.connection === "entra"
       ? a.tenantId
@@ -229,7 +253,33 @@ function problemLink(orgSlug: string, a: ConnectionAttention): { link: LinkProps
   // Without its ID, as no API sends, its list.
   if (link === undefined) return connectionList(orgSlug, a.connection);
   if (a.connection === "mail") return { link, label: "Open the Mail connection" };
-  return { link, label: `Open ${a.name || (id ?? "")}` };
+  const name = a.name || (id ?? "");
+  return { link, label: `Open ${name}`, qualified: `Open ${objectKind[a.connection]} ${name}` };
+}
+
+/** Where a link goes, to tell two apart. */
+function destination({ to, params }: LinkProps): string {
+  return `${String(to)} ${JSON.stringify(params)}`;
+}
+
+/**
+ * The links, each place once, and any two that would read the same, such as
+ * a Key Vault connection and a Registered vault both called Payments, with
+ * their kinds.
+ */
+function distinct(links: ProblemLink[]): ProblemLink[] {
+  const seen = new Set<string>();
+  const once = links.filter((l) => {
+    const key = `${l.label} ${destination(l.link)}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return once.map((l) =>
+    l.qualified !== undefined && once.filter((o) => o.label === l.label).length > 1
+      ? { ...l, label: l.qualified }
+      : l,
+  );
 }
 
 /**
@@ -239,7 +289,7 @@ function problemLink(orgSlug: string, a: ConnectionAttention): { link: LinkProps
  * as danger: the longest-standing problem, how many more connections and vaults
  * have one, and a link to each one's page, in the API's order, the first
  * problem's first. Past three, the rest are linked by their lists, each
- * once. Nothing when there's no such problem, or the counts didn't load,
+ * once; no place is linked twice, and no two links read the same. Nothing when there's no such problem, or the counts didn't load,
  * which the cards say.
  */
 function ConnectionsCallout({
@@ -258,9 +308,11 @@ function ConnectionsCallout({
     moreVaults > 0 && counted(moreVaults, "more vault"),
   ].filter((m) => m !== false);
   const objects = connections.objects ?? [first];
-  const links = objects.slice(0, linkedProblems).map((a) => problemLink(orgSlug, a));
   const rest = [...new Set(objects.slice(linkedProblems).map((a) => a.connection))];
-  links.push(...rest.map((kind) => connectionList(orgSlug, kind)));
+  const links = distinct([
+    ...objects.slice(0, linkedProblems).map((a) => problemLink(orgSlug, a)),
+    ...rest.map((kind) => connectionList(orgSlug, kind)),
+  ]);
 
   return (
     <Callout
@@ -274,9 +326,8 @@ function ConnectionsCallout({
           ` ${more.join(" and ")} ${moreConnections + moreVaults === 1 ? "has a problem" : "have problems"} too.`}
       </p>
       <p className="mt-1 flex flex-wrap gap-x-4">
-        {links.map(({ link, label }, i) => (
-          // Two objects may share a name.
-          <Link key={i} {...link} className={`font-medium ${linkStyles}`}>
+        {links.map(({ link, label }) => (
+          <Link key={destination(link)} {...link} className={`font-medium ${linkStyles}`}>
             {label}
           </Link>
         ))}

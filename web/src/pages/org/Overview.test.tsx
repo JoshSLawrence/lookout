@@ -1183,9 +1183,77 @@ describe("the Overview's connection callout", () => {
       });
       renderApp("/o/contoso");
       const c = await shownCallout();
-      expect(visibleText(c)).toBe(`1 of 9 connections and vaults has a problem${says}Open Contoso`);
+      // The Entra tenant's page doesn't show its Key Vault token: the Key
+      // Vaults page shows the vaults it leaves out of reach.
+      expect(visibleText(c)).toBe(
+        `1 of 9 connections and vaults has a problem${says}Open Key Vaults`,
+      );
+      expect(linksOf(c)).toEqual([["Open Key Vaults", "/o/contoso/key-vaults"]]);
     },
   );
+
+  it("links to the Key Vaults page once, for an Entra connection's Key Vault token and the vaults it leaves out", async () => {
+    const token = {
+      ...fabrikamTenant,
+      problem: "check_failing",
+      checkProblem: "consent_missing",
+    } as const;
+    const vaults = [1, 2, 3].map((n) => vault(n, `Vault ${String(n)}`));
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        connections: {
+          total: 9,
+          withProblems: 5,
+          mailHasProblems: false,
+          keyVaultWithProblems: 0,
+          vaultsWithProblems: 3,
+          first: contosoDev,
+          objects: [contosoDev, token, ...vaults],
+        },
+      }),
+    });
+    renderApp("/o/contoso");
+    const c = await shownCallout();
+    expect(linksOf(c)).toEqual([
+      ["Open Contoso Dev", `/o/contoso/entra-tenants/${contosoDev.tenantId}`],
+      ["Open Key Vaults", "/o/contoso/key-vaults"],
+      ["Open Vault 1", `/o/contoso/key-vaults/${vaults[0]?.registeredVaultId ?? ""}`],
+    ]);
+  });
+
+  it("says which is which of two with the same name", async () => {
+    const connection = { ...vaultWriter, name: "Payments" };
+    const payments = vault(1, "Payments");
+    const tenant = { ...contosoDev, name: "Payments" };
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        connections: {
+          total: 9,
+          withProblems: 4,
+          mailHasProblems: false,
+          keyVaultWithProblems: 1,
+          vaultsWithProblems: 2,
+          first: connection,
+          objects: [connection, payments, tenant, vault(2, "Billing")],
+        },
+      }),
+    });
+    renderApp("/o/contoso");
+    const c = await shownCallout();
+    expect(linksOf(c)).toEqual([
+      [
+        "Open the Key Vault connection Payments",
+        `/o/contoso/key-vaults/connections/${connection.keyVaultConnectionId}`,
+      ],
+      ["Open the Registered vault Payments", `/o/contoso/key-vaults/${payments.registeredVaultId}`],
+      ["Open the Entra tenant Payments", `/o/contoso/entra-tenants/${tenant.tenantId}`],
+      ["Open Key Vaults", "/o/contoso/key-vaults"],
+    ]);
+  });
 
   it("names an Entra connection by its tenant ID when its tenant has no display name", async () => {
     const tenantId = "aaaaaaaa-1111-4111-8111-111111111111";
