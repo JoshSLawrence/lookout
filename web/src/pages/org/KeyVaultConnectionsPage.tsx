@@ -84,8 +84,11 @@ export function KeyVaultConnectionsPage() {
       <PageAction>
         <AddDialog orgSlug={orgSlug} />
       </PageAction>
-      <ErrorAlert error={list.error} />
-      {!list.isError && (
+      {/* A reload that fails keeps what loaded, under what went wrong. */}
+      <div className="mb-3 empty:hidden">
+        <ErrorAlert error={list.error} />
+      </div>
+      {!(list.isError && list.data === undefined) && (
         <>
           <section aria-labelledby="key-vault-connections">
             <h2
@@ -149,16 +152,27 @@ function ConnectionTable({
   // Unmeasured, such as before the first layout, assume room for all.
   const compact = width !== 0 && width < COMPACT_WIDTH;
   const [tested, setTested] = useState<RowTest | null>(null);
-  // The row whose test is said: a test started on another row since makes an
-  // earlier one's answer out of date, whenever it arrives.
-  const latest = useRef<string | null>(null);
-  const onTest = (connectionId: string, test: RowTest | null) => {
-    if (test === null) {
-      latest.current = connectionId;
+  // The test whose answer is said: one started since, on any row, or editing
+  // or removing its own row, makes an earlier answer out of date, whenever it
+  // arrives.
+  const latest = useRef<{ id: string; seq: number } | null>(null);
+  const seq = useRef(0);
+  const tests: RowTests = {
+    start: (connectionId) => {
+      seq.current += 1;
+      latest.current = { id: connectionId, seq: seq.current };
       setTested(null);
-    } else if (latest.current === connectionId) {
-      setTested(test);
-    }
+      return seq.current;
+    },
+    answer: (n, test) => {
+      if (latest.current?.seq === n) setTested(test);
+    },
+    outOfDate: (connectionId) => {
+      if (latest.current?.id !== connectionId) return;
+      seq.current += 1;
+      latest.current = { id: connectionId, seq: seq.current };
+      setTested(null);
+    },
   };
   const failing = connections?.filter((c) => c.health === "failing").length ?? 0;
   const columns: Column[] = [
@@ -189,7 +203,7 @@ function ConnectionTable({
               orgSlug={orgSlug}
               connection={c}
               compact={compact}
-              onTest={onTest}
+              tests={tests}
               onRemoved={onRemoved}
             />
           ))
@@ -199,20 +213,29 @@ function ConnectionTable({
   );
 }
 
+/** What the rows' tests tell the line above the table. */
+interface RowTests {
+  /** A row's test starts: what any test said before is out of date. Returns the test's number. */
+  start: (connectionId: string) => number;
+  /** What a test found, said only if no test has started since, and its row hasn't changed. */
+  answer: (n: number, test: RowTest) => void;
+  /** A row is edited or removed: what its own test said is out of date. */
+  outOfDate: (connectionId: string) => void;
+}
+
 type RowDialog = "edit" | "remove";
 
 function ConnectionRow({
   orgSlug,
   connection: c,
   compact,
-  onTest,
+  tests,
   onRemoved,
 }: {
   orgSlug: string;
   connection: KeyVaultConnection;
   compact: boolean;
-  /** Says what its test found, or, with null, clears what one said as its own starts. */
-  onTest: (connectionId: string, test: RowTest | null) => void;
+  tests: RowTests;
   onRemoved: () => void;
 }) {
   const reload = useReload(orgSlug);
@@ -302,13 +325,13 @@ function ConnectionRow({
             icon={Zap}
             disabled={test.isPending}
             onSelect={() => {
-              onTest(c.id, null);
+              const n = tests.start(c.id);
               test.mutate(undefined, {
                 onSuccess: (result) => {
-                  onTest(c.id, { name, result, error: null });
+                  tests.answer(n, { name, result, error: null });
                 },
                 onError: (error) => {
-                  onTest(c.id, { name, error });
+                  tests.answer(n, { name, error });
                 },
               });
             }}
@@ -318,8 +341,8 @@ function ConnectionRow({
           <DropdownMenuItem
             icon={Pencil}
             onSelect={() => {
-              // What a test said may be out of date once it's edited.
-              onTest(c.id, null);
+              // What a test of it said may be out of date once it's edited.
+              tests.outOfDate(c.id);
               setDialog("edit");
             }}
           >
@@ -330,7 +353,7 @@ function ConnectionRow({
             icon={Trash2}
             danger
             onSelect={() => {
-              onTest(c.id, null);
+              tests.outOfDate(c.id);
               setDialog("remove");
             }}
           >

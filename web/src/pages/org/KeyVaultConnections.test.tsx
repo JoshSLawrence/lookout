@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { HttpResponse, delay, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { KeyVaultConnectionList } from "../../api/client";
 import { contoso, fabrikam, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
@@ -548,5 +548,159 @@ describe("The Connections tab", () => {
       ).not.toHaveAttribute("aria-busy", "true");
     });
     expect(region).toHaveTextContent(`Other writer: Tested ${id(2)}.`);
+  });
+
+  /** Answers each connection's test once it's told to, with what it found. */
+  function heldTests() {
+    const answer: Record<string, () => void> = {};
+    server.use(
+      http.post(
+        "*/api/v1/orgs/:orgSlug/key-vault-connections/:connectionId/test",
+        async ({ params }) => {
+          const connectionId = String(params.connectionId);
+          await new Promise<void>((resolve) => {
+            answer[connectionId] = resolve;
+          });
+          return HttpResponse.json({
+            ok: true,
+            problem: null,
+            message: `Tested ${connectionId}.`,
+            testedAt: "2026-11-23T10:00:00Z",
+          });
+        },
+      ),
+    );
+    return answer;
+  }
+
+  /** Waits until a row's test has been answered and its menu is idle again. */
+  async function answered(name: string) {
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: `Actions for ${name}` })).not.toHaveAttribute(
+        "aria-busy",
+        "true",
+      );
+    });
+  }
+
+  it("still says what a row's test found when another row is edited meanwhile", async () => {
+    open({ connections: [writer(), writer({ id: id(2), displayName: "Other writer" })] });
+    const answer = heldTests();
+    await row();
+    const region = screen.getAllByRole("status").find((s) => s.textContent === "");
+    await userEvent.click(
+      within(await menu()).getByRole("menuitem", { name: "Test the connection" }),
+    );
+    await userEvent.click(
+      within(await menu("Other writer")).getByRole("menuitem", { name: "Edit…" }),
+    );
+    await userEvent.click(
+      within(screen.getByRole("form", { name: "Edit Other writer" })).getByRole("button", {
+        name: "Cancel",
+      }),
+    );
+    await waitFor(() => {
+      expect(answer[id(1)]).toBeDefined();
+    });
+    answer[id(1)]?.();
+    await waitFor(() => {
+      expect(region).toHaveTextContent(`Vault writer: Tested ${id(1)}.`);
+    });
+  });
+
+  it("says nothing of a row's test that answers after the row is edited", async () => {
+    open();
+    const answer = heldTests();
+    await row();
+    const region = screen.getAllByRole("status").find((s) => s.textContent === "");
+    await userEvent.click(
+      within(await menu()).getByRole("menuitem", { name: "Test the connection" }),
+    );
+    await userEvent.click(within(await menu()).getByRole("menuitem", { name: "Edit…" }));
+    await userEvent.click(
+      within(screen.getByRole("form", { name: "Edit Vault writer" })).getByRole("button", {
+        name: "Cancel",
+      }),
+    );
+    await waitFor(() => {
+      expect(answer[id(1)]).toBeDefined();
+    });
+    answer[id(1)]?.();
+    await answered("Vault writer");
+    expect(region).toHaveTextContent(/^$/);
+  });
+
+  it("keeps the connections it loaded when loading them again fails, and says so", async () => {
+    const { queryClient } = open();
+    await row();
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/key-vault-connections", () =>
+        HttpResponse.json(
+          { code: "forbidden", message: "Lookout couldn't list the connections. Try again." },
+          { status: 403 },
+        ),
+      ),
+    );
+    await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "key-vaults"] });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Lookout couldn't list the connections. Try again.",
+    );
+    expect(within(await table()).getByRole("link", { name: "Vault writer" })).toBeInTheDocument();
+  });
+
+  it("doesn't let a load of the list that was under way bring back a connection removed on its page", async () => {
+    const { queryClient } = open();
+    server.use(handlers.keyVaultConnection(writer()), handlers.registeredVaults([]));
+    await userEvent.click(within(await row()).getByRole("link", { name: "Vault writer" }));
+    await screen.findByRole("heading", { level: 1, name: "Vault writer" });
+    // A load of the list, from before the removal, that answers after it.
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let loads = 0;
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/key-vault-connections", async () => {
+        loads++;
+        if (loads === 1) {
+          await held;
+          return HttpResponse.json({ connections: [writer()], entraConnections: [entra()] });
+        }
+        await delay("infinite");
+        return HttpResponse.json({});
+      }),
+      handlers.removeKeyVaultConnection(),
+    );
+    // It answers as soon as the list has been rewritten without the
+    // connection. By then it must have been cancelled, or what it answers
+    // would put the connection back.
+    const setQueryData = queryClient.setQueryData.bind(queryClient);
+    const loadingWhenWritten: string[] = [];
+    vi.spyOn(queryClient, "setQueryData").mockImplementation((key, updater) => {
+      if (key.join("/") === "orgs/contoso/key-vaults/connections") {
+        loadingWhenWritten.push(queryClient.getQueryState(key)?.fetchStatus ?? "none");
+      }
+      const data = setQueryData(key, updater);
+      if (key.join("/") === "orgs/contoso/key-vaults/connections") release();
+      return data;
+    });
+    void queryClient.refetchQueries({
+      queryKey: ["orgs", "contoso", "key-vaults", "connections"],
+      exact: true,
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Remove…" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove Vault writer?" });
+    await userEvent.type(
+      within(dialog).getByLabelText("Type Vault writer to confirm"),
+      "Vault writer",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove connection" }));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Key Vault connections" })).toHaveFocus();
+    });
+    expect(loadingWhenWritten).toEqual(["idle"]);
+    await held;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.queryByRole("link", { name: "Vault writer" })).not.toBeInTheDocument();
   });
 });
