@@ -42,21 +42,6 @@ export function formatShare(n: number, d: number): string {
   return `${String(rounded === 100 && n < d ? 99 : rounded)}%`;
 }
 
-/**
- * A coverage card's share, managed out of total: a whole percentage that
- * reads 0% or 100% only when it's exactly that, "<1%" when some but under
- * 1% are managed, and ">99%" when all but under 1% are. With nothing to
- * measure it's a plain 0, as there's no share to show.
- */
-export function formatCoverage(managed: number, total: number): string | number {
-  if (total <= 0) return 0;
-  if (managed <= 0) return "0%";
-  if (managed >= total) return "100%";
-  if (managed * 100 < total) return "<1%";
-  if (managed * 100 > 99 * total) return ">99%";
-  return `${String(Math.round((managed * 100) / total))}%`;
-}
-
 /** Each Severity's word, which a Pill shows beside its colour. */
 export const severityWord: Record<Severity, string> = {
   none: "None",

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatCoverage, formatShare, manyFloor, manyPercent, severity } from "./severity";
+import { formatShare, manyFloor, manyPercent, severity } from "./severity";
 
 describe("severity", () => {
   it("is None at 0, whatever the total", () => {
@@ -56,40 +56,5 @@ describe("formatShare", () => {
 
   it("is 0% with no total", () => {
     expect(formatShare(0, 0)).toBe("0%");
-  });
-});
-
-describe("formatCoverage", () => {
-  it("is 0% when none are managed", () => {
-    expect(formatCoverage(0, 5138)).toBe("0%");
-  });
-
-  it("says <1% when some but under 1% are managed", () => {
-    expect(formatCoverage(4, 5138)).toBe("<1%");
-    expect(formatCoverage(4, 474)).toBe("<1%");
-    expect(formatCoverage(1, 101)).toBe("<1%");
-  });
-
-  it("rounds a middle share to a whole percentage", () => {
-    expect(formatCoverage(1, 100)).toBe("1%");
-    expect(formatCoverage(264, 412)).toBe("64%");
-    expect(formatCoverage(45, 700)).toBe("6%");
-    expect(formatCoverage(1, 2)).toBe("50%");
-    expect(formatCoverage(99, 100)).toBe("99%");
-  });
-
-  it("says >99% when all but under 1% are managed", () => {
-    expect(formatCoverage(100, 101)).toBe(">99%");
-    expect(formatCoverage(995, 1000)).toBe(">99%");
-    expect(formatCoverage(5137, 5138)).toBe(">99%");
-  });
-
-  it("is 100% only when every one is managed", () => {
-    expect(formatCoverage(474, 474)).toBe("100%");
-    expect(formatCoverage(1, 1)).toBe("100%");
-  });
-
-  it("is a plain 0 with nothing to measure", () => {
-    expect(formatCoverage(0, 0)).toBe(0);
   });
 });

@@ -847,9 +847,9 @@ function StatCards() {
         />
         <StatCard label="Plain" count={412} detail="In 3 Entra tenants" link={statLink} />
         <StatCard
-          label="Plain, a share"
-          count="6%"
-          detail="45 of 700 active client secrets have a Rotation binding"
+          label="Plain, of a total"
+          count={655}
+          detail="of 700 active client secrets. 45 have a Rotation binding"
           link={statLink}
         />
         <StatCard
