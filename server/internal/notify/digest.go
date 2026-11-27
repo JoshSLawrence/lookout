@@ -154,7 +154,8 @@ type DigestAttentionItem struct {
 	AtIs string    `json:"atIs"`
 	// URL is its page in Lookout.
 	URL string `json:"url,omitempty"`
-	// Danger is whether it's a failure, shown in the danger colour.
+	// Danger is whether it's shown in the danger colour: all but an
+	// expiring or orphaned client secret are.
 	Danger bool `json:"danger,omitempty"`
 }
 

@@ -775,7 +775,7 @@ func busyDigest() DigestData {
 			attentionItem("Broken binding", "HR Portal", "", "Key Vault secret hr-portal-client-secret", at(-2, 0), AttentionSince, true),
 			attentionItem("Rotation failing", "Ledger Export", "", "Key Vault secret ledger-export", at(-1, -2), AttentionSince, true),
 			attentionItem("Client secret expired", "Legacy Reporting", "", "reporting-2025, unmanaged", at(-3, 0), AttentionExpired, true),
-			attentionItem("Deleted in Entra", "Fabrikam Connector", "", "Key Vault secret fabrikam-sync, paused", at(-1, 0), AttentionSince, false),
+			attentionItem("Deleted in Entra", "Fabrikam Connector", "", "Key Vault secret fabrikam-sync, paused", at(-1, 0), AttentionSince, true),
 			attentionItem("Orphaned client secret", "Payroll API", "", "Lookout: payroll 2026-11-14, still in Entra", at(-4, 0), AttentionSince, false),
 		},
 		More:    3,

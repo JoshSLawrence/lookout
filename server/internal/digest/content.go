@@ -271,7 +271,8 @@ func (s *Scheduler) attentionItem(t target, r dbq.ListDigestAttentionRow) notify
 	case "failing":
 		it.What, it.Detail, it.Danger = "Rotation failing", "Key Vault secret "+r.Subject, true
 	case "paused":
-		it.What, it.Detail = "Deleted in Entra", "Key Vault secret "+r.Subject+", paused"
+		// Danger, as the Deleted in Entra email's pill.
+		it.What, it.Detail, it.Danger = "Deleted in Entra", "Key Vault secret "+r.Subject+", paused", true
 	case "expired":
 		it.What, it.Detail, it.AtIs, it.Danger = "Client secret expired", r.Subject+", unmanaged", notify.AttentionExpired, true
 	case "expiring":
