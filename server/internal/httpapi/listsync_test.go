@@ -193,6 +193,15 @@ func TestListSyncWhenDeltaQueriesAreRefused(t *testing.T) {
 	if got := h.graph.DeltaQueries(tid); got != 1 {
 		t.Errorf("%d delta queries in all, want still 1", got)
 	}
+
+	// A tenant that doesn't offer the app management policy syncs, and says
+	// so, rather than advise a permission.
+	h.graph.SetPasswordLifetime(tid, azure.PasswordLifetime{Status: azure.PasswordLifetimeUnsupported})
+	h.exec(`UPDATE entra_tenants SET last_full_sync_at = $2 WHERE tenant_id = $1`, tid, clock.Now().Add(-2*day))
+	h.sync(tid)
+	if p := h.entraTenant(avery, "contoso", tid).PasswordLifetime; p.Status != api.PasswordLifetimeStatusUnsupported || p.Days != nil {
+		t.Errorf("password lifetime = %+v, want unsupported", p)
+	}
 }
 
 // deltaFailingGraph is the fake Graph, except that delta queries fail with

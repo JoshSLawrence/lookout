@@ -6,6 +6,7 @@ import {
   cantSync,
   keepsReloading,
   lastSyncFailed,
+  passwordLifetime,
   sortTenants,
   syncState,
   validateEntraTenantSearch,
@@ -116,6 +117,23 @@ describe("an Entra tenant's sync", () => {
     expect(cantSync(with_({ mode: "read_only" }))).toBe(false);
     expect(cantSync(with_({ mode: "insufficient" }))).toBe(true);
     expect(cantSync(with_({ sync: { failingSince: "2026-11-15T11:40:00Z" } }))).toBe(true);
+  });
+});
+
+describe("an Entra tenant's Client secret lifetime limit", () => {
+  const limit = (p: EntraTenant["passwordLifetime"]) =>
+    passwordLifetime({ ...never, passwordLifetime: p });
+
+  it("says what to grant only when a permission would let Lookout read it", () => {
+    expect(limit({ status: "unreadable", maxLifetime: null, days: null })).toMatch(
+      /grant the connection Policy\.Read\.ApplicationConfiguration/,
+    );
+    const unsupported = limit({ status: "unsupported", maxLifetime: null, days: null });
+    expect(unsupported).toBe("Not offered in this Entra tenant");
+    expect(unsupported).not.toMatch(/grant|Policy/);
+    expect(limit({ status: "set", maxLifetime: "P90D", days: 90 })).toBe(
+      "90 days (app management policy)",
+    );
   });
 });
 

@@ -473,7 +473,8 @@ func TestPasswordLifetime(t *testing.T) {
 	}{
 		{"forbidden", 403, `{"error":{"code":"Authorization_RequestDenied","message":"no"}}`, PasswordLifetime{Status: PasswordLifetimeUnreadable}},
 		// As an Azure AD B2C tenant may answer: the sync goes on without it.
-		{"refused", 400, `{"error":{"code":"Request_BadRequest","message":"not supported"}}`, PasswordLifetime{Status: PasswordLifetimeUnreadable}},
+		{"refused", 400, `{"error":{"code":"Request_BadRequest","message":"not supported"}}`, PasswordLifetime{Status: PasswordLifetimeUnsupported}},
+		{"unauthorized", 401, `{"error":{"code":"InvalidAuthenticationToken","message":"no"}}`, PasswordLifetime{Status: PasswordLifetimeUnreadable}},
 		{"disabled policy", 200, `{"isEnabled":false,"applicationRestrictions":{"passwordCredentials":[{"restrictionType":"passwordLifetime","maxLifetime":"P90D"}]}}`, PasswordLifetime{Status: PasswordLifetimeNotSet}},
 		{"other restrictions", 200, `{"isEnabled":true,"applicationRestrictions":{"passwordCredentials":[{"restrictionType":"passwordAddition","maxLifetime":null}]}}`, PasswordLifetime{Status: PasswordLifetimeNotSet}},
 		{"set", 200, `{"isEnabled":true,"applicationRestrictions":{"passwordCredentials":[{"restrictionType":"passwordLifetime","state":"enabled","maxLifetime":"P90D"}]}}`, PasswordLifetime{Status: PasswordLifetimeSet, MaxLifetime: "P90D", Days: 90}},

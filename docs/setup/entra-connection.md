@@ -80,7 +80,9 @@ client secrets Lookout creates must not outlive it. Lookout refuses a change
 to the default Lifetime if it, or any Lifetime it lets a Rotation binding
 choose, is longer, and warns about saved Lifetimes the policy has since
 tightened below. Without the permission, Lookout shows the limit as unknown
-and can't check it.
+and can't check it. A tenant that doesn't offer the policy, as Graph may
+answer for an Azure AD B2C tenant, shows it as not offered, which no
+permission changes.
 
 Permissions changes reach Lookout on its own: the worker checks the granted
 permissions again every few minutes and on every full sync.

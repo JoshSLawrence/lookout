@@ -135,6 +135,8 @@ export function passwordLifetime(t: EntraTenant): string {
       return "None set";
     case "unreadable":
       return "Unknown: grant the connection Policy.Read.ApplicationConfiguration to read it";
+    case "unsupported":
+      return "Not offered in this Entra tenant";
     default:
       return "Not checked yet";
   }

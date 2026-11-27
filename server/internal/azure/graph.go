@@ -253,6 +253,11 @@ const (
 	// management policy: it needs Policy.Read.All or
 	// Policy.Read.ApplicationConfiguration for that.
 	PasswordLifetimeUnreadable PasswordLifetimeStatus = "unreadable"
+	// PasswordLifetimeUnsupported means Graph refused to read the app
+	// management policy for another reason, such as a 400, as a tenant that
+	// doesn't offer the policy, such as an Azure AD B2C tenant, may answer. No
+	// permission would change it.
+	PasswordLifetimeUnsupported PasswordLifetimeStatus = "unsupported"
 )
 
 // PasswordLifetime is the passwordLifetime restriction of a tenant's

@@ -786,7 +786,7 @@ func (t *graphTenant) PasswordLifetime(ctx context.Context) (PasswordLifetime, e
 		// A tenant may not offer the policy at all, as an Azure AD B2C one
 		// may not. It only gives the Client secret lifetime limit, so the
 		// sync goes on without it.
-		return PasswordLifetime{Status: PasswordLifetimeUnreadable}, nil
+		return PasswordLifetime{Status: PasswordLifetimeUnsupported}, nil
 	case err != nil:
 		return PasswordLifetime{}, err
 	}
@@ -807,8 +807,10 @@ func (t *graphTenant) PasswordLifetime(ctx context.Context) (PasswordLifetime, e
 }
 
 // policyRefused reports whether Graph gave a definite refusal of the app
-// management policy, such as a 400: any 4xx but those that may pass (408 and
-// 429). A failure of the connection itself still fails the sync.
+// management policy other than for the connection's permissions (401 and 403,
+// which are ProblemConsentMissing) or a 404, such as a 400: any other 4xx but
+// those that may pass (408 and 429). A failure of the connection itself still
+// fails the sync.
 func policyRefused(err error) bool {
 	var ce *ConnectionError
 	if errors.As(err, &ce) {
