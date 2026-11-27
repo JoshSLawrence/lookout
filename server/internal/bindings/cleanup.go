@@ -387,9 +387,12 @@ type CleanupWorker struct {
 	Rotator *Rotator
 }
 
-// Timeout implements river.Worker.
+// Timeout implements river.Worker: the cleanup's calls to Entra
+// (CleanupTimeout), then recording them, which may run up to a minute past
+// that deadline, and a minute's margin, so River never takes a cleanup still
+// recording for one that's stuck (#256).
 func (w *CleanupWorker) Timeout(*river.Job[CleanupArgs]) time.Duration {
-	return CleanupTimeout + time.Minute
+	return CleanupTimeout + 2*time.Minute
 }
 
 // Work implements river.Worker. While a rotation of the binding holds its
