@@ -216,9 +216,32 @@ type DropRemovedClientSecretsParams struct {
 
 // Drops from the mirror any client secret of one app registration that Lookout
 // removed from Entra less than removed_window_secs ago, should one have got
-// back in: a sync's write that raced the removal's own.
+// back in: a write that raced the removal's own. A refresh runs it.
 func (q *Queries) DropRemovedClientSecrets(ctx context.Context, arg DropRemovedClientSecretsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, dropRemovedClientSecrets, arg.AppRegistrationID, arg.RemovedWindowSecs)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const dropRemovedClientSecretsOfTenant = `-- name: DropRemovedClientSecretsOfTenant :execrows
+DELETE FROM client_secrets c
+USING removed_client_secrets r, app_registrations a
+WHERE a.entra_tenant_id = $1 AND c.app_registration_id = a.id
+  AND r.app_registration_id = c.app_registration_id AND r.key_id = c.key_id
+  AND r.removed_at > now() - make_interval(secs => $2::integer)
+`
+
+type DropRemovedClientSecretsOfTenantParams struct {
+	EntraTenantID     uuid.UUID
+	RemovedWindowSecs int32
+}
+
+// DropRemovedClientSecrets for every app registration of the Entra tenant, as
+// a sync runs it once it has written them all.
+func (q *Queries) DropRemovedClientSecretsOfTenant(ctx context.Context, arg DropRemovedClientSecretsOfTenantParams) (int64, error) {
+	result, err := q.db.Exec(ctx, dropRemovedClientSecretsOfTenant, arg.EntraTenantID, arg.RemovedWindowSecs)
 	if err != nil {
 		return 0, err
 	}

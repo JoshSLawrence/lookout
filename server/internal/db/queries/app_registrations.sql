@@ -101,10 +101,19 @@ SET display_name = EXCLUDED.display_name,
 -- name: DropRemovedClientSecrets :execrows
 -- Drops from the mirror any client secret of one app registration that Lookout
 -- removed from Entra less than removed_window_secs ago, should one have got
--- back in: a sync's write that raced the removal's own.
+-- back in: a write that raced the removal's own. A refresh runs it.
 DELETE FROM client_secrets c
 USING removed_client_secrets r
 WHERE c.app_registration_id = @app_registration_id
+  AND r.app_registration_id = c.app_registration_id AND r.key_id = c.key_id
+  AND r.removed_at > now() - make_interval(secs => sqlc.arg(removed_window_secs)::integer);
+
+-- name: DropRemovedClientSecretsOfTenant :execrows
+-- DropRemovedClientSecrets for every app registration of the Entra tenant, as
+-- a sync runs it once it has written them all.
+DELETE FROM client_secrets c
+USING removed_client_secrets r, app_registrations a
+WHERE a.entra_tenant_id = @entra_tenant_id AND c.app_registration_id = a.id
   AND r.app_registration_id = c.app_registration_id AND r.key_id = c.key_id
   AND r.removed_at > now() - make_interval(secs => sqlc.arg(removed_window_secs)::integer);
 

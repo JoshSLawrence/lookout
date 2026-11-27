@@ -859,6 +859,61 @@ func TestASyncThatReadsALaggingReplicaPutsNothingBack(t *testing.T) {
 	}
 }
 
+// A tombstoned client secret that got into the mirror anyway, as a write
+// racing the removal's own would put it, is dropped by the next sync even
+// though Graph doesn't list it and it's too new for a list sync to drop on its
+// own: only the drop of tombstoned client secrets removes it.
+func TestASyncDropsATombstonedClientSecretThatGotBackIn(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOptions{})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
+	tid := contosoSeed.TenantID
+	h.graph.SetDeltaUnsupported(tid, true)
+	h.sync(tid)
+	hr := h.mirroredApp(avery, "Contoso HR Portal")
+
+	key := uuid.New()
+	h.mirrorSecret(tid, hr.ObjectId, key, 0)
+	h.exec(`INSERT INTO removed_client_secrets (app_registration_id, key_id) VALUES ($1, $2)`, hr.Id, key)
+	h.sync(tid)
+	if h.mirroredSecret(tid, hr.ObjectId, key) {
+		t.Error("a list sync left a tombstoned client secret in the mirror")
+	}
+}
+
+// MirrorClientSecret alone never writes a client secret Lookout removed lately,
+// whatever a lagging read says, nor anything once its tombstone is old.
+func TestMirrorClientSecretSkipsTombstonedKeys(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOptions{})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
+	tid := contosoSeed.TenantID
+	h.sync(tid)
+	hr := h.mirroredApp(avery, "Contoso HR Portal")
+	q := dbq.New(h.pool)
+	window := int32(entra.RemovedWindow / time.Second)
+
+	recent, old, other := uuid.New(), uuid.New(), uuid.New()
+	h.exec(`INSERT INTO removed_client_secrets (app_registration_id, key_id) VALUES ($1, $2)`, hr.Id, recent)
+	h.exec(`INSERT INTO removed_client_secrets (app_registration_id, key_id, removed_at) VALUES ($1, $2, now() - make_interval(secs => $3))`,
+		hr.Id, old, (entra.RemovedWindow + time.Minute).Seconds())
+	for _, key := range []uuid.UUID{recent, old, other} {
+		if err := q.MirrorClientSecret(t.Context(), dbq.MirrorClientSecretParams{AppRegistrationID: hr.Id, KeyID: key, RemovedWindowSecs: window}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if h.mirroredSecret(tid, hr.ObjectId, recent) {
+		t.Error("MirrorClientSecret wrote a client secret Lookout removed a moment ago")
+	}
+	if !h.mirroredSecret(tid, hr.ObjectId, old) || !h.mirroredSecret(tid, hr.ObjectId, other) {
+		t.Error("MirrorClientSecret skipped a client secret with no recent tombstone")
+	}
+}
+
 // Writing a tombstone locks the app registration before the client secret,
 // as removing the Entra tenant does, by cascade, so the two never deadlock:
 // with the app registration locked for update, as a removal holds it, the

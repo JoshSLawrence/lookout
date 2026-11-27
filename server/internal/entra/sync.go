@@ -509,7 +509,7 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 	err = inTx(ctx, s.pool, s.q, func(q *dbq.Queries) error {
 		seen := make([]uuid.UUID, 0, len(apps))
 		for _, a := range apps {
-			ok, err := mirror(ctx, q, row.TenantID, a, owners[a.ObjectID], keepOwners(a.ObjectID), &secretsBefore)
+			ok, err := mirror(ctx, q, row.TenantID, a, owners[a.ObjectID], keepOwners(a.ObjectID), &secretsBefore, false)
 			if err != nil {
 				return err
 			}
@@ -532,6 +532,13 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 				return fmt.Errorf("mark app registration deleted: %w", err)
 			}
 			res.Deleted += int(n)
+		}
+		// Any client secret Lookout removed lately that got back in, by a
+		// write racing the removal's own, once for the whole tenant.
+		if _, err := q.DropRemovedClientSecretsOfTenant(ctx, dbq.DropRemovedClientSecretsOfTenantParams{
+			EntraTenantID: row.TenantID, RemovedWindowSecs: removedWindowSecs,
+		}); err != nil {
+			return fmt.Errorf("drop client secrets Lookout removed from Entra: %w", err)
 		}
 		if _, err := q.PurgeRemovedClientSecrets(ctx, dbq.PurgeRemovedClientSecretsParams{
 			EntraTenantID: row.TenantID, RemovedWindowSecs: removedWindowSecs,
@@ -812,8 +819,9 @@ const removedWindowSecs = int32(RemovedWindow / time.Second)
 // before then: a read can predate the write of a client secret Lookout just
 // created. It never puts back a client secret Lookout removed from Entra
 // within RemovedWindow, which a read can predate too, or which a lagging
-// Graph replica can still list, and drops one that got back in.
-func mirror(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, a azure.Application, owners []uuid.UUID, keepOwners bool, secretsBefore *time.Time) (bool, error) {
+// Graph replica can still list, and, with dropRemoved, drops one that got back
+// in; a sync does that once for the whole tenant instead.
+func mirror(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, a azure.Application, owners []uuid.UUID, keepOwners bool, secretsBefore *time.Time, dropRemoved bool) (bool, error) {
 	if owners == nil {
 		owners = []uuid.UUID{}
 	}
@@ -846,8 +854,10 @@ func mirror(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, a azure.App
 	if _, err := q.DeleteClientSecretsExcept(ctx, dbq.DeleteClientSecretsExceptParams{AppRegistrationID: id, Keep: keep, MirroredBefore: secretsBefore}); err != nil {
 		return false, fmt.Errorf("drop removed client secrets: %w", err)
 	}
-	if _, err := q.DropRemovedClientSecrets(ctx, dbq.DropRemovedClientSecretsParams{AppRegistrationID: id, RemovedWindowSecs: removedWindowSecs}); err != nil {
-		return false, fmt.Errorf("drop client secrets Lookout removed from Entra: %w", err)
+	if dropRemoved {
+		if _, err := q.DropRemovedClientSecrets(ctx, dbq.DropRemovedClientSecretsParams{AppRegistrationID: id, RemovedWindowSecs: removedWindowSecs}); err != nil {
+			return false, fmt.Errorf("drop client secrets Lookout removed from Entra: %w", err)
+		}
 	}
 
 	keep = make([]uuid.UUID, 0, len(a.Certificates))

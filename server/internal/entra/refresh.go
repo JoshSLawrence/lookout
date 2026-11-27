@@ -142,7 +142,7 @@ func (s *Service) Refresh(ctx context.Context, m tenancy.Membership, id uuid.UUI
 		return &RefreshFailedError{Problem: azure.ProblemOf(err), Err: err}
 	}
 	err = s.inTx(ctx, func(q *dbq.Queries) error {
-		ok, err := mirror(ctx, q, row.EntraTenantID, app, owners, false, nil)
+		ok, err := mirror(ctx, q, row.EntraTenantID, app, owners, false, nil, true)
 		if err != nil {
 			return err
 		}
