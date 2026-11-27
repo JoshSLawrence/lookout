@@ -172,6 +172,14 @@ func TestAuditLogPerformance(t *testing.T) {
 		} {
 			t.Run(scope.name+"/"+tc.name, func(t *testing.T) {
 				checkPagePerformance(t, pool, org, scope.f)
+				// A Key Vault connection's own entries are few, so its page is
+				// found from its index, not by reading the Organization's.
+				if scope.name == "audit log" && tc.f.KeyVaultConnection != nil {
+					query, args := audit.ListSQL(org, scope.f, 0, audit.DefaultPageSize+1)
+					if plan := explain(t, pool, query, args); !strings.Contains(plan, "audit_entries_key_vault_connection_idx") {
+						t.Errorf("the page query doesn't use the Key Vault connection's index:\n%s", plan)
+					}
+				}
 			})
 		}
 	}
