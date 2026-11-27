@@ -316,6 +316,7 @@ type EntraTenant struct {
 	NotifiedProblem              *string
 	FailingNotifiedAt            *time.Time
 	WriteInsufficientSince       *time.Time
+	SyncMode                     string
 }
 
 type Invitation struct {

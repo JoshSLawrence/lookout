@@ -18,6 +18,7 @@ import (
 	"github.com/riverqueue/river"
 	"golang.org/x/sync/errgroup"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/crypto/secretbox"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
@@ -39,6 +40,17 @@ const (
 	// ownerFetches is how many app registrations' Entra owners a sync reads
 	// at once.
 	ownerFetches = 8
+	// ListSyncInterval is how often an Entra tenant that has no delta
+	// queries has a list sync, whatever its Organization's sync interval:
+	// each one reads and rewrites every app registration, and nothing in
+	// Lookout needs it sooner (#299).
+	ListSyncInterval = 5 * time.Minute
+	// ListSyncGrace is how long before a list sync began a client secret
+	// must have been first mirrored for the list sync to drop it. A list is
+	// read page by page, over seconds, and Graph can lag a write a little,
+	// so a list may lack a client secret just created, such as a rotation's,
+	// which goes into the mirror at once. The next list sync looks again.
+	ListSyncGrace = RereadGrace
 	// SyncTimeout bounds one sync of an Entra tenant. A full sync of a
 	// large tenant reads every app registration's Entra owners, so it can
 	// take minutes.
@@ -64,13 +76,31 @@ var errShutdown = errors.New("the worker stopped")
 // errStopped means the sync's context ended before it finished.
 var errStopped = errors.New("the sync was stopped before it finished")
 
-// Kind is a full sync or a delta sync.
+// errIncompleteList means a list of app registrations lacked the
+// connection's own, which is always in its Entra tenant, so it can't have
+// been the whole tenant.
+var errIncompleteList = errors.New("the list of app registrations lacked the connection's own")
+
+// incompleteListAdvice is what a sync that met errIncompleteList shows.
+const incompleteListAdvice = "Microsoft Graph returned a list of app registrations without this connection's own, so Lookout didn't trust it and changed nothing. " +
+	"Lookout tries again; if it lasts, check the connection's app registration still exists in this tenant."
+
+// Kind is a full sync, a delta sync or a list sync.
 type Kind string
 
 // Sync kinds.
 const (
 	KindFull  Kind = "full"
 	KindDelta Kind = "delta"
+	// KindList reads every app registration, for an Entra tenant that has
+	// no delta queries, such as an Azure AD B2C tenant.
+	KindList Kind = "list"
+)
+
+// How an Entra tenant is synced: entra_tenants.sync_mode.
+const (
+	syncModeDelta = "delta"
+	syncModeList  = "list"
 )
 
 // SyncResult is what one sync did.
@@ -95,7 +125,7 @@ func NewSyncMetrics(reg prometheus.Registerer) (*SyncMetrics, error) {
 	m := &SyncMetrics{
 		syncs: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "lookout_entra_syncs_total",
-			Help: "Syncs of Entra tenants, by kind (full or delta) and outcome (success or failure).",
+			Help: "Syncs of Entra tenants, by kind (full, delta or list) and outcome (success or failure).",
 		}, []string{"kind", "outcome"}),
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "lookout_entra_sync_duration_seconds",
@@ -173,9 +203,10 @@ func NewSyncer(pool *pgxpool.Pool, keys *secretbox.Keyring, graph azure.Graph, m
 }
 
 // DueTenants lists the Entra tenants whose next sync is due: their last
-// sync finished at least their Organization's sync interval ago.
+// sync finished at least their Organization's sync interval ago, or, for
+// one with a list sync, ListSyncInterval ago.
 func (s *Syncer) DueTenants(ctx context.Context) ([]uuid.UUID, error) {
-	ids, err := s.q.ListEntraTenantsDueForSync(ctx)
+	ids, err := s.q.ListEntraTenantsDueForSync(ctx, int32(ListSyncInterval/time.Second))
 	if err != nil {
 		return nil, fmt.Errorf("list Entra tenants due for sync: %w", err)
 	}
@@ -214,11 +245,15 @@ func LastNightly(now time.Time) time.Time {
 	return t
 }
 
-// Sync syncs one Entra tenant: a full sync if it has never had one, its
-// delta link has expired or the nightly one is due, and otherwise a delta
-// sync. It records the outcome on the Entra tenant either way; the error it
-// returns is the sync's own. It does nothing if the Entra tenant has been
-// removed.
+// Sync syncs one Entra tenant: a list sync if it has no delta queries; else
+// a full sync if it has never had one, its delta link has expired or the
+// nightly one is due; and otherwise a delta sync. A list sync that's the
+// first since the nightly hour checks everything a full sync does. When
+// Graph refuses a delta query as unsupported, the same run carries on as a
+// list sync, and the Entra tenant has list syncs from then on, until its
+// connection is saved again. It records the outcome on the Entra tenant
+// either way; the error it returns is the sync's own. It does nothing if the
+// Entra tenant has been removed.
 func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, error) {
 	row, err := s.q.GetEntraTenantForSync(ctx, tenantID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -227,16 +262,26 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	if err != nil {
 		return SyncResult{}, fmt.Errorf("read Entra tenant: %w", err)
 	}
-	if err := s.q.RecordSyncStarted(ctx, tenantID); err != nil {
+	startedAt, err := s.q.RecordSyncStarted(ctx, tenantID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SyncResult{}, nil
+	}
+	if err != nil {
 		return SyncResult{}, fmt.Errorf("record sync start: %w", err)
 	}
 
 	start := s.Now()
+	// full is whether this sync checks everything, as the nightly one does.
+	// A list sync has no delta link, which says nothing of when it last did.
+	full := row.LastFullSyncAt == nil || row.LastFullSyncAt.Before(LastNightly(start))
 	kind := KindDelta
-	if row.DeltaLink == nil || row.LastFullSyncAt == nil || row.LastFullSyncAt.Before(LastNightly(start)) {
-		kind = KindFull
+	switch {
+	case row.SyncMode == syncModeList:
+		kind = KindList
+	case row.DeltaLink == nil || full:
+		kind, full = KindFull, true
 	}
-	res, passed, syncErr := s.sync(ctx, row, kind, start)
+	res, passed, syncErr := s.sync(ctx, row, kind, full, syncStart{at: start, db: startedAt})
 	if res.Kind == "" {
 		res.Kind = kind
 	}
@@ -305,6 +350,8 @@ func describe(err error, keys *secretbox.Keyring, keyVersion int32) string {
 	switch {
 	case errors.Is(err, errStopped):
 		msg = "The sync was stopped before it finished: it took too long, or the worker shut down. The next sync starts again; if this keeps happening, check Lookout's logs and Microsoft Graph throttling."
+	case errors.Is(err, errIncompleteList):
+		msg = incompleteListAdvice
 	case errors.Is(err, secretbox.ErrOpen):
 		msg = unreadableAdvice(keys, keyVersion, err)
 	case errors.As(err, &ce):
@@ -316,13 +363,21 @@ func describe(err error, keys *secretbox.Keyring, keyVersion int32) string {
 	return msg
 }
 
-// sync runs one sync of kind, which started at start by s.Now. The times
-// it records, which later syncs compare with s.Now, come from s.Now too, so
-// the schedule follows one clock.
+// syncStart is when a sync started: at by s.Now, which decides when its
+// checks are due again, and db by the database's clock, which dates the client
+// secrets the mirror gains while it runs.
+type syncStart struct {
+	at, db time.Time
+}
+
+// sync runs one sync of kind, which started at start. With full, it checks
+// everything, as the nightly sync does. The times it records, which later
+// syncs compare with s.Now, come from s.Now too, so the schedule follows one
+// clock.
 //
 // It returns what it recorded of a sync that passed, which is nil if the
 // connection changed meanwhile, or the Entra tenant was removed.
-func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kind Kind, start time.Time) (SyncResult, *dbq.RecordSyncSucceededRow, error) {
+func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kind Kind, full bool, start syncStart) (SyncResult, *dbq.RecordSyncSucceededRow, error) {
 	creds, err := OpenCredentials(s.q, s.keys, row.TenantID, row.ClientID, row.ClientSecretKeyVersion, row.ClientSecretCiphertext)
 	if err != nil {
 		return SyncResult{}, nil, err
@@ -330,7 +385,7 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 	tg := s.graph.Tenant(creds)
 
 	// The write mode, checked on every full sync and every few minutes.
-	if kind == KindFull || row.WriteModeCheckedAt == nil || s.Now().Sub(*row.WriteModeCheckedAt) >= WriteModeRecheck {
+	if full || row.WriteModeCheckedAt == nil || s.Now().Sub(*row.WriteModeCheckedAt) >= WriteModeRecheck {
 		perms, err := tg.Permissions(ctx)
 		if azure.ProblemOf(err) == azure.ProblemConsentMissing {
 			perms, err = azure.Permissions{WriteMode: azure.WriteModeInsufficient}, nil
@@ -349,7 +404,7 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 		}
 	}
 
-	if kind == KindFull {
+	if full {
 		pl, err := tg.PasswordLifetime(ctx)
 		if err != nil {
 			return SyncResult{}, nil, fmt.Errorf("read the app management policy: %w", err)
@@ -359,34 +414,64 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 		}
 	}
 
-	link := ""
-	if kind == KindDelta {
-		link = *row.DeltaLink
+	var apps []azure.Application
+	var removed []uuid.UUID
+	var deltaLink *string
+	if kind != KindList {
+		link := ""
+		if kind == KindDelta {
+			link = *row.DeltaLink
+		}
+		delta, err := tg.ApplicationsDelta(ctx, link)
+		if errors.Is(err, azure.ErrDeltaExpired) {
+			s.log.InfoContext(ctx, "the delta link expired: running a full sync", "tenant_id", row.TenantID)
+			kind, full = KindFull, true
+			delta, err = tg.ApplicationsDelta(ctx, "")
+		}
+		switch {
+		case errors.Is(err, azure.ErrDeltaUnsupported):
+			// Only a refusal of delta queries as unsupported: anything else
+			// fails the sync, as ever.
+			s.log.InfoContext(ctx, "Microsoft Graph refused delta queries for the Entra tenant: running a list sync, as it will from now on",
+				"tenant_id", row.TenantID, "error", err)
+			kind = KindList
+		case err != nil:
+			return SyncResult{Kind: kind}, nil, fmt.Errorf("query app registrations: %w", err)
+		default:
+			apps, removed, deltaLink = delta.Changed, delta.Removed, &delta.DeltaLink
+		}
+		if kind == KindDelta {
+			// A delta may carry only the changed properties: read each changed
+			// app registration whole.
+			apps, removed, err = s.refetch(ctx, tg, delta)
+			if err != nil {
+				return SyncResult{Kind: kind}, nil, err
+			}
+		}
 	}
-	delta, err := tg.ApplicationsDelta(ctx, link)
-	if errors.Is(err, azure.ErrDeltaExpired) {
-		s.log.InfoContext(ctx, "the delta link expired: running a full sync", "tenant_id", row.TenantID)
-		kind = KindFull
-		delta, err = tg.ApplicationsDelta(ctx, "")
-	}
-	if err != nil {
-		return SyncResult{Kind: kind}, nil, fmt.Errorf("query app registrations: %w", err)
-	}
-
-	apps, removed := delta.Changed, delta.Removed
-	if kind == KindDelta {
-		// A delta may carry only the changed properties: read each changed
-		// app registration whole.
-		apps, removed, err = s.refetch(ctx, tg, delta)
+	// mirrored are the app registrations the mirror had, not deleted in
+	// Entra, as a list sync found them.
+	var mirrored map[uuid.UUID]bool
+	if kind == KindList {
+		apps, removed, mirrored, err = s.list(ctx, tg, row)
 		if err != nil {
 			return SyncResult{Kind: kind}, nil, err
 		}
 	}
+
 	// Delta queries don't report owner changes, so every app registration's
 	// owners are read on a full sync and every OwnersRefreshInterval; in
-	// between, only those of the app registrations that changed.
-	refreshOwners := kind == KindFull || row.OwnersRefreshedAt == nil || s.Now().Sub(*row.OwnersRefreshedAt) >= OwnersRefreshInterval
-	owners, err := s.owners(ctx, tg, apps, refreshOwners)
+	// between, only those of the app registrations that changed, or, for a
+	// list sync, those new to the mirror. A list sync, which writes every app
+	// registration, leaves those the mirror has their owners, which only the
+	// owners refresh changes.
+	refreshOwners := full || row.OwnersRefreshedAt == nil || s.Now().Sub(*row.OwnersRefreshedAt) >= OwnersRefreshInterval
+	keepOwners := func(id uuid.UUID) bool { return kind == KindList && mirrored[id] }
+	readOwnersOf := apps
+	if kind == KindList && !refreshOwners {
+		readOwnersOf = slices.DeleteFunc(slices.Clone(apps), func(a azure.Application) bool { return mirrored[a.ObjectID] })
+	}
+	owners, err := s.owners(ctx, tg, readOwnersOf, refreshOwners)
 	if err != nil {
 		return SyncResult{Kind: kind}, nil, err
 	}
@@ -395,12 +480,23 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 		return SyncResult{Kind: kind}, nil, fmt.Errorf("encode owners: %w", err)
 	}
 
+	// A client secret first mirrored after the sync began reading Entra, such
+	// as one a rotation created and mirrored meanwhile, may simply be newer
+	// than what the sync read, so the sync never drops it; a list sync,
+	// which reads every app registration each time, keeps one for
+	// ListSyncGrace more.
+	secretsBefore := start.db
+	mode := syncModeDelta
+	if kind == KindList {
+		secretsBefore, mode = start.db.Add(-ListSyncGrace), syncModeList
+	}
+
 	res := SyncResult{Kind: kind}
 	var passed *dbq.RecordSyncSucceededRow
 	err = inTx(ctx, s.pool, s.q, func(q *dbq.Queries) error {
 		seen := make([]uuid.UUID, 0, len(apps))
 		for _, a := range apps {
-			ok, err := mirror(ctx, q, row.TenantID, a, owners[a.ObjectID])
+			ok, err := mirror(ctx, q, row.TenantID, a, owners[a.ObjectID], keepOwners(a.ObjectID), &secretsBefore)
 			if err != nil {
 				return err
 			}
@@ -432,7 +528,7 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 			res.OwnersChanged = int(n)
 		}
 		rec, err := q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{
-			TenantID: row.TenantID, DeltaLink: &delta.DeltaLink, FullSync: kind == KindFull, StartedAt: start,
+			TenantID: row.TenantID, DeltaLink: deltaLink, SyncMode: mode, FullSync: full, StartedAt: start.at,
 			OwnersRefreshed: refreshOwners, ConnectionSetAt: row.ClientSecretSetAt,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -441,6 +537,11 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 		}
 		if err != nil {
 			return fmt.Errorf("record sync success: %w", err)
+		}
+		if rec.WasSyncMode != syncModeList && mode == syncModeList {
+			if err := recordSwitchedToListSync(ctx, q, row.TenantID, rec); err != nil {
+				return err
+			}
 		}
 		passed = &rec
 		return nil
@@ -454,6 +555,87 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 	}
 	s.log.DebugContext(ctx, "synced Entra tenant", "tenant_id", row.TenantID, "kind", kind, "upserted", res.Upserted, "deleted", res.Deleted)
 	return res, passed, nil
+}
+
+// recordSwitchedToListSync records, in the audit log, that the Entra tenant
+// has list syncs from now on, as Lookout found it has no delta queries.
+func recordSwitchedToListSync(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, rec dbq.RecordSyncSucceededRow) error {
+	org := rec.OrganizationID
+	return audit.Record(ctx, q, audit.Entry{
+		Organization: &org,
+		Actor:        audit.System(),
+		Action:       audit.EntraTenantSwitchedToListSync,
+		TargetType:   audit.TargetEntraTenant,
+		TargetID:     tenantID.String(),
+		Related:      audit.ForEntraTenant(tenantID),
+		Details:      map[string]any{"displayName": rec.DisplayName},
+	})
+}
+
+// list reads every app registration of an Entra tenant that has no delta
+// queries, for a list sync, which takes the list for the whole tenant. A list
+// is read page by page, so it isn't a snapshot: one that lacks the
+// connection's own app registration, which is always in the tenant, can't be
+// whole, and fails with errIncompleteList, which may pass. An app
+// registration the mirror has that the list lacks is read on its own,
+// ownerFetches at a time: removed only if Graph doesn't find it, and mirrored
+// as read if it does. Any other answer fails the sync. It returns the app
+// registrations to mirror, those removed, and those the mirror had, not
+// deleted in Entra.
+func (s *Syncer) list(ctx context.Context, tg azure.TenantGraph, row dbq.GetEntraTenantForSyncRow) ([]azure.Application, []uuid.UUID, map[uuid.UUID]bool, error) {
+	apps, err := tg.Applications(ctx)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("list app registrations: %w", err)
+	}
+	listed := make(map[uuid.UUID]bool, len(apps))
+	own := false
+	for _, a := range apps {
+		listed[a.ObjectID] = true
+		own = own || a.AppID == row.ClientID
+	}
+	if !own {
+		return nil, nil, nil, fmt.Errorf("list app registrations: %w", errIncompleteList)
+	}
+	ids, err := s.q.ListMirroredAppRegistrationIDs(ctx, row.TenantID)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("read the mirrored app registrations: %w", err)
+	}
+	mirrored := make(map[uuid.UUID]bool, len(ids))
+	var absent []uuid.UUID
+	for _, id := range ids {
+		mirrored[id] = true
+		if !listed[id] {
+			absent = append(absent, id)
+		}
+	}
+	found := make([]*azure.Application, len(absent))
+	g, gctx := errgroup.WithContext(ctx)
+	g.SetLimit(ownerFetches)
+	for i, id := range absent {
+		g.Go(func() error {
+			a, err := tg.Application(gctx, id)
+			if errors.Is(err, azure.ErrNotFound) {
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("check whether app registration %s, which the list lacked, still exists: %w", id, err)
+			}
+			found[i] = &a
+			return nil
+		})
+	}
+	if err := g.Wait(); err != nil {
+		return nil, nil, nil, err
+	}
+	var removed []uuid.UUID
+	for i, a := range found {
+		if a == nil {
+			removed = append(removed, absent[i])
+			continue
+		}
+		apps = append(apps, *a)
+	}
+	return apps, removed, mirrored, nil
 }
 
 // checkSignInApproval records whether the Entra tenant has approved the
@@ -602,8 +784,13 @@ func sortedOwners(o []uuid.UUID) []uuid.UUID {
 }
 
 // mirror writes one app registration, its client secrets and its
-// certificates. It reports false if the Entra tenant is gone.
-func mirror(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, a azure.Application, owners []uuid.UUID) (bool, error) {
+// certificates. It reports false if the Entra tenant is gone. With
+// keepOwners, an app registration already mirrored keeps its Entra owners,
+// and owners is used only for a new one. With secretsBefore, it drops only
+// the client secrets that a was read without and that the mirror first had
+// before then: a read can predate the write of a client secret Lookout just
+// created.
+func mirror(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, a azure.Application, owners []uuid.UUID, keepOwners bool, secretsBefore *time.Time) (bool, error) {
 	if owners == nil {
 		owners = []uuid.UUID{}
 	}
@@ -614,6 +801,7 @@ func mirror(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, a azure.App
 		DisplayName:      a.DisplayName,
 		CreatedInEntraAt: a.CreatedAt,
 		OwnerObjectIds:   owners,
+		KeepOwners:       keepOwners,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
@@ -631,7 +819,7 @@ func mirror(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, a azure.App
 			return false, fmt.Errorf("mirror client secret %s: %w", cs.KeyID, err)
 		}
 	}
-	if _, err := q.DeleteClientSecretsExcept(ctx, dbq.DeleteClientSecretsExceptParams{AppRegistrationID: id, Keep: keep}); err != nil {
+	if _, err := q.DeleteClientSecretsExcept(ctx, dbq.DeleteClientSecretsExceptParams{AppRegistrationID: id, Keep: keep, MirroredBefore: secretsBefore}); err != nil {
 		return false, fmt.Errorf("drop removed client secrets: %w", err)
 	}
 

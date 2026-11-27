@@ -253,13 +253,15 @@ var auditedElsewhere = map[audit.Action]string{
 	audit.BindingExtraAddressAdded: "TestBindingExtraAddressGuardrails",
 	audit.InvitationDeclined:       "auditExtras",
 	// It names the Team the vault was shared with, which its request doesn't.
-	audit.KeyVaultUnshared:              "TestRegisteredVaultSharing",
-	audit.MailConnectionCreated:         "auditExtras",
-	audit.BindingRotated:                "TestEveryWorkerChangeIsAudited",
-	audit.ClientSecretCleanedUp:         "TestEveryWorkerChangeIsAudited",
-	audit.BindingBroken:                 "TestEveryWorkerChangeIsAudited",
-	audit.AppRegistrationDropped:        "TestEveryWorkerChangeIsAudited",
-	audit.ConnectionRotated:             "TestEveryWorkerChangeIsAudited",
+	audit.KeyVaultUnshared:       "TestRegisteredVaultSharing",
+	audit.MailConnectionCreated:  "auditExtras",
+	audit.BindingRotated:         "TestEveryWorkerChangeIsAudited",
+	audit.ClientSecretCleanedUp:  "TestEveryWorkerChangeIsAudited",
+	audit.BindingBroken:          "TestEveryWorkerChangeIsAudited",
+	audit.AppRegistrationDropped: "TestEveryWorkerChangeIsAudited",
+	audit.ConnectionRotated:      "TestEveryWorkerChangeIsAudited",
+	// The system's, when Graph refuses delta queries for an Entra tenant (#299).
+	audit.EntraTenantSwitchedToListSync: "TestEveryWorkerChangeIsAudited",
 	audit.ConnectionCleanedUp:           "TestEntraConnectionSelfRotation",
 	audit.RotationFailed:                "TestEveryWorkerChangeIsAudited",
 	audit.ConnectionRotationFailed:      "TestEveryWorkerChangeIsAudited",
@@ -712,6 +714,13 @@ func TestEveryWorkerChangeIsAudited(t *testing.T) {
 				t.Errorf("want only %s, by the system, in %s, on %s: %v", want, o.id, c.Id, entries)
 			}
 		}
+	})
+	// Last: the Entra tenant has list syncs from then on.
+	t.Run("switched to list sync", func(t *testing.T) {
+		h.graph.SetDeltaUnsupported(o.tenant.TenantID, true)
+		last := h.lastAuditID()
+		h.sync(o.tenant.TenantID)
+		connection(t, h.auditEntriesAfter(last), audit.EntraTenantSwitchedToListSync)
 	})
 	checkAuditEntriesStayInTheirOrganization(t, h)
 }

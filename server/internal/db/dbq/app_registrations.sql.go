@@ -58,15 +58,21 @@ func (q *Queries) DeleteCertificatesExcept(ctx context.Context, arg DeleteCertif
 const deleteClientSecretsExcept = `-- name: DeleteClientSecretsExcept :execrows
 DELETE FROM client_secrets
 WHERE app_registration_id = $1 AND NOT (key_id = ANY ($2::uuid[]))
+  AND ($3::timestamptz IS NULL OR first_synced_at < $3::timestamptz)
 `
 
 type DeleteClientSecretsExceptParams struct {
 	AppRegistrationID uuid.UUID
 	Keep              []uuid.UUID
+	MirroredBefore    *time.Time
 }
 
+// Drops the client secrets of one app registration that a read of it didn't
+// list (keep). With mirrored_before, one first mirrored at or after it is kept:
+// the read may have come before the write that created it, such as a
+// rotation's, which mirrors its new client secret at once.
 func (q *Queries) DeleteClientSecretsExcept(ctx context.Context, arg DeleteClientSecretsExceptParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteClientSecretsExcept, arg.AppRegistrationID, arg.Keep)
+	result, err := q.db.Exec(ctx, deleteClientSecretsExcept, arg.AppRegistrationID, arg.Keep, arg.MirroredBefore)
 	if err != nil {
 		return 0, err
 	}
@@ -607,6 +613,34 @@ func (q *Queries) ListEntraTenantsToReread(ctx context.Context) ([]uuid.UUID, er
 	return items, nil
 }
 
+const listMirroredAppRegistrationIDs = `-- name: ListMirroredAppRegistrationIDs :many
+SELECT object_id FROM app_registrations
+WHERE entra_tenant_id = $1 AND deleted_in_entra_at IS NULL
+ORDER BY object_id
+`
+
+// The object IDs of the Entra tenant's mirrored app registrations not deleted
+// in Entra, for a list sync to find those its list lacks.
+func (q *Queries) ListMirroredAppRegistrationIDs(ctx context.Context, entraTenantID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listMirroredAppRegistrationIDs, entraTenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var object_id uuid.UUID
+		if err := rows.Scan(&object_id); err != nil {
+			return nil, err
+		}
+		items = append(items, object_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockEntraTenantForReread = `-- name: LockEntraTenantForReread :one
 SELECT (last_sync_started_at IS NOT NULL
     AND (last_sync_finished_at IS NULL OR last_sync_finished_at < last_sync_started_at)
@@ -814,7 +848,7 @@ ON CONFLICT (entra_tenant_id, object_id) DO UPDATE
 SET app_id = EXCLUDED.app_id,
     display_name = EXCLUDED.display_name,
     created_in_entra_at = EXCLUDED.created_in_entra_at,
-    owner_object_ids = EXCLUDED.owner_object_ids,
+    owner_object_ids = CASE WHEN $7::boolean THEN app_registrations.owner_object_ids ELSE EXCLUDED.owner_object_ids END,
     deleted_in_entra_at = NULL,
     last_synced_at = now()
 RETURNING id
@@ -827,6 +861,7 @@ type UpsertAppRegistrationParams struct {
 	CreatedInEntraAt *time.Time
 	OwnerObjectIds   []uuid.UUID
 	EntraTenantID    uuid.UUID
+	KeepOwners       bool
 }
 
 // The mirror of each Entra tenant's app registrations, client secrets and
@@ -835,7 +870,10 @@ type UpsertAppRegistrationParams struct {
 // refreshes or claims (ADR-0001).
 // Mirrors one app registration. It returns no row if the Entra tenant has
 // been removed meanwhile. An app registration seen again after being
-// deleted in Entra has been restored, so its deletion is cleared.
+// deleted in Entra has been restored, so its deletion is cleared. With
+// keep_owners, one already mirrored keeps the Entra owners it has: a list
+// sync that didn't read every app registration's owners leaves them as they
+// are.
 func (q *Queries) UpsertAppRegistration(ctx context.Context, arg UpsertAppRegistrationParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, upsertAppRegistration,
 		arg.ObjectID,
@@ -844,6 +882,7 @@ func (q *Queries) UpsertAppRegistration(ctx context.Context, arg UpsertAppRegist
 		arg.CreatedInEntraAt,
 		arg.OwnerObjectIds,
 		arg.EntraTenantID,
+		arg.KeepOwners,
 	)
 	var id uuid.UUID
 	err := row.Scan(&id)

@@ -49,6 +49,15 @@ export function auditObject(orgSlug: string, e: AuditEntry): AuditObject | undef
     case "entra_tenant": {
       const link = connectionPage(orgSlug, "entra", id);
       if (e.action === "entra_tenant.removed" || link === undefined) return undefined;
+      // Its sentence doesn't name the Entra tenant: the words for it link to it.
+      if (e.action === "entra_tenant.switched_to_list_sync") {
+        return { name: "this Entra tenant", lead: "delta queries for ", link };
+      }
+      // Its sentence doesn't name the Entra tenant: in the audit log, the words
+      // for it link to it.
+      if (e.action === "entra_tenant.switched_to_list_sync") {
+        return { name: "this Entra tenant", lead: "delta queries for ", link };
+      }
       // A self-rotation's entry names it by its connection.
       const lead = e.action.startsWith("connection.") ? "Entra connection of " : "Entra tenant ";
       return { name: text(d, "displayName"), lead, link };

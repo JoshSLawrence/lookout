@@ -529,6 +529,9 @@ func (t *graphTenant) ApplicationsDelta(ctx context.Context, deltaLink string) (
 	for next != "" {
 		var page graphPage[graphApplication]
 		if err := t.get(ctx, next, &page); err != nil {
+			if deltaUnsupported(err) {
+				return Delta{}, fmt.Errorf("%w: %w", ErrDeltaUnsupported, err)
+			}
 			if deltaLink != "" && deltaExpired(err) {
 				return Delta{}, fmt.Errorf("%w: %w", ErrDeltaExpired, err)
 			}
@@ -550,6 +553,33 @@ func (t *graphTenant) ApplicationsDelta(ctx context.Context, deltaLink string) (
 		return Delta{}, errors.New("microsoft Graph ended the delta query without a delta link")
 	}
 	return d, nil
+}
+
+// deltaUnsupported reports whether Graph refused a delta query because the
+// tenant has none: a 400 with the code Request_UnsupportedQuery, as Graph
+// answers an Azure AD B2C tenant ("Change enumeration is not supported for
+// requested tenant."). It matches the code, never the message, and only on a
+// delta query, which sends nothing else Graph could find unsupported.
+func deltaUnsupported(err error) bool {
+	var ge *GraphError
+	return errors.As(err, &ge) && ge.Status == http.StatusBadRequest && ge.Code == "Request_UnsupportedQuery"
+}
+
+// Applications implements TenantGraph.
+func (t *graphTenant) Applications(ctx context.Context) ([]Application, error) {
+	var out []Application
+	next := "/applications?$select=" + applicationSelect + "&$top=999"
+	for next != "" {
+		var page graphPage[graphApplication]
+		if err := t.get(ctx, next, &page); err != nil {
+			return nil, err
+		}
+		for _, a := range page.Value {
+			out = append(out, a.toApplication())
+		}
+		next = page.NextLink
+	}
+	return out, nil
 }
 
 // deltaExpired reports whether Graph refused a delta link because it's too
@@ -752,6 +782,11 @@ func (t *graphTenant) PasswordLifetime(ctx context.Context) (PasswordLifetime, e
 		return PasswordLifetime{Status: PasswordLifetimeUnreadable}, nil
 	case isStatus(err, http.StatusNotFound):
 		return PasswordLifetime{Status: PasswordLifetimeNotSet}, nil
+	case policyRefused(err):
+		// A tenant may not offer the policy at all, as an Azure AD B2C one
+		// may not. It only gives the Client secret lifetime limit, so the
+		// sync goes on without it.
+		return PasswordLifetime{Status: PasswordLifetimeUnreadable}, nil
 	case err != nil:
 		return PasswordLifetime{}, err
 	}
@@ -769,6 +804,18 @@ func (t *graphTenant) PasswordLifetime(ctx context.Context) (PasswordLifetime, e
 		return PasswordLifetime{Status: PasswordLifetimeSet, MaxLifetime: r.MaxLifetime, Days: days}, nil
 	}
 	return PasswordLifetime{Status: PasswordLifetimeNotSet}, nil
+}
+
+// policyRefused reports whether Graph gave a definite refusal of the app
+// management policy, such as a 400: any 4xx but those that may pass (408 and
+// 429). A failure of the connection itself still fails the sync.
+func policyRefused(err error) bool {
+	var ce *ConnectionError
+	if errors.As(err, &ce) {
+		return false
+	}
+	var ge *GraphError
+	return errors.As(err, &ge) && ge.Status >= 400 && ge.Status < 500 && !temporaryStatus(ge.Status)
 }
 
 // graphPasswordCredential is a passwordCredential, as addPassword takes and

@@ -109,6 +109,27 @@ describe("an audit entry's link", () => {
     ).toEqual(["Registered the Entra tenant ", "Entra", ""]);
   });
 
+  it("is on the words for the Entra tenant a switch to list sync doesn't name", () => {
+    const tenant = { type: "entra_tenant", id: "aaaaaaaa-1111-4111-8111-111111111111" };
+    expect(
+      linked(
+        entry({
+          action: "entra_tenant.switched_to_list_sync",
+          target: tenant,
+          details: { displayName: "Contoso customers" },
+        }),
+      ),
+    ).toEqual({
+      parts: [
+        "Switched to list sync: Microsoft Graph refused delta queries for ",
+        "this Entra tenant",
+        ".",
+      ],
+      to: "/o/$orgSlug/entra-tenants/$tenantId",
+      params: { orgSlug: "contoso", tenantId: tenant.id },
+    });
+  });
+
   it("is on the Mail connection", () => {
     expect(
       linked(

@@ -4,6 +4,7 @@ import type { AppRegistration, AuditEntry } from "./api/client";
 import {
   auditActionLabel,
   auditGroupLabel,
+  auditOutcome,
   clientSecretBadge,
   describeAuditEntry,
   describeAgo,
@@ -612,5 +613,22 @@ describe("Registered vault labels", () => {
     ).toBe(
       "Changed what new Rotation bindings may use from any vault URI, with the app registration’s own Entra tenant’s connection to Registered vaults only (keeping Contoso workforce’s Entra connection for others)",
     );
+  });
+});
+
+describe("Entra tenant labels", () => {
+  const entry = (action: string, details: Record<string, unknown>) =>
+    ({ action, details }) as AuditEntry;
+
+  it("says why Lookout switched an Entra tenant to list sync", () => {
+    expect(auditActionLabel("entra_tenant.switched_to_list_sync")).toBe("Switched to list sync");
+    const said = describeAuditEntry(
+      entry("entra_tenant.switched_to_list_sync", { displayName: "Contoso customers" }),
+    );
+    expect(said).toBe(
+      "Switched to list sync: Microsoft Graph refused delta queries for this Entra tenant.",
+    );
+    expect(said).not.toMatch(/B2C/);
+    expect(auditOutcome("entra_tenant.switched_to_list_sync")).toBeNull();
   });
 });

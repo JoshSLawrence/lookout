@@ -157,7 +157,7 @@ INSERT INTO entra_tenants (
     $1, $2, $3, $4,
     $5, $6, $7, $8
 )
-RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failures, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem, failing_notified_at, write_insufficient_since
+RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failures, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem, failing_notified_at, write_insufficient_since, sync_mode
 `
 
 type CreateEntraTenantParams struct {
@@ -231,6 +231,7 @@ func (q *Queries) CreateEntraTenant(ctx context.Context, arg CreateEntraTenantPa
 		&i.NotifiedProblem,
 		&i.FailingNotifiedAt,
 		&i.WriteInsufficientSince,
+		&i.SyncMode,
 	)
 	return i, err
 }
@@ -304,7 +305,7 @@ func (q *Queries) GetEntraConnectionHealth(ctx context.Context, arg GetEntraConn
 }
 
 const getEntraTenant = `-- name: GetEntraTenant :one
-SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failures, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem, failing_notified_at, write_insufficient_since FROM entra_tenants
+SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failures, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem, failing_notified_at, write_insufficient_since, sync_mode FROM entra_tenants
 WHERE organization_id = $1 AND tenant_id = $2
 `
 
@@ -361,13 +362,14 @@ func (q *Queries) GetEntraTenant(ctx context.Context, arg GetEntraTenantParams) 
 		&i.NotifiedProblem,
 		&i.FailingNotifiedAt,
 		&i.WriteInsufficientSince,
+		&i.SyncMode,
 	)
 	return i, err
 }
 
 const getEntraTenantForSync = `-- name: GetEntraTenantForSync :one
 SELECT t.tenant_id, t.organization_id, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext,
-    t.client_secret_set_at, t.delta_link, t.last_full_sync_at, t.write_mode_checked_at, t.owners_refreshed_at,
+    t.client_secret_set_at, t.delta_link, t.sync_mode, t.last_full_sync_at, t.write_mode_checked_at, t.owners_refreshed_at,
     t.last_sync_finished_at, t.last_sync_problem, t.first_sync_failure_at, t.sync_failures, t.sync_failing_since
 FROM entra_tenants t
 JOIN organizations o ON o.id = t.organization_id
@@ -382,6 +384,7 @@ type GetEntraTenantForSyncRow struct {
 	ClientSecretCiphertext []byte
 	ClientSecretSetAt      time.Time
 	DeltaLink              *string
+	SyncMode               string
 	LastFullSyncAt         *time.Time
 	WriteModeCheckedAt     *time.Time
 	OwnersRefreshedAt      *time.Time
@@ -405,6 +408,7 @@ func (q *Queries) GetEntraTenantForSync(ctx context.Context, tenantID uuid.UUID)
 		&i.ClientSecretCiphertext,
 		&i.ClientSecretSetAt,
 		&i.DeltaLink,
+		&i.SyncMode,
 		&i.LastFullSyncAt,
 		&i.WriteModeCheckedAt,
 		&i.OwnersRefreshedAt,
@@ -418,7 +422,7 @@ func (q *Queries) GetEntraTenantForSync(ctx context.Context, tenantID uuid.UUID)
 }
 
 const getEntraTenantForUpdate = `-- name: GetEntraTenantForUpdate :one
-SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failures, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem, failing_notified_at, write_insufficient_since FROM entra_tenants
+SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failures, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem, failing_notified_at, write_insufficient_since, sync_mode FROM entra_tenants
 WHERE organization_id = $1 AND tenant_id = $2
 FOR UPDATE
 `
@@ -476,6 +480,7 @@ func (q *Queries) GetEntraTenantForUpdate(ctx context.Context, arg GetEntraTenan
 		&i.NotifiedProblem,
 		&i.FailingNotifiedAt,
 		&i.WriteInsufficientSince,
+		&i.SyncMode,
 	)
 	return i, err
 }
@@ -632,7 +637,7 @@ func (q *Queries) ListEntraTenantSyncTimes(ctx context.Context) ([]ListEntraTena
 }
 
 const listEntraTenants = `-- name: ListEntraTenants :many
-SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failures, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem, failing_notified_at, write_insufficient_since FROM entra_tenants
+SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failures, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem, failing_notified_at, write_insufficient_since, sync_mode FROM entra_tenants
 WHERE organization_id = $1
 ORDER BY display_name, tenant_id
 `
@@ -691,6 +696,7 @@ func (q *Queries) ListEntraTenants(ctx context.Context, organizationID uuid.UUID
 			&i.NotifiedProblem,
 			&i.FailingNotifiedAt,
 			&i.WriteInsufficientSince,
+			&i.SyncMode,
 		); err != nil {
 			return nil, err
 		}
@@ -707,14 +713,18 @@ SELECT entra_tenants.tenant_id
 FROM entra_tenants
 JOIN organizations ON organizations.id = entra_tenants.organization_id
 WHERE entra_tenants.last_sync_finished_at IS NULL
-   OR entra_tenants.last_sync_finished_at <= now() - make_interval(secs => organizations.sync_interval_seconds)
+   OR entra_tenants.last_sync_finished_at <= now() - make_interval(secs => CASE
+        WHEN entra_tenants.sync_mode = 'list' THEN $1::integer
+        ELSE organizations.sync_interval_seconds END)
 ORDER BY entra_tenants.last_sync_finished_at NULLS FIRST, entra_tenants.tenant_id
 `
 
 // The Entra tenants whose last sync finished at least their
-// Organization's sync interval ago, or that have never synced.
-func (q *Queries) ListEntraTenantsDueForSync(ctx context.Context) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listEntraTenantsDueForSync)
+// Organization's sync interval ago, or that have never synced. One with a
+// list sync is due list_sync_interval_seconds after its last, whatever its
+// Organization's sync interval.
+func (q *Queries) ListEntraTenantsDueForSync(ctx context.Context, listSyncIntervalSeconds int32) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listEntraTenantsDueForSync, listSyncIntervalSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -936,22 +946,28 @@ func (q *Queries) RecordSyncFailed(ctx context.Context, arg RecordSyncFailedPara
 	return i, err
 }
 
-const recordSyncStarted = `-- name: RecordSyncStarted :exec
+const recordSyncStarted = `-- name: RecordSyncStarted :one
 UPDATE entra_tenants SET last_sync_started_at = now() WHERE tenant_id = $1
+RETURNING last_sync_started_at::timestamptz
 `
 
-func (q *Queries) RecordSyncStarted(ctx context.Context, tenantID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, recordSyncStarted, tenantID)
-	return err
+// Records that a sync started, and returns when, by the database's clock,
+// which dates the client secrets the mirror gains while it runs.
+func (q *Queries) RecordSyncStarted(ctx context.Context, tenantID uuid.UUID) (time.Time, error) {
+	row := q.db.QueryRow(ctx, recordSyncStarted, tenantID)
+	var last_sync_started_at time.Time
+	err := row.Scan(&last_sync_started_at)
+	return last_sync_started_at, err
 }
 
 const recordSyncSucceeded = `-- name: RecordSyncSucceeded :one
 UPDATE entra_tenants t
 SET delta_link = $1,
+    sync_mode = $2,
     last_sync_finished_at = now(),
     last_sync_succeeded_at = now(),
-    last_full_sync_at = CASE WHEN $2::boolean THEN $3::timestamptz ELSE t.last_full_sync_at END,
-    owners_refreshed_at = CASE WHEN $4::boolean THEN $3::timestamptz ELSE t.owners_refreshed_at END,
+    last_full_sync_at = CASE WHEN $3::boolean THEN $4::timestamptz ELSE t.last_full_sync_at END,
+    owners_refreshed_at = CASE WHEN $5::boolean THEN $4::timestamptz ELSE t.owners_refreshed_at END,
     last_sync_error = NULL,
     last_sync_error_at = NULL,
     last_sync_problem = NULL,
@@ -961,16 +977,17 @@ SET delta_link = $1,
     -- The sync reached Entra, so its client secret decrypted.
     client_secret_unreadable_at = NULL,
     client_secret_unreadable_reason = NULL
-FROM (SELECT o.tenant_id, o.last_sync_problem, o.first_sync_failure_at, o.sync_failing_since FROM entra_tenants o WHERE o.tenant_id = $5) old
-WHERE t.tenant_id = $5 AND old.tenant_id = t.tenant_id AND t.client_secret_set_at = $6
+FROM (SELECT o.tenant_id, o.last_sync_problem, o.first_sync_failure_at, o.sync_failing_since, o.sync_mode FROM entra_tenants o WHERE o.tenant_id = $6) old
+WHERE t.tenant_id = $6 AND old.tenant_id = t.tenant_id AND t.client_secret_set_at = $7
 RETURNING t.organization_id, old.last_sync_problem AS was_problem, old.first_sync_failure_at AS was_first_failure_at,
     old.sync_failing_since AS was_failing_since,
     t.key_vault_checked_at, t.key_vault_problem, t.key_vault_first_failure_at, t.key_vault_failing_since,
-    t.write_insufficient_since, t.notified_failing_since
+    t.write_insufficient_since, t.notified_failing_since, old.sync_mode AS was_sync_mode, t.display_name
 `
 
 type RecordSyncSucceededParams struct {
 	DeltaLink       *string
+	SyncMode        string
 	FullSync        bool
 	StartedAt       time.Time
 	OwnersRefreshed bool
@@ -989,6 +1006,8 @@ type RecordSyncSucceededRow struct {
 	KeyVaultFailingSince   *time.Time
 	WriteInsufficientSince *time.Time
 	NotifiedFailingSince   *time.Time
+	WasSyncMode            string
+	DisplayName            string
 }
 
 // Records a sync through the connection whose client secret was set at
@@ -1000,10 +1019,13 @@ type RecordSyncSucceededRow struct {
 // A sync that passes clears its health (package vaulthealth). It returns what
 // decides whether Organization admins are due an email about the connection's
 // health, and what the last sync had found, if it failed, which says why it was
-// failing.
+// failing. sync_mode is how it synced, delta or list, and it returns the mode
+// before, so the sync that first finds the tenant has no delta queries says so
+// once. A list sync has no delta link.
 func (q *Queries) RecordSyncSucceeded(ctx context.Context, arg RecordSyncSucceededParams) (RecordSyncSucceededRow, error) {
 	row := q.db.QueryRow(ctx, recordSyncSucceeded,
 		arg.DeltaLink,
+		arg.SyncMode,
 		arg.FullSync,
 		arg.StartedAt,
 		arg.OwnersRefreshed,
@@ -1022,6 +1044,8 @@ func (q *Queries) RecordSyncSucceeded(ctx context.Context, arg RecordSyncSucceed
 		&i.KeyVaultFailingSince,
 		&i.WriteInsufficientSince,
 		&i.NotifiedFailingSince,
+		&i.WasSyncMode,
+		&i.DisplayName,
 	)
 	return i, err
 }
@@ -1121,6 +1145,7 @@ SET client_id = $1,
     sign_in_approval_client_id = NULL,
     sign_in_approval_checked_at = NULL,
     delta_link = NULL,
+    sync_mode = 'delta',
     last_sync_finished_at = NULL,
     last_sync_error = NULL,
     last_sync_error_at = NULL,
@@ -1136,7 +1161,7 @@ SET client_id = $1,
     key_vault_first_failure_at = NULL,
     key_vault_failing_since = NULL
 WHERE organization_id = $4 AND tenant_id = $5
-RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failures, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem, failing_notified_at, write_insufficient_since
+RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failures, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem, failing_notified_at, write_insufficient_since, sync_mode
 `
 
 type SetEntraConnectionParams struct {
@@ -1149,7 +1174,8 @@ type SetEntraConnectionParams struct {
 
 // Replaces the Entra connection. What Lookout learned through the old one
 // no longer holds: the write mode is checked again, and the next sync, due
-// at once, is a full sync.
+// at once, is a full sync, which tries a delta query again even if the Entra
+// tenant had a list sync.
 func (q *Queries) SetEntraConnection(ctx context.Context, arg SetEntraConnectionParams) (EntraTenant, error) {
 	row := q.db.QueryRow(ctx, setEntraConnection,
 		arg.ClientID,
@@ -1204,6 +1230,7 @@ func (q *Queries) SetEntraConnection(ctx context.Context, arg SetEntraConnection
 		&i.NotifiedProblem,
 		&i.FailingNotifiedAt,
 		&i.WriteInsufficientSince,
+		&i.SyncMode,
 	)
 	return i, err
 }
@@ -1244,7 +1271,7 @@ const updateEntraTenant = `-- name: UpdateEntraTenant :one
 UPDATE entra_tenants
 SET display_name = $1, users_may_sign_in = $2, updated_at = now()
 WHERE organization_id = $3 AND tenant_id = $4
-RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failures, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem, failing_notified_at, write_insufficient_since
+RETURNING tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failures, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem, failing_notified_at, write_insufficient_since, sync_mode
 `
 
 type UpdateEntraTenantParams struct {
@@ -1307,6 +1334,7 @@ func (q *Queries) UpdateEntraTenant(ctx context.Context, arg UpdateEntraTenantPa
 		&i.NotifiedProblem,
 		&i.FailingNotifiedAt,
 		&i.WriteInsufficientSince,
+		&i.SyncMode,
 	)
 	return i, err
 }
