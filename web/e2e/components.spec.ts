@@ -87,70 +87,104 @@ test("a stat card's Pills stay inside it on a phone", async ({ page }) => {
   expect(overflow).toEqual([]);
 });
 
+/** What each card of the gallery's row with a wrapping label shows. */
+const wrappingRow = [
+  {
+    label: "A long label, which wraps onto a second line in a narrow card",
+    count: "312",
+    pills: "Many · 31%",
+    detail: "of 1,012 client secrets, on 97 app registrations",
+  },
+  {
+    label: "Short",
+    count: "10",
+    pills: "Some · <1%",
+    detail: "of 1,012 client secrets, on 8 app registrations",
+  },
+  // No share: the bar's place is still there, empty.
+  { label: "No share", count: "4", pills: "Some", detail: "on 3 app registrations" },
+  { label: "Plain", count: "412", detail: "In 3 Entra tenants" },
+];
+
 test("a row of stat cards lines up, part by part, when a label wraps", async ({ page }) => {
   await openGallery(page);
-  // The gallery's row whose first label wraps onto two lines.
   const row = page
     .getByRole("list")
     .filter({ has: page.getByRole("link", { name: /^A long label/ }) });
 
   for (const width of [1280, 800, 390]) {
     await page.setViewportSize({ width, height: 900 });
-    const cards = await row.getByRole("listitem").evaluateAll((items) =>
-      items.map((item) => {
-        // Each part found by what it shows, not by where it sits in the
-        // card, so the test reads any version of it. The elements with
-        // text of their own, in order: the label, the count, the Pill's
-        // words if it has one, and the detail. The icon follows the arrow,
-        // and the bar, or its empty place, is the first empty element hidden
-        // from screen readers, before the Pill's dot.
-        const link = item.querySelector("a");
-        const texts = [...(link?.querySelectorAll("*") ?? [])].filter(
-          (el) =>
-            !el.closest(".sr-only") &&
-            [...el.childNodes].some(
-              (node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "",
+    const cards = await row.getByRole("listitem").evaluateAll(
+      (items, shows) =>
+        items.map((item, i) => {
+          // Each part found by what it shows, not by where it sits in the
+          // card, so the test reads any version of it.
+          const shown = [...item.querySelectorAll("*")].filter((el) => !el.closest(".sr-only"));
+          const ownText = (el: Element) =>
+            [...el.childNodes]
+              .filter((node) => node.nodeType === Node.TEXT_NODE)
+              .map((node) => node.textContent ?? "")
+              .join("")
+              .trim();
+          const showing = (text: string | undefined) =>
+            text === undefined ? undefined : shown.find((el) => ownText(el) === text);
+          const want = shows[i];
+          const parts = {
+            label: showing(want?.label),
+            count: showing(want?.count),
+            // The Severity's icon, by its shape; the arrow is another icon.
+            icon: shown.find((el) =>
+              ["lucide-circle-check", "lucide-triangle-alert", "lucide-octagon-alert"].some(
+                (shape) => el.classList.contains(shape),
+              ),
             ),
-        );
-        const [label, count] = texts;
-        const pills = texts.length > 3 ? texts[2] : undefined;
-        const detail = texts.at(-1);
-        const icon = link?.querySelectorAll("svg")[1];
-        const bar = [...(link?.querySelectorAll('span[aria-hidden="true"]') ?? [])].find(
-          (el) => el.textContent === "",
-        );
-        const top = (el: Element | undefined) => el?.getBoundingClientRect().top;
-        return {
-          name: label?.textContent ?? "",
-          labelHeight: label?.getBoundingClientRect().height ?? 0,
-          // Cards side by side share a top.
-          row: Math.round(item.getBoundingClientRect().top),
-          tops: {
-            label: top(label),
-            count: top(count),
-            icon: top(icon),
-            bar: top(bar),
-            pills: top(pills),
-            detail: top(detail),
-          },
-        };
-      }),
+            // The bar, or its empty place: 4px tall, hidden, with nothing to read.
+            bar: shown.find(
+              (el) =>
+                !(el instanceof SVGElement) &&
+                el.getAttribute("aria-hidden") === "true" &&
+                el.textContent === "" &&
+                Math.abs(el.getBoundingClientRect().height - 4) < 0.5,
+            ),
+            pills: showing(want?.pills),
+            detail: showing(want?.detail),
+          };
+          return {
+            name: want?.label ?? "",
+            labelHeight: parts.label?.getBoundingClientRect().height ?? 0,
+            // Cards side by side share a top.
+            row: Math.round(item.getBoundingClientRect().top),
+            tops: Object.fromEntries(
+              Object.entries(parts).flatMap(([part, el]) =>
+                el ? [[part, el.getBoundingClientRect().top]] : [],
+              ),
+            ),
+          };
+        }),
+      wrappingRow,
     );
-    expect(cards.map((card) => card.name)).toEqual([
-      expect.stringMatching(/^A long label/),
-      "Short:",
-      "No share:",
-      "Plain:",
+
+    // Every part is there, so none goes unchecked: the three toned cards
+    // have them all, and the plain one has no icon, bar or Pill.
+    const all = ["label", "count", "icon", "bar", "pills", "detail"];
+    expect(cards.map((card) => Object.keys(card.tops))).toEqual([
+      all,
+      all,
+      all,
+      ["label", "count", "detail"],
     ]);
+    // Four across from 1180px, and two rows of two below.
+    const rows = [...new Set(cards.map((card) => card.row))];
+    expect(rows).toHaveLength(width >= 1180 ? 1 : 2);
     // The long label does wrap, beside a short one.
     const [long, short] = cards;
     expect(long?.row).toBe(short?.row);
     expect(long?.labelHeight).toBeGreaterThan(short?.labelHeight ?? Infinity);
 
     // Where a part starts lower or higher than the same part beside it.
-    const uneven = [...new Set(cards.map((card) => card.row))].flatMap((rowTop) => {
+    const uneven = rows.flatMap((rowTop) => {
       const side = cards.filter((card) => card.row === rowTop);
-      return (["label", "count", "icon", "bar", "pills", "detail"] as const).flatMap((part) => {
+      return all.flatMap((part) => {
         const tops = side.flatMap((card) => {
           const t = card.tops[part];
           return t === undefined ? [] : [{ card: card.name, top: t }];
