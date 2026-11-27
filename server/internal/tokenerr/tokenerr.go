@@ -190,13 +190,30 @@ func RefuseRedirect(req *http.Request, _ []*http.Request) error {
 }
 
 // SafeCode is code, an error code from an answer, such as Forbidden, AKV10022 or
-// Authorization_RequestDenied, or "" if it isn't like one. A client secret isn't.
-func SafeCode(code string) string {
+// Authorization_RequestDenied, or "" if it isn't like one, or if it may be an
+// echo of sent, the secrets the request carried: it holds one, or is part of
+// one, in any case. An answer may echo what it was sent as its code, and a
+// secret may be shaped like a code: Entra's aren't, but nothing else promises
+// that, so a request that carried one names it here.
+func SafeCode(code string, sent ...string) string {
 	if len(code) > 64 || !errorCode.MatchString(code) {
 		return ""
 	}
+	lower := strings.ToLower(code)
+	for _, s := range sent {
+		s = strings.ToLower(s)
+		if s == lower || len(s) >= minEcho && strings.Contains(lower, s) || len(lower) >= minEcho && strings.Contains(s, lower) {
+			return ""
+		}
+	}
 	return code
 }
+
+// minEcho is how long a part of a secret must be for a code that holds it, or
+// is it, to be taken for an echo of it. Shorter parts are common by chance, and
+// say little: Entra shows a secret's first three characters, as its hint, to
+// anyone who can read its app registration.
+const minEcho = 4
 
 // errorCode is what Azure's error codes are like: one or two words, and a number.
 var errorCode = regexp.MustCompile(`^[A-Za-z]{2,}(_[A-Za-z]{2,})?\d{0,6}$`)

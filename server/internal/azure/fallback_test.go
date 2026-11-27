@@ -22,6 +22,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure/graphtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
 )
 
 // The client secrets of a connection a self-rotation has just switched: no
@@ -766,29 +767,34 @@ func wantNoEcho(t *testing.T, what string, err error, secrets ...string) {
 
 // Whatever a vault, or a proxy before it, answers a set with, its error holds
 // nothing of the generated client secret that was set, and the problem is as it
-// was.
+// was. That's so of a value with characters that need escaping, and of one
+// shaped like an error code, which Entra's aren't, but Lookout mustn't rely on.
 func TestVaultEchoesNeverLeak(t *testing.T) {
-	const value = "canary.gen~a+b/c=d&e%f<g"
-	for _, echo := range graphtest.VaultEchoAnswers(t) {
-		t.Run(echo.Name, func(t *testing.T) {
-			f := newFakeVaultServer(t)
-			f.handle = func(w http.ResponseWriter, _ *http.Request) {
-				echo.Answer(w, url.Values{"client_secret": {value}}.Encode())
-			}
-			kv := f.client(KeyVaultOptions{})
-			wantNoEcho(t, "the error", kv.SetSecret(t.Context(), testVaultURI, "x", value, time.Now().Add(time.Hour), nil), value)
-			if len(f.bodies) == 0 || graphtest.Leaked(f.bodies[0], value) == "" {
-				t.Error("the vault never saw the value")
-			}
-			// A read sends no value, only its token: no answer that isn't one
-			// reaches its error either.
-			for _, p := range []string{"a malformed", "a redirect", "a 307", "an answer"} {
-				if strings.HasPrefix(echo.Name, p) {
-					_, err := kv.Check(t.Context(), testVaultURI, "x")
-					wantNoEcho(t, "a read's error", err, value)
+	for shape, value := range map[string]string{"escaped": "canary.gen~a+b/c=d&e%f<g", "like a code": "canaryVaultEcho_Value123456"} {
+		if (tokenerr.SafeCode(value) != "") != (shape == "like a code") {
+			t.Fatalf("%q isn't %s", value, shape)
+		}
+		for _, echo := range graphtest.VaultEchoAnswers(t) {
+			t.Run(shape+"/"+echo.Name, func(t *testing.T) {
+				f := newFakeVaultServer(t)
+				f.handle = func(w http.ResponseWriter, _ *http.Request) {
+					echo.Answer(w, url.Values{"client_secret": {value}}.Encode())
 				}
-			}
-		})
+				kv := f.client(KeyVaultOptions{})
+				wantNoEcho(t, "the error", kv.SetSecret(t.Context(), testVaultURI, "x", logging.Secret(value), time.Now().Add(time.Hour), nil), value)
+				if len(f.bodies) == 0 || graphtest.Leaked(f.bodies[0], value) == "" {
+					t.Error("the vault never saw the value")
+				}
+				// A read sends no value, only its token: no answer that isn't one
+				// reaches its error either.
+				for _, p := range []string{"a malformed", "a redirect", "a 307", "an answer"} {
+					if strings.HasPrefix(echo.Name, p) {
+						_, err := kv.Check(t.Context(), testVaultURI, "x")
+						wantNoEcho(t, "a read's error", err, value)
+					}
+				}
+			})
+		}
 	}
 }
 
