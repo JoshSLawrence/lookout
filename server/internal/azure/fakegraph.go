@@ -95,6 +95,10 @@ type FakeGraph struct {
 	mu      sync.Mutex
 	tenants map[uuid.UUID]*fakeTenant
 	now     func() time.Time
+	// values makes the client secret values AddPassword creates, if set
+	// (SetNewClientSecretValues), and made counts those it has made.
+	values func(n int) string
+	made   int
 }
 
 var _ Graph = (*FakeGraph)(nil)
@@ -130,6 +134,13 @@ type fakeTenant struct {
 	// in the tenant. denySPReads makes reading them fail with a 403.
 	servicePrincipals map[uuid.UUID]bool
 	denySPReads       bool
+	// noDelta makes delta queries fail as Graph answers a tenant that has
+	// none, such as an Azure AD B2C tenant; deltaQueries counts the delta
+	// queries it was sent. unlisted are the app registrations Applications
+	// leaves out, though they exist, as a list read across a change can.
+	noDelta      bool
+	deltaQueries int
+	unlisted     map[uuid.UUID]bool
 }
 
 // fakeValue is a client secret AddPassword created. rejected is whether
@@ -194,6 +205,7 @@ func (g *FakeGraph) seed(s FakeTenantSeed) {
 		values: map[string]fakeValue{},
 
 		servicePrincipals: map[uuid.UUID]bool{},
+		unlisted:          map[uuid.UUID]bool{},
 	}
 	g.tenants[s.TenantID] = t
 	// The seeded app registrations' dates are whole days, so every process
@@ -430,6 +442,7 @@ func (f *fakeTenantGraph) ApplicationsDelta(ctx context.Context, deltaLink strin
 		return Delta{}, err
 	}
 	defer f.g.mu.Unlock()
+	t.deltaQueries++
 	from := int64(-1)
 	if deltaLink != "" {
 		token, ok := strings.CutPrefix(deltaLink, fakeDeltaPrefix)
@@ -438,10 +451,21 @@ func (f *fakeTenantGraph) ApplicationsDelta(ctx context.Context, deltaLink strin
 		if !ok || !ok2 || err != nil || tenant != t.seed.TenantID.String() {
 			return Delta{}, fmt.Errorf("fake: %q isn't a delta link for this tenant", deltaLink)
 		}
+		// An expired link is refused as such first, so a sync goes on to a
+		// delta query from the start, which noDelta refuses.
 		if n < t.minDelta {
 			return Delta{}, fmt.Errorf("%w: fake: delta links before %d have expired", ErrDeltaExpired, t.minDelta)
 		}
 		from = n
+	}
+	if t.noDelta {
+		refusal := &GraphError{Status: 400, Code: "Request_UnsupportedQuery", Message: "Change enumeration is not supported for requested tenant."}
+		if deltaLink != "" {
+			// As GraphClient has it: only a delta query from the start says
+			// the tenant has none.
+			return Delta{}, refusal
+		}
+		return Delta{}, fmt.Errorf("%w: %w", ErrDeltaUnsupported, refusal)
 	}
 	d := Delta{DeltaLink: fakeDeltaPrefix + t.seed.TenantID.String() + "." + strconv.FormatInt(t.seq, 10)}
 	for _, id := range sortedIDs(t.apps) {
@@ -455,6 +479,23 @@ func (f *fakeTenantGraph) ApplicationsDelta(ctx context.Context, deltaLink strin
 		}
 	}
 	return d, nil
+}
+
+// Applications implements TenantGraph. It leaves out the app registrations
+// HideFromList hides.
+func (f *fakeTenantGraph) Applications(ctx context.Context) ([]Application, error) {
+	t, err := f.tenant(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	defer f.g.mu.Unlock()
+	var out []Application
+	for _, id := range sortedIDs(t.apps) {
+		if a := t.apps[id]; !a.deleted && !t.unlisted[id] {
+			out = append(out, cloneApp(a.app))
+		}
+	}
+	return out, nil
 }
 
 func sortedIDs(apps map[uuid.UUID]*fakeApp) []uuid.UUID {
@@ -785,6 +826,38 @@ func (g *FakeGraph) ExpireDeltaLinks(tenantID uuid.UUID) {
 	t.minDelta = t.seq
 }
 
+// SetDeltaUnsupported makes a tenant refuse delta queries, as Graph refuses
+// an Azure AD B2C tenant's, with a 400 Request_UnsupportedQuery, or with false
+// answers them again. Only a delta query from the start fails with
+// ErrDeltaUnsupported; one from a delta link fails with the 400 alone.
+func (g *FakeGraph) SetDeltaUnsupported(tenantID uuid.UUID, unsupported bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mustTenant(tenantID).noDelta = unsupported
+}
+
+// DeltaQueries returns how many delta queries a tenant has been sent.
+func (g *FakeGraph) DeltaQueries(tenantID uuid.UUID) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.mustTenant(tenantID).deltaQueries
+}
+
+// HideFromList makes listing a tenant's app registrations (Applications)
+// leave one out, though reading it alone still finds it, or with false lists
+// it again.
+func (g *FakeGraph) HideFromList(tenantID, objectID uuid.UUID, hide bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	g.mustApp(t, objectID)
+	if hide {
+		t.unlisted[objectID] = true
+	} else {
+		delete(t.unlisted, objectID)
+	}
+}
+
 // ThrottleNext makes the next n requests to a tenant count as throttled
 // and retried.
 func (g *FakeGraph) ThrottleNext(tenantID uuid.UUID, n int) {
@@ -817,8 +890,10 @@ func (g *FakeGraph) ServicePrincipalID(tenantID uuid.UUID) uuid.UUID {
 
 // AddPassword implements TenantGraph. Like Graph, it needs a write mode
 // that covers the app registration: Tenant-wide, or Owned-only with the
-// connection one of its Entra owners. The value is random, and the fake
-// keeps none.
+// connection one of its Entra owners. The value is random, shaped like
+// Entra's (newValueLocked), unless the test chose them
+// (SetNewClientSecretValues). The fake keeps each value it makes, in memory
+// (fakeTenant.values), so that Entra accepts it for a token, as it would.
 func (f *fakeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, displayName string, end time.Time) (NewClientSecret, error) {
 	if err := ctx.Err(); err != nil {
 		return NewClientSecret{}, err
@@ -839,11 +914,10 @@ func (f *fakeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, d
 		t.failAdd--
 		return NewClientSecret{}, &ConnectionError{Problem: ProblemUnreachable, Err: &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: addPassword failed"}}
 	}
-	raw := make([]byte, 30)
-	if _, err := rand.Read(raw); err != nil {
+	value, err := f.g.newValueLocked()
+	if err != nil {
 		return NewClientSecret{}, err
 	}
-	value := strings.NewReplacer("+", "~", "/", "_", "=", "").Replace(base64.StdEncoding.EncodeToString(raw))
 	now := f.g.now().UTC().Truncate(time.Second)
 	name, hint, ends := displayName, value[:3], end.UTC().Truncate(time.Second)
 	s := ClientSecret{KeyID: uuid.New(), DisplayName: &name, Hint: &hint, Start: &now, End: &ends}
@@ -856,6 +930,45 @@ func (f *fakeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, d
 		return NewClientSecret{}, &ConnectionError{Problem: ProblemUnreachable, Err: &GraphError{Status: 504, Code: "gatewayTimeout", Message: "fake: addPassword acted, but its answer was lost"}}
 	}
 	return NewClientSecret{ClientSecret: s, Value: logging.Secret(value)}, nil
+}
+
+// newValueLocked is a new client secret value: the next of those the test
+// chose, or a random one shaped like Entra's, 40 characters: three, which
+// are its hint, then 8Q~, then 34 more. Being Entra's shape, it never looks
+// like an error code (tokenerr.SafeCode), so no test passes or fails by the
+// chance that it does.
+func (g *FakeGraph) newValueLocked() (string, error) {
+	g.made++
+	if g.values != nil {
+		// The panics don't quote the value: a test's leak sweep would report
+		// it, in place of why.
+		v := g.values(g.made)
+		if len(v) < 3 {
+			panic(fmt.Sprintf("fake Graph: chosen client secret value %d is %d characters, shorter than its hint, which is 3", g.made, len(v)))
+		}
+		for _, t := range g.tenants {
+			if _, ok := t.values[v]; ok {
+				panic(fmt.Sprintf("fake Graph: chosen client secret value %d was made before: choose a new one each time", g.made))
+			}
+		}
+		return v, nil
+	}
+	raw := make([]byte, 30)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	random := strings.NewReplacer("+", "~", "/", "_", "=", "").Replace(base64.StdEncoding.EncodeToString(raw))
+	return random[:3] + "8Q~" + random[6:], nil
+}
+
+// SetNewClientSecretValues makes the values of the client secrets that
+// AddPassword creates from now on, in any tenant, values(n) for the nth, from
+// 1, or with nil random ones again. AddPassword panics if a value is shorter
+// than 3 characters, its hint, or is one the fake made before, in any tenant.
+func (g *FakeGraph) SetNewClientSecretValues(values func(n int) string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.values, g.made = values, 0
 }
 
 // RemovePassword implements TenantGraph.

@@ -43,7 +43,8 @@ RETURNING *;
 -- name: SetEntraConnection :one
 -- Replaces the Entra connection. What Lookout learned through the old one
 -- no longer holds: the write mode is checked again, and the next sync, due
--- at once, is a full sync.
+-- at once, is a full sync, which tries a delta query again even if the Entra
+-- tenant had a list sync.
 UPDATE entra_tenants
 SET client_id = @client_id,
     client_secret_key_version = @client_secret_key_version,
@@ -64,6 +65,7 @@ SET client_id = @client_id,
     sign_in_approval_client_id = NULL,
     sign_in_approval_checked_at = NULL,
     delta_link = NULL,
+    sync_mode = 'delta',
     last_sync_finished_at = NULL,
     last_sync_error = NULL,
     last_sync_error_at = NULL,
@@ -130,12 +132,16 @@ WHERE tenant_id = @tenant_id AND client_secret_set_at = @connection_set_at;
 
 -- name: ListEntraTenantsDueForSync :many
 -- The Entra tenants whose last sync finished at least their
--- Organization's sync interval ago, or that have never synced.
+-- Organization's sync interval ago, or that have never synced. One with a
+-- list sync is due list_sync_interval_seconds after its last, whatever its
+-- Organization's sync interval.
 SELECT entra_tenants.tenant_id
 FROM entra_tenants
 JOIN organizations ON organizations.id = entra_tenants.organization_id
 WHERE entra_tenants.last_sync_finished_at IS NULL
-   OR entra_tenants.last_sync_finished_at <= now() - make_interval(secs => organizations.sync_interval_seconds)
+   OR entra_tenants.last_sync_finished_at <= now() - make_interval(secs => CASE
+        WHEN entra_tenants.sync_mode = 'list' THEN sqlc.arg(list_sync_interval_seconds)::integer
+        ELSE organizations.sync_interval_seconds END)
 ORDER BY entra_tenants.last_sync_finished_at NULLS FIRST, entra_tenants.tenant_id;
 
 -- name: ListEntraTenantSyncTimes :many
@@ -146,14 +152,17 @@ SELECT tenant_id, created_at, last_sync_succeeded_at FROM entra_tenants;
 -- last_sync_finished_at and the sync's health are as the sync starts, which
 -- it records what it found after.
 SELECT t.tenant_id, t.organization_id, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext,
-    t.client_secret_set_at, t.delta_link, t.last_full_sync_at, t.write_mode_checked_at, t.owners_refreshed_at,
+    t.client_secret_set_at, t.delta_link, t.sync_mode, t.last_full_sync_at, t.write_mode_checked_at, t.owners_refreshed_at,
     t.last_sync_finished_at, t.last_sync_problem, t.first_sync_failure_at, t.sync_failures, t.sync_failing_since
 FROM entra_tenants t
 JOIN organizations o ON o.id = t.organization_id
 WHERE t.tenant_id = @tenant_id;
 
--- name: RecordSyncStarted :exec
-UPDATE entra_tenants SET last_sync_started_at = now() WHERE tenant_id = @tenant_id;
+-- name: RecordSyncStarted :one
+-- Records that a sync started, and returns when, by the database's clock,
+-- which dates the client secrets the mirror gains while it runs.
+UPDATE entra_tenants SET last_sync_started_at = now() WHERE tenant_id = @tenant_id
+RETURNING last_sync_started_at::timestamptz;
 
 -- name: RecordSyncSucceeded :one
 -- Records a sync through the connection whose client secret was set at
@@ -165,9 +174,12 @@ UPDATE entra_tenants SET last_sync_started_at = now() WHERE tenant_id = @tenant_
 -- A sync that passes clears its health (package vaulthealth). It returns what
 -- decides whether Organization admins are due an email about the connection's
 -- health, and what the last sync had found, if it failed, which says why it was
--- failing.
+-- failing. sync_mode is how it synced, delta or list, and it returns the mode
+-- before, so the sync that first finds the tenant has no delta queries says so
+-- once. A list sync has no delta link.
 UPDATE entra_tenants t
-SET delta_link = @delta_link,
+SET delta_link = sqlc.narg(delta_link),
+    sync_mode = @sync_mode,
     last_sync_finished_at = now(),
     last_sync_succeeded_at = now(),
     last_full_sync_at = CASE WHEN sqlc.arg(full_sync)::boolean THEN sqlc.arg(started_at)::timestamptz ELSE t.last_full_sync_at END,
@@ -181,12 +193,12 @@ SET delta_link = @delta_link,
     -- The sync reached Entra, so its client secret decrypted.
     client_secret_unreadable_at = NULL,
     client_secret_unreadable_reason = NULL
-FROM (SELECT o.tenant_id, o.last_sync_problem, o.first_sync_failure_at, o.sync_failing_since FROM entra_tenants o WHERE o.tenant_id = @tenant_id) old
+FROM (SELECT o.tenant_id, o.last_sync_problem, o.first_sync_failure_at, o.sync_failing_since, o.sync_mode FROM entra_tenants o WHERE o.tenant_id = @tenant_id) old
 WHERE t.tenant_id = @tenant_id AND old.tenant_id = t.tenant_id AND t.client_secret_set_at = @connection_set_at
 RETURNING t.organization_id, old.last_sync_problem AS was_problem, old.first_sync_failure_at AS was_first_failure_at,
     old.sync_failing_since AS was_failing_since,
     t.key_vault_checked_at, t.key_vault_problem, t.key_vault_first_failure_at, t.key_vault_failing_since,
-    t.write_insufficient_since, t.notified_failing_since;
+    t.write_insufficient_since, t.notified_failing_since, old.sync_mode AS was_sync_mode, t.display_name;
 
 -- name: RecordSyncFailed :one
 -- Records a failed sync at failed_at, the database's clock (GetClock). If the

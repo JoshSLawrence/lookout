@@ -648,10 +648,11 @@ func (e OwnershipTransferTeamTarget) Valid() bool {
 
 // Defines values for PasswordLifetimeStatus.
 const (
-	PasswordLifetimeStatusNotSet     PasswordLifetimeStatus = "not_set"
-	PasswordLifetimeStatusSet        PasswordLifetimeStatus = "set"
-	PasswordLifetimeStatusUnknown    PasswordLifetimeStatus = "unknown"
-	PasswordLifetimeStatusUnreadable PasswordLifetimeStatus = "unreadable"
+	PasswordLifetimeStatusNotSet      PasswordLifetimeStatus = "not_set"
+	PasswordLifetimeStatusSet         PasswordLifetimeStatus = "set"
+	PasswordLifetimeStatusUnknown     PasswordLifetimeStatus = "unknown"
+	PasswordLifetimeStatusUnreadable  PasswordLifetimeStatus = "unreadable"
+	PasswordLifetimeStatusUnsupported PasswordLifetimeStatus = "unsupported"
 )
 
 // Valid indicates whether the value is a known member of the PasswordLifetimeStatus enum.
@@ -664,6 +665,8 @@ func (e PasswordLifetimeStatus) Valid() bool {
 	case PasswordLifetimeStatusUnknown:
 		return true
 	case PasswordLifetimeStatusUnreadable:
+		return true
+	case PasswordLifetimeStatusUnsupported:
 		return true
 	default:
 		return false
@@ -2180,7 +2183,9 @@ type EntraTenant struct {
 	// PasswordLifetime The `passwordLifetime` restriction of the Entra tenant's default app
 	// management policy, which caps how long client secrets can live.
 	// `unreadable` means the connection may not read the policy: grant it
-	// `Policy.Read.ApplicationConfiguration` to let it.
+	// `Policy.Read.ApplicationConfiguration` to let it. `unsupported` means
+	// Microsoft Graph refused to read it for another reason, as a tenant
+	// that doesn't offer the policy may: no permission changes that.
 	PasswordLifetime PasswordLifetime `json:"passwordLifetime"`
 
 	// SelfRotation How Lookout rotates a connection's own client secret (self-rotation):
@@ -3171,7 +3176,9 @@ type OwnershipTransferTeamTarget string
 // PasswordLifetime The `passwordLifetime` restriction of the Entra tenant's default app
 // management policy, which caps how long client secrets can live.
 // `unreadable` means the connection may not read the policy: grant it
-// `Policy.Read.ApplicationConfiguration` to let it.
+// `Policy.Read.ApplicationConfiguration` to let it. `unsupported` means
+// Microsoft Graph refused to read it for another reason, as a tenant
+// that doesn't offer the policy may: no permission changes that.
 type PasswordLifetime struct {
 	// Days maxLifetime in whole days.
 	Days *int `json:"days"`

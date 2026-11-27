@@ -105,7 +105,7 @@ func TestWorkerSyncsRegisteredEntraTenants(t *testing.T) {
 		t.Errorf("mirrored %d app registrations, want %d", mirrored, want)
 	}
 	err = testutil.GatherAndCompare(reg, strings.NewReader(`
-# HELP lookout_entra_syncs_total Syncs of Entra tenants, by kind (full or delta) and outcome (success or failure).
+# HELP lookout_entra_syncs_total Syncs of Entra tenants, by kind (full, delta or list) and outcome (success or failure).
 # TYPE lookout_entra_syncs_total counter
 lookout_entra_syncs_total{kind="full",outcome="success"} 1
 `), "lookout_entra_syncs_total")

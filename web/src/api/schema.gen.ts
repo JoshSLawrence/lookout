@@ -4094,11 +4094,13 @@ export interface components {
          * @description The `passwordLifetime` restriction of the Entra tenant's default app
          *     management policy, which caps how long client secrets can live.
          *     `unreadable` means the connection may not read the policy: grant it
-         *     `Policy.Read.ApplicationConfiguration` to let it.
+         *     `Policy.Read.ApplicationConfiguration` to let it. `unsupported` means
+         *     Microsoft Graph refused to read it for another reason, as a tenant
+         *     that doesn't offer the policy may: no permission changes that.
          */
         PasswordLifetime: {
             /** @enum {string} */
-            status: "unknown" | "not_set" | "set" | "unreadable";
+            status: "unknown" | "not_set" | "set" | "unreadable" | "unsupported";
             /** @description The ISO 8601 duration Entra reports, such as `P90D`. */
             maxLifetime: string | null;
             /** @description maxLifetime in whole days. */

@@ -255,6 +255,7 @@ const auditActionLabels: Record<string, string> = {
   "entra_tenant.registered": "Entra tenant registered",
   "entra_tenant.updated": "Entra tenant changed",
   "entra_tenant.removed": "Entra tenant removed",
+  "entra_tenant.switched_to_list_sync": "Switched to list sync",
   "key_vault.registered": "Vault registered",
   "key_vault.updated": "Registered vault renamed",
   "key_vault.connection_changed": "Registered vault’s connection changed",
@@ -485,6 +486,8 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Changed the Entra tenant ${text(d, "displayName")}${describeEntraChanges(d.changes)}`;
     case "entra_tenant.removed":
       return `Removed the Entra tenant ${text(d, "displayName")}`;
+    case "entra_tenant.switched_to_list_sync":
+      return "Switched to list sync: Microsoft Graph refused delta queries for this Entra tenant.";
     case "key_vault.registered":
       return `Registered the vault ${text(d, "name")} (${text(d, "vaultUri")}), reached with ${auditedConnection(text(d, "connection"), text(d, "connectionKind"))}`;
     case "key_vault.updated": {

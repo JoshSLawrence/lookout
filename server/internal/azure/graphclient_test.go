@@ -472,6 +472,9 @@ func TestPasswordLifetime(t *testing.T) {
 		want   PasswordLifetime
 	}{
 		{"forbidden", 403, `{"error":{"code":"Authorization_RequestDenied","message":"no"}}`, PasswordLifetime{Status: PasswordLifetimeUnreadable}},
+		// As an Azure AD B2C tenant may answer: the sync goes on without it.
+		{"refused", 400, `{"error":{"code":"Request_BadRequest","message":"not supported"}}`, PasswordLifetime{Status: PasswordLifetimeUnsupported}},
+		{"unauthorized", 401, `{"error":{"code":"InvalidAuthenticationToken","message":"no"}}`, PasswordLifetime{Status: PasswordLifetimeUnreadable}},
 		{"disabled policy", 200, `{"isEnabled":false,"applicationRestrictions":{"passwordCredentials":[{"restrictionType":"passwordLifetime","maxLifetime":"P90D"}]}}`, PasswordLifetime{Status: PasswordLifetimeNotSet}},
 		{"other restrictions", 200, `{"isEnabled":true,"applicationRestrictions":{"passwordCredentials":[{"restrictionType":"passwordAddition","maxLifetime":null}]}}`, PasswordLifetime{Status: PasswordLifetimeNotSet}},
 		{"set", 200, `{"isEnabled":true,"applicationRestrictions":{"passwordCredentials":[{"restrictionType":"passwordLifetime","state":"enabled","maxLifetime":"P90D"}]}}`, PasswordLifetime{Status: PasswordLifetimeSet, MaxLifetime: "P90D", Days: 90}},
@@ -489,6 +492,97 @@ func TestPasswordLifetime(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A failure of the app management policy that may pass still fails the read,
+// so the sync that made it tries again.
+func TestPasswordLifetimeFailsWhatMayPass(t *testing.T) {
+	for _, status := range []int{http.StatusInternalServerError, http.StatusTooManyRequests, http.StatusRequestTimeout} {
+		f := newFakeMicrosoft(t)
+		f.json("/policies/defaultAppManagementPolicy", status, `{"error":{"code":"x","message":"try later"}}`)
+		tg, _ := f.client(t, GraphOptions{MaxRetries: 1})
+		if got, err := tg.PasswordLifetime(t.Context()); err == nil {
+			t.Errorf("%d: got %+v, want an error", status, got)
+		}
+	}
+}
+
+// A list sync reads every app registration, in pages of 999.
+func TestApplicationsList(t *testing.T) {
+	f := newFakeMicrosoft(t)
+	a1, a2 := uuid.NewString(), uuid.NewString()
+	f.json("/applications?$select="+applicationSelect+"&$top=999", 200,
+		`{"value":[{"id":"`+a1+`","appId":"`+uuid.NewString()+`","displayName":"One",
+			"passwordCredentials":[{"keyId":"`+uuid.NewString()+`","displayName":"s","hint":"abc","endDateTime":"2027-01-02T03:04:05Z"}]}],
+		  "@odata.nextLink":"{base}/applications?$skiptoken=page2"}`)
+	f.json("/applications?$skiptoken=page2", 200, `{"value":[{"id":"`+a2+`","appId":"`+uuid.NewString()+`","displayName":"Two"}]}`)
+	tg, _ := f.client(t, GraphOptions{})
+	apps, err := tg.Applications(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(apps) != 2 || apps[0].ObjectID.String() != a1 || apps[1].ObjectID.String() != a2 ||
+		len(apps[0].ClientSecrets) != 1 || *apps[0].ClientSecrets[0].Hint != "abc" {
+		t.Errorf("apps = %+v", apps)
+	}
+
+	f.json("/applications?$skiptoken=page2", 503, `{"error":{"code":"serviceUnavailable","message":"later"}}`)
+	tg, _ = f.client(t, GraphOptions{MaxRetries: 1})
+	if apps, err := tg.Applications(t.Context()); err == nil {
+		t.Errorf("a page that failed: got %d apps, want an error", len(apps))
+	}
+}
+
+// Only a 400 with the code Request_UnsupportedQuery, on the first request of a
+// delta query from the start, is ErrDeltaUnsupported. The same refusal of a
+// delta link, or of a later page, is an ordinary failure. (The sync switches a
+// tenant to list sync on ErrDeltaUnsupported only if it has never had a delta
+// link: TestADeltaTenantNeverSwitchesByAccident.)
+func TestApplicationsDeltaUnsupported(t *testing.T) {
+	const refusal = `{"error":{"code":"Request_UnsupportedQuery","message":"Change enumeration is not supported for requested tenant."}}`
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{"unsupported", 400, refusal, true},
+		{"another 400", 400, `{"error":{"code":"Request_BadRequest","message":"Change enumeration is not supported for requested tenant."}}`, false},
+		{"a 5xx with the code", 500, refusal, false},
+		{"a 429 with the code", 429, refusal, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeMicrosoft(t)
+			f.json("/applications/delta"+appSelect, tc.status, tc.body)
+			f.json("/applications/delta?$deltatoken=d1", tc.status, tc.body)
+			tg, _ := f.client(t, GraphOptions{MaxRetries: 1})
+			_, err := tg.ApplicationsDelta(t.Context(), "")
+			if err == nil {
+				t.Fatal("no error")
+			}
+			if errors.Is(err, ErrDeltaUnsupported) != tc.want {
+				t.Errorf("from the start: err = %v, want ErrDeltaUnsupported %v", err, tc.want)
+			}
+			if tc.want && !strings.Contains(err.Error(), "Request_UnsupportedQuery") {
+				t.Errorf("err = %v, want Graph's answer in it", err)
+			}
+			// A stored delta link: never.
+			_, err = tg.ApplicationsDelta(t.Context(), f.srv.URL+"/v1.0/applications/delta?$deltatoken=d1")
+			if err == nil || errors.Is(err, ErrDeltaUnsupported) {
+				t.Errorf("from a delta link: err = %v, want a failure that isn't ErrDeltaUnsupported", err)
+			}
+		})
+	}
+
+	t.Run("a later page", func(t *testing.T) {
+		f := newFakeMicrosoft(t)
+		f.json("/applications/delta"+appSelect, 200, `{"value":[],"@odata.nextLink":"{base}/applications/delta?$skiptoken=page2"}`)
+		f.json("/applications/delta?$skiptoken=page2", 400, refusal)
+		tg, _ := f.client(t, GraphOptions{})
+		if _, err := tg.ApplicationsDelta(t.Context(), ""); err == nil || errors.Is(err, ErrDeltaUnsupported) {
+			t.Errorf("a refused second page: err = %v, want a failure that isn't ErrDeltaUnsupported", err)
+		}
+	})
 }
 
 func TestDurationDays(t *testing.T) {

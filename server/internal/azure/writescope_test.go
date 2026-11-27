@@ -58,7 +58,7 @@ func TestKeyVaultCanOnlyCheckAndSet(t *testing.T) {
 // every TenantGraph method reads, except addPassword and removePassword.
 func TestGraphWritesOnlyPasswords(t *testing.T) {
 	want := []string{
-		"AddPassword", "AllOwners", "Application", "ApplicationByAppID", "ApplicationsDelta",
+		"AddPassword", "AllOwners", "Application", "ApplicationByAppID", "Applications", "ApplicationsDelta",
 		"CheckToken", "HasServicePrincipal", "Owners", "PasswordLifetime", "Permissions", "RemovePassword",
 	}
 	if got := methodNames(reflect.TypeFor[TenantGraph]()); !slices.Equal(got, want) {
@@ -244,6 +244,7 @@ func TestGraphClientWritesOnlyPasswords(t *testing.T) {
 			_, _ = tg.ApplicationsDelta(ctx, srv.URL+"/v1.0/applications/delta?$deltatoken=1")
 			_, _ = tg.Application(ctx, app)
 			_, _ = tg.ApplicationByAppID(ctx, app)
+			_, _ = tg.Applications(ctx)
 			_, _ = tg.Owners(ctx, app)
 			_, _ = tg.AllOwners(ctx)
 			_, _ = tg.PasswordLifetime(ctx)

@@ -836,7 +836,7 @@ func TestHealthEmailsOfLiftedVaults(t *testing.T) {
 			if !ok {
 				_, err = sc.h.pool.Exec(ctx, syncFailing, sc.contoso)
 			} else if err = sc.h.pool.QueryRow(ctx, `SELECT client_secret_set_at FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&set); err == nil {
-				_, err = q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{TenantID: sc.contoso, ConnectionSetAt: set, DeltaLink: new("x")})
+				_, err = q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{TenantID: sc.contoso, ConnectionSetAt: set, DeltaLink: new("x"), SyncMode: "delta"})
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -912,7 +912,7 @@ func TestHealthEmailNeverForNoToken(t *testing.T) {
 				if err := sc.h.pool.QueryRow(ctx, `SELECT client_secret_set_at FROM entra_tenants WHERE tenant_id = $1`, sc.contoso).Scan(&set); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{TenantID: sc.contoso, ConnectionSetAt: set, DeltaLink: new("x")}); err != nil {
+				if _, err := q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{TenantID: sc.contoso, ConnectionSetAt: set, DeltaLink: new("x"), SyncMode: "delta"}); err != nil {
 					t.Fatalf("recorded no sync: %v", err)
 				}
 			}

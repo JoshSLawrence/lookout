@@ -251,6 +251,10 @@ func TestEntraConnectionSelfRotation(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM client_secrets WHERE key_id = $1`, seeded.KeyID); n != 0 {
 		t.Fatal("the removed client secret is still in the mirror")
 	}
+	// It leaves a tombstone, so no sync puts it back (#299).
+	if n := h.count(`SELECT count(*) FROM removed_client_secrets WHERE app_registration_id = $1 AND key_id = $2`, a.Id, seeded.KeyID); n != 1 {
+		t.Errorf("%d tombstones of the removed client secret, want 1", n)
+	}
 	if !slices.Contains(h.auditActions(o.orgID), "connection.cleaned_up") {
 		t.Fatal("no connection.cleaned_up audit entry")
 	}

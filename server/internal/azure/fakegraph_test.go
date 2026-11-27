@@ -2,8 +2,11 @@ package azure_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
@@ -13,6 +16,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
 )
 
 // The seeded tenants' connections can read service principals, as their
@@ -202,5 +206,57 @@ func TestFakeGraphThrottlingCounts(t *testing.T) {
 				t.Errorf("throttled = %v, want 2", got)
 			}
 		}
+	}
+}
+
+// The fake's client secret values are shaped like Entra's, so never like an
+// error code, unless the test chooses them.
+func TestFakeGraphClientSecretValues(t *testing.T) {
+	g := azure.NewFakeGraph()
+	tid := azure.FakeTenants[0].TenantID
+	app := g.AddApplication(tid, azure.FakeApp{DisplayName: "Values"})
+	add := func() string {
+		t.Helper()
+		s, err := g.Tenant(azure.FakeConnection(tid)).AddPassword(t.Context(), app.ObjectID, "v", time.Now().Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Value.Reveal()
+	}
+	seen := map[string]bool{}
+	for range 200 {
+		v := add()
+		if len(v) != 40 || v[3:6] != "8Q~" || tokenerr.SafeCode(v) != "" || seen[v] {
+			t.Fatalf("%q isn't a new value shaped like Entra's", v)
+		}
+		seen[v] = true
+	}
+	g.SetNewClientSecretValues(func(n int) string { return fmt.Sprintf("chosen%d", n) })
+	if a, b := add(), add(); a != "chosen1" || b != "chosen2" {
+		t.Errorf("%q, %q; want the chosen values", a, b)
+	}
+	g.SetNewClientSecretValues(nil)
+	if v := add(); v[3:6] != "8Q~" {
+		t.Errorf("%q, once values aren't chosen", v)
+	}
+	// It refuses a value it can't make, or made before, whoever chose it,
+	// saying which it was by its number, not the value, which a leak sweep
+	// would find.
+	random := add()
+	for name, tc := range map[string]struct{ value, says string }{
+		"too short":             {"ab", "value 1 is 2 characters"},
+		"chosen before":         {"chosen1", "value 1 was made before"},
+		"made at random before": {random, "value 1 was made before"},
+	} {
+		g.SetNewClientSecretValues(func(int) string { return tc.value })
+		func() {
+			defer func() {
+				r := fmt.Sprint(recover())
+				if !strings.Contains(r, tc.says) || strings.Contains(r, tc.value) {
+					t.Errorf("%s: %q panicked with %s", name, tc.value, r)
+				}
+			}()
+			add()
+		}()
 	}
 }

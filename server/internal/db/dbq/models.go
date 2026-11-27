@@ -316,6 +316,7 @@ type EntraTenant struct {
 	NotifiedProblem              *string
 	FailingNotifiedAt            *time.Time
 	WriteInsufficientSince       *time.Time
+	SyncMode                     string
 }
 
 type Invitation struct {
@@ -570,6 +571,12 @@ type RegisteredVaultTeam struct {
 	RegisteredVaultID uuid.UUID
 	TeamID            uuid.UUID
 	OrganizationID    uuid.UUID
+}
+
+type RemovedClientSecret struct {
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+	RemovedAt         time.Time
 }
 
 type RotationBinding struct {
