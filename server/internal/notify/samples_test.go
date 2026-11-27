@@ -397,8 +397,10 @@ func samples() []sample {
 			ConnectionData: vaultConn, Failures: 5,
 			Error: "Microsoft Graph didn't create the client secret. Lookout tries again; if it keeps failing, check Lookout's logs.",
 		}},
+		// Stuck after a failed attempt, as an interrupted rotation leaves
+		// it: the email counts no attempts.
 		{"connection_rotation_failed_stuck", KindConnectionRotationFailed, ConnectionRotationFailedData{
-			ConnectionData: vaultConn, Failures: 1,
+			ConnectionData: vaultConn, Failures: 2,
 			Error: "The Entra connection only has Application.Read.All, so Lookout can't create client secrets. An interrupted rotation left a new client secret (key ID " +
 				sampleKeyID + ") on the app registration, and Lookout can't finish or remove it until it may write there again.",
 			CurrentExpiresAt: &expiry, Stuck: true,
@@ -773,7 +775,7 @@ func busyDigest() DigestData {
 			attentionItem("Broken binding", "HR Portal", "", "Key Vault secret hr-portal-client-secret", at(-2, 0), AttentionSince, true),
 			attentionItem("Rotation failing", "Ledger Export", "", "Key Vault secret ledger-export", at(-1, -2), AttentionSince, true),
 			attentionItem("Client secret expired", "Legacy Reporting", "", "reporting-2025, unmanaged", at(-3, 0), AttentionExpired, true),
-			attentionItem("Deleted in Entra", "Fabrikam Connector", "", "Key Vault secret fabrikam-sync, paused", at(-1, 0), AttentionSince, false),
+			attentionItem("Deleted in Entra", "Fabrikam Connector", "", "Key Vault secret fabrikam-sync, paused", at(-1, 0), AttentionSince, true),
 			attentionItem("Orphaned client secret", "Payroll API", "", "Lookout: payroll 2026-11-14, still in Entra", at(-4, 0), AttentionSince, false),
 		},
 		More:    3,

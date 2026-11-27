@@ -1159,6 +1159,10 @@ func TestDigestNeedsAttention(t *testing.T) {
 				if it.URL != bindingRow {
 					t.Errorf("%s links to %q, want %q", what, it.URL, bindingRow)
 				}
+				// Each is in the danger colour, as its email's pill.
+				if !it.Danger {
+					t.Errorf("%s isn't in the danger colour", what)
+				}
 				return
 			}
 		}

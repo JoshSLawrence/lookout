@@ -1,15 +1,15 @@
 {{define "title"}}Self-rotation of {{.Connection}} is failing{{end}}
 
 {{- define "body" -}}
-{{if and .CurrentExpiresAt (expired .CurrentExpiresAt) -}}
-Lookout couldn’t rotate its client secret, and the one it uses expired on {{date .CurrentExpiresAt}}, so the connection has stopped working. Fix this now.
+{{- $couldnt := or (and .Stuck "Lookout couldn’t finish rotating its client secret or remove the new one") "Lookout couldn’t rotate its client secret"}}
+{{- if and .CurrentExpiresAt (expired .CurrentExpiresAt) -}}
+{{$couldnt}}, and the one it uses expired on {{date .CurrentExpiresAt}}, so the connection has stopped working. Fix this now.
 {{- else -}}
-Lookout couldn’t rotate its client secret{{if eq .Failures 1}}.{{else}}: {{.Failures}} attempts in a row have failed.{{end}}
+{{$couldnt}}{{if or .Stuck (eq .Failures 1)}}.{{else}}: {{.Failures}} attempts in a row have failed.{{end}}
 {{- if .CurrentExpiresAt}} The client secret it uses keeps working until {{date .CurrentExpiresAt}}; fix this before then.
 {{- else}} Lookout still uses the client secret it has.
 {{- end}}
 {{- end}}
-{{- if .Stuck}} Lookout can’t rotate it until you do.{{end}}
 
 {{deflist
   (row "Connection" "text" (withoutArticle .Connection))
@@ -19,7 +19,7 @@ Lookout couldn’t rotate its client secret{{if eq .Failures 1}}.{{else}}: {{.Fa
 What to do:
 {{.Error}}
 
-Lookout keeps trying.
+{{if .Stuck}}Once it can write there again, Lookout finishes the rotation on its own.{{else}}Lookout keeps trying.{{end}}
 {{- if .SettingsURL}}
 
 {{.OpenLabel}}:

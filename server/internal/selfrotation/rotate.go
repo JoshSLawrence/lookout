@@ -881,11 +881,21 @@ func (r *Rotator) stuck(ctx context.Context, t target, b Blocked) error {
 		_, err = r.recorder.Record(ctx, tx, t.row.OrganizationID, notify.Event{
 			Kind: notify.KindConnectionRotationFailed, OrganizationAdmins: true,
 			Data: notify.ConnectionRotationFailedData{
-				ConnectionData: r.connectionData(t), Failures: failures, Error: message, CurrentExpiresAt: t.row.EndAt, Stuck: true,
+				ConnectionData: r.connectionData(t), Failures: failures, Error: message, CurrentExpiresAt: knownExpiry(t.row), Stuck: true,
 			},
 		})
 		return err
 	})
+}
+
+// knownExpiry is when the stored client secret expires, for Self-rotation
+// failed to say, or nil unless Lookout knows: if several client secrets
+// may be the stored one, EndAt is only the soonest of them.
+func knownExpiry(row dbq.ConnectionSelfRotation) *time.Time {
+	if row.ExpiryStatus != ExpiryKnown {
+		return nil
+	}
+	return row.EndAt
 }
 
 // rotate rotates the connection's client secret:
@@ -1519,7 +1529,7 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, t target, lease uu
 		_, err = r.recorder.Record(ctx, tx, t.row.OrganizationID, notify.Event{
 			Kind: notify.KindConnectionRotationFailed, OrganizationAdmins: true,
 			Data: notify.ConnectionRotationFailedData{
-				ConnectionData: r.connectionData(t), Failures: int(updated.ConsecutiveFailures), Error: message, CurrentExpiresAt: cur.EndAt,
+				ConnectionData: r.connectionData(t), Failures: int(updated.ConsecutiveFailures), Error: message, CurrentExpiresAt: knownExpiry(cur),
 			},
 		})
 		return err
