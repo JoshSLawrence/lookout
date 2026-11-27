@@ -1,0 +1,409 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+
+import type { AuditEntry, EntraTenant } from "../../api/client";
+import { contoso, fabrikam, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
+import { renderApp } from "../../test/render";
+import { server } from "../../test/server";
+
+const adminConsentUrl =
+  "https://login.microsoftonline.com/aaaaaaaa-1111-4111-8111-111111111111/v2.0/adminconsent?client_id=dddddddd-4444-4444-8444-444444444444&redirect_uri=https%3A%2F%2Flookout.contoso.example%2Fapi%2Fv1%2Fauth%2Fcallback&scope=openid%20profile%20email";
+
+const synced: EntraTenant = {
+  tenantId: "aaaaaaaa-1111-4111-8111-111111111111",
+  displayName: "Contoso production",
+  usersMaySignIn: true,
+  connection: {
+    clientId: "bbbbbbbb-2222-4222-8222-222222222222",
+    clientSecretSetAt: "2026-11-10T09:00:00Z",
+    clientSecretUnreadable: null,
+  },
+  writeMode: {
+    mode: "owned_only",
+    grantedPermissions: ["Application.Read.All", "Application.ReadWrite.OwnedBy"],
+    checkedAt: "2026-11-15T12:00:00Z",
+  },
+  passwordLifetime: { status: "set", maxLifetime: "P180D", days: 180 },
+  sync: {
+    inProgress: false,
+    lastStartedAt: "2026-11-15T12:00:00Z",
+    lastFinishedAt: "2026-11-15T12:00:02Z",
+    lastSucceededAt: "2026-11-15T12:00:02Z",
+    lastFullSyncAt: "2026-11-15T02:00:05Z",
+    lastError: null,
+    lastErrorAt: null,
+    lagSeconds: 42,
+  },
+  selfRotation: selfRotation(),
+  signInApproval: {
+    status: "not_approved",
+    checkedAt: "2026-11-15T12:00:00Z",
+    signInClientId: "dddddddd-4444-4444-8444-444444444444",
+    adminConsentUrl,
+  },
+  appRegistrationCount: 17,
+  createdAt: "2026-11-10T09:00:00Z",
+};
+
+const path = `/o/contoso/entra-tenants/${synced.tenantId}`;
+
+/** The page's header, once the page has loaded. */
+async function pageHeader() {
+  const title = await screen.findByRole("heading", { level: 1, name: /Contoso production/ });
+  const header = title.closest("header");
+  if (!header) throw new Error("the page's title isn't in a header");
+  return header;
+}
+
+/** What every admin's view of the page loads. */
+function tenantHandlers(tenant: EntraTenant = synced) {
+  return [
+    handlers.getMe(testMeWithOrgs),
+    handlers.getOrganization(contoso),
+    handlers.entraTenants({ entraTenants: [tenant] }),
+    handlers.entraTenant(tenant),
+  ];
+}
+
+describe("an Entra tenant's page", () => {
+  it("opens on its Entra connection: its client secret and what it may do", async () => {
+    server.use(...tenantHandlers());
+    renderApp(path);
+
+    expect(
+      await screen.findByRole("heading", { name: "Contoso production", level: 1 }),
+    ).toBeInTheDocument();
+    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumbs).getByRole("link", { name: "Entra tenants" })).toHaveAttribute(
+      "href",
+      "/o/contoso/entra-tenants",
+    );
+    expect(within(crumbs).getByText("Contoso production")).toHaveAttribute("aria-current", "page");
+
+    const header = await pageHeader();
+    expect(within(header).getByText("Owned-only")).toBeInTheDocument();
+    expect(within(header).getByText("Users may sign in")).toBeInTheDocument();
+    expect(within(header).getByText("Self-rotation: On")).toBeInTheDocument();
+    expect(within(header).queryByText("Can’t sync")).not.toBeInTheDocument();
+    // The line under the title: its ID, how many, and when it last synced.
+    expect(within(header).getByText(synced.tenantId)).toBeVisible();
+    expect(within(header).getByText(/17 app registrations · synced 42 s ago/)).toBeInTheDocument();
+
+    const tabs = screen.getByRole("tablist", { name: "Contoso production" });
+    expect(
+      within(tabs)
+        .getAllByRole("tab")
+        .map((t) => t.textContent),
+    ).toEqual(["Connection", "App registrations 17", "Details", "Activity"]);
+    expect(within(tabs).getByRole("tab", { name: "Connection" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+
+    const panel = screen.getByRole("tabpanel", { name: "Connection" });
+    const secret = within(panel).getByRole("region", { name: "Client secret" });
+    expect(within(secret).getByRole("group", { name: /Self-rotation of/ })).toBeInTheDocument();
+    expect(
+      within(secret).getByRole("button", {
+        name: "Turn off self-rotation of the Entra connection of Contoso production",
+      }),
+    ).toBeInTheDocument();
+    const access = within(panel).getByRole("region", { name: "Access" });
+    expect(access).toHaveTextContent("Lookout can rotate client secrets only on app registrations");
+    expect(within(access).getByText("Application.ReadWrite.OwnedBy")).toBeInTheDocument();
+    expect(within(access).getByText("180 days (app management policy)")).toBeInTheDocument();
+    expect(within(panel).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("opens the tab a link names, and keeps the open tab in the URL", async () => {
+    const asked: URL[] = [];
+    server.use(
+      ...tenantHandlers(),
+      handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }, (r) => {
+        asked.push(new URL(r.url));
+      }),
+    );
+    renderApp(`${path}?tab=details`);
+
+    const details = await screen.findByRole("tabpanel", { name: "Details" });
+    expect(within(details).getByText(synced.connection.clientId)).toBeInTheDocument();
+    const signIn = within(details).getByRole("region", { name: "Sign-in" });
+    expect(within(signIn).getByText("Not yet approved")).toBeInTheDocument();
+    expect(within(signIn).getByRole("link", { name: adminConsentUrl })).toHaveAttribute(
+      "href",
+      adminConsentUrl,
+    );
+    // The App registrations tab loads only once it's opened.
+    expect(asked).toEqual([]);
+
+    await userEvent.click(screen.getByRole("tab", { name: /App registrations/ }));
+    await waitFor(() => {
+      expect(window.location.search).toBe("?tab=app-registrations");
+    });
+    await waitFor(() => {
+      expect(asked.map((u) => u.searchParams.get("entraTenantId"))).toContain(synced.tenantId);
+    });
+
+    await userEvent.click(screen.getByRole("tab", { name: "Connection" }));
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+  });
+
+  it("lists the tenant's own app registrations, read-only", async () => {
+    server.use(
+      ...tenantHandlers(),
+      handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
+    );
+    renderApp(`${path}?tab=app-registrations`);
+    const panel = await screen.findByRole("tabpanel", { name: /App registrations/ });
+    expect(
+      await within(panel).findByText("No app registrations in Contoso production"),
+    ).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Its last sync found none.");
+  });
+
+  it("shows its Activity, the audit entries related to it", async () => {
+    const asked: URL[] = [];
+    const entry: AuditEntry = {
+      id: "1",
+      at: "2026-11-16T09:46:00Z",
+      action: "entra_tenant.registered",
+      actor: { type: "system", account: null },
+      actingRole: "system",
+      target: { type: "entra_tenant", id: synced.tenantId },
+      organizationId: contoso.id,
+      appRegistrationId: null,
+      teamId: null,
+      entraTenantId: synced.tenantId,
+      details: { displayName: "Contoso production" },
+    };
+    server.use(
+      ...tenantHandlers(),
+      handlers.auditActions({ groups: [] }),
+      handlers.members({ members: [] }),
+      handlers.orgAudit([{ entries: [entry], nextCursor: null }], (url) => {
+        asked.push(url);
+      }),
+    );
+    renderApp(`${path}?tab=activity`);
+    const panel = await screen.findByRole("tabpanel", { name: "Activity" });
+    expect(await within(panel).findByRole("table")).toBeInTheDocument();
+    expect(asked.map((u) => u.searchParams.get("entraTenantId"))).toEqual([synced.tenantId]);
+  });
+
+  it("says, on the Connection tab, that an Insufficient connection can't sync", async () => {
+    const insufficient: EntraTenant = {
+      ...synced,
+      writeMode: {
+        mode: "insufficient",
+        grantedPermissions: [],
+        checkedAt: synced.sync.lastErrorAt,
+      },
+    };
+    server.use(...tenantHandlers(insufficient));
+    renderApp(path);
+
+    expect(within(await pageHeader()).getByText("Can’t sync")).toBeInTheDocument();
+    const panel = screen.getByRole("tabpanel", { name: "Connection" });
+    expect(
+      within(panel).getByText(
+        "The connection can’t read every app registration. Grant it Application.ReadWrite.All, or Application.Read.All and Application.ReadWrite.OwnedBy, then Test the connection.",
+      ),
+    ).toBeVisible();
+    // It isn't an alert: it was so when the page loaded.
+    expect(within(panel).queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says a failing sync between the header and the tabs, whichever tab is open", async () => {
+    const failing: EntraTenant = {
+      ...synced,
+      sync: {
+        ...synced.sync,
+        lastError: "Entra rejected the client secret. Check that you copied its value.",
+        lastErrorAt: "2026-11-15T12:01:00Z",
+      },
+    };
+    server.use(...tenantHandlers(failing));
+    renderApp(`${path}?tab=details`);
+
+    const header = await pageHeader();
+    expect(within(header).getByText("Can’t sync")).toBeInTheDocument();
+    expect(
+      within(header).getByText(/17 app registrations · failing, last synced 42 s ago/),
+    ).toBeVisible();
+    const notice = screen.getByText(/The last sync failed/).closest("p");
+    expect(notice).toHaveTextContent("Entra rejected the client secret");
+    // Above the tabs, not in one, and not an alert.
+    expect(screen.getByRole("tabpanel", { name: "Details" })).not.toContainElement(notice);
+    expect(screen.getByRole("tablist").compareDocumentPosition(notice as Node)).toBe(
+      Node.DOCUMENT_POSITION_PRECEDING,
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says when it has never synced, and that its app registrations are on their way", async () => {
+    const never: EntraTenant = {
+      ...synced,
+      writeMode: { mode: null, grantedPermissions: [], checkedAt: null },
+      sync: {
+        inProgress: false,
+        lastStartedAt: null,
+        lastFinishedAt: null,
+        lastSucceededAt: null,
+        lastFullSyncAt: null,
+        lastError: null,
+        lastErrorAt: null,
+        lagSeconds: null,
+      },
+      appRegistrationCount: 0,
+    };
+    server.use(
+      ...tenantHandlers(never),
+      handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
+    );
+    renderApp(`${path}?tab=app-registrations`);
+
+    const header = await pageHeader();
+    expect(within(header).getByText(/0 app registrations · never synced/)).toBeVisible();
+    expect(within(header).getByText("Write mode not checked yet")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const panel = screen.getByRole("tabpanel", { name: /App registrations/ });
+    expect(await within(panel).findByText("Nothing synced yet")).toBeInTheDocument();
+    expect(panel).toHaveTextContent("Lookout syncs within a minute of registering.");
+  });
+
+  it("says when there's no such Entra tenant", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.entraTenants({ entraTenants: [] }),
+      handlers.entraTenantError(404, "not_found", "No such Entra tenant in this Organization."),
+    );
+    renderApp(path);
+    expect(
+      await screen.findByRole("heading", { name: "Entra tenant not found", level: 1 }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("No such Entra tenant");
+  });
+
+  it("is for Organization admins only, and asks the API for nothing of it", async () => {
+    const asked = vi.fn();
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.entraTenants({ entraTenants: [synced] }),
+      handlers.entraTenant(synced, asked),
+    );
+    renderApp(`/o/fabrikam/entra-tenants/${synced.tenantId}`);
+    expect(await screen.findByText(/^Only Organization admins can see/)).toBeInTheDocument();
+    expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("tests its connection from the header, and says what it found", async () => {
+    server.use(
+      ...tenantHandlers(),
+      handlers.testEntraConnection({
+        ok: false,
+        problem: "consent_missing",
+        message: "Grant Application.ReadWrite.All, with admin consent.",
+        writeMode: "insufficient",
+        grantedPermissions: [],
+      }),
+    );
+    renderApp(path);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Test the connection to Contoso production" }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Connection failed. Grant Application.ReadWrite.All",
+    );
+  });
+
+  it("edits it in a dialog", async () => {
+    const sent: unknown[] = [];
+    server.use(
+      ...tenantHandlers(),
+      handlers.updateEntraTenant({ ...synced, displayName: "Contoso prod" }, (request) => {
+        void request
+          .clone()
+          .json()
+          .then((body: unknown) => {
+            sent.push(body);
+          });
+      }),
+    );
+    renderApp(path);
+    await userEvent.click(await screen.findByRole("button", { name: "Edit Contoso production" }));
+    const form = screen.getByRole("form", { name: "Edit Contoso production" });
+    await userEvent.clear(within(form).getByLabelText("Display name"));
+    await userEvent.type(within(form).getByLabelText("Display name"), "Contoso prod");
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(sent).toEqual([{ displayName: "Contoso prod", usersMaySignIn: true }]);
+    });
+  });
+
+  it("copies the admin-consent link from the header's menu", async () => {
+    const writeText = vi.fn(() => Promise.resolve());
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    server.use(...tenantHandlers());
+    renderApp(path);
+    await userEvent.click(
+      await screen.findByRole("button", { name: "More actions for Contoso production" }),
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: "Copy the admin-consent link" }));
+    expect(writeText).toHaveBeenCalledWith(adminConsentUrl);
+    expect(await screen.findByText("Copied the admin-consent link.")).toBeInTheDocument();
+  });
+
+  it("turns self-rotation off from the Connection tab", async () => {
+    const sent: unknown[] = [];
+    server.use(
+      ...tenantHandlers(),
+      handlers.setEntraSelfRotation(selfRotation({ enabled: false, status: "disabled" }), (r) => {
+        void r
+          .clone()
+          .json()
+          .then((body: unknown) => {
+            sent.push(body);
+          });
+      }),
+    );
+    renderApp(path);
+    await userEvent.click(
+      await screen.findByRole("button", {
+        name: "Turn off self-rotation of the Entra connection of Contoso production",
+      }),
+    );
+    await waitFor(() => {
+      expect(sent).toEqual([{ enabled: false }]);
+    });
+  });
+
+  it("removes it once its name is typed, and goes back to Entra tenants", async () => {
+    const removed: (string | null)[] = [];
+    server.use(
+      ...tenantHandlers(),
+      handlers.removeEntraTenant((request) => {
+        removed.push(new URL(request.url).searchParams.get("confirm"));
+      }),
+    );
+    renderApp(path);
+    await userEvent.click(await screen.findByRole("button", { name: "Remove Contoso production" }));
+    const form = screen.getByRole("form", { name: "Remove Contoso production" });
+    expect(within(form).getByText(/17 app registrations/)).toBeInTheDocument();
+    const confirm = within(form).getByRole("button", { name: "Remove Entra tenant" });
+    expect(confirm).toBeDisabled();
+    // The list it goes back to no longer has it.
+    server.use(handlers.entraTenants({ entraTenants: [] }));
+    await userEvent.type(within(form).getByRole("textbox"), "Contoso production");
+    await userEvent.click(confirm);
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/o/contoso/entra-tenants");
+    });
+    expect(removed).toEqual(["Contoso production"]);
+  });
+});

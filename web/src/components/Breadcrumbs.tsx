@@ -4,6 +4,7 @@ import type { ComponentType } from "react";
 
 import {
   appRegistrationQuery,
+  entraTenantQuery,
   keyVaultConnectionQuery,
   meQuery,
   memberQuery,
@@ -137,6 +138,13 @@ export function MemberCrumb(): string {
   const { orgSlug = "", accountId = "" } = useParams({ strict: false });
   const member = useQuery({ ...memberQuery(orgSlug, accountId), enabled: false });
   return member.data?.member.account.displayName ?? "Member";
+}
+
+/** The Entra tenant in the URL. */
+export function EntraTenantCrumb(): string {
+  const { orgSlug = "", tenantId = "" } = useParams({ strict: false });
+  const tenant = useQuery({ ...entraTenantQuery(orgSlug, tenantId), enabled: false });
+  return tenant.data?.displayName ?? "Entra tenant";
 }
 
 /** The Registered vault in the URL. */

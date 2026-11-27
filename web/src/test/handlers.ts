@@ -424,6 +424,21 @@ export const handlers = {
       message: "Loading the Entra tenants failed.",
     }),
 
+  entraTenant: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", "get", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) => json("get", "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", 200, body, onRequest),
+
+  entraTenantError: (status: number, code: string, message: string) =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}"), () =>
+      HttpResponse.json({ code, message }, { status }),
+    ),
+
+  updateEntraTenant: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", "patch", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) => json("patch", "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", 200, body, onRequest),
+
   registerEntraTenant: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/entra-tenants", "post", 201>,
     onRequest?: (r: Request, p: Record<string, string>) => void,

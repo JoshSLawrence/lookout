@@ -665,9 +665,15 @@ export async function exportOrgAudit(
   return { blob, fileName };
 }
 
-/** Whose Activity: a Team's, an app registration's, or a Key Vault connection's. */
+/**
+ * Whose Activity: a Team's, an app registration's, a Key Vault connection's,
+ * or an Entra tenant's.
+ */
 export type ActivityOf =
-  { teamId: string } | { appRegistrationId: string } | { keyVaultConnectionId: string };
+  | { teamId: string }
+  | { appRegistrationId: string }
+  | { keyVaultConnectionId: string }
+  | { entraTenantId: string };
 
 /**
  * An Activity, newest first, a page at a time, filtered. A Team's holds its
@@ -675,12 +681,20 @@ export type ActivityOf =
  * registration's holds every audit entry related to it, for Team members of
  * the Team that claims it now and Organization admins. A Key Vault
  * connection's holds the entries about it, for Organization admins: the
- * Organization's audit log, filtered to it. Each fixes the filters for what
- * it's of: the Team, the app registration and so its Entra tenant, or the
- * Key Vault connection.
+ * Organization's audit log, filtered to it. An Entra tenant's is the audit
+ * log's entries related to it, its Entra connection and its app
+ * registrations, for Organization admins. Each fixes the filters for what
+ * it's of: the Team, the app registration and so its Entra tenant, the Key
+ * Vault connection, or the Entra tenant.
  */
 export const activityQuery = (orgSlug: string, of: ActivityOf, filters: AuditQuery = {}) => {
   const query = { ...filters };
+  if ("entraTenantId" in of) {
+    delete query.appRegistrationId;
+    // The audit log's own, filtered to the Entra tenant: it's shared with
+    // the audit log page's, as it's the same.
+    return orgAuditQuery(orgSlug, { ...query, entraTenantId: of.entraTenantId });
+  }
   if ("teamId" in of) {
     delete query.teamId;
   } else if ("appRegistrationId" in of) {
@@ -762,6 +776,20 @@ export const entraTenantsQuery = (orgSlug: string) =>
         "Loading Entra tenants",
         await api.GET("/api/v1/orgs/{orgSlug}/entra-tenants", { params: { path: { orgSlug } } }),
       ).entraTenants,
+    retry: retryTransient,
+  });
+
+/** One Entra tenant. Its key is under the list's, so what reloads the list reloads it too. */
+export const entraTenantQuery = (orgSlug: string, tenantId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "entra-tenants", tenantId],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Entra tenant",
+        await api.GET("/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}", {
+          params: { path: { orgSlug, tenantId } },
+        }),
+      ),
     retry: retryTransient,
   });
 

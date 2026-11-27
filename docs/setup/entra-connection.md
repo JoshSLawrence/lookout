@@ -141,7 +141,7 @@ or turning self-rotation off, deletes the previous one at once.
 
 Whenever Lookout won't rotate, it says so by email to Organization admins:
 
-- **Turned off** by an Organization admin on the Entra tenants page, or
+- **Turned off** by an Organization admin on its Entra tenant's page, or
   **blocked** because the connection may not write to its own app
   registration: Expiry warnings at the Organization default offsets. Turning
   it off mid-rotation removes the new client secret instead of switching to it.
@@ -329,7 +329,7 @@ Any other tenant ID also works with one of these connections, as a copy of
 that tenant whose connection is homed there, so several Organizations can
 each register one. Registering
 Contoso with "users may sign in" lets the fake sign-in page's Blake Member
-sign in. The sign-in approval column is what each tenant's card shows for
+sign in. The sign-in approval column is what each tenant's page shows for
 the fake sign-in app registration; a connection shows Unknown only once it
 loses `Application.Read.All`. Tests control the fake through
 `azure.FakeGraph`: they add and remove app registrations and client secrets,
