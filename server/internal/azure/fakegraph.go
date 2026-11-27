@@ -823,7 +823,8 @@ func (g *FakeGraph) ServicePrincipalID(tenantID uuid.UUID) uuid.UUID {
 // that covers the app registration: Tenant-wide, or Owned-only with the
 // connection one of its Entra owners. The value is random, shaped like
 // Entra's (newValueLocked), unless the test chose them
-// (SetNewClientSecretValues), and the fake keeps none.
+// (SetNewClientSecretValues). The fake keeps each value it makes, in memory
+// (fakeTenant.values), so that Entra accepts it for a token, as it would.
 func (f *fakeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, displayName string, end time.Time) (NewClientSecret, error) {
 	if err := ctx.Err(); err != nil {
 		return NewClientSecret{}, err

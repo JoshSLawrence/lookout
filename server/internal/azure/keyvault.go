@@ -687,6 +687,8 @@ func (r kvResponse) renewable(tenantID string) bool {
 	if !refused(r.status) {
 		return false
 	}
+	// Only the problem is read. The error itself is made without the secrets
+	// the request carried, so it may hold one: never keep or return it.
 	p := KeyVaultProblemOf(r.err(tenantID))
 	return p == KeyVaultForbidden || p == KeyVaultConnection
 }

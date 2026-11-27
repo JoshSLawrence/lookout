@@ -198,7 +198,9 @@ func RefuseRedirect(req *http.Request, _ []*http.Request) error {
 // whole or in part, and a secret may be shaped like a code: Entra's aren't, but
 // nothing else promises that, so a request that carried one names it here. A
 // code dropped by chance only says less: what the answer meant is read from the
-// code as it came.
+// code as it came. It doesn't catch an echo that leaves out the characters a code
+// can't have: written ab~cd~ef~gh, the code abcdefgh is kept. No vault is known
+// to answer like that, and a proxy that echoes a request quotes it as it came.
 func SafeCode(code string, sent ...string) string {
 	if len(code) > 64 || !errorCode.MatchString(code) {
 		return ""
