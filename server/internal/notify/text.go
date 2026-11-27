@@ -66,13 +66,14 @@ func textTemplateFuncs() map[string]any {
 		"deflist":   textDefList,
 		// As the HTML templates make a definition table's rows, so the two
 		// parts list the same facts.
-		"row":            c["row"],
-		"bindingRows":    c["bindingRows"],
-		"plural":         c["plural"],
-		"withoutArticle": c["withoutArticle"],
-		"sentence":       c["sentence"],
-		"elapsed":        c["elapsed"],
-		"passed":         c["passed"],
+		"row":             c["row"],
+		"bindingRows":     c["bindingRows"],
+		"plural":          c["plural"],
+		"withoutArticle":  c["withoutArticle"],
+		"sentence":        c["sentence"],
+		"elapsed":         c["elapsed"],
+		"connectionFrame": c["connectionFrame"],
+		"clause":          c["clause"],
 	}
 	maps.Copy(m, textFuncs())
 	return m

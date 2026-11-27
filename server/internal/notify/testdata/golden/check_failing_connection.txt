@@ -7,8 +7,7 @@ Failing · Key Vault connection · Vault writer
 
 Entra refuses the connection’s client secret, so Lookout gets no Key
 Vault token with it. The connection’s 3 Registered vaults are out of
-reach, so rotations into them fail until this is fixed. Lookout keeps
-checking, and emails you once the connection works again.
+reach, so rotations into them fail until this is fixed.
 
   Connection         Vault writer
   Client ID          2b9e0000-0000-4000-8000-000000000005
@@ -21,6 +20,8 @@ Check that what was saved is the client secret’s value, not its ID, that
 it belongs to the connection’s client ID, and that it wasn’t removed in
 Entra. If it isn’t right, save a new one in the connection’s settings in
 Lookout.
+
+Lookout keeps checking, and emails you once the connection works again.
 
 Open the connection’s settings:
 https://lookout.contoso.example/o/contoso/key-vaults/connections#7c1d0000-0000-4000-8000-000000000004

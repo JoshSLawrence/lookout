@@ -204,6 +204,11 @@ func TestEntraWords(t *testing.T) {
 					if part == PartPermissions && strings.Contains(e.Stops, "can’t sync the Entra tenant or rotate") {
 						t.Errorf("Insufficient says nothing syncs: %s", e.Stops)
 					}
+					// The lede's first sentence says why it can't sync, so this one
+					// says what that does, in one sentence, without how syncs work.
+					if part == PartPermissions && (strings.Contains(e.Stops, "every sync") || strings.Contains(e.Stops, ". ") || !strings.Contains(e.Stops, "out of date")) {
+						t.Errorf("Insufficient's lede says more than what it stops: %s", e.Stops)
+					}
 					if part == PartKeyVault {
 						writes = use.VaultBindings > 0
 					}

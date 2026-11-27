@@ -330,17 +330,15 @@ func componentFuncs() map[string]any {
 			}
 			return s
 		},
+		// connectionFrame is a connection's name as an eyebrow frames it,
+		// for a vault's Connection row: "the Key Vault connection Vault
+		// writer" is "Key Vault connection · Vault writer".
+		"connectionFrame": func(s string) string { return ConnectionData{Connection: s}.Context() },
+		// clause is a sentence as a table row's value, without its full
+		// stop: "Lookout couldn’t reach the vault".
+		"clause": func(s string) string { return strings.TrimSuffix(s, ".") },
 		// elapsed is how long something took, roughly: "about an hour".
 		"elapsed": elapsed,
-		// passed is how a check_recovered email says what ended the failure: a
-		// check that passed, or, for an Entra connection's Key Vault token, that
-		// no vault is reached with the connection any more.
-		"passed": func(noVaults bool, at time.Time) string {
-			if noVaults {
-				return "Lookout found no vault reached with the connection at " + formatDate(at) + ", so its Key Vault token no longer counts."
-			}
-			return "Lookout’s check passed at " + formatDate(at) + "."
-		},
 	}
 }
 

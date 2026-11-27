@@ -5,14 +5,13 @@ The Key Vault connection Vault writer works again
 
 Healthy · Key Vault connection · Vault writer
 
-Lookout’s check passed at 16 Nov 2026, 09:40 UTC. The connection had
-been failing for 3 days, since 13 Nov 2026, 17:05 UTC. The connection’s
-client secret had expired. Lookout rotated the connection’s client
-secret.
+Lookout’s check passed at 16 Nov 2026, 09:40 UTC, after 3 days of
+failing. Lookout rotated the connection’s client secret.
 
-  Connection     Vault writer
-  Failing from   13 Nov 2026, 17:05 UTC
-  Working since  16 Nov 2026, 09:40 UTC
+  Connection       Vault writer
+  Was failing for  The connection’s client secret had expired
+  Failing from     13 Nov 2026, 17:05 UTC
+  Working since    16 Nov 2026, 09:40 UTC
 
 Open the connection’s settings:
 https://lookout.contoso.example/o/contoso/key-vaults/connections#7c1d0000-0000-4000-8000-000000000004

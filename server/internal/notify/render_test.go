@@ -625,16 +625,35 @@ func TestCheckTemplates(t *testing.T) {
 		Summary: "The summary.", Verdict: "Fix it", Open: "Open the vault’s page",
 	}
 	failing := CheckFailingData{CheckData: data, Stops: "What stops.", Advice: "What to do about it.", FailingSince: sampleNow}
-	never := []string{"Vault URI", "Client ID", "Registered vaults", "Rotation bindings", "last reported", "<no value>", "every"}
-	says(KindCheckFailing, failing, []string{"The Registered vault Payments is failing", "The summary. What stops. Lookout keeps checking, and emails you once the vault works again.", "16 Nov 2026, 09:46 UTC"}, never)
+	never := []string{"Vault URI", "Client ID", "Registered vaults", "Rotation bindings", "Last worked", "last reported", "<no value>", "every"}
+	// The lede is what's wrong and what it stops; that Lookout keeps
+	// checking is the closing line, after what to do.
+	says(KindCheckFailing, failing, []string{"The Registered vault Payments is failing", "The summary. What stops.", "What to do about it.", "16 Nov 2026, 09:46 UTC"}, never)
+	if msg := renderSample(t, sample{"check", KindCheckFailing, failing}); !regexp.MustCompile(`(?s)What to do about it\.</p>\s*</td>.*Lookout keeps checking, and emails you once the vault works again\.</p>`).MatchString(msg.HTML) ||
+		!strings.Contains(flatText(msg.Text), "What to do about it. Lookout keeps checking, and emails you once the vault works again.") {
+		t.Errorf("that Lookout keeps checking isn't the closing line, after what to do:\n%s", msg.Text)
+	}
 	failing.LastRecoveredAt, failing.Bindings, failing.RotationDue = &later, 1, true
-	says(KindCheckFailing, failing, []string{"1 · a rotation is due now", "once the vault works again. Lookout last reported the vault working again at 18 Nov 2026, 09:46 UTC."}, nil)
+	says(KindCheckFailing, failing, []string{"1 · a rotation is due now", "Last worked", "18 Nov 2026, 09:46 UTC"}, []string{"last reported"})
 	recovered := CheckRecoveredData{CheckData: data, FailingSince: sampleNow, RecoveredAt: later}
 	recovered.Summary = ""
-	const lede = "Lookout’s check passed at 18 Nov 2026, 09:46 UTC. The vault had been failing for 2 days, since 16 Nov 2026, 09:46 UTC."
-	says(KindCheckRecovered, recovered, []string{"The Registered vault Payments works again", lede}, []string{"restart", "<no value>"})
+	// The lede says when, in bold in the HTML, and after how long.
+	lede := func(rest string) {
+		t.Helper()
+		msg := renderSample(t, sample{"check", KindCheckRecovered, recovered})
+		const text = "Lookout’s check passed at 18 Nov 2026, 09:46 UTC, after 2 days of failing."
+		const html = "Lookout’s check passed at <strong>18 Nov 2026, 09:46 UTC</strong>, after 2 days of failing."
+		if !strings.Contains(flatText(msg.Text), text+rest) || !strings.Contains(msg.HTML, html+rest) {
+			t.Errorf("the lede isn't %q:\n%s", text+rest, msg.Text)
+		}
+	}
+	lede("")
+	says(KindCheckRecovered, recovered, []string{"The Registered vault Payments works again", "Failing from", "Working since"}, []string{"restart", "Was failing for", "What happens next", "<no value>"})
+	// What was wrong is a row, as the Failing email's lede said it, and
+	// what happens to rotations meanwhile is What happens next.
 	recovered.Summary, recovered.How, recovered.Resume = "What was.", "How.", "What resumes."
-	says(KindCheckRecovered, recovered, []string{lede + " What was. How.", "What resumes."}, nil)
+	lede(" How.")
+	says(KindCheckRecovered, recovered, []string{"Was failing for", "What was", "What happens next", "What resumes."}, []string{"What was."})
 }
 
 // TestHealthEmailsEscape covers a vault whose name is markup, and Lookout not
@@ -1051,5 +1070,58 @@ func TestNeedsAttentionSaysWhatToDo(t *testing.T) {
 		if !strings.Contains(msg.HTML, want) || !strings.Contains(flatText(msg.Text), want) {
 			t.Errorf("%s doesn't say %q", name, want)
 		}
+	}
+}
+
+// TestHealthEmailsShape: a health email takes its group's shape. Failing
+// is Needs attention: a lede of what's wrong and what it stops, the
+// facts, What to do, then the one closing line that Lookout keeps
+// checking. Working again is a Routine update: when and after how long it
+// passed, and how, then the facts, with what was wrong as a row, then
+// What happens next. Both name what reaches a vault as its eyebrow would.
+func TestHealthEmailsShape(t *testing.T) {
+	for _, s := range samples() {
+		if s.kind != KindCheckFailing && s.kind != KindCheckRecovered {
+			continue
+		}
+		msg := renderSample(t, s)
+		lede := cardText(t, ledePattern, s.name, msg.HTML)
+		if strings.Contains(msg.HTML, "Key Vault connection Vault writer</td>") {
+			t.Errorf("%s: a Connection row not framed as Kind · Name", s.name)
+		}
+		d := s.data
+		switch s.kind {
+		case KindCheckFailing:
+			if f := d.(CheckFailingData); lede != f.Summary+" "+f.Stops {
+				t.Errorf("%s: the lede %q, want what's wrong and what it stops", s.name, lede)
+			}
+			if !regexp.MustCompile(`(?s)</td>\s*</tr>\s*</table>\s*<p class="lo-fg"[^>]*>Lookout keeps checking, and emails you once [^<]+ works again\.</p>`).MatchString(msg.HTML) {
+				t.Errorf("%s: no closing line after What to do:\n%s", s.name, msg.HTML)
+			}
+			if f := d.(CheckFailingData); (f.LastRecoveredAt != nil) != strings.Contains(msg.HTML, ">Last worked</th>") {
+				t.Errorf("%s: a Last worked row isn't there exactly when the email was held back", s.name)
+			}
+		case KindCheckRecovered:
+			r := d.(CheckRecoveredData)
+			want := "Lookout’s check passed at " + formatDate(r.RecoveredAt) + ", after " + elapsed(r.FailingSince, r.RecoveredAt) + " of failing."
+			if r.NoVaults {
+				want = "Lookout found no vault reached with the connection at " + formatDate(r.RecoveredAt) + ", so its Key Vault token no longer counts."
+			} else if r.How != "" {
+				want += " " + r.How
+			}
+			if lede != want {
+				t.Errorf("%s: the lede %q, want %q", s.name, lede, want)
+			}
+			if (r.Summary != "") != strings.Contains(msg.HTML, ">Was failing for</th>") {
+				t.Errorf("%s: a Was failing for row isn't there exactly when there's a summary", s.name)
+			}
+			if (r.Resume != "") != strings.Contains(msg.HTML, ">What happens next</h2>") {
+				t.Errorf("%s: What happens next isn't there exactly when rotations resume", s.name)
+			}
+		}
+	}
+	held := renderSample(t, sampleNamed(t, "check_failing_vault_held_back"))
+	if !strings.Contains(held.HTML, ">Key Vault connection · Vault writer</td>") || !strings.Contains(flatText(held.Text), "Connection Key Vault connection · Vault writer") {
+		t.Errorf("a vault's Connection row isn't Kind · Name:\n%s", held.Text)
 	}
 }

@@ -1,19 +1,22 @@
 {{define "title"}}{{sentence .Object}} is failing{{end}}
 
 {{- define "body" -}}
-{{.Summary}} {{.Stops}} Lookout keeps checking, and emails you once {{.Noun}} works again.{{if .LastRecoveredAt}} Lookout last reported {{.Noun}} working again at {{date .LastRecoveredAt}}.{{end}}
+{{.Summary}} {{.Stops}}
 
 {{deflist
   (row .Label "text" .Name)
   (and .VaultURI (row "Vault URI" "mono" .VaultURI))
-  (and .Connection (row "Connection" "text" (withoutArticle .Connection)))
+  (and .Connection (row "Connection" "text" (connectionFrame .Connection)))
   (and .ClientID (row "Client ID" "mono" .ClientID))
   (and .Vaults (row "Registered vaults" "text" .Vaults))
   (and .Bindings (row "Rotation bindings" "text" .RotationBindings))
-  (row "Failing since" "text" (date .FailingSince))}}
+  (row "Failing since" "text" (date .FailingSince))
+  (and .LastRecoveredAt (row "Last worked" "text" (date .LastRecoveredAt)))}}
 
 What to do:
 {{.Advice}}
+
+Lookout keeps checking, and emails you once {{.Noun}} works again.
 {{- if .URL}}
 
 {{.Open}}:

@@ -7,8 +7,7 @@ Failing · Entra connection · Contoso
 
 Entra refuses the connection’s client secret. Lookout can’t sync the
 Entra tenant or rotate client secrets in it, and the connection’s 2
-Registered vaults are out of reach, until this is fixed. Lookout keeps
-checking, and emails you once the connection works again.
+Registered vaults are out of reach, until this is fixed.
 
   Entra tenant       Contoso
   Client ID          9d4f0000-0000-4000-8000-000000000006
@@ -21,6 +20,8 @@ Check that what was saved is the client secret’s value, not its ID, that
 it belongs to the connection’s client ID, and that it wasn’t removed in
 Entra. If it isn’t right, edit the Entra tenant on the Entra tenants
 page in Lookout, and enter a new one.
+
+Lookout keeps checking, and emails you once the connection works again.
 
 Open the Entra tenants page:
 https://lookout.contoso.example/o/contoso/entra-tenants
