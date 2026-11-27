@@ -68,7 +68,7 @@ export function StatCard({
   link,
 }: {
   label: string;
-  /** The count, or undefined until it loads. A string for one such as "100+", or a share, "94%". */
+  /** The count, or undefined until it loads. A string for one such as "100+". */
   count: number | string | undefined;
   failed?: boolean;
   /** One line under the count, such as its total. Undefined shows a placeholder while it loads. */
