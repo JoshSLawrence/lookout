@@ -282,8 +282,9 @@ func componentFuncs() map[string]any {
 		// plural counts: (plural .Failures "attempt") is "1 attempt", or
 		// "3 attempts".
 		"plural": plural,
-		// withoutArticle drops a connection name's leading "the ", for an
-		// eyebrow or a table: "the Mail connection" is "Mail connection".
+		// withoutArticle drops a connection name's leading "the ", for a
+		// table row: "the Mail connection" is "Mail connection". An eyebrow
+		// frames a connection with ConnectionData.Context instead.
 		"withoutArticle": func(s string) string { return strings.TrimPrefix(s, "the ") },
 		// sentence starts a sentence with a connection's name, or a vault's:
 		// "The Mail connection".
