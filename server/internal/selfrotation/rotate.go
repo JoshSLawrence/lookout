@@ -1109,10 +1109,10 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 	// Entra must issue a token for it before Lookout depends on it.
 	err = r.verify(ctx, t, value)
 	if err != nil {
-		message := fmt.Sprintf("Entra didn't accept the new client secret yet: it issued no token with it within %s. Lookout removed it and keeps the current one, and will try again.", r.VerifyFor)
+		message := r.unverified(ctx) + " Lookout removed it and keeps the current one, and will try again."
 		if !r.remove(ctx, log, tg, t, created.KeyID) {
-			message = fmt.Sprintf("Entra didn't accept the new client secret yet: it issued no token with it within %s. Lookout keeps the current one, and will try again. "+
-				"It couldn't remove the new one (key ID %s): it stays valid until it expires.", r.VerifyFor, created.KeyID)
+			message = r.unverified(ctx) + " Lookout keeps the current one, and will try again. " +
+				fmt.Sprintf("It couldn't remove the new one (key ID %s): it stays valid until it expires.", created.KeyID)
 		}
 		if advice := verifyAdvice(t.connection, azure.ProblemOf(err)); advice != "" {
 			message += " " + advice
@@ -1160,6 +1160,18 @@ func tenantPolicy(t dbq.EntraTenant) rotationpolicy.TenantPolicy {
 // in from ever switching. What's refused after the switch falls back to the old
 // client secret. This check never does: its credentials have no fallback, and
 // CheckToken uses none.
+// unverified says why a rotation, whose context is ctx, didn't switch to the
+// new client secret: Entra issued no token with it within VerifyFor, or the
+// rotation's own time ran out first, as after a slow look at the connection
+// (CheckTimeout), which says nothing of Entra.
+func (r *Rotator) unverified(ctx context.Context) string {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return "Lookout ran out of time to check that Entra accepts the new client secret: this rotation's time was up before Entra had issued a token with it, " +
+			fmt.Sprintf("and before the %s that Lookout gives it.", r.VerifyFor)
+	}
+	return fmt.Sprintf("Entra didn't accept the new client secret yet: it issued no token with it within %s.", r.VerifyFor)
+}
+
 func (r *Rotator) verify(ctx context.Context, t target, secret logging.Secret) error {
 	ctx, cancel := context.WithTimeout(ctx, r.VerifyFor)
 	defer cancel()

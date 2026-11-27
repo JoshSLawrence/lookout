@@ -950,7 +950,9 @@ func TestRotationTimeouts(t *testing.T) {
 		rotate, lease := bindings.RotateTimeout(wait), bindings.LeaseTimeout(wait)
 		// Every worker's job has the same timeout, whatever its wait, as
 		// River rescues jobs by the leader's: long enough for the longest
-		// wait. What the job does ends before its rotation's lease does.
+		// wait. What the job does ends before its rotation's lease does, by
+		// the wait of the worker that ran it: while every worker has the
+		// same wait, no other takes the lease over meanwhile.
 		job := (&bindings.RotateWorker{Rotator: o.rotatorWith(wait)}).Timeout(nil)
 		if rotate != wait+5*time.Minute || lease != 2*rotate || job != bindings.JobTimeout || job < rotate+bindings.RotateTail+rescue.Margin ||
 			rotate+bindings.RotateTail >= lease {

@@ -87,10 +87,10 @@ const (
 // a rotation whose time runs out as it writes, so that Key Vault doesn't say
 // whether it wrote: it asks for a check of the vault, looks for the write,
 // makes sure it may remove the client secret, removes it and records the
-// failure, each on a context of its own. Every other way a rotation ends takes
-// at most two of the longer of those steps, or finding orphaned client secrets
-// and removing them (findOrphans, orphansTimeout in all) and recording the
-// failure.
+// failure, each on a context of its own. Every other way a rotation ends, such
+// as finding orphaned client secrets and removing them (findOrphans,
+// orphansTimeout in all) and recording the failure, takes less, and fits
+// within it.
 const RotateTail = evidenceTimeout + ownWriteTimeout + mayRemoveTimeout + removeTimeout + outcomeTimeout
 
 // JobTimeout is the timeout of a rotation's job. The job bounds its rotation,
@@ -104,8 +104,10 @@ const RotateTail = evidenceTimeout + ownWriteTimeout + mayRemoveTimeout + remove
 // jobs by the timeout of the worker that leads, which may have a shorter wait
 // than the one running the rotation, as while the setting changes worker by
 // worker. What a job does ends within RotateTimeout and RotateTail of its
-// start, before its rotation's lease expires (LeaseTimeout), so no other
-// rotation of the binding takes the lease over while it still records.
+// start, before its rotation's lease expires (LeaseTimeout). So, while every
+// worker has the same wait, no other rotation of the binding takes the lease
+// over while it still records: each worker judges a lease by its own wait, so
+// one with a shorter wait may take over a lease sooner.
 const JobTimeout = config.MaxPropagationWait + rotateWork + RotateTail + rescue.Margin
 
 // LeaseTimeout is how long a rotation's lease lasts, where rotations may wait

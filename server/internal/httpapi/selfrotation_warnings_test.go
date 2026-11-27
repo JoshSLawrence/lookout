@@ -627,4 +627,22 @@ func TestSelfRotationSwitchesOnOneToken(t *testing.T) {
 	if _, now := h.entraConnection(contoso); now.ClientSecret != switched.ClientSecret {
 		t.Fatal("Lookout switched without a token")
 	}
+
+	// The rotation's own time runs out before VerifyFor, as after a slow
+	// look at the connection: that's what it says, not that Entra refused.
+	r.VerifyFor = time.Hour
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	out, err = r.Check(ctx, id, true)
+	if out != selfrotation.OutcomeFailed || !errors.As(err, &failure) {
+		t.Fatalf("out of time: %s, %v", out, err)
+	}
+	want = "Lookout ran out of time to check that Entra accepts the new client secret: this rotation's time was up before Entra had issued a token with it, " +
+		"and before the 1h0m0s that Lookout gives it. Lookout removed it and keeps the current one, and will try again."
+	if failure.Message != want {
+		t.Errorf("out of time, it says %q, want %q", failure.Message, want)
+	}
+	if _, now := h.entraConnection(contoso); now.ClientSecret != switched.ClientSecret {
+		t.Fatal("Lookout switched without a token")
+	}
 }
