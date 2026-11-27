@@ -477,6 +477,10 @@ export const handlers = {
     onRequest?: () => void,
   ) => json("get", "/api/v1/orgs/{orgSlug}/key-vaults", 200, { vaults }, onRequest),
 
+  /** Answers 403, which isn't retried. */
+  registeredVaultsFails: (message: string) =>
+    json("get", "/api/v1/orgs/{orgSlug}/key-vaults", 403, { code: "forbidden", message }),
+
   teamKeyVaults: (
     vaults: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", "get", 200>["vaults"],
     unregisteredVaultsAllowed = true,
@@ -522,6 +526,24 @@ export const handlers = {
   keyVaultConnections: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vault-connections", "get", 200>,
   ) => json("get", "/api/v1/orgs/{orgSlug}/key-vault-connections", 200, body),
+
+  keyVaultConnection: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", "get", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "get",
+      "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}",
+      200,
+      body,
+      onRequest,
+    ),
+
+  keyVaultConnectionNotFound: () =>
+    json("get", "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", 404, {
+      code: "not_found",
+      message: "There's no such Key Vault connection in this Organization.",
+    }),
 
   createKeyVaultConnection: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vault-connections", "post", 201>,
@@ -573,6 +595,20 @@ export const handlers = {
       200
     >,
   ) => json("post", "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test", 200, body),
+
+  /** Answers 403 or 429, which aren't retried. */
+  testKeyVaultConnectionFails: (status: 403 | 429, code: string, message: string) =>
+    json("post", "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}/test", status, {
+      code,
+      message,
+    }),
+
+  /** Answers 403, which isn't retried. */
+  keyVaultConnectionFails: (message: string) =>
+    json("get", "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", 403, {
+      code: "forbidden",
+      message,
+    }),
 
   registerKeyVault: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vaults", "post", 201>,

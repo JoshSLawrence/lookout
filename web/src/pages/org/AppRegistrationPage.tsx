@@ -13,7 +13,13 @@ import {
   type Note,
   type RotationBinding,
 } from "../../api/client";
-import { appRegistrationQuery, entraTenantsQuery, refreshAppRegistration } from "../../api/queries";
+import {
+  appRegistrationQuery,
+  entraTenantsQuery,
+  keyVaultConnectionsQuery,
+  orgQuery,
+  refreshAppRegistration,
+} from "../../api/queries";
 import {
   AppRegistrationBadges,
   ClientSecretBadge,
@@ -53,6 +59,7 @@ import {
   buttonStyles,
   cx,
   dataLinkStyles,
+  linkStyles,
   pageWidth,
   stickyActions,
   stickyActionsHead,
@@ -174,7 +181,7 @@ function AppRegistrationView({
       ? {
           value: "bindings",
           label: "Client secret rotation",
-          content: <ConnectionRotation app={app} />,
+          content: <ConnectionRotation orgSlug={orgSlug} app={app} />,
         }
       : {
           value: "bindings",
@@ -498,14 +505,13 @@ function DetailsCard({
  * to a Key Vault: the first tab of its app registration, in place of Rotation
  * bindings.
  */
-function ConnectionRotation({ app }: { app: AppRegistration }) {
-  const manage = `Organization admins manage it on the ${
-    app.isMailConnection
-      ? "Mail connection page"
-      : app.isKeyVaultConnection
-        ? "Key Vaults page’s Connections tab"
-        : "Entra tenants page"
-  }.`;
+function ConnectionRotation({ orgSlug, app }: { orgSlug: string; app: AppRegistration }) {
+  const keyVault = useKeyVaultConnectionLink(orgSlug, app);
+  const manage = app.isKeyVaultConnection
+    ? keyVault
+    : `Organization admins manage it on the ${
+        app.isMailConnection ? "Mail connection page" : "Entra tenants page"
+      }.`;
   if (app.isKeyVaultConnection && !app.selfRotation) {
     // Only Organization admins see a Key Vault connection's, on the app
     // registration in its own Entra tenant.
@@ -524,7 +530,8 @@ function ConnectionRotation({ app }: { app: AppRegistration }) {
       {app.selfRotation ? (
         <Card
           bodyClassName="[&>[role=group]]:mt-0"
-          footer={<p className="text-[12.5px] text-fg-2">{manage}</p>}
+          // No footer, rather than an empty one, until it's known where.
+          footer={manage === null ? undefined : <p className="text-[12.5px] text-fg-2">{manage}</p>}
         >
           <SelfRotationStatus
             selfRotation={app.selfRotation}
@@ -532,8 +539,51 @@ function ConnectionRotation({ app }: { app: AppRegistration }) {
           />
         </Card>
       ) : (
-        <p className="text-sm text-fg-2">{manage}</p>
+        manage !== null && <p className="text-sm text-fg-2">{manage}</p>
       )}
+    </>
+  );
+}
+
+/**
+ * Where a Key Vault connection's app registration is managed: on the page of
+ * the Key Vault connection with its client ID in its Entra tenant, which only
+ * Organization admins can see, so only they get a link, once it's known which;
+ * else the Connections tab. Anyone else is told where, in words. Nothing,
+ * rather than words that change, until it's known which. Not one: no query.
+ */
+function useKeyVaultConnectionLink(orgSlug: string, app: AppRegistration): ReactNode {
+  const org = useQuery(orgQuery(orgSlug));
+  const admin = org.data?.role === "admin";
+  const connections = useQuery({
+    ...keyVaultConnectionsQuery(orgSlug),
+    enabled: admin && app.isKeyVaultConnection,
+  });
+  if (!app.isKeyVaultConnection || !org.data) return null;
+  if (!admin) return "Organization admins manage it on the Key Vaults page’s Connections tab.";
+  if (connections.isPending) return null;
+  const connection = connections.data?.connections.find(
+    (c) => c.clientId === app.appId && c.tenantId === app.entraTenantId,
+  );
+  return connection ? (
+    <>
+      Organization admins manage it on its{" "}
+      <Link
+        to="/o/$orgSlug/key-vaults/connections/$connectionId"
+        params={{ orgSlug, connectionId: connection.id }}
+        className={linkStyles}
+      >
+        Key Vault connection’s page
+      </Link>
+      .
+    </>
+  ) : (
+    <>
+      Organization admins manage it on its Key Vault connection’s page, under Key Vaults ›{" "}
+      <Link to="/o/$orgSlug/key-vaults/connections" params={{ orgSlug }} className={linkStyles}>
+        Connections
+      </Link>
+      .
     </>
   );
 }

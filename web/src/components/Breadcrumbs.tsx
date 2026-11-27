@@ -4,6 +4,7 @@ import type { ComponentType } from "react";
 
 import {
   appRegistrationQuery,
+  keyVaultConnectionQuery,
   meQuery,
   memberQuery,
   orgQuery,
@@ -143,4 +144,14 @@ export function RegisteredVaultCrumb(): string {
   const { orgSlug = "", vaultId = "" } = useParams({ strict: false });
   const detail = useQuery({ ...registeredVaultQuery(orgSlug, vaultId), enabled: false });
   return detail.data?.vault.name ?? "Registered vault";
+}
+
+/** The Key Vault connection in the URL. */
+export function KeyVaultConnectionCrumb(): string {
+  const { orgSlug = "", connectionId = "" } = useParams({ strict: false });
+  const connection = useQuery({
+    ...keyVaultConnectionQuery(orgSlug, connectionId),
+    enabled: false,
+  });
+  return connection.data?.displayName ?? "Key Vault connection";
 }

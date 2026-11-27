@@ -41,6 +41,7 @@ import { describeExpiry } from "../labels";
 import { formatTimeOfDay, rotationPhase, waitAdjective, waitLabel, whyNotWait } from "../rotation";
 import { resolve, type Overrides, type TenantPolicy } from "../rotationPolicy";
 import { NoVaultShared, VaultPicker } from "./KeyVaults";
+import { useOpen, type OpenedBy } from "./openedBy";
 import { NOTE_MAX_LENGTH } from "./NoteEditor";
 import {
   Button,
@@ -417,37 +418,6 @@ interface ActionProps {
   onDone: (message: string) => void;
   /** The size of the button that opens it: small in a table row, medium in a page's header. */
   size?: ButtonSize;
-}
-
-/**
- * What opened a dialog that has no button of its own, such as a row's menu:
- * the dialog is open for as long as it's rendered.
- */
-export interface OpenedBy {
-  onClose: () => void;
-  /** Where focus goes as it closes. */
-  returnFocus: RefObject<HTMLButtonElement | null>;
-}
-
-/**
- * Whether a dialog is open, by its own button or as openedBy says, and what
- * its Dialog needs of that.
- */
-function useOpen(openedBy: OpenedBy | undefined) {
-  const [own, setOwn] = useState(false);
-  return {
-    open: openedBy !== undefined || own,
-    setOpen: (open: boolean) => {
-      if (openedBy === undefined) setOwn(open);
-      else if (!open) openedBy.onClose();
-    },
-    onCloseAutoFocus:
-      openedBy &&
-      ((event: Event) => {
-        event.preventDefault();
-        openedBy.returnFocus.current?.focus({ preventScroll: true });
-      }),
-  };
 }
 
 /**

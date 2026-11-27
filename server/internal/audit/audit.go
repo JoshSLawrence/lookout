@@ -232,6 +232,10 @@ type Filter struct {
 	// Team, AppRegistration and EntraTenant keep the entries related to
 	// them (Entry.Related). EntraTenant is a tenant ID.
 	Team, AppRegistration, EntraTenant *uuid.UUID
+	// KeyVaultConnection keeps the entries about a Key Vault connection,
+	// those it's the target of (TargetKeyVaultConnection), by Lookout's ID
+	// for it: its page's Activity.
+	KeyVaultConnection *uuid.UUID
 	// ClaimRequestsSeenBy, if set, leaves out the entries of claim
 	// requests that this member may not see. Other entries stay.
 	ClaimRequestsSeenBy *Viewer
@@ -389,6 +393,11 @@ func (f Filter) idsSQL(orgID uuid.UUID, before int64, limit int32) (string, pgx.
 	}
 	if f.EntraTenant != nil {
 		add("e.entra_tenant_id = @entra_tenant_id", "entra_tenant_id", *f.EntraTenant)
+	}
+	if f.KeyVaultConnection != nil {
+		// Migration 00052's index is for exactly this condition.
+		add("e.target_type = '"+TargetKeyVaultConnection+"' AND e.target_id = @key_vault_connection_id",
+			"key_vault_connection_id", f.KeyVaultConnection.String())
 	}
 	if v := f.ClaimRequestsSeenBy; v != nil {
 		// Unlike the filters above, this one only removes entries, so it

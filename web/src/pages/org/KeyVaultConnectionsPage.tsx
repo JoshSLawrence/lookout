@@ -1,76 +1,94 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation } from "@tanstack/react-router";
-import { KeyRound, Pencil, Plus, Trash2 } from "lucide-react";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { ArrowRight, Ellipsis, KeyRound, Pencil, Plus, Trash2, Zap } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import {
-  ApiError,
-  type EntraVaultConnection,
-  type KeyVaultConnection,
-  type VaultConnectionUses,
+import type {
+  EntraVaultConnection,
+  KeyVaultConnection,
+  KeyVaultConnectionTest,
 } from "../../api/client";
 import {
   createKeyVaultConnection,
   entraTenantsQuery,
   keyVaultConnectionsQuery,
-  removeKeyVaultConnection,
-  setKeyVaultConnectionSelfRotation,
-  testKeyVaultConnection,
-  updateKeyVaultConnection,
 } from "../../api/queries";
-import { ClientSecretUnreadableAlert } from "../../components/ClientSecretUnreadable";
-import { LinkedNames } from "../../components/KeyVaults";
-import { SelfRotationBadge, SelfRotationStatus } from "../../components/SelfRotation";
+import {
+  EditDialog,
+  RemoveDialog,
+  SecretExpiryPill,
+  SelfRotationLine,
+  TestResult,
+  UsedBy,
+} from "../../components/KeyVaultConnections";
+import { useConnectionTest, useReload } from "../../keyVaultConnections";
 import { PageAction } from "../../components/TabbedPage";
-import { ConnectionFailedCheck, HealthPill, LastTested } from "../../components/VaultHealth";
+import { HealthPill, HealthSummary } from "../../components/VaultHealth";
 import {
   Button,
   Callout,
-  Card,
   Cell,
-  DefinitionList,
   Dialog,
   DialogClose,
+  DropdownMenu,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
   EmptyState,
   ErrorAlert,
   Field,
   Input,
+  ListStatus,
   Pill,
-  Skeleton,
   SkeletonRows,
   Table,
-  Time,
   cx,
   dataLinkStyles,
   linkStyles,
+  stickyActions,
+  stickyActionsHead,
   useToast,
   type Column,
 } from "../../components/ui";
 import { plural, writeModeLabel, writeModeTone } from "../../labels";
+import { useWidth } from "../../useWidth";
 import { useOrgSlug } from "./useOrgSlug";
-
-/** Loads again whatever a Key Vault connection's change changes. */
-function useReload(orgSlug: string) {
-  const queryClient = useQueryClient();
-  return () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "key-vaults"] });
-}
 
 /**
  * The Key Vaults page's Connections tab, for Organization admins: the Key
- * Vault connections, and the Entra connections, which can reach vaults too.
- * KeyVaultsLayout shows it to nobody else.
+ * Vault connections, a row each, whose names open their pages; and the Entra
+ * connections, which can reach vaults too. KeyVaultsLayout shows it to
+ * nobody else.
  */
 export function KeyVaultConnectionsPage() {
   const orgSlug = useOrgSlug();
   const list = useQuery(keyVaultConnectionsQuery(orgSlug));
   const heading = useRef<HTMLHeadingElement>(null);
+  // A connection removed on its own page sends focus here.
+  const focusList = useLocation({ select: (l) => l.state.focusConnections === true });
+  const navigate = useNavigate();
+  const loaded = list.data !== undefined;
+  useEffect(() => {
+    if (!focusList || !loaded) return;
+    heading.current?.focus();
+    // Once, not again on a reload.
+    void navigate({
+      to: "/o/$orgSlug/key-vaults/connections",
+      params: { orgSlug },
+      replace: true,
+      resetScroll: false,
+      state: (prev) => ({ ...prev, focusConnections: undefined }),
+    });
+  }, [focusList, loaded, navigate, orgSlug]);
   return (
     <>
       <PageAction>
         <AddDialog orgSlug={orgSlug} />
       </PageAction>
-      <ErrorAlert error={list.error} />
-      {!list.isError && (
+      {/* A reload that fails keeps what loaded, under what went wrong. */}
+      <div className="mb-3 empty:hidden">
+        <ErrorAlert error={list.error} />
+      </div>
+      {!(list.isError && list.data === undefined) && (
         <>
           <section aria-labelledby="key-vault-connections">
             <h2
@@ -81,27 +99,19 @@ export function KeyVaultConnectionsPage() {
             >
               Key Vault connections
             </h2>
-            {list.isPending && <ConnectionSkeleton />}
-            {list.data?.connections.length === 0 && (
+            {list.data?.connections.length === 0 ? (
               <EmptyState icon={KeyRound} title="No Key Vault connections yet">
                 A vault can be reached with an Entra connection. Add a Key Vault connection to reach
                 it with an app registration that can do nothing else.
               </EmptyState>
-            )}
-            {list.data && list.data.connections.length > 0 && (
-              <ul className="flex flex-col gap-4">
-                {list.data.connections.map((c) => (
-                  <li key={c.id}>
-                    <ConnectionCard
-                      orgSlug={orgSlug}
-                      connection={c}
-                      onRemoved={() => {
-                        heading.current?.focus();
-                      }}
-                    />
-                  </li>
-                ))}
-              </ul>
+            ) : (
+              <ConnectionTable
+                orgSlug={orgSlug}
+                connections={list.data?.connections}
+                onRemoved={() => {
+                  heading.current?.focus();
+                }}
+              />
             )}
           </section>
           <EntraConnections orgSlug={orgSlug} connections={list.data?.entraConnections} />
@@ -111,212 +121,307 @@ export function KeyVaultConnectionsPage() {
   );
 }
 
-function ConnectionSkeleton() {
+/** Below this width, a row's Health and Client secret go under its name. */
+const COMPACT_WIDTH = 640;
+
+/** What pressing Test on a row found, for the line above the table. */
+interface RowTest {
+  name: string;
+  result?: KeyVaultConnectionTest;
+  error: Error | null;
+}
+
+/**
+ * The Key Vault connections, a row each: its name, a link to its page, over
+ * its client ID; how it's doing; its client secret's expiry over its
+ * self-rotation; how many vaults use it; and its menu.
+ */
+function ConnectionTable({
+  orgSlug,
+  connections,
+  onRemoved,
+}: {
+  orgSlug: string;
+  /** Undefined while they load. */
+  connections: KeyVaultConnection[] | undefined;
+  /** Takes focus once a removed connection's row, and its menu, are gone. */
+  onRemoved: () => void;
+}) {
+  const root = useRef<HTMLDivElement>(null);
+  const width = useWidth(root);
+  // Unmeasured, such as before the first layout, assume room for all.
+  const compact = width !== 0 && width < COMPACT_WIDTH;
+  const [tested, setTested] = useState<RowTest | null>(null);
+  // The test whose answer is said: one started since, on any row, or editing
+  // or removing its own row, makes an earlier answer out of date, whenever it
+  // arrives.
+  const latest = useRef<{ id: string; seq: number } | null>(null);
+  const seq = useRef(0);
+  const tests: RowTests = {
+    start: (connectionId) => {
+      seq.current += 1;
+      latest.current = { id: connectionId, seq: seq.current };
+      setTested(null);
+      return seq.current;
+    },
+    answer: (n, test) => {
+      if (latest.current?.seq === n) setTested(test);
+    },
+    outOfDate: (connectionId) => {
+      if (latest.current?.id !== connectionId) return;
+      seq.current += 1;
+      latest.current = { id: connectionId, seq: seq.current };
+      setTested(null);
+    },
+  };
+  const failing = connections?.filter((c) => c.health === "failing").length ?? 0;
+  const columns: Column[] = [
+    "Key Vault connection",
+    ...(compact ? [] : ["Health", "Client secret", { label: "Vaults", kind: "num" as const }]),
+    { label: "Actions", kind: "actions", className: stickyActionsHead },
+  ];
   return (
-    <div className="rounded-lg border border-border bg-surface p-[18px] shadow-sm">
-      <span className="sr-only">Loading the connections…</span>
-      <Skeleton className="h-5 w-1/3" />
-      <Skeleton className="mt-4 h-4 w-full max-w-xl" />
-      <Skeleton className="mt-2 h-4 w-2/3 max-w-md" />
+    <div ref={root}>
+      <ListStatus
+        count={connections?.length}
+        noun="Key Vault connection"
+        qualifiers={[failing > 0 && `${failing.toLocaleString()} failing`]}
+      />
+      <TestResult
+        result={tested?.result}
+        error={tested?.error ?? null}
+        named={tested?.name}
+        className="mb-3"
+      />
+      <Table head={columns} label="Key Vault connections">
+        {connections === undefined ? (
+          <SkeletonRows columns={columns.length} />
+        ) : (
+          connections.map((c) => (
+            <ConnectionRow
+              key={c.id}
+              orgSlug={orgSlug}
+              connection={c}
+              compact={compact}
+              tests={tests}
+              onRemoved={onRemoved}
+            />
+          ))
+        )}
+      </Table>
     </div>
   );
 }
 
-function ConnectionCard({
+/** What the rows' tests tell the line above the table. */
+interface RowTests {
+  /** A row's test starts: what any test said before is out of date. Returns the test's number. */
+  start: (connectionId: string) => number;
+  /** What a test found, said only if no test has started since, and its row hasn't changed. */
+  answer: (n: number, test: RowTest) => void;
+  /** A row is edited or removed: what its own test said is out of date. */
+  outOfDate: (connectionId: string) => void;
+}
+
+type RowDialog = "edit" | "remove";
+
+function ConnectionRow({
   orgSlug,
   connection: c,
+  compact,
+  tests,
   onRemoved,
 }: {
   orgSlug: string;
   connection: KeyVaultConnection;
+  compact: boolean;
+  tests: RowTests;
   onRemoved: () => void;
 }) {
   const reload = useReload(orgSlug);
-  const queryClient = useQueryClient();
-  const test = useMutation({
-    mutationFn: () => testKeyVaultConnection(orgSlug, c.id),
-    onSuccess: reload,
-  });
-  // Not a failure to fix: calls go on with the previous client secret.
-  const propagating = test.data?.problem === "secret_propagating";
-  // A link to it, such as a vault's.
-  const card = useRef<HTMLDivElement>(null);
-  const { hash } = useLocation();
-  useEffect(() => {
-    if (hash === c.id) card.current?.scrollIntoView({ block: "start" });
-  }, [hash, c.id]);
+  const test = useConnectionTest(orgSlug, c.id);
+  const menu = useRef<HTMLButtonElement>(null);
+  const [dialog, setDialog] = useState<RowDialog | null>(null);
+  const openedBy = {
+    returnFocus: menu,
+    onClose: () => {
+      setDialog(null);
+    },
+  };
+  const name = c.displayName;
+  const vaults = <VaultCount orgSlug={orgSlug} connection={c} compact={compact} />;
   return (
-    <div ref={card} id={c.id} className="scroll-mt-16">
-      <Card
-        region
-        title={c.displayName}
-        pills={
-          <>
-            <Pill tone="info">Key Vault connection</Pill>
-            <SelfRotationBadge selfRotation={c.selfRotation} />
-            <HealthPill health={c.health} />
-          </>
-        }
-        actions={
-          <>
-            <Button
-              size="sm"
-              loading={test.isPending}
-              loadingLabel="Testing…"
-              onClick={() => {
-                test.mutate();
-              }}
-              aria-label={`Test connection ${c.displayName}`}
-            >
-              Test connection
-            </Button>
-            <EditDialog
-              orgSlug={orgSlug}
-              connection={c}
-              onOpen={() => {
-                test.reset();
-              }}
-            />
-            <RemoveDialog orgSlug={orgSlug} connection={c} onRemoved={onRemoved} />
-          </>
-        }
-      >
-        <DefinitionList
-          className="max-[480px]:grid-cols-1 max-[480px]:gap-y-0.5 max-[480px]:[&>dd]:mb-2"
-          items={[
-            {
-              term: "Entra tenant",
-              detail: (
-                <>
-                  {c.entraTenantName === null ? (
-                    "Not registered in Lookout"
-                  ) : (
-                    <Link
-                      to="/o/$orgSlug/entra-tenants"
-                      params={{ orgSlug }}
-                      className={dataLinkStyles}
-                    >
-                      {c.entraTenantName}
-                    </Link>
-                  )}
-                  <span className="block text-xs text-fg-3">
-                    <code>{c.tenantId}</code>
-                  </span>
-                </>
-              ),
-            },
-            { term: "Client ID", detail: <code>{c.clientId}</code> },
-            {
-              term: "Client secret",
-              detail: (
-                <>
-                  Set <Time at={c.clientSecretSetAt} />
-                  {c.selfRotation.status === "scheduled" && c.entraTenantName !== null && (
-                    <span className="block text-xs text-fg-3">
-                      Lookout rotates it through {c.entraTenantName}’s Entra connection.
-                    </span>
-                  )}
-                </>
-              ),
-            },
-            // Its checks go on, but nothing is tested by them.
-            c.clientSecretUnreadable
-              ? {
-                  term: "Checks",
-                  detail:
-                    "Lookout can’t check this connection until its client secret is entered again.",
-                }
-              : { term: "Last tested", detail: <LastTested of={c} what="connection" /> },
-            {
-              term: "Used by",
-              detail: <UsedBy orgSlug={orgSlug} uses={c.uses} what={c.displayName} />,
-            },
-          ]}
-        />
-        <ClientSecretUnreadableAlert
-          unreadable={c.clientSecretUnreadable}
-          label={`the Key Vault connection ${c.displayName}`}
-          className="mt-4"
-        />
-        {!test.data && <ConnectionFailedCheck connection={c} />}
-        {test.data && (
-          <Callout
-            tone={test.data.ok ? "success" : propagating ? "warning" : "danger"}
-            role={test.data.ok || propagating ? "status" : "alert"}
-            className="mt-4"
-          >
-            <p>
-              {test.data.ok || propagating ? "" : "Connection failed. "}
-              {test.data.message}
-            </p>
-          </Callout>
+    <tr>
+      <Cell className={cx("align-top", compact ? "w-full max-w-0" : "min-w-56")}>
+        <Link
+          to="/o/$orgSlug/key-vaults/connections/$connectionId"
+          params={{ orgSlug, connectionId: c.id }}
+          className={cx("font-medium [overflow-wrap:anywhere]", dataLinkStyles)}
+        >
+          {name}
+        </Link>
+        <span className="mt-0.5 block font-mono text-xs text-fg-3 [overflow-wrap:anywhere]">
+          {c.clientId}
+        </span>
+        {/* It's broken whatever its last check found: nothing has been checked since. */}
+        {c.clientSecretUnreadable && (
+          <Pill tone="danger" dot className="mt-1">
+            Can’t read its client secret
+          </Pill>
         )}
-        <ErrorAlert error={test.error} />
-        <div className="mt-4 border-t border-border pt-1">
-          <SelfRotationStatus
-            selfRotation={c.selfRotation}
-            label={`the Key Vault connection ${c.displayName}`}
-            onToggle={async (enabled) => {
-              await setKeyVaultConnectionSelfRotation(orgSlug, c.id, enabled);
-              // It's what its app registration is managed by.
-              void queryClient.invalidateQueries({
-                queryKey: ["orgs", orgSlug, "app-registrations"],
+        {compact && (
+          <div className="mt-2 flex flex-col items-start gap-1">
+            <div className="flex flex-wrap items-center gap-1">
+              <HealthPill health={c.health} />
+              <SecretExpiryPill selfRotation={c.selfRotation} />
+            </div>
+            <SelfRotationLine selfRotation={c.selfRotation} />
+            {vaults}
+          </div>
+        )}
+      </Cell>
+      {!compact && (
+        <>
+          <Cell className="align-top whitespace-nowrap">
+            <HealthSummary of={c} />
+          </Cell>
+          <Cell className="align-top whitespace-nowrap">
+            <SecretExpiryPill selfRotation={c.selfRotation} />
+            <SelfRotationLine selfRotation={c.selfRotation} className="mt-0.5" />
+          </Cell>
+          <Cell num className="align-top whitespace-nowrap">
+            {vaults}
+          </Cell>
+        </>
+      )}
+      <Cell actions className={cx("align-top", stickyActions)}>
+        <DropdownMenu
+          align="end"
+          label={`Actions for ${name}`}
+          trigger={
+            <Button
+              ref={menu}
+              size="sm"
+              variant="ghost"
+              icon={Ellipsis}
+              aria-label={`Actions for ${name}`}
+              loading={test.isPending}
+              // Focus comes back to it as the menu closes and the test
+              // starts, so it mustn't go disabled then.
+              keepFocus
+            />
+          }
+        >
+          <DropdownMenuItem asChild>
+            <Link
+              to="/o/$orgSlug/key-vaults/connections/$connectionId"
+              params={{ orgSlug, connectionId: c.id }}
+            >
+              <ArrowRight aria-hidden size={15} className="text-fg-3" />
+              Open
+            </Link>
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            icon={Zap}
+            disabled={test.isPending}
+            onSelect={() => {
+              const n = tests.start(c.id);
+              test.mutate(undefined, {
+                onSuccess: (result) => {
+                  tests.answer(n, { name, result, error: null });
+                },
+                onError: (error) => {
+                  tests.answer(n, { name, error });
+                },
               });
-              await reload();
             }}
+          >
+            Test the connection
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            icon={Pencil}
+            onSelect={() => {
+              // What a test of it said may be out of date once it's edited.
+              tests.outOfDate(c.id);
+              setDialog("edit");
+            }}
+          >
+            Edit…
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem
+            icon={Trash2}
+            danger
+            onSelect={() => {
+              tests.outOfDate(c.id);
+              setDialog("remove");
+            }}
+          >
+            Remove…
+          </DropdownMenuItem>
+        </DropdownMenu>
+        {dialog === "edit" && (
+          <EditDialog
+            orgSlug={orgSlug}
+            connection={c}
+            onOpen={() => undefined}
+            openedBy={openedBy}
           />
-        </div>
-      </Card>
-    </div>
+        )}
+        {dialog === "remove" && (
+          <RemoveDialog
+            orgSlug={orgSlug}
+            connection={c}
+            onRemoved={reload}
+            focusAfter={onRemoved}
+            openedBy={openedBy}
+          />
+        )}
+      </Cell>
+    </tr>
   );
 }
 
-/** Whether nothing reaches a vault with a connection. */
-function unused(u: VaultConnectionUses): boolean {
-  return u.vaults.length === 0 && !u.unregisteredVaults && u.unregisteredBindingCount === 0;
-}
-
-/** What reaches vaults with a connection, each vault a link. */
-function UsedBy({
+/**
+ * How many Registered vaults a connection reaches, a link to them on its
+ * page, and whether it reaches unregistered ones too. compact, under the
+ * name, it says what it counts.
+ */
+function VaultCount({
   orgSlug,
-  uses: u,
-  what,
+  connection: c,
+  compact,
 }: {
   orgSlug: string;
-  uses: VaultConnectionUses;
-  /** The connection, for the accessible name of the rest of its vaults. */
-  what: string;
+  connection: KeyVaultConnection;
+  compact: boolean;
 }) {
-  if (unused(u)) return "No vaults";
+  const n = c.uses.vaults.length;
+  const unregistered = c.uses.unregisteredVaults || c.uses.unregisteredBindingCount > 0;
+  if (n === 0 && unregistered) {
+    return (
+      <span className={cx("block", compact ? "text-xs" : "text-[13px]")}>
+        Unregistered vaults only
+      </span>
+    );
+  }
   return (
-    <>
-      {u.vaults.length > 0 && (
-        <>
-          <LinkedNames
-            items={u.vaults}
-            moreLabel={`More vaults that use ${what}`}
-            link={(v) => (
-              <Link
-                to="/o/$orgSlug/key-vaults/$vaultId"
-                params={{ orgSlug, vaultId: v.id }}
-                className={dataLinkStyles}
-              >
-                {v.name}
-              </Link>
-            )}
-          />{" "}
-          · {plural(u.vaultBindingCount, "Rotation binding")}
-        </>
+    <span className={cx("block", compact && "text-xs")}>
+      {n === 0 ? (
+        <span className={cx(compact && "text-fg-3")}>{compact ? "No vaults" : "0"}</span>
+      ) : (
+        <Link
+          to="/o/$orgSlug/key-vaults/connections/$connectionId"
+          params={{ orgSlug, connectionId: c.id }}
+          search={{ tab: "vaults" }}
+          className={dataLinkStyles}
+          aria-label={`${plural(n, "vault")} ${n === 1 ? "uses" : "use"} ${c.displayName}`}
+        >
+          {compact ? plural(n, "vault") : n}
+        </Link>
       )}
-      {u.unregisteredBindingCount > 0 && (
-        <span className={cx(u.vaults.length > 0 && "block text-xs text-fg-3")}>
-          {plural(u.unregisteredBindingCount, "Rotation binding")} to unregistered vaults
-        </span>
-      )}
-      {u.unregisteredVaults && (
-        <span className="block text-xs text-fg-3">Chosen for unregistered vaults</span>
-      )}
-    </>
+      {unregistered && <span className="block text-xs text-fg-3">and unregistered vaults</span>}
+    </span>
   );
 }
 
@@ -568,283 +673,5 @@ function RotationNote({
         that isn’t registered, you replace it by hand and Lookout can’t warn you before it expires.
       </p>
     </Callout>
-  );
-}
-
-function EditDialog({
-  orgSlug,
-  connection,
-  onOpen,
-}: {
-  orgSlug: string;
-  connection: KeyVaultConnection;
-  onOpen: () => void;
-}) {
-  const reload = useReload(orgSlug);
-  const toast = useToast();
-  const [open, setOpen] = useState(false);
-  // The connection as it was when the dialog opened: what the draft started
-  // from and is compared with, and the version a save is made from, however
-  // the connection changes meanwhile.
-  const [base, setBase] = useState(connection);
-  const [draft, setDraft] = useState({ displayName: connection.displayName, clientSecret: "" });
-  const newSecret = draft.clientSecret !== "";
-  const save = useMutation({
-    mutationFn: () =>
-      updateKeyVaultConnection(orgSlug, base.id, {
-        version: base.version,
-        ...(draft.displayName.trim() !== base.displayName
-          ? { displayName: draft.displayName.trim() }
-          : {}),
-        ...(newSecret ? { clientSecret: draft.clientSecret } : {}),
-      }),
-    onSuccess: async (c) => {
-      await reload();
-      setOpen(false);
-      setDraft((d) => ({ ...d, clientSecret: "" }));
-      toast.show({ title: `Saved ${c.displayName}.`, tone: "success" });
-    },
-    onError: async (error) => {
-      // The dialog stays as it is, saying why; reopened, it starts from the
-      // connection as it is now.
-      if (error instanceof ApiError && error.code === "key_vault_connection_changed") {
-        await reload();
-      }
-    },
-  });
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        // Each time it opens, it starts from what's saved; closed, it keeps no
-        // client secret.
-        setBase(connection);
-        setDraft({ displayName: connection.displayName, clientSecret: "" });
-        if (o) {
-          save.reset();
-          onOpen();
-        }
-        setOpen(o);
-      }}
-      trigger={
-        <Button
-          size="sm"
-          variant="ghost"
-          icon={Pencil}
-          aria-label={`Edit ${connection.displayName}`}
-        >
-          Edit
-        </Button>
-      }
-      title={`Edit ${base.displayName}`}
-      description="Its Entra tenant and client ID can’t change. To use another app registration, add another connection and give the vaults that one."
-      form={{
-        label: `Edit ${base.displayName}`,
-        onSubmit: () => {
-          save.mutate();
-        },
-      }}
-      footer={
-        <>
-          <DialogClose>
-            <Button>Cancel</Button>
-          </DialogClose>
-          <Button
-            type="submit"
-            variant="primary"
-            loading={save.isPending}
-            loadingLabel={newSecret ? "Testing…" : "Saving…"}
-          >
-            {newSecret ? "Test and save" : "Save"}
-          </Button>
-        </>
-      }
-    >
-      <div className="flex flex-col gap-3">
-        <Field label="Display name">
-          <Input
-            required
-            maxLength={100}
-            value={draft.displayName}
-            onChange={(e) => {
-              setDraft((d) => ({ ...d, displayName: e.target.value }));
-            }}
-          />
-        </Field>
-        <Field
-          label="New client secret"
-          help="A client secret of the same app registration. Its vaults go on as they are, with it."
-        >
-          <Input
-            type="password"
-            autoComplete="off"
-            value={draft.clientSecret}
-            onChange={(e) => {
-              setDraft((d) => ({ ...d, clientSecret: e.target.value }));
-            }}
-            placeholder="Leave blank to keep the current one"
-          />
-        </Field>
-        <ErrorAlert error={save.error} />
-      </div>
-    </Dialog>
-  );
-}
-
-function RemoveDialog({
-  orgSlug,
-  connection: c,
-  onRemoved,
-}: {
-  orgSlug: string;
-  connection: KeyVaultConnection;
-  /** Takes focus once the connection's card, and the button that opened the dialog, are gone. */
-  onRemoved: () => void;
-}) {
-  const reload = useReload(orgSlug);
-  const queryClient = useQueryClient();
-  const toast = useToast();
-  const [open, setOpen] = useState(false);
-  const [typed, setTyped] = useState("");
-  const removed = useRef(false);
-  const remove = useMutation({
-    mutationFn: () => removeKeyVaultConnection(orgSlug, c.id, typed.trim()),
-    onSuccess: async () => {
-      removed.current = true;
-      setOpen(false);
-      toast.show({ title: `Removed ${c.displayName}.`, tone: "success" });
-      // Its app registration is no longer marked as a connection's.
-      void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] });
-      await reload();
-    },
-    onError: async (error) => {
-      // Something came to use it meanwhile: the dialog then says what.
-      if (error instanceof ApiError && error.code === "connection_in_use") await reload();
-    },
-  });
-  const inUse = !unused(c.uses);
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(o) => {
-        if (o) {
-          setTyped("");
-          remove.reset();
-        }
-        setOpen(o);
-      }}
-      onCloseAutoFocus={(event) => {
-        if (!removed.current) return;
-        removed.current = false;
-        event.preventDefault();
-        onRemoved();
-      }}
-      trigger={
-        <Button size="sm" variant="danger" icon={Trash2} aria-label={`Remove ${c.displayName}`}>
-          Remove
-        </Button>
-      }
-      title={inUse ? `${c.displayName} is in use` : `Remove ${c.displayName}?`}
-      form={
-        inUse
-          ? undefined
-          : {
-              label: `Remove ${c.displayName}`,
-              onSubmit: () => {
-                if (typed.trim() === c.displayName) remove.mutate();
-              },
-            }
-      }
-      footer={
-        inUse ? (
-          <DialogClose>
-            <Button>Close</Button>
-          </DialogClose>
-        ) : (
-          <>
-            <DialogClose>
-              <Button>Cancel</Button>
-            </DialogClose>
-            <Button
-              type="submit"
-              variant="danger-solid"
-              disabled={typed.trim() !== c.displayName}
-              loading={remove.isPending}
-              loadingLabel="Removing…"
-            >
-              Remove connection
-            </Button>
-          </>
-        )
-      }
-    >
-      {inUse ? (
-        <InUse orgSlug={orgSlug} uses={c.uses} />
-      ) : (
-        <div className="flex flex-col gap-3">
-          <Callout tone="warning">
-            <p>
-              Removing it takes it, and its client secret, from Lookout. Nothing changes in Azure:
-              delete the app registration there if nothing else uses it.
-            </p>
-          </Callout>
-          <Field label={`Type ${c.displayName} to confirm`}>
-            <Input
-              autoComplete="off"
-              value={typed}
-              onChange={(e) => {
-                setTyped(e.target.value);
-              }}
-            />
-          </Field>
-          <ErrorAlert error={remove.error} />
-        </div>
-      )}
-    </Dialog>
-  );
-}
-
-/** What uses a connection, and what to do about each before removing it. */
-function InUse({ orgSlug, uses: u }: { orgSlug: string; uses: VaultConnectionUses }) {
-  const n = u.unregisteredBindingCount;
-  return (
-    <div className="flex flex-col gap-2">
-      {u.vaults.length > 0 && (
-        <p>
-          {u.vaults.length === 1 ? "A Registered vault uses it: " : "Registered vaults use it: "}
-          <LinkedNames
-            all
-            items={u.vaults}
-            moreLabel="More vaults"
-            link={(v) => (
-              <Link
-                to="/o/$orgSlug/key-vaults/$vaultId"
-                params={{ orgSlug, vaultId: v.id }}
-                className={linkStyles}
-              >
-                {v.name}
-              </Link>
-            )}
-          />
-          . Give {u.vaults.length === 1 ? "it" : "each"} another connection, or remove it.
-        </p>
-      )}
-      {u.unregisteredVaults && (
-        <p>
-          The setting for{" "}
-          <Link to="/o/$orgSlug/key-vaults" params={{ orgSlug }} className={linkStyles}>
-            unregistered vaults
-          </Link>{" "}
-          names it. Choose another connection for it.
-        </p>
-      )}
-      {n > 0 && (
-        <p>
-          {plural(n, "Rotation binding")} {n === 1 ? "reaches" : "reach"} an unregistered vault with
-          it. Move {n === 1 ? "it" : "each"} to a Registered vault with another connection, or
-          release {n === 1 ? "its" : "each one’s"} app registration, which deletes it.
-        </p>
-      )}
-    </div>
   );
 }

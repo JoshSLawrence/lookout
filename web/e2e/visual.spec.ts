@@ -250,6 +250,66 @@ function vaultBinding(n: number, name: string, team: string, overrides: object =
   };
 }
 
+/** What reaches vaults with a connection: these Registered vaults, and their bindings. */
+function vaultUses(names: string[], vaultBindingCount: number) {
+  return {
+    vaults: names.map((name, i) => ({
+      id: `1a2b3c4d-0000-4000-8000-00000000000${String(i + 1)}`,
+      name,
+    })),
+    vaultBindingCount,
+    unregisteredVaults: false,
+    unregisteredBindingCount: 0,
+  };
+}
+
+/**
+ * Vault writer, a Key Vault connection that's failing, with a superseded
+ * client secret, as the API returns it. How many days until each client
+ * secret expires is on the page, so it's always the same.
+ */
+function vaultWriter() {
+  const inDays = (days: number) =>
+    new Date(Date.now() + (days - 0.25) * 24 * 60 * 60 * 1000).toISOString();
+  return {
+    id: "3c4d5e6f-0000-4000-8000-000000000001",
+    version: 1,
+    displayName: "Vault writer",
+    tenantId: "8f2c1e0a-5b7d-4c3e-9a1f-000000000001",
+    entraTenantName: "Contoso workforce",
+    clientId: "3d9a7b62-11c4-4f0e-8a55-000000000042",
+    clientSecretSetAt: "2026-11-20T09:00:00Z",
+    clientSecretUnreadable: null,
+    selfRotation: {
+      enabled: true,
+      status: "scheduled",
+      expiryStatus: "known",
+      clientSecretKeyId: "7c8d9e0f-0000-4000-8000-000000000002",
+      expiresAt: inDays(263),
+      lastRotatedAt: "2026-11-21T09:00:00Z",
+      lastAttemptAt: "2026-11-21T09:00:00Z",
+      consecutiveFailures: 0,
+      failingSince: null,
+      problem: null as string | null,
+      lastError: null,
+      supersededClientSecrets: [
+        { keyId: "7c8d9e0f-0000-4000-8000-000000000001", expiresAt: inDays(26) },
+      ],
+    },
+    uses: vaultUses(["Storefront sign-in"], 12),
+    health: "failing",
+    failingSince: "2026-11-22T21:40:00Z" as string | null,
+    lastTest: {
+      ok: false,
+      problem: "invalid_secret",
+      message:
+        "Entra rejected the client secret. Check that you copied the client secret's value, not its ID, and that it belongs to this client ID, then save it again.",
+      testedAt: "2026-11-23T09:12:00Z",
+    } as object | null,
+    createdAt: "2026-11-20T09:00:00Z",
+  };
+}
+
 let sample: {
   /** Midnight UTC on the day the fake Graph dated the tenant's credentials from. */
   seededOn: number;
@@ -893,55 +953,8 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     });
 
     test("Key Vault connections", async ({ page }) => {
-      const uses = (names: string[], vaultBindingCount: number) => ({
-        vaults: names.map((name, i) => ({
-          id: `1a2b3c4d-0000-4000-8000-00000000000${String(i + 1)}`,
-          name,
-        })),
-        vaultBindingCount,
-        unregisteredVaults: false,
-        unregisteredBindingCount: 0,
-      });
-      // How many days until each expires is on the page, so it's always the same.
-      const inDays = (days: number) =>
-        new Date(Date.now() + (days - 0.25) * 24 * 60 * 60 * 1000).toISOString();
-      const writer = {
-        id: "3c4d5e6f-0000-4000-8000-000000000001",
-        version: 1,
-        displayName: "Vault writer",
-        tenantId: "8f2c1e0a-5b7d-4c3e-9a1f-000000000001",
-        entraTenantName: "Contoso workforce",
-        clientId: "3d9a7b62-11c4-4f0e-8a55-000000000042",
-        clientSecretSetAt: "2026-11-20T09:00:00Z",
-        clientSecretUnreadable: null,
-        selfRotation: {
-          enabled: true,
-          status: "scheduled",
-          expiryStatus: "known",
-          clientSecretKeyId: "7c8d9e0f-0000-4000-8000-000000000002",
-          expiresAt: inDays(263),
-          lastRotatedAt: "2026-11-21T09:00:00Z",
-          lastAttemptAt: "2026-11-21T09:00:00Z",
-          consecutiveFailures: 0,
-          failingSince: null,
-          problem: null as string | null,
-          lastError: null,
-          supersededClientSecrets: [
-            { keyId: "7c8d9e0f-0000-4000-8000-000000000001", expiresAt: inDays(26) },
-          ],
-        },
-        uses: uses(["Storefront sign-in"], 12),
-        health: "failing",
-        failingSince: "2026-11-22T21:40:00Z" as string | null,
-        lastTest: {
-          ok: false,
-          problem: "invalid_secret",
-          message:
-            "Entra rejected the client secret. Check that you copied the client secret's value, not its ID, and that it belongs to this client ID, then save it again.",
-          testedAt: "2026-11-23T09:12:00Z",
-        } as object | null,
-        createdAt: "2026-11-20T09:00:00Z",
-      };
+      const writer = vaultWriter();
+      const uses = vaultUses;
       await page.route(
         (url) => url.pathname.endsWith("/key-vault-connections"),
         (route) =>
@@ -1001,7 +1014,55 @@ test.describe("the key pages", { tag: "@visual" }, () => {
           }),
       );
       await compare(page, "key-vault-connections", `${sample.keyVaults}/connections`, () =>
-        expect(page.getByRole("region", { name: "Fabrikam writer" })).toBeVisible(),
+        expect(
+          page
+            .getByRole("table", { name: "Key Vault connections" })
+            .getByRole("link", { name: "Fabrikam writer" }),
+        ).toBeVisible(),
+      );
+    });
+
+    test("a Key Vault connection", async ({ page }) => {
+      const writer = vaultWriter();
+      await page.route(
+        (url) => url.pathname.endsWith(`/key-vault-connections/${writer.id}`),
+        (route) => route.fulfill({ json: writer }),
+      );
+      // Its vault, on its Vaults tab.
+      await page.route(
+        (url) => url.pathname.endsWith("/key-vaults") && url.pathname.includes("/api/"),
+        (route) =>
+          route.fulfill({
+            json: {
+              vaults: [
+                registeredVault({
+                  id: "1a2b3c4d-0000-4000-8000-000000000001",
+                  name: "Storefront sign-in",
+                  vaultUri: "https://kv-contoso-storefront.vault.azure.net/",
+                  connection: {
+                    kind: "key_vault",
+                    id: writer.id,
+                    entraTenantId: writer.tenantId,
+                    displayName: writer.displayName,
+                    clientId: writer.clientId,
+                  },
+                  bindingCount: 12,
+                  failingBindingCount: 0,
+                  unregisteredBindingCount: 0,
+                  ...vaultUnreachable,
+                }),
+              ],
+            },
+          }),
+      );
+      const path = `${sample.keyVaults}/connections/${writer.id}`;
+      await compare(page, "key-vault-connection", path, title(page, "Vault writer"));
+      await compare(page, "key-vault-connection-vaults", `${path}?tab=vaults`, () =>
+        expect(
+          page
+            .getByRole("table", { name: "Vaults that use Vault writer" })
+            .getByRole("link", { name: "Storefront sign-in" }),
+        ).toBeVisible(),
       );
     });
 

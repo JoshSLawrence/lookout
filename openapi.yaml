@@ -1748,6 +1748,7 @@ paths:
         - $ref: "#/components/parameters/AuditFilterTeam"
         - $ref: "#/components/parameters/AuditFilterAppRegistration"
         - $ref: "#/components/parameters/AuditFilterEntraTenant"
+        - $ref: "#/components/parameters/AuditFilterKeyVaultConnection"
         - $ref: "#/components/parameters/AuditCursor"
         - $ref: "#/components/parameters/AuditLimit"
       responses:
@@ -5733,6 +5734,13 @@ components:
       name: entraTenantId
       in: query
       description: Only entries related to this Entra tenant, by its tenant ID.
+      schema:
+        type: string
+        format: uuid
+    AuditFilterKeyVaultConnection:
+      name: keyVaultConnectionId
+      in: query
+      description: Only entries about this Key Vault connection, by Lookout's ID for it, as its page's Activity shows them. They outlive it.
       schema:
         type: string
         format: uuid

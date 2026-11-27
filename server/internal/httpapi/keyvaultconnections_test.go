@@ -255,10 +255,35 @@ func TestKeyVaultConnections(t *testing.T) {
 		t.Errorf("%d token checks", n)
 	}
 
+	// The audit log filtered to it, its page's Activity, holds its own
+	// entries, newest first, and not the other connection's.
+	activity := func() []audit.Action {
+		t.Helper()
+		res := h.get(o.avery.Client, "/api/v1/orgs/contoso/audit?keyVaultConnectionId="+c.Id.String())
+		wantStatus(t, res, http.StatusOK)
+		var out []audit.Action
+		for _, e := range decode[api.AuditPage](t, res).Entries {
+			if e.Target.Type != audit.TargetKeyVaultConnection || e.Target.Id != c.Id.String() {
+				t.Errorf("its Activity holds an entry about %s %s", e.Target.Type, e.Target.Id)
+			}
+			out = append(out, audit.Action(e.Action))
+		}
+		return out
+	}
+	created, updated, renewed := audit.KeyVaultConnectionCreated, audit.KeyVaultConnectionUpdated, audit.KeyVaultConnectionRenewed
+	if got, want := activity(), []audit.Action{updated, renewed, updated, renewed, updated, created}; !slices.Equal(got, want) {
+		t.Errorf("its Activity is %v, want %v", got, want)
+	}
+	wantError(t, h.get(o.avery.Client, "/api/v1/orgs/contoso/audit?keyVaultConnectionId=vault-writer"), http.StatusBadRequest, "bad_request")
+
 	wantError(t, h.call(o.avery, http.MethodDelete, keyVaultConnectionPath(c.Id)+"?confirm=vault+writer", nil), http.StatusBadRequest, "confirmation_mismatch")
 	wantStatus(t, o.removeKeyVaultConnection(o.keyVaultConnection(c.Id)), http.StatusNoContent)
 	if entries := h.auditEntriesAfter(last); !slices.Equal(actions(entries), []audit.Action{audit.KeyVaultConnectionRemoved}) {
 		t.Errorf("removing it audited %v", actions(entries))
+	}
+	// Its Activity outlives it.
+	if got := activity(); len(got) != 7 || got[0] != audit.KeyVaultConnectionRemoved {
+		t.Errorf("once removed, its Activity is %v", got)
 	}
 	for _, res := range []*response{
 		h.get(o.avery.Client, keyVaultConnectionPath(c.Id)),

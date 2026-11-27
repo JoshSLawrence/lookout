@@ -184,6 +184,8 @@ func (s *Server) ListOrganizationAudit(ctx context.Context, req api.ListOrganiza
 	p := req.Params
 	f := auditFilter(auditParams{From: p.From, To: p.To, Actor: p.Actor, Group: p.Group, Action: p.Action,
 		Team: p.TeamId, AppRegistration: p.AppRegistrationId, EntraTenant: p.EntraTenantId})
+	// Only here: a Key Vault connection is never a Team's (ADR-0013).
+	f.KeyVaultConnection = p.KeyVaultConnectionId
 	page, err := s.Tenancy.OrganizationAudit(ctx, m, f, before, size)
 	if errors.Is(err, audit.ErrInvalidFilter) {
 		return badRequest(err.Error() + "."), nil

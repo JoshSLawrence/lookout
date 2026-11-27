@@ -223,11 +223,16 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
       .last();
     expect((await state.boundingBox())?.width).toBeGreaterThanOrEqual(248);
     await page.setViewportSize({ width: 1280, height: 720 });
+    // What the test finds is said in a status region that's there, empty,
+    // before it's pressed, so a screen reader announces it.
+    const result = page.getByRole("status").and(page.locator(":empty"));
+    await expect(result).toHaveCount(1);
     await page.getByRole("button", { name: "Test vault" }).click();
     await expect(page.getByRole("status").getByText("The test passed.")).toBeVisible();
     expect(await axeInBothThemes(page)).toEqual([]);
     await page.getByRole("button", { name: "Test vault" }).click();
-    await expect(page.getByRole("alert")).toContainText("at most once every 10 seconds");
+    // Why it couldn't run, too.
+    await expect(page.getByRole("status")).toContainText("at most once every 10 seconds");
   });
 
   await test.step("edit the vault", async () => {
@@ -379,15 +384,22 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     await form.getByRole("button", { name: "Add connection" }).click();
     await expect(form).toBeHidden();
     await expect(page.getByRole("button", { name: "Add a Key Vault connection" })).toBeFocused();
-    const card = page.getByRole("region", { name: "Vault writer" });
-    await card
+    // Its row opens its page, where it's managed.
+    await page
+      .getByRole("table", { name: "Key Vault connections" })
+      .getByRole("link", { name: "Vault writer", exact: true })
+      .click();
+    await expect(page.getByRole("heading", { name: "Vault writer", level: 1 })).toBeVisible();
+    await page
       .getByRole("button", {
         name: "Turn off self-rotation of the Key Vault connection Vault writer",
       })
       .click();
-    await expect(card).toContainText("Self-rotation: Off");
-    await card.getByRole("button", { name: "Test connection Vault writer" }).click();
-    await expect(card.getByRole("status")).toContainText("Lookout got a Key Vault token with it");
+    await expect(page.getByText("Self-rotation: Off")).toBeVisible();
+    await page.getByRole("button", { name: "Test connection" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Key Vault token" })).toContainText(
+      "Lookout got a Key Vault token with it",
+    );
     expect(await axeInBothThemes(page)).toEqual([]);
   });
 

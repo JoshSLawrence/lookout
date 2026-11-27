@@ -160,20 +160,24 @@ function VaultDetail({ orgSlug, detail }: { orgSlug: string; detail: RegisteredV
               { term: "Last tested", detail: <Tested vault={vault} /> },
             ]}
           />
-          {test.data && (
-            <Callout
-              tone={test.data.ok ? "success" : "danger"}
-              role={test.data.ok ? "status" : "alert"}
-              className="mt-4"
-            >
-              <p>
-                {test.data.ok ? "The test passed. " : "The test failed. "}
-                {test.data.message}
-              </p>
-            </Callout>
-          )}
+          {/* Always there, so a screen reader announces what's put in it. */}
+          <div role="status">
+            {test.error ? (
+              <Callout tone="danger" role="none" className="mt-4">
+                <p>{test.error.message}</p>
+              </Callout>
+            ) : (
+              test.data && (
+                <Callout tone={test.data.ok ? "success" : "danger"} role="none" className="mt-4">
+                  <p>
+                    {test.data.ok ? "The test passed. " : "The test failed. "}
+                    {test.data.message}
+                  </p>
+                </Callout>
+              )
+            )}
+          </div>
           {!test.data && <VaultFailedCheck vault={vault} />}
-          <ErrorAlert error={test.error} />
         </Card>
         {vault.unregisteredBindingCount > 0 && (
           <UnregisteredCallout orgSlug={orgSlug} detail={detail} onReview={showBindings} />

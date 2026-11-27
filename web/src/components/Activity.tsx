@@ -32,7 +32,7 @@ interface ControlledFilters {
 
 /**
  * An Activity: the part of the audit log related to one Team or one app
- * registration, newest first, with the audit log's filters less the ones it
+ * registration, or about one Key Vault connection, newest first, with the audit log's filters less the ones it
  * fixes. Its filters live here, unless its page keeps them, as the Team
  * page does in its URL (controlled). Its page puts it in a Card or a
  * Section.

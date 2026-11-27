@@ -1,63 +1,18 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, delay, http } from "msw";
 import { describe, expect, it, vi } from "vitest";
 
-import type {
-  EntraVaultConnection,
-  KeyVaultConnection,
-  KeyVaultConnectionList,
-  VaultConnectionUses,
-} from "../../api/client";
+import type { KeyVaultConnectionList } from "../../api/client";
 import { contoso, fabrikam, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
+import { entra, id, noUses, vaults, writer } from "../../test/keyVaultConnections";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
-// The Key Vaults page's Connections tab.
+// The Key Vaults page's Connections tab: a table of the Key Vault
+// connections, each a link to its page, and the Entra connections, read-only.
 
-const id = (n: number) => `bbbbbbbb-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const path = "/o/contoso/key-vaults/connections";
-
-const noUses: VaultConnectionUses = {
-  vaults: [],
-  vaultBindingCount: 0,
-  unregisteredVaults: false,
-  unregisteredBindingCount: 0,
-};
-const writer = (over: Partial<KeyVaultConnection> = {}): KeyVaultConnection => ({
-  id: id(1),
-  version: 3,
-  displayName: "Vault writer",
-  tenantId: id(10),
-  entraTenantName: "Contoso workforce",
-  clientId: id(11),
-  clientSecretSetAt: "2026-11-20T09:00:00Z",
-  clientSecretUnreadable: null,
-  selfRotation: selfRotation(),
-  uses: noUses,
-  health: "healthy",
-  failingSince: null,
-  lastTest: {
-    ok: true,
-    problem: null,
-    message: "Lookout got a Key Vault token with it.",
-    testedAt: "2026-11-23T09:12:00Z",
-  },
-  createdAt: "2026-11-20T09:00:00Z",
-  ...over,
-});
-const entra = (over: Partial<EntraVaultConnection> = {}): EntraVaultConnection => ({
-  entraTenantId: id(10),
-  displayName: "Contoso workforce",
-  clientId: id(12),
-  writeMode: "tenant_wide",
-  uses: noUses,
-  ...over,
-});
-const vaults = [
-  { id: id(21), name: "Payments production" },
-  { id: id(22), name: "Shared platform" },
-  { id: id(23), name: "Storefront sign-in" },
-];
 
 function open(list: Partial<KeyVaultConnectionList> = {}, at = path) {
   const sent: unknown[] = [];
@@ -80,7 +35,15 @@ function open(list: Partial<KeyVaultConnectionList> = {}, at = path) {
   return { sent, record, ...renderApp(at) };
 }
 
-const card = (name = "Vault writer") => screen.findByRole("region", { name });
+const table = () => screen.findByRole("table", { name: "Key Vault connections" });
+const row = async (name = "Vault writer") =>
+  within(await table()).findByRole("row", { name: new RegExp(`^${name}`) });
+const menu = async (name = "Vault writer") => {
+  await userEvent.click(
+    within(await row(name)).getByRole("button", { name: `Actions for ${name}` }),
+  );
+  return screen.getByRole("menu", { name: `Actions for ${name}` });
+};
 
 describe("The Connections tab", () => {
   it("is a tab of its own, between which focus stays on the tabs", async () => {
@@ -95,13 +58,13 @@ describe("The Connections tab", () => {
       }),
       handlers.unregisteredVaults({ vaults: [], total: 0, bindingsTotal: 0 }),
     );
-    await card();
+    await table();
     const tabs = screen.getByRole("navigation", { name: "Key Vaults" });
     expect(within(tabs).getByRole("link", { name: "Connections" })).toHaveAttribute(
       "aria-current",
       "page",
     );
-    expect(screen.getByRole("link", { name: "Connections" })).toHaveAttribute("href", path);
+    expect(within(tabs).getByRole("link", { name: "Connections" })).toHaveAttribute("href", path);
     expect(screen.getByRole("button", { name: "Add a Key Vault connection" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Register a vault" })).not.toBeInTheDocument();
     const vaultsTab = within(tabs).getByRole("link", { name: "Vaults" });
@@ -120,10 +83,12 @@ describe("The Connections tab", () => {
     expect(screen.queryByRole("button", { name: /Add a Key/ })).not.toBeInTheDocument();
   });
 
-  it("shows each Key Vault connection, what it is and what uses it", async () => {
+  it("lists each Key Vault connection, how it's doing and what uses it, as a row", async () => {
+    const soon = new Date(Date.now() + 20.5 * 24 * 60 * 60 * 1000).toISOString();
     open({
       connections: [
         writer({
+          selfRotation: selfRotation({ expiresAt: soon, lastRotatedAt: "2026-11-21T09:00:00Z" }),
           uses: {
             vaults,
             vaultBindingCount: 12,
@@ -137,6 +102,8 @@ describe("The Connections tab", () => {
           tenantId: id(30),
           clientId: id(31),
           entraTenantName: null,
+          health: "failing",
+          failingSince: "2026-11-22T21:40:00Z",
           selfRotation: selfRotation({
             status: "blocked",
             expiryStatus: "unseen",
@@ -145,46 +112,50 @@ describe("The Connections tab", () => {
             problem: "This Organization has no Entra tenant registered. Register it.",
           }),
         }),
+        writer({
+          id: id(3),
+          displayName: "Unchecked",
+          health: "not_tested",
+          lastTest: null,
+          selfRotation: selfRotation({
+            enabled: false,
+            status: "disabled",
+            expiryStatus: "unchecked",
+            expiresAt: null,
+          }),
+        }),
       ],
     });
-    const first = await card();
-    expect(within(first).getByText("Key Vault connection")).toBeInTheDocument();
-    expect(within(first).getByRole("link", { name: "Contoso workforce" })).toHaveAttribute(
-      "href",
-      "/o/contoso/entra-tenants",
-    );
-    expect(within(first).getByText(id(10))).toBeInTheDocument();
-    expect(within(first).getByText(id(11))).toBeInTheDocument();
-    expect(first).toHaveTextContent(
-      "Lookout rotates it through Contoso workforce’s Entra connection.",
-    );
-    expect(within(first).getByText("Self-rotation: On")).toBeInTheDocument();
-    const rotation = within(first).getByRole("group", {
-      name: "Self-rotation of the Key Vault connection Vault writer",
+    await waitFor(() => {
+      expect(
+        screen.getAllByRole("status").find((s) => /Key Vault connection/.test(s.textContent)),
+      ).toHaveTextContent(/^3 Key Vault connections · 1 failing$/);
     });
-    expect(rotation).toHaveTextContent(/Client secret expires.*Last rotated by Lookout.*Never/);
-    expect(within(first).getByRole("link", { name: "Payments production" })).toHaveAttribute(
+    const first = await row();
+    expect(within(first).getByRole("link", { name: "Vault writer" })).toHaveAttribute(
       "href",
-      `/o/contoso/key-vaults/${id(21)}`,
+      `/o/contoso/key-vaults/connections/${id(1)}`,
     );
-    expect(first).toHaveTextContent("· 12 Rotation bindings");
-    expect(first).toHaveTextContent("1 Rotation binding to unregistered vaults");
-    expect(first).toHaveTextContent("Chosen for unregistered vaults");
-    await userEvent.click(
-      within(first).getByRole("button", { name: "+1 more: Storefront sign-in" }),
+    expect(within(first).getByText(id(11))).toBeInTheDocument();
+    expect(within(first).getByText("Healthy")).toBeInTheDocument();
+    expect(within(first).getByText("Expires in 20 days")).toBeInTheDocument();
+    expect(first).toHaveTextContent(/Self-rotation on · rotated/);
+    expect(within(first).getByRole("link", { name: "3 vaults use Vault writer" })).toHaveAttribute(
+      "href",
+      `/o/contoso/key-vaults/connections/${id(1)}?tab=vaults`,
     );
-    expect(
-      await screen.findByRole("dialog", { name: "More vaults that use Vault writer" }),
-    ).toBeInTheDocument();
+    expect(first).toHaveTextContent("and unregistered vaults");
 
-    const other = await card("Elsewhere");
-    expect(other).toHaveTextContent("Not registered in Lookout");
-    expect(other).toHaveTextContent("No vaults");
-    // Nothing claims it's rotated, and it says why not.
-    expect(other).not.toHaveTextContent(/Lookout rotates it/);
-    expect(within(other).getByText("Self-rotation: Can’t rotate")).toBeInTheDocument();
-    expect(other).toHaveTextContent("Expiry unknown");
-    expect(other).toHaveTextContent("This Organization has no Entra tenant registered.");
+    const other = await row("Elsewhere");
+    expect(within(other).getByText("Failing")).toBeInTheDocument();
+    expect(other).toHaveTextContent(/Since/);
+    expect(within(other).getByText("Expiry unknown")).toBeInTheDocument();
+    expect(within(other).getByText("Can’t rotate")).toBeInTheDocument();
+    expect(within(other).queryByRole("link", { name: /vaults? use/ })).not.toBeInTheDocument();
+
+    const unchecked = await row("Unchecked");
+    expect(within(unchecked).getAllByText("Not checked yet")).toHaveLength(2);
+    expect(unchecked).toHaveTextContent("Self-rotation off");
   });
 
   it("lists the Entra connections, which are managed elsewhere", async () => {
@@ -203,8 +174,8 @@ describe("The Connections tab", () => {
       ],
     });
     expect(await screen.findByText("No Key Vault connections yet")).toBeInTheDocument();
-    const table = screen.getByRole("table", { name: "Entra connections" });
-    const [, first, second] = within(table).getAllByRole("row") as [
+    const entraTable = screen.getByRole("table", { name: "Entra connections" });
+    const [, first, second] = within(entraTable).getAllByRole("row") as [
       HTMLElement,
       HTMLElement,
       HTMLElement,
@@ -219,7 +190,7 @@ describe("The Connections tab", () => {
     expect(first).toHaveTextContent("19 Rotation bindings to unregistered vaults");
     expect(second).toHaveTextContent("Not checked yet");
     expect(second).toHaveTextContent("No vaults");
-    expect(within(table).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(entraTable).queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("says when there are no Entra connections", async () => {
@@ -227,35 +198,29 @@ describe("The Connections tab", () => {
     expect(await screen.findByText("No Entra tenant is registered.")).toBeInTheDocument();
   });
 
-  it("opens at a connection that's linked to", async () => {
-    const scrolled = vi.fn();
-    Element.prototype.scrollIntoView = scrolled;
+  it("sends a link to a connection, as emails have, to its page", async () => {
+    server.use(handlers.keyVaultConnection(writer()), handlers.registeredVaults([]));
     open({}, `${path}#${id(1)}`);
-    await card();
-    await waitFor(() => {
-      expect(scrolled).toHaveBeenCalledTimes(1);
-    });
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Vault writer" }),
+    ).toBeInTheDocument();
+    expect(window.location.pathname).toBe(`/o/contoso/key-vaults/connections/${id(1)}`);
+    expect(window.location.hash).toBe("");
   });
 
-  it("says a connection's client secret can't be decrypted", async () => {
-    open({
-      connections: [
-        writer({
-          clientSecretUnreadable: {
-            since: "2026-11-23T09:00:00Z",
-            keyVersion: 1,
-            message: "Lookout can't decrypt this Key Vault connection's client secret.",
-          },
-        }),
-      ],
-    });
-    const first = await card();
-    expect(within(first).getByRole("alert")).toHaveTextContent(
-      /Lookout can’t decrypt the client secret of the Key Vault connection Vault writer.*Lookout can't decrypt this Key Vault connection's client secret\./,
-    );
+  it("opens a row's connection from its menu", async () => {
+    open();
+    const items = within(await menu()).getAllByRole("menuitem");
+    expect(items.map((i) => i.textContent)).toEqual([
+      "Open",
+      "Test the connection",
+      "Edit…",
+      "Remove…",
+    ]);
+    expect(items[0]).toHaveAttribute("href", `/o/contoso/key-vaults/connections/${id(1)}`);
   });
 
-  it("tests a connection, and says what it found", async () => {
+  it("tests a row's connection, and says what it found above the table", async () => {
     open();
     server.use(
       handlers.testKeyVaultConnection({
@@ -265,26 +230,20 @@ describe("The Connections tab", () => {
         testedAt: "2026-11-23T10:00:00Z",
       }),
     );
-    const first = await card();
-    const test = within(first).getByRole("button", { name: "Test connection Vault writer" });
-    await userEvent.click(test);
-    expect(await within(first).findByRole("alert")).toHaveTextContent(
-      "Connection failed. The client secret has expired.",
+    await userEvent.click(
+      within(await menu()).getByRole("menuitem", { name: "Test the connection" }),
     );
-    // Not a failure: calls go on with the previous client secret.
-    server.use(
-      handlers.testKeyVaultConnection({
-        ok: false,
-        problem: "secret_propagating",
-        message: "Entra refused the client secret Lookout rotated to less than an hour ago.",
-        testedAt: "2026-11-23T10:00:00Z",
-      }),
-    );
-    await userEvent.click(test);
-    expect(await within(first).findByRole("status")).toHaveTextContent(
-      /^Entra refused the client secret Lookout rotated to/,
-    );
-    expect(within(first).queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        screen.getByText(/^Vault writer: Connection failed\. The client secret has expired\./),
+      ).toBeInTheDocument();
+    });
+    expect(
+      screen
+        .getByText(/^Vault writer: Connection failed\. The client secret has expired\./)
+        .closest("[role]"),
+    ).toHaveAttribute("role", "status");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     server.use(
       handlers.testKeyVaultConnection({
         ok: true,
@@ -293,160 +252,65 @@ describe("The Connections tab", () => {
         testedAt: "2026-11-23T10:00:00Z",
       }),
     );
-    await userEvent.click(test);
+    await userEvent.click(
+      within(await menu()).getByRole("menuitem", { name: "Test the connection" }),
+    );
     await waitFor(() => {
-      expect(within(first).getByRole("status")).toHaveTextContent(/^The connection works/);
+      expect(screen.getByText(/^Vault writer: The connection works/)).toBeInTheDocument();
     });
-    // Editing it makes that out of date.
-    await userEvent.click(within(first).getByRole("button", { name: "Edit Vault writer" }));
-    expect(screen.queryByText(/^The connection works/)).not.toBeInTheDocument();
   });
 
-  it("says how a connection is doing, and when Lookout checks it", async () => {
-    const failedTest = (
-      problem: "invalid_secret" | "unreachable" | "secret_propagating",
-      message: string,
-    ) => ({
-      ok: false,
-      problem,
-      message,
-      testedAt: "2026-11-23T10:30:00Z",
+  it("edits a row's connection, and gives focus back to its menu", async () => {
+    const { sent, record } = open();
+    server.use(
+      handlers.updateKeyVaultConnection(writer({ version: 4, displayName: "Renamed" }), record),
+    );
+    await userEvent.click(within(await menu()).getByRole("menuitem", { name: "Edit…" }));
+    const form = screen.getByRole("form", { name: "Edit Vault writer" });
+    const name = within(form).getByLabelText("Display name");
+    await userEvent.clear(name);
+    await userEvent.type(name, "Renamed");
+    await userEvent.click(within(form).getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Saved Renamed.")).toBeInTheDocument();
+    expect(sent).toEqual([{ version: 3, displayName: "Renamed" }]);
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Actions for Vault writer" })).toHaveFocus();
     });
-    const refused = failedTest("invalid_secret", "Entra rejected the client secret.");
-    const cases: [Partial<KeyVaultConnection>, string, RegExp[]][] = [
-      [
-        {},
-        "Healthy",
-        [/Lookout got a Key Vault token with it\. Lookout checks this connection every 6 hours\./],
-      ],
-      [
-        {
-          health: "failing",
-          failingSince: "2026-11-22T10:00:00Z",
-          lastTest: refused,
-          uses: { ...noUses, vaults },
-        },
-        "Failing",
-        [
-          /^Failing since/,
-          /Lookout’s last check failed at .*\. Entra rejected the client secret\./,
-          /every hour while it’s failing\. Its 3 vaults fail with it and are listed once, under this connection, on the Overview and in the Organization digest\./,
-          /Lookout checks this connection every 6 hours, and every hour while it’s failing\./,
-        ],
-      ],
-      [
-        {
-          health: "failing",
-          failingSince: "2026-11-22T10:00:00Z",
-          lastTest: refused,
-          uses: { ...noUses, vaults: vaults.slice(0, 1) },
-        },
-        "Failing",
-        [/Its vault fails with it and is listed once/],
-      ],
-      [
-        { health: "failing", failingSince: "2026-11-22T10:00:00Z", lastTest: refused },
-        "Failing",
-        [/^Lookout checks again every hour while it’s failing\.$/],
-      ],
-      [
-        {
-          health: "retrying",
-          lastTest: failedTest("unreachable", "Lookout couldn't reach Entra."),
-        },
-        "Check failed, retrying",
-        [
-          /^A check failed at/,
-          /Lookout couldn't reach Entra\./,
-          /This may pass by itself: Lookout checks again in about 10 minutes before it counts the connection as failing\./,
-        ],
-      ],
-      [
-        // Just saved, so Entra may only be refusing it for being new.
-        {
-          health: "retrying",
-          lastTest: refused,
-          uses: { ...noUses, vaults },
-        },
-        "Check failed, retrying",
-        [
-          /^A check failed at/,
-          /Entra rejected the client secret\./,
-          /This may pass by itself: Lookout checks again in about 10 minutes before it counts the connection as failing\./,
-        ],
-      ],
-      [
-        {
-          health: "retrying",
-          lastTest: failedTest("secret_propagating", "Entra refused the new client secret."),
-          uses: { ...noUses, vaults },
-        },
-        "Check failed, retrying",
-        [
-          /Entra refused the new client secret\./,
-          /Lookout checks again in about 10 minutes, and doesn’t count the connection as failing for this\./,
-        ],
-      ],
-      [
-        { health: "not_tested", lastTest: null },
-        "Not checked yet",
-        [/^Not tested yet/, /or press Test connection/],
-      ],
-      [
-        {
-          health: "unknown",
-          lastTest: {
-            ok: true,
-            problem: null,
-            message: "It works.",
-            testedAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
-          },
-        },
-        "Unknown",
-        [
-          /It passed, but that was 3 days ago: Lookout checks every 6 hours, so its worker may not be running\./,
-        ],
-      ],
-    ];
-    for (const [over, label, says] of cases) {
-      const { unmount } = open({ connections: [writer(over)] });
-      const c = await card();
-      expect(within(c).getByText(label, { exact: true })).toBeInTheDocument();
-      for (const text of says)
-        expect(c).toHaveTextContent(new RegExp(text.source.replace(/^\^|\$$/g, "")));
-      // It was so when the page loaded, so nothing is read out.
-      expect(within(c).queryByRole("alert")).not.toBeInTheDocument();
-      unmount();
-    }
   });
 
-  it("leaves an unreadable client secret's checks to what it says of that", async () => {
+  it("removes a row's connection once its name is typed, and then focuses the list", async () => {
+    const removed: (string | null)[] = [];
+    open();
+    await userEvent.click(within(await menu()).getByRole("menuitem", { name: "Remove…" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove Vault writer?" });
+    const confirm = within(dialog).getByRole("button", { name: "Remove connection" });
+    await userEvent.type(
+      within(dialog).getByLabelText("Type Vault writer to confirm"),
+      "Vault writer",
+    );
+    server.use(
+      handlers.removeKeyVaultConnection((r) => {
+        removed.push(new URL(r.url).searchParams.get("confirm"));
+      }),
+      handlers.keyVaultConnections({ connections: [], entraConnections: [] }),
+    );
+    await userEvent.click(confirm);
+    expect(await screen.findByText("Removed Vault writer.")).toBeInTheDocument();
+    expect(removed).toEqual(["Vault writer"]);
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Key Vault connections" })).toHaveFocus();
+    });
+  });
+
+  it("says a row's connection is in use rather than removing it", async () => {
     open({
       connections: [
-        writer({
-          clientSecretUnreadable: {
-            since: "2026-11-22T09:00:00Z",
-            keyVersion: 1,
-            message: "Lookout can't decrypt this Key Vault connection's client secret.",
-          },
-          health: "failing",
-          failingSince: "2026-11-22T10:00:00Z",
-          lastTest: {
-            ok: false,
-            problem: "client_secret_unreadable",
-            message: "Lookout can't decrypt it.",
-            testedAt: "2026-11-22T10:00:00Z",
-          },
-        }),
+        writer({ uses: { ...noUses, vaults: vaults.slice(0, 1), vaultBindingCount: 4 } }),
       ],
     });
-    const c = await card();
-    expect(within(c).queryByText(/^Failing since/)).not.toBeInTheDocument();
-    // Nothing was tested, whenever its last check was.
-    expect(within(c).queryByText("Last tested")).not.toBeInTheDocument();
-    expect(within(c).getByText("Checks").nextElementSibling).toHaveTextContent(
-      /^Lookout can’t check this connection until its client secret is entered again\.$/,
-    );
+    await userEvent.click(within(await menu()).getByRole("menuitem", { name: "Remove…" }));
+    const dialog = screen.getByRole("dialog", { name: "Vault writer is in use" });
+    expect(dialog).toHaveTextContent("A Registered vault uses it: Payments production.");
   });
 
   it("adds a connection, and keeps no client secret once it's closed", async () => {
@@ -484,7 +348,7 @@ describe("The Connections tab", () => {
     expect(sent).toEqual([
       { displayName: "Vault writer", tenantId: id(10), clientId: id(11), clientSecret: "a-secret" },
     ]);
-    await card();
+    await row();
     await userEvent.click(screen.getByRole("button", { name: "Add a Key Vault connection" }));
     form = screen.getByRole("form", { name: "Add a Key Vault connection" });
     expect(within(form).getByLabelText("Client secret")).toHaveValue("");
@@ -560,149 +424,283 @@ describe("The Connections tab", () => {
     expect(form).not.toHaveTextContent(/The tenant isn’t registered/);
   });
 
-  it("turns self-rotation off", async () => {
-    const { sent, record } = open();
-    const off = selfRotation({ enabled: false, status: "disabled" });
-    let connectionId: string | undefined;
-    server.use(
-      handlers.setKeyVaultConnectionSelfRotation(off, (request, params) => {
-        connectionId = params.connectionId;
-        record(request);
-      }),
-    );
-    const button = within(await card()).getByRole("button", {
-      name: "Turn off self-rotation of the Key Vault connection Vault writer",
-    });
-    server.use(
-      handlers.keyVaultConnections({
-        connections: [writer({ selfRotation: off })],
-        entraConnections: [],
-      }),
-    );
-    await userEvent.click(button);
-    expect(
-      await within(await card()).findByRole("button", {
-        name: "Turn on self-rotation of the Key Vault connection Vault writer",
-      }),
-    ).toBeInTheDocument();
-    expect(sent).toEqual([{ enabled: false }]);
-    expect(connectionId).toBe(id(1));
-    expect(await card()).toHaveTextContent("Self-rotation: Off");
-    expect(await card()).not.toHaveTextContent(/Lookout rotates it through/);
-  });
-
-  it("shows why the last self-rotation failed, and the client secrets it replaced", async () => {
+  it("says when Lookout can't read a connection's client secret, however it last checked", async () => {
     open({
       connections: [
         writer({
-          selfRotation: selfRotation({
-            status: "rotation_failing",
-            consecutiveFailures: 5,
-            lastError: "Entra didn't issue a token with the new client secret.",
-            supersededClientSecrets: [{ keyId: id(60), expiresAt: "2027-01-01T00:00:00Z" }],
-          }),
-        }),
-      ],
-    });
-    const first = await card();
-    expect(first).toHaveTextContent(
-      "The last self-rotation failed (5 in a row): Entra didn't issue a token",
-    );
-    expect(within(first).getByText(id(60))).toBeInTheDocument();
-  });
-
-  it("edits only what changed, from what it opened with", async () => {
-    const { sent, record, queryClient } = open();
-    const conflict = "Another Organization admin changed this Key Vault connection.";
-    server.use(
-      handlers.updateKeyVaultConnectionFails(409, "key_vault_connection_changed", conflict, record),
-    );
-    await userEvent.click(await screen.findByRole("button", { name: "Edit Vault writer" }));
-    const form = screen.getByRole("form", { name: "Edit Vault writer" });
-    expect(within(form).queryByLabelText("Client ID")).not.toBeInTheDocument();
-    // Another admin renames it behind the dialog.
-    server.use(
-      handlers.keyVaultConnections({
-        connections: [writer({ version: 4, displayName: "Theirs" })],
-        entraConnections: [],
-      }),
-    );
-    await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "key-vaults"] });
-    expect(await screen.findByRole("region", { name: "Theirs", hidden: true })).toBeInTheDocument();
-    expect(within(form).getByLabelText("Display name")).toHaveValue("Vault writer");
-    await userEvent.type(within(form).getByLabelText("New client secret"), "another");
-    await userEvent.click(within(form).getByRole("button", { name: "Test and save" }));
-    expect(await within(form).findByRole("alert")).toHaveTextContent(conflict);
-    expect(sent).toEqual([{ version: 3, clientSecret: "another" }]);
-
-    // Reopened, it starts from the connection as it is, with no client secret.
-    await userEvent.click(within(form).getByRole("button", { name: "Cancel" }));
-    await userEvent.click(await screen.findByRole("button", { name: "Edit Theirs" }));
-    const again = screen.getByRole("form", { name: "Edit Theirs" });
-    expect(within(again).getByLabelText("New client secret")).toHaveValue("");
-    expect(within(again).queryByRole("alert")).not.toBeInTheDocument();
-    server.use(handlers.updateKeyVaultConnection(writer({ version: 5 }), record));
-    const name = within(again).getByLabelText("Display name");
-    await userEvent.clear(name);
-    await userEvent.type(name, " Vault writer ");
-    await userEvent.click(within(again).getByRole("button", { name: "Save" }));
-    await waitFor(() => {
-      expect(sent[1]).toEqual({ version: 4, displayName: "Vault writer" });
-    });
-    expect(await screen.findByText("Saved Vault writer.")).toBeInTheDocument();
-  });
-
-  it("can't be removed while it's in use, and says by what", async () => {
-    open({
-      connections: [
-        writer({
-          uses: {
-            vaults: vaults.slice(0, 2),
-            vaultBindingCount: 12,
-            unregisteredVaults: true,
-            unregisteredBindingCount: 2,
+          clientSecretUnreadable: {
+            since: "2026-11-23T09:00:00Z",
+            keyVersion: 1,
+            message: "Lookout can't decrypt this Key Vault connection's client secret.",
           },
         }),
       ],
     });
-    await userEvent.click(await screen.findByRole("button", { name: "Remove Vault writer" }));
-    const dialog = screen.getByRole("dialog", { name: "Vault writer is in use" });
-    expect(dialog).toHaveTextContent(
-      "Registered vaults use it: Payments production, Shared platform. Give each another connection, or remove it.",
-    );
-    expect(dialog).toHaveTextContent("The setting for unregistered vaults names it.");
-    expect(dialog).toHaveTextContent("2 Rotation bindings reach an unregistered vault with it.");
-    expect(
-      within(dialog).queryByRole("button", { name: "Remove connection" }),
-    ).not.toBeInTheDocument();
+    const first = await row();
+    expect(within(first).getByText("Healthy")).toBeInTheDocument();
+    expect(within(first).getByText("Can’t read its client secret")).toBeInTheDocument();
   });
 
-  it("is removed only once its name is typed, and says if it came to be used", async () => {
-    const removed: (string | null)[] = [];
-    open();
-    const message = "The Registered vault Late uses this Key Vault connection.";
-    server.use(handlers.removeKeyVaultConnectionFails("connection_in_use", message));
-    await userEvent.click(await screen.findByRole("button", { name: "Remove Vault writer" }));
-    const dialog = screen.getByRole("dialog", { name: "Remove Vault writer?" });
-    const confirm = within(dialog).getByRole("button", { name: "Remove connection" });
-    const typed = within(dialog).getByLabelText("Type Vault writer to confirm");
-    await userEvent.type(typed, "Vault");
-    expect(confirm).toBeDisabled();
-    await userEvent.type(typed, " writer ");
-    await userEvent.click(confirm);
-    expect(await within(dialog).findByRole("alert")).toHaveTextContent(message);
+  it("says a connection reaches only unregistered vaults", async () => {
+    open({
+      connections: [
+        writer({ uses: { ...noUses, unregisteredBindingCount: 2 } }),
+        writer({
+          id: id(2),
+          displayName: "Chosen",
+          uses: { ...noUses, unregisteredVaults: true },
+        }),
+      ],
+    });
+    for (const name of ["Vault writer", "Chosen"]) {
+      const r = await row(name);
+      expect(r).toHaveTextContent("Unregistered vaults only");
+      expect(r).not.toHaveTextContent(/No vaults|\b0\b/);
+    }
+  });
 
-    server.use(
-      handlers.removeKeyVaultConnection((r) => {
-        removed.push(new URL(r.url).searchParams.get("confirm"));
-      }),
-      handlers.keyVaultConnections({ connections: [], entraConnections: [] }),
+  it("names the connection a row's test couldn't run for, in the status region", async () => {
+    open();
+    const limited =
+      "Lookout checks each Key Vault connection at most once every 10 seconds. Try again in 10 seconds.";
+    server.use(handlers.testKeyVaultConnectionFails(429, "rate_limited", limited));
+    await row();
+    const region = screen.getAllByRole("status").find((s) => s.textContent === "");
+    expect(region).toBeDefined();
+    await userEvent.click(
+      within(await menu()).getByRole("menuitem", { name: "Test the connection" }),
     );
-    await userEvent.click(confirm);
-    expect(await screen.findByText("Removed Vault writer.")).toBeInTheDocument();
-    expect(removed).toEqual(["Vault writer"]);
+    await waitFor(() => {
+      expect(region).toHaveTextContent(`Vault writer: ${limited}`);
+    });
+  });
+
+  it("drops a connection removed on its page from the list at once, and focuses the list once", async () => {
+    open();
+    server.use(handlers.keyVaultConnection(writer()), handlers.registeredVaults([]));
+    await userEvent.click(within(await row()).getByRole("link", { name: "Vault writer" }));
+    await screen.findByRole("heading", { level: 1, name: "Vault writer" });
+    server.use(
+      handlers.removeKeyVaultConnection(),
+      // The list loads again slowly: what's shown meanwhile is without it.
+      http.get("*/api/v1/orgs/:orgSlug/key-vault-connections", async () => {
+        await delay("infinite");
+        return HttpResponse.json({});
+      }),
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Remove…" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove Vault writer?" });
+    await userEvent.type(
+      within(dialog).getByLabelText("Type Vault writer to confirm"),
+      "Vault writer",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove connection" }));
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Key Vault connections" })).toHaveFocus();
     });
+    expect(screen.queryByRole("link", { name: "Vault writer" })).not.toBeInTheDocument();
+    // A reload doesn't focus it again.
+    await waitFor(() => {
+      expect(
+        (window.history.state as { focusConnections?: boolean } | null)?.focusConnections,
+      ).toBeFalsy();
+    });
+  });
+
+  it("says what the last test a row's menu started found, whichever answers last", async () => {
+    open({ connections: [writer(), writer({ id: id(2), displayName: "Other writer" })] });
+    let answerFirst: () => void = () => undefined;
+    const firstAnswered = new Promise<void>((resolve) => {
+      answerFirst = resolve;
+    });
+    server.use(
+      http.post(
+        "*/api/v1/orgs/:orgSlug/key-vault-connections/:connectionId/test",
+        async ({ params }) => {
+          if (params.connectionId === id(1)) await firstAnswered;
+          return HttpResponse.json({
+            ok: true,
+            problem: null,
+            message: `Tested ${String(params.connectionId)}.`,
+            testedAt: "2026-11-23T10:00:00Z",
+          });
+        },
+      ),
+    );
+    await row();
+    const region = screen.getAllByRole("status").find((s) => s.textContent === "");
+    await userEvent.click(
+      within(await menu()).getByRole("menuitem", { name: "Test the connection" }),
+    );
+    await userEvent.click(
+      within(await menu("Other writer")).getByRole("menuitem", { name: "Test the connection" }),
+    );
+    await waitFor(() => {
+      expect(region).toHaveTextContent(`Other writer: Tested ${id(2)}.`);
+    });
+    answerFirst();
+    // Vault writer's answer arrives, and changes nothing.
+    await waitFor(() => {
+      expect(
+        within(screen.getByRole("row", { name: /^Vault writer/ })).getByRole("button", {
+          name: "Actions for Vault writer",
+        }),
+      ).not.toHaveAttribute("aria-busy", "true");
+    });
+    expect(region).toHaveTextContent(`Other writer: Tested ${id(2)}.`);
+  });
+
+  /** Answers each connection's test once it's told to, with what it found. */
+  function heldTests() {
+    const answer: Record<string, () => void> = {};
+    server.use(
+      http.post(
+        "*/api/v1/orgs/:orgSlug/key-vault-connections/:connectionId/test",
+        async ({ params }) => {
+          const connectionId = String(params.connectionId);
+          await new Promise<void>((resolve) => {
+            answer[connectionId] = resolve;
+          });
+          return HttpResponse.json({
+            ok: true,
+            problem: null,
+            message: `Tested ${connectionId}.`,
+            testedAt: "2026-11-23T10:00:00Z",
+          });
+        },
+      ),
+    );
+    return answer;
+  }
+
+  /** Waits until a row's test has been answered and its menu is idle again. */
+  async function answered(name: string) {
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: `Actions for ${name}` })).not.toHaveAttribute(
+        "aria-busy",
+        "true",
+      );
+    });
+  }
+
+  it("still says what a row's test found when another row is edited meanwhile", async () => {
+    open({ connections: [writer(), writer({ id: id(2), displayName: "Other writer" })] });
+    const answer = heldTests();
+    await row();
+    const region = screen.getAllByRole("status").find((s) => s.textContent === "");
+    await userEvent.click(
+      within(await menu()).getByRole("menuitem", { name: "Test the connection" }),
+    );
+    await userEvent.click(
+      within(await menu("Other writer")).getByRole("menuitem", { name: "Edit…" }),
+    );
+    await userEvent.click(
+      within(screen.getByRole("form", { name: "Edit Other writer" })).getByRole("button", {
+        name: "Cancel",
+      }),
+    );
+    await waitFor(() => {
+      expect(answer[id(1)]).toBeDefined();
+    });
+    answer[id(1)]?.();
+    await waitFor(() => {
+      expect(region).toHaveTextContent(`Vault writer: Tested ${id(1)}.`);
+    });
+  });
+
+  it("says nothing of a row's test that answers after the row is edited", async () => {
+    open();
+    const answer = heldTests();
+    await row();
+    const region = screen.getAllByRole("status").find((s) => s.textContent === "");
+    await userEvent.click(
+      within(await menu()).getByRole("menuitem", { name: "Test the connection" }),
+    );
+    await userEvent.click(within(await menu()).getByRole("menuitem", { name: "Edit…" }));
+    await userEvent.click(
+      within(screen.getByRole("form", { name: "Edit Vault writer" })).getByRole("button", {
+        name: "Cancel",
+      }),
+    );
+    await waitFor(() => {
+      expect(answer[id(1)]).toBeDefined();
+    });
+    answer[id(1)]?.();
+    await answered("Vault writer");
+    expect(region).toHaveTextContent(/^$/);
+  });
+
+  it("keeps the connections it loaded when loading them again fails, and says so", async () => {
+    const { queryClient } = open();
+    await row();
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/key-vault-connections", () =>
+        HttpResponse.json(
+          { code: "forbidden", message: "Lookout couldn't list the connections. Try again." },
+          { status: 403 },
+        ),
+      ),
+    );
+    await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "key-vaults"] });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Lookout couldn't list the connections. Try again.",
+    );
+    expect(within(await table()).getByRole("link", { name: "Vault writer" })).toBeInTheDocument();
+  });
+
+  it("doesn't let a load of the list that was under way bring back a connection removed on its page", async () => {
+    const { queryClient } = open();
+    server.use(handlers.keyVaultConnection(writer()), handlers.registeredVaults([]));
+    await userEvent.click(within(await row()).getByRole("link", { name: "Vault writer" }));
+    await screen.findByRole("heading", { level: 1, name: "Vault writer" });
+    // A load of the list, from before the removal, that answers after it.
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let loads = 0;
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/key-vault-connections", async () => {
+        loads++;
+        if (loads === 1) {
+          await held;
+          return HttpResponse.json({ connections: [writer()], entraConnections: [entra()] });
+        }
+        await delay("infinite");
+        return HttpResponse.json({});
+      }),
+      handlers.removeKeyVaultConnection(),
+    );
+    // It answers as soon as the list has been rewritten without the
+    // connection. By then it must have been cancelled, or what it answers
+    // would put the connection back.
+    const setQueryData = queryClient.setQueryData.bind(queryClient);
+    const loadingWhenWritten: string[] = [];
+    vi.spyOn(queryClient, "setQueryData").mockImplementation((key, updater) => {
+      if (key.join("/") === "orgs/contoso/key-vaults/connections") {
+        loadingWhenWritten.push(queryClient.getQueryState(key)?.fetchStatus ?? "none");
+      }
+      const data = setQueryData(key, updater);
+      if (key.join("/") === "orgs/contoso/key-vaults/connections") release();
+      return data;
+    });
+    void queryClient.refetchQueries({
+      queryKey: ["orgs", "contoso", "key-vaults", "connections"],
+      exact: true,
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Remove…" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove Vault writer?" });
+    await userEvent.type(
+      within(dialog).getByLabelText("Type Vault writer to confirm"),
+      "Vault writer",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove connection" }));
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "Key Vault connections" })).toHaveFocus();
+    });
+    expect(loadingWhenWritten).toEqual(["idle"]);
+    await held;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.queryByRole("link", { name: "Vault writer" })).not.toBeInTheDocument();
   });
 });

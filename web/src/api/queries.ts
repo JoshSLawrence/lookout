@@ -665,32 +665,56 @@ export async function exportOrgAudit(
   return { blob, fileName };
 }
 
-/** Whose Activity: a Team's, or an app registration's. */
-export type ActivityOf = { teamId: string } | { appRegistrationId: string };
+/** Whose Activity: a Team's, an app registration's, or a Key Vault connection's. */
+export type ActivityOf =
+  { teamId: string } | { appRegistrationId: string } | { keyVaultConnectionId: string };
 
 /**
  * An Activity, newest first, a page at a time, filtered. A Team's holds its
  * audit entries, for its Team members and Organization admins. An app
  * registration's holds every audit entry related to it, for Team members of
- * the Team that claims it now and Organization admins. Each fixes the
- * filters for what it's of: the Team, or the app registration and so its
- * Entra tenant.
+ * the Team that claims it now and Organization admins. A Key Vault
+ * connection's holds the entries about it, for Organization admins: the
+ * Organization's audit log, filtered to it. Each fixes the filters for what
+ * it's of: the Team, the app registration and so its Entra tenant, or the
+ * Key Vault connection.
  */
 export const activityQuery = (orgSlug: string, of: ActivityOf, filters: AuditQuery = {}) => {
   const query = { ...filters };
   if ("teamId" in of) {
     delete query.teamId;
-  } else {
+  } else if ("appRegistrationId" in of) {
     delete query.appRegistrationId;
     delete query.entraTenantId;
+  } else {
+    query.keyVaultConnectionId = of.keyVaultConnectionId;
   }
   return infiniteQueryOptions({
     queryKey:
       "teamId" in of
         ? ["orgs", orgSlug, "teams", of.teamId, "activity", query]
-        : ["orgs", orgSlug, "app-registrations", of.appRegistrationId, "activity", query],
+        : "appRegistrationId" in of
+          ? ["orgs", orgSlug, "app-registrations", of.appRegistrationId, "activity", query]
+          : // Under the connection, so that what changes it loads its Activity again.
+            [
+              "orgs",
+              orgSlug,
+              "key-vaults",
+              "connections",
+              of.keyVaultConnectionId,
+              "activity",
+              query,
+            ],
     queryFn: async ({ pageParam }): Promise<AuditPage> => {
       const page = { ...query, ...(pageParam ? { cursor: pageParam } : {}) };
+      if ("keyVaultConnectionId" in of) {
+        return unwrap(
+          "Loading the Key Vault connection’s Activity",
+          await api.GET("/api/v1/orgs/{orgSlug}/audit", {
+            params: { path: { orgSlug }, query: page },
+          }),
+        );
+      }
       if ("teamId" in of) {
         return unwrap(
           "Loading the Team’s Activity",
@@ -935,6 +959,21 @@ export const keyVaultConnectionsQuery = (orgSlug: string) =>
         "Loading the connections",
         await api.GET("/api/v1/orgs/{orgSlug}/key-vault-connections", {
           params: { path: { orgSlug } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+/** A Key Vault connection, with what uses it. Only Organization admins may load it. */
+export const keyVaultConnectionQuery = (orgSlug: string, connectionId: string) =>
+  queryOptions({
+    // Under the list, so that whatever loads it again loads this too.
+    queryKey: ["orgs", orgSlug, "key-vaults", "connections", connectionId],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Key Vault connection",
+        await api.GET("/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", {
+          params: { path: { orgSlug, connectionId } },
         }),
       ),
     retry: retryTransient,

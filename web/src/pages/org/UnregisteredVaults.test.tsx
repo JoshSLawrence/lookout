@@ -317,7 +317,7 @@ describe("the setting for unregistered vaults", () => {
     );
     expect(within(c).getByRole("link", { name: "Vault writer" })).toHaveAttribute(
       "href",
-      `/o/contoso/key-vaults/connections#${writer.id}`,
+      `/o/contoso/key-vaults/connections/${writer.id}`,
     );
     const form = await openSettings();
     await within(form).findByRole("option", { name: "Contoso B2C" });

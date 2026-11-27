@@ -1,11 +1,13 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, delay, http } from "msw";
 import { describe, expect, it } from "vitest";
 
 import type { AppRegistration, AppRegistrationDetail, EntraTenant } from "../../api/client";
 import { CSRF_HEADER } from "../../api/client";
 import { builtinDefaults } from "../../rotationPolicy";
 import { contoso, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
+import { writer } from "../../test/keyVaultConnections";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -108,7 +110,24 @@ function useOrg() {
 describe("self-rotation", () => {
   it("shows Organization admins a Key Vault connection's on its app registration", async () => {
     useOrg();
+    const kvConnectionId = "bbbbbbbb-0000-4000-8000-000000000001";
     server.use(
+      handlers.keyVaultConnections({
+        connections: [
+          // Another one of the same app registration, in another Entra tenant.
+          writer({
+            id: "bbbbbbbb-0000-4000-8000-000000000009",
+            tenantId: "bbbbbbbb-0000-4000-8000-000000000099",
+            clientId: connectionApp.appId,
+          }),
+          writer({
+            id: kvConnectionId,
+            tenantId: connectionApp.entraTenantId,
+            clientId: connectionApp.appId,
+          }),
+        ],
+        entraConnections: [],
+      }),
       handlers.appRegistration(
         detail({
           appRegistration: {
@@ -127,9 +146,35 @@ describe("self-rotation", () => {
     expect(group).toHaveTextContent("Add it as an owner.");
     // It's turned on and off with the connection.
     expect(within(group).queryByRole("button")).not.toBeInTheDocument();
+    // It's managed on its Key Vault connection's page, which it links to.
+    expect(await screen.findByText(/manage it on its/)).toBeInTheDocument();
     expect(
-      screen.getByText(/manage it on the Key Vaults page’s Connections tab/),
-    ).toBeInTheDocument();
+      await screen.findByRole("link", { name: "Key Vault connection’s page" }),
+    ).toHaveAttribute("href", `/o/contoso/key-vaults/connections/${kvConnectionId}`);
+  });
+
+  it("says nothing of where to manage a Key Vault connection's until it knows which", async () => {
+    useOrg();
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/key-vault-connections", async () => {
+        await delay("infinite");
+        return HttpResponse.json({});
+      }),
+      handlers.appRegistration(
+        detail({
+          appRegistration: {
+            ...connectionApp,
+            isEntraConnection: false,
+            isKeyVaultConnection: true,
+            selfRotation: selfRotation(),
+          },
+        }),
+      ),
+    );
+    renderApp(`/o/contoso/app-registrations/${connectionApp.id}`);
+    await screen.findByRole("group", { name: "Self-rotation of the Key Vault connection" });
+    expect(screen.queryByText(/manage it on/)).toBeNull();
+    expect(screen.queryByRole("link", { name: "Connections" })).toBeNull();
   });
 
   it("shows an Entra connection's self-rotation, and lets an admin turn it off", async () => {
