@@ -270,11 +270,13 @@ func (q *Queries) DeleteCurrentClientSecret(ctx context.Context, bindingID uuid.
 }
 
 const deleteMirroredClientSecret = `-- name: DeleteMirroredClientSecret :exec
-WITH dropped AS (
-    DELETE FROM client_secrets WHERE app_registration_id = $2 AND key_id = $1
+WITH app AS (
+    SELECT a.id FROM app_registrations a WHERE a.id = $2 FOR KEY SHARE
+), dropped AS (
+    DELETE FROM client_secrets c USING app WHERE c.app_registration_id = app.id AND c.key_id = $1
 )
 INSERT INTO removed_client_secrets (app_registration_id, key_id)
-SELECT a.id, $1 FROM app_registrations a WHERE a.id = $2
+SELECT app.id, $1 FROM app
 ON CONFLICT (app_registration_id, key_id) DO NOTHING
 `
 
@@ -286,6 +288,11 @@ type DeleteMirroredClientSecretParams struct {
 // Drops a client secret Lookout removed from Entra from the mirror at once,
 // and leaves a tombstone of it, so that no sync puts it back
 // (removed_client_secrets). A key already tombstoned keeps its first.
+// It locks the app registration for key share before any client_secrets
+// row, as removing an Entra tenant does, from app registration to client
+// secret: the delete can lock a row only once it has joined it with the
+// locked app registration. Taken by the tombstone's foreign key after the
+// delete instead, the two could deadlock.
 func (q *Queries) DeleteMirroredClientSecret(ctx context.Context, arg DeleteMirroredClientSecretParams) error {
 	_, err := q.db.Exec(ctx, deleteMirroredClientSecret, arg.KeyID, arg.AppRegistrationID)
 	return err

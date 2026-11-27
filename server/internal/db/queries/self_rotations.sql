@@ -400,9 +400,10 @@ WHERE self_rotation_id = @self_rotation_id AND key_id = @key_id;
 
 -- name: DeleteMirroredClientSecretByObject :exec
 -- Removes a client secret Lookout deleted in Entra from the mirror at once,
--- and leaves a tombstone of it, as DeleteMirroredClientSecret does.
+-- and leaves a tombstone of it, as DeleteMirroredClientSecret does, locking the
+-- app registration first, as it does.
 WITH app AS (
-    SELECT a.id FROM app_registrations a WHERE a.entra_tenant_id = @tenant_id AND a.object_id = @object_id
+    SELECT a.id FROM app_registrations a WHERE a.entra_tenant_id = @tenant_id AND a.object_id = @object_id FOR KEY SHARE
 ), dropped AS (
     DELETE FROM client_secrets c USING app WHERE c.app_registration_id = app.id AND c.key_id = @key_id
 )

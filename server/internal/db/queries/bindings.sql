@@ -512,11 +512,18 @@ DELETE FROM binding_client_secrets WHERE binding_id = @binding_id AND key_id = @
 -- Drops a client secret Lookout removed from Entra from the mirror at once,
 -- and leaves a tombstone of it, so that no sync puts it back
 -- (removed_client_secrets). A key already tombstoned keeps its first.
-WITH dropped AS (
-    DELETE FROM client_secrets WHERE app_registration_id = @app_registration_id AND key_id = @key_id
+-- It locks the app registration for key share before any client_secrets
+-- row, as removing an Entra tenant does, from app registration to client
+-- secret: the delete can lock a row only once it has joined it with the
+-- locked app registration. Taken by the tombstone's foreign key after the
+-- delete instead, the two could deadlock.
+WITH app AS (
+    SELECT a.id FROM app_registrations a WHERE a.id = @app_registration_id FOR KEY SHARE
+), dropped AS (
+    DELETE FROM client_secrets c USING app WHERE c.app_registration_id = app.id AND c.key_id = @key_id
 )
 INSERT INTO removed_client_secrets (app_registration_id, key_id)
-SELECT a.id, @key_id FROM app_registrations a WHERE a.id = @app_registration_id
+SELECT app.id, @key_id FROM app
 ON CONFLICT (app_registration_id, key_id) DO NOTHING;
 
 -- name: TakeCleanupLease :exec

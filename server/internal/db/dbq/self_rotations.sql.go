@@ -48,7 +48,7 @@ func (q *Queries) ClearPendingClientSecret(ctx context.Context, arg ClearPending
 
 const deleteMirroredClientSecretByObject = `-- name: DeleteMirroredClientSecretByObject :exec
 WITH app AS (
-    SELECT a.id FROM app_registrations a WHERE a.entra_tenant_id = $2 AND a.object_id = $3
+    SELECT a.id FROM app_registrations a WHERE a.entra_tenant_id = $2 AND a.object_id = $3 FOR KEY SHARE
 ), dropped AS (
     DELETE FROM client_secrets c USING app WHERE c.app_registration_id = app.id AND c.key_id = $1
 )
@@ -64,7 +64,8 @@ type DeleteMirroredClientSecretByObjectParams struct {
 }
 
 // Removes a client secret Lookout deleted in Entra from the mirror at once,
-// and leaves a tombstone of it, as DeleteMirroredClientSecret does.
+// and leaves a tombstone of it, as DeleteMirroredClientSecret does, locking the
+// app registration first, as it does.
 func (q *Queries) DeleteMirroredClientSecretByObject(ctx context.Context, arg DeleteMirroredClientSecretByObjectParams) error {
 	_, err := q.db.Exec(ctx, deleteMirroredClientSecretByObject, arg.KeyID, arg.TenantID, arg.ObjectID)
 	return err
