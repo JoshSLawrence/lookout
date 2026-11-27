@@ -636,18 +636,28 @@ func TestSelfRotationSwitchesOnOneToken(t *testing.T) {
 	slowGraph := &tokenHookGraph{Graph: hookGraph{Graph: h.graph, h: h.hooks}}
 	slow := h.selfRotatorWith(slowGraph)
 	slow.VerifyFor = time.Hour
+	outOfTime := "Lookout ran out of time to check that Entra accepts the new client secret: this rotation's time was up " +
+		"before Entra had issued a token with it, and before the 1h0m0s that Lookout gives it. Lookout removed it and keeps the current one, and will try again."
+	stopped := "The rotation was stopped before Entra had issued a token with the new client secret. " +
+		"Lookout removed it and keeps the current one, and will try again."
 	for name, tc := range map[string]struct {
-		end  func(c *endingContext)
-		want string
+		end func(c *endingContext)
+		// asking makes it end as the request waits for Entra, which then
+		// gives no answer, only the context's error: nothing to advise on.
+		asking bool
+		want   string
 	}{
-		"out of time": {(*endingContext).expire, "Lookout ran out of time to check that Entra accepts the new client secret: this rotation's time was up " +
-			"before Entra had issued a token with it, and before the 1h0m0s that Lookout gives it. Lookout removed it and keeps the current one, and will try again."},
-		"stopped": {(*endingContext).stop, "The rotation was stopped, as the worker stopped, before Entra had issued a token with the new client secret. " +
-			"Lookout removed it and keeps the current one, and will try again."},
+		"out of time":            {(*endingContext).expire, false, outOfTime},
+		"out of time as it asks": {(*endingContext).expire, true, outOfTime},
+		"stopped":                {(*endingContext).stop, false, stopped},
+		"stopped as it asks":     {(*endingContext).stop, true, stopped},
 	} {
 		ctx := newEndingContext(t.Context(), time.Now().Add(30*time.Minute))
 		slowGraph.onToken = func(azure.Credentials) error {
 			tc.end(ctx)
+			if tc.asking {
+				return ctx.Err()
+			}
 			return &azure.ConnectionError{Problem: azure.ProblemInvalidSecret, Err: errors.New("fake: not everywhere in Entra yet")}
 		}
 		out, err = slow.Check(ctx, id, true)

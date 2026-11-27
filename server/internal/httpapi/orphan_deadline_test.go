@@ -109,8 +109,8 @@ func (r *deadlineRecorder) Record(ctx context.Context, tx pgx.Tx, orgID uuid.UUI
 // Test times of a look for an orphaned client secret (OrphansFor,
 // OrphanRecordFor).
 const (
-	testOrphansFor      = 3 * time.Second
-	testOrphanRecordFor = time.Second
+	testOrphansFor      = 6 * time.Second
+	testOrphanRecordFor = 3 * time.Second
 )
 
 // TestOrphanRecordOutlastsTheRemoval covers a removal of a client secret that

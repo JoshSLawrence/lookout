@@ -1124,7 +1124,11 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 			message = why + " Lookout keeps the current one, and will try again. " +
 				fmt.Sprintf("It couldn't remove the new one (key ID %s): it stays valid until it expires.", created.KeyID)
 		}
-		if advice := verifyAdvice(t.connection, azure.ProblemOf(err)); advice != "" {
+		// The rotation's context ending, as a request waited, says nothing of
+		// Entra, so there's nothing to do about it.
+		var answered *azure.ConnectionError
+		cut := !errors.As(err, &answered) && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
+		if advice := verifyAdvice(t.connection, azure.ProblemOf(err)); advice != "" && !cut {
 			message += " " + advice
 		}
 		return r.fail(ctx, log, t, lease, message, err)
@@ -1220,7 +1224,8 @@ const (
 	// verifyOutOfTime means the rotation's own time ran out first, which says
 	// nothing of Entra.
 	verifyOutOfTime
-	// verifyStopped means the rotation was stopped, as the worker stops.
+	// verifyStopped means the rotation was stopped, as when the worker stops
+	// or someone cancels its job.
 	verifyStopped
 )
 
@@ -1232,7 +1237,7 @@ func (r *Rotator) unverified(ended verifyEnd) string {
 		return "Lookout ran out of time to check that Entra accepts the new client secret: this rotation's time was up before Entra had issued a token with it, " +
 			fmt.Sprintf("and before the %s that Lookout gives it.", r.VerifyFor)
 	case verifyStopped:
-		return "The rotation was stopped, as the worker stopped, before Entra had issued a token with the new client secret."
+		return "The rotation was stopped before Entra had issued a token with the new client secret."
 	}
 	return fmt.Sprintf("Entra didn't accept the new client secret yet: it issued no token with it within %s.", r.VerifyFor)
 }

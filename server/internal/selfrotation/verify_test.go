@@ -89,18 +89,27 @@ func TestVerifyEnds(t *testing.T) {
 		// deadline is the rotation's, from the check's start, if it has one,
 		// and stop, if set, stops it then.
 		deadline, stop time.Duration
-		want           verifyEnd
-		after          time.Duration
+		// slow makes the first request wait for an answer that never comes.
+		slow  bool
+		want  verifyEnd
+		after time.Duration
 	}{
 		"no deadline":             {want: verifyRefused, after: VerifyFor},
 		"time enough":             {deadline: VerifyFor + time.Minute, want: verifyRefused, after: VerifyFor},
 		"ending with VerifyFor":   {deadline: VerifyFor, want: verifyRefused, after: VerifyFor},
 		"ending before VerifyFor": {deadline: VerifyFor - time.Second, want: verifyOutOfTime, after: VerifyFor - time.Second},
 		"stopped":                 {deadline: VerifyFor - time.Second, stop: 10 * time.Second, want: verifyStopped, after: 10 * time.Second},
+		"stopped as it asks":      {stop: 10 * time.Second, slow: true, want: verifyStopped, after: 10 * time.Second},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				g := &answering{answers: []answer{{invalid, time.Millisecond}}, start: time.Now()}
+				answers := []answer{{invalid, time.Millisecond}}
+				wantErr := error(invalid)
+				if tc.slow {
+					// Stopped then, it has no answer of Entra's.
+					answers, wantErr = []answer{{took: time.Hour}}, context.Canceled
+				}
+				g := &answering{answers: answers, start: time.Now()}
 				r := &Rotator{graph: g, VerifyFor: VerifyFor, VerifyEvery: VerifyEvery}
 				ctx := t.Context()
 				if tc.deadline > 0 {
@@ -115,8 +124,8 @@ func TestVerifyEnds(t *testing.T) {
 					time.AfterFunc(tc.stop, stop)
 				}
 				ended, err := r.verify(ctx, target{connection: ConnectionEntra}, "value")
-				if !errors.Is(err, invalid) || ended != tc.want {
-					t.Errorf("%v, ended %d; want %v, ended %d", err, ended, invalid, tc.want)
+				if !errors.Is(err, wantErr) || ended != tc.want {
+					t.Errorf("%v, ended %d; want %v, ended %d", err, ended, wantErr, tc.want)
 				}
 				if took := time.Since(g.start); took != tc.after {
 					t.Errorf("it ended after %s, want %s", took, tc.after)
