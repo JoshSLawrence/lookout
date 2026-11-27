@@ -22,7 +22,7 @@ export { DefinitionList, Page, PageHeader, Section, Time, type Definition } from
 export { ListStatus } from "./ListStatus";
 export { Badge, Pill, type PillTone } from "./Pill";
 export { Loading, Skeleton, SkeletonRows } from "./Skeleton";
-export { SeverityCount, StatCard, type StatCardTone } from "./StatCard";
+export { SeverityCount, StatCard, StatCardGrid, type StatCardTone } from "./StatCard";
 export {
   buttonStyles,
   cx,
