@@ -531,7 +531,7 @@ func TestTeamDigestContents(t *testing.T) {
 		t.Fatalf("the Team digest went to %v", got)
 	}
 	m := msgs[0]
-	if m.Subject != "Daily Team digest for Payments: 6 since the last digest, 3 coming up" {
+	if m.Subject != "Daily Team digest for Payments: 1 needs attention" {
 		t.Errorf("subject %q", m.Subject)
 	}
 	wantMentions(t, m, "Needs attention", "Contoso Build Pipeline", "Since the last digest", "Rotation failures 1", "Broken bindings 1",

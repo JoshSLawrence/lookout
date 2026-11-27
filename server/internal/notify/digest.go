@@ -227,10 +227,17 @@ type digestView struct {
 	// Cadence is "Weekly digest" or "Daily digest", and Context what the
 	// digest covers and the time zone of its times.
 	Cadence, Context string
-	Title, Lede      string
+	Title            string
+	// Subject is the digest's subject: its cadence and title, then how
+	// many things need attention, the one count a reader acts on. The
+	// other counts are in Preheader.
+	Subject string
 	// AsOf is when it was built, "As of Mon 16 Nov, 09:46 GMT", or empty
 	// for a digest recorded before digests said.
 	AsOf string
+	// ScheduleOff, for a digest whose schedule is off, says that no digest
+	// is due next.
+	ScheduleOff string
 	// Preheader is the inbox preview: what needs attention, and each
 	// section's counts.
 	Preheader string
@@ -334,6 +341,40 @@ func (d DigestData) reason(base reasonView, kind ReasonKind) reasonView {
 	return base
 }
 
+// digestSubject is a digest's subject: its cadence, unless its schedule is
+// off, and title, then how many things need attention, "2 need attention"
+// or "nothing needs attention". One whose only news is events Lookout
+// couldn't read says how many, so the count isn't lost; one recorded
+// before digests had Needs attention says what it counted instead.
+func digestSubject(d DigestData, title string) string {
+	switch d.Cadence {
+	case "daily":
+		title = "Daily " + title
+	case "off":
+	default:
+		title = "Weekly " + title
+	}
+	var count string
+	switch {
+	case d.Attention != nil && len(d.Attention.Items)+d.Attention.More > 0:
+		n := len(d.Attention.Items) + d.Attention.More
+		count = fmt.Sprintf("%d need attention", n)
+		if n == 1 {
+			count = "1 needs attention"
+		}
+	case d.Since.Total == 0 && d.Upcoming.Total == 0 && d.Since.Skipped > 0:
+		count = fmt.Sprintf("%d events Lookout couldn’t read", d.Since.Skipped)
+		if d.Since.Skipped == 1 {
+			count = "1 event Lookout couldn’t read"
+		}
+	case d.Attention != nil:
+		count = "nothing needs attention"
+	default:
+		count = fmt.Sprintf("%d since the last digest, %d coming up", d.Since.Total, d.Upcoming.Total)
+	}
+	return title + ": " + count
+}
+
 // newDigestView lays out a digest: an eyebrow with its cadence, what it
 // covers and its time zone; then what needs attention, one line each; then
 // each section, with its period and its counts as pills, each linking to
@@ -357,20 +398,16 @@ func newDigestView(d DigestData) (digestView, error) {
 	if d.TeamName != "" {
 		v.Context = d.TeamName + " Team · times in " + d.TimeZone
 		v.Title = "Team digest for " + d.TeamName
-		v.Lede = fmt.Sprintf("What needs attention in the %s Team’s claimed app registrations in %s, what happened to them, and what’s due before the next digest.",
-			d.TeamName, d.OrganizationName)
 	} else {
 		v.Context = d.OrganizationName + " · times in " + d.TimeZone
 		v.Title = "Organization digest for " + d.OrganizationName
-		v.Lede = fmt.Sprintf("What needs attention across %s, what happened, and what’s due before the next digest.", d.OrganizationName)
 	}
 	upcomingHeading := "Coming up before the next digest"
 	if off {
-		days := int(OffScheduleHorizon.Hours() / 24)
-		upcomingHeading = fmt.Sprintf("Due in the next %d days", days)
-		v.Lede = strings.Replace(v.Lede, "what’s due before the next digest", fmt.Sprintf("what’s due in the next %d days", days), 1) +
-			" This digest’s schedule is off, so no digest is due next."
+		upcomingHeading = fmt.Sprintf("Due in the next %d days", int(OffScheduleHorizon.Hours()/24))
+		v.ScheduleOff = "This digest’s schedule is off, so no digest is due next."
 	}
+	v.Subject = digestSubject(d, v.Title)
 	p, err := newPill("neutral", v.Cadence)
 	if err != nil {
 		return digestView{}, err

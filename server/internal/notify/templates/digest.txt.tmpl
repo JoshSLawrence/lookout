@@ -6,8 +6,9 @@
 {{- with $d.AsOf}}
 {{.}}
 {{- end}}
-
-{{$d.Lede}}
+{{- with $d.ScheduleOff}}
+{{.}}
+{{- end}}
 {{- with $d.Attention}}
 
 {{h2 .Heading}}
