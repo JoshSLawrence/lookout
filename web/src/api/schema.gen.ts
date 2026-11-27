@@ -5845,6 +5845,8 @@ export interface components {
         AuditFilterAppRegistration: string;
         /** @description Only entries related to this Entra tenant, by its tenant ID. */
         AuditFilterEntraTenant: string;
+        /** @description Only entries about this Key Vault connection, by Lookout's ID for it, as its page's Activity shows them. They outlive it. */
+        AuditFilterKeyVaultConnection: string;
         /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
         AuditCursor: string;
         /** @description How many entries to return. */
@@ -7174,6 +7176,8 @@ export interface operations {
                 appRegistrationId?: components["parameters"]["AuditFilterAppRegistration"];
                 /** @description Only entries related to this Entra tenant, by its tenant ID. */
                 entraTenantId?: components["parameters"]["AuditFilterEntraTenant"];
+                /** @description Only entries about this Key Vault connection, by Lookout's ID for it, as its page's Activity shows them. They outlive it. */
+                keyVaultConnectionId?: components["parameters"]["AuditFilterKeyVaultConnection"];
                 /** @description The `nextCursor` of the previous page. Leave it out for the newest entries. */
                 cursor?: components["parameters"]["AuditCursor"];
                 /** @description How many entries to return. */

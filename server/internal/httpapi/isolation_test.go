@@ -117,10 +117,12 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/invitations/{invitationId}/revoke", nil),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", nil),
 	// Filtering an audit log by another Organization's Team, app
-	// registration, Entra tenant or admin finds nothing of it.
+	// registration, Entra tenant, Key Vault connection or admin finds
+	// nothing of it.
 	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", "teamId={teamId}", nil),
 	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", "appRegistrationId={appRegistrationId}", nil),
 	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", "entraTenantId={tenantId}", nil),
+	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", "keyVaultConnectionId={connectionId}", nil),
 	orgScopedQuery(http.MethodGet, "/api/v1/orgs/{orgSlug}/audit", "actor={adminId}", nil),
 	// Downloading the audit log, filtered or not, holds nothing of another
 	// Organization's.

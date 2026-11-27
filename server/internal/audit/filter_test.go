@@ -20,7 +20,9 @@ type seeded struct {
 	actor                  *uuid.UUID
 	action                 audit.Action
 	team, app, entraTenant *uuid.UUID
-	at                     time.Time
+	// kvConnection is the Key Vault connection it targets, if it targets one.
+	kvConnection *uuid.UUID
+	at           time.Time
 }
 
 func (s seeded) keeps(f audit.Filter) bool {
@@ -31,17 +33,21 @@ func (s seeded) keeps(f audit.Filter) bool {
 		(!f.System || s.actor == nil) &&
 		(f.Action == "" || s.action == f.Action) &&
 		(f.Group == "" || audit.GroupOf(s.action) == f.Group) &&
-		eq(f.Team, s.team) && eq(f.AppRegistration, s.app) && eq(f.EntraTenant, s.entraTenant)
+		eq(f.Team, s.team) && eq(f.AppRegistration, s.app) && eq(f.EntraTenant, s.entraTenant) &&
+		eq(f.KeyVaultConnection, s.kvConnection)
 }
 
 // seedEntries writes n entries across org and other, which share Teams,
-// app registrations and Entra tenants by ID, an hour apart from base.
+// app registrations, Entra tenants and Key Vault connections by ID, an hour
+// apart from base. Some target a Key Vault connection; the rest a test
+// object.
 func seedEntries(t *testing.T, pool *pgxpool.Pool, org, other uuid.UUID, base time.Time, n int) []seeded {
 	t.Helper()
 	accounts := []uuid.UUID{uuid.New(), uuid.New()}
 	teams := []uuid.UUID{uuid.New(), uuid.New()}
 	apps := []uuid.UUID{uuid.New(), uuid.New(), uuid.New()}
 	tenants := []uuid.UUID{uuid.New(), uuid.New()}
+	kvConnections := []uuid.UUID{uuid.New(), uuid.New()}
 	actions := []audit.Action{
 		audit.BindingRotated, audit.AppRegistrationClaimed, audit.TeamMemberAdded, audit.CleanupFailed,
 		audit.InvitationSent, audit.RotationFailed, audit.NoteEdited,
@@ -62,6 +68,11 @@ func seedEntries(t *testing.T, pool *pgxpool.Pool, org, other uuid.UUID, base ti
 			s.app = &apps[i%3]
 			s.entraTenant = &tenants[i%3%2]
 		}
+		targetType, targetID := "test", "x"
+		if i%6 == 1 {
+			s.kvConnection = &kvConnections[i%4/2]
+			targetType, targetID = audit.TargetKeyVaultConnection, s.kvConnection.String()
+		}
 		role := "system"
 		if s.actor != nil {
 			role = "organization_admin"
@@ -69,8 +80,8 @@ func seedEntries(t *testing.T, pool *pgxpool.Pool, org, other uuid.UUID, base ti
 		if err := pool.QueryRow(t.Context(), `INSERT INTO audit_entries
 			(organization_id, actor_account_id, acting_role, action, target_type, target_id, created_at,
 			 team_id, app_registration_id, entra_tenant_id)
-			VALUES ($1, $2, $3, $4, 'test', 'x', $5, $6, $7, $8) RETURNING id`,
-			s.org, s.actor, role, string(s.action), s.at, s.team, s.app, s.entraTenant).Scan(&s.id); err != nil {
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+			s.org, s.actor, role, string(s.action), targetType, targetID, s.at, s.team, s.app, s.entraTenant).Scan(&s.id); err != nil {
 			t.Fatal(err)
 		}
 		out = append(out, s)
@@ -91,18 +102,21 @@ func TestListOrganizationFilters(t *testing.T) {
 	pick := func(i int) seeded { return entries[i] }
 	from, to := base.Add(20*time.Hour), base.Add(90*time.Hour)
 	filters := map[string]audit.Filter{
-		"none":             {},
-		"from":             {From: &from},
-		"to":               {To: &to},
-		"date range":       {From: &from, To: &to},
-		"system":           {System: true},
-		"an Account":       {Actor: pick(1).actor},
-		"action":           {Action: audit.BindingRotated},
-		"group":            {Group: audit.GroupRotation},
-		"Team":             {Team: pick(1).team},
-		"app registration": {AppRegistration: pick(1).app},
-		"Entra tenant":     {EntraTenant: pick(1).entraTenant},
-		"Team and group":   {Team: pick(1).team, Group: audit.GroupRotation},
+		"none":                             {},
+		"from":                             {From: &from},
+		"to":                               {To: &to},
+		"date range":                       {From: &from, To: &to},
+		"system":                           {System: true},
+		"an Account":                       {Actor: pick(1).actor},
+		"action":                           {Action: audit.BindingRotated},
+		"group":                            {Group: audit.GroupRotation},
+		"Team":                             {Team: pick(1).team},
+		"app registration":                 {AppRegistration: pick(1).app},
+		"Entra tenant":                     {EntraTenant: pick(1).entraTenant},
+		"Key Vault connection":             {KeyVaultConnection: pick(1).kvConnection},
+		"another Key Vault connection":     {KeyVaultConnection: pick(7).kvConnection},
+		"Key Vault connection from a date": {KeyVaultConnection: pick(1).kvConnection, From: &from},
+		"Team and group":                   {Team: pick(1).team, Group: audit.GroupRotation},
 		"everything": {
 			From: &from, To: &to, Actor: pick(1).actor, Group: audit.GroupClaims, Team: pick(1).team,
 			AppRegistration: pick(1).app, EntraTenant: pick(1).entraTenant,

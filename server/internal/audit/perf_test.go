@@ -30,10 +30,17 @@ const (
 	perfBudget = 200 * time.Millisecond
 )
 
-// perfObjects are the IDs the seeded entries relate to.
+// perfKeyVaultConnections is how many Key Vault connections the seeded
+// entries target, one entry in 200 between them, as an Organization has a
+// few, each changed and rotated now and then.
+const perfKeyVaultConnections = 5
+
+// perfObjects are the IDs the seeded entries relate to, and the Key Vault
+// connections some target.
 type perfObjects struct {
 	accounts, teams, apps []uuid.UUID
 	tenants               [2]uuid.UUID
+	kvConnections         []uuid.UUID
 }
 
 // seedPerfAuditLog writes n entries to org's audit log, spread evenly over
@@ -55,6 +62,9 @@ func seedPerfAuditLog(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, end time.
 		o.apps = append(o.apps, uuid.New())
 	}
 	o.tenants = [2]uuid.UUID{uuid.New(), uuid.New()}
+	for range perfKeyVaultConnections {
+		o.kvConnections = append(o.kvConnections, uuid.New())
+	}
 	// Every action at least once in every 1000 entries; rotation and
 	// cleanup most of the rest.
 	var actions []string
@@ -71,7 +81,9 @@ func seedPerfAuditLog(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, end time.
 	_, err := pool.Exec(t.Context(), `
 		INSERT INTO audit_entries (organization_id, actor_account_id, acting_role, action, target_type, target_id,
 			created_at, app_registration_id, entra_tenant_id, team_id)
-		SELECT @org, actor, CASE WHEN actor IS NULL THEN 'system' ELSE 'team_owner' END, action, 'perf', i::text,
+		SELECT @org, actor, CASE WHEN actor IS NULL THEN 'system' ELSE 'team_owner' END, action,
+			CASE WHEN i % 200 = 7 THEN @kv_target::text ELSE 'perf' END,
+			CASE WHEN i % 200 = 7 THEN ((@kv_connections::uuid[])[1 + (i / 200) % @kv_count::integer])::text ELSE i::text END,
 			@end::timestamptz - interval '1 year' + (i * interval '1 year' / @n::integer),
 			app, CASE WHEN app IS NOT NULL THEN (@tenants::uuid[])[1 + app_n % 2] END,
 			CASE WHEN app IS NOT NULL AND app_n % 3 <> 0 THEN (@teams::uuid[])[1 + app_n % @team_count::integer] END
@@ -85,6 +97,7 @@ func seedPerfAuditLog(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, end time.
 			"org": org, "end": end, "n": n, "tenants": o.tenants[:], "teams": o.teams, "team_count": len(o.teams),
 			"accounts": o.accounts, "account_count": len(o.accounts), "actions": actions, "action_count": len(actions),
 			"apps": o.apps, "app_count": len(o.apps),
+			"kv_target": audit.TargetKeyVaultConnection, "kv_connections": o.kvConnections, "kv_count": len(o.kvConnections),
 		})
 	if err != nil {
 		t.Fatalf("seed: %v", err)
@@ -138,6 +151,9 @@ func TestAuditLogPerformance(t *testing.T) {
 		{"an Account's rare actions", audit.Filter{Actor: account, Group: audit.GroupMembership}},
 		{"the system on an app registration", audit.Filter{System: true, AppRegistration: app}},
 		{"an Entra tenant until a month ago", audit.Filter{EntraTenant: &o.tenants[1], To: &monthAgo}},
+		{"a Key Vault connection", audit.Filter{KeyVaultConnection: &o.kvConnections[2]}},
+		{"a Key Vault connection's rare actions", audit.Filter{KeyVaultConnection: &o.kvConnections[2], Group: audit.GroupMembership}},
+		{"a Key Vault connection last week", audit.Filter{KeyVaultConnection: &o.kvConnections[2], From: &lastWeek}},
 		{"everything", audit.Filter{
 			From: &elevenMonthsAgo, To: &monthAgo, Actor: account, Group: audit.GroupRotation, Team: team,
 			AppRegistration: app, EntraTenant: &o.tenants[0],

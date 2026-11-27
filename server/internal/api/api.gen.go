@@ -4576,6 +4576,9 @@ type AuditFilterFrom = time.Time
 // AuditFilterGroup defines model for AuditFilterGroup.
 type AuditFilterGroup = string
 
+// AuditFilterKeyVaultConnection defines model for AuditFilterKeyVaultConnection.
+type AuditFilterKeyVaultConnection = openapi_types.UUID
+
 // AuditFilterTeam defines model for AuditFilterTeam.
 type AuditFilterTeam = openapi_types.UUID
 
@@ -4882,6 +4885,9 @@ type ListOrganizationAuditParams struct {
 
 	// EntraTenantId Only entries related to this Entra tenant, by its tenant ID.
 	EntraTenantId *AuditFilterEntraTenant `form:"entraTenantId,omitempty" json:"entraTenantId,omitempty"`
+
+	// KeyVaultConnectionId Only entries about this Key Vault connection, by Lookout's ID for it, as its page's Activity shows them. They outlive it.
+	KeyVaultConnectionId *AuditFilterKeyVaultConnection `form:"keyVaultConnectionId,omitempty" json:"keyVaultConnectionId,omitempty"`
 
 	// Cursor The `nextCursor` of the previous page. Leave it out for the newest entries.
 	Cursor *AuditCursor `form:"cursor,omitempty" json:"cursor,omitempty"`
@@ -7289,6 +7295,19 @@ func (siw *ServerInterfaceWrapper) ListOrganizationAudit(w http.ResponseWriter, 
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "entraTenantId"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "entraTenantId", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "keyVaultConnectionId" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "keyVaultConnectionId", r.URL.Query(), &params.KeyVaultConnectionId, runtime.BindQueryParameterOptions{Type: "string", Format: "uuid"})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "keyVaultConnectionId"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "keyVaultConnectionId", Err: err})
 		}
 		return
 	}
