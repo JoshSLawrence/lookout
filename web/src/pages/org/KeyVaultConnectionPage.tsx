@@ -459,7 +459,9 @@ function VaultsTab({
   }
   return (
     <div ref={root}>
-      <ErrorAlert error={vaults.error} />
+      <div className="mb-3 empty:hidden">
+        <ErrorAlert error={vaults.error} />
+      </div>
       {/* A reload that fails keeps what loaded, under what went wrong. */}
       {!(vaults.isError && vaults.data === undefined) && (
         <Table head={columns} label={`Vaults that use ${c.displayName}`}>

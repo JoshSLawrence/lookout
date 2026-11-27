@@ -506,13 +506,12 @@ function DetailsCard({
  * bindings.
  */
 function ConnectionRotation({ orgSlug, app }: { orgSlug: string; app: AppRegistration }) {
-  const manage = app.isKeyVaultConnection ? (
-    <KeyVaultConnectionLink orgSlug={orgSlug} app={app} />
-  ) : (
-    `Organization admins manage it on the ${
-      app.isMailConnection ? "Mail connection page" : "Entra tenants page"
-    }.`
-  );
+  const keyVault = useKeyVaultConnectionLink(orgSlug, app);
+  const manage = app.isKeyVaultConnection
+    ? keyVault
+    : `Organization admins manage it on the ${
+        app.isMailConnection ? "Mail connection page" : "Entra tenants page"
+      }.`;
   if (app.isKeyVaultConnection && !app.selfRotation) {
     // Only Organization admins see a Key Vault connection's, on the app
     // registration in its own Entra tenant.
@@ -531,7 +530,8 @@ function ConnectionRotation({ orgSlug, app }: { orgSlug: string; app: AppRegistr
       {app.selfRotation ? (
         <Card
           bodyClassName="[&>[role=group]]:mt-0"
-          footer={<p className="text-[12.5px] text-fg-2">{manage}</p>}
+          // No footer, rather than an empty one, until it's known where.
+          footer={manage === null ? undefined : <p className="text-[12.5px] text-fg-2">{manage}</p>}
         >
           <SelfRotationStatus
             selfRotation={app.selfRotation}
@@ -539,7 +539,7 @@ function ConnectionRotation({ orgSlug, app }: { orgSlug: string; app: AppRegistr
           />
         </Card>
       ) : (
-        <p className="text-sm text-fg-2">{manage}</p>
+        manage !== null && <p className="text-sm text-fg-2">{manage}</p>
       )}
     </>
   );
@@ -549,15 +549,18 @@ function ConnectionRotation({ orgSlug, app }: { orgSlug: string; app: AppRegistr
  * Where a Key Vault connection's app registration is managed: on the page of
  * the Key Vault connection with its client ID in its Entra tenant, which only
  * Organization admins can see, so only they get a link, once it's known which;
- * else the Connections tab. Anyone else is told where, in words.
+ * else the Connections tab. Anyone else is told where, in words. Nothing,
+ * rather than words that change, until it's known which. Not one: no query.
  */
-function KeyVaultConnectionLink({ orgSlug, app }: { orgSlug: string; app: AppRegistration }) {
+function useKeyVaultConnectionLink(orgSlug: string, app: AppRegistration): ReactNode {
   const org = useQuery(orgQuery(orgSlug));
   const admin = org.data?.role === "admin";
-  const connections = useQuery({ ...keyVaultConnectionsQuery(orgSlug), enabled: admin });
-  if (!org.data) return null;
+  const connections = useQuery({
+    ...keyVaultConnectionsQuery(orgSlug),
+    enabled: admin && app.isKeyVaultConnection,
+  });
+  if (!app.isKeyVaultConnection || !org.data) return null;
   if (!admin) return "Organization admins manage it on the Key Vaults page’s Connections tab.";
-  // Nothing, rather than words that change, until it's known which.
   if (connections.isPending) return null;
   const connection = connections.data?.connections.find(
     (c) => c.clientId === app.appId && c.tenantId === app.entraTenantId,
