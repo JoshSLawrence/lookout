@@ -77,8 +77,15 @@ type TenantGraph interface {
 	// returns every app registration, complete. Applications changed since
 	// deltaLink may carry only their changed properties: fetch them again
 	// with Application. It fails with ErrDeltaExpired when Graph no longer
-	// accepts deltaLink.
+	// accepts deltaLink, and, on its first request from the start only, with
+	// ErrDeltaUnsupported when the tenant has no delta queries, as an Azure AD
+	// B2C tenant hasn't.
 	ApplicationsDelta(ctx context.Context, deltaLink string) (Delta, error)
+	// Applications lists every app registration, complete, in pages of 999,
+	// for a list sync of a tenant that has no delta queries. The pages aren't
+	// a snapshot: one created or deleted while it reads may be in the list
+	// or not.
+	Applications(ctx context.Context) ([]Application, error)
 	// Application reads one app registration, or fails with ErrNotFound.
 	Application(ctx context.Context, objectID uuid.UUID) (Application, error)
 	// ApplicationByAppID reads one app registration by its application
@@ -170,6 +177,10 @@ var (
 	// ErrDeltaExpired means Graph no longer accepts the delta link, so a
 	// full sync is needed.
 	ErrDeltaExpired = errors.New("the delta link has expired")
+	// ErrDeltaUnsupported means Graph refused a delta query as unsupported
+	// for the tenant (Request_UnsupportedQuery), as it does for an Azure AD
+	// B2C tenant, so the tenant needs a list sync.
+	ErrDeltaUnsupported = errors.New("the Entra tenant has no delta queries")
 )
 
 // WriteMode is what an Entra connection may change in its Entra tenant,
@@ -243,6 +254,11 @@ const (
 	// management policy: it needs Policy.Read.All or
 	// Policy.Read.ApplicationConfiguration for that.
 	PasswordLifetimeUnreadable PasswordLifetimeStatus = "unreadable"
+	// PasswordLifetimeUnsupported means Graph refused to read the app
+	// management policy for another reason, such as a 400, as a tenant that
+	// doesn't offer the policy, such as an Azure AD B2C tenant, may answer. No
+	// permission would change it.
+	PasswordLifetimeUnsupported PasswordLifetimeStatus = "unsupported"
 )
 
 // PasswordLifetime is the passwordLifetime restriction of a tenant's

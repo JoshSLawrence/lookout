@@ -134,6 +134,13 @@ type fakeTenant struct {
 	// in the tenant. denySPReads makes reading them fail with a 403.
 	servicePrincipals map[uuid.UUID]bool
 	denySPReads       bool
+	// noDelta makes delta queries fail as Graph answers a tenant that has
+	// none, such as an Azure AD B2C tenant; deltaQueries counts the delta
+	// queries it was sent. unlisted are the app registrations Applications
+	// leaves out, though they exist, as a list read across a change can.
+	noDelta      bool
+	deltaQueries int
+	unlisted     map[uuid.UUID]bool
 }
 
 // fakeValue is a client secret AddPassword created. rejected is whether
@@ -198,6 +205,7 @@ func (g *FakeGraph) seed(s FakeTenantSeed) {
 		values: map[string]fakeValue{},
 
 		servicePrincipals: map[uuid.UUID]bool{},
+		unlisted:          map[uuid.UUID]bool{},
 	}
 	g.tenants[s.TenantID] = t
 	// The seeded app registrations' dates are whole days, so every process
@@ -434,6 +442,7 @@ func (f *fakeTenantGraph) ApplicationsDelta(ctx context.Context, deltaLink strin
 		return Delta{}, err
 	}
 	defer f.g.mu.Unlock()
+	t.deltaQueries++
 	from := int64(-1)
 	if deltaLink != "" {
 		token, ok := strings.CutPrefix(deltaLink, fakeDeltaPrefix)
@@ -442,10 +451,21 @@ func (f *fakeTenantGraph) ApplicationsDelta(ctx context.Context, deltaLink strin
 		if !ok || !ok2 || err != nil || tenant != t.seed.TenantID.String() {
 			return Delta{}, fmt.Errorf("fake: %q isn't a delta link for this tenant", deltaLink)
 		}
+		// An expired link is refused as such first, so a sync goes on to a
+		// delta query from the start, which noDelta refuses.
 		if n < t.minDelta {
 			return Delta{}, fmt.Errorf("%w: fake: delta links before %d have expired", ErrDeltaExpired, t.minDelta)
 		}
 		from = n
+	}
+	if t.noDelta {
+		refusal := &GraphError{Status: 400, Code: "Request_UnsupportedQuery", Message: "Change enumeration is not supported for requested tenant."}
+		if deltaLink != "" {
+			// As GraphClient has it: only a delta query from the start says
+			// the tenant has none.
+			return Delta{}, refusal
+		}
+		return Delta{}, fmt.Errorf("%w: %w", ErrDeltaUnsupported, refusal)
 	}
 	d := Delta{DeltaLink: fakeDeltaPrefix + t.seed.TenantID.String() + "." + strconv.FormatInt(t.seq, 10)}
 	for _, id := range sortedIDs(t.apps) {
@@ -459,6 +479,23 @@ func (f *fakeTenantGraph) ApplicationsDelta(ctx context.Context, deltaLink strin
 		}
 	}
 	return d, nil
+}
+
+// Applications implements TenantGraph. It leaves out the app registrations
+// HideFromList hides.
+func (f *fakeTenantGraph) Applications(ctx context.Context) ([]Application, error) {
+	t, err := f.tenant(ctx, true)
+	if err != nil {
+		return nil, err
+	}
+	defer f.g.mu.Unlock()
+	var out []Application
+	for _, id := range sortedIDs(t.apps) {
+		if a := t.apps[id]; !a.deleted && !t.unlisted[id] {
+			out = append(out, cloneApp(a.app))
+		}
+	}
+	return out, nil
 }
 
 func sortedIDs(apps map[uuid.UUID]*fakeApp) []uuid.UUID {
@@ -787,6 +824,38 @@ func (g *FakeGraph) ExpireDeltaLinks(tenantID uuid.UUID) {
 	t := g.mustTenant(tenantID)
 	t.seq++
 	t.minDelta = t.seq
+}
+
+// SetDeltaUnsupported makes a tenant refuse delta queries, as Graph refuses
+// an Azure AD B2C tenant's, with a 400 Request_UnsupportedQuery, or with false
+// answers them again. Only a delta query from the start fails with
+// ErrDeltaUnsupported; one from a delta link fails with the 400 alone.
+func (g *FakeGraph) SetDeltaUnsupported(tenantID uuid.UUID, unsupported bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mustTenant(tenantID).noDelta = unsupported
+}
+
+// DeltaQueries returns how many delta queries a tenant has been sent.
+func (g *FakeGraph) DeltaQueries(tenantID uuid.UUID) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.mustTenant(tenantID).deltaQueries
+}
+
+// HideFromList makes listing a tenant's app registrations (Applications)
+// leave one out, though reading it alone still finds it, or with false lists
+// it again.
+func (g *FakeGraph) HideFromList(tenantID, objectID uuid.UUID, hide bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	g.mustApp(t, objectID)
+	if hide {
+		t.unlisted[objectID] = true
+	} else {
+		delete(t.unlisted, objectID)
+	}
 }
 
 // ThrottleNext makes the next n requests to a tenant count as throttled

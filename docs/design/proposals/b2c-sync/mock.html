@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B2C sync mockup</title>
+<style>
+/* Token definitions, copied from web/src/index.css. The only hex values in this file. */
+:root {
+  --bg: #f7f5f2; --surface: #ffffff; --surface-2: #f4f2ee; --surface-3: #ebe8e3;
+  --border: #e4e1dc; --border-strong: #cfcac3;
+  --fg: #1c1917; --fg-2: #5c554e; --fg-3: #6f685f;
+  --accent: #c2410c; --link: #b43b0a; --ring: #ea580c;
+  --danger-soft: #fdecec; --danger-soft-fg: #991b1b;
+  --warning-soft: #fdf3dc; --warning-soft-fg: #8a4b06;
+  --success-soft: #e6f6ea; --success-soft-fg: #166534;
+  --info-soft: #e8f0fe; --info-soft-fg: #1e40af;
+  --neutral-soft: #efede9; --neutral-soft-fg: #4a443e;
+  --shadow-sm: 0 1px 2px rgba(28, 25, 23, 0.06);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f0e0d; --surface: #1a1816; --surface-2: #23201d; --surface-3: #2c2824;
+    --border: #2e2a26; --border-strong: #3f3a34;
+    --fg: #f2efe9; --fg-2: #b3aca3; --fg-3: #908780;
+    --accent: #fb923c; --link: #fdba74; --ring: #fb923c;
+    --danger-soft: #3b1414; --danger-soft-fg: #fca5a5;
+    --warning-soft: #3a2a08; --warning-soft-fg: #fcd34d;
+    --success-soft: #0f2e1a; --success-soft-fg: #86efac;
+    --info-soft: #12233f; --info-soft-fg: #93c5fd;
+    --neutral-soft: #2c2824; --neutral-soft-fg: #d6d0c8;
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f0e0d; --surface: #1a1816; --surface-2: #23201d; --surface-3: #2c2824;
+  --border: #2e2a26; --border-strong: #3f3a34;
+  --fg: #f2efe9; --fg-2: #b3aca3; --fg-3: #908780;
+  --accent: #fb923c; --link: #fdba74; --ring: #fb923c;
+  --danger-soft: #3b1414; --danger-soft-fg: #fca5a5;
+  --warning-soft: #3a2a08; --warning-soft-fg: #fcd34d;
+  --success-soft: #0f2e1a; --success-soft-fg: #86efac;
+  --info-soft: #12233f; --info-soft-fg: #93c5fd;
+  --neutral-soft: #2c2824; --neutral-soft-fg: #d6d0c8;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 960px; margin: 0 auto; padding: 24px 16px 64px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+h2 { font-size: 13px; font-weight: 600; color: var(--fg-2); text-transform: uppercase; letter-spacing: .04em; margin: 40px 0 6px; }
+.note { color: var(--fg-2); margin: 0 0 12px; max-width: 70ch; }
+.top { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
+button.theme { font: inherit; color: var(--fg); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+button.theme:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-sm); }
+.card-head { display: flex; align-items: center; gap: 8px; padding: 14px 16px 0; }
+.card-head h3 { font-size: 15px; margin: 0; }
+.card-body { padding: 12px 16px 16px; }
+.card-foot { border-top: 1px solid var(--border); padding: 10px 16px; font-size: 12px; color: var(--fg-2); }
+
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; min-width: 640px; }
+th { text-align: left; font-size: 12px; font-weight: 600; color: var(--fg-2); padding: 10px 16px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+th:first-child { border-top-left-radius: 12px; } th:last-child { border-top-right-radius: 12px; }
+td { padding: 12px 16px; border-bottom: 1px solid var(--border); vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+tr.new td { background: var(--surface-2); }
+.name { font-weight: 600; color: var(--fg); }
+.sub { font-size: 12px; color: var(--fg-2); margin-top: 2px; }
+.sub.danger { color: var(--danger-soft-fg); }
+code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--fg-2); }
+
+.pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; padding: 2px 8px; border-radius: 999px; background: var(--neutral-soft); color: var(--neutral-soft-fg); white-space: nowrap; }
+.pill.dot::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.pill.success { background: var(--success-soft); color: var(--success-soft-fg); }
+.pill.danger { background: var(--danger-soft); color: var(--danger-soft-fg); }
+.pill.outline { background: transparent; border: 1px solid var(--border-strong); color: var(--fg-2); }
+
+dl { display: grid; grid-template-columns: 220px 1fr; gap: 10px 16px; margin: 0; }
+dt { color: var(--fg-2); } dd { margin: 0; }
+dd ul { margin: 0; padding: 0; list-style: none; }
+.row-new { background: var(--surface-2); border-radius: 8px; padding: 8px 10px; margin: -8px -10px; }
+dt.row-new { margin-right: 0; border-radius: 8px 0 0 8px; } dd.row-new { margin-left: -16px; padding-left: 16px; border-radius: 0 8px 8px 0; }
+@media (max-width: 480px) { dl { grid-template-columns: 1fr; gap: 2px; } dd { margin-bottom: 8px; } dd.row-new { margin-left: -10px; padding-left: 10px; border-radius: 0 0 8px 8px; } dt.row-new { border-radius: 8px 8px 0 0; } }
+
+.callout { border-radius: 10px; padding: 10px 14px; margin: 0 0 12px; }
+.callout.danger { background: var(--danger-soft); color: var(--danger-soft-fg); }
+.callout.warning { background: var(--warning-soft); color: var(--warning-soft-fg); }
+.callout strong { display: block; }
+.tag { font-size: 11px; font-weight: 600; color: var(--info-soft-fg); background: var(--info-soft); border-radius: 4px; padding: 1px 6px; margin-left: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="top">
+    <div>
+      <h1>B2C sync: what the pages show</h1>
+      <p class="note">Mockup for <code>docs/design/proposals/b2c-sync.md</code> §7. Rows and lines marked <span class="tag">new</span> are the only changes. Names are placeholders.</p>
+    </div>
+    <button class="theme" type="button" id="theme">Switch theme</button>
+  </div>
+
+  <h2>1. Entra tenants table, after slice 2</h2>
+  <p class="note">The Sync cell keeps its Pills. A list-sync tenant says "list sync" on its line. No new column and no new Pill.</p>
+  <div class="card scroll">
+    <table aria-label="Entra tenants">
+      <thead><tr><th>Entra tenant</th><th>Write mode</th><th>Sync</th><th>Sign-in</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><div class="name">Contoso</div><div class="sub"><code>1a2b3c4d-0000-4000-8000-000000000001</code></div></td>
+          <td><span class="pill">Tenant-wide</span></td>
+          <td><span class="pill success dot">Synced</span><div class="sub">40 seconds ago · full sync 9 hours ago</div></td>
+          <td><span class="pill outline">Allowed</span></td>
+        </tr>
+        <tr class="new">
+          <td><div class="name">Contoso Customers</div><div class="sub"><code>1a2b3c4d-0000-4000-8000-000000000002</code></div></td>
+          <td><span class="pill">Tenant-wide</span></td>
+          <td><span class="pill success dot">Synced</span><div class="sub">3 min ago · list sync <span class="tag">new</span></div></td>
+          <td><span class="sub">Not allowed</span></td>
+        </tr>
+        <tr>
+          <td><div class="name">Fabrikam Customers</div><div class="sub"><code>1a2b3c4d-0000-4000-8000-000000000003</code></div></td>
+          <td><span class="pill">Owned-only</span></td>
+          <td><span class="pill danger dot">Failing</span><div class="sub danger">Since 27 Nov, 09:12</div></td>
+          <td><span class="sub">Not allowed</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>2. Tenant page, Access card</h2>
+  <p class="note">One new row, Sync, on every tenant's card. A delta tenant reads "Delta query, every 60 seconds".</p>
+  <div class="card">
+    <div class="card-head"><h3>Access</h3><span class="pill">Tenant-wide</span></div>
+    <div class="card-body">
+      <dl>
+        <dt>Granted permissions</dt><dd><ul><li><code>Application.ReadWrite.All</code></li></ul></dd>
+        <dt>Client secret lifetime limit</dt><dd>Lookout can't read this tenant's policy</dd>
+        <dt class="row-new">Sync <span class="tag">new</span></dt>
+        <dd class="row-new">List sync, every 5 minutes<div class="sub">This Entra tenant has no delta queries, so Lookout reads every app registration each time.</div></dd>
+        <dt>Last sync</dt><dd>3 min ago · full sync 9 hours ago</dd>
+        <dt>Checked</dt><dd>27 Nov, 11:02</dd>
+      </dl>
+    </div>
+    <div class="card-foot">Lookout checks the permissions on every sync, and when you press Test the connection.</div>
+  </div>
+
+  <h2>3. A list sync that fails</h2>
+  <p class="note">The same callout as any tenant. Only the advice text is new, for a list Lookout didn't trust.</p>
+  <div class="callout danger" role="status">
+    <strong>Lookout can't sync Fabrikam Customers</strong>
+    Microsoft Graph returned a list of app registrations without this connection's own, so Lookout didn't trust it and changed nothing. Lookout tries again; if it lasts, check the connection's app registration still exists in this tenant.
+  </div>
+
+  <h2>4. The two-client-secret cap, slice 3</h2>
+  <p class="note">On the binding dialog's pre-check, and on a binding whose rotation failed for this reason.</p>
+  <div class="callout warning" role="status">
+    <strong>This app registration can hold two client secrets at most, and it has two</strong>
+    Lookout adds the new client secret before the old one goes, so it needs one free. Delete one in Entra, then try again.
+  </div>
+  <div class="card">
+    <div class="card-head"><h3>Rotation binding</h3><span class="pill success dot">Healthy</span></div>
+    <div class="card-body">
+      <dl>
+        <dt>Key Vault</dt><dd>Customer apps vault<div class="sub"><code>https://contoso-customers.vault.azure.net</code></div></dd>
+        <dt>Next rotation</dt><dd>14 Feb 2027</dd>
+        <dt class="row-new">Limit <span class="tag">new</span></dt>
+        <dd class="row-new">Holds two client secrets at most. Lookout needs one free to rotate.</dd>
+      </dl>
+    </div>
+  </div>
+</main>
+<script>
+  // Flips between light and dark, starting from the system's choice.
+  document.getElementById("theme").addEventListener("click", function () {
+    var root = document.documentElement;
+    var dark = root.dataset.theme ? root.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+    root.dataset.theme = dark ? "light" : "dark";
+  });
+</script>
+</body>
+</html>

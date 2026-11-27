@@ -6,7 +6,10 @@
 -- name: UpsertAppRegistration :one
 -- Mirrors one app registration. It returns no row if the Entra tenant has
 -- been removed meanwhile. An app registration seen again after being
--- deleted in Entra has been restored, so its deletion is cleared.
+-- deleted in Entra has been restored, so its deletion is cleared. With
+-- keep_owners, one already mirrored keeps the Entra owners it has: a list
+-- sync that didn't read every app registration's owners leaves them as they
+-- are.
 INSERT INTO app_registrations (
     organization_id, entra_tenant_id, object_id, app_id, display_name, created_in_entra_at, owner_object_ids
 )
@@ -18,7 +21,7 @@ ON CONFLICT (entra_tenant_id, object_id) DO UPDATE
 SET app_id = EXCLUDED.app_id,
     display_name = EXCLUDED.display_name,
     created_in_entra_at = EXCLUDED.created_in_entra_at,
-    owner_object_ids = EXCLUDED.owner_object_ids,
+    owner_object_ids = CASE WHEN sqlc.arg(keep_owners)::boolean THEN app_registrations.owner_object_ids ELSE EXCLUDED.owner_object_ids END,
     deleted_in_entra_at = NULL,
     last_synced_at = now()
 RETURNING id;
@@ -27,6 +30,13 @@ RETURNING id;
 UPDATE app_registrations
 SET deleted_in_entra_at = now(), last_synced_at = now()
 WHERE entra_tenant_id = @entra_tenant_id AND object_id = @object_id AND deleted_in_entra_at IS NULL;
+
+-- name: ListMirroredAppRegistrationIDs :many
+-- The object IDs of the Entra tenant's mirrored app registrations not deleted
+-- in Entra, for a list sync to find those its list lacks.
+SELECT object_id FROM app_registrations
+WHERE entra_tenant_id = @entra_tenant_id AND deleted_in_entra_at IS NULL
+ORDER BY object_id;
 
 -- name: MarkAppRegistrationsDeletedExcept :execrows
 -- A full sync saw every app registration in seen; the rest are gone.
@@ -70,9 +80,59 @@ SET display_name = EXCLUDED.display_name,
     start_at = EXCLUDED.start_at,
     end_at = EXCLUDED.end_at;
 
+-- name: MirrorClientSecret :exec
+-- UpsertClientSecret, for what a sync or a refresh read from Entra: a client
+-- secret Lookout removed from Entra less than removed_window_secs ago
+-- (removed_client_secrets) isn't put back, as the read may predate the
+-- removal, or come from a Graph replica that hasn't caught up with it.
+INSERT INTO client_secrets (app_registration_id, key_id, display_name, hint, start_at, end_at)
+SELECT @app_registration_id, @key_id, @display_name, @hint, @start_at, @end_at
+WHERE NOT EXISTS (
+    SELECT 1 FROM removed_client_secrets r
+    WHERE r.app_registration_id = @app_registration_id AND r.key_id = @key_id
+      AND r.removed_at > now() - make_interval(secs => sqlc.arg(removed_window_secs)::integer)
+)
+ON CONFLICT (app_registration_id, key_id) DO UPDATE
+SET display_name = EXCLUDED.display_name,
+    hint = EXCLUDED.hint,
+    start_at = EXCLUDED.start_at,
+    end_at = EXCLUDED.end_at;
+
+-- name: DropRemovedClientSecrets :execrows
+-- Drops from the mirror any client secret of one app registration that Lookout
+-- removed from Entra less than removed_window_secs ago, should one have got
+-- back in: a write that raced the removal's own. A refresh runs it.
+DELETE FROM client_secrets c
+USING removed_client_secrets r
+WHERE c.app_registration_id = @app_registration_id
+  AND r.app_registration_id = c.app_registration_id AND r.key_id = c.key_id
+  AND r.removed_at > now() - make_interval(secs => sqlc.arg(removed_window_secs)::integer);
+
+-- name: DropRemovedClientSecretsOfTenant :execrows
+-- DropRemovedClientSecrets for every app registration of the Entra tenant, as
+-- a sync runs it once it has written them all.
+DELETE FROM client_secrets c
+USING removed_client_secrets r, app_registrations a
+WHERE a.entra_tenant_id = @entra_tenant_id AND c.app_registration_id = a.id
+  AND r.app_registration_id = c.app_registration_id AND r.key_id = c.key_id
+  AND r.removed_at > now() - make_interval(secs => sqlc.arg(removed_window_secs)::integer);
+
+-- name: PurgeRemovedClientSecrets :execrows
+-- Deletes the Entra tenant's tombstones older than removed_window_secs, which
+-- no longer keep anything out of the mirror.
+DELETE FROM removed_client_secrets r
+USING app_registrations a
+WHERE a.id = r.app_registration_id AND a.entra_tenant_id = @entra_tenant_id
+  AND r.removed_at <= now() - make_interval(secs => sqlc.arg(removed_window_secs)::integer);
+
 -- name: DeleteClientSecretsExcept :execrows
+-- Drops the client secrets of one app registration that a read of it didn't
+-- list (keep). With mirrored_before, one first mirrored at or after it is kept:
+-- the read may have come before the write that created it, such as a
+-- rotation's, which mirrors its new client secret at once.
 DELETE FROM client_secrets
-WHERE app_registration_id = @app_registration_id AND NOT (key_id = ANY (@keep::uuid[]));
+WHERE app_registration_id = @app_registration_id AND NOT (key_id = ANY (@keep::uuid[]))
+  AND (sqlc.narg(mirrored_before)::timestamptz IS NULL OR first_synced_at < sqlc.narg(mirrored_before)::timestamptz);
 
 -- name: UpsertCertificate :exec
 INSERT INTO certificates (app_registration_id, key_id, display_name, end_at)

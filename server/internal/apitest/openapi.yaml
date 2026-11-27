@@ -7853,7 +7853,9 @@ components:
         The `passwordLifetime` restriction of the Entra tenant's default app
         management policy, which caps how long client secrets can live.
         `unreadable` means the connection may not read the policy: grant it
-        `Policy.Read.ApplicationConfiguration` to let it.
+        `Policy.Read.ApplicationConfiguration` to let it. `unsupported` means
+        Microsoft Graph refused to read it for another reason, as a tenant
+        that doesn't offer the policy may: no permission changes that.
       required:
         - status
         - maxLifetime
@@ -7866,6 +7868,7 @@ components:
             - not_set
             - set
             - unreadable
+            - unsupported
         maxLifetime:
           type: string
           nullable: true

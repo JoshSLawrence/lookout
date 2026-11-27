@@ -227,9 +227,11 @@ func (r *Rotator) confirmBroken(ctx context.Context, tenantID uuid.UUID) ([]dbq.
 			continue
 		}
 		cs := app.ClientSecrets[i]
-		if err := r.q.UpsertClientSecret(ctx, dbq.UpsertClientSecretParams{
+		// As a sync writes what it read: never a client secret Lookout
+		// removed from Entra lately, which this read may predate.
+		if err := r.q.MirrorClientSecret(ctx, dbq.MirrorClientSecretParams{
 			AppRegistrationID: c.AppRegistrationID, KeyID: cs.KeyID, DisplayName: cs.DisplayName, Hint: cs.Hint,
-			StartAt: cs.Start, EndAt: cs.End,
+			StartAt: cs.Start, EndAt: cs.End, RemovedWindowSecs: int32(entra.RemovedWindow / time.Second),
 		}); err != nil {
 			r.log.WarnContext(ctx, "couldn't mirror a binding's current client secret that Graph still has",
 				"binding_id", c.ID, "key_id", c.KeyID, "error", err)
