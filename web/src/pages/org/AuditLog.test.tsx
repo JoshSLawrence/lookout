@@ -281,6 +281,144 @@ describe("the Organization audit log", () => {
   });
 });
 
+describe("the audit log's links to connections and vaults", () => {
+  const tenantId = "aaaaaaaa-1111-4111-8111-111111111111";
+  const connectionId = "bbbbbbbb-0000-4000-8000-000000000001";
+  const vaultId = "cccccccc-0000-4000-8000-000000000001";
+  const admin = { actingRole: "organization_admin", teamId: null } as const;
+  const entries: AuditEntry[] = [
+    entry({
+      ...admin,
+      id: "10",
+      action: "entra_tenant.registered",
+      target: { type: "entra_tenant", id: tenantId },
+      entraTenantId: tenantId,
+      details: { displayName: "Contoso workforce" },
+    }),
+    entry({
+      ...admin,
+      id: "11",
+      action: "connection.rotated",
+      actor: { type: "system", account: null },
+      actingRole: "system",
+      target: { type: "entra_tenant", id: tenantId },
+      entraTenantId: tenantId,
+      details: { connection: "entra", displayName: "Contoso workforce" },
+    }),
+    entry({
+      ...admin,
+      id: "12",
+      action: "key_vault_connection.updated",
+      target: { type: "key_vault_connection", id: connectionId },
+      entraTenantId: tenantId,
+      details: { changes: { displayName: { from: "Old writer", to: "Vault writer" } } },
+    }),
+    entry({
+      ...admin,
+      id: "13",
+      action: "connection.rotation_failed",
+      actor: { type: "system", account: null },
+      actingRole: "system",
+      target: { type: "key_vault_connection", id: connectionId },
+      entraTenantId: tenantId,
+      details: { connection: "key_vault", displayName: "Vault writer" },
+    }),
+    entry({
+      ...admin,
+      id: "14",
+      action: "key_vault.registered",
+      target: { type: "key_vault", id: vaultId },
+      entraTenantId: tenantId,
+      details: {
+        name: "Payments prod",
+        vaultUri: "https://contoso-payments.vault.azure.net/",
+        connection: "Vault writer",
+        connectionKind: "key_vault",
+      },
+    }),
+    entry({
+      ...admin,
+      id: "15",
+      action: "mail_connection.updated",
+      target: { type: "mail_connection", id: contoso.id },
+      entraTenantId: tenantId,
+      details: { senderMailbox: "lookout@contoso.example" },
+    }),
+    entry({
+      ...admin,
+      id: "16",
+      action: "key_vault.removed",
+      target: { type: "key_vault", id: vaultId },
+      entraTenantId: tenantId,
+      details: { name: "Payments prod", vaultUri: "https://contoso-payments.vault.azure.net/" },
+    }),
+    entry({
+      ...admin,
+      id: "17",
+      action: "entra_tenant.removed",
+      target: { type: "entra_tenant", id: tenantId },
+      entraTenantId: tenantId,
+      details: { displayName: "Contoso workforce" },
+    }),
+  ];
+
+  /** Each entry's sentence, and the links in it, as text and where each goes. */
+  async function sentences() {
+    await screen.findByRole("row", { name: /Registered the Entra tenant/ });
+    return screen
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => {
+        const what = within(row).getAllByRole("cell")[2];
+        return [
+          what?.textContent,
+          within(row)
+            .queryAllByRole("link")
+            .map((l) => [l.textContent, l.getAttribute("href")]),
+        ];
+      });
+  }
+
+  it("links each Entra tenant, Key Vault connection, Registered vault and the Mail connection to its page", async () => {
+    useAudit([{ entries, nextCursor: null }]);
+    renderApp("/o/contoso/audit");
+    const tenant = `/o/contoso/entra-tenants/${tenantId}`;
+    const connection = `/o/contoso/key-vaults/connections/${connectionId}`;
+    expect(await sentences()).toEqual([
+      ["Registered the Entra tenant Contoso workforce", [["Contoso workforce", tenant]]],
+      [
+        "Rotated the client secret of the Entra connection of Contoso workforce",
+        [["Contoso workforce", tenant]],
+      ],
+      // By the name it has now.
+      [
+        "Renamed the Key Vault connection Old writer to Vault writer",
+        [["Vault writer", connection]],
+      ],
+      [
+        // After its Failed Pill.
+        "FailedSelf-rotation of the Key Vault connection Vault writer failed",
+        [["Vault writer", connection]],
+      ],
+      [
+        "Registered the vault Payments prod (https://contoso-payments.vault.azure.net/), reached with the Key Vault connection Vault writer",
+        [["Payments prod", `/o/contoso/key-vaults/${vaultId}`]],
+      ],
+      // The Email page, where it is.
+      [
+        "Changed the Mail connection, sending as lookout@contoso.example",
+        [["Mail connection", "/o/contoso/email"]],
+      ],
+      // Gone, so there's nothing to open.
+      [
+        "Removed the Registered vault Payments prod (https://contoso-payments.vault.azure.net/)",
+        [],
+      ],
+      ["Removed the Entra tenant Contoso workforce", []],
+    ]);
+  });
+});
+
 describe("exporting the Organization audit log", () => {
   /** Catches the file the page hands the browser to save. */
   function catchSaves() {

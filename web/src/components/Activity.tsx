@@ -88,6 +88,8 @@ export function ActivityLog({
         <AuditTable
           query={activity}
           label={label}
+          // Their pages are Organization admins'.
+          orgSlug={org.data?.role === "admin" ? orgSlug : undefined}
           filtered={isFiltered(filters)}
           onClearFilters={() => {
             setFilters({});
