@@ -248,7 +248,7 @@ pre-wrapped, because Outlook for Windows ignores white-space. */}}
       {{- if .Title}}
       <p style="margin:0 0 4px;font-size:13px;line-height:18px;font-weight:600;">{{.Title}}</p>
       {{- end}}
-      <p{{if .BodyClass}} class="{{.BodyClass}}"{{end}} style="margin:0;white-space:pre-wrap;{{if .BodyText}}color:{{.BodyText}};{{end}}">{{range $i, $line := .Lines}}{{if $i}}<br>{{end}}{{$line}}{{end}}</p>
+      {{$c := .}}{{range .Parts}}{{if .Code}}<p{{if $c.BodyClass}} class="{{$c.BodyClass}}"{{end}} style="margin:{{.Margin}};font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;word-break:break-all;{{if $c.BodyText}}color:{{$c.BodyText}};{{end}}">{{.Code}}</p>{{else}}<p{{if $c.BodyClass}} class="{{$c.BodyClass}}"{{end}} style="margin:0;white-space:pre-wrap;{{if $c.BodyText}}color:{{$c.BodyText}};{{end}}">{{range $i, $line := .Lines}}{{if $i}}<br>{{end}}{{$line}}{{end}}</p>{{end}}{{end}}
     </td>
   </tr>
 </table>

@@ -1,7 +1,7 @@
 Lookout · Contoso
 
-Orphaned client secret: Payroll API
-===================================
+An orphaned client secret was left on Payroll API
+=================================================
 
 Orphaned · left in Entra · Payments Team · Payroll API
 
@@ -16,6 +16,7 @@ client secret again.
   Created        14 Nov 2026, 09:46 UTC
   Expiry         13 May 2027, 09:46 UTC
 
+What to do:
 Delete it in Entra, for example with the Azure CLI:
 
   az ad app credential delete \

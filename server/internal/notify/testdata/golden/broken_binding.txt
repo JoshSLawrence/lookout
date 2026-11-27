@@ -14,9 +14,8 @@ it.
                   https://contoso-payments.vault.azure.net/
   Missing key ID  5f0c0000-0000-4000-8000-000000000001
 
-How to repair it
-----------------
-From the app registration’s page, either rotate now, which writes a new
+What to do:
+From the Rotation binding, either force a rotation, which writes a new
 client secret to the vault, or adopt another existing client secret
 whose value the vault already holds.
 

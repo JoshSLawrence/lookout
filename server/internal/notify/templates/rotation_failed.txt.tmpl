@@ -12,10 +12,10 @@ Lookout couldn’t write a new client secret to the Key Vault secret {{.KeyVault
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)
   (and .CurrentExpiresAt (row (or (and $gone "Current client secret expired") "Current client secret expires") "text" (date .CurrentExpiresAt)))}}
 
-What went wrong, and what to do:
+What to do:
 {{.Error}}
 
-Lookout keeps trying. Once it’s fixed, you can force a rotation from the app registration’s page.
+Lookout keeps trying. Once it’s fixed, force a rotation from the Rotation binding.
 {{- if .RotationBindingURL}}
 
 Open the Rotation binding:

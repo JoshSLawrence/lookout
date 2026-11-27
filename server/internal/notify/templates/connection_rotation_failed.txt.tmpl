@@ -16,7 +16,7 @@ Lookout couldn’t rotate its client secret{{if eq .Failures 1}}.{{else}}: {{.Fa
   (and .AppRegistrationName (row "App registration" "text" .AppRegistrationName))
   (and .CurrentExpiresAt (row (or (and (expired .CurrentExpiresAt) "Expired") "Current client secret expires") "text" (date .CurrentExpiresAt)))}}
 
-What went wrong, and what to do:
+What to do:
 {{.Error}}
 
 Lookout keeps trying.

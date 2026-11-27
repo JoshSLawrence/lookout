@@ -9,8 +9,8 @@ It expired on {{date .ExpiresAt}}, so anything still using it can no longer sign
   (and .Hint (row "Hint" "mono" .Hint))
   (row "Expired" "text" (date .ExpiresAt))}}
 
-{{h2 "What happens next"}}
-It’s unmanaged, and Lookout never deletes unmanaged client secrets: once nothing uses it, remove it from the app registration in Entra.
+What to do:
+Once nothing uses it, remove it from the app registration in Entra: it’s unmanaged, and Lookout never deletes unmanaged client secrets.
 {{- if .AppRegistrationURL}}
 
 Open the app registration:

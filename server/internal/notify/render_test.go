@@ -372,9 +372,9 @@ func TestHealthTemplates(t *testing.T) {
 		}, []string{"2 attempts in a row", "18 Nov 2026, 09:46 UTC"}, [2]string{"danger", "Failing · 2 attempts"}, "danger", settingsLink},
 		{"connection expiry warning", KindConnectionExpiryWarning, ConnectionExpiryWarningData{
 			ConnectionData: conn, ExpiresAt: soon, Reason: multiline,
-		}, []string{"18 Nov 2026, 09:46 UTC"}, [2]string{"danger", "Expires in 2 days"}, "warning", settingsLink},
+		}, []string{"18 Nov 2026, 09:46 UTC"}, [2]string{"danger", "Expires in 2 days"}, "danger", settingsLink},
 		{"connection expired", KindConnectionExpiryWarning, expired, []string{"expired"},
-			[2]string{"danger", "Expired"}, "warning", settingsLink},
+			[2]string{"danger", "Expired"}, "danger", settingsLink},
 		{"connection expiry unknown", KindConnectionExpiryUnknown, ConnectionExpiryUnknownData{ConnectionData: conn, Reason: multiline},
 			[]string{"the Mail connection"}, [2]string{"warning", "Expiry unknown"}, "warning", settingsLink},
 	} {
@@ -984,6 +984,72 @@ func TestLedesDontRepeatTheEyebrow(t *testing.T) {
 	for _, k := range kinds {
 		if !seen[k] {
 			t.Errorf("no sample of %s", k)
+		}
+	}
+}
+
+// calloutPattern is a callout: its tone, and its title.
+var calloutPattern = regexp.MustCompile(`(?s)<td class="lo-callout-([a-z]+)"[^>]*>\s*(?:<p style="margin:0 0 4px;[^"]*">([^<]*)</p>)?`)
+
+// TestNeedsAttentionSaysWhatToDo: a Needs attention email says what to do
+// in one callout, titled What to do, in its pill's tone, after the facts,
+// with no other heading; the text part says the same under "What to do:".
+// The orphan's title is a sentence, and its command a line of its own in
+// the mono stack. A binding's emails point at the Rotation binding, which
+// their button opens, for Force rotation and Repair.
+func TestNeedsAttentionSaysWhatToDo(t *testing.T) {
+	kinds := []Kind{
+		KindRotationFailed, KindConnectionRotationFailed, KindBrokenBinding, KindExpiryWarning, KindExpired,
+		KindDeletedInEntra, KindOrphanReported, KindConnectionExpiryWarning, KindConnectionExpiryUnknown,
+	}
+	seen := map[Kind]bool{}
+	for _, s := range samples() {
+		if !slices.Contains(kinds, s.kind) {
+			continue
+		}
+		seen[s.kind] = true
+		msg := renderSample(t, s)
+		pill := regexp.MustCompile(`<td class="lo-pill-([a-z]+)"`).FindStringSubmatch(msg.HTML)
+		callouts := calloutPattern.FindAllStringSubmatch(msg.HTML, -1)
+		if len(callouts) != 1 {
+			t.Errorf("%s: %d callouts, want 1", s.name, len(callouts))
+			continue
+		}
+		if tone, title := callouts[0][1], callouts[0][2]; title != "What to do" || pill == nil || tone != pill[1] {
+			t.Errorf("%s: a %s callout titled %q, want What to do in the pill's tone, %v", s.name, tone, title, pill)
+		}
+		if strings.Contains(msg.HTML, "<h2") {
+			t.Errorf("%s: a heading besides the title:\n%s", s.name, msg.HTML)
+		}
+		if !strings.Contains(msg.Text, "\nWhat to do:\n") {
+			t.Errorf("%s: the text part doesn't say What to do:\n%s", s.name, msg.Text)
+		}
+		for _, never := range []string{"What went wrong", "How to repair", "Why:", "Why Lookout", "app registration’s page", "app registration's page"} {
+			if strings.Contains(msg.HTML, never) || strings.Contains(msg.Text, never) {
+				t.Errorf("%s says %q", s.name, never)
+			}
+		}
+	}
+	for _, k := range kinds {
+		if !seen[k] {
+			t.Errorf("no sample of %s", k)
+		}
+	}
+
+	orphan := renderSample(t, sampleNamed(t, "orphan_reported"))
+	if got := cardText(t, titlePattern, "orphan_reported", orphan.HTML); got != "An orphaned client secret was left on Payroll API" {
+		t.Errorf("orphan_reported: title %q", got)
+	}
+	if !regexp.MustCompile(`<p style="margin:8px 0;font-family:'SF Mono',[^"]*">az ad app credential delete --id [0-9a-f-]+ --key-id [0-9a-f-]+</p>`).MatchString(orphan.HTML) {
+		t.Errorf("orphan_reported: the command isn't a mono line in the callout:\n%s", orphan.HTML)
+	}
+	for name, want := range map[string]string{
+		"rotation_failed": "force a rotation from the Rotation binding",
+		"broken_binding":  "From the Rotation binding, either force a rotation",
+	} {
+		msg := renderSample(t, sampleNamed(t, name))
+		if !strings.Contains(msg.HTML, want) || !strings.Contains(flatText(msg.Text), want) {
+			t.Errorf("%s doesn't say %q", name, want)
 		}
 	}
 }

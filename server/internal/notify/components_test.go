@@ -263,6 +263,9 @@ func TestComponentArguments(t *testing.T) {
 	}{
 		{`{{template "pill" (pill "red" "x")}}`, `pill tone "red" isn't one of info, success, warning, danger, neutral, accent`},
 		{`{{template "callout" (callout "error" "x" "y")}}`, `callout tone "error" isn't one of`},
+		{`{{template "callout" (callout "info" "x")}}`, `the callout "x" has no body`},
+		{`{{template "callout" (callout "info" "x" "y" 3)}}`, `argument 2 of the callout "x" is int 3: pass text or (code …)`},
+		{`{{template "callout" (callout "info" "x" (code ""))}}`, `the callout "x" has an empty code line`},
 		{`{{template "deftable" (deftable "c" (row "Key ID" "code" "x"))}}`, `row kind "code" isn't one of text, mono, strong-with-sub`},
 		{`{{template "deftable" (deftable "c" (row "Writes to" "strong-with-sub" "x"))}}`, `takes a value and one sub line`},
 		{`{{template "deftable" (deftable "c" (row "Key ID" "mono" "x" "y"))}}`, `takes one value, not a sub line too`},
@@ -323,5 +326,29 @@ func TestPreheader(t *testing.T) {
 	}
 	if strings.Contains(without.HTML, string(preheaderFill)) || strings.Contains(without.HTML, `aria-hidden="true"`) {
 		t.Errorf("a preheader <div> without a preheader:\n%s", without.HTML)
+	}
+}
+
+// TestCalloutCodeLine: a callout's (code …) part is a line of its own in
+// the mono stack, between the paragraphs around it, which keep the
+// callout's body style; a command never wraps in proportional type.
+func TestCalloutCodeLine(t *testing.T) {
+	msg, err := renderContent(t, "code", `{{define "content"}}{{template "callout" (callout "warning" "What to do" "Delete it, for example:" (code "az ad app credential delete --id <x>") "Or ask.")}}{{end}}`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `<p style="margin:0;white-space:pre-wrap;">Delete it, for example:</p>` +
+		`<p style="margin:8px 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;word-break:break-all;">az ad app credential delete --id &lt;x&gt;</p>` +
+		`<p style="margin:0;white-space:pre-wrap;">Or ask.</p>`
+	if !strings.Contains(msg.HTML, want) {
+		t.Errorf("no code line between the paragraphs:\n%s", msg.HTML)
+	}
+	// Last, it keeps no margin under it, inside the callout's padding.
+	last, err := renderContent(t, "code-last", `{{define "content"}}{{template "callout" (callout "neutral" "" "Run:" (code "az login"))}}{{end}}`, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(last.HTML, `<p class="lo-fg" style="margin:8px 0 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;word-break:break-all;color:#1c1917;">az login</p>`) {
+		t.Errorf("a last code line in a neutral callout:\n%s", last.HTML)
 	}
 }

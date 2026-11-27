@@ -7,8 +7,7 @@
 {{template "deftable" (deftable "Broken Rotation binding"
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)
   (row "Missing key ID" "mono" .MissingKeyID))}}
-{{template "h2" "How to repair it"}}
-{{template "lede" "From the app registration’s page, either rotate now, which writes a new client secret to the vault, or adopt another existing client secret whose value the vault already holds."}}
+{{template "callout" (callout "danger" "What to do" "From the Rotation binding, either force a rotation, which writes a new client secret to the vault, or adopt another existing client secret whose value the vault already holds.")}}
 {{- if .RotationBindingURL}}
 {{template "button" (button "Open the Rotation binding" .RotationBindingURL)}}
 {{- else if .AppRegistrationURL}}

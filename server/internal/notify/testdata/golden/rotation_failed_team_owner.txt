@@ -14,14 +14,14 @@ client secret expires within three days. It keeps working until 18 Nov
                                  https://contoso-payments.vault.azure.net/
   Current client secret expires  18 Nov 2026, 09:46 UTC
 
-What went wrong, and what to do:
+What to do:
 Key Vault answered HTTP 403 (Forbidden): the Entra connection of Contoso
 can't set secrets in contoso-payments.
 Grant it the Key Vault Secrets Officer role on the vault, or add it to
 an access policy with Set on secrets, then force a rotation.
 
-Lookout keeps trying. Once it’s fixed, you can force a rotation from the
-app registration’s page.
+Lookout keeps trying. Once it’s fixed, force a rotation from the
+Rotation binding.
 
 Open the Rotation binding:
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e/bindings/3c2d0000-0000-4000-8000-000000000003

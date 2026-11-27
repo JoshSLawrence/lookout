@@ -14,16 +14,16 @@ UTC. Fix this before then.
                                  https://contoso-payments.vault.azure.net/
   Current client secret expires  17 Nov 2026, 09:46 UTC
 
-What went wrong, and what to do:
+What to do:
 Key Vault couldn't be reached at
 https://contoso-payments.vault.azure.net/: the connection timed out.
 
 Check that the vault exists and that its firewall lets Lookout's worker
 in.
-Then force a rotation from the app registration's page.
+Then force a rotation from the Rotation binding's page.
 
-Lookout keeps trying. Once it’s fixed, you can force a rotation from the
-app registration’s page.
+Lookout keeps trying. Once it’s fixed, force a rotation from the
+Rotation binding.
 
 Open the Rotation binding:
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e/bindings/3c2d0000-0000-4000-8000-000000000003

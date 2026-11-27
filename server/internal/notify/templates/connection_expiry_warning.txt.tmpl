@@ -12,7 +12,8 @@ Its client secret expires on {{date .ExpiresAt}}, and Lookout isn’t rotating i
   (and .AppRegistrationName (row "App registration" "text" .AppRegistrationName))
   (row (or (and .Expired "Expired") "Expires") "text" (date .ExpiresAt))}}
 
-Why Lookout isn’t rotating it:
+What to do:
+{{if .Expired}}Enter a new client secret.{{else if .SelfRotationOff}}Turn on self-rotation, or enter a new client secret before {{deadline .ExpiresAt}}.{{else}}Enter a new client secret before {{deadline .ExpiresAt}}, or fix what stops Lookout rotating it.{{end}}
 {{.Reason}}
 {{- if .SettingsURL}}
 

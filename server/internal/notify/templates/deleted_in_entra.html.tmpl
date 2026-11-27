@@ -7,8 +7,7 @@
 {{template "deftable" (deftable "Paused Rotation bindings"
   (bindingRows "Rotation binding" .Bindings)
   (row "Restore by" "text" (date .RestoreBy)))}}
-{{template "h2" "What happens next"}}
-{{template "lede" "If it’s restored in Entra before then, the bindings resume, with its claim and Notes."}}
+{{template "callout" (callout "danger" "What to do" "Restore the app registration in Entra before then. The bindings resume, with its claim and Notes.")}}
 {{- if .AppRegistrationURL}}
 {{template "button" (button "Open the app registration" .AppRegistrationURL)}}
 {{- end}}

@@ -262,7 +262,7 @@ func samples() []sample {
 	rotationFailedOnce.Failures, rotationFailedOnce.CurrentExpiresAt = 1, &failingNow
 	rotationFailedOnce.Error = "Key Vault couldn't be reached at " + sampleVaultURI + ": the connection timed out.\n\n" +
 		"Check that the vault exists and that its firewall lets Lookout's worker in.\n" +
-		"Then force a rotation from the app registration's page."
+		"Then force a rotation from the Rotation binding's page."
 	// Failing by the count, with its expiry weeks away.
 	rotationFailedFive := rotationFailed
 	rotationFailedFive.Failures, rotationFailedFive.CurrentExpiresAt = FailingAfter, &expiry
@@ -394,7 +394,7 @@ func samples() []sample {
 		}},
 		{"connection_expiry_warning", KindConnectionExpiryWarning, ConnectionExpiryWarningData{
 			ConnectionData: entraConn, ExpiresAt: expiry, SelfRotationOff: true,
-			Reason: "Self-rotation is off for this connection. Turn it on, or enter a new client secret before it expires.",
+			Reason: "Self-rotation is off for this connection, so Lookout won't replace the client secret on its own.",
 		}},
 		// Lookout may not rotate it, rather than an admin turning it off.
 		{"connection_expiry_warning_blocked", KindConnectionExpiryWarning, ConnectionExpiryWarningData{
@@ -406,7 +406,7 @@ func samples() []sample {
 		}},
 		{"connection_expired", KindConnectionExpiryWarning, ConnectionExpiryWarningData{
 			ConnectionData: entraConn, ExpiresAt: connExpired, Expired: true, SelfRotationOff: true,
-			Reason: "Self-rotation is off for this connection. Enter a new client secret.",
+			Reason: "Self-rotation is off for this connection, so Lookout won't replace the client secret on its own.",
 		}},
 		{"connection_expiry_unknown", KindConnectionExpiryUnknown, ConnectionExpiryUnknownData{
 			ConnectionData: mailConnUnnamed,

@@ -9,7 +9,7 @@
   (row "Connection" "text" (withoutArticle .Connection))
   (row "App registration" "text" .AppRegistrationName))}}
 {{- end}}
-{{template "callout" (callout "warning" "Why" .Reason)}}
+{{template "callout" (callout "warning" "What to do" .Reason)}}
 {{- if .SettingsURL}}
 {{template "button" (button "Open the connection’s settings" .SettingsURL)}}
 {{- end}}

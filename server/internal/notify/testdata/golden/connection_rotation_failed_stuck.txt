@@ -13,7 +13,7 @@ can’t rotate it until you do.
   App registration               Lookout vault writer
   Current client secret expires  2 Dec 2026, 09:30 UTC
 
-What went wrong, and what to do:
+What to do:
 The Entra connection only has Application.Read.All, so Lookout can't
 create client secrets. An interrupted rotation left a new client secret
 (key ID 5f0c0000-0000-4000-8000-000000000001) on the app registration,

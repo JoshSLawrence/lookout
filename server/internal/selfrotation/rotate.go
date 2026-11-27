@@ -607,7 +607,8 @@ func (r *Rotator) Check(ctx context.Context, id uuid.UUID, force bool) (Outcome,
 		reason = blocked.advice(t.advice())
 	case !t.row.Enabled:
 		off = true
-		reason = "An Organization admin turned self-rotation off for this connection. Turn it back on, or enter a new client secret before this one expires."
+		// The email says to turn it on, or enter a new client secret, first.
+		reason = "Self-rotation is off for this connection, so Lookout won't replace the client secret on its own."
 	}
 	if t.row.PendingKeyID != nil && reason != "" {
 		if blocked == nil {

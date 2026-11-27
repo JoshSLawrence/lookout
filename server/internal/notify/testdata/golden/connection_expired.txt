@@ -13,8 +13,10 @@ admin enters a new client secret.
   App registration  Lookout (Contoso)
   Expired           16 Nov 2026, 07:46 UTC
 
-Why Lookout isn’t rotating it:
-Self-rotation is off for this connection. Enter a new client secret.
+What to do:
+Enter a new client secret.
+Self-rotation is off for this connection, so Lookout won't replace the
+client secret on its own.
 
 Open the connection’s settings:
 https://lookout.contoso.example/o/contoso/entra-tenants

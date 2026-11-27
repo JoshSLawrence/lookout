@@ -7,8 +7,8 @@ Its current client secret no longer exists in Entra, so the value in the Key Vau
   (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI)
   (row "Missing key ID" "mono" .MissingKeyID)}}
 
-{{h2 "How to repair it"}}
-From the app registration’s page, either rotate now, which writes a new client secret to the vault, or adopt another existing client secret whose value the vault already holds.
+What to do:
+From the Rotation binding, either force a rotation, which writes a new client secret to the vault, or adopt another existing client secret whose value the vault already holds.
 {{- if .RotationBindingURL}}
 
 Open the Rotation binding:

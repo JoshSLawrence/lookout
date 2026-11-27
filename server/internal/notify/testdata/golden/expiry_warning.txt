@@ -13,8 +13,7 @@ sign in after 2 Dec 2026, 09:30 UTC.
   Hint           Qz9
   Expires        2 Dec 2026, 09:30 UTC
 
-What happens next
------------------
+What to do:
 A Team owner of the Payments Team can create a Rotation binding for it,
 so that Lookout rotates it into Key Vault, or replace it in Entra before
 then.

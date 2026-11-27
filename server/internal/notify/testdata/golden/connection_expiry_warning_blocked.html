@@ -114,7 +114,8 @@
               </tr>
               <tr>
                 <td class="lo-card lo-fg" style="background-color:#ffffff;border:1px solid #e4e1dc;border-radius:14px;padding:24px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:15px;line-height:22px;color:#1c1917;text-align:left;" bgcolor="#ffffff">
-                  <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 10px;border-collapse:separate;">
+                  
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 10px;border-collapse:separate;">
   <tr>
     <td valign="top">
       <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:separate;">
@@ -146,8 +147,8 @@
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin:0 0 16px;border-collapse:separate;">
   <tr>
     <td class="lo-callout-warning" style="background-color:#fdf3dc;color:#8a4b06;border-radius:10px;padding:12px 14px;font-size:14px;line-height:20px;word-break:break-word;overflow-wrap:anywhere;" bgcolor="#fdf3dc">
-      <p style="margin:0 0 4px;font-size:13px;line-height:18px;font-weight:600;">Why Lookout isn’t rotating it</p>
-      <p style="margin:0;white-space:pre-wrap;">The Entra connection is Owned-only, and isn&#39;t an Entra owner of the Key Vault connection&#39;s app registration (client ID 2b9e0000-0000-4000-8000-000000000005), so Lookout can&#39;t create a client secret on it. Add the Entra connection&#39;s service principal as an owner of that app registration in Entra, then refresh the app registration in Lookout. Until then, Lookout emails Organization admins Expiry warnings before the client secret expires, or, while it can&#39;t see when it expires, a weekly reminder.</p>
+      <p style="margin:0 0 4px;font-size:13px;line-height:18px;font-weight:600;">What to do</p>
+      <p style="margin:0;white-space:pre-wrap;">Enter a new client secret before 2 Dec 2026, or fix what stops Lookout rotating it.<br>The Entra connection is Owned-only, and isn&#39;t an Entra owner of the Key Vault connection&#39;s app registration (client ID 2b9e0000-0000-4000-8000-000000000005), so Lookout can&#39;t create a client secret on it. Add the Entra connection&#39;s service principal as an owner of that app registration in Entra, then refresh the app registration in Lookout. Until then, Lookout emails Organization admins Expiry warnings before the client secret expires, or, while it can&#39;t see when it expires, a weekly reminder.</p>
     </td>
   </tr>
 </table>
