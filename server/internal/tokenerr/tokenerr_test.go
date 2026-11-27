@@ -214,13 +214,15 @@ func TestSafeCodeDropsEchoes(t *testing.T) {
 			t.Errorf("%q, beside a secret it isn't part of: %q", code, got)
 		}
 	}
-	// Parts shorter than minEcho are too common to go by, but a whole secret
-	// never is.
+	// Parts of a secret shorter than minEcho are too common to go by, but a
+	// whole secret of two characters or more never is, wherever it is in the
+	// code. One character is in most codes, and doesn't say which it is.
 	for _, tc := range []struct {
 		code, secret string
 		kept         bool
 	}{
-		{"InternalServerError", "v", true}, {"InternalServerError", "Int", true}, {"Int", "canaryInt", true},
+		{"InternalServerError", "v", true}, {"Int", "canaryInt", true}, {"ErrorAB", "canaryab", true},
+		{"InternalServerError", "Int", false}, {"ErrorAB", "ab", false}, {"ErrorABC", "abc", false},
 		{"InternalServerError", "Inte", false}, {"Inte", "canaryInte", false}, {"ab", "AB", false},
 		// Four characters in a row, or three, in common.
 		{"Errorcana", "canary", false}, {"Errorcan", "canary", true},
