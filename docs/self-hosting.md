@@ -1094,7 +1094,7 @@ give a new key a version higher than any you've used before.
    corrupted: `worker` logs an error naming the Organization, Entra tenant or
    Key Vault connection, skips it, and starts anyway, so only that connection
    stops working. The Entra tenants page, the Email page's Mail connection tab
-   or the Key Vaults page's Connections tab shows the client secret as
+   or the Key Vault connection's page shows the client secret as
    unreadable, with what to do. The mark clears once Lookout uses the client
    secret successfully again, at a later start, sync, email or rotation, or
    when an Organization admin enters it again.
@@ -1230,7 +1230,8 @@ It's on for each one you already have: once the new `worker` runs, it rotates
 those whose Entra tenant is registered in the same Organization, when they're
 due and the Entra connection may write to the app registration. For the rest,
 it starts to email Organization admins that it can't, with Expiry warnings or
-weekly reminders. Turn self-rotation off on a connection's card to keep
+weekly reminders. Turn self-rotation off on a connection's card, or on a Key
+Vault connection's page, to keep
 replacing its client secret by hand.
 
 Once `migrate` has run, the connections' app registrations count as managed,

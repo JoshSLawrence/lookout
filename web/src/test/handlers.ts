@@ -523,6 +523,24 @@ export const handlers = {
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vault-connections", "get", 200>,
   ) => json("get", "/api/v1/orgs/{orgSlug}/key-vault-connections", 200, body),
 
+  keyVaultConnection: (
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", "get", 200>,
+    onRequest?: (r: Request, p: Record<string, string>) => void,
+  ) =>
+    json(
+      "get",
+      "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}",
+      200,
+      body,
+      onRequest,
+    ),
+
+  keyVaultConnectionNotFound: () =>
+    json("get", "/api/v1/orgs/{orgSlug}/key-vault-connections/{connectionId}", 404, {
+      code: "not_found",
+      message: "There's no such Key Vault connection in this Organization.",
+    }),
+
   createKeyVaultConnection: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/key-vault-connections", "post", 201>,
     onRequest?: (r: Request, p: Record<string, string>) => void,

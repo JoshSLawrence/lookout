@@ -492,7 +492,7 @@ describe("Key Vaults", () => {
     });
   });
 
-  it("links a vault's Key Vault connection to the Connections tab", async () => {
+  it("links a vault's Key Vault connection to its page", async () => {
     asAdmin();
     const connection = {
       kind: "key_vault" as const,
@@ -503,7 +503,7 @@ describe("Key Vaults", () => {
     };
     server.use(handlers.registeredVaults([vault({ connection })]));
     const { unmount } = renderApp("/o/contoso/key-vaults");
-    const href = `/o/contoso/key-vaults/connections#${writer.id}`;
+    const href = `/o/contoso/key-vaults/connections/${writer.id}`;
     expect(await screen.findByRole("link", { name: "Vault writer" })).toHaveAttribute("href", href);
     const table = screen.getByRole("table", { name: "Registered vaults" });
     expect(within(table).getByText("Key Vault connection")).toBeInTheDocument();

@@ -37,7 +37,8 @@ describe("an address Lookout has no page at", () => {
     "/o/contoso/app-registrations/c1c1c1c1-0000-4000-8000-000000000001/bindings/b1/nowhere",
     // Under pages that frame others, so it's never inside their layouts.
     "/o/contoso/email/nowhere",
-    "/o/contoso/key-vaults/connections/nowhere",
+    // A Key Vault connection's page is at /key-vaults/connections/<id>.
+    "/o/contoso/key-vaults/connections/c1c1c1c1-0000-4000-8000-000000000001/nowhere",
   ])("says so in the Organization's shell at %s", async (path) => {
     server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(contoso));
     renderApp(path);

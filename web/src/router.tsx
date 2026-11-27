@@ -17,6 +17,7 @@ import { validateAuditSearch, type AuditFilters } from "./auditFilters";
 import { AppShell } from "./components/AppShell";
 import {
   AppRegistrationCrumb,
+  KeyVaultConnectionCrumb,
   MemberCrumb,
   OrganizationCrumb,
   RegisteredVaultCrumb,
@@ -36,6 +37,12 @@ import { validateMasterListSearch, type MasterListSearch } from "./pages/org/mas
 import { DefaultsPage } from "./pages/org/DefaultsPage";
 import { EmailLayout } from "./pages/org/EmailLayout";
 import { ExtraAddressesPage } from "./pages/org/ExtraAddressesPage";
+import {
+  linkedConnection,
+  validateKeyVaultConnectionSearch,
+  type KeyVaultConnectionSearch,
+} from "./keyVaultConnectionSearch";
+import { KeyVaultConnectionPage } from "./pages/org/KeyVaultConnectionPage";
 import { KeyVaultConnectionsPage } from "./pages/org/KeyVaultConnectionsPage";
 import { KeyVaultsLayout } from "./pages/org/KeyVaultsLayout";
 import { KeyVaultsPage } from "./pages/org/KeyVaultsPage";
@@ -277,12 +284,48 @@ const vaultsRoute = createRoute({
   errorComponent: ErrorCallout,
 });
 
+// A link to one connection on it, #<id>, as emails sent before each
+// connection had a page have, opens that connection's page.
 const keyVaultConnectionsRoute = createRoute({
   getParentRoute: () => keyVaultsRoute,
   path: "/connections",
   staticData: { crumb: "Connections" },
+  beforeLoad: ({ params, location }) => {
+    const connectionId = linkedConnection(location.hash);
+    if (connectionId === undefined) return;
+    redirect({
+      to: "/o/$orgSlug/key-vaults/connections/$connectionId",
+      params: { orgSlug: params.orgSlug, connectionId },
+      replace: true,
+      throw: true,
+    });
+  },
   component: KeyVaultConnectionsPage,
   errorComponent: ErrorCallout,
+});
+
+// The Connections tab is Key Vaults' child, not its crumbParent, so a
+// connection's page names it as one whose parent is Key Vaults. Getters, as a
+// route's ID and path are known only once the router has built its tree.
+const keyVaultConnectionsCrumb: CrumbRoute = {
+  get id() {
+    return keyVaultConnectionsRoute.id;
+  },
+  get fullPath() {
+    return keyVaultConnectionsRoute.fullPath;
+  },
+  options: { staticData: { crumb: "Connections", crumbParent: keyVaultsRoute } },
+};
+
+// A Key Vault connection's page, with its open tab in the URL, so a link
+// can open one.
+const keyVaultConnectionRoute = createRoute({
+  getParentRoute: () => orgRoute,
+  path: "/key-vaults/connections/$connectionId",
+  staticData: { crumb: KeyVaultConnectionCrumb, crumbParent: keyVaultConnectionsCrumb },
+  validateSearch: (search: Record<string, unknown>): KeyVaultConnectionSearch =>
+    validateKeyVaultConnectionSearch(search),
+  component: KeyVaultConnectionPage,
 });
 
 const registeredVaultRoute = createRoute({
@@ -497,6 +540,7 @@ export const routeTree = rootRoute.addChildren([
       invitationsRoute,
       entraTenantsRoute,
       keyVaultsRoute.addChildren([vaultsRoute, keyVaultConnectionsRoute]),
+      keyVaultConnectionRoute,
       registeredVaultRoute,
       defaultsRoute,
       emailRoute.addChildren([mailConnectionRoute, deliveriesRoute, extraAddressesRoute]),
@@ -527,6 +571,12 @@ export function createAppRouter(queryClient: QueryClient) {
 declare module "@tanstack/react-router" {
   interface Register {
     router: ReturnType<typeof createAppRouter>;
+  }
+
+  // What a navigation can leave for the page it opens.
+  interface HistoryState {
+    /** Whether the Connections tab focuses its list, as a connection removed on its page has gone. */
+    focusConnections?: boolean;
   }
 
   // What the breadcrumbs in the shell read from each route.

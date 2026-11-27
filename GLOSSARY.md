@@ -39,7 +39,7 @@ The app registration, client secret and shared mailbox that an Organization send
 _Avoid_: Mailer, SMTP settings
 
 **Key Vault connection**:
-An app registration and client secret that Lookout uses only to reach vaults: a Registered vault's, or those an Organization admin chose it for as unregistered vaults. It needs no Microsoft Graph permission, belongs to one Organization, is never shared with or shown to Teams, and its app registration can't be claimed by a Team. Its Entra tenant and client ID never change, and its Entra tenant needn't be registered: if it is, to the same Organization, the client secret is rotated through that Entra tenant's Entra connection.
+An app registration and client secret that Lookout uses only to reach vaults: a Registered vault's, or those an Organization admin chose it for as unregistered vaults. It needs no Microsoft Graph permission, belongs to one Organization, is never shared with or shown to Teams, and its app registration can't be claimed by a Team. Its Entra tenant and client ID never change, and its Entra tenant needn't be registered: if it is, to the same Organization, the client secret is rotated through that Entra tenant's Entra connection. Organization admins see them on the Key Vaults page's Connections tab, and each on a page of its own.
 _Avoid_: Vault credential, service principal, Key Vault credential
 
 ## People and roles

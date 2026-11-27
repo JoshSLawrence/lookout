@@ -45,7 +45,8 @@ connection on its page, whose client ID is shown there, and no other
 connection needs a role. For an unregistered vault, it's the Entra connection
 of the Entra tenant of each app registration bound to it, or the connection
 an Organization admin chose, which the Key Vaults page names. A Key Vault
-connection's client ID is on the page's Connections tab. Never the
+connection's client ID is on the page's Connections tab, under its name, and
+on its own page. Never the
 resource group or subscription: the role on the vault lets Lookout write, and so
 overwrite, every secret in it, so give Lookout vaults of its own, or vaults
 whose secrets are all rotated by Lookout.
@@ -326,7 +327,8 @@ until it expires and is then removed. For an hour, Lookout also keeps the old
 one, encrypted, and gets its tokens with that if Entra refuses the new one, as
 it can now and again for about 10 minutes
 ([as for an Entra connection](entra-connection.md#3-make-the-connection-an-owner-of-its-own-app-registration)).
-The connection's card shows its self-rotation, and turns it off and on.
+The connection's page (Key Vaults › Connections, then its name) shows its
+self-rotation on its Connection tab, and turns it off and on.
 Organization admins are emailed when it rotates, and if it keeps failing;
 their version of the Organization digest lists a connection whose client
 secret has expired or expires soon, can't be read, or whose self-rotation is
@@ -347,7 +349,8 @@ Whenever Lookout won't rotate, it emails Organization admins instead:
   secret expires, so can't warn before it does.
 
 Then **replace it by hand, before it expires**. Create another client secret
-on the app registration, enter it with **Edit** on the Connections tab, and
+on the app registration, enter it with **Edit…** on the connection's page, or
+in its row's menu on the Connections tab, and
 then delete the old one in Entra. The vaults that use the connection carry on,
 and self-rotation starts afresh with the one you entered, even if it was in
 the middle of one. Once a client secret has expired, the rotations of every
@@ -413,11 +416,11 @@ reach them and the Teams whose bindings they are. **Register** registers one;
 | This vault is not in the app registration's Entra tenant | 401 from an unregistered vault in another Entra tenant | Ask an Organization admin to register this vault with a connection from its own Entra tenant (step 5), and move the binding there. For a new binding, or one being moved, a vault in the app registration's own Entra tenant works too, if the Organization allows unregistered vaults |
 | The vault is not in the Entra tenant of the connection an Organization admin chose for unregistered vaults | 401 from an unregistered vault in another Entra tenant than that connection's | Register the vault with a connection from its own Entra tenant (step 5), and bind to it there |
 | The connection an Organization admin chose for unregistered vaults lacks the permissions Lookout needs on the vault | 403 from RBAC or the access policies | Step 2, for that connection, then wait a few minutes. A binding keeps the one that was chosen when it was created or last moved: the Key Vaults page lists what reaches each vault |
-| The connection an Organization admin chose for unregistered vaults couldn't get a token for Key Vault, or Key Vault rejected it | The same as for an Entra connection, for that one | Test that connection: an Entra connection on the Entra tenants page, a Key Vault connection on the Key Vaults page's Connections tab |
+| The connection an Organization admin chose for unregistered vaults couldn't get a token for Key Vault, or Key Vault rejected it | The same as for an Entra connection, for that one | Test that connection: an Entra connection on the Entra tenants page, a Key Vault connection on its page under Key Vaults › Connections |
 | {Organization} only allows Rotation bindings to be created on, or moved to, Registered vaults shared with the Team | The vault URI isn't a Registered vault's that's shared with the Team. Lookout doesn't say whether it's registered, and calls no vault | Register the vault and share it, or choose one that's shared |
 | The Registered vault is not in the Entra tenant of the connection Lookout reaches it with | 401 from a vault in another Entra tenant               | Give the Registered vault a connection from its own Entra tenant                        |
 | The Entra connection couldn't get a token for Key Vault, or Key Vault rejected it | The connection's client secret is wrong or expired, or was created minutes ago and Entra doesn't accept it everywhere yet, or another 401 from the vault | Test the Entra connection on the Entra tenants page. If its client secret is new, wait about 10 minutes first |
-| The connection Lookout reaches the Registered vault with couldn't get a token for Key Vault, or Key Vault rejected it | The same, for the vault's connection | Test the vault on its page under Key Vaults, and its connection: an Entra connection on the Entra tenants page, a Key Vault connection on the Connections tab, where a client secret that has expired is replaced |
+| The connection Lookout reaches the Registered vault with couldn't get a token for Key Vault, or Key Vault rejected it | The same, for the vault's connection | Test the vault on its page under Key Vaults, and its connection: an Entra connection on the Entra tenants page, a Key Vault connection on its page under Key Vaults › Connections, where a client secret that has expired is replaced |
 | {Team} can't bind to this vault. Ask an Organization admin.                | It's a Registered vault that isn't shared with the Team, or has been removed. Lookout doesn't say which, and calls no vault | Share the vault with the Team under Key Vaults, or choose another |
 | How Lookout reaches this vault changed while Lookout was checking it       | An Organization admin registered the vault, removed it, or changed the connection for unregistered vaults, during the check | Check the vault, and save again |
 | Lookout no longer allows this vault's URI                                  | The Registered vault is under a DNS suffix no longer in `LOOKOUT_KEY_VAULT_EXTRA_SUFFIXES` | Restore the suffix, or choose another vault                              |
@@ -526,7 +529,7 @@ as is any other problem of a vault's own. These emails go out
 through the Mail connection: if that's down too, **Email › Deliveries** has
 them, with why they weren't sent. A rotation that fails is emailed as ever.
 
-What to do about each is what the vault's page, or the connection's card, says;
+What to do about each is what the vault's page, or the connection's page, says;
 the table [above](#what-each-pre-check-failure-means) has the causes. A vault
 that was **deleted** is shown as one Lookout can't reach, as its name no longer
 resolves: telling the two apart would take permissions Lookout doesn't ask for.

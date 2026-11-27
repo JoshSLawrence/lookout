@@ -32,7 +32,7 @@ import {
 
 /**
  * A connection's name, a link to where it's managed: its Entra tenant, or the
- * Key Vault connection.
+ * Key Vault connection's page.
  */
 export function ConnectionLink({
   orgSlug,
@@ -49,9 +49,8 @@ export function ConnectionLink({
     </Link>
   ) : (
     <Link
-      to="/o/$orgSlug/key-vaults/connections"
-      params={{ orgSlug }}
-      hash={c.id}
+      to="/o/$orgSlug/key-vaults/connections/$connectionId"
+      params={{ orgSlug, connectionId: c.id }}
       className={className}
     >
       {c.name}

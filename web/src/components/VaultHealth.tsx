@@ -103,10 +103,12 @@ export function LastTested({
 function FailedCheck({
   of: { health, failingSince, lastTest },
   what,
+  className = "mt-4",
   children,
 }: {
   of: Checked;
   what: "vault" | "connection";
+  className?: string;
   /** What its failing means. */
   children: ReactNode;
 }) {
@@ -116,7 +118,7 @@ function FailedCheck({
       <Callout
         tone="danger"
         role="none"
-        className="mt-4"
+        className={className}
         title={
           <>
             Failing since <Time at={failingSince} />
@@ -134,7 +136,7 @@ function FailedCheck({
     <Callout
       tone="warning"
       role="none"
-      className="mt-4"
+      className={className}
       title={
         <>
           A check failed at <Time at={lastTest.testedAt} />
@@ -163,12 +165,18 @@ export function VaultFailedCheck({ vault }: { vault: RegisteredVault }) {
 }
 
 /** A Key Vault connection's last check, if it failed. */
-export function ConnectionFailedCheck({ connection: c }: { connection: KeyVaultConnection }) {
+export function ConnectionFailedCheck({
+  connection: c,
+  className,
+}: {
+  connection: KeyVaultConnection;
+  className?: string;
+}) {
   // That says so itself, and there's nothing to check until it's entered again.
   if (c.clientSecretUnreadable) return null;
   const vaults = c.uses.vaults.length;
   return (
-    <FailedCheck of={c} what="connection">
+    <FailedCheck of={c} what="connection" className={className}>
       Lookout checks again every hour while it’s failing.
       {vaults > 0 &&
         ` Its ${vaults === 1 ? "vault fails" : `${plural(vaults, "vault")} fail`} with it and ${vaults === 1 ? "is" : "are"} listed once, under this connection, on the Overview and in the Organization digest.`}

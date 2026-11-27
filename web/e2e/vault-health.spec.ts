@@ -78,7 +78,8 @@ test("Organization admins see how vaults and connections are doing", async ({ pa
   await register("Shared platform", "kv-s");
 
   const vaults = page.getByRole("table", { name: "Registered vaults", exact: true });
-  const card = page.getByRole("region", { name: "Vault writer" });
+  const connectionPage = `/o/${org.slug}/key-vaults/connections/${connection.id}`;
+  const access = page.getByRole("region", { name: "Access" });
   const openVault = async () => {
     await page.goto(`/o/${org.slug}/key-vaults/${payments.id}`);
     await expect(
@@ -94,9 +95,9 @@ test("Organization admins see how vaults and connections are doing", async ({ pa
     await expect(page.getByText("Lookout checks this vault every 6 hours.")).toBeVisible();
     await page.getByRole("button", { name: "Test vault" }).click();
     await expect(page.getByRole("status")).toContainText("The test passed.");
-    await page.goto(`/o/${org.slug}/key-vaults/connections`);
-    await expect(card.getByText("Healthy")).toBeVisible();
-    await expect(card).toContainText("Lookout checks this connection every 6 hours.");
+    await page.goto(connectionPage);
+    await expect(access.getByText("Healthy")).toBeVisible();
+    await expect(access).toContainText("Lookout checks this connection every 6 hours.");
   });
 
   const unreachable =
@@ -112,6 +113,9 @@ test("Organization admins see how vaults and connections are doing", async ({ pa
     for (const c of connections as object[]) {
       Object.assign(c, failed("failing", "invalid_secret", "Entra rejected the client secret."));
     }
+  });
+  await change(page, `${api}/key-vault-connections/${connection.id}`, (body) => {
+    Object.assign(body, failed("failing", "invalid_secret", "Entra rejected the client secret."));
   });
   await change(
     page,
@@ -160,9 +164,11 @@ test("Organization admins see how vaults and connections are doing", async ({ pa
 
   await test.step("a connection that's failing, on a phone too", async () => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`/o/${org.slug}/key-vaults/connections`);
-    await expect(card.getByText("Failing", { exact: true })).toBeVisible();
-    await expect(card).toContainText("Its 2 vaults fail with it and are listed once");
+    await page.goto(connectionPage);
+    await expect(access.getByText("Failing", { exact: true })).toBeVisible();
+    await expect(page.getByRole("tabpanel")).toContainText(
+      "Its 2 vaults fail with it and are listed once",
+    );
     expect(await axeInBothThemes(page)).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await page.goto(`/o/${org.slug}/key-vaults`);
