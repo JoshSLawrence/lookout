@@ -961,7 +961,10 @@ func TestEntraHealthEmailAfterASaveThatFixesNothing(t *testing.T) {
 // so a deploy, and a restart, either side of a downtime with a sync that fails
 // once, send nothing (a second review of #263).
 func TestEntraHealthEmailOfAWorkerThatWasDown(t *testing.T) {
-	parallel(t)
+	// It has two harnesses of its own at once, sc's and hourly's, and its
+	// subtests one each.
+	t.Parallel()
+	holdHarnesses(t, 2)
 	for _, second := range []string{"stopped", "throttled"} {
 		t.Run(second, func(t *testing.T) {
 			parallel(t)
