@@ -160,18 +160,17 @@ function VaultDetail({ orgSlug, detail }: { orgSlug: string; detail: RegisteredV
               { term: "Last tested", detail: <Tested vault={vault} /> },
             ]}
           />
-          {test.data && (
-            <Callout
-              tone={test.data.ok ? "success" : "danger"}
-              role={test.data.ok ? "status" : "alert"}
-              className="mt-4"
-            >
-              <p>
-                {test.data.ok ? "The test passed. " : "The test failed. "}
-                {test.data.message}
-              </p>
-            </Callout>
-          )}
+          {/* Always there, so a screen reader announces what's put in it. */}
+          <div role="status" className="mt-4 empty:hidden">
+            {test.data && (
+              <Callout tone={test.data.ok ? "success" : "danger"} role="none">
+                <p>
+                  {test.data.ok ? "The test passed. " : "The test failed. "}
+                  {test.data.message}
+                </p>
+              </Callout>
+            )}
+          </div>
           {!test.data && <VaultFailedCheck vault={vault} />}
           <ErrorAlert error={test.error} />
         </Card>

@@ -37,9 +37,10 @@ import {
 // uses read.
 
 /**
- * What pressing Test found, as a status: it stands in for what Lookout's
- * own checks found until it's out of date. named says which connection it
- * was, where there are several.
+ * What pressing Test found, or why it couldn't run, in a status region that's
+ * always there, empty until then, so a screen reader announces what's put in
+ * it. It stands in for what Lookout's own checks found until it's out of
+ * date. named says which connection it was, where there are several.
  */
 export function TestResult({
   result,
@@ -52,22 +53,30 @@ export function TestResult({
   named?: string;
   className?: string;
 }) {
-  if (error) return <ErrorAlert error={error} />;
-  if (!result) return null;
+  const prefix = named === undefined ? "" : `${named}: `;
   // Not a failure to fix: calls go on with the previous client secret.
-  const propagating = result.problem === "secret_propagating";
+  const propagating = result?.problem === "secret_propagating";
   return (
-    <Callout
-      tone={result.ok ? "success" : propagating ? "warning" : "danger"}
-      role="status"
-      className={className}
-    >
-      <p>
-        {named !== undefined && `${named}: `}
-        {result.ok || propagating ? "" : "Connection failed. "}
-        {result.message}
-      </p>
-    </Callout>
+    <div role="status" className={cx("empty:hidden", className)}>
+      {error ? (
+        <Callout tone="danger" role="none">
+          <p>
+            {prefix}
+            {error.message}
+          </p>
+        </Callout>
+      ) : (
+        result && (
+          <Callout tone={result.ok ? "success" : propagating ? "warning" : "danger"} role="none">
+            <p>
+              {prefix}
+              {result.ok || propagating ? "" : "Connection failed. "}
+              {result.message}
+            </p>
+          </Callout>
+        )
+      )}
+    </div>
   );
 }
 

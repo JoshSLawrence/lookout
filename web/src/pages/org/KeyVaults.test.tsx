@@ -724,8 +724,15 @@ describe("A Registered vault", () => {
       }),
     );
     renderApp(path);
-    await userEvent.click(await screen.findByRole("button", { name: "Test vault" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(`The test failed. ${message}`);
+    const test = await screen.findByRole("button", { name: "Test vault" });
+    // A live region announces what's put in it, not what's added with it.
+    const region = screen.getAllByRole("status").find((s) => s.textContent === "");
+    expect(region).toBeDefined();
+    await userEvent.click(test);
+    await waitFor(() => {
+      expect(region).toHaveTextContent(`The test failed. ${message}`);
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
     server.use(
       handlers.testRegisteredVault({
