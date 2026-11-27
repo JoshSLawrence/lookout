@@ -88,9 +88,11 @@ export function StatCard({
   return (
     // Three rows, the label, the figures and the detail, each the grid's
     // own (subgrid), so the tallest label or detail in a row of cards sets
-    // that row's height for all of them. None is ever empty, so no row
-    // adds a gap to the cards beside it. The figures have fixed heights
-    // until the Pills, so they line up within theirs.
+    // that row's height for all of them, and each starts level with the
+    // same part of the cards beside it. The link's 4px gap replaces the
+    // grid's 12px one between its rows, so the parts are as far apart as
+    // in a card on its own. The figures have fixed heights until the
+    // Pills, so they line up within theirs.
     <li className="row-span-3 grid grid-cols-1 grid-rows-subgrid">
       <Link
         {...link}
@@ -179,7 +181,7 @@ export function StatCard({
             </>
           )}
         </span>
-        <span className="min-h-4 self-end pt-0.5 text-xs text-fg-2">
+        <span className="min-h-4 self-start pt-0.5 text-xs text-fg-2">
           {detail ? (
             <>
               <span className="sr-only">,</span> {detail}

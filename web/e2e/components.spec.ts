@@ -87,6 +87,84 @@ test("a stat card's Pills stay inside it on a phone", async ({ page }) => {
   expect(overflow).toEqual([]);
 });
 
+test("a row of stat cards lines up, part by part, when a label wraps", async ({ page }) => {
+  await openGallery(page);
+  // The gallery's row whose first label wraps onto two lines.
+  const row = page
+    .getByRole("list")
+    .filter({ has: page.getByRole("link", { name: /^A long label/ }) });
+
+  for (const width of [1280, 800, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const cards = await row.getByRole("listitem").evaluateAll((items) =>
+      items.map((item) => {
+        // Each part found by what it shows, not by where it sits in the
+        // card, so the test reads any version of it. The elements with
+        // text of their own, in order: the label, the count, the Pill's
+        // words if it has one, and the detail. The icon follows the arrow,
+        // and the bar, or its empty place, is the first empty element hidden
+        // from screen readers, before the Pill's dot.
+        const link = item.querySelector("a");
+        const texts = [...(link?.querySelectorAll("*") ?? [])].filter(
+          (el) =>
+            !el.closest(".sr-only") &&
+            [...el.childNodes].some(
+              (node) => node.nodeType === Node.TEXT_NODE && (node.textContent ?? "").trim() !== "",
+            ),
+        );
+        const [label, count] = texts;
+        const pills = texts.length > 3 ? texts[2] : undefined;
+        const detail = texts.at(-1);
+        const icon = link?.querySelectorAll("svg")[1];
+        const bar = [...(link?.querySelectorAll('span[aria-hidden="true"]') ?? [])].find(
+          (el) => el.textContent === "",
+        );
+        const top = (el: Element | undefined) => el?.getBoundingClientRect().top;
+        return {
+          name: label?.textContent ?? "",
+          labelHeight: label?.getBoundingClientRect().height ?? 0,
+          // Cards side by side share a top.
+          row: Math.round(item.getBoundingClientRect().top),
+          tops: {
+            label: top(label),
+            count: top(count),
+            icon: top(icon),
+            bar: top(bar),
+            pills: top(pills),
+            detail: top(detail),
+          },
+        };
+      }),
+    );
+    expect(cards.map((card) => card.name)).toEqual([
+      expect.stringMatching(/^A long label/),
+      "Short:",
+      "No share:",
+      "Plain:",
+    ]);
+    // The long label does wrap, beside a short one.
+    const [long, short] = cards;
+    expect(long?.row).toBe(short?.row);
+    expect(long?.labelHeight).toBeGreaterThan(short?.labelHeight ?? Infinity);
+
+    // Where a part starts lower or higher than the same part beside it.
+    const uneven = [...new Set(cards.map((card) => card.row))].flatMap((rowTop) => {
+      const side = cards.filter((card) => card.row === rowTop);
+      return (["label", "count", "icon", "bar", "pills", "detail"] as const).flatMap((part) => {
+        const tops = side.flatMap((card) => {
+          const t = card.tops[part];
+          return t === undefined ? [] : [{ card: card.name, top: t }];
+        });
+        const ys = tops.map((t) => t.top);
+        return Math.max(...ys) - Math.min(...ys) >= 1
+          ? [`${String(width)}px: ${part} ${JSON.stringify(tops)}`]
+          : [];
+      });
+    });
+    expect(uneven).toEqual([]);
+  }
+});
+
 test("a loading button keeps its width", async ({ page }) => {
   await openGallery(page);
   const claim = page.getByTestId("loading-demo");
