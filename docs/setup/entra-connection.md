@@ -210,6 +210,18 @@ registrations deleted in Entra that a delta query missed. An app registration
 deleted in Entra stays in Lookout, marked deleted, and comes back if it's
 restored. Lookout honours Graph's throttling (`Retry-After`).
 
+An Entra tenant that has no delta queries, such as an Azure AD B2C tenant,
+gets a **list sync** instead. When Graph refuses a delta query as
+unsupported, the same sync reads every app registration, and so does each
+sync after it, every 5 minutes whatever the Organization's sync interval. The
+audit log, and the Entra tenant's Activity, say when Lookout switched.
+Saving the connection makes Lookout try a delta query again. A list sync
+marks an app registration deleted only once reading it on its own answers
+404, and changes nothing if the list lacks the connection's own app
+registration. A new app registration, or a client secret added in Entra,
+can take up to 5 minutes to show, and `lookout_entra_sync_lag_seconds` reads
+up to 300 for such a tenant.
+
 Delta queries don't report changes to app registrations' Entra owners. So a
 delta sync reads the owners of only the app registrations that changed, and
 every app registration's owners are read on each full sync and every 15

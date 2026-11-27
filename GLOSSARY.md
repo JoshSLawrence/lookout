@@ -34,6 +34,10 @@ _Avoid_: Credential, service connection, integration
 What an Entra connection may change in its Entra tenant, detected from the Microsoft Graph permissions granted to it and never set in Lookout. **Tenant-wide** can rotate client secrets on every app registration; **Owned-only** only on app registrations the connection is an Entra owner of; **Read-only** on none, though Lookout still shows the tenant; and **Insufficient** (neither Application.Read.All nor Application.ReadWrite.All) means Lookout can't sync the tenant: it stops each sync that checks the connection's permissions, as every sync does once a full sync is due.
 _Avoid_: Permission level, access mode
 
+**List sync**:
+How Lookout syncs an Entra tenant that has no delta queries, such as an Azure AD B2C tenant: it reads every app registration each time, every 5 minutes. Detected when Microsoft Graph refuses a delta query, never set; saving the Entra connection makes Lookout try a delta query again.
+_Avoid_: B2C sync, B2C mode
+
 **Mail connection**:
 The app registration, client secret and shared mailbox that an Organization sends notification email through. It is kept separate from every Entra connection and Key Vault connection, its client secret is rotated through the Entra connection of the same Entra tenant, and its app registration can't be claimed by a Team.
 _Avoid_: Mailer, SMTP settings
