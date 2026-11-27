@@ -10,7 +10,7 @@ import {
   removeEntraTenant,
   updateEntraTenant,
 } from "../api/queries";
-import { useRefreshTenants } from "../entraTenants";
+import { lastSyncFailed, useRefreshTenants } from "../entraTenants";
 import { formatLag, writeModeLabel, writeModeTone } from "../labels";
 import { useOpen, type OpenedBy } from "./openedBy";
 import {
@@ -88,14 +88,16 @@ export function TestResult({
 }
 
 /**
- * The last sync's failure, with the API's message, which says what to do.
- * It isn't an alert: it was so when the page loaded.
+ * The last sync's failure, with the API's message, which says what to do:
+ * danger while it can't sync, and a warning while its syncs aren't failing
+ * yet, as a Rotation binding's last failed rotation is. It isn't an alert:
+ * it was so when the page loaded.
  */
 export function SyncFailure({ tenant, className }: { tenant: EntraTenant; className?: string }) {
   const s = tenant.sync;
   if (!s.lastError) return null;
   return (
-    <Callout tone="danger" role="none" className={className}>
+    <Callout tone={lastSyncFailed(tenant) ? "warning" : "danger"} role="none" className={className}>
       <p>
         <span className="font-semibold">
           The last sync failed
@@ -324,7 +326,11 @@ export function RemoveEntraTenantDialog({
       queryClient.removeQueries({
         queryKey: entraTenantQuery(orgSlug, tenant.tenantId).queryKey,
       });
-      await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "entra-tenants"] });
+      // And the audit log, which records the removal.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "entra-tenants"] }),
+        queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "audit"] }),
+      ]);
     },
   });
 

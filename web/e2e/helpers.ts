@@ -347,7 +347,8 @@ export function entraTenantFleet<T extends FleetTenant>(real: T, n: 1 | 3 | 10):
       t.sync.lastError =
         "Microsoft Graph refused the request (403 Authorization_RequestDenied). Grant the connection Application.ReadWrite.All, then Test the connection.";
       t.sync.lastErrorAt = t.sync.lastSucceededAt;
-      t.sync.failingSince = t.sync.lastSucceededAt;
+      // As the server records a sync Insufficient stops: never failing.
+      t.sync.failingSince = null;
       t.sync.lastSucceededAt = null;
       t.sync.lagSeconds = null;
       t.appRegistrationCount = 0;

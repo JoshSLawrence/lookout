@@ -315,6 +315,17 @@ function syncOf(t: EntraTenant): { pill: ReactNode; line: ReactNode; tone?: "dan
         }
       : {};
   switch (syncState(t)) {
+    case "stopped":
+      // Its write mode stops each sync, whatever the last one's error.
+      return {
+        pill: (
+          <Pill tone="danger" dot>
+            Stopped
+          </Pill>
+        ),
+        line: "Write mode Insufficient",
+        tone: "danger",
+      };
     case "failing":
       return {
         pill: (

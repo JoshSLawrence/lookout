@@ -5,6 +5,7 @@ import { Dialog as RadixDialog } from "radix-ui";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { entraTenantsQuery, signOut } from "../api/queries";
+import { cantSync, lastSyncFailed } from "../entraTenants";
 import { formatLag } from "../labels";
 import { clearSignedOut, markSignedOut } from "../signIn";
 import { Breadcrumbs } from "./Breadcrumbs";
@@ -132,19 +133,27 @@ function SyncStatus() {
   });
   if (orgSlug === undefined || !tenants.data || tenants.data.length === 0) return null;
 
-  const syncs = tenants.data.map((t) => t.sync);
-  const failed = syncs.some((s) => s.lastError !== null);
-  const lags = syncs.map((s) => s.lagSeconds);
-  const text = failed
-    ? "Last sync failed"
-    : lags.some((lag) => lag === null)
-      ? "Not synced yet"
-      : `Synced ${formatLag(Math.max(...(lags as number[])))} ago`;
+  // Danger only for what the Overview counts; a warning for a sync that
+  // failed once.
+  const cant = tenants.data.some(cantSync);
+  const failed = cant || tenants.data.some(lastSyncFailed);
+  const lags = tenants.data.map((t) => t.sync.lagSeconds);
+  const text = cant
+    ? "Can’t sync"
+    : failed
+      ? "Last sync failed"
+      : lags.some((lag) => lag === null)
+        ? "Not synced yet"
+        : `Synced ${formatLag(Math.max(...(lags as number[])))} ago`;
   const Icon = failed ? TriangleAlert : RefreshCw;
 
   return (
     <p className="flex shrink-0 items-center gap-1.5 text-[12.5px] whitespace-nowrap text-fg-2 max-[860px]:hidden">
-      <Icon aria-hidden size={14} className={failed ? "text-danger" : "text-fg-3"} />
+      <Icon
+        aria-hidden
+        size={14}
+        className={cant ? "text-danger" : failed ? "text-warning-soft-fg" : "text-fg-3"}
+      />
       {text}
     </p>
   );

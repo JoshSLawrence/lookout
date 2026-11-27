@@ -82,6 +82,35 @@ describe("an Entra tenant's sync", () => {
     expect(lastSyncFailed(never)).toBe(false);
   });
 
+  it("is stopped while its write mode is Insufficient, as the server records it", () => {
+    // A sync that Insufficient stops keeps the connection's health: its
+    // error stays, and its syncs never count as failing.
+    const stopped = with_({
+      mode: "insufficient",
+      sync: { lastError: "Grant Application.Read.All.", lastErrorAt: "2026-11-15T12:01:00Z" },
+    });
+    expect(syncState(stopped)).toBe("stopped");
+    expect(cantSync(stopped)).toBe(true);
+    expect(lastSyncFailed(stopped)).toBe(false);
+    // Whether or not it once synced, or its syncs were failing before.
+    expect(
+      syncState(
+        with_({
+          mode: "insufficient",
+          sync: { lastSucceededAt: "2026-11-15T11:00:00Z", failingSince: "2026-11-15T11:40:00Z" },
+        }),
+      ),
+    ).toBe("stopped");
+  });
+
+  it("reads a failingSince the API leaves out as not failing", () => {
+    const sync: Partial<EntraTenant["sync"]> = { ...never.sync };
+    delete sync.failingSince;
+    const left = { ...never, sync } as EntraTenant;
+    expect(syncState(left)).toBe("never");
+    expect(cantSync(left)).toBe(false);
+  });
+
   it("can't sync while it's failing or its write mode is Insufficient", () => {
     expect(cantSync(never)).toBe(false);
     expect(cantSync(with_({ mode: "read_only" }))).toBe(false);
@@ -97,6 +126,9 @@ describe("an Entra tenant's page", () => {
     expect(keepsReloading(new ApiError(403, "forbidden", "Admins only."))).toBe(false);
     expect(keepsReloading(new ApiError(400, "bad_request", "Not a tenant ID."))).toBe(false);
     expect(keepsReloading(new ApiError(503, "unavailable", "Try again."))).toBe(true);
+    // A timeout, or too many requests, passes.
+    expect(keepsReloading(new ApiError(408, "timeout", "Took too long."))).toBe(true);
+    expect(keepsReloading(new ApiError(429, "too_many_requests", "Slow down."))).toBe(true);
     expect(keepsReloading(new Error("offline"))).toBe(true);
   });
 });
@@ -108,7 +140,10 @@ describe("the Entra tenants table's order", () => {
     const failing = with_({ sync: { failingSince: "2026-11-15T11:40:00Z" } });
     // One failed sync is just synced, sorted by name.
     const once = with_({ sync: { ...synced.sync, lastError: "Entra refused." } });
-    const insufficient = with_({ mode: "insufficient", sync: synced.sync });
+    const insufficient = with_({
+      mode: "insufficient",
+      sync: { ...synced.sync, lastError: "Grant Application.Read.All." },
+    });
     const first = with_({ sync: { inProgress: true } });
     const order = sortTenants([
       named("contoso", synced),

@@ -300,11 +300,23 @@ describe("an Entra tenant's page", () => {
         grantedPermissions: [],
         checkedAt: synced.sync.lastErrorAt,
       },
+      // As the server records it: the error stays, and its syncs never count as failing.
+      sync: {
+        ...synced.sync,
+        lastError: "Microsoft Graph refused the request (403). Grant Application.Read.All.",
+        lastErrorAt: "2026-11-15T12:01:00Z",
+        failingSince: null,
+      },
     };
     server.use(...tenantHandlers(insufficient));
     renderApp(path);
 
-    expect(within(await pageHeader()).getByText("Can’t sync")).toBeInTheDocument();
+    const header = await pageHeader();
+    expect(within(header).getByText("Can’t sync")).toBeInTheDocument();
+    expect(within(header).queryByText("Last sync failed")).not.toBeInTheDocument();
+    expect(
+      within(header).getByText(/17 app registrations · stopped: write mode Insufficient$/),
+    ).toBeVisible();
     const panel = screen.getByRole("tabpanel", { name: "Connection" });
     expect(
       within(panel).getByText(
@@ -334,12 +346,47 @@ describe("an Entra tenant's page", () => {
     expect(header.querySelector("time")).toHaveAttribute("datetime", "2026-11-15T11:40:00Z");
     const notice = screen.getByText(/The last sync failed/).closest("p");
     expect(notice).toHaveTextContent("Entra rejected the client secret");
+    expect(notice?.closest(".bg-danger-soft")).not.toBeNull();
     // Above the tabs, not in one, and not an alert.
     expect(screen.getByRole("tabpanel", { name: "Details" })).not.toContainElement(notice);
     expect(screen.getByRole("tablist").compareDocumentPosition(notice as Node)).toBe(
       Node.DOCUMENT_POSITION_PRECEDING,
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says on App registrations what to do while Insufficient stops its first sync", async () => {
+    const stopped: EntraTenant = {
+      ...synced,
+      writeMode: { mode: "insufficient", grantedPermissions: [], checkedAt: null },
+      sync: {
+        ...synced.sync,
+        lastSucceededAt: null,
+        lastFullSyncAt: null,
+        lagSeconds: null,
+        lastError: "Microsoft Graph refused the request (403). Grant Application.Read.All.",
+        lastErrorAt: "2026-11-15T12:01:00Z",
+        failingSince: null,
+      },
+      appRegistrationCount: 0,
+    };
+    server.use(
+      ...tenantHandlers(stopped),
+      handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
+    );
+    renderApp(`${path}?tab=app-registrations`);
+    const header = await pageHeader();
+    expect(within(header).getByText(/^· stopped: write mode Insufficient$/)).toBeVisible();
+    // No count on its tab, which isn't known to be 0.
+    expect(screen.getByRole("tab", { name: /App registrations/ })).toHaveTextContent(
+      /^App registrations$/,
+    );
+    const panel = screen.getByRole("tabpanel", { name: /App registrations/ });
+    expect(await within(panel).findByText("Lookout can’t sync it yet")).toBeInTheDocument();
+    expect(panel).toHaveTextContent(
+      "Grant its Entra connection Application.ReadWrite.All, or Application.Read.All and Application.ReadWrite.OwnedBy, then Test the connection.",
+    );
+    expect(panel).not.toHaveTextContent("within a minute");
   });
 
   it("says a sync that failed once above the tabs, but not that it can't sync", async () => {
@@ -357,12 +404,15 @@ describe("an Entra tenant's page", () => {
 
     const header = await pageHeader();
     expect(within(header).queryByText("Can’t sync")).not.toBeInTheDocument();
+    // A warning, as a Rotation binding's last failed rotation is.
+    expect(within(header).getByText("Last sync failed").className).toMatch(/warning/);
     expect(
       within(header).getByText(/17 app registrations · synced 42 s ago · last sync failed/),
     ).toBeVisible();
-    expect(screen.getByText(/The last sync failed/).closest("p")).toHaveTextContent(
-      "Microsoft Graph throttled the request",
-    );
+    const notice = screen.getByText(/The last sync failed/).closest("p");
+    expect(notice).toHaveTextContent("Microsoft Graph throttled the request");
+    expect(notice?.closest(".bg-warning-soft")).not.toBeNull();
+    expect(notice?.closest(".bg-danger-soft")).toBeNull();
   });
 
   it("says when it has never synced, and that its app registrations are on their way", async () => {
@@ -394,6 +444,9 @@ describe("an Entra tenant's page", () => {
     expect(header).not.toHaveTextContent("app registrations");
     expect(within(header).getByText("Write mode not checked yet")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /App registrations/ })).toHaveTextContent(
+      /^App registrations$/,
+    );
     const panel = screen.getByRole("tabpanel", { name: /App registrations/ });
     expect(await within(panel).findByText("Nothing synced yet")).toBeInTheDocument();
     expect(panel).toHaveTextContent("Lookout syncs within a minute of registering.");
@@ -566,7 +619,12 @@ describe("an Entra tenant's page", () => {
         removed.push(new URL(request.url).searchParams.get("confirm"));
       }),
     );
-    renderApp(path);
+    const { queryClient } = renderApp(path);
+    // What the audit log holds, as its Activity tab loaded it.
+    queryClient.setQueryData(["orgs", "contoso", "audit", { entraTenantId: synced.tenantId }], {
+      pages: [{ entries: [], nextCursor: null }],
+      pageParams: [""],
+    });
     await userEvent.click(await screen.findByRole("button", { name: "Remove Contoso production" }));
     const form = screen.getByRole("form", { name: "Remove Contoso production" });
     expect(within(form).getByText(/17 app registrations/)).toBeInTheDocument();
@@ -582,6 +640,13 @@ describe("an Entra tenant's page", () => {
     expect(removed).toEqual(["Contoso production"]);
     expect(await screen.findByText("No Entra tenants yet")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Contoso production" })).not.toBeInTheDocument();
+    // The audit log records the removal: what it held is out of date.
+    expect(
+      queryClient
+        .getQueryCache()
+        .findAll({ queryKey: ["orgs", "contoso", "audit"] })
+        .every((q) => q.state.isInvalidated),
+    ).toBe(true);
     // Focus goes to the list's title, as what opened the dialog has gone.
     await waitFor(() => {
       expect(screen.getByRole("heading", { name: "Entra tenants", level: 1 })).toHaveFocus();

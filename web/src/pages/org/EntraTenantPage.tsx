@@ -39,6 +39,7 @@ import {
 import {
   cantSync,
   keepsReloading,
+  lastSyncFailed,
   passwordLifetime,
   signInApprovalHelp,
   signInApprovalPill,
@@ -148,7 +149,8 @@ function EntraTenantView({
     {
       value: "app-registrations",
       label: "App registrations",
-      count: t.appRegistrationCount,
+      // None before it has synced, which isn't known to be 0.
+      count: t.sync.lastSucceededAt === null ? undefined : t.appRegistrationCount,
       content: opened.has("app-registrations") && (
         <AppRegistrationList
           orgSlug={orgSlug}
@@ -199,6 +201,12 @@ function EntraTenantView({
               Can’t sync
             </Pill>
           )}
+          {/* Not failing yet: a warning, as a Rotation binding's last failed rotation is. */}
+          {lastSyncFailed(t) && (
+            <Pill tone="warning" dot>
+              Last sync failed
+            </Pill>
+          )}
           <SelfRotationBadge selfRotation={t.selfRotation} />
         </>
       }
@@ -208,7 +216,7 @@ function EntraTenantView({
           {/* No count before it has synced: none isn't known to be 0. */}
           {t.sync.lastSucceededAt !== null &&
             ` · ${String(t.appRegistrationCount)} app registration${t.appRegistrationCount === 1 ? "" : "s"}`}
-          {t.sync.failingSince !== null ? (
+          {syncState(t) === "failing" && t.sync.failingSince != null ? (
             <>
               {" · failing since "}
               <Time at={t.sync.failingSince} dateOnly />
@@ -513,6 +521,20 @@ function SignInCard({ tenant: t }: { tenant: EntraTenant }) {
 /** The App registrations tab with none: not synced yet, or none in Entra. */
 function NoAppRegistrations({ tenant: t }: { tenant: EntraTenant }) {
   const state = syncState(t);
+  if (state === "stopped") {
+    // It won't sync until its permissions are granted: say how.
+    return (
+      <EmptyState
+        icon={Inbox}
+        title={
+          t.sync.lastSucceededAt === null ? "Lookout can’t sync it yet" : "Lookout can’t sync it"
+        }
+      >
+        Grant its Entra connection Application.ReadWrite.All, or Application.Read.All and
+        Application.ReadWrite.OwnedBy, then Test the connection.
+      </EmptyState>
+    );
+  }
   if (state === "never" || state === "first") {
     return (
       <EmptyState icon={Inbox} title="Nothing synced yet">

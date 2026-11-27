@@ -126,6 +126,13 @@ const insufficient: EntraTenant = {
   tenantId: "eeeeeeee-5555-4555-8555-555555555555",
   displayName: "Tailspin Toys",
   writeMode: { mode: "insufficient", grantedPermissions: [], checkedAt: "2026-11-15T12:00:00Z" },
+  // As the server records it: the error stays, and its syncs never count as failing.
+  sync: {
+    ...synced.sync,
+    lastError: "Microsoft Graph refused the request (403). Grant Application.Read.All.",
+    lastErrorAt: "2026-11-15T12:01:00Z",
+    failingSince: null,
+  },
 };
 
 describe("Entra tenants", () => {
@@ -199,6 +206,12 @@ describe("Entra tenants", () => {
 
     expect(await rowNames()).toEqual(["Fabrikam", "Tailspin Toys", "Contoso production"]);
     expect(screen.getByText("2 Entra tenants can’t sync.")).toBeInTheDocument();
+    // Its write mode stops its syncs: that's what its row says, not a failed sync.
+    const stopped = within(row("Tailspin Toys"));
+    expect(stopped.getByText("Stopped")).toBeInTheDocument();
+    expect(stopped.getByText("Write mode Insufficient")).toBeInTheDocument();
+    expect(stopped.queryByText(/Last sync failed/)).not.toBeInTheDocument();
+    expect(stopped.queryByText("Synced")).not.toBeInTheDocument();
     // It isn't an alert: it was so when the page loaded.
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 

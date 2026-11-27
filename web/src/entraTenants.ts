@@ -27,17 +27,21 @@ export function validateEntraTenantSearch(search: Record<string, unknown>): Entr
 }
 
 /**
- * Where an Entra tenant's sync is: failing, once the worker counts its syncs
- * as failing (`failingSince`), as the Overview and the Entra connection's
- * emails do; first, while its first sync runs; never, until one succeeds;
- * and synced once one has, even while the next runs. A sync that failed
- * once isn't failing: lastSyncFailed says that.
+ * Where an Entra tenant's sync is: stopped, while its write mode is
+ * Insufficient, which stops each sync until its permissions are granted (the
+ * server keeps its error, and never counts its syncs as failing); failing,
+ * once the worker counts its syncs as failing (`failingSince`), as the
+ * Overview and the Entra connection's emails do; first, while its first sync
+ * runs; never, until one succeeds; and synced once one has, even while the
+ * next runs. A sync that failed once isn't failing: lastSyncFailed says that.
  */
-export type SyncState = "failing" | "first" | "never" | "synced";
+export type SyncState = "stopped" | "failing" | "first" | "never" | "synced";
 
 export function syncState(t: EntraTenant): SyncState {
   const s = t.sync;
-  if (s.failingSince !== null) return "failing";
+  if (t.writeMode.mode === "insufficient") return "stopped";
+  // Left out, as by an older API, it isn't failing.
+  if (s.failingSince != null) return "failing";
   if (s.lastSucceededAt === null) return s.inProgress ? "first" : "never";
   return "synced";
 }
@@ -48,7 +52,8 @@ export function syncState(t: EntraTenant): SyncState {
  * secret saved minutes ago. Lookout tries again; nothing counts it.
  */
 export function lastSyncFailed(t: EntraTenant): boolean {
-  return t.sync.lastError !== null && t.sync.failingSince === null;
+  const state = syncState(t);
+  return t.sync.lastError !== null && state !== "failing" && state !== "stopped";
 }
 
 /**
@@ -58,16 +63,19 @@ export function lastSyncFailed(t: EntraTenant): boolean {
  * write_insufficient.
  */
 export function cantSync(t: EntraTenant): boolean {
-  return syncState(t) === "failing" || t.writeMode.mode === "insufficient";
+  const state = syncState(t);
+  return state === "failing" || state === "stopped";
 }
 
 /**
  * Whether a page should keep reloading after error: not once the API has
  * refused it (4xx), such as an Entra tenant that isn't there; through
- * anything that may pass.
+ * anything that may pass, a timeout (408) and too many requests (429) among
+ * them.
  */
 export function keepsReloading(error: Error | null): boolean {
-  return !(error instanceof ApiError && error.status >= 400 && error.status < 500);
+  if (!(error instanceof ApiError)) return true;
+  return error.status < 400 || error.status >= 500 || error.status === 408 || error.status === 429;
 }
 
 /** Whether the Entra tenant has never synced, whether or not its first sync runs now. */
@@ -139,6 +147,8 @@ export function syncWords(t: EntraTenant): string {
   const ago = t.sync.lagSeconds === null ? null : `${formatLag(t.sync.lagSeconds)} ago`;
   const failed = lastSyncFailed(t) ? " · last sync failed" : "";
   switch (syncState(t)) {
+    case "stopped":
+      return "stopped: write mode Insufficient";
     case "failing":
       return "failing";
     case "first":

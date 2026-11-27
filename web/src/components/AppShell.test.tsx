@@ -547,7 +547,33 @@ describe("the top bar", () => {
       }),
     );
     renderApp("/o/fabrikam");
-    expect(await screen.findByText("Last sync failed")).toBeInTheDocument();
+    // Once: a warning, as the Overview doesn't count it.
+    const status = await screen.findByText("Last sync failed");
+    expect(status.querySelector("svg")?.getAttribute("class")).toMatch(/text-warning-soft-fg/);
+    expect(status.querySelector("svg")?.getAttribute("class")).not.toMatch(/text-danger/);
+  });
+
+  it.each([
+    ["its syncs are failing", { failingSince: "2026-11-15T11:40:00Z" }, null],
+    ["its write mode is Insufficient", {}, "insufficient" as const],
+  ])("says an Entra tenant can't sync when %s", async (_, sync, mode) => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.entraTenants({
+        entraTenants: [
+          tenant,
+          {
+            ...tenant,
+            writeMode: { ...tenant.writeMode, mode },
+            sync: { ...tenant.sync, lastError: "Entra rejected the client secret.", ...sync },
+          },
+        ],
+      }),
+    );
+    renderApp("/o/fabrikam");
+    const status = await screen.findByText("Can’t sync");
+    expect(status.querySelector("svg")?.getAttribute("class")).toMatch(/text-danger/);
   });
 });
 

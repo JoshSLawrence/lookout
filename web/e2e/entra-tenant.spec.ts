@@ -139,12 +139,20 @@ test("an Entra tenant's page says what stops its sync", async ({ page }) => {
   await waitForSync(page, org.slug, tenantId);
 
   await test.step("an Insufficient connection", async () => {
+    // As the server records it: the sync it stopped keeps its error, and its
+    // syncs never count as failing.
     await patchTenant(page, tenantId, (t) => {
       t.writeMode = { mode: "insufficient", grantedPermissions: [], checkedAt: t.sync.lastErrorAt };
+      t.sync.lastError =
+        "Microsoft Graph refused the request (403). Grant the connection Application.Read.All.";
+      t.sync.lastErrorAt = new Date().toISOString();
+      t.sync.failingSince = null;
     });
     await page.goto(path);
-    await expect(header(page).getByText("Insufficient")).toBeVisible();
+    await expect(header(page).getByText("Insufficient", { exact: true })).toBeVisible();
     await expect(header(page).getByText("Can’t sync")).toBeVisible();
+    await expect(header(page)).toContainText("· stopped: write mode Insufficient");
+    await expect(header(page).getByText("Last sync failed")).toHaveCount(0);
     await expect(page.getByRole("tabpanel", { name: "Connection" })).toContainText(
       "The connection can’t read every app registration. Grant it Application.ReadWrite.All, or Application.Read.All and Application.ReadWrite.OwnedBy, then Test the connection.",
     );
