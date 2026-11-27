@@ -240,7 +240,8 @@ func (sc *entraScene) works() string { return "works again: " + sc.name }
 // pass, and one when it works again; what they say; and that the Overview says
 // the same (#263, D11, D12).
 func TestEntraHealthEmails(t *testing.T) {
-	parallel(t)
+	// Its subtests each make a harness, so it holds no slot of its own.
+	t.Parallel()
 
 	t.Run("a cause a person has to fix, at once and once", func(t *testing.T) {
 		parallel(t)
@@ -899,7 +900,8 @@ func TestEntraConnectionListedOnce(t *testing.T) {
 // Working again waits for a sync with it, and a check of its permissions, and
 // sends nothing if they find what they found before (a second review of #263).
 func TestEntraHealthEmailAfterASaveThatFixesNothing(t *testing.T) {
-	parallel(t)
+	// Its subtests each make a harness, so it holds no slot of its own.
+	t.Parallel()
 	save := func(sc *entraScene) {
 		t.Helper()
 		sc.pass(time.Hour)
@@ -1036,7 +1038,8 @@ func TestEntraHealthEmailOfInsufficientPastAFullSync(t *testing.T) {
 // before the save and finished after it isn't one with it, nor a check of its
 // permissions: neither, with its Key Vault token's check, makes it work again.
 func TestEntraHealthEmailWaitsForASyncAndAPermissionsCheck(t *testing.T) {
-	parallel(t)
+	// Its subtests each make a harness, so it holds no slot of its own.
+	t.Parallel()
 	failSave := func(t *testing.T) (*entraScene, error) {
 		t.Helper()
 		sc := newEntraScene(t)
@@ -1122,7 +1125,8 @@ func failThenSave(t *testing.T) (*entraScene, error) {
 // the worker stops, though it checked the permissions first, nor one with the
 // old client secret that finished after the save (a third review of #263).
 func TestEntraHealthEmailOfSyncsThatSayNothingOfASave(t *testing.T) {
-	parallel(t)
+	// Its subtests each make a harness, so it holds no slot of its own.
+	t.Parallel()
 	t.Run("a deploy stops the first sync", func(t *testing.T) {
 		parallel(t)
 		sc, refused := failThenSave(t)
@@ -1250,7 +1254,8 @@ func (sc *entraScene) firstSyncFailure() *time.Time {
 // middle of is failing once 3 syncs after it have failed over 10 minutes (the
 // fourth and fifth reviews of #263).
 func TestEntraHealthEmailOfFailuresEitherSideOfADeploy(t *testing.T) {
-	parallel(t)
+	// Its subtests each make a harness, so it holds no slot of its own.
+	t.Parallel()
 	t.Run("two, and one", func(t *testing.T) {
 		parallel(t)
 		sc := newEntraScene(t)
@@ -1464,7 +1469,8 @@ func ranOutOfTimeWhileLocked(t *testing.T, deploy bool) {
 // throttled syncs a minute apart are no outage, as 4 throttled syncs over 3
 // minutes aren't (a fifth review of #263).
 func TestEntraHealthEmailOfFailuresEitherSideOfADowntime(t *testing.T) {
-	parallel(t)
+	// Its subtests each make a harness, so it holds no slot of its own.
+	t.Parallel()
 	t.Run("no downtime", func(t *testing.T) {
 		parallel(t)
 		sc := newEntraScene(t)
