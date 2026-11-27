@@ -1154,7 +1154,7 @@ func TestRoutineEmailsSayWhatCleanupDoes(t *testing.T) {
 		"rotated":              "Lookout deletes the superseded client secret once it expires.",
 		"rotated_forced":       "",
 		"rotated_late":         "Lookout deletes the client secret it replaced.",
-		"rotated_undated":      "Lookout doesn’t know when the superseded client secret expires, so it doesn’t delete it on its own: once nothing uses it, clean it up from the Rotation binding.",
+		"rotated_undated":      "Lookout doesn’t know when the superseded client secret expires, so it doesn’t delete it on its own: once nothing uses it, clean it up from the Rotation binding. Anything given its value directly, rather than reading the Key Vault secret, must switch to the new value.",
 		"deleted":              "Lookout changed nothing else: the Rotation binding and its other client secrets are as they were.",
 		"deleted_forced":       "Lookout changed nothing else: the Rotation binding and its other client secrets are as they were.",
 		"deleted_already_gone": "Lookout changed nothing else: the Rotation binding and its other client secrets are as they were.",

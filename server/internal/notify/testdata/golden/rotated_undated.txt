@@ -21,7 +21,7 @@ What happens next
 Lookout doesn’t know when the superseded client secret expires, so it
 doesn’t delete it on its own: once nothing uses it, clean it up from the
 Rotation binding. Anything given its value directly, rather than reading
-the Key Vault secret, must switch before it expires.
+the Key Vault secret, must switch to the new value.
 
 Open the Rotation binding:
 https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e/bindings/3c2d0000-0000-4000-8000-000000000003
