@@ -2,8 +2,10 @@ package azure_test
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
@@ -13,6 +15,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tokenerr"
 )
 
 // The seeded tenants' connections can read service principals, as their
@@ -202,5 +205,37 @@ func TestFakeGraphThrottlingCounts(t *testing.T) {
 				t.Errorf("throttled = %v, want 2", got)
 			}
 		}
+	}
+}
+
+// The fake's client secret values are shaped like Entra's, so never like an
+// error code, unless the test chooses them.
+func TestFakeGraphClientSecretValues(t *testing.T) {
+	g := azure.NewFakeGraph()
+	tid := azure.FakeTenants[0].TenantID
+	app := g.AddApplication(tid, azure.FakeApp{DisplayName: "Values"})
+	add := func() string {
+		t.Helper()
+		s, err := g.Tenant(azure.FakeConnection(tid)).AddPassword(t.Context(), app.ObjectID, "v", time.Now().Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.Value.Reveal()
+	}
+	seen := map[string]bool{}
+	for range 200 {
+		v := add()
+		if len(v) != 40 || v[3:6] != "8Q~" || tokenerr.SafeCode(v) != "" || seen[v] {
+			t.Fatalf("%q isn't a new value shaped like Entra's", v)
+		}
+		seen[v] = true
+	}
+	g.SetNewClientSecretValues(func(n int) string { return fmt.Sprintf("chosen%d", n) })
+	if a, b := add(), add(); a != "chosen1" || b != "chosen2" {
+		t.Errorf("%q, %q; want the chosen values", a, b)
+	}
+	g.SetNewClientSecretValues(nil)
+	if v := add(); v[3:6] != "8Q~" {
+		t.Errorf("%q, once values aren't chosen", v)
 	}
 }

@@ -95,6 +95,10 @@ type FakeGraph struct {
 	mu      sync.Mutex
 	tenants map[uuid.UUID]*fakeTenant
 	now     func() time.Time
+	// values makes the client secret values AddPassword creates, if set
+	// (SetNewClientSecretValues), and made counts those it has made.
+	values func(n int) string
+	made   int
 }
 
 var _ Graph = (*FakeGraph)(nil)
@@ -817,8 +821,9 @@ func (g *FakeGraph) ServicePrincipalID(tenantID uuid.UUID) uuid.UUID {
 
 // AddPassword implements TenantGraph. Like Graph, it needs a write mode
 // that covers the app registration: Tenant-wide, or Owned-only with the
-// connection one of its Entra owners. The value is random, and the fake
-// keeps none.
+// connection one of its Entra owners. The value is random, shaped like
+// Entra's (newValueLocked), unless the test chose them
+// (SetNewClientSecretValues), and the fake keeps none.
 func (f *fakeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, displayName string, end time.Time) (NewClientSecret, error) {
 	if err := ctx.Err(); err != nil {
 		return NewClientSecret{}, err
@@ -839,11 +844,10 @@ func (f *fakeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, d
 		t.failAdd--
 		return NewClientSecret{}, &ConnectionError{Problem: ProblemUnreachable, Err: &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: addPassword failed"}}
 	}
-	raw := make([]byte, 30)
-	if _, err := rand.Read(raw); err != nil {
+	value, err := f.g.newValueLocked()
+	if err != nil {
 		return NewClientSecret{}, err
 	}
-	value := strings.NewReplacer("+", "~", "/", "_", "=", "").Replace(base64.StdEncoding.EncodeToString(raw))
 	now := f.g.now().UTC().Truncate(time.Second)
 	name, hint, ends := displayName, value[:3], end.UTC().Truncate(time.Second)
 	s := ClientSecret{KeyID: uuid.New(), DisplayName: &name, Hint: &hint, Start: &now, End: &ends}
@@ -856,6 +860,34 @@ func (f *fakeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, d
 		return NewClientSecret{}, &ConnectionError{Problem: ProblemUnreachable, Err: &GraphError{Status: 504, Code: "gatewayTimeout", Message: "fake: addPassword acted, but its answer was lost"}}
 	}
 	return NewClientSecret{ClientSecret: s, Value: logging.Secret(value)}, nil
+}
+
+// newValueLocked is a new client secret value: the next of those the test
+// chose, or a random one shaped like Entra's, 40 characters: three, which
+// are its hint, then 8Q~, then 34 more. Being Entra's shape, it never looks
+// like an error code (tokenerr.SafeCode), so no test passes or fails by the
+// chance that it does.
+func (g *FakeGraph) newValueLocked() (string, error) {
+	g.made++
+	if g.values != nil {
+		return g.values(g.made), nil
+	}
+	raw := make([]byte, 30)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	random := strings.NewReplacer("+", "~", "/", "_", "=", "").Replace(base64.StdEncoding.EncodeToString(raw))
+	return random[:3] + "8Q~" + random[6:], nil
+}
+
+// SetNewClientSecretValues makes the values of the client secrets that
+// AddPassword creates from now on, in any tenant, values(n) for the nth, from
+// 1, or with nil random ones again. Each must be a value it hasn't made
+// before.
+func (g *FakeGraph) SetNewClientSecretValues(values func(n int) string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.values, g.made = values, 0
 }
 
 // RemovePassword implements TenantGraph.
