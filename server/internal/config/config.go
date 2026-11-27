@@ -90,12 +90,15 @@ const (
 	defaultPropagationWait = 12 * time.Minute
 	// defaultFakeWait is fake mode's, where no Entra needs the time: long
 	// enough to see a rotation wait, and to end the wait by hand.
-	defaultFakeWait = 30 * time.Second
-	// maxPropagationWait bounds how long the worker may hold a value in
-	// memory, and a rotation its binding's lease.
-	maxPropagationWait   = 30 * time.Minute
+	defaultFakeWait      = 30 * time.Second
 	listenAddrHintFormat = "set %s to a host:port such as %q, or unset it to use the default"
 )
+
+// MaxPropagationWait is the longest LOOKOUT_ROTATION_PROPAGATION_WAIT may be.
+// It bounds how long the worker may hold a value in memory, a rotation its
+// binding's lease, and a rotation's job (bindings.JobTimeout), whatever wait
+// each worker has.
+const MaxPropagationWait = 30 * time.Minute
 
 // The fake sign-in app registration and the seeded fake Platform operator.
 // Fake mode falls back to them when the real values aren't configured, and
@@ -559,7 +562,7 @@ func parsePropagationWait(raw string, mode AzureMode) (time.Duration, error) {
 		return defaultPropagationWait, nil
 	}
 	wait, err := time.ParseDuration(raw)
-	if err != nil || wait < 0 || wait > maxPropagationWait {
+	if err != nil || wait < 0 || wait > MaxPropagationWait {
 		return 0, fmt.Errorf("%s is %q: set it to a duration from 0, which turns the wait off, to 30m, such as 10m or 90s, or unset it to use the default",
 			EnvPropagationWait, raw)
 	}

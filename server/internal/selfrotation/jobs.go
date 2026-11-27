@@ -50,15 +50,19 @@ type CheckWorker struct {
 	Rotator *Rotator
 }
 
-// Timeout implements river.Worker.
+// Timeout implements river.Worker (JobTimeout).
 func (w *CheckWorker) Timeout(*river.Job[CheckArgs]) time.Duration {
-	return RotateTimeout + 2*time.Minute
+	return JobTimeout
 }
 
 // Work implements river.Worker. A failed rotation returns its error, so
 // River retries it with backoff. Once rotations have failed repeatedly, a
 // job tries once: the scheduler tries again every RetryFailingEvery.
 func (w *CheckWorker) Work(ctx context.Context, job *river.Job[CheckArgs]) error {
+	// From the job's start, so that what runs after it fits in the job's
+	// timeout, however long the look took.
+	ctx, cancel := context.WithTimeout(ctx, CheckTimeout)
+	defer cancel()
 	_, err := w.Rotator.Check(ctx, job.Args.SelfRotationID, false)
 	var failure *RotationError
 	if errors.As(err, &failure) && failure.Failing {

@@ -102,7 +102,7 @@ func describeGraphRead(err error) string {
 // nothing tracks it any more, as when the binding is gone. The lease is
 // renewed once only, as this rotation then fails.
 func (r *Rotator) mayRemoveWritten(ctx context.Context, log *slog.Logger, id, lease, keyID uuid.UUID) bool {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mayRemoveTimeout)
 	defer cancel()
 	may, err := r.q.MayRemoveWritten(ctx, dbq.MayRemoveWrittenParams{
 		BindingID: id, Lease: &lease, KeyID: keyID, HeldSecs: (LeaseTimeout(r.propagationWait) - removeTime).Seconds(),
@@ -141,7 +141,7 @@ const (
 // stays so until another is written. A refusal is a read that found another
 // application's version, or one that isn't Lookout's.
 func (r *Rotator) findOwnWrite(ctx context.Context, log *slog.Logger, kv azure.TenantKeyVault, vault azure.VaultURI, row dbq.LockBindingForRotationRow, keyID uuid.UUID) ownWrite {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ownWriteTimeout)
 	defer cancel()
 	var found ownWrite
 	for read := 1; ; read++ {

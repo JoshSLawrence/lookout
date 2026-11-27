@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -627,4 +629,134 @@ func TestSelfRotationSwitchesOnOneToken(t *testing.T) {
 	if _, now := h.entraConnection(contoso); now.ClientSecret != switched.ClientSecret {
 		t.Fatal("Lookout switched without a token")
 	}
+
+	// What ended the check is what it says: the rotation's own time running
+	// out before VerifyFor, as after a slow look at the connection, or its
+	// being stopped, rather than that Entra refused. The test ends the
+	// rotation's context as the check begins, not by the clock.
+	slowGraph := &tokenHookGraph{Graph: hookGraph{Graph: h.graph, h: h.hooks}}
+	slow := h.selfRotatorWith(slowGraph)
+	slow.VerifyFor = time.Hour
+	outOfTime := "Lookout ran out of time to check that Entra accepts the new client secret: this rotation's time was up " +
+		"before Entra had issued a token with it, and before the 1h0m0s that Lookout gives it. Lookout removed it and keeps the current one, and will try again."
+	stopped := "The rotation was stopped before Entra had issued a token with the new client secret. " +
+		"Lookout removed it and keeps the current one, and will try again."
+	for name, tc := range map[string]struct {
+		end func(c *endingContext)
+		// asking makes it end as the request waits for Entra, which then
+		// gives no answer, only the context's error: nothing to advise on.
+		asking bool
+		want   string
+	}{
+		"out of time":            {(*endingContext).expire, false, outOfTime},
+		"out of time as it asks": {(*endingContext).expire, true, outOfTime},
+		"stopped":                {(*endingContext).stop, false, stopped},
+		"stopped as it asks":     {(*endingContext).stop, true, stopped},
+	} {
+		ctx := newEndingContext(t.Context(), time.Now().Add(30*time.Minute))
+		slowGraph.onToken = func(azure.Credentials) error {
+			tc.end(ctx)
+			if tc.asking {
+				return ctx.Err()
+			}
+			return &azure.ConnectionError{Problem: azure.ProblemInvalidSecret, Err: errors.New("fake: not everywhere in Entra yet")}
+		}
+		out, err = slow.Check(ctx, id, true)
+		if out != selfrotation.OutcomeFailed || !errors.As(err, &failure) || failure.Message != tc.want {
+			t.Errorf("%s: %s, %v; want it to say %q", name, out, err, tc.want)
+		}
+	}
+
+	// Entra refused it for all of VerifyFor; the rotation's time then runs
+	// out as it fails to remove the client secret, which says nothing of
+	// what Entra did.
+	ctx := newEndingContext(t.Context(), time.Now().Add(30*time.Minute))
+	full := h.selfRotatorWith(&tokenHookGraph{Graph: hookGraph{Graph: h.graph, h: h.hooks}, onToken: func(azure.Credentials) error {
+		return &azure.ConnectionError{Problem: azure.ProblemInvalidSecret, Err: errors.New("fake: not everywhere in Entra yet")}
+	}})
+	h.hooks.removePassword = func(context.Context, func(context.Context) error) error {
+		ctx.expire()
+		return errors.New("fake: Graph didn't answer")
+	}
+	defer func() { h.hooks.removePassword = nil }()
+	out, err = full.Check(ctx, id, true)
+	want = "Entra didn't accept the new client secret yet: it issued no token with it within " + full.VerifyFor.String() + "."
+	if out != selfrotation.OutcomeFailed || !errors.As(err, &failure) || !strings.HasPrefix(failure.Message, want) ||
+		!strings.Contains(failure.Message, "It couldn't remove the new one") {
+		t.Errorf("removal outlasting the rotation: %s, %v; want it to say %q, and that it couldn't remove it", out, err, want)
+	}
+	if _, now := h.entraConnection(contoso); now.ClientSecret != switched.ClientSecret {
+		t.Fatal("Lookout switched without a token")
+	}
+
+	// A Key Vault connection's check asks Key Vault's own client, which calls
+	// a request it cut off unreachable, rather than giving the context's
+	// error. Stopped as its request waits, it says that, with no advice.
+	k := o.addKeyVaultApp(contoso, "Vault writer", 90)
+	stopping := newEndingContext(t.Context(), time.Now().Add(30*time.Minute))
+	// Entra never answers: the handler waits for the client to give up, which
+	// it does as the rotation stops, since the request has the rotation's
+	// context. The server may not see that, as the handler leaves the body
+	// unread, so over makes sure it returns once the test ends.
+	over := make(chan struct{})
+	authority := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		stopping.stop()
+		select {
+		case <-r.Context().Done():
+		case <-over:
+		}
+	}))
+	defer authority.Close()
+	defer close(over)
+	vaults, err := selfrotation.NewRotator(h.pool, selfrotation.RotatorOptions{
+		Keys: h.keys, Graph: h.graph, KeyVault: azure.NewKeyVaultClient(azure.KeyVaultOptions{AuthorityURL: authority.URL}),
+		Recorder: h.recorder, PublicBaseURL: h.base, Log: slog.New(slog.DiscardHandler),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vaults.VerifyFor, vaults.VerifyEvery, vaults.RemoveWait = time.Hour, h.selfRotator.VerifyEvery, h.selfRotator.RemoveWait
+	if got, err := vaults.Check(t.Context(), k.rotation, false); got != selfrotation.OutcomeChecked || err != nil {
+		t.Fatalf("the Key Vault connection's first look: %s, %v", got, err)
+	}
+	out, err = vaults.Check(stopping, k.rotation, true)
+	if out != selfrotation.OutcomeFailed || !errors.As(err, &failure) || failure.Message != stopped {
+		t.Errorf("a Key Vault connection's, stopped as it asks: %s, %v; want it to say %q", out, err, stopped)
+	}
 }
+
+// endingContext is a context with a deadline, which a test ends when it
+// chooses, as that deadline passing does (expire), or as the worker stopping
+// does (stop).
+type endingContext struct {
+	context.Context
+	deadline time.Time
+	mu       sync.Mutex
+	done     chan struct{}
+	err      error
+}
+
+func newEndingContext(parent context.Context, deadline time.Time) *endingContext {
+	return &endingContext{Context: parent, deadline: deadline, done: make(chan struct{})}
+}
+
+func (c *endingContext) Deadline() (time.Time, bool) { return c.deadline, true }
+func (c *endingContext) Done() <-chan struct{}       { return c.done }
+
+func (c *endingContext) Err() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.err
+}
+
+func (c *endingContext) end(err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.err == nil {
+		c.err = err
+		close(c.done)
+	}
+}
+
+func (c *endingContext) expire() { c.end(context.DeadlineExceeded) }
+func (c *endingContext) stop()   { c.end(context.Canceled) }

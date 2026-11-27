@@ -150,6 +150,12 @@ type Rotator struct {
 	// client secret, and between tries to remove one: by default
 	// removeWait. Tests shorten it.
 	RemoveWait time.Duration
+	// OrphansFor is how long a look for a client secret that Graph may have
+	// created without saying so may take, removing it included, and
+	// OrphanRecordFor how much of that is kept for recording what came of
+	// the removal (findOrphans): by default orphansTimeout and
+	// orphanRecordTimeout. Tests shorten them.
+	OrphansFor, OrphanRecordFor time.Duration
 }
 
 // RotatorOptions configure a Rotator.
@@ -176,6 +182,10 @@ type RotatorOptions struct {
 	Metrics prometheus.Registerer
 	Log     *slog.Logger
 }
+
+// PropagationWait is how long its rotations wait before they write to Key
+// Vault: RotatorOptions.PropagationWait.
+func (r *Rotator) PropagationWait() time.Duration { return r.propagationWait }
 
 // NewRotator returns a Rotator.
 func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
@@ -570,7 +580,7 @@ func (r *Rotator) vaultEvidence(ctx context.Context, log *slog.Logger, row dbq.L
 	if !ok || row.RegisteredVaultID == nil || r.jobs == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), evidenceTimeout)
 	defer cancel()
 	v, err := r.q.GetRegisteredVaultHealth(ctx, dbq.GetRegisteredVaultHealthParams{OrganizationID: row.OrganizationID, ID: *row.RegisteredVaultID})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -775,8 +785,14 @@ func (r *Rotator) resolveAttempt(ctx context.Context, log *slog.Logger, q *dbq.Q
 func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, row dbq.LockBindingForRotationRow,
 	attempt orphans.Attempt, reads int, remove bool,
 ) (int, orphans.Handling) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	look, record := r.orphansFor()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), look)
 	defer cancel()
+	// What it records once it has removed the client secret, or couldn't,
+	// has the end of the look's time kept for it: the removal can't use it.
+	recordCtx := ctx
+	ctx, done := context.WithTimeout(recordCtx, look-record)
+	defer done()
 	handling := orphans.Delete
 	if remove {
 		h, err := orphans.HandlingOf(ctx, r.q, row.OrganizationID)
@@ -845,15 +861,25 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 	if !remove {
 		return 1, handling
 	}
-	if !r.remove(ctx, log, tg, row, s.KeyID) {
+	// Within the look's own time, not a minute more.
+	if !r.removeIn(ctx, log, tg, row, s.KeyID) {
 		return 0, handling
 	}
-	if err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
-		return orphans.Deleted(ctx, tx, q, r.recorder, r.orphan(row, s))
+	if err := inTx(recordCtx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+		return orphans.Deleted(recordCtx, tx, q, r.recorder, r.orphan(row, s))
 	}); err != nil {
 		log.WarnContext(ctx, "couldn't record the deletion of an orphaned client secret", "key_id", s.KeyID, "error", err)
 	}
 	return 1, handling
+}
+
+// orphansFor is OrphansFor and OrphanRecordFor, or their defaults.
+func (r *Rotator) orphansFor() (look, record time.Duration) {
+	look, record = orphansTimeout, orphanRecordTimeout
+	if r.OrphansFor > 0 && r.OrphanRecordFor > 0 && r.OrphanRecordFor < r.OrphansFor {
+		look, record = r.OrphansFor, r.OrphanRecordFor
+	}
+	return look, record
 }
 
 // orphan is s, an orphaned client secret on the binding's app registration,
@@ -879,7 +905,7 @@ const (
 // remove deletes a client secret a failed rotation created, and forgets it
 // was pending. It reports whether Entra removed it.
 func (r *Rotator) remove(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, row dbq.LockBindingForRotationRow, keyID uuid.UUID) bool {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTimeout)
 	defer cancel()
 	return r.removeIn(ctx, log, tg, row, keyID)
 }
@@ -941,7 +967,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 ) (Outcome, error) {
 	// Record it even if the job's context ends now: the vault holds the new
 	// value.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomeTimeout)
 	defer cancel()
 	err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
 		cur, ok, err := r.lockOutcome(ctx, q, row, lease)
@@ -1087,7 +1113,7 @@ func (r *Rotator) record(ctx context.Context, log *slog.Logger, row dbq.LockBind
 		message = string([]rune(message)[:maxErrorLength])
 	}
 	failure := &RotationError{Message: message, Err: cause}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomeTimeout)
 	defer cancel()
 	err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
 		cur, ok, err := r.lockOutcome(ctx, q, row, lease)
@@ -1350,9 +1376,9 @@ type RotateWorker struct {
 	Rotator *Rotator
 }
 
-// Timeout implements river.Worker.
+// Timeout implements river.Worker (JobTimeout).
 func (w *RotateWorker) Timeout(*river.Job[RotateArgs]) time.Duration {
-	return RotateTimeout(w.Rotator.propagationWait) + time.Minute
+	return JobTimeout
 }
 
 // Work implements river.Worker. A failed rotation returns its error, so
@@ -1362,6 +1388,10 @@ func (w *RotateWorker) Timeout(*river.Job[RotateArgs]) time.Duration {
 // Once the binding is failing, a job tries once: it isn't retried, and the
 // scheduler tries again every RetryFailingEvery, or when someone asks.
 func (w *RotateWorker) Work(ctx context.Context, job *river.Job[RotateArgs]) error {
+	// From the job's start, so that what runs after it fits in the job's
+	// timeout, though the rotation goes on to another.
+	ctx, cancel := context.WithTimeout(ctx, RotateTimeout(w.Rotator.propagationWait))
+	defer cancel()
 	_, err := w.Rotator.Rotate(ctx, job.Args.BindingID)
 	if errors.Is(err, ErrInterrupted) {
 		return river.JobSnooze(interruptSnooze)

@@ -12,6 +12,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/rescue"
 )
 
 // RereadTimeout bounds one re-read of an Entra tenant's client secrets. It's
@@ -57,11 +58,18 @@ type RereadWorker struct {
 	Log     *slog.Logger
 }
 
-// Timeout implements river.Worker.
-func (w *RereadWorker) Timeout(*river.Job[RereadArgs]) time.Duration { return RereadTimeout }
+// Timeout implements river.Worker: RereadTimeout, and rescue.Margin, so that
+// River doesn't rescue a re-read that's still running
+// (worker.RescueStuckJobsAfter). Nothing a re-read does goes on after its
+// deadline.
+func (w *RereadWorker) Timeout(*river.Job[RereadArgs]) time.Duration {
+	return RereadTimeout + rescue.Margin
+}
 
 // Work implements river.Worker.
 func (w *RereadWorker) Work(ctx context.Context, job *river.Job[RereadArgs]) error {
+	ctx, cancel := context.WithTimeout(ctx, RereadTimeout)
+	defer cancel()
 	return Reread(ctx, w.Syncer, w.Rotator, w.Log, job.Args.TenantID)
 }
 

@@ -19,7 +19,9 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/rescue"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
 
@@ -946,10 +948,28 @@ func TestRotationTimeouts(t *testing.T) {
 	o := newWaitingOrg(t)
 	for _, wait := range []time.Duration{0, 30 * time.Second, propagationWait, 30 * time.Minute} {
 		rotate, lease := bindings.RotateTimeout(wait), bindings.LeaseTimeout(wait)
+		// Every worker's job has the same timeout, whatever its wait, as
+		// River rescues jobs by the leader's: long enough for the longest
+		// wait. What the job does ends before its rotation's lease does, by
+		// the wait of the worker that ran it: while every worker has the
+		// same wait, no other takes the lease over meanwhile.
 		job := (&bindings.RotateWorker{Rotator: o.rotatorWith(wait)}).Timeout(nil)
-		if rotate != wait+5*time.Minute || lease != 2*rotate || job != rotate+time.Minute {
+		if rotate != wait+5*time.Minute || lease != 2*rotate || job != bindings.JobTimeout || job < rotate+bindings.RotateTail+rescue.Margin ||
+			rotate+bindings.RotateTail >= lease {
 			t.Errorf("wait %s: rotation %s, lease %s, job %s", wait, rotate, lease, job)
 		}
+	}
+	if want := bindings.RotateTimeout(config.MaxPropagationWait) + bindings.RotateTail + rescue.Margin; bindings.JobTimeout != want {
+		t.Errorf("a rotation's job may run for %s, want %s", bindings.JobTimeout, want)
+	}
+	if got := bindings.JobTimeout.String(); got != "39m20s" {
+		t.Errorf("a rotation's job may run for %s, want 39m20s", got)
+	}
+	// What a rotation does after its own deadline, at most: asking for a
+	// vault's check, looking for its write, making sure it may remove its
+	// client secret, removing it and recording the failure.
+	if bindings.RotateTail != 3*time.Minute+20*time.Second {
+		t.Errorf("a rotation may go on for %s after its deadline", bindings.RotateTail)
 	}
 	if q := (bindings.RotateArgs{}).InsertOpts().Queue; q != bindings.QueueRotations || q == river.QueueDefault {
 		t.Errorf("rotations run on the queue %q", q)

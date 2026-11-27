@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
@@ -811,6 +812,45 @@ func TestInterruptedRotationJobTime(t *testing.T) {
 		o.next(bindings.OutcomeRotated)
 		if !second.After(first) {
 			t.Errorf("the rotation it went on to has until %s, as the recording had", second)
+		}
+	})
+	// The job ends both by RotateTimeout from its start, so that what runs
+	// after that on contexts of their own fits in its timeout
+	// (bindings.JobTimeout), and River doesn't rescue it as that runs.
+	t.Run("in a job", func(t *testing.T) {
+		parallel(t)
+		o := newWrittenOrg(t)
+		h := o.h
+		o.crashed(crashWritten)
+		o.requestRotation()
+		added := o.added()
+		var deadlines []time.Time
+		h.hooks.beforeCheck = func(ctx context.Context) {
+			end, _ := ctx.Deadline()
+			deadlines = append(deadlines, end)
+		}
+		// River's own deadline for the job.
+		start := time.Now()
+		ctx, cancel := context.WithDeadline(t.Context(), start.Add(bindings.JobTimeout))
+		defer cancel()
+		if err := (&bindings.RotateWorker{Rotator: h.rotator}).Work(ctx, &river.Job[bindings.RotateArgs]{Args: bindings.RotateArgs{BindingID: o.b.Id}}); err != nil {
+			t.Fatal(err)
+		}
+		if o.added() != added+1 {
+			t.Errorf("the job created %d client secrets, want 1, in the rotation it went on to", o.added()-added)
+		}
+		if len(deadlines) < 2 {
+			t.Fatalf("%d Key Vault checks, want one in each rotation", len(deadlines))
+		}
+		// Both have the job's deadline, which it set as it began.
+		first := deadlines[0]
+		if d := first.Sub(start) - bindings.RotateTimeout(propagationWait); d < 0 || d > time.Second {
+			t.Errorf("the job's rotation has until %s after it began", first.Sub(start))
+		}
+		for _, end := range deadlines[1:] {
+			if !end.Equal(first) {
+				t.Errorf("a rotation in the job has until %s after it began, and the first %s", end.Sub(start), first.Sub(start))
+			}
 		}
 	})
 }

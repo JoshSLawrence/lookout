@@ -65,6 +65,10 @@ const (
 	// large tenant reads every app registration's Entra owners, so it can
 	// take minutes.
 	SyncTimeout = 30 * time.Minute
+	// DefaultRecordTimeout bounds recording a sync that failed, and its
+	// email, once its own context has ended, unless Syncer.RecordTimeout
+	// says otherwise.
+	DefaultRecordTimeout = time.Minute
 	// maxErrorLength bounds the error a failed sync records.
 	maxErrorLength = 1000
 )
@@ -176,7 +180,8 @@ type Syncer struct {
 	Email HealthEmailer
 	Jobs  *river.Client[pgx.Tx]
 	// RecordTimeout bounds recording a sync that failed, and its email, once its
-	// own context has ended. Zero means a minute; tests shorten it.
+	// own context has ended. Zero means DefaultRecordTimeout; tests shorten
+	// it.
 	RecordTimeout time.Duration
 	// RereadSyncWait is how long a re-read of client secrets waits for a
 	// running sync of the same Entra tenant to finish before it stops; tests
@@ -327,7 +332,7 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	}
 	// Recorded though the sync ran out of time, or the worker is stopping, but
 	// not for ever: the Organization's row may be locked.
-	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.recordTimeout())
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.RecordingTimeout())
 	defer cancel()
 	rec, at, err := s.recordFailure(recordCtx, row, syncErr)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -345,11 +350,14 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	return res, syncErr
 }
 
-func (s *Syncer) recordTimeout() time.Duration {
+// RecordingTimeout is how long a sync that failed may take to record that,
+// and its email, once its own context has ended: RecordTimeout, or
+// DefaultRecordTimeout.
+func (s *Syncer) RecordingTimeout() time.Duration {
 	if s.RecordTimeout > 0 {
 		return s.RecordTimeout
 	}
-	return time.Minute
+	return DefaultRecordTimeout
 }
 
 // describe turns a sync error into what the Entra tenant's sync status

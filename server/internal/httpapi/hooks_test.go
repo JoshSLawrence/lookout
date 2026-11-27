@@ -40,6 +40,13 @@ type hooks struct {
 	// beforeApplication runs before each read of an app registration, such
 	// as a rotation's when the one before was interrupted.
 	beforeApplication func()
+	// graphCall runs before each read of an app registration
+	// ("application") and each removePassword ("removePassword"), with its
+	// context.
+	graphCall func(call string, ctx context.Context)
+	// removePassword, if set, runs each removePassword, with its context and
+	// the call to Graph that makes it, and what it returns is the answer.
+	removePassword func(ctx context.Context, remove func(context.Context) error) error
 }
 
 type hookGraph struct {
@@ -60,12 +67,21 @@ func (t hookTenantGraph) RemovePassword(ctx context.Context, objectID, keyID uui
 	if f := t.h.beforeRemovePassword; f != nil {
 		f(keyID)
 	}
+	if f := t.h.graphCall; f != nil {
+		f("removePassword", ctx)
+	}
+	if f := t.h.removePassword; f != nil {
+		return f(ctx, func(ctx context.Context) error { return t.TenantGraph.RemovePassword(ctx, objectID, keyID) })
+	}
 	return t.TenantGraph.RemovePassword(ctx, objectID, keyID)
 }
 
 func (t hookTenantGraph) Application(ctx context.Context, objectID uuid.UUID) (azure.Application, error) {
 	if f := t.h.beforeApplication; f != nil {
 		f()
+	}
+	if f := t.h.graphCall; f != nil {
+		f("application", ctx)
 	}
 	return t.TenantGraph.Application(ctx, objectID)
 }

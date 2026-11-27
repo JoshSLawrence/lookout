@@ -562,14 +562,16 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 	}
 
 	// Outcomes are recorded even if ctx is cancelled mid-send, by a client
-	// disconnecting or a job timeout, so no row is left claimed.
-	record := context.WithoutCancel(ctx)
+	// disconnecting or a job timeout, so no row is left claimed: each within
+	// RecordTimeout of its own, so that a job still recording isn't rescued.
 	retry, sent := false, false
 	defer func() {
 		// Email went out through the Mail connection, so its client secret
 		// decrypts: it no longer needs attention for that.
 		if sent {
-			if err := d.q.ClearMailConnectionUnreadableOf(record, ev.OrganizationID); err != nil {
+			rec, cancel := context.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
+			defer cancel()
+			if err := d.q.ClearMailConnectionUnreadableOf(rec, ev.OrganizationID); err != nil {
 				log.WarnContext(ctx, "couldn't clear the Mail connection's unreadable mark", "error", err)
 			}
 		}
@@ -582,8 +584,11 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 		}
 		subject, err := d.send(ctx, creds.conn, connErr, creds.timeout, ev, org, dl, knowVault[dl.RecipientKey])
 		if err == nil {
-			if err := d.q.MarkDeliverySent(record, dbq.MarkDeliverySentParams{ID: dl.ID, Subject: subject}); err != nil {
-				return false, fmt.Errorf("record a sent notification email: %w", err)
+			rec, cancel := context.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
+			markErr := d.q.MarkDeliverySent(rec, dbq.MarkDeliverySentParams{ID: dl.ID, Subject: subject})
+			cancel()
+			if markErr != nil {
+				return false, fmt.Errorf("record a sent notification email: %w", markErr)
 			}
 			log.InfoContext(ctx, "sent a notification email", "delivery_id", dl.ID, "recipient", dl.Recipient)
 			sent = true
@@ -593,10 +598,13 @@ func (d *Deliverer) sendPending(ctx context.Context, log *slog.Logger, ev dbq.No
 		if !mail.IsPermanent(err) && !final {
 			status, retry = StatusPending, true
 		}
-		if err := d.q.MarkDeliveryFailedAttempt(record, dbq.MarkDeliveryFailedAttemptParams{
+		rec, cancel := context.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
+		markErr := d.q.MarkDeliveryFailedAttempt(rec, dbq.MarkDeliveryFailedAttemptParams{
 			ID: dl.ID, Subject: subject, Status: status, LastError: err.Error(),
-		}); err != nil {
-			return false, fmt.Errorf("record a failed notification email: %w", err)
+		})
+		cancel()
+		if markErr != nil {
+			return false, fmt.Errorf("record a failed notification email: %w", markErr)
 		}
 		log.WarnContext(ctx, "couldn't send a notification email", "delivery_id", dl.ID, "recipient", dl.Recipient,
 			"will_retry", status == StatusPending, "error", err)

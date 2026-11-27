@@ -27,6 +27,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/mailconn"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/orphans"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/rescue"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
@@ -48,6 +49,38 @@ const (
 	RotateTimeout = 5 * time.Minute
 	// LeaseTimeout is how long a rotation's lease lasts.
 	LeaseTimeout = 2 * RotateTimeout
+	// CheckTimeout bounds one look at a connection's client secret and the
+	// rotation it may go on to, from the job's start: a minute to look, and
+	// RotateTimeout for the rotation, which has less if the look took longer.
+	CheckTimeout = time.Minute + RotateTimeout
+	// removeTimeout bounds removing a client secret from Entra (remove), on a
+	// context of its own.
+	removeTimeout = time.Minute
+	// outcomeTimeout bounds recording what came of a rotation (succeed, fail,
+	// endLease), on a context of its own.
+	outcomeTimeout = time.Minute
+	// orphansTimeout bounds finding, and removing, a client secret that
+	// Graph may have created without saying so, and recording that
+	// (findOrphans), on a context of its own.
+	orphansTimeout = time.Minute
+	// orphanRecordTimeout is the part of orphansTimeout kept for recording
+	// what came of the removal, which the removal can't use.
+	orphanRecordTimeout = 10 * time.Second
+	// RotateTail is the longest a look goes on after its own deadline. That's
+	// a rotation whose time runs out as it records that it succeeded, and
+	// finds the connection changed meanwhile: it removes the client secret it
+	// created and ends its lease, each on a context of its own, as the
+	// recording was. Every other way a look ends takes at most two of those
+	// steps, or finding orphaned client secrets and removing them
+	// (findOrphans, orphansTimeout in all) and recording the failure.
+	RotateTail = outcomeTimeout + removeTimeout + outcomeTimeout
+	// JobTimeout is the timeout of a look's job: CheckTimeout, then
+	// RotateTail, and rescue.Margin, so that River doesn't rescue a look that's
+	// still running (worker.RescueStuckJobsAfter). What the job does ends
+	// within CheckTimeout and RotateTail of its start, before the lease its
+	// rotation takes during the job expires (LeaseTimeout), so no other
+	// rotation takes the lease over while this one still records.
+	JobTimeout = CheckTimeout + RotateTail + rescue.Margin
 	// VerifyFor is how long a rotation keeps asking Entra for a token with
 	// the new client secret, until it gets one: a new client secret can take a
 	// while to work everywhere in Entra.
@@ -136,6 +169,12 @@ type Rotator struct {
 	// VerifyFor, VerifyEvery and RemoveWait are how long a
 	// rotation waits for Entra; tests shorten them.
 	VerifyFor, VerifyEvery, RemoveWait time.Duration
+	// OrphansFor is how long a look for a client secret that Graph may have
+	// created without saying so may take, removing it included, and
+	// OrphanRecordFor how much of that is kept for recording what came of
+	// the removal (findOrphans): by default orphansTimeout and
+	// orphanRecordTimeout. Tests shorten them.
+	OrphansFor, OrphanRecordFor time.Duration
 }
 
 // RotatorOptions configure a Rotator.
@@ -1077,14 +1116,21 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 	}
 
 	// Entra must issue a token for it before Lookout depends on it.
-	err = r.verify(ctx, t, value)
+	ended, err := r.verify(ctx, t, value)
 	if err != nil {
-		message := fmt.Sprintf("Entra didn't accept the new client secret yet: it issued no token with it within %s. Lookout removed it and keeps the current one, and will try again.", r.VerifyFor)
+		why := r.unverified(ended)
+		message := why + " Lookout removed it and keeps the current one, and will try again."
 		if !r.remove(ctx, log, tg, t, created.KeyID) {
-			message = fmt.Sprintf("Entra didn't accept the new client secret yet: it issued no token with it within %s. Lookout keeps the current one, and will try again. "+
-				"It couldn't remove the new one (key ID %s): it stays valid until it expires.", r.VerifyFor, created.KeyID)
+			message = why + " Lookout keeps the current one, and will try again. " +
+				fmt.Sprintf("It couldn't remove the new one (key ID %s): it stays valid until it expires.", created.KeyID)
 		}
-		if advice := verifyAdvice(t.connection, azure.ProblemOf(err)); advice != "" {
+		// A check whose time ran out, or that was stopped, while it asked, before
+		// any earlier request had failed, says nothing of Entra: verify then
+		// gives the context's error, whichever client asked, and there's
+		// nothing to advise.
+		var answered *azure.ConnectionError
+		cut := !errors.As(err, &answered) && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
+		if advice := verifyAdvice(t.connection, azure.ProblemOf(err)); advice != "" && !cut {
 			message += " " + advice
 		}
 		return r.fail(ctx, log, t, lease, message, err)
@@ -1130,7 +1176,16 @@ func tenantPolicy(t dbq.EntraTenant) rotationpolicy.TenantPolicy {
 // in from ever switching. What's refused after the switch falls back to the old
 // client secret. This check never does: its credentials have no fallback, and
 // CheckToken uses none.
-func (r *Rotator) verify(ctx context.Context, t target, secret logging.Secret) error {
+//
+// Without a token, it says what ended the check, as well as what Entra
+// answered last.
+func (r *Rotator) verify(ctx context.Context, t target, secret logging.Secret) (verifyEnd, error) {
+	// The rotation's own time may run out first, as after a slow look at the
+	// connection (CheckTimeout): that's known now, before either does.
+	ends := verifyRefused
+	if d, ok := ctx.Deadline(); ok && d.Before(time.Now().Add(r.VerifyFor)) {
+		ends = verifyOutOfTime
+	}
 	ctx, cancel := context.WithTimeout(ctx, r.VerifyFor)
 	defer cancel()
 	c := azure.Credentials{TenantID: t.tenantID, ClientID: t.clientID, ClientSecret: secret}
@@ -1142,18 +1197,59 @@ func (r *Rotator) verify(ctx context.Context, t target, secret logging.Secret) e
 	for {
 		err := check(ctx)
 		if err == nil {
-			return nil
+			return verifyRefused, nil
 		}
-		// Running out of time while it asks says less than what Entra answered.
-		if refused == nil || ctx.Err() == nil {
+		switch {
+		case ctx.Err() == nil:
 			refused = err
+		case refused == nil:
+			// The check's time ran out, or the rotation was stopped, as it
+			// asked: that's all there is to say, whatever the client made of
+			// the request it cut off, such as Key Vault's, which calls it
+			// unreachable.
+			refused = ctx.Err()
 		}
+		// Otherwise, running out of time while it asks says less than what
+		// Entra answered.
 		select {
 		case <-ctx.Done():
-			return refused
+			// Canceled only as the rotation's context was: its own deadline,
+			// or the rotation's, ends it with DeadlineExceeded.
+			if errors.Is(ctx.Err(), context.Canceled) {
+				return verifyStopped, refused
+			}
+			return ends, refused
 		case <-time.After(r.VerifyEvery):
 		}
 	}
+}
+
+// verifyEnd is what ended a check of a new client secret that got no token
+// (verify).
+type verifyEnd int
+
+const (
+	// verifyRefused means Entra issued no token with it within VerifyFor.
+	verifyRefused verifyEnd = iota
+	// verifyOutOfTime means the rotation's own time ran out first, which says
+	// nothing of Entra.
+	verifyOutOfTime
+	// verifyStopped means the rotation was stopped, as when the worker stops
+	// or someone cancels its job.
+	verifyStopped
+)
+
+// unverified says why a rotation didn't switch to the new client secret, as
+// verify said what ended its check.
+func (r *Rotator) unverified(ended verifyEnd) string {
+	switch ended {
+	case verifyOutOfTime:
+		return "Lookout ran out of time to check that Entra accepts the new client secret: this rotation's time was up before Entra had issued a token with it, " +
+			fmt.Sprintf("and before the %s that Lookout gives it.", r.VerifyFor)
+	case verifyStopped:
+		return "The rotation was stopped before Entra had issued a token with the new client secret."
+	}
+	return fmt.Sprintf("Entra didn't accept the new client secret yet: it issued no token with it within %s.", r.VerifyFor)
 }
 
 // findOrphans looks, up to reads times, for the client secret on the
@@ -1168,8 +1264,14 @@ func (r *Rotator) verify(ctx context.Context, t target, secret logging.Secret) e
 // leaves it in Entra and reports it once to Organization admins
 // (orphans.RecordFound), returning 1 if it found it.
 func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, t target, a orphans.Attempt, reads int) (int, orphans.Handling) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	look, record := r.orphansFor()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), look)
 	defer cancel()
+	// What it records once it has removed the client secret, or couldn't,
+	// has the end of the look's time kept for it: the removal can't use it.
+	recordCtx := ctx
+	ctx, done := context.WithTimeout(recordCtx, look-record)
+	defer done()
 	handling, err := orphans.HandlingOf(ctx, r.q, t.row.OrganizationID)
 	if err != nil {
 		log.WarnContext(ctx, "couldn't read the Orphan handling, so didn't look for a self-rotation's orphaned client secret", "error", err)
@@ -1233,19 +1335,29 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 		return 1, handling
 	}
 	log.WarnContext(ctx, "found a client secret a self-rotation created without hearing of it; removing it", "key_id", s.KeyID)
-	if !r.remove(ctx, log, tg, t, s.KeyID) {
+	// Within the look's own time, not a minute more.
+	if !r.removeIn(ctx, log, tg, t, s.KeyID) {
 		// The next cleanup run's sweep tries again.
-		if err := r.q.ReopenAttempt(ctx, dbq.ReopenAttemptParams{ID: a.ID, KeyID: &s.KeyID}); err != nil {
+		if err := r.q.ReopenAttempt(recordCtx, dbq.ReopenAttemptParams{ID: a.ID, KeyID: &s.KeyID}); err != nil {
 			log.WarnContext(ctx, "couldn't reopen a self-rotation's attempt", "error", err)
 		}
 		return 0, handling
 	}
-	if err := r.inOrgTx(ctx, t.row.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
-		return orphans.Deleted(ctx, tx, q, r.recorder, o)
+	if err := r.inOrgTx(recordCtx, t.row.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
+		return orphans.Deleted(recordCtx, tx, q, r.recorder, o)
 	}); err != nil {
 		log.WarnContext(ctx, "couldn't record the deletion of an orphaned client secret", "key_id", s.KeyID, "error", err)
 	}
 	return 1, handling
+}
+
+// orphansFor is OrphansFor and OrphanRecordFor, or their defaults.
+func (r *Rotator) orphansFor() (look, record time.Duration) {
+	look, record = orphansTimeout, orphanRecordTimeout
+	if r.OrphansFor > 0 && r.OrphanRecordFor > 0 && r.OrphanRecordFor < r.OrphansFor {
+		look, record = r.OrphansFor, r.OrphanRecordFor
+	}
+	return look, record
 }
 
 // orphan is s, an orphaned client secret on the connection's app
@@ -1265,8 +1377,13 @@ func (r *Rotator) orphan(t target, s azure.ClientSecret) orphans.Orphan {
 // remove deletes a client secret a failed rotation created, and forgets it
 // was pending. It reports whether Entra removed it.
 func (r *Rotator) remove(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, t target, keyID uuid.UUID) bool {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), removeTimeout)
 	defer cancel()
+	return r.removeIn(ctx, log, tg, t, keyID)
+}
+
+// removeIn is remove, within ctx: for a step that already has time of its own.
+func (r *Rotator) removeIn(ctx context.Context, log *slog.Logger, tg azure.TenantGraph, t target, keyID uuid.UUID) bool {
 	var err error
 	for try := 1; ; try++ {
 		if err = tg.RemovePassword(ctx, t.app.ObjectID, keyID); err == nil || try == removeAttempts {
@@ -1288,7 +1405,7 @@ func (r *Rotator) remove(ctx context.Context, log *slog.Logger, tg azure.TenantG
 }
 
 func (r *Rotator) endLease(ctx context.Context, log *slog.Logger, t target, lease uuid.UUID) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomeTimeout)
 	defer cancel()
 	if err := r.q.EndSelfRotationLease(ctx, dbq.EndSelfRotationLeaseParams{ID: t.row.ID, Lease: &lease}); err != nil {
 		log.WarnContext(ctx, "couldn't end the self-rotation lease; it expires on its own", "error", err)
@@ -1313,7 +1430,7 @@ var (
 func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, t target, lease uuid.UUID, tg azure.TenantGraph, secret azure.ClientSecret) (Outcome, error) {
 	// Record it even if the job's context ends now: Entra accepts the new
 	// client secret.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomeTimeout)
 	defer cancel()
 	var old dbq.ConnectionSelfRotation
 	err := r.inOrgTx(ctx, t.row.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
@@ -1493,7 +1610,7 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, t target, lease uu
 		message = string([]rune(message)[:maxErrorLength])
 	}
 	failure := &RotationError{Message: message, Err: cause}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomeTimeout)
 	defer cancel()
 	err := r.inOrgTx(ctx, t.row.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
 		locked, err := q.LockSelfRotation(ctx, dbq.LockSelfRotationParams{ID: t.row.ID, LeaseSecs: int32(LeaseTimeout / time.Second)})

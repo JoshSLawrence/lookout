@@ -327,6 +327,23 @@ type Worker struct {
 	Deliverer *Deliverer
 }
 
+// Delivery timing. A job's timeout, at which River ends its context, then
+// what it records after that, each write within RecordTimeout (at most two:
+// the delivery in flight, and clearing the Mail connection's unreadable
+// mark), and rescue.Margin, fit within worker.RescueStuckJobsAfter, so that
+// River doesn't rescue a delivery that's still recording.
+const (
+	// JobTimeout is a delivery job's timeout: River's default, written out
+	// so that the rescue window can be checked against it.
+	JobTimeout = river.JobTimeoutDefault
+	// RecordTimeout bounds each write of what came of a delivery, which is
+	// made even once the delivery's context has ended.
+	RecordTimeout = time.Minute
+)
+
+// Timeout implements river.Worker (JobTimeout).
+func (w *Worker) Timeout(*river.Job[DeliverArgs]) time.Duration { return JobTimeout }
+
 // Work implements river.Worker. On its last attempt it gives up on the
 // recipients it can't reach, rather than leaving them pending.
 func (w *Worker) Work(ctx context.Context, job *river.Job[DeliverArgs]) error {

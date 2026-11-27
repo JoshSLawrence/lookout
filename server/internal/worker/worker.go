@@ -81,6 +81,30 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaulthealth"
 )
 
+// RescueStuckJobsAfter is how long a job may stay running before River takes
+// its worker to have died and rescues it: it runs again if it has attempts
+// left, and is discarded if not, so another of its kind can be queued.
+//
+// River can't tell a job whose worker died from one that's still at work, so
+// it rescues no job within its own timeout either: a job whose timeout is
+// longer is rescued only after that. Those jobs, the rotations, looks at
+// connections' client secrets, syncs and re-reads, bound what they do from the
+// job's start, and their timeouts outlast that, with the steps that run after
+// it on contexts of their own, by rescue.Margin (bindings.JobTimeout,
+// selfrotation.JobTimeout). The other jobs' timeouts, at which River ends
+// their contexts, leave them the rest of RescueStuckJobsAfter, with
+// rescue.Margin, for what they record after that: a notification delivery,
+// each write within notify.RecordTimeout, and a Rotation binding's cleanup,
+// what it removed within a minute of its own (bindings.CleanupWorker), so up
+// to a minute past its timeout.
+//
+// So a crashed worker's health checks can be queued again about 5 minutes
+// after they began, its syncs after their own timeout, about 32 minutes, and
+// its rotations' jobs after theirs, about 40 minutes (bindings.JobTimeout);
+// their bindings rotate again then, or once the rotation's lease expires, if
+// that's later. Without it, River waits an hour for each job.
+const RescueStuckJobsAfter = 5 * time.Minute
+
 // HeartbeatInterval is how often the heartbeat job runs.
 const HeartbeatInterval = time.Minute
 
@@ -304,8 +328,9 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 			// other jobs.
 			vaulthealth.Queue: {MaxWorkers: vaulthealth.Workers},
 		},
-		Workers:      workers,
-		PeriodicJobs: periodic,
+		Workers:              workers,
+		PeriodicJobs:         periodic,
+		RescueStuckJobsAfter: RescueStuckJobsAfter,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create River client: %w", err)
