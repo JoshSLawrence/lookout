@@ -87,51 +87,51 @@ Each token has the name and both values of a web token in `web/src/index.css` (`
 
 | Token | Light | Dark | Email use |
 |---|---|---|---|
-| `bg` | `#f2f5f3` | `#0b120e` | `<body>` and outer table `bgcolor` |
-| `surface` | `#ffffff` | `#131b16` | the card |
-| `surface-2` | `#edf1ee` | `#1a241e` | definition table, digest count row |
-| `border` | `#dbe2dd` | `#25312a` | card border, table rules |
-| `fg` | `#13201a` | `#e8efea` | headings, body |
-| `fg-2` | `#48564e` | `#a6b4ab` | detail lines |
-| `fg-3` | `#5f6e66` | `#83928a` | labels, eyebrow, footer |
-| `accent` / `accent-fg` | `#186a4f` / `#ffffff` | `#267a66` / `#ffffff` | primary button |
-| `link` | `#125f47` | `#a6dfc9` | links |
+| `bg` | `#f3f5f4` | `#0c1211` | `<body>` and outer table `bgcolor` |
+| `surface` | `#ffffff` | `#141c1a` | the card |
+| `surface-2` | `#eef1f0` | `#1b2523` | definition table, digest count row |
+| `border` | `#dde3e0` | `#26322f` | card border, table rules |
+| `fg` | `#14201d` | `#e9efed` | headings, body |
+| `fg-2` | `#4a5753` | `#a7b4b0` | detail lines |
+| `fg-3` | `#62706b` | `#84928d` | labels, eyebrow, footer |
+| `accent` / `accent-fg` | `#0e5f7d` / `#ffffff` | `#19779b` / `#ffffff` | primary button |
+| `link` | `#0c5673` | `#8fd3f0` | links |
 | `danger` | `#a61b26` | `#f47a72` | "Rotation failed" text in a digest row |
 | `danger-soft` / `-fg` | `#fde5e2` / `#7d121b` | `#3d1512` / `#f99aa0` | danger pill and callout |
 | `warning-soft` / `-fg` | `#fbeebb` / `#8a5700` | `#3a2c05` / `#f7d154` | warning pill and callout |
-| `success-soft` / `-fg` | `#dcf1f3` / `#0c5f6b` | `#0e2f35` / `#86d5df` | success pill |
+| `success-soft` / `-fg` | `#dff3e6` / `#136a45` | `#17301a` / `#9ade8f` | success pill |
 | `info-soft` / `-fg` | `#ebe9fb` / `#4a3fa8` | `#231f4d` / `#bcb4fa` | info pill (scheduled things, connections) |
-| `neutral-soft` / `-fg` | `#e8edea` / `#3e4a43` | `#232f28` / `#ced8d2` | neutral pill, Justification callout |
-| `accent-soft` / `-fg` | `#dff0e6` / `#125f47` | `#10301f` / `#a6dfc9` | Invitation and claim-request pills |
-| `mark-tile` | `#186a4f` | `#1b5f49` | the brand tile behind the image, the top of the mark's sky (decorative only) |
+| `neutral-soft` / `-fg` | `#eaeeec` / `#3f4b47` | `#24302d` / `#cfd8d5` | neutral pill, Justification callout |
+| `accent-soft` / `-fg` | `#dceef6` / `#0b4f69` | `#0f2c3a` / `#8fd3f0` | Invitation and claim-request pills |
+| `mark-tile` | `#0e5f7d` | `#135a75` | the brand tile behind the image, the top of the mark's sky (decorative only) |
 
 Not carried over: `surface-3`, `border-strong`, `accent-hover`, `danger-fg`, `ring`, shadows, `scrim` (no hover, focus or elevation in email). Of the mark's tokens, only `mark-sky-1` comes over, as `mark-tile`.
 
 #### Text pairs
 
-Every text colour on every background an email uses, with its WCAG 2.x contrast ratio. `TestEmailContrast` computes each ratio, fails any under 4.5:1 (AA for normal text) and checks the figures below; `TestTextContrast` walks every sample's HTML and fails text whose colour and background aren't a pair listed here. The lowest is `fg-3` on `surface-2`: 4.71:1 light, 4.90:1 dark.
+Every text colour on every background an email uses, with its WCAG 2.x contrast ratio. `TestEmailContrast` computes each ratio, fails any under 4.5:1 (AA for normal text) and checks the figures below; `TestTextContrast` walks every sample's HTML and fails text whose colour and background aren't a pair listed here. The lowest is `fg-3` on `surface-2`: 4.56:1 light, 4.85:1 dark.
 
 | Text | Background | Light | Dark | Where |
 |---|---|---|---|---|
-| `fg` | `bg` | 15.31:1 | 16.23:1 | wordmark |
-| `fg-3` | `bg` | 4.89:1 | 5.82:1 | header Organization, footer |
-| `link` | `bg` | 6.95:1 | 12.66:1 | footer links |
-| `fg` | `surface` | 16.81:1 | 15.02:1 | title, body |
-| `fg-2` | `surface` | 7.73:1 | 8.14:1 | detail lines |
-| `fg-3` | `surface` | 5.37:1 | 5.39:1 | eyebrow context, copyable link line |
-| `link` | `surface` | 7.63:1 | 11.72:1 | links in the card |
-| `danger` | `surface` | 7.48:1 | 6.58:1 | "Rotation failed" in a digest row |
-| `accent-fg` | `accent` | 6.54:1 | 5.17:1 | button |
-| `fg` | `surface-2` | 14.74:1 | 13.66:1 | definition table values |
-| `fg-2` | `surface-2` | 6.78:1 | 7.41:1 | vault URIs in a definition table |
-| `fg-3` | `surface-2` | 4.71:1 | 4.90:1 | definition table labels |
+| `fg` | `bg` | 15.29:1 | 16.24:1 | wordmark |
+| `fg-3` | `bg` | 4.74:1 | 5.83:1 | header Organization, footer |
+| `link` | `bg` | 7.39:1 | 11.48:1 | footer links |
+| `fg` | `surface` | 16.75:1 | 14.89:1 | title, body |
+| `fg-2` | `surface` | 7.56:1 | 8.09:1 | detail lines |
+| `fg-3` | `surface` | 5.19:1 | 5.35:1 | eyebrow context, copyable link line |
+| `link` | `surface` | 8.09:1 | 10.53:1 | links in the card |
+| `danger` | `surface` | 7.48:1 | 6.50:1 | "Rotation failed" in a digest row |
+| `accent-fg` | `accent` | 7.11:1 | 5.06:1 | button |
+| `fg` | `surface-2` | 14.73:1 | 13.50:1 | definition table values |
+| `fg-2` | `surface-2` | 6.65:1 | 7.34:1 | vault URIs in a definition table |
+| `fg-3` | `surface-2` | 4.56:1 | 4.85:1 | definition table labels |
 | `info-soft-fg` | `info-soft` | 6.85:1 | 8.04:1 | info pill and callout |
-| `success-soft-fg` | `success-soft` | 6.25:1 | 8.53:1 | success pill and callout |
+| `success-soft-fg` | `success-soft` | 5.70:1 | 8.97:1 | success pill and callout |
 | `warning-soft-fg` | `warning-soft` | 5.24:1 | 9.21:1 | warning pill and callout |
 | `danger-soft-fg` | `danger-soft` | 8.85:1 | 7.73:1 | danger pill and callout |
-| `neutral-soft-fg` | `neutral-soft` | 7.83:1 | 9.53:1 | neutral pill, neutral callout title |
-| `fg` | `neutral-soft` | 14.20:1 | 11.91:1 | neutral callout body: Justification and Reason |
-| `accent-soft-fg` | `accent-soft` | 6.44:1 | 9.57:1 | accent pill and callout |
+| `neutral-soft-fg` | `neutral-soft` | 7.77:1 | 9.40:1 | neutral pill, neutral callout title |
+| `fg` | `neutral-soft` | 14.30:1 | 11.74:1 | neutral callout body: Justification and Reason |
+| `accent-soft-fg` | `accent-soft` | 7.53:1 | 8.84:1 | accent pill and callout |
 
 #### Classes
 
@@ -173,7 +173,7 @@ Body is 15 px, one step above the web app's 14 px: email is read at a glance in 
 ### 3.3 Layout
 
 ```
-bg (#f2f5f3), 24px gutter (16px on phones)
+bg (#f3f5f4), 24px gutter (16px on phones)
 ┌─ 600px max, centred ──────────────────────────────┐
 │ [mark 28px] Lookout                      Contoso   │  header row, 14px below
 │ ┌─ card: surface, 1px border, 14px radius, 24px ─┐ │
@@ -207,13 +207,13 @@ Inline SVG doesn't render in Gmail, Outlook or Yahoo, and `data:` URIs are block
 
 Recommendation: **option 2, with option 3's tile as the fallback.** The `<img src="cid:lookout-mark" width="28" height="28" alt="">` sits inside a 28 px `<td>` whose `bgcolor` is `mark-tile`, with `border-radius:7px`. When the image shows, the tile is hidden under it; when it's blocked, the recipient sees a square in the mark's own colour, and the wordmark beside it carries the brand regardless. The alt is empty because that wordmark already says "Lookout": with `alt="Lookout"` a screen reader says it twice. The PNG is a 56 px (2×) export of `assets/icon.svg`, embedded in the Go binary beside the templates. In dark mode the image keeps its own colours (clients don't invert images) and the fallback tile switches to `mark-tile`'s dark value, the mark's dark `--mark-sky-1`.
 
-As built: `mise run icons` renders `server/internal/notify/templates/mark-56.png` (2,884 bytes, about 2.8 KB) with the same resvg call as the web icons, and the PNG is committed. As an image can't follow the theme, the PNG has a faint pale edge inside the tile's outline, at 16%, so the tile keeps its rounded shape in a dark inbox, where its dark ground would merge with the background; in a light inbox it's barely there (direction.md §7). `render` attaches it to every email as the inline part `lookout-mark` (`image/png`, filename `lookout.png`), and the layout's header shows it with `<img src="cid:lookout-mark" width="28" height="28" alt="">`. `TestEveryEmailCarriesTheMark` checks each sample references it once, with its empty alt, and that it adds under 6 KB to the MIME message (4,425 bytes, about 4.3 KB, in practice: the PNG as base64 with its part headers). `TestMarkIsTheIcon` checks the PNG is 56 × 56.
+As built: `mise run icons` renders `server/internal/notify/templates/mark-56.png` (3,093 bytes, about 3.0 KB) with the same resvg call as the web icons, and the PNG is committed. As an image can't follow the theme, the PNG has a faint pale edge inside the tile's outline, at 16%, so the tile keeps its rounded shape in a dark inbox, where its dark ground would merge with the background; in a light inbox it's barely there (direction.md §7). `render` attaches it to every email as the inline part `lookout-mark` (`image/png`, filename `lookout.png`), and the layout's header shows it with `<img src="cid:lookout-mark" width="28" height="28" alt="">`. `TestEveryEmailCarriesTheMark` checks each sample references it once, with its empty alt, and that it adds under 6 KB to the MIME message (4,709 bytes, about 4.6 KB, in practice: the PNG as base64 with its part headers). `TestMarkIsTheIcon` checks the PNG is 56 × 56.
 
 The header row also shows the Organization name on the right in `fg-3` 12 px, so a person in several Organizations sees which one the email is about before the title.
 
 ### 3.5 Buttons
 
-One primary button per email, never two: `{{template "button" (button "Open the app registration" .AppRegistrationURL)}}`, defined in `components.html.tmpl` (§3.14). Bulletproof form: `<table role="presentation"><tr><td bgcolor="#186a4f" style="background-color:#186a4f;border:1px solid #186a4f;border-radius:6px;mso-padding-alt:9px 16px"><a href="…" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none">Label</a></td></tr></table>`. The `<td>` carries colour and (through `mso-padding-alt`) padding for Outlook; the `<a>` carries padding for everyone else. No VML needed: a square-cornered 34 px button in Outlook is fine. Labels stay verbs from the web app: "Open the app registration", "Open the Rotation binding", "Open the Requests page", "Open your Account page", "Open the connection's settings". The button opens the thing the email is about: an email about one Rotation binding (`heads_up`, `rotated`, `deletion_warning`, `deleted`, `rotation_failed`, `broken_binding`) opens that binding's page, `/o/{org}/app-registrations/{id}/bindings/{bindingId}`, "Open the Rotation binding" (the event's `RotationBindingURL`; one recorded before events carried it opens the app registration's page, labelled so); an email about an app registration as a whole, such as `deleted_in_entra`, opens the app registration's page.
+One primary button per email, never two: `{{template "button" (button "Open the app registration" .AppRegistrationURL)}}`, defined in `components.html.tmpl` (§3.14). Bulletproof form: `<table role="presentation"><tr><td bgcolor="#0e5f7d" style="background-color:#0e5f7d;border:1px solid #0e5f7d;border-radius:6px;mso-padding-alt:9px 16px"><a href="…" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none">Label</a></td></tr></table>`. The `<td>` carries colour and (through `mso-padding-alt`) padding for Outlook; the `<a>` carries padding for everyone else. No VML needed: a square-cornered 34 px button in Outlook is fine. Labels stay verbs from the web app: "Open the app registration", "Open the Rotation binding", "Open the Requests page", "Open your Account page", "Open the connection's settings". The button opens the thing the email is about: an email about one Rotation binding (`heads_up`, `rotated`, `deletion_warning`, `deleted`, `rotation_failed`, `broken_binding`) opens that binding's page, `/o/{org}/app-registrations/{id}/bindings/{bindingId}`, "Open the Rotation binding" (the event's `RotationBindingURL`; one recorded before events carried it opens the app registration's page, labelled so); an email about an app registration as a whole, such as `deleted_in_entra`, opens the app registration's page.
 
 Under it, one 12 px `fg-3` line: "If the button doesn't open, copy this link:" followed by the URL as a link in `link` colour with `overflow-wrap: anywhere` (and `word-break: break-word` for older WebKit), so it moves to its own line before it breaks, and breaks anywhere only when it must. The `button` partial draws both, so a template never writes the line itself. This replaces "Or open this link:", which read as a second call to action.
 
@@ -223,7 +223,7 @@ No secondary or danger buttons in email: anything destructive happens in the app
 
 A pill is a `<td>` (or `<span>` inside running text) with `bgcolor`, tone colours, `border-radius:999px`, `padding:3px 9px`, 11.5/16, 500, `white-space:nowrap`. Outlook for Windows ignores `border-radius` and inline padding on a `<span>`, so pills in Outlook are small rectangles; inside a `<td>` (the eyebrow and the digest count row) they keep their padding. No dot: the text says what the colour says, which satisfies principle 4 without an image.
 
-Tone map (the web app's rule: red for < 7 days, destructive and errors; amber for < 30 days, pending, superseded-awaiting-cleanup; teal for Managed, Active, Sent; violet-blue for Lookout's connections; grey for Unmanaged and counts):
+Tone map (the web app's rule: red for < 7 days, destructive and errors; amber for < 30 days, pending, superseded-awaiting-cleanup; green for Managed, Active, Sent; violet-blue for Lookout's connections; grey for Unmanaged and counts):
 
 | Kind | Pill | Tone |
 |---|---|---|
@@ -340,9 +340,9 @@ Each `<kind>.txt.tmpl` defines `title`, the same words as the HTML's `<h1>`, and
 
 Clients fall into three groups, and the templates need all three:
 
-1. **Honour `prefers-color-scheme`** (Apple Mail, iOS Mail, some Outlook builds). Requires `<meta name="color-scheme" content="light dark">`, `<meta name="supported-color-schemes" content="light dark">` and `:root { color-scheme: light dark }` in `<style>`, then `@media (prefers-color-scheme: dark) { .lo-card { background-color:#131b16 !important } … }` using the dark column of §3.1 on the classes in §3.1's class table. The layout generates these rules from `emailClasses`; nobody writes a dark hex by hand. The prototype shows this working: `shots/proposed/heads_up-600-dark.png`.
+1. **Honour `prefers-color-scheme`** (Apple Mail, iOS Mail, some Outlook builds). Requires `<meta name="color-scheme" content="light dark">`, `<meta name="supported-color-schemes" content="light dark">` and `:root { color-scheme: light dark }` in `<style>`, then `@media (prefers-color-scheme: dark) { .lo-card { background-color:#141c1a !important } … }` using the dark column of §3.1 on the classes in §3.1's class table. The layout generates these rules from `emailClasses`; nobody writes a dark hex by hand. The prototype shows this working: `shots/proposed/heads_up-600-dark.png`.
 2. **Outlook apps and Outlook.com** apply their own inversion unless the email targets their `[data-ogsc]` (text and borders) and `[data-ogsb]` (background) attribute selectors. The layout duplicates the dark rules under those selectors, in a second `<style>` block, so a client that rejects attribute selectors can't take the first block's rules down with them.
-3. **Gmail (web, iOS, Android)** ignores both and, on mobile, inverts light colours itself. Design so inversion is tolerable: no pure white body text, no large pure-black areas, soft pills whose inverted result still has contrast, and the brand mark as an image, which inversion leaves alone. Gmail's own adjustment is partial and undocumented, so the figures here take the worst case for hue, a full RGB inversion (each channel 255 − c), with the WCAG 2.x contrast formula: the info pill, `#4a3fa8` on `#ebe9fb`, becomes `#b5c057` on `#141604`, 9.28:1; the accent button's white label on `#186a4f` becomes black on a pale pink `#e795b0`, 9.32:1. Gmail does this to everything; the button's colours change, but it stays legible.
+3. **Gmail (web, iOS, Android)** ignores both and, on mobile, inverts light colours itself. Design so inversion is tolerable: no pure white body text, no large pure-black areas, soft pills whose inverted result still has contrast, and the brand mark as an image, which inversion leaves alone. Gmail's own adjustment is partial and undocumented, so the figures here take the worst case for hue, a full RGB inversion (each channel 255 − c), with the WCAG 2.x contrast formula: the info pill, `#4a3fa8` on `#ebe9fb`, becomes `#b5c057` on `#141604`, 9.28:1; the accent button's white label on `#0e5f7d` becomes black on a pale peach `#f1a082`, 10.09:1. Gmail does this to everything; the button's colours change, but it stays legible.
 
 Each inline light value sits on an element whose class has a dark rule for the same property and token, so `TestDarkModeCoversEveryColour` can check, element by element, that every inline light hex has its dark counterpart in the block.
 
@@ -395,7 +395,7 @@ The partials in `templates/components.html.tmpl`, which every kind's HTML is par
         </tr>
       </table>
     </td>
-    <td valign="top" class="lo-fg3" style="padding:3px 0 0 10px;font-size:12px;line-height:16px;font-weight:500;color:#5f6e66;">Payments Team · Payroll API</td>
+    <td valign="top" class="lo-fg3" style="padding:3px 0 0 10px;font-size:12px;line-height:16px;font-weight:500;color:#62706b;">Payments Team · Payroll API</td>
   </tr>
 </table>
 ```
@@ -409,33 +409,33 @@ The partials in `templates/components.html.tmpl`, which every kind's HTML is par
 **Title, lede and section heading**: `{{template "title" "…"}}`, `{{template "lede" "…"}}`, `{{template "h2" "…"}}`. The title is one sentence with the subject's facts, its date included: "A client secret of Payroll API rotates on 23 Nov 2026", never "soon" when the date is known. The lede, at most two sentences, says what it means for the reader and whether and by when to act ("The superseded client secret works until **2 Dec 2026, 09:30 UTC**: before then, make sure everything reads the new value"), and doesn't name again what the eyebrow says, the Team and app registration or the connection, or a connection's app registration, which its table gives. A Routine update follows its table with `What happens next`, at most two sentences.
 
 ```html
-<h1 class="lo-fg" style="margin:0 0 12px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-0.01em;color:#13201a;">A client secret of Payroll API rotates on 23 Nov 2026</h1>
-<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#13201a;">Lookout will rotate …</p>
-<h2 class="lo-fg" style="margin:24px 0 6px;font-size:15px;line-height:22px;font-weight:600;color:#13201a;">What happens next</h2>
+<h1 class="lo-fg" style="margin:0 0 12px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-0.01em;color:#14201d;">A client secret of Payroll API rotates on 23 Nov 2026</h1>
+<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#14201d;">Lookout will rotate …</p>
+<h2 class="lo-fg" style="margin:24px 0 6px;font-size:15px;line-height:22px;font-weight:600;color:#14201d;">What happens next</h2>
 ```
 
 **Note**: `{{template "note" "If you weren’t expecting it, …"}}`, a detail line (§3.2) with space above it, for an aside such as the Invitation's last line under the button.
 
 ```html
-<p class="lo-fg2" style="margin:16px 0 0;font-size:13px;line-height:18px;color:#48564e;">If you weren’t expecting it, …</p>
+<p class="lo-fg2" style="margin:16px 0 0;font-size:13px;line-height:18px;color:#4a5753;">If you weren’t expecting it, …</p>
 ```
 
 **Definition table**: `{{template "deftable" (deftable "Client secret" (row "Client secret" "text" .DisplayName) (row "Key ID" "mono" .KeyID) (row "Writes to" "strong-with-sub" .KeyVaultSecretName .VaultURI))}}`. The caption names the table for screen readers and is hidden by size, not `display:none`, which they skip too. The first and last rows get 10 px of padding outside them, the others 4 px. An optional row is `(and .Hint (row "Hint" "mono" .Hint))`: `and` returns the empty `.Hint` without making the row, and `deftable` leaves an empty argument out (anything else that isn't a row fails the render). An argument may also be a list of rows: `(bindingRows "Rotation binding" .Bindings)` makes a strong-with-sub row per Rotation binding, splitting each `<Key Vault secret name> in <vault URI>` as `deleted_in_entra` carries them.
 
 ```html
-<table width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-surface2" style="width:100%;margin:0 0 16px;background-color:#edf1ee;border:1px solid #dbe2dd;border-radius:10px;border-collapse:separate;" bgcolor="#edf1ee">
+<table width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-surface2" style="width:100%;margin:0 0 16px;background-color:#eef1f0;border:1px solid #dde3e0;border-radius:10px;border-collapse:separate;" bgcolor="#eef1f0">
   <caption style="font-size:0;line-height:0;max-height:0;overflow:hidden;mso-hide:all;">Client secret</caption>
   <tr>
-    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:120px;padding:10px 8px 4px 14px;font-size:12px;line-height:20px;font-weight:500;color:#5f6e66;text-align:left;word-break:break-word;overflow-wrap:anywhere;">Client secret</th>
-    <td valign="top" class="lo-fg" style="padding:10px 14px 4px 0;font-size:14px;line-height:20px;color:#13201a;word-break:break-word;overflow-wrap:anywhere;">payroll-prod</td>
+    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:120px;padding:10px 8px 4px 14px;font-size:12px;line-height:20px;font-weight:500;color:#62706b;text-align:left;word-break:break-word;overflow-wrap:anywhere;">Client secret</th>
+    <td valign="top" class="lo-fg" style="padding:10px 14px 4px 0;font-size:14px;line-height:20px;color:#14201d;word-break:break-word;overflow-wrap:anywhere;">payroll-prod</td>
   </tr>
   <tr>
     <th scope="row" …>Key ID</th>
-    <td valign="top" class="lo-fg" style="padding:4px 14px 4px 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;color:#13201a;word-break:break-all;">5f0c…</td>
+    <td valign="top" class="lo-fg" style="padding:4px 14px 4px 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;color:#14201d;word-break:break-all;">5f0c…</td>
   </tr>
   <tr>
     <th scope="row" …>Writes to</th>
-    <td valign="top" class="lo-fg" style="padding:4px 14px 10px 0;font-size:14px;line-height:20px;color:#13201a;word-break:break-word;overflow-wrap:anywhere;"><strong>payroll-client-secret</strong><br><span class="lo-fg2" style="font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:18px;color:#48564e;word-break:break-word;overflow-wrap:anywhere;">https://contoso-payments.vault.azure.net/</span></td>
+    <td valign="top" class="lo-fg" style="padding:4px 14px 10px 0;font-size:14px;line-height:20px;color:#14201d;word-break:break-word;overflow-wrap:anywhere;"><strong>payroll-client-secret</strong><br><span class="lo-fg2" style="font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:18px;color:#4a5753;word-break:break-word;overflow-wrap:anywhere;">https://contoso-payments.vault.azure.net/</span></td>
   </tr>
 </table>
 ```
@@ -453,7 +453,7 @@ The partials in `templates/components.html.tmpl`, which every kind's HTML is par
 </table>
 ```
 
-A code line is `<p style="margin:8px 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;word-break:break-all;">az ad app credential delete …</p>` between the paragraphs. A neutral callout's body carries `class="lo-fg"` and `color:#13201a`.
+A code line is `<p style="margin:8px 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;word-break:break-all;">az ad app credential delete …</p>` between the paragraphs. A neutral callout's body carries `class="lo-fg"` and `color:#14201d`.
 
 **Section heading**: `{{template "section-heading" (sectionHeading "Since the last digest" "Mon 9 Nov – Mon 16 Nov, 09:46 GMT")}}`, an `h2` with an aside on its right in 12/16 `fg-3`, such as a digest section's period. The aside may be `""`. Under 480 px both cells stack (`lo-stack`, `lo-aside`), so the aside drops under the heading.
 
@@ -463,8 +463,8 @@ A code line is `<p style="margin:8px 0;font-family:'SF Mono',Menlo,Consolas,'Cou
 
 ```html
 <tr>
-  <td valign="top" class="lo-when lo-fg3 lo-rule" style="width:112px;padding:11px 10px 10px 0;border-bottom:1px solid #dbe2dd;font-size:12px;line-height:18px;color:#5f6e66;white-space:nowrap;">Sun 15 Nov, 07:46</td>
-  <td valign="top" class="lo-event lo-fg lo-rule" style="padding:10px 0;border-bottom:1px solid #dbe2dd;font-size:14px;line-height:20px;color:#13201a;…"><strong class="lo-danger" style="color:#a61b26;">Rotation failed</strong> · <a class="lo-link" href="…" style="color:#125f47;text-decoration:underline;">Ledger Export</a><br><span class="lo-fg2" style="font-size:13px;line-height:18px;color:#48564e;">Key Vault answered …</span></td>
+  <td valign="top" class="lo-when lo-fg3 lo-rule" style="width:112px;padding:11px 10px 10px 0;border-bottom:1px solid #dde3e0;font-size:12px;line-height:18px;color:#62706b;white-space:nowrap;">Sun 15 Nov, 07:46</td>
+  <td valign="top" class="lo-event lo-fg lo-rule" style="padding:10px 0;border-bottom:1px solid #dde3e0;font-size:14px;line-height:20px;color:#14201d;…"><strong class="lo-danger" style="color:#a61b26;">Rotation failed</strong> · <a class="lo-link" href="…" style="color:#0c5673;text-decoration:underline;">Ledger Export</a><br><span class="lo-fg2" style="font-size:13px;line-height:18px;color:#4a5753;">Key Vault answered …</span></td>
 </tr>
 ```
 
@@ -475,10 +475,10 @@ A code line is `<p style="margin:8px 0;font-family:'SF Mono',Menlo,Consolas,'Cou
 ```html
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" class="lo-btn-table" style="margin:24px 0 12px;border-collapse:separate;">
   <tr>
-    <td align="center" class="lo-btn" style="background-color:#186a4f;border:1px solid #186a4f;border-radius:6px;mso-padding-alt:9px 16px;" bgcolor="#186a4f"><a class="lo-btn-label" href="…" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;">Open the app registration</a></td>
+    <td align="center" class="lo-btn" style="background-color:#0e5f7d;border:1px solid #0e5f7d;border-radius:6px;mso-padding-alt:9px 16px;" bgcolor="#0e5f7d"><a class="lo-btn-label" href="…" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;">Open the app registration</a></td>
   </tr>
 </table>
-<p class="lo-fg3" style="margin:0;font-size:12px;line-height:18px;color:#5f6e66;">If the button doesn’t open, copy this link: <a class="lo-link" href="…" style="color:#125f47;text-decoration:underline;word-break:break-word;overflow-wrap:anywhere;">https://lookout.contoso.example/…</a></p>
+<p class="lo-fg3" style="margin:0;font-size:12px;line-height:18px;color:#62706b;">If the button doesn’t open, copy this link: <a class="lo-link" href="…" style="color:#0c5673;text-decoration:underline;word-break:break-word;overflow-wrap:anywhere;">https://lookout.contoso.example/…</a></p>
 ```
 
 **Preheader**: a kind defines it rather than calling it: `{{define "preheader"}}It arrived, so Lookout can send notification email through the Mail connection of {{.OrganizationName}}.{{end}}`. It's what an inbox shows after the subject, so it doesn't repeat it: a verdict first, in a few words that fit the 40 or so characters a desktop list shows and that are true for every reader ("Restart apps by 2 Dec 2026", "Fix before 18 Nov 2026", "Act before 21 Nov 2026", "Repair it now", "Old value no longer works"; "Nothing to do" only where nobody can be affected, as when Lookout rotates its own connection's client secret), then the Team ("Payments Team"), the connection as its eyebrow frames it ("Entra connection · Contoso"), or the app registration when no Team claims it, then a sentence of detail: "Rotates on 23 Nov 2026 · Payments Team. Anything given the value directly must read the Key Vault secret payroll-client-secret before then." A verdict with a deadline says its day, and the time too on the day itself (`deadline`). The layout puts it first in the body (§3.3):
