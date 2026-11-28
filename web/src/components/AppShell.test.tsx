@@ -183,6 +183,9 @@ describe("AppShell", () => {
     }
     expect(mark.querySelector(".fill-mark-sun")).not.toBeNull();
     expect(mark.querySelector(".fill-mark-ink")).not.toBeNull();
+    // The default colour scheme's drawing, as no other is chosen.
+    expect(mark).toHaveAttribute("data-palette-mark", "tidewater");
+    expect(mark).not.toHaveAttribute("data-palette");
   });
 
   it("opens the Account page from the Account menu", async () => {

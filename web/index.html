@@ -2,21 +2,41 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
     <!--
-      Applies the stored theme before first paint, so dark mode doesn't flash.
-      nginx/security-headers.conf allows this script by its hash; theme.test.ts
-      fails if the two drift apart.
+      Each colour scheme's favicon, other than the default's, is named in a
+      data-palette-<id> attribute here, as in web/src/palettes.ts; the script
+      below and the page swap it in. theme.test.ts checks the two agree.
+    -->
+    <link
+      rel="icon"
+      href="/favicon.svg"
+      type="image/svg+xml"
+      data-palette-evergreen="/favicon-evergreen.svg"
+    />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/manifest.json" />
+    <!--
+      Applies the stored theme and colour scheme before first paint, so
+      neither flashes. A scheme applies only if the favicon above names it,
+      so this script doesn't change when one is added. nginx/security-headers.conf
+      allows it by its hash; theme.test.ts fails if the two drift apart.
     -->
     <script>
       try {
+        const root = document.documentElement;
         const theme = localStorage.getItem("lookout-theme");
-        if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+        if (theme === "light" || theme === "dark") root.dataset.theme = theme;
+        const palette = localStorage.getItem("lookout-palette");
+        const icon = document.querySelector('link[rel="icon"][type="image/svg+xml"]');
+        const href =
+          palette && /^[a-z]+$/.test(palette) && icon.getAttribute("data-palette-" + palette);
+        if (href) {
+          root.dataset.palette = palette;
+          icon.href = href;
+        }
       } catch {}
     </script>
-    <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png" />
-    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <link rel="manifest" href="/manifest.json" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Lookout</title>
   </head>

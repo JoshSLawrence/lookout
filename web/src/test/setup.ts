@@ -4,6 +4,7 @@ import { cleanup } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, beforeEach, vi } from "vitest";
 
 import { browser } from "../signIn";
+import { resetThemeChoice } from "../theme";
 import { server } from "./server";
 
 // jsdom doesn't implement scrolling, which the router's scroll restoration
@@ -25,6 +26,10 @@ afterEach(() => {
   cleanup();
   server.resetHandlers();
   sessionStorage.clear();
+  // The theme choice is shared by every component, as it is in the page;
+  // each test starts from what it stores.
+  resetThemeChoice();
+  delete document.documentElement.dataset.palette;
 });
 afterAll(() => {
   server.close();

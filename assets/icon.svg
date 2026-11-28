@@ -1,9 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Lookout">
   <!-- The Lookout mark, "tower in the firs": the tower between two firs
        above the water, against a pale low sun, with its reflection below.
-       Hand-authored. It's web/public/favicon.svg's drawing at 2x, with no
-       extra detail: the mark is the same at every size. BrandMark.tsx
-       inlines it in the sidebar: change all three together. -->
+       Tidewater's, which the app icons and the emails keep in every colour
+       scheme. Hand-authored. It's web/public/favicon.svg's drawing at 2x,
+       with no extra detail: the mark is the same at every size.
+       web/src/components/marks/TidewaterMark.tsx inlines it in the page:
+       change all three together. -->
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#0e5f7d"/>

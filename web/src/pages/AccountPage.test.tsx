@@ -49,6 +49,24 @@ describe("AccountPage", () => {
     ]);
   });
 
+  it("has an Appearance card first, with the theme and the colour scheme", async () => {
+    server.use(handlers.getMe(), handlers.myInvitations());
+    renderApp("/account");
+    const card = await screen.findByRole("region", { name: "Appearance" });
+    expect(screen.getAllByRole("region")[0]).toBe(card);
+    expect(within(card).getByRole("group", { name: "Theme" })).toBeInTheDocument();
+    const schemes = within(card).getByRole("radiogroup", { name: "Colour scheme" });
+
+    await userEvent.click(within(schemes).getByRole("radio", { name: "Evergreen" }));
+    expect(document.documentElement.dataset.palette).toBe("evergreen");
+    // The sidebar's mark follows it.
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    expect(within(nav).getByTestId("brand-mark")).toHaveAttribute("data-palette-mark", "evergreen");
+
+    await userEvent.click(within(schemes).getByRole("radio", { name: "Tidewater Default" }));
+    expect(document.documentElement.dataset.palette).toBeUndefined();
+  });
+
   it("changes the Default Organization", async () => {
     const sent: unknown[] = [];
     server.use(

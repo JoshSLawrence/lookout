@@ -15,6 +15,8 @@ A design system proposal for the Lookout web app (React 19, Tailwind v4, TanStac
 
 Tokens are plain CSS custom properties on `:root`, redefined for dark mode, and exposed to Tailwind through `@theme inline` so utilities like `bg-surface` and `text-fg-2` resolve to the variable at use time (and therefore switch with the theme without `dark:` variants).
 
+The values in §2.1 are the default colour scheme's, Tidewater's. Another colour scheme gives the same tokens other values (§2.5), so a component looks right in every scheme as long as it uses only the tokens.
+
 ### 2.1 Colour
 
 All pairs below were checked with the WCAG 2.x formula; every text-on-background pair is at least 4.5:1 (AA for normal text), most are above 7:1.
@@ -98,6 +100,65 @@ The shadows are tokens too, darker in dark mode so they still read against `--bg
 | `--shadow-lg` | `0 20px 40px -12px rgba(20,32,29,.25)` | `0 20px 40px -12px rgba(0,0,0,.7)` |
 
 **When a card, when a table.** A collection is a table, even of three: the rows are the same shape and you compare across them (master list, client secrets, Rotation bindings, members, requests, audit, deliveries). A row shows a name, one state pill, one date or count, and one line of detail, never a paragraph. A card is for one object with internal structure or its own actions, where there are few (Entra tenant, Key Vault connection, Subscription, Note, summary rail). Never a card per table row. The master list's expanded row is a nested mini-table on `--surface-2`.
+
+### 2.5 Colour schemes
+
+A colour scheme is a set of values for every colour token of §2.1, the mark's among them, in light and in dark. The shadows of §2.4 are shared. Light and dark stay the theme's: a scheme has both. Tidewater is the default; Evergreen is the other. Each person chooses one for their browser, on the Account page (§5). Each scheme has its own mark (§7), which the page's mark and the browser tab's favicon follow. In the code a colour scheme is a **palette**, since "theme" already means System, Light or Dark: `web/src/palettes.ts` lists them, and `data-palette` on `<html>` applies one. Emails, the app icons (`apple-touch-icon.png`, `icon-192.png`), the PNG favicon and the manifest's `theme_color` stay Tidewater's in every scheme.
+
+- **Tidewater** is `index.css`'s own three blocks, whose values are §2.1's and §2.4's. Each block also answers to `[data-palette="tidewater"]`, so a part of the page, such as the picker's preview, can show Tidewater while another scheme is chosen.
+- **Each other scheme** is a file, `web/src/palettes/<id>.css`, imported by `index.css`, with three blocks: `:root[data-palette="<id>"], [data-palette="<id>"]` for light, and for each dark block (`@media (prefers-color-scheme: dark)` and a stored Dark choice) the dark block's selector with `[data-palette="<id>"]` on `<html>` and on an element inside it. Each is more specific than the default's block it replaces, so the order of the files doesn't matter. A scheme sets every token in every block, even where its value is Tidewater's: one it left out would come from whichever of Tidewater's blocks matched. It sets nothing else: not the shadows, and not `color-scheme`, which is the theme's.
+- `tokens.test.ts` checks that each scheme's file sets exactly the colour tokens, with its table's values below, and is in the list and imported; `contrast.test.ts` checks each scheme, in light and in both dark blocks, on every pair of tokens the app draws together, at 4.5:1 for text and 3:1 for the focus ring, the accent and the severity bars. The component gallery is screenshotted and checked with axe in every scheme, in both themes.
+
+To add a scheme:
+
+1. Add its table to this section, under a heading of its name: every colour token of §2.1, light and dark.
+2. Write `web/src/palettes/<id>.css` with the three blocks, and import it at the top of `index.css`.
+3. Add it to `web/src/palettes.ts`, with its name, one line about it and its favicon.
+4. Draw its mark (§7): one drawing on the 32-unit tile, the same at every size, from the five `--mark-*` tokens, as a component in `web/src/components/marks/`, added to the `marks` map there; and the same drawing with its light values written in as `web/public/favicon-<id>.svg`, named in `index.html`'s SVG favicon `<link>` as `data-palette-<id>`. Look at it at 16px.
+5. Run the unit tests: `tokens.test.ts`, `contrast.test.ts` and `marks.test.tsx` must pass. A failing pair is fixed in the scheme, never by loosening the test.
+6. Check it for colour-blind readers, as `proposals/palette.md` §5 does: red, amber, success and the accent must stay apart.
+7. Run `mise run test:e2e:update-snapshots` for the component gallery, and look at the scheme's two new screenshots.
+
+#### Evergreen
+
+Fog greys with a green tint, a fir-green accent, and success in lake teal, so nothing green is a status. Its lowest text pair is `accent-fg` on `accent-hover` in dark, 4.61:1.
+
+| Token | Light | Dark |
+|---|---|---|
+| `--bg` | `#f2f5f3` | `#0b120e` |
+| `--surface` | `#ffffff` | `#131b16` |
+| `--surface-2` | `#edf1ee` | `#1a241e` |
+| `--surface-3` | `#e1e7e3` | `#232f28` |
+| `--border` | `#dbe2dd` | `#25312a` |
+| `--border-strong` | `#c1cbc5` | `#37463d` |
+| `--fg` | `#13201a` | `#e8efea` |
+| `--fg-2` | `#48564e` | `#a6b4ab` |
+| `--fg-3` | `#5f6e66` | `#83928a` |
+| `--accent` | `#186a4f` | `#267a66` |
+| `--accent-fg` | `#ffffff` | `#ffffff` |
+| `--accent-hover` | `#11523c` | `#28836d` |
+| `--accent-soft` | `#dff0e6` | `#10301f` |
+| `--accent-soft-fg` | `#125f47` | `#a6dfc9` |
+| `--link` | `#125f47` | `#a6dfc9` |
+| `--ring` | `#2a9672` | `#5fc3a3` |
+| `--danger` | `#a61b26` | `#f47a72` |
+| `--danger-fg` | `#ffffff` | `#1f0605` |
+| `--danger-soft` | `#fde5e2` | `#3d1512` |
+| `--danger-soft-fg` | `#7d121b` | `#f99aa0` |
+| `--warning-soft` | `#fbeebb` | `#3a2c05` |
+| `--warning-soft-fg` | `#8a5700` | `#f7d154` |
+| `--success-soft` | `#dcf1f3` | `#0e2f35` |
+| `--success-soft-fg` | `#0c5f6b` | `#86d5df` |
+| `--info-soft` | `#ebe9fb` | `#231f4d` |
+| `--info-soft-fg` | `#4a3fa8` | `#bcb4fa` |
+| `--neutral-soft` | `#e8edea` | `#232f28` |
+| `--neutral-soft-fg` | `#3e4a43` | `#ced8d2` |
+| `--scrim` | `rgba(19,32,26,.45)` | `rgba(0,0,0,.6)` |
+| `--mark-sky-1` | `#186a4f` | `#1b5f49` |
+| `--mark-sky-2` | `#a8d8c0` | `#93c2ab` |
+| `--mark-sun` | `#f6ecc0` | `#ebe1b6` |
+| `--mark-ink` | `#0c2219` | `#0b1f17` |
+| `--mark-edge` | `rgba(12,34,25,.12)` | `rgba(232,239,234,.2)` |
 
 ## 3. Component patterns
 
@@ -266,10 +327,12 @@ A Rotation binding's page lists its **Extra addresses** one a line, each outside
 
 Three states: `system` (default), `light`, `dark`, persisted per browser in `localStorage["lookout-theme"]`, reads wrapped in `try/catch`.
 
-- `index.html` gets a 6-line inline script before any stylesheet that reads the key and sets `data-theme` on `<html>`; CSS defines dark tokens under both `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) }` and `:root[data-theme="dark"]`. No flash: the attribute is set before first paint, and `system` needs no JS at all.
+- `index.html` gets a short inline script before any stylesheet that reads the key and sets `data-theme` on `<html>`; CSS defines dark tokens under both `@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) }` and `:root[data-theme="dark"]`. No flash: the attribute is set before first paint, and `system` needs no JS at all.
+- The same script applies the colour scheme (§2.5), from `localStorage["lookout-palette"]`: if the SVG favicon's `<link>` names that scheme's favicon in a `data-palette-<id>` attribute, it sets `data-palette` on `<html>` and swaps the link's `href` to it. Anything else, an unknown or stale name included, leaves Tidewater. So the script, and its hash in `nginx/security-headers.conf`, don't change when a scheme is added; the `<link>` does. The default is never stored: choosing Tidewater removes the key.
 - `color-scheme: light|dark` is set in the same blocks so native form controls, scrollbars and `<dialog>` backdrops follow.
-- A `useTheme()` hook exposes `{ choice, setChoice, resolved }`; the control is a System / Light / Dark radio group in the Account menu. It's menu items, not a segmented button: a menu takes Tab away, so only its items can be reached from the keyboard. `ThemeToggle`, the segmented button, is for pages outside the shell, such as the component gallery. It listens to `matchMedia` for `system` so a change mid-session applies.
-- Tests: Vitest asserts the inline script sets the attribute for each stored value; Playwright asserts no `prefers-color-scheme` mismatch on first paint (screenshot `html` background colour before hydration).
+- A `useTheme()` hook exposes `{ choice, setChoice, resolved }`, the same choice in every component that asks; the control is a System / Light / Dark radio group in the Account menu. It's menu items, not a segmented button: a menu takes Tab away, so only its items can be reached from the keyboard. `ThemeToggle`, the segmented button, is for a page: the Account page's Appearance card, and pages outside the shell, such as the component gallery. It listens to `matchMedia` for `system` so a change mid-session applies.
+- A `usePalette()` hook exposes `{ palette, setPalette }`, the scheme on the page; `setPalette` shows it, swaps the favicon and stores it. The control is `PalettePicker` on the Account page's Appearance card, after the theme: a radio group of bordered `Radio` rows, as `VaultPicker` has, one per scheme, with its name, an outline `Default` Pill on Tidewater, its one line, and, as the Radio's `aside` (beside its label where the row has room, under it where it hasn't), an `aria-hidden` preview drawn from that scheme's tokens in the current theme (it carries `data-palette`): its mark, beside five swatches over an extra-small primary button and a success Pill. The chosen row is `--accent-soft` with an `--accent` border. Like a `Switch`, a choice takes effect when made, with no Save and no toast: the page changing colour says so. The Account menu has no scheme control: a scheme is set once, and a menu would grow with every scheme. `PaletteToggle`, a segmented button, switches it on pages outside the shell, such as the component gallery.
+- Tests: Vitest asserts the inline script sets the attributes, and the favicon, for each stored value, and that `index.html` names each scheme's favicon; Playwright asserts no `prefers-color-scheme` mismatch, and the stored scheme's `--bg`, on first paint (screenshot `html` background colour before hydration), and that a scheme chosen on the Account page survives a reload.
 
 ### Tailwind v4 wiring
 
@@ -319,7 +382,13 @@ Not adding:
 
 ## 7. Brand mark
 
-"Tower in the firs": the fire-lookout tower between two firs above the water, against a pale low sun, in a sky of sea blue fading to pale teal, with the sun's reflection below. It's one simple drawing on a 32-unit grid, the same at every size, with no detail that only a large rendering shows, and its straight edges on even units so they fall on whole pixels at 16px: `BrandMark` in `web/src/components/`, `assets/icon.svg` (the same drawing at 2x, for the app icons and the email) and `favicon.svg` all draw it. The sidebar inlines it at 26px with a 7px radius and `--shadow-sm`, coloured by the `--mark-*` tokens (§2.1) so dark mode softens it. The tile has a faint 1-unit edge inside its outline, `--mark-edge`: the mark's ink at 12% in light, where it's barely there, and a pale line at 20% in dark, where the tile's dark ground would otherwise merge with the surface and its rounded bottom would read as cut off. The sign-in card's image takes the same edge as an outline, `favicon.svg` draws it only under `prefers-color-scheme: dark`, and the email's PNG has it baked in, faint enough for a light inbox (`mise run icons`, email.md §3.4). Wordmark is Inter 600 15px, `-0.01em`, in `--fg`, 10px right of the mark; no tagline. Favicons and the sign-in page keep the full-colour mark.
+Each colour scheme (§2.5) has its own mark, drawn in its own `--mark-*` colours: `BrandMark` draws the one for the scheme on the page, beside the wordmark in the sidebar and on the sign-in card, and the page swaps the browser tab's favicon to it. Given a `palette`, it draws that scheme's instead, in that scheme's colours, as each row of the colour scheme picker does. Each is a piece of its own: a component in `web/src/components/marks/` that draws everything inside the 32-unit tile, and its favicon in `web/public`. The app icons, the PNG favicon and the email keep Tidewater's in every scheme.
+
+Tidewater's is "tower in the firs": the fire-lookout tower between two firs above the water, against a pale low sun, in a sky of sea blue fading to pale teal, with the sun's reflection below. It's one simple drawing on a 32-unit grid, the same at every size, with no detail that only a large rendering shows, and its straight edges on even units so they fall on whole pixels at 16px: `TidewaterMark` in `web/src/components/marks/`, `assets/icon.svg` (the same drawing at 2x, for the app icons and the email) and `favicon.svg` all draw it. The sidebar inlines it at 26px with a 7px radius, and the sign-in card at 56px with a 12px one, with `--shadow-sm`, coloured by the `--mark-*` tokens (§2.1) so dark mode softens it. The tile has a faint 1-unit edge inside its outline, `--mark-edge`: the mark's ink at 12% in light, where it's barely there, and a pale line at 20% in dark, where the tile's dark ground would otherwise merge with the surface and its rounded bottom would read as cut off. `favicon.svg` draws it only under `prefers-color-scheme: dark`, and the email's PNG has it baked in, faint enough for a light inbox (`mise run icons`, email.md §3.4). Wordmark is Inter 600 15px, `-0.01em`, in `--fg`, 10px right of the mark; no tagline. Favicons, the app icons and the email keep the full-colour mark.
+
+Evergreen's is "ridge behind ridge": the same tower, four units to the left, against a pale low sun, standing on the nearer of two ridges; the far ridge is `--mark-ink` at 35%. Like Tidewater's, it's one drawing on the 32-unit grid, the same at every size: `EvergreenMark` and `favicon-evergreen.svg`. In dark, its near ridge is close to the page's own colour, which is what `--mark-edge` is for.
+
+`marks.test.tsx` checks each scheme's mark: that it has a drawing, and that its favicon has the same shapes, its light `--mark-*` values, and the edge at the dark `--mark-edge` only under `prefers-color-scheme: dark`. A browser that shows only the PNG favicon, as Safari does, shows Tidewater's in every scheme.
 
 ## 8. Email
 

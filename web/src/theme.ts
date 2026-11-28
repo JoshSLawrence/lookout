@@ -1,4 +1,4 @@
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 
 /**
  * The person's theme choice, per browser. System follows the browser's
@@ -53,16 +53,43 @@ function systemPrefersDark() {
   return darkMedia()?.matches ?? false;
 }
 
+// The choice every useTheme shares, read once, so that the Account menu's
+// radios and the Account page's switch show the same one. Storage can be
+// blocked, so it's kept here rather than read back.
+let shared: ThemeChoice | undefined;
+const listeners = new Set<() => void>();
+
+function sharedChoice() {
+  shared ??= readThemeChoice();
+  return shared;
+}
+
+function subscribeToChoice(onChange: () => void) {
+  listeners.add(onChange);
+  return () => {
+    listeners.delete(onChange);
+  };
+}
+
+/** Forgets the shared choice, so the next read is from storage. For tests. */
+export function resetThemeChoice() {
+  shared = undefined;
+}
+
 /**
  * The theme choice, a setter that stores and applies it, and the theme it
- * resolves to, which follows the browser while the choice is System.
+ * resolves to, which follows the browser while the choice is System. Every
+ * component that asks sees the same choice.
  */
 export function useTheme() {
-  const [choice, setChoiceState] = useState(readThemeChoice);
+  const choice = useSyncExternalStore(subscribeToChoice, sharedChoice);
   const systemDark = useSyncExternalStore(subscribeToSystemTheme, systemPrefersDark);
   const setChoice = useCallback((next: ThemeChoice) => {
     applyThemeChoice(next);
-    setChoiceState(next);
+    shared = next;
+    listeners.forEach((listener) => {
+      listener();
+    });
   }, []);
   const resolved: "light" | "dark" = choice === "system" ? (systemDark ? "dark" : "light") : choice;
   return { choice, setChoice, resolved };

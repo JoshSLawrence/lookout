@@ -4,6 +4,7 @@ import { LoaderCircle } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { metaQuery } from "../api/queries";
+import { BrandMark } from "../components/BrandMark";
 import { Callout, buttonStyles, cx, linkStyles } from "../components/ui";
 import { bugReportURL, projectLinks } from "../projectLinks";
 import { signInURL } from "../signIn";
@@ -39,13 +40,7 @@ export function SignInPage() {
 
   return (
     <Centred>
-      <img
-        src="/icon-192.png"
-        alt=""
-        width={56}
-        height={56}
-        className="rounded-[12px] outline-1 -outline-offset-1 outline-mark-edge"
-      />
+      <BrandMark size={56} radius={12} />
       <h1 className="mt-5 text-title">{signedOut ? "You’re signed out" : "Sign in to Lookout"}</h1>
       <p className="mt-2 text-fg-2">
         Sign in with your work or school Microsoft account. You need an Invitation to a Lookout
