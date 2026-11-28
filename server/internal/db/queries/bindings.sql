@@ -94,8 +94,12 @@ WHERE id = @id
 RETURNING *;
 
 -- name: RequestRotation :one
--- Asks for a rotation now, as forced rotation does.
-UPDATE rotation_bindings SET rotation_requested_at = now(), updated_at = now()
+-- Asks for a rotation now, as forced rotation does. The request is dated
+-- when this runs, under the binding's row lock, as for UpdateBinding: a
+-- rotation that took its lease meanwhile read the binding as it was before,
+-- and keeps only a request dated after its lease began
+-- (RecordRotationSucceeded).
+UPDATE rotation_bindings SET rotation_requested_at = clock_timestamp(), updated_at = now()
 WHERE id = @id
 RETURNING *;
 

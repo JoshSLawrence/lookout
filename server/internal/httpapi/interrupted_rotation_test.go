@@ -774,6 +774,51 @@ func TestInterruptedRotationMovedBeforeItCreated(t *testing.T) {
 	}
 }
 
+// callAsARotationTakesItsLease starts b's call to the API, whose transaction
+// begins and then waits for the Organization's lock, which the test holds,
+// so that a rotation run meanwhile takes the binding's lease after the call's
+// transaction began. finish lets the call go on, and returns its answer. The
+// rotations run, and the test looks on, as other processes do: the API's pool
+// has one connection, which the call holds as it waits.
+func (o *waitingOrg) callAsARotationTakesItsLease(b *browser, method, path string, body any) (finish func() *response) {
+	h := o.h
+	t := h.t
+	t.Helper()
+	other := dbtest.OtherProcess(t, h.pool)
+	h.rotator = o.rotatorOn(other, propagationWait)
+	hold, err := other.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = hold.Rollback(context.WithoutCancel(t.Context())) })
+	if _, err := hold.Exec(t.Context(), `SELECT id FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, o.orgID); err != nil {
+		t.Fatal(err)
+	}
+	answered := make(chan *response, 1)
+	go func() { answered <- h.call(b, method, path, body) }()
+	// A transaction waiting for a row's lock holds that row's tuple lock.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting bool
+		if err := other.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_locks
+			WHERE locktype = 'tuple' AND relation = 'organizations'::regclass
+			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the %s never waited for the Organization's lock", method)
+		}
+	}
+	return func() *response {
+		if err := hold.Commit(t.Context()); err != nil {
+			t.Error(err)
+		}
+		return <-answered
+	}
+}
+
 // TestInterruptedRotationMovedAsItTookItsLease covers a move whose
 // transaction began before an interrupted rotation took its lease, and that
 // waited for the Organization's lock until after: the rotation read the
@@ -787,44 +832,11 @@ func TestInterruptedRotationMovedAsItTookItsLease(t *testing.T) {
 	vault := o.registerVault("HR production", testVault, o.contoso)
 	o.share(vault, allTeams())
 	o.requestRotation()
-	// The rotation runs, and the test looks on, as other processes do: the
-	// API's pool has one connection, which the move holds as it waits.
-	other := dbtest.OtherProcess(t, h.pool)
-	h.rotator = o.rotatorOn(other, propagationWait)
-	hold, err := other.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = hold.Rollback(context.WithoutCancel(t.Context())) }()
-	if _, err := hold.Exec(t.Context(), `SELECT id FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, o.orgID); err != nil {
-		t.Fatal(err)
-	}
-	moved := make(chan *response, 1)
-	go func() {
-		moved <- h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, o.b.Id),
-			api.UpdateRotationBindingRequest{RegisteredVaultId: &vault, KeyVaultSecretName: o.b.KeyVaultSecretName})
-	}()
-	// A transaction waiting for a row's lock holds that row's tuple lock.
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
-		var waiting bool
-		if err := other.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_locks
-			WHERE locktype = 'tuple' AND relation = 'organizations'::regclass
-			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the move never waited for the Organization's lock")
-		}
-	}
+	finish := o.callAsARotationTakesItsLease(o.blake, http.MethodPut, bindingPath(o.hr.Id, o.b.Id),
+		api.UpdateRotationBindingRequest{RegisteredVaultId: &vault, KeyVaultSecretName: o.b.KeyVaultSecretName})
 	h.hooks.afterAddPassword = func(string) {
 		h.hooks.afterAddPassword = nil
-		if err := hold.Commit(t.Context()); err != nil {
-			t.Error(err)
-		}
-		wantStatus(t, <-moved, http.StatusOK)
+		wantStatus(t, finish(), http.StatusOK)
 	}
 	key := o.crash(crashWritten)
 	if v := o.binding().RegisteredVault; v == nil || v.Id != vault {
@@ -835,6 +847,35 @@ func TestInterruptedRotationMovedAsItTookItsLease(t *testing.T) {
 	o.next(bindings.OutcomeRotated)
 	if b := o.binding(); o.recorded(key) || o.added() != added+1 || b.RotationQueued {
 		t.Errorf("recorded %v, %d created, queued %v: the move's rotation was dropped", o.recorded(key), o.added()-added, b.RotationQueued)
+	}
+}
+
+// TestForcedAsARotationTookItsLease covers Force rotation, whose transaction
+// began before a rotation took its lease, and that waited for the
+// Organization's lock until after: that rotation read the binding as it was
+// before, so the forced rotation is still asked for once it succeeds, however
+// their transactions' start times compare.
+func TestForcedAsARotationTookItsLease(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	o.requestRotation()
+	finish := o.callAsARotationTakesItsLease(o.blake, http.MethodPost, bindingPath(o.hr.Id, o.b.Id)+"/rotate", api.ForceRotationRequest{})
+	h.hooks.afterAddPassword = func(string) {
+		h.hooks.afterAddPassword = nil
+		wantStatus(t, finish(), http.StatusAccepted)
+	}
+	o.next(bindings.OutcomeRotated)
+	if h.hooks.afterAddPassword != nil {
+		t.Fatal("the rotation created no client secret")
+	}
+	if !o.binding().RotationQueued {
+		t.Fatal("the forced rotation was dropped by the one that took its lease as it was asked for")
+	}
+	added := o.added()
+	o.next(bindings.OutcomeRotated)
+	if d := o.rotated(); o.added() != added+1 || d["forced"] != true || o.binding().RotationQueued {
+		t.Errorf("%d created; Rotated says %v", o.added()-added, d)
 	}
 }
 

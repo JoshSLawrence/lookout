@@ -2074,12 +2074,16 @@ func (q *Queries) RequestCleanup(ctx context.Context, arg RequestCleanupParams) 
 }
 
 const requestRotation = `-- name: RequestRotation :one
-UPDATE rotation_bindings SET rotation_requested_at = now(), updated_at = now()
+UPDATE rotation_bindings SET rotation_requested_at = clock_timestamp(), updated_at = now()
 WHERE id = $1
 RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by
 `
 
-// Asks for a rotation now, as forced rotation does.
+// Asks for a rotation now, as forced rotation does. The request is dated
+// when this runs, under the binding's row lock, as for UpdateBinding: a
+// rotation that took its lease meanwhile read the binding as it was before,
+// and keeps only a request dated after its lease began
+// (RecordRotationSucceeded).
 func (q *Queries) RequestRotation(ctx context.Context, id uuid.UUID) (RotationBinding, error) {
 	row := q.db.QueryRow(ctx, requestRotation, id)
 	var i RotationBinding
