@@ -5,13 +5,17 @@
 -- together: a sync that switches a tenant to list sync sets the time, and
 -- saving the connection and Test the connection set it as they switch it
 -- back. Migration 00056 dated every tenant then on list sync. So none should
--- lack one; one that does anyway, as from an edit by hand, is dated as 00056
--- dated them, before the constraint holds it.
+-- lack one; one that does anyway, as from an edit by hand, is dated before
+-- the constraint holds it: from the latest audit entry that records its
+-- switch, or else from the migration. Only an entry of this registration
+-- counts, in its Organization and since it was registered, not one from
+-- before it was removed and registered again (00056 doesn't check either).
 UPDATE entra_tenants t
 SET sync_mode_changed_at = coalesce((
     SELECT max(a.created_at) FROM audit_entries a
     WHERE a.action = 'entra_tenant.switched_to_list_sync'
       AND a.target_type = 'entra_tenant' AND a.target_id = t.tenant_id::text
+      AND a.organization_id = t.organization_id AND a.created_at >= t.created_at
 ), now())
 WHERE t.sync_mode = 'list' AND t.sync_mode_changed_at IS NULL;
 
