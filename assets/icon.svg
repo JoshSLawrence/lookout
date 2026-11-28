@@ -1,41 +1,35 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Lookout">
-  <!-- Lookout mark, "morning in the firs": a fire-lookout tower on a ridge
-       against a pale morning sun. Hand-authored. The small variant is
-       web/public/favicon.svg. -->
+  <!-- The Lookout mark, "tower in the firs": the tower between two firs
+       above the water, against a pale low sun, with its reflection below.
+       Hand-authored. It's web/public/favicon.svg's drawing at 2x, with no
+       extra detail: the mark is the same at every size. BrandMark.tsx
+       inlines it in the sidebar: change all three together. -->
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#186a4f"/>
-      <stop offset="1" stop-color="#a8d8c0"/>
+      <stop offset="0" stop-color="#0e5f7d"/>
+      <stop offset="1" stop-color="#8fcdd3"/>
     </linearGradient>
     <clipPath id="tile">
       <rect width="64" height="64" rx="14"/>
     </clipPath>
   </defs>
   <g clip-path="url(#tile)">
-    <rect width="64" height="64" fill="url(#sky)"/>
-    <circle cx="32" cy="40" r="19" fill="#f6ecc0"/>
-    <g fill="#0c2219">
-      <!-- Ridge line -->
-      <path d="M0 52 C10 49 18 48.5 32 49 C44 49.5 54 51 64 50 V64 H0 Z"/>
-      <!-- Roof, with eaves overhanging the cabin -->
-      <path d="M32 11 L46 21 H18 Z"/>
-      <!-- Cabin, with the window band cut out below -->
-      <rect x="21" y="21" width="22" height="11"/>
-      <!-- Deck -->
-      <rect x="19" y="31.5" width="26" height="2.5"/>
-    </g>
-    <!-- Wraparound window band, split by mullions -->
-    <rect x="22.5" y="23" width="19" height="5" fill="#f6ecc0"/>
-    <g fill="#0c2219">
-      <rect x="27" y="23" width="1.5" height="5"/>
-      <rect x="31.25" y="23" width="1.5" height="5"/>
-      <rect x="35.5" y="23" width="1.5" height="5"/>
-    </g>
-    <!-- Four stilts with cross-bracing -->
-    <g stroke="#0c2219" stroke-linecap="round" fill="none">
-      <path stroke-width="2.25" d="M22.5 34 L18.5 50 M41.5 34 L45.5 50"/>
-      <path stroke-width="1.75" d="M28.5 34 L27 49.5 M35.5 34 L37 49.5"/>
-      <path stroke-width="1.25" d="M20.6 41.5 H43.4 M22.2 35 L43.1 40.8 M41.8 35 L20.9 40.8 M20.4 42.3 L44.7 48.8 M43.6 42.3 L19.3 48.8"/>
+    <g transform="scale(2)">
+      <rect width="32" height="32" fill="url(#sky)"/>
+      <circle cx="16" cy="17" r="8.5" fill="#fbe7ae"/>
+      <g fill="#0b2226">
+        <!-- The two firs -->
+        <path d="M3.5 11 L6.5 18 H5.5 L8 26 H-1 L1.5 18 H0.5 Z M28.5 11 L31.5 18 H30.5 L33 26 H24 L26.5 18 H25.5 Z"/>
+        <!-- Roof, cab, deck and legs -->
+        <path d="M16 4 L24 10 H8 Z"/>
+        <rect x="10" y="10" width="12" height="6"/>
+        <rect x="8" y="16" width="16" height="2"/>
+        <path d="M10 18 H12 L11 26 H9 Z M20 18 H22 L23 26 H21 Z"/>
+      </g>
+      <!-- The water, the window band and the sun's reflection -->
+      <rect y="26" width="32" height="6" fill="#0e5f7d"/>
+      <rect x="12" y="12" width="8" height="2" fill="#fbe7ae"/>
+      <rect x="11" y="28" width="10" height="2" rx="1" fill="#fbe7ae"/>
     </g>
   </g>
 </svg>

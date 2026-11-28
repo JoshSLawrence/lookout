@@ -36,7 +36,7 @@ var emailTokens = map[string]emailToken{
 	"neutral-soft-fg": {"#3f4b47", "#cfd8d5"},
 	"accent-soft":     {"#dceef6", "#0f2c3a"},
 	"accent-soft-fg":  {"#0b4f69", "#8fd3f0"},
-	"mark-tile":       {"#186a4f", "#1b5f49"},
+	"mark-tile":       {"#0e5f7d", "#135a75"},
 }
 
 // emailTokenWebName names the web token an email token copies, where the

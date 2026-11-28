@@ -43,10 +43,10 @@ All pairs below were checked with the WCAG 2.x formula; every text-on-background
 | `--info-soft` / `-fg` | `#ebe9fb` / `#4a3fa8` | `#231f4d` / `#bcb4fa` | connections, informational (6.8 / 8.0) |
 | `--neutral-soft` / `-fg` | `#eaeeec` / `#3f4b47` | `#24302d` / `#cfd8d5` | Unmanaged, counts (7.8 / 9.4) |
 | `--scrim` | `rgba(20,32,29,.45)` | `rgba(0,0,0,.6)` | dialog backdrop, drawer |
-| `--mark-sky-1` / `--mark-sky-2` | `#186a4f` / `#a8d8c0` | `#1b5f49` / `#93c2ab` | the brand mark's sky gradient, top to bottom (§7) |
-| `--mark-sun` | `#f6ecc0` | `#ebe1b6` | the brand mark's sun and window band |
-| `--mark-ink` | `#0c2219` | `#0b1f17` | the brand mark's tower and ridge |
-| `--mark-edge` | `rgba(12,34,25,.12)` | `rgba(232,239,234,.2)` | the brand mark's faint edge, so the tile keeps its rounded outline on a dark surface (§7) |
+| `--mark-sky-1` / `--mark-sky-2` | `#0e5f7d` / `#8fcdd3` | `#135a75` / `#7dbac0` | the brand mark's sky gradient, top to bottom (§7) |
+| `--mark-sun` | `#fbe7ae` | `#f0dca6` | the brand mark's sun and window band |
+| `--mark-ink` | `#0b2226` | `#0a1f23` | the brand mark's tower and ridge |
+| `--mark-edge` | `rgba(11,34,38,.12)` | `rgba(233,239,237,.2)` | the brand mark's faint edge, so the tile keeps its rounded outline on a dark surface (§7) |
 
 Notes:
 
@@ -319,7 +319,7 @@ Not adding:
 
 ## 7. Brand mark
 
-"Morning in the firs": the fire-lookout tower on a ridge, in fir ink, against a pale morning sun, in a sky of fir green fading to fog. `assets/icon.svg` is the full drawing and `favicon.svg` its small variant. The sidebar inlines the 32-grid variant (`BrandMark` in `web/src/components/`) at 26px with a 7px radius and `--shadow-sm`, coloured by the `--mark-*` tokens (§2.1) so dark mode softens it. The tile has a faint 1-unit edge inside its outline, `--mark-edge`: the mark's ink at 12% in light, where it's barely there, and a pale line at 20% in dark, where the tile's dark ground would otherwise merge with the surface and its rounded bottom would read as cut off. The sign-in card's image takes the same edge as an outline, `favicon.svg` draws it only under `prefers-color-scheme: dark`, and the email's PNG has it baked in, faint enough for a light inbox (`mise run icons`, email.md §3.4). Wordmark is Inter 600 15px, `-0.01em`, in `--fg`, 10px right of the mark; no tagline. Favicons and the sign-in page keep the full-colour mark.
+"Tower in the firs": the fire-lookout tower between two firs above the water, against a pale low sun, in a sky of sea blue fading to pale teal, with the sun's reflection below. It's one simple drawing on a 32-unit grid, the same at every size, with no detail that only a large rendering shows, and its straight edges on even units so they fall on whole pixels at 16px: `BrandMark` in `web/src/components/`, `assets/icon.svg` (the same drawing at 2x, for the app icons and the email) and `favicon.svg` all draw it. The sidebar inlines it at 26px with a 7px radius and `--shadow-sm`, coloured by the `--mark-*` tokens (§2.1) so dark mode softens it. The tile has a faint 1-unit edge inside its outline, `--mark-edge`: the mark's ink at 12% in light, where it's barely there, and a pale line at 20% in dark, where the tile's dark ground would otherwise merge with the surface and its rounded bottom would read as cut off. The sign-in card's image takes the same edge as an outline, `favicon.svg` draws it only under `prefers-color-scheme: dark`, and the email's PNG has it baked in, faint enough for a light inbox (`mise run icons`, email.md §3.4). Wordmark is Inter 600 15px, `-0.01em`, in `--fg`, 10px right of the mark; no tagline. Favicons and the sign-in page keep the full-colour mark.
 
 ## 8. Email
 

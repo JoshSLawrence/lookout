@@ -34,7 +34,7 @@ render "$work/icon-square.svg" 180 web/public/apple-touch-icon.png
 # can't follow the theme, so it carries a faint pale edge, inside the
 # tile's outline, that keeps the tile's rounded shape on a dark inbox and
 # is barely there on a light one (direction.md §7).
-sed 's|</svg>|  <rect x="0.5" y="0.5" width="63" height="63" rx="13.5" fill="none" stroke="#e8efea" stroke-opacity="0.16" stroke-width="1.15"/></svg>|' \
+sed 's|</svg>|  <rect x="0.5" y="0.5" width="63" height="63" rx="13.5" fill="none" stroke="#e9efed" stroke-opacity="0.16" stroke-width="1.15"/></svg>|' \
   assets/icon.svg >"$work/icon-edge.svg"
 render "$work/icon-edge.svg" 56 server/internal/notify/templates/mark-56.png
 
