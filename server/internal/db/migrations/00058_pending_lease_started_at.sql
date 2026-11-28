@@ -7,7 +7,8 @@
 -- binding had when it began (#277). It's kept here, as the binding's own
 -- rotation_started_at ends with any rotation's or cleanup's lease, as when
 -- the next rotation fails before it records the write. NULL for one tracked
--- before this was kept, which goes by created_at.
+-- before this was kept, and for one a rotation found by its name
+-- (findOrphans), whose value went nowhere: each goes by created_at.
 ALTER TABLE rotation_pending_client_secrets
     ADD COLUMN lease_started_at timestamptz;
 

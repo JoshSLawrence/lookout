@@ -26,6 +26,10 @@ type left struct {
 	secret azure.ClientSecret
 	// createdAt is when it was created: the write was soon after.
 	createdAt time.Time
+	// leaseStartedAt is when the lease of the rotation that created it began,
+	// or createdAt if that isn't known: a rotation asked for after it is for
+	// the rotation after that one.
+	leaseStartedAt time.Time
 }
 
 // findWritten finds, among the client secrets that earlier rotations of the
@@ -85,7 +89,7 @@ func (r *Rotator) findWritten(ctx context.Context, log *slog.Logger, tg azure.Te
 		log.WarnContext(ctx, "an interrupted rotation wrote its client secret to Key Vault, but it has expired or is gone from Entra, so another replaces it", "key_id", latest)
 		return nil, "", nil
 	}
-	return &left{secret: app.ClientSecrets[i], createdAt: p.CreatedAt}, "", nil
+	return &left{secret: app.ClientSecrets[i], createdAt: p.CreatedAt, leaseStartedAt: since}, "", nil
 }
 
 // describeGraphRead says why Graph wouldn't let an interrupted rotation's app

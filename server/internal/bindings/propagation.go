@@ -239,11 +239,11 @@ func (r *Rotator) mustWait(row dbq.LockBindingForRotationRow, exists bool) bool 
 }
 
 // trackCreated records the client secret a rotation that holds lease has just
-// created, as trackPending does, and, in the same transaction, until when it
-// waits: not at all without wait, or if someone asked for it to be written
-// without waiting. If the rotation no longer holds the lease, it records
-// nothing and fails with errLeaseLost. Like trackPending, it locks the app
-// registration first (inAppTx).
+// created, as trackPending does, with when that lease began, and, in the same
+// transaction, until when it waits: not at all without wait, or if someone
+// asked for it to be written without waiting. If the rotation no longer holds
+// the lease, it records nothing and fails with errLeaseLost. Like
+// trackPending, it locks the app registration first (inAppTx).
 func (r *Rotator) trackCreated(ctx context.Context, row dbq.LockBindingForRotationRow, lease uuid.UUID, attempt orphans.Attempt, secret azure.ClientSecret, wait bool) (dbq.StartPropagationWaitRow, error) {
 	secs := 0.0
 	if wait {
@@ -259,7 +259,7 @@ func (r *Rotator) trackCreated(ctx context.Context, row dbq.LockBindingForRotati
 		if err != nil {
 			return fmt.Errorf("record the rotation's client secret: %w", err)
 		}
-		return track(ctx, q, row, attempt, secret)
+		return track(ctx, q, row, attempt, secret, true)
 	})
 	return started, err
 }
@@ -303,7 +303,7 @@ func (r *Rotator) propagate(ctx context.Context, log *slog.Logger, row dbq.LockB
 		}
 		return row, out, err
 	}
-	cur, err := r.recheck(ctx, row, lease, keyID)
+	cur, err := r.recheck(ctx, row, lease, keyID, out.writeNow)
 	return cur, out, err
 }
 
@@ -321,8 +321,11 @@ func (e *changedError) Error() string {
 // recheck reads the binding again after the wait, under its row lock, and
 // ends the wait, after which there's nothing to hurry. Minutes have passed, so
 // it checks that the rotation still holds its lease, that the client secret is
-// still pending, and that the binding is still the one the value is for.
-func (r *Rotator) recheck(ctx context.Context, row dbq.LockBindingForRotationRow, lease, keyID uuid.UUID) (dbq.LockBindingForRotationRow, error) {
+// still pending, and that the binding is still the one the value is for. seen
+// is the request to write without waiting that ended the wait, if one did:
+// the rotation goes by that one, and a request made after its last poll is
+// for the rotation after it.
+func (r *Rotator) recheck(ctx context.Context, row dbq.LockBindingForRotationRow, lease, keyID uuid.UUID, seen *writeNow) (dbq.LockBindingForRotationRow, error) {
 	var cur dbq.LockBindingForRotationRow
 	err := inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
 		var err error
@@ -348,7 +351,11 @@ func (r *Rotator) recheck(ctx context.Context, row dbq.LockBindingForRotationRow
 		if !pending {
 			return &changedError{why: "its new client secret is no longer tracked"}
 		}
-		if err := q.EndPropagationWait(ctx, dbq.EndPropagationWaitParams{ID: row.ID, Lease: &lease}); err != nil {
+		end := dbq.EndPropagationWaitParams{ID: row.ID, Lease: &lease}
+		if seen != nil {
+			end.UsedAt, end.UsedBy = &seen.at, seen.by
+		}
+		if err := q.EndPropagationWait(ctx, end); err != nil {
 			return fmt.Errorf("end the wait: %w", err)
 		}
 		return nil

@@ -419,7 +419,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		return r.fail(ctx, log, row, lease, message, err)
 	}
 	if written != nil {
-		out, err := r.succeed(ctx, log, row, lease, conn.Connection.Ref, written.secret, waited{}, &written.createdAt)
+		out, err := r.succeed(ctx, log, row, lease, conn.Connection.Ref, written.secret, waited{}, written)
 		if err != nil || jobCtx.Err() != nil {
 			return out, err
 		}
@@ -773,17 +773,21 @@ var errAttemptClaimed = errors.New("an orphan sweep claimed the attempt's client
 // Lookout tracks is never one its attempt might still claim as an orphan.
 // If a sweep resolved the attempt first, it records nothing and fails with
 // errAttemptClaimed: the client secret's value must go nowhere. It locks the
-// app registration first (inAppTx).
+// app registration first (inAppTx). It's for a client secret found by its
+// name (findOrphans), whose value went nowhere, so it records no lease start:
+// the lease it was created under may be an interrupted rotation's.
 func (r *Rotator) trackPending(ctx context.Context, row dbq.LockBindingForRotationRow, attempt orphans.Attempt, secret azure.ClientSecret) error {
 	return r.inAppTx(ctx, row.AppRegistrationID, func(_ pgx.Tx, q *dbq.Queries) error {
-		return track(ctx, q, row, attempt, secret)
+		return track(ctx, q, row, attempt, secret, false)
 	})
 }
 
-// track is trackPending, inside q.
-func track(ctx context.Context, q *dbq.Queries, row dbq.LockBindingForRotationRow, attempt orphans.Attempt, secret azure.ClientSecret) error {
+// track is trackPending, inside q. underLease is whether the rotation that
+// holds the binding's lease has just created secret, so that it records when
+// that lease began.
+func track(ctx context.Context, q *dbq.Queries, row dbq.LockBindingForRotationRow, attempt orphans.Attempt, secret azure.ClientSecret, underLease bool) error {
 	if err := q.InsertPendingClientSecret(ctx, dbq.InsertPendingClientSecretParams{
-		BindingID: row.ID, AppRegistrationID: row.AppRegistrationID, KeyID: secret.KeyID, EndAt: secret.End,
+		BindingID: row.ID, AppRegistrationID: row.AppRegistrationID, KeyID: secret.KeyID, EndAt: secret.End, CreatedUnderLease: underLease,
 	}); err != nil {
 		return err
 	}
@@ -999,12 +1003,16 @@ func (r *Rotator) lockOutcome(ctx context.Context, q *dbq.Queries, row dbq.LockB
 // left pending are superseded, and Rotated goes out. wroteAs is the connection
 // it wrote with, and how what it did about the propagation wait.
 //
-// interruptedAt, if set, is when an earlier rotation, which was interrupted
-// after it wrote secret, created it. Lookout knows neither which connection
-// that wrote with nor how it waited.
+// interrupted, if set, is secret as an earlier rotation, which was
+// interrupted after it wrote it, left it. Lookout knows neither which
+// connection that wrote with nor how it waited.
 func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, wroteAs vaultcreds.Ref, secret azure.ClientSecret,
-	how waited, interruptedAt *time.Time,
+	how waited, interrupted *left,
 ) (Outcome, error) {
+	var interruptedAt, interruptedLease *time.Time
+	if interrupted != nil {
+		interruptedAt, interruptedLease = &interrupted.createdAt, &interrupted.leaseStartedAt
+	}
 	// Record it even if the job's context ends now: the vault holds the new
 	// value.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomeTimeout)
@@ -1060,7 +1068,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 			sameID(cur.VaultEntraTenantID, row.VaultEntraTenantID) && sameID(cur.VaultKeyVaultConnectionID, row.VaultKeyVaultConnectionID)
 		verified := wrote && reachedWith(cur) == wroteAs && interruptedAt == nil
 		if err := q.RecordRotationSucceeded(ctx, dbq.RecordRotationSucceededParams{
-			ID: cur.ID, Wrote: wrote, Verified: verified, InterruptedAt: interruptedAt,
+			ID: cur.ID, Wrote: wrote, Verified: verified, InterruptedAt: interruptedAt, InterruptedLeaseStartedAt: interruptedLease,
 		}); err != nil {
 			return fmt.Errorf("record the rotation: %w", err)
 		}
@@ -1428,7 +1436,10 @@ func (w *RotateWorker) Timeout(*river.Job[RotateArgs]) time.Duration {
 
 // Work implements river.Worker. A failed rotation returns its error, so
 // River retries it with backoff. An interrupted one is snoozed: it runs again
-// soon, without counting as an attempt.
+// soon, without counting as an attempt. So is one that succeeded while a
+// rotation was forced, whose own job River dropped as this one ran (RotateArgs
+// are unique): it runs again at once, rather than on the scheduler's next
+// pass.
 //
 // Once the binding is failing, a job tries once: it isn't retried, and the
 // scheduler tries again every RetryFailingEvery, or when someone asks.
@@ -1437,15 +1448,34 @@ func (w *RotateWorker) Work(ctx context.Context, job *river.Job[RotateArgs]) err
 	// timeout, though the rotation goes on to another.
 	ctx, cancel := context.WithTimeout(ctx, RotateTimeout(w.Rotator.propagationWait))
 	defer cancel()
-	_, err := w.Rotator.Rotate(ctx, job.Args.BindingID)
+	out, err := w.Rotator.Rotate(ctx, job.Args.BindingID)
 	if errors.Is(err, ErrInterrupted) {
 		return river.JobSnooze(interruptSnooze)
+	}
+	if err == nil && out == OutcomeRotated && w.Rotator.requestedAgain(ctx, job.Args.BindingID) {
+		return river.JobSnooze(0)
 	}
 	var failure *RotationError
 	if errors.As(err, &failure) && failure.Failing {
 		return river.JobCancel(err)
 	}
 	return err
+}
+
+// requestedAgain reports whether a rotation of the binding is still asked for,
+// once one has succeeded: one forced as it ran. If it can't tell, it says no,
+// and the scheduler finds it.
+func (r *Rotator) requestedAgain(ctx context.Context, bindingID uuid.UUID) bool {
+	again, err := r.q.IsRotationRequested(ctx, bindingID)
+	if err != nil && ctx.Err() != nil {
+		// The job's time is up, or the worker is stopping.
+		return false
+	}
+	if err != nil {
+		r.log.WarnContext(ctx, "couldn't read whether a rotation is still asked for; the scheduler queues it if it is", "binding_id", bindingID, "error", err)
+		return false
+	}
+	return again
 }
 
 // ScheduleRotationsArgs are the (empty) arguments of the periodic job that

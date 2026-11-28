@@ -4,10 +4,14 @@
 -- rotation_write_now_at) that the rotation holding the lease went by when its
 -- wait ended, or was skipped, or NULL if there was none, and
 -- rotation_write_now_used_by who made it, as rotation_write_now_by had it.
--- From then on, that rotation writes, and a request made since is for the
+-- From then on, that rotation writes, and a request made since, by Force
+-- rotation with Write now (rotation_write_now_forced, 00060), is for the
 -- rotation after it: its outcome clears only the one it went by, and it's
--- the one it went by that people see it writing for (#276). Like
--- rotation_created_at, they end with the lease.
+-- the one it went by that people see it writing for (#276). A wait that ends
+-- before it looks goes by Write now pressed since its last look, which was
+-- for it. They end with the rotation's outcome, but stay once it's
+-- interrupted, for the rotation that takes its place (TakeRotationLease,
+-- #326).
 ALTER TABLE rotation_bindings
     ADD COLUMN rotation_write_now_used_at timestamptz,
     ADD COLUMN rotation_write_now_used_by uuid REFERENCES accounts (id) ON DELETE SET NULL,

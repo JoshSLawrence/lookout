@@ -106,6 +106,7 @@ func (o *waitingOrg) later(d time.Duration) {
 	o.h.exec(`UPDATE rotation_bindings SET rotation_started_at = rotation_started_at - make_interval(secs => $1),
 		rotation_created_at = rotation_created_at - make_interval(secs => $1), rotation_writes_at = rotation_writes_at - make_interval(secs => $1),
 		rotation_requested_at = rotation_requested_at - make_interval(secs => $1), rotation_write_now_at = rotation_write_now_at - make_interval(secs => $1),
+		rotation_write_now_used_at = rotation_write_now_used_at - make_interval(secs => $1),
 		vault_verified_at = vault_verified_at - make_interval(secs => $1), last_rotated_at = last_rotated_at - make_interval(secs => $1),
 		last_attempt_at = last_attempt_at - make_interval(secs => $1), broken_at = broken_at - make_interval(secs => $1)`, d.Seconds())
 	o.h.exec(`UPDATE rotation_pending_client_secrets SET created_at = created_at - make_interval(secs => $1),
@@ -349,6 +350,34 @@ func TestInterruptedRotationNotInKeyVault(t *testing.T) {
 	}
 }
 
+// TestInterruptedRotationFoundByItsName covers the client secret of a rotation
+// that died before Lookout recorded it, which the next rotation finds by its
+// name and records as pending: its lease_started_at is NULL, as the lease it
+// was created under is the one that died, not the one that found it. Its value
+// went nowhere.
+func TestInterruptedRotationFoundByItsName(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	key := o.crashed(crashCreated)
+	if o.pending() != 0 {
+		t.Fatal("the rotation that died recorded its client secret")
+	}
+	h.hooks.afterCheck = func() {
+		h.hooks.afterCheck = nil
+		if n := h.count(`SELECT count(*) FROM rotation_pending_client_secrets WHERE key_id = $1 AND lease_started_at IS NULL`, key); n != 1 {
+			t.Errorf("%d pending client secrets that the rotation that found it recorded without a lease start", n)
+		}
+	}
+	o.next(bindings.OutcomeRotated)
+	if h.hooks.afterCheck != nil {
+		t.Fatal("the rotation didn't check the Key Vault secret")
+	}
+	if !o.supersedes(key) || o.recorded(key) || o.leftover() != 0 {
+		t.Errorf("superseded %v, recorded %v, left over %d", o.supersedes(key), o.recorded(key), o.leftover())
+	}
+}
+
 // TestInterruptedRotationEnabledVersion covers a disabled version under the
 // enabled one that an interrupted rotation wrote, and one that's enabled again
 // before the next rotation: it's recorded.
@@ -526,9 +555,14 @@ func TestInterruptedRotationForcedSince(t *testing.T) {
 				string(audit.BindingRotated), key.String()); n != 1 {
 				t.Errorf("%d Rotated entries of the interrupted one", n)
 			}
-			// A request to write now made before this rotation recorded the
-			// interrupted one's client secret ends with that: press it again.
-			if d := o.rotated(); d["forced"] != true || d["interrupted"] != nil || d["writeNowAt"] != nil || len(o.waits) != 1 {
+			// Forced with Write now after the interrupted one died, it's for
+			// the rotation forced, which doesn't wait: whoever forces with
+			// Write now wants it now.
+			waits, by := 1, any(nil)
+			if writeNow {
+				waits, by = 0, o.blake.accountID.String()
+			}
+			if d := o.rotated(); d["forced"] != true || d["interrupted"] != nil || d["writeNowBy"] != by || len(o.waits) != waits {
 				t.Errorf("Rotated says %v after waits of %v", d, o.waits)
 			}
 		})
@@ -774,6 +808,73 @@ func TestInterruptedRotationMovedBeforeItCreated(t *testing.T) {
 	}
 }
 
+// TestInterruptedRotationForcedBeforeItCreated covers a rotation forced after
+// another took its lease, but before it created its client secret, which then
+// wrote and died. The forced rotation was asked for after that one began, so it
+// isn't that one's: the next rotation records the write and still rotates for
+// it, as a rotation that succeeds keeps every request made after its lease
+// began.
+func TestInterruptedRotationForcedBeforeItCreated(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	old := o.binding().CurrentClientSecret.KeyId
+	o.requestRotation()
+	h.hooks.afterAddPassword = func(string) {
+		h.hooks.afterAddPassword = nil
+		o.forceRotation(o.hr.Id, o.b.Id)
+	}
+	key := o.crash(crashWritten)
+	o.later(crashedFor)
+	added := o.added()
+	o.next(bindings.OutcomeRotated)
+	b := o.binding()
+	if !o.recorded(key) || o.added() != added+1 || b.CurrentClientSecret.KeyId == key || !o.supersedes(key) || !o.supersedes(old) || b.RotationQueued || o.leftover() != 0 {
+		t.Errorf("recorded %v, %d created, binding %+v: the rotation forced as the one that died began was dropped", o.recorded(key), o.added()-added, b)
+	}
+	if d := o.rotated(); d["forced"] != true || d["interrupted"] != nil {
+		t.Errorf("the forced rotation's Rotated says %v", d)
+	}
+}
+
+// TestForcedWithWriteNowAsAnInterruptedRotationIsRecorded covers Force
+// rotation with Write now while a rotation records an interrupted one's write,
+// creating nothing: the request is for the rotation forced, which follows at
+// once and doesn't wait. That holds for a force whose transaction began before
+// the recording rotation took its lease, and committed after.
+func TestForcedWithWriteNowAsAnInterruptedRotationIsRecorded(t *testing.T) {
+	t.Parallel()
+	for what, early := range map[string]bool{"forced as it runs": false, "forced as it takes its lease": true} {
+		t.Run(what, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			h := o.h
+			key := o.crashed(crashWritten)
+			force := func() { o.forceWriteNow(o.blake) }
+			if early {
+				finish := o.callAsARotationTakesItsLease(o.blake, http.MethodPost, bindingPath(o.hr.Id, o.b.Id)+"/rotate", api.ForceRotationRequest{WriteNow: new(true)})
+				force = func() { wantStatus(t, finish(), http.StatusAccepted) }
+			}
+			h.hooks.afterCheck = func() {
+				h.hooks.afterCheck = nil
+				force()
+			}
+			added := o.added()
+			o.waits = nil
+			o.next(bindings.OutcomeRotated)
+			if h.hooks.afterCheck != nil {
+				t.Fatal("nobody forced a rotation")
+			}
+			if !o.recorded(key) || o.added() != added+1 || o.binding().RotationQueued || o.leftover() != 0 {
+				t.Fatalf("recorded %v, %d created, left over %d", o.recorded(key), o.added()-added, o.leftover())
+			}
+			if d := o.rotated(); len(o.waits) != 0 || d["writeNowBy"] != o.blake.accountID.String() || d["forced"] != true {
+				t.Errorf("the rotation forced with Write now waited %v; Rotated says %v", o.waits, d)
+			}
+		})
+	}
+}
+
 // callAsARotationTakesItsLease starts b's call to the API, whose transaction
 // begins and then waits for the Organization's lock, which the test holds,
 // so that a rotation run meanwhile takes the binding's lease after the call's
@@ -940,7 +1041,8 @@ func (q *failQuery) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d pgx.T
 
 // TestStoppedAsItReadsEntra covers a worker that's stopped, as for a deploy,
 // while a rotation reads the client secret an interrupted one wrote: it counts
-// as no failure, and a request to write without waiting stays.
+// as no failure, and a request to write without waiting stays, for the
+// rotation forced with it.
 func TestStoppedAsItReadsEntra(t *testing.T) {
 	parallel(t)
 	o := newWrittenOrg(t)
@@ -963,9 +1065,10 @@ func TestStoppedAsItReadsEntra(t *testing.T) {
 	}
 	o.waits = nil
 	o.next(bindings.OutcomeRotated)
-	// The request was for the interrupted one, which has now been recorded.
-	if !o.recorded(key) || o.added() != added+1 || len(o.waits) != 1 {
-		t.Errorf("recorded %v, %d created, waits %v", o.recorded(key), o.added()-added, o.waits)
+	// The request, made after the interrupted one died, is for the rotation
+	// forced, which doesn't wait.
+	if !o.recorded(key) || o.added() != added+1 || len(o.waits) != 0 || o.rotated()["writeNowBy"] != o.blake.accountID.String() {
+		t.Errorf("recorded %v, %d created, waits %v, Rotated says %v", o.recorded(key), o.added()-added, o.waits, o.rotated())
 	}
 }
 
@@ -1391,9 +1494,9 @@ func TestScheduledWriteNowThenForcedWithout(t *testing.T) {
 }
 
 // TestScheduledWriteNowThenForcedWith covers the same, with the rotation
-// forced with Write now: Avery's request stands for the interrupted one, so
-// Blake's adds nothing, and ends with it. The forced rotation waits, until
-// someone presses Write now for it.
+// forced with Write now: Avery's request was for the interrupted one, which
+// went by it, so Blake's is recorded, for the rotation forced, which doesn't
+// wait. Whoever forces with Write now wants it now.
 func TestScheduledWriteNowThenForcedWith(t *testing.T) {
 	parallel(t)
 	o := newWrittenOrg(t)
@@ -1402,23 +1505,84 @@ func TestScheduledWriteNowThenForcedWith(t *testing.T) {
 	o.later(crashedFor)
 	asked := o.asked()
 	o.forceWriteNow(o.blake)
-	if o.asked() != asked {
-		t.Errorf("Blake's request audited %d times, with Avery's standing", o.asked()-asked)
+	if o.asked() != asked+1 {
+		t.Errorf("Blake's request audited %d times, want once", o.asked()-asked)
 	}
 	o.waits = nil
+	o.next(bindings.OutcomeRotated)
+	if !o.recorded(key) || o.leftover() != 0 {
+		t.Fatalf("recorded %v, left over %d", o.recorded(key), o.leftover())
+	}
+	if d := o.rotated(); len(o.waits) != 0 || d["writeNowBy"] != o.blake.accountID.String() || d["forced"] != true {
+		t.Errorf("the rotation forced with Write now waited %v; Rotated says %v", o.waits, d)
+	}
+}
+
+// TestUnusedWriteNowAfterACrash covers a scheduled rotation that Avery asked
+// to write now after it last looked for a request, which then wrote and died:
+// the request went nowhere, and nobody has asked for a rotation since, so
+// recording that write clears it, rather than leaving it for a scheduled
+// rotation weeks later. That holds when the job ends as it records the write,
+// so that no rotation follows to withdraw the request.
+func TestUnusedWriteNowAfterACrash(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	h.exec(`UPDATE binding_client_secrets SET end_at = now() + interval '1 day' WHERE role = 'current'`)
 	o.during = func(poll func() bool) bool {
 		if poll() {
-			t.Error("the forced rotation didn't wait")
+			t.Error("the wait ended early")
 		}
-		wantStatus(t, o.writeNow(o.blake), http.StatusAccepted)
-		return poll()
+		wantStatus(t, o.writeNow(o.avery), http.StatusAccepted)
+		return false
 	}
+	key := o.crash(crashWritten)
+	o.later(crashedFor)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rotator, err := bindings.NewRotator(o.poolWith(&queryHook{name: "RecordRotationSucceeded", do: cancel}), bindings.RotatorOptions{
+		Keys: h.keys, Graph: o.graph, KeyVault: h.keyVault, Recorder: h.recorder, PropagationWait: propagationWait,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out, err := rotator.Rotate(ctx, o.b.Id); out != bindings.OutcomeRotated || err != nil {
+		t.Fatalf("rotation: %s, %v", out, err)
+	}
+	if !o.recorded(key) || o.leftover() != 0 {
+		t.Errorf("recorded %v, left over %d: the request stays for a later rotation", o.recorded(key), o.leftover())
+	}
+}
+
+// TestLateWriteNowDiesWithACrashedRotation covers Write now pressed after a
+// rotation last looked for a request, which then wrote and died, and a
+// rotation forced without Write now since: the request was for the one that
+// died, so the rotation that records its write clears it, and the forced
+// rotation waits.
+func TestLateWriteNowDiesWithACrashedRotation(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	o.during = func(poll func() bool) bool {
+		if poll() {
+			t.Error("the wait ended early")
+		}
+		wantStatus(t, o.writeNow(o.avery), http.StatusAccepted)
+		return false
+	}
+	o.requestRotation()
+	key := o.crash(crashWritten)
+	o.later(crashedFor)
+	o.forceRotation(o.hr.Id, o.b.Id)
+	o.waits = nil
 	o.next(bindings.OutcomeRotated)
-	if !o.recorded(key) || len(o.waits) != 1 {
-		t.Fatalf("recorded %v, waits %v", o.recorded(key), o.waits)
+	if !o.recorded(key) {
+		t.Fatal("the write of the one that died wasn't recorded")
 	}
-	if d := o.rotated(); d["writeNowBy"] != o.blake.accountID.String() || o.asked() != asked+1 {
-		t.Errorf("Rotated credits %v, want Blake, who pressed Write now as it waited; %d requests audited", d["writeNowBy"], o.asked()-asked)
+	if d := o.rotated(); len(o.waits) != 1 || d["writeNowBy"] != nil || d["forced"] != true {
+		t.Errorf("forced without Write now, it waited %v; Rotated says %v", o.waits, d)
+	}
+	if n := o.leftover(); n != 0 {
+		t.Errorf("%d left over", n)
 	}
 }
 

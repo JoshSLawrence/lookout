@@ -15,7 +15,9 @@ import (
 const abandonRotation = `-- name: AbandonRotation :execrows
 UPDATE rotation_bindings SET
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
-    rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL, rotation_write_now_used_by = NULL,
+    rotation_created_at = NULL, rotation_writes_at = NULL,
+    rotation_write_now_used_at = CASE WHEN $1::boolean THEN rotation_write_now_used_at END,
+    rotation_write_now_used_by = CASE WHEN $1::boolean THEN rotation_write_now_used_by END,
     rotation_write_now_at = CASE WHEN $1::boolean THEN rotation_write_now_at END,
     rotation_write_now_by = CASE WHEN $1::boolean THEN rotation_write_now_by END
 WHERE id = $2 AND rotation_lease = $3
@@ -30,7 +32,8 @@ type AbandonRotationParams struct {
 // Ends a rotation that wrote nothing and neither succeeded nor failed: it was
 // interrupted as it waited, or the binding changed. It's due again if it was.
 // With keep_write_now, a request to write without waiting stays for the
-// rotation that takes its place.
+// rotation that takes its place, and so does the one it went by, if any: a
+// write it was cut off in may be recorded by the next (RecordRotationSucceeded).
 func (q *Queries) AbandonRotation(ctx context.Context, arg AbandonRotationParams) (int64, error) {
 	result, err := q.db.Exec(ctx, abandonRotation, arg.KeepWriteNow, arg.ID, arg.Lease)
 	if err != nil {
@@ -43,7 +46,7 @@ const clearBroken = `-- name: ClearBroken :one
 
 UPDATE rotation_bindings SET broken_at = NULL, updated_at = now()
 WHERE id = $1
-RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by
+RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by, rotation_write_now_forced
 `
 
 // Repair.
@@ -87,6 +90,7 @@ func (q *Queries) ClearBroken(ctx context.Context, id uuid.UUID) (RotationBindin
 		&i.RotationWriteNowBy,
 		&i.RotationWriteNowUsedAt,
 		&i.RotationWriteNowUsedBy,
+		&i.RotationWriteNowForced,
 	)
 	return i, err
 }
@@ -349,21 +353,33 @@ func (q *Queries) EndCleanupLease(ctx context.Context, arg EndCleanupLeaseParams
 
 const endPropagationWait = `-- name: EndPropagationWait :exec
 UPDATE rotation_bindings SET rotation_writes_at = NULL,
-    rotation_write_now_used_at = rotation_write_now_at, rotation_write_now_used_by = rotation_write_now_by
-WHERE id = $1 AND rotation_lease = $2
+    rotation_write_now_used_at = CASE WHEN $1::timestamptz IS NOT NULL THEN $1::timestamptz
+        WHEN NOT rotation_write_now_forced THEN rotation_write_now_at END,
+    rotation_write_now_used_by = CASE WHEN $1::timestamptz IS NOT NULL THEN $2::uuid
+        WHEN NOT rotation_write_now_forced THEN rotation_write_now_by END
+WHERE id = $3 AND rotation_lease = $4
 `
 
 type EndPropagationWaitParams struct {
-	ID    uuid.UUID
-	Lease *uuid.UUID
+	UsedAt *time.Time
+	UsedBy *uuid.UUID
+	ID     uuid.UUID
+	Lease  *uuid.UUID
 }
 
 // Ends a rotation's wait, under the binding's row lock: from here on it
 // writes the value, so there's nothing to hurry. It goes by the request to
-// write without waiting there is, if any: one made later is for the rotation
-// after it.
+// write without waiting that its last poll saw, used_at by used_by, if any.
+// Otherwise it goes by Write now pressed after that poll, which was for it,
+// but not by Force rotation with Write now made since: that one is for the
+// rotation forced (rotation_write_now_forced).
 func (q *Queries) EndPropagationWait(ctx context.Context, arg EndPropagationWaitParams) error {
-	_, err := q.db.Exec(ctx, endPropagationWait, arg.ID, arg.Lease)
+	_, err := q.db.Exec(ctx, endPropagationWait,
+		arg.UsedAt,
+		arg.UsedBy,
+		arg.ID,
+		arg.Lease,
+	)
 	return err
 }
 
@@ -396,7 +412,7 @@ func (q *Queries) GetAppRegistrationRotationDefault(ctx context.Context, arg Get
 }
 
 const getBinding = `-- name: GetBinding :one
-SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by FROM rotation_bindings
+SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by, rotation_write_now_forced FROM rotation_bindings
 WHERE organization_id = $1 AND app_registration_id = $2 AND id = $3
 `
 
@@ -446,6 +462,7 @@ func (q *Queries) GetBinding(ctx context.Context, arg GetBindingParams) (Rotatio
 		&i.RotationWriteNowBy,
 		&i.RotationWriteNowUsedAt,
 		&i.RotationWriteNowUsedBy,
+		&i.RotationWriteNowForced,
 	)
 	return i, err
 }
@@ -481,7 +498,7 @@ func (q *Queries) GetBindingClientSecret(ctx context.Context, arg GetBindingClie
 }
 
 const getBindingForUpdate = `-- name: GetBindingForUpdate :one
-SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by FROM rotation_bindings
+SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by, rotation_write_now_forced FROM rotation_bindings
 WHERE organization_id = $1 AND app_registration_id = $2 AND id = $3
 FOR NO KEY UPDATE
 `
@@ -532,6 +549,7 @@ func (q *Queries) GetBindingForUpdate(ctx context.Context, arg GetBindingForUpda
 		&i.RotationWriteNowBy,
 		&i.RotationWriteNowUsedAt,
 		&i.RotationWriteNowUsedBy,
+		&i.RotationWriteNowForced,
 	)
 	return i, err
 }
@@ -716,7 +734,7 @@ INSERT INTO rotation_bindings (
     $10::integer, $11::integer,
     $12::text[], CASE WHEN $13::boolean THEN now() END, $14
 )
-RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by
+RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by, rotation_write_now_forced
 `
 
 type InsertBindingParams struct {
@@ -796,6 +814,7 @@ func (q *Queries) InsertBinding(ctx context.Context, arg InsertBindingParams) (R
 		&i.RotationWriteNowBy,
 		&i.RotationWriteNowUsedAt,
 		&i.RotationWriteNowUsedBy,
+		&i.RotationWriteNowForced,
 	)
 	return i, err
 }
@@ -830,7 +849,7 @@ func (q *Queries) InsertBindingClientSecret(ctx context.Context, arg InsertBindi
 const insertPendingClientSecret = `-- name: InsertPendingClientSecret :exec
 INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, lease_started_at)
 VALUES ($1, $2, $3, $4::timestamptz,
-    (SELECT b.rotation_started_at FROM rotation_bindings b WHERE b.id = $1))
+    CASE WHEN $5::boolean THEN (SELECT b.rotation_started_at FROM rotation_bindings b WHERE b.id = $1) END)
 ON CONFLICT DO NOTHING
 `
 
@@ -839,16 +858,22 @@ type InsertPendingClientSecretParams struct {
 	AppRegistrationID uuid.UUID
 	KeyID             uuid.UUID
 	EndAt             *time.Time
+	CreatedUnderLease bool
 }
 
-// Tracks a client secret that the rotation holding the binding's lease has
-// just created, with when that lease began.
+// Tracks a client secret that a rotation of the binding created. With
+// created_under_lease, it's the rotation holding the binding's lease, which
+// has just created it, and this records when that lease began. Otherwise
+// it's one a rotation found by its name (findOrphans), whose value went
+// nowhere, and lease_started_at is NULL: the lease it was created under may
+// not be the one there is.
 func (q *Queries) InsertPendingClientSecret(ctx context.Context, arg InsertPendingClientSecretParams) error {
 	_, err := q.db.Exec(ctx, insertPendingClientSecret,
 		arg.BindingID,
 		arg.AppRegistrationID,
 		arg.KeyID,
 		arg.EndAt,
+		arg.CreatedUnderLease,
 	)
 	return err
 }
@@ -888,6 +913,18 @@ type IsPendingClientSecretParams struct {
 // recorded it as current yet.
 func (q *Queries) IsPendingClientSecret(ctx context.Context, arg IsPendingClientSecretParams) (bool, error) {
 	row := q.db.QueryRow(ctx, isPendingClientSecret, arg.BindingID, arg.KeyID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const isRotationRequested = `-- name: IsRotationRequested :one
+SELECT EXISTS (SELECT 1 FROM rotation_bindings WHERE id = $1 AND rotation_requested_at IS NOT NULL AND paused_at IS NULL)::boolean
+`
+
+// Whether a rotation of the binding is asked for, and it isn't paused.
+func (q *Queries) IsRotationRequested(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, isRotationRequested, id)
 	var column_1 bool
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -1115,7 +1152,7 @@ func (q *Queries) ListBindingsDueForRotation(ctx context.Context, arg ListBindin
 
 const listBindingsOf = `-- name: ListBindingsOf :many
 
-SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by FROM rotation_bindings
+SELECT id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by, rotation_write_now_forced FROM rotation_bindings
 WHERE organization_id = $1 AND app_registration_id = $2
 ORDER BY created_at, id
 `
@@ -1178,6 +1215,7 @@ func (q *Queries) ListBindingsOf(ctx context.Context, arg ListBindingsOfParams) 
 			&i.RotationWriteNowBy,
 			&i.RotationWriteNowUsedAt,
 			&i.RotationWriteNowUsedBy,
+			&i.RotationWriteNowForced,
 		); err != nil {
 			return nil, err
 		}
@@ -1496,7 +1534,7 @@ func (q *Queries) LockAppRegistrationForKeyShare(ctx context.Context, id uuid.UU
 }
 
 const lockBindingForRotation = `-- name: LockBindingForRotation :one
-SELECT b.id, b.organization_id, b.app_registration_id, b.vault_uri, b.key_vault_secret_name, b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days, b.extra_recipients, b.failing_since, b.consecutive_failures, b.last_error, b.last_attempt_at, b.last_rotated_at, b.rotation_requested_at, b.rotation_lease, b.rotation_started_at, b.rotation_attempt_name, b.rotation_attempt_end, b.vault_verified_at, b.created_by, b.created_at, b.updated_at, b.broken_at, b.paused_at, b.state, b.registered_vault_id, b.vault_entra_tenant_id, b.vault_key_vault_connection_id, b.rotation_created_at, b.rotation_writes_at, b.rotation_write_now_at, b.rotation_write_now_by, b.rotation_write_now_used_at, b.rotation_write_now_used_by,
+SELECT b.id, b.organization_id, b.app_registration_id, b.vault_uri, b.key_vault_secret_name, b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days, b.extra_recipients, b.failing_since, b.consecutive_failures, b.last_error, b.last_attempt_at, b.last_rotated_at, b.rotation_requested_at, b.rotation_lease, b.rotation_started_at, b.rotation_attempt_name, b.rotation_attempt_end, b.vault_verified_at, b.created_by, b.created_at, b.updated_at, b.broken_at, b.paused_at, b.state, b.registered_vault_id, b.vault_entra_tenant_id, b.vault_key_vault_connection_id, b.rotation_created_at, b.rotation_writes_at, b.rotation_write_now_at, b.rotation_write_now_by, b.rotation_write_now_used_at, b.rotation_write_now_used_by, b.rotation_write_now_forced,
     (b.rotation_started_at IS NOT NULL
         AND b.rotation_started_at > now() - make_interval(secs => $1::integer))::boolean AS lease_active,
     a.object_id, a.app_id, a.display_name AS app_registration_name, a.entra_tenant_id,
@@ -1559,6 +1597,7 @@ type LockBindingForRotationRow struct {
 	RotationWriteNowBy           *uuid.UUID
 	RotationWriteNowUsedAt       *time.Time
 	RotationWriteNowUsedBy       *uuid.UUID
+	RotationWriteNowForced       bool
 	LeaseActive                  bool
 	ObjectID                     uuid.UUID
 	AppID                        uuid.UUID
@@ -1634,6 +1673,7 @@ func (q *Queries) LockBindingForRotation(ctx context.Context, arg LockBindingFor
 		&i.RotationWriteNowBy,
 		&i.RotationWriteNowUsedAt,
 		&i.RotationWriteNowUsedBy,
+		&i.RotationWriteNowForced,
 		&i.LeaseActive,
 		&i.ObjectID,
 		&i.AppID,
@@ -1940,13 +1980,13 @@ UPDATE rotation_bindings SET
     failing_since = CASE WHEN $2::boolean THEN coalesce(failing_since, now()) ELSE failing_since END,
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL, rotation_write_now_used_by = NULL,
-    rotation_write_now_at = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
-        AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at END,
-    rotation_write_now_by = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
-        AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by END,
+    rotation_write_now_at = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
+        AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at END,
+    rotation_write_now_by = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
+        AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by END,
     updated_at = now()
 WHERE id = $3
-RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by
+RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by, rotation_write_now_forced
 `
 
 type RecordRotationFailedParams struct {
@@ -1958,8 +1998,8 @@ type RecordRotationFailedParams struct {
 // Ends a rotation that failed, and counts it. The binding becomes failing
 // when failing is set; it stays failing until a rotation succeeds. A
 // requested rotation stays requested, but a request to write without
-// waiting was for this one, unless it's for the next, as for
-// RecordRotationSucceeded.
+// waiting was for this one, unless it's for the rotation forced since, as
+// for RecordRotationSucceeded.
 func (q *Queries) RecordRotationFailed(ctx context.Context, arg RecordRotationFailedParams) (RotationBinding, error) {
 	row := q.db.QueryRow(ctx, recordRotationFailed, arg.LastError, arg.Failing, arg.ID)
 	var i RotationBinding
@@ -2000,6 +2040,7 @@ func (q *Queries) RecordRotationFailed(ctx context.Context, arg RecordRotationFa
 		&i.RotationWriteNowBy,
 		&i.RotationWriteNowUsedAt,
 		&i.RotationWriteNowUsedBy,
+		&i.RotationWriteNowForced,
 	)
 	return i, err
 }
@@ -2009,29 +2050,39 @@ UPDATE rotation_bindings b SET
     failing_since = NULL, broken_at = NULL, consecutive_failures = 0, last_error = NULL,
     last_attempt_at = now(), last_rotated_at = coalesce($1::timestamptz, now()),
     rotation_requested_at = CASE
-        WHEN rotation_requested_at > coalesce($1::timestamptz, rotation_started_at) THEN rotation_requested_at
+        WHEN rotation_requested_at > coalesce($2::timestamptz, $1::timestamptz, rotation_started_at)
+            THEN rotation_requested_at
     END,
     vault_verified_at = CASE
-        WHEN $2::boolean THEN now()
-        WHEN $3::boolean THEN greatest(vault_verified_at, least(coalesce($1::timestamptz, rotation_started_at),
+        WHEN $3::boolean THEN now()
+        WHEN $4::boolean THEN greatest(vault_verified_at, least(coalesce($1::timestamptz, rotation_started_at),
             (SELECT v.connection_changed_at FROM registered_vaults v WHERE v.id = b.registered_vault_id)))
         ELSE vault_verified_at
     END,
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL, rotation_write_now_used_by = NULL,
-    rotation_write_now_at = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
-        AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at END,
-    rotation_write_now_by = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
-        AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by END,
+    rotation_write_now_at = CASE
+        WHEN rotation_created_at IS NULL AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at
+            AND rotation_requested_at > coalesce($2::timestamptz, $1::timestamptz, rotation_started_at) THEN rotation_write_now_at
+        WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
+            AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at
+    END,
+    rotation_write_now_by = CASE
+        WHEN rotation_created_at IS NULL AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at
+            AND rotation_requested_at > coalesce($2::timestamptz, $1::timestamptz, rotation_started_at) THEN rotation_write_now_by
+        WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
+            AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by
+    END,
     updated_at = now()
-WHERE b.id = $4
+WHERE b.id = $5
 `
 
 type RecordRotationSucceededParams struct {
-	InterruptedAt *time.Time
-	Verified      bool
-	Wrote         bool
-	ID            uuid.UUID
+	InterruptedAt             *time.Time
+	InterruptedLeaseStartedAt *time.Time
+	Verified                  bool
+	Wrote                     bool
+	ID                        uuid.UUID
 }
 
 // Ends a rotation that succeeded. The rotation threshold now counts from
@@ -2039,8 +2090,12 @@ type RecordRotationSucceededParams struct {
 // rotation asked for after this one started, such as for a new vault,
 // stays asked for. A request to write without waiting was for this one,
 // unless this one's wait had ended, or was skipped, and it went by another,
-// or none (rotation_write_now_used_at): a request made since is for the
-// next.
+// or none (rotation_write_now_used_at): another request is one made by Force
+// rotation with Write now (rotation_write_now_forced), for the rotation
+// forced since this one created its client secret, and stays if there's one.
+// A Write now that this one didn't go by was for it, and ends with it.
+// rotation_created_at dates this one, as a failed write renews
+// rotation_started_at (MayRemoveWritten).
 //
 // vault_verified_at is when it last wrote to its vault and name (wrote):
 // now, if it's verified, with the connection the vault has now. If it wrote
@@ -2053,12 +2108,19 @@ type RecordRotationSucceededParams struct {
 //
 // interrupted_at, if it isn't NULL, is when an earlier rotation created the
 // client secret, which it wrote and, interrupted, never recorded: what's
-// dated by the rotation counts from then. A request to write without waiting
-// was for that one, as for any other: this one created nothing, so it never
-// went by one.
+// dated by the rotation counts from then. interrupted_lease_started_at is
+// when that rotation's lease began, as for rotation_started_at: a rotation
+// asked for after that is for the one after it, and stays asked for. A
+// request to write without waiting that the interrupted one went by
+// (rotation_write_now_used_at, kept from it) was its: this one created
+// nothing, so it never went by one. Another made by Force rotation with
+// Write now is for the rotation forced since, and stays while that is asked
+// for: a request is never left for a scheduled rotation. A Write now that
+// neither went by was for the interrupted one, and ends with it.
 func (q *Queries) RecordRotationSucceeded(ctx context.Context, arg RecordRotationSucceededParams) error {
 	_, err := q.db.Exec(ctx, recordRotationSucceeded,
 		arg.InterruptedAt,
+		arg.InterruptedLeaseStartedAt,
 		arg.Verified,
 		arg.Wrote,
 		arg.ID,
@@ -2089,7 +2151,7 @@ func (q *Queries) RequestCleanup(ctx context.Context, arg RequestCleanupParams) 
 const requestRotation = `-- name: RequestRotation :one
 UPDATE rotation_bindings SET rotation_requested_at = clock_timestamp(), updated_at = now()
 WHERE id = $1
-RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by
+RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by, rotation_write_now_forced
 `
 
 // Asks for a rotation now, as forced rotation does. The request is dated
@@ -2137,36 +2199,36 @@ func (q *Queries) RequestRotation(ctx context.Context, id uuid.UUID) (RotationBi
 		&i.RotationWriteNowBy,
 		&i.RotationWriteNowUsedAt,
 		&i.RotationWriteNowUsedBy,
+		&i.RotationWriteNowForced,
 	)
 	return i, err
 }
 
 const requestWriteNow = `-- name: RequestWriteNow :execrows
-UPDATE rotation_bindings SET rotation_write_now_at = now(), rotation_write_now_by = $1, updated_at = now()
-WHERE id = $2 AND (rotation_write_now_at IS NULL OR ($3::boolean
-    AND rotation_write_now_at = rotation_write_now_used_at
-    AND rotation_started_at > now() - make_interval(secs => $4::integer)))
+UPDATE rotation_bindings SET rotation_write_now_at = clock_timestamp(), rotation_write_now_by = $1,
+    rotation_write_now_forced = $2::boolean, updated_at = now()
+WHERE id = $3 AND (rotation_write_now_at IS NULL OR ($2::boolean
+    AND rotation_write_now_at = rotation_write_now_used_at))
 `
 
 type RequestWriteNowParams struct {
 	AccountID *uuid.UUID
+	Forced    bool
 	ID        uuid.UUID
-	AfterUsed bool
-	LeaseSecs int32
 }
 
 // Asks for the next value written to Key Vault to be written without the
-// propagation wait, unless someone already has. With after_used, a request
-// that the rotation in progress, its lease younger than lease_secs by the
-// database's clock, has gone by already, as it writes, is for that one only:
-// this asks again, for the rotation after it.
+// propagation wait, unless someone already has. forced is whether it's part
+// of Force rotation with Write now, rather than Write now for a rotation
+// that waits (rotation_write_now_forced): only a forced request is ever for
+// a rotation after the one in progress. With forced, a request that a
+// rotation has gone by already, as it writes, is for that one only: this asks
+// again, for the rotation after it. That holds once the rotation was
+// interrupted and its lease expired: whoever forces with Write now wants it
+// now. The request is dated when this runs, under the binding's row lock, as
+// for RequestRotation.
 func (q *Queries) RequestWriteNow(ctx context.Context, arg RequestWriteNowParams) (int64, error) {
-	result, err := q.db.Exec(ctx, requestWriteNow,
-		arg.AccountID,
-		arg.ID,
-		arg.AfterUsed,
-		arg.LeaseSecs,
-	)
+	result, err := q.db.Exec(ctx, requestWriteNow, arg.AccountID, arg.Forced, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -2277,7 +2339,7 @@ func (q *Queries) TakeCleanupLease(ctx context.Context, arg TakeCleanupLeasePara
 const takeRotationLease = `-- name: TakeRotationLease :exec
 UPDATE rotation_bindings SET rotation_lease = $1, rotation_started_at = now(),
     rotation_attempt_name = $2::text, rotation_attempt_end = $3::timestamptz,
-    rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL, rotation_write_now_used_by = NULL
+    rotation_created_at = NULL, rotation_writes_at = NULL
 WHERE id = $4
 `
 
@@ -2289,7 +2351,11 @@ type TakeRotationLeaseParams struct {
 }
 
 // Marks a rotation of the binding as in progress, under its row lock, with
-// the client secret it will ask Graph for.
+// the client secret it will ask Graph for. Every outcome ends
+// rotation_write_now_used_at, so it's set only if an interrupted rotation
+// went by that request: it stays, so that the rotation that records that
+// one's write knows the request was its (RecordRotationSucceeded), until
+// this one goes by one itself.
 func (q *Queries) TakeRotationLease(ctx context.Context, arg TakeRotationLeaseParams) error {
 	_, err := q.db.Exec(ctx, takeRotationLease,
 		arg.Lease,
@@ -2344,7 +2410,7 @@ UPDATE rotation_bindings SET
     rotation_write_now_by = CASE WHEN $11::boolean THEN NULL ELSE rotation_write_now_by END,
     updated_at = now()
 WHERE id = $12
-RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by
+RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by, rotation_write_now_forced
 `
 
 type UpdateBindingParams struct {
@@ -2424,6 +2490,7 @@ func (q *Queries) UpdateBinding(ctx context.Context, arg UpdateBindingParams) (R
 		&i.RotationWriteNowBy,
 		&i.RotationWriteNowUsedAt,
 		&i.RotationWriteNowUsedBy,
+		&i.RotationWriteNowForced,
 	)
 	return i, err
 }

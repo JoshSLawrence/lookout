@@ -1112,12 +1112,14 @@ func (s *Service) WriteNow(ctx context.Context, m tenancy.Membership, appRegistr
 
 // requestWriteNow records a request to write b's next value without the
 // propagation wait, and audits it, unless someone already made one. waiting is
-// whether a rotation was waiting. Otherwise it's for a rotation forced now:
-// a request that the rotation in progress has gone by already, as it writes,
-// is that one's, so this one stands for the forced rotation.
+// whether a rotation was waiting: the request is that one's, even if its wait
+// ends before it looks. Otherwise it's for a rotation forced now, and recorded
+// as forced: a request that a rotation has gone by already, as it writes, or
+// before it died and its lease expired, is that one's, so this one stands for
+// the forced rotation.
 func (s *Service) requestWriteNow(ctx context.Context, q *dbq.Queries, m tenancy.Membership, access tenancy.TeamAccess, app dbq.AppRegistrationView, b dbq.RotationBinding, waiting bool) error {
 	n, err := q.RequestWriteNow(ctx, dbq.RequestWriteNowParams{
-		ID: b.ID, AccountID: &m.AccountID, AfterUsed: !waiting, LeaseSecs: LeaseSecs(s.PropagationWait),
+		ID: b.ID, AccountID: &m.AccountID, Forced: !waiting,
 	})
 	if err != nil {
 		return fmt.Errorf("ask for a write without waiting: %w", err)
@@ -1491,7 +1493,8 @@ func (e *SecretInUseError) Error() string {
 
 // queueRotation queues a rotation of a binding in tx. A rotation already
 // queued or running for it makes this a no-op: the job is unique per
-// binding, and the scheduler picks up a request that lands while one runs.
+// binding, and the running one runs again for a request that lands as it
+// runs (RotateWorker.Work).
 func (s *Service) queueRotation(ctx context.Context, tx pgx.Tx, bindingID uuid.UUID) error {
 	if _, err := s.jobs.InsertTx(ctx, tx, RotateArgs{BindingID: bindingID}, nil); err != nil {
 		return fmt.Errorf("queue the rotation: %w", err)
