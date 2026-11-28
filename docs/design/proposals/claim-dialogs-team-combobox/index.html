@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claim dialog titles and the Team combobox: mockup</title>
+<style>
+/* Token values copied from web/src/index.css (Tidewater). The only hex values in this file. */
+.t-light {
+  --bg: #f3f5f4; --surface: #ffffff; --surface-2: #eef1f0; --surface-3: #e3e8e6;
+  --border: #dde3e0; --border-strong: #c3ccc8;
+  --fg: #14201d; --fg-2: #4a5753; --fg-3: #62706b;
+  --accent: #0e5f7d; --accent-fg: #ffffff; --accent-hover: #0a4a63;
+  --accent-soft: #dceef6; --accent-soft-fg: #0b4f69; --link: #0c5673; --ring: #1d8fb8;
+  --danger: #a61b26; --danger-fg: #ffffff; --danger-soft: #fde5e2; --danger-soft-fg: #7d121b;
+  --neutral-soft: #eaeeec; --neutral-soft-fg: #3f4b47;
+  --shadow-sm: 0 1px 2px rgba(20, 32, 29, 0.06);
+  --shadow-md: 0 4px 12px -2px rgba(20, 32, 29, 0.1), 0 1px 3px rgba(20, 32, 29, 0.06);
+  --shadow-lg: 0 20px 40px -12px rgba(20, 32, 29, 0.25);
+  color-scheme: light;
+}
+.t-dark {
+  --bg: #0c1211; --surface: #141c1a; --surface-2: #1b2523; --surface-3: #24302d;
+  --border: #26322f; --border-strong: #384743;
+  --fg: #e9efed; --fg-2: #a7b4b0; --fg-3: #84928d;
+  --accent: #19779b; --accent-fg: #ffffff; --accent-hover: #1b7da5;
+  --accent-soft: #0f2c3a; --accent-soft-fg: #8fd3f0; --link: #8fd3f0; --ring: #5bbbe3;
+  --danger: #f47a72; --danger-fg: #1f0605; --danger-soft: #3d1512; --danger-soft-fg: #f99aa0;
+  --neutral-soft: #24302d; --neutral-soft-fg: #cfd8d5;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 20px 40px -12px rgba(0, 0, 0, 0.7);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; }
+html { font: 14px/21px Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { padding: 28px 32px 64px; max-width: 1280px; margin: 0 auto; }
+body.t-light { background: var(--bg); color: var(--fg); }
+h1 { font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+h2 { font-size: 15px; line-height: 22px; font-weight: 600; margin: 36px 0 4px; }
+.lede, .note { color: var(--fg-2); max-width: 78ch; }
+.note { font-size: 13px; line-height: 19px; margin-bottom: 12px; }
+code { font: 0.86em ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 10px; }
+@media (max-width: 1000px) { .pair { grid-template-columns: 1fr; } }
+.panel { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 14px; padding: 18px; }
+.cap { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--fg-3); margin-bottom: 10px; }
+.stack { display: grid; gap: 18px; }
+.tag { display: inline-block; font-size: 11.5px; font-weight: 500; line-height: 22px; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--neutral-soft); color: var(--neutral-soft-fg); margin-right: 6px; }
+.tag.rec { background: var(--accent-soft); color: var(--accent-soft-fg); }
+
+/* Button, Field, Input, Dialog and Chip, as web/src/components/ui draws them. */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 6px; border: 1px solid transparent; font: inherit; font-size: 13.5px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); box-shadow: var(--shadow-sm); }
+.btn.secondary { background: var(--surface); border-color: var(--border-strong); color: var(--fg); }
+.btn.danger-solid { background: var(--danger); border-color: var(--danger); color: var(--danger-fg); }
+.btn[disabled] { opacity: 0.5; cursor: not-allowed; }
+.dialog { width: min(480px, 100%); border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--fg); box-shadow: var(--shadow-lg); }
+.dialog .head { padding: 16px 18px 4px; }
+.dialog .title { font-size: 15px; line-height: 22px; font-weight: 600; }
+.dialog .subject { display: block; font-size: 14px; line-height: 20px; font-weight: 600; overflow-wrap: anywhere; }
+.dialog .desc { margin-top: 6px; color: var(--fg-2); }
+.dialog .body { padding: 12px 18px; display: grid; gap: 12px; }
+.dialog .body ul { margin-top: 4px; padding-left: 20px; }
+.dialog .body ul.chips { margin-top: 0; padding-left: 0; }
+.dialog .foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 4px 18px 16px; }
+.field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.field > label { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--fg-2); }
+.input { height: 34px; width: 100%; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); color: var(--fg); padding: 0 10px; font: inherit; font-size: 13.5px; }
+.input::placeholder { color: var(--fg-3); opacity: 1; }
+.input:focus, .input.focus { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 25%, transparent); outline: none; }
+textarea.input { height: 84px; padding: 8px 10px; resize: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; }
+.chip { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 4px 0 10px; border-radius: 12px; background: var(--accent-soft); color: var(--accent-soft-fg); font-size: 12px; font-weight: 500; }
+.chip i { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; font-style: normal; }
+.help { font-size: 12px; line-height: 16px; color: var(--fg-3); }
+
+/* The Team combobox. */
+.combo { position: relative; }
+.combo .input { padding-right: 34px; }
+.combo .chev { position: absolute; right: 1px; top: 1px; width: 32px; height: 32px; display: grid; place-items: center; color: var(--fg-3); background: none; border: 0; border-radius: 5px; cursor: pointer; }
+.combo .chev:hover { color: var(--fg); }
+.pop { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 5; min-width: 220px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-md); padding: 4px; }
+.pop ul { list-style: none; padding: 0; }
+.opt { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 6px; font-size: 13.5px; line-height: 20px; font-weight: 500; color: var(--fg); cursor: pointer; }
+.opt span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.opt:hover { background: var(--surface-2); }
+.opt.active { background: var(--surface-2); box-shadow: inset 0 0 0 2px var(--ring); }
+.opt.picked { background: var(--accent-soft); color: var(--accent-soft-fg); }
+.opt.picked.active { box-shadow: inset 0 0 0 2px var(--ring); }
+.pop .line { padding: 6px 8px; font-size: 12px; line-height: 16px; color: var(--fg-3); }
+.pop ul + .line { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 8px; }
+.room { min-height: 420px; }
+.room.short { min-height: 150px; }
+.filters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 14px; border: 1px dashed var(--border-strong); border-radius: 10px; background: var(--surface); padding: 12px 14px; }
+.keys { border-collapse: collapse; font-size: 13px; line-height: 19px; margin-top: 8px; }
+.keys th, .keys td { text-align: left; vertical-align: top; padding: 5px 14px 5px 0; border-top: 1px solid var(--border); }
+.keys th { font-weight: 600; white-space: nowrap; }
+kbd { font: 0.86em ui-monospace, "SF Mono", Menlo, Consolas, monospace; border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: 4px; padding: 0 5px; background: var(--surface); }
+</style>
+</head>
+<body class="t-light">
+<h1>Claim dialog titles and the Team combobox</h1>
+<p class="lede">Mockup for #333 and #334, with the tokens of the default colour scheme. Each row shows the same thing in light and in dark. The names are samples. The two pickers under “Try it” work: type in them.</p>
+
+<section id="s1">
+<h2>1. Dialog titles (#333)</h2>
+<p class="note">The title says the action and the kind of object. The name has the line under it, inside the same heading, so a name of any length or wording can’t be read as part of the sentence. The sample name reads like a phrase on purpose.</p>
+<div id="titles"></div>
+</section>
+
+<section id="s2">
+<h2>2. Other forms of the title</h2>
+<p class="note">Today’s title, and the one-line form with the name in quotes. The second pair shows each with the longest name Entra allows, 120 characters.</p>
+<div id="title-options"></div>
+</section>
+
+<section id="s3">
+<h2>3. The Team combobox (#334): try it</h2>
+<p class="note">104 sample Teams. Left of each pair: choosing one Team, as Claim and Request do. Right: adding Teams to a list, as Key Vaults’ “Shared with” does. Type <code>pay</code>, <code>ops</code>, <code>plat eu</code> or <code>pmts</code>; use the arrow keys, Enter and Escape; or press the chevron.</p>
+<div id="live"></div>
+</section>
+
+<section id="s4">
+<h2>4. Its states</h2>
+<p class="note">Drawn open, as they look while the input has focus. Nothing is listed until someone types, presses an arrow key or presses the chevron.</p>
+<div id="states"></div>
+</section>
+
+<section id="s5">
+<h2>5. Where it’s used</h2>
+<p class="note">In a filter bar the column is as narrow as 180px, so the list is at least 220px wide and may be wider than its input.</p>
+<div id="places"></div>
+</section>
+
+<section id="s6">
+<h2>6. Keys</h2>
+<table class="keys">
+<tr><th>Typing</th><td>Searches, opens the list and highlights the best match. Changing the text of a chosen Team clears the choice.</td></tr>
+<tr><th><kbd>↓</kbd> <kbd>↑</kbd></th><td>Open the list if it’s closed. Then move the highlight, stopping at each end.</td></tr>
+<tr><th><kbd>Enter</kbd></th><td>Chooses the highlighted Team. Never submits the form.</td></tr>
+<tr><th><kbd>Esc</kbd></th><td>Closes the list. Pressed again, clears text that isn’t a chosen Team. Otherwise it’s the dialog’s.</td></tr>
+<tr><th><kbd>Tab</kbd></th><td>Moves on and closes the list, choosing nothing. Text that isn’t a Team is cleared, unless it’s exactly one Team’s name, which is then chosen.</td></tr>
+</table>
+</section>
+
+<script>
+// ?only=s3 shows one section alone, for the screenshots.
+const only = new URLSearchParams(location.search).get("only");
+if (only) for (const el of document.querySelectorAll("section, .lede")) el.hidden = el.id !== only;
+// Everything below draws the mockup. The ranking is the one the design doc proposes for the API.
+const chev = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+const check = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>';
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+
+const areas = ["Payments", "Platform", "Identity", "Billing", "Checkout", "Data", "Mobile", "Partner API", "Security", "Search", "Catalog", "Shipping", "Support", "Analytics", "Growth", "Internal Tools", "Risk", "Ledger", "Notifications", "Web"];
+const TEAMS = [...areas.flatMap((a) => [a, a + " EU", a + " US", a + " APAC", a + " Operations"]), "Site Reliability", "Developer Experience", "Finance Systems", "People Systems"].sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
+const LIMIT = 8;
+
+/** 0 the name is the text, 1 starts with it, 2 a word starts with it, 3 contains it, 4 has its letters in order; -1 no match. */
+function rank(name, text) {
+  const n = name.toLowerCase(), q = text.trim().toLowerCase();
+  if (q === "") return 0;
+  if (n === q) return 0;
+  if (n.startsWith(q)) return 1;
+  const words = " " + n.replace(/[-_./]/g, " ");
+  if (words.includes(" " + q.replace(/[-_./]/g, " "))) return 2;
+  if (n.includes(q)) return 3;
+  const letters = q.replace(/\s+/g, "");
+  let k = 0;
+  for (const ch of n) if (ch === letters[k] && ++k === letters.length) return 4;
+  return -1;
+}
+/** The Teams to list for the text, best match first. With no text, the Team chosen comes first, then the rest by name. */
+function search(text, exclude = [], chosen) {
+  const first = text.trim() === "" ? chosen : undefined;
+  const all = TEAMS.filter((t) => !exclude.includes(t)).map((t) => [t === first ? -1 : rank(t, text), t]).filter(([r, t]) => r >= 0 || t === first);
+  all.sort((a, b) => a[0] - b[0] || a[1].toLowerCase().localeCompare(b[1].toLowerCase()));
+  return { teams: all.slice(0, LIMIT).map(([, t]) => t), total: all.length };
+}
+function listHtml(text, { active = 0, picked, exclude } = {}) {
+  const { teams, total } = search(text, exclude, picked);
+  if (total === 0) return `<p class="line">${text.trim() ? `No Teams match “${esc(text.trim())}”.` : "No Teams to choose from."}</p>`;
+  const rows = teams.map((t, i) => `<li class="opt${i === active ? " active" : ""}${t === picked ? " picked" : ""}" data-team="${esc(t)}"><span>${esc(t)}</span>${t === picked ? check : ""}</li>`).join("");
+  const more = teams.length < total ? `<p class="line">Showing ${teams.length} of ${total} Teams. Type more of a name to find the others.</p>` : "";
+  return `<ul>${rows}</ul>${more}`;
+}
+/** A combobox drawn in one state. */
+function combo({ label = "Team", text = "", open = false, focus = false, picked, active = 0, exclude, browse = false } = {}) {
+  return `<div class="field"><label>${label}</label><div class="combo"><input class="input${focus ? " focus" : ""}" value="${esc(text)}" placeholder="Search Teams" readonly tabindex="-1"><span class="chev">${chev}</span>${open ? `<div class="pop">${listHtml(browse ? "" : text, { active, picked, exclude })}</div>` : ""}</div></div>`;
+}
+function dialog({ title, subject, desc, body = "", cancel = "Cancel", verb, kind = "primary", disabled = false }) {
+  return `<div class="dialog"><div class="head"><div class="title">${title}${subject ? `<span class="subject">${esc(subject)}</span>` : ""}</div><p class="desc">${desc}</p></div><div class="body">${body}</div><div class="foot"><button class="btn secondary" tabindex="-1">${cancel}</button><button class="btn ${kind}" tabindex="-1"${disabled ? " disabled" : ""}>${verb}</button></div></div>`;
+}
+/** Puts the same content in a light panel and a dark one. */
+function pair(into, cap, html, cls = "") {
+  const row = document.createElement("div");
+  row.className = "pair";
+  for (const [theme, name] of [["t-light", "Light"], ["t-dark", "Dark"]]) {
+    const p = document.createElement("div");
+    p.className = `panel ${theme} ${cls}`;
+    p.innerHTML = `<p class="cap">${cap} · ${name}</p>${typeof html === "function" ? "" : html}`;
+    if (typeof html === "function") html(p);
+    row.append(p);
+  }
+  document.getElementById(into).append(row);
+}
+
+const NAME = "Contoso authentication";
+const LONG = "Contoso customer identity and access management service for the retail storefront and partner portals, production EU West 2";
+const claimDesc = "Team owners claim directly if they’re one of its Entra owners, which Lookout checks with Entra now. Organization admins can claim for any Team.";
+const requestDesc = "If you aren’t one of its Entra owners, ask the Organization admins to let your Team claim it.";
+const releaseDesc = "Release it from the Payments Team? Nothing changes in Entra or Key Vault, and its Notes stay.";
+const releaseBody = `<div><p>Releasing deletes these Rotation bindings. The client secrets they manage become unmanaged and stay valid until they expire:</p><ul><li>auth-client-secret in https://contoso-kv.vault.example</li></ul></div>`;
+const justification = `<div class="field"><label>Justification</label><textarea class="input" readonly tabindex="-1">The Payments Team runs this service and rotates its client secrets.</textarea></div>`;
+
+pair("titles", '<span class="tag rec">Recommended</span>Claim', dialog({ title: "Claim the app registration", subject: NAME, desc: claimDesc, body: combo({ text: "Payments", picked: "Payments" }), verb: "Claim for this Team" }));
+pair("titles", '<span class="tag rec">Recommended</span>Request', dialog({ title: "Request the app registration", subject: NAME, desc: requestDesc, body: combo({ text: "Payments", picked: "Payments" }) + justification, verb: "Send request" }));
+pair("titles", '<span class="tag rec">Recommended</span>Release', dialog({ title: "Release the app registration", subject: NAME, desc: releaseDesc, body: releaseBody, verb: "Release", kind: "danger-solid" }));
+
+const short = (t, s) => dialog({ title: t, subject: s, desc: claimDesc, body: combo({ text: "Payments", picked: "Payments" }), verb: "Claim for this Team" });
+pair("title-options", '<span class="tag">Today</span>Verb and name', `<div class="stack">${short(`Claim ${NAME}`)}${short(`Claim ${LONG}`)}</div>`);
+pair("title-options", '<span class="tag">Option B</span>One line, name in quotes', `<div class="stack">${short(`Claim the app registration “${NAME}”`)}${short(`Claim the app registration “${LONG}”`)}</div>`);
+pair("title-options", '<span class="tag rec">Recommended</span>With the longest name', short("Claim the app registration", LONG));
+
+pair("states", "At rest, a Team chosen. This is how the Claim dialog opens", combo({ text: "Payments", picked: "Payments" }), "room short");
+pair("states", "At rest, nothing chosen", combo({ label: "Claimed by" }), "room short");
+pair("states", "Typing “pay”: best match first and highlighted, 5 match", combo({ text: "pay", open: true, focus: true }), "room");
+pair("states", "Typing “ops”: more match than are shown", combo({ text: "ops", open: true, focus: true }), "room");
+pair("states", "Typing “pmts”: no Team contains it, so letters in order match", combo({ text: "pmts", open: true, focus: true }), "room");
+pair("states", "Opened with ↓ or the chevron, nothing typed: the chosen Team, then the first by name", combo({ text: "Payments", picked: "Payments", open: true, focus: true, active: 0, browse: true }), "room");
+pair("states", "No match", combo({ text: "zebra", open: true, focus: true }), "room short");
+
+const chips = (names) => `<ul class="chips" aria-label="Teams this vault is shared with">${names.map((n) => `<li class="chip">${esc(n)}<i>×</i></li>`).join("")}</ul>`;
+pair("places", "Key Vaults, “Shared with”: adds to the list, then empties", `<div class="stack" style="gap:8px;max-width:420px">${combo({ label: "Add a Team", text: "plat", open: true, focus: true, exclude: ["Platform"] })}</div><div style="max-width:420px;margin-top:300px">${chips(["Payments", "Platform"])}</div>`, "room");
+pair("places", "App registrations, More filters: “Claimed by” in a 180px column", `<div class="filters"><div>${combo({ label: "Claimed by", text: "sec", open: true, focus: true })}</div><div class="field"><label>Unmanaged client secrets</label><input class="input" value="Any" readonly tabindex="-1"></div><div class="field"><label>Client secrets, at least</label><input class="input" placeholder="0" readonly tabindex="-1"></div></div><div style="height:330px"></div>`);
+
+/** A working combobox. mode "select" keeps the Team chosen in the input; "add" adds it to a list and empties. */
+function live(root, mode) {
+  let picked = mode === "select" ? "Payments" : undefined, added = mode === "add" ? ["Payments"] : [], open = false, active = -1, browse = false;
+  root.innerHTML = `<div class="dialog" style="box-shadow:var(--shadow-sm)"><div class="head"><div class="title">${mode === "select" ? "Claim the app registration" : "Shared with"}${mode === "select" ? `<span class="subject">${NAME}</span>` : ""}</div></div><div class="body"><div class="field"><label>${mode === "select" ? "Team" : "Add a Team"}</label><div class="combo"><input class="input" placeholder="Search Teams" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false"><button class="chev" type="button" tabindex="-1" aria-label="Show Teams">${chev}</button><div class="pop" hidden></div></div></div><div class="out"></div></div>${mode === "select" ? '<div class="foot"><button class="btn secondary" type="button">Cancel</button><button class="btn primary" type="button">Claim for this Team</button></div>' : ""}</div>`;
+  const input = root.querySelector("input"), pop = root.querySelector(".pop"), out = root.querySelector(".out"), verb = root.querySelector(".btn.primary");
+  const exclude = () => (mode === "add" ? added : []);
+  const results = () => search(browse ? "" : input.value, exclude(), picked).teams;
+  function draw() {
+    pop.hidden = !open;
+    input.setAttribute("aria-expanded", String(open));
+    if (open) pop.innerHTML = listHtml(browse ? "" : input.value, { active, picked, exclude: exclude() });
+    if (verb) verb.disabled = !picked;
+    out.innerHTML = mode === "add" ? (added.length ? chips(added) : '<p class="help">No Teams yet. You can add them later.</p>') : "";
+  }
+  function pick(t) {
+    if (mode === "add") { added.push(t); input.value = ""; } else { picked = t; input.value = t; }
+    open = false; browse = false; active = -1; draw();
+  }
+  input.value = picked ?? "";
+  input.addEventListener("focus", () => input.select());
+  input.addEventListener("input", () => {
+    if (mode === "select" && input.value !== picked) picked = undefined;
+    browse = false; open = input.value.trim() !== ""; active = open && results().length ? 0 : -1; draw();
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!open) { open = true; browse = input.value.trim() === "" || input.value === picked; const r = results(); active = e.key === "ArrowDown" ? Math.max(0, r.indexOf(picked)) : r.length - 1; }
+      else { const r = results(); active = Math.min(Math.max(active + (e.key === "ArrowDown" ? 1 : -1), 0), r.length - 1); }
+      draw();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const t = open ? results()[active] : undefined;
+      if (t) pick(t);
+    } else if (e.key === "Escape") {
+      if (open) { open = false; browse = false; draw(); }
+      else if (input.value !== "" && input.value !== picked) { input.value = ""; draw(); }
+    }
+  });
+  input.addEventListener("blur", () => {
+    const text = input.value.trim().toLowerCase();
+    const exact = TEAMS.filter((t) => !exclude().includes(t) && t.toLowerCase() === text);
+    if (text && input.value !== picked && exact.length === 1) return pick(exact[0]);
+    if (input.value !== picked) input.value = "";
+    open = false; browse = false; draw();
+  });
+  root.querySelector(".chev").addEventListener("mousedown", (e) => {
+    e.preventDefault(); input.focus();
+    open = !open; browse = open && (input.value.trim() === "" || input.value === picked); active = -1; draw();
+  });
+  pop.addEventListener("mousedown", (e) => { e.preventDefault(); const li = e.target.closest(".opt"); if (li) pick(li.dataset.team); });
+  draw();
+}
+pair("live", "Choose one Team, and add Teams to a list", (p) => {
+  const grid = document.createElement("div");
+  grid.style.cssText = "display:grid;grid-template-columns:1fr 1fr;gap:14px;min-height:400px;align-items:start";
+  for (const mode of ["select", "add"]) { const d = document.createElement("div"); grid.append(d); live(d, mode); }
+  p.append(grid);
+});
+</script>
+</body>
+</html>
