@@ -739,7 +739,8 @@ func TestForceRotationWriteNow(t *testing.T) {
 // while another rotation writes to Key Vault, its wait over or skipped: that
 // one ends with the request it went by, if any, which is still the one the
 // binding says it's writing for, and the forced one, which Blake's request is
-// for, doesn't wait. That holds if the write fails.
+// for, doesn't wait. That holds if the write fails. Write now on the one that
+// writes for no request answers 409 not_waiting.
 func TestForceRotationWriteNowWhileOneWrites(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -779,6 +780,11 @@ func TestForceRotationWriteNowWhileOneWrites(t *testing.T) {
 					t.Errorf("the rotation writing says it's for a request to write now, by %+v", r.WriteNow.By)
 				case tc.avery && (r.WriteNow == nil || r.WriteNow.By == nil || r.WriteNow.By.Id != o.avery.accountID):
 					t.Errorf("the rotation writing says it's for %+v, want Avery's request", r.WriteNow)
+				}
+				if !tc.avery {
+					// It's writing, for no request: Blake's is the forced
+					// rotation's, so there's nothing to hurry.
+					wantError(t, o.writeNow(o.avery), http.StatusConflict, "not_waiting")
 				}
 				if tc.fail {
 					o.h.keyVault.FailWrites(vaultURI(t, testVault).Name, azure.KeyVaultFailed)
