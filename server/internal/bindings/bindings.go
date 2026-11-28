@@ -1117,7 +1117,7 @@ func (s *Service) WriteNow(ctx context.Context, m tenancy.Membership, appRegistr
 // is that one's, so this one stands for the forced rotation.
 func (s *Service) requestWriteNow(ctx context.Context, q *dbq.Queries, m tenancy.Membership, access tenancy.TeamAccess, app dbq.AppRegistrationView, b dbq.RotationBinding, waiting bool) error {
 	n, err := q.RequestWriteNow(ctx, dbq.RequestWriteNowParams{
-		ID: b.ID, AccountID: &m.AccountID, AfterUsed: !waiting, LeaseSecs: LeaseSecs(s.PropagationWait),
+		ID: b.ID, AccountID: &m.AccountID, AfterUsed: !waiting,
 	})
 	if err != nil {
 		return fmt.Errorf("ask for a write without waiting: %w", err)

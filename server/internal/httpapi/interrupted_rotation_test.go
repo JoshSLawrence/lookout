@@ -106,6 +106,7 @@ func (o *waitingOrg) later(d time.Duration) {
 	o.h.exec(`UPDATE rotation_bindings SET rotation_started_at = rotation_started_at - make_interval(secs => $1),
 		rotation_created_at = rotation_created_at - make_interval(secs => $1), rotation_writes_at = rotation_writes_at - make_interval(secs => $1),
 		rotation_requested_at = rotation_requested_at - make_interval(secs => $1), rotation_write_now_at = rotation_write_now_at - make_interval(secs => $1),
+		rotation_write_now_used_at = rotation_write_now_used_at - make_interval(secs => $1),
 		vault_verified_at = vault_verified_at - make_interval(secs => $1), last_rotated_at = last_rotated_at - make_interval(secs => $1),
 		last_attempt_at = last_attempt_at - make_interval(secs => $1), broken_at = broken_at - make_interval(secs => $1)`, d.Seconds())
 	o.h.exec(`UPDATE rotation_pending_client_secrets SET created_at = created_at - make_interval(secs => $1),
@@ -554,9 +555,14 @@ func TestInterruptedRotationForcedSince(t *testing.T) {
 				string(audit.BindingRotated), key.String()); n != 1 {
 				t.Errorf("%d Rotated entries of the interrupted one", n)
 			}
-			// A request to write now made before this rotation recorded the
-			// interrupted one's client secret ends with that: press it again.
-			if d := o.rotated(); d["forced"] != true || d["interrupted"] != nil || d["writeNowAt"] != nil || len(o.waits) != 1 {
+			// Forced with Write now after the interrupted one died, it's for
+			// the rotation forced, which doesn't wait: whoever forces with
+			// Write now wants it now.
+			waits, by := 1, any(nil)
+			if writeNow {
+				waits, by = 0, o.blake.accountID.String()
+			}
+			if d := o.rotated(); d["forced"] != true || d["interrupted"] != nil || d["writeNowBy"] != by || len(o.waits) != waits {
 				t.Errorf("Rotated says %v after waits of %v", d, o.waits)
 			}
 		})
@@ -1035,7 +1041,8 @@ func (q *failQuery) TraceQueryStart(ctx context.Context, conn *pgx.Conn, d pgx.T
 
 // TestStoppedAsItReadsEntra covers a worker that's stopped, as for a deploy,
 // while a rotation reads the client secret an interrupted one wrote: it counts
-// as no failure, and a request to write without waiting stays.
+// as no failure, and a request to write without waiting stays, for the
+// rotation forced with it.
 func TestStoppedAsItReadsEntra(t *testing.T) {
 	parallel(t)
 	o := newWrittenOrg(t)
@@ -1058,9 +1065,10 @@ func TestStoppedAsItReadsEntra(t *testing.T) {
 	}
 	o.waits = nil
 	o.next(bindings.OutcomeRotated)
-	// The request was for the interrupted one, which has now been recorded.
-	if !o.recorded(key) || o.added() != added+1 || len(o.waits) != 1 {
-		t.Errorf("recorded %v, %d created, waits %v", o.recorded(key), o.added()-added, o.waits)
+	// The request, made after the interrupted one died, is for the rotation
+	// forced, which doesn't wait.
+	if !o.recorded(key) || o.added() != added+1 || len(o.waits) != 0 || o.rotated()["writeNowBy"] != o.blake.accountID.String() {
+		t.Errorf("recorded %v, %d created, waits %v, Rotated says %v", o.recorded(key), o.added()-added, o.waits, o.rotated())
 	}
 }
 
@@ -1486,9 +1494,9 @@ func TestScheduledWriteNowThenForcedWithout(t *testing.T) {
 }
 
 // TestScheduledWriteNowThenForcedWith covers the same, with the rotation
-// forced with Write now: Avery's request stands for the interrupted one, so
-// Blake's adds nothing, and ends with it. The forced rotation waits, until
-// someone presses Write now for it.
+// forced with Write now: Avery's request was for the interrupted one, which
+// went by it, so Blake's is recorded, for the rotation forced, which doesn't
+// wait. Whoever forces with Write now wants it now.
 func TestScheduledWriteNowThenForcedWith(t *testing.T) {
 	parallel(t)
 	o := newWrittenOrg(t)
@@ -1497,23 +1505,52 @@ func TestScheduledWriteNowThenForcedWith(t *testing.T) {
 	o.later(crashedFor)
 	asked := o.asked()
 	o.forceWriteNow(o.blake)
-	if o.asked() != asked {
-		t.Errorf("Blake's request audited %d times, with Avery's standing", o.asked()-asked)
+	if o.asked() != asked+1 {
+		t.Errorf("Blake's request audited %d times, want once", o.asked()-asked)
 	}
 	o.waits = nil
+	o.next(bindings.OutcomeRotated)
+	if !o.recorded(key) || o.leftover() != 0 {
+		t.Fatalf("recorded %v, left over %d", o.recorded(key), o.leftover())
+	}
+	if d := o.rotated(); len(o.waits) != 0 || d["writeNowBy"] != o.blake.accountID.String() || d["forced"] != true {
+		t.Errorf("the rotation forced with Write now waited %v; Rotated says %v", o.waits, d)
+	}
+}
+
+// TestUnusedWriteNowAfterACrash covers a scheduled rotation that Avery asked
+// to write now after it last looked for a request, which then wrote and died:
+// the request went nowhere, and nobody has asked for a rotation since, so
+// recording that write clears it, rather than leaving it for a scheduled
+// rotation weeks later. That holds when the job ends as it records the write,
+// so that no rotation follows to withdraw the request.
+func TestUnusedWriteNowAfterACrash(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	h.exec(`UPDATE binding_client_secrets SET end_at = now() + interval '1 day' WHERE role = 'current'`)
 	o.during = func(poll func() bool) bool {
 		if poll() {
-			t.Error("the forced rotation didn't wait")
+			t.Error("the wait ended early")
 		}
-		wantStatus(t, o.writeNow(o.blake), http.StatusAccepted)
-		return poll()
+		wantStatus(t, o.writeNow(o.avery), http.StatusAccepted)
+		return false
 	}
-	o.next(bindings.OutcomeRotated)
-	if !o.recorded(key) || len(o.waits) != 1 {
-		t.Fatalf("recorded %v, waits %v", o.recorded(key), o.waits)
+	key := o.crash(crashWritten)
+	o.later(crashedFor)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	rotator, err := bindings.NewRotator(o.poolWith(&queryHook{name: "RecordRotationSucceeded", do: cancel}), bindings.RotatorOptions{
+		Keys: h.keys, Graph: o.graph, KeyVault: h.keyVault, Recorder: h.recorder, PropagationWait: propagationWait,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if d := o.rotated(); d["writeNowBy"] != o.blake.accountID.String() || o.asked() != asked+1 {
-		t.Errorf("Rotated credits %v, want Blake, who pressed Write now as it waited; %d requests audited", d["writeNowBy"], o.asked()-asked)
+	if out, err := rotator.Rotate(ctx, o.b.Id); out != bindings.OutcomeRotated || err != nil {
+		t.Fatalf("rotation: %s, %v", out, err)
+	}
+	if !o.recorded(key) || o.leftover() != 0 {
+		t.Errorf("recorded %v, left over %d: the request stays for a later rotation", o.recorded(key), o.leftover())
 	}
 }
 

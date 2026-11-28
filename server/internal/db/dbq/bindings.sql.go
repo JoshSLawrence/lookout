@@ -15,7 +15,9 @@ import (
 const abandonRotation = `-- name: AbandonRotation :execrows
 UPDATE rotation_bindings SET
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
-    rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL, rotation_write_now_used_by = NULL,
+    rotation_created_at = NULL, rotation_writes_at = NULL,
+    rotation_write_now_used_at = CASE WHEN $1::boolean THEN rotation_write_now_used_at END,
+    rotation_write_now_used_by = CASE WHEN $1::boolean THEN rotation_write_now_used_by END,
     rotation_write_now_at = CASE WHEN $1::boolean THEN rotation_write_now_at END,
     rotation_write_now_by = CASE WHEN $1::boolean THEN rotation_write_now_by END
 WHERE id = $2 AND rotation_lease = $3
@@ -30,7 +32,8 @@ type AbandonRotationParams struct {
 // Ends a rotation that wrote nothing and neither succeeded nor failed: it was
 // interrupted as it waited, or the binding changed. It's due again if it was.
 // With keep_write_now, a request to write without waiting stays for the
-// rotation that takes its place.
+// rotation that takes its place, and so does the one it went by, if any: a
+// write it was cut off in may be recorded by the next (RecordRotationSucceeded).
 func (q *Queries) AbandonRotation(ctx context.Context, arg AbandonRotationParams) (int64, error) {
 	result, err := q.db.Exec(ctx, abandonRotation, arg.KeepWriteNow, arg.ID, arg.Lease)
 	if err != nil {
@@ -2046,12 +2049,14 @@ UPDATE rotation_bindings b SET
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL, rotation_write_now_used_by = NULL,
     rotation_write_now_at = CASE
-        WHEN rotation_created_at IS NULL AND rotation_write_now_at > rotation_started_at THEN rotation_write_now_at
+        WHEN rotation_created_at IS NULL AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at
+            AND rotation_requested_at > coalesce($2::timestamptz, $1::timestamptz, rotation_started_at) THEN rotation_write_now_at
         WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
             AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at
     END,
     rotation_write_now_by = CASE
-        WHEN rotation_created_at IS NULL AND rotation_write_now_at > rotation_started_at THEN rotation_write_now_by
+        WHEN rotation_created_at IS NULL AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at
+            AND rotation_requested_at > coalesce($2::timestamptz, $1::timestamptz, rotation_started_at) THEN rotation_write_now_by
         WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
             AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by
     END,
@@ -2093,10 +2098,11 @@ type RecordRotationSucceededParams struct {
 // dated by the rotation counts from then. interrupted_lease_started_at is
 // when that rotation's lease began, as for rotation_started_at: a rotation
 // asked for after that is for the one after it, and stays asked for. A
-// request to write without waiting made before this one's lease began was for
-// that one, as for any other: this one created nothing, so it never went by
-// one. One made since, by Force rotation with Write now, is for the rotation
-// forced, and stays.
+// request to write without waiting that the interrupted one went by
+// (rotation_write_now_used_at, kept from it) was its: this one created
+// nothing, so it never went by one. Any other is for the rotation forced
+// since, with Force rotation with Write now, and stays while that is asked
+// for: a request is never left for a scheduled rotation.
 func (q *Queries) RecordRotationSucceeded(ctx context.Context, arg RecordRotationSucceededParams) error {
 	_, err := q.db.Exec(ctx, recordRotationSucceeded,
 		arg.InterruptedAt,
@@ -2186,32 +2192,24 @@ func (q *Queries) RequestRotation(ctx context.Context, id uuid.UUID) (RotationBi
 const requestWriteNow = `-- name: RequestWriteNow :execrows
 UPDATE rotation_bindings SET rotation_write_now_at = clock_timestamp(), rotation_write_now_by = $1, updated_at = now()
 WHERE id = $2 AND (rotation_write_now_at IS NULL OR ($3::boolean
-    AND rotation_write_now_at = rotation_write_now_used_at
-    AND rotation_started_at > now() - make_interval(secs => $4::integer)))
+    AND rotation_write_now_at = rotation_write_now_used_at))
 `
 
 type RequestWriteNowParams struct {
 	AccountID *uuid.UUID
 	ID        uuid.UUID
 	AfterUsed bool
-	LeaseSecs int32
 }
 
 // Asks for the next value written to Key Vault to be written without the
 // propagation wait, unless someone already has. With after_used, a request
-// that the rotation in progress, its lease younger than lease_secs by the
-// database's clock, has gone by already, as it writes, is for that one only:
-// this asks again, for the rotation after it. The request is dated when
-// this runs, under the binding's row lock, as for RequestRotation: a rotation
-// that took its lease meanwhile keeps only a request dated after its lease
-// began (RecordRotationSucceeded).
+// that a rotation has gone by already, as it writes, is for that one only:
+// this asks again, for the rotation after it. That holds once the rotation
+// was interrupted and its lease expired: whoever forces with Write now wants
+// it now. The request is dated when this runs, under the binding's row lock,
+// as for RequestRotation.
 func (q *Queries) RequestWriteNow(ctx context.Context, arg RequestWriteNowParams) (int64, error) {
-	result, err := q.db.Exec(ctx, requestWriteNow,
-		arg.AccountID,
-		arg.ID,
-		arg.AfterUsed,
-		arg.LeaseSecs,
-	)
+	result, err := q.db.Exec(ctx, requestWriteNow, arg.AccountID, arg.ID, arg.AfterUsed)
 	if err != nil {
 		return 0, err
 	}
@@ -2322,7 +2320,7 @@ func (q *Queries) TakeCleanupLease(ctx context.Context, arg TakeCleanupLeasePara
 const takeRotationLease = `-- name: TakeRotationLease :exec
 UPDATE rotation_bindings SET rotation_lease = $1, rotation_started_at = now(),
     rotation_attempt_name = $2::text, rotation_attempt_end = $3::timestamptz,
-    rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL, rotation_write_now_used_by = NULL
+    rotation_created_at = NULL, rotation_writes_at = NULL
 WHERE id = $4
 `
 
@@ -2334,7 +2332,11 @@ type TakeRotationLeaseParams struct {
 }
 
 // Marks a rotation of the binding as in progress, under its row lock, with
-// the client secret it will ask Graph for.
+// the client secret it will ask Graph for. Every outcome ends
+// rotation_write_now_used_at, so it's set only if an interrupted rotation
+// went by that request: it stays, so that the rotation that records that
+// one's write knows the request was its (RecordRotationSucceeded), until
+// this one goes by one itself.
 func (q *Queries) TakeRotationLease(ctx context.Context, arg TakeRotationLeaseParams) error {
 	_, err := q.db.Exec(ctx, takeRotationLease,
 		arg.Lease,
