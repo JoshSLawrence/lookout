@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { palettes } from "../src/palettes";
 import { seriousAxeViolations } from "./axe";
 import {
   actAsNewClient,
@@ -81,6 +82,32 @@ for (const colorScheme of ["light", "dark"] as const) {
       });
     }
   });
+}
+
+// A colour scheme changes only colours, which the component gallery checks
+// in every scheme; the pages that show the schemes, the sign-in page and
+// the Account page with its picker, are checked here in each.
+for (const palette of palettes) {
+  for (const colorScheme of ["light", "dark"] as const) {
+    test(`the sign-in and Account pages have no serious accessibility violations in ${palette.name}, in the ${colorScheme} theme`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme });
+      await page.addInitScript((id) => {
+        localStorage.setItem("lookout-palette", id);
+      }, palette.id);
+
+      await actAsNewClient(page);
+      await page.goto("/sign-in?signedOut=true");
+      await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
+      expect(await seriousAxeViolations(page)).toEqual([]);
+
+      await signIn(page, /Avery Operator/);
+      await open(page, "/account");
+      await expect(page.getByRole("radio", { name: new RegExp(`^${palette.name}`) })).toBeChecked();
+      expect(await seriousAxeViolations(page)).toEqual([]);
+    });
+  }
 }
 
 test("a keyboard reaches a row's Claim button, opens its dialog and returns to the button", async ({

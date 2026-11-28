@@ -20,6 +20,21 @@ function bgToken(block: string) {
 const lightBg = bgToken("\n:root");
 const darkBg = bgToken(':root[data-theme="dark"]');
 
+// Evergreen's --bg, from its file's light block and its stored Dark block.
+const evergreen = readFileSync(join(import.meta.dirname, "../src/palettes/evergreen.css"), "utf8");
+function evergreenBg(block: string) {
+  const start = evergreen.indexOf(block);
+  const hex = /--bg:\s*#([0-9a-f]{6});/i.exec(evergreen.slice(start))?.[1];
+  if (start < 0 || !hex) throw new Error(`evergreen.css has no --bg in its ${block} block`);
+  return `rgb(${[0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(", ")})`;
+}
+const evergreenLightBg = evergreenBg(':root[data-palette="evergreen"],');
+const evergreenDarkBg = evergreenBg(':root[data-theme="dark"][data-palette="evergreen"],');
+
+function favicon() {
+  return document.querySelector('link[rel="icon"][type="image/svg+xml"]')?.getAttribute("href");
+}
+
 function bodyBackground() {
   return getComputedStyle(document.body).backgroundColor;
 }
@@ -50,6 +65,36 @@ test.describe("with a browser that prefers dark", () => {
     await expect(page.getByRole("heading", { name: "You’re signed out" })).toBeVisible();
     expect(consoleErrors).toEqual([]);
   });
+
+  test("a stored colour scheme wins from the first paint, with its mark and favicon", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    page.on("console", (msg) => {
+      if (msg.type() === "error") consoleErrors.push(msg.text());
+    });
+    await page.addInitScript(() => {
+      localStorage.setItem("lookout-palette", "evergreen");
+      localStorage.setItem("lookout-theme", "dark");
+    });
+
+    await page.goto("/sign-in?signedOut=true");
+    expect(await page.evaluate(bodyBackground)).toBe(evergreenDarkBg);
+    expect(await page.evaluate(() => document.documentElement.dataset.palette)).toBe("evergreen");
+    expect(await page.evaluate(favicon)).toBe("/favicon-evergreen.svg");
+    await expect(page.getByTestId("brand-mark")).toHaveAttribute("data-palette-mark", "evergreen");
+    expect(consoleErrors).toEqual([]);
+  });
+
+  test("a stored name that isn't a colour scheme shows the default", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("lookout-palette", "sepia");
+    });
+    await page.goto("/sign-in?signedOut=true");
+    expect(await page.evaluate(bodyBackground)).toBe(darkBg);
+    expect(await page.evaluate(() => document.documentElement.dataset.palette)).toBeUndefined();
+    expect(await page.evaluate(favicon)).toBe("/favicon.svg");
+  });
 });
 
 test.describe("with a browser that prefers light", () => {
@@ -74,5 +119,54 @@ test.describe("with a browser that prefers light", () => {
 
     await theme.getByRole("menuitemradio", { name: "System" }).click();
     expect(await page.evaluate(bodyBackground)).toBe(lightBg);
+  });
+});
+
+test.describe("the colour scheme", () => {
+  test.use({ colorScheme: "light" });
+
+  test("is chosen on the Account page, and the choice survives a reload", async ({ page }) => {
+    await signIn(page, /Avery Operator/);
+    await page.goto("/account");
+    const appearance = page.getByRole("region", { name: "Appearance" });
+    const schemes = appearance.getByRole("radiogroup", { name: "Colour scheme" });
+    await expect(schemes.getByRole("radio", { name: "Tidewater Default" })).toBeChecked();
+    expect(await page.evaluate(bodyBackground)).toBe(lightBg);
+
+    await schemes.getByRole("radio", { name: "Evergreen" }).click();
+    expect(await page.evaluate(bodyBackground)).toBe(evergreenLightBg);
+    expect(await page.evaluate(favicon)).toBe("/favicon-evergreen.svg");
+    const mark = page.getByRole("navigation", { name: "Main" }).getByTestId("brand-mark");
+    await expect(mark).toHaveAttribute("data-palette-mark", "evergreen");
+
+    await page.reload();
+    await expect(schemes.getByRole("radio", { name: "Evergreen" })).toBeChecked();
+    expect(await page.evaluate(bodyBackground)).toBe(evergreenLightBg);
+    await expect(mark).toHaveAttribute("data-palette-mark", "evergreen");
+
+    // The arrow keys move and choose, as radios do.
+    await schemes.getByRole("radio", { name: "Evergreen" }).focus();
+    await page.keyboard.press("ArrowUp");
+    await expect(schemes.getByRole("radio", { name: "Tidewater Default" })).toBeChecked();
+    expect(await page.evaluate(bodyBackground)).toBe(lightBg);
+    expect(await page.evaluate(favicon)).toBe("/favicon.svg");
+    await expect(mark).toHaveAttribute("data-palette-mark", "tidewater");
+    expect(await page.evaluate(() => localStorage.getItem("lookout-palette"))).toBeNull();
+  });
+
+  test("the Account page's theme switch and the Account menu's stay in step", async ({ page }) => {
+    await signIn(page, /Avery Operator/);
+    await page.goto("/account");
+    await page
+      .getByRole("region", { name: "Appearance" })
+      .getByRole("group", { name: "Theme" })
+      .getByRole("button", { name: "Dark" })
+      .click();
+    expect(await page.evaluate(bodyBackground)).toBe(darkBg);
+    const theme = (await openAccountMenu(page)).getByRole("group", { name: "Theme" });
+    await expect(theme.getByRole("menuitemradio", { name: "Dark" })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
   });
 });

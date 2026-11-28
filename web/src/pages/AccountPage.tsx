@@ -13,6 +13,8 @@ import {
   setDefaultOrganization,
 } from "../api/queries";
 import { teamRoleLabel } from "../labels";
+import { PalettePicker } from "../components/PalettePicker";
+import { ThemeToggle } from "../components/ThemeToggle";
 import {
   ActionGroup,
   Button,
@@ -32,8 +34,9 @@ import {
 const none = <span className="text-fg-3">None</span>;
 
 /**
- * Who you're signed in as, your Default Organization, your pending
- * Invitations, and a link to each Organization's Notifications page.
+ * How Lookout looks in this browser, who you're signed in as, your Default
+ * Organization, your pending Invitations, and a link to each
+ * Organization's Notifications page.
  */
 export function AccountPage() {
   const me = useQuery(meQuery);
@@ -47,6 +50,16 @@ export function AccountPage() {
         description="Who you’re signed in as, the Organizations you belong to, and the emails you get."
       />
       <div className="grid items-start gap-4 min-[1024px]:grid-cols-2">
+        <Card region title="Appearance" description="How Lookout looks in this browser.">
+          <div className="flex flex-col gap-6">
+            <CardPart title="Theme" description="System follows your device.">
+              <ThemeToggle />
+            </CardPart>
+            <CardPart title="Colour scheme" description="Each has a light and a dark theme.">
+              <PalettePicker />
+            </CardPart>
+          </div>
+        </Card>
         <Card
           region
           title="Profile"

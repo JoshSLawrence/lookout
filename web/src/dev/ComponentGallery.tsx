@@ -74,6 +74,7 @@ import type { TeamKeyVault, VaultHealth } from "../api/client";
 import { PopoverButton } from "../components/AppRegistrationParts";
 import { BrandMark } from "../components/BrandMark";
 import { NoVaultShared, VaultPicker } from "../components/KeyVaults";
+import { PalettePicker } from "../components/PalettePicker";
 import { HealthPill } from "../components/VaultHealth";
 import type { VaultChoice } from "../keyVaults";
 import { palettes } from "../palettes";
@@ -97,7 +98,7 @@ export function ComponentGallery() {
       <PageHeader
         title="Component gallery"
         pills={<Pill tone="info">Development only</Pill>}
-        description="Every component in web/src/components/ui, in every variant, and the binding dialogs’ VaultPicker. Switch the colour scheme and the theme to check each."
+        description="Every component in web/src/components/ui, in every variant, the binding dialogs’ VaultPicker and the Account page’s PalettePicker. Switch the colour scheme and the theme to check each."
         actions={
           <>
             <PaletteToggle />
@@ -121,6 +122,7 @@ export function ComponentGallery() {
       <Cards />
       <StatCards />
       <VaultPickers />
+      <PalettePickers />
     </main>
   );
 }
@@ -1039,6 +1041,26 @@ function VaultPickers() {
         >
           <p className="text-xs text-fg-3">Registered vaults only, and none shared</p>
           <NoVaultShared orgSlug="contoso" orgName="Contoso" teamName="Payments" isAdmin={false} />
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+function PalettePickers() {
+  return (
+    <Section
+      title="Colour scheme picker"
+      description="The Account page’s: a row for each colour scheme, with a preview in its own colours. Choosing one changes this page’s too."
+    >
+      <div className="grid items-start gap-6 min-[760px]:grid-cols-2">
+        <div>
+          <p className="mb-2 text-xs text-fg-3">As wide as a card</p>
+          <PalettePicker label="Colour scheme, as wide as a card" />
+        </div>
+        <div className="max-w-[300px]">
+          <p className="mb-2 text-xs text-fg-3">Narrow, as on a phone</p>
+          <PalettePicker label="Colour scheme, narrow" />
         </div>
       </div>
     </Section>

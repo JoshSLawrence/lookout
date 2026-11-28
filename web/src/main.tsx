@@ -6,6 +6,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
+import { forgetUnknownPalette } from "./palette";
 import { browser } from "./signIn";
 import { startupRedirect } from "./startup";
 
@@ -15,6 +16,8 @@ if (!root) {
 }
 
 const queryClient = new QueryClient();
+
+forgetUnknownPalette();
 
 // Before anything else, move to the public base URL if the app was opened
 // at another origin: sign-in only works there.

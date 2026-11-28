@@ -103,7 +103,16 @@ describe("SignInPage", () => {
     server.use(handlers.getMeta());
     renderApp("/sign-in?signedOut=true");
     await screen.findByRole("heading", { name: "You’re signed out" });
-    expect(screen.getByRole("presentation")).toHaveAttribute("src", "/icon-192.png");
+    expect(screen.getByTestId("brand-mark")).toHaveAttribute("data-palette-mark", "tidewater");
+  });
+
+  it("shows the colour scheme's own mark", async () => {
+    document.documentElement.dataset.palette = "evergreen";
+    server.use(handlers.getMeta());
+    renderApp("/sign-in?signedOut=true");
+    await screen.findByRole("heading", { name: "You’re signed out" });
+    expect(screen.getByTestId("brand-mark")).toHaveAttribute("data-palette-mark", "evergreen");
+    delete document.documentElement.dataset.palette;
   });
 
   it("keeps an error on screen instead of signing in again", async () => {

@@ -115,6 +115,18 @@ describe("useTheme", () => {
     expect(root.dataset.theme).toBe("dark");
   });
 
+  it("is the same choice for every component that asks", () => {
+    stubSystemTheme(false);
+    const menu = renderHook(() => useTheme());
+    const page = renderHook(() => useTheme());
+
+    act(() => {
+      page.result.current.setChoice("dark");
+    });
+    expect(menu.result.current.choice).toBe("dark");
+    expect(menu.result.current.resolved).toBe("dark");
+  });
+
   it("resolves to light where the browser can't say", () => {
     const { result } = renderHook(() => useTheme());
     expect(result.current.resolved).toBe("light");
