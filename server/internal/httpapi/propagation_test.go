@@ -633,8 +633,8 @@ func TestWriteNowAsTheWaitEnds(t *testing.T) {
 		wantStatus(t, o.writeNow(o.blake), http.StatusAccepted)
 		return false
 	}
-	// The wait is over, so the first request stands and changes nothing.
-	o.h.hooks.beforeSetSecret = func() { wantStatus(t, o.writeNow(o.blake), http.StatusAccepted) }
+	// The wait is over, and went by no request, so there's nothing to hurry.
+	o.h.hooks.beforeSetSecret = func() { wantError(t, o.writeNow(o.blake), http.StatusConflict, "not_waiting") }
 	o.rotate(bindings.OutcomeRotated)
 	o.h.hooks.beforeSetSecret = nil
 	if o.versions() != 2 || o.leftover() != 0 || o.asked() != 1 {
@@ -644,6 +644,43 @@ func TestWriteNowAsTheWaitEnds(t *testing.T) {
 	o.rotate(bindings.OutcomeRotated)
 	if len(o.waits) != 1 {
 		t.Error("the request leaked to the next rotation")
+	}
+}
+
+// TestForcedWithWriteNowAsTheWaitEnds covers Force rotation with Write now
+// after the rotation last looked for a request, as its wait ends by itself:
+// that rotation went by none, and the forced one, which the request is for,
+// doesn't wait.
+func TestForcedWithWriteNowAsTheWaitEnds(t *testing.T) {
+	parallel(t)
+	o := newWaitingOrg(t)
+	o.during = func(poll func() bool) bool {
+		if poll() {
+			t.Error("the wait ended early")
+		}
+		o.forceWriteNow(o.blake)
+		return false
+	}
+	o.h.hooks.beforeSetSecret = func() {
+		o.h.hooks.beforeSetSecret = nil
+		if r := o.binding().Rotation; r == nil || r.WriteNow != nil {
+			t.Errorf("the rotation writing is %+v, want it to have gone by no request", r)
+		}
+	}
+	o.rotate(bindings.OutcomeRotated)
+	if d := o.rotated(); len(o.waits) != 1 || d["writeNowBy"] != nil {
+		t.Errorf("the rotation waited %v; Rotated says %v", o.waits, d)
+	}
+	if !o.binding().RotationQueued {
+		t.Fatal("the forced rotation isn't still asked for")
+	}
+	o.during, o.waits = nil, nil
+	o.next(bindings.OutcomeRotated)
+	if d := o.rotated(); len(o.waits) != 0 || d["writeNowBy"] != o.blake.accountID.String() || d["forced"] != true {
+		t.Errorf("the forced rotation waited %v; Rotated says %v", o.waits, d)
+	}
+	if n := o.leftover(); n != 0 {
+		t.Errorf("%d left over", n)
 	}
 }
 

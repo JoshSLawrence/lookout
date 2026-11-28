@@ -349,21 +349,28 @@ func (q *Queries) EndCleanupLease(ctx context.Context, arg EndCleanupLeaseParams
 
 const endPropagationWait = `-- name: EndPropagationWait :exec
 UPDATE rotation_bindings SET rotation_writes_at = NULL,
-    rotation_write_now_used_at = rotation_write_now_at, rotation_write_now_used_by = rotation_write_now_by
-WHERE id = $1 AND rotation_lease = $2
+    rotation_write_now_used_at = $1::timestamptz, rotation_write_now_used_by = $2::uuid
+WHERE id = $3 AND rotation_lease = $4
 `
 
 type EndPropagationWaitParams struct {
-	ID    uuid.UUID
-	Lease *uuid.UUID
+	UsedAt *time.Time
+	UsedBy *uuid.UUID
+	ID     uuid.UUID
+	Lease  *uuid.UUID
 }
 
 // Ends a rotation's wait, under the binding's row lock: from here on it
 // writes the value, so there's nothing to hurry. It goes by the request to
-// write without waiting there is, if any: one made later is for the rotation
-// after it.
+// write without waiting that its last poll saw, used_at by used_by, if any:
+// one made after that is for the rotation after it.
 func (q *Queries) EndPropagationWait(ctx context.Context, arg EndPropagationWaitParams) error {
-	_, err := q.db.Exec(ctx, endPropagationWait, arg.ID, arg.Lease)
+	_, err := q.db.Exec(ctx, endPropagationWait,
+		arg.UsedAt,
+		arg.UsedBy,
+		arg.ID,
+		arg.Lease,
+	)
 	return err
 }
 
@@ -1940,9 +1947,9 @@ UPDATE rotation_bindings SET
     failing_since = CASE WHEN $2::boolean THEN coalesce(failing_since, now()) ELSE failing_since END,
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL, rotation_write_now_used_by = NULL,
-    rotation_write_now_at = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
+    rotation_write_now_at = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
         AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at END,
-    rotation_write_now_by = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
+    rotation_write_now_by = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
         AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by END,
     updated_at = now()
 WHERE id = $3
@@ -1958,8 +1965,8 @@ type RecordRotationFailedParams struct {
 // Ends a rotation that failed, and counts it. The binding becomes failing
 // when failing is set; it stays failing until a rotation succeeds. A
 // requested rotation stays requested, but a request to write without
-// waiting was for this one, unless it's for the next, as for
-// RecordRotationSucceeded.
+// waiting was for this one, unless it's for the rotation forced since, as
+// for RecordRotationSucceeded.
 func (q *Queries) RecordRotationFailed(ctx context.Context, arg RecordRotationFailedParams) (RotationBinding, error) {
 	row := q.db.QueryRow(ctx, recordRotationFailed, arg.LastError, arg.Failing, arg.ID)
 	var i RotationBinding
@@ -2022,12 +2029,12 @@ UPDATE rotation_bindings b SET
     rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL, rotation_write_now_used_by = NULL,
     rotation_write_now_at = CASE
         WHEN rotation_created_at IS NULL AND rotation_write_now_at > rotation_started_at THEN rotation_write_now_at
-        WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
+        WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
             AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at
     END,
     rotation_write_now_by = CASE
         WHEN rotation_created_at IS NULL AND rotation_write_now_at > rotation_started_at THEN rotation_write_now_by
-        WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
+        WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
             AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by
     END,
     updated_at = now()
@@ -2048,7 +2055,11 @@ type RecordRotationSucceededParams struct {
 // stays asked for. A request to write without waiting was for this one,
 // unless this one's wait had ended, or was skipped, and it went by another,
 // or none (rotation_write_now_used_at): a request made since is for the
-// next.
+// rotation forced since this one created its client secret, and stays if
+// there's one. Only Force rotation with Write now asks once a rotation
+// writes; Write now, made after the wait last looked for a request, was for
+// this one. rotation_created_at dates this one, as a failed write renews
+// rotation_started_at (MayRemoveWritten).
 //
 // vault_verified_at is when it last wrote to its vault and name (wrote):
 // now, if it's verified, with the connection the vault has now. If it wrote
