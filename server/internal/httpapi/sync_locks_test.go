@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"errors"
 	"net/http"
 	"sync"
 	"testing"
@@ -34,13 +35,23 @@ func TestEntraTenantEditsDontWaitForASyncsMirrorWrite(t *testing.T) {
 		prepare func(t *testing.T, o *bindingsOrg) func() *response
 		// waits is whether the edit waits for the sync to commit.
 		waits bool
+		// check checks the Entra tenant once both are done; the sync
+		// started after since.
+		check func(t *testing.T, o *bindingsOrg, since time.Time)
 	}{
 		{"renaming it", func(_ *testing.T, o *bindingsOrg) func() *response {
 			return func() *response {
 				return o.h.call(o.avery, http.MethodPatch, "/api/v1/orgs/contoso/entra-tenants/"+o.contoso.String(),
 					api.UpdateEntraTenantRequest{DisplayName: new("Contoso Ltd")})
 			}
-		}, false},
+		}, false, func(t *testing.T, o *bindingsOrg, since time.Time) {
+			// The name stays, and the sync, through the same connection,
+			// records that it passed.
+			if n := o.h.count(`SELECT count(*) FROM entra_tenants WHERE tenant_id = $1
+				AND display_name = 'Contoso Ltd' AND last_sync_succeeded_at > $2`, o.contoso, since); n != 1 {
+				t.Error("the new name was lost, or the sync wasn't recorded")
+			}
+		}},
 		{"replacing its client secret", func(_ *testing.T, o *bindingsOrg) func() *response {
 			return func() *response {
 				// Once the sync has read Entra through the old one.
@@ -50,13 +61,33 @@ func TestEntraTenantEditsDontWaitForASyncsMirrorWrite(t *testing.T) {
 				return o.h.call(o.avery, http.MethodPatch, "/api/v1/orgs/contoso/entra-tenants/"+o.contoso.String(),
 					api.UpdateEntraTenantRequest{ClientSecret: new(newSecret)})
 			}
-		}, false},
+		}, false, func(t *testing.T, o *bindingsOrg, since time.Time) {
+			// The sync ran through the old connection, so it records
+			// nothing: the next sync, due at once, is a full one through the
+			// new connection.
+			if n := o.h.count(`SELECT count(*) FROM entra_tenants WHERE tenant_id = $1
+				AND delta_link IS NULL AND last_sync_finished_at IS NULL`, o.contoso); n != 1 {
+				t.Error("a sync through the old connection was recorded on the new one")
+			}
+		}},
 		{"turning its self-rotation off", func(_ *testing.T, o *bindingsOrg) func() *response {
 			return func() *response {
 				return o.h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/entra-tenants/"+o.contoso.String()+"/self-rotation",
 					api.SetSelfRotationRequest{Enabled: false})
 			}
-		}, false},
+		}, false, func(t *testing.T, o *bindingsOrg, since time.Time) {
+			wantSelfRotation(t, o, false, since)
+		}},
+		{"turning on its self-rotation for the first time", func(_ *testing.T, o *bindingsOrg) func() *response {
+			// It has none yet, so turning it on creates it.
+			o.h.exec(`DELETE FROM connection_self_rotations WHERE entra_tenant_id = $1`, o.contoso)
+			return func() *response {
+				return o.h.call(o.avery, http.MethodPut, "/api/v1/orgs/contoso/entra-tenants/"+o.contoso.String()+"/self-rotation",
+					api.SetSelfRotationRequest{Enabled: true})
+			}
+		}, false, func(t *testing.T, o *bindingsOrg, since time.Time) {
+			wantSelfRotation(t, o, true, since)
+		}},
 		{"changing its client ID", func(_ *testing.T, o *bindingsOrg) func() *response {
 			return func() *response {
 				// Once the sync has read Entra through the old one.
@@ -66,7 +97,13 @@ func TestEntraTenantEditsDontWaitForASyncsMirrorWrite(t *testing.T) {
 				return o.h.call(o.avery, http.MethodPatch, "/api/v1/orgs/contoso/entra-tenants/"+o.contoso.String(),
 					api.UpdateEntraTenantRequest{ClientId: &o.crm.AppId, ClientSecret: new(newSecret)})
 			}
-		}, true},
+		}, true, func(t *testing.T, o *bindingsOrg, _ time.Time) {
+			// It waited for the sync, then replaced the connection.
+			if n := o.h.count(`SELECT count(*) FROM entra_tenants WHERE tenant_id = $1
+				AND client_id = $2 AND delta_link IS NULL AND last_sync_finished_at IS NULL`, o.contoso, o.crm.AppId); n != 1 {
+				t.Error("the connection wasn't replaced after the sync")
+			}
+		}},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
 			parallel(t)
@@ -79,6 +116,10 @@ func TestEntraTenantEditsDontWaitForASyncsMirrorWrite(t *testing.T) {
 			// After the last write to the mirror, before the sync records
 			// what it found: it holds every app registration and the Entra
 			// tenant for key share.
+			var since time.Time
+			if err := h.pool.QueryRow(t.Context(), `SELECT now()`).Scan(&since); err != nil {
+				t.Fatal(err)
+			}
 			hook := &afterQuery{name: "DropRemovedClientSecretsOfTenant"}
 			r := newRotators(t, h, hook)
 			process := dbtest.OtherProcess(t, h.pool)
@@ -104,7 +145,20 @@ func TestEntraTenantEditsDontWaitForASyncsMirrorWrite(t *testing.T) {
 				t.Errorf("the sync: %v", err)
 			}
 			wantStatus(t, res, http.StatusOK)
+			tc.check(t, o, since)
 		})
+	}
+}
+
+// wantSelfRotation fails the test unless the Entra connection's self-rotation
+// is enabled, or not, and the sync, which started after since, was recorded.
+func wantSelfRotation(t *testing.T, o *bindingsOrg, enabled bool, since time.Time) {
+	t.Helper()
+	if n := o.h.count(`SELECT count(*) FROM connection_self_rotations WHERE entra_tenant_id = $1 AND enabled = $2`, o.contoso, enabled); n != 1 {
+		t.Errorf("%d self-rotations of the Entra connection with enabled %v, want 1", n, enabled)
+	}
+	if n := o.h.count(`SELECT count(*) FROM entra_tenants WHERE tenant_id = $1 AND last_sync_succeeded_at > $2`, o.contoso, since); n != 1 {
+		t.Error("the sync wasn't recorded")
 	}
 }
 
@@ -162,5 +216,61 @@ func TestSyncOfAnEntraTenantRegisteredAgainElsewhere(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM app_registrations a JOIN organizations o ON o.id = a.organization_id
 		WHERE o.slug = 'northwind'`); n != 0 {
 		t.Errorf("Contoso's sync wrote %d app registrations into Northwind's mirror", n)
+	}
+}
+
+// TestSyncWaitsToRecordForAnEditInFlight covers an edit that has locked the
+// Entra tenant for no key update, and not yet committed, when the sync comes to
+// record what it found (#319). The sync waits for it, then records, and the
+// edit stays.
+func TestSyncWaitsToRecordForAnEditInFlight(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	h.exec(`UPDATE entra_tenants SET delta_link = NULL WHERE tenant_id = $1`, o.contoso)
+	var since time.Time
+	if err := h.pool.QueryRow(t.Context(), `SELECT now()`).Scan(&since); err != nil {
+		t.Fatal(err)
+	}
+	hook := &afterQuery{name: "DropRemovedClientSecretsOfTenant"}
+	r := newRotators(t, h, hook)
+	process := dbtest.OtherProcess(t, h.pool)
+	waited := make(chan error, 1)
+	hook.once(func() {
+		// An edit, as GetEntraTenantForNoKeyUpdate locks it, made and not
+		// yet committed.
+		tx, err := process.Begin(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, sql := range []string{
+			`SELECT tenant_id FROM entra_tenants WHERE tenant_id = $1 FOR NO KEY UPDATE`,
+			`UPDATE entra_tenants SET display_name = 'Contoso Ltd' WHERE tenant_id = $1`,
+		} {
+			if _, err := tx.Exec(t.Context(), sql, o.contoso); err != nil {
+				t.Fatal(err)
+			}
+		}
+		// It commits once the sync waits for it.
+		go func() {
+			err := waitForWaiter(t.Context(), process)
+			if cerr := tx.Commit(t.Context()); err == nil {
+				err = cerr
+			}
+			waited <- err
+		}()
+	})
+	if _, err := r.sync.Sync(t.Context(), o.contoso); err != nil {
+		t.Fatalf("the sync: %v", err)
+	}
+	switch err := <-waited; {
+	case errors.Is(err, errNeverWaited):
+		t.Fatal("the sync recorded what it found without waiting for the edit")
+	case err != nil:
+		t.Fatal(err)
+	}
+	if n := h.count(`SELECT count(*) FROM entra_tenants WHERE tenant_id = $1
+		AND display_name = 'Contoso Ltd' AND last_sync_succeeded_at > $2`, o.contoso, since); n != 1 {
+		t.Error("the edit was lost, or the sync wasn't recorded")
 	}
 }
