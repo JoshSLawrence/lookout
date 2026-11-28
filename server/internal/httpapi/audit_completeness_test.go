@@ -255,9 +255,11 @@ var auditRules = map[string]auditRule{
 }
 
 // auditedElsewhere are the actions no request in auditRules writes: the
-// worker's, and those of flows the role matrix has no allowed request for.
-// TestEveryWorkerChangeIsAudited and auditExtras check the ones marked
-// here; the rest name the test that asserts their entries.
+// worker's, those of flows the role matrix has no allowed request for, and
+// those a canWrite rule names, which its request writes only in a state the
+// role matrix's scene doesn't set up. TestEveryWorkerChangeIsAudited and
+// auditExtras check the ones marked here; the rest name the test that
+// asserts their entries.
 var auditedElsewhere = map[audit.Action]string{
 	audit.InvitationAccepted: "auditExtras",
 	// The role matrix's bindings have no extra addresses.
@@ -767,6 +769,8 @@ func TestAuditRulesCoverEveryChange(t *testing.T) {
 		}
 	}
 	written := map[audit.Action]bool{}
+	// canWritten are the actions canWrite rules name, and the rule that names each.
+	canWritten := map[audit.Action]string{}
 	for name, rule := range auditRules {
 		if !rows[name] {
 			t.Errorf("auditRules has %s, which isn't a roleMatrix row", name)
@@ -775,9 +779,14 @@ func TestAuditRulesCoverEveryChange(t *testing.T) {
 			written[a] = true
 		}
 		for _, a := range rule.elsewhere {
-			if _, ok := auditedElsewhere[a]; !ok {
-				t.Errorf("%s can write %s, which isn't in auditedElsewhere: add it there with the test that covers it", name, a)
-			}
+			canWritten[a] = name
+		}
+	}
+	// One that another rule writes is checked there, by the role matrix, and
+	// so isn't in auditedElsewhere.
+	for a, name := range canWritten {
+		if _, ok := auditedElsewhere[a]; !ok && !written[a] {
+			t.Errorf("%s can write %s, which no audit rule writes and isn't in auditedElsewhere: add it there with the test that covers it", name, a)
 		}
 	}
 	for name := range auditBuilders {
