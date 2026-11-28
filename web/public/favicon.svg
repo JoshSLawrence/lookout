@@ -1,10 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
   <!-- The Lookout mark, "tower in the firs": the tower between two firs
        above the water, against a pale low sun, with its reflection below.
-       One simple drawing, the same at every size, on a 32-unit grid whose
-       even lines are whole pixels at 16 px. assets/icon.svg is this drawing
-       at 2x, and BrandMark.tsx inlines it in the sidebar: change all three
-       together.
+       Tidewater's: the page swaps it for another colour scheme's favicon
+       (web/src/palettes.ts). One simple drawing, the same at every size, on
+       a 32-unit grid whose even lines are whole pixels at 16 px.
+       assets/icon.svg is this drawing at 2x, and
+       web/src/components/marks/TidewaterMark.tsx inlines it in the page:
+       change all three together.
        The edge shows only in a dark theme, where the tile's dark ground
        would merge with a dark tab bar: the mark-edge token's dark value. -->
   <style>

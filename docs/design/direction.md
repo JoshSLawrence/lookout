@@ -102,7 +102,7 @@ The shadows are tokens too, darker in dark mode so they still read against `--bg
 
 ### 2.5 Colour schemes
 
-A colour scheme is a set of values for every colour token of §2.1, the mark's among them, in light and in dark. The shadows of §2.4 are shared. Light and dark stay the theme's: a scheme has both. Tidewater is the default; Evergreen is the other. In the code a colour scheme is a **palette**, since "theme" already means System, Light or Dark: `web/src/palettes.ts` lists them, and `data-palette` on `<html>` applies one. Emails, the app icons (`apple-touch-icon.png`, `icon-192.png`), the PNG favicon and the manifest's `theme_color` stay Tidewater's in every scheme.
+A colour scheme is a set of values for every colour token of §2.1, the mark's among them, in light and in dark. The shadows of §2.4 are shared. Light and dark stay the theme's: a scheme has both. Tidewater is the default; Evergreen is the other. Each scheme has its own mark (§7), which the page's mark and the browser tab's favicon follow. In the code a colour scheme is a **palette**, since "theme" already means System, Light or Dark: `web/src/palettes.ts` lists them, and `data-palette` on `<html>` applies one. Emails, the app icons (`apple-touch-icon.png`, `icon-192.png`), the PNG favicon and the manifest's `theme_color` stay Tidewater's in every scheme.
 
 - **Tidewater** is `index.css`'s own three blocks, whose values are §2.1's and §2.4's. Each block also answers to `[data-palette="tidewater"]`, so a part of the page, such as the picker's preview, can show Tidewater while another scheme is chosen.
 - **Each other scheme** is a file, `web/src/palettes/<id>.css`, imported by `index.css`, with three blocks: `:root[data-palette="<id>"], [data-palette="<id>"]` for light, and for each dark block (`@media (prefers-color-scheme: dark)` and a stored Dark choice) the dark block's selector with `[data-palette="<id>"]` on `<html>` and on an element inside it. Each is more specific than the default's block it replaces, so the order of the files doesn't matter. A scheme sets every token in every block, even where its value is Tidewater's: one it left out would come from whichever of Tidewater's blocks matched. It sets nothing else: not the shadows, and not `color-scheme`, which is the theme's.
@@ -112,10 +112,11 @@ To add a scheme:
 
 1. Add its table to this section, under a heading of its name: every colour token of §2.1, light and dark.
 2. Write `web/src/palettes/<id>.css` with the three blocks, and import it at the top of `index.css`.
-3. Add it to `web/src/palettes.ts`, with its name and one line about it.
-4. Run the unit tests: `tokens.test.ts` and `contrast.test.ts` must pass. A failing pair is fixed in the scheme, never by loosening the test.
-5. Check it for colour-blind readers, as `proposals/palette.md` §5 does: red, amber, success and the accent must stay apart.
-6. Run `mise run test:e2e:update-snapshots` for the component gallery, and look at the scheme's two new screenshots.
+3. Add it to `web/src/palettes.ts`, with its name, one line about it and its favicon.
+4. Draw its mark (§7): one drawing on the 32-unit tile, the same at every size, from the five `--mark-*` tokens, as a component in `web/src/components/marks/`, added to the `marks` map there; and the same drawing with its light values written in as `web/public/favicon-<id>.svg`. Look at it at 16px.
+5. Run the unit tests: `tokens.test.ts`, `contrast.test.ts` and `marks.test.tsx` must pass. A failing pair is fixed in the scheme, never by loosening the test.
+6. Check it for colour-blind readers, as `proposals/palette.md` §5 does: red, amber, success and the accent must stay apart.
+7. Run `mise run test:e2e:update-snapshots` for the component gallery, and look at the scheme's two new screenshots.
 
 #### Evergreen
 
@@ -378,7 +379,13 @@ Not adding:
 
 ## 7. Brand mark
 
-"Tower in the firs": the fire-lookout tower between two firs above the water, against a pale low sun, in a sky of sea blue fading to pale teal, with the sun's reflection below. It's one simple drawing on a 32-unit grid, the same at every size, with no detail that only a large rendering shows, and its straight edges on even units so they fall on whole pixels at 16px: `BrandMark` in `web/src/components/`, `assets/icon.svg` (the same drawing at 2x, for the app icons and the email) and `favicon.svg` all draw it. The sidebar inlines it at 26px with a 7px radius and `--shadow-sm`, coloured by the `--mark-*` tokens (§2.1) so dark mode softens it. The tile has a faint 1-unit edge inside its outline, `--mark-edge`: the mark's ink at 12% in light, where it's barely there, and a pale line at 20% in dark, where the tile's dark ground would otherwise merge with the surface and its rounded bottom would read as cut off. The sign-in card's image takes the same edge as an outline, `favicon.svg` draws it only under `prefers-color-scheme: dark`, and the email's PNG has it baked in, faint enough for a light inbox (`mise run icons`, email.md §3.4). Wordmark is Inter 600 15px, `-0.01em`, in `--fg`, 10px right of the mark; no tagline. Favicons and the sign-in page keep the full-colour mark.
+Each colour scheme (§2.5) has its own mark, drawn in its own `--mark-*` colours: `BrandMark` draws it beside the wordmark in the sidebar, and its favicon draws it for the browser's tab. Given a `palette`, it draws that scheme's instead, in that scheme's colours. Each is a piece of its own: a component in `web/src/components/marks/` that draws everything inside the 32-unit tile, and its favicon in `web/public`. The app icons, the PNG favicon and the email keep Tidewater's in every scheme.
+
+Tidewater's is "tower in the firs": the fire-lookout tower between two firs above the water, against a pale low sun, in a sky of sea blue fading to pale teal, with the sun's reflection below. It's one simple drawing on a 32-unit grid, the same at every size, with no detail that only a large rendering shows, and its straight edges on even units so they fall on whole pixels at 16px: `TidewaterMark` in `web/src/components/marks/`, `assets/icon.svg` (the same drawing at 2x, for the app icons and the email) and `favicon.svg` all draw it. The sidebar inlines it at 26px with a 7px radius and `--shadow-sm`, coloured by the `--mark-*` tokens (§2.1) so dark mode softens it. The tile has a faint 1-unit edge inside its outline, `--mark-edge`: the mark's ink at 12% in light, where it's barely there, and a pale line at 20% in dark, where the tile's dark ground would otherwise merge with the surface and its rounded bottom would read as cut off. The sign-in card's image takes the same edge as an outline, `favicon.svg` draws it only under `prefers-color-scheme: dark`, and the email's PNG has it baked in, faint enough for a light inbox (`mise run icons`, email.md §3.4). Wordmark is Inter 600 15px, `-0.01em`, in `--fg`, 10px right of the mark; no tagline. Favicons and the sign-in page keep the full-colour mark.
+
+Evergreen's is "ridge behind ridge": the same tower, four units to the left, against a pale low sun, standing on the nearer of two ridges; the far ridge is `--mark-ink` at 35%. Like Tidewater's, it's one drawing on the 32-unit grid, the same at every size: `EvergreenMark` and `favicon-evergreen.svg`. In dark, its near ridge is close to the page's own colour, which is what `--mark-edge` is for.
+
+`marks.test.tsx` checks each scheme's mark: that it has a drawing, and that its favicon has the same shapes, its light `--mark-*` values, and the edge at the dark `--mark-edge` only under `prefers-color-scheme: dark`. A browser that shows only the PNG favicon, as Safari does, shows Tidewater's in every scheme.
 
 ## 8. Email
 
