@@ -488,8 +488,10 @@ func TestAmbiguousWriteLastReadDecides(t *testing.T) {
 }
 
 // TestAmbiguousWriteAsTheJobStops covers a job that's stopped as it writes:
-// the reads, and what follows, go on regardless, so a write Key Vault made is
-// recorded, and one it didn't is removed.
+// the reads go on regardless, so a write Key Vault made is recorded. One the
+// reads don't find may still be applied, so its client secret stays in Entra,
+// pending, and the rotation is interrupted rather than failed: the next one
+// records it as current if Key Vault has it, or tracks it as superseded.
 func TestAmbiguousWriteAsTheJobStops(t *testing.T) {
 	t.Parallel()
 	for what, applied := range map[string]bool{"made": true, "not made": false} {
@@ -497,8 +499,12 @@ func TestAmbiguousWriteAsTheJobStops(t *testing.T) {
 			parallel(t)
 			o := newWrittenOrg(t)
 			f := o.failingWriteOf(context.Canceled, applied, nil, true)
-			if (f.err == nil) != applied || o.recorded(f.key) != applied || o.exists(f.key) != applied || o.pending() != 0 || f.checks != map[bool]int{true: 1, false: bindings.WrittenReads}[applied] {
+			if (f.err == nil) != applied || o.recorded(f.key) != applied || !o.exists(f.key) || o.pending() != map[bool]int{false: 1}[applied] ||
+				f.checks != map[bool]int{true: 1, false: bindings.WrittenReads}[applied] {
 				t.Errorf("rotation: %s, %v; recorded: %v, in Entra: %v, %d pending, %d checks", f.out, f.err, o.recorded(f.key), o.exists(f.key), o.pending(), f.checks)
+			}
+			if !applied && (f.out != bindings.OutcomeInterrupted || !errors.Is(f.err, bindings.ErrInterrupted) || o.failures() != 0) {
+				t.Errorf("rotation: %s, %v, %d failures audited; want it interrupted, with none", f.out, f.err, o.failures())
 			}
 		})
 	}

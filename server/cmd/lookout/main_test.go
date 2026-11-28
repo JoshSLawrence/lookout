@@ -63,7 +63,7 @@ func TestServicesHaveThePropagationWait(t *testing.T) {
 	if got := newBindings(cfg, nil, set, nil, log).PropagationWait; got != wait {
 		t.Errorf("Rotation bindings: %s, want %s", got, wait)
 	}
-	rotator, err := newRotator(cfg, nil, set, nil, nil, nil, log)
+	rotator, err := newRotator(cfg, nil, set, nil, nil, nil, nil, log)
 	if err != nil {
 		t.Fatal(err)
 	}

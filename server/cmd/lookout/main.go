@@ -312,10 +312,15 @@ func newVaultChecks(cfg config.Config, pool *pgxpool.Pool, set providers.Set, jo
 	return c, nil
 }
 
-func newRotator(cfg config.Config, pool *pgxpool.Pool, set providers.Set, recorder bindings.Recorder, jobs *river.Client[pgx.Tx], reg prometheus.Registerer, log *slog.Logger) (*bindings.Rotator, error) {
+// stopping ends once the worker is told to stop: its rotations then stop at
+// their next safe point (bindings.RotatorOptions.Stopping).
+func newRotator(cfg config.Config, pool *pgxpool.Pool, set providers.Set, recorder bindings.Recorder, jobs *river.Client[pgx.Tx], reg prometheus.Registerer,
+	stopping context.Context, log *slog.Logger,
+) (*bindings.Rotator, error) {
 	return bindings.NewRotator(pool, bindings.RotatorOptions{
 		Keys: cfg.MasterKey, Graph: set.Azure.Graph, KeyVault: set.Azure.KeyVault, Recorder: recorder, Jobs: jobs,
-		ExtraSuffixes: cfg.KeyVaultSuffixes, PublicBaseURL: cfg.PublicBaseURL, PropagationWait: cfg.PropagationWait, Metrics: reg, Log: log,
+		ExtraSuffixes: cfg.KeyVaultSuffixes, PublicBaseURL: cfg.PublicBaseURL, PropagationWait: cfg.PropagationWait, Metrics: reg,
+		Stopping: stopping, Log: log,
 	})
 }
 
@@ -370,7 +375,9 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	// The sync emails Organization admins about its connection's health, and
 	// asks for checks of what works again with it.
 	syncer.Email, syncer.Jobs = entra.HealthEmailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL}, jobs
-	rotator, err := newRotator(cfg, pool, set, recorder, jobs, reg, log)
+	// The signal that stops the worker stops rotations at their next safe
+	// point too: one in its propagation wait gives up at once.
+	rotator, err := newRotator(cfg, pool, set, recorder, jobs, reg, ctx, log)
 	if err != nil {
 		return err
 	}

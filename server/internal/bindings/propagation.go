@@ -39,8 +39,8 @@ const (
 	// (pollEvery).
 	writeNowPoll = 5 * time.Second
 	// interruptTimeout bounds removing an interrupted rotation's client
-	// secret and recording that: the worker stops within its shutdown
-	// timeout, 20 seconds.
+	// secret and recording that: within the 30 seconds a stopping worker gives
+	// the jobs it has cancelled to return (worker.TidyUpTimeout).
 	interruptTimeout = 15 * time.Second
 	// interruptSnooze is how long the job of an interrupted rotation waits
 	// before it's due again, which leaves the worker time to stop.
@@ -49,13 +49,62 @@ const (
 
 // Errors of a rotation that ended without succeeding or failing.
 var (
-	// ErrInterrupted means the rotation was stopped before it wrote anything,
-	// as the worker shut down or it ran out of time: try it again.
-	ErrInterrupted = errors.New("the rotation was interrupted before it wrote to Key Vault")
+	// ErrInterrupted means the rotation was stopped, as the worker stopped or
+	// it ran out of time, and is no failure: try it again (OutcomeInterrupted).
+	ErrInterrupted = errors.New("the rotation was interrupted before it finished")
+	// errStopping means the worker was told to stop during the propagation
+	// wait (RotatorOptions.Stopping), which ended it.
+	errStopping = errors.New("the worker is stopping")
 	// errLeaseLost means the rotation no longer holds the binding's lease:
 	// the binding is gone, or another rotation took it over.
 	errLeaseLost = errors.New("the rotation no longer holds the Rotation binding's lease")
 )
+
+// stopRequested reports whether the worker has been told to stop
+// (RotatorOptions.Stopping).
+func (r *Rotator) stopRequested() bool {
+	return r.stopping != nil && r.stopping.Err() != nil
+}
+
+// untilStopping is ctx, ended as well, with the cause errStopping, once the
+// worker is told to stop.
+func (r *Rotator) untilStopping(ctx context.Context) (context.Context, context.CancelFunc) {
+	if r.stopping == nil {
+		return context.WithCancel(ctx)
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	stop := context.AfterFunc(r.stopping, func() { cancel(errStopping) })
+	if r.stopRequested() {
+		// AfterFunc calls it in a goroutine of its own: it's ended before
+		// anything waits on it.
+		cancel(errStopping)
+	}
+	return ctx, func() {
+		stop()
+		cancel(nil)
+	}
+}
+
+// cutOff reports whether the worker's stop cut a rotation off: River cancels
+// a job's context only as the worker stops, and a rotation's own timeouts end
+// it with DeadlineExceeded.
+func cutOff(ctx context.Context) bool {
+	return errors.Is(ctx.Err(), context.Canceled)
+}
+
+// stopped ends a rotation that the worker's stop interrupted, which counts as
+// neither success nor failure and tells nobody: it ends its lease, so that the
+// next worker's rotation can start at once. Whatever it created is gone from
+// Entra by now, or pending, for the next rotation to find. A request to write
+// without waiting stays, for that rotation. why is what the stop cut off, if
+// anything.
+func (r *Rotator) stopped(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, why error) (Outcome, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), interruptTimeout)
+	defer cancel()
+	r.endAbandoned(ctx, log, row, lease, true)
+	log.InfoContext(ctx, "stopped a rotation as the worker stops: it runs again on the next worker", "error", why)
+	return OutcomeInterrupted, ErrInterrupted
+}
 
 // RotateTimeout bounds one rotation that may wait for wait before it writes
 // to Key Vault.
@@ -216,13 +265,18 @@ func (r *Rotator) trackCreated(ctx context.Context, row dbq.LockBindingForRotati
 // propagate waits until the client secret keyID, which the rotation that holds
 // lease created, may be written. It returns the binding as it is after that,
 // and what the wait was. It fails with the error from r.Wait if ctx ended,
-// with errLeaseLost if the rotation no longer holds the lease, and with a
+// with errStopping if the worker was told to stop meanwhile, with errLeaseLost if the rotation no longer holds the lease, and with a
 // *changedError if the binding changed so that the value must not be written.
 func (r *Rotator) propagate(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease, keyID uuid.UUID) (dbq.LockBindingForRotationRow, waited, error) {
 	out := waited{waited: true}
 	log.InfoContext(ctx, "waiting for Entra to accept a new client secret everywhere before writing it to Key Vault",
 		"key_id", keyID, "wait", r.propagationWait.String())
-	if _, err := r.Wait(ctx, r.propagationWait, func(ctx context.Context) bool {
+	// A stop ends the wait at once: waiting it out could hold the worker for
+	// half an hour, and the value is in memory only, so it can't be kept for
+	// the next worker (ADR-0002).
+	waitCtx, stopWaiting := r.untilStopping(ctx)
+	defer stopWaiting()
+	if _, err := r.Wait(waitCtx, r.propagationWait, func(ctx context.Context) bool {
 		p, err := r.q.PollPropagationWait(ctx, dbq.PollPropagationWaitParams{ID: row.ID, Lease: &lease})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
@@ -242,6 +296,9 @@ func (r *Rotator) propagate(ctx context.Context, log *slog.Logger, row dbq.LockB
 			!sameID(p.RegisteredVaultID, row.RegisteredVaultID) || !sameID(p.VaultEntraTenantID, row.VaultEntraTenantID) ||
 			!sameID(p.VaultKeyVaultConnectionID, row.VaultKeyVaultConnectionID)
 	}); err != nil {
+		if ctx.Err() == nil && errors.Is(context.Cause(waitCtx), errStopping) {
+			err = fmt.Errorf("%w: %w", errStopping, err)
+		}
 		return row, out, err
 	}
 	cur, err := r.recheck(ctx, row, lease, keyID)
