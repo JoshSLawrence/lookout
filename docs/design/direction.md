@@ -8,7 +8,7 @@ A design system proposal for the Lookout web app (React 19, Tailwind v4, TanStac
 2. **Tables for lists, cards for objects.** The master list, client secrets, Rotation bindings, members, audit log and deliveries are tables. A card is for one thing with internal structure and its own actions: an Entra tenant, a Key Vault connection, a Note, a summary rail.
 3. **One place for actions.** Everything you can do to the object on screen sits in one action group in its header, primary first. Rows get one nowrap action group. Forms that need input open a dialog; they never expand the page in place.
 4. **Meaning in colour, never colour alone.** Six pill tones carry status; the text says the same thing the colour does.
-5. **Warm and quiet.** Keep the watchtower's warm neutrals and the orange, but orange only for the primary action, the active nav item, links in a sentence, and a data link or a stat card's arrow on hover (§3). Status colours are soft fills with dark text in light mode, and dark fills with light text in dark mode.
+5. **Quiet, in fir and fog.** Green-tinted fog neutrals and a fir-green accent, but the accent only for the primary action, the active nav item, links in a sentence, and a data link or a stat card's arrow on hover (§3). Status colours are soft fills with dark text in light mode, and dark fills with light text in dark mode.
 6. **Motion you only notice when it's missing.** 120–260ms, one easing curve, and nothing moves when `prefers-reduced-motion` is set.
 
 ## 2. Tokens
@@ -21,38 +21,38 @@ All pairs below were checked with the WCAG 2.x formula; every text-on-background
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `--bg` | `#f7f5f2` | `#0f0e0d` | page background (`body`) |
-| `--surface` | `#ffffff` | `#1a1816` | cards, tables, sidebar, inputs |
-| `--surface-2` | `#f4f2ee` | `#23201d` | table headers, hover rows, card footers, nav hover |
-| `--surface-3` | `#ebe8e3` | `#2c2824` | pressed/selected, progress track |
-| `--border` | `#e4e1dc` | `#2e2a26` | hairlines |
-| `--border-strong` | `#cfcac3` | `#3f3a34` | inputs, secondary buttons |
-| `--fg` | `#1c1917` | `#f2efe9` | body text (15.4:1 dark) |
-| `--fg-2` | `#5c554e` | `#b3aca3` | secondary text (7.3 / 7.9) |
-| `--fg-3` | `#6f685f` | `#908780` | labels, captions (5.5 / 5.0; 4.9 / 4.6 on `surface-2`) |
-| `--accent` | `#c2410c` | `#fb923c` | primary button fill, active nav, focus |
-| `--accent-fg` | `#ffffff` | `#1c0a00` | text on accent (5.2 / 8.5) |
-| `--accent-hover` | `#9a3412` | `#fdba74` | |
-| `--accent-soft` / `-fg` | `#fdeee3` / `#9a3412` | `#3a1f0f` / `#fdba74` | active nav item, accent pill, filter chips (6.4 / 9.0) |
-| `--link` | `#b43b0a` | `#fdba74` | links in a sentence, and data links on hover (5.9 / 10.5) |
-| `--ring` | `#ea580c` | `#fb923c` | focus ring (never used for text) |
-| `--danger` / `-fg` | `#b91c1c` / `#fff` | `#f87171` / `#1f0505` | danger text, solid danger button (6.5 / 6.4) |
-| `--danger-soft` / `-fg` | `#fdecec` / `#991b1b` | `#3b1414` / `#fca5a5` | critical pill, danger callout (7.3 / 8.5) |
-| `--warning-soft` / `-fg` | `#fdf3dc` / `#8a4b06` | `#3a2a08` / `#fcd34d` | warning pill, callout (6.2 / 9.6) |
-| `--success-soft` / `-fg` | `#e6f6ea` / `#166534` | `#0f2e1a` / `#86efac` | Managed, Active, Sent (6.4 / 10.5) |
-| `--info-soft` / `-fg` | `#e8f0fe` / `#1e40af` | `#12233f` / `#93c5fd` | connections, informational (7.6 / 8.7) |
-| `--neutral-soft` / `-fg` | `#efede9` / `#4a443e` | `#2c2824` / `#d6d0c8` | Unmanaged, counts |
-| `--scrim` | `rgba(28,25,23,.45)` | `rgba(0,0,0,.6)` | dialog backdrop, drawer |
+| `--bg` | `#f2f5f3` | `#0b120e` | page background (`body`) |
+| `--surface` | `#ffffff` | `#131b16` | cards, tables, sidebar, inputs |
+| `--surface-2` | `#edf1ee` | `#1a241e` | table headers, hover rows, card footers, nav hover |
+| `--surface-3` | `#e1e7e3` | `#232f28` | pressed/selected, progress track |
+| `--border` | `#dbe2dd` | `#25312a` | hairlines |
+| `--border-strong` | `#c1cbc5` | `#37463d` | inputs, secondary buttons |
+| `--fg` | `#13201a` | `#e8efea` | body text (16.8 / 15.0) |
+| `--fg-2` | `#48564e` | `#a6b4ab` | secondary text (7.7 / 8.1) |
+| `--fg-3` | `#5f6e66` | `#83928a` | labels, captions (5.4 / 5.4; 4.7 / 4.9 on `surface-2`) |
+| `--accent` | `#186a4f` | `#267a66` | primary button fill, active nav, focus |
+| `--accent-fg` | `#ffffff` | `#ffffff` | text on accent (6.5 / 5.2) |
+| `--accent-hover` | `#11523c` | `#28836d` | primary button on hover (white text 9.1 / 4.6) |
+| `--accent-soft` / `-fg` | `#dff0e6` / `#125f47` | `#10301f` / `#a6dfc9` | active nav item, accent pill, filter chips (6.4 / 9.6) |
+| `--link` | `#125f47` | `#a6dfc9` | links in a sentence, and data links on hover (7.6 / 11.7) |
+| `--ring` | `#2a9672` | `#5fc3a3` | focus ring (never used for text; 3.7 / 8.2 on `surface`) |
+| `--danger` / `-fg` | `#a61b26` / `#fff` | `#f47a72` / `#1f0605` | danger text, solid danger button (7.5 / 6.6) |
+| `--danger-soft` / `-fg` | `#fde5e2` / `#7d121b` | `#3d1512` / `#f99aa0` | critical pill, danger callout (8.9 / 7.7) |
+| `--warning-soft` / `-fg` | `#fbeebb` / `#8a5700` | `#3a2c05` / `#f7d154` | warning pill, callout (5.2 / 9.2) |
+| `--success-soft` / `-fg` | `#dcf1f3` / `#0c5f6b` | `#0e2f35` / `#86d5df` | Managed, Active, Sent (6.3 / 8.5) |
+| `--info-soft` / `-fg` | `#ebe9fb` / `#4a3fa8` | `#231f4d` / `#bcb4fa` | connections, informational (6.8 / 8.0) |
+| `--neutral-soft` / `-fg` | `#e8edea` / `#3e4a43` | `#232f28` / `#ced8d2` | Unmanaged, counts (7.8 / 9.5) |
+| `--scrim` | `rgba(19,32,26,.45)` | `rgba(0,0,0,.6)` | dialog backdrop, drawer |
 | `--mark-sky-1` / `--mark-sky-2` | `#ea580c` / `#f59e0b` | `#df5b17` / `#e99b17` | the brand mark's sky gradient, top to bottom (§7) |
 | `--mark-sun` | `#fcd34d` | `#f3ce56` | the brand mark's sun and window band |
 | `--mark-ink` | `#3b1a35` | `#391c34` | the brand mark's tower and ridge |
 
 Notes:
 
-- `--accent` light is orange-700, not the current orange-600: white text on orange-600 is 3.56:1 and fails AA. Dark mode flips to orange-400 with near-black text, which is both higher contrast (8.5:1) and reads as modern.
+- `--accent` is fir green with white text in both themes. In dark it's a deep fill rather than a bright one with dark text, so a column of `Claim` buttons sits quietly in a table; `--accent-hover` is a step lighter there, and still 4.6:1 with white.
 - The brand mark keeps its own four colours (`--mark-sky-1`, `--mark-sky-2`, `--mark-sun`, `--mark-ink`), only for the mark. In dark mode they're 10% less saturated (HSL), so the tile doesn't glow.
-- Red is reserved for "expires in < 7 days", a Many severity, destructive actions and errors. Amber for "< 30 days", a Some severity, pending, superseded-awaiting-cleanup. Green for Managed/Active/Sent and a None severity. Blue for Lookout's own connections. Grey for Unmanaged and counts.
-- A severity figure (a stat card's number, icon and bar, §3) uses `--success-soft-fg`, `--warning-soft-fg` or `--danger-soft-fg` straight on `--surface`, with no soft fill. On `--surface` / `--surface-2` (hover) they are 7.1 / 6.4 (success), 6.8 / 6.1 (warning) and 8.3 / 7.4 (danger) in light, and 12.6 / 11.5, 12.3 / 11.2 and 9.3 / 8.5 in dark; the bar against its `--surface-3` track is 5.6:1 or better.
+- Red is reserved for "expires in < 7 days", a Many severity, destructive actions and errors. Amber for "< 30 days", a Some severity, pending, superseded-awaiting-cleanup. Lake teal, the success tone, for Managed/Active/Sent and a None severity: green is the brand's, so nothing green is a status. Violet-blue for Lookout's own connections, apart from the accent and from the teal. Grey for Unmanaged and counts. Red, amber and teal are tuned to stay apart for colour-blind readers, and each still has its dot or icon and its word.
+- A severity figure (a stat card's number, icon and bar, §3) uses `--success-soft-fg`, `--warning-soft-fg` or `--danger-soft-fg` straight on `--surface`, with no soft fill. On `--surface` / `--surface-2` (hover) they are 7.3 / 6.4 (success), 6.1 / 5.3 (warning) and 10.6 / 9.3 (danger) in light, and 10.5 / 9.6, 11.9 / 10.8 and 8.5 / 7.7 in dark; the bar against its `--surface-3` track is 4.8:1 or better.
 
 ### 2.2 Typography
 
@@ -92,9 +92,9 @@ The shadows are tokens too, darker in dark mode so they still read against `--bg
 
 | Token | Light | Dark |
 |---|---|---|
-| `--shadow-sm` | `0 1px 2px rgba(28,25,23,.06)` | `0 1px 2px rgba(0,0,0,.4)` |
-| `--shadow-md` | `0 4px 12px -2px rgba(28,25,23,.1), 0 1px 3px rgba(28,25,23,.06)` | `0 4px 12px -2px rgba(0,0,0,.5), 0 1px 3px rgba(0,0,0,.4)` |
-| `--shadow-lg` | `0 20px 40px -12px rgba(28,25,23,.25)` | `0 20px 40px -12px rgba(0,0,0,.7)` |
+| `--shadow-sm` | `0 1px 2px rgba(19,32,26,.06)` | `0 1px 2px rgba(0,0,0,.4)` |
+| `--shadow-md` | `0 4px 12px -2px rgba(19,32,26,.1), 0 1px 3px rgba(19,32,26,.06)` | `0 4px 12px -2px rgba(0,0,0,.5), 0 1px 3px rgba(0,0,0,.4)` |
+| `--shadow-lg` | `0 20px 40px -12px rgba(19,32,26,.25)` | `0 20px 40px -12px rgba(0,0,0,.7)` |
 
 **When a card, when a table.** A collection is a table, even of three: the rows are the same shape and you compare across them (master list, client secrets, Rotation bindings, members, requests, audit, deliveries). A row shows a name, one state pill, one date or count, and one line of detail, never a paragraph. A card is for one object with internal structure or its own actions, where there are few (Entra tenant, Key Vault connection, Subscription, Note, summary rail). Never a card per table row. The master list's expanded row is a nested mini-table on `--surface-2`.
 
@@ -121,7 +121,7 @@ They're defaults. If a feature truly needs something different, its pull request
 Anything in the page that opens another page shows it before it's hovered, as a phone has no hover. For text, the sign is the underline, not the colour (WCAG 1.4.1): a **solid** underline opens a page, a **dotted** one shows more here, and text with neither isn't a link. Text that isn't clickable is never underlined.
 
 - **Text link** (`linkStyles`): a link in a sentence, or an action written as text, such as "Clear filters". `--link`, with a 1px underline offset 2px, 2px on hover.
-- **Data link** (`dataLinkStyles`): a link that is itself data, in a table, a list row or a definition list: an object's name, a Team in a column, a count. It keeps the data's colour, `--fg`, at the weight its place gives it (500 for a row's own name), with a 1px `--fg-3` underline offset 3px (5.5:1 on `--surface` in light, 5.0:1 in dark; 4.9 and 4.6 on `--surface-2`). On hover the text and the underline turn `--link`, and the underline 2px. So a row's only orange at rest is its primary button and its accent Pill, and a name is never the colour of the severity Pill beside it.
+- **Data link** (`dataLinkStyles`): a link that is itself data, in a table, a list row or a definition list: an object's name, a Team in a column, a count. It keeps the data's colour, `--fg`, at the weight its place gives it (500 for a row's own name), with a 1px `--fg-3` underline offset 3px (5.4:1 on `--surface` in light and in dark; 4.7 and 4.9 on `--surface-2`). On hover the text and the underline turn `--link`, and the underline 2px. So a row's only accent colour at rest is its primary button and its accent Pill, and a name is never the colour of the severity Pill beside it.
 - **Pill link** (`pillLinkStyles`): a Pill that opens the list behind it, such as a Team's expired count. The Pill's text is underlined in its own colour, 2px on hover. A Pill with no underline does nothing.
 - **More here** (`moreStyles`): a short answer that shows the rest in a popover, such as Write access "Yes" or "+2". A dotted underline.
 - Focus is the `--ring` outline, as everywhere. Links have no visited colour: they open views, not documents.
