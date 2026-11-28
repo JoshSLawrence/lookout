@@ -1304,7 +1304,9 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 		return 0, handling
 	case len(found) > 1:
 		log.WarnContext(ctx, "several client secrets have a self-rotation's display name, so Lookout can't tell which it created, and leaves them all", "client_secrets", len(found))
-		if err := orphans.Ambiguous(ctx, r.q, a.ID, r.orphan(t, found[0]), found); err != nil {
+		if err := r.inOrgTx(ctx, t.row.OrganizationID, func(_ pgx.Tx, q *dbq.Queries) error {
+			return orphans.Ambiguous(ctx, q, a.ID, r.orphan(t, found[0]), found)
+		}); err != nil {
 			log.WarnContext(ctx, "couldn't record an ambiguous attempt", "error", err)
 		}
 		return 0, handling

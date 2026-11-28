@@ -160,7 +160,9 @@ func (r *Rotator) sweepOne(ctx context.Context, log *slog.Logger, tg azure.Tenan
 			res.Ambiguous++
 			log.WarnContext(ctx, "several client secrets have an attempt's display name, so Lookout can't tell which it created, and leaves them all",
 				"attempt_id", a.ID, "client_secrets", len(found))
-			if err := orphans.Ambiguous(ctx, r.q, a.ID, r.sweptOrphan(target, found[0]), found); err != nil {
+			if err := r.inOrgTx(ctx, target.OrganizationID, func(_ pgx.Tx, q *dbq.Queries) error {
+				return orphans.Ambiguous(ctx, q, a.ID, r.sweptOrphan(target, found[0]), found)
+			}); err != nil {
 				res.Failed++
 				log.WarnContext(ctx, "couldn't record an ambiguous attempt", "attempt_id", a.ID, "error", err)
 			}
