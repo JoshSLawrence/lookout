@@ -798,7 +798,9 @@ func (r *Rotator) cleanUp(ctx context.Context, log *slog.Logger, t target, super
 				continue
 			}
 		}
-		err = inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
+		// An Entra tenant's removal locks the Organization before the
+		// superseded row and the mirror's, so this does too (inOrgTx).
+		err = r.inOrgTx(ctx, t.row.OrganizationID, func(_ pgx.Tx, q *dbq.Queries) error {
 			n, err := q.ForgetSupersededConnectionSecret(ctx, dbq.ForgetSupersededConnectionSecretParams{SelfRotationID: s.SelfRotationID, KeyID: s.KeyID})
 			if err != nil || n == 0 {
 				return err
