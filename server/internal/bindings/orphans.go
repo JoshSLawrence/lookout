@@ -160,7 +160,9 @@ func (r *Rotator) sweepOne(ctx context.Context, log *slog.Logger, tg azure.Tenan
 			res.Ambiguous++
 			log.WarnContext(ctx, "several client secrets have an attempt's display name, so Lookout can't tell which it created, and leaves them all",
 				"attempt_id", a.ID, "client_secrets", len(found))
-			if err := orphans.Ambiguous(ctx, r.q, a.ID, r.sweptOrphan(target, found[0]), found); err != nil {
+			if err := r.inOrgTx(ctx, target.OrganizationID, func(_ pgx.Tx, q *dbq.Queries) error {
+				return orphans.Ambiguous(ctx, q, a.ID, r.sweptOrphan(target, found[0]), found)
+			}); err != nil {
 				res.Failed++
 				log.WarnContext(ctx, "couldn't record an ambiguous attempt", "attempt_id", a.ID, "error", err)
 			}
@@ -225,11 +227,17 @@ func (r *Rotator) sweepOrphan(ctx context.Context, log *slog.Logger, tg azure.Te
 		return
 	}
 	temporary := azure.Temporary(err)
+	gone := false
 	rerr := r.inOrgTx(ctx, target.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
-		if err := q.ReopenAttempt(ctx, dbq.ReopenAttemptParams{ID: a.ID, KeyID: &s.KeyID}); err != nil {
+		n, err := q.ReopenAttempt(ctx, dbq.ReopenAttemptParams{ID: a.ID, KeyID: &s.KeyID})
+		if err != nil {
 			return fmt.Errorf("reopen the attempt: %w", err)
 		}
-		if temporary {
+		// The attempt is gone since the sweep claimed it (its app
+		// registration was removed, or it was purged): there's nothing to
+		// record the orphan against.
+		gone = n == 0
+		if gone || temporary {
 			return nil
 		}
 		return orphans.RecordFound(ctx, tx, q, r.recorder, a.ID, o, handling)
@@ -238,6 +246,9 @@ func (r *Rotator) sweepOrphan(ctx context.Context, log *slog.Logger, tg azure.Te
 	case rerr != nil:
 		res.Failed++
 		log.WarnContext(ctx, "couldn't record that Entra didn't delete an orphaned client secret", "error", rerr, "graph_error", err)
+	case gone:
+		log.InfoContext(ctx, "Entra didn't delete an orphaned client secret, and its attempt is gone (its app registration was removed, or it was purged): nothing to record",
+			"graph_error", err)
 	case temporary:
 		// It may pass: the next cleanup run tries again.
 		res.Failed++

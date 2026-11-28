@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -796,6 +797,51 @@ func TestSweepActsOnNoAmbiguousMatch(t *testing.T) {
 	}
 	if got := h.mailTo("Orphaned client secret:"); len(got) != 0 {
 		t.Errorf("an ambiguous match was emailed to %v", got)
+	}
+}
+
+// TestAmbiguousMatchIsMarkedOnlyWithItsAuditEntry covers a sweep that finds
+// an ambiguous match but can't write its audit entry (#319). The attempt is
+// marked ambiguous in the same transaction, so it isn't marked either, and
+// the next sweep records both. Marked on its own, it was never audited: the
+// next sweep found it marked already.
+func TestAmbiguousMatchIsMarkedOnlyWithItsAuditEntry(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
+	orphan := h.plantOrphan(o.contoso, o.hr.ObjectId, o.hr.Id, "Lookout: contoso-hr-portal-client-secret 2026-11-14")
+	h.plantLookalike(o.contoso, o.hr.ObjectId, *orphan.DisplayName, 0)
+	// Only the owner role may add a trigger.
+	if _, err := h.db.Owner.Exec(t.Context(), `
+		CREATE FUNCTION fail_ambiguous_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			IF NEW.action = 'client_secret.orphan_ambiguous' THEN
+				RAISE EXCEPTION 'fake: the audit entry failed';
+			END IF;
+			RETURN NEW;
+		END $$;
+		CREATE TRIGGER fail_ambiguous_audit BEFORE INSERT ON audit_entries
+			FOR EACH ROW EXECUTE FUNCTION fail_ambiguous_audit();`); err != nil {
+		t.Fatal(err)
+	}
+	h.ageAttempts(sweepLater)
+	// The sweep goes on past what it couldn't record, and says so.
+	_ = bindings.Reread(t.Context(), h.syncer, h.rotator, slog.New(slog.DiscardHandler), o.contoso)
+	ambiguous := func() (marked, audited int) {
+		return h.count(`SELECT count(*) FROM client_secret_attempts WHERE ambiguous_at IS NOT NULL`),
+			h.count(`SELECT count(*) FROM audit_entries WHERE action = 'client_secret.orphan_ambiguous'`)
+	}
+	if marked, audited := ambiguous(); marked != 0 || audited != 0 {
+		t.Fatalf("with its audit entry failing: %d attempts marked ambiguous, %d audited; want neither", marked, audited)
+	}
+
+	if _, err := h.db.Owner.Exec(t.Context(), `DROP TRIGGER fail_ambiguous_audit ON audit_entries`); err != nil {
+		t.Fatal(err)
+	}
+	h.reread(o.contoso)
+	if marked, audited := ambiguous(); marked != 1 || audited != 1 {
+		t.Errorf("the next sweep: %d attempts marked ambiguous, %d audited; want 1 of each", marked, audited)
 	}
 }
 

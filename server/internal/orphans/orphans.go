@@ -225,6 +225,9 @@ func RecordFound(ctx context.Context, tx pgx.Tx, q *dbq.Queries, rec Recorder, i
 // registration have attempt id's display name, so Lookout can't tell which
 // it created and deletes or reports none: it's audited, for Organization
 // admins to look into. o.Secret is the first of them; found are them all.
+// q must be a transaction's, so that the attempt is marked only with its
+// audit entry: marked without it, the next run finds it marked, and never
+// records it.
 func Ambiguous(ctx context.Context, q *dbq.Queries, id uuid.UUID, o Orphan, found []azure.ClientSecret) error {
 	n, err := q.MarkAttemptAmbiguous(ctx, id)
 	if err != nil || n == 0 {

@@ -67,9 +67,10 @@ SELECT * FROM client_secret_attempts WHERE id = @id FOR UPDATE;
 -- Records which client secret is the orphan an unresolved attempt left.
 UPDATE client_secret_attempts SET key_id = @key_id WHERE id = @id AND resolved_at IS NULL;
 
--- name: ReopenAttempt :exec
+-- name: ReopenAttempt :execrows
 -- Undoes a sweep's claim on an attempt, keeping the orphan it found, when
--- Entra didn't delete it: the next cleanup run tries again.
+-- Entra didn't delete it: the next cleanup run tries again. No row means the
+-- attempt is gone: its app registration was removed, or it was purged.
 UPDATE client_secret_attempts SET resolved_at = NULL, key_id = @key_id WHERE id = @id;
 
 -- name: ListAttemptKeys :many

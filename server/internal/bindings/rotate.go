@@ -735,9 +735,10 @@ var errAttemptClaimed = errors.New("an orphan sweep claimed the attempt's client
 // binding, and resolves attempt, in one transaction: so a client secret
 // Lookout tracks is never one its attempt might still claim as an orphan.
 // If a sweep resolved the attempt first, it records nothing and fails with
-// errAttemptClaimed: the client secret's value must go nowhere.
+// errAttemptClaimed: the client secret's value must go nowhere. It locks the
+// app registration first (inAppTx).
 func (r *Rotator) trackPending(ctx context.Context, row dbq.LockBindingForRotationRow, attempt orphans.Attempt, secret azure.ClientSecret) error {
-	return inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
+	return r.inAppTx(ctx, row.AppRegistrationID, func(_ pgx.Tx, q *dbq.Queries) error {
 		return track(ctx, q, row, attempt, secret)
 	})
 }
@@ -827,7 +828,9 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 		return 0, handling
 	case len(found) > 1:
 		log.WarnContext(ctx, "several client secrets have a rotation's display name, so Lookout can't tell which it created, and leaves them all", "client_secrets", len(found))
-		if err := orphans.Ambiguous(ctx, r.q, attempt.ID, r.orphan(row, found[0]), found); err != nil {
+		if err := r.inOrgTx(ctx, row.OrganizationID, func(_ pgx.Tx, q *dbq.Queries) error {
+			return orphans.Ambiguous(ctx, q, attempt.ID, r.orphan(row, found[0]), found)
+		}); err != nil {
 			log.WarnContext(ctx, "couldn't record an ambiguous attempt", "error", err)
 		}
 		return 0, handling

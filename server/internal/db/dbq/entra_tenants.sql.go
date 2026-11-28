@@ -369,6 +369,76 @@ func (q *Queries) GetEntraTenant(ctx context.Context, arg GetEntraTenantParams) 
 	return i, err
 }
 
+const getEntraTenantForNoKeyUpdate = `-- name: GetEntraTenantForNoKeyUpdate :one
+SELECT tenant_id, organization_id, display_name, users_may_sign_in, client_id, client_secret_key_version, client_secret_ciphertext, client_secret_set_at, created_by, created_at, updated_at, write_mode, granted_permissions, service_principal_id, write_mode_checked_at, password_lifetime_status, password_max_lifetime, password_lifetime_days, delta_link, last_sync_started_at, last_sync_finished_at, last_sync_succeeded_at, last_full_sync_at, owners_refreshed_at, last_sync_error, last_sync_error_at, client_secret_unreadable_at, client_secret_unreadable_reason, sign_in_approval, sign_in_approval_client_id, sign_in_approval_checked_at, last_sync_problem, first_sync_failure_at, sync_failures, sync_failing_since, key_vault_checked_at, key_vault_problem, key_vault_first_failure_at, key_vault_failing_since, notified_failing_since, recovered_notified_at, notified_problem, failing_notified_at, write_insufficient_since, sync_mode, sync_mode_changed_at FROM entra_tenants
+WHERE organization_id = $1 AND tenant_id = $2
+FOR NO KEY UPDATE
+`
+
+type GetEntraTenantForNoKeyUpdateParams struct {
+	OrganizationID uuid.UUID
+	TenantID       uuid.UUID
+}
+
+// Locks the Entra tenant for a change that leaves its key alone and writes
+// nothing a sync holds, such as its display name, its client secret or its
+// self-rotation setting. It doesn't wait for a sync's write to the mirror,
+// which holds the tenant for key share and can take longer than the API
+// answers within; the sync waits for it to record what it found.
+func (q *Queries) GetEntraTenantForNoKeyUpdate(ctx context.Context, arg GetEntraTenantForNoKeyUpdateParams) (EntraTenant, error) {
+	row := q.db.QueryRow(ctx, getEntraTenantForNoKeyUpdate, arg.OrganizationID, arg.TenantID)
+	var i EntraTenant
+	err := row.Scan(
+		&i.TenantID,
+		&i.OrganizationID,
+		&i.DisplayName,
+		&i.UsersMaySignIn,
+		&i.ClientID,
+		&i.ClientSecretKeyVersion,
+		&i.ClientSecretCiphertext,
+		&i.ClientSecretSetAt,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.WriteMode,
+		&i.GrantedPermissions,
+		&i.ServicePrincipalID,
+		&i.WriteModeCheckedAt,
+		&i.PasswordLifetimeStatus,
+		&i.PasswordMaxLifetime,
+		&i.PasswordLifetimeDays,
+		&i.DeltaLink,
+		&i.LastSyncStartedAt,
+		&i.LastSyncFinishedAt,
+		&i.LastSyncSucceededAt,
+		&i.LastFullSyncAt,
+		&i.OwnersRefreshedAt,
+		&i.LastSyncError,
+		&i.LastSyncErrorAt,
+		&i.ClientSecretUnreadableAt,
+		&i.ClientSecretUnreadableReason,
+		&i.SignInApproval,
+		&i.SignInApprovalClientID,
+		&i.SignInApprovalCheckedAt,
+		&i.LastSyncProblem,
+		&i.FirstSyncFailureAt,
+		&i.SyncFailures,
+		&i.SyncFailingSince,
+		&i.KeyVaultCheckedAt,
+		&i.KeyVaultProblem,
+		&i.KeyVaultFirstFailureAt,
+		&i.KeyVaultFailingSince,
+		&i.NotifiedFailingSince,
+		&i.RecoveredNotifiedAt,
+		&i.NotifiedProblem,
+		&i.FailingNotifiedAt,
+		&i.WriteInsufficientSince,
+		&i.SyncMode,
+		&i.SyncModeChangedAt,
+	)
+	return i, err
+}
+
 const getEntraTenantForSync = `-- name: GetEntraTenantForSync :one
 SELECT t.tenant_id, t.organization_id, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext,
     t.client_secret_set_at, t.delta_link, t.sync_mode, t.sync_mode_changed_at, t.last_full_sync_at, t.write_mode_checked_at, t.owners_refreshed_at,
@@ -439,6 +509,10 @@ type GetEntraTenantForUpdateParams struct {
 	TenantID       uuid.UUID
 }
 
+// Locks the Entra tenant against everything, a sync's write to the mirror
+// included (LockEntraTenantForSync): its removal, and a change of its
+// connection's client ID, which writes the old connection's app
+// registration, a row the sync may hold.
 func (q *Queries) GetEntraTenantForUpdate(ctx context.Context, arg GetEntraTenantForUpdateParams) (EntraTenant, error) {
 	row := q.db.QueryRow(ctx, getEntraTenantForUpdate, arg.OrganizationID, arg.TenantID)
 	var i EntraTenant
@@ -750,6 +824,31 @@ func (q *Queries) ListEntraTenantsDueForSync(ctx context.Context) ([]uuid.UUID, 
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockEntraTenantForSync = `-- name: LockEntraTenantForSync :one
+SELECT tenant_id FROM entra_tenants
+WHERE tenant_id = $1 AND organization_id = $2
+FOR KEY SHARE
+`
+
+type LockEntraTenantForSyncParams struct {
+	TenantID       uuid.UUID
+	OrganizationID uuid.UUID
+}
+
+// The first lock a sync's write to the mirror takes: the Entra tenant, for
+// key share, so that it can't be removed meanwhile. Removing an Entra tenant
+// locks the Organization, then the tenant, then cascades down to its app
+// registrations; a sync that locked an app registration first could
+// deadlock with it. No row means the Entra tenant is gone.
+// organization_id is the one the sync read: a tenant removed and registered
+// again meanwhile is gone too.
+func (q *Queries) LockEntraTenantForSync(ctx context.Context, arg LockEntraTenantForSyncParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockEntraTenantForSync, arg.TenantID, arg.OrganizationID)
+	var tenant_id uuid.UUID
+	err := row.Scan(&tenant_id)
+	return tenant_id, err
 }
 
 const markEntraConnectionUnreadable = `-- name: MarkEntraConnectionUnreadable :execrows

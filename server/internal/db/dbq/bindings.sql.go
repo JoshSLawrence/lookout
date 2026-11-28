@@ -1482,6 +1482,19 @@ func (q *Queries) ListTrackedKeyIDs(ctx context.Context, appRegistrationID uuid.
 	return items, nil
 }
 
+const lockAppRegistrationForKeyShare = `-- name: LockAppRegistrationForKeyShare :exec
+SELECT id FROM app_registrations WHERE id = $1 FOR KEY SHARE
+`
+
+// Locks an app registration against being deleted until the transaction
+// ends. A rotation that tracks a client secret takes it before its
+// binding's and its attempt's rows: removing an Entra tenant locks the app
+// registration before it cascades to either, in an order of its own.
+func (q *Queries) LockAppRegistrationForKeyShare(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockAppRegistrationForKeyShare, id)
+	return err
+}
+
 const lockBindingForRotation = `-- name: LockBindingForRotation :one
 SELECT b.id, b.organization_id, b.app_registration_id, b.vault_uri, b.key_vault_secret_name, b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days, b.extra_recipients, b.failing_since, b.consecutive_failures, b.last_error, b.last_attempt_at, b.last_rotated_at, b.rotation_requested_at, b.rotation_lease, b.rotation_started_at, b.rotation_attempt_name, b.rotation_attempt_end, b.vault_verified_at, b.created_by, b.created_at, b.updated_at, b.broken_at, b.paused_at, b.state, b.registered_vault_id, b.vault_entra_tenant_id, b.vault_key_vault_connection_id, b.rotation_created_at, b.rotation_writes_at, b.rotation_write_now_at, b.rotation_write_now_by, b.rotation_write_now_used_at, b.rotation_write_now_used_by,
     (b.rotation_started_at IS NOT NULL
