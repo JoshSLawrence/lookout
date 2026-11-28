@@ -2,8 +2,9 @@
   <!-- The Lookout mark for the Evergreen colour scheme, "ridge behind
        ridge": the tower against a pale low sun, on the nearer of two
        ridges. One simple drawing, the same at every size, on a 32-unit
-       grid whose even lines are whole pixels at 16 px. BrandMark.tsx
-       draws the same shapes: change both together.
+       grid whose even lines are whole pixels at 16 px.
+       web/src/components/marks/EvergreenMark.tsx draws the same shapes:
+       change both together.
        The edge shows only in a dark theme, where the tile's dark ground
        would merge with a dark tab bar: the mark-edge token's dark value. -->
   <style>

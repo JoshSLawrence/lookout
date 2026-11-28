@@ -20,7 +20,7 @@ function bgToken(block: string) {
 const lightBg = bgToken("\n:root");
 const darkBg = bgToken(':root[data-theme="dark"]');
 
-// Evergreen's --bg, from its file's light block and its stored Dark block.
+// Evergreen's --bg, from its file's light block and its two dark blocks.
 const evergreen = readFileSync(join(import.meta.dirname, "../src/palettes/evergreen.css"), "utf8");
 function evergreenBg(block: string) {
   const start = evergreen.indexOf(block);
@@ -30,6 +30,9 @@ function evergreenBg(block: string) {
 }
 const evergreenLightBg = evergreenBg(':root[data-palette="evergreen"],');
 const evergreenDarkBg = evergreenBg(':root[data-theme="dark"][data-palette="evergreen"],');
+const evergreenDarkPreferredBg = evergreenBg(
+  ':root:not([data-theme="light"])[data-palette="evergreen"],',
+);
 
 function favicon() {
   return document.querySelector('link[rel="icon"][type="image/svg+xml"]')?.getAttribute("href");
@@ -84,6 +87,16 @@ test.describe("with a browser that prefers dark", () => {
     expect(await page.evaluate(favicon)).toBe("/favicon-evergreen.svg");
     await expect(page.getByTestId("brand-mark")).toHaveAttribute("data-palette-mark", "evergreen");
     expect(consoleErrors).toEqual([]);
+  });
+
+  test("a stored colour scheme alone follows the browser's dark preference", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("lookout-palette", "evergreen");
+    });
+    await page.goto("/sign-in?signedOut=true");
+    expect(await page.evaluate(() => document.documentElement.dataset.theme)).toBeUndefined();
+    expect(await page.evaluate(bodyBackground)).toBe(evergreenDarkPreferredBg);
+    expect(await page.evaluate(favicon)).toBe("/favicon-evergreen.svg");
   });
 
   test("a stored name that isn't a colour scheme shows the default", async ({ page }) => {

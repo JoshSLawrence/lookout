@@ -47,7 +47,7 @@ export function AccountPage() {
     <main className={`${pageWidth} py-8`}>
       <PageHeader
         title="Account"
-        description="Who you’re signed in as, the Organizations you belong to, and the emails you get."
+        description="How Lookout looks, who you’re signed in as, the Organizations you belong to, and the emails you get."
       />
       <div className="grid items-start gap-4 min-[1024px]:grid-cols-2">
         <Card region title="Appearance" description="How Lookout looks in this browser.">
