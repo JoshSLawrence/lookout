@@ -613,13 +613,14 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, tenantID uui
 		if u.ClientID != nil {
 			clientID = *u.ClientID
 		}
-		if clientID != before.ClientID && u.ClientSecret == nil {
-			return ErrClientSecretRequired
-		}
 		if clientID != before.ClientID && !replacesClient {
 			// Someone else changed the client ID since it was read, so this
-			// change would replace it without the lock that needs.
+			// change would replace it without the lock that needs. That's
+			// what the admin needs to hear, with a client secret or without.
 			return ErrConnectionChanged
+		}
+		if clientID != before.ClientID && u.ClientSecret == nil {
+			return ErrClientSecretRequired
 		}
 		if clientID != before.ClientID {
 			// A connection's app registration can't be claimed, and claims

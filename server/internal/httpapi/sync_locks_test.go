@@ -281,11 +281,12 @@ func TestSyncWaitsToRecordForAnEditInFlight(t *testing.T) {
 // changed the client ID and before the save locks the Entra tenant (#319). The
 // save took the lock that keeps a sync's write to the mirror going, for no key
 // update, as it didn't change the client ID as read: it must not change it now.
-// It fails as the connection changed, and leaves the other change.
+// It fails as the connection changed, with or without a client secret, and
+// leaves the other change.
 func TestEntraConnectionChangedWhileSaving(t *testing.T) {
 	t.Parallel()
 	const newSecret = "fake-contoso-new-connection-value"
-	for _, withSecret := range []bool{true} {
+	for _, withSecret := range []bool{true, false} {
 		t.Run(fmt.Sprintf("with a client secret: %v", withSecret), func(t *testing.T) {
 			parallel(t)
 			// The API's pool, traced, so the other change comes just after
