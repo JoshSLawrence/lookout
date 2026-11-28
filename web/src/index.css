@@ -43,6 +43,7 @@
   --mark-sky-2: #a8d8c0;
   --mark-sun: #f6ecc0;
   --mark-ink: #0c2219;
+  --mark-edge: rgba(12, 34, 25, 0.12);
   --shadow-sm: 0 1px 2px rgba(19, 32, 26, 0.06);
   --shadow-md: 0 4px 12px -2px rgba(19, 32, 26, 0.1), 0 1px 3px rgba(19, 32, 26, 0.06);
   --shadow-lg: 0 20px 40px -12px rgba(19, 32, 26, 0.25);
@@ -84,6 +85,7 @@
     --mark-sky-2: #93c2ab;
     --mark-sun: #ebe1b6;
     --mark-ink: #0b1f17;
+    --mark-edge: rgba(232, 239, 234, 0.2);
     --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
     --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
     --shadow-lg: 0 20px 40px -12px rgba(0, 0, 0, 0.7);
@@ -125,6 +127,7 @@
   --mark-sky-2: #93c2ab;
   --mark-sun: #ebe1b6;
   --mark-ink: #0b1f17;
+  --mark-edge: rgba(232, 239, 234, 0.2);
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
   --shadow-lg: 0 20px 40px -12px rgba(0, 0, 0, 0.7);
@@ -182,6 +185,7 @@
   --color-mark-sky-2: var(--mark-sky-2);
   --color-mark-sun: var(--mark-sun);
   --color-mark-ink: var(--mark-ink);
+  --color-mark-edge: var(--mark-edge);
 
   /* Same names as Tailwind's own, so shadow-sm and the rest follow the theme. */
   --shadow-sm: var(--shadow-sm);

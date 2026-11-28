@@ -46,11 +46,12 @@ All pairs below were checked with the WCAG 2.x formula; every text-on-background
 | `--mark-sky-1` / `--mark-sky-2` | `#186a4f` / `#a8d8c0` | `#1b5f49` / `#93c2ab` | the brand mark's sky gradient, top to bottom (§7) |
 | `--mark-sun` | `#f6ecc0` | `#ebe1b6` | the brand mark's sun and window band |
 | `--mark-ink` | `#0c2219` | `#0b1f17` | the brand mark's tower and ridge |
+| `--mark-edge` | `rgba(12,34,25,.12)` | `rgba(232,239,234,.2)` | the brand mark's faint edge, so the tile keeps its rounded outline on a dark surface (§7) |
 
 Notes:
 
 - `--accent` is fir green with white text in both themes. In dark it's a deep fill rather than a bright one with dark text, so a column of `Claim` buttons sits quietly in a table; `--accent-hover` is a step lighter there, and still 4.6:1 with white.
-- The brand mark keeps its own four colours (`--mark-sky-1`, `--mark-sky-2`, `--mark-sun`, `--mark-ink`), only for the mark. In dark mode they're a step darker and softer, so the tile doesn't glow.
+- The brand mark keeps its own colours (`--mark-sky-1`, `--mark-sky-2`, `--mark-sun`, `--mark-ink`, and `--mark-edge` for its outline), only for the mark. In dark mode they're a step darker and softer, so the tile doesn't glow.
 - Red is reserved for "expires in < 7 days", a Many severity, destructive actions and errors. Amber for "< 30 days", a Some severity, pending, superseded-awaiting-cleanup. Lake teal, the success tone, for Managed/Active/Sent and a None severity: green is the brand's, so nothing green is a status. Violet-blue for Lookout's own connections, apart from the accent and from the teal. Grey for Unmanaged and counts. Red, amber and teal are tuned to stay apart for colour-blind readers, and each still has its dot or icon and its word.
 - A severity figure (a stat card's number, icon and bar, §3) uses `--success-soft-fg`, `--warning-soft-fg` or `--danger-soft-fg` straight on `--surface`, with no soft fill. On `--surface` / `--surface-2` (hover) they are 7.3 / 6.4 (success), 6.1 / 5.3 (warning) and 10.6 / 9.3 (danger) in light, and 10.5 / 9.6, 11.9 / 10.8 and 8.5 / 7.7 in dark; the bar against its `--surface-3` track is 4.8:1 or better.
 
@@ -318,7 +319,7 @@ Not adding:
 
 ## 7. Brand mark
 
-"Morning in the firs": the fire-lookout tower on a ridge, in fir ink, against a pale morning sun, in a sky of fir green fading to fog. `assets/icon.svg` is the full drawing and `favicon.svg` its small variant. The sidebar inlines the 32-grid variant (`BrandMark` in `web/src/components/`) at 26px with a 7px radius and `--shadow-sm`, coloured by the `--mark-*` tokens (§2.1) so dark mode softens it. Wordmark is Inter 600 15px, `-0.01em`, in `--fg`, 10px right of the mark; no tagline. Favicons and the sign-in page keep the full-colour mark.
+"Morning in the firs": the fire-lookout tower on a ridge, in fir ink, against a pale morning sun, in a sky of fir green fading to fog. `assets/icon.svg` is the full drawing and `favicon.svg` its small variant. The sidebar inlines the 32-grid variant (`BrandMark` in `web/src/components/`) at 26px with a 7px radius and `--shadow-sm`, coloured by the `--mark-*` tokens (§2.1) so dark mode softens it. The tile has a faint 1-unit edge inside its outline, `--mark-edge`: the mark's ink at 12% in light, where it's barely there, and a pale line at 20% in dark, where the tile's dark ground would otherwise merge with the surface and its rounded bottom would read as cut off. The sign-in card's image takes the same edge as an outline, `favicon.svg` draws it only under `prefers-color-scheme: dark`, and the email's PNG has it baked in, faint enough for a light inbox (`mise run icons`, email.md §3.4). Wordmark is Inter 600 15px, `-0.01em`, in `--fg`, 10px right of the mark; no tagline. Favicons and the sign-in page keep the full-colour mark.
 
 ## 8. Email
 

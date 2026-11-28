@@ -1,7 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
   <!-- Small variant of the Lookout mark (assets/icon.svg): no bracing and
        chunkier shapes, drawn on a 32-unit grid so it stays crisp at 16px.
-       BrandMark.tsx inlines it in the sidebar: change both together. -->
+       BrandMark.tsx inlines it in the sidebar: change both together.
+       The edge shows only in a dark theme, where the tile's dark ground
+       would merge with a dark tab bar: the mark-edge token's dark value. -->
+  <style>
+    @media (prefers-color-scheme: dark) { .edge { stroke-opacity: 0.2; } }
+  </style>
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0" stop-color="#186a4f"/>
@@ -23,4 +28,5 @@
     </g>
     <rect x="12" y="12" width="8" height="2" fill="#f6ecc0"/>
   </g>
+  <rect class="edge" x="0.5" y="0.5" width="31" height="31" rx="6.5" fill="none" stroke="#e8efea" stroke-opacity="0" stroke-width="1"/>
 </svg>

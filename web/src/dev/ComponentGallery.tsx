@@ -72,6 +72,7 @@ import {
 } from "../components/ui";
 import type { TeamKeyVault, VaultHealth } from "../api/client";
 import { PopoverButton } from "../components/AppRegistrationParts";
+import { BrandMark } from "../components/BrandMark";
 import { NoVaultShared, VaultPicker } from "../components/KeyVaults";
 import { HealthPill } from "../components/VaultHealth";
 import type { VaultChoice } from "../keyVaults";
@@ -754,7 +755,10 @@ function Layouts() {
 
 function Cards() {
   return (
-    <Section title="Cards and avatars" description="A card is one object with internal structure.">
+    <Section
+      title="Cards, avatars and the brand mark"
+      description="A card is one object with internal structure."
+    >
       <div className="grid items-start gap-4 sm:grid-cols-3">
         <Card
           title="Team digest"
@@ -775,6 +779,10 @@ function Cards() {
           <Avatar name="Avery Operator" />
           <Avatar name="Dana Invitee" size="sm" />
           <span className="text-sm text-fg-2">Avatars: md and sm</span>
+        </div>
+        <div className="flex items-center gap-3">
+          <BrandMark />
+          <span className="text-sm text-fg-2">Brand mark, as in the sidebar</span>
         </div>
       </div>
     </Section>
