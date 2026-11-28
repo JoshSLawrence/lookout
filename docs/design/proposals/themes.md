@@ -1,6 +1,14 @@
 # Selectable colour schemes
 
-**Status: accepted by the owner on 2026-11-28, with the decisions in §6. Not built yet.**
+**Status: accepted by the owner on 2026-11-28, with the decisions in §6, and built.** [`direction.md` §2.5](../direction.md#25-colour-schemes) is the guide to the schemes as they are, and how to add one.
+
+**As built.** Where the build differs from this proposal, the lines below say so, and `direction.md` is right:
+
+- Each scheme's values are in `direction.md` §2.5, under a heading of its name, not in `docs/design/palettes/<id>.md`.
+- The SVG favicon's `<link>` in `index.html` names each other scheme's favicon in a `data-palette-<id>` attribute. The pre-paint script applies a stored scheme only if that attribute names it, rather than building `/favicon-<name>.svg` from any name that looks right, so an unknown name never asks for a missing favicon.
+- The shadows are shared, as §1 says: a scheme sets the 34 colour tokens and nothing else.
+- The Account page has no screenshot baselines, as there were none to change; axe and `theme.spec.ts` cover it in each scheme.
+- The default blocks' selectors keep the plain one on a line of its own, so no test's pattern changed, and `server/internal/notify` is untouched.
 
 Lookout's web UI gets more than one colour scheme. Tidewater stays the default; Evergreen is the second; more can follow. Light and dark stay as they are: a scheme is a palette that has both.
 
@@ -170,7 +178,7 @@ The far ridge is a tone, not a shape that has to be read. In dark, the near ridg
 ### How the logo follows the scheme
 
 - **In the page.** `BrandMark` draws the chosen palette's shapes, from a drawing per palette, and takes a `palette` prop so the picker can show each row's own. The mark tokens come from the palette's CSS. So the header and the sign-in page follow with no flash: the attribute is set before first paint, and the drawing is chosen on the first render from the same stored value.
-- **In the browser tab.** `index.html` keeps `<link rel="icon" href="/favicon.svg" type="image/svg+xml">` for Tidewater. Another palette's favicon is `/favicon-<id>.svg`. The pre-paint script points the link at it, and `usePalette` does the same when the choice changes.
+- **In the browser tab.** `index.html` keeps `<link rel="icon" href="/favicon.svg" type="image/svg+xml">` for Tidewater. Another palette's favicon is `/favicon-<id>.svg`, named on that link in a `data-palette-<id>` attribute (as built). The pre-paint script points the link at it, and `usePalette` does the same when the choice changes.
 - **A browser that doesn't use SVG favicons**, as Safari doesn't, shows `favicon-32.png`, which stays Tidewater. That's a limit of this design, not a bug.
 
 ## 2. Where the choice lives
@@ -185,9 +193,9 @@ Today the theme is per browser: `localStorage["lookout-theme"]`, read by an inli
 
 **Decided: per browser, in `localStorage["lookout-palette"]`.** Syncing per user is not planned.
 
-**Before first paint.** The inline script in `index.html` gains a few lines. It reads `lookout-palette` and, if it looks like a palette's name (`/^[a-z][a-z-]{0,30}$/`) and isn't `tidewater`, it sets `data-palette` on `<html>` and points the SVG favicon's link at `/favicon-<name>.svg`. It doesn't hold a list of names, so adding a palette doesn't change the script, or its hash in `nginx/security-headers.conf`. The hash changes once, in the slice that adds the lines; `theme.test.ts` already fails if the two drift.
+**Before first paint.** The inline script in `index.html` gains a few lines. It reads `lookout-palette` and, if the SVG favicon's link names that palette's favicon in a `data-palette-<name>` attribute (as built; proposed: if it looks like a palette's name), it sets `data-palette` on `<html>` and points the link at that favicon. It doesn't hold a list of names, so adding a palette doesn't change the script, or its hash in `nginx/security-headers.conf`. The hash changes once, in the slice that adds the lines; `theme.test.ts` already fails if the two drift.
 
-**A name that isn't a palette**, such as one left by a scheme that was later removed, matches no CSS, so the page shows Tidewater. Its favicon link would be a 404, so `usePalette` checks the stored name against the list as the app starts: an unknown one is removed from storage and from `<html>`, and the link goes back to `/favicon.svg`.
+**A name that isn't a palette**, such as one left by a scheme that was later removed, isn't named on the favicon link, so the script leaves the page, and its favicon, on Tidewater. As the app starts, it removes the name from storage.
 
 **The sign-in page.** It shows what this browser last chose, its logo included, or Tidewater in a browser that has chosen nothing. Signing out keeps the choice, as it keeps the theme. The sign-in page has no picker.
 
@@ -212,12 +220,12 @@ The component gallery, `/dev/components`, gets a palette control beside its `The
 
 ### One list of palettes
 
-`web/src/palettes.ts` exports the list: `id`, name, the one line, and its favicon's path. The mark's drawings are keyed by the same `id`. The picker, the hook and the tests all read it. A palette is real when it's in the list, has a CSS file and has a doc.
+`web/src/palettes.ts` exports the list: `id`, name, the one line, and its favicon's path. The mark's drawings are keyed by the same `id`. The picker, the hook and the tests all read it. A palette is real when it's in the list, has a CSS file and has its table in `direction.md` §2.5.
 
 ### Docs and `tokens.test.ts`
 
 - `direction.md` §2.1 stays Tidewater's table and the default's source of truth.
-- Each other palette has `docs/design/palettes/<id>.md` with the same table (Token, Light, Dark, Use), for its 34 tokens.
+- Each other palette has its table (Token, Light, Dark) for its 34 tokens in `direction.md` §2.5, under a heading of its name (as built; proposed: `docs/design/palettes/<id>.md`).
 - `tokens.test.ts` runs for every palette in the list:
   - its three blocks (light, dark preferred, dark chosen) each define **exactly** the palette token set: every one of the 34, and no `--shadow-*`;
   - their values match its doc's table;
@@ -226,7 +234,7 @@ The component gallery, `/dev/components`, gets a palette control beside its `The
 - A logo test, for every palette in the list:
   - `BrandMark` has a drawing for it;
   - its favicon file exists, has the same shapes as that drawing, and has the palette's light mark values written in, with the edge at the dark `--mark-edge` opacity under `prefers-color-scheme: dark`.
-- The default blocks' selectors gain `[data-palette="tidewater"]`, so three tests that find a block by `:root {` need their patterns changed: `tokens.test.ts`, `server/internal/notify/tokens_test.go` and `web/e2e/theme.spec.ts`. The email test keeps reading the default blocks only.
+- The default blocks' selectors gain `[data-palette="tidewater"]`, before the plain one, which keeps a line of its own. So the three tests that find a block by `:root {` (`tokens.test.ts`, `server/internal/notify/tokens_test.go` and `web/e2e/theme.spec.ts`) read them unchanged (as built; proposed: their patterns change). The email test keeps reading the default blocks only.
 
 ### Contrast
 
@@ -250,6 +258,8 @@ So a new palette costs 2 screenshots, not a copy of the suite. Every component i
 
 ### Adding a palette
 
+Superseded by `direction.md` §2.5, which is the guide as built. As proposed:
+
 1. Write `docs/design/palettes/<id>.md`: the 34 tokens, light and dark, and its logo.
 2. Write `web/src/palettes/<id>.css`: the three blocks of §1, and import it in `index.css` after the default blocks.
 3. Draw its logo: one drawing on the 32-unit tile, the same at every size, from the five mark tokens. Add it to `BrandMark`'s drawings, and write `web/public/favicon-<id>.svg` from it with the light values.
@@ -266,10 +276,10 @@ Emails are out of scope in every slice: `tokens.go`, `email.md`, the templates, 
 
 | # | Slice | Size | Touches | Tests |
 |---|---|---|---|---|
-| 1 | **Palettes in CSS, with guardrails.** No visible change | M | `index.css` (default selectors, the import), `web/src/palettes/evergreen.css` with Evergreen's 34 tokens as shipped in #322, `web/src/palettes.ts`, `docs/design/palettes/evergreen.md`, `direction.md` §2 and §5 | `tokens.test.ts` for N palettes; new `contrast.test.ts`; block patterns in `tokens_test.go` and `theme.spec.ts` |
+| 1 | **Palettes in CSS, with guardrails.** No visible change | M | `index.css` (default selectors, the import), `web/src/palettes/evergreen.css` with Evergreen's 34 tokens as shipped in #322, `web/src/palettes.ts`, Evergreen's table in `direction.md` §2.5 (as built; proposed: `docs/design/palettes/evergreen.md`), `direction.md` §2 and §5 | `tokens.test.ts` for N palettes; new `contrast.test.ts`; (as built, the block patterns in `tokens_test.go` and `theme.spec.ts` didn't need to change) |
 | 2 | **A logo for each scheme.** No visible change | M | `BrandMark.tsx`: a drawing per palette and a `palette` prop; `web/public/favicon-evergreen.svg`; `direction.md` §7 | the logo test of §4; `AppShell.test.tsx` for the default drawing |
 | 3 | **The gallery in every palette** | S | `ComponentGallery.tsx` (a palette control, and every palette's `BrandMark`), `components.spec.ts` | 2 new gallery screenshots and axe runs for Evergreen; the default gallery's 2 baselines change once |
-| 4 | **The choice and the picker** | M | new `web/src/palette.ts` (`usePalette`, like `theme.ts`: stores, sets `data-palette`, swaps the favicon link, repairs an unknown name); the inline script in `index.html` and its hash in `nginx/security-headers.conf`; `BrandMark` reads the choice where no `palette` is passed (the sidebar, the sign-in page); the Appearance card on `AccountPage.tsx`; a `PalettePicker` component; the gallery; `direction.md` §3 and §5 | unit tests for the hook, the script and the picker; `theme.spec.ts`; the Account page's 4 visual baselines; axe on the Account page per palette |
+| 4 | **The choice and the picker** | M | new `web/src/palette.ts` (`usePalette`, like `theme.ts`: stores, sets `data-palette`, swaps the favicon link, repairs an unknown name); the inline script in `index.html` and its hash in `nginx/security-headers.conf`; `BrandMark` reads the choice where no `palette` is passed (the sidebar, the sign-in page); the Appearance card on `AccountPage.tsx`; a `PalettePicker` component; the gallery; `direction.md` §3 and §5 | unit tests for the hook, the script and the picker; `theme.spec.ts`; axe on the Account page per palette (as built: there were no Account page baselines to change) |
 | — | Sync per user | — | **Not planned** (decision 2) | |
 
 Order: 1, 2, 3, 4. Slices 1 and 2 can be built side by side, and each is safe to merge by itself. Slice 4 is where people first see anything.
