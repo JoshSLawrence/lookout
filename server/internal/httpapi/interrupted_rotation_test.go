@@ -349,6 +349,34 @@ func TestInterruptedRotationNotInKeyVault(t *testing.T) {
 	}
 }
 
+// TestInterruptedRotationFoundByItsName covers the client secret of a rotation
+// that died before Lookout recorded it, which the next rotation finds by its
+// name and records as pending: its lease_started_at is NULL, as the lease it
+// was created under is the one that died, not the one that found it. Its value
+// went nowhere.
+func TestInterruptedRotationFoundByItsName(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	key := o.crashed(crashCreated)
+	if o.pending() != 0 {
+		t.Fatal("the rotation that died recorded its client secret")
+	}
+	h.hooks.afterCheck = func() {
+		h.hooks.afterCheck = nil
+		if n := h.count(`SELECT count(*) FROM rotation_pending_client_secrets WHERE key_id = $1 AND lease_started_at IS NULL`, key); n != 1 {
+			t.Errorf("%d pending client secrets that the rotation that found it recorded without a lease start", n)
+		}
+	}
+	o.next(bindings.OutcomeRotated)
+	if h.hooks.afterCheck != nil {
+		t.Fatal("the rotation didn't check the Key Vault secret")
+	}
+	if !o.supersedes(key) || o.recorded(key) || o.leftover() != 0 {
+		t.Errorf("superseded %v, recorded %v, left over %d", o.supersedes(key), o.recorded(key), o.leftover())
+	}
+}
+
 // TestInterruptedRotationEnabledVersion covers a disabled version under the
 // enabled one that an interrupted rotation wrote, and one that's enabled again
 // before the next rotation: it's recorded.

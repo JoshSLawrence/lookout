@@ -773,17 +773,21 @@ var errAttemptClaimed = errors.New("an orphan sweep claimed the attempt's client
 // Lookout tracks is never one its attempt might still claim as an orphan.
 // If a sweep resolved the attempt first, it records nothing and fails with
 // errAttemptClaimed: the client secret's value must go nowhere. It locks the
-// app registration first (inAppTx).
+// app registration first (inAppTx). It's for a client secret found by its
+// name (findOrphans), whose value went nowhere, so it records no lease start:
+// the lease it was created under may be an interrupted rotation's.
 func (r *Rotator) trackPending(ctx context.Context, row dbq.LockBindingForRotationRow, attempt orphans.Attempt, secret azure.ClientSecret) error {
 	return r.inAppTx(ctx, row.AppRegistrationID, func(_ pgx.Tx, q *dbq.Queries) error {
-		return track(ctx, q, row, attempt, secret)
+		return track(ctx, q, row, attempt, secret, false)
 	})
 }
 
-// track is trackPending, inside q.
-func track(ctx context.Context, q *dbq.Queries, row dbq.LockBindingForRotationRow, attempt orphans.Attempt, secret azure.ClientSecret) error {
+// track is trackPending, inside q. underLease is whether the rotation that
+// holds the binding's lease has just created secret, so that it records when
+// that lease began.
+func track(ctx context.Context, q *dbq.Queries, row dbq.LockBindingForRotationRow, attempt orphans.Attempt, secret azure.ClientSecret, underLease bool) error {
 	if err := q.InsertPendingClientSecret(ctx, dbq.InsertPendingClientSecretParams{
-		BindingID: row.ID, AppRegistrationID: row.AppRegistrationID, KeyID: secret.KeyID, EndAt: secret.End,
+		BindingID: row.ID, AppRegistrationID: row.AppRegistrationID, KeyID: secret.KeyID, EndAt: secret.End, CreatedUnderLease: underLease,
 	}); err != nil {
 		return err
 	}

@@ -837,7 +837,7 @@ func (q *Queries) InsertBindingClientSecret(ctx context.Context, arg InsertBindi
 const insertPendingClientSecret = `-- name: InsertPendingClientSecret :exec
 INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, lease_started_at)
 VALUES ($1, $2, $3, $4::timestamptz,
-    (SELECT b.rotation_started_at FROM rotation_bindings b WHERE b.id = $1))
+    CASE WHEN $5::boolean THEN (SELECT b.rotation_started_at FROM rotation_bindings b WHERE b.id = $1) END)
 ON CONFLICT DO NOTHING
 `
 
@@ -846,16 +846,22 @@ type InsertPendingClientSecretParams struct {
 	AppRegistrationID uuid.UUID
 	KeyID             uuid.UUID
 	EndAt             *time.Time
+	CreatedUnderLease bool
 }
 
-// Tracks a client secret that the rotation holding the binding's lease has
-// just created, with when that lease began.
+// Tracks a client secret that a rotation of the binding created. With
+// created_under_lease, it's the rotation holding the binding's lease, which
+// has just created it, and this records when that lease began. Otherwise
+// it's one a rotation found by its name (findOrphans), whose value went
+// nowhere, and lease_started_at is NULL: the lease it was created under may
+// not be the one there is.
 func (q *Queries) InsertPendingClientSecret(ctx context.Context, arg InsertPendingClientSecretParams) error {
 	_, err := q.db.Exec(ctx, insertPendingClientSecret,
 		arg.BindingID,
 		arg.AppRegistrationID,
 		arg.KeyID,
 		arg.EndAt,
+		arg.CreatedUnderLease,
 	)
 	return err
 }

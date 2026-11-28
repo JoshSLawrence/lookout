@@ -283,11 +283,15 @@ LEFT JOIN entra_tenants t ON k.id IS NULL AND t.organization_id = b.organization
 WHERE b.id = @id;
 
 -- name: InsertPendingClientSecret :exec
--- Tracks a client secret that the rotation holding the binding's lease has
--- just created, with when that lease began.
+-- Tracks a client secret that a rotation of the binding created. With
+-- created_under_lease, it's the rotation holding the binding's lease, which
+-- has just created it, and this records when that lease began. Otherwise
+-- it's one a rotation found by its name (findOrphans), whose value went
+-- nowhere, and lease_started_at is NULL: the lease it was created under may
+-- not be the one there is.
 INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, lease_started_at)
 VALUES (@binding_id, @app_registration_id, @key_id, sqlc.narg(end_at)::timestamptz,
-    (SELECT b.rotation_started_at FROM rotation_bindings b WHERE b.id = @binding_id))
+    CASE WHEN @created_under_lease::boolean THEN (SELECT b.rotation_started_at FROM rotation_bindings b WHERE b.id = @binding_id) END)
 ON CONFLICT DO NOTHING;
 
 -- name: DeletePendingClientSecret :exec

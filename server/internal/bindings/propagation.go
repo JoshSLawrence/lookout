@@ -239,7 +239,8 @@ func (r *Rotator) mustWait(row dbq.LockBindingForRotationRow, exists bool) bool 
 }
 
 // trackCreated records the client secret a rotation that holds lease has just
-// created, as trackPending does, and, in the same transaction, until when it
+// created, as trackPending does, with when that lease began, and, in the same
+// transaction, until when it
 // waits: not at all without wait, or if someone asked for it to be written
 // without waiting. If the rotation no longer holds the lease, it records
 // nothing and fails with errLeaseLost. Like trackPending, it locks the app
@@ -259,7 +260,7 @@ func (r *Rotator) trackCreated(ctx context.Context, row dbq.LockBindingForRotati
 		if err != nil {
 			return fmt.Errorf("record the rotation's client secret: %w", err)
 		}
-		return track(ctx, q, row, attempt, secret)
+		return track(ctx, q, row, attempt, secret, true)
 	})
 	return started, err
 }
