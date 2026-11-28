@@ -70,6 +70,7 @@ Run `mise tasks` for the full list. The main ones:
 | `mise run audit`        | Known vulnerabilities: govulncheck, `pnpm audit` of the production dependencies and a Trivy scan of the built images |
 | `mise run test:e2e`     | Playwright against the Compose stack in fake mode                   |
 | `mise run test:e2e:update-snapshots` | Re-render the screenshot baselines in the pinned Playwright container |
+| `mise run test:e2e --update-snapshots --all` | Re-render every screenshot baseline, as after a deliberate change to the colour tokens |
 | `mise run test:contract`| Schemathesis against the API in the Compose stack, in fake mode     |
 | `mise run test:emails`  | Axe-check every email sample and screenshot a representative set, in the pinned Playwright container |
 | `mise run email:samples`| Render every email sample, and a gallery page of them all, into `email-samples/` |
@@ -104,7 +105,9 @@ with the baselines in `web/e2e/__screenshots__`. Their browser runs in a
 pinned Playwright container as linux/amd64, locally and in CI, so the
 baselines match everywhere. After a deliberate UI change, run
 `mise run test:e2e:update-snapshots` and review the changed images before
-committing them.
+committing them. After a deliberate change to the colour tokens, run
+`mise run test:e2e --update-snapshots --all`, which rewrites every baseline:
+a small change to every colour can stay inside the screenshots' tolerance.
 
 CI runs the Playwright tests in three shards, each with a stack of its own.
 `mise run test:e2e --shard 2/3` runs the second one, and `--workers` sets how

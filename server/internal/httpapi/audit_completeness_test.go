@@ -114,8 +114,12 @@ type auditRule struct {
 	// or, for a new Organization, in that one.
 	platform bool
 	// none, if set, says why the request changes nothing the audit log
-	// records.
+	// records in the role matrix's scene.
 	none string
+	// elsewhere are the entries it can write in a state the role matrix's
+	// scene doesn't set up. Each is in auditedElsewhere, with the test that
+	// covers it.
+	elsewhere []audit.Action
 }
 
 func writes(role actingRule, actions ...audit.Action) auditRule {
@@ -123,6 +127,13 @@ func writes(role actingRule, actions ...audit.Action) auditRule {
 }
 
 func writesNothing(why string) auditRule { return auditRule{none: why} }
+
+// canWrite is for a request that writes nothing in the role matrix's
+// scene, but can write actions in a state the scene doesn't set up: why
+// says when.
+func canWrite(why string, actions ...audit.Action) auditRule {
+	return auditRule{none: why, elsewhere: actions}
+}
 
 // auditRules maps every roleMatrix row of an unsafe method that some persona
 // is allowed to its audit entries, and the GETs that are audited. TestAuditRulesCoverEveryChange fails
@@ -171,7 +182,7 @@ var auditRules = map[string]auditRule{
 	"POST /api/v1/orgs/{orgSlug}/entra-tenants":                                writes(actsAsAdmin, audit.EntraTenantRegistered),
 	"PATCH /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}":                    writes(actsAsAdmin, audit.EntraTenantUpdated),
 	"DELETE /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}":                   writes(actsAsAdmin, audit.EntraTenantRemoved),
-	"POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test":                writesNothing("tests the connection: it reads Entra and changes nothing, unless a tenant with list syncs gets delta queries again (TestTestConnectionRetriesDeltaQueries)"),
+	"POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test":                canWrite("tests the connection: it reads Entra and changes nothing, unless a tenant with list syncs gets delta queries again", audit.EntraTenantSwitchedToDeltaSync),
 	"PUT /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation":        writes(actsAsAdmin, audit.SelfRotationChanged),
 
 	"PATCH /api/v1/orgs/{orgSlug}/key-vault-settings":                                         writes(actsAsAdmin, audit.KeyVaultSettingsUpdated),
@@ -244,9 +255,11 @@ var auditRules = map[string]auditRule{
 }
 
 // auditedElsewhere are the actions no request in auditRules writes: the
-// worker's, and those of flows the role matrix has no allowed request for.
-// TestEveryWorkerChangeIsAudited and auditExtras check the ones marked
-// here; the rest name the test that asserts their entries.
+// worker's, those of flows the role matrix has no allowed request for, and
+// those a canWrite rule names, which its request writes only in a state the
+// role matrix's scene doesn't set up. TestEveryWorkerChangeIsAudited and
+// auditExtras check the ones marked here; the rest name the test that
+// asserts their entries.
 var auditedElsewhere = map[audit.Action]string{
 	audit.InvitationAccepted: "auditExtras",
 	// The role matrix's bindings have no extra addresses.
@@ -756,12 +769,24 @@ func TestAuditRulesCoverEveryChange(t *testing.T) {
 		}
 	}
 	written := map[audit.Action]bool{}
+	// canWritten are the actions canWrite rules name, and the rule that names each.
+	canWritten := map[audit.Action]string{}
 	for name, rule := range auditRules {
 		if !rows[name] {
 			t.Errorf("auditRules has %s, which isn't a roleMatrix row", name)
 		}
 		for _, a := range rule.actions {
 			written[a] = true
+		}
+		for _, a := range rule.elsewhere {
+			canWritten[a] = name
+		}
+	}
+	// One that another rule writes is checked there, by the role matrix, and
+	// so isn't in auditedElsewhere.
+	for a, name := range canWritten {
+		if _, ok := auditedElsewhere[a]; !ok && !written[a] {
+			t.Errorf("%s can write %s, which no audit rule writes and isn't in auditedElsewhere: add it there with the test that covers it", name, a)
 		}
 	}
 	for name := range auditBuilders {

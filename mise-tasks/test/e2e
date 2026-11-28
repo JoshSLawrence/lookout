@@ -5,6 +5,7 @@
 #USAGE flag "--grep <pattern>" help="For iterating: run only the tests whose titles match, and not the email samples"
 #USAGE flag "--no-build" help="Use existing images instead of building them"
 #USAGE flag "--update-snapshots" help="Run only the screenshot tests, and rewrite the baselines that changed"
+#USAGE flag "--all" help="With --update-snapshots: rewrite every baseline, also those that changed only within the tolerance, as after a deliberate change to the colours"
 #USAGE flag "--shard <shard>" help="Run only one shard of the tests, such as 2/3, and not the email samples, as each of CI's e2e-shard jobs does"
 #USAGE flag "--workers <workers>" help="How many tests run at once. Default: half of the cores, or 2 in CI"
 #USAGE flag "--results <dir>" help="Write which tests there are, and which ran, to this directory for web/scripts/e2e-shards.ts to check"
@@ -30,10 +31,17 @@ selected=false
 # Which tests: first, as it's quick and refuses a bad --shard at once.
 screenshots=true
 cd web
+# A change to every colour can stay inside the screenshots' tolerance, so
+# =changed keeps those baselines; --all rewrites them too.
+rewrite=changed
+if [[ "${usage_all:-false}" == "true" ]]; then
+  [[ "${usage_update_snapshots:-false}" == "true" ]] || die "--all says which baselines --update-snapshots rewrites. Add --update-snapshots, or leave --all out."
+  rewrite=all
+fi
 if [[ "${usage_update_snapshots:-false}" == "true" ]]; then
   [[ -z "$shard" ]] || die "--update-snapshots and --shard can't be used together: run the screenshot tests as one."
   [[ "$selected" == false ]] || die "--update-snapshots runs every screenshot test. Leave it out, or the specs and --grep."
-  playwright_args+=(--project visual --project components-visual --update-snapshots=changed)
+  playwright_args+=(--project visual --project components-visual "--update-snapshots=$rewrite")
 elif [[ -n "$shard" ]]; then
   [[ "$selected" == false ]] || die "--shard runs part of all the tests. Leave it out, or the specs and --grep."
   plan="" # pre-declare: shellcheck can't see assignments made by name

@@ -529,19 +529,21 @@ func TestListSyncSchedule(t *testing.T) {
 
 // listFailingGraph is the fake Graph, except that listing app registrations,
 // or with owners, reading every app registration's Entra owners, fails as
-// Graph unavailable does.
+// Graph unavailable does. during, if set, runs as the list is read.
 type listFailingGraph struct {
 	azure.Graph
 	owners bool
+	during func()
 }
 
 func (g listFailingGraph) Tenant(c azure.Credentials) azure.TenantGraph {
-	return listFailingTenant{g.Graph.Tenant(c), g.owners}
+	return listFailingTenant{g.Graph.Tenant(c), g.owners, g.during}
 }
 
 type listFailingTenant struct {
 	azure.TenantGraph
 	owners bool
+	during func()
 }
 
 var errGraphUnavailable = &azure.ConnectionError{Problem: azure.ProblemUnreachable, Err: &azure.GraphError{
@@ -549,6 +551,9 @@ var errGraphUnavailable = &azure.ConnectionError{Problem: azure.ProblemUnreachab
 }}
 
 func (t listFailingTenant) Applications(ctx context.Context) ([]azure.Application, error) {
+	if t.during != nil {
+		t.during()
+	}
 	if t.owners {
 		return t.TenantGraph.Applications(ctx)
 	}
@@ -562,10 +567,12 @@ func (t listFailingTenant) AllOwners(ctx context.Context) (map[uuid.UUID][]uuid.
 	return t.TenantGraph.AllOwners(ctx)
 }
 
-// A sync that falls back to a list sync and then fails records nothing of the
-// switch: the Entra tenant keeps its delta mode, and no audit entry says it
-// switched, until a list sync passes. The next sync tries a delta query again.
-func TestAFailedFallbackRecordsNoSwitch(t *testing.T) {
+// A sync that falls back to a list sync and then fails still records the
+// switch, so the tenant's Sync row says list sync, and when it switched, as
+// soon as Graph refuses a delta query: the Entra tenant has list syncs, and the
+// list sync interval, from then on, and one audit entry says so. The next sync
+// is a list sync, with no delta query, and records no second switch.
+func TestAFailedFallbackRecordsTheSwitch(t *testing.T) {
 	parallel(t)
 	for name, owners := range map[string]bool{"the list fails": false, "reading the owners fails": true} {
 		t.Run(name, func(t *testing.T) {
@@ -576,35 +583,67 @@ func TestAFailedFallbackRecordsNoSwitch(t *testing.T) {
 			tid := contosoSeed.TenantID
 			h.graph.SetDeltaUnsupported(tid, true)
 
-			syncer := entra.NewSyncer(h.pool, h.keys, listFailingGraph{h.graph, owners}, nil, slog.New(slog.DiscardHandler))
+			syncer := entra.NewSyncer(h.pool, h.keys, listFailingGraph{Graph: h.graph, owners: owners}, nil, slog.New(slog.DiscardHandler))
 			last := h.lastAuditID()
 			res, err := syncer.Sync(rivertest.WorkContext(t.Context(), h.jobs), tid)
 			if !errors.Is(err, errGraphUnavailable) || res.Kind != entra.KindList {
 				t.Errorf("sync = %+v, %v; want a list sync that fails as Graph unavailable", res, err)
 			}
-			if mode := h.syncMode(tid); mode != "delta" {
-				t.Errorf("sync_mode = %q, want delta until a list sync passes", mode)
+			s := h.entraTenant(avery, "contoso", tid).Sync
+			if s.Mode != api.List || s.ModeChangedAt == nil {
+				t.Errorf("sync mode %q, switched at %v; want list, with when", s.Mode, s.ModeChangedAt)
 			}
-			if n := len(h.switchedToListSync(last)); n != 0 {
-				t.Errorf("wrote %d switch entries, want none", n)
-			}
-			if s := h.entraTenant(avery, "contoso", tid).Sync; s.LastError == nil || s.LastSucceededAt != nil || s.LastErrorAt == nil {
+			if s.LastError == nil || s.LastSucceededAt != nil || s.LastErrorAt == nil {
 				t.Errorf("sync status = %+v, want failed", s)
+			}
+			if n := len(h.switchedToListSync(last)); n != 1 {
+				t.Errorf("wrote %d switch entries, want 1", n)
 			}
 			if n := len(h.appRegistrations(avery, "contoso", "")); n != 0 {
 				t.Errorf("a failed sync mirrored %d app registrations", n)
 			}
 
-			// The next sync tries a delta query again, falls back, and, passing,
-			// records the switch.
+			// The next sync is a list sync, which, passing, records no second
+			// switch, and keeps when it switched.
 			h.sync(tid)
-			if got := h.graph.DeltaQueries(tid); got != 2 {
-				t.Errorf("%d delta queries in all, want 2", got)
+			if got := h.graph.DeltaQueries(tid); got != 1 {
+				t.Errorf("%d delta queries in all, want only the refused one", got)
 			}
-			if n := len(h.switchedToListSync(last)); n != 1 || h.syncMode(tid) != "list" {
-				t.Errorf("after a sync that passed: %d switch entries, sync_mode %q; want 1 and list", n, h.syncMode(tid))
+			after := h.entraTenant(avery, "contoso", tid).Sync
+			if n := len(h.switchedToListSync(last)); n != 1 || after.Mode != api.List || after.LastSucceededAt == nil {
+				t.Errorf("after a sync that passed: %d switch entries, sync %+v; want 1, list, passed", n, after)
+			}
+			if after.ModeChangedAt == nil || s.ModeChangedAt == nil || !after.ModeChangedAt.Equal(*s.ModeChangedAt) {
+				t.Errorf("after a sync that passed: switched at %v, want %v still", after.ModeChangedAt, s.ModeChangedAt)
 			}
 		})
+	}
+}
+
+// A sync that falls back to a list sync and fails records no switch if the
+// connection was saved meanwhile, which sets the tenant back to delta queries:
+// the next sync tries a delta query with the new connection.
+func TestAFailedFallbackRecordsNoSwitchOverASavedConnection(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOptions{})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
+	tid := contosoSeed.TenantID
+	h.graph.SetDeltaUnsupported(tid, true)
+
+	// As saving the connection does, for what the sync stores.
+	saved := func() { h.exec(`UPDATE entra_tenants SET client_secret_set_at = now() WHERE tenant_id = $1`, tid) }
+	syncer := entra.NewSyncer(h.pool, h.keys, listFailingGraph{Graph: h.graph, during: saved}, nil, slog.New(slog.DiscardHandler))
+	last := h.lastAuditID()
+	if _, err := syncer.Sync(rivertest.WorkContext(t.Context(), h.jobs), tid); !errors.Is(err, errGraphUnavailable) {
+		t.Fatalf("sync: %v, want it to fail as Graph unavailable", err)
+	}
+	if s := h.entraTenant(avery, "contoso", tid).Sync; s.Mode != api.Delta || s.ModeChangedAt != nil {
+		t.Errorf("sync mode %q, switched at %v; want delta, never switched", s.Mode, s.ModeChangedAt)
+	}
+	if n := len(h.switchedToListSync(last)); n != 0 {
+		t.Errorf("wrote %d switch entries, want none", n)
 	}
 }
 

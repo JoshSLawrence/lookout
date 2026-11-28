@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -376,7 +377,10 @@ func TestEntraHealthEmails(t *testing.T) {
 			sc.contoso).Scan(&version, &sealed); err != nil {
 			t.Fatal(err)
 		}
-		sc.h.exec(`UPDATE entra_tenants SET client_secret_ciphertext = $2 WHERE tenant_id = $1`, sc.contoso, append([]byte{0}, sealed[1:]...))
+		// Flip every bit of the first byte, so the ciphertext always changes.
+		tampered := slices.Clone(sealed)
+		tampered[0] ^= 0xff
+		sc.h.exec(`UPDATE entra_tenants SET client_secret_ciphertext = $2 WHERE tenant_id = $1`, sc.contoso, tampered)
 		sc.sync(nil)
 		if got := sc.wantEmails("unreadable", sc.failing()); len(got) == 1 &&
 			got[0].Summary != vaulthealth.CauseOfEntra(vaulthealth.PartSync, string(azure.ProblemClientSecretUnreadable)).Is {
@@ -855,7 +859,7 @@ func TestEntraSyncHealthIsStoredOnlyOfItsSync(t *testing.T) {
 	failed := func(setAt time.Time, finished *time.Time, keep bool) dbq.RecordSyncFailedParams {
 		return dbq.RecordSyncFailedParams{
 			TenantID: sc.contoso, Error: new("x"), FailedAt: now, ConnectionSetAt: setAt, FinishedAt: finished, KeepHealth: keep,
-			Problem: &problem, FirstFailureAt: &now,
+			Problem: &problem, FirstFailureAt: &now, SyncMode: row.SyncMode, ReadModeChangedAt: row.SyncModeChangedAt,
 		}
 	}
 	later := row.LastSyncFinishedAt.Add(time.Second)

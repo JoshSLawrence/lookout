@@ -117,15 +117,23 @@ func syncState(finished *time.Time, problem *string, firstFailure, since *time.T
 	return s
 }
 
-// recordFailure records a sync that failed with syncErr, as row was read before
-// it, with its health, and returns that.
-func (s *Syncer) recordFailure(ctx context.Context, row dbq.GetEntraTenantForSyncRow, syncErr error) (dbq.RecordSyncFailedRow, time.Time, error) {
+// recordFailure records a sync of kind that failed with syncErr, as row was
+// read before it, with its health, and returns that. A sync that fell back to
+// a list sync, as Graph refused a delta query, records the switch though the
+// list sync failed, with its audit entry, as one that passes does.
+func (s *Syncer) recordFailure(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kind Kind, syncErr error) (dbq.RecordSyncFailedRow, time.Time, error) {
+	mode := row.SyncMode
+	if kind == KindList {
+		mode = syncModeList
+	}
 	params := dbq.RecordSyncFailedParams{
-		TenantID:        row.TenantID,
-		Error:           new(describe(syncErr, s.keys, row.ClientSecretKeyVersion)),
-		ForgetDeltaLink: errors.Is(syncErr, azure.ErrDeltaExpired),
-		ConnectionSetAt: row.ClientSecretSetAt,
-		FinishedAt:      row.LastSyncFinishedAt,
+		TenantID:          row.TenantID,
+		SyncMode:          mode,
+		ReadModeChangedAt: row.SyncModeChangedAt,
+		Error:             new(describe(syncErr, s.keys, row.ClientSecretKeyVersion)),
+		ForgetDeltaLink:   errors.Is(syncErr, azure.ErrDeltaExpired),
+		ConnectionSetAt:   row.ClientSecretSetAt,
+		FinishedAt:        row.LastSyncFinishedAt,
 		// Its permissions' part, which the check that found it stored.
 		KeepHealth: errors.Is(syncErr, errWriteInsufficient),
 	}
@@ -139,7 +147,17 @@ func (s *Syncer) recordFailure(ctx context.Context, row dbq.GetEntraTenantForSyn
 	next, failures := vaulthealth.NextOfSync(prev, row.SyncFailures, vaulthealth.OfSync(syncProblem(syncErr)), row.ClientSecretSetAt, at)
 	params.FailedAt, params.Problem, params.FirstFailureAt, params.FailingSince = at, next.Problem, next.FirstFailure, next.Since
 	params.Failures = failures
-	rec, err := s.q.RecordSyncFailed(ctx, params)
+	var rec dbq.RecordSyncFailedRow
+	err = inTx(ctx, s.pool, s.q, func(q *dbq.Queries) error {
+		var err error
+		if rec, err = q.RecordSyncFailed(ctx, params); err != nil {
+			return err
+		}
+		if rec.WasSyncMode != syncModeList && rec.SyncMode == syncModeList {
+			return recordSwitchedToListSync(ctx, q, row.TenantID, rec.OrganizationID, rec.DisplayName)
+		}
+		return nil
+	})
 	if err != nil {
 		return dbq.RecordSyncFailedRow{}, at, err
 	}
