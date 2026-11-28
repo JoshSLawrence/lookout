@@ -720,6 +720,43 @@ func TestInterruptedRotationBeforeTheConnectionChanged(t *testing.T) {
 	}
 }
 
+// TestInterruptedRotationMovedBeforeItCreated covers a binding that moves to a
+// Registered vault with the same vault URI and Key Vault secret name after a
+// rotation took its lease, but before it created its client secret. That
+// rotation skips the wait, as its current client secret expires within it,
+// writes with the connection the binding had when it started, and dies. The
+// next rotation doesn't record that write: the new connection hasn't written,
+// and the move's rotation is still due, so it rotates again.
+func TestInterruptedRotationMovedBeforeItCreated(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	old := o.binding().CurrentClientSecret.KeyId
+	h.exec(`UPDATE binding_client_secrets SET end_at = now() + interval '1 minute' WHERE role = 'current'`)
+	vault := o.registerVault("HR production", testVault, o.contoso)
+	o.share(vault, allTeams())
+	o.requestRotation()
+	h.hooks.afterAddPassword = func(string) {
+		h.hooks.afterAddPassword = nil
+		wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, o.b.Id),
+			api.UpdateRotationBindingRequest{RegisteredVaultId: &vault, KeyVaultSecretName: o.b.KeyVaultSecretName}), http.StatusOK)
+	}
+	key := o.crash(crashWritten)
+	if len(o.waits) != 0 {
+		t.Fatalf("the rotation that died waited %v", o.waits)
+	}
+	if v := o.binding().RegisteredVault; v == nil || v.Id != vault {
+		t.Fatal("the binding didn't move to the Registered vault")
+	}
+	o.later(crashedFor)
+	added := o.added()
+	o.next(bindings.OutcomeRotated)
+	b := o.binding()
+	if o.recorded(key) || o.added() != added+1 || b.CurrentClientSecret.KeyId == key || !o.supersedes(key) || !o.supersedes(old) || b.RotationQueued {
+		t.Errorf("recorded %v, %d created, binding %+v: the move's rotation was dropped", o.recorded(key), o.added()-added, b)
+	}
+}
+
 // failQuery fails the first query called name, as a database that's away for a
 // moment does, without ending the context it's made in.
 type failQuery struct {

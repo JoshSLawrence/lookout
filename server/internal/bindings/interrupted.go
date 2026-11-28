@@ -40,7 +40,8 @@ type left struct {
 //   - The latest version is disabled, so no application can read it: the
 //     rotation writes one they can.
 //   - Entra no longer has it, or it has expired: the application needs another.
-//   - The binding moved since it was created: the old vault was written to.
+//   - The binding moved since the rotation that created it took its lease: the
+//     old vault, or the old connection, was written with.
 //   - It's so recent that the rotation that created it may still be removing
 //     it.
 //
@@ -62,8 +63,16 @@ func (r *Rotator) findWritten(ctx context.Context, log *slog.Logger, tg azure.Te
 			fmt.Errorf("look for the client secret an earlier rotation left pending: %w", err)
 	}
 	// Until its next write, a move leaves vault_verified_at unset, and asks for
-	// a rotation.
-	if row.VaultVerifiedAt == nil && row.RotationRequestedAt != nil && row.RotationRequestedAt.After(p.CreatedAt) {
+	// a rotation. One asked for after the interrupted rotation took its lease
+	// came too late for it: it wrote where, and with the connection, the
+	// binding had when it started, even if it created its client secret after
+	// the move. Its lease is the last one taken, unless another has started
+	// since, after it created that client secret.
+	since := p.CreatedAt
+	if row.RotationStartedAt != nil && row.RotationStartedAt.Before(since) {
+		since = *row.RotationStartedAt
+	}
+	if row.VaultVerifiedAt == nil && row.RotationRequestedAt != nil && row.RotationRequestedAt.After(since) {
 		return nil, "", nil
 	}
 	app, err := tg.Application(ctx, row.ObjectID)
