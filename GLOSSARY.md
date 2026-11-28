@@ -35,7 +35,7 @@ What an Entra connection may change in its Entra tenant, detected from the Micro
 _Avoid_: Permission level, access mode
 
 **List sync**:
-How Lookout syncs an Entra tenant that has no delta queries, such as an Azure AD B2C tenant: it reads every app registration each time, every 5 minutes. Detected when Microsoft Graph refuses a delta query, never set; saving the Entra connection makes Lookout try a delta query again.
+How Lookout syncs an Entra tenant that has no delta queries, such as an Azure AD B2C tenant: it reads every app registration each time, every list sync interval (an Organization setting, 5 minutes to start with). Detected when Microsoft Graph refuses a delta query, never set; saving the Entra connection, or testing it, makes Lookout try a delta query again, and testing it switches the tenant back to delta queries if Graph answers one.
 _Avoid_: B2C sync, B2C mode
 
 **Mail connection**:

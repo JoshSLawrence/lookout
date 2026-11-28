@@ -191,7 +191,8 @@ the new key as it starts; after that, the old key can be dropped.
 Then choose **Test connection**, at most once every 10 seconds per tenant. It
 gets a new token through the connection, which Lookout's API then uses in
 place of the one it held, and reads its permissions, and either shows the
-write mode or says what's wrong:
+write mode or says what's wrong. For an Entra tenant with list syncs (see
+[Sync](#sync)) it then tries a delta query too, and says what it found:
 
 | Problem              | What to do                                                                         |
 | -------------------- | ---------------------------------------------------------------------------------- |
@@ -201,6 +202,11 @@ write mode or says what's wrong:
 | App not found        | Check the client ID, and that the app registration is in this tenant               |
 | Consent missing      | Grant the permissions in step 2 as application permissions, with admin consent     |
 | Unreachable          | Check that Lookout can reach `login.microsoftonline.com` and `graph.microsoft.com` |
+
+For a tenant with list syncs, a test whose delta query Graph answers switches
+the tenant back to delta queries. One Graph still refuses as unsupported
+leaves it on list sync, and the test still passes. Any other failure of the
+delta query fails the test, as any other read does.
 
 ## Sync
 
@@ -215,14 +221,19 @@ restored. Lookout honours Graph's throttling (`Retry-After`).
 An Entra tenant that has no delta queries, such as an Azure AD B2C tenant,
 gets a **list sync** instead. When Graph refuses a delta query as
 unsupported, the same sync reads every app registration, and so does each
-sync after it, every 5 minutes whatever the Organization's sync interval. The
-audit log, and the Entra tenant's Activity, say when Lookout switched.
-Saving the connection makes Lookout try a delta query again. A list sync
-marks an app registration deleted only once reading it on its own answers
-404, and changes nothing if the list lacks the connection's own app
-registration. A new app registration, or a client secret added in Entra,
-can take up to 5 minutes to show, and `lookout_entra_sync_lag_seconds` reads
-up to 300 for such a tenant.
+sync after it, every **list sync interval**: 5 minutes to start with, an
+Organization setting on the Defaults page from 5 minutes to an hour. The sync
+interval neither limits it nor follows it. The audit log, and the Entra
+tenant's Activity, say when Lookout switched, and the tenant's page says which
+sync it gets and how often. To try a delta query again, test the connection,
+which switches the tenant back to delta queries at once if Graph answers one,
+and records that in the audit log; or save the connection, and the next sync
+tries one. A list sync marks an app registration deleted only once reading it
+on its own answers 404, and changes nothing if the list lacks the connection's
+own app registration. A new app registration, or a client secret added in
+Entra, can take up to the list sync interval to show, and
+`lookout_entra_sync_lag_seconds` reads up to that many seconds (300 to start
+with) for such a tenant, so an alert set tighter needs loosening.
 
 Delta queries don't report changes to app registrations' Entra owners. So a
 delta sync reads the owners of only the app registrations that changed, and
@@ -328,16 +339,45 @@ page, or, when it's Key Vault that refuses it, the Key Vaults page.
 Removing an Entra tenant deletes its connection and Lookout's copy of its app
 registrations. It changes nothing in Entra.
 
+## Azure AD B2C tenants
+
+Lookout syncs an Azure AD B2C tenant with a list sync, which it finds by
+itself at the first sync (see [Sync](#sync)): there's nothing to choose. Set
+up its connection as for any Entra tenant, as Microsoft's guide to managing
+Azure AD B2C with Microsoft Graph describes:
+
+- Create the app registration in the B2C tenant, with **Accounts in this
+  organizational directory only**, not one of the audiences for user flows.
+- Grant it the Microsoft Graph **application** permissions of step 2, with
+  admin consent. No other permission is needed.
+
+What to expect:
+
+- New app registrations, and client secrets added in Entra, show within the
+  list sync interval, 5 minutes to start with, rather than the sync interval.
+- Many B2C app registrations, those made for user flows, can hold two client
+  secrets at most. A rotation adds the new client secret before it removes the
+  old one, so it needs one free.
+- Not confirmed yet in a real B2C tenant: creating and removing client secrets
+  through Microsoft Graph with the connection, and the tenant's app
+  management policy, which Lookout shows as not offered if Graph refuses to
+  read it.
+- Signing in to Lookout from a B2C tenant isn't supported: leave **Users may
+  sign in** off.
+
 ## Fake mode
 
 With `LOOKOUT_AZURE=fake`, an in-memory Graph stands in for Entra. It knows
-three Entra tenants, the home tenants of the fake sign-in page's people:
+four Entra tenants. The first three are the home tenants of the fake sign-in
+page's people. Contoso Customers has no delta queries, as an Azure AD B2C
+tenant hasn't, so Lookout gives it list syncs, and nobody signs in from it:
 
-| Tenant        | Tenant ID                              | Client ID                              | Client secret                     | Write mode  | Sign-in approval |
-| ------------- | -------------------------------------- | -------------------------------------- | --------------------------------- | ----------- | ---------------- |
-| Contoso       | `ec843c53-e1e9-48c9-92cf-65c23f43a754` | `5b0c1d2e-3f40-4a51-8b62-c7d8e9f0a1b2` | `fake-contoso-connection-secret`  | Tenant-wide | Sign-in approved |
-| Fabrikam      | `2f6a9c1e-5b7d-4e3a-8c0f-9d1b2a3c4e5f` | `6c1d2e3f-4051-4b62-9c73-d8e9f0a1b2c3` | `fake-fabrikam-connection-secret` | Owned-only  | Sign-in approved |
-| Tailspin Toys | `7c3e5a9d-2b4f-4d6e-a1c8-3f5b7d9e1a2c` | `7d2e3f40-5162-4c73-8d84-e9f0a1b2c3d4` | `fake-tailspin-connection-secret` | Read-only   | Not yet approved |
+| Tenant            | Tenant ID                              | Client ID                              | Client secret                              | Write mode  | Sign-in approval |
+| ----------------- | -------------------------------------- | -------------------------------------- | ------------------------------------------ | ----------- | ---------------- |
+| Contoso           | `ec843c53-e1e9-48c9-92cf-65c23f43a754` | `5b0c1d2e-3f40-4a51-8b62-c7d8e9f0a1b2` | `fake-contoso-connection-secret`           | Tenant-wide | Sign-in approved |
+| Fabrikam          | `2f6a9c1e-5b7d-4e3a-8c0f-9d1b2a3c4e5f` | `6c1d2e3f-4051-4b62-9c73-d8e9f0a1b2c3` | `fake-fabrikam-connection-secret`          | Owned-only  | Sign-in approved |
+| Tailspin Toys     | `7c3e5a9d-2b4f-4d6e-a1c8-3f5b7d9e1a2c` | `7d2e3f40-5162-4c73-8d84-e9f0a1b2c3d4` | `fake-tailspin-connection-secret`          | Read-only   | Not yet approved |
+| Contoso Customers | `4e8b2d6f-9a1c-4f3e-b7d5-0c2a6e8f1b3d` | `8e3f4051-6273-4d84-9e95-f0a1b2c3d4e5` | `fake-contoso-customers-connection-secret` | Tenant-wide | Not yet approved |
 
 Any other tenant ID also works with one of these connections, as a copy of
 that tenant whose connection is homed there, so several Organizations can
@@ -347,4 +387,5 @@ sign in. The sign-in approval column is what each tenant's page shows for
 the fake sign-in app registration; a connection shows Unknown only once it
 loses `Application.Read.All`. Tests control the fake through
 `azure.FakeGraph`: they add and remove app registrations and client secrets,
-change owners, change a tenant's write mode, and add service principals.
+change owners, change a tenant's write mode, add service principals, and turn
+a tenant's delta queries off or on (`SetDeltaUnsupported`).
