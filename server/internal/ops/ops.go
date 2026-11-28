@@ -4,6 +4,7 @@ package ops
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -17,6 +18,21 @@ import (
 
 // ReadyFunc reports whether the process can serve traffic.
 type ReadyFunc func(ctx context.Context) error
+
+// ErrStopping is what UnlessStopping's ReadyFunc returns once the process has
+// been told to stop.
+var ErrStopping = errors.New("stopping")
+
+// UnlessStopping is ready, until stopping is done: from then on the process is
+// stopping, so it isn't ready, whatever ready says.
+func UnlessStopping(stopping context.Context, ready ReadyFunc) ReadyFunc {
+	return func(ctx context.Context) error {
+		if stopping.Err() != nil {
+			return ErrStopping
+		}
+		return ready(ctx)
+	}
+}
 
 // NewRegistry returns a Prometheus registry with the Go runtime, process and
 // lookout_build_info collectors registered.
@@ -38,7 +54,8 @@ func NewRegistry(component string) *prometheus.Registry {
 // Register adds GET /healthz, GET /readyz and GET /metrics to mux.
 //
 // /healthz answers as long as the process is running. /readyz runs ready and
-// answers 503 if it fails.
+// answers 503 if it fails: "stopping" for ErrStopping, and "not ready" for
+// anything else.
 func Register(mux *http.ServeMux, reg *prometheus.Registry, ready ReadyFunc, log *slog.Logger) {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeText(w, http.StatusOK, "ok")
@@ -46,7 +63,12 @@ func Register(mux *http.ServeMux, reg *prometheus.Registry, ready ReadyFunc, log
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
-		if err := ready(ctx); err != nil {
+		err := ready(ctx)
+		if errors.Is(err, ErrStopping) {
+			writeText(w, http.StatusServiceUnavailable, "stopping")
+			return
+		}
+		if err != nil {
 			log.WarnContext(ctx, "not ready", "error", err)
 			writeText(w, http.StatusServiceUnavailable, "not ready")
 			return

@@ -105,6 +105,40 @@ import (
 // that's later. Without it, River waits an hour for each job.
 const RescueStuckJobsAfter = 5 * time.Minute
 
+// SoftStopTimeout is how long a stopping worker lets the jobs it's running
+// finish: it takes no new ones from the moment it's told to stop. After that,
+// River cancels the jobs' contexts, and each has TidyUpTimeout to return. A job
+// whose context is cancelled as the worker stops, and that returns its
+// context's error, runs again on the next worker, without counting an attempt.
+//
+// It's long enough for a delta or list sync, an email, a health check and a
+// rotation's Key Vault write and its record, and short enough not to hold up an
+// upgrade (docs/design/proposals/graceful-shutdown.md).
+const SoftStopTimeout = 60 * time.Second
+
+// TidyUpTimeout is how long the jobs that are still running at SoftStopTimeout
+// have, once River has cancelled their contexts, to undo what they began and
+// return.
+const TidyUpTimeout = 30 * time.Second
+
+// StopTimeout is the longest a worker waits for its jobs as it stops:
+// SoftStopTimeout, then TidyUpTimeout. compose.yaml and the Helm chart give
+// the worker longer to stop than this.
+const StopTimeout = SoftStopTimeout + TidyUpTimeout
+
+// An Option changes how New's client runs.
+type Option func(*options)
+
+type options struct {
+	softStopTimeout time.Duration
+}
+
+// WithSoftStopTimeout gives running jobs d, rather than SoftStopTimeout, to
+// finish as the client stops. It's for tests.
+func WithSoftStopTimeout(d time.Duration) Option {
+	return func(o *options) { o.softStopTimeout = d }
+}
+
 // HeartbeatInterval is how often the heartbeat job runs.
 const HeartbeatInterval = time.Minute
 
@@ -152,7 +186,9 @@ func AfterSync(pool *pgxpool.Pool, rotator *bindings.Rotator, selfRotator *selfr
 }
 
 // New returns a River client that runs every Lookout job, delivering
-// notifications with deliverer. Start it with Start and stop it with Stop.
+// notifications with deliverer. Start it with Start and stop it with Stop, or
+// by cancelling the context it was started with: either way it takes no new
+// jobs, lets those running finish for SoftStopTimeout, then cancels them.
 // syncer syncs Entra tenants, rotator rotates Rotation bindings and cleans
 // up their superseded client secrets, selfRotator rotates connection
 // client secrets, scheduler fires the scheduled notification events,
@@ -163,7 +199,12 @@ func AfterSync(pool *pgxpool.Pool, rotator *bindings.Rotator, selfRotator *selfr
 // secrets that it may have changed (AfterSync).
 func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, deliverer *notify.Deliverer, syncer *entra.Syncer,
 	rotator *bindings.Rotator, selfRotator *selfrotation.Rotator, scheduler *lifecycle.Scheduler, digests *digest.Scheduler, checks *VaultChecks,
+	opts ...Option,
 ) (*river.Client[pgx.Tx], error) {
+	o := options{softStopTimeout: SoftStopTimeout}
+	for _, opt := range opts {
+		opt(&o)
+	}
 	beats := prometheus.NewCounter(prometheus.CounterOpts{
 		Name: "lookout_worker_heartbeats_total",
 		Help: "Heartbeat jobs the worker has run. It rises once a minute while the worker is healthy.",
@@ -331,6 +372,7 @@ func New(pool *pgxpool.Pool, log *slog.Logger, reg prometheus.Registerer, delive
 		Workers:              workers,
 		PeriodicJobs:         periodic,
 		RescueStuckJobsAfter: RescueStuckJobsAfter,
+		SoftStopTimeout:      o.softStopTimeout,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create River client: %w", err)

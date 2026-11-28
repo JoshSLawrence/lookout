@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -106,11 +107,18 @@ func (w *SyncEntraTenantWorker) Timeout(*river.Job[SyncEntraTenantArgs]) time.Du
 }
 
 // Work implements river.Worker. A failed sync is recorded on the Entra
-// tenant, where Organization admins see it, so it isn't a failed job.
+// tenant, where Organization admins see it, so it isn't a failed job. One
+// stopped as the worker stops records nothing, and returns its context's
+// error, so that River gives the job to the next worker, without counting its
+// only attempt (SoftStopTimeout).
 func (w *SyncEntraTenantWorker) Work(ctx context.Context, job *river.Job[SyncEntraTenantArgs]) error {
 	ctx, cancel := context.WithTimeout(ctx, EntraSyncTimeout)
 	defer cancel()
 	res, err := w.Syncer.Sync(ctx, job.Args.TenantID)
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		w.Log.InfoContext(ctx, "Entra tenant sync stopped as the worker stops: the next worker syncs it", "tenant_id", job.Args.TenantID, "kind", res.Kind, "error", err)
+		return fmt.Errorf("sync Entra tenant %s: %w", job.Args.TenantID, ctx.Err())
+	}
 	if err != nil {
 		w.Log.WarnContext(ctx, "Entra tenant sync failed", "tenant_id", job.Args.TenantID, "kind", res.Kind, "error", err)
 		return nil
