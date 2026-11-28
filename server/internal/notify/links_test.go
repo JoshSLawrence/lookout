@@ -11,7 +11,7 @@ import (
 
 // buttonTo is the HTML of an email's button labelled label, to url.
 func buttonTo(label, url string) string {
-	return `href="` + url + `" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;">` + label + `</a>`
+	return `href="` + url + `" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:` + lightHex("accent-fg") + `;text-decoration:none;">` + label + `</a>`
 }
 
 // wantButton checks that a message's one button, and its text part's

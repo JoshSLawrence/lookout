@@ -65,6 +65,17 @@ func customProperties(body string) map[string]string {
 	return out
 }
 
+// lightHex is the light value of the email token name, the one templates
+// inline, so a test names a colour by its token rather than by its value
+// and doesn't change with the palette.
+func lightHex(name string) string {
+	tok, ok := emailTokens[name]
+	if !ok {
+		panic("no email token " + name)
+	}
+	return tok.Light
+}
+
 // TestEmailTokensMatchWeb: each email token is the web app's token of the
 // same name, in the light block and in both dark blocks of index.css, the
 // way web/src/tokens.test.ts reads them. Change a colour in index.css and

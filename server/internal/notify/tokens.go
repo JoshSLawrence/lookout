@@ -36,15 +36,15 @@ var emailTokens = map[string]emailToken{
 	"neutral-soft-fg": {"#4a443e", "#d6d0c8"},
 	"accent-soft":     {"#fdeee3", "#3a1f0f"},
 	"accent-soft-fg":  {"#9a3412", "#fdba74"},
-	"mark-tile":       {"#ea580c", "#fb923c"},
+	"mark-tile":       {"#ea580c", "#df5b17"},
 }
 
 // emailTokenWebName names the web token an email token copies, where the
 // names differ.
 var emailTokenWebName = map[string]string{
-	// The brand tile is the orange of the mark, which the web app uses
-	// for its focus ring.
-	"mark-tile": "ring",
+	// The fallback tile behind the brand mark's image is the top of the
+	// mark's sky, so a blocked image still shows the mark's colour.
+	"mark-tile": "mark-sky-1",
 }
 
 // The colour properties an email class sets. Templates set them inline, as

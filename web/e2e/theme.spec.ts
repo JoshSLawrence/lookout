@@ -1,10 +1,24 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { expect, test } from "@playwright/test";
 
 import { openAccountMenu, signIn } from "./helpers";
 
-// The page background, --bg, in each theme.
-const lightBg = "rgb(247, 245, 242)";
-const darkBg = "rgb(15, 14, 13)";
+// The page background, --bg, in each theme, read from index.css's light
+// block and its data-theme="dark" block, as getComputedStyle reports it.
+const css = readFileSync(join(import.meta.dirname, "../src/index.css"), "utf8");
+
+function bgToken(block: string) {
+  const start = css.indexOf(`${block} {`);
+  const hex = /--bg:\s*#([0-9a-f]{6});/i.exec(css.slice(start))?.[1];
+  if (start < 0 || !hex) throw new Error(`index.css has no --bg in its ${block} block`);
+  const channels = [0, 2, 4].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return `rgb(${channels.join(", ")})`;
+}
+
+const lightBg = bgToken("\n:root");
+const darkBg = bgToken(':root[data-theme="dark"]');
 
 function bodyBackground() {
   return getComputedStyle(document.body).backgroundColor;

@@ -83,7 +83,7 @@ Good: `lang="en"`, `charset`, a single `<h1>`, descriptive button text, pre-wrap
 
 Email can't use CSS variables (Gmail strips them; Outlook ignores them), so the templates inline hex values and a `<style>` block redefines them for dark mode with `!important` on classes. One Go map, `emailTokens` in `tokens.go`, holds both columns and is the single source for templates and the golden tests.
 
-Each token has the name and both values of a web token in `web/src/index.css` (`mark-tile` is `--ring`). `TestEmailTokensMatchWeb` checks both themes against the CSS and `TestEmailTokensMatchDoc` checks this table against `tokens.go`, so changing a colour means changing `index.css`, `direction.md`, `tokens.go` and this table together. `TestTemplateHexesAreTokens` fails a template that uses any other hex.
+Each token has the name and both values of a web token in `web/src/index.css` (`mark-tile` is `--mark-sky-1`). `TestEmailTokensMatchWeb` checks both themes against the CSS and `TestEmailTokensMatchDoc` checks this table against `tokens.go`, so changing a colour means changing `index.css`, `direction.md`, `tokens.go` and this table together. `TestTemplateHexesAreTokens` fails a template that uses any other hex.
 
 | Token | Light | Dark | Email use |
 |---|---|---|---|
@@ -103,9 +103,9 @@ Each token has the name and both values of a web token in `web/src/index.css` (`
 | `info-soft` / `-fg` | `#e8f0fe` / `#1e40af` | `#12233f` / `#93c5fd` | info pill (scheduled things, connections) |
 | `neutral-soft` / `-fg` | `#efede9` / `#4a443e` | `#2c2824` / `#d6d0c8` | neutral pill, Justification callout |
 | `accent-soft` / `-fg` | `#fdeee3` / `#9a3412` | `#3a1f0f` / `#fdba74` | Invitation and claim-request pills |
-| `mark-tile` | `#ea580c` | `#fb923c` | the brand tile behind the image (decorative only) |
+| `mark-tile` | `#ea580c` | `#df5b17` | the brand tile behind the image, the top of the mark's sky (decorative only) |
 
-Not carried over: `surface-3`, `border-strong`, `accent-hover`, `danger-fg`, shadows, `scrim` (no hover, focus or elevation in email). `ring` comes over only as `mark-tile`.
+Not carried over: `surface-3`, `border-strong`, `accent-hover`, `danger-fg`, `ring`, shadows, `scrim` (no hover, focus or elevation in email). Of the mark's tokens, only `mark-sky-1` comes over, as `mark-tile`.
 
 #### Text pairs
 
@@ -205,7 +205,7 @@ Inline SVG doesn't render in Gmail, Outlook or Yahoo, and `data:` URIs are block
 2. **CID inline attachment** (`multipart/related` wrapping the `multipart/alternative`, plus an `image/png` part with `Content-ID: <lookout-mark>` and `Content-Disposition: inline`). Renders in Gmail, Outlook (all), Apple Mail and iOS Mail without a download prompt, works offline and on private networks, and adds about 3 KB per message. Graph's MIME `sendMail` limit is 4 MB, so it's negligible. Gmail web doesn't list a CID image that the HTML references as an attachment.
 3. **No image.** A typographic tile: a 28 px `<td>` with `bgcolor="#ea580c"`, `border-radius: 7px`, and a white "L"? Reads as a placeholder rather than the watchtower.
 
-Recommendation: **option 2, with option 3's tile as the fallback.** The `<img src="cid:lookout-mark" width="28" height="28" alt="">` sits inside a 28 px `<td bgcolor="#ea580c" style="border-radius:7px">`. When the image shows, the tile is hidden under it; when it's blocked, the recipient sees an orange square, and the wordmark beside it carries the brand regardless. The alt is empty because that wordmark already says "Lookout": with `alt="Lookout"` a screen reader says it twice. The PNG is a 56 px (2×) export of `assets/icon.svg`, embedded in the Go binary beside the templates. In dark mode the image keeps its own colours (clients don't invert images) and the fallback tile switches to `#fb923c`.
+Recommendation: **option 2, with option 3's tile as the fallback.** The `<img src="cid:lookout-mark" width="28" height="28" alt="">` sits inside a 28 px `<td>` whose `bgcolor` is `mark-tile`, with `border-radius:7px`. When the image shows, the tile is hidden under it; when it's blocked, the recipient sees a square in the mark's own colour, and the wordmark beside it carries the brand regardless. The alt is empty because that wordmark already says "Lookout": with `alt="Lookout"` a screen reader says it twice. The PNG is a 56 px (2×) export of `assets/icon.svg`, embedded in the Go binary beside the templates. In dark mode the image keeps its own colours (clients don't invert images) and the fallback tile switches to `mark-tile`'s dark value, the mark's dark `--mark-sky-1`.
 
 As built: `mise run icons` renders `server/internal/notify/templates/mark-56.png` (about 2.3 KB) with the same resvg call as the web icons, and the PNG is committed. `render` attaches it to every email as the inline part `lookout-mark` (`image/png`, filename `lookout.png`), and the layout's header shows it with `<img src="cid:lookout-mark" width="28" height="28" alt="">`. `TestEveryEmailCarriesTheMark` checks each sample references it once, with its empty alt, and that it adds under 6 KB to the MIME message (about 3.6 KB in practice). `TestMarkIsTheIcon` checks the PNG is 56 × 56.
 

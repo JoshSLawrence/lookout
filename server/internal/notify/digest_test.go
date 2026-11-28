@@ -76,10 +76,10 @@ func TestDigestTemplates(t *testing.T) {
 	// Each count is a pill of its label's tone, a link to what it counts
 	// where it has one; a label without a tone is neutral.
 	for _, want := range []string{
-		linkedPillCell("success", "#e6f6ea", "#166534", "Rotations 25", activity),
-		linkedPillCell("danger", "#fdecec", "#991b1b", "Expired client secrets 1", expired),
-		pillCell("neutral", "#efede9", "#4a443e", "Something new 1"),
-		pillCell("neutral", "#efede9", "#4a443e", "Weekly digest"),
+		linkedPillCell("success", lightHex("success-soft"), lightHex("success-soft-fg"), "Rotations 25", activity),
+		linkedPillCell("danger", lightHex("danger-soft"), lightHex("danger-soft-fg"), "Expired client secrets 1", expired),
+		pillCell("neutral", lightHex("neutral-soft"), lightHex("neutral-soft-fg"), "Something new 1"),
+		pillCell("neutral", lightHex("neutral-soft"), lightHex("neutral-soft-fg"), "Weekly digest"),
 	} {
 		if !strings.Contains(msg.HTML, want) {
 			t.Errorf("the HTML doesn't have the pill %s", want)
@@ -97,21 +97,21 @@ func TestDigestTemplates(t *testing.T) {
 		t.Errorf("the text has the Team's Activity link %d times, want once:\n%s", n, msg.Text)
 	}
 	// Then one link to see everything, naming where it goes.
-	if !strings.Contains(msg.HTML, `<a class="lo-link" href="`+activity+`" style="color:#b43b0a;text-decoration:underline;">See the Pay&lt;ments&gt; Team’s Activity</a>.`) ||
+	if !strings.Contains(msg.HTML, `<a class="lo-link" href="`+activity+`" style="color:`+lightHex("link")+`;text-decoration:underline;">See the Pay&lt;ments&gt; Team’s Activity</a>.`) ||
 		!strings.Contains(msg.Text, "See the Pay<ments> Team’s Activity:\n"+activity) {
 		t.Errorf("no link to see everything:\n%s", msg.Text)
 	}
 	// What needs attention is a data table, and a failure is in danger.
 	for _, want := range []string{
 		`mso-hide:all;">What needs attention</caption>`,
-		`<strong class="lo-danger" style="color:#b91c1c;">Rotation failing</strong>`, "<strong>Client secret expiring</strong>",
+		`<strong class="lo-danger" style="color:` + lightHex("danger") + `;">Rotation failing</strong>`, "<strong>Client secret expiring</strong>",
 	} {
 		if !strings.Contains(msg.HTML, want) {
 			t.Errorf("Needs attention doesn't have %q", want)
 		}
 	}
 	// The digest's settings are in the footer.
-	if !strings.Contains(msg.HTML, `href="https://lookout.contoso.example/o/contoso/teams/1" style="color:#b43b0a;text-decoration:underline;">Change this digest’s settings</a>`) {
+	if !strings.Contains(msg.HTML, `href="https://lookout.contoso.example/o/contoso/teams/1" style="color:`+lightHex("link")+`;text-decoration:underline;">Change this digest’s settings</a>`) {
 		t.Errorf("the footer doesn't link to the digest's settings:\n%s", msg.HTML)
 	}
 	if strings.Contains(msg.HTML, "Payroll <API>") || !strings.Contains(msg.HTML, "Payroll &lt;API&gt;") ||
@@ -144,7 +144,7 @@ func TestDigestTemplates(t *testing.T) {
 			t.Errorf("the text doesn't say %q:\n%s", want, msg.Text)
 		}
 	}
-	if !strings.Contains(msg.HTML, `<span class="lo-fg2" style="color:#5c554e;">Payments Team</span>`) {
+	if !strings.Contains(msg.HTML, `<span class="lo-fg2" style="color:`+lightHex("fg-2")+`;">Payments Team</span>`) {
 		t.Errorf("a line doesn't name its Team:\n%s", msg.HTML)
 	}
 	if strings.Contains(msg.HTML, "Change this digest’s settings") {
@@ -164,7 +164,7 @@ func linkedPillCell(tone, bg, fg, text, url string) string {
 }
 
 func pillTD(tone, bg string) string {
-	fg := map[string]string{"success": "#166534", "danger": "#991b1b", "neutral": "#4a443e"}[tone]
+	fg := map[string]string{"success": lightHex("success-soft-fg"), "danger": lightHex("danger-soft-fg"), "neutral": lightHex("neutral-soft-fg")}[tone]
 	return `<td class="lo-pill-` + tone + `" style="background-color:` + bg + `;color:` + fg +
 		`;border-radius:999px;padding:3px 9px;mso-padding-alt:3px 9px;font-size:11.5px;line-height:16px;mso-line-height-rule:exactly;font-weight:500;white-space:nowrap;" bgcolor="` +
 		bg + `">`
@@ -193,8 +193,8 @@ func TestDigestAttention(t *testing.T) {
 	org.Attention.More, org.Attention.MoreURL, org.Attention.MoreLabel = 4, sampleMasterListURL+"?sort=nextExpiry", "Open the master list"
 	org.Attention.AlsoURL, org.Attention.AlsoLabel = sampleBaseURL+"/o/contoso/entra-tenants", "the Entra tenants page, for connection problems"
 	both := renderSample(t, sample{"both", KindOrganizationDigest, org})
-	if !strings.Contains(both.HTML, `And 4 more. <a class="lo-link" href="`+htmlEscape(org.Attention.MoreURL)+`" style="color:#b43b0a;text-decoration:underline;">Open the master list</a>, and <a class="lo-link" href="`+
-		org.Attention.AlsoURL+`" style="color:#b43b0a;text-decoration:underline;">the Entra tenants page, for connection problems</a>.`) ||
+	if !strings.Contains(both.HTML, `And 4 more. <a class="lo-link" href="`+htmlEscape(org.Attention.MoreURL)+`" style="color:`+lightHex("link")+`;text-decoration:underline;">Open the master list</a>, and <a class="lo-link" href="`+
+		org.Attention.AlsoURL+`" style="color:`+lightHex("link")+`;text-decoration:underline;">the Entra tenants page, for connection problems</a>.`) ||
 		!strings.Contains(both.Text, "And 4 more. Open the master list:\n"+org.Attention.MoreURL+"\nAnd the Entra tenants page, for connection problems:\n"+org.Attention.AlsoURL) {
 		t.Errorf("the rest don't link to both places:\n%s", both.Text)
 	}
@@ -217,7 +217,7 @@ func TestDigestAttention(t *testing.T) {
 // own time zone, as its other times are, in the HTML and the text; one
 // recorded before digests said (no builtAt) renders without the line.
 func TestDigestAsOf(t *testing.T) {
-	const line = `<p class="lo-fg3" style="margin:0 0 8px;font-size:13px;line-height:18px;color:#6f685f;">As of Mon 16 Nov, 09:48 GMT</p>`
+	line := `<p class="lo-fg3" style="margin:0 0 8px;font-size:13px;line-height:18px;color:` + lightHex("fg-3") + `;">As of Mon 16 Nov, 09:48 GMT</p>`
 	team := renderSample(t, sample{"team", KindTeamDigest, sampleDigest()})
 	if !strings.Contains(team.HTML, "Team digest for Payments</h1>\n"+line+"\n") {
 		t.Errorf("the HTML doesn't say it's as of when it was built, under its title:\n%s", team.HTML)
@@ -300,7 +300,7 @@ func TestDigestSkippedHint(t *testing.T) {
 				}
 				return
 			}
-			if !strings.Contains(msg.HTML, `href="`+htmlEscape(c.link)+`" style="color:#b43b0a;text-decoration:underline;">`+c.want+`</a>.`) {
+			if !strings.Contains(msg.HTML, `href="`+htmlEscape(c.link)+`" style="color:`+lightHex("link")+`;text-decoration:underline;">`+c.want+`</a>.`) {
 				t.Errorf("the HTML doesn't link %q to %s", c.want, c.link)
 			}
 			if !strings.Contains(flatText(msg.Text), c.want+": "+c.link) {
@@ -417,7 +417,7 @@ func TestOffScheduleDigest(t *testing.T) {
 				t.Errorf("%s doesn't say %q:\n%s", kind, w, text)
 			}
 		}
-		if !strings.Contains(msg.HTML, `color:#6f685f;">This digest’s schedule is off, so no digest is due next.</p>`) {
+		if !strings.Contains(msg.HTML, `color:`+lightHex("fg-3")+`;">This digest’s schedule is off, so no digest is due next.</p>`) {
 			t.Errorf("%s doesn't say its schedule is off in a muted line", kind)
 		}
 		for _, never := range []string{"Weekly", "Daily", "before the next digest", "Coming up before"} {
