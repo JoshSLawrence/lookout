@@ -586,7 +586,7 @@ func TestApplicationsDeltaUnsupported(t *testing.T) {
 }
 
 // ProbeDelta sends one request, the first of a delta query from the start,
-// for IDs alone, and follows no next link. Only a 400 Request_UnsupportedQuery
+// with the sync's own $select, and follows no next link. Only a 400 Request_UnsupportedQuery
 // is ErrDeltaUnsupported; every other failure is itself.
 func TestProbeDelta(t *testing.T) {
 	const refusal = `{"error":{"code":"Request_UnsupportedQuery","message":"Change enumeration is not supported for requested tenant."}}`
@@ -604,7 +604,7 @@ func TestProbeDelta(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeMicrosoft(t)
-			f.json("/applications/delta?$select=id", tc.status, tc.body)
+			f.json("/applications/delta"+appSelect, tc.status, tc.body)
 			tg, _ := f.client(t, GraphOptions{MaxRetries: 1})
 			err := tg.ProbeDelta(t.Context())
 			if (err == nil) != tc.ok {
@@ -614,7 +614,7 @@ func TestProbeDelta(t *testing.T) {
 				t.Errorf("err = %v, want ErrDeltaUnsupported %v", err, tc.refused)
 			}
 			for _, call := range f.graphCalls {
-				if call != "/applications/delta?$select=id" {
+				if call != "/applications/delta"+appSelect {
 					t.Errorf("Graph request %s, want only the first page of a delta query", call)
 				}
 			}

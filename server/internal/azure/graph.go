@@ -82,8 +82,8 @@ type TenantGraph interface {
 	// B2C tenant hasn't.
 	ApplicationsDelta(ctx context.Context, deltaLink string) (Delta, error)
 	// ProbeDelta sends the first request of a delta query of app
-	// registrations from the start, asking for their IDs alone, and reads
-	// nothing further: Test the connection's check of whether a tenant with
+	// registrations from the start, the very request a sync's delta query
+	// starts with, and reads no further page: Test the connection's check of whether a tenant with
 	// list syncs has delta queries now. It returns nil if Graph answers it,
 	// fails with ErrDeltaUnsupported if Graph refuses it as unsupported, as
 	// ApplicationsDelta does, and otherwise with the error.

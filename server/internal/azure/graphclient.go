@@ -570,7 +570,9 @@ func (t *graphTenant) ApplicationsDelta(ctx context.Context, deltaLink string) (
 // ProbeDelta implements TenantGraph.
 func (t *graphTenant) ProbeDelta(ctx context.Context) error {
 	var page graphPage[graphApplication]
-	err := t.get(ctx, "/applications/delta?$select=id", &page)
+	// The request a sync's delta query starts with, so an answer means the
+	// sync's would be answered too.
+	err := t.get(ctx, "/applications/delta?$select="+applicationSelect, &page)
 	if deltaUnsupported(err) {
 		return fmt.Errorf("%w: %w", ErrDeltaUnsupported, err)
 	}
