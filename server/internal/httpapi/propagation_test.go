@@ -196,7 +196,7 @@ func (o *waitingOrg) leftover() int {
 	o.h.t.Helper()
 	return o.h.count(`SELECT (SELECT count(*) FROM rotation_bindings WHERE rotation_lease IS NOT NULL OR rotation_started_at IS NOT NULL
 			OR rotation_created_at IS NOT NULL OR rotation_writes_at IS NOT NULL OR rotation_write_now_at IS NOT NULL OR rotation_write_now_by IS NOT NULL
-			OR rotation_write_now_used_at IS NOT NULL)
+			OR rotation_write_now_used_at IS NOT NULL OR rotation_write_now_used_by IS NOT NULL)
 		+ (SELECT count(*) FROM rotation_pending_client_secrets)`)
 }
 
@@ -706,18 +706,22 @@ func TestForceRotationWriteNow(t *testing.T) {
 
 // TestForceRotationWriteNowWhileOneWrites covers Force rotation with Write now
 // while another rotation writes to Key Vault, its wait over or skipped: that
-// one ends with the request it went by, if any, and the forced one, which
-// Blake's request is for, doesn't wait.
+// one ends with the request it went by, if any, which is still the one the
+// binding says it's writing for, and the forced one, which Blake's request is
+// for, doesn't wait. That holds if the write fails.
 func TestForceRotationWriteNowWhileOneWrites(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		what  string
 		avery bool
 		waits int
+		fail  bool
 	}{
-		{"after a full wait", false, 1},
-		{"after Avery's Write now", true, 1},
-		{"without a wait", false, 0},
+		{"after a full wait", false, 1, false},
+		{"after Avery's Write now", true, 1, false},
+		{"without a wait", false, 0, false},
+		{"after a full wait, when the write fails", false, 1, true},
+		{"after Avery's Write now, when the write fails", true, 1, true},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
 			parallel(t)
@@ -736,17 +740,39 @@ func TestForceRotationWriteNowWhileOneWrites(t *testing.T) {
 			o.h.hooks.beforeSetSecret = func() {
 				o.h.hooks.beforeSetSecret = nil
 				o.forceWriteNow(o.blake)
+				r := o.binding().Rotation
+				switch {
+				case r == nil:
+					t.Error("no rotation is in progress")
+				case !tc.avery && r.WriteNow != nil:
+					t.Errorf("the rotation writing says it's for a request to write now, by %+v", r.WriteNow.By)
+				case tc.avery && (r.WriteNow == nil || r.WriteNow.By == nil || r.WriteNow.By.Id != o.avery.accountID):
+					t.Errorf("the rotation writing says it's for %+v, want Avery's request", r.WriteNow)
+				}
+				if tc.fail {
+					o.h.keyVault.FailWrites(vaultURI(t, testVault).Name, azure.KeyVaultFailed)
+				}
 			}
-			o.next(bindings.OutcomeRotated)
+			if tc.fail {
+				_ = o.nextFails()
+				o.h.keyVault.FailWrites(vaultURI(t, testVault).Name, "")
+			} else {
+				o.next(bindings.OutcomeRotated)
+			}
 			if o.h.hooks.beforeSetSecret != nil {
 				t.Fatal("it didn't write")
 			}
-			var want any
-			if tc.avery {
-				want = o.avery.accountID.String()
+			if len(o.waits) != tc.waits {
+				t.Errorf("the rotation that wrote waited %v", o.waits)
 			}
-			if d := o.rotated(); len(o.waits) != tc.waits || d["writeNowBy"] != want {
-				t.Errorf("the rotation that wrote waited %v; Rotated says %v", o.waits, d)
+			if !tc.fail {
+				var want any
+				if tc.avery {
+					want = o.avery.accountID.String()
+				}
+				if d := o.rotated(); d["writeNowBy"] != want {
+					t.Errorf("Rotated says %v", d)
+				}
 			}
 			if n, want := o.asked()-asked, map[bool]int{false: 1, true: 2}[tc.avery]; n != want {
 				t.Errorf("%d requests audited, want %d", n, want)
@@ -787,8 +813,8 @@ func TestMigrationRecordsTheWriteNowUsed(t *testing.T) {
 	} {
 		h.migrateTo(56)
 		if n := h.count(`SELECT count(*) FROM information_schema.columns
-			WHERE table_name = 'rotation_bindings' AND column_name = 'rotation_write_now_used_at'`); n != 0 {
-			t.Fatal("the column is still there after migrating down")
+			WHERE table_name = 'rotation_bindings' AND column_name IN ('rotation_write_now_used_at', 'rotation_write_now_used_by')`); n != 0 {
+			t.Fatal("the columns are still there after migrating down")
 		}
 		h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now(),
 			rotation_created_at = CASE WHEN $1 THEN now() END, rotation_writes_at = CASE WHEN $2 THEN now() + interval '10 minutes' END,
@@ -798,11 +824,11 @@ func TestMigrationRecordsTheWriteNowUsed(t *testing.T) {
 		if tc.used {
 			want = 1
 		}
-		if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_write_now_used_at IS NOT DISTINCT FROM rotation_write_now_at
-			AND rotation_write_now_at IS NOT NULL`); n != want {
+		if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_write_now_used_at = rotation_write_now_at
+			AND rotation_write_now_used_by = rotation_write_now_by`); n != want {
 			t.Errorf("%s: %d rotations went by the request, want %d", tc.what, n, want)
 		}
-		if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_write_now_used_at IS NULL`); n != 1-want {
+		if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_write_now_used_at IS NULL AND rotation_write_now_used_by IS NULL`); n != 1-want {
 			t.Errorf("%s: %d rotations went by none, want %d", tc.what, n, 1-want)
 		}
 	}

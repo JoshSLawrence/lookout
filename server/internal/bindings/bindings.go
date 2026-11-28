@@ -251,7 +251,8 @@ type RotationInProgress struct {
 	// that, and nil before, after, or if it doesn't wait.
 	WritesAt *time.Time
 	// WriteNow is the request to write it without waiting, if someone made
-	// one.
+	// one. Once it's writing, it's the one it went by: a request made since
+	// is for the rotation after it.
 	WriteNow *WriteNowRequest
 }
 
@@ -656,10 +657,16 @@ func (s *Service) rotationsInProgress(ctx context.Context, q *dbq.Queries, ids [
 		if r.RotationStartedAt != nil {
 			p.StartedAt = *r.RotationStartedAt
 		}
-		if r.RotationWriteNowAt != nil {
-			p.WriteNow = &WriteNowRequest{At: *r.RotationWriteNowAt}
-			if r.RotationWriteNowBy != nil && r.WriteNowByName != nil {
-				p.WriteNow.By = &AccountName{ID: *r.RotationWriteNowBy, Name: *r.WriteNowByName}
+		// Once it's writing, it's for the request it went by, if any: one
+		// made since is for the rotation after it.
+		at, by, name := r.RotationWriteNowAt, r.RotationWriteNowBy, r.WriteNowByName
+		if r.RotationCreatedAt != nil && r.RotationWritesAt == nil {
+			at, by, name = r.RotationWriteNowUsedAt, r.RotationWriteNowUsedBy, r.WriteNowUsedByName
+		}
+		if at != nil {
+			p.WriteNow = &WriteNowRequest{At: *at}
+			if by != nil && name != nil {
+				p.WriteNow.By = &AccountName{ID: *by, Name: *name}
 			}
 		}
 		out[r.BindingID] = p
