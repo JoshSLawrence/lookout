@@ -14,10 +14,10 @@ ALTER TABLE organizations
 
 -- When the Entra tenant last changed sync_mode: when a sync found it has no
 -- delta queries, or Test the connection found it has them again. The tenant
--- page says since when it has had list syncs. A sync that began before it
--- doesn't write its own mode over it. NULL for one that has had delta queries
--- from the start. Saving the connection sets sync_mode back to 'delta' and
--- this with it, if it changes.
+-- page says since when it has had list syncs. A sync that read another
+-- value as it began doesn't write its own mode over the one stored. NULL for
+-- one that has had delta queries from the start. Saving the connection sets
+-- sync_mode back to 'delta' and this with it, if it changes.
 ALTER TABLE entra_tenants ADD COLUMN sync_mode_changed_at timestamptz;
 
 -- The Entra tenants that already have list syncs switched when Lookout
