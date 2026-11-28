@@ -271,7 +271,8 @@ func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
 // the worker stops (its context is cancelled) ends the same way, in whatever
 // phase, except that a cut-off Key Vault write that the tags don't show leaves
 // the client secret pending, as Key Vault may yet have it: the next rotation
-// records it as current if Key Vault has it, or tracks it as superseded. If
+// that succeeds tracks it as superseded, and one that runs once it's surely not
+// being removed (findWritten) records it as current, if Key Vault has it. If
 // Graph's answer to addPassword is lost, so Graph may have created a client
 // secret Lookout never heard of, it finds it by the name and expiry it
 // recorded with its lease: that's an orphaned client secret, which it
@@ -585,7 +586,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 			// removing the client secret could leave Key Vault with one that
 			// no longer exists. It stays pending, for the next rotation.
 			log.InfoContext(ctx, "the worker's stop cut off a Key Vault write that the Key Vault secret's tags don't show; "+
-				"its client secret stays pending, and the next rotation records it as current if Key Vault has it, or tracks it as superseded",
+				"its client secret stays pending: the next rotation that succeeds tracks it as superseded, and one that runs once it's surely not being removed records it as current, if Key Vault has it",
 				"key_id", newSecret.KeyID, "error", err)
 			return r.stopped(ctx, log, row, lease, err)
 		}

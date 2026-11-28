@@ -1160,7 +1160,8 @@ It's safe to stop, restart or upgrade Lookout at any time.
   connection's new client secret removes it, and the connection keeps the one
   it has. A rotation whose Key Vault write still hasn't answered at 60 seconds
   leaves its new client secret in Entra, as Key Vault may yet have it: the next
-  rotation records it as current if it does, or tracks it as superseded.
+  rotation that succeeds tracks it as superseded, and one that runs once it's
+  surely not being removed records it as current, if Key Vault has it.
 - **Killed instead**, as when it runs out of memory or its host loses power,
   `worker` loses nothing, but Lookout is slow to notice: an Entra tenant may not
   sync for up to 32 minutes, a rotation starts again after 34 to 70 minutes

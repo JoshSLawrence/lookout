@@ -583,7 +583,8 @@ records it as current, with no new client secret, and goes on to another only if
 someone asked for a rotation since. Otherwise, its value may still reach the
 vault, so it isn't removed: the next rotation that succeeds tracks it as
 superseded, valid until it expires. (A worker that's told to stop, rather than
-killed, removes it first.)
+killed, removes it first if the rotation was in its propagation wait. A Key Vault
+write that the stop cuts off leaves it pending, as here.)
 Graph's reads can lag its writes by a few seconds, so a client
 secret Graph created silently and didn't show yet can still be missed. It
 then stays, unmanaged, until it expires.

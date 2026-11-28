@@ -125,7 +125,7 @@ A test fails if either file allows less than the code needs, as `TestServicesHav
 To close it:
 
 1. The soft stop keeps a stop from cancelling a write at all: the write and its record fit in the drain.
-2. If a write is cancelled by a stop anyway, don't remove: leave the client secret pending and end without a failure (D6). The next rotation records it as current if Key Vault has it, or tracks it as superseded if not. That path is already built and tested (`interrupted_rotation_test.go`).
+2. If a write is cancelled by a stop anyway, don't remove: leave the client secret pending and end without a failure (D6). The next rotation that succeeds tracks it as superseded; one that runs once it's surely not being removed (`findWritten`, about 37 minutes at the default wait) records it as current, if Key Vault has it. That path is already built and tested (`interrupted_rotation_test.go`).
 
 The same window for an ordinary Key Vault timeout, with no stop involved, is unchanged and out of scope here.
 
