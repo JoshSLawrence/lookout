@@ -545,7 +545,8 @@ func (s *Service) SetEntraEnabled(ctx context.Context, m tenancy.Membership, ten
 		if err := tenancy.LockAsAdmin(ctx, q, m); err != nil {
 			return err
 		}
-		t, err := q.GetEntraTenantForUpdate(ctx, dbq.GetEntraTenantForUpdateParams{OrganizationID: m.OrgID, TenantID: tenantID})
+		// For no key update: it doesn't wait for a sync's write to the mirror.
+		t, err := q.GetEntraTenantForNoKeyUpdate(ctx, dbq.GetEntraTenantForNoKeyUpdateParams{OrganizationID: m.OrgID, TenantID: tenantID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return tenancy.ErrNotFound
 		}

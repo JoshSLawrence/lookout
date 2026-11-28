@@ -540,6 +540,9 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, tenantID uui
 	// A new connection must get a token in this tenant before it's saved,
 	// as when registering. checked is the client ID that was proven.
 	var checked uuid.UUID
+	// replacesClient is whether the change replaces the connection's client
+	// ID, as the Entra tenant read now.
+	replacesClient := false
 	if u.ClientID != nil || u.ClientSecret != nil {
 		current, err := s.q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: m.OrgID, TenantID: tenantID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -552,6 +555,7 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, tenantID uui
 		if u.ClientID != nil {
 			checked = *u.ClientID
 		}
+		replacesClient = checked != current.ClientID
 		if checked != current.ClientID && u.ClientSecret == nil {
 			return Tenant{}, ErrClientSecretRequired
 		}
@@ -567,7 +571,17 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, tenantID uui
 		if err := tenancy.LockAsAdmin(ctx, q, m); err != nil {
 			return err
 		}
-		before, err := q.GetEntraTenantForUpdate(ctx, dbq.GetEntraTenantForUpdateParams{OrganizationID: m.OrgID, TenantID: tenantID})
+		// Replacing the client ID releases the old connection's app
+		// registration, which writes its row: a sync may hold it, so that
+		// change waits for the sync's write to the mirror (for update). Any
+		// other doesn't (for no key update).
+		var before dbq.EntraTenant
+		var err error
+		if replacesClient {
+			before, err = q.GetEntraTenantForUpdate(ctx, dbq.GetEntraTenantForUpdateParams{OrganizationID: m.OrgID, TenantID: tenantID})
+		} else {
+			before, err = q.GetEntraTenantForNoKeyUpdate(ctx, dbq.GetEntraTenantForNoKeyUpdateParams{OrganizationID: m.OrgID, TenantID: tenantID})
+		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			return tenancy.ErrNotFound
 		}
@@ -601,6 +615,11 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, tenantID uui
 		}
 		if clientID != before.ClientID && u.ClientSecret == nil {
 			return ErrClientSecretRequired
+		}
+		if clientID != before.ClientID && !replacesClient {
+			// Someone else changed the client ID since it was read, so this
+			// change would replace it without the lock that needs.
+			return ErrConnectionChanged
 		}
 		if clientID != before.ClientID {
 			// A connection's app registration can't be claimed, and claims

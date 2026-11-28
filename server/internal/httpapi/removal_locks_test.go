@@ -430,8 +430,8 @@ func newRotators(t *testing.T, h *harness, tracer pgx.QueryTracer) *rotators {
 	return &rotators{bindings: b, self: s, sync: syncer, logs: logs}
 }
 
-// noDeadlock fails the test if the path, which ended with err, or the
-// removal, through the API, was aborted by a deadlock.
+// noDeadlock fails the test if the path, which ended with err, or what
+// went through the API, such as the removal, was aborted by a deadlock.
 func (r *rotators) noDeadlock(t *testing.T, h *harness, err error) {
 	t.Helper()
 	if err != nil && strings.Contains(err.Error(), "40P01") {
@@ -441,7 +441,7 @@ func (r *rotators) noDeadlock(t *testing.T, h *harness, err error) {
 		t.Errorf("the path deadlocked:\n%s", logs)
 	}
 	if logs := h.logs.String(); strings.Contains(logs, "40P01") {
-		t.Errorf("the removal deadlocked:\n%s", logs)
+		t.Errorf("the API deadlocked:\n%s", logs)
 	}
 }
 

@@ -548,7 +548,7 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 		// The Entra tenant first, as its removal locks it before the app
 		// registrations it cascades to: having written one app registration
 		// first, the sync could deadlock with the removal. Changes that lock
-		// this tenant for update, such as editing it, wait for the write.
+		// this tenant for update, such as removing it, wait for the write.
 		// Nothing here needs the Organization: the audit entry has no
 		// foreign key to it.
 		_, err := q.LockEntraTenantForSync(ctx, row.TenantID)

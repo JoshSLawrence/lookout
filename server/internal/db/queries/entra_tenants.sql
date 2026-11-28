@@ -17,9 +17,23 @@ SELECT * FROM entra_tenants
 WHERE organization_id = @organization_id AND tenant_id = @tenant_id;
 
 -- name: GetEntraTenantForUpdate :one
+-- Locks the Entra tenant against everything, a sync's write to the mirror
+-- included (LockEntraTenantForSync): its removal, and a change of its
+-- connection's client ID, which writes the old connection's app
+-- registration, a row the sync may hold.
 SELECT * FROM entra_tenants
 WHERE organization_id = @organization_id AND tenant_id = @tenant_id
 FOR UPDATE;
+
+-- name: GetEntraTenantForNoKeyUpdate :one
+-- Locks the Entra tenant for a change that leaves its key alone and writes
+-- nothing a sync holds, such as its display name, its client secret or its
+-- self-rotation setting. It doesn't wait for a sync's write to the mirror,
+-- which holds the tenant for key share and can take longer than the API
+-- answers within; the sync waits for it to record what it found.
+SELECT * FROM entra_tenants
+WHERE organization_id = @organization_id AND tenant_id = @tenant_id
+FOR NO KEY UPDATE;
 
 -- name: ListEntraTenants :many
 SELECT * FROM entra_tenants
