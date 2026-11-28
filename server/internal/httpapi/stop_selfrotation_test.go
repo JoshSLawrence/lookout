@@ -2,13 +2,16 @@ package httpapi_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/riverqueue/river"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
@@ -47,15 +50,21 @@ func (h *harness) selfRotationFailures(id uuid.UUID) int {
 		h.count(`SELECT count(*) FROM audit_entries WHERE action = $1`, string(audit.ConnectionRotationFailed))
 }
 
+// appSecrets are the client secrets of an app registration in Entra.
+func (h *harness) appSecrets(tenantID, objectID uuid.UUID) []azure.ClientSecret {
+	for _, a := range h.graph.Applications(tenantID) {
+		if a.ObjectID == objectID {
+			return a.ClientSecrets
+		}
+	}
+	h.t.Fatalf("no app registration %s in Entra tenant %s", objectID, tenantID)
+	return nil
+}
+
 // connectionSecrets counts the client secrets of an Entra tenant's Entra
 // connection's app registration.
 func (h *harness) connectionSecrets(tenantID uuid.UUID) int {
-	for _, a := range h.graph.Applications(tenantID) {
-		if a.ObjectID == connectionAppID(tenantID) {
-			return len(a.ClientSecrets)
-		}
-	}
-	return -1
+	return len(h.appSecrets(tenantID, connectionAppID(tenantID)))
 }
 
 // TestWorkerStopDuringASelfRotation covers a worker told to stop, as a signal
@@ -141,5 +150,35 @@ func TestWorkerStopDuringASelfRotation(t *testing.T) {
 	h.mustSelfRotate(id, false, selfrotation.OutcomeRotated)
 	if _, now := h.entraConnection(contoso); now.ClientSecret == before.ClientSecret || h.selfRotationFailures(id) != 0 {
 		t.Error("the next look didn't rotate")
+	}
+}
+
+// TestRemoteJobCancelIsNoStopForASelfRotation covers a self-rotation whose job
+// someone cancels, which River does by cancelling its context with
+// river.ErrJobCancelledRemotely: that isn't the worker stopping, so it fails as
+// before, removing the new client secret.
+func TestRemoteJobCancelIsNoStopForASelfRotation(t *testing.T) {
+	parallel(t)
+	o := newSelfRotationOrg(t)
+	h := o.h
+	contoso := o.contoso
+	id := h.entraSelfRotationID(contoso)
+	h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
+	secrets := h.connectionSecrets(contoso)
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	r := h.selfRotatorWith(&ctxTokenGraph{Graph: hookGraph{Graph: h.graph, h: h.hooks}, onToken: func(ctx context.Context) error {
+		cancel(river.ErrJobCancelledRemotely)
+		return ctx.Err()
+	}})
+	r.VerifyFor = time.Hour
+	out, err := r.Check(ctx, id, true)
+	var failure *selfrotation.RotationError
+	if out != selfrotation.OutcomeFailed || !errors.As(err, &failure) || h.selfRotationFailures(id) == 0 ||
+		!strings.HasPrefix(failure.Message, "The rotation was stopped before Entra had issued a token with the new client secret. Lookout removed it") {
+		t.Errorf("a self-rotation whose job was cancelled: %s, %v, %d failures; want it failed", out, err, h.selfRotationFailures(id))
+	}
+	if n := h.connectionSecrets(contoso); n != secrets {
+		t.Errorf("%d client secrets on the connection's app registration, want %d: the new one stayed", n, secrets)
 	}
 }

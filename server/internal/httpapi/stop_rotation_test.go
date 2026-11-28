@@ -272,3 +272,31 @@ func TestRotationStopsBeforeItBegins(t *testing.T) {
 	o.untold()
 	o.rotate(bindings.OutcomeRotated)
 }
+
+// TestRemoteJobCancelIsNoStop covers a rotation whose job someone cancels, which
+// River does by cancelling its context with river.ErrJobCancelledRemotely: that
+// isn't the worker stopping, so what it cuts off fails, as it would have before
+// stops were told apart.
+func TestRemoteJobCancelIsNoStop(t *testing.T) {
+	parallel(t)
+	o := newWaitingOrg(t)
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	first := true
+	o.h.hooks.beforeCheck = func(context.Context) {
+		if first {
+			first = false
+			cancel(river.ErrJobCancelledRemotely)
+		}
+	}
+	o.requestRotation()
+	out, err := o.h.rotator.Rotate(ctx, o.b.Id)
+	o.h.hooks.beforeCheck = nil
+	var failure *bindings.RotationError
+	if out != bindings.OutcomeFailed || !errors.As(err, &failure) || o.failures() != 1 {
+		t.Errorf("a rotation whose job was cancelled: %s, %v, %d failures audited; want it failed, once", out, err, o.failures())
+	}
+	if n := o.leftover(); n != 0 {
+		t.Errorf("%d left over", n)
+	}
+}

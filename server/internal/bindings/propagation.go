@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/riverqueue/river"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
@@ -85,11 +86,12 @@ func (r *Rotator) untilStopping(ctx context.Context) (context.Context, context.C
 	}
 }
 
-// cutOff reports whether the worker's stop cut a rotation off: River cancels
-// a job's context only as the worker stops, and a rotation's own timeouts end
-// it with DeadlineExceeded.
+// cutOff reports whether the worker's stop cut a rotation off: River cancels a
+// job's context as the worker stops, and otherwise only when someone cancels
+// the job (river.ErrJobCancelledRemotely), which isn't a stop. A rotation's own
+// timeouts end it with DeadlineExceeded.
 func cutOff(ctx context.Context) bool {
-	return errors.Is(ctx.Err(), context.Canceled)
+	return errors.Is(ctx.Err(), context.Canceled) && !errors.Is(context.Cause(ctx), river.ErrJobCancelledRemotely)
 }
 
 // stopped ends a rotation that the worker's stop interrupted, which counts as

@@ -1132,9 +1132,9 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 
 	// Entra must issue a token for it before Lookout depends on it.
 	ended, err := r.verify(ctx, t, value)
-	if err != nil && ended == verifyStopped {
-		// Stopped as it checked: it goes, unused, and the next rotation makes
-		// another.
+	if err != nil && ended == verifyStopped && cutOff(ctx) {
+		// The worker's stop cut off the check: it goes, unused, and the next
+		// rotation makes another.
 		return r.stopped(ctx, log, t, lease, tg, &created.KeyID, err)
 	}
 	if err != nil {
@@ -1263,6 +1263,9 @@ const (
 // verify said what ended its check.
 func (r *Rotator) unverified(ended verifyEnd) string {
 	switch ended {
+	case verifyStopped:
+		// Its job was cancelled; a stop of the worker is no failure (stopped).
+		return "The rotation was stopped before Entra had issued a token with the new client secret."
 	case verifyOutOfTime:
 		return "Lookout ran out of time to check that Entra accepts the new client secret: this rotation's time was up before Entra had issued a token with it, " +
 			fmt.Sprintf("and before the %s that Lookout gives it.", r.VerifyFor)
@@ -1686,10 +1689,11 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, t target, lease uu
 }
 
 // cutOff reports whether the worker's stop cut a rotation off: River cancels a
-// job's context only as the worker stops, and a rotation's own timeouts end it
-// with DeadlineExceeded.
+// job's context as the worker stops, and otherwise only when someone cancels
+// the job (river.ErrJobCancelledRemotely), which isn't a stop. A rotation's own
+// timeouts end it with DeadlineExceeded.
 func cutOff(ctx context.Context) bool {
-	return errors.Is(ctx.Err(), context.Canceled)
+	return errors.Is(ctx.Err(), context.Canceled) && !errors.Is(context.Cause(ctx), river.ErrJobCancelledRemotely)
 }
 
 // stopped ends a rotation that the worker's stop cut off, which counts as

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -65,7 +66,12 @@ func eventually(t *testing.T, d time.Duration, what string, logs *syncBuffer, do
 // goes to this process, as Docker and Kubernetes send it. So the test doesn't
 // run in parallel: nothing else of this package's runs meanwhile that the
 // signal could stop.
+//
+// It's safe only while nothing else in this test binary takes SIGTERM: a
+// TestMain that calls dbtest.Main, for one, would drop every test database
+// and exit 1 on it. So it refuses to run if this package has a TestMain.
 func TestWorkerStopsOnSIGTERM(t *testing.T) {
+	noOtherSignalHandler(t)
 	was := log.Writer()
 	t.Cleanup(func() { log.SetOutput(was) })
 	pool := dbtest.Pool(t)
@@ -229,4 +235,27 @@ func countRows(t *testing.T, pool *pgxpool.Pool, query string, args ...any) int 
 		t.Fatal(err)
 	}
 	return n
+}
+
+// noOtherSignalHandler fails t if this package's tests have a TestMain, or call
+// dbtest.Main, either of which may take the SIGTERM that TestWorkerStopsOnSIGTERM
+// sends this process.
+func noOtherSignalHandler(t *testing.T) {
+	t.Helper()
+	dir := os.DirFS(".")
+	files, err := fs.Glob(dir, "*_test.go")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("can't read this package's tests (%v): run them from their directory, as go test does", err)
+	}
+	handler := regexp.MustCompile(`(?m)^func TestMain\(|\bdbtest\.Main\(`)
+	for _, f := range files {
+		b, err := fs.ReadFile(dir, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if handler.Match(b) {
+			t.Fatalf("%s has a TestMain, or calls dbtest.Main, which may take the SIGTERM this test sends the process: "+
+				"run the worker in a process of its own, or send the signal some other way", f)
+		}
+	}
 }

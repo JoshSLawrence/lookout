@@ -727,9 +727,13 @@ func TestSelfRotationSwitchesOnOneToken(t *testing.T) {
 		t.Fatalf("the Key Vault connection's first look: %s, %v", got, err)
 	}
 	failures := h.selfRotationFailures(k.rotation)
+	secrets := len(h.appSecrets(contoso, k.app.ObjectID))
 	out, err = vaults.Check(stopping, k.rotation, true)
 	if out != selfrotation.OutcomeInterrupted || !errors.Is(err, selfrotation.ErrInterrupted) || h.selfRotationFailures(k.rotation) != failures {
 		t.Errorf("a Key Vault connection's, stopped as it asks: %s, %v, %d failures counted; want it interrupted, with none", out, err, h.selfRotationFailures(k.rotation)-failures)
+	}
+	if n := len(h.appSecrets(contoso, k.app.ObjectID)); n != secrets {
+		t.Errorf("a Key Vault connection's, stopped as it asks: %d client secrets on its app registration, want %d: the new one stayed", n, secrets)
 	}
 }
 
