@@ -177,7 +177,7 @@ func (r *Rotator) sweepOrphan(ctx context.Context, log *slog.Logger, tg azure.Te
 	o := r.sweptOrphan(target, s)
 	deleting := handling == orphans.Delete && target.WriteAccess
 	still := false
-	err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+	err := r.inOrgTx(ctx, target.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
 		still = false
 		ok, err := orphans.Still(ctx, q, target.ID, a.ID, s.KeyID)
 		if err != nil || !ok {
@@ -206,7 +206,7 @@ func (r *Rotator) sweepOrphan(ctx context.Context, log *slog.Logger, tg azure.Te
 
 	err = tg.RemovePassword(ctx, target.ObjectID, s.KeyID)
 	if err == nil {
-		if err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+		if err := r.inOrgTx(ctx, target.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
 			return orphans.Deleted(ctx, tx, q, r.recorder, o)
 		}); err != nil {
 			log.WarnContext(ctx, "couldn't record the deletion of an orphaned client secret", "error", err)
@@ -225,7 +225,7 @@ func (r *Rotator) sweepOrphan(ctx context.Context, log *slog.Logger, tg azure.Te
 		return
 	}
 	temporary := azure.Temporary(err)
-	rerr := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+	rerr := r.inOrgTx(ctx, target.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
 		if err := q.ReopenAttempt(ctx, dbq.ReopenAttemptParams{ID: a.ID, KeyID: &s.KeyID}); err != nil {
 			return fmt.Errorf("reopen the attempt: %w", err)
 		}

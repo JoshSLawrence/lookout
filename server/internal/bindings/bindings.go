@@ -1556,6 +1556,21 @@ func (s *Service) inTx(ctx context.Context, fn func(tx pgx.Tx, q *dbq.Queries) e
 	return inTx(ctx, s.pool, s.q, fn)
 }
 
+// inOrgTx runs fn in a transaction that locks the Organization for key
+// share first, as lockOutcome does: fn locks an attempt's, an orphan's or a
+// client secret's row, then records. Removing an Entra tenant locks the
+// Organization for update first, then cascades down to those rows; the
+// other way round, the two could deadlock. If the Organization is gone, fn
+// still runs, and finds the rows it looks for gone.
+func (r *Rotator) inOrgTx(ctx context.Context, orgID uuid.UUID, fn func(tx pgx.Tx, q *dbq.Queries) error) error {
+	return inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+		if err := q.LockOrganizationForKeyShare(ctx, orgID); err != nil {
+			return fmt.Errorf("lock the Organization: %w", err)
+		}
+		return fn(tx, q)
+	})
+}
+
 func inTx(ctx context.Context, pool *pgxpool.Pool, q *dbq.Queries, fn func(tx pgx.Tx, q *dbq.Queries) error) error {
 	tx, err := pool.Begin(ctx)
 	if err != nil {

@@ -837,7 +837,7 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 		log.WarnContext(ctx, "found an orphaned client secret a rotation created without hearing of it; Orphan handling is Report only, so it stays in Entra",
 			"key_id", s.KeyID)
 		reported := false
-		if err := inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+		if err := r.inOrgTx(ctx, row.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
 			ok, err := orphans.Still(ctx, q, row.AppRegistrationID, attempt.ID, s.KeyID)
 			if err != nil || !ok {
 				return err
@@ -865,7 +865,7 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 	if !r.removeIn(ctx, log, tg, row, s.KeyID) {
 		return 0, handling
 	}
-	if err := inTx(recordCtx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+	if err := r.inOrgTx(recordCtx, row.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
 		return orphans.Deleted(recordCtx, tx, q, r.recorder, r.orphan(row, s))
 	}); err != nil {
 		log.WarnContext(ctx, "couldn't record the deletion of an orphaned client secret", "key_id", s.KeyID, "error", err)
