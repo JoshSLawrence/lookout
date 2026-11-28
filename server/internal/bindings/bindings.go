@@ -1584,6 +1584,24 @@ func (r *Rotator) inOrgTx(ctx context.Context, orgID uuid.UUID, fn func(tx pgx.T
 	})
 }
 
+// inAppTx runs fn in a transaction that locks the app registration for key
+// share first: fn locks a binding's row, then its attempt's. Removing an
+// Entra tenant locks the app registration, then cascades to its bindings and
+// its attempts in the order of the foreign keys' trigger names, which
+// Postgres names after their OIDs, as text, so either may come first. With
+// the app registration locked first, one waits for the other. It needs no
+// lock on the Organization, so a rotation doesn't wait out an Organization
+// admin's change. If the app registration is gone, fn still runs, and finds
+// the rows it looks for gone.
+func (r *Rotator) inAppTx(ctx context.Context, appID uuid.UUID, fn func(tx pgx.Tx, q *dbq.Queries) error) error {
+	return inTx(ctx, r.pool, r.q, func(tx pgx.Tx, q *dbq.Queries) error {
+		if err := q.LockAppRegistrationForKeyShare(ctx, appID); err != nil {
+			return fmt.Errorf("lock the app registration: %w", err)
+		}
+		return fn(tx, q)
+	})
+}
+
 func inTx(ctx context.Context, pool *pgxpool.Pool, q *dbq.Queries, fn func(tx pgx.Tx, q *dbq.Queries) error) error {
 	tx, err := pool.Begin(ctx)
 	if err != nil {

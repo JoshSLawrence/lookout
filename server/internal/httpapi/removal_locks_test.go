@@ -220,12 +220,36 @@ func TestCleanupAndOrphansLockTheOrganizationFirst(t *testing.T) {
 // guards. The sync that switches to list sync, and DropDeleted, write audit
 // entries, which have no foreign key to the Organization, so they take no
 // lock on it; and DropDeleted skips the app registrations the removal holds.
+//
+// A rotation that tracks a client secret locks its binding, then its
+// attempt. The cascade from an app registration reaches its bindings before
+// its attempts only because of the order of the two foreign keys' trigger
+// names; with them the other way round (cascadeToAttemptsFirst), the two
+// deadlocked, so a rotation locks the app registration first. A self-rotation
+// that stores its client secret locks the self-rotation, then its attempt:
+// the self-rotation hangs off the Entra tenant directly, and the attempt off
+// an app registration, so the cascade, which deletes a level before the one
+// below it, reaches the self-rotation first however the triggers are named.
 func TestMirrorAndRotationWritesLockInTheRemovalsOrder(t *testing.T) {
 	t.Parallel()
 	type run func(ctx context.Context, r *rotators) error
 	syncContoso := func(o *bindingsOrg) run {
 		return func(ctx context.Context, r *rotators) error {
 			_, err := r.sync.Sync(ctx, o.contoso)
+			return err
+		}
+	}
+	// rotate readies a rotation of a Rotation binding of HR Portal, whose
+	// addPassword answer is lost if lost.
+	rotate := func(t *testing.T, o *bindingsOrg, lost bool) run {
+		t.Helper()
+		b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
+		if lost {
+			o.h.graph.LoseNextAddPasswordAnswers(o.contoso, 1)
+		}
+		wantStatus(t, o.h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil), http.StatusAccepted)
+		return func(ctx context.Context, r *rotators) error {
+			_, err := r.bindings.Rotate(ctx, b.Id)
 			return err
 		}
 	}
@@ -242,23 +266,49 @@ func TestMirrorAndRotationWritesLockInTheRemovalsOrder(t *testing.T) {
 		locks string
 		// records is the audit action the path records, if any.
 		records audit.Action
+		// fails is whether the path fails even on its own, as a rotation
+		// whose addPassword answer is lost does.
+		fails bool
 	}{
 		{"a sync writes app registrations the mirror has", func(_ *testing.T, o *bindingsOrg) run {
 			forgetDeltaLink(o)
 			return syncContoso(o)
-		}, "UpsertAppRegistration", ""},
+		}, "UpsertAppRegistration", "", false},
 		{"the sync that switches the Entra tenant to list sync records it", func(_ *testing.T, o *bindingsOrg) run {
 			forgetDeltaLink(o)
 			o.h.graph.SetDeltaUnsupported(o.contoso, true)
 			return syncContoso(o)
-		}, "RecordSyncSucceeded", audit.EntraTenantSwitchedToListSync},
+		}, "RecordSyncSucceeded", audit.EntraTenantSwitchedToListSync, false},
 		{"DropDeleted drops an app registration long deleted in Entra", func(_ *testing.T, o *bindingsOrg) run {
 			o.h.exec(`UPDATE app_registrations SET deleted_in_entra_at = now() - interval '31 days' WHERE id = $1`, o.hr.Id)
 			return func(ctx context.Context, r *rotators) error {
 				_, err := r.sync.DropDeleted(ctx)
 				return err
 			}
-		}, "DropAppRegistrationsDeletedBefore", audit.AppRegistrationDropped},
+		}, "DropAppRegistrationsDeletedBefore", audit.AppRegistrationDropped, false},
+		{"a rotation tracks the client secret it created", func(t *testing.T, o *bindingsOrg) run {
+			return rotate(t, o, false)
+		}, "StartPropagationWait", "", false},
+		{"a rotation tracks the client secret it created, and the cascade reaches its attempt first", func(t *testing.T, o *bindingsOrg) run {
+			o.h.cascadeToAttemptsFirst()
+			return rotate(t, o, false)
+		}, "StartPropagationWait", "", false},
+		{"a rotation tracks the orphan it found as pending", func(t *testing.T, o *bindingsOrg) run {
+			return rotate(t, o, true)
+		}, "InsertPendingClientSecret", "", true},
+		{"a rotation tracks the orphan it found as pending, and the cascade reaches its attempt first", func(t *testing.T, o *bindingsOrg) run {
+			o.h.cascadeToAttemptsFirst()
+			return rotate(t, o, true)
+		}, "InsertPendingClientSecret", "", true},
+		{"self-rotation stores the client secret it created", func(_ *testing.T, o *bindingsOrg) run {
+			id := o.h.entraSelfRotationID(o.contoso)
+			o.h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
+			o.h.shiftClock(160)
+			return func(ctx context.Context, r *rotators) error {
+				_, err := r.self.Check(ctx, id, false)
+				return err
+			}
+		}, "StorePendingClientSecret", "", false},
 	} {
 		t.Run(tc.what, func(t *testing.T) {
 			parallel(t)
@@ -280,7 +330,7 @@ func TestMirrorAndRotationWritesLockInTheRemovalsOrder(t *testing.T) {
 				t.Fatalf("it never ran %s", tc.locks)
 			}
 			r.noDeadlock(t, h, err)
-			if err != nil {
+			if err != nil && !tc.fails {
 				t.Errorf("the path: %v", err)
 			}
 			if removed.StatusCode != http.StatusNoContent {
@@ -292,6 +342,30 @@ func TestMirrorAndRotationWritesLockInTheRemovalsOrder(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// cascadeToAttemptsFirst has deleting an app registration cascade to its
+// attempts before its Rotation bindings. Postgres fires a table's triggers in
+// the order of their names, and names a foreign key's after its OID, as
+// text: a database whose OIDs passed a power of ten between the migration
+// that added Rotation bindings and the one that added attempts has them in
+// this order.
+func (h *harness) cascadeToAttemptsFirst() {
+	h.t.Helper()
+	if h.db == nil {
+		h.t.Fatal("the harness shares another's pool, so it can't rename a trigger without changing the other's")
+	}
+	// Only the owner role may rename a trigger on app_registrations.
+	if _, err := h.db.Owner.Exec(h.t.Context(), `DO $$
+		DECLARE trigger name;
+		BEGIN
+			SELECT t.tgname INTO STRICT trigger FROM pg_trigger t JOIN pg_constraint c ON c.oid = t.tgconstraint
+			WHERE t.tgrelid = 'app_registrations'::regclass AND t.tgfoid = '"RI_FKey_cascade_del"'::regproc
+				AND c.conname = 'client_secret_attempts_app_registration_id_organization_id_fkey';
+			EXECUTE format('ALTER TRIGGER %I ON app_registrations RENAME TO %I', trigger, 'RI_ConstraintTrigger_a_0');
+		END $$`); err != nil {
+		h.t.Fatal(err)
 	}
 }
 

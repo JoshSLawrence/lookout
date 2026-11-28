@@ -225,6 +225,13 @@ WHERE organization_id = @organization_id AND tenant_id = @tenant_id;
 -- two never deadlock.
 SELECT id FROM organizations WHERE id = @id FOR KEY SHARE;
 
+-- name: LockAppRegistrationForKeyShare :exec
+-- Locks an app registration against being deleted until the transaction
+-- ends. A rotation that tracks a client secret takes it before its
+-- binding's and its attempt's rows: removing an Entra tenant locks the app
+-- registration before it cascades to either, in an order of its own.
+SELECT id FROM app_registrations WHERE id = @id FOR KEY SHARE;
+
 -- name: GetBindingOrganization :one
 SELECT organization_id FROM rotation_bindings WHERE id = @id;
 
