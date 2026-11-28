@@ -774,6 +774,35 @@ func TestInterruptedRotationMovedBeforeItCreated(t *testing.T) {
 	}
 }
 
+// TestInterruptedRotationForcedBeforeItCreated covers a rotation forced after
+// another took its lease, but before it created its client secret, which then
+// wrote and died. The forced rotation was asked for after that one began, so it
+// isn't that one's: the next rotation records the write and still rotates for
+// it, as a rotation that succeeds keeps every request made after its lease
+// began.
+func TestInterruptedRotationForcedBeforeItCreated(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	old := o.binding().CurrentClientSecret.KeyId
+	o.requestRotation()
+	h.hooks.afterAddPassword = func(string) {
+		h.hooks.afterAddPassword = nil
+		o.forceRotation(o.hr.Id, o.b.Id)
+	}
+	key := o.crash(crashWritten)
+	o.later(crashedFor)
+	added := o.added()
+	o.next(bindings.OutcomeRotated)
+	b := o.binding()
+	if !o.recorded(key) || o.added() != added+1 || b.CurrentClientSecret.KeyId == key || !o.supersedes(key) || !o.supersedes(old) || b.RotationQueued || o.leftover() != 0 {
+		t.Errorf("recorded %v, %d created, binding %+v: the rotation forced as the one that died began was dropped", o.recorded(key), o.added()-added, b)
+	}
+	if d := o.rotated(); d["forced"] != true || d["interrupted"] != nil {
+		t.Errorf("the forced rotation's Rotated says %v", d)
+	}
+}
+
 // callAsARotationTakesItsLease starts b's call to the API, whose transaction
 // begins and then waits for the Organization's lock, which the test holds,
 // so that a rotation run meanwhile takes the binding's lease after the call's

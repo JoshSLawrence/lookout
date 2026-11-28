@@ -2009,11 +2009,12 @@ UPDATE rotation_bindings b SET
     failing_since = NULL, broken_at = NULL, consecutive_failures = 0, last_error = NULL,
     last_attempt_at = now(), last_rotated_at = coalesce($1::timestamptz, now()),
     rotation_requested_at = CASE
-        WHEN rotation_requested_at > coalesce($1::timestamptz, rotation_started_at) THEN rotation_requested_at
+        WHEN rotation_requested_at > coalesce($2::timestamptz, $1::timestamptz, rotation_started_at)
+            THEN rotation_requested_at
     END,
     vault_verified_at = CASE
-        WHEN $2::boolean THEN now()
-        WHEN $3::boolean THEN greatest(vault_verified_at, least(coalesce($1::timestamptz, rotation_started_at),
+        WHEN $3::boolean THEN now()
+        WHEN $4::boolean THEN greatest(vault_verified_at, least(coalesce($1::timestamptz, rotation_started_at),
             (SELECT v.connection_changed_at FROM registered_vaults v WHERE v.id = b.registered_vault_id)))
         ELSE vault_verified_at
     END,
@@ -2024,14 +2025,15 @@ UPDATE rotation_bindings b SET
     rotation_write_now_by = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
         AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by END,
     updated_at = now()
-WHERE b.id = $4
+WHERE b.id = $5
 `
 
 type RecordRotationSucceededParams struct {
-	InterruptedAt *time.Time
-	Verified      bool
-	Wrote         bool
-	ID            uuid.UUID
+	InterruptedAt             *time.Time
+	InterruptedLeaseStartedAt *time.Time
+	Verified                  bool
+	Wrote                     bool
+	ID                        uuid.UUID
 }
 
 // Ends a rotation that succeeded. The rotation threshold now counts from
@@ -2053,12 +2055,15 @@ type RecordRotationSucceededParams struct {
 //
 // interrupted_at, if it isn't NULL, is when an earlier rotation created the
 // client secret, which it wrote and, interrupted, never recorded: what's
-// dated by the rotation counts from then. A request to write without waiting
-// was for that one, as for any other: this one created nothing, so it never
-// went by one.
+// dated by the rotation counts from then. interrupted_lease_started_at is
+// when that rotation's lease began, as for rotation_started_at: a rotation
+// asked for after that is for the one after it, and stays asked for. A
+// request to write without waiting was for that one, as for any other: this
+// one created nothing, so it never went by one.
 func (q *Queries) RecordRotationSucceeded(ctx context.Context, arg RecordRotationSucceededParams) error {
 	_, err := q.db.Exec(ctx, recordRotationSucceeded,
 		arg.InterruptedAt,
+		arg.InterruptedLeaseStartedAt,
 		arg.Verified,
 		arg.Wrote,
 		arg.ID,

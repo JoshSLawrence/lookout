@@ -419,7 +419,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		return r.fail(ctx, log, row, lease, message, err)
 	}
 	if written != nil {
-		out, err := r.succeed(ctx, log, row, lease, conn.Connection.Ref, written.secret, waited{}, &written.createdAt)
+		out, err := r.succeed(ctx, log, row, lease, conn.Connection.Ref, written.secret, waited{}, written)
 		if err != nil || jobCtx.Err() != nil {
 			return out, err
 		}
@@ -999,12 +999,16 @@ func (r *Rotator) lockOutcome(ctx context.Context, q *dbq.Queries, row dbq.LockB
 // left pending are superseded, and Rotated goes out. wroteAs is the connection
 // it wrote with, and how what it did about the propagation wait.
 //
-// interruptedAt, if set, is when an earlier rotation, which was interrupted
-// after it wrote secret, created it. Lookout knows neither which connection
-// that wrote with nor how it waited.
+// interrupted, if set, is secret as an earlier rotation, which was
+// interrupted after it wrote it, left it. Lookout knows neither which
+// connection that wrote with nor how it waited.
 func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, wroteAs vaultcreds.Ref, secret azure.ClientSecret,
-	how waited, interruptedAt *time.Time,
+	how waited, interrupted *left,
 ) (Outcome, error) {
+	var interruptedAt, interruptedLease *time.Time
+	if interrupted != nil {
+		interruptedAt, interruptedLease = &interrupted.createdAt, &interrupted.leaseStartedAt
+	}
 	// Record it even if the job's context ends now: the vault holds the new
 	// value.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), outcomeTimeout)
@@ -1060,7 +1064,7 @@ func (r *Rotator) succeed(ctx context.Context, log *slog.Logger, row dbq.LockBin
 			sameID(cur.VaultEntraTenantID, row.VaultEntraTenantID) && sameID(cur.VaultKeyVaultConnectionID, row.VaultKeyVaultConnectionID)
 		verified := wrote && reachedWith(cur) == wroteAs && interruptedAt == nil
 		if err := q.RecordRotationSucceeded(ctx, dbq.RecordRotationSucceededParams{
-			ID: cur.ID, Wrote: wrote, Verified: verified, InterruptedAt: interruptedAt,
+			ID: cur.ID, Wrote: wrote, Verified: verified, InterruptedAt: interruptedAt, InterruptedLeaseStartedAt: interruptedLease,
 		}); err != nil {
 			return fmt.Errorf("record the rotation: %w", err)
 		}

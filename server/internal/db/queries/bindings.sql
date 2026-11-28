@@ -388,14 +388,17 @@ WHERE id = @id AND rotation_lease = @lease;
 --
 -- interrupted_at, if it isn't NULL, is when an earlier rotation created the
 -- client secret, which it wrote and, interrupted, never recorded: what's
--- dated by the rotation counts from then. A request to write without waiting
--- was for that one, as for any other: this one created nothing, so it never
--- went by one.
+-- dated by the rotation counts from then. interrupted_lease_started_at is
+-- when that rotation's lease began, as for rotation_started_at: a rotation
+-- asked for after that is for the one after it, and stays asked for. A
+-- request to write without waiting was for that one, as for any other: this
+-- one created nothing, so it never went by one.
 UPDATE rotation_bindings b SET
     failing_since = NULL, broken_at = NULL, consecutive_failures = 0, last_error = NULL,
     last_attempt_at = now(), last_rotated_at = coalesce(sqlc.narg(interrupted_at)::timestamptz, now()),
     rotation_requested_at = CASE
-        WHEN rotation_requested_at > coalesce(sqlc.narg(interrupted_at)::timestamptz, rotation_started_at) THEN rotation_requested_at
+        WHEN rotation_requested_at > coalesce(sqlc.narg(interrupted_lease_started_at)::timestamptz, sqlc.narg(interrupted_at)::timestamptz, rotation_started_at)
+            THEN rotation_requested_at
     END,
     vault_verified_at = CASE
         WHEN @verified::boolean THEN now()
