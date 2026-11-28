@@ -972,42 +972,50 @@ func (q *Queries) RecordSignInApproval(ctx context.Context, arg RecordSignInAppr
 }
 
 const recordSyncFailed = `-- name: RecordSyncFailed :one
-UPDATE entra_tenants
+UPDATE entra_tenants t
 SET last_sync_finished_at = now(),
     last_sync_error = $1,
     last_sync_error_at = $2::timestamptz,
-    delta_link = CASE WHEN $3::boolean THEN NULL ELSE delta_link END,
-    last_sync_problem = CASE WHEN NOT $4::boolean AND client_secret_set_at = $5 AND last_sync_finished_at IS NOT DISTINCT FROM $6::timestamptz
-        THEN $7::text ELSE last_sync_problem END,
+    delta_link = CASE WHEN $3::boolean THEN NULL ELSE t.delta_link END,
+    last_sync_problem = CASE WHEN NOT $4::boolean AND t.client_secret_set_at = $5 AND t.last_sync_finished_at IS NOT DISTINCT FROM $6::timestamptz
+        THEN $7::text ELSE t.last_sync_problem END,
     -- A sync that keep_health is for counts no failure, and starts the count
     -- again: what failed before it and after are no outage of three in a row
     -- (vaulthealth.NextOfSync). Until the syncs are failing, it starts the run
     -- again too, as RecordSyncStopped does; once they are, since when they
     -- failed stays.
-    first_sync_failure_at = CASE WHEN $4::boolean AND sync_failing_since IS NULL THEN NULL
-        WHEN NOT $4::boolean AND client_secret_set_at = $5 AND last_sync_finished_at IS NOT DISTINCT FROM $6::timestamptz
-        THEN $8::timestamptz ELSE first_sync_failure_at END,
+    first_sync_failure_at = CASE WHEN $4::boolean AND t.sync_failing_since IS NULL THEN NULL
+        WHEN NOT $4::boolean AND t.client_secret_set_at = $5 AND t.last_sync_finished_at IS NOT DISTINCT FROM $6::timestamptz
+        THEN $8::timestamptz ELSE t.first_sync_failure_at END,
     sync_failures = CASE WHEN $4::boolean THEN 0
-        WHEN client_secret_set_at = $5 AND last_sync_finished_at IS NOT DISTINCT FROM $6::timestamptz
-        THEN $9::integer ELSE sync_failures END,
-    sync_failing_since = CASE WHEN NOT $4::boolean AND client_secret_set_at = $5 AND last_sync_finished_at IS NOT DISTINCT FROM $6::timestamptz
-        THEN $10::timestamptz ELSE sync_failing_since END
-WHERE tenant_id = $11
-RETURNING organization_id, sync_failing_since, write_insufficient_since, key_vault_failing_since, notified_failing_since, recovered_notified_at
+        WHEN t.client_secret_set_at = $5 AND t.last_sync_finished_at IS NOT DISTINCT FROM $6::timestamptz
+        THEN $9::integer ELSE t.sync_failures END,
+    sync_failing_since = CASE WHEN NOT $4::boolean AND t.client_secret_set_at = $5 AND t.last_sync_finished_at IS NOT DISTINCT FROM $6::timestamptz
+        THEN $10::timestamptz ELSE t.sync_failing_since END,
+    sync_mode = CASE WHEN t.client_secret_set_at = $5 AND t.sync_mode_changed_at IS NOT DISTINCT FROM $11::timestamptz
+        THEN $12::text ELSE t.sync_mode END,
+    sync_mode_changed_at = CASE WHEN t.client_secret_set_at = $5 AND t.sync_mode_changed_at IS NOT DISTINCT FROM $11::timestamptz
+        AND t.sync_mode <> $12::text THEN now() ELSE t.sync_mode_changed_at END
+FROM (SELECT o.sync_mode AS was_sync_mode FROM entra_tenants o WHERE o.tenant_id = $13) old
+WHERE t.tenant_id = $13
+RETURNING t.organization_id, t.sync_failing_since, t.write_insufficient_since, t.key_vault_failing_since, t.notified_failing_since, t.recovered_notified_at,
+    old.was_sync_mode, t.sync_mode, t.display_name
 `
 
 type RecordSyncFailedParams struct {
-	Error           *string
-	FailedAt        time.Time
-	ForgetDeltaLink bool
-	KeepHealth      bool
-	ConnectionSetAt time.Time
-	FinishedAt      *time.Time
-	Problem         *string
-	FirstFailureAt  *time.Time
-	Failures        int32
-	FailingSince    *time.Time
-	TenantID        uuid.UUID
+	Error             *string
+	FailedAt          time.Time
+	ForgetDeltaLink   bool
+	KeepHealth        bool
+	ConnectionSetAt   time.Time
+	FinishedAt        *time.Time
+	Problem           *string
+	FirstFailureAt    *time.Time
+	Failures          int32
+	FailingSince      *time.Time
+	ReadModeChangedAt *time.Time
+	SyncMode          string
+	TenantID          uuid.UUID
 }
 
 type RecordSyncFailedRow struct {
@@ -1017,6 +1025,9 @@ type RecordSyncFailedRow struct {
 	KeyVaultFailingSince   *time.Time
 	NotifiedFailingSince   *time.Time
 	RecoveredNotifiedAt    *time.Time
+	WasSyncMode            string
+	SyncMode               string
+	DisplayName            string
 }
 
 // Records a failed sync at failed_at, the database's clock (GetClock). If the
@@ -1027,7 +1038,13 @@ type RecordSyncFailedRow struct {
 // It returns what decides whether Organization admins are due an email about
 // the connection's health. With keep_health, as for a sync stopped by a check of
 // its permissions, which that part of its health is, its syncs' is left as it
-// was.
+// was. sync_mode is the mode the sync ran in: 'list' for one that fell back to
+// a list sync, as Graph refused a delta query, which is recorded though the
+// list sync failed, so the tenant says it has list syncs from then on. As in
+// RecordSyncSucceeded, a mode that changed since read_mode_changed_at, or a
+// connection that changed, which sets it back to delta, stands. It returns
+// the mode before and after, so the sync that first finds the tenant has no
+// delta queries says so once.
 func (q *Queries) RecordSyncFailed(ctx context.Context, arg RecordSyncFailedParams) (RecordSyncFailedRow, error) {
 	row := q.db.QueryRow(ctx, recordSyncFailed,
 		arg.Error,
@@ -1040,6 +1057,8 @@ func (q *Queries) RecordSyncFailed(ctx context.Context, arg RecordSyncFailedPara
 		arg.FirstFailureAt,
 		arg.Failures,
 		arg.FailingSince,
+		arg.ReadModeChangedAt,
+		arg.SyncMode,
 		arg.TenantID,
 	)
 	var i RecordSyncFailedRow
@@ -1050,6 +1069,9 @@ func (q *Queries) RecordSyncFailed(ctx context.Context, arg RecordSyncFailedPara
 		&i.KeyVaultFailingSince,
 		&i.NotifiedFailingSince,
 		&i.RecoveredNotifiedAt,
+		&i.WasSyncMode,
+		&i.SyncMode,
+		&i.DisplayName,
 	)
 	return i, err
 }

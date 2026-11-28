@@ -859,7 +859,7 @@ func TestEntraSyncHealthIsStoredOnlyOfItsSync(t *testing.T) {
 	failed := func(setAt time.Time, finished *time.Time, keep bool) dbq.RecordSyncFailedParams {
 		return dbq.RecordSyncFailedParams{
 			TenantID: sc.contoso, Error: new("x"), FailedAt: now, ConnectionSetAt: setAt, FinishedAt: finished, KeepHealth: keep,
-			Problem: &problem, FirstFailureAt: &now,
+			Problem: &problem, FirstFailureAt: &now, SyncMode: row.SyncMode, ReadModeChangedAt: row.SyncModeChangedAt,
 		}
 	}
 	later := row.LastSyncFinishedAt.Add(time.Second)

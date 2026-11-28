@@ -352,7 +352,7 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	// Organization's row may be locked.
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.RecordingTimeout())
 	defer cancel()
-	rec, at, err := s.recordFailure(recordCtx, row, syncErr)
+	rec, at, err := s.recordFailure(recordCtx, row, res.Kind, syncErr)
 	if errors.Is(err, pgx.ErrNoRows) {
 		// Removed meanwhile.
 		return res, syncErr
@@ -620,7 +620,7 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 		// Its mode as recorded: a switch back to delta queries since the
 		// sync read the tenant, by Test the connection, stands.
 		if rec.WasSyncMode != syncModeList && rec.SyncMode == syncModeList {
-			if err := recordSwitchedToListSync(ctx, q, row.TenantID, rec); err != nil {
+			if err := recordSwitchedToListSync(ctx, q, row.TenantID, rec.OrganizationID, rec.DisplayName); err != nil {
 				return err
 			}
 		}
@@ -639,9 +639,9 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 }
 
 // recordSwitchedToListSync records, in the audit log, that the Entra tenant
-// has list syncs from now on, as Lookout found it has no delta queries.
-func recordSwitchedToListSync(ctx context.Context, q *dbq.Queries, tenantID uuid.UUID, rec dbq.RecordSyncSucceededRow) error {
-	org := rec.OrganizationID
+// of org, named displayName, has list syncs from now on, as Lookout found it
+// has no delta queries.
+func recordSwitchedToListSync(ctx context.Context, q *dbq.Queries, tenantID, org uuid.UUID, displayName string) error {
 	return audit.Record(ctx, q, audit.Entry{
 		Organization: &org,
 		Actor:        audit.System(),
@@ -649,7 +649,7 @@ func recordSwitchedToListSync(ctx context.Context, q *dbq.Queries, tenantID uuid
 		TargetType:   audit.TargetEntraTenant,
 		TargetID:     tenantID.String(),
 		Related:      audit.ForEntraTenant(tenantID),
-		Details:      map[string]any{"displayName": rec.DisplayName},
+		Details:      map[string]any{"displayName": displayName},
 	})
 }
 

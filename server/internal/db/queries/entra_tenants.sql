@@ -273,29 +273,41 @@ RETURNING display_name;
 -- It returns what decides whether Organization admins are due an email about
 -- the connection's health. With keep_health, as for a sync stopped by a check of
 -- its permissions, which that part of its health is, its syncs' is left as it
--- was.
-UPDATE entra_tenants
+-- was. sync_mode is the mode the sync ran in: 'list' for one that fell back to
+-- a list sync, as Graph refused a delta query, which is recorded though the
+-- list sync failed, so the tenant says it has list syncs from then on. As in
+-- RecordSyncSucceeded, a mode that changed since read_mode_changed_at, or a
+-- connection that changed, which sets it back to delta, stands. It returns
+-- the mode before and after, so the sync that first finds the tenant has no
+-- delta queries says so once.
+UPDATE entra_tenants t
 SET last_sync_finished_at = now(),
     last_sync_error = @error,
     last_sync_error_at = sqlc.arg(failed_at)::timestamptz,
-    delta_link = CASE WHEN @forget_delta_link::boolean THEN NULL ELSE delta_link END,
-    last_sync_problem = CASE WHEN NOT @keep_health::boolean AND client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
-        THEN sqlc.narg(problem)::text ELSE last_sync_problem END,
+    delta_link = CASE WHEN @forget_delta_link::boolean THEN NULL ELSE t.delta_link END,
+    last_sync_problem = CASE WHEN NOT @keep_health::boolean AND t.client_secret_set_at = @connection_set_at AND t.last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
+        THEN sqlc.narg(problem)::text ELSE t.last_sync_problem END,
     -- A sync that keep_health is for counts no failure, and starts the count
     -- again: what failed before it and after are no outage of three in a row
     -- (vaulthealth.NextOfSync). Until the syncs are failing, it starts the run
     -- again too, as RecordSyncStopped does; once they are, since when they
     -- failed stays.
-    first_sync_failure_at = CASE WHEN @keep_health::boolean AND sync_failing_since IS NULL THEN NULL
-        WHEN NOT @keep_health::boolean AND client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
-        THEN sqlc.narg(first_failure_at)::timestamptz ELSE first_sync_failure_at END,
+    first_sync_failure_at = CASE WHEN @keep_health::boolean AND t.sync_failing_since IS NULL THEN NULL
+        WHEN NOT @keep_health::boolean AND t.client_secret_set_at = @connection_set_at AND t.last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
+        THEN sqlc.narg(first_failure_at)::timestamptz ELSE t.first_sync_failure_at END,
     sync_failures = CASE WHEN @keep_health::boolean THEN 0
-        WHEN client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
-        THEN sqlc.arg(failures)::integer ELSE sync_failures END,
-    sync_failing_since = CASE WHEN NOT @keep_health::boolean AND client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
-        THEN sqlc.narg(failing_since)::timestamptz ELSE sync_failing_since END
-WHERE tenant_id = @tenant_id
-RETURNING organization_id, sync_failing_since, write_insufficient_since, key_vault_failing_since, notified_failing_since, recovered_notified_at;
+        WHEN t.client_secret_set_at = @connection_set_at AND t.last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
+        THEN sqlc.arg(failures)::integer ELSE t.sync_failures END,
+    sync_failing_since = CASE WHEN NOT @keep_health::boolean AND t.client_secret_set_at = @connection_set_at AND t.last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
+        THEN sqlc.narg(failing_since)::timestamptz ELSE t.sync_failing_since END,
+    sync_mode = CASE WHEN t.client_secret_set_at = @connection_set_at AND t.sync_mode_changed_at IS NOT DISTINCT FROM sqlc.narg(read_mode_changed_at)::timestamptz
+        THEN @sync_mode::text ELSE t.sync_mode END,
+    sync_mode_changed_at = CASE WHEN t.client_secret_set_at = @connection_set_at AND t.sync_mode_changed_at IS NOT DISTINCT FROM sqlc.narg(read_mode_changed_at)::timestamptz
+        AND t.sync_mode <> @sync_mode::text THEN now() ELSE t.sync_mode_changed_at END
+FROM (SELECT o.sync_mode AS was_sync_mode FROM entra_tenants o WHERE o.tenant_id = @tenant_id) old
+WHERE t.tenant_id = @tenant_id
+RETURNING t.organization_id, t.sync_failing_since, t.write_insufficient_since, t.key_vault_failing_since, t.notified_failing_since, t.recovered_notified_at,
+    old.was_sync_mode, t.sync_mode, t.display_name;
 
 -- name: GetEntraConnectionHealth :one
 -- What an email about an Entra connection's health says, and what decides
