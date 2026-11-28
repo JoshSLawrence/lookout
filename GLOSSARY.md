@@ -103,8 +103,14 @@ A Claim request or a Membership request. The Requests view lists the ones a pers
 To end a Team's claim on an app registration so that it becomes unclaimed.
 
 **Managed**:
-Describes an app registration that a Team has claimed, a connection's app registration while its Self-rotation is on, or a client secret that belongs to a Rotation binding. Anything else is **Unmanaged**.
+Describes a client secret that belongs to a Rotation binding; an app registration that a Team has claimed and that has no unmanaged client secret that still works; or a connection's app registration while its Self-rotation is on.
 _Avoid_: Tracked, bound
+
+**Partially managed**:
+Describes an app registration that a Team has claimed and that has at least one unmanaged client secret that still works: one that hasn't expired and isn't superseded, on an app registration still in Entra. An expired one doesn't count: it's an Expired client secret, which needs deleting rather than managing.
+
+**Unmanaged**:
+Describes a client secret with no Rotation binding, or an app registration that no Team has claimed, other than a connection's while its Self-rotation is on. An app registration's **Management** is whether it's Managed, Partially managed or Unmanaged.
 
 **Note**:
 A single shared piece of text that Lookout stores against an app registration, client secret or Rotation binding and never writes back to Entra.

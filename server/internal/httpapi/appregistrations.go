@@ -59,6 +59,11 @@ func (s *Server) ListAppRegistrations(ctx context.Context, req api.ListAppRegist
 	if p.BindingState != nil {
 		o.Filter.BindingState = entra.BindingState(*p.BindingState)
 	}
+	if p.Management != nil {
+		for _, m := range *p.Management {
+			o.Filter.Management = append(o.Filter.Management, entra.Management(m))
+		}
+	}
 	if p.Limit != nil {
 		o.Size = *p.Limit
 	}
@@ -145,7 +150,7 @@ func (s *Server) GetAppRegistrationSummary(ctx context.Context, req api.GetAppRe
 			Active: c.Active, UnmanagedActive: c.UnmanagedActive, Orphaned: c.Orphaned, Superseded: c.Superseded,
 		},
 		AppRegistrations: api.AppRegistrationCounts{
-			Total: a.Total, Unmanaged: a.Unmanaged, WithExpiredUnmanaged: a.WithExpiredUnmanaged,
+			Total: a.Total, Unmanaged: a.Unmanaged, PartiallyManaged: a.PartiallyManaged, WithExpiredUnmanaged: a.WithExpiredUnmanaged,
 			WithExpiringUnmanaged: a.WithExpiringUnmanaged, WithOrphaned: a.WithOrphaned,
 			WithBindingAttention: a.WithBindingAttention, WithSuperseded: a.WithSuperseded, WithRotating: a.WithRotating,
 		},
@@ -356,27 +361,29 @@ func noteJSON(n notes.Note) api.Note {
 
 func appRegistrationJSON(a entra.AppRegistration, rotation bindings.Counts) api.AppRegistration {
 	out := api.AppRegistration{
-		Id:                   a.ID,
-		EntraTenantId:        a.EntraTenantID,
-		ObjectId:             a.ObjectID,
-		AppId:                a.AppID,
-		DisplayName:          a.DisplayName,
-		CreatedInEntraAt:     a.CreatedInEntraAt,
-		OwnerObjectIds:       a.OwnerObjectIds,
-		IsEntraConnection:    a.IsEntraConnection,
-		LookoutIsOwner:       a.LookoutIsOwner,
-		WriteAccess:          a.WriteAccess,
-		TeamId:               a.TeamID,
-		TeamName:             a.TeamName,
-		ClaimedAt:            a.ClaimedAt,
-		Managed:              a.Managed,
-		IsMailConnection:     a.IsMailConnection,
-		IsKeyVaultConnection: a.IsKeyVaultConnection,
-		DeletedInEntraAt:     a.DeletedInEntraAt,
-		LastSyncedAt:         a.LastSyncedAt,
-		RefreshedAt:          a.RefreshedAt,
-		ClientSecretCount:    a.ClientSecretCount,
-		NextExpiryAt:         a.NextExpiry,
+		Id:                     a.ID,
+		EntraTenantId:          a.EntraTenantID,
+		ObjectId:               a.ObjectID,
+		AppId:                  a.AppID,
+		DisplayName:            a.DisplayName,
+		CreatedInEntraAt:       a.CreatedInEntraAt,
+		OwnerObjectIds:         a.OwnerObjectIds,
+		IsEntraConnection:      a.IsEntraConnection,
+		LookoutIsOwner:         a.LookoutIsOwner,
+		WriteAccess:            a.WriteAccess,
+		TeamId:                 a.TeamID,
+		TeamName:               a.TeamName,
+		ClaimedAt:              a.ClaimedAt,
+		Managed:                a.Managed,
+		Management:             api.Management(a.Management),
+		UnmanagedClientSecrets: a.UnmanagedClientSecrets,
+		IsMailConnection:       a.IsMailConnection,
+		IsKeyVaultConnection:   a.IsKeyVaultConnection,
+		DeletedInEntraAt:       a.DeletedInEntraAt,
+		LastSyncedAt:           a.LastSyncedAt,
+		RefreshedAt:            a.RefreshedAt,
+		ClientSecretCount:      a.ClientSecretCount,
+		NextExpiryAt:           a.NextExpiry,
 		RotationBindings: api.AppRegistrationBindingCounts{
 			Total: rotation.Total, NeedingAttention: rotation.NeedingAttention, Rotating: rotation.Rotating,
 		},

@@ -74,8 +74,12 @@ type Filter struct {
 	// Claimed keeps those a Team claims (true) or that are unclaimed
 	// (false).
 	Claimed *bool
-	// Managed keeps managed (true) or unmanaged (false) app registrations.
+	// Managed keeps managed (true) or unmanaged (false) app registrations,
+	// in app_registration_view's meaning: a Team claims it, or it's a
+	// connection's with Self-rotation on.
 	Managed *bool
+	// Management keeps those with any of these statuses (ManagementOf).
+	Management []Management
 	// HasUnmanagedClientSecrets keeps those with (true) or without (false)
 	// an active client secret, one that hasn't expired, that no Rotation
 	// binding manages.
@@ -216,9 +220,14 @@ type AppRegistration struct {
 	// NextExpiry is when its next client secret expires, or nil if none is
 	// still to expire. Superseded client secrets don't count: they're
 	// expected to expire, and are then cleaned up.
-	NextExpiry    *time.Time
-	ClientSecrets []dbq.ClientSecretView
-	Certificates  []dbq.Certificate
+	NextExpiry *time.Time
+	// Management is its status, and UnmanagedClientSecrets how many of its
+	// client secrets that count are unmanaged, as of the time it was read
+	// (ManagementOf).
+	Management             Management
+	UnmanagedClientSecrets int
+	ClientSecrets          []dbq.ClientSecretView
+	Certificates           []dbq.Certificate
 }
 
 // AppRegistrationPage is one page of the master list.
@@ -320,6 +329,11 @@ type listQuery struct {
 	counts bool
 }
 
+// addAll adds each of conds, which take no arguments.
+func (q *listQuery) addAll(conds []string) {
+	q.where = append(q.where, conds...)
+}
+
 func (q *listQuery) add(cond string, args ...any) {
 	q.where = append(q.where, cond)
 	for i := 0; i+1 < len(args); i += 2 {
@@ -342,6 +356,11 @@ func (f Filter) validate() error {
 		return fmt.Errorf("%w: expiring and rotating within run from 1 to %d days", ErrInvalidFilter, MaxExpiryDays)
 	case f.BindingState != "" && bindingStates[f.BindingState] == nil:
 		return fmt.Errorf("%w: binding state is attention, broken, failing or paused", ErrInvalidFilter)
+	}
+	for _, m := range f.Management {
+		if !m.Valid() {
+			return fmt.Errorf("%w: management is managed, partially_managed or unmanaged", ErrInvalidFilter)
+		}
 	}
 	return nil
 }
@@ -372,14 +391,14 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 		// self-rotation: what a.managed says, but as EXISTS, which the
 		// planner can estimate. As two NOT EXISTS conditions, unmanaged is
 		// two anti-joins.
-		claimed := "EXISTS (SELECT 1 FROM claims x WHERE x.app_registration_id = a.id)"
-		selfRotated := "EXISTS (SELECT 1 FROM self_rotated_client_view x WHERE x.organization_id = a.organization_id AND x.client_id = a.app_id)"
 		if *f.Managed {
-			q.add("(" + claimed + " OR " + selfRotated + ")")
+			q.add(managedSQL)
 		} else {
-			q.add("NOT " + claimed)
-			q.add("NOT " + selfRotated)
+			q.addAll(unmanagedSQL)
 		}
+	}
+	if len(f.Management) > 0 {
+		f.buildManagement(q)
 	}
 	if f.HasUnmanagedClientSecrets != nil {
 		// An active client secret, one that hasn't expired, that no Rotation
@@ -464,6 +483,58 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 	}
 	f.buildRule(q)
 	return q
+}
+
+// The management statuses' conditions, as ManagementOf defines them.
+const (
+	claimedSQL     = "EXISTS (SELECT 1 FROM claims x WHERE x.app_registration_id = a.id)"
+	selfRotatedSQL = "EXISTS (SELECT 1 FROM self_rotated_client_view x WHERE x.organization_id = a.organization_id AND x.client_id = a.app_id)"
+	// managedSQL is a.managed: claimed, or a connection's that's
+	// self-rotated.
+	managedSQL = "(" + claimedSQL + " OR " + selfRotatedSQL + ")"
+	// unmanagedClientSecretSQL is whether the app registration has a
+	// client secret that ClientSecretCountsAsUnmanaged: one that still
+	// works, on an app registration in Entra that isn't a connection's,
+	// that's neither managed nor superseded.
+	unmanagedClientSecretSQL = "(a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection" +
+		" AND NOT a.is_key_vault_connection AND EXISTS (SELECT 1 FROM client_secret_view u WHERE u.app_registration_id = a.id" +
+		" AND NOT u.managed AND NOT u.superseded AND (u.end_at IS NULL OR u.end_at > @now)))"
+	// partiallyManagedSQL is claimed with an unmanaged client secret that
+	// counts.
+	partiallyManagedSQL = "(" + claimedSQL + " AND " + unmanagedClientSecretSQL + ")"
+)
+
+// unmanagedSQL is NOT a.managed, as two anti-joins.
+var unmanagedSQL = []string{"NOT " + claimedSQL, "NOT " + selfRotatedSQL}
+
+// managementSQL is the condition for each status, as conditions that all
+// hold.
+var managementSQL = map[Management][]string{
+	ManagementUnmanaged:        unmanagedSQL,
+	ManagementPartiallyManaged: {claimedSQL, unmanagedClientSecretSQL},
+	ManagementManaged:          {managedSQL, "NOT " + partiallyManagedSQL},
+}
+
+// buildManagement keeps the app registrations with any of the filter's
+// statuses. Each app registration has exactly one, so any two are the
+// third's opposite, and all three keep everything.
+func (f Filter) buildManagement(q *listQuery) {
+	keep := map[Management]bool{}
+	for _, m := range f.Management {
+		keep[m] = true
+	}
+	switch len(keep) {
+	case 1:
+		for m := range keep {
+			q.addAll(managementSQL[m])
+		}
+	case 2:
+		for _, m := range Managements() {
+			if !keep[m] {
+				q.add("NOT (" + strings.Join(managementSQL[m], " AND ") + ")")
+			}
+		}
+	}
 }
 
 // buildRule adds a Subscription's criteria. Patterns become LIKE patterns
@@ -621,7 +692,7 @@ func (s *Service) AppRegistrationsIn(ctx context.Context, db dbq.DBTX, m tenancy
 	for i, r := range items {
 		views[i] = r.AppRegistrationView
 	}
-	page.Items, err = withCredentials(ctx, dbq.New(db), views)
+	page.Items, err = withCredentials(ctx, dbq.New(db), views, now)
 	if err != nil {
 		return AppRegistrationPage{}, err
 	}
@@ -644,12 +715,12 @@ func (s *Service) AppRegistrationIn(ctx context.Context, db dbq.DBTX, m tenancy.
 	if err != nil {
 		return AppRegistration{}, fmt.Errorf("read app registration: %w", err)
 	}
-	items, err := withCredentials(ctx, q, []dbq.AppRegistrationView{row})
+	now := s.Now()
+	items, err := withCredentials(ctx, q, []dbq.AppRegistrationView{row}, now)
 	if err != nil {
 		return AppRegistration{}, err
 	}
 	a := items[0]
-	now := s.Now()
 	a.ClientSecretCount = len(a.ClientSecrets)
 	for _, cs := range a.ClientSecrets {
 		if cs.EndAt != nil && cs.EndAt.After(now) && !cs.Superseded && (a.NextExpiry == nil || cs.EndAt.Before(*a.NextExpiry)) {
@@ -660,8 +731,8 @@ func (s *Service) AppRegistrationIn(ctx context.Context, db dbq.DBTX, m tenancy.
 }
 
 // withCredentials adds each app registration's client secrets and
-// certificates, read through q.
-func withCredentials(ctx context.Context, q *dbq.Queries, rows []dbq.AppRegistrationView) ([]AppRegistration, error) {
+// certificates, read through q, and its status as of now.
+func withCredentials(ctx context.Context, q *dbq.Queries, rows []dbq.AppRegistrationView, now time.Time) ([]AppRegistration, error) {
 	ids := make([]uuid.UUID, len(rows))
 	for i, r := range rows {
 		ids[i] = r.ID
@@ -685,6 +756,7 @@ func withCredentials(ctx context.Context, q *dbq.Queries, rows []dbq.AppRegistra
 	out := make([]AppRegistration, len(rows))
 	for i, r := range rows {
 		out[i] = AppRegistration{AppRegistrationView: r, ClientSecrets: bySecret[r.ID], Certificates: byCert[r.ID]}
+		out[i].Management, out[i].UnmanagedClientSecrets = ManagementOf(r, out[i].ClientSecrets, now)
 	}
 	return out, nil
 }

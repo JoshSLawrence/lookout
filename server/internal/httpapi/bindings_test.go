@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1395,6 +1396,113 @@ func TestMasterListManagedClientSecrets(t *testing.T) {
 	}
 	if managed != 2 || unmanaged != 1 || !slices.Contains(has(), build) {
 		t.Errorf("Build Pipeline after rotating: %d managed, %d unmanaged", managed, unmanaged)
+	}
+}
+
+// TestMasterListManagement covers an app registration's status as a Team
+// binds its client secrets: claimed with any working client secret
+// unbound, it's Partially managed, and says how many; with each bound, or
+// expired (D7), it's Managed. The management filter, the detail and the
+// summary say the same.
+func TestMasterListManagement(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	ml := o.masterListOrg
+	const (
+		payroll = "contoso/Contoso Payroll API"
+		hr      = "contoso/Contoso HR Portal"
+		build   = "contoso/Contoso Build Pipeline"
+	)
+	// Each app registration's status and unmanaged count, as the list says.
+	statuses := func() map[string]string {
+		out := map[string]string{}
+		for _, a := range h.appRegistrations(o.blake, "contoso", "") {
+			out[ml.label(a)] = string(a.Management) + " " + strconv.Itoa(a.UnmanagedClientSecrets)
+		}
+		return out
+	}
+	// What the filter keeps, for each status, and what the summary counts.
+	check := func(when string, partial []string) {
+		t.Helper()
+		got := statuses()
+		managed := sorted(ml.names(t, "managed=true"))
+		var wantManaged []string
+		for _, n := range managed {
+			if !slices.Contains(partial, n) {
+				wantManaged = append(wantManaged, n)
+			}
+		}
+		for query, want := range map[string][]string{
+			"management=partially_managed":                      sorted(partial),
+			"management=managed":                                wantManaged,
+			"management=unmanaged":                              sorted(ml.names(t, "managed=false")),
+			"management=managed&management=partially_managed":   managed,
+			"management=partially_managed&management=unmanaged": sorted(ml.except(wantManaged...)),
+		} {
+			if names := sorted(ml.names(t, query)); !slices.Equal(names, want) {
+				t.Errorf("%s, %s: %v, want %v", when, query, names, want)
+			}
+		}
+		for name, st := range got {
+			kept := slices.Contains(partial, name)
+			if kept != strings.HasPrefix(st, "partially_managed ") {
+				t.Errorf("%s, %s is %s", when, name, st)
+			}
+		}
+		sum := decode[api.AppRegistrationSummary](t, h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registration-summary"))
+		team := decode[api.AppRegistrationSummary](t, h.get(o.blake.Client, "/api/v1/orgs/contoso/app-registration-summary?teamId="+o.payments.Id.String()))
+		if sum.AppRegistrations.PartiallyManaged != len(partial) || team.AppRegistrations.PartiallyManaged != len(partial) {
+			t.Errorf("%s, the summary counts %d Partially managed, and the Team's %d, want %d",
+				when, sum.AppRegistrations.PartiallyManaged, team.AppRegistrations.PartiallyManaged, len(partial))
+		}
+	}
+
+	// Claimed, with nothing bound: HR Portal's one client secret and
+	// both of Build Pipeline's are unmanaged.
+	got := statuses()
+	if got[hr] != "partially_managed 1" || got[build] != "partially_managed 2" || got[payroll] != "unmanaged 1" {
+		t.Fatalf("before any binding: HR Portal %s, Build Pipeline %s, Payroll %s", got[hr], got[build], got[payroll])
+	}
+	check("before any binding", []string{hr, build})
+
+	// Binding HR Portal's makes it Managed; binding one of Build
+	// Pipeline's leaves it Partially managed, with one.
+	wantStatus(t, o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)}), http.StatusCreated)
+	wantStatus(t, o.createBinding(o.blake, o.build, "ci", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)}), http.StatusCreated)
+	// Payroll, claimed, has one working client secret and one expired;
+	// binding the working one makes it Managed, as the expired one doesn't
+	// count.
+	wantStatus(t, h.claim(o.avery, o.payroll.Id, o.payments.Id), http.StatusOK)
+	if got := statuses()[payroll]; got != "partially_managed 1" {
+		t.Errorf("Payroll, claimed: %s", got)
+	}
+	wantStatus(t, o.createBinding(o.blake, o.payroll, "payroll-prod", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)}), http.StatusCreated)
+	got = statuses()
+	if got[hr] != "managed 0" || got[build] != "partially_managed 1" || got[payroll] != "managed 0" {
+		t.Errorf("after binding: HR Portal %s, Build Pipeline %s, Payroll %s", got[hr], got[build], got[payroll])
+	}
+	check("after binding", []string{build})
+
+	// The app registration's page says the same.
+	d := o.detail(o.build.Id).AppRegistration
+	if d.Management != api.ManagementPartiallyManaged || d.UnmanagedClientSecrets != 1 {
+		t.Errorf("Build Pipeline's page: %s with %d unmanaged", d.Management, d.UnmanagedClientSecrets)
+	}
+
+	// Rotating Build Pipeline's binding keeps it as it was: the new client
+	// secret is managed, and the old one is superseded.
+	b := o.detail(o.build.Id).Bindings[0]
+	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.build.Id, b.Id)+"/rotate", nil), http.StatusAccepted)
+	o.mustRotate()
+	if got := statuses()[build]; got != "partially_managed 1" {
+		t.Errorf("Build Pipeline after rotating: %s", got)
+	}
+
+	// Released, it's Unmanaged again.
+	wantStatus(t, h.call(o.blake, http.MethodPost, appPath(o.hr.Id)+"/release", nil), http.StatusOK)
+	if got := statuses()[hr]; got != "unmanaged 1" {
+		t.Errorf("HR Portal, released: %s", got)
 	}
 }
 

@@ -112,10 +112,11 @@ func TestAppRegistrationSummary(t *testing.T) {
 		t.Fatalf("the Organization, before anything expires: %+v", org)
 	}
 	// Payments: HR Portal's current client secret, managed, and Build
-	// Pipeline's two, unmanaged. HR Portal's superseded one isn't counted.
+	// Pipeline's two, unmanaged, so it's Partially managed. HR Portal's
+	// superseded one isn't counted.
 	want := api.AppRegistrationSummary{
 		ClientSecrets:    api.ClientSecretCounts{Total: 3, Active: 3, UnmanagedActive: 2, Superseded: 1},
-		AppRegistrations: api.AppRegistrationCounts{Total: 2, WithSuperseded: 1},
+		AppRegistrations: api.AppRegistrationCounts{Total: 2, PartiallyManaged: 1, WithSuperseded: 1},
 		RotationBindings: api.RotationBindingCounts{Total: 1},
 		EntraTenants:     api.EntraTenantCounts{Total: 1},
 	}
@@ -136,8 +137,10 @@ func TestAppRegistrationSummary(t *testing.T) {
 	sc.expire(o.payroll.Id, payroll, now.AddDate(0, 0, 10))
 	want.ClientSecrets.ExpiredUnmanaged, want.AppRegistrations.WithExpiredUnmanaged = 2, 1
 	// Expired ones are neither active nor unmanaged and active, so that one
-	// stays a share of the other; total still has them.
+	// stays a share of the other; total still has them. Nor do they make an
+	// app registration Partially managed (D7), so Build Pipeline isn't now.
 	want.ClientSecrets.Active, want.ClientSecrets.UnmanagedActive = 1, 0
+	want.AppRegistrations.PartiallyManaged = 0
 	if got := sc.summary(o.dana, payments); got != want {
 		t.Errorf("Payments: %+v, want %+v", got, want)
 	}

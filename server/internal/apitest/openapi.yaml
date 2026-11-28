@@ -3489,9 +3489,25 @@ paths:
             type: boolean
         - name: managed
           in: query
-          description: Only managed app registrations (true), those a Team claims and connections' with self-rotation on, or only unmanaged ones (false).
+          description: |
+            Only managed app registrations (true), those a Team claims and
+            connections' with self-rotation on, or only unmanaged ones
+            (false). It's the `managed` field, not `management`: a Partially
+            managed app registration is managed here.
           schema:
             type: boolean
+        - name: management
+          in: query
+          description: |
+            Only app registrations with one of these statuses, the
+            `management` field. Repeat it for more than one.
+          style: form
+          explode: true
+          schema:
+            type: array
+            maxItems: 3
+            items:
+              $ref: "#/components/schemas/Management"
         - name: hasUnmanagedClientSecrets
           in: query
           description: Only app registrations with (true), or without (false), an active client secret, one that hasn't expired, that no Rotation binding manages.
@@ -9167,6 +9183,8 @@ components:
         - teamName
         - claimedAt
         - managed
+        - management
+        - unmanagedClientSecrets
         - isMailConnection
         - isKeyVaultConnection
         - selfRotation
@@ -9234,7 +9252,22 @@ components:
           description: When the Team claimed it. Null while it's unclaimed.
         managed:
           type: boolean
-          description: Whether it's managed, which is whether a Team claims it or, for a connection's, which no Team can claim, whether its self-rotation is on.
+          description: |
+            Whether it's managed, which is whether a Team claims it or, for a
+            connection's, which no Team can claim, whether its self-rotation
+            is on. A Partially managed one is managed here: `management`
+            says how much.
+        management:
+          $ref: "#/components/schemas/Management"
+        unmanagedClientSecrets:
+          type: integer
+          minimum: 0
+          description: |
+            How many of its client secrets that still work are unmanaged:
+            those that haven't expired and aren't superseded, on an app
+            registration still in Entra that isn't a connection's, that no
+            Rotation binding has. Orphaned ones are unmanaged. For an
+            unclaimed app registration it's every one that still works.
         isMailConnection:
           type: boolean
           description: |
@@ -9528,12 +9561,34 @@ components:
           description: |
             Client secrets a Rotation binding has replaced that are still in
             Entra and haven't expired, so still work. Not of `total`.
+    Management:
+      type: string
+      description: |
+        How much of an app registration Lookout manages.
+
+        - `managed`: a Team claims it, and none of its client secrets that
+          still work is unmanaged; or it's a connection's, with
+          self-rotation on.
+        - `partially_managed`: a Team claims it, and at least one of its
+          client secrets that still work is unmanaged
+          (`unmanagedClientSecrets`). Expired client secrets don't count.
+        - `unmanaged`: no Team claims it, and it isn't a connection's with
+          self-rotation on.
+      enum:
+        - managed
+        - partially_managed
+        - unmanaged
+      x-enum-varnames:
+        - ManagementManaged
+        - ManagementPartiallyManaged
+        - ManagementUnmanaged
     AppRegistrationCounts:
       type: object
       additionalProperties: false
       required:
         - total
         - unmanaged
+        - partiallyManaged
         - withExpiredUnmanaged
         - withExpiringUnmanaged
         - withOrphaned
@@ -9549,6 +9604,10 @@ components:
           type: integer
           minimum: 0
           description: Those that aren't managed, by a Team's claim or, for a connection's, by self-rotation. Always 0 for a Team.
+        partiallyManaged:
+          type: integer
+          minimum: 0
+          description: Those a Team claims with an unmanaged client secret that still works, as the master list's `management=partially_managed` keeps them.
         withExpiredUnmanaged:
           type: integer
           minimum: 0
