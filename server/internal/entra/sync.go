@@ -78,11 +78,11 @@ var errTenantGone = errors.New("the Entra tenant was removed")
 // for it.
 var errWriteInsufficient = errors.New("the connection's Write mode is Insufficient")
 
-// errShutdown means the sync was stopped as the worker stopped, which decides
-// nothing of the connection's health: errStopped wraps it.
-var errShutdown = errors.New("the worker stopped")
+// errShutdown means the sync was stopped as the worker stopped, which says
+// nothing of the sync or the connection, so it isn't recorded as a failure.
+var errShutdown = errors.New("the sync was stopped as the worker stopped")
 
-// errStopped means the sync's context ended before it finished.
+// errStopped means the sync ran out of time before it finished.
 var errStopped = errors.New("the sync was stopped before it finished")
 
 // errIncompleteList means a list of app registrations lacked the
@@ -134,7 +134,7 @@ func NewSyncMetrics(reg prometheus.Registerer) (*SyncMetrics, error) {
 	m := &SyncMetrics{
 		syncs: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "lookout_entra_syncs_total",
-			Help: "Syncs of Entra tenants, by kind (full, delta or list) and outcome (success or failure).",
+			Help: "Syncs of Entra tenants, by kind (full, delta or list) and outcome (success, failure, or stopped as the worker stopped).",
 		}, []string{"kind", "outcome"}),
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "lookout_entra_sync_duration_seconds",
@@ -270,6 +270,10 @@ func LastNightly(now time.Time) time.Time {
 // connection is saved again. It records the outcome on the Entra tenant
 // either way; the error it returns is the sync's own. It does nothing if the
 // Entra tenant has been removed.
+//
+// A sync whose context is cancelled, as the worker stops, records nothing: the
+// Entra tenant shows what it showed before, and is still due a sync. It returns
+// an error that wraps context.Canceled.
 func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, error) {
 	row, err := s.q.GetEntraTenantForSync(ctx, tenantID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -304,6 +308,10 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	if res.Kind == "" {
 		res.Kind = kind
 	}
+	if syncErr != nil && errors.Is(ctx.Err(), context.Canceled) {
+		// The worker is stopping, as at a deploy: the next one syncs it again.
+		return res, s.stopped(ctx, row, res.Kind, startedAt, syncErr)
+	}
 	if s.metrics != nil {
 		outcome := "success"
 		if syncErr != nil {
@@ -323,19 +331,14 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 		}
 		return res, nil
 	}
-	// Record the failure even when the sync ran out of time or the worker
-	// is stopping: otherwise the Entra tenant would look due again at once,
-	// and admins would never see why.
-	switch {
-	case errors.Is(ctx.Err(), context.Canceled):
-		// The worker is stopping, as at a deploy, which says nothing of the
-		// connection.
-		syncErr = fmt.Errorf("%w: %w: %w", errStopped, errShutdown, syncErr)
-	case ctx.Err() != nil:
+	// Record the failure even when the sync ran out of time: otherwise the
+	// Entra tenant would look due again at once, and admins would never see
+	// why.
+	if ctx.Err() != nil {
 		syncErr = fmt.Errorf("%w: %w", errStopped, syncErr)
 	}
-	// Recorded though the sync ran out of time, or the worker is stopping, but
-	// not for ever: the Organization's row may be locked.
+	// Recorded though the sync ran out of time, but not for ever: the
+	// Organization's row may be locked.
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.RecordingTimeout())
 	defer cancel()
 	rec, at, err := s.recordFailure(recordCtx, row, syncErr)
@@ -346,12 +349,27 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	if err != nil {
 		return res, errors.Join(syncErr, fmt.Errorf("record sync failure: %w", err))
 	}
-	if !errors.Is(ctx.Err(), context.Canceled) {
-		// One that ran out of time is recorded, and so is its email; the worker
-		// stopping decides nothing.
-		s.afterFailure(recordCtx, tenantID, rec, at)
-	}
+	s.afterFailure(recordCtx, tenantID, rec, at)
 	return res, syncErr
+}
+
+// stopped records the sync of kind that started at startedAt, as row was read
+// before it, and that the worker stopping cut off with syncErr: as if it never
+// started (RecordSyncStopped). It returns the error Sync does.
+func (s *Syncer) stopped(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kind Kind, startedAt time.Time, syncErr error) error {
+	if s.metrics != nil {
+		s.metrics.syncs.WithLabelValues(string(kind), "stopped").Inc()
+	}
+	stopped := fmt.Errorf("%w: %w: %w", errShutdown, ctx.Err(), syncErr)
+	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.RecordingTimeout())
+	defer cancel()
+	if err := s.q.RecordSyncStopped(recordCtx, dbq.RecordSyncStoppedParams{
+		TenantID: row.TenantID, StartedAt: startedAt, PreviousStartedAt: row.LastSyncStartedAt,
+	}); err != nil {
+		// It shows as syncing until the next sync, which starts at once.
+		return errors.Join(stopped, fmt.Errorf("record the stopped sync: %w", err))
+	}
+	return stopped
 }
 
 // RecordingTimeout is how long a sync that failed may take to record that,
@@ -371,7 +389,7 @@ func describe(err error, keys *secretbox.Keyring, keyVersion int32) string {
 	var ce *azure.ConnectionError
 	switch {
 	case errors.Is(err, errStopped):
-		msg = "The sync was stopped before it finished: it took too long, or the worker shut down. The next sync starts again; if this keeps happening, check Lookout's logs and Microsoft Graph throttling."
+		msg = "The sync was stopped before it finished, as it took too long. The next sync starts again; if this keeps happening, check Lookout's logs and Microsoft Graph throttling."
 	case errors.Is(err, errIncompleteList):
 		msg = incompleteListAdvice
 	case errors.Is(err, secretbox.ErrOpen):

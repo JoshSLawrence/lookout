@@ -151,10 +151,11 @@ SELECT tenant_id, created_at, last_sync_succeeded_at FROM entra_tenants;
 
 -- name: GetEntraTenantForSync :one
 -- last_sync_finished_at and the sync's health are as the sync starts, which
--- it records what it found after.
+-- it records what it found after. last_sync_started_at is when the last sync
+-- before it started, which a sync stopped as the worker stops puts back.
 SELECT t.tenant_id, t.organization_id, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext,
     t.client_secret_set_at, t.delta_link, t.sync_mode, t.sync_mode_changed_at, t.last_full_sync_at, t.write_mode_checked_at, t.owners_refreshed_at,
-    t.last_sync_finished_at, t.last_sync_problem, t.first_sync_failure_at, t.sync_failures, t.sync_failing_since
+    t.last_sync_started_at, t.last_sync_finished_at, t.last_sync_problem, t.first_sync_failure_at, t.sync_failures, t.sync_failing_since
 FROM entra_tenants t
 JOIN organizations o ON o.id = t.organization_id
 WHERE t.tenant_id = @tenant_id;
@@ -164,6 +165,22 @@ WHERE t.tenant_id = @tenant_id;
 -- which dates the client secrets the mirror gains while it runs.
 UPDATE entra_tenants SET last_sync_started_at = now() WHERE tenant_id = @tenant_id
 RETURNING last_sync_started_at::timestamptz;
+
+-- name: RecordSyncStopped :exec
+-- Records that the sync that started at started_at was stopped as the worker
+-- stopped, which says nothing of the sync or the connection: it's as if it had
+-- never started, so the Entra tenant is still due, and shows what it showed
+-- before, with its last sync's start put back to previous_started_at. Unless
+-- another sync has started since. It does end the run of failed syncs, as a
+-- check that finds Write mode Insufficient does (RecordSyncFailed's
+-- keep_health): what failed before it and after are no outage of three in a
+-- row, and the time the worker was stopped isn't counted towards the 10
+-- minutes. Once they're failing, since when they failed stays.
+UPDATE entra_tenants
+SET last_sync_started_at = sqlc.narg(previous_started_at)::timestamptz,
+    first_sync_failure_at = CASE WHEN sync_failing_since IS NULL THEN NULL ELSE first_sync_failure_at END,
+    sync_failures = 0
+WHERE tenant_id = @tenant_id AND last_sync_started_at = sqlc.arg(started_at)::timestamptz;
 
 -- name: RecordSyncSucceeded :one
 -- Records a sync through the connection whose client secret was set at
@@ -241,8 +258,8 @@ SET last_sync_finished_at = now(),
     -- A sync that keep_health is for counts no failure, and starts the count
     -- again: what failed before it and after are no outage of three in a row
     -- (vaulthealth.NextOfSync). Until the syncs are failing, it starts the run
-    -- again too, so that the time a deploy took isn't counted towards the 10
-    -- minutes; once they are, since when they failed stays.
+    -- again too, as RecordSyncStopped does; once they are, since when they
+    -- failed stays.
     first_sync_failure_at = CASE WHEN @keep_health::boolean AND sync_failing_since IS NULL THEN NULL
         WHEN NOT @keep_health::boolean AND client_secret_set_at = @connection_set_at AND last_sync_finished_at IS NOT DISTINCT FROM sqlc.narg(finished_at)::timestamptz
         THEN sqlc.narg(first_failure_at)::timestamptz ELSE first_sync_failure_at END,

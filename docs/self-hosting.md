@@ -1145,11 +1145,12 @@ It's safe to stop, restart or upgrade Lookout at any time.
   `docker compose kill` or `docker kill`. A second Ctrl-C or SIGTERM stops a
   process at once, as a kill does.
 - **What a stop costs.** A sync that's still running at 60 seconds, such as a
-  full sync of a large Entra tenant, is stopped, and its Entra tenant shows "The
-  sync was stopped before it finished" until its next sync. A rotation that's
-  still waiting to write to Key Vault starts again: its app registration briefly
-  gains and loses a client secret in Entra, and the rotation finishes one
-  propagation wait later. Neither counts as a failure.
+  full sync of a large Entra tenant, is stopped. It shows no error, and its
+  Entra tenant is still due, so the next `worker` syncs it as it starts;
+  `lookout_entra_syncs_total` counts it with the outcome `stopped`. A rotation
+  that's still waiting to write to Key Vault starts again: its app registration
+  briefly gains and loses a client secret in Entra, and the rotation finishes
+  one propagation wait later. Neither counts as a failure.
 - **Killed instead**, as when it runs out of memory or its host loses power,
   `worker` loses nothing, but Lookout is slow to notice: an Entra tenant may not
   sync for up to 32 minutes, a rotation starts again after 34 to 70 minutes
