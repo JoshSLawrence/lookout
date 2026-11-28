@@ -233,8 +233,9 @@ func (r *Rotator) sweepOrphan(ctx context.Context, log *slog.Logger, tg azure.Te
 		if err != nil {
 			return fmt.Errorf("reopen the attempt: %w", err)
 		}
-		// Gone, with its app registration, since the sweep claimed it:
-		// there's no orphan to record against.
+		// The attempt is gone since the sweep claimed it (its app
+		// registration was removed, or it was purged): there's nothing to
+		// record the orphan against.
 		gone = n == 0
 		if gone || temporary {
 			return nil
@@ -246,7 +247,7 @@ func (r *Rotator) sweepOrphan(ctx context.Context, log *slog.Logger, tg azure.Te
 		res.Failed++
 		log.WarnContext(ctx, "couldn't record that Entra didn't delete an orphaned client secret", "error", rerr, "graph_error", err)
 	case gone:
-		log.InfoContext(ctx, "Entra didn't delete an orphaned client secret, and its app registration has been removed from Lookout since: nothing to record",
+		log.InfoContext(ctx, "Entra didn't delete an orphaned client secret, and its attempt is gone (its app registration was removed, or it was purged): nothing to record",
 			"graph_error", err)
 	case temporary:
 		// It may pass: the next cleanup run tries again.

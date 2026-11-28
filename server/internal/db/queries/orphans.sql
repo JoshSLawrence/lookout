@@ -70,7 +70,7 @@ UPDATE client_secret_attempts SET key_id = @key_id WHERE id = @id AND resolved_a
 -- name: ReopenAttempt :execrows
 -- Undoes a sweep's claim on an attempt, keeping the orphan it found, when
 -- Entra didn't delete it: the next cleanup run tries again. No row means the
--- attempt is gone, with its app registration or Entra tenant.
+-- attempt is gone: its app registration was removed, or it was purged.
 UPDATE client_secret_attempts SET resolved_at = NULL, key_id = @key_id WHERE id = @id;
 
 -- name: ListAttemptKeys :many
