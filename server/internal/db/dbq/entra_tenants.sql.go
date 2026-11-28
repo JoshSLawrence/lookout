@@ -827,16 +827,25 @@ func (q *Queries) ListEntraTenantsDueForSync(ctx context.Context) ([]uuid.UUID, 
 }
 
 const lockEntraTenantForSync = `-- name: LockEntraTenantForSync :one
-SELECT tenant_id FROM entra_tenants WHERE tenant_id = $1 FOR KEY SHARE
+SELECT tenant_id FROM entra_tenants
+WHERE tenant_id = $1 AND organization_id = $2
+FOR KEY SHARE
 `
+
+type LockEntraTenantForSyncParams struct {
+	TenantID       uuid.UUID
+	OrganizationID uuid.UUID
+}
 
 // The first lock a sync's write to the mirror takes: the Entra tenant, for
 // key share, so that it can't be removed meanwhile. Removing an Entra tenant
 // locks the Organization, then the tenant, then cascades down to its app
 // registrations; a sync that locked an app registration first could
 // deadlock with it. No row means the Entra tenant is gone.
-func (q *Queries) LockEntraTenantForSync(ctx context.Context, tenantID uuid.UUID) (uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, lockEntraTenantForSync, tenantID)
+// organization_id is the one the sync read: a tenant removed and registered
+// again meanwhile is gone too.
+func (q *Queries) LockEntraTenantForSync(ctx context.Context, arg LockEntraTenantForSyncParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockEntraTenantForSync, arg.TenantID, arg.OrganizationID)
 	var tenant_id uuid.UUID
 	err := row.Scan(&tenant_id)
 	return tenant_id, err

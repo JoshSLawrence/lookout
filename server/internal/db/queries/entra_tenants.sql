@@ -202,7 +202,11 @@ WHERE tenant_id = @tenant_id AND last_sync_started_at = sqlc.arg(started_at)::ti
 -- locks the Organization, then the tenant, then cascades down to its app
 -- registrations; a sync that locked an app registration first could
 -- deadlock with it. No row means the Entra tenant is gone.
-SELECT tenant_id FROM entra_tenants WHERE tenant_id = @tenant_id FOR KEY SHARE;
+-- organization_id is the one the sync read: a tenant removed and registered
+-- again meanwhile is gone too.
+SELECT tenant_id FROM entra_tenants
+WHERE tenant_id = @tenant_id AND organization_id = @organization_id
+FOR KEY SHARE;
 
 -- name: RecordSyncSucceeded :one
 -- Records a sync through the connection whose client secret was set at

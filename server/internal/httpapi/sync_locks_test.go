@@ -131,3 +131,36 @@ func editOrWait(t *testing.T, process *pgxpool.Pool, edited <-chan struct{}) boo
 		}
 	}
 }
+
+// TestSyncOfAnEntraTenantRegisteredAgainElsewhere covers an Entra tenant
+// removed from its Organization and registered in another while it syncs
+// (#319). The sync read it as the first Organization's: it finds it gone, and
+// writes nothing into the other's mirror, which was never synced.
+func TestSyncOfAnEntraTenantRegisteredAgainElsewhere(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOptions{})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	h.createOrg(avery, "Northwind", "northwind")
+	h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
+	h.sync(contosoSeed.TenantID)
+	// A full sync, which writes every app registration.
+	h.exec(`UPDATE entra_tenants SET delta_link = NULL WHERE tenant_id = $1`, contosoSeed.TenantID)
+
+	hook := &afterQuery{name: "RecordSyncStarted"}
+	r := newRotators(t, h, hook)
+	hook.once(func() {
+		h.exec(`DELETE FROM entra_tenants WHERE tenant_id = $1`, contosoSeed.TenantID)
+		h.registerFakeTenant(avery, "northwind", contosoSeed, "Contoso")
+	})
+	if _, err := r.sync.Sync(t.Context(), contosoSeed.TenantID); err != nil {
+		t.Fatalf("the sync: %v", err)
+	}
+	if !hook.ran.Load() {
+		t.Fatal("the sync never started")
+	}
+	if n := h.count(`SELECT count(*) FROM app_registrations a JOIN organizations o ON o.id = a.organization_id
+		WHERE o.slug = 'northwind'`); n != 0 {
+		t.Errorf("Contoso's sync wrote %d app registrations into Northwind's mirror", n)
+	}
+}

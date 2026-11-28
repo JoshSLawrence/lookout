@@ -551,7 +551,7 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 		// this tenant for update, such as removing it, wait for the write.
 		// Nothing here needs the Organization: the audit entry has no
 		// foreign key to it.
-		_, err := q.LockEntraTenantForSync(ctx, row.TenantID)
+		_, err := q.LockEntraTenantForSync(ctx, dbq.LockEntraTenantForSyncParams{TenantID: row.TenantID, OrganizationID: row.OrganizationID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errTenantGone
 		}
