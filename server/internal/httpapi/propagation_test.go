@@ -188,7 +188,8 @@ func (o *waitingOrg) asked() int {
 func (o *waitingOrg) leftover() int {
 	o.h.t.Helper()
 	return o.h.count(`SELECT (SELECT count(*) FROM rotation_bindings WHERE rotation_lease IS NOT NULL OR rotation_started_at IS NOT NULL
-			OR rotation_created_at IS NOT NULL OR rotation_writes_at IS NOT NULL OR rotation_write_now_at IS NOT NULL OR rotation_write_now_by IS NOT NULL)
+			OR rotation_created_at IS NOT NULL OR rotation_writes_at IS NOT NULL OR rotation_write_now_at IS NOT NULL OR rotation_write_now_by IS NOT NULL
+			OR rotation_write_now_used_at IS NOT NULL)
 		+ (SELECT count(*) FROM rotation_pending_client_secrets)`)
 }
 
@@ -693,6 +694,110 @@ func TestForceRotationWriteNow(t *testing.T) {
 	o.rotate(bindings.OutcomeRotated)
 	if n := o.h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_write_now_at IS NULL AND rotation_requested_at IS NOT NULL`); n != 1 {
 		t.Error("the rotation asked for meanwhile isn't still asked for, or kept the request")
+	}
+}
+
+// TestForceRotationWriteNowWhileOneWrites covers Force rotation with Write now
+// while another rotation writes to Key Vault, its wait over or skipped: that
+// one ends with the request it went by, if any, and the forced one, which
+// Blake's request is for, doesn't wait.
+func TestForceRotationWriteNowWhileOneWrites(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		what  string
+		avery bool
+		waits int
+	}{
+		{"after a full wait", false, 1},
+		{"after Avery's Write now", true, 1},
+		{"without a wait", false, 0},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			if tc.waits == 0 {
+				o.h.exec(`UPDATE binding_client_secrets SET end_at = now() + interval '1 minute' WHERE role = 'current'`)
+			}
+			o.requestRotation()
+			if tc.avery {
+				o.during = func(poll func() bool) bool {
+					wantStatus(t, o.writeNow(o.avery), http.StatusAccepted)
+					return poll()
+				}
+			}
+			asked := o.asked()
+			o.h.hooks.beforeSetSecret = func() {
+				o.h.hooks.beforeSetSecret = nil
+				o.forceWriteNow(o.blake)
+			}
+			o.next(bindings.OutcomeRotated)
+			if o.h.hooks.beforeSetSecret != nil {
+				t.Fatal("it didn't write")
+			}
+			var want any
+			if tc.avery {
+				want = o.avery.accountID.String()
+			}
+			if d := o.rotated(); len(o.waits) != tc.waits || d["writeNowBy"] != want {
+				t.Errorf("the rotation that wrote waited %v; Rotated says %v", o.waits, d)
+			}
+			if n, want := o.asked()-asked, map[bool]int{false: 1, true: 2}[tc.avery]; n != want {
+				t.Errorf("%d requests audited, want %d", n, want)
+			}
+			if b := o.binding(); !b.RotationQueued {
+				t.Error("the forced rotation isn't still asked for")
+			}
+			o.during, o.waits = nil, nil
+			o.next(bindings.OutcomeRotated)
+			if d := o.rotated(); len(o.waits) != 0 || d["writeNowBy"] != o.blake.accountID.String() || d["forced"] != true {
+				t.Errorf("the forced rotation waited %v; Rotated says %v", o.waits, d)
+			}
+			if n := o.leftover(); n != 0 {
+				t.Errorf("%d left over", n)
+			}
+		})
+	}
+}
+
+// TestMigrationRecordsTheWriteNowUsed covers migration 00057 on a database
+// with a rotation in progress: one past its wait, or that skipped it, went by
+// the request there is, as rotations did before, so its outcome still clears
+// it; one that hasn't created its client secret, or still waits, hasn't gone
+// by one yet.
+func TestMigrationRecordsTheWriteNowUsed(t *testing.T) {
+	parallel(t)
+	o := newWaitingOrg(t)
+	h := o.h
+	for _, tc := range []struct {
+		what    string
+		created bool
+		waiting bool
+		used    bool
+	}{
+		{"writing", true, false, true},
+		{"waiting", true, true, false},
+		{"before it created its client secret", false, false, false},
+	} {
+		h.migrateTo(56)
+		if n := h.count(`SELECT count(*) FROM information_schema.columns
+			WHERE table_name = 'rotation_bindings' AND column_name = 'rotation_write_now_used_at'`); n != 0 {
+			t.Fatal("the column is still there after migrating down")
+		}
+		h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now(),
+			rotation_created_at = CASE WHEN $1 THEN now() END, rotation_writes_at = CASE WHEN $2 THEN now() + interval '10 minutes' END,
+			rotation_write_now_at = now() - interval '1 minute', rotation_write_now_by = $3`, tc.created, tc.waiting, o.avery.accountID)
+		h.migrateToLatest()
+		want := 0
+		if tc.used {
+			want = 1
+		}
+		if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_write_now_used_at IS NOT DISTINCT FROM rotation_write_now_at
+			AND rotation_write_now_at IS NOT NULL`); n != want {
+			t.Errorf("%s: %d rotations went by the request, want %d", tc.what, n, want)
+		}
+		if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_write_now_used_at IS NULL`); n != 1-want {
+			t.Errorf("%s: %d rotations went by none, want %d", tc.what, n, 1-want)
+		}
 	}
 }
 

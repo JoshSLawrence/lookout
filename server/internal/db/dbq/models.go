@@ -616,6 +616,7 @@ type RotationBinding struct {
 	RotationWritesAt          *time.Time
 	RotationWriteNowAt        *time.Time
 	RotationWriteNowBy        *uuid.UUID
+	RotationWriteNowUsedAt    *time.Time
 }
 
 type RotationPendingClientSecret struct {

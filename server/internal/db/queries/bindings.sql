@@ -96,9 +96,14 @@ RETURNING *;
 
 -- name: RequestWriteNow :execrows
 -- Asks for the next value written to Key Vault to be written without the
--- propagation wait, unless someone already has.
+-- propagation wait, unless someone already has. With after_used, a request
+-- that the rotation in progress, its lease younger than lease_secs by the
+-- database's clock, has gone by already, as it writes, is for that one only:
+-- this asks again, for the rotation after it.
 UPDATE rotation_bindings SET rotation_write_now_at = now(), rotation_write_now_by = @account_id, updated_at = now()
-WHERE id = @id AND rotation_write_now_at IS NULL;
+WHERE id = @id AND (rotation_write_now_at IS NULL OR (@after_used::boolean
+    AND rotation_write_now_at = rotation_write_now_used_at
+    AND rotation_started_at > now() - make_interval(secs => sqlc.arg(lease_secs)::integer)));
 
 -- name: ClearWriteNow :exec
 -- Withdraws a request to write without waiting that has no rotation left to
@@ -293,17 +298,20 @@ SELECT (EXISTS (SELECT 1 FROM renewed) OR NOT EXISTS (
 -- the client secret it will ask Graph for.
 UPDATE rotation_bindings SET rotation_lease = @lease, rotation_started_at = now(),
     rotation_attempt_name = sqlc.narg(attempt_name)::text, rotation_attempt_end = sqlc.narg(attempt_end)::timestamptz,
-    rotation_created_at = NULL, rotation_writes_at = NULL
+    rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL
 WHERE id = @id;
 
 -- name: StartPropagationWait :one
 -- Records, for the rotation holding lease, that it created its client secret,
 -- and until when it waits before writing it: wait_secs from now by the
 -- database's clock, or not at all if that's 0 or someone asked for it to be
--- written without waiting. No row means it no longer holds the lease.
+-- written without waiting. No row means it no longer holds the lease. If it
+-- doesn't wait, it goes by the request there is, if any: one made later is
+-- for the rotation after it.
 UPDATE rotation_bindings SET rotation_created_at = now(),
     rotation_writes_at = CASE WHEN rotation_write_now_at IS NULL AND @wait_secs::double precision > 0
-        THEN now() + make_interval(secs => @wait_secs::double precision) END
+        THEN now() + make_interval(secs => @wait_secs::double precision) END,
+    rotation_write_now_used_at = rotation_write_now_at
 WHERE id = @id AND rotation_lease = @lease
 RETURNING rotation_writes_at, rotation_write_now_at, rotation_write_now_by;
 
@@ -317,8 +325,11 @@ FROM rotation_bindings WHERE id = @id AND rotation_lease = @lease;
 
 -- name: EndPropagationWait :exec
 -- Ends a rotation's wait, under the binding's row lock: from here on it
--- writes the value, so there's nothing to hurry.
-UPDATE rotation_bindings SET rotation_writes_at = NULL WHERE id = @id AND rotation_lease = @lease;
+-- writes the value, so there's nothing to hurry. It goes by the request to
+-- write without waiting there is, if any: one made later is for the rotation
+-- after it.
+UPDATE rotation_bindings SET rotation_writes_at = NULL, rotation_write_now_used_at = rotation_write_now_at
+WHERE id = @id AND rotation_lease = @lease;
 
 -- name: AbandonRotation :execrows
 -- Ends a rotation that wrote nothing and neither succeeded nor failed: it was
@@ -327,7 +338,7 @@ UPDATE rotation_bindings SET rotation_writes_at = NULL WHERE id = @id AND rotati
 -- rotation that takes its place.
 UPDATE rotation_bindings SET
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
-    rotation_created_at = NULL, rotation_writes_at = NULL,
+    rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL,
     rotation_write_now_at = CASE WHEN @keep_write_now::boolean THEN rotation_write_now_at END,
     rotation_write_now_by = CASE WHEN @keep_write_now::boolean THEN rotation_write_now_by END
 WHERE id = @id AND rotation_lease = @lease;
@@ -336,7 +347,10 @@ WHERE id = @id AND rotation_lease = @lease;
 -- Ends a rotation that succeeded. The rotation threshold now counts from
 -- the new client secret, and the binding is neither failing nor broken. A
 -- rotation asked for after this one started, such as for a new vault,
--- stays asked for. A request to write without waiting was for this one.
+-- stays asked for. A request to write without waiting was for this one,
+-- unless this one's wait had ended, or was skipped, and it went by another,
+-- or none (rotation_write_now_used_at): a request made since is for the
+-- next.
 --
 -- vault_verified_at is when it last wrote to its vault and name (wrote):
 -- now, if it's verified, with the connection the vault has now. If it wrote
@@ -350,7 +364,8 @@ WHERE id = @id AND rotation_lease = @lease;
 -- interrupted_at, if it isn't NULL, is when an earlier rotation created the
 -- client secret, which it wrote and, interrupted, never recorded: what's
 -- dated by the rotation counts from then. A request to write without waiting
--- was for that one, as for any other.
+-- was for that one, as for any other: this one created nothing, so it never
+-- went by one.
 UPDATE rotation_bindings b SET
     failing_since = NULL, broken_at = NULL, consecutive_failures = 0, last_error = NULL,
     last_attempt_at = now(), last_rotated_at = coalesce(sqlc.narg(interrupted_at)::timestamptz, now()),
@@ -364,7 +379,11 @@ UPDATE rotation_bindings b SET
         ELSE vault_verified_at
     END,
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
-    rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_at = NULL, rotation_write_now_by = NULL,
+    rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL,
+    rotation_write_now_at = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
+        AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at END,
+    rotation_write_now_by = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
+        AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by END,
     updated_at = now()
 WHERE b.id = @id;
 
@@ -372,14 +391,19 @@ WHERE b.id = @id;
 -- Ends a rotation that failed, and counts it. The binding becomes failing
 -- when failing is set; it stays failing until a rotation succeeds. A
 -- requested rotation stays requested, but a request to write without
--- waiting was for this one.
+-- waiting was for this one, unless it's for the next, as for
+-- RecordRotationSucceeded.
 UPDATE rotation_bindings SET
     consecutive_failures = consecutive_failures + 1,
     last_error = @last_error,
     last_attempt_at = now(),
     failing_since = CASE WHEN @failing::boolean THEN coalesce(failing_since, now()) ELSE failing_since END,
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
-    rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_at = NULL, rotation_write_now_by = NULL,
+    rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL,
+    rotation_write_now_at = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
+        AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at END,
+    rotation_write_now_by = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
+        AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by END,
     updated_at = now()
 WHERE id = @id
 RETURNING *;
@@ -530,7 +554,8 @@ ON CONFLICT (app_registration_id, key_id) DO NOTHING;
 -- Marks the binding busy, under its row lock, for a cleanup: the same
 -- lease a rotation takes, so the two never run at once.
 UPDATE rotation_bindings SET rotation_lease = @lease, rotation_started_at = now(),
-    rotation_attempt_name = NULL, rotation_attempt_end = NULL, rotation_created_at = NULL, rotation_writes_at = NULL
+    rotation_attempt_name = NULL, rotation_attempt_end = NULL, rotation_created_at = NULL, rotation_writes_at = NULL,
+    rotation_write_now_used_at = NULL
 WHERE id = @id;
 
 -- name: EndCleanupLease :exec

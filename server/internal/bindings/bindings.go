@@ -1007,7 +1007,9 @@ var ErrBindingChanged = errors.New("the Rotation binding changed meanwhile")
 //
 // With now, it also asks for the value to be written to Key Vault without the
 // propagation wait, as WriteNow does. If a rotation is in progress already,
-// that's the one it applies to, and the one asked for here waits as usual.
+// that's the one it applies to, and the one asked for here waits as usual,
+// unless that one is past its wait, writing: then it's for the one asked for
+// here.
 func (s *Service) RequestRotation(ctx context.Context, m tenancy.Membership, appRegistrationID, bindingID uuid.UUID, now bool) (Binding, error) {
 	app, err := s.checkManageable(ctx, m, appRegistrationID)
 	if err != nil {
@@ -1040,7 +1042,7 @@ func (s *Service) RequestRotation(ctx context.Context, m tenancy.Membership, app
 			return err
 		}
 		if now {
-			if err := requestWriteNow(ctx, q, m, access, app, b, false); err != nil {
+			if err := s.requestWriteNow(ctx, q, m, access, app, b, false); err != nil {
 				return err
 			}
 		}
@@ -1092,7 +1094,7 @@ func (s *Service) WriteNow(ctx context.Context, m tenancy.Membership, appRegistr
 		if r == nil || r.CreatedAt == nil || (r.WritesAt == nil && r.WriteNow == nil) {
 			return ErrNotWaiting
 		}
-		return requestWriteNow(ctx, q, m, access, app, cur, true)
+		return s.requestWriteNow(ctx, q, m, access, app, cur, true)
 	})
 	if err != nil {
 		return Binding{}, err
@@ -1103,9 +1105,13 @@ func (s *Service) WriteNow(ctx context.Context, m tenancy.Membership, appRegistr
 
 // requestWriteNow records a request to write b's next value without the
 // propagation wait, and audits it, unless someone already made one. waiting is
-// whether a rotation was waiting.
-func requestWriteNow(ctx context.Context, q *dbq.Queries, m tenancy.Membership, access tenancy.TeamAccess, app dbq.AppRegistrationView, b dbq.RotationBinding, waiting bool) error {
-	n, err := q.RequestWriteNow(ctx, dbq.RequestWriteNowParams{ID: b.ID, AccountID: &m.AccountID})
+// whether a rotation was waiting. Otherwise it's for a rotation forced now:
+// a request that the rotation in progress has gone by already, as it writes,
+// is that one's, so this one stands for the forced rotation.
+func (s *Service) requestWriteNow(ctx context.Context, q *dbq.Queries, m tenancy.Membership, access tenancy.TeamAccess, app dbq.AppRegistrationView, b dbq.RotationBinding, waiting bool) error {
+	n, err := q.RequestWriteNow(ctx, dbq.RequestWriteNowParams{
+		ID: b.ID, AccountID: &m.AccountID, AfterUsed: !waiting, LeaseSecs: LeaseSecs(s.PropagationWait),
+	})
 	if err != nil {
 		return fmt.Errorf("ask for a write without waiting: %w", err)
 	}
