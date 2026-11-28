@@ -4,8 +4,8 @@
        BrandMark.tsx inlines it in the sidebar: change both together. -->
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#ea580c"/>
-      <stop offset="1" stop-color="#f59e0b"/>
+      <stop offset="0" stop-color="#186a4f"/>
+      <stop offset="1" stop-color="#a8d8c0"/>
     </linearGradient>
     <clipPath id="tile">
       <rect width="32" height="32" rx="7"/>
@@ -13,14 +13,14 @@
   </defs>
   <g clip-path="url(#tile)">
     <rect width="32" height="32" fill="url(#sky)"/>
-    <circle cx="16" cy="19" r="10" fill="#fcd34d"/>
-    <g fill="#3b1a35">
+    <circle cx="16" cy="19" r="10" fill="#f6ecc0"/>
+    <g fill="#0c2219">
       <path d="M0 27 C6 26 10 25.5 16 25.5 C22 25.5 26 26 32 26.5 V32 H0 Z"/>
       <path d="M16 3 L25 10 H7 Z"/>
       <rect x="10" y="10" width="12" height="6"/>
       <rect x="8" y="16" width="16" height="2"/>
       <path d="M9 18 H12 L10 26 H6 Z M20 18 H23 L26 26 H22 Z"/>
     </g>
-    <rect x="12" y="12" width="8" height="2" fill="#fcd34d"/>
+    <rect x="12" y="12" width="8" height="2" fill="#f6ecc0"/>
   </g>
 </svg>

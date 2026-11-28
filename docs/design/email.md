@@ -103,7 +103,7 @@ Each token has the name and both values of a web token in `web/src/index.css` (`
 | `info-soft` / `-fg` | `#ebe9fb` / `#4a3fa8` | `#231f4d` / `#bcb4fa` | info pill (scheduled things, connections) |
 | `neutral-soft` / `-fg` | `#e8edea` / `#3e4a43` | `#232f28` / `#ced8d2` | neutral pill, Justification callout |
 | `accent-soft` / `-fg` | `#dff0e6` / `#125f47` | `#10301f` / `#a6dfc9` | Invitation and claim-request pills |
-| `mark-tile` | `#ea580c` | `#df5b17` | the brand tile behind the image, the top of the mark's sky (decorative only) |
+| `mark-tile` | `#186a4f` | `#1b5f49` | the brand tile behind the image, the top of the mark's sky (decorative only) |
 
 Not carried over: `surface-3`, `border-strong`, `accent-hover`, `danger-fg`, `ring`, shadows, `scrim` (no hover, focus or elevation in email). Of the mark's tokens, only `mark-sky-1` comes over, as `mark-tile`.
 
