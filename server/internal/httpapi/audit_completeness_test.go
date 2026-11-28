@@ -171,7 +171,7 @@ var auditRules = map[string]auditRule{
 	"POST /api/v1/orgs/{orgSlug}/entra-tenants":                                writes(actsAsAdmin, audit.EntraTenantRegistered),
 	"PATCH /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}":                    writes(actsAsAdmin, audit.EntraTenantUpdated),
 	"DELETE /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}":                   writes(actsAsAdmin, audit.EntraTenantRemoved),
-	"POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test":                writesNothing("tests the connection: it reads Entra and changes nothing"),
+	"POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test":                writesNothing("tests the connection: it reads Entra and changes nothing, unless a tenant with list syncs gets delta queries again (TestTestConnectionRetriesDeltaQueries)"),
 	"PUT /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation":        writes(actsAsAdmin, audit.SelfRotationChanged),
 
 	"PATCH /api/v1/orgs/{orgSlug}/key-vault-settings":                                         writes(actsAsAdmin, audit.KeyVaultSettingsUpdated),
@@ -262,14 +262,17 @@ var auditedElsewhere = map[audit.Action]string{
 	audit.ConnectionRotated:      "TestEveryWorkerChangeIsAudited",
 	// The system's, when Graph refuses delta queries for an Entra tenant (#299).
 	audit.EntraTenantSwitchedToListSync: "TestEveryWorkerChangeIsAudited",
-	audit.ConnectionCleanedUp:           "TestEntraConnectionSelfRotation",
-	audit.RotationFailed:                "TestEveryWorkerChangeIsAudited",
-	audit.ConnectionRotationFailed:      "TestEveryWorkerChangeIsAudited",
-	audit.PlatformOperatorConfigRevoked: "signin.TestRevokeDelistedOperatorsKeepsGrants",
-	audit.CleanupFailed:                 "TestCleanupRespectsLeasesAndFailures",
-	audit.BindingRecovered:              "TestFalseBrokenClearsItself",
-	audit.BindingPaused:                 "TestDeletedInEntraPausesBindings",
-	audit.BindingResumed:                "TestDeletedInEntraPausesBindings",
+	// Test the connection's, only for a tenant with list syncs, which the
+	// sweep's tenants aren't.
+	audit.EntraTenantSwitchedToDeltaSync: "TestTestConnectionRetriesDeltaQueries",
+	audit.ConnectionCleanedUp:            "TestEntraConnectionSelfRotation",
+	audit.RotationFailed:                 "TestEveryWorkerChangeIsAudited",
+	audit.ConnectionRotationFailed:       "TestEveryWorkerChangeIsAudited",
+	audit.PlatformOperatorConfigRevoked:  "signin.TestRevokeDelistedOperatorsKeepsGrants",
+	audit.CleanupFailed:                  "TestCleanupRespectsLeasesAndFailures",
+	audit.BindingRecovered:               "TestFalseBrokenClearsItself",
+	audit.BindingPaused:                  "TestDeletedInEntraPausesBindings",
+	audit.BindingResumed:                 "TestDeletedInEntraPausesBindings",
 	// Locking a default clears its overrides (#131), and migration 00029
 	// cleared those a Lock had already overridden.
 	audit.AppRegistrationOverridesCleared: "TestLockingClearsOverrides",

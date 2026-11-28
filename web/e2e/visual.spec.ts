@@ -3,7 +3,9 @@ import { expect, test, type Page } from "@playwright/test";
 import {
   allowUnregisteredVaults,
   createTeam,
+  csrf,
   entraTenantFleet,
+  fakeContosoCustomers,
   registerFakeContoso,
   requireScreenshotBrowser,
   signIn,
@@ -31,6 +33,10 @@ const themes = ["light", "dark"] as const;
 // A copy of fake Contoso. An Entra tenant belongs to one Organization at a
 // time, so each run frees it from the last run's Organization first.
 const tenantId = "7d0c5a1e-3b9f-4c2d-8e6a-1f4b2c3d4e5f";
+// A copy of fake Contoso Customers, which has no delta queries, so it has list
+// syncs. It's in an Organization of its own, so the other pages show Contoso
+// alone.
+const listTenantId = "7d0c5a1e-3b9f-4c2d-8e6a-1f4b2c3d4e60";
 // What every date shows as.
 const fixedDates: Record<string, string> = {
   both: "Nov 17, 2026, 9:41 AM",
@@ -47,20 +53,38 @@ interface Me {
   organizations: { slug: string; role: string }[];
 }
 
-/** Removes the tenant from any earlier run's Organization, through the API. */
+/** Removes the tenants from any earlier run's Organizations, through the API. */
 async function freeTenant(page: Page) {
   const me = (await (await page.request.get("/api/v1/me")).json()) as Me;
   for (const org of me.organizations) {
     if (org.role !== "admin" || !org.slug.startsWith(slugPrefix)) continue;
-    const res = await page.request.get(`/api/v1/orgs/${org.slug}/entra-tenants/${tenantId}`);
-    if (!res.ok()) continue;
-    const { displayName } = (await res.json()) as { displayName: string };
-    const removed = await page.request.delete(
-      `/api/v1/orgs/${org.slug}/entra-tenants/${tenantId}?confirm=${encodeURIComponent(displayName)}`,
-      { headers: { "X-Lookout-CSRF": me.csrfToken } },
-    );
-    expect(removed.status()).toBe(204);
+    for (const id of [tenantId, listTenantId]) {
+      const res = await page.request.get(`/api/v1/orgs/${org.slug}/entra-tenants/${id}`);
+      if (!res.ok()) continue;
+      const { displayName } = (await res.json()) as { displayName: string };
+      const removed = await page.request.delete(
+        `/api/v1/orgs/${org.slug}/entra-tenants/${id}?confirm=${encodeURIComponent(displayName)}`,
+        { headers: { "X-Lookout-CSRF": me.csrfToken } },
+      );
+      expect(removed.status()).toBe(204);
+    }
   }
+}
+
+/**
+ * Creates an Organization, named name, with a slug of the run's own, as the
+ * Platform operator, and opens it. Returns its slug.
+ */
+async function createVisualOrganization(page: Page, name: string, prefix: string) {
+  const slug = `${slugPrefix}${unique(prefix).suffix}`;
+  await page.goto("/platform");
+  await page.getByRole("textbox", { name: "Name" }).fill(name);
+  await page.getByRole("textbox", { name: "Slug" }).fill(slug);
+  await page.getByRole("button", { name: "Create Organization" }).click();
+  await expect(page.getByRole("row", { name: new RegExp(slug) })).toBeVisible();
+  await page.goto(`/o/${slug}`);
+  await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
+  return slug;
 }
 
 interface SelfRotationState {
@@ -322,6 +346,7 @@ let sample: {
   defaults: string;
   entraTenants: string;
   entraTenant: string;
+  listSyncTenant: string;
   keyVaults: string;
 };
 
@@ -352,14 +377,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
     await freeTenant(page);
 
     // Named Contoso, as every run's is; its slug is the run's own.
-    const slug = `${slugPrefix}${unique("Visual").suffix}`;
-    await page.goto("/platform");
-    await page.getByRole("textbox", { name: "Name" }).fill("Contoso");
-    await page.getByRole("textbox", { name: "Slug" }).fill(slug);
-    await page.getByRole("button", { name: "Create Organization" }).click();
-    await expect(page.getByRole("row", { name: new RegExp(slug) })).toBeVisible();
-    await page.goto(`/o/${slug}`);
-    await expect(page.getByRole("heading", { name: "Contoso", level: 1 })).toBeVisible();
+    const slug = await createVisualOrganization(page, "Contoso", "Visual");
 
     // The binding pictured is on a vault URI that isn't registered.
     await allowUnregisteredVaults(page, slug);
@@ -404,6 +422,27 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       ?.clientSecrets[0];
     if (!connectionSecret) throw new Error("Contoso's connection has no client secret");
 
+    // The tenant with list syncs, in an Organization of its own, once its
+    // first sync, a list sync, has passed.
+    const listSlug = await createVisualOrganization(page, "Contoso Customers", "Visual list");
+    const registered = await page.request.post(`/api/v1/orgs/${listSlug}/entra-tenants`, {
+      headers: await csrf(page),
+      data: { tenantId: listTenantId, displayName: "Contoso Customers", ...fakeContosoCustomers },
+    });
+    expect(registered.status()).toBe(201);
+    await expect
+      .poll(
+        async () => {
+          const got = await page.request.get(
+            `/api/v1/orgs/${listSlug}/entra-tenants/${listTenantId}`,
+          );
+          return ((await got.json()) as { sync: { mode: string; lastSucceededAt: string | null } })
+            .sync;
+        },
+        { timeout: 45_000 },
+      )
+      .toMatchObject({ mode: "list", lastSucceededAt: expect.any(String) });
+
     const base = `/o/${slug}`;
     sample = {
       seededOn,
@@ -414,6 +453,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       defaults: `${base}/defaults`,
       entraTenants: `${base}/entra-tenants`,
       entraTenant: `${base}/entra-tenants/${tenantId}`,
+      listSyncTenant: `/o/${listSlug}/entra-tenants/${listTenantId}`,
       keyVaults: `${base}/key-vaults`,
     };
     await page.close();
@@ -898,6 +938,16 @@ test.describe("the key pages", { tag: "@visual" }, () => {
             .getByRole("tabpanel", { name: "Connection" })
             .getByRole("region", { name: "Access" }),
         ).toContainText("Application.ReadWrite.All"),
+      );
+    });
+
+    test("an Entra tenant with list syncs", async ({ page }) => {
+      await compare(page, "entra-tenant-list-sync", sample.listSyncTenant, () =>
+        expect(
+          page
+            .getByRole("tabpanel", { name: "Connection" })
+            .getByRole("region", { name: "Access" }),
+        ).toContainText("List sync, every 5 minutes"),
       );
     });
 

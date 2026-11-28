@@ -66,6 +66,7 @@ SET client_id = @client_id,
     sign_in_approval_checked_at = NULL,
     delta_link = NULL,
     sync_mode = 'delta',
+    sync_mode_changed_at = CASE WHEN sync_mode = 'list' THEN now() ELSE sync_mode_changed_at END,
     last_sync_finished_at = NULL,
     last_sync_error = NULL,
     last_sync_error_at = NULL,
@@ -133,14 +134,14 @@ WHERE tenant_id = @tenant_id AND client_secret_set_at = @connection_set_at;
 -- name: ListEntraTenantsDueForSync :many
 -- The Entra tenants whose last sync finished at least their
 -- Organization's sync interval ago, or that have never synced. One with a
--- list sync is due list_sync_interval_seconds after its last, whatever its
--- Organization's sync interval.
+-- list sync is due its Organization's list sync interval after its last,
+-- whatever its Organization's sync interval.
 SELECT entra_tenants.tenant_id
 FROM entra_tenants
 JOIN organizations ON organizations.id = entra_tenants.organization_id
 WHERE entra_tenants.last_sync_finished_at IS NULL
    OR entra_tenants.last_sync_finished_at <= now() - make_interval(secs => CASE
-        WHEN entra_tenants.sync_mode = 'list' THEN sqlc.arg(list_sync_interval_seconds)::integer
+        WHEN entra_tenants.sync_mode = 'list' THEN organizations.list_sync_interval_seconds
         ELSE organizations.sync_interval_seconds END)
 ORDER BY entra_tenants.last_sync_finished_at NULLS FIRST, entra_tenants.tenant_id;
 
@@ -152,7 +153,7 @@ SELECT tenant_id, created_at, last_sync_succeeded_at FROM entra_tenants;
 -- last_sync_finished_at and the sync's health are as the sync starts, which
 -- it records what it found after.
 SELECT t.tenant_id, t.organization_id, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext,
-    t.client_secret_set_at, t.delta_link, t.sync_mode, t.last_full_sync_at, t.write_mode_checked_at, t.owners_refreshed_at,
+    t.client_secret_set_at, t.delta_link, t.sync_mode, t.sync_mode_changed_at, t.last_full_sync_at, t.write_mode_checked_at, t.owners_refreshed_at,
     t.last_sync_finished_at, t.last_sync_problem, t.first_sync_failure_at, t.sync_failures, t.sync_failing_since
 FROM entra_tenants t
 JOIN organizations o ON o.id = t.organization_id
@@ -175,11 +176,19 @@ RETURNING last_sync_started_at::timestamptz;
 -- decides whether Organization admins are due an email about the connection's
 -- health, and what the last sync had found, if it failed, which says why it was
 -- failing. sync_mode is how it synced, delta or list, and it returns the mode
--- before, so the sync that first finds the tenant has no delta queries says so
--- once. A list sync has no delta link.
+-- before and after, so the sync that first finds the tenant has no delta
+-- queries says so once. A list sync has no delta link. read_mode_changed_at
+-- is the sync_mode_changed_at the sync read as it began: if the mode has
+-- changed since, as Test the connection switches a tenant back to delta, the
+-- mode the sync chose from a stale read, and its delta link, don't overwrite
+-- it.
 UPDATE entra_tenants t
-SET delta_link = sqlc.narg(delta_link),
-    sync_mode = @sync_mode,
+SET delta_link = CASE WHEN t.sync_mode_changed_at IS DISTINCT FROM sqlc.narg(read_mode_changed_at)::timestamptz THEN t.delta_link ELSE sqlc.narg(delta_link) END,
+    sync_mode = CASE WHEN t.sync_mode_changed_at IS DISTINCT FROM sqlc.narg(read_mode_changed_at)::timestamptz THEN t.sync_mode ELSE @sync_mode END,
+    sync_mode_changed_at = CASE
+        WHEN t.sync_mode_changed_at IS DISTINCT FROM sqlc.narg(read_mode_changed_at)::timestamptz THEN t.sync_mode_changed_at
+        WHEN t.sync_mode <> @sync_mode THEN now()
+        ELSE t.sync_mode_changed_at END,
     last_sync_finished_at = now(),
     last_sync_succeeded_at = now(),
     last_full_sync_at = CASE WHEN sqlc.arg(full_sync)::boolean THEN sqlc.arg(started_at)::timestamptz ELSE t.last_full_sync_at END,
@@ -198,7 +207,19 @@ WHERE t.tenant_id = @tenant_id AND old.tenant_id = t.tenant_id AND t.client_secr
 RETURNING t.organization_id, old.last_sync_problem AS was_problem, old.first_sync_failure_at AS was_first_failure_at,
     old.sync_failing_since AS was_failing_since,
     t.key_vault_checked_at, t.key_vault_problem, t.key_vault_first_failure_at, t.key_vault_failing_since,
-    t.write_insufficient_since, t.notified_failing_since, old.sync_mode AS was_sync_mode, t.display_name;
+    t.write_insufficient_since, t.notified_failing_since, old.sync_mode AS was_sync_mode, t.sync_mode, t.display_name;
+
+-- name: SwitchEntraTenantToDeltaSync :one
+-- Switches an Entra tenant that has list syncs back to delta queries, as Test
+-- the connection does once Microsoft Graph answers one, through the connection
+-- whose client secret was set at connection_set_at. Its next sync is a full
+-- sync from a delta query. No row if it has no list syncs, or its connection
+-- changed meanwhile.
+UPDATE entra_tenants
+SET sync_mode = 'delta', delta_link = NULL, sync_mode_changed_at = now()
+WHERE organization_id = @organization_id AND tenant_id = @tenant_id
+  AND sync_mode = 'list' AND client_secret_set_at = @connection_set_at
+RETURNING display_name;
 
 -- name: RecordSyncFailed :one
 -- Records a failed sync at failed_at, the database's clock (GetClock). If the

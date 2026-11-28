@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { HttpResponse, http } from "msw";
 import { describe, expect, it, vi } from "vitest";
 
 import type { AppRegistration, AuditEntry, EntraTenant } from "../../api/client";
@@ -35,6 +36,9 @@ const synced: EntraTenant = {
     lastErrorAt: null,
     failingSince: null,
     lagSeconds: 42,
+    mode: "delta",
+    intervalSeconds: 60,
+    modeChangedAt: null,
   },
   selfRotation: selfRotation(),
   signInApproval: {
@@ -464,6 +468,9 @@ describe("an Entra tenant's page", () => {
         lastErrorAt: null,
         failingSince: null,
         lagSeconds: null,
+        mode: "delta",
+        intervalSeconds: 60,
+        modeChangedAt: null,
       },
       appRegistrationCount: 0,
     };
@@ -563,6 +570,87 @@ describe("an Entra tenant's page", () => {
     expect(await screen.findByText(/^Only Organization admins can see/)).toBeInTheDocument();
     expect(screen.queryByRole("tablist")).not.toBeInTheDocument();
     expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("says on the Access card that a delta tenant syncs by delta query, and how often", async () => {
+    server.use(...tenantHandlers());
+    renderApp(path);
+    const access = await screen.findByRole("region", { name: "Access" });
+    const sync = within(access).getByText("Sync").nextElementSibling;
+    expect(sync).toHaveTextContent(/^Delta query, every 60 seconds$/);
+  });
+
+  it("says on the Access card that a list sync tenant has no delta queries, since when, and how to undo it", async () => {
+    const listed: EntraTenant = {
+      ...synced,
+      sync: {
+        ...synced.sync,
+        mode: "list",
+        intervalSeconds: 600,
+        modeChangedAt: "2026-11-14T08:30:00Z",
+      },
+    };
+    server.use(...tenantHandlers(listed));
+    renderApp(path);
+    const access = await screen.findByRole("region", { name: "Access" });
+    const sync = within(access).getByText("Sync").nextElementSibling;
+    // The interval it really gets: the Organization's list sync interval.
+    expect(sync).toHaveTextContent("List sync, every 10 minutes");
+    expect(sync).toHaveTextContent(
+      "This Entra tenant has no delta queries, so Lookout reads every app registration each time.",
+    );
+    expect(sync).toHaveTextContent(/Switched to list sync .*2026/);
+    expect(sync).toHaveTextContent("Test the connection, or save it, to try a delta query again.");
+    expect(document.body).not.toHaveTextContent(/B2C/);
+  });
+
+  it("tests a list sync tenant's connection, and says it switched back to delta query", async () => {
+    const listed: EntraTenant = {
+      ...synced,
+      sync: {
+        ...synced.sync,
+        mode: "list",
+        intervalSeconds: 300,
+        modeChangedAt: "2026-11-14T08:30:00Z",
+      },
+    };
+    let tested = false;
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.entraTenants({ entraTenants: [listed] }),
+      // Once tested, it reloads as a delta tenant.
+      http.get(`/api/v1/orgs/contoso/entra-tenants/${synced.tenantId}`, () =>
+        HttpResponse.json(tested ? synced : listed),
+      ),
+      http.post(`/api/v1/orgs/contoso/entra-tenants/${synced.tenantId}/test`, () => {
+        tested = true;
+        return HttpResponse.json({
+          ok: true,
+          problem: null,
+          message:
+            "The connection works. Microsoft Graph accepted a delta query, so Lookout switched this Entra tenant back to delta query.",
+          writeMode: "owned_only",
+          grantedPermissions: ["Application.Read.All", "Application.ReadWrite.OwnedBy"],
+        });
+      }),
+    );
+    renderApp(path);
+    const access = await screen.findByRole("region", { name: "Access" });
+    expect(within(access).getByText("Sync").nextElementSibling).toHaveTextContent(
+      "List sync, every 5 minutes",
+    );
+    await userEvent.click(
+      screen.getByRole("button", { name: "Test the connection to Contoso production" }),
+    );
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "switched this Entra tenant back to delta query",
+    );
+    await waitFor(() => {
+      expect(within(access).getByText("Sync").nextElementSibling).toHaveTextContent(
+        /^Delta query, every 60 seconds$/,
+      );
+    });
   });
 
   it("tests its connection from the header, and says what it found", async () => {

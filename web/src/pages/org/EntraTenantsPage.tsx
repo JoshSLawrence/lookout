@@ -375,12 +375,15 @@ function syncOf(t: EntraTenant): { pill: ReactNode; line: ReactNode; tone?: "dan
         line: (
           <>
             {s.lastSucceededAt && ago(s.lagSeconds, s.lastSucceededAt)}
-            {s.lastFullSyncAt && (
-              <>
-                {" · full sync "}
-                <Time at={s.lastFullSyncAt} dateOnly />
-              </>
-            )}
+            {/* A list sync reads everything each time: when the last full sync was says little. */}
+            {s.mode === "list"
+              ? " · list sync"
+              : s.lastFullSyncAt && (
+                  <>
+                    {" · full sync "}
+                    <Time at={s.lastFullSyncAt} dateOnly />
+                  </>
+                )}
           </>
         ),
         ...failedOnce,

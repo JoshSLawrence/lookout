@@ -144,6 +144,7 @@ interface Draft {
   deletionWarningLocked: boolean;
   offsets: string;
   syncInterval: string;
+  listSyncInterval: string;
 }
 
 function draftOf(d: OrganizationDefaults): Draft {
@@ -159,6 +160,7 @@ function draftOf(d: OrganizationDefaults): Draft {
     deletionWarningLocked: d.deletionWarningOffset.locked,
     offsets: d.unmanagedExpiryWarningOffsets.days.join(", "),
     syncInterval: String(d.syncIntervalSeconds),
+    listSyncInterval: String(d.listSyncIntervalSeconds),
   };
 }
 
@@ -167,6 +169,15 @@ const MIN_SYNC_INTERVAL_SECONDS = 30;
 const MAX_SYNC_INTERVAL_SECONDS = 3600;
 const SYNC_INTERVAL_FIELD = "syncIntervalSeconds";
 const syncIntervalRange = `Enter a whole number of seconds from ${String(MIN_SYNC_INTERVAL_SECONDS)} to ${String(MAX_SYNC_INTERVAL_SECONDS)}.`;
+
+/**
+ * The list sync interval's bounds, in seconds, as the API enforces them: 5
+ * minutes to an hour, whatever the sync interval.
+ */
+const MIN_LIST_SYNC_INTERVAL_SECONDS = 300;
+const MAX_LIST_SYNC_INTERVAL_SECONDS = 3600;
+const LIST_SYNC_INTERVAL_FIELD = "listSyncIntervalSeconds";
+const listSyncIntervalRange = `Enter a whole number of seconds from ${String(MIN_LIST_SYNC_INTERVAL_SECONDS)} to ${String(MAX_LIST_SYNC_INTERVAL_SECONDS)} (5 minutes to an hour).`;
 
 const wholeNumber = /^\d{1,6}$/;
 const notANumber = "Enter a whole number of days.";
@@ -191,6 +202,10 @@ function parse(d: Draft): { defaults?: OrganizationDefaults; errors: Record<stri
     .filter((s) => s !== "");
   const syncInterval = d.syncInterval.trim();
   if (!wholeNumber.test(syncInterval)) errors[SYNC_INTERVAL_FIELD] = [syncIntervalRange];
+  const listSyncInterval = d.listSyncInterval.trim();
+  if (!wholeNumber.test(listSyncInterval)) {
+    errors[LIST_SYNC_INTERVAL_FIELD] = [listSyncIntervalRange];
+  }
   if (!parts.every((p) => wholeNumber.test(p))) {
     errors["unmanagedExpiryWarningOffsets.days"] = [
       "Enter whole numbers of days, separated by commas, such as 30, 14, 7. Leave it empty for no Expiry warnings.",
@@ -206,6 +221,7 @@ function parse(d: Draft): { defaults?: OrganizationDefaults; errors: Record<stri
       deletionWarningOffset: { days: deletionWarning, locked: d.deletionWarningLocked },
       unmanagedExpiryWarningOffsets: { days: parts.map(Number) },
       syncIntervalSeconds: Number(syncInterval),
+      listSyncIntervalSeconds: Number(listSyncInterval),
     },
   };
 }
@@ -293,6 +309,13 @@ function DefaultsForm({
     const seconds = defaults.syncIntervalSeconds;
     if (seconds < MIN_SYNC_INTERVAL_SECONDS || seconds > MAX_SYNC_INTERVAL_SECONDS) {
       errors[SYNC_INTERVAL_FIELD] = [syncIntervalRange];
+    }
+    const listSeconds = defaults.listSyncIntervalSeconds;
+    if (
+      listSeconds < MIN_LIST_SYNC_INTERVAL_SECONDS ||
+      listSeconds > MAX_LIST_SYNC_INTERVAL_SECONDS
+    ) {
+      errors[LIST_SYNC_INTERVAL_FIELD] = [listSyncIntervalRange];
     }
   }
   // The API has the last word, in case it knows a rule this page doesn't.
@@ -497,11 +520,20 @@ function DefaultsForm({
         <Card title="Sync and schedule" description="These apply to the whole Organization.">
           <DaysSetting
             label="Sync interval (seconds)"
-            help={`How often Lookout checks each Entra tenant for changes: ${String(MIN_SYNC_INTERVAL_SECONDS)} to ${String(MAX_SYNC_INTERVAL_SECONDS)} seconds. A full sync still runs nightly. It applies to the whole Organization, so it has no lock.`}
+            help={`How often Lookout checks each Entra tenant that has delta queries for changes: ${String(MIN_SYNC_INTERVAL_SECONDS)} to ${String(MAX_SYNC_INTERVAL_SECONDS)} seconds. A tenant without them follows the list sync interval. A full sync still runs nightly. It applies to the whole Organization, so it has no lock.`}
             value={draft.syncInterval}
             errors={errors[SYNC_INTERVAL_FIELD]}
             onChange={(syncInterval) => {
               update({ syncInterval });
+            }}
+          />
+          <DaysSetting
+            label="List sync interval (seconds)"
+            help={`How often Lookout reads every app registration of an Entra tenant that has no delta queries: ${String(MIN_LIST_SYNC_INTERVAL_SECONDS)} to ${String(MAX_LIST_SYNC_INTERVAL_SECONDS)} seconds (5 minutes to an hour). It’s apart from the sync interval, which doesn’t limit it.`}
+            value={draft.listSyncInterval}
+            errors={errors[LIST_SYNC_INTERVAL_FIELD]}
+            onChange={(listSyncInterval) => {
+              update({ listSyncInterval });
             }}
           />
           <TimeZoneSetting

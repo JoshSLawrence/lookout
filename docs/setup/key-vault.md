@@ -240,9 +240,10 @@ Fabrikam tenant and a vault in the Contoso one.
 
 An Entra tenant that can't hold a vault, such as an Azure AD B2C tenant,
 needs this: its vault is in another Entra tenant, usually the one that holds
-the Azure subscription. This page covers only the vault. Lookout doesn't
-claim to support Azure AD B2C tenants otherwise: whether it can sync one's
-app registrations, and create client secrets on them, is separate work.
+the Azure subscription. This page covers only the vault. Lookout syncs an
+Azure AD B2C tenant's app registrations with a list sync, as
+[Azure AD B2C tenants](entra-connection.md#azure-ad-b2c-tenants) says, which
+also says what isn't confirmed yet, such as creating client secrets there.
 
 ## Key Vault connections
 

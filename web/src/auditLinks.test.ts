@@ -130,6 +130,27 @@ describe("an audit entry's link", () => {
     });
   });
 
+  it("is on the words for the Entra tenant a switch back to delta query doesn't name", () => {
+    const tenant = { type: "entra_tenant", id: "aaaaaaaa-1111-4111-8111-111111111111" };
+    expect(
+      linked(
+        entry({
+          action: "entra_tenant.switched_to_delta_sync",
+          target: tenant,
+          details: { displayName: "Contoso customers" },
+        }),
+      ),
+    ).toEqual({
+      parts: [
+        "Switched back to delta query: Microsoft Graph accepted delta queries for ",
+        "this Entra tenant",
+        ".",
+      ],
+      to: "/o/$orgSlug/entra-tenants/$tenantId",
+      params: { orgSlug: "contoso", tenantId: tenant.id },
+    });
+  });
+
   it("is on the Mail connection", () => {
     expect(
       linked(

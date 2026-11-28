@@ -31,11 +31,16 @@ type FakeTenantSeed struct {
 	// and works only against FakeGraph.
 	ClientSecret string
 	WriteMode    WriteMode
+	// NoDelta makes it refuse delta queries, as Graph refuses an Azure AD
+	// B2C tenant's, so Lookout gives it list syncs (SetDeltaUnsupported).
+	NoDelta bool
 }
 
 // The fake Entra tenants. Contoso, Fabrikam and Tailspin are the home
 // tenants of the fake sign-in page's identities (package auth), so
-// registering one with "users may sign in" lets its people sign in.
+// registering one with "users may sign in" lets its people sign in. Contoso
+// Customers has no delta queries, so it has list syncs, and nobody signs in
+// from it.
 var FakeTenants = []FakeTenantSeed{
 	{
 		TenantID:     uuid.MustParse(config.FakeOperatorTenantID),
@@ -57,6 +62,14 @@ var FakeTenants = []FakeTenantSeed{
 		ClientID:     uuid.MustParse("7d2e3f40-5162-4c73-8d84-e9f0a1b2c3d4"),
 		ClientSecret: fakeClientSecret("tailspin"),
 		WriteMode:    WriteModeReadOnly,
+	},
+	{
+		TenantID:     uuid.MustParse("4e8b2d6f-9a1c-4f3e-b7d5-0c2a6e8f1b3d"),
+		DisplayName:  "Contoso Customers",
+		ClientID:     uuid.MustParse("8e3f4051-6273-4d84-9e95-f0a1b2c3d4e5"),
+		ClientSecret: fakeClientSecret("contoso-customers"),
+		WriteMode:    WriteModeTenantWide,
+		NoDelta:      true,
 	},
 }
 
@@ -206,6 +219,7 @@ func (g *FakeGraph) seed(s FakeTenantSeed) {
 
 		servicePrincipals: map[uuid.UUID]bool{},
 		unlisted:          map[uuid.UUID]bool{},
+		noDelta:           s.NoDelta,
 	}
 	g.tenants[s.TenantID] = t
 	// The seeded app registrations' dates are whole days, so every process
@@ -224,20 +238,26 @@ func (g *FakeGraph) seed(s FakeTenantSeed) {
 	conn.app.ClientSecrets[0].Hint = &hint
 	name := s.DisplayName
 	// Contoso and Fabrikam have approved the fake sign-in app registration;
-	// Tailspin hasn't. Every connection has Application.Read.All, so it can
-	// tell.
-	if s.WriteMode == WriteModeTenantWide || s.WriteMode == WriteModeOwnedOnly {
+	// Tailspin and Contoso Customers haven't. Every connection has
+	// Application.Read.All, so it can tell.
+	if !s.NoDelta && (s.WriteMode == WriteModeTenantWide || s.WriteMode == WriteModeOwnedOnly) {
 		t.servicePrincipals[uuid.MustParse(config.FakeSignInClientID)] = true
 	}
-	switch s.WriteMode {
-	case WriteModeTenantWide:
+	switch {
+	case s.NoDelta:
+		// A customer-facing tenant's apps. It offers no app management
+		// policy, as an Azure AD B2C tenant may not.
+		add(name+" Storefront", []uuid.UUID{fakeAvery}, []FakeCredential{{"storefront", 75 * day}}, nil)
+		add(name+" Mobile App", nil, []FakeCredential{{"mobile-app", 150 * day}}, nil)
+		t.policy = PasswordLifetime{Status: PasswordLifetimeUnsupported}
+	case s.WriteMode == WriteModeTenantWide:
 		add(name+" Payroll API", []uuid.UUID{fakeAvery}, []FakeCredential{{"payroll-prod", 20 * day}, {"payroll-old", -3 * day}}, nil)
 		add(name+" HR Portal", []uuid.UUID{fakeBlake}, []FakeCredential{{"hr-portal", 200 * day}}, []FakeCredential{{"CN=hr-portal", 365 * day}})
 		add(name+" Build Pipeline", []uuid.UUID{fakeAvery, fakeBlake}, []FakeCredential{{"ci", 6 * day}, {"ci-next", 90 * day}}, nil)
 		add(name+" Data Export", nil, []FakeCredential{{"export", 45 * day}}, nil)
 		add(name+" Legacy CRM", []uuid.UUID{fakeBlake}, nil, []FakeCredential{{"CN=legacy-crm", 30 * day}})
 		t.policy = PasswordLifetime{Status: PasswordLifetimeSet, MaxLifetime: "P365D", Days: 365}
-	case WriteModeOwnedOnly:
+	case s.WriteMode == WriteModeOwnedOnly:
 		add(name+" Orders", []uuid.UUID{t.spID}, []FakeCredential{{"orders", 25 * day}}, nil)
 		add(name+" Website", []uuid.UUID{fakeDana}, []FakeCredential{{"website", 120 * day}}, nil)
 		t.policy = PasswordLifetime{Status: PasswordLifetimeUnreadable}
@@ -434,6 +454,21 @@ func (f *fakeTenantGraph) Permissions(ctx context.Context) (Permissions, error) 
 }
 
 const fakeDeltaPrefix = "https://graph.fake.invalid/v1.0/applications/delta?$deltatoken="
+
+// ProbeDelta implements TenantGraph. It counts as a delta query.
+func (f *fakeTenantGraph) ProbeDelta(ctx context.Context) error {
+	t, err := f.tenant(ctx, true)
+	if err != nil {
+		return err
+	}
+	defer f.g.mu.Unlock()
+	t.deltaQueries++
+	if t.noDelta {
+		refusal := &GraphError{Status: 400, Code: "Request_UnsupportedQuery", Message: "Change enumeration is not supported for requested tenant."}
+		return fmt.Errorf("%w: %w", ErrDeltaUnsupported, refusal)
+	}
+	return nil
+}
 
 // ApplicationsDelta implements TenantGraph.
 func (f *fakeTenantGraph) ApplicationsDelta(ctx context.Context, deltaLink string) (Delta, error) {

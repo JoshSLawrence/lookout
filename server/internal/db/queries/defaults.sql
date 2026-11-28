@@ -24,12 +24,18 @@ ON CONFLICT (organization_id) DO UPDATE SET
     unmanaged_expiry_warning_offset_days = EXCLUDED.unmanaged_expiry_warning_offset_days,
     updated_at = now();
 
--- name: GetOrganizationSyncInterval :one
--- How often the worker syncs each of the Organization's Entra tenants.
-SELECT sync_interval_seconds FROM organizations WHERE id = @organization_id;
+-- name: GetOrganizationSyncIntervals :one
+-- How often the worker syncs each of the Organization's Entra tenants: one
+-- with delta queries every sync_interval_seconds, and one without, which has
+-- list syncs, every list_sync_interval_seconds.
+SELECT sync_interval_seconds, list_sync_interval_seconds FROM organizations WHERE id = @organization_id;
 
 -- name: SetOrganizationSyncInterval :exec
 UPDATE organizations SET sync_interval_seconds = @sync_interval_seconds
+WHERE id = @organization_id;
+
+-- name: SetOrganizationListSyncInterval :exec
+UPDATE organizations SET list_sync_interval_seconds = @list_sync_interval_seconds
 WHERE id = @organization_id;
 
 -- name: ListEntraTenantPasswordLifetimes :many

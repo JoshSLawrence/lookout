@@ -9,6 +9,7 @@ import {
   csrf,
   entraTenantFleet,
   fakeContoso,
+  fakeContosoCustomers,
   orgTab,
   unique,
 } from "./helpers";
@@ -236,4 +237,82 @@ test("Entra tenants are a table: one, three or ten, those that can't sync first"
   await page.setViewportSize({ width: 320, height: 700 });
   await expect(rows.nth(1)).toContainText("41 app registrations");
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
+test("an Entra tenant without delta queries has list syncs, and its page says so", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const org = unique("E2E List sync");
+  await signIn(page);
+  await createOrganization(page, org);
+  const tenantId = randomUUID();
+  const name = `Contoso Customers ${org.suffix}`;
+  const res = await page.request.post(`/api/v1/orgs/${org.slug}/entra-tenants`, {
+    headers: await csrf(page),
+    data: { tenantId, displayName: name, ...fakeContosoCustomers },
+  });
+  expect(res.status()).toBe(201);
+  // Its first sync falls back to a list sync, and passes.
+  await expect
+    .poll(
+      async () => {
+        const got = await page.request.get(`/api/v1/orgs/${org.slug}/entra-tenants/${tenantId}`);
+        return ((await got.json()) as { sync: { mode: string; lastSucceededAt: string | null } })
+          .sync;
+      },
+      { timeout: 45_000 },
+    )
+    .toMatchObject({ mode: "list", lastSucceededAt: expect.any(String) });
+
+  // The table says so under Synced, with no column or Pill of its own.
+  await page.goto(`/o/${org.slug}/entra-tenants`);
+  const row = page.getByRole("row", { name: new RegExp(name) });
+  await expect(row).toContainText("Synced");
+  await expect(row).toContainText(/ago · list sync/);
+
+  // Its page says which sync, how often, why, and how to undo it.
+  await row.getByRole("link", { name }).click();
+  const access = page.getByRole("tabpanel", { name: "Connection" }).getByRole("region", {
+    name: "Access",
+  });
+  await expect(access).toContainText("List sync, every 5 minutes");
+  await expect(access).toContainText(
+    "This Entra tenant has no delta queries, so Lookout reads every app registration each time.",
+  );
+  await expect(access).toContainText(
+    "Test the connection, or save it, to try a delta query again.",
+  );
+  await expect(access).toContainText("Not offered in this Entra tenant");
+  await expect(page.locator("body")).not.toContainText("B2C");
+  expect(await axeInBothThemes(page)).toEqual([]);
+
+  // Testing the connection tries a delta query again: still refused, it
+  // stays on list sync, and the test passes.
+  await page.getByRole("button", { name: `Test the connection to ${name}` }).click();
+  const result = page.getByRole("status").filter({ hasText: "The connection works." });
+  await expect(result).toContainText(
+    "Microsoft Graph still refuses delta queries for this Entra tenant, so Lookout keeps a list sync.",
+  );
+  await expect(access).toContainText("List sync, every 5 minutes");
+
+  // Its Activity says when Lookout switched it.
+  await page.getByRole("tab", { name: "Activity" }).click();
+  await expect(
+    page
+      .getByRole("tabpanel", { name: "Activity" })
+      .getByText(
+        "Switched to list sync: Microsoft Graph refused delta queries for this Entra tenant.",
+      ),
+  ).toBeVisible();
+
+  // A list sync interval set on the Defaults page is the one it gets.
+  await orgTab(page, "Defaults").click();
+  await page.getByRole("textbox", { name: "List sync interval (seconds)" }).fill("900");
+  await page.getByRole("button", { name: "Save defaults" }).click();
+  await expect(page.getByRole("status")).toHaveText("Saved.");
+  await page.goto(`/o/${org.slug}/entra-tenants/${tenantId}`);
+  await expect(
+    page.getByRole("tabpanel", { name: "Connection" }).getByRole("region", { name: "Access" }),
+  ).toContainText("List sync, every 15 minutes");
 });

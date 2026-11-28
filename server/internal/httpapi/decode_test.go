@@ -85,6 +85,7 @@ func TestUnknownFieldNamesAreNotEchoed(t *testing.T) {
 		"deletionWarningOffset":         d.DeletionWarningOffset,
 		"unmanagedExpiryWarningOffsets": d.UnmanagedExpiryWarningOffsets,
 		"syncIntervalSeconds":           d.SyncIntervalSeconds,
+		"listSyncIntervalSeconds":       d.ListSyncIntervalSeconds,
 	}
 	for name, body := range map[string]any{
 		"top level": map[string]any{pasted: 1},
@@ -169,6 +170,7 @@ func TestRequestBodiesRejectNestedUnknownFields(t *testing.T) {
 		"deletionWarningOffset":         d.DeletionWarningOffset,
 		"unmanagedExpiryWarningOffsets": d.UnmanagedExpiryWarningOffsets,
 		"syncIntervalSeconds":           d.SyncIntervalSeconds,
+		"listSyncIntervalSeconds":       d.ListSyncIntervalSeconds,
 	}
 	res = h.call(avery, http.MethodPut, "/api/v1/orgs/contoso/defaults", body)
 	wantError(t, res, http.StatusBadRequest, "bad_request")

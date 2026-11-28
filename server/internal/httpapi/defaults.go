@@ -89,6 +89,7 @@ func defaultsJSON(d tenancy.OrganizationDefaults) api.OrganizationDefaults {
 		DeletionWarningOffset:         api.DaysDefault(d.DeletionWarningOffset),
 		UnmanagedExpiryWarningOffsets: api.OffsetsDefault{Days: offsets},
 		SyncIntervalSeconds:           d.SyncIntervalSeconds,
+		ListSyncIntervalSeconds:       d.ListSyncIntervalSeconds,
 	}
 }
 
@@ -109,6 +110,7 @@ func defaultsFromJSON(b api.OrganizationDefaults) tenancy.OrganizationDefaults {
 			DeletionWarningOffset:         rotationpolicy.DaysDefault(b.DeletionWarningOffset),
 			UnmanagedExpiryWarningOffsets: rotationpolicy.OffsetsDefault{Days: offsets},
 		},
-		SyncIntervalSeconds: b.SyncIntervalSeconds,
+		SyncIntervalSeconds:     b.SyncIntervalSeconds,
+		ListSyncIntervalSeconds: b.ListSyncIntervalSeconds,
 	}
 }

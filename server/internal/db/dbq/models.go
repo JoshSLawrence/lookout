@@ -317,6 +317,7 @@ type EntraTenant struct {
 	FailingNotifiedAt            *time.Time
 	WriteInsufficientSince       *time.Time
 	SyncMode                     string
+	SyncModeChangedAt            *time.Time
 }
 
 type Invitation struct {
@@ -466,6 +467,7 @@ type Organization struct {
 	UnregisteredVaultEntraTenantID        *uuid.UUID
 	UnregisteredVaultsVersion             int32
 	UnregisteredVaultKeyVaultConnectionID *uuid.UUID
+	ListSyncIntervalSeconds               int32
 }
 
 type OrganizationDefault struct {

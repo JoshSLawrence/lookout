@@ -304,6 +304,24 @@ func (e DigestWeekday) Valid() bool {
 	}
 }
 
+// Defines values for EntraTenantSyncMode.
+const (
+	Delta EntraTenantSyncMode = "delta"
+	List  EntraTenantSyncMode = "list"
+)
+
+// Valid indicates whether the value is a known member of the EntraTenantSyncMode enum.
+func (e EntraTenantSyncMode) Valid() bool {
+	switch e {
+	case Delta:
+		return true
+	case List:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ExtraAddressDeliveryStatus.
 const (
 	ExtraAddressDeliveryStatusFailed  ExtraAddressDeliveryStatus = "failed"
@@ -2235,6 +2253,10 @@ type EntraTenantSync struct {
 	FailingSince *time.Time `json:"failingSince"`
 	InProgress   bool       `json:"inProgress"`
 
+	// IntervalSeconds How often, in seconds, it syncs: the Organization's sync interval
+	// for `delta`, and its list sync interval for `list`.
+	IntervalSeconds int `json:"intervalSeconds"`
+
 	// LagSeconds Seconds since the last successful sync. Null if it has never synced.
 	LagSeconds *int `json:"lagSeconds"`
 
@@ -2247,7 +2269,27 @@ type EntraTenantSync struct {
 	LastFullSyncAt  *time.Time `json:"lastFullSyncAt"`
 	LastStartedAt   *time.Time `json:"lastStartedAt"`
 	LastSucceededAt *time.Time `json:"lastSucceededAt"`
+
+	// Mode How Lookout syncs it. `delta` is a delta query, as for most Entra
+	// tenants. `list` is a list sync, for an Entra tenant that has no
+	// delta queries: Lookout reads every app registration each time.
+	// Lookout switches to `list` when Microsoft Graph refuses a delta
+	// query as unsupported, and back to `delta` when the connection is
+	// saved, or Test the connection finds Graph answers one.
+	Mode EntraTenantSyncMode `json:"mode"`
+
+	// ModeChangedAt When it last switched mode, by a sync or by Test the connection.
+	// Null if it has had delta queries from the start.
+	ModeChangedAt *time.Time `json:"modeChangedAt"`
 }
+
+// EntraTenantSyncMode How Lookout syncs it. `delta` is a delta query, as for most Entra
+// tenants. `list` is a list sync, for an Entra tenant that has no
+// delta queries: Lookout reads every app registration each time.
+// Lookout switches to `list` when Microsoft Graph refuses a delta
+// query as unsupported, and back to `delta` when the connection is
+// saved, or Test the connection finds Graph answers one.
+type EntraTenantSyncMode string
 
 // EntraVaultConnection An Entra tenant's Entra connection, as what may reach vaults too.
 type EntraVaultConnection struct {
@@ -2912,7 +2954,8 @@ type Organization struct {
 // secret expires its replacement is created; the Heads-up and the
 // Deletion warning go out the heads-up offset and the
 // deletion-warning offset days before it expires. The sync interval
-// is an Organization setting, which nothing overrides either.
+// and the list sync interval are Organization settings, which nothing
+// overrides either.
 type OrganizationDefaults struct {
 	// DeletionWarningOffset A number of days before a managed client secret expires, and whether it's Locked.
 	DeletionWarningOffset DaysDefault `json:"deletionWarningOffset"`
@@ -2927,6 +2970,16 @@ type OrganizationDefaults struct {
 	//
 	// Example: {"allowedDays":[90,180,365,545,730],"days":180,"locked":false}
 	Lifetime LifetimeDefault `json:"lifetime"`
+
+	// ListSyncIntervalSeconds How often, in seconds, the worker runs a list sync of each of the
+	// Organization's Entra tenants that have no delta queries, which
+	// reads every app registration each time. 300 (5 minutes) to start
+	// with, and from 300 to 3600 (an hour). It's apart from
+	// `syncIntervalSeconds`, which neither bounds nor follows it.
+	//
+	//
+	// Example: 300
+	ListSyncIntervalSeconds int `json:"listSyncIntervalSeconds"`
 
 	// RotationThreshold A number of days before a managed client secret expires, and whether it's Locked.
 	RotationThreshold DaysDefault `json:"rotationThreshold"`

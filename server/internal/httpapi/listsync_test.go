@@ -22,6 +22,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/lifecycle"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
 
 // List sync: an Entra tenant that has no delta queries, such as an Azure AD
@@ -485,8 +486,8 @@ func TestSyncKeepsAClientSecretCreatedWhileItRead(t *testing.T) {
 	}
 }
 
-// An Entra tenant with a list sync is due every entra.ListSyncInterval,
-// whatever its Organization's sync interval.
+// An Entra tenant with a list sync is due every list sync interval, 5
+// minutes to start with, whatever its Organization's sync interval.
 func TestListSyncSchedule(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOptions{})
@@ -504,22 +505,20 @@ func TestListSyncSchedule(t *testing.T) {
 		}
 		return slices.Contains(ids, tid)
 	}
-	if entra.ListSyncInterval != 5*time.Minute {
-		t.Errorf("ListSyncInterval = %v, want 5 minutes", entra.ListSyncInterval)
+	if got := h.defaults(avery, "contoso").ListSyncIntervalSeconds; got != tenancy.DefaultListSyncIntervalSeconds {
+		t.Errorf("a new Organization's list sync interval = %d, want 300", got)
 	}
 	h.exec(`UPDATE entra_tenants SET last_sync_finished_at = now() - interval '61 seconds' WHERE tenant_id = $1`, tid)
 	if due() {
 		t.Error("a list sync tenant was due 61 seconds after its last sync")
 	}
-	h.exec(`UPDATE entra_tenants SET last_sync_finished_at = now() - make_interval(secs => $2) WHERE tenant_id = $1`,
-		tid, (entra.ListSyncInterval - 10*time.Second).Seconds())
+	h.exec(`UPDATE entra_tenants SET last_sync_finished_at = now() - interval '290 seconds' WHERE tenant_id = $1`, tid)
 	if due() {
-		t.Error("a list sync tenant was due before ListSyncInterval")
+		t.Error("a list sync tenant was due before its 5-minute list sync interval")
 	}
-	h.exec(`UPDATE entra_tenants SET last_sync_finished_at = now() - make_interval(secs => $2) WHERE tenant_id = $1`,
-		tid, (entra.ListSyncInterval + time.Second).Seconds())
+	h.exec(`UPDATE entra_tenants SET last_sync_finished_at = now() - interval '301 seconds' WHERE tenant_id = $1`, tid)
 	if !due() {
-		t.Error("a list sync tenant wasn't due after ListSyncInterval")
+		t.Error("a list sync tenant wasn't due after its 5-minute list sync interval")
 	}
 	// Not held back by a longer Organization sync interval.
 	h.exec(`UPDATE organizations SET sync_interval_seconds = 1800 WHERE id = $1`, org.Id)

@@ -262,10 +262,30 @@ func (s *Service) allowTest(tenantID uuid.UUID) error {
 }
 
 // Tenant is a registered Entra tenant, with how many app registrations the
-// mirror holds for it.
+// mirror holds for it, and how often it syncs.
 type Tenant struct {
 	dbq.EntraTenant
 	AppRegistrations int64
+	// SyncIntervalSeconds is how often it syncs: its Organization's sync
+	// interval for a delta query, or its list sync interval for a list sync.
+	SyncIntervalSeconds int
+}
+
+// intervalOf is how often an Entra tenant syncs, by its sync mode, with its
+// Organization's intervals.
+func intervalOf(row dbq.EntraTenant, iv dbq.GetOrganizationSyncIntervalsRow) int {
+	if row.SyncMode == syncModeList {
+		return int(iv.ListSyncIntervalSeconds)
+	}
+	return int(iv.SyncIntervalSeconds)
+}
+
+func (s *Service) intervals(ctx context.Context, orgID uuid.UUID) (dbq.GetOrganizationSyncIntervalsRow, error) {
+	iv, err := s.q.GetOrganizationSyncIntervals(ctx, orgID)
+	if err != nil {
+		return dbq.GetOrganizationSyncIntervalsRow{}, fmt.Errorf("read the Organization's sync intervals: %w", err)
+	}
+	return iv, nil
 }
 
 // Registration is what an Organization admin enters to register an Entra
@@ -307,9 +327,13 @@ func (s *Service) List(ctx context.Context, m tenancy.Membership) ([]Tenant, err
 	if err != nil {
 		return nil, err
 	}
+	iv, err := s.intervals(ctx, m.OrgID)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]Tenant, len(rows))
 	for i, r := range rows {
-		out[i] = Tenant{EntraTenant: r, AppRegistrations: counts[r.TenantID]}
+		out[i] = Tenant{EntraTenant: r, AppRegistrations: counts[r.TenantID], SyncIntervalSeconds: intervalOf(r, iv)}
 	}
 	return out, nil
 }
@@ -332,7 +356,11 @@ func (s *Service) withCount(ctx context.Context, row dbq.EntraTenant) (Tenant, e
 	if err != nil {
 		return Tenant{}, err
 	}
-	return Tenant{EntraTenant: row, AppRegistrations: counts[row.TenantID]}, nil
+	iv, err := s.intervals(ctx, row.OrganizationID)
+	if err != nil {
+		return Tenant{}, err
+	}
+	return Tenant{EntraTenant: row, AppRegistrations: counts[row.TenantID], SyncIntervalSeconds: intervalOf(row, iv)}, nil
 }
 
 func (s *Service) counts(ctx context.Context, orgID uuid.UUID) (map[uuid.UUID]int64, error) {
@@ -461,7 +489,8 @@ func (s *Service) Register(ctx context.Context, m tenancy.Membership, r Registra
 		return Tenant{}, err
 	}
 	s.log.InfoContext(ctx, "registered an Entra tenant", "organization_id", m.OrgID, "tenant_id", row.TenantID)
-	return Tenant{EntraTenant: row}, nil
+	// It has no app registrations yet.
+	return s.withCount(ctx, row)
 }
 
 // errTenantTaken means the Entra tenant is already registered somewhere.
@@ -756,6 +785,15 @@ const TestTimeout = azure.RequestTimeout
 // the permissions granted to it, then stores the write mode they give.
 // Only Organization admins can: the admin asks it to, to check the
 // connection works.
+//
+// For an Entra tenant with list syncs, a connection that works then tries a
+// delta query (ProbeDelta), so a tenant that switched to list sync has a way
+// back besides saving its connection. If Microsoft Graph answers it, the
+// tenant switches back to delta queries, recorded in the audit log as the
+// admin's; its next sync is a full sync from a delta query, which switches it
+// to list sync again if Graph refuses that one. If Graph refuses it as
+// unsupported, the tenant stays on list sync and the test still passes.
+// Anything else fails the test, as any other read would.
 func (s *Service) Test(ctx context.Context, m tenancy.Membership, tenantID uuid.UUID) (TestResult, error) {
 	if !m.IsAdmin() {
 		return TestResult{}, tenancy.ErrForbidden
@@ -813,12 +851,108 @@ func (s *Service) Test(ctx context.Context, m tenancy.Membership, tenantID uuid.
 	case azure.WriteModeReadOnly:
 		res.Message = "The connection works, but it only has Application.Read.All: Lookout can show this Entra tenant's app registrations but can't rotate any client secrets. Grant Application.ReadWrite.All, or Application.ReadWrite.OwnedBy, to let it."
 	default:
-		res = TestResult{
+		return TestResult{
 			Problem: azure.ProblemConsentMissing, Message: azure.ProblemConsentMissing.Advice(),
 			WriteMode: &perms.WriteMode, Granted: perms.Granted,
+		}, nil
+	}
+	if row.SyncMode == syncModeList {
+		words, err := s.retryDelta(ctx, m, tg, row)
+		if errors.Is(err, tenancy.ErrNotFound) || errors.Is(err, tenancy.ErrForbidden) {
+			// Removed while the test ran, or the admin is one no longer.
+			return TestResult{}, err
 		}
+		if err != nil {
+			s.log.InfoContext(ctx, "Test connection: can't try a delta query", "tenant_id", tenantID, "error", err)
+			res := failed(err)
+			res.WriteMode, res.Granted = &perms.WriteMode, perms.Granted
+			return res, nil
+		}
+		res.Message += " " + words
 	}
 	return res, nil
+}
+
+// Test connection's words for what trying a delta query found.
+const (
+	switchedToDeltaWords = "Microsoft Graph accepted a delta query, so Lookout switched this Entra tenant back to delta query. Its next sync reads every app registration."
+	stillListWords       = "Microsoft Graph still refuses delta queries for this Entra tenant, so Lookout keeps a list sync."
+	// The test didn't switch it, as it changed meanwhile.
+	alreadyDeltaWords      = "Microsoft Graph accepted a delta query. This Entra tenant had already switched back to delta query while the test ran."
+	connectionChangedWords = "Microsoft Graph accepted a delta query, but this Entra tenant's connection changed while the test ran, so Lookout left it on list sync. Test the connection again."
+	changedWords           = "Microsoft Graph accepted a delta query, but this Entra tenant changed while the test ran, so Lookout left it on list sync. Test the connection again."
+)
+
+// retryDelta tries a delta query of an Entra tenant with list syncs, for Test
+// connection, and switches it back to delta queries if Graph answers it. It
+// returns what it found, in words for the test's message, or the error of a
+// delta query Graph didn't answer for any other reason.
+func (s *Service) retryDelta(ctx context.Context, m tenancy.Membership, tg azure.TenantGraph, row dbq.EntraTenant) (string, error) {
+	err := tg.ProbeDelta(ctx)
+	if errors.Is(err, azure.ErrDeltaUnsupported) {
+		return stillListWords, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("try a delta query: %w", err)
+	}
+	words := switchedToDeltaWords
+	err = s.inTx(ctx, func(q *dbq.Queries) error {
+		// Still an Organization admin, as the audit entry says, now the
+		// Organization is locked: one demoted or removed while Graph
+		// answered switches nothing.
+		if err := tenancy.LockAsAdmin(ctx, q, m); err != nil {
+			return err
+		}
+		name, err := q.SwitchEntraTenantToDeltaSync(ctx, dbq.SwitchEntraTenantToDeltaSyncParams{
+			OrganizationID: m.OrgID, TenantID: row.TenantID, ConnectionSetAt: row.ClientSecretSetAt,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Nothing switched: say what it is now.
+			words, err = changedMeanwhile(ctx, q, m, row)
+			return err
+		}
+		if err != nil {
+			return fmt.Errorf("switch the Entra tenant back to delta queries: %w", err)
+		}
+		return audit.Record(ctx, q, audit.Entry{
+			Organization: &m.OrgID,
+			Actor:        m.Actor(),
+			Action:       audit.EntraTenantSwitchedToDeltaSync,
+			TargetType:   audit.TargetEntraTenant,
+			TargetID:     row.TenantID.String(),
+			Related:      audit.ForEntraTenant(row.TenantID),
+			Details:      map[string]any{"displayName": name},
+		})
+	})
+	if err != nil {
+		return "", err
+	}
+	if words == switchedToDeltaWords {
+		s.log.InfoContext(ctx, "Test connection: Microsoft Graph answered a delta query, so the Entra tenant has delta syncs again", "tenant_id", row.TenantID)
+	}
+	return words, nil
+}
+
+// changedMeanwhile says what an Entra tenant that Test connection found
+// answers delta queries is now, when the test didn't switch it back to delta
+// queries because it changed while the test ran, from read, the row the test
+// read: its connection was saved, which switches it back itself, or changed,
+// or it was removed, which fails with tenancy.ErrNotFound.
+func changedMeanwhile(ctx context.Context, q *dbq.Queries, m tenancy.Membership, read dbq.EntraTenant) (string, error) {
+	now, err := q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: m.OrgID, TenantID: read.TenantID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", tenancy.ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("read Entra tenant: %w", err)
+	}
+	switch {
+	case now.SyncMode == syncModeDelta:
+		return alreadyDeltaWords, nil
+	case !now.ClientSecretSetAt.Equal(read.ClientSecretSetAt):
+		return connectionChangedWords, nil
+	}
+	return changedWords, nil
 }
 
 func failed(err error) TestResult {

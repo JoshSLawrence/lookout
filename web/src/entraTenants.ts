@@ -143,6 +143,33 @@ export function passwordLifetime(t: EntraTenant): string {
 }
 
 /**
+ * How often, in words: "every 60 seconds", "every 5 minutes", "every hour".
+ * Under two minutes, and anything not whole minutes, is in seconds, as the
+ * Defaults page sets the sync interval.
+ */
+export function everyWords(seconds: number): string {
+  const n = (count: number, unit: string) =>
+    `every ${String(count)} ${unit}${count === 1 ? "" : "s"}`;
+  if (seconds === 3600) return "every hour";
+  if (seconds > 3600 && seconds % 3600 === 0) return n(seconds / 3600, "hour");
+  if (seconds >= 120 && seconds % 60 === 0) return n(seconds / 60, "minute");
+  return n(seconds, "second");
+}
+
+/**
+ * How Lookout syncs the Entra tenant, and how often it really does: "Delta
+ * query, every 60 seconds" or "List sync, every 5 minutes".
+ */
+export function syncModeWords(t: EntraTenant): string {
+  const how = t.sync.mode === "list" ? "List sync" : "Delta query";
+  return `${how}, ${everyWords(t.sync.intervalSeconds)}`;
+}
+
+/** Why an Entra tenant has list syncs, on its page. */
+export const listSyncHelp =
+  "This Entra tenant has no delta queries, so Lookout reads every app registration each time.";
+
+/**
  * Where the Entra tenant's sync is, in a few words for a line under its
  * name, unless it's failing, whose line says since when: "synced 19 s ago",
  * "never synced", "synced 2 min ago · last sync failed".

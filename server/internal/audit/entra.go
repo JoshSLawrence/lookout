@@ -11,6 +11,11 @@ const (
 	// unsupported, so it has list syncs from now on. Saving its connection
 	// makes Lookout try a delta query again, and find it so again.
 	EntraTenantSwitchedToListSync Action = "entra_tenant.switched_to_list_sync"
+	// EntraTenantSwitchedToDeltaSync is an Organization admin's Test the
+	// connection finding that an Entra tenant with list syncs has delta
+	// queries again, as Microsoft Graph answered one, so it has delta syncs
+	// from now on.
+	EntraTenantSwitchedToDeltaSync Action = "entra_tenant.switched_to_delta_sync"
 )
 
 // TargetEntraTenant is an Entra tenant, identified by its tenant ID.
