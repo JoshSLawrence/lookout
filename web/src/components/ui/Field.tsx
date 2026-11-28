@@ -138,6 +138,9 @@ type ChoiceProps = Omit<ComponentProps<"input">, "type"> & {
    * Beside the label and help where the row has room (28rem), and under
    * them where it hasn't, such as a preview of the choice. Not part of the
    * label: a picture there should be aria-hidden, with the label saying it.
+   * With an aside, the row is a container around the grid, and className
+   * goes on it; a press anywhere on it, the aside and help included, makes
+   * the choice.
    */
   aside?: ReactNode;
 };
@@ -166,15 +169,16 @@ function Choice({
 }: ChoiceProps & { type: "checkbox" | "radio" }) {
   const id = useId();
   const helpId = `${id}-help`;
+  const hasAside = aside !== undefined && aside !== null && aside !== false;
   const row = (
     <div
       className={cx(
-        "grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-[13.5px] text-fg has-disabled:opacity-60",
+        "grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-[13.5px] text-fg",
         // With an aside, the row is the container it measures, below.
-        aside === undefined
-          ? className
-          : // A third row takes the aside's extra height, so the help stays under the label.
-            "@md:grid-cols-[auto_minmax(0,1fr)_auto] @md:grid-rows-[auto_auto_1fr]",
+        hasAside
+          ? // A third row takes the aside's extra height, so the help stays under the label.
+            "@md:grid-cols-[auto_minmax(0,1fr)_auto] @md:grid-rows-[auto_auto_1fr]"
+          : cx("has-disabled:opacity-60", className),
       )}
     >
       <input
@@ -192,12 +196,30 @@ function Choice({
           {help}
         </p>
       )}
-      {aside !== undefined && (
+      {hasAside && (
         <div className="col-start-2 mt-2 justify-self-start @md:col-start-3 @md:row-span-3 @md:row-start-1 @md:mt-0 @md:ml-3 @md:self-center">
           {aside}
         </div>
       )}
     </div>
   );
-  return aside === undefined ? row : <div className={cx("@container", className)}>{row}</div>;
+  if (!hasAside) return row;
+  return (
+    <div
+      className={cx(
+        "@container cursor-pointer has-disabled:cursor-not-allowed has-disabled:opacity-60",
+        className,
+      )}
+      // The whole row is one target, as it looks: a press on its help or
+      // aside makes the choice, as one on its label does. The keyboard has
+      // the input itself.
+      onClick={(ev) => {
+        if (!(ev.target instanceof Element) || ev.target.closest("input, label")) return;
+        const input = ev.currentTarget.querySelector("input");
+        if (input && !input.disabled) input.click();
+      }}
+    >
+      {row}
+    </div>
+  );
 }

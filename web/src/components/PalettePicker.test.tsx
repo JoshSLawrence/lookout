@@ -41,17 +41,28 @@ describe("PalettePicker", () => {
   });
 
   it("shows and stores a choice when it's chosen, with no Save", async () => {
-    render(<PalettePicker />);
+    const { container } = render(<PalettePicker />);
     await userEvent.click(screen.getByRole("radio", { name: "Evergreen" }));
     expect(screen.getByRole("radio", { name: "Evergreen" })).toBeChecked();
     expect(root.dataset.palette).toBe("evergreen");
     expect(localStorage.getItem(paletteStorageKey)).toBe("evergreen");
 
-    // Its label chooses it too.
-    await userEvent.click(screen.getByText("Tidewater"));
+    // Anywhere on its row: its line,
+    await userEvent.click(screen.getByText("Fog greys and a cold-sea blue."));
     expect(screen.getByRole("radio", { name: "Tidewater Default" })).toBeChecked();
     expect(root.dataset.palette).toBeUndefined();
     expect(localStorage.getItem(paletteStorageKey)).toBeNull();
+
+    // its preview,
+    const preview = container.querySelector('span[data-palette="evergreen"]');
+    if (!preview) throw new Error("Evergreen has no preview");
+    await userEvent.click(preview);
+    expect(screen.getByRole("radio", { name: "Evergreen" })).toBeChecked();
+    expect(root.dataset.palette).toBe("evergreen");
+
+    // and its label.
+    await userEvent.click(screen.getByText("Tidewater"));
+    expect(screen.getByRole("radio", { name: "Tidewater Default" })).toBeChecked();
   });
 
   it("shows the scheme the page already has", () => {
