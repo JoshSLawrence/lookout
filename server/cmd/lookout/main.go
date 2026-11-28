@@ -72,18 +72,32 @@ Commands:
 Configuration comes from LOOKOUT_* environment variables; see .env.example.
 `
 
-// apiDrainTimeout is how long a stopping api lets the requests it's answering
-// finish. It's longer than writeTimeout, so every request that can be answered
-// is. compose.yaml and the Helm chart give api longer to stop than this.
+// apiUnreadyDelay is how long a stopping api goes on taking requests, with
+// /readyz answering 503, before it stops taking them: long enough for
+// Kubernetes to see it isn't ready and stop sending it requests.
+const apiUnreadyDelay = 5 * time.Second
+
+// apiDrainTimeout is how long a stopping api then lets the requests it's
+// answering finish. It's longer than writeTimeout, so every request that can be
+// answered is.
 const apiDrainTimeout = 35 * time.Second
 
 // opsDrainTimeout is how long a stopping worker lets requests to its /healthz,
 // /readyz and /metrics finish, once its jobs have stopped (worker.StopTimeout).
 const opsDrainTimeout = 5 * time.Second
 
-// workerStopTimeout is the longest a worker takes to stop. compose.yaml and the
-// Helm chart give it longer.
-const workerStopTimeout = worker.StopTimeout + opsDrainTimeout
+// poolCloseTimeout is how long a stopping process waits for the database
+// connections still in use, such as a request's that outlasted the drain, before
+// it exits without them.
+const poolCloseTimeout = 2 * time.Second
+
+// apiStopTimeout and workerStopTimeout are the longest api and worker take to
+// stop, from the signal to exiting. compose.yaml and the Helm chart give them
+// longer.
+const (
+	apiStopTimeout    = apiUnreadyDelay + apiDrainTimeout + poolCloseTimeout
+	workerStopTimeout = worker.StopTimeout + worker.LeftTimeout + opsDrainTimeout + poolCloseTimeout
+)
 
 func main() {
 	os.Exit(start(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
@@ -179,7 +193,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
+	defer closePool(pool, log)
 
 	// Everything below needs the schema `lookout migrate` creates.
 	if err := db.CheckSchema(ctx, pool); err != nil {
@@ -261,7 +275,10 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		ClientIP:            clientip.Resolver{TrustedProxies: cfg.TrustedProxies},
 	})
 	ops.Register(mux, reg, ops.UnlessStopping(ctx, readiness(pool)), log)
-	return serve(ctx, cfg.APIListenAddr, mux, log, apiDrainTimeout, nil)
+	return serve(ctx, cfg.APIListenAddr, mux, log, apiDrainTimeout, func() {
+		log.InfoContext(ctx, "stopping: /readyz answers 503 before api stops taking requests", "delay", apiUnreadyDelay)
+		time.Sleep(apiUnreadyDelay)
+	})
 }
 
 // newClaims, newBindings and newRotator are the services that rotations
@@ -313,7 +330,7 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer pool.Close()
+	defer closePool(pool, log)
 
 	// Everything below needs the schema `lookout migrate` creates.
 	if err := db.CheckSchema(ctx, pool); err != nil {
@@ -402,6 +419,21 @@ func readiness(pool *pgxpool.Pool) ops.ReadyFunc {
 // writeTimeout is how long the server may take to answer a request, from
 // the end of its header. It's longer than azure.RequestTimeout.
 const writeTimeout = 30 * time.Second
+
+// closePool closes pool, waiting up to poolCloseTimeout for the connections
+// still in use. Past that it returns, and the process exits without them.
+func closePool(pool *pgxpool.Pool, log *slog.Logger) {
+	closed := make(chan struct{})
+	go func() {
+		pool.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(poolCloseTimeout):
+		log.Warn("stopping without closing the database pool: a connection was still in use", "waited", poolCloseTimeout)
+	}
+}
 
 // serve runs an HTTP server on addr until ctx is cancelled. Then it runs
 // beforeShutdown, if it's set, while it still serves, and shuts down

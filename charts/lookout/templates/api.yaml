@@ -21,8 +21,9 @@ spec:
       {{- end }}
     spec:
       {{- include "lookout.podSpec" (dict "ctx" $ "uid" 65532) | nindent 6 }}
-      # api lets the requests it's answering finish for up to 35
-      # seconds as it stops (apiDrainTimeout, in server/cmd/lookout).
+      # api takes requests for 5 seconds more as it stops, with /readyz
+      # answering 503, then lets those it's answering finish for up to 35
+      # (apiStopTimeout, in server/cmd/lookout).
       terminationGracePeriodSeconds: 45
       containers:
         - name: api

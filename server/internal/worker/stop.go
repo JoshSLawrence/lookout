@@ -11,16 +11,17 @@ import (
 	"github.com/riverqueue/river/rivertype"
 )
 
-// leftTimeout bounds the look at which jobs a worker that ran out of time to
+// LeftTimeout bounds the look at which jobs a worker that ran out of time to
 // stop leaves running.
-const leftTimeout = 5 * time.Second
+const LeftTimeout = 5 * time.Second
 
 // Stop stops client, as New made it, and waits up to timeout for its jobs:
 // StopTimeout, in a deployment. Those running get the client's soft stop
 // timeout to finish, and then the rest of timeout to return once their
-// contexts are cancelled. If some still haven't, it logs which, and returns an
-// error: they're left running in River until it rescues them
-// (RescueStuckJobsAfter).
+// contexts are cancelled. If some still haven't, it logs which, taking up to
+// LeftTimeout more, and returns an error: they're left running in River until
+// it rescues them (RescueStuckJobsAfter). So it returns within timeout +
+// LeftTimeout.
 func Stop(ctx context.Context, client *river.Client[pgx.Tx], timeout time.Duration, log *slog.Logger) error {
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
@@ -28,7 +29,7 @@ func Stop(ctx context.Context, client *river.Client[pgx.Tx], timeout time.Durati
 	if err == nil {
 		return nil
 	}
-	leftCtx, cancelLeft := context.WithTimeout(context.WithoutCancel(ctx), leftTimeout)
+	leftCtx, cancelLeft := context.WithTimeout(context.WithoutCancel(ctx), LeftTimeout)
 	defer cancelLeft()
 	left, listErr := running(leftCtx, client)
 	if listErr != nil {

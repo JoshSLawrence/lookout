@@ -273,7 +273,8 @@ func LastNightly(now time.Time) time.Time {
 //
 // A sync whose context is cancelled, as the worker stops, records nothing: the
 // Entra tenant shows what it showed before, and is still due a sync. It returns
-// an error that wraps context.Canceled.
+// an error that wraps context.Canceled. Once the sync is recorded, a cancelled
+// context ends what runs after it (OnSynced), and the sync is done.
 func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, error) {
 	row, err := s.q.GetEntraTenantForSync(ctx, tenantID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -326,6 +327,13 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 		}
 		if s.OnSynced != nil {
 			if err := s.OnSynced(ctx, tenantID); err != nil {
+				if errors.Is(ctx.Err(), context.Canceled) {
+					// The sync is recorded, so it's done; what runs after it runs
+					// again after the next one.
+					s.log.InfoContext(ctx, "the worker stopped after an Entra tenant synced, before what runs after a sync finished: it runs after the next",
+						"tenant_id", tenantID, "error", err)
+					return res, nil
+				}
 				return res, fmt.Errorf("after syncing: %w", err)
 			}
 		}

@@ -74,9 +74,9 @@ func readSyncTimes(t *testing.T, pool *pgxpool.Pool, tenantID uuid.UUID) syncTim
 	return s
 }
 
-// syncWorker starts a worker that syncs through graph, with softStop to let
-// its jobs finish as it stops, and a context a signal ends, as `lookout worker`
-// does. It returns the client, its metrics, the signal, and the jobs it
+// syncWorker starts a worker that syncs through graph, with a context a signal
+// ends, as `lookout worker` does. With softStop, it lets its jobs finish for
+// that long as it stops, rather than worker.SoftStopTimeout. It returns the client, its metrics, the signal, and the jobs it
 // completes.
 func syncWorker(t *testing.T, pool *pgxpool.Pool, keys *secretbox.Keyring, graph azure.Graph, softStop time.Duration) (
 	*river.Client[pgx.Tx], *prometheus.Registry, context.CancelFunc, <-chan *river.Event,
@@ -89,8 +89,11 @@ func syncWorker(t *testing.T, pool *pgxpool.Pool, keys *secretbox.Keyring, graph
 		t.Fatal(err)
 	}
 	deliverer := notify.NewDeliverer(pool, mailconn.New(pool, keys), &mail.Fake{}, log)
-	client, err := worker.New(pool, log, reg, deliverer, entra.NewSyncer(pool, keys, graph, metrics, log), nil, nil, nil, nil, nil,
-		worker.WithSoftStopTimeout(softStop))
+	var opts []worker.Option
+	if softStop > 0 {
+		opts = append(opts, worker.WithSoftStopTimeout(softStop))
+	}
+	client, err := worker.New(pool, log, reg, deliverer, entra.NewSyncer(pool, keys, graph, metrics, log), nil, nil, nil, nil, nil, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,13 +117,14 @@ func waitHeld(t *testing.T, g *holdingGraph) {
 }
 
 // A sync running when the worker is told to stop, which finishes within the
-// soft stop timeout, is a sync like any other.
+// soft stop timeout, is a sync like any other. It runs with the worker's own
+// soft stop timeout, worker.SoftStopTimeout, so that it fails without one.
 func TestStoppingWorkerFinishesASync(t *testing.T) {
 	t.Parallel()
 	pool := dbtest.Pool(t)
 	keys, fake, seed := registerContoso(t, pool)
 	graph := newHoldingGraph(fake)
-	client, reg, signal, _ := syncWorker(t, pool, keys, graph, 10*time.Second)
+	client, reg, signal, _ := syncWorker(t, pool, keys, graph, 0)
 	waitHeld(t, graph)
 	signal()
 	time.Sleep(200 * time.Millisecond)
@@ -218,5 +222,29 @@ lookout_entra_syncs_total{kind="full",outcome="stopped"} 1
 	}
 	if got := readSyncTimes(t, pool, seed.TenantID); got.succeeded == nil || !got.succeeded.After(*before.succeeded) || got.lastError != nil {
 		t.Errorf("after the next worker's sync: succeeded at %v, error %v; want it to have succeeded since %v", got.succeeded, got.lastError, before.succeeded)
+	}
+}
+
+// A stop that comes once the sync is recorded, as what runs after a sync runs,
+// leaves the sync done: its job completes, rather than River running it again.
+func TestStopAfterASyncIsRecorded(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.Pool(t)
+	log := slog.New(slog.DiscardHandler)
+	keys, graph, seed := registerContoso(t, pool)
+	syncer := entra.NewSyncer(pool, keys, graph, nil, log)
+	ctx, signal := context.WithCancel(t.Context())
+	defer signal()
+	syncer.OnSynced = func(ctx context.Context, _ uuid.UUID) error {
+		signal()
+		return ctx.Err()
+	}
+	err := (&worker.SyncEntraTenantWorker{Syncer: syncer, Log: log}).Work(ctx,
+		&river.Job[worker.SyncEntraTenantArgs]{Args: worker.SyncEntraTenantArgs{TenantID: seed.TenantID}})
+	if err != nil {
+		t.Errorf("a sync stopped after it was recorded: %v, want its job to complete", err)
+	}
+	if got := readSyncTimes(t, pool, seed.TenantID); got.succeeded == nil || got.lastError != nil {
+		t.Errorf("a sync stopped after it was recorded: succeeded at %v, error %v; want it to have succeeded", got.succeeded, got.lastError)
 	}
 }

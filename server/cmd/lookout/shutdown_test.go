@@ -16,7 +16,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/ops"
-	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
 )
 
 // repo is the repository, from this package.
@@ -27,15 +26,12 @@ var repo = os.DirFS("../../..")
 // a request or a job finish.
 func TestGracePeriodsOutlastTheStop(t *testing.T) {
 	// For the process to exit once it has stopped.
-	const spare = 5 * time.Second
+	const spare = 2 * time.Second
 	if apiDrainTimeout <= writeTimeout {
 		t.Errorf("api drains for %s, no longer than the write timeout, %s: a request in flight could be cut off", apiDrainTimeout, writeTimeout)
 	}
-	if worker.StopTimeout != worker.SoftStopTimeout+worker.TidyUpTimeout || workerStopTimeout < worker.StopTimeout+opsDrainTimeout {
-		t.Errorf("worker stops within %s, less than it may wait for its jobs and its ops server", workerStopTimeout)
-	}
 	compose := read(t, "compose.yaml")
-	for service, needs := range map[string]time.Duration{"api": apiDrainTimeout, "worker": workerStopTimeout} {
+	for service, needs := range map[string]time.Duration{"api": apiStopTimeout, "worker": workerStopTimeout} {
 		block := regexp.MustCompile(`(?m)^  ` + service + `:\n((?:(?:    .*)?\n)*)`).FindStringSubmatch(compose)
 		if block == nil {
 			t.Fatalf("compose.yaml has no %s service", service)

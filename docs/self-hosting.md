@@ -63,7 +63,9 @@ Both `api` and `worker` call out to `login.microsoftonline.com`,
 over HTTPS. Nothing calls in to Lookout except browsers.
 
 Each server process serves `GET /healthz` (the process is up), `GET /readyz`
-(it can query Postgres) and Prometheus `GET /metrics` on its listen address.
+(it can query Postgres, and isn't stopping: see
+[Stopping and restarting](#stopping-and-restarting)) and Prometheus
+`GET /metrics` on its listen address.
 The `web` container proxies only `/api/`, so none of these is reachable
 through it.
 
@@ -1138,8 +1140,10 @@ It's safe to stop, restart or upgrade Lookout at any time.
   takes no new jobs and lets those running finish for up to 60 seconds. Then it
   cancels what's left and gives each job 30 seconds to tidy up. Meanwhile its
   `/readyz` answers 503 `stopping`, and `/healthz` and `/metrics` still answer.
-  `api` takes no new connections, and lets the requests it's answering finish
-  for up to 35 seconds. `compose.yaml` and the Helm chart allow them 120 and 45
+  `api` answers 503 `stopping` on `/readyz` too, and goes on taking requests for
+  5 seconds, so that Kubernetes stops sending it any; then it takes no new
+  connections, and lets the requests it's answering finish for up to 35
+  seconds. `compose.yaml` and the Helm chart allow them 120 and 45
   seconds (`stop_grace_period` and `terminationGracePeriodSeconds`): keep at
   least as much in a Compose file or manifests of your own. Don't use
   `docker compose kill` or `docker kill`. A second Ctrl-C or SIGTERM stops a
@@ -1150,7 +1154,12 @@ It's safe to stop, restart or upgrade Lookout at any time.
   `lookout_entra_syncs_total` counts it with the outcome `stopped`. A rotation
   that's still waiting to write to Key Vault starts again: its app registration
   briefly gains and loses a client secret in Entra, and the rotation finishes
-  one propagation wait later. Neither counts as a failure.
+  one propagation wait later. Neither counts as a failure. Two cases still can,
+  until a later release: a self-rotation that's still checking that Entra
+  accepts a connection's new client secret at 60 seconds, which records a failed
+  self-rotation; and a rotation whose Key Vault write still hasn't answered at 60
+  seconds, which may remove its new client secret and record a failed
+  rotation.
 - **Killed instead**, as when it runs out of memory or its host loses power,
   `worker` loses nothing, but Lookout is slow to notice: an Entra tenant may not
   sync for up to 32 minutes, a rotation starts again after 34 to 70 minutes
