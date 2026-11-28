@@ -47,6 +47,13 @@ type hooks struct {
 	// removePassword, if set, runs each removePassword, with its context and
 	// the call to Graph that makes it, and what it returns is the answer.
 	removePassword func(ctx context.Context, remove func(context.Context) error) error
+	// addPassword, if set, runs each addPassword, with its context and the
+	// call to Graph that makes it, and what it returns is the answer.
+	addPassword func(ctx context.Context, add func(context.Context) (azure.NewClientSecret, error)) (azure.NewClientSecret, error)
+	// setSecret, if set, runs each Key Vault write, with its context and the
+	// call to Key Vault that makes it, after beforeSetSecret and
+	// failSetSecret, and what it returns is the answer.
+	setSecret func(ctx context.Context, write func(context.Context) error) error
 }
 
 type hookGraph struct {
@@ -87,7 +94,16 @@ func (t hookTenantGraph) Application(ctx context.Context, objectID uuid.UUID) (a
 }
 
 func (t hookTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, displayName string, end time.Time) (azure.NewClientSecret, error) {
-	s, err := t.TenantGraph.AddPassword(ctx, objectID, displayName, end)
+	add := func(ctx context.Context) (azure.NewClientSecret, error) {
+		return t.TenantGraph.AddPassword(ctx, objectID, displayName, end)
+	}
+	var s azure.NewClientSecret
+	var err error
+	if f := t.h.addPassword; f != nil {
+		s, err = f(ctx, add)
+	} else {
+		s, err = add(ctx)
+	}
 	if f := t.h.afterAddPassword; f != nil && err == nil {
 		f(displayName)
 	}
@@ -136,7 +152,15 @@ func (t hookTenantKeyVault) SetSecret(ctx context.Context, vault azure.VaultURI,
 			return err
 		}
 	}
-	err := t.TenantKeyVault.SetSecret(ctx, vault, name, value, expires, tags)
+	write := func(ctx context.Context) error {
+		return t.TenantKeyVault.SetSecret(ctx, vault, name, value, expires, tags)
+	}
+	var err error
+	if f := t.h.setSecret; f != nil {
+		err = f(ctx, write)
+	} else {
+		err = write(ctx)
+	}
 	if f := t.h.afterSetSecret; f != nil && err == nil {
 		return f()
 	}

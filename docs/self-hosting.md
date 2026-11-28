@@ -233,9 +233,9 @@ Organization admin can skip the wait for one rotation
   database connection, and reads one row every 5 seconds.
 - **Let `worker` stop in its own time**
   ([Stopping and restarting](#stopping-and-restarting)). A rotation that's
-  still waiting when `worker` has let its jobs run on for 60 seconds removes the
-  client secret it created from Entra, and is queued again, which counts as no
-  failure.
+  waiting when `worker` is told to stop gives up at once, so it doesn't hold up
+  the stop: it removes the client secret it created from Entra, and is queued
+  again, which counts as no failure.
 - **Killed sooner, or crashed**, it leaves the client secret valid in Entra, and
   tracked; unless it had just written it, its value is lost, and Key Vault keeps
   the one before. The binding
@@ -1152,14 +1152,16 @@ It's safe to stop, restart or upgrade Lookout at any time.
   full sync of a large Entra tenant, is stopped. It shows no error, and its
   Entra tenant is still due, so the next `worker` syncs it as it starts;
   `lookout_entra_syncs_total` counts it with the outcome `stopped`. A rotation
-  that's still waiting to write to Key Vault starts again: its app registration
-  briefly gains and loses a client secret in Entra, and the rotation finishes
-  one propagation wait later. Neither counts as a failure. Two cases still can,
-  until a later release: a self-rotation that's still checking that Entra
-  accepts a connection's new client secret at 60 seconds, which records a failed
-  self-rotation; and a rotation whose Key Vault write still hasn't answered at 60
-  seconds, which may remove its new client secret and record a failed
-  rotation.
+  that's waiting to write to Key Vault gives up as soon as `worker` is told to
+  stop, and starts again: its app registration briefly gains and loses a client
+  secret in Entra, and the rotation finishes one propagation wait later.
+  Neither counts as a failure, and nor does anything else a stop cuts off. A
+  self-rotation that's still checking, at 60 seconds, that Entra accepts a
+  connection's new client secret removes it, and the connection keeps the one
+  it has. A rotation whose Key Vault write still hasn't answered at 60 seconds
+  leaves its new client secret in Entra, as Key Vault may yet have it: the next
+  rotation that succeeds tracks it as superseded, and one that runs once it's
+  surely not being removed records it as current, if Key Vault has it.
 - **Killed instead**, as when it runs out of memory or its host loses power,
   `worker` loses nothing, but Lookout is slow to notice: an Entra tenant may not
   sync for up to 32 minutes, a rotation starts again after 34 to 70 minutes

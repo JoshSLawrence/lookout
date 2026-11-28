@@ -78,9 +78,12 @@ var errTenantGone = errors.New("the Entra tenant was removed")
 // for it.
 var errWriteInsufficient = errors.New("the connection's Write mode is Insufficient")
 
-// errShutdown means the sync was stopped as the worker stopped, which says
-// nothing of the sync or the connection, so it isn't recorded as a failure.
-var errShutdown = errors.New("the sync was stopped as the worker stopped")
+// ErrSyncStopped is what Sync returns, wrapped, when the worker stopping cut the
+// sync off. That says nothing of the sync or the connection, so it isn't
+// recorded as a failure: the Entra tenant is due a sync, for the next worker.
+// A sync that failed, or succeeded, before the stop came returns no such error,
+// whatever its context says by then.
+var ErrSyncStopped = errors.New("the sync was stopped as the worker stopped")
 
 // errStopped means the sync ran out of time before it finished.
 var errStopped = errors.New("the sync was stopped before it finished")
@@ -368,7 +371,7 @@ func (s *Syncer) stopped(ctx context.Context, row dbq.GetEntraTenantForSyncRow, 
 	if s.metrics != nil {
 		s.metrics.syncs.WithLabelValues(string(kind), "stopped").Inc()
 	}
-	stopped := fmt.Errorf("%w: %w: %w", errShutdown, ctx.Err(), syncErr)
+	stopped := fmt.Errorf("%w: %w: %w", ErrSyncStopped, ctx.Err(), syncErr)
 	recordCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.RecordingTimeout())
 	defer cancel()
 	if err := s.q.RecordSyncStopped(recordCtx, dbq.RecordSyncStoppedParams{

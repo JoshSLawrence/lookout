@@ -13,7 +13,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
-	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
@@ -24,6 +23,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rescue"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
 )
 
 // propagationWait is the propagation wait these tests' rotations have. None
@@ -90,6 +90,13 @@ func (o *waitingOrg) rotatorWith(d time.Duration) *bindings.Rotator {
 
 // rotatorOn is rotatorWith, connecting with pool.
 func (o *waitingOrg) rotatorOn(pool *pgxpool.Pool, d time.Duration) *bindings.Rotator {
+	o.h.t.Helper()
+	return o.rotatorStopping(pool, d, nil)
+}
+
+// rotatorStopping is rotatorOn, whose rotations stop once stopping ends, as a
+// worker's do once it's told to stop (bindings.RotatorOptions.Stopping).
+func (o *waitingOrg) rotatorStopping(pool *pgxpool.Pool, d time.Duration, stopping context.Context) *bindings.Rotator {
 	h := o.h
 	h.t.Helper()
 	r, err := bindings.NewRotator(pool, bindings.RotatorOptions{
@@ -97,7 +104,7 @@ func (o *waitingOrg) rotatorOn(pool *pgxpool.Pool, d time.Duration) *bindings.Ro
 			KeyVault: hookKeyVault{KeyVault: h.keyVault, h: h.hooks},
 			opened:   func(c azure.Credentials) { o.vaultSecrets = append(o.vaultSecrets, c.ClientSecret.Reveal()) },
 		},
-		Recorder: h.recorder, PublicBaseURL: h.base, PropagationWait: d, Log: logging.New(h.logs, slog.LevelDebug),
+		Recorder: h.recorder, PublicBaseURL: h.base, PropagationWait: d, Stopping: stopping, Log: logging.New(h.logs, slog.LevelDebug),
 	})
 	if err != nil {
 		h.t.Fatal(err)
@@ -467,9 +474,11 @@ func TestInterruptedWaitThatCannotRemove(t *testing.T) {
 	}
 }
 
-// TestWorkerShutdownDuringTheWait covers a real River client stopped, as the
-// worker stops, while a rotation waits: within the time the worker gives it,
-// the client secret is gone from Entra and River has the job scheduled again,
+// TestWorkerShutdownDuringTheWait covers a worker told to stop, as a signal
+// stops `lookout worker`, while a rotation waits: with the worker's own soft stop
+// timeout, the wait ends at once, rather than when River cancels the jobs still
+// running, so the worker stops within seconds. The client secret is gone from
+// Entra, nothing counts as a failure, and River has the job scheduled again,
 // with no attempt counted. The next worker's rotation then goes through.
 func TestWorkerShutdownDuringTheWait(t *testing.T) {
 	parallel(t)
@@ -482,25 +491,8 @@ func TestWorkerShutdownDuringTheWait(t *testing.T) {
 		<-o.stopping
 		return false
 	}
-	workers := river.NewWorkers()
-	river.AddWorker(workers, &bindings.RotateWorker{Rotator: h.rotator})
-	client, err := river.NewClient(riverpgxv5.New(h.pool), &river.Config{
-		Logger: slog.New(slog.DiscardHandler), Workers: workers,
-		// Only its own queue: nothing else runs a rotation.
-		Queues:        map[string]river.QueueConfig{bindings.QueueRotations: {MaxWorkers: 1}},
-		FetchCooldown: 20 * time.Millisecond, FetchPollInterval: 50 * time.Millisecond,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// As `lookout worker` does: a signal ends the context the client started
-	// with.
-	ctx, signal := context.WithCancel(t.Context())
-	defer signal()
-	if err := client.Start(ctx); err != nil {
-		t.Fatal(err)
-	}
-	wantStatus(t, h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, o.b.Id)+"/rotate", nil), http.StatusAccepted)
+	w := o.startWorker(worker.SoftStopTimeout)
+	o.rotateOnWorker()
 	select {
 	case <-waiting:
 	case <-time.After(20 * time.Second):
@@ -509,23 +501,25 @@ func TestWorkerShutdownDuringTheWait(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM river_job WHERE kind = 'rotate_binding' AND queue = 'rotations' AND state = 'running'`); n != 1 {
 		t.Errorf("%d rotations running on their queue", n)
 	}
-	signal()
-	stopCtx, done := context.WithTimeout(context.WithoutCancel(t.Context()), 20*time.Second)
-	defer done()
-	if err := client.Stop(stopCtx); err != nil {
-		t.Fatalf("the worker didn't stop in time: %v", err)
+	// Well within the soft stop timeout: it's the signal that ends the wait.
+	if took := w.stop(); took > 15*time.Second {
+		t.Errorf("the worker took %s to stop: the wait didn't end when it was told to stop", took)
 	}
 	if o.inEntra() != before || o.versions() != 1 {
 		t.Errorf("%d client secrets in Entra, want %d; %d versions in Key Vault", o.inEntra(), before, o.versions())
 	}
-	if n := h.count(`SELECT count(*) FROM river_job WHERE kind = 'rotate_binding' AND state IN ('scheduled', 'available') AND attempt = 0
-		AND coalesce(jsonb_array_length(to_jsonb(errors)), 0) = 0 AND scheduled_at < now() + interval '1 minute'`); n != 1 {
-		t.Error("the job isn't waiting to run again soon, with no attempt counted")
+	if state, again := o.rotationJob(); !again {
+		t.Errorf("the job is %s, not waiting to run again soon with no attempt counted", state)
 	}
 	if n := o.leftover(); n != 0 {
 		t.Errorf("%d left over", n)
 	}
 	o.untold()
+	o.during = nil
+	o.nextWorker()
+	if o.versions() != 2 || o.leftover() != 0 || o.failures() != 0 {
+		t.Errorf("after the next worker: %d versions, %d left over, %d failures; want it rotated", o.versions(), o.leftover(), o.failures())
+	}
 }
 
 // TestWriteNow covers someone asking for a waiting rotation to write its value

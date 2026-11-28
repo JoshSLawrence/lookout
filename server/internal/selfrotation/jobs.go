@@ -44,6 +44,10 @@ func (CheckArgs) InsertOpts() river.InsertOpts {
 	}
 }
 
+// interruptSnooze is how long the job of a rotation that the worker's stop cut
+// off waits before it's due again, which leaves the worker time to stop.
+const interruptSnooze = 15 * time.Second
+
 // CheckWorker is the River worker for CheckArgs.
 type CheckWorker struct {
 	river.WorkerDefaults[CheckArgs]
@@ -57,13 +61,18 @@ func (w *CheckWorker) Timeout(*river.Job[CheckArgs]) time.Duration {
 
 // Work implements river.Worker. A failed rotation returns its error, so
 // River retries it with backoff. Once rotations have failed repeatedly, a
-// job tries once: the scheduler tries again every RetryFailingEvery.
+// job tries once: the scheduler tries again every RetryFailingEvery. One that
+// the worker's stop cut off is snoozed: it runs again soon, on the next
+// worker, without counting as an attempt.
 func (w *CheckWorker) Work(ctx context.Context, job *river.Job[CheckArgs]) error {
 	// From the job's start, so that what runs after it fits in the job's
 	// timeout, however long the look took.
 	ctx, cancel := context.WithTimeout(ctx, CheckTimeout)
 	defer cancel()
 	_, err := w.Rotator.Check(ctx, job.Args.SelfRotationID, false)
+	if errors.Is(err, ErrInterrupted) {
+		return river.JobSnooze(interruptSnooze)
+	}
 	var failure *RotationError
 	if errors.As(err, &failure) && failure.Failing {
 		return river.JobCancel(err)

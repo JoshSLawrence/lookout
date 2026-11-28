@@ -105,8 +105,10 @@ const (
 	OutcomeSkipped Outcome = "skipped"
 	OutcomeRotated Outcome = "rotated"
 	OutcomeFailed  Outcome = "failed"
-	// OutcomeInterrupted means the rotation was stopped before it wrote
-	// anything, and left nothing behind: try it again.
+	// OutcomeInterrupted means the rotation was stopped, as the worker
+	// stopped or it ran out of time, and is no failure: try it again. It
+	// left nothing behind, unless the stop cut off its Key Vault write: then
+	// its client secret stays pending, for the next rotation to find.
 	OutcomeInterrupted Outcome = "interrupted"
 )
 
@@ -139,6 +141,9 @@ type Rotator struct {
 	outcomes *prometheus.CounterVec
 	// jobs, if set, asks for health checks of Registered vaults.
 	jobs *river.Client[pgx.Tx]
+	// stopping, if set, ends once the worker is told to stop
+	// (RotatorOptions.Stopping).
+	stopping context.Context
 	// propagationWait is how long a rotation waits before it writes to Key
 	// Vault.
 	propagationWait time.Duration
@@ -180,7 +185,15 @@ type RotatorOptions struct {
 	PropagationWait time.Duration
 	// Metrics, if set, receives lookout_rotations_total.
 	Metrics prometheus.Registerer
-	Log     *slog.Logger
+	// Stopping, if set, ends once the worker is told to stop, as a signal
+	// ends `lookout worker`'s context, which is long before River cancels the
+	// jobs still running (worker.SoftStopTimeout). From then on, a rotation in
+	// its propagation wait gives up at once, and one that hasn't created its
+	// client secret yet doesn't: each ends its lease and runs again on the next
+	// worker. One that's past its wait writes to Key Vault, which the drain
+	// leaves time for.
+	Stopping context.Context
+	Log      *slog.Logger
 }
 
 // PropagationWait is how long its rotations wait before they write to Key
@@ -194,7 +207,7 @@ func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
 	}
 	r := &Rotator{
 		pool: pool, q: dbq.New(pool), keys: o.Keys, graph: o.Graph, keyVault: o.KeyVault, recorder: o.Recorder, jobs: o.Jobs,
-		suffixes: o.ExtraSuffixes, baseURL: o.PublicBaseURL, log: o.Log, propagationWait: o.PropagationWait,
+		suffixes: o.ExtraSuffixes, baseURL: o.PublicBaseURL, log: o.Log, propagationWait: o.PropagationWait, stopping: o.Stopping,
 		Wait: waitPolling, Now: time.Now, RemoveWait: removeWait,
 	}
 	if o.Metrics != nil {
@@ -248,9 +261,18 @@ func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
 // (findOwnWrite): if the latest version has the new client secret, it records
 // that as step 6 does; if Lookout can't read them, it leaves it in Entra,
 // pending, for the next rotation to find (findWritten); only if they surely
-// name another does it remove it. If it's
-// stopped while it waits, or the binding changed meanwhile, it removes it too,
-// but that's no failure: it returns ErrInterrupted, or skips. If
+// name another does it remove it. If the binding changed during the wait, it
+// removes it too, but that's no failure: it skips.
+//
+// A stop is never a failure either: it returns ErrInterrupted, and the job runs
+// again. Once the worker is told to stop (RotatorOptions.Stopping), a rotation
+// that hasn't created its client secret ends its lease, and one in its wait
+// removes the client secret it created and ends it. One that River cuts off as
+// the worker stops (its context is cancelled) ends the same way, in whatever
+// phase, except that a cut-off Key Vault write that the tags don't show leaves
+// the client secret pending, as Key Vault may yet have it: the next rotation
+// that succeeds tracks it as superseded, and one that runs once it's surely not
+// being removed (findWritten) records it as current, if Key Vault has it. If
 // Graph's answer to addPassword is lost, so Graph may have created a client
 // secret Lookout never heard of, it finds it by the name and expiry it
 // recorded with its lease: that's an orphaned client secret, which it
@@ -263,6 +285,10 @@ func NewRotator(pool *pgxpool.Pool, o RotatorOptions) (*Rotator, error) {
 // refuses it, the binding becomes failing and Rotation failed goes to its
 // recipients and every Organization admin.
 func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, error) {
+	if r.stopRequested() {
+		// Nothing begun, nothing to end: the next worker rotates it.
+		return OutcomeInterrupted, ErrInterrupted
+	}
 	jobCtx := ctx
 	lease := uuid.New()
 	var row dbq.LockBindingForRotationRow
@@ -387,10 +413,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	written, message, err := r.findWritten(ctx, log, tg, row, state)
 	if err != nil && ctx.Err() != nil {
 		// Stopped, before it created anything.
-		ending, done := context.WithTimeout(context.WithoutCancel(ctx), interruptTimeout)
-		defer done()
-		r.endAbandoned(ending, log, row, lease, true)
-		return OutcomeInterrupted, ErrInterrupted
+		return r.stopped(ctx, log, row, lease, err)
 	}
 	if err != nil {
 		return r.fail(ctx, log, row, lease, message, err)
@@ -406,6 +429,11 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 			return next, err
 		}
 		return out, nil
+	}
+	if r.stopRequested() {
+		// The worker is stopping: a client secret created now would only be
+		// removed again in the wait.
+		return r.stopped(ctx, log, row, lease, nil)
 	}
 	// Recorded just before Graph is asked, so whatever it creates is known
 	// to be this deployment's, even if its answer is lost, and no rotation
@@ -470,7 +498,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		var changed *changedError
 		switch {
 		case err == nil && ctx.Err() == nil:
-		case ctx.Err() != nil:
+		case ctx.Err() != nil, errors.Is(err, errStopping):
 			created.Value = ""
 			return r.interrupt(ctx, log, tg, row, lease, newSecret.KeyID)
 		case errors.As(err, &changed):
@@ -552,6 +580,15 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		case writeUnknown:
 			return r.fail(ctx, log, row, lease, message+fmt.Sprintf(" Lookout couldn't read the Key Vault secret's tags to find out, so it left the client secret it had just created "+
 				"(key ID %s) in Entra: a later rotation records it as current, if it's the one in Key Vault, or tracks it as superseded.", newSecret.KeyID), err)
+		}
+		if cutOff(ctx) {
+			// Cut off by the worker's stop, the write may still be applied:
+			// removing the client secret could leave Key Vault with one that
+			// no longer exists. It stays pending, for the next rotation.
+			log.InfoContext(ctx, "the worker's stop cut off a Key Vault write that the Key Vault secret's tags don't show; "+
+				"its client secret stays pending: the next rotation that succeeds tracks it as superseded, and one that runs once it's surely not being removed records it as current, if Key Vault has it",
+				"key_id", newSecret.KeyID, "error", err)
+			return r.stopped(ctx, log, row, lease, err)
 		}
 		message += " Its latest version still didn't have it seconds later."
 		if !r.mayRemoveWritten(ctx, log, row.ID, lease, newSecret.KeyID) {
@@ -1112,6 +1149,11 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, row dbq.LockBindin
 func (r *Rotator) record(ctx context.Context, log *slog.Logger, row dbq.LockBindingForRotationRow, lease uuid.UUID, message string, cause error,
 	ref *refusal,
 ) (Outcome, error) {
+	if cutOff(ctx) {
+		// The worker's stop cut it off, whatever it then failed at: that's no
+		// failure, and the next worker tries again.
+		return r.stopped(ctx, log, row, lease, cause)
+	}
 	if utf8.RuneCountInString(message) > maxErrorLength {
 		message = string([]rune(message)[:maxErrorLength])
 	}
