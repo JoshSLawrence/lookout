@@ -858,6 +858,10 @@ func (s *Service) Test(ctx context.Context, m tenancy.Membership, tenantID uuid.
 	}
 	if row.SyncMode == syncModeList {
 		words, err := s.retryDelta(ctx, m, tg, row)
+		if errors.Is(err, tenancy.ErrNotFound) {
+			// Removed while the test ran.
+			return TestResult{}, err
+		}
 		if err != nil {
 			s.log.InfoContext(ctx, "Test connection: can't try a delta query", "tenant_id", tenantID, "error", err)
 			res := failed(err)
@@ -873,6 +877,9 @@ func (s *Service) Test(ctx context.Context, m tenancy.Membership, tenantID uuid.
 const (
 	switchedToDeltaWords = "Microsoft Graph accepted a delta query, so Lookout switched this Entra tenant back to delta query. Its next sync reads every app registration."
 	stillListWords       = "Microsoft Graph still refuses delta queries for this Entra tenant, so Lookout keeps a list sync."
+	// The test didn't switch it, as it changed meanwhile.
+	alreadyDeltaWords      = "Microsoft Graph accepted a delta query. This Entra tenant had already switched back to delta query while the test ran."
+	connectionChangedWords = "Microsoft Graph accepted a delta query, but this Entra tenant's connection changed while the test ran, so Lookout left it on list sync. Test the connection again."
 )
 
 // retryDelta tries a delta query of an Entra tenant with list syncs, for Test
@@ -887,13 +894,15 @@ func (s *Service) retryDelta(ctx context.Context, m tenancy.Membership, tg azure
 	if err != nil {
 		return "", fmt.Errorf("try a delta query: %w", err)
 	}
+	words := switchedToDeltaWords
 	err = s.inTx(ctx, func(q *dbq.Queries) error {
 		name, err := q.SwitchEntraTenantToDeltaSync(ctx, dbq.SwitchEntraTenantToDeltaSyncParams{
 			OrganizationID: m.OrgID, TenantID: row.TenantID, ConnectionSetAt: row.ClientSecretSetAt,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			// Saved meanwhile, which switched it back already, or removed.
-			return nil
+			// Nothing switched: say what it is now.
+			words, err = changedMeanwhile(ctx, q, m, row.TenantID)
+			return err
 		}
 		if err != nil {
 			return fmt.Errorf("switch the Entra tenant back to delta queries: %w", err)
@@ -911,8 +920,29 @@ func (s *Service) retryDelta(ctx context.Context, m tenancy.Membership, tg azure
 	if err != nil {
 		return "", err
 	}
-	s.log.InfoContext(ctx, "Test connection: Microsoft Graph answered a delta query, so the Entra tenant has delta syncs again", "tenant_id", row.TenantID)
-	return switchedToDeltaWords, nil
+	if words == switchedToDeltaWords {
+		s.log.InfoContext(ctx, "Test connection: Microsoft Graph answered a delta query, so the Entra tenant has delta syncs again", "tenant_id", row.TenantID)
+	}
+	return words, nil
+}
+
+// changedMeanwhile says what an Entra tenant that Test connection found
+// answers delta queries is now, when the test didn't switch it back to delta
+// queries because it changed while the test ran: its connection was saved,
+// which switches it back itself, or changed, or it was removed, which fails
+// with tenancy.ErrNotFound.
+func changedMeanwhile(ctx context.Context, q *dbq.Queries, m tenancy.Membership, tenantID uuid.UUID) (string, error) {
+	now, err := q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: m.OrgID, TenantID: tenantID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", tenancy.ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("read Entra tenant: %w", err)
+	}
+	if now.SyncMode == syncModeDelta {
+		return alreadyDeltaWords, nil
+	}
+	return connectionChangedWords, nil
 }
 
 func failed(err error) TestResult {

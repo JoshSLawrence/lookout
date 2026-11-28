@@ -371,7 +371,7 @@ func (q *Queries) GetEntraTenant(ctx context.Context, arg GetEntraTenantParams) 
 
 const getEntraTenantForSync = `-- name: GetEntraTenantForSync :one
 SELECT t.tenant_id, t.organization_id, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext,
-    t.client_secret_set_at, t.delta_link, t.sync_mode, t.last_full_sync_at, t.write_mode_checked_at, t.owners_refreshed_at,
+    t.client_secret_set_at, t.delta_link, t.sync_mode, t.sync_mode_changed_at, t.last_full_sync_at, t.write_mode_checked_at, t.owners_refreshed_at,
     t.last_sync_finished_at, t.last_sync_problem, t.first_sync_failure_at, t.sync_failures, t.sync_failing_since
 FROM entra_tenants t
 JOIN organizations o ON o.id = t.organization_id
@@ -387,6 +387,7 @@ type GetEntraTenantForSyncRow struct {
 	ClientSecretSetAt      time.Time
 	DeltaLink              *string
 	SyncMode               string
+	SyncModeChangedAt      *time.Time
 	LastFullSyncAt         *time.Time
 	WriteModeCheckedAt     *time.Time
 	OwnersRefreshedAt      *time.Time
@@ -411,6 +412,7 @@ func (q *Queries) GetEntraTenantForSync(ctx context.Context, tenantID uuid.UUID)
 		&i.ClientSecretSetAt,
 		&i.DeltaLink,
 		&i.SyncMode,
+		&i.SyncModeChangedAt,
 		&i.LastFullSyncAt,
 		&i.WriteModeCheckedAt,
 		&i.OwnersRefreshedAt,
@@ -966,10 +968,10 @@ func (q *Queries) RecordSyncStarted(ctx context.Context, tenantID uuid.UUID) (ti
 
 const recordSyncSucceeded = `-- name: RecordSyncSucceeded :one
 UPDATE entra_tenants t
-SET delta_link = CASE WHEN t.sync_mode_changed_at > $1::timestamptz THEN t.delta_link ELSE $2 END,
-    sync_mode = CASE WHEN t.sync_mode_changed_at > $1::timestamptz THEN t.sync_mode ELSE $3 END,
+SET delta_link = CASE WHEN t.sync_mode_changed_at IS DISTINCT FROM $1::timestamptz THEN t.delta_link ELSE $2 END,
+    sync_mode = CASE WHEN t.sync_mode_changed_at IS DISTINCT FROM $1::timestamptz THEN t.sync_mode ELSE $3 END,
     sync_mode_changed_at = CASE
-        WHEN t.sync_mode_changed_at > $1::timestamptz THEN t.sync_mode_changed_at
+        WHEN t.sync_mode_changed_at IS DISTINCT FROM $1::timestamptz THEN t.sync_mode_changed_at
         WHEN t.sync_mode <> $3 THEN now()
         ELSE t.sync_mode_changed_at END,
     last_sync_finished_at = now(),
@@ -994,14 +996,14 @@ RETURNING t.organization_id, old.last_sync_problem AS was_problem, old.first_syn
 `
 
 type RecordSyncSucceededParams struct {
-	DbStartedAt     time.Time
-	DeltaLink       *string
-	SyncMode        string
-	FullSync        bool
-	StartedAt       time.Time
-	OwnersRefreshed bool
-	TenantID        uuid.UUID
-	ConnectionSetAt time.Time
+	ReadModeChangedAt *time.Time
+	DeltaLink         *string
+	SyncMode          string
+	FullSync          bool
+	StartedAt         time.Time
+	OwnersRefreshed   bool
+	TenantID          uuid.UUID
+	ConnectionSetAt   time.Time
 }
 
 type RecordSyncSucceededRow struct {
@@ -1031,13 +1033,14 @@ type RecordSyncSucceededRow struct {
 // health, and what the last sync had found, if it failed, which says why it was
 // failing. sync_mode is how it synced, delta or list, and it returns the mode
 // before and after, so the sync that first finds the tenant has no delta
-// queries says so once. A list sync has no delta link. If the mode changed
-// after db_started_at, when the sync started by the database's clock, as Test
-// the connection switches a tenant back to delta, the sync's own mode, and
-// its delta link, don't overwrite it.
+// queries says so once. A list sync has no delta link. read_mode_changed_at
+// is the sync_mode_changed_at the sync read as it began: if the mode has
+// changed since, as Test the connection switches a tenant back to delta, the
+// mode the sync chose from a stale read, and its delta link, don't overwrite
+// it.
 func (q *Queries) RecordSyncSucceeded(ctx context.Context, arg RecordSyncSucceededParams) (RecordSyncSucceededRow, error) {
 	row := q.db.QueryRow(ctx, recordSyncSucceeded,
-		arg.DbStartedAt,
+		arg.ReadModeChangedAt,
 		arg.DeltaLink,
 		arg.SyncMode,
 		arg.FullSync,

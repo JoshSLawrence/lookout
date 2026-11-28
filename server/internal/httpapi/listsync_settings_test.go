@@ -426,6 +426,139 @@ func TestListSyncDoesNotUndoASwitchBackToDelta(t *testing.T) {
 	}
 }
 
+// A sync that read a tenant with list syncs, and only then started, while
+// Test the connection switched it back to delta queries in between, doesn't
+// write list sync over the switch, nor record a switch to list sync: the
+// guard is on what the sync read, not on when it started.
+func TestSyncDoesNotUndoASwitchBackBetweenItsReadAndStart(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOptions{})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
+	tid := contosoSeed.TenantID
+	h.graph.SetDeltaUnsupported(tid, true)
+	h.sync(tid)
+
+	last := h.lastAuditID()
+	var once sync.Once
+	h.syncer.BeforeStart = func(uuid.UUID) {
+		once.Do(func() {
+			h.graph.SetDeltaUnsupported(tid, false)
+			if res := h.testConnection(avery, "contoso", tid); !res.Ok {
+				t.Errorf("test = %+v", res)
+			}
+		})
+	}
+	t.Cleanup(func() { h.syncer.BeforeStart = nil })
+	// It read list sync, so it runs as one, and passes.
+	if r := h.sync(tid); r.Kind != entra.KindList {
+		t.Fatalf("sync = %s, want a list sync, as it read", r.Kind)
+	}
+	if mode := h.syncMode(tid); mode != "delta" {
+		t.Errorf("sync_mode = %q after a sync that read the tenant before the switch back, want delta", mode)
+	}
+	if link := h.deltaLink(tid); link != nil {
+		t.Errorf("delta link = %q, want none until a delta sync", *link)
+	}
+	if got := h.auditEntriesOf(last, audit.EntraTenantSwitchedToListSync); len(got) != 0 {
+		t.Errorf("the sync recorded a switch to list sync: %v", got)
+	}
+	if got := h.auditEntriesOf(last, audit.EntraTenantSwitchedToDeltaSync); len(got) != 1 {
+		t.Errorf("recorded %d switches back to delta, want 1", len(got))
+	}
+	// The next sync, a full sync from a delta query, keeps delta.
+	h.syncer.BeforeStart = nil
+	if r := h.sync(tid); r.Kind != entra.KindFull {
+		t.Errorf("the next sync = %s, want full", r.Kind)
+	}
+	if mode := h.syncMode(tid); mode != "delta" || h.deltaLink(tid) == nil {
+		t.Errorf("after the next sync: sync_mode %q, delta link %v; want delta, set", mode, h.deltaLink(tid))
+	}
+}
+
+// probeHookGraph is a fake Graph whose delta probe runs hook, while set,
+// before it answers.
+type probeHookGraph struct {
+	azure.Graph
+	hook *atomic.Pointer[func()]
+}
+
+func (g probeHookGraph) Tenant(c azure.Credentials) azure.TenantGraph {
+	return probeHookTenant{g.Graph.Tenant(c), g.hook}
+}
+
+type probeHookTenant struct {
+	azure.TenantGraph
+	hook *atomic.Pointer[func()]
+}
+
+func (t probeHookTenant) ProbeDelta(ctx context.Context) error {
+	if hook := t.hook.Load(); hook != nil {
+		(*hook)()
+	}
+	return t.TenantGraph.ProbeDelta(ctx)
+}
+
+// When the tenant changes between Graph answering the delta query and the
+// switch, Test the connection claims no switch it didn't make: it says what
+// the tenant is now, or that it's gone, and records nothing.
+func TestTestConnectionSaysWhenTheTenantChangedMeanwhile(t *testing.T) {
+	parallel(t)
+	fake := azure.NewFakeGraph()
+	var hook atomic.Pointer[func()]
+	h := newHarness(t, harnessOptions{liveGraph: probeHookGraph{fake, &hook}})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
+	now := time.Now()
+	h.entra.Now = func() time.Time { return now }
+	tid := contosoSeed.TenantID
+	toList := func() {
+		t.Helper()
+		h.exec(`UPDATE entra_tenants SET sync_mode = 'list', delta_link = NULL, sync_mode_changed_at = now() WHERE tenant_id = $1`, tid)
+	}
+	during := func(sql string) {
+		f := func() { h.exec(sql, tid) }
+		hook.Store(&f)
+	}
+
+	for _, c := range []struct {
+		name, sql, want, mode string
+	}{
+		// As saving the connection does: back to delta, by itself.
+		{"switched back meanwhile", `UPDATE entra_tenants SET sync_mode = 'delta', sync_mode_changed_at = now() WHERE tenant_id = $1`,
+			"This Entra tenant had already switched back to delta query while the test ran.", "delta"},
+		// A connection changed and found list sync again.
+		{"connection changed", `UPDATE entra_tenants SET client_secret_set_at = now() WHERE tenant_id = $1`,
+			"this Entra tenant's connection changed while the test ran, so Lookout left it on list sync", "list"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			toList()
+			during(c.sql)
+			now = now.Add(entra.TestInterval)
+			last := h.lastAuditID()
+			res := h.testConnection(avery, "contoso", tid)
+			if !res.Ok || !strings.Contains(res.Message, c.want) || strings.Contains(res.Message, "so Lookout switched") {
+				t.Errorf("test = %+v, want it to say %q", res, c.want)
+			}
+			if mode := h.syncMode(tid); mode != c.mode {
+				t.Errorf("sync_mode = %q, want %s", mode, c.mode)
+			}
+			if got := h.auditEntriesAfter(last); len(got) != 0 {
+				t.Errorf("a test that switched nothing wrote %v", got)
+			}
+		})
+	}
+
+	// Removed meanwhile: not found.
+	toList()
+	during(`DELETE FROM entra_tenants WHERE tenant_id = $1`)
+	now = now.Add(entra.TestInterval)
+	res := h.call(avery, http.MethodPost, "/api/v1/orgs/contoso/entra-tenants/"+tid.String()+"/test", nil)
+	wantError(t, res, http.StatusNotFound, "not_found")
+}
+
 // probeFailingGraph is a fake Graph whose delta probe fails with err, while
 // set.
 type probeFailingGraph struct {

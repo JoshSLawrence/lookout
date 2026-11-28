@@ -182,6 +182,10 @@ type Syncer struct {
 	// running sync of the same Entra tenant to finish before it stops; tests
 	// shorten it. Zero means rereadSyncWait.
 	RereadSyncWait time.Duration
+	// BeforeStart, if set, runs after a sync has read the Entra tenant and
+	// before it records its start. Tests set it to change the Entra tenant
+	// in between, as Test the connection can.
+	BeforeStart func(tenantID uuid.UUID)
 	// SignInClientID is the client ID of the deployment's sign-in app
 	// registration, whose approval each sync that checks the write mode
 	// checks too. uuid.Nil, when the worker isn't told it, records every
@@ -273,6 +277,9 @@ func (s *Syncer) Sync(ctx context.Context, tenantID uuid.UUID) (SyncResult, erro
 	}
 	if err != nil {
 		return SyncResult{}, fmt.Errorf("read Entra tenant: %w", err)
+	}
+	if s.BeforeStart != nil {
+		s.BeforeStart(tenantID)
 	}
 	startedAt, err := s.q.RecordSyncStarted(ctx, tenantID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -559,7 +566,7 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 		}
 		rec, err := q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{
 			TenantID: row.TenantID, DeltaLink: deltaLink, SyncMode: mode, FullSync: full, StartedAt: start.at,
-			DbStartedAt: start.db, OwnersRefreshed: refreshOwners, ConnectionSetAt: row.ClientSecretSetAt,
+			ReadModeChangedAt: row.SyncModeChangedAt, OwnersRefreshed: refreshOwners, ConnectionSetAt: row.ClientSecretSetAt,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The connection changed meanwhile.
@@ -569,7 +576,7 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 			return fmt.Errorf("record sync success: %w", err)
 		}
 		// Its mode as recorded: a switch back to delta queries since the
-		// sync began, by Test the connection, stands.
+		// sync read the tenant, by Test the connection, stands.
 		if rec.WasSyncMode != syncModeList && rec.SyncMode == syncModeList {
 			if err := recordSwitchedToListSync(ctx, q, row.TenantID, rec); err != nil {
 				return err
