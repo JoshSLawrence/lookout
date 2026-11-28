@@ -1436,7 +1436,10 @@ func (w *RotateWorker) Timeout(*river.Job[RotateArgs]) time.Duration {
 
 // Work implements river.Worker. A failed rotation returns its error, so
 // River retries it with backoff. An interrupted one is snoozed: it runs again
-// soon, without counting as an attempt.
+// soon, without counting as an attempt. So is one that succeeded while a
+// rotation was forced, whose own job River dropped as this one ran (RotateArgs
+// are unique): it runs again at once, rather than on the scheduler's next
+// pass.
 //
 // Once the binding is failing, a job tries once: it isn't retried, and the
 // scheduler tries again every RetryFailingEvery, or when someone asks.
@@ -1445,15 +1448,30 @@ func (w *RotateWorker) Work(ctx context.Context, job *river.Job[RotateArgs]) err
 	// timeout, though the rotation goes on to another.
 	ctx, cancel := context.WithTimeout(ctx, RotateTimeout(w.Rotator.propagationWait))
 	defer cancel()
-	_, err := w.Rotator.Rotate(ctx, job.Args.BindingID)
+	out, err := w.Rotator.Rotate(ctx, job.Args.BindingID)
 	if errors.Is(err, ErrInterrupted) {
 		return river.JobSnooze(interruptSnooze)
+	}
+	if err == nil && out == OutcomeRotated && w.Rotator.requestedAgain(ctx, job.Args.BindingID) {
+		return river.JobSnooze(0)
 	}
 	var failure *RotationError
 	if errors.As(err, &failure) && failure.Failing {
 		return river.JobCancel(err)
 	}
 	return err
+}
+
+// requestedAgain reports whether a rotation of the binding is still asked for,
+// once one has succeeded: one forced as it ran. If it can't tell, it says no,
+// and the scheduler finds it.
+func (r *Rotator) requestedAgain(ctx context.Context, bindingID uuid.UUID) bool {
+	again, err := r.q.IsRotationRequested(ctx, bindingID)
+	if err != nil {
+		r.log.WarnContext(ctx, "couldn't read whether a rotation is still asked for; the scheduler queues it if it is", "binding_id", bindingID, "error", err)
+		return false
+	}
+	return again
 }
 
 // ScheduleRotationsArgs are the (empty) arguments of the periodic job that

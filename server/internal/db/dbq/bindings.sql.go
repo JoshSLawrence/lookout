@@ -906,6 +906,18 @@ func (q *Queries) IsPendingClientSecret(ctx context.Context, arg IsPendingClient
 	return column_1, err
 }
 
+const isRotationRequested = `-- name: IsRotationRequested :one
+SELECT EXISTS (SELECT 1 FROM rotation_bindings WHERE id = $1 AND rotation_requested_at IS NOT NULL AND paused_at IS NULL)::boolean
+`
+
+// Whether a rotation of the binding is asked for, and it isn't paused.
+func (q *Queries) IsRotationRequested(ctx context.Context, id uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, isRotationRequested, id)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const listBindingClientSecretsOf = `-- name: ListBindingClientSecretsOf :many
 SELECT m.binding_id, m.key_id, m.role, m.end_at, m.added_at, m.superseded_at,
     m.cleanup_requested_at, m.cleanup_attempted_at, m.cleanup_error,

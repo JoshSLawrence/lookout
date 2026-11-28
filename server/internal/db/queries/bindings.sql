@@ -455,6 +455,10 @@ UPDATE rotation_bindings SET
 WHERE id = @id
 RETURNING *;
 
+-- name: IsRotationRequested :one
+-- Whether a rotation of the binding is asked for, and it isn't paused.
+SELECT EXISTS (SELECT 1 FROM rotation_bindings WHERE id = @id AND rotation_requested_at IS NOT NULL AND paused_at IS NULL)::boolean;
+
 -- name: ListBindingsDueForRotation :many
 -- Bindings a rotation is due for: one was asked for, or the current client
 -- secret expires within the binding's effective rotation threshold. A

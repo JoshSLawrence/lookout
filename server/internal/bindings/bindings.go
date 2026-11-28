@@ -1491,7 +1491,8 @@ func (e *SecretInUseError) Error() string {
 
 // queueRotation queues a rotation of a binding in tx. A rotation already
 // queued or running for it makes this a no-op: the job is unique per
-// binding, and the scheduler picks up a request that lands while one runs.
+// binding, and the running one runs again for a request that lands as it
+// runs (RotateWorker.Work).
 func (s *Service) queueRotation(ctx context.Context, tx pgx.Tx, bindingID uuid.UUID) error {
 	if _, err := s.jobs.InsertTx(ctx, tx, RotateArgs{BindingID: bindingID}, nil); err != nil {
 		return fmt.Errorf("queue the rotation: %w", err)

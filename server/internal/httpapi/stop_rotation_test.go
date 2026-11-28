@@ -13,6 +13,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/riverqueue/river"
 
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/worker"
@@ -298,5 +299,44 @@ func TestRemoteJobCancelIsNoStop(t *testing.T) {
 	}
 	if n := o.leftover(); n != 0 {
 		t.Errorf("%d left over", n)
+	}
+}
+
+// TestRotationForcedWhileOneRuns covers a rotation forced while another of the
+// binding runs on a worker: River drops the forced rotation's job, as the
+// binding's job is still running, so that job runs again once its rotation
+// ends, rather than on the scheduler's next pass, up to a minute later.
+func TestRotationForcedWhileOneRuns(t *testing.T) {
+	parallel(t)
+	o := newWaitingOrg(t)
+	h := o.h
+	var once sync.Once
+	o.during = func(func() bool) bool {
+		once.Do(func() { o.forceRotation(o.hr.Id, o.b.Id) })
+		return false
+	}
+	rotated := func() int {
+		return h.count(`SELECT count(*) FROM audit_entries WHERE action = $1`, string(audit.BindingRotated))
+	}
+	w := o.startWorker(worker.SoftStopTimeout)
+	// The scheduler's first pass, once the worker leads, comes before the
+	// rotation: its next is a minute later.
+	for deadline := time.Now().Add(20 * time.Second); h.count(`SELECT count(*) FROM river_job WHERE kind = 'schedule_rotations' AND state = 'completed'`) == 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the scheduler didn't run within 20s")
+		}
+	}
+	o.rotateOnWorker()
+	for deadline := time.Now().Add(20 * time.Second); rotated() < 2; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d rotations within 20s: the one forced as the first ran waits for the scheduler", rotated())
+		}
+	}
+	w.stop()
+	if state, _ := o.rotationJob(); state != "completed" || o.binding().RotationQueued || o.leftover() != 0 || rotated() != 2 {
+		t.Errorf("the job is %s, the binding %+v, %d rotations", state, o.binding(), rotated())
+	}
+	if n := h.count(`SELECT count(*) FROM river_job WHERE kind = 'rotate_binding'`); n != 1 {
+		t.Errorf("%d rotation jobs, want the one that ran again", n)
 	}
 }
