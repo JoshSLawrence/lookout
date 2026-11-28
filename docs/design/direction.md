@@ -8,7 +8,7 @@ A design system proposal for the Lookout web app (React 19, Tailwind v4, TanStac
 2. **Tables for lists, cards for objects.** The master list, client secrets, Rotation bindings, members, audit log and deliveries are tables. A card is for one thing with internal structure and its own actions: an Entra tenant, a Key Vault connection, a Note, a summary rail.
 3. **One place for actions.** Everything you can do to the object on screen sits in one action group in its header, primary first. Rows get one nowrap action group. Forms that need input open a dialog; they never expand the page in place.
 4. **Meaning in colour, never colour alone.** Six pill tones carry status; the text says the same thing the colour does.
-5. **Quiet, in fir and fog.** Green-tinted fog neutrals and a fir-green accent, but the accent only for the primary action, the active nav item, links in a sentence, and a data link or a stat card's arrow on hover (§3). Status colours are soft fills with dark text in light mode, and dark fills with light text in dark mode.
+5. **Quiet, in fir and fog.** Fog neutrals with a green tint, and a fir-green accent used only for the primary action, the active nav item, links in a sentence, and a data link or a stat card's arrow on hover (§3). Status colours are soft fills with dark text in light mode, and dark fills with light text in dark mode.
 6. **Motion you only notice when it's missing.** 120–260ms, one easing curve, and nothing moves when `prefers-reduced-motion` is set.
 
 ## 2. Tokens
@@ -276,9 +276,9 @@ Three states: `system` (default), `light`, `dark`, persisted per browser in `loc
 /* index.css */
 @import "tailwindcss";
 
-:root { --bg: #f7f5f2; --surface: #fff; /* … */ }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #0f0e0d; /* … */ } }
-:root[data-theme="dark"] { --bg: #0f0e0d; /* … */ }
+:root { --bg: #f2f5f3; --surface: #fff; /* … */ }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #0b120e; /* … */ } }
+:root[data-theme="dark"] { --bg: #0b120e; /* … */ }
 
 @theme inline {
   --color-bg: var(--bg);
