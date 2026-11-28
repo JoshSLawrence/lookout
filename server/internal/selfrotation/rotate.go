@@ -125,7 +125,20 @@ const (
 	OutcomeSkipped Outcome = "skipped"
 	OutcomeRotated Outcome = "rotated"
 	OutcomeFailed  Outcome = "failed"
+	// OutcomeInterrupted means the worker's stop cut the rotation off, which
+	// is no failure: it removed the new client secret, if it had created one,
+	// and ended its lease, and the job runs again (ErrInterrupted).
+	OutcomeInterrupted Outcome = "interrupted"
 )
+
+// ErrInterrupted is what a rotation that the worker's stop cut off returns
+// (OutcomeInterrupted).
+var ErrInterrupted = errors.New("the self-rotation was stopped as the worker stopped, before it finished")
+
+// interruptTimeout bounds removing the new client secret of a rotation that the
+// worker's stop cut off, and ending its lease: within the 30 seconds a stopping
+// worker gives the jobs it has cancelled to return (worker.TidyUpTimeout).
+const interruptTimeout = 15 * time.Second
 
 // RotationError is a failed rotation. Message says what failed and what to
 // do; it's what the self-rotation records and the Self-rotation failed email
@@ -1119,6 +1132,11 @@ func (r *Rotator) rotate(ctx context.Context, log *slog.Logger, t target, d rota
 
 	// Entra must issue a token for it before Lookout depends on it.
 	ended, err := r.verify(ctx, t, value)
+	if err != nil && ended == verifyStopped {
+		// Stopped as it checked: it goes, unused, and the next rotation makes
+		// another.
+		return r.stopped(ctx, log, t, lease, tg, &created.KeyID, err)
+	}
 	if err != nil {
 		why := r.unverified(ended)
 		message := why + " Lookout removed it and keeps the current one, and will try again."
@@ -1248,8 +1266,6 @@ func (r *Rotator) unverified(ended verifyEnd) string {
 	case verifyOutOfTime:
 		return "Lookout ran out of time to check that Entra accepts the new client secret: this rotation's time was up before Entra had issued a token with it, " +
 			fmt.Sprintf("and before the %s that Lookout gives it.", r.VerifyFor)
-	case verifyStopped:
-		return "The rotation was stopped before Entra had issued a token with the new client secret."
 	}
 	return fmt.Sprintf("Entra didn't accept the new client secret yet: it issued no token with it within %s.", r.VerifyFor)
 }
@@ -1610,6 +1626,12 @@ func (r *Rotator) keepPrevious(ctx context.Context, log *slog.Logger, q *dbq.Que
 // fail records a failed rotation, ending its lease, and returns the
 // *RotationError the job retries on. message must never hold a value.
 func (r *Rotator) fail(ctx context.Context, log *slog.Logger, t target, lease uuid.UUID, message string, cause error) (Outcome, error) {
+	if cutOff(ctx) {
+		// The worker's stop cut it off, whatever it then failed at: that's no
+		// failure. What it created is removed by now, or pending, for the next
+		// rotation to finish.
+		return r.stopped(ctx, log, t, lease, nil, nil, cause)
+	}
 	if utf8.RuneCountInString(message) > maxErrorLength {
 		message = string([]rune(message)[:maxErrorLength])
 	}
@@ -1661,6 +1683,37 @@ func (r *Rotator) fail(ctx context.Context, log *slog.Logger, t target, lease uu
 	r.count(t.connection, OutcomeFailed)
 	log.WarnContext(ctx, "a connection's self-rotation failed", "error", failure)
 	return OutcomeFailed, failure
+}
+
+// cutOff reports whether the worker's stop cut a rotation off: River cancels a
+// job's context only as the worker stops, and a rotation's own timeouts end it
+// with DeadlineExceeded.
+func cutOff(ctx context.Context) bool {
+	return errors.Is(ctx.Err(), context.Canceled)
+}
+
+// stopped ends a rotation that the worker's stop cut off, which counts as
+// neither success nor failure and tells nobody: with keyID, it removes that
+// client secret, which it created and never switched to, then ends its lease,
+// so that the next look can rotate at once. A client secret it can't remove
+// stays pending, and the next rotation finishes it. why is what the stop cut
+// off.
+func (r *Rotator) stopped(ctx context.Context, log *slog.Logger, t target, lease uuid.UUID, tg azure.TenantGraph, keyID *uuid.UUID, why error) (Outcome, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), interruptTimeout)
+	defer cancel()
+	removed := false
+	if keyID != nil {
+		// Leave time to end the lease, whatever Entra says.
+		removing, done := context.WithTimeout(ctx, interruptTimeout-3*time.Second)
+		removed = r.removeIn(removing, log, tg, t, *keyID)
+		done()
+	}
+	r.endLease(ctx, log, t, lease)
+	log.InfoContext(ctx, "stopped a self-rotation as the worker stops: the next look rotates it", "key_id", keyID, "removed", removed, "error", why)
+	if why == nil {
+		return OutcomeInterrupted, ErrInterrupted
+	}
+	return OutcomeInterrupted, fmt.Errorf("%w: %w", ErrInterrupted, why)
 }
 
 // inOrgTx runs fn in a transaction that locks the Organization for key

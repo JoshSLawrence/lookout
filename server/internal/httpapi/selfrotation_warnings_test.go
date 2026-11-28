@@ -631,27 +631,27 @@ func TestSelfRotationSwitchesOnOneToken(t *testing.T) {
 	}
 
 	// What ended the check is what it says: the rotation's own time running
-	// out before VerifyFor, as after a slow look at the connection, or its
-	// being stopped, rather than that Entra refused. The test ends the
+	// out before VerifyFor, as after a slow look at the connection, rather than
+	// that Entra refused. Stopped, as the worker stops, it's no failure at all:
+	// the new client secret goes, and the next look rotates. The test ends the
 	// rotation's context as the check begins, not by the clock.
 	slowGraph := &tokenHookGraph{Graph: hookGraph{Graph: h.graph, h: h.hooks}}
 	slow := h.selfRotatorWith(slowGraph)
 	slow.VerifyFor = time.Hour
 	outOfTime := "Lookout ran out of time to check that Entra accepts the new client secret: this rotation's time was up " +
 		"before Entra had issued a token with it, and before the 1h0m0s that Lookout gives it. Lookout removed it and keeps the current one, and will try again."
-	stopped := "The rotation was stopped before Entra had issued a token with the new client secret. " +
-		"Lookout removed it and keeps the current one, and will try again."
 	for name, tc := range map[string]struct {
 		end func(c *endingContext)
 		// asking makes it end as the request waits for Entra, which then
 		// gives no answer, only the context's error: nothing to advise on.
 		asking bool
-		want   string
+		// want is what the failure says, or "" if it's no failure.
+		want string
 	}{
 		"out of time":            {(*endingContext).expire, false, outOfTime},
 		"out of time as it asks": {(*endingContext).expire, true, outOfTime},
-		"stopped":                {(*endingContext).stop, false, stopped},
-		"stopped as it asks":     {(*endingContext).stop, true, stopped},
+		"stopped":                {(*endingContext).stop, false, ""},
+		"stopped as it asks":     {(*endingContext).stop, true, ""},
 	} {
 		ctx := newEndingContext(t.Context(), time.Now().Add(30*time.Minute))
 		slowGraph.onToken = func(azure.Credentials) error {
@@ -661,7 +661,14 @@ func TestSelfRotationSwitchesOnOneToken(t *testing.T) {
 			}
 			return &azure.ConnectionError{Problem: azure.ProblemInvalidSecret, Err: errors.New("fake: not everywhere in Entra yet")}
 		}
+		failures := h.selfRotationFailures(id)
 		out, err = slow.Check(ctx, id, true)
+		if tc.want == "" {
+			if out != selfrotation.OutcomeInterrupted || !errors.Is(err, selfrotation.ErrInterrupted) || h.selfRotationFailures(id) != failures {
+				t.Errorf("%s: %s, %v, %d failures counted; want it interrupted, with none", name, out, err, h.selfRotationFailures(id)-failures)
+			}
+			continue
+		}
 		if out != selfrotation.OutcomeFailed || !errors.As(err, &failure) || failure.Message != tc.want {
 			t.Errorf("%s: %s, %v; want it to say %q", name, out, err, tc.want)
 		}
@@ -691,7 +698,7 @@ func TestSelfRotationSwitchesOnOneToken(t *testing.T) {
 
 	// A Key Vault connection's check asks Key Vault's own client, which calls
 	// a request it cut off unreachable, rather than giving the context's
-	// error. Stopped as its request waits, it says that, with no advice.
+	// error. Stopped as its request waits, it's no failure either.
 	k := o.addKeyVaultApp(contoso, "Vault writer", 90)
 	stopping := newEndingContext(t.Context(), time.Now().Add(30*time.Minute))
 	// Entra never answers: the handler waits for the client to give up, which
@@ -719,9 +726,10 @@ func TestSelfRotationSwitchesOnOneToken(t *testing.T) {
 	if got, err := vaults.Check(t.Context(), k.rotation, false); got != selfrotation.OutcomeChecked || err != nil {
 		t.Fatalf("the Key Vault connection's first look: %s, %v", got, err)
 	}
+	failures := h.selfRotationFailures(k.rotation)
 	out, err = vaults.Check(stopping, k.rotation, true)
-	if out != selfrotation.OutcomeFailed || !errors.As(err, &failure) || failure.Message != stopped {
-		t.Errorf("a Key Vault connection's, stopped as it asks: %s, %v; want it to say %q", out, err, stopped)
+	if out != selfrotation.OutcomeInterrupted || !errors.Is(err, selfrotation.ErrInterrupted) || h.selfRotationFailures(k.rotation) != failures {
+		t.Errorf("a Key Vault connection's, stopped as it asks: %s, %v, %d failures counted; want it interrupted, with none", out, err, h.selfRotationFailures(k.rotation)-failures)
 	}
 }
 
