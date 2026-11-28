@@ -1554,6 +1554,38 @@ func TestUnusedWriteNowAfterACrash(t *testing.T) {
 	}
 }
 
+// TestLateWriteNowDiesWithACrashedRotation covers Write now pressed after a
+// rotation last looked for a request, which then wrote and died, and a
+// rotation forced without Write now since: the request was for the one that
+// died, so the rotation that records its write clears it, and the forced
+// rotation waits.
+func TestLateWriteNowDiesWithACrashedRotation(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	o.during = func(poll func() bool) bool {
+		if poll() {
+			t.Error("the wait ended early")
+		}
+		wantStatus(t, o.writeNow(o.avery), http.StatusAccepted)
+		return false
+	}
+	o.requestRotation()
+	key := o.crash(crashWritten)
+	o.later(crashedFor)
+	o.forceRotation(o.hr.Id, o.b.Id)
+	o.waits = nil
+	o.next(bindings.OutcomeRotated)
+	if !o.recorded(key) {
+		t.Fatal("the write of the one that died wasn't recorded")
+	}
+	if d := o.rotated(); len(o.waits) != 1 || d["writeNowBy"] != nil || d["forced"] != true {
+		t.Errorf("forced without Write now, it waited %v; Rotated says %v", o.waits, d)
+	}
+	if n := o.leftover(); n != 0 {
+		t.Errorf("%d left over", n)
+	}
+}
+
 // TestForcedDuringTheWaitThenWriteNow covers a rotation forced without Write
 // now while the one in progress waits, and Avery pressing Write now for that
 // one, which wrote and died: the rotation forced waits.

@@ -633,8 +633,8 @@ func TestWriteNowAsTheWaitEnds(t *testing.T) {
 		wantStatus(t, o.writeNow(o.blake), http.StatusAccepted)
 		return false
 	}
-	// The wait is over, and went by no request, so there's nothing to hurry.
-	o.h.hooks.beforeSetSecret = func() { wantError(t, o.writeNow(o.blake), http.StatusConflict, "not_waiting") }
+	// The wait is over, so the first request stands and changes nothing.
+	o.h.hooks.beforeSetSecret = func() { wantStatus(t, o.writeNow(o.blake), http.StatusAccepted) }
 	o.rotate(bindings.OutcomeRotated)
 	o.h.hooks.beforeSetSecret = nil
 	if o.versions() != 2 || o.leftover() != 0 || o.asked() != 1 {
@@ -644,6 +644,33 @@ func TestWriteNowAsTheWaitEnds(t *testing.T) {
 	o.rotate(bindings.OutcomeRotated)
 	if len(o.waits) != 1 {
 		t.Error("the request leaked to the next rotation")
+	}
+}
+
+// TestLateWriteNowIsNotForAPlainForce covers a rotation forced without Write
+// now while another waits, and Write now pressed after that one last looked
+// for a request, as its wait ends by itself: the request was for the one
+// waiting, which wrote, and the forced rotation, which nobody asked to hurry,
+// waits.
+func TestLateWriteNowIsNotForAPlainForce(t *testing.T) {
+	parallel(t)
+	o := newWaitingOrg(t)
+	o.during = func(poll func() bool) bool {
+		if poll() {
+			t.Error("the wait ended early")
+		}
+		o.forceRotation(o.hr.Id, o.b.Id)
+		wantStatus(t, o.writeNow(o.avery), http.StatusAccepted)
+		return false
+	}
+	o.rotate(bindings.OutcomeRotated)
+	o.during, o.waits = nil, nil
+	o.next(bindings.OutcomeRotated)
+	if d := o.rotated(); len(o.waits) != 1 || d["writeNowBy"] != nil || d["forced"] != true {
+		t.Errorf("forced without Write now, it waited %v; Rotated says %v", o.waits, d)
+	}
+	if n := o.leftover(); n != 0 {
+		t.Errorf("%d left over", n)
 	}
 }
 
@@ -867,6 +894,43 @@ func TestMigrationRecordsTheWriteNowUsed(t *testing.T) {
 		}
 		if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_write_now_used_at IS NULL AND rotation_write_now_used_by IS NULL`); n != 1-want {
 			t.Errorf("%s: %d rotations went by none, want %d", tc.what, n, 1-want)
+		}
+	}
+}
+
+// TestMigrationRecordsForcedWriteNow covers migration 00060 on a database
+// with a rotation in progress: a request that a rotation past its wait didn't
+// go by was made since, which only Force rotation with Write now does, so it's
+// forced; any other is taken for Write now, for the rotation in progress.
+func TestMigrationRecordsForcedWriteNow(t *testing.T) {
+	parallel(t)
+	o := newWaitingOrg(t)
+	h := o.h
+	for _, tc := range []struct {
+		what    string
+		created bool
+		waiting bool
+		used    bool
+		forced  bool
+	}{
+		{"writing, for another request", true, false, false, true},
+		{"writing, for this request", true, false, true, false},
+		{"waiting", true, true, false, false},
+		{"before it created its client secret", false, false, false, false},
+	} {
+		h.migrateTo(58)
+		if n := h.count(`SELECT count(*) FROM information_schema.columns
+			WHERE table_name = 'rotation_bindings' AND column_name = 'rotation_write_now_forced'`); n != 0 {
+			t.Fatal("the column is still there after migrating down")
+		}
+		h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now(),
+			rotation_created_at = CASE WHEN $1 THEN now() END, rotation_writes_at = CASE WHEN $2 THEN now() + interval '10 minutes' END,
+			rotation_write_now_at = now() - interval '1 minute', rotation_write_now_by = $3,
+			rotation_write_now_used_at = CASE WHEN $4 THEN now() - interval '1 minute' END,
+			rotation_write_now_used_by = CASE WHEN $4 THEN $3::uuid END`, tc.created, tc.waiting, o.avery.accountID, tc.used)
+		h.migrateToLatest()
+		if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_write_now_forced = $1`, tc.forced); n != 1 {
+			t.Errorf("%s: the request isn't recorded as forced = %v", tc.what, tc.forced)
 		}
 	}
 }

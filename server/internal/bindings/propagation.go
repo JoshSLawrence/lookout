@@ -240,11 +240,10 @@ func (r *Rotator) mustWait(row dbq.LockBindingForRotationRow, exists bool) bool 
 
 // trackCreated records the client secret a rotation that holds lease has just
 // created, as trackPending does, with when that lease began, and, in the same
-// transaction, until when it
-// waits: not at all without wait, or if someone asked for it to be written
-// without waiting. If the rotation no longer holds the lease, it records
-// nothing and fails with errLeaseLost. Like trackPending, it locks the app
-// registration first (inAppTx).
+// transaction, until when it waits: not at all without wait, or if someone
+// asked for it to be written without waiting. If the rotation no longer holds
+// the lease, it records nothing and fails with errLeaseLost. Like
+// trackPending, it locks the app registration first (inAppTx).
 func (r *Rotator) trackCreated(ctx context.Context, row dbq.LockBindingForRotationRow, lease uuid.UUID, attempt orphans.Attempt, secret azure.ClientSecret, wait bool) (dbq.StartPropagationWaitRow, error) {
 	secs := 0.0
 	if wait {

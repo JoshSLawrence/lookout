@@ -1467,6 +1467,10 @@ func (w *RotateWorker) Work(ctx context.Context, job *river.Job[RotateArgs]) err
 // and the scheduler finds it.
 func (r *Rotator) requestedAgain(ctx context.Context, bindingID uuid.UUID) bool {
 	again, err := r.q.IsRotationRequested(ctx, bindingID)
+	if err != nil && ctx.Err() != nil {
+		// The job's time is up, or the worker is stopping.
+		return false
+	}
 	if err != nil {
 		r.log.WarnContext(ctx, "couldn't read whether a rotation is still asked for; the scheduler queues it if it is", "binding_id", bindingID, "error", err)
 		return false

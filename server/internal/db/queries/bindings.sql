@@ -105,14 +105,18 @@ RETURNING *;
 
 -- name: RequestWriteNow :execrows
 -- Asks for the next value written to Key Vault to be written without the
--- propagation wait, unless someone already has. With after_used, a request
--- that a rotation has gone by already, as it writes, is for that one only:
--- this asks again, for the rotation after it. That holds once the rotation
--- was interrupted and its lease expired: whoever forces with Write now wants
--- it now. The request is dated when this runs, under the binding's row lock,
--- as for RequestRotation.
-UPDATE rotation_bindings SET rotation_write_now_at = clock_timestamp(), rotation_write_now_by = @account_id, updated_at = now()
-WHERE id = @id AND (rotation_write_now_at IS NULL OR (@after_used::boolean
+-- propagation wait, unless someone already has. forced is whether it's part
+-- of Force rotation with Write now, rather than Write now for a rotation
+-- that waits (rotation_write_now_forced): only a forced request is ever for
+-- a rotation after the one in progress. With forced, a request that a
+-- rotation has gone by already, as it writes, is for that one only: this asks
+-- again, for the rotation after it. That holds once the rotation was
+-- interrupted and its lease expired: whoever forces with Write now wants it
+-- now. The request is dated when this runs, under the binding's row lock, as
+-- for RequestRotation.
+UPDATE rotation_bindings SET rotation_write_now_at = clock_timestamp(), rotation_write_now_by = @account_id,
+    rotation_write_now_forced = @forced::boolean, updated_at = now()
+WHERE id = @id AND (rotation_write_now_at IS NULL OR (@forced::boolean
     AND rotation_write_now_at = rotation_write_now_used_at));
 
 -- name: ClearWriteNow :exec
@@ -359,10 +363,15 @@ FROM rotation_bindings WHERE id = @id AND rotation_lease = @lease;
 -- name: EndPropagationWait :exec
 -- Ends a rotation's wait, under the binding's row lock: from here on it
 -- writes the value, so there's nothing to hurry. It goes by the request to
--- write without waiting that its last poll saw, used_at by used_by, if any:
--- one made after that is for the rotation after it.
+-- write without waiting that its last poll saw, used_at by used_by, if any.
+-- Otherwise it goes by Write now pressed after that poll, which was for it,
+-- but not by Force rotation with Write now made since: that one is for the
+-- rotation forced (rotation_write_now_forced).
 UPDATE rotation_bindings SET rotation_writes_at = NULL,
-    rotation_write_now_used_at = sqlc.narg(used_at)::timestamptz, rotation_write_now_used_by = sqlc.narg(used_by)::uuid
+    rotation_write_now_used_at = CASE WHEN sqlc.narg(used_at)::timestamptz IS NOT NULL THEN sqlc.narg(used_at)::timestamptz
+        WHEN NOT rotation_write_now_forced THEN rotation_write_now_at END,
+    rotation_write_now_used_by = CASE WHEN sqlc.narg(used_at)::timestamptz IS NOT NULL THEN sqlc.narg(used_by)::uuid
+        WHEN NOT rotation_write_now_forced THEN rotation_write_now_by END
 WHERE id = @id AND rotation_lease = @lease;
 
 -- name: AbandonRotation :execrows
@@ -386,11 +395,11 @@ WHERE id = @id AND rotation_lease = @lease;
 -- rotation asked for after this one started, such as for a new vault,
 -- stays asked for. A request to write without waiting was for this one,
 -- unless this one's wait had ended, or was skipped, and it went by another,
--- or none (rotation_write_now_used_at): a request made since is for the
--- rotation forced since this one created its client secret, and stays if
--- there's one. Only Force rotation with Write now asks once a rotation
--- writes; Write now, made after the wait last looked for a request, was for
--- this one. rotation_created_at dates this one, as a failed write renews
+-- or none (rotation_write_now_used_at): another request is one made by Force
+-- rotation with Write now (rotation_write_now_forced), for the rotation
+-- forced since this one created its client secret, and stays if there's one.
+-- A Write now that this one didn't go by was for it, and ends with it.
+-- rotation_created_at dates this one, as a failed write renews
 -- rotation_started_at (MayRemoveWritten).
 --
 -- vault_verified_at is when it last wrote to its vault and name (wrote):
@@ -409,9 +418,10 @@ WHERE id = @id AND rotation_lease = @lease;
 -- asked for after that is for the one after it, and stays asked for. A
 -- request to write without waiting that the interrupted one went by
 -- (rotation_write_now_used_at, kept from it) was its: this one created
--- nothing, so it never went by one. Any other is for the rotation forced
--- since, with Force rotation with Write now, and stays while that is asked
--- for: a request is never left for a scheduled rotation.
+-- nothing, so it never went by one. Another made by Force rotation with
+-- Write now is for the rotation forced since, and stays while that is asked
+-- for: a request is never left for a scheduled rotation. A Write now that
+-- neither went by was for the interrupted one, and ends with it.
 UPDATE rotation_bindings b SET
     failing_since = NULL, broken_at = NULL, consecutive_failures = 0, last_error = NULL,
     last_attempt_at = now(), last_rotated_at = coalesce(sqlc.narg(interrupted_at)::timestamptz, now()),
@@ -428,16 +438,16 @@ UPDATE rotation_bindings b SET
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL, rotation_write_now_used_by = NULL,
     rotation_write_now_at = CASE
-        WHEN rotation_created_at IS NULL AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at
+        WHEN rotation_created_at IS NULL AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at
             AND rotation_requested_at > coalesce(sqlc.narg(interrupted_lease_started_at)::timestamptz, sqlc.narg(interrupted_at)::timestamptz, rotation_started_at) THEN rotation_write_now_at
         WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
-            AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at
+            AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at
     END,
     rotation_write_now_by = CASE
-        WHEN rotation_created_at IS NULL AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at
+        WHEN rotation_created_at IS NULL AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at
             AND rotation_requested_at > coalesce(sqlc.narg(interrupted_lease_started_at)::timestamptz, sqlc.narg(interrupted_at)::timestamptz, rotation_started_at) THEN rotation_write_now_by
         WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
-            AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by
+            AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by
     END,
     updated_at = now()
 WHERE b.id = @id;
@@ -456,9 +466,9 @@ UPDATE rotation_bindings SET
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL, rotation_write_now_used_by = NULL,
     rotation_write_now_at = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
-        AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at END,
+        AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at END,
     rotation_write_now_by = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
-        AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by END,
+        AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by END,
     updated_at = now()
 WHERE id = @id
 RETURNING *;
