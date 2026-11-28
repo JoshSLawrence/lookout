@@ -114,8 +114,12 @@ type auditRule struct {
 	// or, for a new Organization, in that one.
 	platform bool
 	// none, if set, says why the request changes nothing the audit log
-	// records.
+	// records in the role matrix's scene.
 	none string
+	// elsewhere are the entries it can write in a state the role matrix's
+	// scene doesn't set up. Each is in auditedElsewhere, with the test that
+	// covers it.
+	elsewhere []audit.Action
 }
 
 func writes(role actingRule, actions ...audit.Action) auditRule {
@@ -123,6 +127,13 @@ func writes(role actingRule, actions ...audit.Action) auditRule {
 }
 
 func writesNothing(why string) auditRule { return auditRule{none: why} }
+
+// canWrite is for a request that writes nothing in the role matrix's
+// scene, but can write actions in a state the scene doesn't set up: why
+// says when.
+func canWrite(why string, actions ...audit.Action) auditRule {
+	return auditRule{none: why, elsewhere: actions}
+}
 
 // auditRules maps every roleMatrix row of an unsafe method that some persona
 // is allowed to its audit entries, and the GETs that are audited. TestAuditRulesCoverEveryChange fails
@@ -171,7 +182,7 @@ var auditRules = map[string]auditRule{
 	"POST /api/v1/orgs/{orgSlug}/entra-tenants":                                writes(actsAsAdmin, audit.EntraTenantRegistered),
 	"PATCH /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}":                    writes(actsAsAdmin, audit.EntraTenantUpdated),
 	"DELETE /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}":                   writes(actsAsAdmin, audit.EntraTenantRemoved),
-	"POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test":                writesNothing("tests the connection: it reads Entra and changes nothing, unless a tenant with list syncs gets delta queries again (TestTestConnectionRetriesDeltaQueries)"),
+	"POST /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/test":                canWrite("tests the connection: it reads Entra and changes nothing, unless a tenant with list syncs gets delta queries again", audit.EntraTenantSwitchedToDeltaSync),
 	"PUT /api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation":        writes(actsAsAdmin, audit.SelfRotationChanged),
 
 	"PATCH /api/v1/orgs/{orgSlug}/key-vault-settings":                                         writes(actsAsAdmin, audit.KeyVaultSettingsUpdated),
@@ -762,6 +773,11 @@ func TestAuditRulesCoverEveryChange(t *testing.T) {
 		}
 		for _, a := range rule.actions {
 			written[a] = true
+		}
+		for _, a := range rule.elsewhere {
+			if _, ok := auditedElsewhere[a]; !ok {
+				t.Errorf("%s can write %s, which isn't in auditedElsewhere: add it there with the test that covers it", name, a)
+			}
 		}
 	}
 	for name := range auditBuilders {
