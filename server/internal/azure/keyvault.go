@@ -619,6 +619,9 @@ type kvResponse struct {
 	body      []byte
 	// sent is whether the request carried a secret.
 	sent bool
+	// bearer is the token the request carried, which the answer may echo. It's
+	// never kept or printed: err keeps nothing of the answer that may hold it.
+	bearer string
 }
 
 // challengeAuthority finds the authority in a WWW-Authenticate challenge,
@@ -627,13 +630,19 @@ var challengeAuthority = regexp.MustCompile(`authorization(?:_uri)?="([^"]+)"`)
 
 // err classifies a failed answer. tenantID is the connection's Entra
 // tenant, which a 401 from a vault in another tenant names differently. secrets
-// are what the request carried, if it carried any: no code that may echo one is
-// kept.
+// are what the request carried besides its token, if it carried any: no code
+// that may echo one, or the token, is kept. Of a request that carried none, the
+// message is kept too, unless it may echo the token (tokenerr.SafeMessage). The
+// problem is read from the answer as it came.
 func (r kvResponse) err(tenantID string, secrets ...string) error {
-	detail := fmt.Errorf("the vault answered %d %s/%s: %s", r.status, r.code, r.inner, r.msg)
-	if r.sent {
-		// It may hold what was sent.
-		detail = fmt.Errorf("the vault answered %d %s/%s", r.status, tokenerr.SafeCode(r.code, secrets...), tokenerr.SafeCode(r.inner, secrets...))
+	code, inner := tokenerr.SafeCodeFrom(r.code, r.bearer, secrets...), tokenerr.SafeCodeFrom(r.inner, r.bearer, secrets...)
+	detail := fmt.Errorf("the vault answered %d %s/%s", r.status, code, inner)
+	// A message may hold what was sent, which, unlike a code, isn't looked for
+	// in it.
+	if !r.sent {
+		if msg := tokenerr.SafeMessage(r.msg, r.bearer); msg != "" {
+			detail = fmt.Errorf("the vault answered %d %s/%s: %s", r.status, code, inner, msg)
+		}
 	}
 	switch {
 	case r.status == http.StatusUnauthorized && (strings.Contains(r.msg, "AKV10032") ||
@@ -746,7 +755,7 @@ func (t *keyVaultTenant) send(ctx context.Context, tok *cachedToken, v VaultURI,
 		return kvResponse{}, transportError(method, path, err)
 	}
 	defer func() { _ = res.Body.Close() }()
-	out := kvResponse{status: res.StatusCode, sent: body != nil, authority: firstMatch(challengeAuthority, res.Header.Get("WWW-Authenticate"))}
+	out := kvResponse{status: res.StatusCode, sent: body != nil, bearer: tok.accessToken, authority: firstMatch(challengeAuthority, res.Header.Get("WWW-Authenticate"))}
 	if res.StatusCode < 300 {
 		if keepBody {
 			out.body, err = io.ReadAll(io.LimitReader(res.Body, 4<<20))

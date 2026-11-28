@@ -625,14 +625,14 @@ func TestTemporary(t *testing.T) {
 		want bool
 	}{
 		{"not found", fmt.Errorf("read: %w", ErrNotFound), false},
-		{"400", graphError(http.StatusBadRequest, nil), false},
-		{"401", graphError(http.StatusUnauthorized, nil), false},
-		{"403", graphError(http.StatusForbidden, nil), false},
+		{"400", graphError(http.StatusBadRequest, nil, ""), false},
+		{"401", graphError(http.StatusUnauthorized, nil, ""), false},
+		{"403", graphError(http.StatusForbidden, nil, ""), false},
 		{"expired client secret", &ConnectionError{Problem: ProblemSecretExpired, Err: errors.New("AADSTS7000222")}, false},
-		{"408", graphError(http.StatusRequestTimeout, nil), true},
-		{"429", graphError(http.StatusTooManyRequests, nil), true},
-		{"500", graphError(http.StatusInternalServerError, nil), true},
-		{"503", graphError(http.StatusServiceUnavailable, nil), true},
+		{"408", graphError(http.StatusRequestTimeout, nil, ""), true},
+		{"429", graphError(http.StatusTooManyRequests, nil, ""), true},
+		{"500", graphError(http.StatusInternalServerError, nil, ""), true},
+		{"503", graphError(http.StatusServiceUnavailable, nil, ""), true},
 		{"unreachable", &ConnectionError{Problem: ProblemUnreachable, Err: errors.New("dial tcp: i/o timeout")}, true},
 		{"unknown token refusal, 400", &ConnectionError{Problem: ProblemFailed, Err: errors.New("AADSTS53003"), Status: http.StatusBadRequest}, false},
 		{"unknown token refusal, 401", &ConnectionError{Problem: ProblemFailed, Err: errors.New("AADSTS7000229"), Status: http.StatusUnauthorized}, false},
@@ -679,10 +679,10 @@ func TestAdvice(t *testing.T) {
 		err  error
 		want string
 	}{
-		{"Graph throttled", fmt.Errorf("read: %w", graphError(http.StatusTooManyRequests, nil)), throttledAdvice},
+		{"Graph throttled", fmt.Errorf("read: %w", graphError(http.StatusTooManyRequests, nil, "")), throttledAdvice},
 		{"token throttled", &ConnectionError{Problem: ProblemFailed, Err: errors.New("AADSTS50196"), Status: http.StatusTooManyRequests}, throttledAdvice},
-		{"unreachable", graphError(http.StatusServiceUnavailable, nil), ProblemUnreachable.Advice()},
-		{"consent missing", graphError(http.StatusForbidden, nil), ProblemConsentMissing.Advice()},
+		{"unreachable", graphError(http.StatusServiceUnavailable, nil, ""), ProblemUnreachable.Advice()},
+		{"consent missing", graphError(http.StatusForbidden, nil, ""), ProblemConsentMissing.Advice()},
 		{"timeout", context.DeadlineExceeded, ProblemFailed.Advice()},
 	} {
 		if got := Advice(tc.err); got != tc.want {

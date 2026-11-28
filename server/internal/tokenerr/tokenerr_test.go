@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -229,6 +230,83 @@ func TestSafeCodeDropsEchoes(t *testing.T) {
 	} {
 		if got := SafeCode(tc.code, tc.secret); (got != "") != tc.kept {
 			t.Errorf("%q, sent %q: %q, want it kept: %v", tc.code, tc.secret, got, tc.kept)
+		}
+	}
+}
+
+// bearerToken is shaped like one of Entra's, a JWT, though shorter.
+var bearerToken = strings.Join([]string{
+	base64.RawURLEncoding.EncodeToString([]byte(`{"typ":"JWT","alg":"RS256"}`)),
+	base64.RawURLEncoding.EncodeToString([]byte(`{"aud":"https://vault.azure.net","canary":true}`)),
+	base64.RawURLEncoding.EncodeToString([]byte("signature-of-the-canary-token")),
+}, ".")
+
+// Text that has eight characters in a row of a bearer token, in any case,
+// anywhere, may be an echo of it. Fewer, a token too short to look for, and a
+// token sent but not echoed aren't.
+func TestEchoes(t *testing.T) {
+	signature := bearerToken[strings.LastIndex(bearerToken, ".")+1:]
+	for name, text := range map[string]string{
+		"the token":           bearerToken,
+		"the token, recased":  strings.ToUpper(bearerToken),
+		"in a sentence":       "Bearer " + bearerToken + " was refused.",
+		"its signature":       "bad signature " + signature,
+		"eight of its middle": "near " + bearerToken[60:68] + " here",
+		"its end":             "ends " + bearerToken[len(bearerToken)-8:],
+	} {
+		if !Echoes(text, "other-token-value", bearerToken) {
+			t.Errorf("%s: %q isn't taken for an echo", name, text)
+		}
+	}
+	for name, tc := range map[string]struct{ text, token string }{
+		"seven of it":          {"near " + bearerToken[60:67] + " here", bearerToken},
+		"a message":            {"Caller is not authorized to perform action on resource.", bearerToken},
+		"a short token":        {"the token t1234 was refused", "t1234"},
+		"no token":             {"the token t1234 was refused", ""},
+		"shorter than a match": {"eyJ0eXA", bearerToken},
+	} {
+		if Echoes(tc.text, tc.token) {
+			t.Errorf("%s: %q is taken for an echo", name, tc.text)
+		}
+	}
+}
+
+// A message is kept, bounded, unless what's kept of it may echo the token.
+func TestSafeMessage(t *testing.T) {
+	const msg = "Caller is not authorized to perform action on resource."
+	if got := SafeMessage("  "+msg+"\n", bearerToken); got != msg {
+		t.Errorf("%q, want %q", got, msg)
+	}
+	if got := SafeMessage("Invalid token "+bearerToken[40:56], bearerToken); got != "" {
+		t.Errorf("%q is kept", got)
+	}
+	long := strings.Repeat("x", 2*MaxCause)
+	if got := SafeMessage(long, bearerToken); len(got) > MaxCause || !strings.HasSuffix(got, "…") {
+		t.Errorf("%d bytes kept: %q", len(got), got)
+	}
+	// What's cut off isn't kept, so it can't be an echo.
+	if got := SafeMessage(long+bearerToken, bearerToken); got == "" {
+		t.Error("a message whose echo is cut off isn't kept")
+	}
+}
+
+// A code is kept if SafeCode keeps it and it doesn't echo the token, which it's
+// never taken for by a few characters in common.
+func TestSafeCodeFrom(t *testing.T) {
+	for _, code := range []string{"Forbidden", "ObjectIsDeletedButRecoverable", "Request_UnsupportedQuery", "AKV10022"} {
+		// Each shares four characters in a row with this token.
+		token := strings.Repeat("A0-_", 100) + strings.ToLower(code[len(code)-4:]) + strings.Repeat("_-0A", 100)
+		if got := SafeCodeFrom(code, token); got != code {
+			t.Errorf("%q, beside a token it has four characters of: %q", code, got)
+		}
+	}
+	for name, tc := range map[string]struct{ code, token, sent string }{
+		"part of the token":     {"Error" + "AbCdEfGhIj", strings.Repeat("0", 50) + "abcdefghij" + strings.Repeat("0", 50), ""},
+		"not like a code":       {"two words", "", ""},
+		"part of a sent secret": {"ErrorcanaryX", "", "canaryValue"},
+	} {
+		if got := SafeCodeFrom(tc.code, tc.token, tc.sent); got != "" {
+			t.Errorf("%s: %q is kept", name, got)
 		}
 	}
 }

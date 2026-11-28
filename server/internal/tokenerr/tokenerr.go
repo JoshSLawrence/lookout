@@ -3,7 +3,10 @@
 // got no usable answer (Cause). Whatever answers one, such as a proxy's error
 // page, may echo it, at any length, in any part of the answer. So what's kept of a
 // token endpoint's answer is only codes Lookout knows, and of an answer that never
-// came, only its cause.
+// came, only its cause. Of other answers, such as a vault's or Microsoft Graph's
+// errors, what's kept is a code shaped like one (SafeCode), and a message
+// (SafeMessage), bounded, unless either may echo what the request carried, its
+// bearer token included.
 package tokenerr
 
 import (
@@ -219,6 +222,65 @@ func SafeCode(code string, sent ...string) string {
 	}
 	return code
 }
+
+// SafeCodeFrom is SafeCode(code, sent...), or "" if it Echoes token, the bearer
+// token the request carried.
+func SafeCodeFrom(code, token string, sent ...string) string {
+	if Echoes(code, token) {
+		return ""
+	}
+	return SafeCode(code, sent...)
+}
+
+// SafeMessage is msg, an error message from an answer to a request that carried
+// tokens, bearer tokens, cut to MaxCause bytes, or "" if what's left Echoes one.
+// A message says why, which codes often don't, so it's kept unless it may hold
+// part of a token: an endpoint, or a proxy before it, may quote the request it
+// was sent, Authorization header included.
+func SafeMessage(msg string, tokens ...string) string {
+	msg = Bound(strings.TrimSpace(msg))
+	if Echoes(msg, tokens...) {
+		return ""
+	}
+	return msg
+}
+
+// Echoes reports whether text may hold an echo of one of tokens, the bearer
+// tokens a request carried: it has minTokenEcho characters in a row of one, in
+// any case, wherever they are in either. A token is long, about 2,000 characters
+// for one of Entra's, so SafeCode's minEcho would find one in about one code in a
+// hundred by chance, and drop codes that say what went wrong: four characters of
+// a token are no use to anyone, and minTokenEcho are rare by chance. A token
+// shorter than minTokenEcho is never looked for: no real one is.
+func Echoes(text string, tokens ...string) bool {
+	if len(text) < minTokenEcho {
+		return false
+	}
+	lower := strings.ToLower(text)
+	for _, tok := range tokens {
+		if len(tok) < minTokenEcho {
+			continue
+		}
+		runs := make(map[string]bool, len(tok))
+		tok = strings.ToLower(tok)
+		for i := 0; i+minTokenEcho <= len(tok); i++ {
+			runs[tok[i:i+minTokenEcho]] = true
+		}
+		for i := 0; i+minTokenEcho <= len(lower); i++ {
+			if runs[lower[i:i+minTokenEcho]] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// minTokenEcho is how many characters in a row text must have in common with a
+// bearer token to be taken for an echo of it. A message of MaxCause bytes has
+// eight of a random token of 2,000 characters by chance about once in ten
+// million. Entra's tokens aren't wholly random, but what they have in common,
+// such as a JWT's header, is in no message Microsoft writes.
+const minTokenEcho = 8
 
 // minEcho is how many characters in a row a code must have in common with a
 // secret to be taken for an echo of it. Fewer are common by chance, and say

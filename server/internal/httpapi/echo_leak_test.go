@@ -1,7 +1,9 @@
 package httpapi_test
 
 import (
+	"cmp"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -31,22 +33,23 @@ import (
 // stdLog is the standard logger, which package net/http writes to, whatever
 // logger Lookout uses.
 var stdLog = func() *teeLog {
-	l := &teeLog{taps: map[*lockedBuffer]bool{}}
+	l := &teeLog{taps: map[*lockedBuffer]io.Writer{}}
 	log.SetOutput(io.MultiWriter(os.Stderr, l))
 	return l
 }()
 
-// teeLog copies what it's written to each of its taps.
+// teeLog copies what it's written to each of its taps, through the writer each
+// is written to by.
 type teeLog struct {
 	mu   sync.Mutex
-	taps map[*lockedBuffer]bool
+	taps map[*lockedBuffer]io.Writer
 }
 
 func (l *teeLog) Write(p []byte) (int, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for b := range l.taps {
-		_, _ = b.Write(p)
+	for _, w := range l.taps {
+		_, _ = w.Write(p)
 	}
 	return len(p), nil
 }
@@ -55,10 +58,23 @@ func (l *teeLog) Write(p []byte) (int, error) {
 // standard logger is the whole process's, so it holds what tests running
 // alongside log too, but not what tests that ran before it did.
 func (l *teeLog) tap(t *testing.T) *lockedBuffer {
+	return l.tapThrough(t, func(w io.Writer) io.Writer { return w })
+}
+
+// tapAsLookout is a tap of what Lookout keeps of the standard log: what
+// logging.StdLog writes, as cmd/lookout sets it. It cuts what package net/http
+// quotes of bytes past the end of an answer, which may repeat a request's bearer
+// token, as tokens are kept out of it. Requests that carry a client secret close
+// their connection too, so tests of those use tap.
+func (l *teeLog) tapAsLookout(t *testing.T) *lockedBuffer {
+	return l.tapThrough(t, logging.StdLog)
+}
+
+func (l *teeLog) tapThrough(t *testing.T, through func(io.Writer) io.Writer) *lockedBuffer {
 	b := &lockedBuffer{}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.taps[b] = true
+	l.taps[b] = through(b)
 	t.Cleanup(func() {
 		l.mu.Lock()
 		defer l.mu.Unlock()
@@ -88,6 +104,8 @@ type echoServer struct {
 	echo graphtest.EchoAnswer
 	// sent is how often it was sent a secret.
 	sent int
+	// token is the access token its token endpoint issues, if not "t".
+	token string
 }
 
 // newEchoServer starts one. secretOf is the secret a request carries, or "" to
@@ -100,9 +118,12 @@ func newEchoServer(t *testing.T, secretOf func(r *http.Request, body []byte) str
 		secret := secretOf(r, body)
 		if secret == "" {
 			w.Header().Set("Content-Type", "application/json")
+			s.mu.Lock()
+			token := cmp.Or(s.token, "t")
+			s.mu.Unlock()
 			switch {
 			case strings.HasSuffix(r.URL.Path, "/token"):
-				_, _ = io.WriteString(w, `{"access_token":"t","token_type":"Bearer","expires_in":3600}`)
+				_, _ = fmt.Fprintf(w, `{"access_token":%q,"token_type":"Bearer","expires_in":3600}`, token)
 			default:
 				_, _ = io.WriteString(w, `{"value":[]}`)
 			}
@@ -115,6 +136,26 @@ func newEchoServer(t *testing.T, secretOf func(r *http.Request, body []byte) str
 		echo.Answer(w, url.Values{"client_secret": {secret}}.Encode())
 	}))
 	t.Cleanup(s.Close)
+	return s
+}
+
+// newBearerEchoServer starts one whose token endpoint issues token, which it
+// answers every other request with echoes of, as it was sent.
+func newBearerEchoServer(t *testing.T, token string) *echoServer {
+	t.Helper()
+	s := newEchoServer(t, func(r *http.Request, _ []byte) string {
+		if strings.HasSuffix(r.URL.Path, "/token") {
+			return ""
+		}
+		bearer, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if bearer != token {
+			t.Errorf("%s %s carried %.40q, not the token", r.Method, r.URL.Path, r.Header.Get("Authorization"))
+		}
+		return bearer
+	})
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.token = token
 	return s
 }
 

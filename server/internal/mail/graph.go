@@ -183,7 +183,7 @@ func (g *Graph) sendMail(ctx context.Context, conn Connection, endpoint, body st
 		return false, nil
 	}
 	refused = res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden
-	return refused, sendMailError(res, conn)
+	return refused, sendMailError(res, conn, token.AccessToken)
 }
 
 func (g *Graph) login() string {
@@ -319,8 +319,11 @@ func (g *Graph) newToken(ctx context.Context, conn Connection) (*azure.IssuedTok
 	return nil, Permanent(wrapped)
 }
 
-// sendMailError explains a failed sendMail call.
-func sendMailError(res *http.Response, conn Connection) error {
+// sendMailError explains a failed sendMail call, which carried token. It keeps
+// the answer's code and the first line of its message, unless either may hold
+// part of the token, which the answer may echo (tokenerr.SafeCodeFrom,
+// tokenerr.SafeMessage).
+func sendMailError(res *http.Response, conn Connection, token string) error {
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, maxErrorBody))
 	var body struct {
 		Error struct {
@@ -330,7 +333,12 @@ func sendMailError(res *http.Response, conn Connection) error {
 	}
 	detail := http.StatusText(res.StatusCode)
 	if json.Unmarshal(raw, &body) == nil && body.Error.Code != "" {
-		detail = body.Error.Code + ": " + firstLine(body.Error.Message)
+		if code := tokenerr.SafeCodeFrom(body.Error.Code, token); code != "" {
+			detail = code
+		}
+		if msg := tokenerr.SafeMessage(firstLine(body.Error.Message), token); msg != "" {
+			detail += ": " + msg
+		}
 	}
 	hint := "try again later"
 	switch res.StatusCode {
@@ -353,11 +361,8 @@ func retryable(status int) bool {
 	return status == http.StatusTooManyRequests || status == http.StatusRequestTimeout || status >= 500
 }
 
+// firstLine is s's first line. tokenerr.SafeMessage bounds it.
 func firstLine(s string) string {
 	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
-	s = strings.TrimSpace(s)
-	if len(s) > 300 {
-		s = s[:300] + "…"
-	}
 	return s
 }
