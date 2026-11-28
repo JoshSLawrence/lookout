@@ -451,7 +451,7 @@ func (q *Queries) RecordOrphan(ctx context.Context, arg RecordOrphanParams) erro
 	return err
 }
 
-const reopenAttempt = `-- name: ReopenAttempt :exec
+const reopenAttempt = `-- name: ReopenAttempt :execrows
 UPDATE client_secret_attempts SET resolved_at = NULL, key_id = $1 WHERE id = $2
 `
 
@@ -461,10 +461,14 @@ type ReopenAttemptParams struct {
 }
 
 // Undoes a sweep's claim on an attempt, keeping the orphan it found, when
-// Entra didn't delete it: the next cleanup run tries again.
-func (q *Queries) ReopenAttempt(ctx context.Context, arg ReopenAttemptParams) error {
-	_, err := q.db.Exec(ctx, reopenAttempt, arg.KeyID, arg.ID)
-	return err
+// Entra didn't delete it: the next cleanup run tries again. No row means the
+// attempt is gone, with its app registration or Entra tenant.
+func (q *Queries) ReopenAttempt(ctx context.Context, arg ReopenAttemptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, reopenAttempt, arg.KeyID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const resolveAttempt = `-- name: ResolveAttempt :execrows

@@ -227,11 +227,16 @@ func (r *Rotator) sweepOrphan(ctx context.Context, log *slog.Logger, tg azure.Te
 		return
 	}
 	temporary := azure.Temporary(err)
+	gone := false
 	rerr := r.inOrgTx(ctx, target.OrganizationID, func(tx pgx.Tx, q *dbq.Queries) error {
-		if err := q.ReopenAttempt(ctx, dbq.ReopenAttemptParams{ID: a.ID, KeyID: &s.KeyID}); err != nil {
+		n, err := q.ReopenAttempt(ctx, dbq.ReopenAttemptParams{ID: a.ID, KeyID: &s.KeyID})
+		if err != nil {
 			return fmt.Errorf("reopen the attempt: %w", err)
 		}
-		if temporary {
+		// Gone, with its app registration, since the sweep claimed it:
+		// there's no orphan to record against.
+		gone = n == 0
+		if gone || temporary {
 			return nil
 		}
 		return orphans.RecordFound(ctx, tx, q, r.recorder, a.ID, o, handling)
@@ -240,6 +245,9 @@ func (r *Rotator) sweepOrphan(ctx context.Context, log *slog.Logger, tg azure.Te
 	case rerr != nil:
 		res.Failed++
 		log.WarnContext(ctx, "couldn't record that Entra didn't delete an orphaned client secret", "error", rerr, "graph_error", err)
+	case gone:
+		log.InfoContext(ctx, "Entra didn't delete an orphaned client secret, and its app registration has been removed from Lookout since: nothing to record",
+			"graph_error", err)
 	case temporary:
 		// It may pass: the next cleanup run tries again.
 		res.Failed++

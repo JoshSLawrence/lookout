@@ -200,8 +200,11 @@ func TestCleanupAndOrphansLockTheOrganizationFirst(t *testing.T) {
 			if n := h.count(`SELECT count(*) FROM entra_tenants WHERE tenant_id = $1`, o.contoso); n != 0 {
 				t.Fatal("the Entra tenant is still there")
 			}
-			// What it found gone it didn't record.
+			// What it found gone it didn't record, nor try to.
 			wantRecorded(t, h, tc.records, tc.whenGone)
+			if logs := r.logs.String(); strings.Contains(logs, "23503") {
+				t.Errorf("it tried to record rows that were gone:\n%s", logs)
+			}
 		})
 	}
 }

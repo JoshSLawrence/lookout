@@ -1342,7 +1342,7 @@ func (r *Rotator) findOrphans(ctx context.Context, log *slog.Logger, tg azure.Te
 	// Within the look's own time, not a minute more.
 	if !r.removeIn(ctx, log, tg, t, s.KeyID) {
 		// The next cleanup run's sweep tries again.
-		if err := r.q.ReopenAttempt(recordCtx, dbq.ReopenAttemptParams{ID: a.ID, KeyID: &s.KeyID}); err != nil {
+		if _, err := r.q.ReopenAttempt(recordCtx, dbq.ReopenAttemptParams{ID: a.ID, KeyID: &s.KeyID}); err != nil {
 			log.WarnContext(ctx, "couldn't reopen a self-rotation's attempt", "error", err)
 		}
 		return 0, handling
