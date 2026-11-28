@@ -31,14 +31,14 @@ All six share one red and amber, and A, B, C and F one green, tuned to stay apar
 
 In every option but C, the dark theme's primary button is a deep fill with white text, not a bright fill with dark text: a deep forest green in D, E and F. A row of `Claim` buttons then sits quietly in the table. C can't do that: an ink button on a dark page has to be light.
 
-## 2. Recommendation: D · Evergreen, with its new-direction logo
+## 2. Recommendation: D · Evergreen, with the ridge-behind-ridge logo
 
 **Yes, a green option beats A, if green is to carry the identity.** D is the one.
 
 - It's the forest. Fir green is in the buttons, the active page and the links, and the fog is in every surface. A says sea first; D says trees first.
 - It solves status-green cleanly. Success is lake teal, so nothing green on the page is a status, and nothing teal is an action. "Active" still has its dot and its word.
 - Its dark theme is the calmest of the green three: a deep fir fill with white text, and a column of `Claim` buttons that doesn't glow.
-- The logo: "above the canopy" (§4). The cab stands clear of a line of fir tops.
+- The logo: "ridge behind ridge", in Evergreen's colours (§4). Fir ridges fade into fog, with the tower on the nearest one.
 
 Where A is still ahead: colour-blind readers. Any dark green sits nearer to dark red than a blue does. In D the brand and the danger red are 12 apart at the closest (protanopia), where A has 27 (§4b). 12 is plainly different, and a button is never mistaken for a status, but A has more room.
 
@@ -58,7 +58,7 @@ The others:
 | 3a | The logo, if palette A | New direction: tower in the firs | Recolour: dusk over the water |
 | 3b | The logo, if palette B | New direction: night watch | Recolour: the last light |
 | 3c | The logo, if palette C | New direction: above the fog | Recolour: the tower in fog |
-| 3d | The logo, if palette D | New direction: above the canopy | Recolour: morning in the firs |
+| 3d | The logo, if palette D | Ridge behind ridge, in Evergreen's colours | Tower in fog, in Evergreen's colours; or D's own two: above the canopy, or morning in the firs |
 | 3e | The logo, if palette E | New direction: the cab | Recolour: cedar tower on moss |
 | 3f | The logo, if palette F | Recolour: forest ink in fog | New direction: ridge behind ridge |
 | 3g | Success, if palette D | Lake teal, so green is the brand's alone | A true green, told apart by the dot and the label, as F does |
@@ -86,13 +86,26 @@ Every logo is drawn from the mark's four tokens (`--mark-sky-1`, `--mark-sky-2`,
 | C | Recolour: the tower in fog | A pale disc of sun through grey | The quietest of all: a grey tile is easy to miss in a row of browser tabs |
 | C | **New direction: above the fog** | The tower as a pale glyph on basalt, its legs going down into two bands of fog | Light-on-dark turns the mark's look around. It's plain, so it relies on the roof's shape to not read as a house |
 | D | Recolour: morning in the firs | Today's tower, a pale sun, fir green fading to fog | Low: the shapes are today's. A green square tile is common, so the tower has to carry it |
-| D | **New direction: above the canopy** | The cab stands clear of a line of fir tops: the watch is over the forest | At 16 px the fir tops become a rough edge. It still reads as a tower on trees, but it wants a simpler 16 px drawing |
+| D | New direction: above the canopy | The cab stands clear of a line of fir tops: the watch is over the forest | At 16 px the fir tops become a rough edge. It still reads as a tower on trees, but it wants a simpler 16 px drawing |
+| D | **Ridge behind ridge** (F's new direction, in Evergreen's colours) | The view from the tower: fir ridges fading into fog, the tower on the nearest one. A watch over the land | Layered ridges are a common outdoor-brand look. The tower is the smaller part of the mark, so the ridges do much of the work |
+| D | Tower in fog (F's recolour, in Evergreen's colours) | Today's tower in fir ink, in a soft green fog with a pale sun | Quiet. It's close to D's own recolour, only softer, and a muted tile is easy to miss in a row of tabs |
 | E | Recolour: cedar tower on moss | Today's tower in cedar brown, against moss green and a warm, low light | Brown on green is earthy: it can read as a park sign more than software |
 | E | **New direction: the cab** | Close on the cab: the wide roof, windows all round, the catwalk | With its legs out of view it can read as a house, a kiosk or a pagoda. It's the boldest at 16 px |
 | F | **Recolour: forest ink in fog** | Today's tower in forest ink, in a grey-green fog | Quiet: a muted tile is easy to miss in a row of browser tabs |
 | F | New direction: ridge behind ridge | The view from the tower: ridges fading into fog, the tower small on the nearest | The tower is about 5 px wide at 16 px, so the ridges carry the mark there. Layered ridges are a common outdoor-brand look, and the pale tile has little edge on a white page |
 
-In bold: the one I'd pick for that option. For A, B and D the redrawn logo says what the palette says. For C the recolour is too faint to find, and the glyph isn't. For E the cab is the bolder of two that both carry a risk. For F the recolour wins: the ridges are handsome at 72 px, but the tower all but goes at 16.
+In bold: the one I'd pick for that option. For A and B the redrawn logo says what the palette says. For D, see below. For C the recolour is too faint to find, and the glyph isn't. For E the cab is the bolder of two that both carry a risk. For F the recolour wins: the ridges are handsome at 72 px, but the tower all but goes at 16.
+
+**Evergreen with F's logos.** Both of F's logos are shown on D, in D's colours: fir green, fog and fir ink, with none of F's rock greys.
+
+- **Ridge behind ridge** is my pick for D. It's the only one of D's four that shows what a lookout is for: the land it watches. Fir ridges in fog are also the palette itself, drawn. It's the most different from today's mark, so the refresh shows.
+- **Tower in fog** is the safe one: today's shapes, which hold at every size. But beside D's own recolour it's the same mark with less colour, so it adds little.
+
+Ridge behind ridge was redrawn for small sizes:
+
+- The tower is larger: 14 of the tile's 32 units wide, where F's first drawing had 11. That's 11 px in the header.
+- The sky is a deeper fir mist at the top, and the tile has a thin edge in the mark's ink at 22%, so it holds on a white page.
+- At 16 px it has a drawing of its own, on whole pixels: two ridges, not three, and the tower 10 px wide, with a one-pixel window.
 
 None is close to a well-known mark that I know of. That's my own judgement, not a trademark search.
 
@@ -108,6 +121,8 @@ The mark's token values, light / dark:
 | C | New direction | `#22272e` / `#353c44` | `#4b5560` / `#5c6772` | `#f4f1e6` / `#ecebe4` | `#16181a` / `#1b1e21` |
 | D | Recolour | `#186a4f` / `#1b5f49` | `#a8d8c0` / `#93c2ab` | `#f6ecc0` / `#ebe1b6` | `#0c2219` / `#0b1f17` |
 | D | New direction | `#237a5e` / `#216c54` | `#cfe8dc` / `#b4cdc1` | `#f6ecc0` / `#ebe1b6` | `#0c2219` / `#0b1f17` |
+| D | Ridge behind ridge | `#6fa58f` / `#5f917d` | `#d6e8df` / `#b9cfc4` | `#f6ecc0` / `#ebe1b6` | `#0f3d2c` / `#0d3426` |
+| D | Tower in fog | `#5d8a78` / `#557d6d` | `#dbe6e0` / `#c3cec8` | `#f8faf8` / `#e8efea` | `#13201a` / `#0f1a15` |
 | E | Recolour | `#54761f` / `#4e6c1e` | `#c9d98f` / `#b5c481` | `#f6dcb8` / `#e9d0ae` | `#2a1a10` / `#27180f` |
 | E | New direction | `#5d7f22` / `#557320` | `#d3e0a0` / `#bdc98f` | `#f8e3c2` / `#ecd7b7` | `#3a2114` / `#351e12` |
 | F | Recolour | `#2e5a47` / `#2c5443` | `#b9c9c0` / `#a6b6ad` | `#eef0e4` / `#e2e4d8` | `#121a16` / `#101814` |
@@ -239,7 +254,7 @@ The older mockups in `docs/design` keep their colours: they record what was prop
 | `--neutral-soft` | `#eaeeec` | `#24302d` | neutral pill, counts |
 | `--neutral-soft-fg` | `#3f4b47` | `#cfd8d5` | text on neutral-soft |
 | `--scrim` | `rgba(20, 32, 29, 0.45)` | `rgba(0, 0, 0, 0.6)` | dialog backdrop, drawer |
-| `--mark-sky-1` | `#0e5f7d` | `#135a75` | brand mark: sky, top (§4, the new-direction logo) |
+| `--mark-sky-1` | `#0e5f7d` | `#135a75` | brand mark: sky, top (§4, the logo in bold for this option) |
 | `--mark-sky-2` | `#8fcdd3` | `#7dbac0` | brand mark: sky, bottom |
 | `--mark-sun` | `#fbe7ae` | `#f0dca6` | brand mark: light and window |
 | `--mark-ink` | `#0b2226` | `#0a1f23` | brand mark: tower and land |
@@ -343,7 +358,7 @@ The older mockups in `docs/design` keep their colours: they record what was prop
 | `--neutral-soft` | `#eceef3` | `#252a37` | neutral pill, counts |
 | `--neutral-soft-fg` | `#414757` | `#d1d5e0` | text on neutral-soft |
 | `--scrim` | `rgba(23, 26, 36, 0.45)` | `rgba(0, 0, 0, 0.6)` | dialog backdrop, drawer |
-| `--mark-sky-1` | `#322f96` | `#34318f` | brand mark: sky, top (§4, the new-direction logo) |
+| `--mark-sky-1` | `#322f96` | `#34318f` | brand mark: sky, top (§4, the logo in bold for this option) |
 | `--mark-sky-2` | `#e9925a` | `#d98a58` | brand mark: sky, bottom |
 | `--mark-sun` | `#fde08a` | `#f3d684` | brand mark: light and window |
 | `--mark-ink` | `#14112e` | `#13102b` | brand mark: tower and land |
@@ -447,7 +462,7 @@ The older mockups in `docs/design` keep their colours: they record what was prop
 | `--neutral-soft` | `#ecedee` | `#282b2e` | neutral pill, counts |
 | `--neutral-soft-fg` | `#43484d` | `#d3d6d9` | text on neutral-soft |
 | `--scrim` | `rgba(22, 24, 26, 0.45)` | `rgba(0, 0, 0, 0.6)` | dialog backdrop, drawer |
-| `--mark-sky-1` | `#22272e` | `#353c44` | brand mark: sky, top (§4, the new-direction logo) |
+| `--mark-sky-1` | `#22272e` | `#353c44` | brand mark: sky, top (§4, the logo in bold for this option) |
 | `--mark-sky-2` | `#4b5560` | `#5c6772` | brand mark: sky, bottom |
 | `--mark-sun` | `#f4f1e6` | `#ecebe4` | brand mark: light and window |
 | `--mark-ink` | `#16181a` | `#1b1e21` | brand mark: tower and land |
@@ -551,10 +566,10 @@ The older mockups in `docs/design` keep their colours: they record what was prop
 | `--neutral-soft` | `#e8edea` | `#232f28` | neutral pill, counts |
 | `--neutral-soft-fg` | `#3e4a43` | `#ced8d2` | text on neutral-soft |
 | `--scrim` | `rgba(19, 32, 26, 0.45)` | `rgba(0, 0, 0, 0.6)` | dialog backdrop, drawer |
-| `--mark-sky-1` | `#237a5e` | `#216c54` | brand mark: sky, top (§4, the new-direction logo) |
-| `--mark-sky-2` | `#cfe8dc` | `#b4cdc1` | brand mark: sky, bottom |
+| `--mark-sky-1` | `#6fa58f` | `#5f917d` | brand mark: sky, top (§4, the logo in bold for this option) |
+| `--mark-sky-2` | `#d6e8df` | `#b9cfc4` | brand mark: sky, bottom |
 | `--mark-sun` | `#f6ecc0` | `#ebe1b6` | brand mark: light and window |
-| `--mark-ink` | `#0c2219` | `#0b1f17` | brand mark: tower and land |
+| `--mark-ink` | `#0f3d2c` | `#0d3426` | brand mark: tower and land |
 | `--shadow-sm` | `0 1px 2px rgba(19, 32, 26, 0.06)` | `0 1px 2px rgba(0, 0, 0, 0.4)` | cards |
 | `--shadow-md` | `0 4px 12px -2px rgba(19, 32, 26, 0.1), 0 1px 3px rgba(19, 32, 26, 0.06)` | `0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4)` | popovers, toasts |
 | `--shadow-lg` | `0 20px 40px -12px rgba(19, 32, 26, 0.25)` | `0 20px 40px -12px rgba(0, 0, 0, 0.7)` | dialogs |
@@ -655,7 +670,7 @@ The older mockups in `docs/design` keep their colours: they record what was prop
 | `--neutral-soft` | `#edece6` | `#2b2d25` | neutral pill, counts |
 | `--neutral-soft-fg` | `#474a3f` | `#d5d6ca` | text on neutral-soft |
 | `--scrim` | `rgba(28, 31, 23, 0.45)` | `rgba(0, 0, 0, 0.6)` | dialog backdrop, drawer |
-| `--mark-sky-1` | `#5d7f22` | `#557320` | brand mark: sky, top (§4, the new-direction logo) |
+| `--mark-sky-1` | `#5d7f22` | `#557320` | brand mark: sky, top (§4, the logo in bold for this option) |
 | `--mark-sky-2` | `#d3e0a0` | `#bdc98f` | brand mark: sky, bottom |
 | `--mark-sun` | `#f8e3c2` | `#ecd7b7` | brand mark: light and window |
 | `--mark-ink` | `#3a2114` | `#351e12` | brand mark: tower and land |
@@ -759,7 +774,7 @@ The older mockups in `docs/design` keep their colours: they record what was prop
 | `--neutral-soft` | `#ebedeb` | `#272b29` | neutral pill, counts |
 | `--neutral-soft-fg` | `#424944` | `#d2d7d4` | text on neutral-soft |
 | `--scrim` | `rgba(21, 26, 23, 0.45)` | `rgba(0, 0, 0, 0.6)` | dialog backdrop, drawer |
-| `--mark-sky-1` | `#c3d2ca` | `#a9b8b0` | brand mark: sky, top (§4, the new-direction logo) |
+| `--mark-sky-1` | `#c3d2ca` | `#a9b8b0` | brand mark: sky, top (§4, the logo in bold for this option) |
 | `--mark-sky-2` | `#eef1ec` | `#d0d7d1` | brand mark: sky, bottom |
 | `--mark-sun` | `#fbf6dc` | `#efead2` | brand mark: light and window |
 | `--mark-ink` | `#173d2b` | `#143524` | brand mark: tower and land |
