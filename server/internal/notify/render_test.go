@@ -269,7 +269,7 @@ func TestSelfRotationFailedLede(t *testing.T) {
 		if strings.HasSuffix(c.sample, "_stuck") {
 			closing = "Once it can write there again, Lookout finishes the rotation on its own."
 		}
-		if !strings.Contains(msg.HTML, `<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#1c1917;">`+closing+`</p>`) {
+		if !strings.Contains(msg.HTML, `<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:`+lightHex("fg")+`;">`+closing+`</p>`) {
 			t.Errorf("%s doesn't close with %q alone", c.sample, closing)
 		}
 		if !strings.Contains(msg.Text, "\n\n"+closing+"\n") {

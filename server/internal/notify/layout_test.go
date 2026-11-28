@@ -38,7 +38,7 @@ func TestEmailFrame(t *testing.T) {
 				`" lang="en" dir="ltr">`,
 				"Lookout sent this to " + msg.To + " through ",
 				"’s Mail connection",
-				`<a class="lo-link" href="` + sampleBaseURL + `" style="color:#b43b0a;text-decoration:underline;">Open Lookout</a>`,
+				`<a class="lo-link" href="` + sampleBaseURL + `" style="color:` + lightHex("link") + `;text-decoration:underline;">Open Lookout</a>`,
 			} {
 				if !strings.Contains(h, want) {
 					t.Errorf("the HTML doesn't have %q", want)
@@ -46,7 +46,7 @@ func TestEmailFrame(t *testing.T) {
 			}
 			// An extra address can't sign in, so it has no "Manage your
 			// notifications" (footerLinks).
-			manage := `<a class="lo-link" href="` + sampleBaseURL + e.manage + `" style="color:#b43b0a;text-decoration:underline;">Manage your notifications</a>`
+			manage := `<a class="lo-link" href="` + sampleBaseURL + e.manage + `" style="color:` + lightHex("link") + `;text-decoration:underline;">Manage your notifications</a>`
 			if got := strings.Contains(h, manage); e.manage != "" && !got {
 				t.Errorf("the HTML doesn't have %q", manage)
 			} else if e.manage == "" && strings.Contains(h, "Manage your notifications") {
@@ -161,7 +161,7 @@ func TestFrameEscapes(t *testing.T) {
 	for _, want := range []string{
 		"<title>Lookout test email for " + escaped + "</title>",
 		`aria-label="Lookout test email for ` + escaped + `"`,
-		`color:#6f685f;">` + escaped + "</td>",
+		`color:` + lightHex("fg-3") + `;">` + escaped + "</td>",
 		"through " + escaped + "’s Mail connection because ",
 	} {
 		if !strings.Contains(h, want) {

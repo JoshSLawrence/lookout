@@ -348,7 +348,7 @@ func TestCalloutCodeLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(last.HTML, `<p class="lo-fg" style="margin:8px 0 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;word-break:break-all;color:#1c1917;">az login</p>`) {
+	if !strings.Contains(last.HTML, `<p class="lo-fg" style="margin:8px 0 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;word-break:break-all;color:`+lightHex("fg")+`;">az login</p>`) {
 		t.Errorf("a last code line in a neutral callout:\n%s", last.HTML)
 	}
 }

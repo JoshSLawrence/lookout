@@ -5,7 +5,8 @@ import { cx } from "./ui";
 /**
  * The Lookout mark, inlined: the 32-grid variant of web/public/favicon.svg,
  * coloured by the --mark-* tokens, so dark mode can soften it
- * (direction.md §7). Keep its shapes in step with favicon.svg. It's
+ * (direction.md §7). A faint edge, --mark-edge, keeps the tile's rounded
+ * outline where its dark ground meets a dark surface. Keep its shapes in step with favicon.svg. It's
  * decorative: put it beside the wordmark, which names it.
  */
 export function BrandMark({ size = 26, className }: { size?: number; className?: string }) {
@@ -44,6 +45,16 @@ export function BrandMark({ size = 26, className }: { size?: number; className?:
         </g>
         <rect x="12" y="12" width="8" height="2" className="fill-mark-sun" />
       </g>
+      <rect
+        x="0.5"
+        y="0.5"
+        width="31"
+        height="31"
+        rx="6.5"
+        fill="none"
+        strokeWidth="1"
+        className="stroke-mark-edge"
+      />
     </svg>
   );
 }

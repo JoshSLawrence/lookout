@@ -39,7 +39,13 @@ export function SignInPage() {
 
   return (
     <Centred>
-      <img src="/icon-192.png" alt="" width={56} height={56} className="rounded-[12px]" />
+      <img
+        src="/icon-192.png"
+        alt=""
+        width={56}
+        height={56}
+        className="rounded-[12px] outline-1 -outline-offset-1 outline-mark-edge"
+      />
       <h1 className="mt-5 text-title">{signedOut ? "You’re signed out" : "Sign in to Lookout"}</h1>
       <p className="mt-2 text-fg-2">
         Sign in with your work or school Microsoft account. You need an Invitation to a Lookout
