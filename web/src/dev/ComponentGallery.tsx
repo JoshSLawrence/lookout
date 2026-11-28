@@ -1051,7 +1051,7 @@ function PalettePickers() {
   return (
     <Section
       title="Colour scheme picker"
-      description="The Account page’s: a row for each colour scheme, with a preview in its own colours. Choosing one changes this page’s too."
+      description="The Account page’s: a Radio row for each colour scheme, with its preview as the Radio’s aside, beside the label where there’s room and under it where there isn’t. Choosing one changes this page’s too."
     >
       <div className="grid items-start gap-6 min-[760px]:grid-cols-2">
         <div>

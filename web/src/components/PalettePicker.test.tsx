@@ -47,8 +47,8 @@ describe("PalettePicker", () => {
     expect(root.dataset.palette).toBe("evergreen");
     expect(localStorage.getItem(paletteStorageKey)).toBe("evergreen");
 
-    // Anywhere on its row.
-    await userEvent.click(screen.getByText("Fog greys and a cold-sea blue."));
+    // Its label chooses it too.
+    await userEvent.click(screen.getByText("Tidewater"));
     expect(screen.getByRole("radio", { name: "Tidewater Default" })).toBeChecked();
     expect(root.dataset.palette).toBeUndefined();
     expect(localStorage.getItem(paletteStorageKey)).toBeNull();

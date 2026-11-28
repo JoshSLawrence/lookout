@@ -131,7 +131,16 @@ export function Select({
   );
 }
 
-type ChoiceProps = Omit<ComponentProps<"input">, "type"> & { label: ReactNode; help?: ReactNode };
+type ChoiceProps = Omit<ComponentProps<"input">, "type"> & {
+  label: ReactNode;
+  help?: ReactNode;
+  /**
+   * Beside the label and help where the row has room (28rem), and under
+   * them where it hasn't, such as a preview of the choice. Not part of the
+   * label: a picture there should be aria-hidden, with the label saying it.
+   */
+  aside?: ReactNode;
+};
 
 /** A checkbox with its label beside it, and optional help under the label. */
 export function Checkbox(props: ChoiceProps) {
@@ -151,16 +160,21 @@ function Choice({
   type,
   label,
   help,
+  aside,
   className,
   ...props
 }: ChoiceProps & { type: "checkbox" | "radio" }) {
   const id = useId();
   const helpId = `${id}-help`;
-  return (
+  const row = (
     <div
       className={cx(
         "grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-[13.5px] text-fg has-disabled:opacity-60",
-        className,
+        // With an aside, the row is the container it measures, below.
+        aside === undefined
+          ? className
+          : // A third row takes the aside's extra height, so the help stays under the label.
+            "@md:grid-cols-[auto_minmax(0,1fr)_auto] @md:grid-rows-[auto_auto_1fr]",
       )}
     >
       <input
@@ -178,6 +192,12 @@ function Choice({
           {help}
         </p>
       )}
+      {aside !== undefined && (
+        <div className="col-start-2 mt-2 justify-self-start @md:col-start-3 @md:row-span-3 @md:row-start-1 @md:mt-0 @md:ml-3 @md:self-center">
+          {aside}
+        </div>
+      )}
     </div>
   );
+  return aside === undefined ? row : <div className={cx("@container", className)}>{row}</div>;
 }
