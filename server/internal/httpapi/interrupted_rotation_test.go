@@ -803,6 +803,44 @@ func TestInterruptedRotationForcedBeforeItCreated(t *testing.T) {
 	}
 }
 
+// TestForcedWithWriteNowAsAnInterruptedRotationIsRecorded covers Force
+// rotation with Write now while a rotation records an interrupted one's write,
+// creating nothing: the request is for the rotation forced, which follows at
+// once and doesn't wait. That holds for a force whose transaction began before
+// the recording rotation took its lease, and committed after.
+func TestForcedWithWriteNowAsAnInterruptedRotationIsRecorded(t *testing.T) {
+	t.Parallel()
+	for what, early := range map[string]bool{"forced as it runs": false, "forced as it takes its lease": true} {
+		t.Run(what, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			h := o.h
+			key := o.crashed(crashWritten)
+			force := func() { o.forceWriteNow(o.blake) }
+			if early {
+				finish := o.callAsARotationTakesItsLease(o.blake, http.MethodPost, bindingPath(o.hr.Id, o.b.Id)+"/rotate", api.ForceRotationRequest{WriteNow: new(true)})
+				force = func() { wantStatus(t, finish(), http.StatusAccepted) }
+			}
+			h.hooks.afterCheck = func() {
+				h.hooks.afterCheck = nil
+				force()
+			}
+			added := o.added()
+			o.waits = nil
+			o.next(bindings.OutcomeRotated)
+			if h.hooks.afterCheck != nil {
+				t.Fatal("nobody forced a rotation")
+			}
+			if !o.recorded(key) || o.added() != added+1 || o.binding().RotationQueued || o.leftover() != 0 {
+				t.Fatalf("recorded %v, %d created, left over %d", o.recorded(key), o.added()-added, o.leftover())
+			}
+			if d := o.rotated(); len(o.waits) != 0 || d["writeNowBy"] != o.blake.accountID.String() || d["forced"] != true {
+				t.Errorf("the rotation forced with Write now waited %v; Rotated says %v", o.waits, d)
+			}
+		})
+	}
+}
+
 // callAsARotationTakesItsLease starts b's call to the API, whose transaction
 // begins and then waits for the Organization's lock, which the test holds,
 // so that a rotation run meanwhile takes the binding's lease after the call's

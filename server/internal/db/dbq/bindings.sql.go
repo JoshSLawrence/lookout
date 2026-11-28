@@ -2020,10 +2020,16 @@ UPDATE rotation_bindings b SET
     END,
     rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL, rotation_write_now_used_by = NULL,
-    rotation_write_now_at = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
-        AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at END,
-    rotation_write_now_by = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
-        AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by END,
+    rotation_write_now_at = CASE
+        WHEN rotation_created_at IS NULL AND rotation_write_now_at > rotation_started_at THEN rotation_write_now_at
+        WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
+            AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at
+    END,
+    rotation_write_now_by = CASE
+        WHEN rotation_created_at IS NULL AND rotation_write_now_at > rotation_started_at THEN rotation_write_now_by
+        WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL
+            AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by
+    END,
     updated_at = now()
 WHERE b.id = $5
 `
@@ -2058,8 +2064,10 @@ type RecordRotationSucceededParams struct {
 // dated by the rotation counts from then. interrupted_lease_started_at is
 // when that rotation's lease began, as for rotation_started_at: a rotation
 // asked for after that is for the one after it, and stays asked for. A
-// request to write without waiting was for that one, as for any other: this
-// one created nothing, so it never went by one.
+// request to write without waiting made before this one's lease began was for
+// that one, as for any other: this one created nothing, so it never went by
+// one. One made since, by Force rotation with Write now, is for the rotation
+// forced, and stays.
 func (q *Queries) RecordRotationSucceeded(ctx context.Context, arg RecordRotationSucceededParams) error {
 	_, err := q.db.Exec(ctx, recordRotationSucceeded,
 		arg.InterruptedAt,
@@ -2147,7 +2155,7 @@ func (q *Queries) RequestRotation(ctx context.Context, id uuid.UUID) (RotationBi
 }
 
 const requestWriteNow = `-- name: RequestWriteNow :execrows
-UPDATE rotation_bindings SET rotation_write_now_at = now(), rotation_write_now_by = $1, updated_at = now()
+UPDATE rotation_bindings SET rotation_write_now_at = clock_timestamp(), rotation_write_now_by = $1, updated_at = now()
 WHERE id = $2 AND (rotation_write_now_at IS NULL OR ($3::boolean
     AND rotation_write_now_at = rotation_write_now_used_at
     AND rotation_started_at > now() - make_interval(secs => $4::integer)))
@@ -2164,7 +2172,10 @@ type RequestWriteNowParams struct {
 // propagation wait, unless someone already has. With after_used, a request
 // that the rotation in progress, its lease younger than lease_secs by the
 // database's clock, has gone by already, as it writes, is for that one only:
-// this asks again, for the rotation after it.
+// this asks again, for the rotation after it. The request is dated when
+// this runs, under the binding's row lock, as for RequestRotation: a rotation
+// that took its lease meanwhile keeps only a request dated after its lease
+// began (RecordRotationSucceeded).
 func (q *Queries) RequestWriteNow(ctx context.Context, arg RequestWriteNowParams) (int64, error) {
 	result, err := q.db.Exec(ctx, requestWriteNow,
 		arg.AccountID,
