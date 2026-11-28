@@ -6,39 +6,63 @@ An intentional refresh of Lookout's colours and logo, in light and dark. The nam
 
 **Mockup:** [`palette/index.html`](palette/index.html). Open it in a browser and pick a colour option and a logo. It shows the same screen in light and dark, with no scripts and no network. Its Logo card shows both logos for the option at 72, 32, 26 (the header) and 16 px.
 
-## 1. The three options
+## 1. The six options
 
 | Option | Accent (light / dark) | Surface | Page background | Text |
 |---|---|---|---|---|
 | A · Tidewater | `#0e5f7d` / `#19779b` | `#ffffff` / `#141c1a` | `#f3f5f4` / `#0c1211` | `#14201d` / `#e9efed` |
 | B · Blue hour | `#4340b5` / `#645dd9` | `#ffffff` / `#151821` | `#f4f5f8` / `#0d0f15` | `#171a24` / `#eceef4` |
 | C · Fog and basalt | `#22272e` / `#d9dde1` | `#ffffff` / `#17191a` | `#f4f5f5` / `#0e0f10` | `#16181a` / `#edeeef` |
+| D · Evergreen | `#186a4f` / `#267a66` | `#ffffff` / `#131b16` | `#f2f5f3` / `#0b120e` | `#13201a` / `#e8efea` |
+| E · Moss and cedar | `#3d5212` / `#597535` | `#ffffff` / `#191b15` | `#f5f4f0` / `#10110d` | `#1c1f17` / `#eeeee6` |
+| F · Fern on wet rock | `#163d2b` / `#347956` | `#ffffff` / `#161918` | `#f3f4f3` / `#0d0f0e` | `#151a17` / `#ecefed` |
 
 - **A · Tidewater.** Pacific Northwest forest and sea. Fog-grey neutrals with a faint spruce tint, near-black evergreen in dark, and a cold-sea blue-teal accent. Green stays free for "all good", and the info tone moves to a violet-blue so it's apart from the accent.
 - **B · Blue hour.** The sky from the tower just after sunset. Slate-blue neutrals and an indigo accent. The info tone moves to a sea teal, so it's apart from the accent.
 - **C · Fog and basalt.** Weather round the tower. Neutral greys and an ink-coloured primary button, near-white in dark. Colour is kept for status, links and the mark.
 
-All three share one set of red, amber and green, tuned to stay apart from each other for colour-blind readers (§5).
+Three more lean into the forest's green, with fog and wet rock as the neutrals. Each solves the same problem a different way: when the brand is green, "Active" and "Synced" must not look like the brand (§4b).
 
-In A and B, the dark theme's primary button is a deep fill with white text, not a bright fill with dark text. A row of `Claim` buttons then sits quietly in the table. C can't do that: an ink button on a dark page has to be light.
+- **D · Evergreen.** Fir and fog. Green-tinted fog neutrals and a fir-green accent, leaning a little blue. Success moves to lake teal, so green is the brand's alone.
+- **E · Moss and cedar.** Moss on wet rock. Warm rock-grey neutrals and a moss-green accent, leaning yellow. Success becomes a blue-leaning spruce green: two greens, kept apart by hue.
+- **F · Fern on wet rock.** Cool rock greys and a forest-ink primary button, almost black. Success stays a true green, told apart by lightness, the dot and the label.
 
-## 2. Recommendation: A · Tidewater, with its new-direction logo
+All six share one red and amber, and A, B, C and F one green, tuned to stay apart from each other for colour-blind readers (§5).
 
-- It's the forest-and-sea direction, and it fits the tower: evergreen in the surfaces, cold water in the actions.
-- Blue-teal reads as calm and trustworthy, and it's far from red, amber and green, so an action never looks like a status.
-- The logo: "tower in the firs" (§4). It's the same tower, now between two firs above the water, so the mark says forest and sea as the colours do. It needs a simpler drawing at 16 px, as today's mark already has.
-- B is the safest look for an admin tool, but it's the look many of them have. C is the quietest, but its dark primary button is the brightest thing on the page, and the brand is carried by the mark alone.
+In every option but C, the dark theme's primary button is a deep fill with white text, not a bright fill with dark text: a deep forest green in D, E and F. A row of `Claim` buttons then sits quietly in the table. C can't do that: an ink button on a dark page has to be light.
+
+## 2. Recommendation: D · Evergreen, with its new-direction logo
+
+**Yes, a green option beats A, if green is to carry the identity.** D is the one.
+
+- It's the forest. Fir green is in the buttons, the active page and the links, and the fog is in every surface. A says sea first; D says trees first.
+- It solves status-green cleanly. Success is lake teal, so nothing green on the page is a status, and nothing teal is an action. "Active" still has its dot and its word.
+- Its dark theme is the calmest of the green three: a deep fir fill with white text, and a column of `Claim` buttons that doesn't glow.
+- The logo: "above the canopy" (§4). The cab stands clear of a line of fir tops.
+
+Where A is still ahead: colour-blind readers. Any dark green sits nearer to dark red than a blue does. In D the brand and the danger red are 12 apart at the closest (protanopia), where A has 27 (§4b). 12 is plainly different, and a button is never mistaken for a status, but A has more room.
+
+The others:
+
+- **F** is the runner-up: pick it if success must stay a true green. Its light primary button is nearly black, so green carries less of the identity, and that ink sits 6 from the dark red in protanopia.
+- **E** I'd rule out. Moss green and the dark red are 3 apart in deuteranopia, the most common kind, and moss buttons read as olive, which is drab on a long page.
+- **A** is the pick if the sea matters as much as the forest, or if colour-blind separation outweighs the green.
+- **B** is safe but looks like many admin tools. **C** is the quietest, but its dark primary button is the brightest thing on the page.
 
 ## 3. Decisions for the owner
 
 | # | Decision | Recommendation | The other choice |
 |---|---|---|---|
-| 1 | Which palette | A · Tidewater | B · Blue hour, or C · Fog and basalt |
-| 2 | The dark theme's primary button (A and B) | A deep fill with white text, as in the mockup | A bright fill with dark text: `--accent` `#5bbbe3` with `--accent-fg` `#04181c` in A |
+| 1 | Which palette | D · Evergreen | A · Tidewater if the sea matters as much as the forest; F · Fern on wet rock if success must stay green; or B, C, E |
+| 2 | The dark theme's primary button (all but C) | A deep fill with white text, as in the mockup | A bright fill with dark text: `--accent` `#5fc3a3` with `--accent-fg` `#04130d` in D |
 | 3a | The logo, if palette A | New direction: tower in the firs | Recolour: dusk over the water |
 | 3b | The logo, if palette B | New direction: night watch | Recolour: the last light |
 | 3c | The logo, if palette C | New direction: above the fog | Recolour: the tower in fog |
-| 4 | The info tone in A | Violet-blue, apart from the accent | A plain blue, closer to the accent |
+| 3d | The logo, if palette D | New direction: above the canopy | Recolour: morning in the firs |
+| 3e | The logo, if palette E | New direction: the cab | Recolour: cedar tower on moss |
+| 3f | The logo, if palette F | Recolour: forest ink in fog | New direction: ridge behind ridge |
+| 3g | Success, if palette D | Lake teal, so green is the brand's alone | A true green, told apart by the dot and the label, as F does |
+| 4 | The info tone in A and D | Violet-blue, apart from the accent and from D's teal success | A plain blue, closer to them |
 | 5 | Red, amber and green | The shared set here, tuned for colour-blind readers | Keep today's values, re-checked on the new surfaces |
 | 6 | The borders of inputs and secondary buttons (`--border-strong`) | Keep their weight: they're quiet edges on labelled controls (§5) | Darken them to 3:1 against the surface, which makes every input and secondary button heavier |
 | 7 | The email's fallback tile behind the mark (`mark-tile`) | Point it at `--mark-sky-1`, so it stays the mark's colour | Let it follow `--ring`, and become the accent colour |
@@ -61,8 +85,14 @@ Every logo is drawn from the mark's four tokens (`--mark-sky-1`, `--mark-sky-2`,
 | B | **New direction: night watch** | No sun: a lit window on the ridge under the first star. Someone is on watch | The star is two pixels at 16 px and may read as a speck. With no sun disc, the tower has less behind it |
 | C | Recolour: the tower in fog | A pale disc of sun through grey | The quietest of all: a grey tile is easy to miss in a row of browser tabs |
 | C | **New direction: above the fog** | The tower as a pale glyph on basalt, its legs going down into two bands of fog | Light-on-dark turns the mark's look around. It's plain, so it relies on the roof's shape to not read as a house |
+| D | Recolour: morning in the firs | Today's tower, a pale sun, fir green fading to fog | Low: the shapes are today's. A green square tile is common, so the tower has to carry it |
+| D | **New direction: above the canopy** | The cab stands clear of a line of fir tops: the watch is over the forest | At 16 px the fir tops become a rough edge. It still reads as a tower on trees, but it wants a simpler 16 px drawing |
+| E | Recolour: cedar tower on moss | Today's tower in cedar brown, against moss green and a warm, low light | Brown on green is earthy: it can read as a park sign more than software |
+| E | **New direction: the cab** | Close on the cab: the wide roof, windows all round, the catwalk | With its legs out of view it can read as a house, a kiosk or a pagoda. It's the boldest at 16 px |
+| F | **Recolour: forest ink in fog** | Today's tower in forest ink, in a grey-green fog | Quiet: a muted tile is easy to miss in a row of browser tabs |
+| F | New direction: ridge behind ridge | The view from the tower: ridges fading into fog, the tower small on the nearest | The tower is about 5 px wide at 16 px, so the ridges carry the mark there. Layered ridges are a common outdoor-brand look, and the pale tile has little edge on a white page |
 
-In bold: the one I'd pick for that option. For A and B the redrawn logo says what the palette says. For C the recolour is too faint to find, and the glyph isn't.
+In bold: the one I'd pick for that option. For A, B and D the redrawn logo says what the palette says. For C the recolour is too faint to find, and the glyph isn't. For E the cab is the bolder of two that both carry a risk. For F the recolour wins: the ridges are handsome at 72 px, but the tower all but goes at 16.
 
 None is close to a well-known mark that I know of. That's my own judgement, not a trademark search.
 
@@ -76,23 +106,72 @@ The mark's token values, light / dark:
 | B | New direction | `#322f96` / `#34318f` | `#e9925a` / `#d98a58` | `#fde08a` / `#f3d684` | `#14112e` / `#13102b` |
 | C | Recolour | `#5d6b78` / `#566370` | `#c4ccd3` / `#b3bbc2` | `#f4f1e6` / `#e6e3d8` | `#16181a` / `#141618` |
 | C | New direction | `#22272e` / `#353c44` | `#4b5560` / `#5c6772` | `#f4f1e6` / `#ecebe4` | `#16181a` / `#1b1e21` |
+| D | Recolour | `#186a4f` / `#1b5f49` | `#a8d8c0` / `#93c2ab` | `#f6ecc0` / `#ebe1b6` | `#0c2219` / `#0b1f17` |
+| D | New direction | `#237a5e` / `#216c54` | `#cfe8dc` / `#b4cdc1` | `#f6ecc0` / `#ebe1b6` | `#0c2219` / `#0b1f17` |
+| E | Recolour | `#54761f` / `#4e6c1e` | `#c9d98f` / `#b5c481` | `#f6dcb8` / `#e9d0ae` | `#2a1a10` / `#27180f` |
+| E | New direction | `#5d7f22` / `#557320` | `#d3e0a0` / `#bdc98f` | `#f8e3c2` / `#ecd7b7` | `#3a2114` / `#351e12` |
+| F | Recolour | `#2e5a47` / `#2c5443` | `#b9c9c0` / `#a6b6ad` | `#eef0e4` / `#e2e4d8` | `#121a16` / `#101814` |
+| F | New direction | `#c3d2ca` / `#a9b8b0` | `#eef1ec` / `#d0d7d1` | `#fbf6dc` / `#efead2` | `#173d2b` / `#143524` |
 
 Two things hold for every logo:
 
 - Favicons, app icons and the email image are files, not tokens, so they take the light values. Today's do the same.
 - The email's fallback tile takes its colour from `--ring` today. Decision 7 points it at `--mark-sky-1`, so it stays the mark's colour.
 
-Today's logo could also stay as it is on any of the three: it's in the mockup's picker, for reference.
+Today's logo could also stay as it is on any of the six: it's in the mockup's picker, for reference.
+
+## 4b. Green as the brand, green as "all good"
+
+With a green accent, a green "Active" pill beside a green `Claim` button would say two things with one colour. Each green option answers it differently:
+
+| Option | How | What it costs |
+|---|---|---|
+| D · Evergreen | **Moves success to lake teal.** The brand is fir green; "Active", "Synced" and "Managed" are teal | Teal for "all good" is a little less familiar than green. The dot and the word still say it |
+| E · Moss and cedar | **Splits green in two by hue.** The brand leans yellow (moss); success leans blue (spruce) | Both are still greens, so it leans on hue alone, and moss is close to red and amber for colour-blind readers |
+| F · Fern on wet rock | **Keeps success green, and makes the brand nearly ink.** They differ by lightness, and by the dot and the label | In the dark theme the button and the pill are the same hue. They're told apart by shape: a filled button, and a pale pill with a dot |
+
+In all three, as everywhere in Lookout, a status has a dot or an icon and says itself in words, and a button never does.
+
+How far apart they are, as ΔE through a colour-vision simulation (§5), the closest of both themes. The brand is the button's fill and the brand's text colour; success is its text colour. About 2 is the least an eye can see; above 10 is plainly different. A is here to compare.
+
+| Option | Vision | Brand and success | Brand and red or amber | Success and red or amber |
+|---|---|---|---|---|
+| A | Typical | 43 | 61 | 49 |
+| A | Protanopia | 38 | 27 | 13 |
+| A | Deuteranopia | 35 | 39 | 13 |
+| A | Tritanopia | 7 | 58 | 47 |
+| D | Typical | 18 | 60 | 63 |
+| D | Protanopia | 17 | 12 | 20 |
+| D | Deuteranopia | 19 | 15 | 31 |
+| D | Tritanopia | 4 | 48 | 60 |
+| E | Typical | 30 | 31 | 64 |
+| E | Protanopia | 27 | 10 | 15 |
+| E | Deuteranopia | 26 | 3 | 14 |
+| E | Tritanopia | 21 | 23 | 61 |
+| F | Typical | 24 | 56 | 49 |
+| F | Protanopia | 19 | 6 | 13 |
+| F | Deuteranopia | 15 | 17 | 13 |
+| F | Tritanopia | 7 | 43 | 47 |
+
+What it shows:
+
+- **Brand and success** are well apart in D, E and F for typical vision and for both common kinds of colour blindness (15 or more). In tritanopia, which is rare, D is 4 and A and F are 7: blue-greens and greens merge there.
+- **Brand and red or amber** is the price of a green brand. A blue-teal is 27 or more from them; D's fir green is 12; F's ink is 6; E's moss is 3, which is too close.
+- **Success and red or amber** is as good as A or better in all three, and best in D, as teal is furthest from red.
 
 ## 5. Accessibility
 
-Each option was checked with the WCAG 2.x contrast formula, in both themes, on every pair the app and the emails use: 4.5:1 for text and 3:1 for focus rings, the active tab's bar, the switch and the severity bars. All pass. The tables are in the appendix.
+Each of the six options was checked with the WCAG 2.x contrast formula, in both themes, on every pair the app and the emails use: 4.5:1 for text and 3:1 for focus rings, the active tab's bar, the switch and the severity bars. All pass. The tables are in the appendix.
 
-- The lowest text pair: A `fg-3` on `surface-2`, 4.56:1; B `accent-fg` on `accent-hover`, 4.60:1; C `fg-3` on `surface-2`, 4.78:1.
-- `--border-strong` on `--surface` is about 1.6:1 to 1.8:1 in all three (A 1.64:1 light, 1.78:1 dark). It's kept at today's weight on purpose: an input also has a label and a filled surface. Decision 6 is whether to make it 3:1.
+- The lowest text pair: A `fg-3` on `surface-2`, 4.56:1; B `accent-fg` on `accent-hover`, 4.60:1; C `fg-3` on `surface-2`, 4.78:1; D `accent-fg` on `accent-hover`, 4.61:1; E `accent-fg` on `accent-hover`, 4.57:1; F `accent-fg` on `accent-hover`, 4.59:1.
+- `--border-strong` on `--surface` is about 1.6:1 to 1.8:1 in all six (A 1.64:1 light, 1.78:1 dark). It's kept at today's weight on purpose: an input also has a label and a filled surface. Decision 6 is whether to make it 3:1.
 - Dark's solid danger button (a delete dialog's confirm) stays a light red with dark text. `--danger` is also the danger text colour, which has to be light on a dark page.
 
-**Colour-blind readers.** The accent, the danger red, and the red, amber and green text colours were run through a colour-vision simulation (Machado, 2009, full strength), and the difference between each pair measured as ΔE (CIE76). About 2 is the least an eye can see; above 10 is plainly different. In protanopia and deuteranopia, the two common kinds, the closest pair in any option and theme is 13. Tritanopia is rare, and there the closest is the accent and the green in A's light theme, at 7: one is a button's fill and the other is status text, so they never stand in for each other.
+**Colour-blind readers.** The accent, the brand's text colour, the danger red, and the red, amber and green text colours were run through a colour-vision simulation (Machado, 2009, full strength), and the difference between each pair measured as ΔE (CIE76). About 2 is the least an eye can see; above 10 is plainly different.
+
+- **Red, amber and success** are 13 or more apart in every option and theme, in protanopia and deuteranopia, the two common kinds.
+- **The brand colour** is 13 or more from all of them in A, B and C, and 12 in D. In F it's 6 from the dark red, and in E it's 3 (§4b).
+- **Tritanopia** is rare. There the closest are the brand and success: 4 in D's light theme, 7 in A and F. One is a button or a link and the other a status with a dot, so they never stand in for each other.
 
 The pale fills behind pills and callouts are close to each other by design, for everyone. So the rule in `direction.md` still carries the meaning: a dot or an icon, and words that say what the colour says.
 
@@ -227,9 +306,9 @@ The older mockups in `docs/design` keep their colours: they record what was prop
 | Vision | Light: closest pair | ΔE | Dark: closest pair | ΔE |
 |---|---|---|---|---|
 | Typical | danger text and warning text | 41 | warning text and success text | 49 |
-| Protanopia (no red cones) | danger and success text | 13 | warning text and success text | 30 |
+| Protanopia (no red cones) | danger and success text | 13 | brand text and danger text | 27 |
 | Deuteranopia (no green cones) | danger and warning text | 13 | danger and success text | 13 |
-| Tritanopia (no blue cones) | accent and success text | 7 | danger text and warning text | 25 |
+| Tritanopia (no blue cones) | accent and success text | 7 | brand text and success text | 13 |
 
 ## Appendix B · Blue hour
 
@@ -333,7 +412,7 @@ The older mockups in `docs/design` keep their colours: they record what was prop
 | Typical | danger text and warning text | 41 | warning text and success text | 49 |
 | Protanopia (no red cones) | danger and success text | 13 | warning text and success text | 30 |
 | Deuteranopia (no green cones) | danger and warning text | 13 | danger and success text | 13 |
-| Tritanopia (no blue cones) | accent and success text | 22 | danger text and warning text | 25 |
+| Tritanopia (no blue cones) | accent and success text | 22 | brand text and success text | 22 |
 
 ## Appendix C · Fog and basalt
 
@@ -437,4 +516,316 @@ The older mockups in `docs/design` keep their colours: they record what was prop
 | Typical | danger text and warning text | 41 | accent and danger text | 42 |
 | Protanopia (no red cones) | danger and success text | 13 | accent and danger text | 20 |
 | Deuteranopia (no green cones) | danger and warning text | 13 | danger and success text | 13 |
-| Tritanopia (no blue cones) | danger text and warning text | 27 | accent and success text | 23 |
+| Tritanopia (no blue cones) | danger text and warning text | 27 | brand text and success text | 21 |
+
+## Appendix D · Evergreen
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `--bg` | `#f2f5f3` | `#0b120e` | page background |
+| `--surface` | `#ffffff` | `#131b16` | cards, tables, sidebar, inputs |
+| `--surface-2` | `#edf1ee` | `#1a241e` | table headers, hover rows |
+| `--surface-3` | `#e1e7e3` | `#232f28` | pressed, progress track |
+| `--border` | `#dbe2dd` | `#25312a` | hairlines |
+| `--border-strong` | `#c1cbc5` | `#37463d` | inputs, secondary buttons |
+| `--fg` | `#13201a` | `#e8efea` | body text |
+| `--fg-2` | `#48564e` | `#a6b4ab` | secondary text |
+| `--fg-3` | `#5f6e66` | `#83928a` | labels, captions |
+| `--accent` | `#186a4f` | `#267a66` | primary button, active tab, switch on |
+| `--accent-fg` | `#ffffff` | `#ffffff` | text on accent |
+| `--accent-hover` | `#11523c` | `#28836d` | primary button on hover |
+| `--accent-soft` | `#dff0e6` | `#10301f` | active nav item, accent pill, chips |
+| `--accent-soft-fg` | `#125f47` | `#a6dfc9` | text on accent-soft |
+| `--link` | `#125f47` | `#a6dfc9` | links in a sentence, data links on hover |
+| `--ring` | `#2a9672` | `#5fc3a3` | focus ring |
+| `--danger` | `#a61b26` | `#f47a72` | danger text, solid danger button |
+| `--danger-fg` | `#ffffff` | `#1f0605` | text on danger |
+| `--danger-soft` | `#fde5e2` | `#3d1512` | danger pill and callout |
+| `--danger-soft-fg` | `#7d121b` | `#f99aa0` | text on danger-soft, Many figure |
+| `--warning-soft` | `#fbeebb` | `#3a2c05` | warning pill and callout |
+| `--warning-soft-fg` | `#8a5700` | `#f7d154` | text on warning-soft, Some figure |
+| `--success-soft` | `#dcf1f3` | `#0e2f35` | success pill and callout |
+| `--success-soft-fg` | `#0c5f6b` | `#86d5df` | text on success-soft, None figure |
+| `--info-soft` | `#ebe9fb` | `#231f4d` | info pill and callout |
+| `--info-soft-fg` | `#4a3fa8` | `#bcb4fa` | text on info-soft |
+| `--neutral-soft` | `#e8edea` | `#232f28` | neutral pill, counts |
+| `--neutral-soft-fg` | `#3e4a43` | `#ced8d2` | text on neutral-soft |
+| `--scrim` | `rgba(19, 32, 26, 0.45)` | `rgba(0, 0, 0, 0.6)` | dialog backdrop, drawer |
+| `--mark-sky-1` | `#237a5e` | `#216c54` | brand mark: sky, top (§4, the new-direction logo) |
+| `--mark-sky-2` | `#cfe8dc` | `#b4cdc1` | brand mark: sky, bottom |
+| `--mark-sun` | `#f6ecc0` | `#ebe1b6` | brand mark: light and window |
+| `--mark-ink` | `#0c2219` | `#0b1f17` | brand mark: tower and land |
+| `--shadow-sm` | `0 1px 2px rgba(19, 32, 26, 0.06)` | `0 1px 2px rgba(0, 0, 0, 0.4)` | cards |
+| `--shadow-md` | `0 4px 12px -2px rgba(19, 32, 26, 0.1), 0 1px 3px rgba(19, 32, 26, 0.06)` | `0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4)` | popovers, toasts |
+| `--shadow-lg` | `0 20px 40px -12px rgba(19, 32, 26, 0.25)` | `0 20px 40px -12px rgba(0, 0, 0, 0.7)` | dialogs |
+
+### Contrast
+
+| Foreground | Background | Light | Dark | Needs |
+|---|---|---|---|---|
+| `fg` | `bg` | 15.31 | 16.23 | 4.5:1 |
+| `fg` | `surface` | 16.81 | 15.02 | 4.5:1 |
+| `fg` | `surface-2` | 14.74 | 13.66 | 4.5:1 |
+| `fg` | `surface-3` | 13.40 | 11.91 | 4.5:1 |
+| `fg-2` | `bg` | 7.04 | 8.80 | 4.5:1 |
+| `fg-2` | `surface` | 7.73 | 8.14 | 4.5:1 |
+| `fg-2` | `surface-2` | 6.78 | 7.41 | 4.5:1 |
+| `fg-2` | `surface-3` | 6.16 | 6.45 | 4.5:1 |
+| `fg-3` | `bg` | 4.89 | 5.82 | 4.5:1 |
+| `fg-3` | `surface` | 5.37 | 5.39 | 4.5:1 |
+| `fg-3` | `surface-2` | 4.71 | 4.90 | 4.5:1 |
+| `accent-fg` | `accent` | 6.54 | 5.17 | 4.5:1 |
+| `accent-fg` | `accent-hover` | 9.15 | 4.61 | 4.5:1 |
+| `accent-soft-fg` | `accent-soft` | 6.44 | 9.57 | 4.5:1 |
+| `fg` | `accent-soft` | 14.20 | 12.27 | 4.5:1 |
+| `link` | `bg` | 6.95 | 12.66 | 4.5:1 |
+| `link` | `surface` | 7.63 | 11.72 | 4.5:1 |
+| `link` | `surface-2` | 6.69 | 10.66 | 4.5:1 |
+| `danger` | `bg` | 6.82 | 7.11 | 4.5:1 |
+| `danger` | `surface` | 7.48 | 6.58 | 4.5:1 |
+| `danger` | `surface-2` | 6.56 | 5.99 | 4.5:1 |
+| `danger-fg` | `danger` | 7.48 | 7.25 | 4.5:1 |
+| `danger-soft-fg` | `danger-soft` | 8.85 | 7.73 | 4.5:1 |
+| `warning-soft-fg` | `warning-soft` | 5.24 | 9.21 | 4.5:1 |
+| `success-soft-fg` | `success-soft` | 6.25 | 8.53 | 4.5:1 |
+| `info-soft-fg` | `info-soft` | 6.85 | 8.04 | 4.5:1 |
+| `neutral-soft-fg` | `neutral-soft` | 7.83 | 9.53 | 4.5:1 |
+| `fg` | `neutral-soft` | 14.20 | 11.91 | 4.5:1 |
+| `danger-soft-fg` | `surface` | 10.64 | 8.49 | 4.5:1 |
+| `danger-soft-fg` | `surface-2` | 9.33 | 7.72 | 4.5:1 |
+| `warning-soft-fg` | `surface` | 6.10 | 11.87 | 4.5:1 |
+| `warning-soft-fg` | `surface-2` | 5.35 | 10.80 | 4.5:1 |
+| `success-soft-fg` | `surface` | 7.33 | 10.53 | 4.5:1 |
+| `success-soft-fg` | `surface-2` | 6.43 | 9.58 | 4.5:1 |
+| `link` | `info-soft` | 6.38 | 10.20 | 4.5:1 |
+| `link` | `warning-soft` | 6.55 | 9.09 | 4.5:1 |
+| `link` | `danger-soft` | 6.35 | 10.67 | 4.5:1 |
+| `link` | `success-soft` | 6.51 | 9.49 | 4.5:1 |
+| `ring` | `bg` | 3.35 | 8.87 | 3:1 |
+| `ring` | `surface` | 3.68 | 8.21 | 3:1 |
+| `ring` | `surface-2` | 3.23 | 7.47 | 3:1 |
+| `accent` | `bg` | 5.95 | 3.67 | 3:1 |
+| `accent` | `surface` | 6.54 | 3.39 | 3:1 |
+| `accent` | `surface-2` | 5.73 | 3.09 | 3:1 |
+| `fg-3` | `surface-3` | 4.28 | 4.27 | 3:1 |
+| `danger-soft-fg` | `surface-3` | 8.48 | 6.73 | 3:1 |
+| `warning-soft-fg` | `surface-3` | 4.86 | 9.41 | 3:1 |
+| `success-soft-fg` | `surface-3` | 5.84 | 8.35 | 3:1 |
+| `info-soft-fg` | `surface` | 8.18 | 9.24 | 3:1 |
+
+### Colour vision
+
+| Vision | Light: closest pair | ΔE | Dark: closest pair | ΔE |
+|---|---|---|---|---|
+| Typical | brand text and success text | 23 | brand text and success text | 18 |
+| Protanopia (no red cones) | brand text and danger | 12 | accent and danger | 15 |
+| Deuteranopia (no green cones) | danger and warning text | 13 | brand text and danger text | 15 |
+| Tritanopia (no blue cones) | brand text and success text | 4 | brand text and success text | 13 |
+
+## Appendix E · Moss and cedar
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `--bg` | `#f5f4f0` | `#10110d` | page background |
+| `--surface` | `#ffffff` | `#191b15` | cards, tables, sidebar, inputs |
+| `--surface-2` | `#f0efea` | `#21231c` | table headers, hover rows |
+| `--surface-3` | `#e6e4dd` | `#2b2d25` | pressed, progress track |
+| `--border` | `#e0ded6` | `#2d2f27` | hairlines |
+| `--border-strong` | `#c9c6bb` | `#404337` | inputs, secondary buttons |
+| `--fg` | `#1c1f17` | `#eeeee6` | body text |
+| `--fg-2` | `#53564a` | `#b1b3a5` | secondary text |
+| `--fg-3` | `#696c5f` | `#8d8f81` | labels, captions |
+| `--accent` | `#3d5212` | `#597535` | primary button, active tab, switch on |
+| `--accent-fg` | `#ffffff` | `#ffffff` | text on accent |
+| `--accent-hover` | `#2d3d0d` | `#607f39` | primary button on hover |
+| `--accent-soft` | `#ecf2d8` | `#262f10` | active nav item, accent pill, chips |
+| `--accent-soft-fg` | `#2f3f0e` | `#d4e28d` | text on accent-soft |
+| `--link` | `#2f3f0e` | `#d4e28d` | links in a sentence, data links on hover |
+| `--ring` | `#6f8f24` | `#9cb850` | focus ring |
+| `--danger` | `#a61b26` | `#f47a72` | danger text, solid danger button |
+| `--danger-fg` | `#ffffff` | `#1f0605` | text on danger |
+| `--danger-soft` | `#fde5e2` | `#3d1512` | danger pill and callout |
+| `--danger-soft-fg` | `#7d121b` | `#f99aa0` | text on danger-soft, Many figure |
+| `--warning-soft` | `#fbeebb` | `#3a2c05` | warning pill and callout |
+| `--warning-soft-fg` | `#8a5700` | `#f7d154` | text on warning-soft, Some figure |
+| `--success-soft` | `#daf2ea` | `#0d3028` | success pill and callout |
+| `--success-soft-fg` | `#0c6450` | `#7fdcc0` | text on success-soft, None figure |
+| `--info-soft` | `#e4eef8` | `#12263a` | info pill and callout |
+| `--info-soft-fg` | `#1d4f80` | `#9ccbf0` | text on info-soft |
+| `--neutral-soft` | `#edece6` | `#2b2d25` | neutral pill, counts |
+| `--neutral-soft-fg` | `#474a3f` | `#d5d6ca` | text on neutral-soft |
+| `--scrim` | `rgba(28, 31, 23, 0.45)` | `rgba(0, 0, 0, 0.6)` | dialog backdrop, drawer |
+| `--mark-sky-1` | `#5d7f22` | `#557320` | brand mark: sky, top (§4, the new-direction logo) |
+| `--mark-sky-2` | `#d3e0a0` | `#bdc98f` | brand mark: sky, bottom |
+| `--mark-sun` | `#f8e3c2` | `#ecd7b7` | brand mark: light and window |
+| `--mark-ink` | `#3a2114` | `#351e12` | brand mark: tower and land |
+| `--shadow-sm` | `0 1px 2px rgba(28, 31, 23, 0.06)` | `0 1px 2px rgba(0, 0, 0, 0.4)` | cards |
+| `--shadow-md` | `0 4px 12px -2px rgba(28, 31, 23, 0.1), 0 1px 3px rgba(28, 31, 23, 0.06)` | `0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4)` | popovers, toasts |
+| `--shadow-lg` | `0 20px 40px -12px rgba(28, 31, 23, 0.25)` | `0 20px 40px -12px rgba(0, 0, 0, 0.7)` | dialogs |
+
+### Contrast
+
+| Foreground | Background | Light | Dark | Needs |
+|---|---|---|---|---|
+| `fg` | `bg` | 15.17 | 16.25 | 4.5:1 |
+| `fg` | `surface` | 16.70 | 14.90 | 4.5:1 |
+| `fg` | `surface-2` | 14.50 | 13.62 | 4.5:1 |
+| `fg` | `surface-3` | 13.12 | 11.97 | 4.5:1 |
+| `fg-2` | `bg` | 6.82 | 8.90 | 4.5:1 |
+| `fg-2` | `surface` | 7.51 | 8.16 | 4.5:1 |
+| `fg-2` | `surface-2` | 6.52 | 7.46 | 4.5:1 |
+| `fg-2` | `surface-3` | 5.90 | 6.55 | 4.5:1 |
+| `fg-3` | `bg` | 4.88 | 5.76 | 4.5:1 |
+| `fg-3` | `surface` | 5.37 | 5.28 | 4.5:1 |
+| `fg-3` | `surface-2` | 4.66 | 4.83 | 4.5:1 |
+| `accent-fg` | `accent` | 8.70 | 5.22 | 4.5:1 |
+| `accent-fg` | `accent-hover` | 11.77 | 4.57 | 4.5:1 |
+| `accent-soft-fg` | `accent-soft` | 9.93 | 10.07 | 4.5:1 |
+| `fg` | `accent-soft` | 14.52 | 12.03 | 4.5:1 |
+| `link` | `bg` | 10.38 | 13.59 | 4.5:1 |
+| `link` | `surface` | 11.42 | 12.46 | 4.5:1 |
+| `link` | `surface-2` | 9.92 | 11.40 | 4.5:1 |
+| `danger` | `bg` | 6.80 | 7.11 | 4.5:1 |
+| `danger` | `surface` | 7.48 | 6.51 | 4.5:1 |
+| `danger` | `surface-2` | 6.50 | 5.96 | 4.5:1 |
+| `danger-fg` | `danger` | 7.48 | 7.25 | 4.5:1 |
+| `danger-soft-fg` | `danger-soft` | 8.85 | 7.73 | 4.5:1 |
+| `warning-soft-fg` | `warning-soft` | 5.24 | 9.21 | 4.5:1 |
+| `success-soft-fg` | `success-soft` | 6.05 | 8.77 | 4.5:1 |
+| `info-soft-fg` | `info-soft` | 7.20 | 8.95 | 4.5:1 |
+| `neutral-soft-fg` | `neutral-soft` | 7.65 | 9.50 | 4.5:1 |
+| `fg` | `neutral-soft` | 14.11 | 11.97 | 4.5:1 |
+| `danger-soft-fg` | `surface` | 10.64 | 8.40 | 4.5:1 |
+| `danger-soft-fg` | `surface-2` | 9.24 | 7.68 | 4.5:1 |
+| `warning-soft-fg` | `surface` | 6.10 | 11.75 | 4.5:1 |
+| `warning-soft-fg` | `surface-2` | 5.30 | 10.74 | 4.5:1 |
+| `success-soft-fg` | `surface` | 7.11 | 10.67 | 4.5:1 |
+| `success-soft-fg` | `surface-2` | 6.17 | 9.76 | 4.5:1 |
+| `link` | `info-soft` | 9.73 | 11.04 | 4.5:1 |
+| `link` | `warning-soft` | 9.82 | 9.77 | 4.5:1 |
+| `link` | `danger-soft` | 9.51 | 11.46 | 4.5:1 |
+| `link` | `success-soft` | 9.72 | 10.24 | 4.5:1 |
+| `ring` | `bg` | 3.39 | 8.47 | 3:1 |
+| `ring` | `surface` | 3.73 | 7.76 | 3:1 |
+| `ring` | `surface-2` | 3.24 | 7.10 | 3:1 |
+| `accent` | `bg` | 7.90 | 3.63 | 3:1 |
+| `accent` | `surface` | 8.70 | 3.33 | 3:1 |
+| `accent` | `surface-2` | 7.56 | 3.04 | 3:1 |
+| `fg-3` | `surface-3` | 4.22 | 4.24 | 3:1 |
+| `danger-soft-fg` | `surface-3` | 8.36 | 6.75 | 3:1 |
+| `warning-soft-fg` | `surface-3` | 4.79 | 9.44 | 3:1 |
+| `success-soft-fg` | `surface-3` | 5.59 | 8.57 | 3:1 |
+| `info-soft-fg` | `surface` | 8.46 | 10.10 | 3:1 |
+
+### Colour vision
+
+| Vision | Light: closest pair | ΔE | Dark: closest pair | ΔE |
+|---|---|---|---|---|
+| Typical | brand text and success text | 30 | brand text and warning text | 31 |
+| Protanopia (no red cones) | accent and warning text | 10 | danger text and success text | 15 |
+| Deuteranopia (no green cones) | accent and danger text | 3 | danger text and success text | 14 |
+| Tritanopia (no blue cones) | accent and success text | 21 | brand text and warning text | 23 |
+
+## Appendix F · Fern on wet rock
+
+| Token | Light | Dark | Use |
+|---|---|---|---|
+| `--bg` | `#f3f4f3` | `#0d0f0e` | page background |
+| `--surface` | `#ffffff` | `#161918` | cards, tables, sidebar, inputs |
+| `--surface-2` | `#eeefee` | `#1e2120` | table headers, hover rows |
+| `--surface-3` | `#e3e5e3` | `#272b29` | pressed, progress track |
+| `--border` | `#dee0de` | `#292d2b` | hairlines |
+| `--border-strong` | `#c4c8c4` | `#3b403d` | inputs, secondary buttons |
+| `--fg` | `#151a17` | `#ecefed` | body text |
+| `--fg-2` | `#4b524d` | `#abb2ae` | secondary text |
+| `--fg-3` | `#636b65` | `#878f8a` | labels, captions |
+| `--accent` | `#163d2b` | `#347956` | primary button, active tab, switch on |
+| `--accent-fg` | `#ffffff` | `#ffffff` | text on accent |
+| `--accent-hover` | `#23563e` | `#38835d` | primary button on hover |
+| `--accent-soft` | `#e3ece6` | `#15291f` | active nav item, accent pill, chips |
+| `--accent-soft-fg` | `#24473c` | `#b0ddce` | text on accent-soft |
+| `--link` | `#24473c` | `#b0ddce` | links in a sentence, data links on hover |
+| `--ring` | `#2f9467` | `#5fc091` | focus ring |
+| `--danger` | `#a61b26` | `#f47a72` | danger text, solid danger button |
+| `--danger-fg` | `#ffffff` | `#1f0605` | text on danger |
+| `--danger-soft` | `#fde5e2` | `#3d1512` | danger pill and callout |
+| `--danger-soft-fg` | `#7d121b` | `#f99aa0` | text on danger-soft, Many figure |
+| `--warning-soft` | `#fbeebb` | `#3a2c05` | warning pill and callout |
+| `--warning-soft-fg` | `#8a5700` | `#f7d154` | text on warning-soft, Some figure |
+| `--success-soft` | `#dff3e6` | `#17301a` | success pill and callout |
+| `--success-soft-fg` | `#136a45` | `#9ade8f` | text on success-soft, None figure |
+| `--info-soft` | `#e4eef8` | `#12263a` | info pill and callout |
+| `--info-soft-fg` | `#1d4f80` | `#9ccbf0` | text on info-soft |
+| `--neutral-soft` | `#ebedeb` | `#272b29` | neutral pill, counts |
+| `--neutral-soft-fg` | `#424944` | `#d2d7d4` | text on neutral-soft |
+| `--scrim` | `rgba(21, 26, 23, 0.45)` | `rgba(0, 0, 0, 0.6)` | dialog backdrop, drawer |
+| `--mark-sky-1` | `#c3d2ca` | `#a9b8b0` | brand mark: sky, top (§4, the new-direction logo) |
+| `--mark-sky-2` | `#eef1ec` | `#d0d7d1` | brand mark: sky, bottom |
+| `--mark-sun` | `#fbf6dc` | `#efead2` | brand mark: light and window |
+| `--mark-ink` | `#173d2b` | `#143524` | brand mark: tower and land |
+| `--shadow-sm` | `0 1px 2px rgba(21, 26, 23, 0.06)` | `0 1px 2px rgba(0, 0, 0, 0.4)` | cards |
+| `--shadow-md` | `0 4px 12px -2px rgba(21, 26, 23, 0.1), 0 1px 3px rgba(21, 26, 23, 0.06)` | `0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4)` | popovers, toasts |
+| `--shadow-lg` | `0 20px 40px -12px rgba(21, 26, 23, 0.25)` | `0 20px 40px -12px rgba(0, 0, 0, 0.7)` | dialogs |
+
+### Contrast
+
+| Foreground | Background | Light | Dark | Needs |
+|---|---|---|---|---|
+| `fg` | `bg` | 15.98 | 16.61 | 4.5:1 |
+| `fg` | `surface` | 17.62 | 15.29 | 4.5:1 |
+| `fg` | `surface-2` | 15.28 | 14.02 | 4.5:1 |
+| `fg` | `surface-3` | 13.91 | 12.39 | 4.5:1 |
+| `fg-2` | `bg` | 7.29 | 8.89 | 4.5:1 |
+| `fg-2` | `surface` | 8.04 | 8.19 | 4.5:1 |
+| `fg-2` | `surface-2` | 6.97 | 7.51 | 4.5:1 |
+| `fg-2` | `surface-3` | 6.35 | 6.63 | 4.5:1 |
+| `fg-3` | `bg` | 4.98 | 5.79 | 4.5:1 |
+| `fg-3` | `surface` | 5.50 | 5.33 | 4.5:1 |
+| `fg-3` | `surface-2` | 4.77 | 4.89 | 4.5:1 |
+| `accent-fg` | `accent` | 12.09 | 5.23 | 4.5:1 |
+| `accent-fg` | `accent-hover` | 8.49 | 4.59 | 4.5:1 |
+| `accent-soft-fg` | `accent-soft` | 8.53 | 10.29 | 4.5:1 |
+| `fg` | `accent-soft` | 14.60 | 13.25 | 4.5:1 |
+| `link` | `bg` | 9.33 | 12.90 | 4.5:1 |
+| `link` | `surface` | 10.29 | 11.87 | 4.5:1 |
+| `link` | `surface-2` | 8.92 | 10.88 | 4.5:1 |
+| `danger` | `bg` | 6.79 | 7.21 | 4.5:1 |
+| `danger` | `surface` | 7.48 | 6.64 | 4.5:1 |
+| `danger` | `surface-2` | 6.49 | 6.09 | 4.5:1 |
+| `danger-fg` | `danger` | 7.48 | 7.25 | 4.5:1 |
+| `danger-soft-fg` | `danger-soft` | 8.85 | 7.73 | 4.5:1 |
+| `warning-soft-fg` | `warning-soft` | 5.24 | 9.21 | 4.5:1 |
+| `success-soft-fg` | `success-soft` | 5.70 | 8.97 | 4.5:1 |
+| `info-soft-fg` | `info-soft` | 7.20 | 8.95 | 4.5:1 |
+| `neutral-soft-fg` | `neutral-soft` | 7.87 | 9.84 | 4.5:1 |
+| `fg` | `neutral-soft` | 14.97 | 12.39 | 4.5:1 |
+| `danger-soft-fg` | `surface` | 10.64 | 8.56 | 4.5:1 |
+| `danger-soft-fg` | `surface-2` | 9.23 | 7.85 | 4.5:1 |
+| `warning-soft-fg` | `surface` | 6.10 | 11.97 | 4.5:1 |
+| `warning-soft-fg` | `surface-2` | 5.29 | 10.98 | 4.5:1 |
+| `success-soft-fg` | `surface` | 6.61 | 11.14 | 4.5:1 |
+| `success-soft-fg` | `surface-2` | 5.74 | 10.22 | 4.5:1 |
+| `link` | `info-soft` | 8.76 | 10.32 | 4.5:1 |
+| `link` | `warning-soft` | 8.84 | 9.13 | 4.5:1 |
+| `link` | `danger-soft` | 8.56 | 10.71 | 4.5:1 |
+| `link` | `success-soft` | 8.87 | 9.55 | 4.5:1 |
+| `ring` | `bg` | 3.43 | 8.64 | 3:1 |
+| `ring` | `surface` | 3.78 | 7.95 | 3:1 |
+| `ring` | `surface-2` | 3.28 | 7.29 | 3:1 |
+| `accent` | `bg` | 10.97 | 3.68 | 3:1 |
+| `accent` | `surface` | 12.09 | 3.38 | 3:1 |
+| `accent` | `surface-2` | 10.49 | 3.10 | 3:1 |
+| `fg-3` | `surface-3` | 4.34 | 4.32 | 3:1 |
+| `danger-soft-fg` | `surface-3` | 8.40 | 6.94 | 3:1 |
+| `warning-soft-fg` | `surface-3` | 4.82 | 9.70 | 3:1 |
+| `success-soft-fg` | `surface-3` | 5.22 | 9.03 | 3:1 |
+| `info-soft-fg` | `surface` | 8.46 | 10.30 | 3:1 |
+
+### Colour vision
+
+| Vision | Light: closest pair | ΔE | Dark: closest pair | ΔE |
+|---|---|---|---|---|
+| Typical | accent and success text | 24 | brand text and success text | 35 |
+| Protanopia (no red cones) | accent and danger text | 6 | accent and danger | 12 |
+| Deuteranopia (no green cones) | danger and warning text | 13 | danger and success text | 13 |
+| Tritanopia (no blue cones) | brand text and success text | 17 | brand text and success text | 7 |
