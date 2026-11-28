@@ -82,9 +82,9 @@ function rgb(hex: string) {
 /** What a sample is, the element, its property, and the token it should be. */
 type Sample = [what: string, locator: Locator, property: string, token: string];
 
-// Each block of tokens a colour scheme has, and how the browser comes to
-// use it: the browser's preference, or a choice stored as the Account
-// menu's theme switch stores it.
+// Each block of tokens a colour scheme has, in each way the browser comes to
+// use it: the browser's preference, or a choice stored as the Account menu's
+// theme switch stores it, which wins over the preference.
 const tokenBlocks: {
   block: Theme;
   name: string;
@@ -92,6 +92,7 @@ const tokenBlocks: {
   stored?: string;
 }[] = [
   { block: "light", name: "light", colorScheme: "light" },
+  { block: "light", name: "light, as chosen", colorScheme: "dark", stored: "light" },
   { block: "darkPreferred", name: "dark, as the browser prefers", colorScheme: "dark" },
   { block: "darkChosen", name: "dark, as chosen", colorScheme: "light", stored: "dark" },
 ];
