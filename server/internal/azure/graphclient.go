@@ -29,6 +29,11 @@ const microsoftGraphAppID = "00000003-0000-0000-c000-000000000000"
 // applicationSelect are the app registration properties Lookout mirrors.
 const applicationSelect = "id,appId,displayName,createdDateTime,passwordCredentials,keyCredentials"
 
+// deltaStart is the first request of a delta query of app registrations from
+// the start: what ApplicationsDelta sends without a delta link, and what
+// ProbeDelta sends, so a probe Graph answers means a sync's is answered too.
+const deltaStart = "/applications/delta?$select=" + applicationSelect
+
 // GraphOptions configure a GraphClient. The zero value talks to the global
 // Microsoft cloud.
 type GraphOptions struct {
@@ -526,7 +531,7 @@ type graphServicePrincipal struct {
 
 // ApplicationsDelta implements TenantGraph.
 func (t *graphTenant) ApplicationsDelta(ctx context.Context, deltaLink string) (Delta, error) {
-	next := "/applications/delta?$select=" + applicationSelect
+	next := deltaStart
 	if deltaLink != "" {
 		next = deltaLink
 	}
@@ -570,9 +575,7 @@ func (t *graphTenant) ApplicationsDelta(ctx context.Context, deltaLink string) (
 // ProbeDelta implements TenantGraph.
 func (t *graphTenant) ProbeDelta(ctx context.Context) error {
 	var page graphPage[graphApplication]
-	// The request a sync's delta query starts with, so an answer means the
-	// sync's would be answered too.
-	err := t.get(ctx, "/applications/delta?$select="+applicationSelect, &page)
+	err := t.get(ctx, deltaStart, &page)
 	if deltaUnsupported(err) {
 		return fmt.Errorf("%w: %w", ErrDeltaUnsupported, err)
 	}
