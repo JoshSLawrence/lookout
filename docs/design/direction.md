@@ -15,6 +15,8 @@ A design system proposal for the Lookout web app (React 19, Tailwind v4, TanStac
 
 Tokens are plain CSS custom properties on `:root`, redefined for dark mode, and exposed to Tailwind through `@theme inline` so utilities like `bg-surface` and `text-fg-2` resolve to the variable at use time (and therefore switch with the theme without `dark:` variants).
 
+The values in §2.1 are the default colour scheme's, Tidewater's. Another colour scheme gives the same tokens other values (§2.5), so a component looks right in every scheme as long as it uses only the tokens.
+
 ### 2.1 Colour
 
 All pairs below were checked with the WCAG 2.x formula; every text-on-background pair is at least 4.5:1 (AA for normal text), most are above 7:1.
@@ -96,8 +98,65 @@ The shadows are tokens too, darker in dark mode so they still read against `--bg
 | `--shadow-sm` | `0 1px 2px rgba(20,32,29,.06)` | `0 1px 2px rgba(0,0,0,.4)` |
 | `--shadow-md` | `0 4px 12px -2px rgba(20,32,29,.1), 0 1px 3px rgba(20,32,29,.06)` | `0 4px 12px -2px rgba(0,0,0,.5), 0 1px 3px rgba(0,0,0,.4)` |
 | `--shadow-lg` | `0 20px 40px -12px rgba(20,32,29,.25)` | `0 20px 40px -12px rgba(0,0,0,.7)` |
-
 **When a card, when a table.** A collection is a table, even of three: the rows are the same shape and you compare across them (master list, client secrets, Rotation bindings, members, requests, audit, deliveries). A row shows a name, one state pill, one date or count, and one line of detail, never a paragraph. A card is for one object with internal structure or its own actions, where there are few (Entra tenant, Key Vault connection, Subscription, Note, summary rail). Never a card per table row. The master list's expanded row is a nested mini-table on `--surface-2`.
+
+### 2.5 Colour schemes
+
+A colour scheme is a set of values for every colour token of §2.1, the mark's among them, in light and in dark. The shadows of §2.4 are shared. Light and dark stay the theme's: a scheme has both. Tidewater is the default; Evergreen is the other. In the code a colour scheme is a **palette**, since "theme" already means System, Light or Dark: `web/src/palettes.ts` lists them, and `data-palette` on `<html>` applies one. Emails, the app icons (`apple-touch-icon.png`, `icon-192.png`), the PNG favicon and the manifest's `theme_color` stay Tidewater's in every scheme.
+
+- **Tidewater** is `index.css`'s own three blocks, whose values are §2.1's and §2.4's. Each block also answers to `[data-palette="tidewater"]`, so a part of the page, such as the picker's preview, can show Tidewater while another scheme is chosen.
+- **Each other scheme** is a file, `web/src/palettes/<id>.css`, imported by `index.css`, with three blocks: `:root[data-palette="<id>"], [data-palette="<id>"]` for light, and for each dark block (`@media (prefers-color-scheme: dark)` and a stored Dark choice) the dark block's selector with `[data-palette="<id>"]` on `<html>` and on an element inside it. Each is more specific than the default's block it replaces, so the order of the files doesn't matter. A scheme sets every token in every block, even where its value is Tidewater's: one it left out would come from whichever of Tidewater's blocks matched. It sets nothing else: not the shadows, and not `color-scheme`, which is the theme's.
+- `tokens.test.ts` checks that each scheme's file sets exactly the colour tokens, with its table's values below, and is in the list and imported; `contrast.test.ts` checks each scheme, in light and in both dark blocks, on every pair of tokens the app draws together, at 4.5:1 for text and 3:1 for the focus ring, the accent and the severity bars. The component gallery is screenshotted and checked with axe in every scheme, in both themes.
+
+To add a scheme:
+
+1. Add its table to this section, under a heading of its name: every colour token of §2.1, light and dark.
+2. Write `web/src/palettes/<id>.css` with the three blocks, and import it at the top of `index.css`.
+3. Add it to `web/src/palettes.ts`, with its name and one line about it.
+4. Run the unit tests: `tokens.test.ts` and `contrast.test.ts` must pass. A failing pair is fixed in the scheme, never by loosening the test.
+5. Check it for colour-blind readers, as `proposals/palette.md` §5 does: red, amber, success and the accent must stay apart.
+6. Run `mise run test:e2e:update-snapshots` for the component gallery, and look at the scheme's two new screenshots.
+
+#### Evergreen
+
+Fog greys with a green tint, a fir-green accent, and success in lake teal, so nothing green is a status. Its lowest text pair is `accent-fg` on `accent-hover` in dark, 4.61:1.
+
+| Token | Light | Dark |
+|---|---|---|
+| `--bg` | `#f2f5f3` | `#0b120e` |
+| `--surface` | `#ffffff` | `#131b16` |
+| `--surface-2` | `#edf1ee` | `#1a241e` |
+| `--surface-3` | `#e1e7e3` | `#232f28` |
+| `--border` | `#dbe2dd` | `#25312a` |
+| `--border-strong` | `#c1cbc5` | `#37463d` |
+| `--fg` | `#13201a` | `#e8efea` |
+| `--fg-2` | `#48564e` | `#a6b4ab` |
+| `--fg-3` | `#5f6e66` | `#83928a` |
+| `--accent` | `#186a4f` | `#267a66` |
+| `--accent-fg` | `#ffffff` | `#ffffff` |
+| `--accent-hover` | `#11523c` | `#28836d` |
+| `--accent-soft` | `#dff0e6` | `#10301f` |
+| `--accent-soft-fg` | `#125f47` | `#a6dfc9` |
+| `--link` | `#125f47` | `#a6dfc9` |
+| `--ring` | `#2a9672` | `#5fc3a3` |
+| `--danger` | `#a61b26` | `#f47a72` |
+| `--danger-fg` | `#ffffff` | `#1f0605` |
+| `--danger-soft` | `#fde5e2` | `#3d1512` |
+| `--danger-soft-fg` | `#7d121b` | `#f99aa0` |
+| `--warning-soft` | `#fbeebb` | `#3a2c05` |
+| `--warning-soft-fg` | `#8a5700` | `#f7d154` |
+| `--success-soft` | `#dcf1f3` | `#0e2f35` |
+| `--success-soft-fg` | `#0c5f6b` | `#86d5df` |
+| `--info-soft` | `#ebe9fb` | `#231f4d` |
+| `--info-soft-fg` | `#4a3fa8` | `#bcb4fa` |
+| `--neutral-soft` | `#e8edea` | `#232f28` |
+| `--neutral-soft-fg` | `#3e4a43` | `#ced8d2` |
+| `--scrim` | `rgba(19,32,26,.45)` | `rgba(0,0,0,.6)` |
+| `--mark-sky-1` | `#186a4f` | `#1b5f49` |
+| `--mark-sky-2` | `#a8d8c0` | `#93c2ab` |
+| `--mark-sun` | `#f6ecc0` | `#ebe1b6` |
+| `--mark-ink` | `#0c2219` | `#0b1f17` |
+| `--mark-edge` | `rgba(12,34,25,.12)` | `rgba(232,239,234,.2)` |
 
 ## 3. Component patterns
 
