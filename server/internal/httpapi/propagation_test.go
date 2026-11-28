@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
 	"github.com/riverqueue/river/rivertype"
@@ -83,9 +84,15 @@ func newWaitingOrg(t *testing.T) *waitingOrg {
 
 // rotatorWith is a Rotator with the propagation wait d, whose waits are o's.
 func (o *waitingOrg) rotatorWith(d time.Duration) *bindings.Rotator {
+	o.h.t.Helper()
+	return o.rotatorOn(o.h.pool, d)
+}
+
+// rotatorOn is rotatorWith, connecting with pool.
+func (o *waitingOrg) rotatorOn(pool *pgxpool.Pool, d time.Duration) *bindings.Rotator {
 	h := o.h
 	h.t.Helper()
-	r, err := bindings.NewRotator(h.pool, bindings.RotatorOptions{
+	r, err := bindings.NewRotator(pool, bindings.RotatorOptions{
 		Keys: h.keys, Graph: hookGraph{Graph: o.graph, h: h.hooks}, KeyVault: credsVault{
 			KeyVault: hookKeyVault{KeyVault: h.keyVault, h: h.hooks},
 			opened:   func(c azure.Credentials) { o.vaultSecrets = append(o.vaultSecrets, c.ClientSecret.Reveal()) },

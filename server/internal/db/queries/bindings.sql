@@ -66,7 +66,12 @@ RETURNING *;
 -- name: UpdateBinding :one
 -- A move, to another vault or Key Vault secret name, requests a rotation, and
 -- withdraws any request to write without waiting, which was for the vault
--- and name it had.
+-- and name it had. The request is dated when this runs, under the binding's
+-- row lock, not when its transaction began: a rotation that took its lease
+-- meanwhile read the binding as it was before, and a move dated before its
+-- lease would be taken for one it saw (findWritten). A rotation that waited
+-- for this lock may count the move as after its lease though it saw it, and
+-- so rotate once more than needed.
 -- registered_vault_id and the vault's connection are as for InsertBinding.
 UPDATE rotation_bindings SET
     vault_uri = @vault_uri,
@@ -79,7 +84,7 @@ UPDATE rotation_bindings SET
     heads_up_offset_days = sqlc.narg(heads_up_offset_days)::integer,
     deletion_warning_offset_days = sqlc.narg(deletion_warning_offset_days)::integer,
     extra_recipients = @extra_recipients::text[],
-    rotation_requested_at = CASE WHEN @request_rotation::boolean THEN now() ELSE rotation_requested_at END,
+    rotation_requested_at = CASE WHEN @request_rotation::boolean THEN clock_timestamp() ELSE rotation_requested_at END,
     -- A new vault or name hasn't been written to yet.
     vault_verified_at = CASE WHEN @request_rotation::boolean THEN NULL ELSE vault_verified_at END,
     rotation_write_now_at = CASE WHEN @request_rotation::boolean THEN NULL ELSE rotation_write_now_at END,
@@ -259,8 +264,11 @@ LEFT JOIN entra_tenants t ON k.id IS NULL AND t.organization_id = b.organization
 WHERE b.id = @id;
 
 -- name: InsertPendingClientSecret :exec
-INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at)
-VALUES (@binding_id, @app_registration_id, @key_id, sqlc.narg(end_at)::timestamptz)
+-- Tracks a client secret that the rotation holding the binding's lease has
+-- just created, with when that lease began.
+INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, lease_started_at)
+VALUES (@binding_id, @app_registration_id, @key_id, sqlc.narg(end_at)::timestamptz,
+    (SELECT b.rotation_started_at FROM rotation_bindings b WHERE b.id = @binding_id))
 ON CONFLICT DO NOTHING;
 
 -- name: DeletePendingClientSecret :exec
@@ -272,7 +280,7 @@ SELECT * FROM rotation_pending_client_secrets WHERE binding_id = @binding_id ORD
 -- name: GetPendingClientSecret :one
 -- A client secret that an earlier rotation of the binding left pending, if
 -- it's at least min_age_secs old, by the database's clock.
-SELECT key_id, created_at FROM rotation_pending_client_secrets
+SELECT key_id, created_at, lease_started_at FROM rotation_pending_client_secrets
 WHERE binding_id = @binding_id AND key_id = @key_id
   AND created_at <= now() - make_interval(secs => @min_age_secs::double precision);
 

@@ -66,11 +66,11 @@ func (r *Rotator) findWritten(ctx context.Context, log *slog.Logger, tg azure.Te
 	// a rotation. One asked for after the interrupted rotation took its lease
 	// came too late for it: it wrote where, and with the connection, the
 	// binding had when it started, even if it created its client secret after
-	// the move. Its lease is the last one taken, unless another has started
-	// since, after it created that client secret.
+	// the move. One tracked before Lookout kept its lease's start goes by its
+	// creation.
 	since := p.CreatedAt
-	if row.RotationStartedAt != nil && row.RotationStartedAt.Before(since) {
-		since = *row.RotationStartedAt
+	if p.LeaseStartedAt != nil && p.LeaseStartedAt.Before(since) {
+		since = *p.LeaseStartedAt
 	}
 	if row.VaultVerifiedAt == nil && row.RotationRequestedAt != nil && row.RotationRequestedAt.After(since) {
 		return nil, "", nil

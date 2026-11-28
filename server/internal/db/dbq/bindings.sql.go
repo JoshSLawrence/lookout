@@ -674,7 +674,7 @@ func (q *Queries) GetEntraTenantPolicy(ctx context.Context, arg GetEntraTenantPo
 }
 
 const getPendingClientSecret = `-- name: GetPendingClientSecret :one
-SELECT key_id, created_at FROM rotation_pending_client_secrets
+SELECT key_id, created_at, lease_started_at FROM rotation_pending_client_secrets
 WHERE binding_id = $1 AND key_id = $2
   AND created_at <= now() - make_interval(secs => $3::double precision)
 `
@@ -686,8 +686,9 @@ type GetPendingClientSecretParams struct {
 }
 
 type GetPendingClientSecretRow struct {
-	KeyID     uuid.UUID
-	CreatedAt time.Time
+	KeyID          uuid.UUID
+	CreatedAt      time.Time
+	LeaseStartedAt *time.Time
 }
 
 // A client secret that an earlier rotation of the binding left pending, if
@@ -695,7 +696,7 @@ type GetPendingClientSecretRow struct {
 func (q *Queries) GetPendingClientSecret(ctx context.Context, arg GetPendingClientSecretParams) (GetPendingClientSecretRow, error) {
 	row := q.db.QueryRow(ctx, getPendingClientSecret, arg.BindingID, arg.KeyID, arg.MinAgeSecs)
 	var i GetPendingClientSecretRow
-	err := row.Scan(&i.KeyID, &i.CreatedAt)
+	err := row.Scan(&i.KeyID, &i.CreatedAt, &i.LeaseStartedAt)
 	return i, err
 }
 
@@ -822,8 +823,9 @@ func (q *Queries) InsertBindingClientSecret(ctx context.Context, arg InsertBindi
 }
 
 const insertPendingClientSecret = `-- name: InsertPendingClientSecret :exec
-INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at)
-VALUES ($1, $2, $3, $4::timestamptz)
+INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, lease_started_at)
+VALUES ($1, $2, $3, $4::timestamptz,
+    (SELECT b.rotation_started_at FROM rotation_bindings b WHERE b.id = $1))
 ON CONFLICT DO NOTHING
 `
 
@@ -834,6 +836,8 @@ type InsertPendingClientSecretParams struct {
 	EndAt             *time.Time
 }
 
+// Tracks a client secret that the rotation holding the binding's lease has
+// just created, with when that lease began.
 func (q *Queries) InsertPendingClientSecret(ctx context.Context, arg InsertPendingClientSecretParams) error {
 	_, err := q.db.Exec(ctx, insertPendingClientSecret,
 		arg.BindingID,
@@ -1251,7 +1255,7 @@ func (q *Queries) ListBrokenCandidates(ctx context.Context, arg ListBrokenCandid
 }
 
 const listPendingClientSecrets = `-- name: ListPendingClientSecrets :many
-SELECT binding_id, key_id, end_at, created_at, app_registration_id FROM rotation_pending_client_secrets WHERE binding_id = $1 ORDER BY created_at, key_id
+SELECT binding_id, key_id, end_at, created_at, app_registration_id, lease_started_at FROM rotation_pending_client_secrets WHERE binding_id = $1 ORDER BY created_at, key_id
 `
 
 func (q *Queries) ListPendingClientSecrets(ctx context.Context, bindingID uuid.UUID) ([]RotationPendingClientSecret, error) {
@@ -1269,6 +1273,7 @@ func (q *Queries) ListPendingClientSecrets(ctx context.Context, bindingID uuid.U
 			&i.EndAt,
 			&i.CreatedAt,
 			&i.AppRegistrationID,
+			&i.LeaseStartedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -2294,7 +2299,7 @@ UPDATE rotation_bindings SET
     heads_up_offset_days = $8::integer,
     deletion_warning_offset_days = $9::integer,
     extra_recipients = $10::text[],
-    rotation_requested_at = CASE WHEN $11::boolean THEN now() ELSE rotation_requested_at END,
+    rotation_requested_at = CASE WHEN $11::boolean THEN clock_timestamp() ELSE rotation_requested_at END,
     -- A new vault or name hasn't been written to yet.
     vault_verified_at = CASE WHEN $11::boolean THEN NULL ELSE vault_verified_at END,
     rotation_write_now_at = CASE WHEN $11::boolean THEN NULL ELSE rotation_write_now_at END,
@@ -2321,7 +2326,12 @@ type UpdateBindingParams struct {
 
 // A move, to another vault or Key Vault secret name, requests a rotation, and
 // withdraws any request to write without waiting, which was for the vault
-// and name it had.
+// and name it had. The request is dated when this runs, under the binding's
+// row lock, not when its transaction began: a rotation that took its lease
+// meanwhile read the binding as it was before, and a move dated before its
+// lease would be taken for one it saw (findWritten). A rotation that waited
+// for this lock may count the move as after its lease though it saw it, and
+// so rotate once more than needed.
 // registered_vault_id and the vault's connection are as for InsertBinding.
 func (q *Queries) UpdateBinding(ctx context.Context, arg UpdateBindingParams) (RotationBinding, error) {
 	row := q.db.QueryRow(ctx, updateBinding,

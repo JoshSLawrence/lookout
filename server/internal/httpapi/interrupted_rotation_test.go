@@ -17,6 +17,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 )
 
 // crashAt is when a worker dies in a rotation.
@@ -107,7 +108,8 @@ func (o *waitingOrg) later(d time.Duration) {
 		rotation_requested_at = rotation_requested_at - make_interval(secs => $1), rotation_write_now_at = rotation_write_now_at - make_interval(secs => $1),
 		vault_verified_at = vault_verified_at - make_interval(secs => $1), last_rotated_at = last_rotated_at - make_interval(secs => $1),
 		last_attempt_at = last_attempt_at - make_interval(secs => $1), broken_at = broken_at - make_interval(secs => $1)`, d.Seconds())
-	o.h.exec(`UPDATE rotation_pending_client_secrets SET created_at = created_at - make_interval(secs => $1)`, d.Seconds())
+	o.h.exec(`UPDATE rotation_pending_client_secrets SET created_at = created_at - make_interval(secs => $1),
+		lease_started_at = lease_started_at - make_interval(secs => $1)`, d.Seconds())
 	o.h.ageAttempts(d)
 }
 
@@ -726,34 +728,155 @@ func TestInterruptedRotationBeforeTheConnectionChanged(t *testing.T) {
 // rotation skips the wait, as its current client secret expires within it,
 // writes with the connection the binding had when it started, and dies. The
 // next rotation doesn't record that write: the new connection hasn't written,
-// and the move's rotation is still due, so it rotates again.
+// and the move's rotation is still due, so it rotates again. That holds after
+// a rotation that failed before it recorded anything, which ends the
+// interrupted one's lease.
 func TestInterruptedRotationMovedBeforeItCreated(t *testing.T) {
+	t.Parallel()
+	for what, failFirst := range map[string]bool{"at once": false, "after a rotation that failed": true} {
+		t.Run(what, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			h := o.h
+			old := o.binding().CurrentClientSecret.KeyId
+			h.exec(`UPDATE binding_client_secrets SET end_at = now() + interval '1 minute' WHERE role = 'current'`)
+			vault := o.registerVault("HR production", testVault, o.contoso)
+			o.share(vault, allTeams())
+			o.requestRotation()
+			h.hooks.afterAddPassword = func(string) {
+				h.hooks.afterAddPassword = nil
+				wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, o.b.Id),
+					api.UpdateRotationBindingRequest{RegisteredVaultId: &vault, KeyVaultSecretName: o.b.KeyVaultSecretName}), http.StatusOK)
+			}
+			key := o.crash(crashWritten)
+			if len(o.waits) != 0 {
+				t.Fatalf("the rotation that died waited %v", o.waits)
+			}
+			if v := o.binding().RegisteredVault; v == nil || v.Id != vault {
+				t.Fatal("the binding didn't move to the Registered vault")
+			}
+			o.later(crashedFor)
+			added := o.added()
+			if failFirst {
+				h.keyVault.FailVault(vaultURI(t, testVault).Name, azure.KeyVaultUnreachable)
+				_ = o.nextFails()
+				h.keyVault.FailVault(vaultURI(t, testVault).Name, "")
+				if o.h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_started_at IS NULL`) != 1 || o.added() != added {
+					t.Fatal("the rotation that failed didn't end the lease, or created a client secret")
+				}
+			}
+			o.next(bindings.OutcomeRotated)
+			b := o.binding()
+			if o.recorded(key) || o.added() != added+1 || b.CurrentClientSecret.KeyId == key || !o.supersedes(key) || !o.supersedes(old) || b.RotationQueued {
+				t.Errorf("recorded %v, %d created, binding %+v: the move's rotation was dropped", o.recorded(key), o.added()-added, b)
+			}
+		})
+	}
+}
+
+// TestInterruptedRotationMovedAsItTookItsLease covers a move whose
+// transaction began before an interrupted rotation took its lease, and that
+// waited for the Organization's lock until after: the rotation read the
+// binding as it was before the move, so the next one doesn't record its
+// write, however their transactions' start times compare.
+func TestInterruptedRotationMovedAsItTookItsLease(t *testing.T) {
 	parallel(t)
 	o := newWrittenOrg(t)
 	h := o.h
-	old := o.binding().CurrentClientSecret.KeyId
 	h.exec(`UPDATE binding_client_secrets SET end_at = now() + interval '1 minute' WHERE role = 'current'`)
 	vault := o.registerVault("HR production", testVault, o.contoso)
 	o.share(vault, allTeams())
 	o.requestRotation()
+	// The rotation runs, and the test looks on, as other processes do: the
+	// API's pool has one connection, which the move holds as it waits.
+	other := dbtest.OtherProcess(t, h.pool)
+	h.rotator = o.rotatorOn(other, propagationWait)
+	hold, err := other.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = hold.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := hold.Exec(t.Context(), `SELECT id FROM organizations WHERE id = $1 FOR NO KEY UPDATE`, o.orgID); err != nil {
+		t.Fatal(err)
+	}
+	moved := make(chan *response, 1)
+	go func() {
+		moved <- h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, o.b.Id),
+			api.UpdateRotationBindingRequest{RegisteredVaultId: &vault, KeyVaultSecretName: o.b.KeyVaultSecretName})
+	}()
+	// A transaction waiting for a row's lock holds that row's tuple lock.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waiting bool
+		if err := other.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_locks
+			WHERE locktype = 'tuple' AND relation = 'organizations'::regclass
+			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the move never waited for the Organization's lock")
+		}
+	}
 	h.hooks.afterAddPassword = func(string) {
 		h.hooks.afterAddPassword = nil
-		wantStatus(t, h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, o.b.Id),
-			api.UpdateRotationBindingRequest{RegisteredVaultId: &vault, KeyVaultSecretName: o.b.KeyVaultSecretName}), http.StatusOK)
+		if err := hold.Commit(t.Context()); err != nil {
+			t.Error(err)
+		}
+		wantStatus(t, <-moved, http.StatusOK)
 	}
 	key := o.crash(crashWritten)
-	if len(o.waits) != 0 {
-		t.Fatalf("the rotation that died waited %v", o.waits)
-	}
 	if v := o.binding().RegisteredVault; v == nil || v.Id != vault {
 		t.Fatal("the binding didn't move to the Registered vault")
 	}
 	o.later(crashedFor)
 	added := o.added()
 	o.next(bindings.OutcomeRotated)
-	b := o.binding()
-	if o.recorded(key) || o.added() != added+1 || b.CurrentClientSecret.KeyId == key || !o.supersedes(key) || !o.supersedes(old) || b.RotationQueued {
-		t.Errorf("recorded %v, %d created, binding %+v: the move's rotation was dropped", o.recorded(key), o.added()-added, b)
+	if b := o.binding(); o.recorded(key) || o.added() != added+1 || b.RotationQueued {
+		t.Errorf("recorded %v, %d created, queued %v: the move's rotation was dropped", o.recorded(key), o.added()-added, b.RotationQueued)
+	}
+}
+
+// TestMigrationKeepsThePendingLeaseStart covers migration 00058 on a database
+// with a client secret an interrupted rotation left pending: it keeps the
+// start of the binding's lease if that began before the client secret was
+// created, as the lease it was created under. One that began later, or none,
+// leaves it to go by its creation.
+func TestMigrationKeepsThePendingLeaseStart(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	o.crashed(crashWritten)
+	for _, tc := range []struct {
+		what    string
+		started string
+		kept    bool
+	}{
+		{"the lease it was created under", "p.created_at - interval '1 second'", true},
+		{"a lease that began later", "p.created_at + interval '1 second'", false},
+		{"no lease", "NULL", false},
+	} {
+		h.migrateTo(57)
+		if n := h.count(`SELECT count(*) FROM information_schema.columns
+			WHERE table_name = 'rotation_pending_client_secrets' AND column_name = 'lease_started_at'`); n != 0 {
+			t.Fatal("the column is still there after migrating down")
+		}
+		h.exec(`UPDATE rotation_bindings b SET rotation_started_at = ` + tc.started + `,
+			rotation_lease = CASE WHEN ` + tc.started + ` IS NULL THEN NULL ELSE b.rotation_lease END
+			FROM rotation_pending_client_secrets p WHERE p.binding_id = b.id`)
+		h.migrateToLatest()
+		want := 0
+		if tc.kept {
+			want = 1
+		}
+		if n := h.count(`SELECT count(*) FROM rotation_pending_client_secrets p JOIN rotation_bindings b ON b.id = p.binding_id
+			WHERE p.lease_started_at = b.rotation_started_at`); n != want {
+			t.Errorf("%s: %d kept, want %d", tc.what, n, want)
+		}
+		if n := h.count(`SELECT count(*) FROM rotation_pending_client_secrets WHERE lease_started_at IS NULL`); n != 1-want {
+			t.Errorf("%s: %d left to go by their creation, want %d", tc.what, n, 1-want)
+		}
 	}
 }
 
