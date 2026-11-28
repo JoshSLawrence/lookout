@@ -1,7 +1,7 @@
 {{define "content" -}}
 {{template "h2" "Inline, as a <span>"}}
-<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#13201a;">{{template "pill" (pill "info" "Rotates on 2 Nov 2026")}} {{template "pill" (pill "success" "Rotated")}} {{template "pill" (pill "warning" "Expiry unknown")}} {{template "pill" (pill "danger" "Broken")}} {{template "pill" (pill "neutral" "Already gone")}} {{template "pill" (pill "accent" "Request pending")}}</p>
-<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#13201a;">In running text, the client secret {{template "pill" (pill "danger" .Hostile)}} sits on the line like a word.</p>
+<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#14201d;">{{template "pill" (pill "info" "Rotates on 2 Nov 2026")}} {{template "pill" (pill "success" "Rotated")}} {{template "pill" (pill "warning" "Expiry unknown")}} {{template "pill" (pill "danger" "Broken")}} {{template "pill" (pill "neutral" "Already gone")}} {{template "pill" (pill "accent" "Request pending")}}</p>
+<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#14201d;">In running text, the client secret {{template "pill" (pill "danger" .Hostile)}} sits on the line like a word.</p>
 {{template "h2" "As cells, in a count row"}}
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 16px;border-collapse:separate;">
   <tr>
@@ -13,6 +13,6 @@
   </tr>
 </table>
 {{template "h2" "Expiry, from the clock"}}
-<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#13201a;">{{template "pill" (expiryPill .In12Days)}} {{template "pill" (expiryPill .In7Days)}} {{template "pill" (expiryPill .In6Days)}} {{template "pill" (expiryPill .In36Hours)}} {{template "pill" (expiryPill .In20Minutes)}} {{template "pill" (expiryPill .Ago)}}</p>
-<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#13201a;">daysUntil: {{daysUntil .In12Days}}, {{daysUntil .In6Days}}, {{daysUntil .Ago}}.</p>
+<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#14201d;">{{template "pill" (expiryPill .In12Days)}} {{template "pill" (expiryPill .In7Days)}} {{template "pill" (expiryPill .In6Days)}} {{template "pill" (expiryPill .In36Hours)}} {{template "pill" (expiryPill .In20Minutes)}} {{template "pill" (expiryPill .Ago)}}</p>
+<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#14201d;">daysUntil: {{daysUntil .In12Days}}, {{daysUntil .In6Days}}, {{daysUntil .Ago}}.</p>
 {{- end}}

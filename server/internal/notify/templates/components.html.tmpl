@@ -133,7 +133,7 @@ above, on an element with the class whose dark rule switches it.
       </table>
     </td>
     {{- if .Context}}
-    <td valign="top" class="lo-fg3" style="padding:3px 0 0 10px;font-size:12px;line-height:16px;font-weight:500;color:#5f6e66;">{{.Context}}</td>
+    <td valign="top" class="lo-fg3" style="padding:3px 0 0 10px;font-size:12px;line-height:16px;font-weight:500;color:#62706b;">{{.Context}}</td>
     {{- end}}
   </tr>
 </table>
@@ -148,15 +148,15 @@ above, on an element with the class whose dark rule switches it.
 {{- end}}
 
 {{- define "title" -}}
-<h1 class="lo-fg" style="margin:0 0 12px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-0.01em;color:#13201a;">{{.}}</h1>
+<h1 class="lo-fg" style="margin:0 0 12px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-0.01em;color:#14201d;">{{.}}</h1>
 {{- end}}
 
 {{- define "lede" -}}
-<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#13201a;">{{range parts .}}{{if .URL}}<a class="lo-link" href="{{.URL}}" style="color:#125f47;text-decoration:underline;">{{.Text}}</a>{{else if .Strong}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>
+<p class="lo-fg" style="margin:0 0 16px;font-size:15px;line-height:22px;color:#14201d;">{{range parts .}}{{if .URL}}<a class="lo-link" href="{{.URL}}" style="color:#0c5673;text-decoration:underline;">{{.Text}}</a>{{else if .Strong}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>
 {{- end}}
 
 {{- define "h2" -}}
-<h2 class="lo-fg" style="margin:24px 0 6px;font-size:15px;line-height:22px;font-weight:600;color:#13201a;">{{.}}</h2>
+<h2 class="lo-fg" style="margin:24px 0 6px;font-size:15px;line-height:22px;font-weight:600;color:#14201d;">{{.}}</h2>
 {{- end}}
 
 {{- /* Under 480px the heading's cell and the aside's stack (lo-stack and
@@ -164,9 +164,9 @@ lo-aside, in the layout's mobile block). */}}
 {{- define "section-heading" -}}
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin:24px 0 8px;">
   <tr>
-    <td valign="bottom" class="lo-stack"><h2 class="lo-fg" style="margin:0;font-size:15px;line-height:22px;font-weight:600;color:#13201a;">{{.Text}}</h2></td>
+    <td valign="bottom" class="lo-stack"><h2 class="lo-fg" style="margin:0;font-size:15px;line-height:22px;font-weight:600;color:#14201d;">{{.Text}}</h2></td>
     {{- if .Aside}}
-    <td valign="bottom" align="right" class="lo-stack lo-aside lo-fg3" style="padding:0 0 3px 12px;font-size:12px;line-height:16px;color:#5f6e66;text-align:right;white-space:nowrap;">{{.Aside}}</td>
+    <td valign="bottom" align="right" class="lo-stack lo-aside lo-fg3" style="padding:0 0 3px 12px;font-size:12px;line-height:16px;color:#62706b;text-align:right;white-space:nowrap;">{{.Aside}}</td>
     {{- end}}
   </tr>
 </table>
@@ -196,7 +196,7 @@ say what they are at a glance, and screen readers still read them. Under
 480px the When cell stacks above the event and drops its rule, so a row
 keeps one (lo-when and lo-event, in the layout's mobile block). */}}
 {{- define "item-table" -}}
-<table width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-rule" style="width:100%;margin:0 0 12px;border-collapse:collapse;border-top:1px solid #dbe2dd;">
+<table width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-rule" style="width:100%;margin:0 0 12px;border-collapse:collapse;border-top:1px solid #dde3e0;">
   <caption style="font-size:0;line-height:0;max-height:0;overflow:hidden;mso-hide:all;">{{.Caption}}</caption>
   <tr>
     <th scope="col" align="left" class="lo-stack" style="width:112px;padding:0;font-size:0;line-height:0;mso-hide:all;">When</th>
@@ -204,11 +204,11 @@ keeps one (lo-when and lo-event, in the layout's mobile block). */}}
   </tr>
   {{- range .Rows}}
   <tr>
-    <td valign="top" class="lo-when lo-fg3 lo-rule" style="width:112px;padding:11px 10px 10px 0;border-bottom:1px solid #dbe2dd;font-size:12px;line-height:18px;color:#5f6e66;white-space:nowrap;">{{.When}}</td>
-    <td valign="top" class="lo-event lo-fg lo-rule" style="padding:10px 0;border-bottom:1px solid #dbe2dd;font-size:14px;line-height:20px;color:#13201a;word-break:break-word;overflow-wrap:anywhere;">
-      {{- if .Danger}}<strong class="lo-danger" style="color:#a61b26;">{{.What}}</strong>{{else}}<strong>{{.What}}</strong>{{end}} · {{if .URL}}<a class="lo-link" href="{{.URL}}" style="color:#125f47;text-decoration:underline;">{{.Name}}</a>{{else}}{{.Name}}{{end}}
-      {{- if .Context}} · <span class="lo-fg2" style="color:#48564e;">{{.Context}}</span>{{end}}
-      {{- if .Detail}}<br><span class="lo-fg2" style="font-size:13px;line-height:18px;color:#48564e;">{{.Detail}}</span>{{end -}}
+    <td valign="top" class="lo-when lo-fg3 lo-rule" style="width:112px;padding:11px 10px 10px 0;border-bottom:1px solid #dde3e0;font-size:12px;line-height:18px;color:#62706b;white-space:nowrap;">{{.When}}</td>
+    <td valign="top" class="lo-event lo-fg lo-rule" style="padding:10px 0;border-bottom:1px solid #dde3e0;font-size:14px;line-height:20px;color:#14201d;word-break:break-word;overflow-wrap:anywhere;">
+      {{- if .Danger}}<strong class="lo-danger" style="color:#a61b26;">{{.What}}</strong>{{else}}<strong>{{.What}}</strong>{{end}} · {{if .URL}}<a class="lo-link" href="{{.URL}}" style="color:#0c5673;text-decoration:underline;">{{.Name}}</a>{{else}}{{.Name}}{{end}}
+      {{- if .Context}} · <span class="lo-fg2" style="color:#4a5753;">{{.Context}}</span>{{end}}
+      {{- if .Detail}}<br><span class="lo-fg2" style="font-size:13px;line-height:18px;color:#4a5753;">{{.Detail}}</span>{{end -}}
     </td>
   </tr>
   {{- end}}
@@ -216,31 +216,31 @@ keeps one (lo-when and lo-event, in the layout's mobile block). */}}
 {{- end}}
 
 {{- define "detail" -}}
-<p class="lo-fg2" style="margin:0 0 8px;font-size:13px;line-height:18px;color:#48564e;">{{range parts .}}{{if .URL}}<a class="lo-link" href="{{.URL}}" style="color:#125f47;text-decoration:underline;">{{.Text}}</a>{{else if .Strong}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>
+<p class="lo-fg2" style="margin:0 0 8px;font-size:13px;line-height:18px;color:#4a5753;">{{range parts .}}{{if .URL}}<a class="lo-link" href="{{.URL}}" style="color:#0c5673;text-decoration:underline;">{{.Text}}</a>{{else if .Strong}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>
 {{- end}}
 
 {{- define "muted" -}}
-<p class="lo-fg3" style="margin:0 0 8px;font-size:13px;line-height:18px;color:#5f6e66;">{{range parts .}}{{if .URL}}<a class="lo-link" href="{{.URL}}" style="color:#125f47;text-decoration:underline;">{{.Text}}</a>{{else if .Strong}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>
+<p class="lo-fg3" style="margin:0 0 8px;font-size:13px;line-height:18px;color:#62706b;">{{range parts .}}{{if .URL}}<a class="lo-link" href="{{.URL}}" style="color:#0c5673;text-decoration:underline;">{{.Text}}</a>{{else if .Strong}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}</p>
 {{- end}}
 
 {{- define "note" -}}
-<p class="lo-fg2" style="margin:16px 0 0;font-size:13px;line-height:18px;color:#48564e;">{{.}}</p>
+<p class="lo-fg2" style="margin:16px 0 0;font-size:13px;line-height:18px;color:#4a5753;">{{.}}</p>
 {{- end}}
 
 {{- /* The caption is hidden by size rather than display:none, which
 screen readers skip too. */}}
 {{- define "deftable" -}}
-<table width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-surface2" style="width:100%;margin:0 0 16px;background-color:#edf1ee;border:1px solid #dbe2dd;border-radius:10px;border-collapse:separate;" bgcolor="#edf1ee">
+<table width="100%" cellpadding="0" cellspacing="0" border="0" class="lo-surface2" style="width:100%;margin:0 0 16px;background-color:#eef1f0;border:1px solid #dde3e0;border-radius:10px;border-collapse:separate;" bgcolor="#eef1f0">
   <caption style="font-size:0;line-height:0;max-height:0;overflow:hidden;mso-hide:all;">{{.Caption}}</caption>
   {{- range .Rows}}
   <tr>
-    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:120px;padding:{{if .First}}10px{{else}}4px{{end}} 8px {{if .Last}}10px{{else}}4px{{end}} 14px;font-size:12px;line-height:20px;font-weight:500;color:#5f6e66;text-align:left;word-break:break-word;overflow-wrap:anywhere;">{{.Label}}</th>
+    <th scope="row" align="left" valign="top" class="lo-fg3" style="width:120px;padding:{{if .First}}10px{{else}}4px{{end}} 8px {{if .Last}}10px{{else}}4px{{end}} 14px;font-size:12px;line-height:20px;font-weight:500;color:#62706b;text-align:left;word-break:break-word;overflow-wrap:anywhere;">{{.Label}}</th>
     {{- if eq .Kind "mono"}}
-    <td valign="top" class="lo-fg" style="padding:{{if .First}}10px{{else}}4px{{end}} 14px {{if .Last}}10px{{else}}4px{{end}} 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;color:#13201a;word-break:break-all;">{{.Value}}</td>
+    <td valign="top" class="lo-fg" style="padding:{{if .First}}10px{{else}}4px{{end}} 14px {{if .Last}}10px{{else}}4px{{end}} 0;font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:20px;color:#14201d;word-break:break-all;">{{.Value}}</td>
     {{- else if eq .Kind "strong-with-sub"}}
-    <td valign="top" class="lo-fg" style="padding:{{if .First}}10px{{else}}4px{{end}} 14px {{if .Last}}10px{{else}}4px{{end}} 0;font-size:14px;line-height:20px;color:#13201a;word-break:break-word;overflow-wrap:anywhere;"><strong>{{.Value}}</strong><br><span class="lo-fg2" style="font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:18px;color:#48564e;word-break:break-word;overflow-wrap:anywhere;">{{.Sub}}</span></td>
+    <td valign="top" class="lo-fg" style="padding:{{if .First}}10px{{else}}4px{{end}} 14px {{if .Last}}10px{{else}}4px{{end}} 0;font-size:14px;line-height:20px;color:#14201d;word-break:break-word;overflow-wrap:anywhere;"><strong>{{.Value}}</strong><br><span class="lo-fg2" style="font-family:'SF Mono',Menlo,Consolas,'Courier New',monospace;font-size:13px;line-height:18px;color:#4a5753;word-break:break-word;overflow-wrap:anywhere;">{{.Sub}}</span></td>
     {{- else}}
-    <td valign="top" class="lo-fg" style="padding:{{if .First}}10px{{else}}4px{{end}} 14px {{if .Last}}10px{{else}}4px{{end}} 0;font-size:14px;line-height:20px;color:#13201a;word-break:break-word;overflow-wrap:anywhere;">{{.Value}}</td>
+    <td valign="top" class="lo-fg" style="padding:{{if .First}}10px{{else}}4px{{end}} 14px {{if .Last}}10px{{else}}4px{{end}} 0;font-size:14px;line-height:20px;color:#14201d;word-break:break-word;overflow-wrap:anywhere;">{{.Value}}</td>
     {{- end}}
   </tr>
   {{- end}}
@@ -267,8 +267,8 @@ Windows, which ignores padding on <a>. */}}
 {{- define "button" -}}
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" class="lo-btn-table" style="margin:24px 0 12px;border-collapse:separate;">
   <tr>
-    <td align="center" class="lo-btn" style="background-color:#186a4f;border:1px solid #186a4f;border-radius:6px;mso-padding-alt:9px 16px;" bgcolor="#186a4f"><a class="lo-btn-label" href="{{.URL}}" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;">{{.Label}}</a></td>
+    <td align="center" class="lo-btn" style="background-color:#0e5f7d;border:1px solid #0e5f7d;border-radius:6px;mso-padding-alt:9px 16px;" bgcolor="#0e5f7d"><a class="lo-btn-label" href="{{.URL}}" style="display:inline-block;padding:9px 16px;font-size:14px;line-height:20px;font-weight:600;color:#ffffff;text-decoration:none;">{{.Label}}</a></td>
   </tr>
 </table>
-<p class="lo-fg3" style="margin:0;font-size:12px;line-height:18px;color:#5f6e66;">If the button doesn’t open, copy this link: <a class="lo-link" href="{{.URL}}" style="color:#125f47;text-decoration:underline;word-break:break-word;overflow-wrap:anywhere;">{{.URL}}</a></p>
+<p class="lo-fg3" style="margin:0;font-size:12px;line-height:18px;color:#62706b;">If the button doesn’t open, copy this link: <a class="lo-link" href="{{.URL}}" style="color:#0c5673;text-decoration:underline;word-break:break-word;overflow-wrap:anywhere;">{{.URL}}</a></p>
 {{- end}}
