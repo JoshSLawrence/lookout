@@ -71,7 +71,11 @@ export default defineConfig({
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   // The baselines render in the same pinned container they're compared in,
   // so the comparison can be strict: Playwright's default per-pixel
-  // threshold, 0.2, lets a darker or lighter accent through unseen.
+  // threshold, 0.2, lets a darker or lighter accent through unseen. A small
+  // change to every colour still stays inside 0.1, so components.spec.ts
+  // checks the components' colours exactly, and after a deliberate change
+  // to the tokens `mise run test:e2e --update-snapshots --all` rewrites
+  // every baseline.
   expect: { toHaveScreenshot: { threshold: 0.1, maxDiffPixels: 50 } },
   use: {
     baseURL,

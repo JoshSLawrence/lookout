@@ -1,6 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { defaultPalette, palettes, type Palette } from "../src/palettes";
+import { blocksOf, type Theme } from "../src/test/cssTokens";
 import { axeViolations } from "./axe";
 import { requireScreenshotBrowser } from "./helpers";
 
@@ -64,6 +65,117 @@ for (const palette of palettes) {
         );
         expect(await axeViolations(page, { withToasts: true })).toEqual([]);
       });
+    });
+  }
+}
+
+/** A token's value, as #rrggbb, the way getComputedStyle reports it. */
+function rgb(hex: string) {
+  const match = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/.exec(hex);
+  if (!match) throw new Error(`${hex} isn't a #rrggbb colour`);
+  return `rgb(${match
+    .slice(1)
+    .map((h) => parseInt(h, 16))
+    .join(", ")})`;
+}
+
+/** What a sample is, the element, its property, and the token it should be. */
+type Sample = [what: string, locator: Locator, property: string, token: string];
+
+// Each block of tokens a colour scheme has, and how the browser comes to
+// use it: the browser's preference, or a choice stored as the Account
+// menu's theme switch stores it.
+const tokenBlocks: {
+  block: Theme;
+  name: string;
+  colorScheme: "light" | "dark";
+  stored?: string;
+}[] = [
+  { block: "light", name: "light", colorScheme: "light" },
+  { block: "darkPreferred", name: "dark, as the browser prefers", colorScheme: "dark" },
+  { block: "darkChosen", name: "dark, as chosen", colorScheme: "light", stored: "dark" },
+];
+
+// The screenshots' tolerance lets a small change to every colour through,
+// so this checks colours exactly: key components' computed colours are the
+// values of the tokens they're built from, as index.css and palettes/
+// define them, in every colour scheme and every block. A component wired to
+// another token, or a block that doesn't apply, fails here.
+for (const palette of palettes) {
+  for (const { block, name, colorScheme, stored } of tokenBlocks) {
+    test(`in ${palette.name}, ${name}, the components take their colours from its tokens`, async ({
+      page,
+    }) => {
+      const tokens = blocksOf(palette.id, defaultPalette)[block];
+      const token = (t: string) => {
+        const value = tokens[t];
+        if (value === undefined)
+          throw new Error(`${palette.name} has no ${t} in its ${block} block`);
+        return rgb(value);
+      };
+      await page.emulateMedia({ colorScheme });
+      if (stored !== undefined) {
+        await page.addInitScript((theme) => {
+          localStorage.setItem("lookout-theme", theme);
+        }, stored);
+      }
+      await openGallery(page, palette);
+
+      const section = (heading: string) =>
+        page.locator("section", { has: page.getByRole("heading", { name: heading, exact: true }) });
+      const buttons = section("Buttons");
+      const button = (variant: string, label: string) =>
+        buttons.locator(`button[data-variant="${variant}"]`, { hasText: new RegExp(`^${label}$`) });
+      const pills = section("Pills");
+      const samples: Sample[] = [
+        ["the page", page.locator("body"), "background-color", "--bg"],
+        ["the page's text", page.locator("body"), "color", "--fg"],
+        ["a section's description", buttons.locator("p").first(), "color", "--fg-2"],
+        ["a primary button", button("primary", "Save md"), "background-color", "--accent"],
+        ["a primary button's border", button("primary", "Save md"), "border-top-color", "--accent"],
+        ["a primary button's label", button("primary", "Save md"), "color", "--accent-fg"],
+        ["a secondary button", button("secondary", "Save md"), "background-color", "--surface"],
+        [
+          "a secondary button's border",
+          button("secondary", "Save md"),
+          "border-top-color",
+          "--border-strong",
+        ],
+        ["a secondary button's label", button("secondary", "Save md"), "color", "--fg"],
+        ["a ghost button's label", button("ghost", "Save md"), "color", "--fg-2"],
+        ["a danger button's label", button("danger", "Save md"), "color", "--danger"],
+        [
+          "a danger-solid button",
+          button("danger-solid", "Delete md"),
+          "background-color",
+          "--danger",
+        ],
+        [
+          "a danger-solid button's label",
+          button("danger-solid", "Delete md"),
+          "color",
+          "--danger-fg",
+        ],
+        [
+          "a text link",
+          section("Links").getByRole("link", { name: "Notifications page" }),
+          "color",
+          "--link",
+        ],
+        ...["neutral", "accent", "danger", "warning", "success", "info"].flatMap(
+          (tone): Sample[] => {
+            const pill = pills.getByText(tone, { exact: true }).first();
+            return [
+              [`a ${tone} Pill`, pill, "background-color", `--${tone}-soft`],
+              [`a ${tone} Pill's text`, pill, "color", `--${tone}-soft-fg`],
+            ];
+          },
+        ),
+        ["an outline Pill's text", pills.getByText("outline", { exact: true }), "color", "--fg-2"],
+      ];
+      for (const [what, locator, property, t] of samples) {
+        await expect(locator, `${what}: ${property} should be ${t}`).toHaveCSS(property, token(t));
+      }
     });
   }
 }

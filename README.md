@@ -104,7 +104,9 @@ with the baselines in `web/e2e/__screenshots__`. Their browser runs in a
 pinned Playwright container as linux/amd64, locally and in CI, so the
 baselines match everywhere. After a deliberate UI change, run
 `mise run test:e2e:update-snapshots` and review the changed images before
-committing them.
+committing them. After a deliberate change to the colour tokens, run
+`mise run test:e2e --update-snapshots --all`, which rewrites every baseline:
+a small change to every colour can stay inside the screenshots' tolerance.
 
 CI runs the Playwright tests in three shards, each with a stack of its own.
 `mise run test:e2e --shard 2/3` runs the second one, and `--workers` sets how
