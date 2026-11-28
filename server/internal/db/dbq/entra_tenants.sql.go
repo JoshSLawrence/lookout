@@ -752,6 +752,22 @@ func (q *Queries) ListEntraTenantsDueForSync(ctx context.Context) ([]uuid.UUID, 
 	return items, nil
 }
 
+const lockEntraTenantForSync = `-- name: LockEntraTenantForSync :one
+SELECT tenant_id FROM entra_tenants WHERE tenant_id = $1 FOR KEY SHARE
+`
+
+// The first lock a sync's write to the mirror takes: the Entra tenant, for
+// key share, so that it can't be removed meanwhile. Removing an Entra tenant
+// locks the Organization, then the tenant, then cascades down to its app
+// registrations; a sync that locked an app registration first could
+// deadlock with it. No row means the Entra tenant is gone.
+func (q *Queries) LockEntraTenantForSync(ctx context.Context, tenantID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, lockEntraTenantForSync, tenantID)
+	var tenant_id uuid.UUID
+	err := row.Scan(&tenant_id)
+	return tenant_id, err
+}
+
 const markEntraConnectionUnreadable = `-- name: MarkEntraConnectionUnreadable :execrows
 UPDATE entra_tenants
 SET client_secret_unreadable_at = coalesce(client_secret_unreadable_at, now()),

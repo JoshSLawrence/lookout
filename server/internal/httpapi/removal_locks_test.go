@@ -15,9 +15,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
 )
 
@@ -204,6 +206,95 @@ func TestCleanupAndOrphansLockTheOrganizationFirst(t *testing.T) {
 	}
 }
 
+// TestMirrorAndRotationWritesLockInTheRemovalsOrder covers the other
+// transactions that write below an Organization while an Organization admin
+// removes one of its Entra tenants (#319). The removal locks the
+// Organization for update, then the Entra tenant, then cascades down to the
+// tenant's app registrations and what hangs off them. A sync that wrote an
+// app registration the mirror had, and then needed the tenant, deadlocked
+// with it: the removal held the tenant and waited for the app registration.
+//
+// In each, the path runs the query named, holding what it has locked; the
+// real removal then starts, through the API, and goes as far as it can. The
+// path must complete, then the removal. Those that never deadlocked stay as
+// guards. The sync that switches to list sync, and DropDeleted, write audit
+// entries, which have no foreign key to the Organization, so they take no
+// lock on it; and DropDeleted skips the app registrations the removal holds.
+func TestMirrorAndRotationWritesLockInTheRemovalsOrder(t *testing.T) {
+	t.Parallel()
+	type run func(ctx context.Context, r *rotators) error
+	syncContoso := func(o *bindingsOrg) run {
+		return func(ctx context.Context, r *rotators) error {
+			_, err := r.sync.Sync(ctx, o.contoso)
+			return err
+		}
+	}
+	// forgetDeltaLink has the next sync a full one, which writes every app
+	// registration the mirror has.
+	forgetDeltaLink := func(o *bindingsOrg) {
+		o.h.exec(`UPDATE entra_tenants SET delta_link = NULL WHERE tenant_id = $1`, o.contoso)
+	}
+	for _, tc := range []struct {
+		what    string
+		prepare func(t *testing.T, o *bindingsOrg) run
+		// locks is the query after which the removal starts: the path then
+		// holds a row the removal needs.
+		locks string
+		// records is the audit action the path records, if any.
+		records audit.Action
+	}{
+		{"a sync writes app registrations the mirror has", func(_ *testing.T, o *bindingsOrg) run {
+			forgetDeltaLink(o)
+			return syncContoso(o)
+		}, "UpsertAppRegistration", ""},
+		{"the sync that switches the Entra tenant to list sync records it", func(_ *testing.T, o *bindingsOrg) run {
+			forgetDeltaLink(o)
+			o.h.graph.SetDeltaUnsupported(o.contoso, true)
+			return syncContoso(o)
+		}, "RecordSyncSucceeded", audit.EntraTenantSwitchedToListSync},
+		{"DropDeleted drops an app registration long deleted in Entra", func(_ *testing.T, o *bindingsOrg) run {
+			o.h.exec(`UPDATE app_registrations SET deleted_in_entra_at = now() - interval '31 days' WHERE id = $1`, o.hr.Id)
+			return func(ctx context.Context, r *rotators) error {
+				_, err := r.sync.DropDeleted(ctx)
+				return err
+			}
+		}, "DropAppRegistrationsDeletedBefore", audit.AppRegistrationDropped},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			parallel(t)
+			o := newBindingsOrg(t)
+			h := o.h
+			run := tc.prepare(t, o)
+			hook := &afterQuery{name: tc.locks}
+			r := newRotators(t, h, hook)
+			process := dbtest.OtherProcess(t, h.pool)
+			var removed *response
+			var done sync.WaitGroup
+			hook.once(func() {
+				done.Go(func() { removed = o.removeContoso() })
+				o.waitForLock(process)
+			})
+			err := run(t.Context(), r)
+			done.Wait()
+			if !hook.ran.Load() {
+				t.Fatalf("it never ran %s", tc.locks)
+			}
+			r.noDeadlock(t, h, err)
+			if err != nil {
+				t.Errorf("the path: %v", err)
+			}
+			if removed.StatusCode != http.StatusNoContent {
+				t.Fatalf("the removal: status %d\n%s", removed.StatusCode, removed.Body)
+			}
+			if tc.records != "" {
+				if got := h.count(`SELECT count(*) FROM audit_entries WHERE action = $1`, string(tc.records)); got != 1 {
+					t.Errorf("%d %s audit entries, want 1", got, tc.records)
+				}
+			}
+		})
+	}
+}
+
 // wantRecorded fails the test unless the audit log has one entry of action,
 // if recorded, and none of what else the paths record.
 func wantRecorded(t *testing.T, h *harness, action string, recorded bool) {
@@ -219,11 +310,12 @@ func wantRecorded(t *testing.T, h *harness, action string, recorded bool) {
 	}
 }
 
-// rotators are a Rotation binding rotator and a self-rotator like the
-// harness's, on a pool of their own, whose logs are kept.
+// rotators are a Rotation binding rotator, a self-rotator and a syncer like
+// the harness's, on a pool of their own, whose logs are kept.
 type rotators struct {
 	bindings *bindings.Rotator
 	self     *selfrotation.Rotator
+	sync     *entra.Syncer
 	logs     *lockedBuffer
 }
 
@@ -257,7 +349,8 @@ func newRotators(t *testing.T, h *harness, tracer pgx.QueryTracer) *rotators {
 	}
 	s.Now = h.selfRotator.Now
 	s.VerifyFor, s.VerifyEvery, s.RemoveWait = 300*time.Millisecond, 50*time.Millisecond, 10*time.Millisecond
-	return &rotators{bindings: b, self: s, logs: logs}
+	syncer := entra.NewSyncer(pool, h.keys, graph, nil, log)
+	return &rotators{bindings: b, self: s, sync: syncer, logs: logs}
 }
 
 // noDeadlock fails the test if the path, which ended with err, or the

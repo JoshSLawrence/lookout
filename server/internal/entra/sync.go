@@ -545,6 +545,19 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 	res := SyncResult{Kind: kind}
 	var passed *dbq.RecordSyncSucceededRow
 	err = inTx(ctx, s.pool, s.q, func(q *dbq.Queries) error {
+		// The Entra tenant first, as its removal locks it before the app
+		// registrations it cascades to: having written one app registration
+		// first, the sync could deadlock with the removal. Changes that lock
+		// this tenant for update, such as editing it, wait for the write.
+		// Nothing here needs the Organization: the audit entry has no
+		// foreign key to it.
+		_, err := q.LockEntraTenantForSync(ctx, row.TenantID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errTenantGone
+		}
+		if err != nil {
+			return fmt.Errorf("lock the Entra tenant: %w", err)
+		}
 		seen := make([]uuid.UUID, 0, len(apps))
 		for _, a := range apps {
 			ok, err := mirror(ctx, q, row.TenantID, a, owners[a.ObjectID], keepOwners(a.ObjectID), &secretsBefore, false)

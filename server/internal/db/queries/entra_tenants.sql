@@ -182,6 +182,14 @@ SET last_sync_started_at = sqlc.narg(previous_started_at)::timestamptz,
     sync_failures = 0
 WHERE tenant_id = @tenant_id AND last_sync_started_at = sqlc.arg(started_at)::timestamptz;
 
+-- name: LockEntraTenantForSync :one
+-- The first lock a sync's write to the mirror takes: the Entra tenant, for
+-- key share, so that it can't be removed meanwhile. Removing an Entra tenant
+-- locks the Organization, then the tenant, then cascades down to its app
+-- registrations; a sync that locked an app registration first could
+-- deadlock with it. No row means the Entra tenant is gone.
+SELECT tenant_id FROM entra_tenants WHERE tenant_id = @tenant_id FOR KEY SHARE;
+
 -- name: RecordSyncSucceeded :one
 -- Records a sync through the connection whose client secret was set at
 -- connection_set_at. If the connection changed while it ran, nothing
