@@ -101,6 +101,9 @@ services:
   api:
     <<: *server
     command: ["api"]
+    # api lets the requests it's answering finish for up to 35 seconds as it
+    # stops (apiDrainTimeout, in server/cmd/lookout).
+    stop_grace_period: 45s
     restart: unless-stopped
     depends_on:
       migrate:
@@ -111,9 +114,9 @@ services:
   worker:
     <<: *server
     command: ["worker"]
-    # A rotation that's waiting to write to Key Vault removes the client
-    # secret it created as the worker stops.
-    stop_grace_period: 30s
+    # worker lets its jobs finish for up to 60 seconds as it stops, then gives
+    # those it cancels 30 seconds to tidy up (worker.StopTimeout).
+    stop_grace_period: 120s
     restart: unless-stopped
     depends_on:
       migrate:

@@ -1,6 +1,6 @@
 # Graceful shutdown: stop the worker and the API without cutting off a sync or a rotation (#325)
 
-Design proposal, not yet approved. Code references are as of `af55cbcc`; paths are under `server/`.
+**Status: accepted on 2026-11-28, with every recommendation: D1, a 60 s drain and 30 s to tidy up, as constants; D2, a rotation in its propagation wait gives up at once and runs again; D3, no drain command; D4, a stopped sync shows nothing and its Entra tenant stays due; D5, the API drains for 35 s, with `stop_grace_period: 45s`; D6, a Key Vault write cut off by a stop leaves the client secret in Entra.** Code references are as of `af55cbcc`; paths are under `server/`.
 
 ## 1. Summary
 

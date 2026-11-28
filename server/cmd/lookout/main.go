@@ -14,9 +14,11 @@ import (
 	"io"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -70,7 +72,18 @@ Commands:
 Configuration comes from LOOKOUT_* environment variables; see .env.example.
 `
 
-const shutdownTimeout = 20 * time.Second
+// apiDrainTimeout is how long a stopping api lets the requests it's answering
+// finish. It's longer than writeTimeout, so every request that can be answered
+// is. compose.yaml and the Helm chart give api longer to stop than this.
+const apiDrainTimeout = 35 * time.Second
+
+// opsDrainTimeout is how long a stopping worker lets requests to its /healthz,
+// /readyz and /metrics finish, once its jobs have stopped (worker.StopTimeout).
+const opsDrainTimeout = 5 * time.Second
+
+// workerStopTimeout is the longest a worker takes to stop. compose.yaml and the
+// Helm chart give it longer.
+const workerStopTimeout = worker.StopTimeout + opsDrainTimeout
 
 func main() {
 	os.Exit(start(os.Args[1:], os.Getenv, os.Stdout, os.Stderr))
@@ -117,6 +130,12 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// The first signal stops the process gracefully, which can take minutes
+	// (workerStopTimeout); a second kills it at once.
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
 
 	logStartup(ctx, log, cfg)
 	if err := cmd(ctx, cfg, log); err != nil {
@@ -241,8 +260,8 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		AuditExports:        httpapi.NewAuditExportLimiter(pool.Config().MaxConns),
 		ClientIP:            clientip.Resolver{TrustedProxies: cfg.TrustedProxies},
 	})
-	ops.Register(mux, reg, readiness(pool), log)
-	return serve(ctx, cfg.APIListenAddr, mux, log)
+	ops.Register(mux, reg, ops.UnlessStopping(ctx, readiness(pool)), log)
+	return serve(ctx, cfg.APIListenAddr, mux, log, apiDrainTimeout, nil)
 }
 
 // newClaims, newBindings and newRotator are the services that rotations
@@ -355,20 +374,25 @@ func runWorker(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// A signal ends ctx, which stops the client: it takes no new jobs, and lets
+	// those running finish (worker.SoftStopTimeout).
 	if err := client.Start(ctx); err != nil {
 		return fmt.Errorf("start worker: check that `lookout migrate` has run: %w", err)
 	}
-	defer func() {
-		stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
-		defer cancel()
-		if err := client.Stop(stopCtx); err != nil {
-			log.ErrorContext(stopCtx, "stop worker", "error", err)
+	stopJobs := sync.OnceFunc(func() {
+		log.InfoContext(ctx, "stopping: waiting for running jobs", "soft_stop_timeout", worker.SoftStopTimeout, "tidy_up_timeout", worker.TidyUpTimeout)
+		if err := worker.Stop(ctx, client, worker.StopTimeout, log); err != nil {
+			log.ErrorContext(ctx, "stop worker", "error", err)
 		}
-	}()
+	})
+	// Should the ops server fail.
+	defer stopJobs()
 
+	// /readyz says the worker is stopping, and the ops server answers until its
+	// jobs have stopped, so the stop can be watched.
 	mux := http.NewServeMux()
-	ops.Register(mux, reg, readiness(pool), log)
-	return serve(ctx, cfg.WorkerListenAddr, mux, log)
+	ops.Register(mux, reg, ops.UnlessStopping(ctx, readiness(pool)), log)
+	return serve(ctx, cfg.WorkerListenAddr, mux, log, opsDrainTimeout, stopJobs)
 }
 
 func readiness(pool *pgxpool.Pool) ops.ReadyFunc {
@@ -379,11 +403,21 @@ func readiness(pool *pgxpool.Pool) ops.ReadyFunc {
 // the end of its header. It's longer than azure.RequestTimeout.
 const writeTimeout = 30 * time.Second
 
-// serve runs an HTTP server on addr until ctx is cancelled, then shuts it
-// down gracefully.
-func serve(ctx context.Context, addr string, h http.Handler, log *slog.Logger) error {
+// serve runs an HTTP server on addr until ctx is cancelled. Then it runs
+// beforeShutdown, if it's set, while it still serves, and shuts down
+// gracefully, letting requests finish for up to drain.
+func serve(ctx context.Context, addr string, h http.Handler, log *slog.Logger, drain time.Duration, beforeShutdown func()) error {
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
+	if err != nil {
+		return fmt.Errorf("serve HTTP on %s: %w", addr, err)
+	}
+	return serveOn(ctx, ln, h, log, drain, beforeShutdown)
+}
+
+// serveOn is serve, on ln.
+func serveOn(ctx context.Context, ln net.Listener, h http.Handler, log *slog.Logger, drain time.Duration, beforeShutdown func()) error {
+	addr := ln.Addr().String()
 	srv := &http.Server{
-		Addr:              addr,
 		Handler:           h,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -394,7 +428,7 @@ func serve(ctx context.Context, addr string, h http.Handler, log *slog.Logger) e
 	errc := make(chan error, 1)
 	go func() {
 		log.InfoContext(ctx, "listening", "addr", addr)
-		errc <- srv.ListenAndServe()
+		errc <- srv.Serve(ln)
 	}()
 
 	select {
@@ -402,7 +436,11 @@ func serve(ctx context.Context, addr string, h http.Handler, log *slog.Logger) e
 		return fmt.Errorf("serve HTTP on %s: %w", addr, err)
 	case <-ctx.Done():
 	}
-	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shutdownTimeout)
+	if beforeShutdown != nil {
+		beforeShutdown()
+	}
+	log.InfoContext(ctx, "stopping: letting requests finish", "addr", addr, "drain", drain)
+	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), drain)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("shut down HTTP server: %w", err)

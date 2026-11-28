@@ -27,6 +27,7 @@ Replace them with your own.
 - [Running on Kubernetes](#running-on-kubernetes)
 - [Rotating the sign-in client secret](#rotating-the-sign-in-client-secret)
 - [Rotating the master key](#rotating-the-master-key)
+- [Stopping and restarting](#stopping-and-restarting)
 - [Upgrading](#upgrading)
 - [Backups](#backups)
 - [Troubleshooting](#troubleshooting)
@@ -228,10 +229,11 @@ Organization admin can skip the wait for one rotation
   at once, so those that wait don't hold up syncs, cleanups or email. With the
   default wait that's about 125 rotations an hour. A waiting rotation holds no
   database connection, and reads one row every 5 seconds.
-- **Let `worker` stop in its own time.** When it's told to stop, it removes the
-  client secret of each rotation that's waiting from Entra, and queues the
-  rotation again, which counts as no failure. It takes up to 20 seconds:
-  `compose.yaml` and Kubernetes' default allow 30.
+- **Let `worker` stop in its own time**
+  ([Stopping and restarting](#stopping-and-restarting)). A rotation that's
+  still waiting when `worker` has let its jobs run on for 60 seconds removes the
+  client secret it created from Entra, and is queued again, which counts as no
+  failure.
 - **Killed sooner, or crashed**, it leaves the client secret valid in Entra, and
   tracked; unless it had just written it, its value is lost, and Key Vault keeps
   the one before. The binding
@@ -1127,12 +1129,40 @@ Keep the old key's backup until you've confirmed the new one works and a
 database backup taken after step 4 exists: older database backups still need
 the old key.
 
+## Stopping and restarting
+
+It's safe to stop, restart or upgrade Lookout at any time.
+
+- **Give `worker` up to two minutes to stop, and `api` 45 seconds.** Told to
+  stop, by SIGTERM as `docker compose stop` and Kubernetes send it, `worker`
+  takes no new jobs and lets those running finish for up to 60 seconds. Then it
+  cancels what's left and gives each job 30 seconds to tidy up. Meanwhile its
+  `/readyz` answers 503 `stopping`, and `/healthz` and `/metrics` still answer.
+  `api` takes no new connections, and lets the requests it's answering finish
+  for up to 35 seconds. `compose.yaml` and the Helm chart allow them 120 and 45
+  seconds (`stop_grace_period` and `terminationGracePeriodSeconds`): keep at
+  least as much in a Compose file or manifests of your own. Don't use
+  `docker compose kill` or `docker kill`. A second Ctrl-C or SIGTERM stops a
+  process at once, as a kill does.
+- **What a stop costs.** A sync that's still running at 60 seconds, such as a
+  full sync of a large Entra tenant, is stopped, and its Entra tenant shows "The
+  sync was stopped before it finished" until its next sync. A rotation that's
+  still waiting to write to Key Vault starts again: its app registration briefly
+  gains and loses a client secret in Entra, and the rotation finishes one
+  propagation wait later. Neither counts as a failure.
+- **Killed instead**, as when it runs out of memory or its host loses power,
+  `worker` loses nothing, but Lookout is slow to notice: an Entra tenant may not
+  sync for up to 32 minutes, a rotation starts again after 34 to 70 minutes
+  ([Rotations and the propagation wait](#rotations-and-the-propagation-wait)),
+  and an email that was being sent shows as Unknown and isn't sent again.
+
 ## Upgrading
 
 1. Read the release notes.
 2. [Back up](#backups) Postgres.
 3. Run the new release's `migrate` to completion.
-4. Roll out the new `api`, `worker` and `web`.
+4. Roll out the new `api`, `worker` and `web`, letting the old ones
+   [stop in their own time](#stopping-and-restarting).
 
 With the Helm chart, `helm upgrade` does steps 3 and 4, in order.
 

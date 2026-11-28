@@ -21,6 +21,9 @@ spec:
       {{- end }}
     spec:
       {{- include "lookout.podSpec" (dict "ctx" $ "uid" 65532) | nindent 6 }}
+      # api lets the requests it's answering finish for up to 35
+      # seconds as it stops (apiDrainTimeout, in server/cmd/lookout).
+      terminationGracePeriodSeconds: 45
       containers:
         - name: api
           image: {{ include "lookout.image" (dict "image" .Values.image.server "ctx" $) }}
