@@ -372,7 +372,7 @@ func (q *Queries) GetEntraTenant(ctx context.Context, arg GetEntraTenantParams) 
 const getEntraTenantForSync = `-- name: GetEntraTenantForSync :one
 SELECT t.tenant_id, t.organization_id, t.client_id, t.client_secret_key_version, t.client_secret_ciphertext,
     t.client_secret_set_at, t.delta_link, t.sync_mode, t.sync_mode_changed_at, t.last_full_sync_at, t.write_mode_checked_at, t.owners_refreshed_at,
-    t.last_sync_finished_at, t.last_sync_problem, t.first_sync_failure_at, t.sync_failures, t.sync_failing_since
+    t.last_sync_started_at, t.last_sync_finished_at, t.last_sync_problem, t.first_sync_failure_at, t.sync_failures, t.sync_failing_since
 FROM entra_tenants t
 JOIN organizations o ON o.id = t.organization_id
 WHERE t.tenant_id = $1
@@ -391,6 +391,7 @@ type GetEntraTenantForSyncRow struct {
 	LastFullSyncAt         *time.Time
 	WriteModeCheckedAt     *time.Time
 	OwnersRefreshedAt      *time.Time
+	LastSyncStartedAt      *time.Time
 	LastSyncFinishedAt     *time.Time
 	LastSyncProblem        *string
 	FirstSyncFailureAt     *time.Time
@@ -399,7 +400,8 @@ type GetEntraTenantForSyncRow struct {
 }
 
 // last_sync_finished_at and the sync's health are as the sync starts, which
-// it records what it found after.
+// it records what it found after. last_sync_started_at is when the last sync
+// before it started, which a sync stopped as the worker stops puts back.
 func (q *Queries) GetEntraTenantForSync(ctx context.Context, tenantID uuid.UUID) (GetEntraTenantForSyncRow, error) {
 	row := q.db.QueryRow(ctx, getEntraTenantForSync, tenantID)
 	var i GetEntraTenantForSyncRow
@@ -416,6 +418,7 @@ func (q *Queries) GetEntraTenantForSync(ctx context.Context, tenantID uuid.UUID)
 		&i.LastFullSyncAt,
 		&i.WriteModeCheckedAt,
 		&i.OwnersRefreshedAt,
+		&i.LastSyncStartedAt,
 		&i.LastSyncFinishedAt,
 		&i.LastSyncProblem,
 		&i.FirstSyncFailureAt,
@@ -880,8 +883,8 @@ SET last_sync_finished_at = now(),
     -- A sync that keep_health is for counts no failure, and starts the count
     -- again: what failed before it and after are no outage of three in a row
     -- (vaulthealth.NextOfSync). Until the syncs are failing, it starts the run
-    -- again too, so that the time a deploy took isn't counted towards the 10
-    -- minutes; once they are, since when they failed stays.
+    -- again too, as RecordSyncStopped does; once they are, since when they
+    -- failed stays.
     first_sync_failure_at = CASE WHEN $4::boolean AND sync_failing_since IS NULL THEN NULL
         WHEN NOT $4::boolean AND client_secret_set_at = $5 AND last_sync_finished_at IS NOT DISTINCT FROM $6::timestamptz
         THEN $8::timestamptz ELSE first_sync_failure_at END,
@@ -964,6 +967,34 @@ func (q *Queries) RecordSyncStarted(ctx context.Context, tenantID uuid.UUID) (ti
 	var last_sync_started_at time.Time
 	err := row.Scan(&last_sync_started_at)
 	return last_sync_started_at, err
+}
+
+const recordSyncStopped = `-- name: RecordSyncStopped :exec
+UPDATE entra_tenants
+SET last_sync_started_at = $1::timestamptz,
+    first_sync_failure_at = CASE WHEN sync_failing_since IS NULL THEN NULL ELSE first_sync_failure_at END,
+    sync_failures = 0
+WHERE tenant_id = $2 AND last_sync_started_at = $3::timestamptz
+`
+
+type RecordSyncStoppedParams struct {
+	PreviousStartedAt *time.Time
+	TenantID          uuid.UUID
+	StartedAt         time.Time
+}
+
+// Records that the sync that started at started_at was stopped as the worker
+// stopped, which says nothing of the sync or the connection: it's as if it had
+// never started, so the Entra tenant is still due, and shows what it showed
+// before, with its last sync's start put back to previous_started_at. Unless
+// another sync has started since. It does end the run of failed syncs, as a
+// check that finds Write mode Insufficient does (RecordSyncFailed's
+// keep_health): what failed before it and after are no outage of three in a
+// row, and the time the worker was stopped isn't counted towards the 10
+// minutes. Once they're failing, since when they failed stays.
+func (q *Queries) RecordSyncStopped(ctx context.Context, arg RecordSyncStoppedParams) error {
+	_, err := q.db.Exec(ctx, recordSyncStopped, arg.PreviousStartedAt, arg.TenantID, arg.StartedAt)
+	return err
 }
 
 const recordSyncSucceeded = `-- name: RecordSyncSucceeded :one

@@ -39,7 +39,8 @@ const (
 // azure.ConnectionProblem or ProblemSyncStopped. As a check of a Key Vault
 // connection's, one that may pass makes the connection failing only once syncs
 // have failed for RetryAfterFailure: one that fails, as when it's throttled,
-// or stopped as the worker is, decides nothing.
+// or runs out of time, decides nothing. One that the worker stops is no
+// outcome at all, and isn't recorded.
 func OfSync(p string) Outcome {
 	if p == ProblemSyncStopped {
 		return Outcome{Problem: p, Class: MayPass}

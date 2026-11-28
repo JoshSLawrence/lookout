@@ -273,7 +273,9 @@ needs the same write access as rotating.
 Each Entra tenant shows when it last synced, when it last had a full sync,
 and, if the last sync failed, why. The worker's `/metrics` export
 `lookout_entra_sync_lag_seconds` (seconds since each tenant last synced),
-`lookout_entra_syncs_total` and `lookout_entra_sync_duration_seconds`, and
+`lookout_entra_syncs_total` (by outcome: `success`, `failure`, or `stopped`,
+for a sync cut off as the worker stopped, which is no failure) and
+`lookout_entra_sync_duration_seconds`, and
 `lookout_graph_throttled_total` and `lookout_graph_throttle_wait_seconds_total`
 for Graph throttling.
 

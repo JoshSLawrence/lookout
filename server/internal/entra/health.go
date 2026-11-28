@@ -126,9 +126,8 @@ func (s *Syncer) recordFailure(ctx context.Context, row dbq.GetEntraTenantForSyn
 		ForgetDeltaLink: errors.Is(syncErr, azure.ErrDeltaExpired),
 		ConnectionSetAt: row.ClientSecretSetAt,
 		FinishedAt:      row.LastSyncFinishedAt,
-		// Its permissions' part, which the check that found it stored; or the
-		// worker stopping, which says nothing of the connection.
-		KeepHealth: errors.Is(syncErr, errWriteInsufficient) || errors.Is(syncErr, errShutdown),
+		// Its permissions' part, which the check that found it stored.
+		KeepHealth: errors.Is(syncErr, errWriteInsufficient),
 	}
 	prev := syncState(row.LastSyncFinishedAt, row.LastSyncProblem, row.FirstSyncFailureAt, row.SyncFailingSince)
 	at, err := s.q.GetClock(ctx)

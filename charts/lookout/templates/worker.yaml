@@ -20,6 +20,10 @@ spec:
       {{- end }}
     spec:
       {{- include "lookout.podSpec" (dict "ctx" $ "uid" 65532) | nindent 6 }}
+      # worker lets its jobs finish for up to 60 seconds as it
+      # stops, then gives those it cancels 30 seconds to tidy up
+      # (worker.StopTimeout).
+      terminationGracePeriodSeconds: 120
       containers:
         - name: worker
           image: {{ include "lookout.image" (dict "image" .Values.image.server "ctx" $) }}

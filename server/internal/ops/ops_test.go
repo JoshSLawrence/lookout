@@ -64,3 +64,21 @@ func TestEndpoints(t *testing.T) {
 		t.Errorf("/readyz while not ready = %d %q, want 503 without internal detail", code, body)
 	}
 }
+
+// Once the process is told to stop, /readyz says so, whatever else is true,
+// and /healthz still answers: a stopping process is alive.
+func TestReadyzWhileStopping(t *testing.T) {
+	t.Parallel()
+	stopping, stop := context.WithCancel(t.Context())
+	srv := serve(t, ops.UnlessStopping(stopping, func(context.Context) error { return nil }))
+	if code, body := get(t, srv.URL+"/readyz"); code != http.StatusOK || body != "ready\n" {
+		t.Errorf("/readyz before stopping = %d %q, want 200 ready", code, body)
+	}
+	stop()
+	if code, body := get(t, srv.URL+"/readyz"); code != http.StatusServiceUnavailable || body != "stopping\n" {
+		t.Errorf("/readyz while stopping = %d %q, want 503 stopping", code, body)
+	}
+	if code, _ := get(t, srv.URL+"/healthz"); code != http.StatusOK {
+		t.Errorf("/healthz while stopping = %d, want 200", code)
+	}
+}
