@@ -19,8 +19,10 @@ import (
 // false, so a body with a field the schema doesn't name is rejected with a
 // 400 rather than having that field silently ignored, which would let a
 // misspelt field look like it had been applied. So is a body with anything
-// but white space after its JSON value, and one that leaves out a required
-// boolean or a field presenceRequiredOrNull or presenceRequiredIfSent lists.
+// but white space after its JSON value, one that leaves out a required
+// boolean or a field presenceRequiredOrNull or presenceRequiredIfSent lists,
+// and one that sends one of those fields, or a field it must name, more than
+// once in names that match whatever their case.
 //
 // Only UnmarshalRead, which decodes whole request bodies, is strict.
 // Unmarshal stays encoding/json's, because the generated union and
@@ -93,29 +95,40 @@ var presenceRequiredIfSent = map[reflect.Type]map[string][]string{
 
 // requirePresent fails if raw, the body decoded into v, leaves out a field
 // presenceRequiredOrNull or presenceRequiredIfSent says v's type must name, or
-// a required boolean, or sends it as null where that isn't allowed.
+// a required boolean, or sends it as null where that isn't allowed. It
+// matches names as encoding/json does, whatever their case, and fails if the
+// body sends one of those fields, or one of the fields it must name, more than
+// once.
 func requirePresent(raw json.RawMessage, v any) error {
 	t := reflect.TypeOf(v)
 	if t == nil || t.Kind() != reflect.Pointer {
 		return nil
 	}
-	if nested := presenceRequiredIfSent[t.Elem()]; len(nested) > 0 {
-		var present map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &present); err != nil {
+	nested, nullable := presenceRequiredIfSent[t.Elem()], presenceRequiredOrNull[t.Elem()]
+	if len(nested) > 0 || len(nullable) > 0 {
+		body, err := members(raw)
+		if err != nil {
 			return err
 		}
 		for field, must := range nested {
-			sent, ok := present[field]
+			sent, ok, err := sentOnce(body, field, "")
+			if err != nil {
+				return err
+			}
 			if !ok || isNull(sent) {
 				continue
 			}
-			var in map[string]json.RawMessage
-			if err := json.Unmarshal(sent, &in); err != nil {
+			in, err := members(sent)
+			if err != nil {
 				return err
 			}
 			var missing []string
 			for _, f := range must {
-				if v, ok := in[f]; !ok || isNull(v) {
+				v, ok, err := sentOnce(in, f, field)
+				if err != nil {
+					return err
+				}
+				if !ok || isNull(v) {
 					missing = append(missing, f)
 				}
 			}
@@ -123,19 +136,77 @@ func requirePresent(raw json.RawMessage, v any) error {
 				return leavesOut(field, missing, must, "")
 			}
 		}
-	}
-	if nullable := presenceRequiredOrNull[t.Elem()]; len(nullable) > 0 {
-		var present map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &present); err != nil {
-			return err
-		}
 		for _, f := range nullable {
-			if _, ok := present[f]; !ok {
+			_, ok, err := sentOnce(body, f, "")
+			if err != nil {
+				return err
+			}
+			if !ok {
 				return fmt.Errorf("the body leaves out %s: send it, or null", f)
 			}
 		}
 	}
 	return requireBooleans(raw, t.Elem(), "")
+}
+
+// member is one of a JSON object's fields, by the name it was sent as.
+type member struct {
+	name  string
+	value json.RawMessage
+}
+
+// members are the fields of raw, a JSON object or null, in the order they
+// were sent. Unlike a map, they keep each of a field sent more than once in
+// the same case.
+func members(raw json.RawMessage) ([]member, error) {
+	if isNull(raw) {
+		return nil, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil {
+		return nil, err
+	} else if tok != json.Delim('{') {
+		return nil, errors.New("the body has a value that isn't a JSON object where openapi.yaml says it must be one")
+	}
+	var out []member
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		// The decoder only reads a string where a name goes.
+		name, _ := tok.(string)
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return nil, err
+		}
+		out = append(out, member{name, value})
+	}
+	return out, nil
+}
+
+// sentOnce is what object, at path in a body, has for the field name, and
+// whether it has it. It matches names whatever their case, as encoding/json
+// does, so {"Connection": {}} is checked as {"connection": {}} is. It fails if
+// the object sends the field more than once, in any case: encoding/json would
+// merge the values, field by field, so no one of them is what it decoded.
+func sentOnce(object []member, name, path string) (json.RawMessage, bool, error) {
+	var sent json.RawMessage
+	n := 0
+	for _, m := range object {
+		if strings.EqualFold(m.name, name) {
+			sent = m.value
+			n++
+		}
+	}
+	if n > 1 {
+		err := fmt.Errorf("the body sends %s more than once, in names that match whatever their case: send it once", name)
+		if path != "" {
+			err = fmt.Errorf("%s: %w", path, err)
+		}
+		return nil, false, err
+	}
+	return sent, n == 1, nil
 }
 
 // requireBooleans fails if raw, the JSON at path in a body, which decoded as a
