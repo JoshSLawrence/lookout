@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 	"testing"
@@ -272,5 +273,56 @@ func TestSyncWaitsToRecordForAnEditInFlight(t *testing.T) {
 	if n := h.count(`SELECT count(*) FROM entra_tenants WHERE tenant_id = $1
 		AND display_name = 'Contoso Ltd' AND last_sync_succeeded_at > $2`, o.contoso, since); n != 1 {
 		t.Error("the edit was lost, or the sync wasn't recorded")
+	}
+}
+
+// TestEntraConnectionChangedWhileSaving covers an Organization admin's save
+// of the Entra connection, naming the client ID it read, after someone else
+// changed the client ID and before the save locks the Entra tenant (#319). The
+// save took the lock that keeps a sync's write to the mirror going, for no key
+// update, as it didn't change the client ID as read: it must not change it now.
+// It fails as the connection changed, and leaves the other change.
+func TestEntraConnectionChangedWhileSaving(t *testing.T) {
+	t.Parallel()
+	const newSecret = "fake-contoso-new-connection-value"
+	for _, withSecret := range []bool{true} {
+		t.Run(fmt.Sprintf("with a client secret: %v", withSecret), func(t *testing.T) {
+			parallel(t)
+			// The API's pool, traced, so the other change comes just after
+			// the save reads the Entra tenant, before its transaction.
+			hook := &afterQuery{name: "GetEntraTenant"}
+			cfg := dbtest.Migrated(t).App.Config()
+			cfg.ConnConfig.Tracer = hook
+			pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(pool.Close)
+			o := newBindingsOrgWith(t, harnessOptions{pool: pool})
+			h := o.h
+			read := o.conn.AppId
+			req := api.UpdateEntraTenantRequest{ClientId: &read}
+			if withSecret {
+				h.graph.AddTenant(azure.FakeTenantSeed{
+					TenantID: o.contoso, DisplayName: "Contoso", ClientID: read, ClientSecret: newSecret, WriteMode: azure.WriteModeTenantWide,
+				})
+				req.ClientSecret = new(newSecret)
+			}
+			// Another process: the API's pool may have no connection to spare.
+			other := dbtest.OtherProcess(t, h.pool)
+			hook.once(func() {
+				if _, err := other.Exec(t.Context(), `UPDATE entra_tenants SET client_id = $2 WHERE tenant_id = $1`, o.contoso, o.crm.AppId); err != nil {
+					t.Error(err)
+				}
+			})
+			res := h.call(o.avery, http.MethodPatch, "/api/v1/orgs/contoso/entra-tenants/"+o.contoso.String(), req)
+			if !hook.ran.Load() {
+				t.Fatal("the save never read the Entra tenant")
+			}
+			wantError(t, res, http.StatusConflict, "connection_changed")
+			if n := h.count(`SELECT count(*) FROM entra_tenants WHERE tenant_id = $1 AND client_id = $2`, o.contoso, o.crm.AppId); n != 1 {
+				t.Error("the save changed the client ID back")
+			}
+		})
 	}
 }
