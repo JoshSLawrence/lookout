@@ -632,3 +632,30 @@ describe("Entra tenant labels", () => {
     expect(auditOutcome("entra_tenant.switched_to_list_sync")).toBeNull();
   });
 });
+
+describe("list sync labels", () => {
+  const entry = (action: string, details: Record<string, unknown>) =>
+    ({ action, details }) as AuditEntry;
+
+  it("says Test the connection switched an Entra tenant back to delta query", () => {
+    expect(auditActionLabel("entra_tenant.switched_to_delta_sync")).toBe(
+      "Switched back to delta query",
+    );
+    const said = describeAuditEntry(
+      entry("entra_tenant.switched_to_delta_sync", { displayName: "Contoso customers" }),
+    );
+    expect(said).toBe(
+      "Switched back to delta query: Microsoft Graph accepted delta queries for this Entra tenant.",
+    );
+    expect(said).not.toMatch(/B2C/);
+    expect(auditOutcome("entra_tenant.switched_to_delta_sync")).toBeNull();
+  });
+
+  it("names the list sync interval in a change to the Organization defaults", () => {
+    const from = { syncIntervalSeconds: 60, listSyncIntervalSeconds: 300 };
+    const to = { syncIntervalSeconds: 60, listSyncIntervalSeconds: 900 };
+    expect(describeAuditEntry(entry("organization_defaults.changed", { from, to }))).toBe(
+      "Changed the Organization defaults: list sync interval",
+    );
+  });
+});

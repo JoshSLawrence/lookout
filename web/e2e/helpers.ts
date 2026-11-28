@@ -189,6 +189,16 @@ export const fakeContoso = {
   clientSecret: "fake-contoso-connection-secret",
 };
 
+/**
+ * The fake Graph's Contoso Customers connection: a Tenant-wide tenant that
+ * has no delta queries, so Lookout gives it list syncs. Any tenant ID works
+ * with it, as a copy of fake Contoso Customers.
+ */
+export const fakeContosoCustomers = {
+  clientId: "8e3f4051-6273-4d84-9e95-f0a1b2c3d4e5",
+  clientSecret: "fake-contoso-customers-connection-secret",
+};
+
 /** Creates a Team in the Organization open in page, and opens it. Returns its path. */
 export async function createTeam(page: Page, name: string) {
   await orgTab(page, "Teams").click();
@@ -296,6 +306,9 @@ interface FleetTenant {
     lastErrorAt: string | null;
     failingSince: string | null;
     lagSeconds: number | null;
+    mode: "delta" | "list";
+    intervalSeconds: number;
+    modeChangedAt: string | null;
   };
   signInApproval?: { status: string };
   appRegistrationCount: number;
@@ -327,6 +340,9 @@ export function entraTenantFleet<T extends FleetTenant>(real: T, n: 1 | 3 | 10):
       lastErrorAt: null,
       failingSince: null,
       lagSeconds: null,
+      mode: "delta",
+      intervalSeconds: 60,
+      modeChangedAt: null,
     };
     t.appRegistrationCount = 0;
     t.usersMaySignIn = false;
@@ -376,6 +392,10 @@ export function entraTenantFleet<T extends FleetTenant>(real: T, n: 1 | 3 | 10):
       t.appRegistrationCount = 12;
     }),
     copy(8, "Litware", (t) => {
+      // No delta queries: a list sync, every 5 minutes.
+      t.sync.mode = "list";
+      t.sync.intervalSeconds = 300;
+      t.sync.modeChangedAt = t.sync.lastSucceededAt;
       t.appRegistrationCount = 128;
     }),
     copy(9, "Wide World Importers", (t) => {

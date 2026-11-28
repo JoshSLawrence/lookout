@@ -59,7 +59,7 @@ func TestKeyVaultCanOnlyCheckAndSet(t *testing.T) {
 func TestGraphWritesOnlyPasswords(t *testing.T) {
 	want := []string{
 		"AddPassword", "AllOwners", "Application", "ApplicationByAppID", "Applications", "ApplicationsDelta",
-		"CheckToken", "HasServicePrincipal", "Owners", "PasswordLifetime", "Permissions", "RemovePassword",
+		"CheckToken", "HasServicePrincipal", "Owners", "PasswordLifetime", "Permissions", "ProbeDelta", "RemovePassword",
 	}
 	if got := methodNames(reflect.TypeFor[TenantGraph]()); !slices.Equal(got, want) {
 		t.Errorf("TenantGraph methods = %v, want %v: a new one needs a security review, and this test updated", got, want)
@@ -245,6 +245,7 @@ func TestGraphClientWritesOnlyPasswords(t *testing.T) {
 			_, _ = tg.Application(ctx, app)
 			_, _ = tg.ApplicationByAppID(ctx, app)
 			_, _ = tg.Applications(ctx)
+			_ = tg.ProbeDelta(ctx)
 			_, _ = tg.Owners(ctx, app)
 			_, _ = tg.AllOwners(ctx)
 			_, _ = tg.PasswordLifetime(ctx)

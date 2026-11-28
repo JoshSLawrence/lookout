@@ -36,6 +36,9 @@ const tenant: EntraTenant = {
     lastErrorAt: null,
     failingSince: null,
     lagSeconds: 5,
+    mode: "delta",
+    intervalSeconds: 60,
+    modeChangedAt: null,
   },
   selfRotation: selfRotation({
     lastRotatedAt: "2026-11-10T00:00:00Z",

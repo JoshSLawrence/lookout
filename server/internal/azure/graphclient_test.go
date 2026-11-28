@@ -585,6 +585,43 @@ func TestApplicationsDeltaUnsupported(t *testing.T) {
 	})
 }
 
+// ProbeDelta sends one request, the first of a delta query from the start,
+// for IDs alone, and follows no next link. Only a 400 Request_UnsupportedQuery
+// is ErrDeltaUnsupported; every other failure is itself.
+func TestProbeDelta(t *testing.T) {
+	const refusal = `{"error":{"code":"Request_UnsupportedQuery","message":"Change enumeration is not supported for requested tenant."}}`
+	for _, tc := range []struct {
+		name        string
+		status      int
+		body        string
+		ok, refused bool
+	}{
+		{"answered", 200, `{"value":[{"id":"00000000-0000-4000-8000-000000000001"}],"@odata.nextLink":"{base}/applications/delta?$skiptoken=page2"}`, true, false},
+		{"unsupported", 400, refusal, false, true},
+		{"another 400", 400, `{"error":{"code":"Request_BadRequest","message":"Change enumeration is not supported for requested tenant."}}`, false, false},
+		{"a 5xx with the code", 503, refusal, false, false},
+		{"forbidden", 403, `{"error":{"code":"Authorization_RequestDenied","message":"Insufficient privileges to complete the operation."}}`, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeMicrosoft(t)
+			f.json("/applications/delta?$select=id", tc.status, tc.body)
+			tg, _ := f.client(t, GraphOptions{MaxRetries: 1})
+			err := tg.ProbeDelta(t.Context())
+			if (err == nil) != tc.ok {
+				t.Fatalf("err = %v, want ok %v", err, tc.ok)
+			}
+			if errors.Is(err, ErrDeltaUnsupported) != tc.refused {
+				t.Errorf("err = %v, want ErrDeltaUnsupported %v", err, tc.refused)
+			}
+			for _, call := range f.graphCalls {
+				if call != "/applications/delta?$select=id" {
+					t.Errorf("Graph request %s, want only the first page of a delta query", call)
+				}
+			}
+		})
+	}
+}
+
 func TestDurationDays(t *testing.T) {
 	for in, want := range map[string]int{"P90D": 90, "P1Y": 365, "P2W": 14, "P1M": 30, "P1DT23H": 1, "PT48H": 2, "P1Y2M3DT4H": 428} {
 		if got, err := DurationDays(in); err != nil || got != want {

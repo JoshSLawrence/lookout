@@ -63,17 +63,59 @@ func TestFakeGraphSignInApproval(t *testing.T) {
 	}
 }
 
-// The fake Entra tenants are the fake sign-in identities' home tenants, so
-// registering one with "users may sign in" lets its people in.
+// The fake Entra tenants with delta queries are the fake sign-in identities'
+// home tenants, so registering one with "users may sign in" lets its people
+// in. The one without, which shows a list sync, is nobody's: sign-in from
+// such a tenant is out of scope (docs/design/proposals/b2c-sync.md §13).
 func TestFakeTenantsAreTheFakeIdentitiesTenants(t *testing.T) {
 	homes := map[uuid.UUID]bool{}
 	for _, id := range auth.FakeIdentities {
 		homes[id.TenantID] = true
 	}
+	noDelta := 0
 	for _, s := range azure.FakeTenants {
+		if s.NoDelta {
+			noDelta++
+			continue
+		}
 		if !homes[s.TenantID] {
 			t.Errorf("fake tenant %s (%s) is no fake identity's home tenant", s.DisplayName, s.TenantID)
 		}
+	}
+	// Fake mode and the e2e screenshots show one tenant with list syncs.
+	if noDelta != 1 {
+		t.Errorf("%d fake tenants have no delta queries, want 1", noDelta)
+	}
+}
+
+// The fake tenant without delta queries refuses them as Graph refuses an
+// Azure AD B2C tenant's, from the seed and in a copy of it, and the others
+// answer them.
+func TestFakeTenantWithoutDeltaQueries(t *testing.T) {
+	g := azure.NewFakeGraph()
+	for _, s := range azure.FakeTenants {
+		tg := g.Tenant(azure.FakeConnection(s.TenantID))
+		_, err := tg.ApplicationsDelta(t.Context(), "")
+		probe := tg.ProbeDelta(t.Context())
+		if s.NoDelta {
+			if !errors.Is(err, azure.ErrDeltaUnsupported) || !errors.Is(probe, azure.ErrDeltaUnsupported) {
+				t.Errorf("%s: delta query err = %v, probe err = %v, want ErrDeltaUnsupported", s.DisplayName, err, probe)
+			}
+			apps, err := tg.Applications(t.Context())
+			if err != nil || len(apps) == 0 {
+				t.Errorf("%s: Applications = %d, %v, want its app registrations", s.DisplayName, len(apps), err)
+			}
+			continue
+		}
+		if err != nil || probe != nil {
+			t.Errorf("%s: delta query err = %v, probe err = %v, want nil", s.DisplayName, err, probe)
+		}
+	}
+	customers := azure.FakeTenants[3]
+	copied := azure.FakeConnection(customers.TenantID)
+	copied.TenantID = uuid.New()
+	if err := g.Tenant(copied).ProbeDelta(t.Context()); !errors.Is(err, azure.ErrDeltaUnsupported) {
+		t.Errorf("a copy of %s: probe err = %v, want ErrDeltaUnsupported", customers.DisplayName, err)
 	}
 }
 

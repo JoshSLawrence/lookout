@@ -26,11 +26,14 @@ export const MAX_OFFSET_DAYS = MAX_LIFETIME_DAYS;
 
 /**
  * The Organization defaults these rules check: all of them but the sync
- * interval, which isn't about rotation.
+ * intervals, which aren't about rotation.
  */
-export type RotationDefaults = Omit<OrganizationDefaults, "syncIntervalSeconds">;
+export type RotationDefaults = Omit<
+  OrganizationDefaults,
+  "syncIntervalSeconds" | "listSyncIntervalSeconds"
+>;
 
-/** The defaults an Organization starts with, and its starting sync interval. */
+/** The defaults an Organization starts with, and its starting sync intervals. */
 export function builtinDefaults(): OrganizationDefaults {
   return {
     lifetime: { days: 180, locked: false, allowedDays: [...LIFETIMES] },
@@ -39,6 +42,7 @@ export function builtinDefaults(): OrganizationDefaults {
     deletionWarningOffset: { days: 15, locked: false },
     unmanagedExpiryWarningOffsets: { days: [30, 14, 7] },
     syncIntervalSeconds: 60,
+    listSyncIntervalSeconds: 300,
   };
 }
 

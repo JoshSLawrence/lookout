@@ -95,6 +95,7 @@ var specs = []spec{
 	{EntraTenantUpdated, GroupConnections, RelEntraTenant},
 	{EntraTenantRemoved, GroupConnections, RelEntraTenant},
 	{EntraTenantSwitchedToListSync, GroupConnections, RelEntraTenant},
+	{EntraTenantSwitchedToDeltaSync, GroupConnections, RelEntraTenant},
 	// A Mail connection's Entra tenant is the one its app registration is
 	// in, whether or not it's registered to the Organization.
 	{MailConnectionCreated, GroupConnections, RelEntraTenant},

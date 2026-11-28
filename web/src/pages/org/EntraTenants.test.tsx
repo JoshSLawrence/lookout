@@ -33,6 +33,9 @@ const synced: EntraTenant = {
     lastErrorAt: null,
     failingSince: null,
     lagSeconds: 42,
+    mode: "delta",
+    intervalSeconds: 60,
+    modeChangedAt: null,
   },
   selfRotation: selfRotation(),
   appRegistrationCount: 17,
@@ -117,6 +120,9 @@ const never: EntraTenant = {
     lastErrorAt: null,
     failingSince: null,
     lagSeconds: null,
+    mode: "delta",
+    intervalSeconds: 60,
+    modeChangedAt: null,
   },
   appRegistrationCount: 0,
 };
@@ -177,6 +183,45 @@ describe("Entra tenants", () => {
     expect(screen.getByRole("status")).toHaveTextContent(
       /^3 Entra tenants · 1 can’t sync · 1 never synced$/,
     );
+  });
+
+  it("says under Synced that a tenant has list syncs, with no new column or Pill", async () => {
+    const listed: EntraTenant = {
+      ...synced,
+      tenantId: "ffffffff-6666-4666-8666-666666666666",
+      displayName: "Contoso Customers",
+      sync: {
+        ...synced.sync,
+        lagSeconds: 180,
+        mode: "list",
+        intervalSeconds: 300,
+        modeChangedAt: "2026-11-14T08:30:00Z",
+      },
+    };
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      handlers.entraTenants({ entraTenants: [synced, listed] }),
+    );
+    renderApp("/o/contoso/entra-tenants");
+
+    expect(await rowNames()).toEqual(["Contoso Customers", "Contoso production"]);
+    const list = within(row("Contoso Customers"));
+    expect(list.getByText("Synced")).toBeInTheDocument();
+    expect(list.getByText(/^3 min ago · list sync$/)).toBeInTheDocument();
+    expect(list.queryByText(/full sync/)).not.toBeInTheDocument();
+    // A delta tenant's line is as it was.
+    expect(
+      within(row("Contoso production")).getByText(/^42 s ago · full sync/),
+    ).toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole("columnheader")
+        .map((h) => h.textContent)
+        .filter((h) => /list sync|sync mode|delta/i.test(h)),
+    ).toEqual([]);
+    expect(list.queryByText(/^list sync$/i)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/B2C/);
   });
 
   it("doesn't count a sync that failed once as can't sync, and says it failed", async () => {

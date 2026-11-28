@@ -40,11 +40,6 @@ const (
 	// ownerFetches is how many app registrations' Entra owners a sync reads
 	// at once.
 	ownerFetches = 8
-	// ListSyncInterval is how often an Entra tenant that has no delta
-	// queries has a list sync, whatever its Organization's sync interval:
-	// each one reads and rewrites every app registration, and nothing in
-	// Lookout needs it sooner (#299).
-	ListSyncInterval = 5 * time.Minute
 	// ListSyncGrace is how long before a list sync began a client secret
 	// must have been first mirrored for the list sync to drop it. A list is
 	// read page by page, over seconds, and Graph can lag a write a little,
@@ -56,7 +51,7 @@ const (
 	// puts it back, whatever it read. It must outlast any sync that read
 	// Entra before the removal and writes after it, which SyncTimeout (30
 	// minutes) bounds, and any read of a Graph replica that lags the removal,
-	// which a list sync makes every ListSyncInterval and keeps for
+	// which a list sync makes every list sync interval and keeps for
 	// ListSyncGrace: an hour covers both with room to spare. A tombstone hides
 	// only that key, which Entra never gives another client secret, so a
 	// longer window costs nothing but the rows each sync purges.
@@ -219,9 +214,11 @@ func NewSyncer(pool *pgxpool.Pool, keys *secretbox.Keyring, graph azure.Graph, m
 
 // DueTenants lists the Entra tenants whose next sync is due: their last
 // sync finished at least their Organization's sync interval ago, or, for
-// one with a list sync, ListSyncInterval ago.
+// one with a list sync, its list sync interval ago, whatever its sync
+// interval: each list sync reads and rewrites every app registration, and
+// nothing in Lookout needs one sooner than every 5 minutes (#299).
 func (s *Syncer) DueTenants(ctx context.Context) ([]uuid.UUID, error) {
-	ids, err := s.q.ListEntraTenantsDueForSync(ctx, int32(ListSyncInterval/time.Second))
+	ids, err := s.q.ListEntraTenantsDueForSync(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list Entra tenants due for sync: %w", err)
 	}
@@ -562,7 +559,7 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 		}
 		rec, err := q.RecordSyncSucceeded(ctx, dbq.RecordSyncSucceededParams{
 			TenantID: row.TenantID, DeltaLink: deltaLink, SyncMode: mode, FullSync: full, StartedAt: start.at,
-			OwnersRefreshed: refreshOwners, ConnectionSetAt: row.ClientSecretSetAt,
+			DbStartedAt: start.db, OwnersRefreshed: refreshOwners, ConnectionSetAt: row.ClientSecretSetAt,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			// The connection changed meanwhile.
@@ -571,7 +568,9 @@ func (s *Syncer) sync(ctx context.Context, row dbq.GetEntraTenantForSyncRow, kin
 		if err != nil {
 			return fmt.Errorf("record sync success: %w", err)
 		}
-		if rec.WasSyncMode != syncModeList && mode == syncModeList {
+		// Its mode as recorded: a switch back to delta queries since the
+		// sync began, by Test the connection, stands.
+		if rec.WasSyncMode != syncModeList && rec.SyncMode == syncModeList {
 			if err := recordSwitchedToListSync(ctx, q, row.TenantID, rec); err != nil {
 				return err
 			}

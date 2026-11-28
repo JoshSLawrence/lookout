@@ -47,6 +47,9 @@ function entraTenant(displayName: string, days: number | null): EntraTenant {
       lastErrorAt: null,
       failingSince: null,
       lagSeconds: null,
+      mode: "delta",
+      intervalSeconds: 60,
+      modeChangedAt: null,
     },
     selfRotation: selfRotation(),
     appRegistrationCount: 0,
@@ -295,6 +298,47 @@ describe("Organization defaults", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
     await waitFor(() => {
       expect(sent).toEqual([{ ...builtinDefaults(), syncIntervalSeconds: 120 }]);
+    });
+  });
+
+  it("sets the list sync interval, from 5 minutes to an hour, apart from the sync interval", async () => {
+    const sent: unknown[] = [];
+    useDefaults();
+    server.use(
+      handlers.setOrgDefaults((body) => {
+        sent.push(body);
+      }),
+    );
+    renderApp("/o/contoso/defaults");
+    const list = await field("List sync interval (seconds)");
+    expect(list).toHaveValue("300");
+    expect(list).toHaveAccessibleDescription(/apart from the sync interval/);
+    const save = screen.getByRole("button", { name: "Save defaults" });
+
+    // The sync interval's bounds aren't its own.
+    for (const bad of ["30", "299", "3601", "abc"]) {
+      await userEvent.clear(list);
+      await userEvent.type(list, bad);
+      expect(list).toHaveAttribute("aria-invalid", "true");
+      expect(list).toHaveAccessibleDescription(/from 300 to 3600 \(5 minutes to an hour\)/);
+      expect(save).toBeDisabled();
+    }
+    // Neither limits the other: an hour's sync interval with 10 minutes'
+    // list sync interval saves.
+    const interval = await field("Sync interval (seconds)");
+    await userEvent.clear(interval);
+    await userEvent.type(interval, "3600");
+    await userEvent.clear(list);
+    await userEvent.type(list, "600");
+    expect(list).toHaveAttribute("aria-invalid", "false");
+    expect(interval).toHaveAttribute("aria-invalid", "false");
+    await userEvent.click(save);
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
+    await waitFor(() => {
+      expect(sent).toEqual([
+        { ...builtinDefaults(), syncIntervalSeconds: 3600, listSyncIntervalSeconds: 600 },
+      ]);
     });
   });
 

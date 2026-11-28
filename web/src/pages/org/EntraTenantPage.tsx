@@ -40,9 +40,11 @@ import {
   cantSync,
   keepsReloading,
   lastSyncFailed,
+  listSyncHelp,
   passwordLifetime,
   signInApprovalHelp,
   signInApprovalPill,
+  syncModeWords,
   syncState,
   syncWords,
   useCopyAdminConsentLink,
@@ -411,6 +413,7 @@ function ConnectionTab({
                   ),
               },
               { term: "Client secret lifetime limit", detail: passwordLifetime(t) },
+              { term: "Sync", detail: <SyncMode tenant={t} /> },
               { term: "Last sync", detail: <SyncStatus tenant={t} /> },
               {
                 term: "Checked",
@@ -425,6 +428,31 @@ function ConnectionTab({
         </Card>
       </div>
     </div>
+  );
+}
+
+/**
+ * How Lookout syncs the Entra tenant, and how often; for a list sync, why,
+ * since when, and how to try a delta query again.
+ */
+function SyncMode({ tenant: t }: { tenant: EntraTenant }) {
+  const since = t.sync.modeChangedAt;
+  return (
+    <span>
+      {syncModeWords(t)}
+      {t.sync.mode === "list" && (
+        <span className="block text-xs text-fg-3">
+          {listSyncHelp}
+          {since != null && (
+            <>
+              {" "}
+              Switched to list sync <Time at={since} />.
+            </>
+          )}{" "}
+          Test the connection, or save it, to try a delta query again.
+        </span>
+      )}
+    </span>
   );
 }
 

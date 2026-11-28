@@ -103,12 +103,21 @@ test("an Organization admin changes and locks the Organization defaults", async 
 
   await headsUp.fill("45");
   await page.getByRole("checkbox", { name: "Lock the rotation threshold" }).check();
-  const syncInterval = page.getByRole("textbox", { name: "Sync interval (seconds)" });
+  // Exactly: the list sync interval's name holds it.
+  const syncInterval = page.getByRole("textbox", { name: "Sync interval (seconds)", exact: true });
   await expect(syncInterval).toHaveValue("60");
   await syncInterval.fill("20");
   await expect(syncInterval).toHaveAccessibleDescription(/from 30 to 3600/);
   await expect(save).toBeDisabled();
   await syncInterval.fill("120");
+  // The list sync interval has bounds of its own, which the sync interval
+  // doesn't set.
+  const listSyncInterval = page.getByRole("textbox", { name: "List sync interval (seconds)" });
+  await expect(listSyncInterval).toHaveValue("300");
+  await listSyncInterval.fill("120");
+  await expect(listSyncInterval).toHaveAccessibleDescription(/from 300 to 3600/);
+  await expect(save).toBeDisabled();
+  await listSyncInterval.fill("900");
   await save.click();
   await expect(page.getByRole("status")).toHaveText("Saved.");
 
@@ -116,11 +125,12 @@ test("an Organization admin changes and locks the Organization defaults", async 
   await expect(threshold).toHaveValue("40");
   await expect(page.getByRole("checkbox", { name: "Lock the rotation threshold" })).toBeChecked();
   await expect(syncInterval).toHaveValue("120");
+  await expect(listSyncInterval).toHaveValue("900");
 
   await orgTab(page, "Audit log").click();
   await expect(
     page.getByRole("row", {
-      name: /Changed the Organization defaults: rotation threshold, heads-up offset, sync interval/,
+      name: /Changed the Organization defaults: rotation threshold, heads-up offset, sync interval, list sync interval/,
     }),
   ).toContainText("Avery Operator");
 });

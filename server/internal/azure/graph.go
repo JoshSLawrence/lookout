@@ -81,6 +81,13 @@ type TenantGraph interface {
 	// ErrDeltaUnsupported when the tenant has no delta queries, as an Azure AD
 	// B2C tenant hasn't.
 	ApplicationsDelta(ctx context.Context, deltaLink string) (Delta, error)
+	// ProbeDelta sends the first request of a delta query of app
+	// registrations from the start, asking for their IDs alone, and reads
+	// nothing further: Test the connection's check of whether a tenant with
+	// list syncs has delta queries now. It returns nil if Graph answers it,
+	// fails with ErrDeltaUnsupported if Graph refuses it as unsupported, as
+	// ApplicationsDelta does, and otherwise with the error.
+	ProbeDelta(ctx context.Context) error
 	// Applications lists every app registration, complete, in pages of 999,
 	// for a list sync of a tenant that has no delta queries. The pages aren't
 	// a snapshot: one created or deleted while it reads may be in the list

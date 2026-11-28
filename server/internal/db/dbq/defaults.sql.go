@@ -130,16 +130,23 @@ func (q *Queries) GetOrganizationDefaults(ctx context.Context, organizationID uu
 	return i, err
 }
 
-const getOrganizationSyncInterval = `-- name: GetOrganizationSyncInterval :one
-SELECT sync_interval_seconds FROM organizations WHERE id = $1
+const getOrganizationSyncIntervals = `-- name: GetOrganizationSyncIntervals :one
+SELECT sync_interval_seconds, list_sync_interval_seconds FROM organizations WHERE id = $1
 `
 
-// How often the worker syncs each of the Organization's Entra tenants.
-func (q *Queries) GetOrganizationSyncInterval(ctx context.Context, organizationID uuid.UUID) (int32, error) {
-	row := q.db.QueryRow(ctx, getOrganizationSyncInterval, organizationID)
-	var sync_interval_seconds int32
-	err := row.Scan(&sync_interval_seconds)
-	return sync_interval_seconds, err
+type GetOrganizationSyncIntervalsRow struct {
+	SyncIntervalSeconds     int32
+	ListSyncIntervalSeconds int32
+}
+
+// How often the worker syncs each of the Organization's Entra tenants: one
+// with delta queries every sync_interval_seconds, and one without, which has
+// list syncs, every list_sync_interval_seconds.
+func (q *Queries) GetOrganizationSyncIntervals(ctx context.Context, organizationID uuid.UUID) (GetOrganizationSyncIntervalsRow, error) {
+	row := q.db.QueryRow(ctx, getOrganizationSyncIntervals, organizationID)
+	var i GetOrganizationSyncIntervalsRow
+	err := row.Scan(&i.SyncIntervalSeconds, &i.ListSyncIntervalSeconds)
+	return i, err
 }
 
 const listEntraTenantPasswordLifetimes = `-- name: ListEntraTenantPasswordLifetimes :many
@@ -248,6 +255,21 @@ func (q *Queries) ListRotationOverrides(ctx context.Context, organizationID uuid
 		return nil, err
 	}
 	return items, nil
+}
+
+const setOrganizationListSyncInterval = `-- name: SetOrganizationListSyncInterval :exec
+UPDATE organizations SET list_sync_interval_seconds = $1
+WHERE id = $2
+`
+
+type SetOrganizationListSyncIntervalParams struct {
+	ListSyncIntervalSeconds int32
+	OrganizationID          uuid.UUID
+}
+
+func (q *Queries) SetOrganizationListSyncInterval(ctx context.Context, arg SetOrganizationListSyncIntervalParams) error {
+	_, err := q.db.Exec(ctx, setOrganizationListSyncInterval, arg.ListSyncIntervalSeconds, arg.OrganizationID)
+	return err
 }
 
 const setOrganizationSyncInterval = `-- name: SetOrganizationSyncInterval :exec

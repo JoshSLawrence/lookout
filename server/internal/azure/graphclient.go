@@ -567,6 +567,16 @@ func (t *graphTenant) ApplicationsDelta(ctx context.Context, deltaLink string) (
 	return d, nil
 }
 
+// ProbeDelta implements TenantGraph.
+func (t *graphTenant) ProbeDelta(ctx context.Context) error {
+	var page graphPage[graphApplication]
+	err := t.get(ctx, "/applications/delta?$select=id", &page)
+	if deltaUnsupported(err) {
+		return fmt.Errorf("%w: %w", ErrDeltaUnsupported, err)
+	}
+	return err
+}
+
 // deltaUnsupported reports whether Graph refused a delta query because the
 // tenant has none: a 400 with the code Request_UnsupportedQuery, as Graph
 // answers an Azure AD B2C tenant ("Change enumeration is not supported for

@@ -25,6 +25,7 @@ func builtinDefaults() api.OrganizationDefaults {
 		DeletionWarningOffset:         api.DaysDefault{Days: 15},
 		UnmanagedExpiryWarningOffsets: api.OffsetsDefault{Days: []int{30, 14, 7}},
 		SyncIntervalSeconds:           60,
+		ListSyncIntervalSeconds:       300,
 	}
 }
 

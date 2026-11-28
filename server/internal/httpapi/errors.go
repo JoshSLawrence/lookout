@@ -120,6 +120,9 @@ func failure(err error, notFound string) (apiError, error) {
 		{tenancy.ErrTransferPlanChanged, http.StatusConflict, "transfer_plan_changed", "Team ownership changed since the preview, so nothing was transferred. Preview the transfer again and check it before applying it."},
 		{tenancy.ErrInvalidSyncInterval, http.StatusBadRequest, "invalid_sync_interval", fmt.Sprintf(
 			"Set a sync interval of %d to %d seconds.", tenancy.MinSyncIntervalSeconds, tenancy.MaxSyncIntervalSeconds)},
+		{tenancy.ErrInvalidListSyncInterval, http.StatusBadRequest, "invalid_list_sync_interval", fmt.Sprintf(
+			"Set a list sync interval of %d to %d seconds (5 minutes to an hour). It's apart from the sync interval, which doesn't limit it.",
+			tenancy.MinListSyncIntervalSeconds, tenancy.MaxListSyncIntervalSeconds)},
 		{tenancy.ErrAmbiguousAddress, http.StatusConflict, "ambiguous_address", "More than one Account has this UPN, so Lookout can't tell which one you mean. Ask whoever runs Lookout to check its Accounts."},
 		{mailconn.ErrNotConfigured, http.StatusNotFound, "mail_connection_not_configured", "This Organization has no Mail connection yet. Set one up on the Email page's Mail connection tab first."},
 		{mailconn.ErrClientSecretRequired, http.StatusBadRequest, "client_secret_required", "Enter a client secret of the app registration: a new Mail connection needs one."},

@@ -27,12 +27,31 @@ const (
 	MaxSyncIntervalSeconds = 3600
 )
 
+// The list sync interval's bounds, in seconds: how often an Entra tenant
+// that has no delta queries has a list sync, which reads and rewrites every
+// app registration. It's apart from the sync interval, which neither bounds
+// nor follows it. The database refuses anything outside them too.
+const (
+	// DefaultListSyncIntervalSeconds is the list sync interval an
+	// Organization starts with: 5 minutes.
+	DefaultListSyncIntervalSeconds = 300
+	// MinListSyncIntervalSeconds is 5 minutes: nothing in Lookout needs a
+	// list sync sooner (ADR-0001).
+	MinListSyncIntervalSeconds = 300
+	// MaxListSyncIntervalSeconds is an hour, as for the sync interval.
+	MaxListSyncIntervalSeconds = 3600
+)
+
 // ErrInvalidSyncInterval means a sync interval outside
 // MinSyncIntervalSeconds to MaxSyncIntervalSeconds.
 var ErrInvalidSyncInterval = errors.New("sync interval out of range")
 
+// ErrInvalidListSyncInterval means a list sync interval outside
+// MinListSyncIntervalSeconds to MaxListSyncIntervalSeconds.
+var ErrInvalidListSyncInterval = errors.New("list sync interval out of range")
+
 // OrganizationDefaults are the Organization defaults for rotation and
-// notification timing, and the Organization's sync interval: everything an
+// notification timing, and the Organization's sync intervals: everything an
 // Organization admin sets on the Defaults page. The JSON form, which the
 // audit log records, is the API's.
 type OrganizationDefaults struct {
@@ -40,6 +59,10 @@ type OrganizationDefaults struct {
 	// SyncIntervalSeconds is how often the worker runs a delta sync of each
 	// of the Organization's Entra tenants.
 	SyncIntervalSeconds int `json:"syncIntervalSeconds"`
+	// ListSyncIntervalSeconds is how often the worker runs a list sync of
+	// each of its Entra tenants that have no delta queries, whatever
+	// SyncIntervalSeconds is.
+	ListSyncIntervalSeconds int `json:"listSyncIntervalSeconds"`
 }
 
 // Normalized returns d with its lists in a canonical order, as
@@ -52,19 +75,22 @@ func (d OrganizationDefaults) Normalized() OrganizationDefaults {
 // Equal reports whether d and o are the same, ignoring the order of their
 // lists.
 func (d OrganizationDefaults) Equal(o OrganizationDefaults) bool {
-	return d.Defaults.Equal(o.Defaults) && d.SyncIntervalSeconds == o.SyncIntervalSeconds
+	return d.Defaults.Equal(o.Defaults) && d.SyncIntervalSeconds == o.SyncIntervalSeconds &&
+		d.ListSyncIntervalSeconds == o.ListSyncIntervalSeconds
 }
 
 // Defaults returns the Organization defaults for rotation and notification
-// timing, and the sync interval. Any Organization member can read them:
+// timing, and the sync intervals. Any Organization member can read them:
 // Team owners need them to create Rotation bindings.
 func (s *Service) Defaults(ctx context.Context, m Membership) (OrganizationDefaults, error) {
 	return loadDefaults(ctx, s.q, m.OrgID)
 }
 
-// SetDefaults replaces the Organization defaults and the sync interval.
+// SetDefaults replaces the Organization defaults and the sync intervals.
 // Only Organization admins can. A sync interval out of range fails with
-// ErrInvalidSyncInterval. Defaults that break a rule, including a changed
+// ErrInvalidSyncInterval, and a list sync interval out of range with
+// ErrInvalidListSyncInterval: each has its own bounds, and neither limits the
+// other. Defaults that break a rule, including a changed
 // Lifetime whose days or allowed Lifetimes are longer than the
 // passwordLifetime policy of any of the Organization's Entra tenants that
 // Lookout knows, fail with
@@ -80,6 +106,9 @@ func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationD
 	}
 	if d.SyncIntervalSeconds < MinSyncIntervalSeconds || d.SyncIntervalSeconds > MaxSyncIntervalSeconds {
 		return OrganizationDefaults{}, ErrInvalidSyncInterval
+	}
+	if d.ListSyncIntervalSeconds < MinListSyncIntervalSeconds || d.ListSyncIntervalSeconds > MaxListSyncIntervalSeconds {
+		return OrganizationDefaults{}, ErrInvalidListSyncInterval
 	}
 	d = d.Normalized()
 	err := s.inTx(ctx, func(q *dbq.Queries) error {
@@ -131,6 +160,17 @@ func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationD
 				return fmt.Errorf("save the sync interval: %w", err)
 			}
 		}
+		if old.ListSyncIntervalSeconds != d.ListSyncIntervalSeconds {
+			seconds, err := int32s([]int{d.ListSyncIntervalSeconds})
+			if err != nil {
+				return err
+			}
+			if err := q.SetOrganizationListSyncInterval(ctx, dbq.SetOrganizationListSyncIntervalParams{
+				OrganizationID: m.OrgID, ListSyncIntervalSeconds: seconds[0],
+			}); err != nil {
+				return fmt.Errorf("save the list sync interval: %w", err)
+			}
+		}
 		details := map[string]any{"from": old, "to": d}
 		if len(cleared) > 0 {
 			details["clearedOverrides"] = clearedJSON(cleared)
@@ -176,16 +216,20 @@ func LoadDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (Organiz
 }
 
 // loadDefaults reads the Organization's defaults, its saved ones or the
-// built-in ones if it has never saved any, and its sync interval.
+// built-in ones if it has never saved any, and its sync intervals.
 func loadDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) (OrganizationDefaults, error) {
-	interval, err := q.GetOrganizationSyncInterval(ctx, orgID)
+	intervals, err := q.GetOrganizationSyncIntervals(ctx, orgID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return OrganizationDefaults{}, ErrNotFound
 	}
 	if err != nil {
-		return OrganizationDefaults{}, fmt.Errorf("read the sync interval: %w", err)
+		return OrganizationDefaults{}, fmt.Errorf("read the sync intervals: %w", err)
 	}
-	d := OrganizationDefaults{Defaults: rotationpolicy.Builtin(), SyncIntervalSeconds: int(interval)}
+	d := OrganizationDefaults{
+		Defaults:                rotationpolicy.Builtin(),
+		SyncIntervalSeconds:     int(intervals.SyncIntervalSeconds),
+		ListSyncIntervalSeconds: int(intervals.ListSyncIntervalSeconds),
+	}
 	r, err := q.GetOrganizationDefaults(ctx, orgID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, nil

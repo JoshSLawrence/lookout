@@ -4,10 +4,12 @@ import type { EntraTenant } from "./api/client";
 import { ApiError } from "./api/client";
 import {
   cantSync,
+  everyWords,
   keepsReloading,
   lastSyncFailed,
   passwordLifetime,
   sortTenants,
+  syncModeWords,
   syncState,
   validateEntraTenantSearch,
 } from "./entraTenants";
@@ -34,6 +36,9 @@ const never: EntraTenant = {
     lastErrorAt: null,
     failingSince: null,
     lagSeconds: null,
+    mode: "delta",
+    intervalSeconds: 60,
+    modeChangedAt: null,
   },
   selfRotation: selfRotation(),
   appRegistrationCount: 0,
@@ -194,5 +199,30 @@ describe("an Entra tenant page's search", () => {
     expect(validateEntraTenantSearch({ tab: "connection" })).toEqual({});
     expect(validateEntraTenantSearch({ tab: "nope" })).toEqual({});
     expect(validateEntraTenantSearch({})).toEqual({});
+  });
+});
+
+describe("how an Entra tenant syncs, in words", () => {
+  it("says how often in seconds under two minutes, then minutes, then hours", () => {
+    expect(everyWords(30)).toBe("every 30 seconds");
+    expect(everyWords(60)).toBe("every 60 seconds");
+    expect(everyWords(90)).toBe("every 90 seconds");
+    expect(everyWords(120)).toBe("every 2 minutes");
+    expect(everyWords(300)).toBe("every 5 minutes");
+    expect(everyWords(330)).toBe("every 330 seconds");
+    expect(everyWords(3600)).toBe("every hour");
+  });
+
+  it("says delta query or list sync, with the interval it really gets", () => {
+    expect(syncModeWords(never)).toBe("Delta query, every 60 seconds");
+    expect(syncModeWords(with_({ sync: { intervalSeconds: 1800 } }))).toBe(
+      "Delta query, every 30 minutes",
+    );
+    expect(syncModeWords(with_({ sync: { mode: "list", intervalSeconds: 300 } }))).toBe(
+      "List sync, every 5 minutes",
+    );
+    expect(syncModeWords(with_({ sync: { mode: "list", intervalSeconds: 3600 } }))).toBe(
+      "List sync, every hour",
+    );
   });
 });

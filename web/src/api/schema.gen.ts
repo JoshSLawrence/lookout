@@ -1503,7 +1503,12 @@ export interface paths {
          * Test an Entra connection
          * @description Organization admins only. Acquires a new token through the Entra
          *     connection and reads the Microsoft Graph permissions granted to it,
-         *     then stores the write mode they give. It answers 200 whether or not
+         *     then stores the write mode they give. For an Entra tenant that has
+         *     list syncs (`sync.mode` `list`), it then tries a delta query: if
+         *     Microsoft Graph answers it, the tenant switches back to delta queries,
+         *     which is audited; if Graph still refuses it as unsupported, the
+         *     tenant stays on list sync and the test still passes; any other
+         *     failure fails the test. `message` says which. It answers 200 whether or not
          *     the connection works: `ok` says which, and `message` says what to do
          *     about a problem. That includes a client secret Lookout can't
          *     decrypt, which answers with the problem `client_secret_unreadable`
@@ -3949,7 +3954,8 @@ export interface components {
          *     secret expires its replacement is created; the Heads-up and the
          *     Deletion warning go out the heads-up offset and the
          *     deletion-warning offset days before it expires. The sync interval
-         *     is an Organization setting, which nothing overrides either.
+         *     and the list sync interval are Organization settings, which nothing
+         *     overrides either.
          */
         OrganizationDefaults: {
             lifetime: components["schemas"]["LifetimeDefault"];
@@ -3965,6 +3971,15 @@ export interface components {
              * @example 60
              */
             syncIntervalSeconds: number;
+            /**
+             * @description How often, in seconds, the worker runs a list sync of each of the
+             *     Organization's Entra tenants that have no delta queries, which
+             *     reads every app registration each time. 300 (5 minutes) to start
+             *     with, and from 300 to 3600 (an hour). It's apart from
+             *     `syncIntervalSeconds`, which neither bounds nor follows it.
+             * @example 300
+             */
+            listSyncIntervalSeconds: number;
         };
         /**
          * @description How long a new client secret stays valid. Locked, every Rotation
@@ -4135,6 +4150,27 @@ export interface components {
             failingSince: string | null;
             /** @description Seconds since the last successful sync. Null if it has never synced. */
             lagSeconds: number | null;
+            /**
+             * @description How Lookout syncs it. `delta` is a delta query, as for most Entra
+             *     tenants. `list` is a list sync, for an Entra tenant that has no
+             *     delta queries: Lookout reads every app registration each time.
+             *     Lookout switches to `list` when Microsoft Graph refuses a delta
+             *     query as unsupported, and back to `delta` when the connection is
+             *     saved, or Test the connection finds Graph answers one.
+             * @enum {string}
+             */
+            mode: "delta" | "list";
+            /**
+             * @description How often, in seconds, it syncs: the Organization's sync interval
+             *     for `delta`, and its list sync interval for `list`.
+             */
+            intervalSeconds: number;
+            /**
+             * Format: date-time
+             * @description When it last switched mode, by a sync or by Test the connection.
+             *     Null if it has had delta queries from the start.
+             */
+            modeChangedAt: string | null;
         };
         /**
          * @description How Lookout rotates a connection's own client secret (self-rotation):
