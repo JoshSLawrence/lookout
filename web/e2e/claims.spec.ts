@@ -111,7 +111,9 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     await orgTab(dana, "App registrations").click();
     const website = appRow(dana, "Fabrikam Website");
     await website.getByRole("button", { name: "Claim Fabrikam Website" }).click();
-    const claimWebsite = dana.getByRole("dialog", { name: "Claim Fabrikam Website" });
+    const claimWebsite = dana.getByRole("dialog", {
+      name: "Claim the app registration Fabrikam Website",
+    });
     await claimWebsite.getByRole("button", { name: "Claim for this Team" }).click();
     await expect(notifications(dana)).toContainText(
       `Claimed Fabrikam Website for the ${team} Team directly, as one of its Entra owners.`,
@@ -122,13 +124,17 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     // She isn't one of Orders', so she requests it instead.
     const orders = appRow(dana, "Fabrikam Orders");
     await orders.getByRole("button", { name: "Claim Fabrikam Orders" }).click();
-    const claimOrders = dana.getByRole("dialog", { name: "Claim Fabrikam Orders" });
+    const claimOrders = dana.getByRole("dialog", {
+      name: "Claim the app registration Fabrikam Orders",
+    });
     await claimOrders.getByRole("button", { name: "Claim for this Team" }).click();
     await expect(
       claimOrders.getByText(/one of this app registration's Entra owners/),
     ).toBeVisible();
     await claimOrders.getByRole("button", { name: "Request it instead" }).click();
-    const requestOrders = dana.getByRole("dialog", { name: "Request Fabrikam Orders" });
+    const requestOrders = dana.getByRole("dialog", {
+      name: "Request the app registration Fabrikam Orders",
+    });
     await requestOrders
       .getByRole("textbox", { name: "Justification" })
       .fill("Payments runs the order export.");
@@ -171,10 +177,14 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     // She releases Website, after confirming.
     await dana.getByRole("link", { name: "Fabrikam Website" }).click();
     await dana.getByRole("button", { name: "Release Fabrikam Website" }).click();
-    const release = dana.getByRole("dialog", { name: "Release Fabrikam Website" });
+    const release = dana.getByRole("dialog", {
+      name: "Release the app registration Fabrikam Website",
+    });
     await expect(release).toContainText("It has no Rotation bindings, so releasing deletes none.");
     await release.getByRole("button", { name: "Release" }).click();
-    await expect(notifications(dana)).toContainText("Released Fabrikam Website.");
+    await expect(notifications(dana)).toContainText(
+      `Released Fabrikam Website from the ${team} Team.`,
+    );
     await expect(dana.getByRole("main").locator("header")).toContainText(" · Unclaimed");
     await danaContext.close();
 

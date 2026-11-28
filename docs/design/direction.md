@@ -233,7 +233,7 @@ The audit filters' app registration search (`AppRegistrationPicker` in `componen
 
 ### Dialogs
 
-Native `<dialog>` semantics via Radix Dialog: title, one paragraph of consequence, fields, footer with `Cancel` (secondary) and the verb (primary or danger-solid). Where the verb is itself to cancel or turn off, the way out says what stays instead ("Keep request", "Keep getting them"). Focus goes to the first field, returns to the trigger on close, Escape closes, the backdrop is `--scrim`. Used for: Claim, Request, Release, Create/Edit Rotation binding, Create a Team, Add a member, Register an Entra tenant, every delete, and confirming an email's stop link (§Switches). Removing something that takes other things with it (a Team, an Entra tenant, a Registered vault) asks for its name to be typed, inside the dialog.
+Native `<dialog>` semantics via Radix Dialog: title, one paragraph of consequence, fields, footer with `Cancel` (secondary) and the verb (primary or danger-solid). A dialog about one object whose name a person chose says the kind in its title and the name on the line under it, inside the same heading (`subject`): "Claim the app registration", then the app registration's name. Where the verb is itself to cancel or turn off, the way out says what stays instead ("Keep request", "Keep getting them"). Focus goes to the first field, returns to the trigger on close, Escape closes, the backdrop is `--scrim`. Used for: Claim, Request, Release, Create/Edit Rotation binding, Create a Team, Add a member, Register an Entra tenant, every delete, and confirming an email's stop link (§Switches). Removing something that takes other things with it (a Team, an Entra tenant, a Registered vault) asks for its name to be typed, inside the dialog.
 
 ### Toasts
 

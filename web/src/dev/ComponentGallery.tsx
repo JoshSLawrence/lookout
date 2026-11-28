@@ -634,7 +634,8 @@ function Overlays() {
           open={open}
           onOpenChange={setOpen}
           trigger={<Button variant="primary">Claim…</Button>}
-          title="Claim Payroll API"
+          title="Claim the app registration"
+          subject="Payroll API"
           description="Your Team gets its expiry emails and can rotate its client secrets."
           footer={
             <>

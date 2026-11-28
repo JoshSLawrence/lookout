@@ -159,7 +159,7 @@ test.describe("at 1280px", () => {
     const claimed = page.getByRole("row", { name: /Contoso Payroll API/ });
     await claimed.getByRole("button", { name: "Claim Contoso Payroll API" }).click();
     await page
-      .getByRole("dialog", { name: "Claim Contoso Payroll API" })
+      .getByRole("dialog", { name: "Claim the app registration Contoso Payroll API" })
       .getByRole("button", { name: "Claim for this Team" })
       .click();
     await expect(

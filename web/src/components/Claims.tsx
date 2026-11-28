@@ -325,7 +325,8 @@ export function ClaimDialog({
         onOpenChange(o);
       }}
       onCloseAutoFocus={onCloseAutoFocus}
-      title={`Claim ${app.displayName}`}
+      title="Claim the app registration"
+      subject={app.displayName}
       description="Team owners claim directly if they’re one of its Entra owners, which Lookout checks with Entra now. Organization admins can claim for any Team."
       footer={
         <>
@@ -422,7 +423,8 @@ export function RequestDialog({
         onOpenChange(o);
       }}
       onCloseAutoFocus={onCloseAutoFocus}
-      title={`Request ${app.displayName}`}
+      title="Request the app registration"
+      subject={app.displayName}
       description="If you aren’t one of its Entra owners, ask the Organization admins to let your Team claim it."
       footer={
         <>
@@ -486,7 +488,10 @@ export function ReleaseDialog({
     mutationFn: () => releaseAppRegistration(orgSlug, app.id),
     onSuccess: async () => {
       await reload();
-      toast.show({ title: `Released ${app.displayName}.`, description: "It’s unclaimed now." });
+      toast.show({
+        title: `Released ${app.displayName} from the ${teamName} Team.`,
+        description: "It’s unclaimed now.",
+      });
       onOpenChange(false);
     },
   });
@@ -498,8 +503,9 @@ export function ReleaseDialog({
         onOpenChange(o);
       }}
       onCloseAutoFocus={onCloseAutoFocus}
-      title={`Release ${app.displayName}`}
-      description={`Release ${app.displayName} from the ${teamName} Team? Nothing changes in Entra or Key Vault, and its Notes stay.`}
+      title="Release the app registration"
+      subject={app.displayName}
+      description={`Release it from the ${teamName} Team? Nothing changes in Entra or Key Vault, and its Notes stay.`}
       footer={
         <>
           <DialogClose>

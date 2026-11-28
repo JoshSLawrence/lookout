@@ -239,7 +239,9 @@ test("names, Notes and reasons with script in them render as text everywhere", a
   // A dialog and a toast that name the Team: Avery claims Build Pipeline.
   await page.goto(`/o/${slug}/app-registrations`);
   await page.getByRole("button", { name: "Claim Contoso Build Pipeline" }).click();
-  const claim = page.getByRole("dialog", { name: "Claim Contoso Build Pipeline" });
+  const claim = page.getByRole("dialog", {
+    name: "Claim the app registration Contoso Build Pipeline",
+  });
   await expect(claim).toContainText(teamName);
   await expectInert(page, "the Claim dialog");
   await claim.getByRole("button", { name: "Claim for this Team" }).click();

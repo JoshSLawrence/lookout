@@ -31,6 +31,7 @@ export function Dialog({
   onCloseAutoFocus,
   trigger,
   title,
+  subject,
   description,
   footer,
   form,
@@ -44,6 +45,12 @@ export function Dialog({
   /** The button that opens it, when it isn't opened from state alone. */
   trigger?: ReactNode;
   title: ReactNode;
+  /**
+   * The name of the one object the dialog acts on, when a person chose it:
+   * on its own line under the title, inside the same heading, so the title
+   * says the kind and this names it.
+   */
+  subject?: ReactNode;
   description?: ReactNode;
   /** Cancel (a DialogClose) and the verb, right-aligned. */
   footer?: ReactNode;
@@ -82,7 +89,17 @@ export function Dialog({
           )}
         >
           <div className="px-[18px] pt-4 pb-1">
-            <RadixDialog.Title className="text-heading">{title}</RadixDialog.Title>
+            <RadixDialog.Title className="text-heading">
+              {title}
+              {subject !== undefined && (
+                <>
+                  {/* A space, so the accessible name doesn't run the two together. */}{" "}
+                  <span className="block text-[14px] leading-5 font-semibold text-fg [overflow-wrap:anywhere]">
+                    {subject}
+                  </span>
+                </>
+              )}
+            </RadixDialog.Title>
             {description !== undefined && (
               <RadixDialog.Description className="mt-1.5 max-w-[70ch] text-fg-2">
                 {description}

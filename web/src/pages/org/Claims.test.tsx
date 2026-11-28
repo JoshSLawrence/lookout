@@ -131,7 +131,7 @@ describe("claiming an app registration", () => {
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
 
     await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
-    const claim = screen.getByRole("dialog", { name: "Claim Data Export" });
+    const claim = screen.getByRole("dialog", { name: "Claim the app registration Data Export" });
     // Only the Teams the Account can manage are offered, the first chosen.
     expect(within(claim).getByRole("combobox", { name: "Team" })).toBeInTheDocument();
     expect(await within(claim).findByRole("option", { name: "Payments" })).toHaveAttribute(
@@ -143,7 +143,7 @@ describe("claiming an app registration", () => {
     expect(await within(claim).findByText(/aren't one of this app registration's Entra owners/));
 
     await userEvent.click(within(claim).getByRole("button", { name: "Request it instead" }));
-    const form = screen.getByRole("dialog", { name: "Request Data Export" });
+    const form = screen.getByRole("dialog", { name: "Request the app registration Data Export" });
     expect(claim).not.toBeInTheDocument();
     await userEvent.type(
       within(form).getByRole("textbox", { name: "Justification" }),
@@ -174,7 +174,7 @@ describe("claiming an app registration", () => {
     );
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
     await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
-    const dialog = screen.getByRole("dialog", { name: "Claim Data Export" });
+    const dialog = screen.getByRole("dialog", { name: "Claim the app registration Data Export" });
     await userEvent.click(within(dialog).getByRole("button", { name: "Claim for this Team" }));
     const toast = await notifications();
     expect(toast).toHaveTextContent(
@@ -243,12 +243,12 @@ describe("claiming an app registration", () => {
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
     expect(await screen.findByRole("link", { name: "Payments" })).toBeInTheDocument();
     await userEvent.click(await screen.findByRole("button", { name: "Release Data Export" }));
-    const form = screen.getByRole("dialog", { name: "Release Data Export" });
+    const form = screen.getByRole("dialog", { name: "Release the app registration Data Export" });
     expect(form).toHaveTextContent("It has no Rotation bindings, so releasing deletes none.");
     expect(form).toHaveTextContent("Nothing changes in Entra or Key Vault, and its Notes stay.");
     expect(released).toEqual([]);
     await userEvent.click(within(form).getByRole("button", { name: "Release" }));
-    expect(await notifications()).toHaveTextContent("Released Data Export.");
+    expect(await notifications()).toHaveTextContent("Released Data Export from the Payments Team.");
     expect(released).toHaveLength(1);
   });
 
@@ -318,7 +318,7 @@ describe("claiming in an Organization with more Teams than the API lists at once
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
 
     await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
-    const dialog = screen.getByRole("dialog", { name: "Claim Data Export" });
+    const dialog = screen.getByRole("dialog", { name: "Claim the app registration Data Export" });
     expect(await within(dialog).findByRole("option", { name: "Zeta" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -341,9 +341,9 @@ describe("claiming in an Organization with more Teams than the API lists at once
     );
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
     await userEvent.click(await screen.findByRole("button", { name: "Release Data Export" }));
-    expect(screen.getByRole("dialog", { name: "Release Data Export" })).toHaveTextContent(
-      "Release Data Export from the Zeta Team?",
-    );
+    expect(
+      screen.getByRole("dialog", { name: "Release the app registration Data Export" }),
+    ).toHaveTextContent("Release it from the Zeta Team?");
   });
 
   it("lets an Organization admin find any Team by name and claim for it", async () => {
@@ -360,7 +360,7 @@ describe("claiming in an Organization with more Teams than the API lists at once
     renderApp(`/o/contoso/app-registrations/${app.id}`);
 
     await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
-    const dialog = screen.getByRole("dialog", { name: "Claim Data Export" });
+    const dialog = screen.getByRole("dialog", { name: "Claim the app registration Data Export" });
     // The first Team is chosen, and the first page of them listed.
     expect(await within(dialog).findByRole("option", { name: "Team 0001" })).toHaveAttribute(
       "aria-selected",
@@ -397,7 +397,7 @@ describe("claiming in an Organization with more Teams than the API lists at once
     renderApp(`/o/fabrikam/app-registrations/${app.id}`);
 
     await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
-    const dialog = screen.getByRole("dialog", { name: "Claim Data Export" });
+    const dialog = screen.getByRole("dialog", { name: "Claim the app registration Data Export" });
     // Both are listed before anything is typed, and only they are.
     expect(await within(dialog).findByRole("option", { name: "Yak" })).toHaveAttribute(
       "aria-selected",
@@ -469,7 +469,9 @@ describe("the Team search in the Claim and Request dialogs", () => {
     async (action, submit, body) => {
       const sent = useTeamsToPick();
       await userEvent.click(await screen.findByRole("button", { name: `${action} Data Export` }));
-      const dialog = screen.getByRole("dialog", { name: `${action} Data Export` });
+      const dialog = screen.getByRole("dialog", {
+        name: `${action} the app registration Data Export`,
+      });
       const justification = within(dialog).queryByRole("textbox", { name: "Justification" });
       if (justification) await userEvent.type(justification, "Payments runs the nightly export.");
       const search = within(dialog).getByRole("combobox", { name: "Team" });
@@ -510,7 +512,7 @@ describe("the Team search in the Claim and Request dialogs", () => {
   ])("doesn't pick on an Enter that confirms IME composition (%s)", async (_, init) => {
     useTeamsToPick();
     await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
-    const dialog = screen.getByRole("dialog", { name: "Claim Data Export" });
+    const dialog = screen.getByRole("dialog", { name: "Claim the app registration Data Export" });
     const search = within(dialog).getByRole("combobox", { name: "Team" });
     const option = await within(dialog).findByRole("option", { name: "Platform" });
     await userEvent.type(search, "Pla");

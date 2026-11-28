@@ -44,7 +44,9 @@ for (const palette of palettes) {
 
         // Nor with the overlays open.
         await page.getByRole("button", { name: "Claim…" }).click();
-        await expect(page.getByRole("dialog", { name: "Claim Payroll API" })).toBeVisible();
+        await expect(
+          page.getByRole("dialog", { name: "Claim the app registration Payroll API" }),
+        ).toBeVisible();
         expect(await axeViolations(page)).toEqual([]);
         await page.keyboard.press("Escape");
 

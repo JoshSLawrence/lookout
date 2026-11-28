@@ -614,7 +614,7 @@ describe("the master list", () => {
     expect(claim.parentElement).toHaveClass("whitespace-nowrap");
 
     await userEvent.click(claim);
-    const dialog = screen.getByRole("dialog", { name: "Claim Payroll API" });
+    const dialog = screen.getByRole("dialog", { name: "Claim the app registration Payroll API" });
     expect(await within(dialog).findByRole("option", { name: "Payments" })).toHaveAttribute(
       "aria-selected",
       "true",

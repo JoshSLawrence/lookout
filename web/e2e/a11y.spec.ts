@@ -130,7 +130,9 @@ test("a keyboard reaches a row's Claim button, opens its dialog and returns to t
   await expect(claim).toBeFocused();
 
   await page.keyboard.press("Enter");
-  const dialog = page.getByRole("dialog", { name: "Claim Contoso Payroll API" });
+  const dialog = page.getByRole("dialog", {
+    name: "Claim the app registration Contoso Payroll API",
+  });
   await expect(dialog).toBeVisible();
   expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
 
