@@ -305,7 +305,7 @@ func (t *graphTenant) get(ctx context.Context, rawURL string, out any) error {
 			continue
 		}
 		if res.StatusCode >= 300 {
-			return graphError(res.StatusCode, body)
+			return graphError(res.StatusCode, body, tok.accessToken)
 		}
 		if err := json.Unmarshal(body, out); err != nil {
 			return fmt.Errorf("GET %s: decode response: %w", u.Path, err)
@@ -325,7 +325,7 @@ func didntAct(status int, body []byte) bool {
 		return false
 	}
 	var ge *GraphError
-	return errors.As(graphError(status, body), &ge) && ge.Code == "Directory_ConcurrencyViolation"
+	return errors.As(graphError(status, body, ""), &ge) && ge.Code == "Directory_ConcurrencyViolation"
 }
 
 // post sends body to a Graph path, relative to GraphURL, and decodes the
@@ -380,10 +380,10 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 			continue
 		}
 		if res.StatusCode >= 300 {
-			err := graphError(res.StatusCode, resBody)
+			err := graphError(res.StatusCode, resBody, tok.accessToken)
 			var ge *GraphError
 			if out != nil && errors.As(err, &ge) {
-				ge.Code, ge.Message = tokenerr.SafeCode(ge.Code), ""
+				ge.Message = ""
 			}
 			return err
 		}
@@ -438,7 +438,12 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func graphError(status int, body []byte) error {
+// graphError is Graph's error answer to a request that carried token, a bearer
+// token, which the answer may echo: it keeps the code if it's like one
+// (tokenerr.SafeCodeFrom), and the message (tokenerr.SafeMessage), unless either
+// may hold part of the token. What the error means is read from the code as
+// it's kept: a few characters of a token in a code by chance never drop it.
+func graphError(status int, body []byte, token string) error {
 	var e struct {
 		Error struct {
 			Code    string `json:"code"`
@@ -446,7 +451,7 @@ func graphError(status int, body []byte) error {
 		} `json:"error"`
 	}
 	_ = json.Unmarshal(body, &e)
-	ge := &GraphError{Status: status, Code: e.Error.Code, Message: e.Error.Message}
+	ge := &GraphError{Status: status, Code: tokenerr.SafeCodeFrom(e.Error.Code, token), Message: tokenerr.SafeMessage(e.Error.Message, token)}
 	switch {
 	case refused(status):
 		return &ConnectionError{Problem: ProblemConsentMissing, Err: ge}

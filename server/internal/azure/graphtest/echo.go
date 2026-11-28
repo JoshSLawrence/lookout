@@ -1,6 +1,8 @@
 package graphtest
 
 import (
+	"bytes"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -11,10 +13,13 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 )
 
 // EchoAnswer is how a token endpoint, or a proxy before it, answers a token
@@ -113,20 +118,8 @@ func EchoAnswers(t testing.TB) []EchoAnswer {
 // which answer errors as JSON of their own.
 func VaultEchoAnswers(t testing.TB) []EchoAnswer {
 	t.Helper()
-	answer := func(status int, body string) func(http.ResponseWriter, string) {
-		return func(w http.ResponseWriter, form string) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(status)
-			out, _ := url.QueryUnescape(form)
-			quoted, _ := json.Marshal(out)
-			_, secret, _ := strings.Cut(out, "client_secret=")
-			// As much of it as Leaked looks for "in part".
-			part := secret[:min(len(secret), 12)]
-			_, _ = fmt.Fprint(w, strings.NewReplacer("FORM", strings.Trim(string(quoted), `"`), "SECRET", secret, "PART", part).Replace(body))
-		}
-	}
 	out := EchoAnswers(t)
-	for _, status := range []int{400, 401, 403, 404, 409, 429, 500} {
+	for _, status := range errorStatuses {
 		for _, body := range []string{
 			`{"error":{"code":"BadParameter","message":"FORM"}}`,
 			`{"error":{"code":"SECRET","message":"no"}}`,
@@ -134,13 +127,97 @@ func VaultEchoAnswers(t testing.TB) []EchoAnswer {
 			// A word, and part of it.
 			`{"error":{"code":"ErrorPART","message":"no"}}`,
 		} {
-			out = append(out, EchoAnswer{fmt.Sprintf("a %d of %.40s", status, body), answer(status, body)})
+			out = append(out, EchoAnswer{fmt.Sprintf("a %d of %.40s", status, body), jsonEcho(status, body)})
 		}
 	}
 	return append(out, EchoAnswer{"a challenge", func(w http.ResponseWriter, form string) {
 		w.Header().Set("WWW-Authenticate", `Bearer authorization="https://login.example/`+form+`"`)
 		w.WriteHeader(http.StatusUnauthorized)
 	}})
+}
+
+// BearerEchoAnswers are VaultEchoAnswers, and others that echo parts of a
+// bearer token, such as BearerToken's, in an error's message and codes: as a
+// request that carries no secret but its token keeps more of its answer.
+func BearerEchoAnswers(t testing.TB) []EchoAnswer {
+	t.Helper()
+	out := VaultEchoAnswers(t)
+	for _, status := range errorStatuses {
+		for _, body := range []string{
+			`{"error":{"code":"Unauthorized","message":"Bearer SECRET"}}`,
+			`{"error":{"code":"Unauthorized","message":"The token ends END."}}`,
+			`{"error":{"code":"Forbidden","message":"The token has MID in it.","innererror":{"code":"ErrorRUN"}}}`,
+			`{"error":{"code":"RUN","message":"no"}}`,
+			`{"error":{"code":"Error","message":"PART"}}`,
+		} {
+			out = append(out, EchoAnswer{fmt.Sprintf("a %d of %.60s", status, body), jsonEcho(status, body)})
+		}
+	}
+	return out
+}
+
+// errorStatuses are the statuses the JSON echoes are given with.
+var errorStatuses = []int{400, 401, 403, 404, 409, 429, 500}
+
+// jsonEcho answers with status and body, a JSON error, with the secret the form
+// holds in place of SECRET, and parts of it in place of the others: PART is as
+// much of its start as Leaked looks for "in part", END its last 16 characters,
+// MID 16 from its middle, and RUN its first run of 16 letters or more after
+// PART, as a code may echo, or PART if it has none. FORM is the whole form.
+func jsonEcho(status int, body string) func(http.ResponseWriter, string) {
+	return func(w http.ResponseWriter, form string) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		out, _ := url.QueryUnescape(form)
+		quoted, _ := json.Marshal(out)
+		_, secret, _ := strings.Cut(out, "client_secret=")
+		part := secret[:min(len(secret), 12)]
+		mid := secret[max(len(secret)/2-8, 0):min(len(secret)/2+8, len(secret))]
+		run := letterRun.FindString(secret[len(part):])
+		if run == "" {
+			run = part
+		}
+		_, _ = fmt.Fprint(w, strings.NewReplacer(
+			"FORM", strings.Trim(string(quoted), `"`), "SECRET", secret, "PART", part,
+			"END", secret[max(len(secret)-16, 0):], "MID", mid, "RUN", run,
+		).Replace(body))
+	}
+}
+
+// letterRun is a run of letters long enough to be looked for on its own.
+var letterRun = regexp.MustCompile(`[A-Za-z]{16,}`)
+
+// BearerToken is a new bearer token, shaped like one of Entra's, a JWT, for an
+// endpoint to echo: "canaryBearer", a JWT's header, a payload with a run of
+// letters in it, which an echo may give as a code, and a signature. Its
+// BearerParts are as long as a leak sweep's canaries need to be.
+func BearerToken(t testing.TB) string {
+	t.Helper()
+	b := make([]byte, 1200)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	e := base64.RawURLEncoding
+	return Canary + bearerMark + "." + "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9" + "." + e.EncodeToString(b[:600]) + bearerRun + e.EncodeToString(b[600:900]) + "." + e.EncodeToString(b[900:])
+}
+
+// bearerMark follows the Canary a BearerToken starts with.
+const bearerMark = "Bearer"
+
+// bearerRun is the run of letters in a BearerToken.
+const bearerRun = "CanaryMiddleRunOfLetters"
+
+// BearerParts are parts of token, a BearerToken, by name, that an echo of it
+// may hold on its own: none may be kept, any more than the token.
+func BearerParts(token string) map[string]string {
+	signature := token[strings.LastIndex(token, ".")+1:]
+	return map[string]string{
+		"its run of letters":   bearerRun,
+		"its end":              token[len(token)-16:],
+		"its middle":           token[len(token)/2-8 : len(token)/2+8],
+		"its signature":        signature,
+		"a run of its payload": token[len(Canary+bearerMark+".eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.")+100:][:16],
+	}
 }
 
 // hijacked answers with bytes of its own.
@@ -168,7 +245,7 @@ func RunCapturingStdLog(m interface{ Run() int }) int {
 	log.SetOutput(writerFunc(func(p []byte) (int, error) {
 		mu.Lock()
 		defer mu.Unlock()
-		if strings.Contains(string(p), Canary) {
+		if leaksCanary(p) {
 			leaks = append(leaks, string(p))
 		}
 		return os.Stderr.Write(p)
@@ -183,6 +260,20 @@ func RunCapturingStdLog(m interface{ Run() int }) int {
 		return 1
 	}
 	return code
+}
+
+// leaksCanary reports whether p, an entry of the standard log, holds a Canary as
+// Lookout's standard log would keep it: a client secret's anywhere, and a
+// BearerToken where logging.StdLog doesn't cut it. That's how Lookout keeps
+// tokens out of what package net/http quotes of an answer; requests that carry a
+// client secret close their connection too, so it never gets that far.
+func leaksCanary(p []byte) bool {
+	if strings.Contains(strings.ReplaceAll(string(p), Canary+bearerMark, ""), Canary) {
+		return true
+	}
+	var kept bytes.Buffer
+	_, _ = logging.StdLog(&kept).Write(p)
+	return strings.Contains(kept.String(), Canary)
 }
 
 type writerFunc func(p []byte) (int, error)
