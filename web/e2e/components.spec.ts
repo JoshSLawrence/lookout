@@ -1,59 +1,78 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { defaultPalette, palettes, type Palette } from "../src/palettes";
 import { axeViolations } from "./axe";
 import { requireScreenshotBrowser } from "./helpers";
 
 // The component gallery, /dev/components, on the Vite dev server (see the
 // components project in playwright.config.ts): every UI component in every
-// variant, in both themes.
+// variant, in every colour scheme and both themes.
 
-async function openGallery(page: Page) {
+async function openGallery(page: Page, palette: Palette = palettes[0]) {
   await page.goto("/dev/components");
   await expect(page.getByRole("heading", { name: "Component gallery" })).toBeVisible();
+  if (palette.id !== defaultPalette) {
+    await page
+      .getByRole("group", { name: "Colour scheme" })
+      .getByRole("button", { name: palette.name })
+      .click();
+    await expect(page.locator("html")).toHaveAttribute("data-palette", palette.id);
+  }
   await page.evaluate(() => document.fonts.ready);
+}
+
+for (const palette of palettes) {
+  for (const theme of ["light", "dark"] as const) {
+    test.describe(`in ${palette.name}, in the ${theme} theme`, () => {
+      test.use({ colorScheme: theme });
+
+      // In the components-visual project, whose browser is in the pinned
+      // Playwright container that rendered the baseline.
+      test("looks as it did", { tag: "@visual" }, async ({ page }, testInfo) => {
+        requireScreenshotBrowser(testInfo);
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await openGallery(page, palette);
+        await expect(page).toHaveScreenshot(`gallery-${palette.id}-${theme}.png`, {
+          fullPage: true,
+        });
+      });
+
+      test("has no accessibility violations", async ({ page }) => {
+        await openGallery(page, palette);
+        expect(await axeViolations(page)).toEqual([]);
+
+        // Nor with the overlays open.
+        await page.getByRole("button", { name: "Claim…" }).click();
+        await expect(page.getByRole("dialog", { name: "Claim Payroll API" })).toBeVisible();
+        expect(await axeViolations(page)).toEqual([]);
+        await page.keyboard.press("Escape");
+
+        await page.getByRole("button", { name: "Account" }).click();
+        await expect(page.getByRole("menu")).toBeVisible();
+        expect(await axeViolations(page)).toEqual([]);
+        await page.keyboard.press("Escape");
+
+        // External links with a description, and a line of text.
+        await page.getByRole("button", { name: "Help" }).click();
+        await expect(page.getByRole("menu", { name: "Help" })).toBeVisible();
+        expect(await axeViolations(page)).toEqual([]);
+        await page.keyboard.press("Escape");
+
+        await page.getByRole("button", { name: "Toast: danger" }).click();
+        await expect(page.getByRole("region", { name: "Notifications" })).toContainText(
+          "A danger toast.",
+        );
+        expect(await axeViolations(page, { withToasts: true })).toEqual([]);
+      });
+    });
+  }
 }
 
 for (const theme of ["light", "dark"] as const) {
   test.describe(`in the ${theme} theme`, () => {
     test.use({ colorScheme: theme });
 
-    // In the components-visual project, whose browser is in the pinned
-    // Playwright container that rendered the baseline.
-    test("looks as it did", { tag: "@visual" }, async ({ page }, testInfo) => {
-      requireScreenshotBrowser(testInfo);
-      await page.setViewportSize({ width: 1280, height: 900 });
-      await openGallery(page);
-      await expect(page).toHaveScreenshot(`gallery-${theme}.png`, { fullPage: true });
-    });
-
-    test("has no accessibility violations", async ({ page }) => {
-      await openGallery(page);
-      expect(await axeViolations(page)).toEqual([]);
-
-      // Nor with the overlays open.
-      await page.getByRole("button", { name: "Claim…" }).click();
-      await expect(page.getByRole("dialog", { name: "Claim Payroll API" })).toBeVisible();
-      expect(await axeViolations(page)).toEqual([]);
-      await page.keyboard.press("Escape");
-
-      await page.getByRole("button", { name: "Account" }).click();
-      await expect(page.getByRole("menu")).toBeVisible();
-      expect(await axeViolations(page)).toEqual([]);
-      await page.keyboard.press("Escape");
-
-      // External links with a description, and a line of text.
-      await page.getByRole("button", { name: "Help" }).click();
-      await expect(page.getByRole("menu", { name: "Help" })).toBeVisible();
-      expect(await axeViolations(page)).toEqual([]);
-      await page.keyboard.press("Escape");
-
-      await page.getByRole("button", { name: "Toast: danger" }).click();
-      await expect(page.getByRole("region", { name: "Notifications" })).toContainText(
-        "A danger toast.",
-      );
-      expect(await axeViolations(page, { withToasts: true })).toEqual([]);
-    });
-
+    // A palette changes colours only, so the layout is checked in one.
     test("fits a phone without scrolling sideways", async ({ page }) => {
       await page.setViewportSize({ width: 390, height: 844 });
       await openGallery(page);

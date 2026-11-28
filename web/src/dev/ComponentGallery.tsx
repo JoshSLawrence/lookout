@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
 
-import { ThemeToggle } from "../components/ThemeToggle";
+import { PaletteToggle, ThemeToggle } from "../components/ThemeToggle";
 import {
   ActionGroup,
   Avatar,
@@ -76,6 +76,7 @@ import { BrandMark } from "../components/BrandMark";
 import { NoVaultShared, VaultPicker } from "../components/KeyVaults";
 import { HealthPill } from "../components/VaultHealth";
 import type { VaultChoice } from "../keyVaults";
+import { palettes } from "../palettes";
 
 const variants: ButtonVariant[] = ["primary", "secondary", "ghost", "danger", "danger-solid"];
 const sizes: ButtonSize[] = ["md", "sm", "xs"];
@@ -96,8 +97,13 @@ export function ComponentGallery() {
       <PageHeader
         title="Component gallery"
         pills={<Pill tone="info">Development only</Pill>}
-        description="Every component in web/src/components/ui, in every variant, and the binding dialogs’ VaultPicker. Switch the theme to check both."
-        actions={<ThemeToggle />}
+        description="Every component in web/src/components/ui, in every variant, and the binding dialogs’ VaultPicker. Switch the colour scheme and the theme to check each."
+        actions={
+          <>
+            <PaletteToggle />
+            <ThemeToggle />
+          </>
+        }
       />
       <Buttons />
       <Links />
@@ -780,9 +786,13 @@ function Cards() {
           <Avatar name="Dana Invitee" size="sm" />
           <span className="text-sm text-fg-2">Avatars: md and sm</span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <BrandMark />
           <span className="text-sm text-fg-2">Brand mark, as in the sidebar</span>
+          {palettes.map((p) => (
+            <BrandMark key={p.id} palette={p.id} />
+          ))}
+          <span className="text-sm text-fg-2">and each colour scheme’s</span>
         </div>
       </div>
     </Section>
