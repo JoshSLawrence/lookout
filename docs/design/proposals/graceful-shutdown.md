@@ -1,6 +1,6 @@
 # Graceful shutdown: stop the worker and the API without cutting off a sync or a rotation (#325)
 
-**Status: accepted on 2026-11-28, with every recommendation: D1, a 60 s drain and 30 s to tidy up, as constants; D2, a rotation in its propagation wait gives up at once and runs again; D3, no drain command; D4, a stopped sync shows nothing and its Entra tenant stays due; D5, the API drains for 35 s, with `stop_grace_period: 45s`; D6, a Key Vault write cut off by a stop leaves the client secret in Entra.** Code references are as of `af55cbcc`; paths are under `server/`.
+**Status: accepted on 2026-11-28, with every recommendation: D1, a 60 s drain and 30 s to tidy up, as constants; D2, a rotation in its propagation wait gives up at once and runs again; D3, no drain command; D4, a stopped sync shows nothing and its Entra tenant stays due; D5, the API drains for 35 s, with `stop_grace_period: 45s`; D6, a Key Vault write cut off by a stop leaves the client secret in Entra.** Slices 1 to 5 are built (§7). Code references are as of `af55cbcc`; paths are under `server/`.
 
 ## 1. Summary
 
@@ -82,7 +82,7 @@ So today's problems are four: every job is cancelled at once; a sync that's stop
 1. `/readyz` answers 503. River fetches no more jobs. Rotations are told to stop: one in its propagation wait gives up now (removes its client secret, ends its lease, runs again in 15 s); one that hasn't created its client secret ends its lease and runs again.
 2. For up to **60 s**, everything else runs on: syncs, deliveries, cleanups, checks, and a rotation that's past its wait.
 3. At 60 s River cancels what's left. Each job has **30 s** to tidy up. Nothing records a failure for it.
-4. The ops server shuts down, and the process exits 0. Past 90 s it exits anyway, logging which jobs it left.
+4. The ops server shuts down, and the process exits 0. Past 90 s it gives up on the jobs left and logs which, and exits within 102 s in all: 5 s to list them, 5 s for the ops server's requests, and 2 s for database connections still in use (`workerStopTimeout`).
 
 **Time budget per job:**
 
@@ -99,8 +99,8 @@ So today's problems are four: every job is cancelled at once; a sync that's stop
 
 | Service | In the code | `stop_grace_period` (Compose) and `terminationGracePeriodSeconds` (Helm) |
 |---|---|---|
-| `worker` | 60 s drain + 30 s tidy-up | **120 s** |
-| `api` | 35 s drain (longer than `writeTimeout`) | **45 s** |
+| `worker` | 60 s drain + 30 s tidy-up, then up to 12 s to list the jobs left, finish the ops server's requests and close the database pool: 102 s | **120 s** |
+| `api` | 5 s taking requests with `/readyz` answering 503, then a 35 s drain (longer than `writeTimeout`), then up to 2 s to close the database pool: 42 s | **45 s** |
 
 A test fails if either file allows less than the code needs, as `TestServicesHaveThePropagationWait` does for the wait.
 
@@ -134,20 +134,20 @@ The same window for an ordinary Key Vault timeout, with no stop involved, is unc
 - **Rotation, each phase** (the existing harness and hooks in `httpapi/propagation_test.go`): stop it before the first tag check, as the client secret is created, in the wait, at the second tag check, during the write and after it. Each asserts: no failure counted, no Rotation failed event or audit entry, the lease ended, no client secret left in Entra except the pending one after a cut-off write, and that the next run finishes the rotation.
 - **Self-rotation:** stopped while it checks the new client secret: removed, no failure counted.
 - **Sync, with a real River client** (`worker` tests) and a short `SoftStopTimeout`: a sync that finishes inside the drain is recorded as a success; one held past it by the fake Graph is cancelled, leaves no sync error and its Entra tenant due, and a second client syncs it at once.
-- **The process:** build `lookout`, run `worker` in fake mode against a test database, force a rotation, wait for `rotation_writes_at`, send SIGTERM. Assert it exits 0 inside its budget, the binding has no failure and no lease, and its job is due again. A second run, with a job that ignores cancellation, asserts the worker still exits inside 90 s. This is the only test of the wiring: signal, drain, cancel, exit.
+- **The process:** build `lookout`, run `worker` in fake mode against a test database, force a rotation, wait for `rotation_writes_at`, send SIGTERM. Assert it exits 0 inside its budget, the binding has no failure and no lease, and its job is due again. A second run, with a job that ignores cancellation, asserts the worker still exits inside 102 s. This is the only test of the wiring: signal, drain, cancel, exit. *As built* (`TestWorkerStopsOnSIGTERM`), the worker runs as `main` runs it (`start`), in the test's own process, which the test sends SIGTERM; it also checks `/readyz` and `/healthz` during the stop. The job that ignores cancellation is `worker`'s `TestStopNamesTheJobsItLeaves`.
 - **The API:** a request in flight when SIGTERM arrives gets its answer; `/readyz` is 503 meanwhile.
 - **The grace periods:** `compose.yaml` and the chart allow at least what the constants need.
 
 ## 7. Slices
 
-| # | Slice | Size | Depends on |
-|---|---|---|---|
-| 1 | Worker soft stop: `SoftStopTimeout` 60 s, 30 s tidy-up, wait for River before closing the ops server, `/readyz` 503 while stopping. API drain 35 s. Grace periods in `compose.yaml` and the chart, with the test that ties them to the constants. The self-hosting section | M | none |
-| 2 | A stopped sync isn't a failure: no error, the Entra tenant stays due, and `lookout_entra_syncs_total` counts it as `stopped` | S | none |
-| 3 | Rotations: a stop signal ends the propagation wait at once and stops a rotation that hasn't created its client secret; a stop in any phase is interrupted, never failed; a write cut off by a stop leaves the client secret pending. The per-phase tests | M | 1 |
-| 4 | Self-rotation: a stop removes the new client secret and ends the lease without a failure | S | none |
-| 5 | The process test: SIGTERM to a real `lookout worker` | S | 1, 3 |
-| 6 | *Optional (D3):* `lookout drain`, with a flag that expires by itself | M | 1 |
+| # | Slice | Size | Depends on | Status |
+|---|---|---|---|---|
+| 1 | Worker soft stop: `SoftStopTimeout` 60 s, 30 s tidy-up, wait for River before closing the ops server, `/readyz` 503 while stopping. API drain 35 s. Grace periods in `compose.yaml` and the chart, with the test that ties them to the constants. The self-hosting section | M | none | Built (#328) |
+| 2 | A stopped sync isn't a failure: no error, the Entra tenant stays due, and `lookout_entra_syncs_total` counts it as `stopped` | S | none | Built (#328) |
+| 3 | Rotations: a stop signal ends the propagation wait at once and stops a rotation that hasn't created its client secret; a stop in any phase is interrupted, never failed; a write cut off by a stop leaves the client secret pending. The per-phase tests | M | 1 | Built |
+| 4 | Self-rotation: a stop removes the new client secret and ends the lease without a failure | S | none | Built |
+| 5 | The process test: SIGTERM to a real `lookout worker` | S | 1, 3 | Built |
+| 6 | *Optional (D3):* `lookout drain`, with a flag that expires by itself | M | 1 | Not built (D3) |
 
 Slices 1 and 2 fix what the issue reports. Slice 3 closes §5.
 

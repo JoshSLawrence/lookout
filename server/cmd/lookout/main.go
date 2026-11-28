@@ -73,8 +73,10 @@ Configuration comes from LOOKOUT_* environment variables; see .env.example.
 `
 
 // apiUnreadyDelay is how long a stopping api goes on taking requests, with
-// /readyz answering 503, before it stops taking them: long enough for
-// Kubernetes to see it isn't ready and stop sending it requests.
+// /readyz answering 503, before it stops taking them. What stops Kubernetes
+// sending requests to a terminating pod is its removal from the Service's
+// endpoints, not a failing readiness probe; the delay lets the proxies and
+// load balancers that route to it catch up with that.
 const apiUnreadyDelay = 5 * time.Second
 
 // apiDrainTimeout is how long a stopping api then lets the requests it's

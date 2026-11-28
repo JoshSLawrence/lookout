@@ -2,6 +2,7 @@ package worker_test
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -246,5 +247,84 @@ func TestStopAfterASyncIsRecorded(t *testing.T) {
 	}
 	if got := readSyncTimes(t, pool, seed.TenantID); got.succeeded == nil || got.lastError != nil {
 		t.Errorf("a sync stopped after it was recorded: succeeded at %v, error %v; want it to have succeeded", got.succeeded, got.lastError)
+	}
+}
+
+// failingGraph fails each sync at its delta query, as Graph can.
+type failingGraph struct{ azure.Graph }
+
+func (g failingGraph) Tenant(c azure.Credentials) azure.TenantGraph {
+	return failingTenant{g.Graph.Tenant(c)}
+}
+
+type failingTenant struct{ azure.TenantGraph }
+
+func (failingTenant) ApplicationsDelta(context.Context, string) (azure.Delta, error) {
+	return azure.Delta{}, errors.New("fake: Graph failed")
+}
+
+// signalAfter is a query tracer that calls signal once a query whose SQL
+// contains name has run, as a stop that comes just then.
+type signalAfter struct {
+	name   string
+	signal func()
+}
+
+type tracedSQL struct{}
+
+func (s signalAfter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	if strings.Contains(data.SQL, s.name) {
+		return context.WithValue(ctx, tracedSQL{}, true)
+	}
+	return ctx
+}
+
+func (s signalAfter) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryEndData) {
+	if ctx.Value(tracedSQL{}) != nil {
+		s.signal()
+	}
+}
+
+// A stop that comes once a failed sync is recorded leaves the sync failed: its
+// job completes, rather than River running it again, though its context is
+// cancelled by the time it returns.
+func TestStopAfterAFailedSyncIsRecorded(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.Pool(t)
+	log := slog.New(slog.DiscardHandler)
+	keys, graph, seed := registerContoso(t, pool)
+	ctx, signal := context.WithCancel(t.Context())
+	defer signal()
+	cfg := pool.Config().Copy()
+	cfg.ConnConfig.Tracer = signalAfter{name: "RecordSyncFailed", signal: signal}
+	traced, err := pgxpool.NewWithConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(traced.Close)
+	err = (&worker.SyncEntraTenantWorker{Syncer: entra.NewSyncer(traced, keys, failingGraph{graph}, nil, log), Log: log}).Work(ctx,
+		&river.Job[worker.SyncEntraTenantArgs]{Args: worker.SyncEntraTenantArgs{TenantID: seed.TenantID}})
+	if ctx.Err() == nil {
+		t.Fatal("the stop never came: the sync recorded no failure")
+	}
+	if err != nil {
+		t.Errorf("a sync stopped after its failure was recorded: %v, want its job to complete", err)
+	}
+	if got := readSyncTimes(t, pool, seed.TenantID); got.lastError == nil || got.succeeded != nil {
+		t.Errorf("a sync stopped after its failure was recorded: succeeded at %v, error %v; want its failure recorded", got.succeeded, got.lastError)
+	}
+}
+
+// What runs after a sync failing, with no stop, fails the sync, saying so.
+func TestAfterSyncFailureIsReturned(t *testing.T) {
+	t.Parallel()
+	pool := dbtest.Pool(t)
+	keys, graph, seed := registerContoso(t, pool)
+	syncer := entra.NewSyncer(pool, keys, graph, nil, slog.New(slog.DiscardHandler))
+	failed := errors.New("fake: reconciling failed")
+	syncer.OnSynced = func(context.Context, uuid.UUID) error { return failed }
+	_, err := syncer.Sync(t.Context(), seed.TenantID)
+	if !errors.Is(err, failed) || !strings.HasPrefix(err.Error(), "after syncing: ") || errors.Is(err, entra.ErrSyncStopped) {
+		t.Errorf("what runs after a sync failed: Sync returned %v, want it to say it failed after syncing", err)
 	}
 }
