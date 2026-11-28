@@ -1,10 +1,10 @@
-# A refreshed colour scheme
+# A refreshed colour scheme and logo
 
 **Status: proposal, awaiting the owner's sign-off. Nothing here is built.**
 
-An intentional refresh of Lookout's colours, in light and dark. The name, the logo and the lookout-tower identity stay. Only token *values* change: every token keeps its name, so no component changes.
+An intentional refresh of Lookout's colours and logo, in light and dark. The name and the lookout-tower identity stay. Only token *values* change: every token keeps its name, so no component changes apart from the mark's shapes, if a redrawn logo is chosen.
 
-**Mockup:** [`palette/index.html`](palette/index.html). Open it in a browser and pick an option. It shows the same screen in light and dark, with no scripts and no network.
+**Mockup:** [`palette/index.html`](palette/index.html). Open it in a browser and pick a colour option and a logo. It shows the same screen in light and dark, with no scripts and no network. Its Logo card shows both logos for the option at 72, 32, 26 (the header) and 16 px.
 
 ## 1. The three options
 
@@ -22,11 +22,11 @@ All three share one set of red, amber and green, tuned to stay apart from each o
 
 In A and B, the dark theme's primary button is a deep fill with white text, not a bright fill with dark text. A row of `Claim` buttons then sits quietly in the table. C can't do that: an ink button on a dark page has to be light.
 
-## 2. Recommendation: A · Tidewater
+## 2. Recommendation: A · Tidewater, with its new-direction logo
 
 - It's the forest-and-sea direction, and it fits the tower: evergreen in the surfaces, cold water in the actions.
 - Blue-teal reads as calm and trustworthy, and it's far from red, amber and green, so an action never looks like a status.
-- The logo stays as it is. On cool surfaces its warm sky becomes the one warm thing on the page, like a lit window.
+- The logo: "tower in the firs" (§4). It's the same tower, now between two firs above the water, so the mark says forest and sea as the colours do. It needs a simpler drawing at 16 px, as today's mark already has.
 - B is the safest look for an admin tool, but it's the look many of them have. C is the quietest, but its dark primary button is the brightest thing on the page, and the brand is carried by the mark alone.
 
 ## 3. Decisions for the owner
@@ -35,20 +35,54 @@ In A and B, the dark theme's primary button is a deep fill with white text, not 
 |---|---|---|---|
 | 1 | Which palette | A · Tidewater | B · Blue hour, or C · Fog and basalt |
 | 2 | The dark theme's primary button (A and B) | A deep fill with white text, as in the mockup | A bright fill with dark text: `--accent` `#5bbbe3` with `--accent-fg` `#04181c` in A |
-| 3 | The logo's colours | Keep them as they are, with no new image files | Recolour the mark to match, as the mockup's second logo shows. That means new `--mark-*` values, `favicon.svg`, `assets/icon.svg`, four PNGs and the manifest's `theme_color` |
+| 3a | The logo, if palette A | New direction: tower in the firs | Recolour: dusk over the water |
+| 3b | The logo, if palette B | New direction: night watch | Recolour: the last light |
+| 3c | The logo, if palette C | New direction: above the fog | Recolour: the tower in fog |
 | 4 | The info tone in A | Violet-blue, apart from the accent | A plain blue, closer to the accent |
 | 5 | Red, amber and green | The shared set here, tuned for colour-blind readers | Keep today's values, re-checked on the new surfaces |
 | 6 | The borders of inputs and secondary buttons (`--border-strong`) | Keep their weight: they're quiet edges on labelled controls (§5) | Darken them to 3:1 against the surface, which makes every input and secondary button heavier |
 | 7 | The email's fallback tile behind the mark (`mark-tile`) | Point it at `--mark-sky-1`, so it stays the mark's colour | Let it follow `--ring`, and become the accent colour |
-| 8 | How it ships | Two pull requests: a preparation with no visible change, then the colours (§6) | One pull request |
+| 8 | How it ships | Three pull requests: a preparation with no visible change, the colours, then the logo (§6) | One pull request |
 
 ## 4. The logo
 
-The mark has its own four tokens (`--mark-sky-1`, `--mark-sky-2`, `--mark-sun`, `--mark-ink`), used only for the mark. Every option keeps their values, so the sidebar mark, the favicons, the app icons and the email image don't change.
+Each option has two logos. Both keep the fire lookout.
 
-It works on all three. On A and C it's the only warm colour, which suits a logo. On B its plum tower sits close to the indigo, which ties them together. The mockup shows it at both sizes in each theme, beside a recoloured version in case you'd rather it matched. I'd keep it: a recolour gives up the sunset the mark is drawn around, and adds image work.
+- **Recolour:** today's drawing, in the option's colours.
+- **New direction:** redrawn to suit the option.
 
-One thing does need a small change whichever option is chosen: decision 7. The email's fallback tile takes its colour from `--ring` today, so it would turn the accent colour behind a warm image.
+Every logo is drawn from the mark's four tokens (`--mark-sky-1`, `--mark-sky-2`, `--mark-sun`, `--mark-ink`), which are used only for the mark, with a softer set for dark. The mockup shows each one in both themes at 72, 32, 26 and 16 px, and the picker puts either in the header.
+
+| Option | Logo | What it suggests | Risk |
+|---|---|---|---|
+| A | Recolour: dusk over the water | The same tower, with a pale low sun in a sea-blue sky | Low: today's shapes already read at 16 px. A blue square tile is a common look, so the tower has to carry it |
+| A | **New direction: tower in the firs** | The tower between two firs above the water, with the sun's reflection below: forest and sea at once | The firs crowd the tower at 16 px, and the reflection is under a pixel there. It needs a simpler 16 px drawing |
+| B | Recolour: the last light | Indigo above, the sunset's glow at the horizon, the same tower | Low at small sizes. An indigo-to-orange gradient is a familiar app-icon look |
+| B | **New direction: night watch** | No sun: a lit window on the ridge under the first star. Someone is on watch | The star is two pixels at 16 px and may read as a speck. With no sun disc, the tower has less behind it |
+| C | Recolour: the tower in fog | A pale disc of sun through grey | The quietest of all: a grey tile is easy to miss in a row of browser tabs |
+| C | **New direction: above the fog** | The tower as a pale glyph on basalt, its legs going down into two bands of fog | Light-on-dark turns the mark's look around. It's plain, so it relies on the roof's shape to not read as a house |
+
+In bold: the one I'd pick for that option. For A and B the redrawn logo says what the palette says. For C the recolour is too faint to find, and the glyph isn't.
+
+None is close to a well-known mark that I know of. That's my own judgement, not a trademark search.
+
+The mark's token values, light / dark:
+
+| Option | Logo | `--mark-sky-1` | `--mark-sky-2` | `--mark-sun` | `--mark-ink` |
+|---|---|---|---|---|---|
+| A | Recolour | `#0e5f7d` / `#135a75` | `#7cc3cf` / `#6fb2bd` | `#fbe7ae` / `#f0dca6` | `#0d2327` / `#0c2024` |
+| A | New direction | `#0e5f7d` / `#135a75` | `#8fcdd3` / `#7dbac0` | `#fbe7ae` / `#f0dca6` | `#0b2226` / `#0a1f23` |
+| B | Recolour | `#4340b5` / `#403da6` | `#f0a05a` / `#e2975a` | `#fcd34d` / `#f3ce56` | `#1b173d` / `#1a1638` |
+| B | New direction | `#322f96` / `#34318f` | `#e9925a` / `#d98a58` | `#fde08a` / `#f3d684` | `#14112e` / `#13102b` |
+| C | Recolour | `#5d6b78` / `#566370` | `#c4ccd3` / `#b3bbc2` | `#f4f1e6` / `#e6e3d8` | `#16181a` / `#141618` |
+| C | New direction | `#22272e` / `#353c44` | `#4b5560` / `#5c6772` | `#f4f1e6` / `#ecebe4` | `#16181a` / `#1b1e21` |
+
+Two things hold for every logo:
+
+- Favicons, app icons and the email image are files, not tokens, so they take the light values. Today's do the same.
+- The email's fallback tile takes its colour from `--ring` today. Decision 7 points it at `--mark-sky-1`, so it stays the mark's colour.
+
+Today's logo could also stay as it is on any of the three: it's in the mockup's picker, for reference.
 
 ## 5. Accessibility
 
@@ -72,15 +106,24 @@ Changing a colour today means changing `web/src/index.css`, `direction.md` §2.1
 - `digest_test.go`, `layout_test.go` and `tokens_test.go` name colours as hex. Have them look the hex up by token name, so they don't change with the palette.
 - Check `web/e2e` and the unit tests for a colour written as a value, and do the same.
 
-**Slice 2: the colours.**
+**Slice 2: the colours.** The mark keeps today's values here.
 
 - `docs/design/direction.md`: the §2.1 table and the §2.4 light shadows, from the chosen option's table below. Reword principle 5 and the two notes under the table that name the old hue, the Links paragraph that names it, and §7 if the mark changes.
 - `web/src/index.css`: the same values in `:root` and both dark blocks. `web/src/tokens.test.ts` needs no change: it reads the table.
 - `server/internal/notify/tokens.go` and `docs/design/email.md` §3.1 and §3.2 (the contrast figures, which `TestEmailContrast` checks), and the literal hexes in `templates/layout.html.tmpl` and `templates/components.html.tmpl`.
 - Regenerate, don't hand-edit: the email goldens (`go test ./internal/notify -update`) and the e2e screenshots (`mise run test:e2e:update-snapshots`, 146 images, the `/dev/components` gallery among them). Look through both diffs.
 - `/dev/components` needs no code change: it's built from the tokens. `components.spec.ts` runs axe on it in both themes, which checks the contrast again in the real components.
-- `web/public/manifest.json`: `theme_color` stays, as it's the mark's colour, unless decision 3 changes the mark.
-- Only if decision 3 changes the mark: `--mark-*`, `web/public/favicon.svg`, `assets/icon.svg`, `BrandMark.tsx` stays as it is, the three PNGs in `web/public`, and `templates/mark-56.png`.
+
+**Slice 3: the logo.**
+
+- The `--mark-*` values in `direction.md` §2.1 and `index.css`, and §7's description of the mark.
+- `assets/icon.svg` and `web/public/favicon.svg`, from the mockup's drawing. A recolour changes only their colours. A new direction also changes the shapes in `web/src/components/BrandMark.tsx`, and wants a simpler 16 px drawing in `favicon.svg`.
+- Export again: `web/public/favicon-32.png`, `apple-touch-icon.png`, `icon-192.png`, and the email's `server/internal/notify/templates/mark-56.png`.
+- `web/public/manifest.json`: `theme_color` becomes the light `--mark-sky-1`.
+- `mark-tile` in `tokens.go` and `email.md` follows `--mark-sky-1` (slice 1), so the email goldens are regenerated again.
+- The e2e screenshots again: the mark is in every one with the sidebar. `AppShell.test.tsx` checks the mark's tokens and needs no change for a recolour.
+
+Slices 2 and 3 can be one pull request, which regenerates the screenshots once.
 
 The older mockups in `docs/design` keep their colours: they record what was proposed then.
 
@@ -117,10 +160,10 @@ The older mockups in `docs/design` keep their colours: they record what was prop
 | `--neutral-soft` | `#eaeeec` | `#24302d` | neutral pill, counts |
 | `--neutral-soft-fg` | `#3f4b47` | `#cfd8d5` | text on neutral-soft |
 | `--scrim` | `rgba(20, 32, 29, 0.45)` | `rgba(0, 0, 0, 0.6)` | dialog backdrop, drawer |
-| `--mark-sky-1` | `#ea580c` | `#df5b17` | brand mark, unchanged |
-| `--mark-sky-2` | `#f59e0b` | `#e99b17` | brand mark, unchanged |
-| `--mark-sun` | `#fcd34d` | `#f3ce56` | brand mark, unchanged |
-| `--mark-ink` | `#3b1a35` | `#391c34` | brand mark, unchanged |
+| `--mark-sky-1` | `#0e5f7d` | `#135a75` | brand mark: sky, top (§4, the new-direction logo) |
+| `--mark-sky-2` | `#8fcdd3` | `#7dbac0` | brand mark: sky, bottom |
+| `--mark-sun` | `#fbe7ae` | `#f0dca6` | brand mark: light and window |
+| `--mark-ink` | `#0b2226` | `#0a1f23` | brand mark: tower and land |
 | `--shadow-sm` | `0 1px 2px rgba(20, 32, 29, 0.06)` | `0 1px 2px rgba(0, 0, 0, 0.4)` | cards |
 | `--shadow-md` | `0 4px 12px -2px rgba(20, 32, 29, 0.1), 0 1px 3px rgba(20, 32, 29, 0.06)` | `0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4)` | popovers, toasts |
 | `--shadow-lg` | `0 20px 40px -12px rgba(20, 32, 29, 0.25)` | `0 20px 40px -12px rgba(0, 0, 0, 0.7)` | dialogs |
@@ -221,10 +264,10 @@ The older mockups in `docs/design` keep their colours: they record what was prop
 | `--neutral-soft` | `#eceef3` | `#252a37` | neutral pill, counts |
 | `--neutral-soft-fg` | `#414757` | `#d1d5e0` | text on neutral-soft |
 | `--scrim` | `rgba(23, 26, 36, 0.45)` | `rgba(0, 0, 0, 0.6)` | dialog backdrop, drawer |
-| `--mark-sky-1` | `#ea580c` | `#df5b17` | brand mark, unchanged |
-| `--mark-sky-2` | `#f59e0b` | `#e99b17` | brand mark, unchanged |
-| `--mark-sun` | `#fcd34d` | `#f3ce56` | brand mark, unchanged |
-| `--mark-ink` | `#3b1a35` | `#391c34` | brand mark, unchanged |
+| `--mark-sky-1` | `#322f96` | `#34318f` | brand mark: sky, top (§4, the new-direction logo) |
+| `--mark-sky-2` | `#e9925a` | `#d98a58` | brand mark: sky, bottom |
+| `--mark-sun` | `#fde08a` | `#f3d684` | brand mark: light and window |
+| `--mark-ink` | `#14112e` | `#13102b` | brand mark: tower and land |
 | `--shadow-sm` | `0 1px 2px rgba(23, 26, 36, 0.06)` | `0 1px 2px rgba(0, 0, 0, 0.4)` | cards |
 | `--shadow-md` | `0 4px 12px -2px rgba(23, 26, 36, 0.1), 0 1px 3px rgba(23, 26, 36, 0.06)` | `0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4)` | popovers, toasts |
 | `--shadow-lg` | `0 20px 40px -12px rgba(23, 26, 36, 0.25)` | `0 20px 40px -12px rgba(0, 0, 0, 0.7)` | dialogs |
@@ -325,10 +368,10 @@ The older mockups in `docs/design` keep their colours: they record what was prop
 | `--neutral-soft` | `#ecedee` | `#282b2e` | neutral pill, counts |
 | `--neutral-soft-fg` | `#43484d` | `#d3d6d9` | text on neutral-soft |
 | `--scrim` | `rgba(22, 24, 26, 0.45)` | `rgba(0, 0, 0, 0.6)` | dialog backdrop, drawer |
-| `--mark-sky-1` | `#ea580c` | `#df5b17` | brand mark, unchanged |
-| `--mark-sky-2` | `#f59e0b` | `#e99b17` | brand mark, unchanged |
-| `--mark-sun` | `#fcd34d` | `#f3ce56` | brand mark, unchanged |
-| `--mark-ink` | `#3b1a35` | `#391c34` | brand mark, unchanged |
+| `--mark-sky-1` | `#22272e` | `#353c44` | brand mark: sky, top (§4, the new-direction logo) |
+| `--mark-sky-2` | `#4b5560` | `#5c6772` | brand mark: sky, bottom |
+| `--mark-sun` | `#f4f1e6` | `#ecebe4` | brand mark: light and window |
+| `--mark-ink` | `#16181a` | `#1b1e21` | brand mark: tower and land |
 | `--shadow-sm` | `0 1px 2px rgba(22, 24, 26, 0.06)` | `0 1px 2px rgba(0, 0, 0, 0.4)` | cards |
 | `--shadow-md` | `0 4px 12px -2px rgba(22, 24, 26, 0.1), 0 1px 3px rgba(22, 24, 26, 0.06)` | `0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4)` | popovers, toasts |
 | `--shadow-lg` | `0 20px 40px -12px rgba(22, 24, 26, 0.25)` | `0 20px 40px -12px rgba(0, 0, 0, 0.7)` | dialogs |
