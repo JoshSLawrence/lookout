@@ -99,8 +99,40 @@ describe("a Radio with an aside", () => {
   it("puts its className on the row around the grid", () => {
     const { container } = render(<Radio label="One" aside={preview} className="mark-row" />);
     const row = container.firstElementChild;
-    expect(row).toHaveClass("mark-row", "@container");
+    expect(row).toHaveClass("mark-row", "@container", "has-disabled:opacity-60");
     expect(row?.firstElementChild).not.toHaveClass("mark-row");
+    expect(row?.firstElementChild).not.toHaveClass("has-disabled:opacity-60");
+  });
+
+  it("leaves the input focused after a press on its aside, as a press on its label does", async () => {
+    render(<Radio name="scheme" label="One" help="The first." aside={preview} />);
+    await userEvent.click(screen.getByTestId("preview"));
+    expect(screen.getByRole("radio", { name: "One" })).toHaveFocus();
+  });
+
+  it("isn't chosen by a control in its aside, or a press something else handled", async () => {
+    render(
+      <Radio
+        name="scheme"
+        label="One"
+        aside={
+          <span>
+            <button type="button">More</button>
+            <span
+              data-testid="handled"
+              onClick={(ev) => {
+                ev.preventDefault();
+              }}
+            >
+              Handled
+            </span>
+          </span>
+        }
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "More" }));
+    await userEvent.click(screen.getByTestId("handled"));
+    expect(screen.getByRole("radio", { name: "One" })).not.toBeChecked();
   });
 
   it.each([null, false])("is left out for an aside of %s", (aside) => {

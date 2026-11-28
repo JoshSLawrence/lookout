@@ -214,9 +214,19 @@ function Choice({
       // aside makes the choice, as one on its label does. The keyboard has
       // the input itself.
       onClick={(ev) => {
-        if (!(ev.target instanceof Element) || ev.target.closest("input, label")) return;
+        if (ev.defaultPrevented || !(ev.target instanceof Element)) return;
+        // The input and its label act by themselves, and a control in the
+        // aside, such as a button or a link, is a press of its own.
+        const hit = ev.target.closest(
+          "input, label, a, button, select, textarea, summary, [tabindex]",
+        );
+        if (hit && ev.currentTarget.contains(hit)) return;
         const input = ev.currentTarget.querySelector("input");
-        if (input && !input.disabled) input.click();
+        if (!input || input.disabled) return;
+        // Focused, as a press on its label leaves it, so the arrow keys
+        // then move through the group.
+        input.focus();
+        input.click();
       }}
     >
       {row}
