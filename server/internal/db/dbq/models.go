@@ -616,6 +616,8 @@ type RotationBinding struct {
 	RotationWritesAt          *time.Time
 	RotationWriteNowAt        *time.Time
 	RotationWriteNowBy        *uuid.UUID
+	RotationWriteNowUsedAt    *time.Time
+	RotationWriteNowUsedBy    *uuid.UUID
 }
 
 type RotationPendingClientSecret struct {
@@ -624,6 +626,7 @@ type RotationPendingClientSecret struct {
 	EndAt             *time.Time
 	CreatedAt         time.Time
 	AppRegistrationID uuid.UUID
+	LeaseStartedAt    *time.Time
 }
 
 type SelfRotatedClientView struct {
