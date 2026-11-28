@@ -326,6 +326,9 @@ describe("Organization defaults", () => {
     // Neither limits the other: an hour's sync interval with 10 minutes'
     // list sync interval saves.
     const interval = await field("Sync interval (seconds)");
+    // The sync interval is for tenants with delta queries only.
+    expect(interval).toHaveAccessibleDescription(/each Entra tenant that has delta queries/);
+    expect(interval).toHaveAccessibleDescription(/without them follows the list sync interval/);
     await userEvent.clear(interval);
     await userEvent.type(interval, "3600");
     await userEvent.clear(list);

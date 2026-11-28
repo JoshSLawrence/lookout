@@ -520,7 +520,7 @@ function DefaultsForm({
         <Card title="Sync and schedule" description="These apply to the whole Organization.">
           <DaysSetting
             label="Sync interval (seconds)"
-            help={`How often Lookout checks each Entra tenant for changes: ${String(MIN_SYNC_INTERVAL_SECONDS)} to ${String(MAX_SYNC_INTERVAL_SECONDS)} seconds. A full sync still runs nightly. It applies to the whole Organization, so it has no lock.`}
+            help={`How often Lookout checks each Entra tenant that has delta queries for changes: ${String(MIN_SYNC_INTERVAL_SECONDS)} to ${String(MAX_SYNC_INTERVAL_SECONDS)} seconds. A tenant without them follows the list sync interval. A full sync still runs nightly. It applies to the whole Organization, so it has no lock.`}
             value={draft.syncInterval}
             errors={errors[SYNC_INTERVAL_FIELD]}
             onChange={(syncInterval) => {
