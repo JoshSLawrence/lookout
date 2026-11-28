@@ -648,3 +648,67 @@ func TestListSyncIntervalBoundsMatchTheDatabase(t *testing.T) {
 			tenancy.MinListSyncIntervalSeconds, tenancy.MaxListSyncIntervalSeconds, tenancy.DefaultListSyncIntervalSeconds)
 	}
 }
+
+// An Organization admin demoted, or removed, while Graph answered the delta
+// query switches nothing: the switch locks the Organization and checks the
+// admin again, as every admin write does, so the audit log never records a
+// switch by someone who wasn't an Organization admin.
+func TestTestConnectionSwitchesBackOnlyForAnAdmin(t *testing.T) {
+	parallel(t)
+	fake := azure.NewFakeGraph()
+	var hook atomic.Pointer[func()]
+	h := newHarness(t, harnessOptions{liveGraph: probeHookGraph{fake, &hook}})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
+	now := time.Now()
+	h.entra.Now = func() time.Time { return now }
+	tid := contosoSeed.TenantID
+	fake.SetDeltaUnsupported(tid, true)
+	h.sync(tid)
+	// Graph answers delta queries again.
+	fake.SetDeltaUnsupported(tid, false)
+	blake := h.join(avery, "contoso", "member")
+	wantStatus(t, h.setRole(avery, "contoso", blake.accountID, api.RoleAdmin), http.StatusOK)
+	path := "/api/v1/orgs/contoso/entra-tenants/" + tid.String() + "/test"
+
+	for _, c := range []struct {
+		name   string
+		change func()
+	}{
+		{"demoted", func() {
+			wantStatus(t, h.setRole(avery, "contoso", blake.accountID, api.RoleMember), http.StatusOK)
+		}},
+		{"removed", func() {
+			wantStatus(t, h.call(avery, http.MethodDelete, "/api/v1/orgs/contoso/members/"+blake.accountID.String(), nil), http.StatusNoContent)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			hook.Store(&c.change)
+			now = now.Add(entra.TestInterval)
+			last := h.lastAuditID()
+			// Past the route's check, so the switch's lock refuses it, with
+			// tenancy.ErrForbidden, as every admin write's does.
+			wantError(t, h.call(blake, http.MethodPost, path, nil), http.StatusForbidden, "forbidden")
+			if mode := h.syncMode(tid); mode != "list" {
+				t.Errorf("sync_mode = %q after a test by someone no longer an Organization admin, want list", mode)
+			}
+			if got := h.auditEntriesOf(last, audit.EntraTenantSwitchedToDeltaSync); len(got) != 0 {
+				t.Errorf("recorded a switch back to delta: %v", got)
+			}
+			hook.Store(nil)
+			if c.name == "demoted" {
+				wantStatus(t, h.setRole(avery, "contoso", blake.accountID, api.RoleAdmin), http.StatusOK)
+			}
+		})
+	}
+
+	// An admin who stays one still switches it back.
+	now = now.Add(entra.TestInterval)
+	if res := h.testConnection(avery, "contoso", tid); !res.Ok || !strings.Contains(res.Message, "switched this Entra tenant back") {
+		t.Errorf("test = %+v", res)
+	}
+	if mode := h.syncMode(tid); mode != "delta" {
+		t.Errorf("sync_mode = %q, want delta", mode)
+	}
+}

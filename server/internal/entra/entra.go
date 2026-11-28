@@ -858,8 +858,8 @@ func (s *Service) Test(ctx context.Context, m tenancy.Membership, tenantID uuid.
 	}
 	if row.SyncMode == syncModeList {
 		words, err := s.retryDelta(ctx, m, tg, row)
-		if errors.Is(err, tenancy.ErrNotFound) {
-			// Removed while the test ran.
+		if errors.Is(err, tenancy.ErrNotFound) || errors.Is(err, tenancy.ErrForbidden) {
+			// Removed while the test ran, or the admin is one no longer.
 			return TestResult{}, err
 		}
 		if err != nil {
@@ -880,6 +880,7 @@ const (
 	// The test didn't switch it, as it changed meanwhile.
 	alreadyDeltaWords      = "Microsoft Graph accepted a delta query. This Entra tenant had already switched back to delta query while the test ran."
 	connectionChangedWords = "Microsoft Graph accepted a delta query, but this Entra tenant's connection changed while the test ran, so Lookout left it on list sync. Test the connection again."
+	changedWords           = "Microsoft Graph accepted a delta query, but this Entra tenant changed while the test ran, so Lookout left it on list sync. Test the connection again."
 )
 
 // retryDelta tries a delta query of an Entra tenant with list syncs, for Test
@@ -896,12 +897,18 @@ func (s *Service) retryDelta(ctx context.Context, m tenancy.Membership, tg azure
 	}
 	words := switchedToDeltaWords
 	err = s.inTx(ctx, func(q *dbq.Queries) error {
+		// Still an Organization admin, as the audit entry says, now the
+		// Organization is locked: one demoted or removed while Graph
+		// answered switches nothing.
+		if err := tenancy.LockAsAdmin(ctx, q, m); err != nil {
+			return err
+		}
 		name, err := q.SwitchEntraTenantToDeltaSync(ctx, dbq.SwitchEntraTenantToDeltaSyncParams{
 			OrganizationID: m.OrgID, TenantID: row.TenantID, ConnectionSetAt: row.ClientSecretSetAt,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			// Nothing switched: say what it is now.
-			words, err = changedMeanwhile(ctx, q, m, row.TenantID)
+			words, err = changedMeanwhile(ctx, q, m, row)
 			return err
 		}
 		if err != nil {
@@ -928,21 +935,24 @@ func (s *Service) retryDelta(ctx context.Context, m tenancy.Membership, tg azure
 
 // changedMeanwhile says what an Entra tenant that Test connection found
 // answers delta queries is now, when the test didn't switch it back to delta
-// queries because it changed while the test ran: its connection was saved,
-// which switches it back itself, or changed, or it was removed, which fails
-// with tenancy.ErrNotFound.
-func changedMeanwhile(ctx context.Context, q *dbq.Queries, m tenancy.Membership, tenantID uuid.UUID) (string, error) {
-	now, err := q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: m.OrgID, TenantID: tenantID})
+// queries because it changed while the test ran, from read, the row the test
+// read: its connection was saved, which switches it back itself, or changed,
+// or it was removed, which fails with tenancy.ErrNotFound.
+func changedMeanwhile(ctx context.Context, q *dbq.Queries, m tenancy.Membership, read dbq.EntraTenant) (string, error) {
+	now, err := q.GetEntraTenant(ctx, dbq.GetEntraTenantParams{OrganizationID: m.OrgID, TenantID: read.TenantID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", tenancy.ErrNotFound
 	}
 	if err != nil {
 		return "", fmt.Errorf("read Entra tenant: %w", err)
 	}
-	if now.SyncMode == syncModeDelta {
+	switch {
+	case now.SyncMode == syncModeDelta:
 		return alreadyDeltaWords, nil
+	case !now.ClientSecretSetAt.Equal(read.ClientSecretSetAt):
+		return connectionChangedWords, nil
 	}
-	return connectionChangedWords, nil
+	return changedWords, nil
 }
 
 func failed(err error) TestResult {
