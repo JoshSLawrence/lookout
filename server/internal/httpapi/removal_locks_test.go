@@ -36,10 +36,10 @@ import (
 // gone and records nothing it didn't do.
 func TestCleanupAndOrphansLockTheOrganizationFirst(t *testing.T) {
 	t.Parallel()
-	type run func(r *rotators) error
+	type run func(ctx context.Context, r *rotators) error
 	sweep := func(o *bindingsOrg) run {
-		return func(r *rotators) error {
-			_, err := r.bindings.SweepOrphans(t.Context(), o.contoso, nil)
+		return func(ctx context.Context, r *rotators) error {
+			_, err := r.bindings.SweepOrphans(ctx, o.contoso, nil)
 			return err
 		}
 	}
@@ -49,12 +49,13 @@ func TestCleanupAndOrphansLockTheOrganizationFirst(t *testing.T) {
 	}
 	// rotate readies a rotation of a Rotation binding of HR Portal whose
 	// addPassword answer is lost.
-	rotate := func(o *bindingsOrg) run {
+	rotate := func(t *testing.T, o *bindingsOrg) run {
+		t.Helper()
 		b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
 		o.h.graph.LoseNextAddPasswordAnswers(o.contoso, 1)
 		wantStatus(t, o.h.call(o.blake, http.MethodPost, bindingPath(o.hr.Id, b.Id)+"/rotate", nil), http.StatusAccepted)
-		return func(r *rotators) error {
-			_, err := r.bindings.Rotate(t.Context(), b.Id)
+		return func(ctx context.Context, r *rotators) error {
+			_, err := r.bindings.Rotate(ctx, b.Id)
 			return err
 		}
 	}
@@ -69,7 +70,7 @@ func TestCleanupAndOrphansLockTheOrganizationFirst(t *testing.T) {
 		// a row the removal's cascade needs; trigger, which the path calls
 		// just before that transaction, sets the hook that starts the
 		// removal holding the Organization (start).
-		prepare func(o *bindingsOrg) run
+		prepare func(t *testing.T, o *bindingsOrg) run
 		locks   string
 		trigger func(h *hooks, start func())
 		// cascades has the removal also lock the app registrations, as its cascade does
@@ -83,14 +84,14 @@ func TestCleanupAndOrphansLockTheOrganizationFirst(t *testing.T) {
 		records  string
 		whenGone bool
 	}{
-		{"self-rotation cleans up a superseded client secret", func(o *bindingsOrg) run {
+		{"self-rotation cleans up a superseded client secret", func(_ *testing.T, o *bindingsOrg) run {
 			id := o.h.entraSelfRotationID(o.contoso)
 			o.h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
 			o.h.shiftClock(160)
 			o.h.mustSelfRotate(id, false, selfrotation.OutcomeRotated)
 			o.h.shiftClock(185)
-			return func(r *rotators) error {
-				_, err := r.self.Check(t.Context(), id, false)
+			return func(ctx context.Context, r *rotators) error {
+				_, err := r.self.Check(ctx, id, false)
 				return err
 			}
 		}, "ForgetSupersededConnectionSecret", func(h *hooks, start func()) {
@@ -101,7 +102,7 @@ func TestCleanupAndOrphansLockTheOrganizationFirst(t *testing.T) {
 				return err
 			}
 		}, true, "connection.cleaned_up", false},
-		{"the sweep deletes an orphan", func(o *bindingsOrg) run {
+		{"the sweep deletes an orphan", func(_ *testing.T, o *bindingsOrg) run {
 			orphan(o)
 			return sweep(o)
 		}, "DeleteMirroredClientSecret", func(h *hooks, start func()) {
@@ -112,14 +113,14 @@ func TestCleanupAndOrphansLockTheOrganizationFirst(t *testing.T) {
 				return err
 			}
 		}, false, "client_secret.orphan_deleted", true},
-		{"the sweep reports an orphan", func(o *bindingsOrg) run {
+		{"the sweep reports an orphan", func(_ *testing.T, o *bindingsOrg) run {
 			o.h.setOrphanHandling(o.avery, api.ReportOnly)
 			orphan(o)
 			return sweep(o)
 		}, "LockAttempt", func(h *hooks, start func()) {
 			h.beforeApplication = func() { h.beforeApplication = nil; start() }
 		}, false, "client_secret.orphan_reported", false},
-		{"the sweep records an orphan Entra won't delete", func(o *bindingsOrg) run {
+		{"the sweep records an orphan Entra won't delete", func(_ *testing.T, o *bindingsOrg) run {
 			orphan(o)
 			o.h.hooks.removePassword = refuse
 			return sweep(o)
@@ -138,9 +139,9 @@ func TestCleanupAndOrphansLockTheOrganizationFirst(t *testing.T) {
 				return err
 			}
 		}, false, "client_secret.orphan_deleted", true},
-		{"a rotation reports its orphan", func(o *bindingsOrg) run {
+		{"a rotation reports its orphan", func(t *testing.T, o *bindingsOrg) run {
 			o.h.setOrphanHandling(o.avery, api.ReportOnly)
-			return rotate(o)
+			return rotate(t, o)
 		}, "LockAttempt", func(h *hooks, start func()) {
 			h.beforeApplication = func() { h.beforeApplication = nil; start() }
 		}, false, "client_secret.orphan_reported", false},
@@ -149,7 +150,7 @@ func TestCleanupAndOrphansLockTheOrganizationFirst(t *testing.T) {
 			parallel(t)
 			o := newBindingsOrg(t)
 			h := o.h
-			run := tc.prepare(o)
+			run := tc.prepare(t, o)
 			hook := &afterQuery{name: tc.locks}
 			r := newRotators(t, h, hook)
 			process := dbtest.OtherProcess(t, h.pool)
@@ -159,7 +160,7 @@ func TestCleanupAndOrphansLockTheOrganizationFirst(t *testing.T) {
 				done.Go(func() { removed = o.removeContoso() })
 				o.waitForLock(process)
 			})
-			err := run(r)
+			err := run(t.Context(), r)
 			done.Wait()
 			if !hook.ran.Load() {
 				t.Fatalf("it never ran %s", tc.locks)
@@ -175,7 +176,7 @@ func TestCleanupAndOrphansLockTheOrganizationFirst(t *testing.T) {
 			parallel(t)
 			o := newBindingsOrg(t)
 			h := o.h
-			run := tc.prepare(o)
+			run := tc.prepare(t, o)
 			r := newRotators(t, h, nil)
 			process := dbtest.OtherProcess(t, h.pool)
 			removal := make(chan error, 1)
@@ -186,7 +187,7 @@ func TestCleanupAndOrphansLockTheOrganizationFirst(t *testing.T) {
 				// The removal holds its locks before the path goes on.
 				o.waitForOrganizationLock(process)
 			})
-			err := run(r)
+			err := run(t.Context(), r)
 			if !started {
 				t.Fatal("the removal never started")
 			}
