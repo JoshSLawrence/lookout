@@ -1,7 +1,7 @@
 import type { LinkProps } from "@tanstack/react-router";
 
 import type { ActivityOf } from "./api/queries";
-import type { AuditObject, AuditPage } from "./api/client";
+import type { AuditEntry, AuditObject, AuditPage } from "./api/client";
 import { connectionPage } from "./connectionPages";
 import type { AuditName, AuditSentence } from "./labels";
 
@@ -38,16 +38,21 @@ function key(o: Pick<AuditObject, "type" | "id">): string {
 
 /**
  * The objects that loaded pages of audit entries say the reader may open,
- * which their sentences link to.
+ * which their sentences link to. The Organization's settings are one a
+ * page, so they're matched by kind, whatever the ID.
  */
 export class OpenableObjects {
   private readonly keys: Set<string>;
+  private readonly organization: boolean;
 
   constructor(pages: Pick<AuditPage, "objects">[] = []) {
-    this.keys = new Set(pages.flatMap((p) => p.objects.map(key)));
+    const objects = pages.flatMap((p) => p.objects);
+    this.keys = new Set(objects.map(key));
+    this.organization = objects.some((o) => o.type === "organization");
   }
 
   has(o: Pick<AuditObject, "type" | "id">): boolean {
+    if (o.type === "organization") return this.organization;
     return this.keys.has(key(o));
   }
 }
@@ -62,12 +67,21 @@ export function activityObject(of: ActivityOf): AuditObject {
   return { type: "entra_tenant", id: of.entraTenantId };
 }
 
+/** Whether the page's objects have name, or, for several, any one of them. */
+function openable(name: AuditName, objects: OpenableObjects): boolean {
+  const ids = name.anyOf ?? [name.id];
+  return ids.some((id) => objects.has({ type: name.type, id }));
+}
+
 /**
- * The page of an object an audit sentence names, or undefined if it isn't
+ * The place of an object an audit sentence names, or undefined if it isn't
  * a link: it has no name to link, the page's objects don't have it (it's
  * gone, or the reader may not open it), it's the page's own object (own),
- * or its kind isn't linked yet. A Rotation binding's page is under its app
- * registration's, so one named without it isn't.
+ * or its kind isn't linked. A part of the page's own object in another
+ * place, such as a Team's Defaults in its Activity, is a link. A Rotation
+ * binding's page is under its app registration's, so one named without it
+ * isn't; nor is a client secret, whose app registration's Client secrets
+ * tab shows it, and marks it, unless it's one of several with one name.
  */
 export function auditNamePage(
   orgSlug: string,
@@ -75,13 +89,21 @@ export function auditNamePage(
   objects: OpenableObjects,
   own?: Pick<AuditObject, "type" | "id">,
 ): LinkProps | undefined {
-  if (name.name === "" || !objects.has(name)) return undefined;
-  if (own !== undefined && own.type === name.type && own.id === name.id) return undefined;
+  if (name.name === "" || !openable(name, objects)) return undefined;
+  if (
+    own !== undefined &&
+    name.place === undefined &&
+    own.type === name.type &&
+    own.id === name.id
+  ) {
+    return undefined;
+  }
   switch (name.type) {
     case "app_registration":
       return {
         to: "/o/$orgSlug/app-registrations/$appRegistrationId",
         params: { orgSlug, appRegistrationId: name.id },
+        ...(name.place === "details" ? { search: { tab: "details" } } : {}),
       };
     case "rotation_binding":
       if (name.appRegistrationId === undefined) return undefined;
@@ -101,6 +123,53 @@ export function auditNamePage(
       return connectionPage(orgSlug, "vault", name.id);
     case "mail_connection":
       return connectionPage(orgSlug, "mail", name.id);
+    case "client_secret":
+      if (name.appRegistrationId === undefined) return undefined;
+      return {
+        to: "/o/$orgSlug/app-registrations/$appRegistrationId",
+        params: { orgSlug, appRegistrationId: name.appRegistrationId },
+        search: { tab: "client-secrets" },
+      };
+    // A decided request is in the Requests list's Decided tab, filtered
+    // to its kind and Team (#294, D12).
+    case "claim_request":
+    case "membership_request":
+      return {
+        to: "/o/$orgSlug/requests",
+        params: { orgSlug },
+        search: {
+          tab: "decided",
+          kind: name.type === "claim_request" ? "claim" : "membership",
+          ...(name.teamId === undefined ? {} : { teamId: name.teamId }),
+        },
+      };
+    case "invitation":
+      return { to: "/o/$orgSlug/members", params: { orgSlug }, search: { tab: "invitations" } };
+    case "extra_address":
+      return name.teamId === undefined
+        ? { to: "/o/$orgSlug/email/extra-addresses", params: { orgSlug } }
+        : {
+            to: "/o/$orgSlug/teams/$teamId",
+            params: { orgSlug, teamId: name.teamId },
+            search: { tab: "notifications" },
+          };
+    case "team_settings":
+      return {
+        to: "/o/$orgSlug/teams/$teamId",
+        params: { orgSlug, teamId: name.id },
+        search: { tab: name.place === "notifications" ? "notifications" : "defaults" },
+      };
+    case "organization":
+      switch (name.place) {
+        case "extra-addresses":
+          return { to: "/o/$orgSlug/email/extra-addresses", params: { orgSlug } };
+        case "key-vaults":
+          return { to: "/o/$orgSlug/key-vaults", params: { orgSlug } };
+        default:
+          return { to: "/o/$orgSlug/defaults", params: { orgSlug } };
+      }
+    case "subscription":
+      return { to: "/o/$orgSlug/notifications", params: { orgSlug }, hash: "subscriptions" };
     default:
       return undefined;
   }
@@ -112,16 +181,31 @@ export interface AuditLink {
   link: LinkProps;
   /**
    * Its accessible name: its words, then its kind ("Vault writer, Key Vault
-   * connection"), or undefined, its words alone, for words that describe it
-   * and so say its kind already ("the Mail connection").
+   * connection"), or the names that say which words are ("claim request,
+   * Payments, Payroll API"), or undefined, its words alone, for words that
+   * describe it and so say its kind already ("the Mail connection") or say
+   * it all ("Organization defaults").
    */
   label: string | undefined;
+}
+
+/** A name's accessible name, as AuditLink's label says. */
+function linkLabel(name: AuditName): string | undefined {
+  if (name.description) return undefined;
+  if (name.words) {
+    return name.about === undefined || name.about.length === 0
+      ? undefined
+      : [name.name, ...name.about].join(", ");
+  }
+  return `${name.name}, ${auditObjectKind[name.type]}`;
 }
 
 /**
  * Which names in a sentence are links, part by part, as auditNamePage says,
  * undefined for words and for the names that aren't: an object's name after
- * its first link, and any name after maxLinks of them.
+ * its first link, and any after maxLinks of them. Names link before words
+ * for an object (AuditName.words), so where a sentence would have more than
+ * maxLinks, words are what's left plain (#294, §12.1).
  */
 export function sentenceLinks(
   sentence: AuditSentence,
@@ -129,18 +213,39 @@ export function sentenceLinks(
   objects: OpenableObjects,
   own?: Pick<AuditObject, "type" | "id">,
 ): (AuditLink | undefined)[] {
+  const out: (AuditLink | undefined)[] = sentence.map(() => undefined);
   const linked = new Set<string>();
-  return sentence.map((part) => {
-    if (typeof part === "string") return undefined;
-    const key = `${part.type}:${part.id}`;
-    if (linked.has(key) || linked.size >= maxLinks) return undefined;
-    const link = auditNamePage(orgSlug, part, objects, own);
-    if (link === undefined) return undefined;
-    linked.add(key);
-    return {
-      key,
-      link,
-      label: part.description ? undefined : `${part.name}, ${auditObjectKind[part.type]}`,
-    };
-  });
+  for (const words of [false, true]) {
+    sentence.forEach((part, i) => {
+      if (typeof part === "string" || (part.words === true) !== words) return;
+      // An object's places are each their own link: an app registration,
+      // and its Note.
+      const key = `${part.type}:${part.id}:${part.place ?? ""}`;
+      if (linked.has(key) || linked.size >= maxLinks) return;
+      const link = auditNamePage(orgSlug, part, objects, own);
+      if (link === undefined) return;
+      linked.add(key);
+      out[i] = { key, link, label: linkLabel(part) };
+    });
+  }
+  return out;
+}
+
+/**
+ * The Who column's link, to the member's page, for the reader who may open
+ * it, as the page's objects say: an Organization admin. Lookout, and anyone
+ * not a member now, isn't one. It's outside the sentence, so it doesn't
+ * count toward its links.
+ */
+export function actorLink(
+  orgSlug: string,
+  entry: AuditEntry,
+  objects: OpenableObjects,
+): AuditLink | undefined {
+  const account = entry.actor.account;
+  if (account === null) return undefined;
+  const name: AuditName = { type: "account", id: account.id, name: account.displayName };
+  const link = auditNamePage(orgSlug, name, objects);
+  if (link === undefined) return undefined;
+  return { key: `account:${account.id}`, link, label: linkLabel(name) };
 }

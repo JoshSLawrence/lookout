@@ -463,12 +463,17 @@ function sharedWith(e: AuditEntry): AuditName | string {
 }
 
 /**
- * An object an audit sentence names, which has a page: its type and ID, by
- * which the page's objects say whether the reader may open it, and its name
- * as the entry recorded it, which is the link's text.
+ * An object an audit sentence names, which has a place, a page or a tab or
+ * list that shows it: its type and ID, by which the page's objects say
+ * whether the reader may open it, and its name as the entry recorded it,
+ * which is the link's text.
  */
 export interface AuditName {
   type: AuditObject["type"];
+  /**
+   * Its ID, as the page's objects name it. The Organization's settings have
+   * none: there's one Organization a page, so its objects name them once.
+   */
   id: string;
   name: string;
   /**
@@ -476,8 +481,37 @@ export interface AuditName {
    * rather than its name, and so already say its kind.
    */
   description?: true;
-  /** A Rotation binding's app registration, whose page its own is under. */
+  /**
+   * Whether name is words for it, such as "claim request" or "defaults",
+   * rather than its name. Under the cap of links, a name links first.
+   */
+  words?: true;
+  /**
+   * The names in its sentence that say which one words are, which a screen
+   * reader hears after them: "claim request, Payments, Payroll API".
+   */
+  about?: string[];
+  /**
+   * The tab or page of its place that shows this part of it, such as a
+   * Team's Defaults, or an app registration's Note on its Details tab. It's
+   * linked from the page of the object itself.
+   */
+  place?: "defaults" | "notifications" | "details" | "extra-addresses" | "key-vaults";
+  /**
+   * The app registration of a Rotation binding or a client secret, whose
+   * page shows it.
+   */
   appRegistrationId?: string;
+  /**
+   * The Team of a request or an extra address, whose requests or tab shows
+   * it. An extra address with none is the Organization digest's.
+   */
+  teamId?: string;
+  /**
+   * Several client secrets with one name, by key ID: it links, to their
+   * tab, if any one of them may be opened.
+   */
+  anyOf?: string[];
 }
 
 /** An audit entry's sentence: its words, and the objects it names, in order. */
@@ -544,8 +578,10 @@ function named(
   type: AuditObject["type"],
   id: string | null | undefined,
   name: string,
+  teamId?: string | null,
 ): AuditName | string {
-  return id ? { type, id, name } : name;
+  if (!id || !name) return name;
+  return teamId ? { type, id, name, teamId } : { type, id, name };
 }
 
 /** The app registration an entry is related to, by the name its details give it. */
@@ -581,6 +617,80 @@ function binding(e: AuditEntry, id?: string): AuditName | string {
   return { type: "rotation_binding", id: bindingId, name, appRegistrationId };
 }
 
+/**
+ * A client secret an entry names, by name, its key ID, keyId, and its app
+ * registration, whose Client secrets tab shows it.
+ */
+function clientSecret(e: AuditEntry, name: string, keyId: string): AuditName | string {
+  const appRegistrationId = e.appRegistrationId ?? text(e.details, "appRegistrationId");
+  if (!name || !keyId || !appRegistrationId) return name;
+  return { type: "client_secret", id: keyId, name, appRegistrationId };
+}
+
+/** The names a sentence gives, without the empty ones, for words' about. */
+function names(...parts: (AuditName | string)[]): string[] {
+  return parts.map((p) => (typeof p === "string" ? p : p.name)).filter((n) => n !== "");
+}
+
+/**
+ * A Team's settings an entry names, by words, words: its Defaults or its
+ * Team digest and email, in their place, for the Team it's related to or
+ * the one whose ID is id.
+ */
+function teamSettings(
+  e: AuditEntry,
+  words: string,
+  place: "defaults" | "notifications",
+  id: string | null = e.teamId ?? text(e.details, "teamId"),
+): AuditName | string {
+  if (!id) return words;
+  return { type: "team_settings", id, name: words, words: true, about: names(team(e, id)), place };
+}
+
+/**
+ * The Organization's settings, by words: its defaults and time zone, its
+ * digest's extra addresses, or what its vaults may be, in their place.
+ */
+function organizationSettings(
+  words: string,
+  place: "defaults" | "extra-addresses" | "key-vaults",
+): AuditName {
+  return { type: "organization", id: "", name: words, words: true, place };
+}
+
+/**
+ * The request an entry is about, its target, by words: a claim request, or
+ * a Membership request, which the Requests list shows by its kind and Team.
+ */
+function request(
+  e: AuditEntry,
+  type: "claim_request" | "membership_request",
+  words: string,
+  about: string[],
+  id: string = e.target.id,
+): AuditName | string {
+  if (!id) return words;
+  return {
+    type,
+    id,
+    name: words,
+    words: true,
+    about,
+    ...(e.teamId ? { teamId: e.teamId } : {}),
+  };
+}
+
+/**
+ * An extra address an entry names, by its address: a Team's, on the Team's
+ * Notifications tab, or the Organization digest's.
+ */
+function extraAddress(e: AuditEntry, of: "team" | "organization"): AuditName | string {
+  const d = e.details;
+  // A Team's needs its Team, to say whose tab shows it.
+  if (of === "team" && !e.teamId) return text(d, "address");
+  return named("extra_address", text(d, "extraAddressId"), text(d, "address"), e.teamId);
+}
+
 /** Describes an audit entry in a sentence, from its action and details. */
 export function describeAuditEntry(e: AuditEntry): string {
   return auditSentence(e)
@@ -614,15 +724,15 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     case "member.removed":
       return s`Removed ${target(e, text(d, "displayName"))} from the Organization`;
     case "invitation.sent":
-      return `Invited ${text(d, "email")}`;
+      return s`Invited ${target(e, text(d, "email"))}`;
     case "invitation.resent":
-      return `Resent the Invitation to ${text(d, "email")}`;
+      return s`Resent the Invitation to ${target(e, text(d, "email"))}`;
     case "invitation.revoked":
-      return `Revoked the Invitation to ${text(d, "email")}`;
+      return s`Revoked the Invitation to ${target(e, text(d, "email"))}`;
     case "invitation.accepted":
-      return `Accepted the Invitation to ${text(d, "email")}`;
+      return s`Accepted the Invitation to ${target(e, text(d, "email"))}`;
     case "invitation.declined":
-      return `Declined the Invitation to ${text(d, "email")}`;
+      return s`Declined the Invitation to ${target(e, text(d, "email"))}`;
     case "mail_connection.created":
       return s`Set up the ${described(e, "Mail connection")}, sending as ${text(d, "senderMailbox")}`;
     case "mail_connection.updated":
@@ -687,27 +797,27 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     case "key_vault.removed":
       return s`Removed the Registered vault ${target(e, text(d, "name"))} (${text(d, "vaultUri")})`;
     case "key_vault_settings.updated":
-      return s`Changed what new Rotation bindings may use from ${unregisteredVaults(d.from)} to ${unregisteredVaults(d.to)}`;
+      return s`Changed ${organizationSettings("what new Rotation bindings may use", "key-vaults")} from ${unregisteredVaults(d.from)} to ${unregisteredVaults(d.to)}`;
     case "team.created":
       return s`Created the Team ${target(e, text(d, "team"))}`;
     case "team.deleted":
       return s`Deleted the Team ${target(e, text(d, "team"))}`;
     case "team.member_added":
       return text(d, "via") === "membership_request"
-        ? s`Added ${member(d)} to ${team(e)} as ${teamRoleName(text(d, "role"))}, by approving their Membership request`
+        ? s`Added ${member(d)} to ${team(e)} as ${teamRoleName(text(d, "role"))}, by approving their ${request(e, "membership_request", "Membership request", names(member(d), team(e)), text(d, "membershipRequestId"))}`
         : s`Added ${member(d)} to ${team(e)} as ${teamRoleName(text(d, "role"))}${replacing(d)}`;
     case "membership_request.submitted":
       return s`Asked to join ${team(e)}`;
     case "membership_request.approved":
       return d.automatic === true
-        ? s`Approved ${member(d)}’s request to join ${team(e)} automatically: they were added to it`
-        : s`Approved ${member(d)}’s request to join ${team(e)}`;
+        ? s`Approved ${member(d)}’s ${joinRequest(e)} to join ${team(e)} automatically: they were added to it`
+        : s`Approved ${member(d)}’s ${joinRequest(e)} to join ${team(e)}`;
     case "membership_request.denied":
-      return s`Denied ${member(d)}’s request to join ${team(e)}`;
+      return s`Denied ${member(d)}’s ${joinRequest(e)} to join ${team(e)}`;
     case "membership_request.cancelled":
       return d.automatic === true
-        ? s`Cancelled ${member(d)}’s request to join ${team(e)} automatically`
-        : s`Cancelled their request to join ${team(e)}`;
+        ? s`Cancelled ${member(d)}’s ${joinRequest(e)} to join ${team(e)} automatically`
+        : s`Cancelled their ${joinRequest(e)} to join ${team(e)}`;
     case "team.member_role_changed":
       return s`Changed ${member(d)} in ${team(e)} from ${teamRoleName(text(d, "from"))} to ${teamRoleName(text(d, "to"))}${replacing(d)}`;
     case "team.member_removed":
@@ -726,33 +836,33 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return `Removed ${plural(n, "app registration default")} on upgrade: new Rotation bindings start from their Team’s defaults`;
     }
     case "organization_defaults.overrides_cleared":
-      return `Cleared overrides of Locked Organization defaults, kept from before a Lock cleared them: ${describeClearedOverrides(d.clearedOverrides)}`;
+      return s`Cleared overrides of Locked ${organizationSettings("Organization defaults", "defaults")}, kept from before a Lock cleared them: ${describeClearedOverrides(d.clearedOverrides)}`;
     case "organization.time_zone_changed":
-      return `Changed the Organization’s time zone from ${text(d, "from")} to ${text(d, "to")}`;
+      return s`Changed the Organization’s ${organizationSettings("time zone", "defaults")} from ${text(d, "from")} to ${text(d, "to")}`;
     case "team.digest_changed":
-      return s`Set the Team digest of ${team(e)} to ${describeDigest(d.to)}`;
+      return s`Set the ${teamSettings(e, "Team digest", "notifications")} of ${team(e)} to ${describeDigest(d.to)}`;
     case "organization_digest.changed":
       return `Set their Organization digest to ${describeDigest(d.to)}`;
     case "team.digest_sent":
-      return s`Sent the Team digest of ${team(e)} now, ${describeDigestAudience(d)}`;
+      return s`Sent the ${teamSettings(e, "Team digest", "notifications")} of ${team(e)} now, ${describeDigestAudience(d)}`;
     case "organization_digest.sent":
       return `Sent the Organization digest now, ${describeDigestAudience(d)}`;
     case "team.email_opt_out_changed":
-      return s`Turned ${d.receiving === true ? "on" : "off"} ${teamEmailGroupInSentence[text(d, "group")] ?? text(d, "group")} from ${team(e)}`;
+      return s`Turned ${d.receiving === true ? "on" : "off"} ${teamEmailGroup(e)} from ${team(e)}`;
     case "team.extra_address_added":
-      return s`Added ${text(d, "address")} to the email of ${team(e)} (${describeReceives(d.receives)})`;
+      return s`Added ${extraAddress(e, "team")} to the email of ${team(e)} (${describeReceives(d.receives)})`;
     case "team.extra_address_changed":
-      return s`Changed what ${text(d, "address")} gets of the email of ${team(e)}: ${describeReceives(d.to)}`;
+      return s`Changed what ${extraAddress(e, "team")} gets of the email of ${team(e)}: ${describeReceives(d.to)}`;
     case "team.extra_address_removed":
       return s`Removed ${text(d, "address")} from the email of ${team(e)}`;
     case "organization.digest_extra_address_added":
-      return `Added ${text(d, "address")} to the Organization digest (${digestVersionLabel(d.version)})`;
+      return s`Added ${extraAddress(e, "organization")} to the Organization digest (${digestVersionLabel(d.version)})`;
     case "organization.digest_extra_address_changed":
-      return `Changed ${text(d, "address")} to the ${digestVersionLabel(d.to)} of the Organization digest`;
+      return s`Changed ${extraAddress(e, "organization")} to the ${digestVersionLabel(d.to)} of the Organization digest`;
     case "organization.digest_extra_address_removed":
       return `Removed ${text(d, "address")} from the Organization digest`;
     case "organization.digest_extra_schedule_changed":
-      return `Set the Organization digest to extra addresses to ${describeDigest(d.to)}`;
+      return s`Set the ${organizationSettings("Organization digest to extra addresses", "extra-addresses")} to ${describeDigest(d.to)}`;
     case "organization.extra_address_settings_changed":
       return describeExtraAddressSettingsChange(d);
     case "note.edited":
@@ -760,8 +870,8 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
         return s`Edited the Note on the Rotation binding ${binding(e, text(d, "bindingId"))} of ${app(e)}`;
       }
       return text(d, "clientSecret") || text(d, "clientSecretId")
-        ? s`Edited the Note on the client secret ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} of ${app(e)}`
-        : s`Edited the Note on ${app(e)}`;
+        ? s`Edited the Note on the client secret ${clientSecret(e, text(d, "clientSecret") || text(d, "clientSecretKeyId"), text(d, "clientSecretKeyId"))} of ${app(e)}`
+        : s`Edited the ${appNote(e)} on ${app(e)}`;
     case "app_registration.claimed":
       return s`Claimed ${app(e)} for ${team(e)}${claimMethod(text(d, "method"))}`;
     case "app_registration.released":
@@ -771,15 +881,15 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     case "claim_request.submitted":
       return s`Requested ${app(e)} for ${team(e)}`;
     case "claim_request.approved":
-      return s`Approved ${team(e)}’s claim request for ${app(e)}`;
+      return s`Approved ${team(e)}’s ${claimRequest(e)} for ${app(e)}`;
     case "claim_request.denied":
       return d.automatic === true
-        ? s`Denied ${team(e)}’s claim request for ${app(e)} automatically`
-        : s`Denied ${team(e)}’s claim request for ${app(e)}`;
+        ? s`Denied ${team(e)}’s ${claimRequest(e)} for ${app(e)} automatically`
+        : s`Denied ${team(e)}’s ${claimRequest(e)} for ${app(e)}`;
     case "claim_request.cancelled":
       return d.automatic === true
-        ? s`Cancelled ${team(e)}’s claim request for ${app(e)} automatically`
-        : s`Cancelled ${team(e)}’s claim request for ${app(e)}`;
+        ? s`Cancelled ${team(e)}’s ${claimRequest(e)} for ${app(e)} automatically`
+        : s`Cancelled ${team(e)}’s ${claimRequest(e)} for ${app(e)}`;
     case "exemption.set":
       return s`Exempted ${exemptionSubject(e)} from management${d.expiryWarnings === false ? ", with expiry warnings off" : ""}: “${text(d, "reason")}”`;
     case "exemption.changed":
@@ -811,27 +921,27 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
         ? s`Rotated ${app(e)}’s client secret into ${binding(e)}, repairing the Broken binding`
         : s`Rotated ${app(e)}’s client secret into ${binding(e)}`;
     case "rotation_binding.cleanup_forced":
-      return s`Forced the cleanup of ${clientSecretName(d)} of ${app(e)}`;
+      return s`Forced the cleanup of ${clientSecretName(e)} of ${app(e)}`;
     case "rotation_binding.cleaned_up":
       return d.alreadyGone === true
-        ? s`Stopped tracking ${clientSecretName(d)} of ${app(e)}, already gone from Entra`
-        : s`Deleted ${clientSecretName(d)} of ${app(e)} from Entra${d.forced === true ? ", as forced" : ""}`;
+        ? s`Stopped tracking ${clientSecretName(e)} of ${app(e)}, already gone from Entra`
+        : s`Deleted ${clientSecretName(e)} of ${app(e)} from Entra${d.forced === true ? ", as forced" : ""}`;
     case "rotation_binding.cleanup_failed":
-      return s`Couldn’t delete ${clientSecretName(d)} of ${app(e)} from Entra`;
+      return s`Couldn’t delete ${clientSecretName(e)} of ${app(e)} from Entra`;
     case "client_secret.orphan_deleted":
-      return s`Deleted the orphaned client secret ${text(d, "clientSecret") || text(d, "keyId")} of ${app(e)} from Entra`;
+      return s`Deleted the orphaned client secret ${clientSecret(e, text(d, "clientSecret") || text(d, "keyId"), text(d, "keyId"))} of ${app(e)} from Entra`;
     case "client_secret.orphan_reported":
-      return s`Found the orphaned client secret ${text(d, "clientSecret") || text(d, "keyId")} on ${app(e)}, and left it in Entra`;
+      return s`Found the orphaned client secret ${clientSecret(e, text(d, "clientSecret") || text(d, "keyId"), text(d, "keyId"))} on ${app(e)}, and left it in Entra`;
     case "client_secret.orphan_ambiguous":
-      return s`Found several client secrets named ${text(d, "clientSecret")} on ${app(e)}, so couldn’t tell which Lookout created, and left them all`;
+      return s`Found several client secrets named ${clientSecretsNamed(e)} on ${app(e)}, so couldn’t tell which Lookout created, and left them all`;
     case "organization.orphan_handling_changed":
-      return `Changed the Orphan handling from ${orphanHandlingName(text(d, "from"))} to ${orphanHandlingName(text(d, "to"))}`;
+      return s`Changed the ${organizationSettings("Orphan handling", "defaults")} from ${orphanHandlingName(text(d, "from"))} to ${orphanHandlingName(text(d, "to"))}`;
     case "rotation_binding.recovered":
       return s`The Rotation binding ${binding(e)} of ${app(e)} is no longer broken: its current client secret is in Entra`;
     case "rotation_binding.broken":
       return s`The Rotation binding ${binding(e)} of ${app(e)} is broken: its current client secret is gone from Entra`;
     case "rotation_binding.repaired":
-      return s`Repaired the Rotation binding ${binding(e)} of ${app(e)}, adopting ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} as current${endedExemption(d)}`;
+      return s`Repaired the Rotation binding ${binding(e)} of ${app(e)}, adopting ${clientSecret(e, text(d, "clientSecret") || text(d, "clientSecretKeyId"), text(d, "clientSecretKeyId"))} as current${endedExemption(d)}`;
     case "rotation_binding.paused":
       return s`Paused the Rotation binding ${binding(e)}: ${app(e)} was deleted in Entra`;
     case "rotation_binding.resumed":
@@ -859,15 +969,15 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     case "connection.cleaned_up":
       return s`Removed a superseded client secret of ${connectionName(e)}`;
     case "subscription.created":
-      return `Created a Subscription${subscriber(d)}`;
+      return s`Created a ${subscription(e)}${subscriber(d)}`;
     case "subscription.updated":
-      return `Changed a Subscription${subscriber(d)}`;
+      return s`Changed a ${subscription(e)}${subscriber(d)}`;
     case "subscription.deleted":
       return `Deleted a Subscription${subscriber(d)}`;
     case "app_registration.overrides_cleared":
       return d.lockedBy === "team"
-        ? s`Locking the ${team(e, text(d, "teamId"))} Team’s defaults cleared overrides on ${app(e)}: ${describeClearedOverrides(d.cleared)}`
-        : s`Cleared overrides of Locked Organization defaults on ${app(e)}: ${describeClearedOverrides(d.cleared)}`;
+        ? s`Locking the ${team(e, text(d, "teamId"))} Team’s ${teamSettings(e, "defaults", "defaults", text(d, "teamId"))} cleared overrides on ${app(e)}: ${describeClearedOverrides(d.cleared)}`
+        : s`Cleared overrides of Locked ${organizationSettings("Organization defaults", "defaults")} on ${app(e)}: ${describeClearedOverrides(d.cleared)}`;
     case "team.rotation_defaults_changed":
       return describeTeamDefaultsChange(e);
     case "team.rotation_defaults_cleared":
@@ -893,6 +1003,61 @@ function subscriber(d: Record<string, unknown>): string {
   return text(d, "subscriber") === "team" ? ` for the Team ${text(d, "team")}` : "";
 }
 
+/**
+ * The Subscription an entry is about, its target, by words: one is only
+ * ever offered to the member whose it is, so it's theirs.
+ */
+function subscription(e: AuditEntry): AuditName {
+  return {
+    type: "subscription",
+    id: e.target.id,
+    name: "Subscription",
+    words: true,
+    about: ["yours"],
+  };
+}
+
+/** The claim request an entry is about, by words, and the names that say which. */
+function claimRequest(e: AuditEntry): AuditName | string {
+  return request(e, "claim_request", "claim request", names(team(e), app(e)));
+}
+
+/**
+ * The Membership request an entry is about, by its word "request", and the
+ * names that say which: its requester, or the actor, who cancelled their
+ * own, and its Team.
+ */
+function joinRequest(e: AuditEntry): AuditName | string {
+  const requester = text(e.details, "displayName") || (e.actor.account?.displayName ?? "");
+  return request(e, "membership_request", "request", names(requester, team(e)));
+}
+
+/** An app registration's own Note, on its Details tab. */
+function appNote(e: AuditEntry): AuditName | string {
+  const a = app(e);
+  if (typeof a === "string") return "Note";
+  return { ...a, name: "Note", words: true, about: names(a), place: "details" };
+}
+
+/**
+ * A group of a Team's email, as its Team member turned it on or off, by its
+ * name: "the Team digest", "Routine updates", "Needs attention emails". The
+ * group's name is a link to the Team's Notifications tab.
+ */
+function teamEmailGroup(e: AuditEntry): AuditSentence {
+  const group = text(e.details, "group");
+  switch (group) {
+    case "digest":
+      return s`the ${teamSettings(e, "Team digest", "notifications")}`;
+    case "routine":
+      return s`${teamSettings(e, "Routine updates", "notifications")}`;
+    case "attention":
+      return s`${teamSettings(e, "Needs attention", "notifications")} emails`;
+    default:
+      return [teamEmailGroupInSentence[group] ?? group];
+  }
+}
+
 /** How an Orphan handling reads in a sentence. */
 function orphanHandlingName(h: string): string {
   switch (h) {
@@ -912,7 +1077,7 @@ function orphanHandlingName(h: string): string {
 function exemptionSubject(e: AuditEntry): AuditSentence {
   const d = e.details;
   if (text(d, "scope") !== "client_secret") return s`${app(e)}`;
-  return s`the client secret ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} of ${app(e)}`;
+  return s`the client secret ${clientSecret(e, text(d, "clientSecret") || text(d, "clientSecretKeyId"), text(d, "clientSecretKeyId"))} of ${app(e)}`;
 }
 
 /**
@@ -984,12 +1149,27 @@ function record(v: unknown): Record<string, unknown> {
     : {};
 }
 
-/** A client secret in an audit entry: its display name, or its key ID. */
-function clientSecretName(d: Record<string, unknown>): string {
-  const name = text(d, "clientSecret");
-  return name
-    ? `the superseded client secret ${name}`
-    : `the superseded client secret ${text(d, "keyId")}`;
+/**
+ * A superseded client secret in a cleanup's audit entry: by its display
+ * name, or its key ID.
+ */
+function clientSecretName(e: AuditEntry): AuditSentence {
+  const keyId = text(e.details, "keyId");
+  return s`the superseded client secret ${clientSecret(e, text(e.details, "clientSecret") || keyId, keyId)}`;
+}
+
+/**
+ * Several client secrets an entry names by their one name, linked to
+ * their app registration's Client secrets tab, unmarked, if any of them
+ * may be opened.
+ */
+function clientSecretsNamed(e: AuditEntry): AuditName | string {
+  const d = e.details;
+  const keyIds = Array.isArray(d.keyIds)
+    ? d.keyIds.filter((k): k is string => typeof k === "string")
+    : [];
+  const secret = clientSecret(e, text(d, "clientSecret"), keyIds[0] ?? "");
+  return typeof secret === "string" ? secret : { ...secret, anyOf: keyIds };
 }
 
 /**
@@ -1283,24 +1463,25 @@ function digestVersionLabel(v: unknown): string {
 }
 
 /** Names the Organization defaults an audit entry's from and to differ in. */
-function describeDefaultsChange(d: Record<string, unknown>): string {
+function describeDefaultsChange(d: Record<string, unknown>): AuditSentence {
   const from = d.from && typeof d.from === "object" ? (d.from as Record<string, unknown>) : {};
   const to = d.to && typeof d.to === "object" ? (d.to as Record<string, unknown>) : {};
   const changed = Object.keys(defaultNames)
     .filter((k) => JSON.stringify(from[k]) !== JSON.stringify(to[k]))
     .map((k) => defaultNames[k]);
+  const defaults = organizationSettings("Organization defaults", "defaults");
   const said =
     changed.length > 0
-      ? `Changed the Organization defaults: ${changed.join(", ")}`
-      : "Changed the Organization defaults";
+      ? s`Changed the ${defaults}: ${changed.join(", ")}`
+      : s`Changed the ${defaults}`;
   const cleared = Array.isArray(d.clearedOverrides) ? d.clearedOverrides.length : 0;
   const withOverrides =
     cleared > 0
-      ? `${said}. Locking cleared ${plural(cleared, "override")}: ${describeClearedOverrides(d.clearedOverrides)}`
+      ? s`${said}. Locking cleared ${plural(cleared, "override")}: ${describeClearedOverrides(d.clearedOverrides)}`
       : said;
   const teams = Array.isArray(d.clearedTeamDefaults) ? d.clearedTeamDefaults : [];
   if (teams.length === 0) return withOverrides;
-  return `${withOverrides}. Locking cleared ${plural(teams.length, "Team default")}: ${teams
+  return s`${withOverrides}. Locking cleared ${plural(teams.length, "Team default")}: ${teams
     .flatMap((x: unknown) => {
       if (typeof x !== "object" || x === null) return [];
       const t = x as Record<string, unknown>;
@@ -1354,10 +1535,11 @@ function describeTeamDefaultsChange(e: AuditEntry): AuditSentence {
   } else if (vaultWasLocked && !vaultIsLocked) {
     changed.push(["Key Vault unlocked"]);
   }
+  const defaults = teamSettings(e, "defaults", "defaults");
   const said =
     d.reason === "vault_registered"
-      ? s`Registering ${vaultOf(to.vault)} changed the ${team(e)} Team’s defaults`
-      : s`Changed the ${team(e)} Team’s defaults`;
+      ? s`Registering ${vaultOf(to.vault)} changed the ${team(e)} Team’s ${defaults}`
+      : s`Changed the ${team(e)} Team’s ${defaults}`;
   const withChanges =
     changed.length > 0
       ? s`${said}: ${changed.reduce((all, change) => s`${all}, ${change}`)}`
@@ -1428,18 +1610,19 @@ function describeTeamDefaultsCleared(e: AuditEntry): AuditSentence {
   const d = e.details;
   const whose = s`the ${team(e)} Team’s`;
   const vault = vaultOf(d.clearedVault);
+  const defaultVault = teamSettings(e, "default Key Vault", "defaults");
   const andLock = d.vaultLocked === true ? ", and its Lock" : "";
   switch (d.reason) {
     case "vault_unshared":
-      return s`Unsharing ${vault} cleared ${whose} default Key Vault${andLock}`;
+      return s`Unsharing ${vault} cleared ${whose} ${defaultVault}${andLock}`;
     case "vault_removed":
-      return s`Removing ${vault} cleared ${whose} default Key Vault${andLock}`;
+      return s`Removing ${vault} cleared ${whose} ${defaultVault}${andLock}`;
     case "vault_registered":
-      return s`Registering ${vault} without sharing it with the Team cleared ${whose} default Key Vault${andLock}`;
+      return s`Registering ${vault} without sharing it with the Team cleared ${whose} ${defaultVault}${andLock}`;
     case "unregistered_vaults_not_allowed":
-      return s`Allowing only Registered vaults cleared ${whose} default Key Vault, ${vault}${andLock}`;
+      return s`Allowing only Registered vaults cleared ${whose} ${defaultVault}, ${vault}${andLock}`;
     default:
-      return s`Locking the Organization defaults cleared ${whose} defaults: ${describeClearedTeamDefaults(d.cleared)}`;
+      return s`Locking the ${organizationSettings("Organization defaults", "defaults")} cleared ${whose} ${teamSettings(e, "defaults", "defaults")}: ${describeClearedTeamDefaults(d.cleared)}`;
   }
 }
 

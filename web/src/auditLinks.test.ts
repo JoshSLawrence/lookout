@@ -4,6 +4,7 @@ import type { AuditEntry, AuditObject } from "./api/client";
 import {
   OpenableObjects,
   activityObject,
+  actorLink,
   auditNamePage,
   maxLinks,
   sentenceLinks,
@@ -358,5 +359,285 @@ describe("a sentence's links", () => {
     );
     expect(links[1]?.label).toBeUndefined();
     expect(links[1]?.link.to).toBe("/o/$orgSlug/email");
+  });
+});
+
+describe("the places an audit sentence links to (#294, slice 6)", () => {
+  const appId = "aaaaaaaa-0000-4000-8000-000000000001";
+  const teamId = "dddddddd-0000-4000-8000-000000000001";
+  /** Where each linked part of e's sentence goes, and what a screen reader hears. */
+  const places = (e: AuditEntry, objects: AuditObject[], own?: AuditObject) =>
+    sentenceLinks(auditSentence(e), "contoso", new OpenableObjects([{ objects }]), own).flatMap(
+      (l) => (l === undefined ? [] : [{ label: l.label, ...l.link }]),
+    );
+  const at = (over: Partial<AuditEntry> & Pick<AuditEntry, "action" | "target" | "details">) => ({
+    ...entry(over),
+    ...over,
+  });
+
+  it("opens a client secret on its app registration's Client secrets tab", () => {
+    const e = at({
+      action: "client_secret.orphan_reported",
+      target: { type: "app_registration", id: appId },
+      appRegistrationId: appId,
+      details: { appRegistration: "Payroll API", clientSecret: "ci", keyId: "k1" },
+    });
+    expect(places(e, [{ type: "client_secret", id: "k1" }])).toEqual([
+      {
+        label: "ci, client secret",
+        to: "/o/$orgSlug/app-registrations/$appRegistrationId",
+        params: { orgSlug: "contoso", appRegistrationId: appId },
+        search: { tab: "client-secrets" },
+      },
+    ]);
+  });
+
+  it("opens a decided request in Requests, Decided, filtered to its kind and Team", () => {
+    const e = at({
+      action: "claim_request.denied",
+      target: { type: "claim_request", id: "r1" },
+      appRegistrationId: appId,
+      teamId,
+      details: { appRegistration: "Payroll API", team: "Payments" },
+    });
+    expect(places(e, [{ type: "claim_request", id: "r1" }])).toEqual([
+      {
+        label: "claim request, Payments, Payroll API",
+        to: "/o/$orgSlug/requests",
+        params: { orgSlug: "contoso" },
+        search: { tab: "decided", kind: "claim", teamId },
+      },
+    ]);
+    const m = at({
+      action: "membership_request.denied",
+      target: { type: "membership_request", id: "mr1" },
+      teamId,
+      details: { accountId: "m1", displayName: "Alex Kim", team: "Payments" },
+    });
+    expect(places(m, [{ type: "membership_request", id: "mr1" }])).toEqual([
+      {
+        label: "request, Alex Kim, Payments",
+        to: "/o/$orgSlug/requests",
+        params: { orgSlug: "contoso" },
+        search: { tab: "decided", kind: "membership", teamId },
+      },
+    ]);
+  });
+
+  it("opens an Invitation, and an extra address, by the address", () => {
+    const invited = at({
+      action: "invitation.sent",
+      target: { type: "invitation", id: "i1" },
+      details: { email: "ana@fabrikam.example" },
+    });
+    expect(places(invited, [{ type: "invitation", id: "i1" }])).toEqual([
+      {
+        label: "ana@fabrikam.example, Invitation",
+        to: "/o/$orgSlug/members",
+        params: { orgSlug: "contoso" },
+        search: { tab: "invitations" },
+      },
+    ]);
+    const added = at({
+      action: "team.extra_address_added",
+      target: { type: "team", id: teamId },
+      teamId,
+      details: { team: "Payments", extraAddressId: "x1", address: "it-ops@contoso.example" },
+    });
+    expect(places(added, [{ type: "extra_address", id: "x1" }])).toEqual([
+      {
+        label: "it-ops@contoso.example, extra address",
+        to: "/o/$orgSlug/teams/$teamId",
+        params: { orgSlug: "contoso", teamId },
+        search: { tab: "notifications" },
+      },
+    ]);
+    const digest = at({
+      action: "organization.digest_extra_address_added",
+      target: { type: "organization", id: "o1" },
+      details: { extraAddressId: "x2", address: "audit@contoso.example", version: "admin" },
+    });
+    expect(places(digest, [{ type: "extra_address", id: "x2" }])).toEqual([
+      {
+        label: "audit@contoso.example, extra address",
+        to: "/o/$orgSlug/email/extra-addresses",
+        params: { orgSlug: "contoso" },
+      },
+    ]);
+  });
+
+  it("opens a Team's Defaults and Notifications tabs from its own Activity, where its name is plain", () => {
+    const team: AuditObject = { type: "team", id: teamId };
+    const settings: AuditObject = { type: "team_settings", id: teamId };
+    const changed = at({
+      action: "team.rotation_defaults_changed",
+      target: team,
+      teamId,
+      details: { team: "Payments", from: { lifetimeDays: 90 }, to: { lifetimeDays: 30 } },
+    });
+    expect(places(changed, [team, settings], team)).toEqual([
+      {
+        label: "defaults, Payments",
+        to: "/o/$orgSlug/teams/$teamId",
+        params: { orgSlug: "contoso", teamId },
+        search: { tab: "defaults" },
+      },
+    ]);
+    const digest = at({
+      action: "team.digest_changed",
+      target: team,
+      teamId,
+      details: { team: "Payments", to: { cadence: "off" } },
+    });
+    expect(places(digest, [team, settings], team)).toEqual([
+      {
+        label: "Team digest, Payments",
+        to: "/o/$orgSlug/teams/$teamId",
+        params: { orgSlug: "contoso", teamId },
+        search: { tab: "notifications" },
+      },
+    ]);
+    // Another reader's Team, whose settings they may not open: neither links.
+    expect(places(changed, [team])).toEqual([
+      {
+        label: "Payments, Team",
+        to: "/o/$orgSlug/teams/$teamId",
+        params: { orgSlug: "contoso", teamId },
+      },
+    ]);
+  });
+
+  it("opens an app registration's Note on its Details tab, from its own Activity too", () => {
+    const app: AuditObject = { type: "app_registration", id: appId };
+    const e = at({
+      action: "note.edited",
+      target: app,
+      appRegistrationId: appId,
+      details: { appRegistration: "Payroll API" },
+    });
+    expect(places(e, [app], app)).toEqual([
+      {
+        label: "Note, Payroll API",
+        to: "/o/$orgSlug/app-registrations/$appRegistrationId",
+        params: { orgSlug: "contoso", appRegistrationId: appId },
+        search: { tab: "details" },
+      },
+    ]);
+    // Elsewhere, both the Note and the app registration link.
+    expect(places(e, [app]).map((l) => l.label)).toEqual([
+      "Note, Payroll API",
+      "Payroll API, app registration",
+    ]);
+  });
+
+  it("opens the Organization's settings where they are, by words that say it all", () => {
+    const organization: AuditObject = { type: "organization", id: "o1" };
+    const orphans = at({
+      action: "organization.orphan_handling_changed",
+      target: organization,
+      details: { from: "report_only", to: "delete" },
+    });
+    expect(places(orphans, [organization])).toEqual([
+      { label: undefined, to: "/o/$orgSlug/defaults", params: { orgSlug: "contoso" } },
+    ]);
+    const schedule = at({
+      action: "organization.digest_extra_schedule_changed",
+      target: organization,
+      details: { to: { cadence: "off" } },
+    });
+    expect(places(schedule, [organization])).toEqual([
+      { label: undefined, to: "/o/$orgSlug/email/extra-addresses", params: { orgSlug: "contoso" } },
+    ]);
+    const vaults = at({
+      action: "key_vault_settings.updated",
+      target: organization,
+      details: {
+        from: { unregisteredVaults: "allowed" },
+        to: { unregisteredVaults: "not_allowed" },
+      },
+    });
+    expect(places(vaults, [organization])).toEqual([
+      { label: undefined, to: "/o/$orgSlug/key-vaults", params: { orgSlug: "contoso" } },
+    ]);
+    // A reader who may not open them: plain.
+    expect(places(orphans, [])).toEqual([]);
+  });
+
+  it("opens the reader's own Subscription", () => {
+    const e = at({
+      action: "subscription.updated",
+      target: { type: "subscription", id: "s1" },
+      details: {},
+    });
+    expect(places(e, [{ type: "subscription", id: "s1" }])).toEqual([
+      {
+        label: "Subscription, yours",
+        to: "/o/$orgSlug/notifications",
+        params: { orgSlug: "contoso" },
+        hash: "subscriptions",
+      },
+    ]);
+  });
+
+  it(`links names before words, so that words are left plain past ${String(maxLinks)}`, () => {
+    const e = at({
+      action: "team.rotation_defaults_changed",
+      target: { type: "team", id: teamId },
+      teamId,
+      details: {
+        team: "Payments",
+        from: {
+          vault: { vaultUri: "https://a.vault.azure.net/", registeredVaultId: "v1", name: "Old" },
+        },
+        to: {
+          vault: { vaultUri: "https://b.vault.azure.net/", registeredVaultId: "v2", name: "New" },
+        },
+      },
+    });
+    const objects: AuditObject[] = [
+      { type: "team", id: teamId },
+      { type: "team_settings", id: teamId },
+      { type: "key_vault", id: "v1" },
+      { type: "key_vault", id: "v2" },
+    ];
+    expect(describeAuditEntry(e)).toBe("Changed the Payments Team’s defaults: Key Vault Old → New");
+    expect(places(e, objects).map((l) => l.label)).toEqual([
+      "Payments, Team",
+      "Old, Registered vault",
+      "New, Registered vault",
+    ]);
+    // With one of them gone, the words link.
+    expect(places(e, objects.slice(0, 3)).map((l) => l.label)).toEqual([
+      "Payments, Team",
+      "defaults, Payments",
+      "Old, Registered vault",
+    ]);
+  });
+});
+
+describe("the Who column's link", () => {
+  const blake = { id: "eeeeeeee-0000-4000-8000-000000000001", displayName: "Blake Owner" };
+  const e = (account: typeof blake | null): AuditEntry => ({
+    ...entry({ action: "team.created", target: { type: "team", id: "t1" }, details: {} }),
+    actor: { type: account === null ? "system" : "account", account },
+  });
+
+  it("opens the member's page, for a reader who may open it", () => {
+    const link = actorLink(
+      "contoso",
+      e(blake),
+      new OpenableObjects([{ objects: [{ type: "account", id: blake.id }] }]),
+    );
+    expect(link?.label).toBe("Blake Owner, member");
+    expect(link?.link).toEqual({
+      to: "/o/$orgSlug/members/$accountId",
+      params: { orgSlug: "contoso", accountId: blake.id },
+    });
+  });
+
+  it("is plain for Lookout, a former member, and a reader who may not open it", () => {
+    const objects = new OpenableObjects([{ objects: [{ type: "account", id: blake.id }] }]);
+    expect(actorLink("contoso", e(null), objects)).toBeUndefined();
+    expect(actorLink("contoso", e(blake), new OpenableObjects())).toBeUndefined();
   });
 });
