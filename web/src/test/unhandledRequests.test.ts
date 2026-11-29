@@ -1,46 +1,107 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
 import { HttpResponse, http } from "msw";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import { server } from "./server";
-import { expectNoUnhandledRequests, takeUnhandledRequests } from "./unhandledRequests";
+import { describeUnhandledRequests, takeUnhandledRequests } from "./unhandledRequests";
 
-// setup.ts's afterEach fails a test with expectNoUnhandledRequests on what
-// takeUnhandledRequests returns. These tests take what they make first, so
-// that their own afterEach passes.
 describe("a request without an MSW handler", () => {
   it("fails, as a network error, rather than going to the network", async () => {
-    await expect(fetch("http://localhost/api/v1/example-unhandled")).rejects.toThrow(TypeError);
-    takeUnhandledRequests();
-  });
-
-  it("is recorded under the test that made it, with its method and URL", async () => {
-    await fetch("http://localhost/api/v1/example-unhandled?q=1", { method: "POST" }).catch(
-      () => undefined,
-    );
-    expect(takeUnhandledRequests()).toEqual([
-      {
-        test: "a request without an MSW handler > is recorded under the test that made it, with its method and URL",
-        request: "POST http://localhost/api/v1/example-unhandled?q=1",
-      },
-    ]);
-  });
-
-  it("fails the test, naming the test, the method and the URL", async () => {
-    await fetch("http://localhost/api/v1/example-unhandled").catch(() => undefined);
-    const unhandled = takeUnhandledRequests();
-    expect(() => {
-      expectNoUnhandledRequests(unhandled);
-    }).toThrow(
-      'A request had no MSW handler (#375):\n  • GET http://localhost/api/v1/example-unhandled, made by "a request without an MSW handler > fails the test, naming the test, the method and the URL"',
-    );
+    await expect(fetch("https://lookout.example/api/v1/unanswered")).rejects.toThrow(TypeError);
+    // Taken, so that this test's own afterEach passes.
+    expect(takeUnhandledRequests()).toHaveLength(1);
   });
 
   it("isn't recorded once a handler answers it, even with an error", async () => {
-    server.use(http.get("*/api/v1/example-handled", () => HttpResponse.error()));
-    await expect(fetch("http://localhost/api/v1/example-handled")).rejects.toThrow(TypeError);
+    server.use(http.get("*/api/v1/answered", () => HttpResponse.error()));
+    await expect(fetch("https://lookout.example/api/v1/answered")).rejects.toThrow(TypeError);
     expect(takeUnhandledRequests()).toEqual([]);
-    expect(() => {
-      expectNoUnhandledRequests([]);
-    }).not.toThrow();
+    expect(describeUnhandledRequests([])).toBeUndefined();
+  });
+});
+
+type Report = {
+  testResults: {
+    name: string;
+    message: string;
+    assertionResults: { fullName: string; status: string; failureMessages: string[] }[];
+  }[];
+};
+
+/** Runs the fixtures in unhandledFixtures in a Vitest of their own, with setup.ts. */
+function runFixtures(): Report {
+  // import.meta.url is the page's under jsdom, not a file: URL.
+  const web = resolve(import.meta.dirname, "../..");
+  const out = mkdtempSync(join(tmpdir(), "lookout-unhandled-"));
+  try {
+    // Not this run's: the child is a run of its own.
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => !key.startsWith("VITEST")),
+    );
+    const run = spawnSync(
+      process.execPath,
+      [
+        join(web, "node_modules/vitest/vitest.mjs"),
+        "run",
+        "--config",
+        "src/test/unhandledFixtures/vitest.config.ts",
+        "--reporter=json",
+        `--outputFile=${join(out, "report.json")}`,
+        "--maxWorkers=2",
+      ],
+      { cwd: web, env, encoding: "utf8", timeout: 60_000 },
+    );
+    if (run.error) throw run.error;
+    return JSON.parse(readFileSync(join(out, "report.json"), "utf8")) as Report;
+  } finally {
+    rmSync(out, { recursive: true, force: true });
+  }
+}
+
+// Each fixture breaks the rule once, so the run's failures are setup.ts's.
+describe("setup.ts, on a run of tests that make requests without a handler", () => {
+  let report: Report;
+  beforeAll(() => {
+    report = runFixtures();
+  }, 60_000);
+
+  const file = (name: string) => {
+    const found = report.testResults.find((f) => f.name.endsWith(`/${name}`));
+    if (!found) throw new Error(`no results for ${name}`);
+    return found;
+  };
+  const test = (fileName: string, fullName: string) => {
+    const found = file(fileName).assertionResults.find((t) => t.fullName === fullName);
+    if (!found) throw new Error(`no test ${fullName} in ${fileName}`);
+    return found;
+  };
+
+  it("fails a test that leaves a request, naming the method, the URL and the test", () => {
+    const failed = test("unanswered.fixture.ts", "unanswered leaves a request it doesn't wait for");
+    expect(failed.status).toBe("failed");
+    expect(failed.failureMessages.join("\n")).toContain(
+      'A request had no MSW handler (#375):\n  • GET https://lookout.example/api/v1/unanswered?from=test, made by "unanswered > leaves a request it doesn\'t wait for"',
+    );
+    expect(test("unanswered.fixture.ts", "unanswered makes none").status).toBe("passed");
+  });
+
+  it("fails the file for a request a timer makes just after its last test", () => {
+    const timer = file("lastTestTimer.fixture.ts");
+    expect(
+      test("lastTestTimer.fixture.ts", "leaves a timer that makes a request after it ends").status,
+    ).toBe("passed");
+    expect(timer.message).toContain(
+      '• GET https://lookout.example/api/v1/from-a-timer, made after "leaves a timer that makes a request after it ends" ended',
+    );
+  });
+
+  it("fails the file for a request its own afterAll makes", () => {
+    expect(file("fileAfterAll.fixture.ts").message).toContain(
+      '• GET https://lookout.example/api/v1/from-after-all, made after "makes no request itself" ended',
+    );
   });
 });
