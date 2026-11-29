@@ -147,7 +147,7 @@ func (r *Rotator) Reconcile(ctx context.Context, tenantID uuid.UUID) error {
 			ids[i], keys[i] = c.ID, c.KeyID
 		}
 		brokenRows, err := q.MarkBrokenBindings(ctx, dbq.MarkBrokenBindingsParams{
-			Ids: ids, KeyIds: keys, LeaseSecs: LeaseSecs(r.propagationWait),
+			Ids: ids, KeyIds: keys,
 		})
 		if err != nil {
 			return fmt.Errorf("mark broken bindings: %w", err)
@@ -180,7 +180,7 @@ func (r *Rotator) Reconcile(ctx context.Context, tenantID uuid.UUID) error {
 // registration Graph can't read now is left for the next sync.
 func (r *Rotator) confirmBroken(ctx context.Context, tenantID uuid.UUID) ([]dbq.ListBrokenCandidatesRow, error) {
 	candidates, err := r.q.ListBrokenCandidates(ctx, dbq.ListBrokenCandidatesParams{
-		EntraTenantID: tenantID, GraceSecs: int32(BrokenGrace / time.Second), LeaseSecs: LeaseSecs(r.propagationWait),
+		EntraTenantID: tenantID, GraceSecs: int32(BrokenGrace / time.Second),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list bindings whose current client secret is missing: %w", err)
@@ -243,7 +243,7 @@ func (r *Rotator) confirmBroken(ctx context.Context, tenantID uuid.UUID) ([]dbq.
 // reload reads a binding the reconcile holds locked, with what an audit
 // entry and an email say of it.
 func (r *Rotator) reload(ctx context.Context, q *dbq.Queries, id uuid.UUID) (dbq.LockBindingForRotationRow, error) {
-	row, err := q.LockBindingForRotation(ctx, dbq.LockBindingForRotationParams{ID: id, LeaseSecs: LeaseSecs(r.propagationWait)})
+	row, err := q.LockBindingForRotation(ctx, id)
 	if err != nil {
 		return row, fmt.Errorf("read the Rotation binding: %w", err)
 	}

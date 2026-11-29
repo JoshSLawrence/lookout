@@ -1766,11 +1766,12 @@ func TestRotationRecoversAfterACrash(t *testing.T) {
 	// An unrelated client secret named the same way, but expiring at
 	// another time, isn't that attempt's.
 	unrelated := h.graph.AddClientSecret(o.contoso, o.hr.ObjectId, azure.FakeCredential{DisplayName: name, Lifetime: 90 * 24 * time.Hour})
-	// The lease was taken an hour ago, and never ended; the attempt was
-	// recorded with it, and Graph created the client secret then.
-	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() - interval '1 hour',
+	// The lease was taken an hour ago, for as long as the rotator's own, and
+	// never ended; the attempt was recorded with it, and Graph created the
+	// client secret then.
+	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() - interval '1 hour', rotation_lease_secs = $4,
 		rotation_attempt_name = $2, rotation_attempt_end = $3, rotation_requested_at = now() - interval '1 hour' WHERE id = $1`,
-		b.Id, name, *crashed.End)
+		b.Id, name, *crashed.End, bindings.LeaseSecs(h.rotator.PropagationWait()))
 	h.recordAttempt(o.hr.Id, name, *crashed.End, time.Now().Add(-time.Hour))
 	h.graph.SetClientSecretStart(o.contoso, o.hr.ObjectId, crashed.KeyID, time.Now().Add(-time.Hour))
 
@@ -1800,7 +1801,8 @@ func TestReleaseWaitsForARotation(t *testing.T) {
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
 	wantStatus(t, res, http.StatusCreated)
 	b := decode[api.RotationBinding](t, res)
-	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() WHERE id = $1`, b.Id)
+	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now(), rotation_lease_secs = $2 WHERE id = $1`,
+		b.Id, bindings.LeaseSecs(0))
 
 	res = h.release(o.blake, o.hr.Id)
 	wantError(t, res, http.StatusConflict, "rotation_in_progress")

@@ -599,8 +599,8 @@ func TestRegisteredVaultConnectionChangedDuringRotation(t *testing.T) {
 	// What counts is the connection it wrote with, not the one the vault had
 	// when the rotation started: it reads an interrupted rotation's app
 	// registration before it asks which connection to use.
-	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() - interval '1 hour',
-		rotation_attempt_name = 'Lookout: crashed', rotation_attempt_end = now() + interval '180 days' WHERE id = $1`, b.Id)
+	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() - interval '1 hour', rotation_lease_secs = $2,
+		rotation_attempt_name = 'Lookout: crashed', rotation_attempt_end = now() + interval '180 days' WHERE id = $1`, b.Id, bindings.LeaseSecs(h.rotator.PropagationWait()))
 	var end time.Time
 	if err := h.pool.QueryRow(t.Context(), `SELECT rotation_attempt_end FROM rotation_bindings WHERE id = $1`, b.Id).Scan(&end); err != nil {
 		t.Fatal(err)

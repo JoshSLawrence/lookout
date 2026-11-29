@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 )
 
@@ -41,9 +39,9 @@ type ReleasedBinding struct {
 //
 // Releasing changes nothing in Entra or Key Vault: the client secrets the
 // bindings managed become unmanaged, and stay valid until they expire.
-func releaseBindings(ctx context.Context, q *dbq.Queries, orgID, appRegistrationID uuid.UUID, propagationWait time.Duration) ([]ReleasedBinding, error) {
+func releaseBindings(ctx context.Context, q *dbq.Queries, orgID, appRegistrationID uuid.UUID) ([]ReleasedBinding, error) {
 	locked, err := q.LockBindingsForRelease(ctx, dbq.LockBindingsForReleaseParams{
-		OrganizationID: orgID, AppRegistrationID: appRegistrationID, LeaseSecs: bindings.LeaseSecs(propagationWait),
+		OrganizationID: orgID, AppRegistrationID: appRegistrationID,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("lock the app registration's Rotation bindings: %w", err)

@@ -71,7 +71,7 @@ func newWaitingOrg(t *testing.T) *waitingOrg {
 	h := o.h
 	o.graph = &selfRotationGraph{Graph: h.graph}
 	h.rotator = o.rotatorWith(propagationWait)
-	h.bindings.PropagationWait, h.claims.PropagationWait = propagationWait, propagationWait
+	h.bindings.PropagationWait = propagationWait
 	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
 	wantStatus(t, res, http.StatusCreated)
 	o.b = decode[api.RotationBinding](t, res)
@@ -613,7 +613,8 @@ func TestWriteNowWhenNothingWaits(t *testing.T) {
 		t.Errorf("a cleanup shows as a rotation: %+v", r)
 	}
 	h.exec(`UPDATE rotation_bindings SET rotation_attempt_name = 'x', rotation_attempt_end = now(), rotation_created_at = now(), rotation_writes_at = now(),
-		rotation_started_at = now() - make_interval(secs => $1)`, (bindings.LeaseTimeout(propagationWait) + time.Minute).Seconds())
+		rotation_started_at = now() - make_interval(secs => $1), rotation_lease_secs = $2`,
+		(bindings.LeaseTimeout(propagationWait) + time.Minute).Seconds(), bindings.LeaseSecs(propagationWait))
 	refused("once a crashed rotation's lease has expired")
 	if n := o.asked(); n != 0 {
 		t.Errorf("%d refused requests audited", n)
@@ -621,8 +622,11 @@ func TestWriteNowWhenNothingWaits(t *testing.T) {
 }
 
 // TestWriteNowAsTheWaitEnds covers a request made after the rotation last
-// looked for one, as the wait ends by itself: the value is written once, and
-// the request goes no further.
+// looked for one, as the wait ends by itself: it came too late to hurry the
+// rotation, which waited its whole wait, so neither the binding, as it
+// writes, nor its Rotated entry says that the write was hurried as Blake
+// asked, and there's nothing left to hurry (#346). The value is written once,
+// and the request goes no further.
 func TestWriteNowAsTheWaitEnds(t *testing.T) {
 	parallel(t)
 	o := newWaitingOrg(t)
@@ -1190,8 +1194,8 @@ func TestRotationTimeouts(t *testing.T) {
 		// Every worker's job has the same timeout, whatever its wait, as
 		// River rescues jobs by the leader's: long enough for the longest
 		// wait. What the job does ends before its rotation's lease does, by
-		// the wait of the worker that ran it: while every worker has the
-		// same wait, no other takes the lease over meanwhile.
+		// the wait of the worker that ran it, which the lease is taken for:
+		// no other takes the lease over meanwhile, whatever its own wait.
 		job := (&bindings.RotateWorker{Rotator: o.rotatorWith(wait)}).Timeout(nil)
 		if rotate != wait+5*time.Minute || lease != 2*rotate || job != bindings.JobTimeout || job < rotate+bindings.RotateTail+rescue.Margin ||
 			rotate+bindings.RotateTail >= lease {
@@ -1215,7 +1219,8 @@ func TestRotationTimeouts(t *testing.T) {
 	}
 
 	// A lease this old was an interrupted rotation's before rotations waited.
-	o.h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() - interval '25 minutes'`)
+	o.h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() - interval '25 minutes', rotation_lease_secs = $1`,
+		bindings.LeaseSecs(propagationWait))
 	wantError(t, o.h.release(o.blake, o.hr.Id), http.StatusConflict, "rotation_in_progress")
 	o.requestRotation()
 	if out, err := o.h.rotator.Rotate(t.Context(), o.b.Id); out != bindings.OutcomeSkipped || err != nil || o.h.graph.PasswordsAdded(o.contoso) != 0 {
@@ -1468,6 +1473,74 @@ func TestLeaseOutlastsTheWait(t *testing.T) {
 	reconcile(api.Active, 1)
 	set(free)
 	reconcile(api.Broken, 1)
+}
+
+// TestLeaseJudgedByItsOwnLength covers two workers on different waits, as
+// while LOOKOUT_ROTATION_PROPAGATION_WAIT changes worker by worker: a rotation
+// that waits has its lease for its own wait, and one on a worker with no wait,
+// whose own leases are shorter, never takes it over while it's held, nor does
+// a cleanup there, and an API with no wait still shows it.
+func TestLeaseJudgedByItsOwnLength(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	short := o.rotatorWith(0)
+	// Older than a lease of a rotation that doesn't wait, and well within one
+	// that does.
+	aged := bindings.LeaseTimeout(0) + time.Minute
+	if aged >= bindings.LeaseTimeout(propagationWait)-time.Minute {
+		t.Fatalf("a lease of %s is as long as one of %s, so this tells nothing", bindings.LeaseTimeout(0), bindings.LeaseTimeout(propagationWait))
+	}
+	b := o.binding()
+	wantStatus(t, h.call(o.blake, http.MethodPost, cleanupPath(o.hr.Id, b.Id, b.SupersededClientSecrets[0].KeyId),
+		api.ForceCleanupRequest{ConfirmAppRegistrationName: o.hr.DisplayName}), http.StatusAccepted)
+	added := o.added()
+	o.during = func(func() bool) bool {
+		if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_lease_secs = $1`, bindings.LeaseSecs(propagationWait)); n != 1 {
+			t.Errorf("the lease isn't recorded as lasting %s", bindings.LeaseTimeout(propagationWait))
+		}
+		h.exec(`UPDATE rotation_bindings SET rotation_started_at = now() - make_interval(secs => $1)`, aged.Seconds())
+		if out, err := short.Rotate(t.Context(), o.b.Id); out != bindings.OutcomeSkipped || err != nil {
+			t.Errorf("the worker with no wait: %s, %v; want it to leave the lease alone", out, err)
+		}
+		if res, err := short.Cleanup(t.Context(), o.b.Id); err != nil || !res.Busy {
+			t.Errorf("the worker with no wait's cleanup: %+v, %v; want it to wait for the rotation", res, err)
+		}
+		h.bindings.PropagationWait = 0
+		if o.binding().Rotation == nil {
+			t.Error("an API with no wait doesn't show the rotation")
+		}
+		h.bindings.PropagationWait = propagationWait
+		return false
+	}
+	o.rotate(bindings.OutcomeRotated)
+	if n := o.added() - added; n != 1 || o.versions() != 3 || o.leftover() != 0 {
+		t.Errorf("%d client secrets created, %d versions, %d left over; want only the rotation that waited", n, o.versions(), o.leftover())
+	}
+	if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_lease_secs = $1`, bindings.LeaseSecs(config.MaxPropagationWait)); n != 1 {
+		t.Error("the lease's length outlived it")
+	}
+}
+
+// TestMigrationKeepsLeasesForTheLongest covers migration 00065 on a database
+// with a lease held, whose length nothing recorded: it lasts as long as a
+// lease can, for any wait, as does one that a worker from before the
+// migration takes.
+func TestMigrationKeepsLeasesForTheLongest(t *testing.T) {
+	parallel(t)
+	o := newWaitingOrg(t)
+	h := o.h
+	h.migrateTo(61)
+	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() - make_interval(secs => $1)`,
+		(bindings.LeaseTimeout(propagationWait) + time.Minute).Seconds())
+	h.migrateToLatest()
+	if n := h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_lease_secs = $1`, bindings.LeaseSecs(config.MaxPropagationWait)); n != 1 {
+		t.Fatalf("the lease doesn't last %s", bindings.LeaseTimeout(config.MaxPropagationWait))
+	}
+	o.requestRotation()
+	if out, err := h.rotator.Rotate(t.Context(), o.b.Id); out != bindings.OutcomeSkipped || err != nil {
+		t.Errorf("a rotation took over a lease older than its own: %s, %v", out, err)
+	}
 }
 
 // TestWaitOutlastsARefusedClientSecret covers the Entra connection rotating its

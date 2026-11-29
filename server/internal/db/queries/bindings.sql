@@ -19,7 +19,7 @@ ORDER BY created_at, id;
 SELECT b.app_registration_id, count(*)::integer AS total,
     (count(*) FILTER (WHERE b.state = ANY (@attention_states::text[])))::integer AS needing_attention,
     (count(*) FILTER (WHERE b.rotation_attempt_name IS NOT NULL
-        AND b.rotation_started_at > now() - make_interval(secs => sqlc.arg(lease_secs)::integer)))::integer AS rotating
+        AND b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs)))::integer AS rotating
 FROM rotation_bindings b
 WHERE b.organization_id = @organization_id AND b.app_registration_id = ANY (@app_registration_ids::uuid[])
 GROUP BY b.app_registration_id;
@@ -141,8 +141,9 @@ LEFT JOIN claims c ON c.app_registration_id = b.app_registration_id AND c.organi
 WHERE b.organization_id = @organization_id AND b.id = ANY (@ids::uuid[]);
 
 -- name: ListRotationsInProgress :many
--- The rotations that hold some bindings' leases, younger than lease_secs by
--- the database's clock, as people see them. A cleanup, which holds the same
+-- The rotations that hold some bindings' leases, younger than each lease's
+-- own length (rotation_lease_secs) by the database's clock, as people see
+-- them. A cleanup, which holds the same
 -- lease, has no attempt. Once one's wait has ended, or was skipped, the
 -- request to write without waiting it went by is rotation_write_now_used_at,
 -- by rotation_write_now_used_by: rotation_write_now_at may be one made since,
@@ -154,7 +155,7 @@ FROM rotation_bindings b
 LEFT JOIN accounts w ON w.id = b.rotation_write_now_by
 LEFT JOIN accounts u ON u.id = b.rotation_write_now_used_by
 WHERE b.id = ANY (@binding_ids::uuid[]) AND b.rotation_attempt_name IS NOT NULL
-  AND b.rotation_started_at > now() - make_interval(secs => sqlc.arg(lease_secs)::integer);
+  AND b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs);
 
 -- name: InsertBindingClientSecret :exec
 -- Tracks a client secret as a binding's current or superseded one. The
@@ -216,15 +217,17 @@ SELECT organization_id FROM rotation_bindings WHERE id = @id;
 -- name: LockBindingForRotation :one
 -- Locks a binding for a rotation, with what the rotation needs to know of
 -- its app registration, Entra tenant and Organization. lease_active is
--- whether another rotation's lease, younger than lease_secs by the
--- database's clock, is still held. The connection its vault is reached with
--- (package vaultcreds) is the Key Vault connection vault_connection_key_vault_id,
--- or, only if that's NULL, the Entra connection of
+-- whether another rotation's lease, younger than its own length
+-- (rotation_lease_secs) by the database's clock, is still held, whatever
+-- the wait of the worker that asks. The connection its vault is reached
+-- with (package vaultcreds) is the Key Vault connection
+-- vault_connection_key_vault_id, or, only if that's NULL, the Entra
+-- connection of
 -- vault_connection_entra_tenant_id. A Key Vault connection may be in the same
 -- Entra tenant as an Entra connection, so a tenant alone says neither.
 SELECT b.*,
     (b.rotation_started_at IS NOT NULL
-        AND b.rotation_started_at > now() - make_interval(secs => sqlc.arg(lease_secs)::integer))::boolean AS lease_active,
+        AND b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs))::boolean AS lease_active,
     a.object_id, a.app_id, a.display_name AS app_registration_name, a.entra_tenant_id,
     a.deleted_in_entra_at, a.is_entra_connection, a.is_mail_connection, a.is_key_vault_connection, a.write_access, a.team_id, a.team_name,
     t.write_mode, t.password_lifetime_status, t.password_lifetime_days, t.display_name AS entra_tenant_name,
@@ -301,12 +304,13 @@ SELECT (EXISTS (SELECT 1 FROM renewed) OR NOT EXISTS (
 
 -- name: TakeRotationLease :exec
 -- Marks a rotation of the binding as in progress, under its row lock, with
--- the client secret it will ask Graph for. Every outcome ends
+-- the client secret it will ask Graph for, for lease_secs: the lease's own
+-- length, which whoever reads it judges it by. Every outcome ends
 -- rotation_write_now_used_at, so it's set only if an interrupted rotation
 -- went by that request: it stays, so that the rotation that records that
 -- one's write knows the request was its (RecordRotationSucceeded), until
 -- this one goes by one itself.
-UPDATE rotation_bindings SET rotation_lease = @lease, rotation_started_at = now(),
+UPDATE rotation_bindings SET rotation_lease = @lease, rotation_started_at = now(), rotation_lease_secs = @lease_secs::integer,
     rotation_attempt_name = sqlc.narg(attempt_name)::text, rotation_attempt_end = sqlc.narg(attempt_end)::timestamptz,
     rotation_created_at = NULL, rotation_writes_at = NULL
 WHERE id = @id;
@@ -354,7 +358,7 @@ WHERE id = @id AND rotation_lease = @lease;
 -- rotation that takes its place, and so does the one it went by, if any: a
 -- write it was cut off in may be recorded by the next (RecordRotationSucceeded).
 UPDATE rotation_bindings SET
-    rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
+    rotation_lease = NULL, rotation_started_at = NULL, rotation_lease_secs = DEFAULT, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     rotation_created_at = NULL, rotation_writes_at = NULL,
     rotation_write_now_used_at = CASE WHEN @keep_write_now::boolean THEN rotation_write_now_used_at END,
     rotation_write_now_used_by = CASE WHEN @keep_write_now::boolean THEN rotation_write_now_used_by END,
@@ -408,7 +412,7 @@ UPDATE rotation_bindings b SET
             (SELECT v.connection_changed_at FROM registered_vaults v WHERE v.id = b.registered_vault_id)))
         ELSE vault_verified_at
     END,
-    rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
+    rotation_lease = NULL, rotation_started_at = NULL, rotation_lease_secs = DEFAULT, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL, rotation_write_now_used_by = NULL,
     rotation_write_now_at = CASE
         WHEN rotation_created_at IS NULL AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at
@@ -436,7 +440,7 @@ UPDATE rotation_bindings SET
     last_error = @last_error,
     last_attempt_at = now(),
     failing_since = CASE WHEN @failing::boolean THEN coalesce(failing_since, now()) ELSE failing_since END,
-    rotation_lease = NULL, rotation_started_at = NULL, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
+    rotation_lease = NULL, rotation_started_at = NULL, rotation_lease_secs = DEFAULT, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL, rotation_write_now_used_by = NULL,
     rotation_write_now_at = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
         AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at END,
@@ -498,10 +502,10 @@ SELECT p.key_id FROM rotation_pending_client_secrets p WHERE p.app_registration_
 -- name: LockBindingsForRelease :many
 -- Locks an app registration's bindings for releasing it, so no rotation
 -- can take a lease meanwhile, and says which are rotating now: held by a
--- lease younger than lease_secs, by the database's clock.
+-- lease younger than its own length, by the database's clock.
 SELECT id,
     (rotation_started_at IS NOT NULL
-        AND rotation_started_at > now() - make_interval(secs => sqlc.arg(lease_secs)::integer))::boolean AS rotating
+        AND rotation_started_at > now() - make_interval(secs => rotation_lease_secs))::boolean AS rotating
 FROM rotation_bindings
 WHERE organization_id = @organization_id AND app_registration_id = @app_registration_id
 ORDER BY id
@@ -591,14 +595,14 @@ ON CONFLICT (app_registration_id, key_id) DO NOTHING;
 
 -- name: TakeCleanupLease :exec
 -- Marks the binding busy, under its row lock, for a cleanup: the same
--- lease a rotation takes, so the two never run at once.
-UPDATE rotation_bindings SET rotation_lease = @lease, rotation_started_at = now(),
+-- lease a rotation takes, for lease_secs, so the two never run at once.
+UPDATE rotation_bindings SET rotation_lease = @lease, rotation_started_at = now(), rotation_lease_secs = @lease_secs::integer,
     rotation_attempt_name = NULL, rotation_attempt_end = NULL, rotation_created_at = NULL, rotation_writes_at = NULL,
     rotation_write_now_used_at = NULL, rotation_write_now_used_by = NULL
 WHERE id = @id;
 
 -- name: EndCleanupLease :exec
-UPDATE rotation_bindings SET rotation_lease = NULL, rotation_started_at = NULL
+UPDATE rotation_bindings SET rotation_lease = NULL, rotation_started_at = NULL, rotation_lease_secs = DEFAULT
 WHERE id = @id AND rotation_lease = @lease;
 
 -- Repair.
@@ -655,8 +659,8 @@ RETURNING b.id, b.app_registration_id;
 -- began to manage it: the Entra tenant's latest sync, which succeeded,
 -- started then, or a re-read that read the app registration did, so a
 -- tenant whose syncs keep failing still gets Broken detection. And never
--- while a rotation or cleanup holds the binding's lease, younger than
--- lease_secs.
+-- while a rotation or cleanup holds the binding's lease, younger than its
+-- own length.
 SELECT b.id, b.app_registration_id, a.object_id, c.key_id
 FROM rotation_bindings b
 JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
@@ -673,14 +677,14 @@ WHERE a.entra_tenant_id = sqlc.arg(entra_tenant_id)::uuid
       OR a.client_secrets_reread_at > c.added_at + make_interval(secs => sqlc.arg(grace_secs)::integer)
   )
   AND NOT (b.rotation_started_at IS NOT NULL
-      AND b.rotation_started_at > now() - make_interval(secs => sqlc.arg(lease_secs)::integer))
+      AND b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs))
 ORDER BY b.id;
 
 -- name: MarkBrokenBindings :many
 -- Marks broken those of ids, which Graph confirmed have lost their current
 -- client secret key_ids, still the same, unless something changed them
 -- meanwhile: still neither paused nor broken, the same current client
--- secret, and no lease younger than lease_secs.
+-- secret, and no lease younger than its own length.
 UPDATE rotation_bindings b SET broken_at = now(), updated_at = now()
 FROM binding_client_secrets c, app_registrations a
 WHERE c.binding_id = b.id AND c.role = 'current'
@@ -688,7 +692,7 @@ WHERE c.binding_id = b.id AND c.role = 'current'
   AND b.paused_at IS NULL AND b.broken_at IS NULL
   AND b.id = ANY (sqlc.arg(ids)::uuid[]) AND c.key_id = ANY (sqlc.arg(key_ids)::uuid[])
   AND NOT (b.rotation_started_at IS NOT NULL
-      AND b.rotation_started_at > now() - make_interval(secs => sqlc.arg(lease_secs)::integer))
+      AND b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs))
 RETURNING b.id, c.key_id;
 
 -- name: ClearRecoveredBindings :many

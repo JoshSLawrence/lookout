@@ -152,7 +152,7 @@ func (s *Service) Repair(ctx context.Context, m tenancy.Membership, appRegistrat
 		case b.BrokenAt == nil:
 			return ErrNotBroken
 		}
-		row, err := q.LockBindingForRotation(ctx, dbq.LockBindingForRotationParams{ID: b.ID, LeaseSecs: LeaseSecs(s.PropagationWait)})
+		row, err := q.LockBindingForRotation(ctx, b.ID)
 		if err != nil {
 			return fmt.Errorf("read the Rotation binding: %w", err)
 		}

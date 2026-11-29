@@ -171,7 +171,8 @@ type Service struct {
 	suffixes []string
 	log      *slog.Logger
 	// PropagationWait is LOOKOUT_ROTATION_PROPAGATION_WAIT, as the worker's
-	// rotations have it: a rotation's lease lasts as long as it needs.
+	// rotations have it, which app registrations say. A rotation's lease is
+	// judged by its own length, never by this.
 	PropagationWait time.Duration
 	// CheckTimeout bounds the Key Vault pre-check, which a person waits on:
 	// by default azure.RequestTimeout. Tests shorten it.
@@ -380,7 +381,7 @@ func (s *Service) CountsWith(ctx context.Context, m tenancy.Membership, with fun
 func (s *Service) counts(ctx context.Context, q *dbq.Queries, m tenancy.Membership, appRegistrationIDs []uuid.UUID) (map[uuid.UUID]Counts, error) {
 	rows, err := q.CountBindingsOf(ctx, dbq.CountBindingsOfParams{
 		OrganizationID: m.OrgID, AppRegistrationIds: appRegistrationIDs,
-		AttentionStates: entra.AttentionBindingStates(), LeaseSecs: LeaseSecs(s.PropagationWait),
+		AttentionStates: entra.AttentionBindingStates(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("count the Rotation bindings of app registrations: %w", err)
@@ -640,7 +641,7 @@ func managedClientSecret(cs dbq.ListBindingClientSecretsOfRow) ManagedClientSecr
 // rotationsInProgress are the rotations in progress of the bindings ids, by
 // binding.
 func (s *Service) rotationsInProgress(ctx context.Context, q *dbq.Queries, ids []uuid.UUID) (map[uuid.UUID]*RotationInProgress, error) {
-	list, err := q.ListRotationsInProgress(ctx, dbq.ListRotationsInProgressParams{BindingIds: ids, LeaseSecs: LeaseSecs(s.PropagationWait)})
+	list, err := q.ListRotationsInProgress(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list the rotations in progress: %w", err)
 	}

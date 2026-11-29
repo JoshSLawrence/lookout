@@ -556,9 +556,9 @@ func TestRotationFailurePathsNeverLeakValues(t *testing.T) {
 	// A crashed rotation, as TestRotationRecoversAfterACrash leaves it.
 	name := "Lookout: " + b.KeyVaultSecretName + " " + time.Now().UTC().Format(time.DateOnly)
 	crashed := h.graph.AddClientSecret(o.contoso, o.hr.ObjectId, azure.FakeCredential{DisplayName: name, Lifetime: 180 * 24 * time.Hour})
-	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() - interval '1 hour',
+	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() - interval '1 hour', rotation_lease_secs = $4,
 		rotation_attempt_name = $2, rotation_attempt_end = $3, rotation_requested_at = now() - interval '1 hour' WHERE id = $1`,
-		b.Id, name, *crashed.End)
+		b.Id, name, *crashed.End, bindings.LeaseSecs(rotator.PropagationWait()))
 	force(b)
 	if err := runJobs("crash recovery"); err != nil {
 		t.Fatalf("crash recovery: %v", err)

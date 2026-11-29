@@ -12,6 +12,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/vaultcreds"
 )
 
@@ -239,8 +240,8 @@ func TestRegisteredVaultUnreadableConnection(t *testing.T) {
 	// An earlier rotation was interrupted once Graph had created its client
 	// secret, whose value may be in use.
 	crashed := h.graph.AddClientSecret(o.fabr, orders.ObjectId, azure.FakeCredential{DisplayName: "Lookout: crashed", Lifetime: 180 * 24 * time.Hour})
-	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() - interval '1 hour',
-		rotation_attempt_name = 'Lookout: crashed', rotation_attempt_end = $2 WHERE id = $1`, b.Id, *crashed.End)
+	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() - interval '1 hour', rotation_lease_secs = $3,
+		rotation_attempt_name = 'Lookout: crashed', rotation_attempt_end = $2 WHERE id = $1`, b.Id, *crashed.End, bindings.LeaseSecs(h.rotator.PropagationWait()))
 	h.recordAttempt(orders.Id, "Lookout: crashed", *crashed.End, time.Now().Add(-time.Hour))
 	h.graph.SetClientSecretStart(o.fabr, orders.ObjectId, crashed.KeyID, time.Now().Add(-time.Hour))
 	before := h.graph.PasswordsAdded(o.fabr)

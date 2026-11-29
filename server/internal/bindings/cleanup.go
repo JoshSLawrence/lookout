@@ -95,7 +95,7 @@ func (r *Rotator) Cleanup(ctx context.Context, bindingID uuid.UUID) (CleanupResu
 	busy := false
 	err := inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
 		var err error
-		row, err = q.LockBindingForRotation(ctx, dbq.LockBindingForRotationParams{ID: bindingID, LeaseSecs: LeaseSecs(r.propagationWait)})
+		row, err = q.LockBindingForRotation(ctx, bindingID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -127,7 +127,7 @@ func (r *Rotator) Cleanup(ctx context.Context, bindingID uuid.UUID) (CleanupResu
 			busy, targets = true, nil
 			return nil
 		}
-		if err := q.TakeCleanupLease(ctx, dbq.TakeCleanupLeaseParams{ID: row.ID, Lease: &lease}); err != nil {
+		if err := q.TakeCleanupLease(ctx, dbq.TakeCleanupLeaseParams{ID: row.ID, Lease: &lease, LeaseSecs: LeaseSecs(r.propagationWait)}); err != nil {
 			return fmt.Errorf("take the binding's lease: %w", err)
 		}
 		return nil

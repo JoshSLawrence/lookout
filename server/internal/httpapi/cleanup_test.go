@@ -211,9 +211,10 @@ func TestCleanupRespectsLeasesAndFailures(t *testing.T) {
 	}
 	force()
 
-	// A rotation holds the lease: the cleanup waits, and its job snoozes.
-	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now(),
-		rotation_attempt_name = 'Lookout: x', rotation_attempt_end = now() WHERE id = $1`, b.Id)
+	// A rotation holds the lease, for as long as the rotator's own: the
+	// cleanup waits, and its job snoozes.
+	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now(), rotation_lease_secs = $2,
+		rotation_attempt_name = 'Lookout: x', rotation_attempt_end = now() WHERE id = $1`, b.Id, bindings.LeaseSecs(h.rotator.PropagationWait()))
 	if res, err := h.rotator.Cleanup(t.Context(), b.Id); err != nil || !res.Busy || res.Removed != 0 {
 		t.Fatalf("cleanup during a rotation: %+v, %v", res, err)
 	}

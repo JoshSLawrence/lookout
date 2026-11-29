@@ -47,8 +47,8 @@ func TestRequestsOutliveAzure(t *testing.T) {
 	}
 }
 
-// api and worker's rotations, and the services that work around them, have the
-// propagation wait they're configured with.
+// api and worker's rotations have the propagation wait they're configured
+// with.
 func TestServicesHaveThePropagationWait(t *testing.T) {
 	const wait = 7 * time.Minute
 	cfg := config.Config{Azure: config.AzureFake, PropagationWait: wait}
@@ -57,9 +57,6 @@ func TestServicesHaveThePropagationWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.DiscardHandler)
-	if got := newClaims(cfg, nil, nil, nil, log).PropagationWait; got != wait {
-		t.Errorf("claims: %s, want %s", got, wait)
-	}
 	if got := newBindings(cfg, nil, set, nil, log).PropagationWait; got != wait {
 		t.Errorf("Rotation bindings: %s, want %s", got, wait)
 	}
