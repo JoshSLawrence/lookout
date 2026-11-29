@@ -147,6 +147,7 @@ export function SampleTeamPicker({
         open={open && !error}
         onOpenChange={setOpen}
         busy={loading && options.length > 0}
+        pending={loading && !fails}
         message={message}
         footer={options.length < total ? showing(options.length, total) : undefined}
         announcement={

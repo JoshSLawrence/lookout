@@ -1,6 +1,16 @@
 import { Check, ChevronDown } from "lucide-react";
 import { Popover } from "radix-ui";
-import { use, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  use,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
+import { flushSync } from "react-dom";
 
 import { isComposing } from "../../composing";
 import { Field, Input } from "./Field";
@@ -37,7 +47,11 @@ type Highlight = { id: string } | "first" | "last" | "chosen";
  *   selected on focus so typing replaces it, and the parent clears the
  *   choice when the text changes. Focus leaving with text that's exactly
  *   one listed option's label, ignoring case and outer spaces, chooses it;
- *   any other text is cleared.
+ *   any other text is cleared. While the options are pending, focus
+ *   leaving waits for those for its text, and then does the same, unless
+ *   focus is back by then. A press outside it chooses such an option at
+ *   once, before focus leaves, so that the press works on what choosing
+ *   enables, such as a dialog's verb.
  * - clearOnPick: choosing empties the input, to choose another, and text
  *   left when focus leaves is cleared.
  */
@@ -53,6 +67,7 @@ export function Combobox({
   open,
   onOpenChange,
   busy = false,
+  pending = false,
   message,
   footer,
   announcement = "",
@@ -81,6 +96,11 @@ export function Combobox({
   onOpenChange: (open: boolean) => void;
   /** The options are for earlier text, and new ones are loading: Enter waits for them. */
   busy?: boolean;
+  /**
+   * The options for the text are still to come, whatever is listed, and
+   * keep loading once focus leaves: it waits for them to choose by the text.
+   */
+  pending?: boolean;
   /** The one line the popover shows instead of options, such as that nothing matches. */
   message?: ReactNode;
   /** A line under the options that isn't one, such as that more match than are shown. */
@@ -98,11 +118,16 @@ export function Combobox({
   const listId = useId();
   const input = useRef<HTMLInputElement>(null);
   const anchor = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const container = use(PopoverContainer);
   const [highlight, setHighlight] = useState<Highlight>("first");
   // Set as the input gains focus, so the mouseup of the press that focused
   // it doesn't undo the selection that focus made.
   const selectedOnFocus = useRef(false);
+  const [focused, setFocused] = useState(false);
+  // Focus left while the options were pending: it chooses by the text once
+  // they're in.
+  const waiting = useRef(false);
 
   const shown = open && (options.length > 0 || message !== undefined);
   const expanded = shown && options.length > 0;
@@ -193,19 +218,69 @@ export function Combobox({
     }
   };
 
-  const onBlur = () => {
-    onOpenChange(false);
-    if (picked || value === "") return;
-    if (!clearOnPick) {
-      const text = value.trim().toLowerCase();
-      const exact = options.filter((o) => o.label.trim().toLowerCase() === text);
-      if (exact.length === 1 && exact[0]) {
-        onPick(exact[0]);
-        return;
-      }
-    }
-    onValueChange("");
+  /** The one listed option whose label the text is, ignoring case and outer spaces. */
+  const exactOption = () => {
+    if (clearOnPick || picked) return undefined;
+    const text = value.trim().toLowerCase();
+    const exact = options.filter((o) => o.label.trim().toLowerCase() === text);
+    return exact.length === 1 ? exact[0] : undefined;
   };
+
+  /** What focus leaving does: choose the text's option, wait for the options, or clear it. */
+  const leave = () => {
+    if (picked || value === "") return;
+    const exact = exactOption();
+    if (exact) {
+      onPick(exact);
+    } else if (pending && !clearOnPick) {
+      waiting.current = true;
+    } else {
+      onValueChange("");
+    }
+  };
+
+  const onBlur = () => {
+    setFocused(false);
+    onOpenChange(false);
+    leave();
+  };
+
+  // Once the options for the text it left are in.
+  const settle = useEffectEvent(() => {
+    if (!waiting.current || pending) return;
+    waiting.current = false;
+    leave();
+  });
+  useEffect(() => {
+    settle();
+  }, [pending]);
+
+  // A press outside chooses before focus leaves, which is on mousedown,
+  // after this: by then what choosing enables, such as a dialog's verb, is
+  // enabled, so the click isn't lost on it. With the keyboard, or a screen
+  // reader, focus leaves first, which chooses, before the verb is reached.
+  const pressed = useEffectEvent((e: PointerEvent) => {
+    const at = e.target;
+    if (!(at instanceof Node) || anchor.current?.contains(at) || content.current?.contains(at)) {
+      return;
+    }
+    const exact = exactOption();
+    if (exact) {
+      flushSync(() => {
+        onPick(exact);
+      });
+    }
+  });
+  useEffect(() => {
+    if (!focused) return;
+    const onPointerDown = (e: PointerEvent) => {
+      pressed(e);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+    };
+  }, [focused]);
 
   return (
     <Field label={label} className={className}>
@@ -239,6 +314,9 @@ export function Combobox({
               }}
               onKeyDown={onKeyDown}
               onFocus={(e) => {
+                setFocused(true);
+                // Back before the options came: the text is the person's again.
+                waiting.current = false;
                 if (clearOnPick) return;
                 e.target.select();
                 selectedOnFocus.current = true;
@@ -275,6 +353,7 @@ export function Combobox({
         </Popover.Anchor>
         <Popover.Portal container={container ?? undefined}>
           <Popover.Content
+            ref={content}
             // It isn't a dialog: it holds the listbox, and focus never
             // leaves the input.
             role={undefined}
