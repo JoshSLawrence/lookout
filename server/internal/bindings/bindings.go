@@ -257,7 +257,8 @@ type Binding struct {
 	// Rotation is the rotation of it that's in progress, or nil.
 	Rotation *RotationInProgress
 	// Interrupted is how many client secrets an interrupted rotation of it
-	// created in Entra and never recorded, while none is in progress.
+	// left pending, never recorded, that are in Entra as far as Lookout
+	// knows (CountInterruptedClientSecrets), while none is in progress.
 	Interrupted int
 }
 

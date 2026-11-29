@@ -24,9 +24,11 @@ type KeptClientSecret struct {
 	// mirror doesn't have it, such as one gone from Entra.
 	Name      string     `json:"clientSecret"`
 	ExpiresAt *time.Time `json:"expiresAt"`
-	// InEntra is whether Lookout's mirror has it: it was in Entra at the
-	// last sync. A Broken binding's current client secret isn't, and so
-	// isn't one it leaves there.
+	// InEntra is whether it was in Entra when Lookout last saw it, as
+	// ListClientSecretsOfBinding says: its mirror has it (it keeps a Paused
+	// binding's, whose app registration is deleted in Entra), or it's one a
+	// rotation left pending that no sync since has missed. A Broken
+	// binding's current client secret isn't, so it isn't one it leaves.
 	InEntra bool `json:"inEntra"`
 }
 
@@ -40,7 +42,7 @@ type Kept struct {
 	Pending    []KeptClientSecret `json:"pending"`
 }
 
-// InEntra is how many of them stay in Entra: those Lookout's mirror has.
+// InEntra is how many of them were in Entra when Lookout last saw them.
 func (k Kept) InEntra() int {
 	n := 0
 	for _, list := range [][]KeptClientSecret{k.Current, k.Superseded, k.Pending} {

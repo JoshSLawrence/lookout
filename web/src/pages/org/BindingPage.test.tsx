@@ -978,7 +978,7 @@ describe("deleting a binding", () => {
       "None. Its first rotation was interrupted before Lookout recorded one.",
     );
     expect(term("Key Vault secret")).toHaveTextContent(
-      "Keeps whatever it holds: the interrupted rotation may have written to it.",
+      "Keeps whatever it holds: an interrupted rotation may have written to it.",
     );
     expect(term("1 client secret from an interrupted rotation")).toHaveTextContent(
       "Its value may be the one in the Key Vault secret.",

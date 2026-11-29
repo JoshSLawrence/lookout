@@ -3929,10 +3929,14 @@ type RotationBinding struct {
 	FailingSince    *time.Time         `json:"failingSince"`
 	Id              openapi_types.UUID `json:"id"`
 
-	// InterruptedClientSecrets How many client secrets an interrupted rotation created in Entra
-	// and never recorded as current or superseded. The next rotation
-	// sorts them out; deleting the binding leaves them in Entra,
-	// unmanaged. 0 while a rotation or cleanup of it is in progress.
+	// InterruptedClientSecrets How many client secrets an interrupted rotation left pending,
+	// never recorded as current or superseded, that are in Entra as
+	// far as Lookout knows: in its mirror, or created since the Entra
+	// tenant's last sync that succeeded, as a rotation records its
+	// client secret in the mirror only once it succeeds. The next
+	// rotation sorts them out; deleting the binding leaves them in
+	// Entra, unmanaged. 0 while a rotation or cleanup of it is in
+	// progress.
 	InterruptedClientSecrets int `json:"interruptedClientSecrets"`
 
 	// InvalidReason Why its values no longer meet its Team's defaults, the Organization defaults or the Entra tenant's policy, if they don't.

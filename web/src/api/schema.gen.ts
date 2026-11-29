@@ -5879,10 +5879,14 @@ export interface components {
             /** @description Newest first. */
             supersededClientSecrets: components["schemas"]["ManagedClientSecret"][];
             /**
-             * @description How many client secrets an interrupted rotation created in Entra
-             *     and never recorded as current or superseded. The next rotation
-             *     sorts them out; deleting the binding leaves them in Entra,
-             *     unmanaged. 0 while a rotation or cleanup of it is in progress.
+             * @description How many client secrets an interrupted rotation left pending,
+             *     never recorded as current or superseded, that are in Entra as
+             *     far as Lookout knows: in its mirror, or created since the Entra
+             *     tenant's last sync that succeeded, as a rotation records its
+             *     client secret in the mirror only once it succeeds. The next
+             *     rotation sorts them out; deleting the binding leaves them in
+             *     Entra, unmanaged. 0 while a rotation or cleanup of it is in
+             *     progress.
              */
             interruptedClientSecrets: number;
             note: components["schemas"]["Note"];

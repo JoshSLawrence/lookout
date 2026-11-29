@@ -15,8 +15,9 @@ const (
 	// Rotation binding (#377). Nothing changed in Entra or Key Vault:
 	// details.kept lists the client secrets it tracked, which stay there,
 	// unmanaged, by how it tracked them (current, superseded and pending),
-	// each with inEntra, whether Lookout's mirror still had it: a Broken
-	// binding's current one is gone from Entra already;
+	// each with inEntra, whether it was in Entra when Lookout last saw it
+	// (bindings.KeptClientSecret): a Broken binding's current one was gone
+	// already;
 	// details.settings are its overrides and extra addresses, as
 	// BindingUpdated records them, so it can be set up again; details.state
 	// is the state it was in, details.keyVaultSecretWritten whether a

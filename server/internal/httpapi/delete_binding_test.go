@@ -568,3 +568,65 @@ func clientSecretWithKey(t *testing.T, app api.AppRegistration, key uuid.UUID) a
 	t.Fatalf("%s has no client secret %s", app.DisplayName, key)
 	return api.ClientSecret{}
 }
+
+// TestDeleteBindingCountsAPendingClientSecretNotYetSynced covers a client
+// secret an interrupted rotation left pending that Lookout's mirror doesn't
+// have yet: a rotation records its client secret there only once it
+// succeeds. Until a sync that started after it was created succeeds without
+// finding it, it's in Entra, for the binding's count and for what deleting
+// the binding says it leaves. Once one has, it's gone.
+func TestDeleteBindingCountsAPendingClientSecretNotYetSynced(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		// inGraph says whether Entra has it; synced, whether a sync ran
+		// after it was created.
+		inGraph, synced bool
+		inEntra         bool
+	}{
+		{name: "not synced yet", inGraph: true, inEntra: true},
+		{name: "a later sync didn't find it", synced: true, inEntra: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parallel(t)
+			o := newBindingsOrg(t)
+			h := o.h
+			b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
+			key, end := uuid.New(), time.Now().Add(90*24*time.Hour)
+			if tc.inGraph {
+				s := h.graph.AddClientSecret(o.contoso, o.hr.ObjectId, azure.FakeCredential{DisplayName: "Lookout: contoso-hr-portal-client-secret", Lifetime: 90 * 24 * time.Hour})
+				key, end = s.KeyID, *s.End
+			}
+			// Left by a rotation whose lease has since run out, created after
+			// the last sync started.
+			h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_lease_secs = $2,
+				rotation_started_at = now() - make_interval(secs => $2 + 60) WHERE id = $1`, b.Id, bindings.LeaseSecs(0))
+			h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, lease_started_at, created_at)
+				SELECT id, app_registration_id, $2, $3, rotation_started_at, now() FROM rotation_bindings WHERE id = $1`,
+				b.Id, key, end)
+			if tc.synced {
+				h.sync(o.contoso)
+			}
+			if n := h.count(`SELECT count(*) FROM client_secrets WHERE key_id = $1`, key); n != 0 {
+				t.Fatalf("the mirror has the pending client secret")
+			}
+			want := 0
+			if tc.inEntra {
+				want = 1
+			}
+			if got := o.binding(o.hr.Id, b.Id).InterruptedClientSecrets; got != want {
+				t.Errorf("%d interrupted client secrets, want %d", got, want)
+			}
+			last := h.lastAuditID()
+			wantStatus(t, o.deleteBinding(o.blake, o.hr.Id, b.Id), http.StatusNoContent)
+			_, d := o.deletedEntry(last)
+			if got := keptKeys(t, d, "pending"); !slices.Equal(got, []string{key.String()}) {
+				t.Errorf("kept.pending = %v, want %s", got, key)
+			}
+			// Its current and superseded client secrets, and it if it's there.
+			if got := keptInEntra(t, d); got != 2+want {
+				t.Errorf("%d kept in Entra, want %d: %v", got, 2+want, d["kept"])
+			}
+		})
+	}
+}

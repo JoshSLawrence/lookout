@@ -1080,7 +1080,7 @@ export function DeleteBindingDialog({
       // Never written, unless an interrupted first rotation got that far.
       detail: first ? (
         b.interruptedClientSecrets > 0 ? (
-          "Keeps whatever it holds: the interrupted rotation may have written to it."
+          "Keeps whatever it holds: an interrupted rotation may have written to it."
         ) : (
           "Lookout never wrote it. If it was there before, it’s as it was."
         )

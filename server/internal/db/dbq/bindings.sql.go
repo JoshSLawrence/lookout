@@ -216,9 +216,13 @@ const countInterruptedClientSecrets = `-- name: CountInterruptedClientSecrets :m
 SELECT p.binding_id, count(*)::integer AS pending
 FROM rotation_pending_client_secrets p
 JOIN rotation_bindings b ON b.id = p.binding_id
-JOIN client_secrets s ON s.app_registration_id = p.app_registration_id AND s.key_id = p.key_id
+JOIN app_registrations a ON a.id = p.app_registration_id
+JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
+LEFT JOIN client_secrets s ON s.app_registration_id = p.app_registration_id AND s.key_id = p.key_id
 WHERE p.binding_id = ANY ($1::uuid[])
   AND NOT coalesce(b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs), false)
+  AND (s.key_id IS NOT NULL OR NOT coalesce(t.last_sync_started_at > p.created_at
+      AND t.last_sync_succeeded_at >= t.last_sync_started_at, false))
 GROUP BY p.binding_id
 `
 
@@ -228,10 +232,10 @@ type CountInterruptedClientSecretsRow struct {
 }
 
 // How many client secrets an interrupted rotation of each binding left
-// pending: created in Entra and not recorded as current, while no rotation
-// or cleanup holds the binding's lease. One that's rotating has its own.
-// Only those in Lookout's mirror, as ListClientSecretsOfBinding's in_entra
-// says it, so what deleting the binding says it leaves agrees.
+// pending, not recorded as current, while no rotation or cleanup holds the
+// binding's lease (one that's rotating has its own), and that are in Entra
+// as ListClientSecretsOfBinding's in_entra says it, so what deleting the
+// binding says it leaves agrees.
 func (q *Queries) CountInterruptedClientSecrets(ctx context.Context, bindingIds []uuid.UUID) ([]CountInterruptedClientSecretsRow, error) {
 	rows, err := q.db.Query(ctx, countInterruptedClientSecrets, bindingIds)
 	if err != nil {
@@ -1326,8 +1330,12 @@ FROM binding_client_secrets m
 LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
 WHERE m.binding_id = $1
 UNION ALL
-SELECT 'pending'::text, p.key_id, p.end_at, s.display_name, (s.key_id IS NOT NULL)::boolean
+SELECT 'pending'::text, p.key_id, p.end_at, s.display_name,
+    (s.key_id IS NOT NULL OR NOT coalesce(t.last_sync_started_at > p.created_at
+        AND t.last_sync_succeeded_at >= t.last_sync_started_at, false))::boolean
 FROM rotation_pending_client_secrets p
+JOIN app_registrations a ON a.id = p.app_registration_id
+JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
 LEFT JOIN client_secrets s ON s.app_registration_id = p.app_registration_id AND s.key_id = p.key_id
 WHERE p.binding_id = $1
 ORDER BY 1, 2
@@ -1344,8 +1352,15 @@ type ListClientSecretsOfBindingRow struct {
 // Every client secret a binding tracks, with Lookout's mirror of each if it
 // has it: its current one, its superseded ones, oldest first, and those a
 // rotation created and didn't record, oldest first. role is current,
-// superseded or pending. in_entra is whether the mirror has it: it was in
-// Entra at the last sync. A Broken binding's current one isn't.
+// superseded or pending. in_entra is whether it was in Entra when Lookout
+// last saw it: the mirror has it, so it was there at the last sync that
+// read the app registration (even one deleted in Entra since: a Paused
+// binding's). A Broken binding's current one isn't. A pending one is also
+// in Entra until a sync shows otherwise: a rotation records its client
+// secret in the mirror only once it succeeds, so one it left is there
+// unless the Entra tenant's latest sync started after it was created, and
+// succeeded, without finding it. While a sync runs, or after one failed,
+// it's still counted.
 func (q *Queries) ListClientSecretsOfBinding(ctx context.Context, bindingID uuid.UUID) ([]ListClientSecretsOfBindingRow, error) {
 	rows, err := q.db.Query(ctx, listClientSecretsOfBinding, bindingID)
 	if err != nil {
