@@ -543,10 +543,28 @@ const (
 		" AND u.exempt AND NOT u.superseded AND (u.end_at IS NULL OR u.end_at > @now))"
 	// silencedClientSecretSQL is whether it has a client secret that
 	// expires, expired or not, whose exemption turns expiry warnings off,
-	// as dbq.CountDigestSilenced counts them.
-	silencedClientSecretSQL = "EXISTS (SELECT 1 FROM client_secret_view u WHERE u.app_registration_id = a.id" +
-		" AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection AND NOT a.is_key_vault_connection" +
-		" AND u.end_at IS NOT NULL AND u.exempt AND NOT u.expiry_warnings)"
+	// on an app registration in Entra that isn't a connection's, as
+	// dbq.CountDigestSilenced counts them. A client secret's warnings are
+	// off only under an exemption that turns them off, its own or its app
+	// registration's, x, and few have one: so the client secrets are read
+	// once, from the Organization's exemptions with warnings off, rather
+	// than for every app registration. It restates client_secret_view's
+	// exempt and expiry_warnings as joins, which Postgres can estimate,
+	// where the view's columns are a subquery each for every client
+	// secret: neither managed, superseded nor orphaned, and with no
+	// exemption of its own, y, that keeps the warnings x turns off.
+	// TestManagementAgrees holds it to the view.
+	silencedClientSecretSQL = "(a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection" +
+		" AND NOT a.is_key_vault_connection AND a.id IN (SELECT x.app_registration_id FROM exemptions x" +
+		" JOIN client_secrets u ON u.app_registration_id = x.app_registration_id AND (x.key_id IS NULL OR u.key_id = x.key_id)" +
+		" LEFT JOIN binding_client_secrets m ON m.app_registration_id = u.app_registration_id AND m.key_id = u.key_id" +
+		" LEFT JOIN orphaned_client_secrets o ON o.app_registration_id = u.app_registration_id AND o.key_id = u.key_id" +
+		" LEFT JOIN exemptions y ON y.app_registration_id = u.app_registration_id AND y.key_id = u.key_id" +
+		" WHERE x.organization_id = @organization_id AND NOT x.expiry_warnings" +
+		" AND u.end_at IS NOT NULL AND NOT u.superseded AND m.key_id IS NULL AND o.key_id IS NULL" +
+		" AND (y.id IS NULL OR NOT y.expiry_warnings)" +
+		" AND NOT EXISTS (SELECT 1 FROM rotation_pending_client_secrets p" +
+		" WHERE p.app_registration_id = u.app_registration_id AND p.key_id = u.key_id)))"
 	// exemptionHoldsSQL is whether an exemption makes the app registration
 	// Exempt, but for its unmanaged client secrets: it has no Rotation
 	// binding, and has an exemption of its own or a client secret that

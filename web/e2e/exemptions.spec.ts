@@ -117,7 +117,7 @@ test("exempt a client secret, and then a whole app registration, and release it"
   // Turning expiry warnings off says what Lookout then leaves unsaid.
   await whole.getByRole("checkbox", { name: "Keep expiry warnings" }).uncheck();
   await expect(whole.getByRole("status")).toContainText(
-    "Lookout will say nothing when its client secrets expire.",
+    "Lookout will say nothing when its exempt client secrets expire. Those a Rotation binding has, and those whose own exemption keeps expiry warnings, still get them.",
   );
   expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
   await whole.getByRole("button", { name: "Exempt" }).click();

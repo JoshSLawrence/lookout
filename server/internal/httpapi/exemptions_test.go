@@ -531,19 +531,33 @@ func TestDigestAndSummaryRespectExpiryWarnings(t *testing.T) {
 		t.Errorf("left out %d, linking to %q", d.Attention.Silenced, d.Attention.SilencedURL)
 	}
 	// The link's list shows the app registration of the one it left out,
-	// which has expired, even once nothing else on it is exempt and works.
+	// which has expired, even once nothing else on it is exempt and works;
+	// and not HR Portal, whose one client secret keeps its warnings by its
+	// own exemption, though its app registration's turns them off.
 	wantStatus(t, h.call(o.blake, http.MethodDelete, clientSecretExemptionPath(o.build.Id, ci), nil), http.StatusNoContent)
+	hr := secretID(t, o.hr, "hr-portal")
+	wantStatus(t, h.call(o.blake, http.MethodPut, exemptionPath(o.hr.Id),
+		api.SetExemptionRequest{Reason: "Retiring it", ExpiryWarnings: false}), http.StatusOK)
+	wantStatus(t, h.call(o.blake, http.MethodPut, clientSecretExemptionPath(o.hr.Id, hr),
+		api.SetExemptionRequest{Reason: "Kept in a spreadsheet", ExpiryWarnings: true}), http.StatusOK)
 	link, err := url.Parse(d.Attention.SilencedURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	linked := h.appRegistrations(o.blake, "contoso", link.RawQuery)
 	if len(linked) != 1 || linked[0].Id != o.build.Id {
-		t.Errorf("the digest's link lists %d app registrations, want Contoso Build Pipeline alone", len(linked))
+		names := make([]string, len(linked))
+		for i, a := range linked {
+			names[i] = a.DisplayName
+		}
+		t.Errorf("the digest's link lists %v, want Contoso Build Pipeline alone", names)
 	}
-	if n := len(h.appRegistrations(o.blake, "contoso", "hasClientSecretsWithoutExpiryWarnings=false&teamId="+o.payments.Id.String())); n != 1 {
-		t.Errorf("hasClientSecretsWithoutExpiryWarnings=false keeps %d of the Team's two, want HR Portal", n)
+	without := h.appRegistrations(o.blake, "contoso", "hasClientSecretsWithoutExpiryWarnings=false&teamId="+o.payments.Id.String())
+	if len(without) != 1 || without[0].Id != o.hr.Id {
+		t.Errorf("hasClientSecretsWithoutExpiryWarnings=false keeps %d of the Team's two, want HR Portal alone", len(without))
 	}
+	wantStatus(t, h.call(o.blake, http.MethodDelete, clientSecretExemptionPath(o.hr.Id, hr), nil), http.StatusNoContent)
+	wantStatus(t, h.call(o.blake, http.MethodDelete, exemptionPath(o.hr.Id), nil), http.StatusNoContent)
 	wantStatus(t, h.call(o.blake, http.MethodPut, clientSecretExemptionPath(o.build.Id, ci),
 		api.SetExemptionRequest{Reason: "Rotated by hand", ExpiryWarnings: true}), http.StatusOK)
 

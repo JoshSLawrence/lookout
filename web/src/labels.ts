@@ -672,7 +672,7 @@ export function describeAuditEntry(e: AuditEntry): string {
     case "rotation_binding.broken":
       return `The Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")} is broken: its current client secret is gone from Entra`;
     case "rotation_binding.repaired":
-      return `Repaired the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}, adopting ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} as current`;
+      return `Repaired the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}, adopting ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} as current${endedExemption(d)}`;
     case "rotation_binding.paused":
       return `Paused the Rotation binding ${text(d, "keyVaultSecretName")}: ${text(d, "appRegistration")} was deleted in Entra`;
     case "rotation_binding.resumed":

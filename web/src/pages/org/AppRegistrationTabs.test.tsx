@@ -1399,6 +1399,66 @@ describe("exemptions", () => {
     expect(within(dialog).getByLabelText("Reason")).toHaveValue(own.reason);
   });
 
+  it("words an expired client secret's exemption as one that has expired", async () => {
+    const expired = { ...secret, endAt: new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString() };
+    await show([], { canExempt: true, appRegistration: { ...app, clientSecrets: [expired] } });
+    await userEvent.click(tab(/^Client secrets/));
+    await userEvent.click(
+      within(clientSecrets()).getByRole("button", {
+        name: "Actions for the client secret payroll-prod",
+      }),
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: "Exempt…" }));
+    const dialog = screen.getByRole("dialog", { name: "Exempt the client secret payroll-prod" });
+    expect(dialog).toHaveTextContent(
+      "Lookout still counts it as expired on the Overview and in a digest.",
+    );
+    expect(dialog).not.toHaveTextContent(/before it expires/);
+    await userEvent.click(within(dialog).getByRole("checkbox", { name: "Keep expiry warnings" }));
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      /^Lookout will say nothing more of it: it expired on /,
+    );
+  });
+
+  it("says, removing a client secret's own exemption, what holds after it", async () => {
+    const both = {
+      ...app,
+      management: "exempt" as const,
+      exemptClientSecrets: 1,
+      exemption: own,
+      clientSecrets: [exemptSecret],
+    };
+    await show([], { canExempt: true, appRegistration: both });
+    await userEvent.click(tab(/^Client secrets/));
+    await userEvent.click(
+      within(clientSecrets()).getByRole("button", {
+        name: "Actions for the client secret payroll-prod",
+      }),
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: "Remove exemption…" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove the exemption payroll-prod" });
+    // Its app registration's exemption covers it, so it isn't Partially managed.
+    expect(dialog).toHaveTextContent(
+      `${app.displayName}’s own exemption covers it from now on, with that exemption’s reason and expiry warnings.`,
+    );
+    expect(dialog).not.toHaveTextContent(/Partially managed/);
+  });
+
+  it("says what a whole app registration's exemption leaves warned about with warnings off", async () => {
+    await show([], { canExempt: true });
+    await userEvent.click(
+      header().getByRole("button", { name: `More actions for ${app.displayName}` }),
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: "Exempt this app registration…" }));
+    const dialog = screen.getByRole("dialog", {
+      name: `Exempt the app registration ${app.displayName}`,
+    });
+    await userEvent.click(within(dialog).getByRole("checkbox", { name: "Keep expiry warnings" }));
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      "Lookout will say nothing when its exempt client secrets expire. Those a Rotation binding has, and those whose own exemption keeps expiry warnings, still get them.",
+    );
+  });
+
   it("offers nothing to those who may not exempt, nor on a client secret a binding has", async () => {
     await show([], {
       canExempt: false,

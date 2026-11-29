@@ -495,14 +495,18 @@ func truncate(s string, n int) string {
 func newAttentionView(a DigestAttention, withTeams bool, clock digestClock) (attentionView, error) {
 	v := attentionView{Heading: "Needs attention"}
 	if a.Silenced > 0 {
+		// The count is of those expired or expiring by the next digest; the
+		// link opens all of them, whenever they expire.
 		n := fmt.Sprintf("%d exempt client secret", a.Silenced)
 		if a.Silenced != 1 {
 			n += "s"
 		}
-		v.LeftOut = richText{Parts: []textPart{{Text: "Not counted here: "}, {Text: n, URL: a.SilencedURL}, {Text: " with expiry warnings off."}}}
-		v.LeftOutText = "Not counted here: " + n + " with expiry warnings off."
+		line := "Not counted here: " + n + ", expired or expiring, with expiry warnings off."
+		v.LeftOut, v.LeftOutText = richText{Parts: []textPart{{Text: line}}}, line
 		if a.SilencedURL != "" {
-			v.LeftOutText += "\n" + a.SilencedURL
+			const see = "See all with expiry warnings off"
+			v.LeftOut.Parts = append(v.LeftOut.Parts, textPart{Text: " "}, textPart{Text: see, URL: a.SilencedURL}, textPart{Text: "."})
+			v.LeftOutText += "\n" + see + ":\n" + a.SilencedURL
 		}
 	}
 	if len(a.Items) == 0 && a.More == 0 {

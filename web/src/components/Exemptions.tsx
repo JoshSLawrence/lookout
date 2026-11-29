@@ -149,9 +149,11 @@ export function ExemptDialog({
         <Checkbox
           label="Keep expiry warnings"
           help={
-            app.teamName
-              ? `Lookout still emails the ${app.teamName} Team before ${secret ? "it expires" : "they expire"}, and counts ${secret ? "it" : "them"} as expiring or expired on the Overview.`
-              : "Lookout still warns before it expires, and counts it as expiring or expired on the Overview."
+            secret && hasExpired(secret)
+              ? "Lookout still counts it as expired on the Overview and in a digest."
+              : app.teamName
+                ? `Lookout still emails the ${app.teamName} Team before ${secret ? "it expires" : "they expire"}, and counts ${secret ? "it" : "them"} as expiring or expired on the Overview.`
+                : "Lookout still warns before it expires, and counts it as expiring or expired on the Overview."
           }
           checked={warnings}
           onChange={(e) => {
@@ -174,9 +176,11 @@ export function ExemptDialog({
                 ) : secret ? (
                   "Lookout will say nothing of its expiry."
                 ) : (
-                  "Lookout will say nothing when its client secrets expire."
+                  "Lookout will say nothing when its exempt client secrets expire."
                 )}
               </strong>{" "}
+              {!secret &&
+                "Those a Rotation binding has, and those whose own exemption keeps expiry warnings, still get them. "}
               No Expiry warning or Expired email, and it isn’t counted on the Overview or in a
               digest.
             </p>
@@ -223,9 +227,11 @@ export function RemoveExemptionDialog({
       subject={name}
       description={
         secret
-          ? hasExpired(secret)
-            ? "It counts as unmanaged again, unless its app registration is exempt, and as an expired client secret until it’s deleted in Entra. Its reason stays in the audit log."
-            : `It counts as unmanaged again, unless its app registration is exempt, and ${app.displayName} reads Partially managed until it has a Rotation binding or is gone from Entra. Its reason stays in the audit log.`
+          ? app.exemption
+            ? `${app.displayName}’s own exemption covers it from now on, with that exemption’s reason and expiry warnings. Its reason stays in the audit log.`
+            : hasExpired(secret)
+              ? "It counts as unmanaged again, and as an expired client secret until it’s deleted in Entra. Its reason stays in the audit log."
+              : `It counts as unmanaged again, and ${app.displayName} reads Partially managed until it has a Rotation binding or is gone from Entra. Its reason stays in the audit log.`
           : "Its client secrets that have no Rotation binding, and no exemption of their own, count as unmanaged again. Its reason stays in the audit log."
       }
       footer={

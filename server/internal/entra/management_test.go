@@ -338,9 +338,12 @@ func TestManagementAgrees(t *testing.T) {
 								{"just after now", new(now.Add(time.Microsecond))},
 								{"just before now", new(now.Add(-time.Microsecond))},
 							} {
-								for _, app := range apps {
+								for _, into := range apps {
 									for _, exemption := range exemptions {
-										single := app == uuid.Nil
+										// A new app registration for each
+										// single one; one of each, for the
+										// rest, with no exemption variants.
+										single, app := into == uuid.Nil, into
 										if !single && exemption != "" {
 											continue
 										}
@@ -351,11 +354,15 @@ func TestManagementAgrees(t *testing.T) {
 										s.clientSecret(app, key, end.at)
 										own := exemption == "its own" || exemption == "both"
 										whole := exemption == "its app registration's" || exemption == "both"
+										// Expiry warnings: its own turns them off; its app
+										// registration's keeps them, unless both have one,
+										// when the app registration's turns them off and
+										// its own, which holds, keeps them.
 										if own {
-											s.exempt(org, app, team, &key, true)
+											s.exempt(org, app, team, &key, whole)
 										}
 										if whole {
-											s.exempt(org, app, team, nil, true)
+											s.exempt(org, app, team, nil, !own)
 										}
 										if role != "" {
 											s.bound(s.binding(org, app), app, key, role, end.at)
@@ -538,6 +545,31 @@ func TestManagementAgrees(t *testing.T) {
 	}
 	if got := list(entra.Filter{HasExemptClientSecrets: &no}); len(got)+len(withExempt) != len(everything) {
 		t.Errorf("hasExemptClientSecrets=false keeps %d, want %d", len(got), len(everything)-len(withExempt))
+	}
+	// hasClientSecretsWithoutExpiryWarnings restates client_secret_view's
+	// exempt and expiry_warnings as joins: it keeps exactly the app
+	// registrations in Entra, not a connection's, with a client secret
+	// that expires and that the view says is exempt with warnings off.
+	var silenced []uuid.UUID
+	for id, a := range everything {
+		if a.DeletedInEntraAt != nil || a.IsEntraConnection || a.IsMailConnection || a.IsKeyVaultConnection {
+			continue
+		}
+		for _, cs := range a.ClientSecrets {
+			if cs.EndAt != nil && cs.Exempt != nil && *cs.Exempt && cs.ExpiryWarnings != nil && !*cs.ExpiryWarnings {
+				silenced = append(silenced, id)
+				break
+			}
+		}
+	}
+	if len(silenced) == 0 {
+		t.Fatal("no client secret has its expiry warnings off, so this says nothing of them")
+	}
+	if got := list(entra.Filter{HasClientSecretsWithoutExpiryWarnings: &yes}); !slices.Equal(ids(got), sortIDs(silenced)) {
+		t.Errorf("hasClientSecretsWithoutExpiryWarnings keeps %d, but %d have a client secret without them", len(got), len(silenced))
+	}
+	if got := list(entra.Filter{HasClientSecretsWithoutExpiryWarnings: &no}); len(got)+len(silenced) != len(everything) {
+		t.Errorf("hasClientSecretsWithoutExpiryWarnings=false keeps %d, want %d", len(got), len(everything)-len(silenced))
 	}
 	hasUnmanaged := list(entra.Filter{HasUnmanagedClientSecrets: &yes})
 	for _, id := range withUnmanaged {

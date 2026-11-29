@@ -237,6 +237,18 @@ describe("exemption labels", () => {
     ).toBe(
       "Bound Billing API to the Key Vault secret billing, ending its client secret’s exemption",
     );
+    expect(
+      describeAuditEntry(
+        entry("rotation_binding.repaired", {
+          appRegistration: "Billing API",
+          keyVaultSecretName: "billing",
+          clientSecret: "vendor-portal",
+          exemptionEnded: { reason: "Pasted by hand" },
+        }),
+      ),
+    ).toBe(
+      "Repaired the Rotation binding billing of Billing API, adopting vendor-portal as current, ending its client secret’s exemption",
+    );
   });
 });
 

@@ -13,7 +13,9 @@ Expires Mon 30 Nov · Client secret expiring · Billing API
   vendor-portal, exempt
   https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
 
-Not counted here: 1 exempt client secret with expiry warnings off.
+Not counted here: 1 exempt client secret, expired or expiring, with
+expiry warnings off.
+See all with expiry warnings off:
 https://lookout.contoso.example/o/contoso/app-registrations?teamId=1&hasClientSecretsWithoutExpiryWarnings=true
 
 Since the last digest
