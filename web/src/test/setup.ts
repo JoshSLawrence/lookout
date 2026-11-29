@@ -22,8 +22,12 @@ window.scrollTo = () => {};
 // Nor this, which keeps a search's highlighted result in view.
 Element.prototype.scrollIntoView = () => {};
 
-// Any request without a handler fails as a network error, and fails a test,
-// in the afterEach or afterAll below (#375).
+// A request without a handler fails as a network error, and fails a test, in
+// the afterEach or afterAll below (#375). Two kinds go unseen: one made after
+// afterAll closes the server, and one a handler matches but answers nothing,
+// which MSW sends on to the network. MSW says the second is matched, as it
+// does one it answers, and only says it was sent on once the network answers,
+// which in tests it doesn't.
 beforeAll(() => {
   listenRecordingUnhandled(server);
 });
@@ -41,8 +45,11 @@ beforeEach(() => {
   vi.spyOn(browser, "replace").mockImplementation(() => undefined);
 });
 afterEach(async () => {
+  let cleanedUp = false;
   try {
     cleanup();
+    cleanedUp = true;
+  } finally {
     const undelivered = await stopQueryClients();
     // A request is credited to the test running when fetch was called. Taken
     // after stopQueryClients, which waits a turn of the event loop on the
@@ -62,17 +69,19 @@ afterEach(async () => {
     // each test starts from what it stores.
     resetThemeChoice();
     delete document.documentElement.dataset.palette;
-    // Last, so that a failure here leaves the next test a clean start.
-    expectNoProblems(
-      describeUnhandledRequests(unhandled),
-      undelivered === 0
-        ? undefined
-        : "Something scheduled an update after cleanup. It can run once the window has gone, " +
-            "and fail the run (#370): find what this test leaves running after it ends, and " +
-            `stop it. ${String(undelivered)} still to deliver.`,
-    );
-  } finally {
     testEnded();
+    // Last, so that a failure here leaves the next test a clean start. Not
+    // when cleanup failed: the test fails with that, which this would hide.
+    if (cleanedUp) {
+      expectNoProblems(
+        describeUnhandledRequests(unhandled),
+        undelivered === 0
+          ? undefined
+          : "Something scheduled an update after cleanup. It can run once the window has gone, " +
+              "and fail the run (#370): find what this test leaves running after it ends, and " +
+              `stop it. ${String(undelivered)} still to deliver.`,
+      );
+    }
   }
 });
 // After the file's own afterAll, if it has one: what that requests is caught

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -34,7 +34,6 @@ type Report = {
 
 /** Runs the fixtures in unhandledFixtures in a Vitest of their own, with setup.ts. */
 function runFixtures(): Report {
-  // import.meta.url is the page's under jsdom, not a file: URL.
   const web = resolve(import.meta.dirname, "../..");
   const out = mkdtempSync(join(tmpdir(), "lookout-unhandled-"));
   try {
@@ -52,11 +51,26 @@ function runFixtures(): Report {
         "--reporter=json",
         `--outputFile=${join(out, "report.json")}`,
         "--maxWorkers=2",
+        // Leaves the suite's own results, which order its next run, alone.
+        "--no-cache",
       ],
       { cwd: web, env, encoding: "utf8", timeout: 60_000 },
     );
-    if (run.error) throw run.error;
-    return JSON.parse(readFileSync(join(out, "report.json"), "utf8")) as Report;
+    const report = join(out, "report.json");
+    if (!existsSync(report)) {
+      const tail = (text: string | null) =>
+        (text ?? "").trimEnd().split("\n").slice(-30).join("\n");
+      throw new Error(
+        [
+          `The fixtures' Vitest run wrote no report: exit status ${String(run.status)}, ` +
+            `signal ${String(run.signal)}${run.error ? `, ${run.error.message}` : ""}. ` +
+            "Run it by hand to see why: pnpm vitest run --config src/test/unhandledFixtures/vitest.config.ts",
+          `stderr:\n${tail(run.stderr)}`,
+          `stdout:\n${tail(run.stdout)}`,
+        ].join("\n\n"),
+      );
+    }
+    return JSON.parse(readFileSync(report, "utf8")) as Report;
   } finally {
     rmSync(out, { recursive: true, force: true });
   }
@@ -67,7 +81,8 @@ describe("setup.ts, on a run of tests that make requests without a handler", () 
   let report: Report;
   beforeAll(() => {
     report = runFixtures();
-  }, 60_000);
+    // Longer than the run's own timeout, so that its error is the one shown.
+  }, 75_000);
 
   const file = (name: string) => {
     const found = report.testResults.find((f) => f.name.endsWith(`/${name}`));
