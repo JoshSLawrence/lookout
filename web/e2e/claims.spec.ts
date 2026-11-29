@@ -210,7 +210,7 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
       /Approved .*’s claim request for Fabrikam Orders/,
       /Released Fabrikam Website from/,
     ]) {
-      await expect(page.getByRole("row", { name: entry })).toBeVisible();
+      await expect(page.getByRole("row").filter({ hasText: entry })).toBeVisible();
     }
   } finally {
     await freeFakeFabrikam(page);
