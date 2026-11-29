@@ -62,7 +62,7 @@ test("an Organization admin chooses the Allowed domains, and removing one blocks
   const appUrl = new URL(page.url()).pathname;
   await page.getByRole("button", { name: "Claim Contoso HR Portal" }).click();
   await page.getByRole("button", { name: "Claim for this Team" }).click();
-  await expect(page.getByRole("link", { name: team })).toBeVisible();
+  await expect(page.getByRole("link", { name: team, exact: true })).toBeVisible();
 
   const settingsPath = `/o/${org.slug}/email/extra-addresses`;
   const domains = page.getByRole("region", { name: "Allowed domains" });
