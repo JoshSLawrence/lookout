@@ -415,7 +415,7 @@ func (r *Rotator) abandon(ctx context.Context, log *slog.Logger, tg azure.Tenant
 	defer cancel()
 	// Leave time to end the lease, whatever Entra says.
 	removing, done := context.WithTimeout(ctx, interruptTimeout-3*time.Second)
-	removed := r.removeIn(removing, log, tg, row, keyID)
+	removed := r.removeIn(removing, log, tg, row, keyID) == nil
 	done()
 	r.endAbandoned(ctx, log, row, lease, keepWriteNow)
 	log.InfoContext(ctx, "abandoned a rotation before it wrote to Key Vault", "why", why, "key_id", keyID, "removed", removed)

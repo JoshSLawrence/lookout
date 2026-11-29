@@ -3848,8 +3848,11 @@ type RotationBinding struct {
 	LastAttemptAt      *time.Time `json:"lastAttemptAt"`
 
 	// LastError Why the last rotation failed, and what to do. Null once one
-	// succeeds. To those who may not see `registeredVault`, it says
-	// only who can see why, whatever the vault.
+	// succeeds. If Microsoft Graph refused a call the rotation made,
+	// it ends with what Graph said, as plain text, never markup:
+	// `Graph said: 400 Request_BadRequest: <Graph's message>`. To
+	// those who may not see `registeredVault`, it says only who can
+	// see why, whatever the vault.
 	LastError     *string    `json:"lastError"`
 	LastRotatedAt *time.Time `json:"lastRotatedAt"`
 
@@ -4067,7 +4070,10 @@ type SelfRotation struct {
 	FailingSince  *time.Time               `json:"failingSince"`
 	LastAttemptAt *time.Time               `json:"lastAttemptAt"`
 
-	// LastError Why the last rotation failed, and what to do. Null once one succeeds.
+	// LastError Why the last rotation failed, and what to do. Null once one
+	// succeeds. If Microsoft Graph refused a call the rotation made,
+	// it ends with what Graph said, as plain text, never markup:
+	// `Graph said: 400 Request_BadRequest: <Graph's message>`.
 	LastError     *string    `json:"lastError"`
 	LastRotatedAt *time.Time `json:"lastRotatedAt"`
 

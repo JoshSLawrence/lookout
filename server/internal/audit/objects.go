@@ -78,6 +78,10 @@ var NotObjectIDKeys = map[string]string{
 	// connections reads it with its kind.
 	"vaultConnectionId":            "a connection of either kind, as vaultConnectionKind says",
 	"vaultConnectionEntraTenantId": "the Entra tenant of a binding's vault's connection, which no sentence names",
+	// What Graph said of a failed rotation (GraphDetails), for a support
+	// case with Microsoft.
+	"graphRequestId":       "Microsoft Graph's ID for a request it answered: no page",
+	"graphClientRequestId": "Microsoft Graph's client request ID for a request it answered: no page",
 }
 
 // objectsOf returns the objects that entries name, as they'll be sent,

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -239,11 +241,21 @@ func classifyTokenError(err error) *ConnectionError {
 	return ce
 }
 
-// GraphError is an error response from Microsoft Graph.
+// GraphError is an error response from Microsoft Graph: its status, and the
+// code and message of its body, as graphError keeps them. The rest is what
+// its innerError, or else its headers, say of the request, for a support case
+// with Microsoft, kept only if they're shaped like a request ID and a date.
 type GraphError struct {
 	Status  int
 	Code    string
 	Message string
+	// Withheld means the answer had a message that Lookout didn't keep, as it
+	// may echo the request's token or hold a client secret's value.
+	Withheld bool
+	// RequestID and ClientRequestID are Graph's request IDs, as UUIDs.
+	RequestID, ClientRequestID string
+	// Date is when Graph says it answered.
+	Date *time.Time
 }
 
 func (e *GraphError) Error() string {
@@ -252,6 +264,61 @@ func (e *GraphError) Error() string {
 		out += ": " + e.Message
 	}
 	return out
+}
+
+// Said is what Graph said, for a person to read and quote: "Graph said: ",
+// then its status, code and message, as `400 Code: Message.`. Its message is
+// plain text, of at most tokenerr.MaxCause bytes, that echoes no token
+// (graphError); whatever shows it shows it as text, never as markup. An
+// answer with no code, no message, or one Lookout withheld, says so.
+func (e *GraphError) Said() string {
+	out := fmt.Sprintf("Graph said: %d", e.Status)
+	if e.Code != "" {
+		out += " " + e.Code
+	}
+	switch {
+	case e.Message != "":
+		return out + ": " + e.Message
+	case e.Withheld && e.Code == "":
+		return out + ", with no error code, and a message that Lookout withheld as it may hold a token or a client secret."
+	case e.Withheld:
+		return out + ", with a message that Lookout withheld as it may hold a token or a client secret."
+	case e.Code == "":
+		return out + ", with no error code or message."
+	}
+	return out + ", with no message."
+}
+
+// EndWithSaid is message, Lookout's words for a failure, then what Graph said
+// (Said), if ge isn't nil, in at most limit characters: Lookout's words are
+// cut, if they must be, never Graph's.
+func EndWithSaid(message string, ge *GraphError, limit int) string {
+	if ge == nil {
+		return cutRunes(message, limit)
+	}
+	said := ge.Said()
+	room := limit - utf8.RuneCountInString(said) - 1
+	if room <= 0 {
+		return cutRunes(said, limit)
+	}
+	return strings.TrimSpace(cutRunes(message, room)) + " " + said
+}
+
+// cutRunes is s, cut to limit characters.
+func cutRunes(s string, limit int) string {
+	if utf8.RuneCountInString(s) > limit {
+		return string([]rune(s)[:limit])
+	}
+	return s
+}
+
+// GraphErrorOf is the *GraphError err is or wraps, or nil.
+func GraphErrorOf(err error) *GraphError {
+	var ge *GraphError
+	if errors.As(err, &ge) {
+		return ge
+	}
+	return nil
 }
 
 // get fetches a Graph URL into out, retrying when Graph throttles or is
@@ -310,7 +377,7 @@ func (t *graphTenant) get(ctx context.Context, rawURL string, out any) error {
 			continue
 		}
 		if res.StatusCode >= 300 {
-			return graphError(res.StatusCode, body, tok.accessToken)
+			return answerError(res.StatusCode, res.Header, body, tok.accessToken, false)
 		}
 		if err := json.Unmarshal(body, out); err != nil {
 			return fmt.Errorf("GET %s: decode response: %w", u.Path, err)
@@ -339,8 +406,10 @@ func didntAct(status int, body []byte) bool {
 // want of permission (refused), so it didn't act either: once, with a new
 // token, if the refused one is old (tokenCache.refuse). Any other failure is
 // returned, and the caller decides. With out set, the answer may hold a client
-// secret, so nothing of it but an error's status and code is in a failure, nor
-// left to reach the standard logger (SecretClient).
+// secret: an error's message is kept only if it's shaped like Graph's own
+// error, whose innerError has a request ID, and can't hold one (mayHoldValue,
+// answerError), and nothing of a success but out is left to reach the
+// standard logger (SecretClient).
 func (t *graphTenant) post(ctx context.Context, path string, body, out any) error {
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -385,11 +454,8 @@ func (t *graphTenant) post(ctx context.Context, path string, body, out any) erro
 			continue
 		}
 		if res.StatusCode >= 300 {
-			err := graphError(res.StatusCode, resBody, tok.accessToken)
-			var ge *GraphError
-			if out != nil && errors.As(err, &ge) {
-				ge.Message = ""
-			}
+			err := answerError(res.StatusCode, res.Header, resBody, tok.accessToken, out != nil)
+			clear(resBody)
 			return err
 		}
 		if readErr != nil {
@@ -445,18 +511,48 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 
 // graphError is Graph's error answer to a request that carried token, a bearer
 // token, which the answer may echo: it keeps the code if it's like one
-// (tokenerr.SafeCodeFrom), and the message (tokenerr.SafeMessage), unless either
-// may hold part of the token. What the error means is read from the code as
-// it's kept: a few characters of a token in a code by chance never drop it.
+// (tokenerr.SafeCodeFrom), and the message (tokenerr.SafeMessage), as plain
+// text (plainText), unless either may hold part of the token. What the error
+// means is read from the code as it's kept: a few characters of a token in a
+// code by chance never drop it.
 func graphError(status int, body []byte, token string) error {
+	return answerError(status, nil, body, token, false)
+}
+
+// answerError is graphError, for an answer with header, which says the request
+// IDs if its body doesn't. With valueAnswer, the request was one whose answer
+// holds a client secret's value, as addPassword's does, which Lookout never
+// sent and so can't look for: the message is kept only if the body is shaped
+// like Graph's own error, whose innerError has a request ID, and nothing in it
+// may hold a value (mayHoldValue). A proxy that inspects TLS, or one that
+// prevents data loss, may quote an answer it got as an error of its own, and
+// without Graph's request ID it's taken for one.
+func answerError(status int, header http.Header, body []byte, token string, valueAnswer bool) error {
 	var e struct {
 		Error struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
+			Code       string `json:"code"`
+			Message    string `json:"message"`
+			InnerError struct {
+				RequestID       string `json:"request-id"`
+				ClientRequestID string `json:"client-request-id"`
+				Date            string `json:"date"`
+			} `json:"innerError"`
 		} `json:"error"`
 	}
 	_ = json.Unmarshal(body, &e)
-	ge := &GraphError{Status: status, Code: tokenerr.SafeCodeFrom(e.Error.Code, token), Message: tokenerr.SafeMessage(e.Error.Message, tokenerr.MaxCause, token)}
+	ge := &GraphError{
+		Status: status, Code: tokenerr.SafeCodeFrom(e.Error.Code, token),
+		RequestID:       requestID(e.Error.InnerError.RequestID, header.Get("request-id")),
+		ClientRequestID: requestID(e.Error.InnerError.ClientRequestID, header.Get("client-request-id")),
+		Date:            graphDate(e.Error.InnerError.Date),
+	}
+	if msg := plainText(e.Error.Message); msg != "" {
+		fromGraph := requestID(e.Error.InnerError.RequestID) != ""
+		if !valueAnswer || fromGraph && !mayHoldValue(body, msg) {
+			ge.Message = tokenerr.SafeMessage(msg, tokenerr.MaxCause, token)
+		}
+		ge.Withheld = ge.Message == ""
+	}
 	switch {
 	case refused(status):
 		return &ConnectionError{Problem: ProblemConsentMissing, Err: ge}
@@ -464,6 +560,84 @@ func graphError(status int, body []byte, token string) error {
 		return &ConnectionError{Problem: ProblemUnreachable, Err: ge}
 	}
 	return ge
+}
+
+// plainText is msg, an error message from an answer, on one line: each run of
+// control characters, Unicode's bidirectional controls, which could make text
+// read in another order than it's stored, and spaces is one space.
+func plainText(msg string) string {
+	return strings.Join(strings.FieldsFunc(msg, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)
+	}), " ")
+}
+
+// mayHoldValue reports whether msg, the message of an error answer to a
+// request whose answer would hold a client secret's value, may hold one: the
+// answer, body, names secretText, the property that holds the value, anywhere,
+// or a word of msg is shaped like a value, rather than prose. Graph doesn't put
+// a value in an error, and the request holds none, but a proxy before Graph
+// may quote the answer it got. A word is what's between spaces, without the
+// punctuation prose puts around words; one is shaped like a value if it has:
+//
+//   - 8 characters or more, and one that values have but prose words don't,
+//     such as the ~ every value Entra makes has;
+//   - 20 or more, of which capitals, small letters and digits;
+//   - or 32 or more, all letters and digits, in any case, as hex or base64
+//     values may be.
+//
+// A UUID as Graph writes one, with hyphens, is none of these, so it's kept;
+// one without hyphens can't be told from a hex value, and is withheld. A
+// message withheld by chance only says less.
+func mayHoldValue(body []byte, msg string) bool {
+	if strings.Contains(strings.ToLower(string(body)), "secrettext") {
+		return true
+	}
+	for _, field := range strings.Fields(msg) {
+		w := strings.Trim(field, "\"'`‘’“”()[],.;:!?")
+		if len(w) >= 8 && strings.ContainsAny(w, valueOnly) {
+			return true
+		}
+		if len(w) >= 20 && mixed(w) || len(w) >= 32 && alphanumeric(w) {
+			return true
+		}
+	}
+	return false
+}
+
+// alphanumeric reports whether w has only letters and digits.
+func alphanumeric(w string) bool {
+	return !strings.ContainsFunc(w, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+}
+
+// valueOnly are characters that values, Entra's or base64's, may have, and
+// prose words don't.
+const valueOnly = "~+=%&<>\\|^$#*{}"
+
+// mixed reports whether w has capitals, small letters and digits.
+func mixed(w string) bool {
+	return strings.ContainsFunc(w, unicode.IsUpper) && strings.ContainsFunc(w, unicode.IsLower) && strings.ContainsFunc(w, unicode.IsDigit)
+}
+
+// requestID is the first of ids that's a UUID, as one, or "".
+func requestID(ids ...string) string {
+	for _, id := range ids {
+		if u, err := uuid.Parse(id); err == nil {
+			return u.String()
+		}
+	}
+	return ""
+}
+
+// graphDate is the date of a Graph error's innerError, in UTC, or nil if it
+// isn't one. Graph writes it without a time zone, in UTC.
+func graphDate(s string) *time.Time {
+	for _, layout := range []string{time.RFC3339Nano, "2006-01-02T15:04:05"} {
+		if t, err := time.Parse(layout, s); err == nil {
+			t = t.UTC()
+			return &t
+		}
+	}
+	return nil
 }
 
 func isStatus(err error, status int) bool {

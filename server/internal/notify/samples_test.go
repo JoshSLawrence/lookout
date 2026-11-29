@@ -42,6 +42,10 @@ const (
 	sampleMailConnURL  = sampleBaseURL + "/o/contoso/email"
 	sampleVaultConnURL = sampleBaseURL + "/o/contoso/key-vaults/connections/7c1d0000-0000-4000-8000-000000000004"
 	sampleTeamListURL  = sampleBaseURL + "/o/contoso/app-registrations?teamId=1"
+	// sampleGraphRefused is the last error of a rotation that Microsoft
+	// Graph refused, which ends with what Graph said, as it said it.
+	sampleGraphRefused = "Microsoft Graph didn't create the client secret. Lookout tries again. " +
+		"Graph said: 400 Request_BadRequest: Invalid value specified for property 'endDateTime' of resource 'PasswordCredential'."
 	// hostileOrg is an Organization name with characters HTML must escape.
 	hostileOrg = `Contoso <R&D> "Labs"`
 )
@@ -273,9 +277,11 @@ func samples() []sample {
 	rotationFailedOnce.Error = "Key Vault couldn't be reached at " + sampleVaultURI + ": the connection timed out.\n\n" +
 		"Check that the vault exists and that its firewall lets Lookout's worker in.\n" +
 		"Then force a rotation from the Rotation binding's page."
-	// Failing by the count, with its expiry weeks away.
+	// Failing by the count, with its expiry weeks away, as Microsoft Graph
+	// refused: the error ends with what Graph said.
 	rotationFailedFive := rotationFailed
 	rotationFailedFive.Failures, rotationFailedFive.CurrentExpiresAt = FailingAfter, &expiry
+	rotationFailedFive.Error = sampleGraphRefused
 	// Failing once the current client secret has expired, so nothing that
 	// uses it signs in now, and when Lookout doesn't know when it expires.
 	rotationFailedExpired := rotationFailed
@@ -393,9 +399,7 @@ func samples() []sample {
 			CurrentExpiresAt: &failingSoon,
 		}},
 		{"connection_rotation_failed_once", KindConnectionRotationFailed, ConnectionRotationFailedData{
-			ConnectionData: entraConn, Failures: 1,
-			Error:            "Microsoft Graph didn't create the client secret. Lookout tries again; if it keeps failing, check Lookout's logs.",
-			CurrentExpiresAt: &failingNow,
+			ConnectionData: entraConn, Failures: 1, Error: sampleGraphRefused, CurrentExpiresAt: &failingNow,
 		}},
 		{"connection_rotation_failed_expired", KindConnectionRotationFailed, ConnectionRotationFailedData{
 			ConnectionData: vaultConn, Failures: 5,

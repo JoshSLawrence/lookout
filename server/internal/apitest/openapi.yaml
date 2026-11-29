@@ -8463,7 +8463,11 @@ components:
         lastError:
           type: string
           nullable: true
-          description: Why the last rotation failed, and what to do. Null once one succeeds.
+          description: |
+            Why the last rotation failed, and what to do. Null once one
+            succeeds. If Microsoft Graph refused a call the rotation made,
+            it ends with what Graph said, as plain text, never markup:
+            `Graph said: 400 Request_BadRequest: <Graph's message>`.
         supersededClientSecrets:
           type: array
           description: |
@@ -11090,8 +11094,11 @@ components:
           nullable: true
           description: |
             Why the last rotation failed, and what to do. Null once one
-            succeeds. To those who may not see `registeredVault`, it says
-            only who can see why, whatever the vault.
+            succeeds. If Microsoft Graph refused a call the rotation made,
+            it ends with what Graph said, as plain text, never markup:
+            `Graph said: 400 Request_BadRequest: <Graph's message>`. To
+            those who may not see `registeredVault`, it says only who can
+            see why, whatever the vault.
         lastAttemptAt:
           type: string
           format: date-time

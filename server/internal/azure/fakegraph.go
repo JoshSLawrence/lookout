@@ -127,6 +127,9 @@ type fakeTenant struct {
 	// added and removed count the addPassword and removePassword calls it
 	// answered; failAdd and failRemove are how many more of them fail.
 	added, removed, failAdd, failRemove int
+	// addErr and removeErr are what those failures are, or nil for Graph
+	// being unavailable.
+	addErr, removeErr error
 	// lostAdd is how many more addPassword calls create the client secret
 	// but lose the answer.
 	lostAdd int
@@ -169,8 +172,10 @@ type fakeApp struct {
 	deleted bool
 	// changed is the sequence number of its last change.
 	changed int64
-	// failReads makes reading it alone fail, as if Graph were unavailable.
+	// failReads makes reading it alone fail, as if Graph were unavailable;
+	// readErr, with the error Graph refused it with.
 	failReads bool
+	readErr   error
 }
 
 // FakeApp describes an app registration to add to FakeGraph.
@@ -553,6 +558,9 @@ func (f *fakeTenantGraph) Application(ctx context.Context, objectID uuid.UUID) (
 	if !ok || a.deleted {
 		return Application{}, ErrNotFound
 	}
+	if a.readErr != nil {
+		return Application{}, a.readErr
+	}
 	if a.failReads {
 		return Application{}, &ConnectionError{Problem: ProblemUnreachable, Err: &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: reading the app registration failed"}}
 	}
@@ -787,6 +795,15 @@ func (g *FakeGraph) FailApplicationReads(tenantID, objectID uuid.UUID, fail bool
 	g.mustApp(g.mustTenant(tenantID), objectID).failReads = fail
 }
 
+// RefuseApplicationReads makes reading one app registration fail with err, as
+// Graph refusing it would, or with nil stops doing so. Delta queries still
+// report it.
+func (g *FakeGraph) RefuseApplicationReads(tenantID, objectID uuid.UUID, err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mustApp(g.mustTenant(tenantID), objectID).readErr = err
+}
+
 // SetOwners replaces an app registration's Entra owners. Like real Graph,
 // delta queries don't report it: only AllOwners and Owners see it.
 func (g *FakeGraph) SetOwners(tenantID, objectID uuid.UUID, owners []uuid.UUID) {
@@ -947,6 +964,9 @@ func (f *fakeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, d
 	}
 	if t.failAdd > 0 {
 		t.failAdd--
+		if t.addErr != nil {
+			return NewClientSecret{}, t.addErr
+		}
 		return NewClientSecret{}, &ConnectionError{Problem: ProblemUnreachable, Err: &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: addPassword failed"}}
 	}
 	value, err := f.g.newValueLocked()
@@ -1025,6 +1045,9 @@ func (f *fakeTenantGraph) RemovePassword(ctx context.Context, objectID, keyID uu
 	}
 	if t.failRemove > 0 {
 		t.failRemove--
+		if t.removeErr != nil {
+			return t.removeErr
+		}
 		return &ConnectionError{Problem: ProblemUnreachable, Err: &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: removePassword failed"}}
 	}
 	if !slices.ContainsFunc(a.app.ClientSecrets, func(s ClientSecret) bool { return s.KeyID == keyID }) {
@@ -1078,7 +1101,18 @@ func (g *FakeGraph) RefuseSecret(tenantID uuid.UUID, secret logging.Secret, refu
 func (g *FakeGraph) FailNextAddPasswords(tenantID uuid.UUID, n int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.mustTenant(tenantID).failAdd = n
+	t := g.mustTenant(tenantID)
+	t.failAdd, t.addErr = n, nil
+}
+
+// RefuseNextAddPasswords makes the next n addPassword calls to a tenant fail
+// with err, as Graph refusing them would: a *GraphError for a 4xx, or a
+// *ConnectionError around one.
+func (g *FakeGraph) RefuseNextAddPasswords(tenantID uuid.UUID, n int, err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	t.failAdd, t.addErr = n, err
 }
 
 // LoseNextAddPasswordAnswers makes the next n addPassword calls to a tenant
@@ -1095,7 +1129,17 @@ func (g *FakeGraph) LoseNextAddPasswordAnswers(tenantID uuid.UUID, n int) {
 func (g *FakeGraph) FailNextRemovePasswords(tenantID uuid.UUID, n int) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.mustTenant(tenantID).failRemove = n
+	t := g.mustTenant(tenantID)
+	t.failRemove, t.removeErr = n, nil
+}
+
+// RefuseNextRemovePasswords makes the next n removePassword calls to a
+// tenant fail with err, as Graph refusing them would.
+func (g *FakeGraph) RefuseNextRemovePasswords(tenantID uuid.UUID, n int, err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	t := g.mustTenant(tenantID)
+	t.failRemove, t.removeErr = n, err
 }
 
 // PasswordsAdded counts the addPassword calls a tenant has answered.

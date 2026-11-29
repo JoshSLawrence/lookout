@@ -404,6 +404,17 @@ describe("the self-updating table", () => {
     });
   });
 
+  it("says what Graph said when the rotation failed", async () => {
+    const said =
+      "Microsoft Graph didn't create the client secret. Lookout tries again. Graph said: 400 Request_BadRequest: Too many.";
+    await show(waiting);
+    now({ ...queued, consecutiveFailures: 1, lastError: said });
+    await poll();
+    await waitFor(() => {
+      expect(announced()).toBe(`${name}: Rotation failed. ${said}`);
+    });
+  });
+
   it.each([
     ["nothing rotates", idle],
     [

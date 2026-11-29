@@ -13,8 +13,9 @@ keeps working until 17 Nov 2026, 09:46 UTC; fix this before then.
   Current client secret expires  17 Nov 2026, 09:46 UTC
 
 What to do:
-Microsoft Graph didn't create the client secret. Lookout tries again; if
-it keeps failing, check Lookout's logs.
+Microsoft Graph didn't create the client secret. Lookout tries again.
+Graph said: 400 Request_BadRequest: Invalid value specified for property
+'endDateTime' of resource 'PasswordCredential'.
 
 Lookout keeps trying.
 
