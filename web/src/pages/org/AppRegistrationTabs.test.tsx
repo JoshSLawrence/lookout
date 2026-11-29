@@ -328,7 +328,7 @@ describe("the app registration page's tabs", () => {
       `/o/contoso/teams/${app.teamId ?? ""}`,
     );
     expect(header().getByRole("link", { name: "Payments" }).closest("p")).toHaveTextContent(
-      /^Contoso · Tenant-wide · Payments$/,
+      /^Contoso · Tenant-wide · Payments · Open in the Azure portal \(opens in a new tab\)$/,
     );
   });
 
@@ -1057,7 +1057,11 @@ describe("who may change what", () => {
     expect(within(panel()).getByText("No Rotation bindings yet")).toBeVisible();
     expect(within(panel()).getByText(why)).toBeVisible();
     if (appRegistration.teamId === null) {
-      expect(header().getByText(/Contoso · Tenant-wide · Unclaimed$/)).toBeVisible();
+      const line = header().getByText("Unclaimed", { exact: false });
+      expect(line).toBeVisible();
+      expect(line.closest("p")).toHaveTextContent(
+        /^Contoso · Tenant-wide · Unclaimed · Open in the Azure portal \(opens in a new tab\)$/,
+      );
     }
     expect(screen.queryByRole("button", { name: "Create a Rotation binding" })).toBeNull();
   });
@@ -1067,6 +1071,57 @@ describe("who may change what", () => {
     expect(within(panel()).getByText(/can’t create client secrets/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "More actions for payroll-api" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Write now/ })).toBeNull();
+  });
+});
+
+describe("the link to the Azure portal", () => {
+  const portalUrl = `https://portal.azure.com/#@${app.entraTenantId}/view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/Overview/appId/${app.appId}/objectId/${app.objectId}/isMSAApp~/false`;
+  const portalLink = () =>
+    header().queryByRole("link", { name: "Open in the Azure portal (opens in a new tab)" });
+
+  it("ends the header's line, and opens the app registration in a new tab", async () => {
+    await show([]);
+    const link = portalLink();
+    expect(link).toHaveAttribute("href", portalUrl);
+    expect(link).toHaveAttribute("target", "_blank");
+    expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    expect(link).toHaveTextContent(/^Open in the Azure portal \(opens in a new tab\)$/);
+    expect(link).toHaveClass("whitespace-nowrap");
+    expect(link?.closest("p")).toHaveTextContent(/ · Payments · Open in the Azure portal/);
+    // It isn't one of the page's actions.
+    expect(
+      header()
+        .getAllByRole("button")
+        .map((b) => b.getAttribute("aria-label") ?? b.textContent),
+    ).not.toContain("Open in the Azure portal");
+  });
+
+  it("follows the sentence about a connection's app registration", async () => {
+    await show([], {
+      appRegistration: { ...app, isEntraConnection: true, teamId: null, teamName: null },
+    });
+    expect(portalLink()).toHaveAttribute("href", portalUrl);
+    expect(portalLink()?.closest("p")).toHaveTextContent(
+      /^The app registration of an Entra connection, so no Team can claim it\. Open in the Azure portal \(opens in a new tab\)$/,
+    );
+  });
+
+  it("isn't there once Entra has deleted the app registration", async () => {
+    await show([], { appRegistration: { ...app, deletedInEntraAt: "2026-11-20T00:00:00Z" } });
+    expect(header().getByRole("link", { name: "Payments" })).toBeVisible();
+    expect(portalLink()).toBeNull();
+  });
+
+  it.each([
+    ["the tenant ID", { entraTenantId: "contoso.onmicrosoft.com" }],
+    ["the app ID", { appId: "not-a-guid" }],
+    ["the app ID, when empty", { appId: "" }],
+    ["the object ID", { objectId: "not-a-guid" }],
+    ["the object ID, when empty", { objectId: "" }],
+  ])("isn't there unless %s is a GUID", async (_, over) => {
+    await show([], { appRegistration: { ...app, ...over } });
+    expect(header().getByRole("link", { name: "Payments" })).toBeVisible();
+    expect(portalLink()).toBeNull();
   });
 });
 
