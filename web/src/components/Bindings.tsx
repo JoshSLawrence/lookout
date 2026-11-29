@@ -1263,7 +1263,9 @@ function BindingForm({
   // while there is one, and otherwise a new one, which its first rotation
   // creates.
   const [startWith, setStartWith] = useState<Start>(unmanaged.length > 0 ? "existing" : "new");
-  const fresh = !binding && startWith === "new";
+  // With no unmanaged client secret left, as when the last one is bound
+  // while the dialog is open, a new one is what the form shows, and sends.
+  const fresh = !binding && (startWith === "new" || unmanaged.length === 0);
   const [choice, setChoice] = useState(() => startingVault(team, binding));
   // "Another vault…" starts empty beside a Registered vault: its URI would
   // mean that vault again.
@@ -1661,9 +1663,8 @@ type Start = "existing" | "new";
 
 /**
  * The Create form's choice of client secret: an existing one, with which
- * to start from and whether to adopt it inside its row, or a new one. Rows
- * as the Key Vault picker's, in a fieldset, as the select and checkbox
- * aren't radios.
+ * to start from and whether to adopt it inside its row, or a new one. A
+ * radiogroup, as the Key Vault picker is.
  */
 function ClientSecretChoice({
   unmanaged,
@@ -1691,9 +1692,13 @@ function ClientSecretChoice({
   // help is --fg-2 there; an error stays --danger.
   const chosen = "bg-accent-soft [&_.text-fg-3]:text-fg-2";
   return (
-    <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0">
-      <legend className="mb-1 p-0 text-xs font-medium text-fg-2">Client secret</legend>
+    <div className="flex min-w-0 flex-col gap-1">
+      <span id={`${id}-label`} className="text-xs font-medium text-fg-2">
+        Client secret
+      </span>
       <div
+        role="radiogroup"
+        aria-labelledby={`${id}-label`}
         className={cx(
           "rounded-sm border bg-surface",
           error === undefined ? "border-border-strong" : "border-danger",
@@ -1705,12 +1710,15 @@ function ClientSecretChoice({
       >
         <div className={cx(existing && !none && chosen)}>
           <Radio
-            className="px-2.5 py-2"
+            className={none ? "px-2.5 pt-2" : "px-2.5 py-2"}
             name={id}
             label={<span className="font-medium">An existing client secret</span>}
+            // Why it can't be chosen is under the row, which a disabled row
+            // dims, so it stays legible.
+            {...(none ? { "aria-describedby": `${id}-none` } : {})}
             help={
               none
-                ? "This app registration has no unmanaged client secret."
+                ? undefined
                 : !existing
                   ? `One of its ${String(unmanaged.length)} unmanaged client secret${unmanaged.length === 1 ? "" : "s"}.`
                   : adopt
@@ -1723,6 +1731,11 @@ function ClientSecretChoice({
               onStart("existing");
             }}
           />
+          {none && (
+            <p id={`${id}-none`} className="pr-2.5 pb-2 pl-8.5 text-xs text-fg-3">
+              This app registration has no unmanaged client secret.
+            </p>
+          )}
           {existing && !none && (
             <div className="flex min-w-0 flex-col gap-2.5 pr-2.5 pb-2.5 pl-8.5">
               <Field
@@ -1774,7 +1787,7 @@ function ClientSecretChoice({
           }}
         />
       </div>
-    </fieldset>
+    </div>
   );
 }
 

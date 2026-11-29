@@ -259,12 +259,13 @@ test("create a binding with a new client secret, see it written to the vault, an
   const vaultUri = `https://e2e-${org.suffix.slice(-8)}.vault.azure.net/`;
   const pageHeader = page.getByRole("main").locator("header").first();
   await expect(pageHeader).toContainText("Partially managed · 1 unmanaged");
+  const appUrl = page.url();
 
   /** Opens the Create form and chooses a new client secret. */
   async function createFresh(name: string) {
     await page.getByRole("button", { name: "Create a Rotation binding" }).click();
     const form = page.getByRole("form", { name: "Create a Rotation binding" });
-    const choice = form.getByRole("group", { name: "Client secret" });
+    const choice = form.getByRole("radiogroup", { name: "Client secret" });
     // An existing one to start, as HR Portal has an unmanaged one.
     await expect(choice.getByRole("radio", { name: "An existing client secret" })).toBeChecked();
     await expect(form.getByRole("button", { name: "Create and rotate" })).toBeVisible();
@@ -350,6 +351,48 @@ test("create a binding with a new client secret, see it written to the vault, an
     ]) {
       await expect(page.getByRole("row", { name: entry }).first()).toBeVisible();
     }
+  });
+
+  await test.step("with no unmanaged client secret left, a new one is chosen, and created", async () => {
+    // HR Portal's last unmanaged client secret is bound, adopted as it is.
+    await page.goto(appUrl);
+    await page.getByRole("button", { name: "Create a Rotation binding" }).click();
+    let form = page.getByRole("form", { name: "Create a Rotation binding" });
+    await form.getByLabel("Vault URI").fill(vaultUri);
+    await form.getByLabel("Key Vault secret name").fill("hr-portal-adopted");
+    await form.getByLabel(/This vault already holds its value/).check();
+    await form.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Created hr-portal-adopted" }),
+    ).toBeVisible();
+    await expect(pageHeader).not.toContainText("unmanaged");
+
+    await page.getByRole("button", { name: "Create a Rotation binding" }).click();
+    form = page.getByRole("form", { name: "Create a Rotation binding" });
+    const choice = form.getByRole("radiogroup", { name: "Client secret" });
+    const existing = choice.getByRole("radio", { name: "An existing client secret" });
+    await expect(existing).toBeDisabled();
+    await expect(existing).toHaveAccessibleDescription(
+      "This app registration has no unmanaged client secret.",
+    );
+    await expect(choice.getByRole("radio", { name: "A new client secret" })).toBeChecked();
+    await expect(form.getByLabel(/already holds/)).toHaveCount(0);
+    await form.getByLabel("Vault URI").fill(vaultUri);
+    await form.getByLabel("Key Vault secret name").fill("hr-portal-fresh");
+    expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+    await form.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(
+      page.getByRole("status").filter({
+        hasText: "Created hr-portal-fresh. Lookout is creating its first client secret",
+      }),
+    ).toBeVisible();
+    const row = page
+      .getByRole("table", { name: "Rotation bindings of Contoso HR Portal" })
+      .getByRole("row", { name: "hr-portal-fresh" });
+    await expect(async () => {
+      await page.reload();
+      await expect(row).toContainText(/Expires in \d+ days/, { timeout: 2_000 });
+    }).toPass({ timeout: 45_000 });
   });
 });
 

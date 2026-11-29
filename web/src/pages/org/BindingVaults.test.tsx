@@ -307,7 +307,7 @@ describe("choosing a new Rotation binding's vault", () => {
   it("is only a vault URI with nothing shared", async () => {
     open(detail(), []);
     const form = await openCreate();
-    expect(within(form).queryByRole("radiogroup")).toBeNull();
+    expect(within(form).queryByRole("radiogroup", { name: "Key Vault" })).toBeNull();
     expect(uriField(form)).toHaveValue("");
   });
 
@@ -379,9 +379,9 @@ describe("choosing a new Rotation binding's vault", () => {
     const form = await openCreate();
     expect(option(form, /Vault 9/)).toBeChecked();
     // Only as far as it takes: row 9 ends at 600.
-    expect(within(form).getByRole("radiogroup").scrollTop).toBe(600 - 288);
+    expect(within(form).getByRole("radiogroup", { name: "Key Vault" }).scrollTop).toBe(600 - 288);
     // offsetTop is from the nearest positioned ancestor, so that's the list.
-    expect(within(form).getByRole("radiogroup")).toHaveClass("relative");
+    expect(within(form).getByRole("radiogroup", { name: "Key Vault" })).toHaveClass("relative");
     for (const spy of layout) spy.mockRestore();
   });
 
@@ -709,7 +709,7 @@ describe("where the Organization allows only Registered vaults", () => {
       "Contoso only allows new Rotation bindings to Registered vaults. Ask an Organization admin to register your vault, or to share one with Payments.",
     );
     expect(within(form).queryByRole("link")).toBeNull();
-    expect(within(form).queryByRole("radiogroup")).toBeNull();
+    expect(within(form).queryByRole("radiogroup", { name: "Key Vault" })).toBeNull();
     expect(within(form).queryByLabelText("Vault URI")).toBeNull();
     expect(within(form).getByLabelText("Key Vault secret name")).toBeDisabled();
     expect(within(form).getByRole("button", { name: "Create and rotate" })).toBeDisabled();

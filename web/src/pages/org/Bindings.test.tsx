@@ -483,7 +483,7 @@ describe("creating a Rotation binding with a new client secret", () => {
     renderApp(`/o/contoso/app-registrations/${app.id}`);
     await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
     const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
-    const choice = within(form).getByRole("group", { name: "Client secret" });
+    const choice = within(form).getByRole("radiogroup", { name: "Client secret" });
 
     // An existing one to start, as there's an unmanaged one: the select and
     // the adopt checkbox are in its row.
@@ -542,6 +542,45 @@ describe("creating a Rotation binding with a new client secret", () => {
     expect(within(form).getByRole("radio", { name: "A new client secret" })).toBeChecked();
     expect(form).not.toHaveTextContent("Every client secret already belongs");
     expect(within(form).getByRole("button", { name: "Create" })).toBeInTheDocument();
+  });
+
+  it("sends a new client secret, as it shows, once the last unmanaged one is bound while it's open", async () => {
+    const sent: unknown[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistration(detail()),
+      handlers.createRotationBinding(fresh, (r) => {
+        void r
+          .clone()
+          .json()
+          .then((b: unknown) => sent.push(b));
+      }),
+    );
+    const { queryClient } = renderApp(`/o/contoso/app-registrations/${app.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
+    const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
+    expect(within(form).getByRole("radio", { name: "An existing client secret" })).toBeChecked();
+
+    // Someone else binds payroll-prod, and the page reloads behind the dialog.
+    server.use(
+      handlers.appRegistration(
+        detail({ appRegistration: { ...app, clientSecrets: [{ ...payrollProd, managed: true }] } }),
+      ),
+    );
+    await queryClient.invalidateQueries({ queryKey: ["orgs", "contoso", "app-registrations"] });
+    await waitFor(() => {
+      expect(within(form).getByRole("radio", { name: "A new client secret" })).toBeChecked();
+    });
+    expect(within(form).getByRole("radio", { name: "An existing client secret" })).toBeDisabled();
+    await userEvent.type(
+      within(form).getByLabelText("Vault URI"),
+      "https://contoso-payments.vault.azure.net/",
+    );
+    await userEvent.click(within(form).getByRole("button", { name: "Create" }));
+    await screen.findByRole("status");
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ startFrom: "new", adoptCurrentValue: false });
+    expect(sent[0]).not.toHaveProperty("clientSecretId");
   });
 
   it("says when it overwrites a Key Vault secret Lookout didn't write", async () => {
