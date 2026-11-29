@@ -44,7 +44,20 @@ for (const palette of palettes) {
 
         // Nor with the overlays open.
         await page.getByRole("button", { name: "Claim…" }).click();
-        await expect(page.getByRole("dialog", { name: "Claim Payroll API" })).toBeVisible();
+        await expect(
+          page.getByRole("dialog", { name: "Claim the app registration Payroll API" }),
+        ).toBeVisible();
+        expect(await axeViolations(page)).toEqual([]);
+        await page.keyboard.press("Escape");
+
+        // A Combobox's list, open, then saying nothing matches.
+        const teams = page.getByRole("combobox", { name: "Choose one" });
+        await teams.focus();
+        await page.keyboard.press("ArrowDown");
+        await expect(page.getByRole("listbox", { name: "Choose one" })).toBeVisible();
+        expect(await axeViolations(page)).toEqual([]);
+        await teams.fill("zebra");
+        await expect(page.getByText("No Teams match “zebra”.").first()).toBeVisible();
         expect(await axeViolations(page)).toEqual([]);
         await page.keyboard.press("Escape");
 

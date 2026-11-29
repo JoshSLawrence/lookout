@@ -374,16 +374,30 @@ SELECT teams.id, teams.name, teams.created_at,
 FROM teams
 LEFT JOIN team_members mine ON mine.team_id = teams.id AND mine.account_id = $1::uuid
 WHERE teams.organization_id = $2::uuid
-    AND strpos(lower(teams.name), lower($3::text)) > 0
-    AND (NOT $4::boolean OR mine.account_id IS NOT NULL)
-ORDER BY lower(teams.name), teams.id
-LIMIT $5::integer
+    AND (strpos(lower(teams.name), lower($3::text)) > 0
+        OR ($4::boolean
+            AND lower(teams.name) LIKE lower($5::text) ESCAPE '\'))
+    AND (NOT $6::boolean OR mine.account_id IS NOT NULL)
+ORDER BY
+    CASE
+        WHEN NOT $4::boolean THEN 0
+        WHEN lower(teams.name) = lower($3::text) THEN 0
+        WHEN strpos(lower(teams.name), lower($3::text)) = 1 THEN 1
+        WHEN strpos(' ' || translate(lower(teams.name), '-_./', '    '),
+                    ' ' || translate(lower($3::text), '-_./', '    ')) > 0 THEN 2
+        WHEN strpos(lower(teams.name), lower($3::text)) > 0 THEN 3
+        ELSE 4
+    END,
+    lower(teams.name), teams.id
+LIMIT $7::integer
 `
 
 type ListTeamsParams struct {
 	AccountID      uuid.UUID
 	OrganizationID uuid.UUID
 	NameContains   string
+	Fuzzy          bool
+	NameLetters    string
 	OnlyMine       bool
 	RowLimit       int32
 }
@@ -402,11 +416,20 @@ type ListTeamsRow struct {
 // contains it, ignoring case (strpos, not LIKE, so % and _ match
 // themselves); only_mine keeps those the Account is on. total counts every
 // Team that matches, before the limit.
+//
+// With fuzzy, a name also matches when it's LIKE name_letters: the
+// search's letters in order, each escaped and with % between them, built
+// in Go. The best matches come first, by tier: the name is the search,
+// starts with it, has a word that starts with it (after a space, -, _, .
+// or /), contains it elsewhere, or only has its letters in order. Without
+// fuzzy every Team is tier 0, listed by name as before.
 func (q *Queries) ListTeams(ctx context.Context, arg ListTeamsParams) ([]ListTeamsRow, error) {
 	rows, err := q.db.Query(ctx, listTeams,
 		arg.AccountID,
 		arg.OrganizationID,
 		arg.NameContains,
+		arg.Fuzzy,
+		arg.NameLetters,
 		arg.OnlyMine,
 		arg.RowLimit,
 	)

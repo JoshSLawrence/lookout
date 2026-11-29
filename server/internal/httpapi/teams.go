@@ -40,6 +40,12 @@ func (s *Server) ListTeams(ctx context.Context, req api.ListTeamsRequestObject) 
 	if p.Limit != nil {
 		f.Limit = *p.Limit
 	}
+	if p.Match != nil {
+		if !p.Match.Valid() {
+			return badRequest("match must be contains or fuzzy."), nil
+		}
+		f.Fuzzy = *p.Match == api.Fuzzy
+	}
 	list, err := s.Tenancy.ListTeams(ctx, m, f)
 	if errors.Is(err, tenancy.ErrInvalidTeamFilter) {
 		return badRequest(err.Error() + "."), nil

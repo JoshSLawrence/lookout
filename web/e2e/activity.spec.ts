@@ -93,7 +93,8 @@ test("a Team member reads the Team's Activity and its app registration's, until 
   // The Team is found by name, under More filters.
   await appActivity.getByRole("button", { name: "More filters" }).click();
   await appActivity.getByRole("combobox", { name: "Team" }).fill(team);
-  await appActivity.getByRole("option", { name: team }).click();
+  // The list opens in a popover, outside the tab panel.
+  await dana.getByRole("option", { name: team }).click();
   await expect(
     appActivity.getByRole("listitem").filter({ hasText: `Team: ${team}` }),
   ).toBeVisible();
@@ -105,11 +106,11 @@ test("a Team member reads the Team's Activity and its app registration's, until 
   await page.reload();
   await page.getByRole("button", { name: "Release Contoso HR Portal" }).click();
   await page
-    .getByRole("dialog", { name: "Release Contoso HR Portal" })
+    .getByRole("dialog", { name: "Release the app registration Contoso HR Portal" })
     .getByRole("button", { name: "Release" })
     .click();
   await expect(page.getByRole("region", { name: "Notifications" })).toContainText(
-    "Released Contoso HR Portal.",
+    `Released Contoso HR Portal from the ${team} Team.`,
   );
   await dana.reload();
   await expect(dana.getByRole("heading", { name: "Contoso HR Portal" })).toBeVisible();

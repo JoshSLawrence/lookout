@@ -177,7 +177,8 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     await form.getByLabel("Vault URI").fill("https://lookout-fake-forbidden.vault.azure.net/");
     await form.getByLabel("Connection").selectOption({ label: tenant });
     await form.getByRole("combobox", { name: "Add a Team" }).fill(teamName);
-    await form.getByRole("option", { name: teamName }).click();
+    // The list opens in a popover, outside the form.
+    await page.getByRole("option", { name: teamName }).click();
     await expect(form.getByRole("button", { name: `Remove ${teamName}` })).toBeVisible();
     expect(await axeInBothThemes(page)).toEqual([]);
     await form.getByRole("button", { name: "Test and register" }).click();

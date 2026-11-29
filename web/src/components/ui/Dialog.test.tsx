@@ -42,6 +42,24 @@ describe("Dialog", () => {
     expect(screen.getByRole("textbox", { name: "Reason" })).toHaveFocus();
   });
 
+  it("names its subject on the title's second line, inside the heading", () => {
+    render(
+      <Dialog
+        open
+        title="Claim the app registration"
+        subject="Contoso authentication"
+        description="Your Team gets its expiry emails."
+      />,
+    );
+    const dialog = screen.getByRole("dialog", {
+      name: "Claim the app registration Contoso authentication",
+    });
+    expect(dialog).toHaveAccessibleDescription("Your Team gets its expiry emails.");
+    expect(screen.getByText("Contoso authentication").closest("h2")).toHaveTextContent(
+      "Claim the app registration Contoso authentication",
+    );
+  });
+
   it("traps focus inside it", async () => {
     render(<ClaimDialog />);
     await userEvent.click(screen.getByRole("button", { name: "Claim" }));

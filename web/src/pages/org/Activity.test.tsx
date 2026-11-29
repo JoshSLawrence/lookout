@@ -429,7 +429,8 @@ describe("an app registration's Activity", () => {
       within(filters).queryByRole("combobox", { name: "App registration" }),
     ).not.toBeInTheDocument();
     await userEvent.type(within(filters).getByRole("combobox", { name: "Team" }), "pay");
-    await userEvent.click(await within(filters).findByRole("option", { name: "Payments" }));
+    // The list opens in a popover, outside the filters.
+    await userEvent.click(await screen.findByRole("option", { name: "Payments" }));
     await waitFor(() => {
       expect(asked.at(-1)?.get("teamId")).toBe(payments.id);
     });

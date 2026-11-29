@@ -269,6 +269,91 @@ func TestListTeamsFilters(t *testing.T) {
 	}
 }
 
+// TestListTeamsFuzzy matches a Team picker's search with match=fuzzy: the
+// name contains it, or has its letters in order, the best matches first.
+// match=contains, the default, stays as it was.
+func TestListTeamsFuzzy(t *testing.T) {
+	parallel(t)
+	o := newTeamOrg(t)
+	h := o.h
+	for _, name := range []string{
+		"Prepay", "Platform Analytics", "Partner Payments", "Payments", "Pay",
+		"Identity", "Platform EU", "web/pay-ops", "Data.Pay", "Core_pay", "Payroll",
+		"Ops 100%", `Back\slash`, "Pa_y",
+	} {
+		h.createTeam(o.avery, "contoso", name)
+	}
+	// A Team whose only match would be in another Organization never shows.
+	h.createOrg(o.avery, "Fabrikam", "fabrikam")
+	h.createTeam(o.avery, "fabrikam", "Payments")
+
+	list := func(query string) api.TeamList {
+		t.Helper()
+		res := h.get(o.dana.Client, "/api/v1/orgs/contoso/teams?"+query)
+		wantStatus(t, res, http.StatusOK)
+		return decode[api.TeamList](t, res)
+	}
+	names := func(l api.TeamList) []string {
+		out := make([]string, len(l.Teams))
+		for i, team := range l.Teams {
+			out[i] = team.Name
+		}
+		return out
+	}
+	q := func(s string) string { return "q=" + url.QueryEscape(s) }
+	byName := []string{"Core_pay", "Data.Pay", "Partner Payments", "Pay", "Payments", "Payroll", "Prepay", "web/pay-ops"}
+	for _, tc := range []struct {
+		query string
+		want  []string
+		total int
+	}{
+		// The five tiers: the name is q; starts with it; has a word that
+		// starts with it, after a space, -, _, . or /; contains it
+		// elsewhere; only has its letters in order. Each by name. (The
+		// names differ by their letters, so no collation orders them
+		// differently.)
+		{q("pay") + "&match=fuzzy", []string{
+			"Pay",
+			"Payments", "Payroll",
+			"Core_pay", "Data.Pay", "Partner Payments", "web/pay-ops",
+			"Prepay",
+			"Pa_y", "Platform Analytics",
+		}, 10},
+		// Case and outer spaces don't count.
+		{q("  PAY ") + "&match=fuzzy&limit=3", []string{"Pay", "Payments", "Payroll"}, 10},
+		// The letters in order, anywhere in the name.
+		{q("pmts") + "&match=fuzzy", []string{"Partner Payments", "Payments", "Platform Analytics"}, 3},
+		// Spaces in q are left out of its letters.
+		{q("plat eu") + "&match=fuzzy", []string{"Platform EU"}, 1},
+		// A word starts after -, so "ops" is tier 2 in web/pay-ops, and
+		// "Ops 100%" starts with it.
+		{q("ops") + "&match=fuzzy", []string{"Ops 100%", "web/pay-ops"}, 2},
+		// %, _ and \ match themselves, in what's contained and in the letters.
+		{q("%") + "&match=fuzzy", []string{"Ops 100%"}, 1},
+		{q("o%") + "&match=fuzzy", []string{"Ops 100%"}, 1},
+		{q("a_y") + "&match=fuzzy", []string{"Pa_y"}, 1},
+		{q("p_") + "&match=fuzzy", []string{"Pa_y"}, 1},
+		{q(`\`) + "&match=fuzzy", []string{`Back\slash`}, 1},
+		{q(`k\s`) + "&match=fuzzy", []string{`Back\slash`}, 1},
+		{q("zebra") + "&match=fuzzy", []string{}, 0},
+		// The limit cuts the list short; total still counts every match.
+		{q("pay") + "&match=fuzzy&limit=2", []string{"Pay", "Payments"}, 10},
+		// An empty q lists every Team by name.
+		{"match=fuzzy&limit=3", []string{`Back\slash`, "Core_pay", "Data.Pay"}, 14},
+		// match=contains, and no match at all, are contains, by name.
+		{q("pay") + "&match=contains", byName, 8},
+		{q("pay"), byName, 8},
+		{q("pmts"), []string{}, 0},
+		// mine still keeps only the Account's own Teams.
+		{q("pay") + "&match=fuzzy&mine=true", []string{}, 0},
+	} {
+		got := list(tc.query)
+		if !slices.Equal(names(got), tc.want) || got.Total != tc.total {
+			t.Errorf("%q: %q (total %d), want %q (total %d)", tc.query, names(got), got.Total, tc.want, tc.total)
+		}
+	}
+}
+
 // TestTeamsPastTheListLimit reaches every Team of an Organization with more
 // Teams than one list holds: by name, among the asking Account's own Teams,
 // and by ID, each saying whether the Account can manage it. Pickers rely on
@@ -355,6 +440,7 @@ func TestListTeamsValidation(t *testing.T) {
 		"q=" + strings.Repeat("x", 101), "limit=0", "limit=501", "limit=ten", "mine=yes",
 		// Text Postgres can't store.
 		"q=%00", "q=pay%FF",
+		"match=nope", "match=FUZZY", "match=",
 	} {
 		wantError(t, h.get(b.Client, "/api/v1/orgs/contoso/teams?"+q), http.StatusBadRequest, "bad_request")
 	}

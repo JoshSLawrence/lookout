@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -133,6 +134,11 @@ type TeamFilter struct {
 	// Query keeps the Teams whose name contains it, ignoring case. Empty
 	// keeps every Team.
 	Query string
+	// Fuzzy also keeps the Teams whose name has Query's letters, spaces
+	// left out, in that order, and lists the best matches first: the name
+	// is Query, starts with it, has a word that starts with it, contains it
+	// elsewhere, or only has its letters in order, each by name.
+	Fuzzy bool
 	// Mine keeps only the Teams the asking Account is on.
 	Mine bool
 	// Limit is the most Teams to return, from 1 to MaxTeamLimit.
@@ -147,8 +153,8 @@ type TeamList struct {
 	Total int
 }
 
-// ListTeams lists the Organization's Teams that match f, by name. It
-// returns ErrInvalidTeamFilter, wrapped with why, for a filter out of
+// ListTeams lists the Organization's Teams that match f, by name, or best
+// match first when f is Fuzzy. It returns ErrInvalidTeamFilter, wrapped with why, for a filter out of
 // bounds.
 func (s *Service) ListTeams(ctx context.Context, m Membership, f TeamFilter) (TeamList, error) {
 	query, limit := strings.TrimSpace(f.Query), f.Limit
@@ -162,6 +168,8 @@ func (s *Service) ListTeams(ctx context.Context, m Membership, f TeamFilter) (Te
 		OrganizationID: m.OrgID,
 		AccountID:      m.AccountID,
 		NameContains:   query,
+		Fuzzy:          f.Fuzzy,
+		NameLetters:    lettersInOrder(query),
 		OnlyMine:       f.Mine,
 		RowLimit:       int32(limit),
 	})
@@ -182,6 +190,25 @@ func (s *Service) ListTeams(ctx context.Context, m Membership, f TeamFilter) (Te
 		return TeamList{}, err
 	}
 	return out, nil
+}
+
+// lettersInOrder is a LIKE pattern, escaped with \, that matches text
+// with q's characters, spaces left out, in that order, and anything around
+// and between them: "pay" is %p%a%y%.
+func lettersInOrder(q string) string {
+	var b strings.Builder
+	b.WriteByte('%')
+	for _, r := range q {
+		if unicode.IsSpace(r) {
+			continue
+		}
+		if r == '\\' || r == '%' || r == '_' {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+		b.WriteByte('%')
+	}
+	return b.String()
 }
 
 // GetTeam returns one of the Organization's Teams, or ErrTeamNotFound.

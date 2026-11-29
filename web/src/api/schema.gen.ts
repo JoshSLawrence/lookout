@@ -488,9 +488,10 @@ export interface paths {
         /**
          * List the Organization's Teams
          * @description Any member. Each Team with its Team owners, its member count and the
-         *     signed-in Account's role in it, by name. `q` and `mine` filter the
-         *     list, and `limit` bounds it; `total` counts every Team that matches
-         *     the filters, so a page can say when the list was cut short.
+         *     signed-in Account's role in it, by name, or by how well it matches
+         *     `q` with `match=fuzzy`. `q` and `mine` filter the list, and `limit`
+         *     bounds it; `total` counts every Team that matches the filters, so a
+         *     page can say when the list was cut short.
          */
         get: operations["listTeams"];
         put?: never;
@@ -6482,8 +6483,19 @@ export interface operations {
     listTeams: {
         parameters: {
             query?: {
-                /** @description Only Teams whose name contains this, ignoring case. */
+                /** @description Only Teams whose name matches this, ignoring case and outer spaces, as `match` says. */
                 q?: string;
+                /**
+                 * @description How `q` matches a Team's name. `contains`: the name contains `q`,
+                 *     and the Teams are listed by name. `fuzzy`, for a picker: the name
+                 *     contains `q`, or has the letters of `q`, spaces left out, in that
+                 *     order; the best matches come first: the name is `q`, then starts
+                 *     with it, then has a word that starts with it (after a space, `-`,
+                 *     `_`, `.` or `/`), then contains it elsewhere, then has only its
+                 *     letters in order, each by name. An empty `q` lists every Team by
+                 *     name either way.
+                 */
+                match?: "contains" | "fuzzy";
                 /** @description Only Teams the signed-in Account is on. */
                 mine?: boolean;
                 /** @description How many Teams to return. */
@@ -6498,7 +6510,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description The Teams that match the filters, by name. */
+            /** @description The Teams that match the filters, by name or, with `match=fuzzy`, best match first. */
             200: {
                 headers: {
                     [name: string]: unknown;

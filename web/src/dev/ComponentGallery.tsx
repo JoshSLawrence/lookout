@@ -73,6 +73,7 @@ import {
 import type { TeamKeyVault, VaultHealth } from "../api/client";
 import { PopoverButton } from "../components/AppRegistrationParts";
 import { BrandMark } from "../components/BrandMark";
+import { SampleTeamPicker } from "./ComboboxDemos";
 import { NoVaultShared, VaultPicker } from "../components/KeyVaults";
 import { PalettePicker } from "../components/PalettePicker";
 import { HealthPill } from "../components/VaultHealth";
@@ -111,6 +112,7 @@ export function ComponentGallery() {
       <Pills />
       <Tables />
       <Fields />
+      <Comboboxes />
       <Switches />
       <Chips />
       <Callouts />
@@ -421,6 +423,24 @@ function Fields() {
   );
 }
 
+function Comboboxes() {
+  return (
+    <Section
+      title="Combobox"
+      description="Team search’s: one input with a chevron, whose suggestions, at most 8, best match first, open in a popover on typing, ↓ or the chevron. Over 104 sample Teams."
+    >
+      <div className="grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+        <SampleTeamPicker label="Choose one" initial="Payments" />
+        <SampleTeamPicker label="Nothing chosen" />
+        <SampleTeamPicker label="Add to a list" clearOnPick />
+        <SampleTeamPicker label="Slow search" delayMs={1500} />
+        <SampleTeamPicker label="Nothing to choose from" noTeams clearOnPick />
+        <SampleTeamPicker label="Search fails" fails />
+      </div>
+    </Section>
+  );
+}
+
 function Switches() {
   const [digest, setDigest] = useState(true);
   const [routine, setRoutine] = useState(false);
@@ -634,7 +654,8 @@ function Overlays() {
           open={open}
           onOpenChange={setOpen}
           trigger={<Button variant="primary">Claim…</Button>}
-          title="Claim Payroll API"
+          title="Claim the app registration"
+          subject="Payroll API"
           description="Your Team gets its expiry emails and can rotate its client secrets."
           footer={
             <>
@@ -653,12 +674,7 @@ function Overlays() {
             </>
           }
         >
-          <Field label="Team">
-            <Select defaultValue="payments">
-              <option value="payments">Payments</option>
-              <option value="hr">HR</option>
-            </Select>
-          </Field>
+          <SampleTeamPicker label="Team" initial="Payments" />
         </Dialog>
         <ConfirmDialog
           label="Remove"

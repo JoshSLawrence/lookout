@@ -3,18 +3,22 @@ import { Dialog as RadixDialog } from "radix-ui";
 import { useRef, useState, type ReactNode } from "react";
 
 import { Button } from "./Button";
+import { PopoverContainer } from "./popoverContainer";
 import { cx, type ButtonSize, type ButtonVariant } from "./styles";
 
 /**
  * Whether Escape, pressed in target, is for a combobox rather than the
- * dialog around it: its list is open, or it has text to clear (the ARIA
- * combobox pattern).
+ * dialog around it: its list is open, or it has text to clear that isn't
+ * the option chosen (the ARIA combobox pattern). A Combobox marks the
+ * chosen option's untouched name with data-picked, so Escape there closes
+ * the dialog rather than clearing the choice.
  */
 function escapeIsForCombobox(target: EventTarget | null): boolean {
   return (
     target instanceof HTMLInputElement &&
     target.getAttribute("role") === "combobox" &&
-    (target.getAttribute("aria-expanded") === "true" || target.value !== "")
+    (target.getAttribute("aria-expanded") === "true" ||
+      (target.value !== "" && !target.hasAttribute("data-picked")))
   );
 }
 
@@ -23,7 +27,9 @@ function escapeIsForCombobox(target: EventTarget | null): boolean {
  * footer with Cancel and the verb. Focus moves to its first field (or
  * button), stays inside it, and goes back to what opened it when it closes.
  * Escape and the backdrop close it, though Escape in a combobox first
- * closes its list and clears it.
+ * closes its list and clears text that isn't its choice. A popover inside
+ * it, such as a Combobox's list, is portalled into its frame, outside the
+ * part that scrolls, so it isn't cut off.
  */
 export function Dialog({
   open,
@@ -31,6 +37,7 @@ export function Dialog({
   onCloseAutoFocus,
   trigger,
   title,
+  subject,
   description,
   footer,
   form,
@@ -44,6 +51,12 @@ export function Dialog({
   /** The button that opens it, when it isn't opened from state alone. */
   trigger?: ReactNode;
   title: ReactNode;
+  /**
+   * The name of the one object the dialog acts on, when a person chose it:
+   * on its own line under the title, inside the same heading, so the title
+   * says the kind and this names it.
+   */
+  subject?: ReactNode;
   description?: ReactNode;
   /** Cancel (a DialogClose) and the verb, right-aligned. */
   footer?: ReactNode;
@@ -56,6 +69,8 @@ export function Dialog({
   className?: string;
   children?: ReactNode;
 }) {
+  // The frame, which doesn't scroll, for popovers inside to portal into.
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
   const body = (
     <>
       {children !== undefined && <div className="px-[18px] py-3">{children}</div>}
@@ -68,40 +83,56 @@ export function Dialog({
       <RadixDialog.Portal>
         <RadixDialog.Overlay className="fixed inset-0 z-50 bg-scrim backdrop-blur-[2px] data-[state=open]:animate-fade-in" />
         <RadixDialog.Content
+          ref={setFrame}
           // Without a description, there's nothing to point aria-describedby at.
           {...(description === undefined ? { "aria-describedby": undefined } : {})}
           onCloseAutoFocus={onCloseAutoFocus}
           onEscapeKeyDown={(event) => {
-            // A combobox with its list open, or with text in it, uses Escape
-            // first: to close the list, then to clear the text.
+            // A combobox with its list open, or with text in it that isn't
+            // its choice, uses Escape first: to close the list, then to
+            // clear the text.
             if (escapeIsForCombobox(event.target)) event.preventDefault();
           }}
           className={cx(
-            "fixed top-1/2 left-1/2 z-50 max-h-[calc(100dvh-32px)] w-[min(480px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-lg border border-border bg-surface text-fg shadow-lg data-[state=open]:animate-pop-in",
+            "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-32px)] w-[min(480px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-lg border border-border bg-surface text-fg shadow-lg data-[state=open]:animate-pop-in",
             className,
           )}
         >
-          <div className="px-[18px] pt-4 pb-1">
-            <RadixDialog.Title className="text-heading">{title}</RadixDialog.Title>
-            {description !== undefined && (
-              <RadixDialog.Description className="mt-1.5 max-w-[70ch] text-fg-2">
-                {description}
-              </RadixDialog.Description>
-            )}
-          </div>
-          {form ? (
-            <form
-              aria-label={form.label}
-              onSubmit={(e) => {
-                e.preventDefault();
-                form.onSubmit();
-              }}
-            >
-              {body}
-            </form>
-          ) : (
-            body
-          )}
+          <PopoverContainer value={frame}>
+            <div className="min-h-0 overflow-y-auto rounded-[inherit]">
+              <div className="px-[18px] pt-4 pb-1">
+                <RadixDialog.Title className="text-heading">
+                  {title}
+                  {subject !== undefined && (
+                    <>
+                      {/* A space, so the accessible name doesn't run the two together. */}{" "}
+                      <span className="block text-[14px] leading-5 font-semibold text-fg [overflow-wrap:anywhere]">
+                        {subject}
+                      </span>
+                    </>
+                  )}
+                </RadixDialog.Title>
+                {description !== undefined && (
+                  <RadixDialog.Description className="mt-1.5 max-w-[70ch] text-fg-2">
+                    {description}
+                  </RadixDialog.Description>
+                )}
+              </div>
+              {form ? (
+                <form
+                  aria-label={form.label}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    form.onSubmit();
+                  }}
+                >
+                  {body}
+                </form>
+              ) : (
+                body
+              )}
+            </div>
+          </PopoverContainer>
         </RadixDialog.Content>
       </RadixDialog.Portal>
     </RadixDialog.Root>

@@ -4,6 +4,7 @@ export { Avatar } from "./Avatar";
 export { ActionGroup, Button, type ButtonProps } from "./Button";
 export { Callout, ErrorAlert, Notice, type CalloutTone } from "./Callout";
 export { Chip, SuggestionChip } from "./Chip";
+export { Combobox, type ComboboxOption } from "./Combobox";
 export { Card } from "./Card";
 export { ConfirmDialog, Dialog, DialogClose, DialogFooter } from "./Dialog";
 export {
@@ -21,6 +22,7 @@ export { Checkbox, Field, Input, Radio, Select, Textarea } from "./Field";
 export { DefinitionList, Page, PageHeader, Section, Time, type Definition } from "./Layout";
 export { ListStatus } from "./ListStatus";
 export { Badge, Pill, type PillTone } from "./Pill";
+export { PopoverContainer } from "./popoverContainer";
 export { Loading, Skeleton, SkeletonRows } from "./Skeleton";
 export { SeverityCount, StatCard, StatCardGrid, type StatCardTone } from "./StatCard";
 export {

@@ -1279,6 +1279,24 @@ func (e ListMembershipRequestsParamsStatus) Valid() bool {
 	}
 }
 
+// Defines values for ListTeamsParamsMatch.
+const (
+	Contains ListTeamsParamsMatch = "contains"
+	Fuzzy    ListTeamsParamsMatch = "fuzzy"
+)
+
+// Valid indicates whether the value is a known member of the ListTeamsParamsMatch enum.
+func (e ListTeamsParamsMatch) Valid() bool {
+	switch e {
+	case Contains:
+		return true
+	case Fuzzy:
+		return true
+	default:
+		return false
+	}
+}
+
 // Account One person's Lookout identity, keyed on their home Entra tenant ID and object ID.
 type Account struct {
 	DisplayName string `json:"displayName"`
@@ -5085,8 +5103,18 @@ type ListMembershipRequestsParamsStatus string
 
 // ListTeamsParams defines parameters for ListTeams.
 type ListTeamsParams struct {
-	// Q Only Teams whose name contains this, ignoring case.
+	// Q Only Teams whose name matches this, ignoring case and outer spaces, as `match` says.
 	Q *string `form:"q,omitempty" json:"q,omitempty"`
+
+	// Match How `q` matches a Team's name. `contains`: the name contains `q`,
+	// and the Teams are listed by name. `fuzzy`, for a picker: the name
+	// contains `q`, or has the letters of `q`, spaces left out, in that
+	// order; the best matches come first: the name is `q`, then starts
+	// with it, then has a word that starts with it (after a space, `-`,
+	// `_`, `.` or `/`), then contains it elsewhere, then has only its
+	// letters in order, each by name. An empty `q` lists every Team by
+	// name either way.
+	Match *ListTeamsParamsMatch `form:"match,omitempty" json:"match,omitempty"`
 
 	// Mine Only Teams the signed-in Account is on.
 	Mine *bool `form:"mine,omitempty" json:"mine,omitempty"`
@@ -5094,6 +5122,9 @@ type ListTeamsParams struct {
 	// Limit How many Teams to return.
 	Limit *int `form:"limit,omitempty" json:"limit,omitempty"`
 }
+
+// ListTeamsParamsMatch defines parameters for ListTeams.
+type ListTeamsParamsMatch string
 
 // ListTeamActivityParams defines parameters for ListTeamActivity.
 type ListTeamActivityParams struct {
@@ -9852,6 +9883,19 @@ func (siw *ServerInterfaceWrapper) ListTeams(w http.ResponseWriter, r *http.Requ
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "match" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "match", r.URL.Query(), &params.Match, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "match"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "match", Err: err})
 		}
 		return
 	}
