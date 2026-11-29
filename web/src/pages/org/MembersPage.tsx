@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import { Ellipsis, MailPlus, Search, SearchX, Send, UserMinus } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
@@ -46,6 +46,7 @@ import {
   type PillTone,
 } from "../../components/ui";
 import { invitationStatusLabel, roleLabel } from "../../labels";
+import { useUrlTab } from "../../useUrlTab";
 import { validateMembersSearch, type MembersTab } from "./membersSearch";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -60,8 +61,10 @@ export function MembersPage() {
   const orgSlug = useOrgSlug();
   const org = useQuery(orgQuery(orgSlug));
   const isAdmin = org.data?.role === "admin";
-  const tab: MembersTab = validateMembersSearch(useSearch({ strict: false })).tab ?? "members";
-  const navigate = useNavigate();
+  const [tab, openTab] = useUrlTab(
+    validateMembersSearch(useSearch({ strict: false })).tab,
+    "members",
+  );
   const members = useQuery({ ...membersQuery(orgSlug), enabled: isAdmin });
   const invitations = useQuery({ ...invitationsQuery(orgSlug), enabled: isAdmin });
   const queryClient = useQueryClient();
@@ -76,15 +79,6 @@ export function MembersPage() {
     shownTab.current = tab;
     void queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, tab], exact: true });
   }, [tab, orgSlug, queryClient]);
-
-  const openTab = (next: MembersTab) => {
-    void navigate({
-      to: "/o/$orgSlug/members",
-      params: { orgSlug },
-      search: next === "invitations" ? { tab: "invitations" } : {},
-      replace: true,
-    });
-  };
 
   // Nothing for admins only until the role is known.
   if (!org.data) {

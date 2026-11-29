@@ -32,9 +32,12 @@ type UrlTab = TabOf<RouteById<RouteTree, RouteIds<RouteTree>>["types"]["fullSear
  * A tab shows as soon as it's opened, before the URL has followed, so what
  * opens one can focus something in it at once.
  */
-export function useUrlTab<T extends UrlTab>(inUrl: T | undefined, first: T) {
+export function useUrlTab<Tab extends UrlTab, First extends string>(
+  inUrl: Tab | undefined,
+  first: First,
+) {
   const navigate = useNavigate();
-  const fromUrl = inUrl ?? first;
+  const fromUrl: Tab | First = inUrl ?? first;
   const [tab, setTab] = useState(fromUrl);
   // Back, Forward or a link changes the URL's tab, which then shows.
   const [shown, setShown] = useState(fromUrl);
@@ -42,11 +45,12 @@ export function useUrlTab<T extends UrlTab>(inUrl: T | undefined, first: T) {
     setShown(fromUrl);
     setTab(fromUrl);
   }
-  const openTab = (next: T, { replace = false }: { replace?: boolean } = {}) => {
+  const openTab = (next: Tab | First, { replace = false }: { replace?: boolean } = {}) => {
     setTab(next);
     void navigate({
       to: ".",
-      search: next === first ? {} : { tab: next },
+      // Every tab but the first is one the route's search takes.
+      search: next === first ? {} : { tab: next as Tab },
       replace,
       // A tab is a part of the page, which stays where it is.
       resetScroll: false,

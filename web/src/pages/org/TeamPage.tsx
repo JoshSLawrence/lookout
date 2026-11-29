@@ -122,7 +122,7 @@ export function TeamPage() {
   // The open tab lives in the URL, so Back returns to it, and a link can
   // open one. The Activity's filters do too, so a link can open it filtered.
   const search = validateTeamSearch(useSearch({ strict: false }));
-  const [tab, openTab] = useUrlTab<TabValue>(search.tab, "members");
+  const [tab, openTab] = useUrlTab(search.tab, "members");
   const filters = activityFilters(search);
   const navigate = useNavigate();
   const setFilters = (next: AuditFilters) => {

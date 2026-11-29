@@ -2,7 +2,15 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { createOrganization, csrf, fakeContoso, orgTab, signIn, unique } from "./helpers";
+import {
+  allowUnregisteredVaults,
+  createOrganization,
+  csrf,
+  fakeContoso,
+  orgTab,
+  signIn,
+  unique,
+} from "./helpers";
 
 // The browser's own Back and Forward return a person to where they were
 // (docs/design/direction.md §3, Back and Forward): what they're reading is
@@ -401,5 +409,169 @@ test("redirects and the Organization switcher neither add an entry nor take one 
     await back(page, at(teams));
     await expect(heading(page, "Teams")).toBeVisible();
     await forward(page, at(`/o/${other.slug}`));
+  });
+});
+
+test.describe("tabs that open entries", () => {
+  test("an app registration's: Back and Forward step through them, and return to one from another page", async ({
+    page,
+  }) => {
+    const p = await setUp(page, { tenant: true });
+    const payroll = p.tenant?.payroll;
+    if (!payroll) throw new Error("No tenant");
+    await openOverview(page, p.org);
+    await orgTab(page, "App registrations").click();
+    await page.getByRole("link", { name: "Contoso Payroll API", exact: true }).click();
+    await expect(heading(page, "Contoso Payroll API")).toBeVisible();
+    await expect(page).toHaveURL(at(payroll.path));
+    await expectTab(page, "Rotation bindings");
+
+    await openTab(page, "Client secrets");
+    await expect(page).toHaveURL(at(payroll.path, "?tab=client-secrets"));
+    await openTab(page, "Details");
+    await expect(page).toHaveURL(at(payroll.path, "?tab=details"));
+    await back(page, at(payroll.path, "?tab=client-secrets"));
+    await expectTab(page, "Client secrets");
+    await back(page, at(payroll.path));
+    await expectTab(page, "Rotation bindings");
+    await forward(page, at(payroll.path, "?tab=client-secrets"));
+    await forward(page, at(payroll.path, "?tab=details"));
+    await expectTab(page, "Details");
+
+    await orgTab(page, "Teams").click();
+    await expect(heading(page, "Teams")).toBeVisible();
+    await back(page, at(payroll.path, "?tab=details"));
+    await expectTab(page, "Details");
+  });
+
+  test("an app registration's link to a Rotation binding is read once, and opens no entry", async ({
+    page,
+  }) => {
+    const p = await setUp(page, { tenant: true });
+    const payroll = p.tenant?.payroll;
+    const secret = payroll?.clientSecrets[0];
+    if (!payroll || !secret) throw new Error("No client secret to bind");
+    await allowUnregisteredVaults(page, p.org.slug);
+    const bound = await page.request.post(`${p.api}/app-registrations/${payroll.id}/bindings`, {
+      headers: await csrf(page),
+      data: {
+        clientSecretId: secret.id,
+        vaultUri: `https://kv-h-${p.org.suffix}.vault.azure.net/`.replace(/-+\./, "."),
+        keyVaultSecretName: "contoso-payroll",
+        adoptCurrentValue: true,
+      },
+    });
+    expect(bound.status()).toBe(201);
+    const { id: bindingId } = (await bound.json()) as { id: string };
+
+    await page.goto(p.team);
+    await expect(heading(page, "Payments")).toBeVisible();
+    await page.goto(`${payroll.path}?tab=details&binding=${bindingId}`);
+    // The link opens Rotation bindings, and leaves the URL.
+    await expect(page).toHaveURL(at(payroll.path));
+    await expectTab(page, "Rotation bindings");
+    await back(page, at(p.team));
+  });
+
+  test("an Entra tenant's, and an app registration opened from one", async ({ page }) => {
+    const p = await setUp(page, { tenant: true });
+    const tenant = p.tenant;
+    if (!tenant) throw new Error("No tenant");
+    await openOverview(page, p.org);
+    await orgTab(page, "Entra tenants").click();
+    await page.getByRole("link", { name: "Contoso", exact: true }).click();
+    await expect(heading(page, "Contoso")).toBeVisible();
+    await expect(page).toHaveURL(at(tenant.path));
+    await expectTab(page, "Connection");
+
+    await openTab(page, "Details");
+    await expect(page).toHaveURL(at(tenant.path, "?tab=details"));
+    await openTab(page, "App registrations");
+    await expect(page).toHaveURL(at(tenant.path, "?tab=app-registrations"));
+    await back(page, at(tenant.path, "?tab=details"));
+    await expectTab(page, "Details");
+    await back(page, at(tenant.path));
+    await expectTab(page, "Connection");
+    await forward(page, at(tenant.path, "?tab=details"));
+    await forward(page, at(tenant.path, "?tab=app-registrations"));
+
+    // One of its app registrations, on a tab of its own, and Back twice.
+    await page
+      .getByRole("tabpanel")
+      .getByRole("link", { name: "Contoso Payroll API", exact: true })
+      .click();
+    await expect(heading(page, "Contoso Payroll API")).toBeVisible();
+    await openTab(page, "Client secrets");
+    await back(page, at(tenant.payroll.path));
+    await expectTab(page, "Rotation bindings");
+    await back(page, at(tenant.path, "?tab=app-registrations"));
+    await expectTab(page, "App registrations");
+    await expect(
+      page.getByRole("tabpanel").getByRole("link", { name: "Contoso Payroll API", exact: true }),
+    ).toBeVisible();
+  });
+
+  test("a Key Vault connection's", async ({ page }) => {
+    const p = await setUp(page);
+    const res = await page.request.post(`${p.api}/key-vault-connections`, {
+      headers: await csrf(page),
+      data: {
+        displayName: "Vault writer",
+        tenantId: randomUUID(),
+        clientId: randomUUID(),
+        clientSecret: "a-fake-secret",
+      },
+    });
+    expect(res.status()).toBe(201);
+    const path = `${p.o}/key-vaults/connections/${((await res.json()) as { id: string }).id}`;
+    await openOverview(page, p.org);
+    await orgTab(page, "Key Vaults").click();
+    await page
+      .getByRole("navigation", { name: "Key Vaults" })
+      .getByRole("link", { name: "Connections" })
+      .click();
+    await page.getByRole("link", { name: "Vault writer", exact: true }).click();
+    await expect(heading(page, "Vault writer")).toBeVisible();
+    await expect(page).toHaveURL(at(path));
+
+    await openTab(page, "Vaults");
+    await expect(page).toHaveURL(at(path, "?tab=vaults"));
+    await openTab(page, "Details");
+    await expect(page).toHaveURL(at(path, "?tab=details"));
+    await back(page, at(path, "?tab=vaults"));
+    await expectTab(page, "Vaults");
+    await back(page, at(path));
+    await expectTab(page, "Connection");
+    await forward(page, at(path, "?tab=vaults"));
+    await forward(page, at(path, "?tab=details"));
+
+    await orgTab(page, "Teams").click();
+    await expect(heading(page, "Teams")).toBeVisible();
+    await back(page, at(path, "?tab=details"));
+    await expectTab(page, "Details");
+    await back(page, at(path, "?tab=vaults"));
+  });
+
+  test("the Members page's", async ({ page }) => {
+    const p = await setUp(page);
+    await openOverview(page, p.org);
+    await orgTab(page, "Members").click();
+    const members = `${p.o}/members`;
+    await expect(page).toHaveURL(at(members));
+    await expectTab(page, "Members");
+
+    await openTab(page, "Invitations");
+    await expect(page).toHaveURL(at(members, "?tab=invitations"));
+    await back(page, at(members));
+    await expectTab(page, "Members");
+    await forward(page, at(members, "?tab=invitations"));
+    await expectTab(page, "Invitations");
+
+    await orgTab(page, "Teams").click();
+    await expect(heading(page, "Teams")).toBeVisible();
+    await back(page, at(members, "?tab=invitations"));
+    await expectTab(page, "Invitations");
+    await back(page, at(members));
+    await back(page, at(p.o));
   });
 });
