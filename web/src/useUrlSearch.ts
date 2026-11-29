@@ -3,8 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import type { AuditFilters } from "./auditFilters";
 
 /** The open page's next search, or how to make it from the last. */
-type SearchChange =
-  Record<string, unknown> | ((prev: Record<string, unknown>) => Record<string, unknown>);
+type SearchChange = object | ((prev: Record<string, unknown>) => object);
 
 /**
  * Changes what the open page's URL says, other than its tab: a filter, a
@@ -15,17 +14,26 @@ type SearchChange =
  * instead, and the route's search check has the last word on what stays.
  *
  * keepScroll leaves the page where it is, as for a filter within a tab;
- * otherwise it goes to the top, as a list that starts over does.
+ * otherwise it goes to the top, as a list that starts over does. state
+ * changes the entry's history state too, such as to take out what a
+ * navigation left for the page once it's read.
+ *
+ * ESLint allows a navigation that replaces only here and in useUrlTab.
  */
 export function useReplaceSearch() {
   const navigate = useNavigate();
-  return (search: SearchChange, { keepScroll = false }: { keepScroll?: boolean } = {}) =>
+  type Options = Parameters<typeof navigate>[0];
+  return (
+    search: SearchChange,
+    { keepScroll = false, state }: { keepScroll?: boolean; state?: Options["state"] } = {},
+  ) =>
     navigate({
       to: ".",
       // The open page's own search, which its route checks.
-      search: search as Parameters<typeof navigate>[0]["search"],
+      search: search as Options["search"],
       replace: true,
       resetScroll: !keepScroll,
+      ...(state === undefined ? {} : { state }),
     });
 }
 

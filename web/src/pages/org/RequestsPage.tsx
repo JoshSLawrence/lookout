@@ -146,7 +146,9 @@ export function RequestsPage() {
   const replaceSearch = useReplaceSearch();
   // A filter changes the entry it's on, and leaves the page where it is.
   const setFilters = (next: Omit<RequestsSearch, "tab">) => {
-    void replaceSearch({ tab: search.tab, ...next }, { keepScroll: true });
+    void replaceSearch((prev) => ({ ...prev, kind: next.kind, teamId: next.teamId }), {
+      keepScroll: true,
+    });
   };
 
   const claimPending = useQuery(claimRequestsQuery(orgSlug, "pending"));

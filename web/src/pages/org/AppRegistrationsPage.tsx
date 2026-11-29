@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import { Bell, ChevronDown, Inbox, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
@@ -50,6 +50,7 @@ import { controlFocus, controlMotion, toneStyles } from "../../components/ui/sty
 import { isConnection, managementLabel, managements, writeAccessLabel } from "../../labels";
 import { draftFromMasterList } from "../../subscriptions";
 import { useEntryOpen } from "../../useEntryOpen";
+import { useReplaceSearch } from "../../useUrlSearch";
 import { useWidth } from "../../useWidth";
 import {
   bindingStates,
@@ -70,14 +71,9 @@ const NAME_DEBOUNCE_MS = 300;
 export function AppRegistrationsPage() {
   const orgSlug = useOrgSlug();
   const search = validateMasterListSearch(useSearch({ strict: false }));
-  const navigate = useNavigate();
+  const replaceSearch = useReplaceSearch();
   const setSearch = (next: MasterListSearch) => {
-    void navigate({
-      to: "/o/$orgSlug/app-registrations",
-      params: { orgSlug },
-      search: validateMasterListSearch(next as Record<string, unknown>),
-      replace: true,
-    });
+    void replaceSearch(validateMasterListSearch(next));
   };
   const clearFilters = () => {
     setSearch({ sort: search.sort, order: search.order });

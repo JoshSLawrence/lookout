@@ -1164,3 +1164,87 @@ test.describe("how a page was left comes back with its entry", () => {
     await expect.poll(() => scrollY(page)).toBe(y);
   });
 });
+
+test.describe("what a person was doing is never restored", () => {
+  test("a dialog open on Back is gone on Forward, and did nothing", async ({ page }) => {
+    const p = await setUp(page);
+    await openOverview(page, p.org);
+    await page.goto(p.team);
+    await expect(heading(page, "Payments")).toBeVisible();
+    await page.getByRole("button", { name: "Delete Team…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Delete the Payments Team?" });
+    await dialog.getByRole("textbox", { name: "Team name" }).fill("Payments");
+
+    await back(page, at(p.o));
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await forward(page, at(p.team));
+    await expect(heading(page, "Payments")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // Opening it again starts afresh.
+    await page.getByRole("button", { name: "Delete Team…" }).click();
+    await expect(dialog.getByRole("textbox", { name: "Team name" })).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    const teamId = p.team.split("/").at(-1) ?? "";
+    expect((await page.request.get(`${p.api}/teams/${teamId}`)).status()).toBe(200);
+  });
+
+  test("unsaved input is gone on Back, and the form shows what's saved", async ({ page }) => {
+    const p = await setUp(page);
+    const defaults = `${p.o}/defaults`;
+    await openOverview(page, p.org);
+    await orgTab(page, "Defaults").click();
+    const handling = page.getByRole("combobox", { name: "Orphan handling" });
+    await expect(handling).toHaveValue("delete");
+    await handling.selectOption("report_only");
+
+    await orgTab(page, "Teams").click();
+    await expect(heading(page, "Teams")).toBeVisible();
+    await back(page, at(defaults));
+    await expect(handling).toHaveValue("delete");
+    await forward(page, at(`${p.o}/teams`));
+    await back(page, at(defaults));
+    await expect(handling).toHaveValue("delete");
+  });
+
+  test("an email's stop link is read once: Back and Forward never ask again", async ({ page }) => {
+    const p = await setUp(page);
+    const teamId = p.team.split("/").at(-1) ?? "";
+    const notifications = `${p.o}/notifications`;
+    const link = `${notifications}?team=${teamId}&stop=digest`;
+    const dialog = page.getByRole("dialog", {
+      name: "Turn off the Team digest from the Payments Team?",
+    });
+    const notificationsHeading = heading(page, "Notifications");
+
+    await test.step("left with its question open", async () => {
+      await openOverview(page, p.org);
+      await page.goto(link);
+      await expect(dialog).toBeVisible();
+      // Once read, it leaves the URL in place of its entry.
+      await expect(page).toHaveURL(at(notifications));
+      await back(page, at(p.o));
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await forward(page, at(notifications));
+      await expect(notificationsHeading).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    });
+
+    await test.step("confirmed, then left", async () => {
+      await openOverview(page, p.org);
+      await page.goto(link);
+      await dialog.getByRole("button", { name: "Turn off" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page).toHaveURL(at(notifications));
+      await orgTab(page, "Teams").click();
+      await expect(heading(page, "Teams")).toBeVisible();
+      await back(page, at(notifications));
+      await expect(notificationsHeading).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await back(page, at(p.o));
+      await forward(page, at(notifications));
+      await expect(notificationsHeading).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    });
+  });
+});

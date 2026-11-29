@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef } from "react";
 
 import { meQuery, orgQuery } from "../../api/queries";
@@ -14,6 +14,7 @@ import {
   validateSubscriptionDraft,
 } from "../../subscriptions";
 import { validateStopSearch } from "../../teamEmailStop";
+import { useReplaceSearch } from "../../useUrlSearch";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -34,7 +35,7 @@ export function NotificationsPage() {
   const draft = validateSubscriptionDraft(search);
   const stop = validateStopSearch(search);
   const stopLink = stop.team !== undefined || stop.stop !== undefined ? stop : undefined;
-  const navigate = useNavigate();
+  const replaceSearch = useReplaceSearch();
   const key = JSON.stringify(draft);
   const start = useMemo<NewSubscription | undefined>(() => {
     const d = JSON.parse(key) as typeof draft;
@@ -68,12 +69,7 @@ export function NotificationsPage() {
           onStopLinkRead={() => {
             // Once read, the link leaves the URL, so a reload doesn't ask
             // again.
-            void navigate({
-              to: "/o/$orgSlug/notifications",
-              params: { orgSlug },
-              search: (prev) => ({ ...prev, team: undefined, stop: undefined }),
-              replace: true,
-            });
+            void replaceSearch((prev) => ({ ...prev, team: undefined, stop: undefined }));
           }}
         />
       </div>
@@ -83,12 +79,7 @@ export function NotificationsPage() {
           start={start}
           onStarted={() => {
             if (start) {
-              void navigate({
-                to: "/o/$orgSlug/notifications",
-                params: { orgSlug },
-                search: {},
-                replace: true,
-              });
+              void replaceSearch({});
             }
           }}
         />

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import { ArrowRight, Ellipsis, KeyRound, Pencil, Plus, Trash2, Zap } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -51,6 +51,7 @@ import {
 } from "../../components/ui";
 import { plural, writeModeLabel, writeModeTone } from "../../labels";
 import { useWidth } from "../../useWidth";
+import { useReplaceSearch } from "../../useUrlSearch";
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -65,20 +66,17 @@ export function KeyVaultConnectionsPage() {
   const heading = useRef<HTMLHeadingElement>(null);
   // A connection removed on its own page sends focus here.
   const focusList = useLocation({ select: (l) => l.state.focusConnections === true });
-  const navigate = useNavigate();
+  const replaceSearch = useReplaceSearch();
   const loaded = list.data !== undefined;
   useEffect(() => {
     if (!focusList || !loaded) return;
     heading.current?.focus();
     // Once, not again on a reload.
-    void navigate({
-      to: "/o/$orgSlug/key-vaults/connections",
-      params: { orgSlug },
-      replace: true,
-      resetScroll: false,
+    void replaceSearch((prev) => prev, {
+      keepScroll: true,
       state: (prev) => ({ ...prev, focusConnections: undefined }),
     });
-  }, [focusList, loaded, navigate, orgSlug]);
+  }, [focusList, loaded, replaceSearch]);
   return (
     <>
       <PageAction>

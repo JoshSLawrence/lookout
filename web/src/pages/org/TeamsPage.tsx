@@ -31,6 +31,7 @@ import {
 } from "../../components/ui";
 import { controlFocus, controlMotion } from "../../components/ui/styles";
 import { teamRoleLabel } from "../../labels";
+import { useReplaceSearch } from "../../useUrlSearch";
 import { MAX_TEAM_QUERY_LENGTH, validateTeamsSearch, type TeamsSearch } from "./teamsSearch";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -53,14 +54,9 @@ const SEARCH_DEBOUNCE_MS = 300;
 export function TeamsPage() {
   const orgSlug = useOrgSlug();
   const search = validateTeamsSearch(useSearch({ strict: false }));
-  const navigate = useNavigate();
+  const replaceSearch = useReplaceSearch();
   const setSearch = (next: TeamsSearch) => {
-    void navigate({
-      to: "/o/$orgSlug/teams",
-      params: { orgSlug },
-      search: validateTeamsSearch(next as Record<string, unknown>),
-      replace: true,
-    });
+    void replaceSearch(validateTeamsSearch(next as Record<string, unknown>));
   };
 
   // Without a choice in the URL, All Teams: the Overview lists the
