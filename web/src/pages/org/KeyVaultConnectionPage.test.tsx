@@ -40,6 +40,9 @@ function open(
     handlers.keyVaultConnections({ connections: [connection], entraConnections: [] }),
     handlers.registeredVaults(registered),
     handlers.orgAudit([{ entries: [], nextCursor: null }], (url) => audits.push(url)),
+    // What the Activity tab's filters offer.
+    handlers.auditActions({ groups: [] }),
+    handlers.members({ members: [] }),
   );
   return { sent, record, audits, ...renderApp(at) };
 }

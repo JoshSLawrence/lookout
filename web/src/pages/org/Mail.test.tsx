@@ -224,6 +224,9 @@ describe("Email deliveries", () => {
       handlers.getOrganization(contoso),
       handlers.mailConnectionNotConfigured(),
       handlers.deliveries({ deliveries: [] }),
+      // The Overview it opens, with nothing in it.
+      handlers.teams({ teams: [] }),
+      handlers.emptySummary(),
     );
     renderApp("/o/contoso");
     const nav = await screen.findByRole("navigation", { name: "Organization" });

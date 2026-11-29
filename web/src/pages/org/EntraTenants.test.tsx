@@ -499,7 +499,13 @@ describe("Entra tenants", () => {
   });
 
   it("shows the tab to Organization admins only", async () => {
-    server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(fabrikam));
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      // The Overview it opens, with nothing in it.
+      handlers.teams({ teams: [] }),
+      handlers.emptySummary(),
+    );
     renderApp("/o/fabrikam");
     expect(await screen.findByRole("heading", { name: "Fabrikam" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Entra tenants" })).not.toBeInTheDocument();

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AppRegistration, AppRegistrationDetail, ClaimRequest, Team } from "../../api/client";
 import { contoso, fabrikam, handlers, manyTeams, testMeWithOrgs } from "../../test/handlers";
+import { builtinDefaults } from "../../rotationPolicy";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -124,6 +125,8 @@ function useOrg(org = fabrikam) {
     handlers.entraTenants({ entraTenants: [] }),
     handlers.teams({ teams: [payments, billing] }),
     handlers.claimRequests([]),
+    // The Rotation bindings tab asks for them.
+    handlers.orgDefaults(builtinDefaults()),
   );
 }
 

@@ -1,4 +1,9 @@
 import { setupServer } from "msw/node";
 
-/** Intercepts every request in tests. Add handlers per test with server.use. */
-export const server = setupServer();
+import { appShellDefaults } from "./handlers";
+
+/**
+ * Intercepts every request in tests. Add handlers per test with server.use;
+ * they take precedence over appShellDefaults, which resetHandlers keeps.
+ */
+export const server = setupServer(...appShellDefaults);

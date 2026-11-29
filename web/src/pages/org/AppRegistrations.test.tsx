@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { AppRegistration, AppRegistrationDetail, EntraTenant } from "../../api/client";
 import { CSRF_HEADER } from "../../api/client";
 import { contoso, handlers, manyTeams, testMeWithOrgs, selfRotation } from "../../test/handlers";
+import { builtinDefaults } from "../../rotationPolicy";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -147,6 +148,8 @@ function useOrg() {
     handlers.getOrganization(contoso),
     handlers.entraTenants({ entraTenants: [tenant] }),
     handlers.teams({ teams: [] }),
+    // The Rotation bindings tab asks for them.
+    handlers.orgDefaults(builtinDefaults()),
   );
 }
 

@@ -1107,6 +1107,17 @@ export const handlers = {
     onRequest?: (r: Request) => void,
   ) => json("get", "/api/v1/orgs/{orgSlug}/app-registration-summary", 200, body, onRequest),
 
+  /**
+   * Counts nothing, for the Organization or any Team, as for an Organization
+   * with no app registrations. It counts the connections only when asked, as
+   * the API does for an Organization admin's Overview.
+   */
+  emptySummary: () =>
+    http.get(apiPath("/api/v1/orgs/{orgSlug}/app-registration-summary"), ({ request }) => {
+      const asked = new URL(request.url).searchParams.get("includeConnections") === "true";
+      return HttpResponse.json(summary(asked ? { connections: {} } : {}));
+    }),
+
   appRegistration: (
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}", "get", 200>,
     onRequest?: () => void,
@@ -1642,3 +1653,17 @@ export const handlers = {
       },
     ),
 };
+
+/**
+ * What every signed-in page asks for in the background, answered with
+ * nothing to show: the Help menu's links, the Requests count in the sidebar
+ * and the top bar's sync status. The test server answers these unless a test
+ * says otherwise with server.use, so that a test needn't add them to render a
+ * page (#375). Anything else without a handler fails the test.
+ */
+export const appShellDefaults = [
+  handlers.getMeta(),
+  handlers.claimRequests([]),
+  handlers.membershipRequests([]),
+  handlers.entraTenants({ entraTenants: [] }),
+];

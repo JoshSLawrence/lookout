@@ -317,6 +317,19 @@ describe("an Entra tenant's page", () => {
       handlers.orgAudit([{ entries: [], nextCursor: null }], (url) => {
         asked.push(url);
       }),
+      // The filter's chip loads the one chosen, to name it.
+      handlers.appRegistration({
+        appRegistration: payroll,
+        note: { body: "", version: 0, updatedAt: null, updatedBy: null },
+        clientSecretNotes: [],
+        canEditNotes: false,
+        claimRequests: [],
+        bindings: [],
+        canManageBindings: false,
+        canExempt: false,
+        rotationPropagationWaitSeconds: 600,
+        canSeeActivity: true,
+      }),
     );
     renderApp(`${path}?tab=activity`);
     const filters = await screen.findByRole("search", {

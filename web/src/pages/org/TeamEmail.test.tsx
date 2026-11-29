@@ -70,6 +70,8 @@ function useTeam(team: Team, org = contoso, email?: TeamEmail) {
     handlers.members({ members: [] }),
     handlers.teamDigest({ ...digest, canManage: team.canManage }),
     handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
+    // What the Team page counts of them: nothing.
+    handlers.emptySummary(),
   );
   if (email) server.use(handlers.teamEmail(email));
 }
