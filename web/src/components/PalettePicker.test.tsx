@@ -22,6 +22,13 @@ describe("PalettePicker", () => {
     const evergreen = within(group).getByRole("radio", { name: "Evergreen" });
     expect(evergreen).not.toBeChecked();
     expect(evergreen).toHaveAccessibleDescription("Fir green and fog. Success is lake teal.");
+    expect(within(group).getByRole("radio", { name: "Dusk" })).toHaveAccessibleDescription(
+      "Violet and indigo, after the sun has gone.",
+    );
+    expect(within(group).getByRole("radio", { name: "Sundown" })).toHaveAccessibleDescription(
+      "Warm stone and a low sun.",
+    );
+    expect(within(group).getAllByRole("radio")).toHaveLength(4);
   });
 
   it("previews each, its mark too, in its own colours, hidden from assistive technology", () => {
@@ -30,6 +37,8 @@ describe("PalettePicker", () => {
     expect([...previews].map((p) => p.getAttribute("data-palette"))).toEqual([
       "tidewater",
       "evergreen",
+      "dusk",
+      "sundown",
     ]);
     for (const preview of previews) expect(preview).toHaveAttribute("aria-hidden", "true");
     // Each with the mark in its own colours.
@@ -37,7 +46,7 @@ describe("PalettePicker", () => {
       [...container.querySelectorAll("[data-testid='brand-mark']")].map((m) =>
         m.getAttribute("data-palette-mark"),
       ),
-    ).toEqual(["tidewater", "evergreen"]);
+    ).toEqual(["tidewater", "evergreen", "dusk", "sundown"]);
   });
 
   it("shows and stores a choice when it's chosen, with no Save", async () => {

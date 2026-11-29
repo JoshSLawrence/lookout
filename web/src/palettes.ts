@@ -21,6 +21,18 @@ export const palettes = [
     description: "Fir green and fog. Success is lake teal.",
     favicon: "/favicon-evergreen.svg",
   },
+  {
+    id: "dusk",
+    name: "Dusk",
+    description: "Violet and indigo, after the sun has gone.",
+    favicon: "/favicon-dusk.svg",
+  },
+  {
+    id: "sundown",
+    name: "Sundown",
+    description: "Warm stone and a low sun.",
+    favicon: "/favicon-sundown.svg",
+  },
 ] as const satisfies readonly {
   id: string;
   name: string;
