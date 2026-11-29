@@ -211,9 +211,10 @@ func TestCleanupRespectsLeasesAndFailures(t *testing.T) {
 	}
 	force()
 
-	// A rotation holds the lease: the cleanup waits, and its job snoozes.
-	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now(),
-		rotation_attempt_name = 'Lookout: x', rotation_attempt_end = now() WHERE id = $1`, b.Id)
+	// A rotation holds the lease, for as long as the rotator's own: the
+	// cleanup waits, and its job snoozes.
+	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now(), rotation_lease_secs = $2,
+		rotation_attempt_name = 'Lookout: x', rotation_attempt_end = now() WHERE id = $1`, b.Id, bindings.LeaseSecs(h.rotator.PropagationWait()))
 	if res, err := h.rotator.Cleanup(t.Context(), b.Id); err != nil || !res.Busy || res.Removed != 0 {
 		t.Fatalf("cleanup during a rotation: %+v, %v", res, err)
 	}
@@ -282,8 +283,10 @@ func TestCleanupRespectsLeasesAndFailures(t *testing.T) {
 		t.Error("a failed cleanup forced again isn't due")
 	}
 
-	// Something outside Lookout removed it meanwhile: it counts as deleted.
+	// Something outside Lookout removed it meanwhile: it counts as deleted,
+	// as it was superseded long enough ago that Graph's reads have it.
 	h.graph.RemoveClientSecret(o.contoso, o.build.ObjectId, ci)
+	h.exec(`UPDATE binding_client_secrets SET superseded_at = now() - interval '1 hour' WHERE key_id = $1`, ci)
 	removed := h.graph.PasswordsRemoved(o.contoso)
 	if res, err := h.rotator.Cleanup(t.Context(), b.Id); err != nil || res.Removed != 1 {
 		t.Fatalf("cleanup of a client secret already gone: %+v, %v", res, err)
@@ -628,5 +631,49 @@ func TestDeletedInEntraPausesBindings(t *testing.T) {
 	if err := json.Unmarshal(details, &dropped); err != nil || len(dropped.BindingsDeleted) != 1 || dropped.BindingsDeleted[0].ID != b.Id ||
 		dropped.BindingsDeleted[0].KeyVaultSecretName != b.KeyVaultSecretName {
 		t.Errorf("the drop's audit entry: %s", details)
+	}
+}
+
+// TestCleanupDoesNotTrustALaggingRead covers forcing the cleanup of a client
+// secret superseded moments ago, as an interrupted rotation's is once the next
+// rotation succeeds, when Graph fails the removal once and the read that
+// follows comes from a replica that doesn't have it yet: it isn't recorded as
+// already gone, it stays tracked, and the cleanup fails, so that it's tried
+// again, and then removes it (#306).
+func TestCleanupDoesNotTrustALaggingRead(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	b := o.rotatedBinding(o.build, "ci", api.CreateRotationBindingRequest{})
+	ci := b.SupersededClientSecrets[0].KeyId
+	wantStatus(t, h.call(o.blake, http.MethodPost, cleanupPath(o.build.Id, b.Id, ci),
+		api.ForceCleanupRequest{ConfirmAppRegistrationName: o.build.DisplayName}), http.StatusAccepted)
+	h.graph.FailNextRemovePasswords(o.contoso, 1)
+	h.lagging(ci)
+	worker := &bindings.CleanupWorker{Rotator: h.rotator}
+	job := &river.Job[bindings.CleanupArgs]{JobRow: &rivertype.JobRow{Attempt: 1, MaxAttempts: bindings.CleanupAttempts}, Args: bindings.CleanupArgs{BindingID: b.Id}}
+	var failure *bindings.CleanupError
+	if err := worker.Work(t.Context(), job); !errors.As(err, &failure) || failure.Failed != 1 {
+		t.Fatalf("the cleanup = %v, want it to fail, so that River tries it again", err)
+	}
+	if !slices.Contains(o.inEntra(o.build.ObjectId), ci) {
+		t.Fatal("the client secret is gone from Entra, so this proves nothing")
+	}
+	got := o.binding(o.build.Id, b.Id).SupersededClientSecrets
+	if len(got) != 1 || got[0].KeyId != ci || got[0].CleanupError == nil {
+		t.Errorf("superseded after the failed removal: %+v, want it still tracked, with why", got)
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'rotation_binding.cleaned_up'`); n != 0 {
+		t.Errorf("%d cleanups audited", n)
+	}
+	// River tries again, and Graph removes it.
+	if err := worker.Work(t.Context(), job); err != nil {
+		t.Fatalf("the cleanup tried again: %v", err)
+	}
+	if slices.Contains(o.inEntra(o.build.ObjectId), ci) || len(o.binding(o.build.Id, b.Id).SupersededClientSecrets) != 0 {
+		t.Error("the cleanup tried again didn't remove it")
+	}
+	if n := h.count(`SELECT count(*) FROM audit_entries WHERE action = 'rotation_binding.cleaned_up' AND details->>'alreadyGone' = 'false'`); n != 1 {
+		t.Errorf("%d cleanups audited as removed", n)
 	}
 }

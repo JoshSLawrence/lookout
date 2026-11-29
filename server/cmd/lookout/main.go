@@ -234,7 +234,7 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	conns := mailconn.New(pool, cfg.MasterKey)
 	recorder := notify.NewRecorder(jobs)
 	invitationMail := notify.InvitationMailer{Recorder: recorder, PublicBaseURL: cfg.PublicBaseURL}
-	claimsSvc := newClaims(cfg, pool, entraTenants, recorder, log)
+	claimsSvc := claims.New(pool, entraTenants, recorder, cfg.PublicBaseURL, log)
 	bindingsSvc := newBindings(cfg, pool, set, jobs, log)
 	checks, err := newVaultChecks(cfg, pool, set, jobs, reg, log)
 	if err != nil {
@@ -285,15 +285,9 @@ func runAPI(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	})
 }
 
-// newClaims, newBindings and newRotator are the services that rotations
-// involve, as cfg has them: api and worker must agree how long a rotation may
-// wait.
-func newClaims(cfg config.Config, pool *pgxpool.Pool, owners claims.OwnerChecker, recorder claims.Recorder, log *slog.Logger) *claims.Service {
-	s := claims.New(pool, owners, recorder, cfg.PublicBaseURL, log)
-	s.PropagationWait = cfg.PropagationWait
-	return s
-}
-
+// newBindings and newRotator are the services that rotations involve, as cfg
+// has them: api says how long a rotation waits, and the worker's rotations
+// wait that long.
 func newBindings(cfg config.Config, pool *pgxpool.Pool, set providers.Set, jobs *river.Client[pgx.Tx], log *slog.Logger) *bindings.Service {
 	s := bindings.New(pool, cfg.MasterKey, set.Azure.KeyVault, jobs, cfg.KeyVaultSuffixes, log)
 	s.PropagationWait = cfg.PropagationWait

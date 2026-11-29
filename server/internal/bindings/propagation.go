@@ -159,15 +159,18 @@ const RotateTail = evidenceTimeout + ownWriteTimeout + mayRemoveTimeout + remove
 // jobs by the timeout of the worker that leads, which may have a shorter wait
 // than the one running the rotation, as while the setting changes worker by
 // worker. What a job does ends within RotateTimeout and RotateTail of its
-// start, before its rotation's lease expires (LeaseTimeout). So, while every
-// worker has the same wait, no other rotation of the binding takes the lease
-// over while it still records: each worker judges a lease by its own wait, so
-// one with a shorter wait may take over a lease sooner.
+// start, before its rotation's lease expires (LeaseTimeout). So no other
+// rotation of the binding takes the lease over while it still records: a
+// lease is judged by the length it was taken for, whatever the wait of the
+// worker that asks.
 const JobTimeout = config.MaxPropagationWait + rotateWork + RotateTail + rescue.Margin
 
-// LeaseTimeout is how long a rotation's lease lasts, where rotations may wait
-// for wait: a rotation that started longer ago than this was interrupted, so
-// another may start.
+// LeaseTimeout is how long the lease of a rotation that may wait for wait
+// lasts: a rotation that started longer ago than this was interrupted, so
+// another may start. A worker takes a lease for its own wait, and the binding
+// records how long it lasts (rotation_lease_secs), which everything that asks
+// whether it's still held goes by: a worker with a shorter wait never takes
+// over a lease that's still held.
 func LeaseTimeout(wait time.Duration) time.Duration { return 2 * RotateTimeout(wait) }
 
 // LeaseSecs is LeaseTimeout as queries take it.
@@ -323,13 +326,13 @@ func (e *changedError) Error() string {
 // it checks that the rotation still holds its lease, that the client secret is
 // still pending, and that the binding is still the one the value is for. seen
 // is the request to write without waiting that ended the wait, if one did:
-// the rotation goes by that one, and a request made after its last poll is
-// for the rotation after it.
+// the rotation goes by that one only. A request made after its last poll came
+// too late to hurry it (EndPropagationWait).
 func (r *Rotator) recheck(ctx context.Context, row dbq.LockBindingForRotationRow, lease, keyID uuid.UUID, seen *writeNow) (dbq.LockBindingForRotationRow, error) {
 	var cur dbq.LockBindingForRotationRow
 	err := inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
 		var err error
-		cur, err = q.LockBindingForRotation(ctx, dbq.LockBindingForRotationParams{ID: row.ID, LeaseSecs: LeaseSecs(r.propagationWait)})
+		cur, err = q.LockBindingForRotation(ctx, row.ID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errLeaseLost
 		}

@@ -77,6 +77,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
@@ -171,7 +172,8 @@ type Service struct {
 	suffixes []string
 	log      *slog.Logger
 	// PropagationWait is LOOKOUT_ROTATION_PROPAGATION_WAIT, as the worker's
-	// rotations have it: a rotation's lease lasts as long as it needs.
+	// rotations have it, which app registrations say. A rotation's lease is
+	// judged by its own length, never by this.
 	PropagationWait time.Duration
 	// CheckTimeout bounds the Key Vault pre-check, which a person waits on:
 	// by default azure.RequestTimeout. Tests shorten it.
@@ -380,7 +382,7 @@ func (s *Service) CountsWith(ctx context.Context, m tenancy.Membership, with fun
 func (s *Service) counts(ctx context.Context, q *dbq.Queries, m tenancy.Membership, appRegistrationIDs []uuid.UUID) (map[uuid.UUID]Counts, error) {
 	rows, err := q.CountBindingsOf(ctx, dbq.CountBindingsOfParams{
 		OrganizationID: m.OrgID, AppRegistrationIds: appRegistrationIDs,
-		AttentionStates: entra.AttentionBindingStates(), LeaseSecs: LeaseSecs(s.PropagationWait),
+		AttentionStates: entra.AttentionBindingStates(),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("count the Rotation bindings of app registrations: %w", err)
@@ -640,7 +642,7 @@ func managedClientSecret(cs dbq.ListBindingClientSecretsOfRow) ManagedClientSecr
 // rotationsInProgress are the rotations in progress of the bindings ids, by
 // binding.
 func (s *Service) rotationsInProgress(ctx context.Context, q *dbq.Queries, ids []uuid.UUID) (map[uuid.UUID]*RotationInProgress, error) {
-	list, err := q.ListRotationsInProgress(ctx, dbq.ListRotationsInProgressParams{BindingIds: ids, LeaseSecs: LeaseSecs(s.PropagationWait)})
+	list, err := q.ListRotationsInProgress(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list the rotations in progress: %w", err)
 	}
@@ -1409,13 +1411,23 @@ func (e *SecretInUseError) Error() string {
 	return (&refusal{appID: e.AppID}).cause().Error()
 }
 
-// queueRotation queues a rotation of a binding in tx. A rotation already
-// queued or running for it makes this a no-op: the job is unique per
+// queueRotation queues a rotation of a binding in tx, to run now. A rotation
+// already queued or running for it makes this a no-op: the job is unique per
 // binding, and the running one runs again for a request that lands as it
-// runs (RotateWorker.Work).
+// runs (RotateWorker.Work). One whose last try failed, and that waits to be
+// tried again with River's backoff, for up to minutes, is brought forward
+// instead, so that the rotation asked for here starts at once (#343): it's
+// the same job, and goes by the binding as it is now.
 func (s *Service) queueRotation(ctx context.Context, tx pgx.Tx, bindingID uuid.UUID) error {
-	if _, err := s.jobs.InsertTx(ctx, tx, RotateArgs{BindingID: bindingID}, nil); err != nil {
+	res, err := s.jobs.InsertTx(ctx, tx, RotateArgs{BindingID: bindingID}, nil)
+	if err != nil {
 		return fmt.Errorf("queue the rotation: %w", err)
+	}
+	// The insert locked the job it found, so it's still waiting to retry.
+	if res.UniqueSkippedAsDuplicate && res.Job != nil && res.Job.State == rivertype.JobStateRetryable {
+		if _, err := s.jobs.JobRetryTx(ctx, tx, res.Job.ID); err != nil {
+			return fmt.Errorf("bring the rotation that waits to be tried again forward: %w", err)
+		}
 	}
 	return nil
 }

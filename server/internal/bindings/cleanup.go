@@ -95,7 +95,7 @@ func (r *Rotator) Cleanup(ctx context.Context, bindingID uuid.UUID) (CleanupResu
 	busy := false
 	err := inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
 		var err error
-		row, err = q.LockBindingForRotation(ctx, dbq.LockBindingForRotationParams{ID: bindingID, LeaseSecs: LeaseSecs(r.propagationWait)})
+		row, err = q.LockBindingForRotation(ctx, bindingID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -127,7 +127,7 @@ func (r *Rotator) Cleanup(ctx context.Context, bindingID uuid.UUID) (CleanupResu
 			busy, targets = true, nil
 			return nil
 		}
-		if err := q.TakeCleanupLease(ctx, dbq.TakeCleanupLeaseParams{ID: row.ID, Lease: &lease}); err != nil {
+		if err := q.TakeCleanupLease(ctx, dbq.TakeCleanupLeaseParams{ID: row.ID, Lease: &lease, LeaseSecs: LeaseSecs(r.propagationWait)}); err != nil {
 			return fmt.Errorf("take the binding's lease: %w", err)
 		}
 		return nil
@@ -163,9 +163,20 @@ func (r *Rotator) Cleanup(ctx context.Context, bindingID uuid.UUID) (CleanupResu
 			t.err = cause
 			continue
 		}
-		t.alreadyGone, t.err = removeSuperseded(ctx, tg, row.ObjectID, t.KeyID)
+		t.alreadyGone, t.err = removeSuperseded(ctx, tg, row.ObjectID, t.KeyID, settled(t.SupersededAt, now))
 	}
 	return r.recordCleanup(ctx, log, row, lease, targets)
+}
+
+// settled reports whether a client secret superseded at supersededAt is old
+// enough, by now, that a read of its app registration that lacks it means it's
+// gone: Graph's reads lag its writes, and an interrupted rotation's client
+// secret, tracked as superseded once the next rotation succeeds, can be only
+// minutes old (#306). It's superseded after it was created, so this is
+// RereadGrace from its creation at least, as for a re-read (entra.RereadGrace).
+// Every superseded client secret has a date, which the schema checks.
+func settled(supersededAt *time.Time, now time.Time) bool {
+	return supersededAt == nil || !supersededAt.After(now.Add(-entra.RereadGrace))
 }
 
 // errMasterKey means the Entra connection's client secret can't be opened.
@@ -175,15 +186,23 @@ var errMasterKey = errors.New("the Entra connection's client secret can't be ope
 // Graph refuses because it no longer has it, which a client secret deleted
 // outside Lookout, or by an earlier attempt whose answer was lost, would
 // cause, it reads the app registration to make sure, and reports it as
-// already gone. A superseded client secret is old enough that Graph's reads
-// have long caught up with its creation.
-func removeSuperseded(ctx context.Context, tg azure.TenantGraph, objectID, keyID uuid.UUID) (alreadyGone bool, err error) {
+// already gone. That's only once the client secret is settled (settled): a
+// read of one younger may come from a replica that doesn't have it yet, so
+// the removal's failure stands, the client secret stays tracked, and the
+// cleanup is tried again.
+func removeSuperseded(ctx context.Context, tg azure.TenantGraph, objectID, keyID uuid.UUID, settled bool) (alreadyGone bool, err error) {
 	err = tg.RemovePassword(ctx, objectID, keyID)
-	if err == nil {
-		return false, nil
+	if err == nil || !settled {
+		return false, err
 	}
 	app, readErr := tg.Application(ctx, objectID)
 	if readErr != nil {
+		// That includes an app registration that Graph says isn't found,
+		// unlike self-rotation's cleanup (selfrotation.Rotator.cleanUp): it
+		// may be deleted in Entra, which a restore within
+		// entra.DeletedRetention undoes with its client secrets. This one may
+		// be forced before it expires, so it would come back valid, and it
+		// isn't gone: it stays tracked, and the binding pauses until then.
 		return false, err
 	}
 	if !slices.ContainsFunc(app.ClientSecrets, func(s azure.ClientSecret) bool { return s.KeyID == keyID }) {

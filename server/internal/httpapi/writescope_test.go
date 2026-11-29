@@ -786,9 +786,9 @@ func TestInterruptedRotationSparesLookalikes(t *testing.T) {
 	look := o.lookalike(o.hr.ObjectId, b.KeyVaultSecretName)
 	// A rotation took its lease an hour ago, asking for that name and
 	// expiry, and was interrupted before it called Graph.
-	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() - interval '1 hour',
+	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() - interval '1 hour', rotation_lease_secs = $4,
 		rotation_attempt_name = $2, rotation_attempt_end = $3, rotation_requested_at = now() - interval '1 hour' WHERE id = $1`,
-		b.Id, *look.DisplayName, look.End.Add(-10*time.Minute))
+		b.Id, *look.DisplayName, look.End.Add(-10*time.Minute), bindings.LeaseSecs(h.rotator.PropagationWait()))
 
 	if out, err := h.rotator.Rotate(t.Context(), b.Id); out != bindings.OutcomeRotated || err != nil {
 		t.Fatalf("rotation after the interruption: %s, %v", out, err)

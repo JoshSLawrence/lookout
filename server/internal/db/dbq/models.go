@@ -642,6 +642,7 @@ type RotationBinding struct {
 	RotationWriteNowUsedAt    *time.Time
 	RotationWriteNowUsedBy    *uuid.UUID
 	RotationWriteNowForced    bool
+	RotationLeaseSecs         int32
 }
 
 type RotationPendingClientSecret struct {

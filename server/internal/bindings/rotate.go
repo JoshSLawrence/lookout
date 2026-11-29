@@ -298,7 +298,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 	taken := false
 	err := inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
 		var err error
-		row, err = q.LockBindingForRotation(ctx, dbq.LockBindingForRotationParams{ID: bindingID, LeaseSecs: LeaseSecs(r.propagationWait)})
+		row, err = q.LockBindingForRotation(ctx, bindingID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -351,7 +351,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		}
 		policy := tenantPolicy(row.EntraTenantName, row.PasswordLifetimeStatus, row.PasswordLifetimeDays)
 		eff, effErr = rotationpolicy.ResolveTeam(d.Defaults, team, own, policy)
-		params := dbq.TakeRotationLeaseParams{ID: row.ID, Lease: &lease}
+		params := dbq.TakeRotationLeaseParams{ID: row.ID, Lease: &lease, LeaseSecs: LeaseSecs(r.propagationWait)}
 		if effErr == nil {
 			// Its display name names this one attempt. It's recorded just
 			// before Graph is asked (recordAttempt).
@@ -991,7 +991,7 @@ func (r *Rotator) lockOutcome(ctx context.Context, q *dbq.Queries, row dbq.LockB
 	if err := q.LockOrganizationForKeyShare(ctx, row.OrganizationID); err != nil {
 		return row, false, fmt.Errorf("lock the Organization: %w", err)
 	}
-	cur, err := q.LockBindingForRotation(ctx, dbq.LockBindingForRotationParams{ID: row.ID, LeaseSecs: LeaseSecs(r.propagationWait)})
+	cur, err := q.LockBindingForRotation(ctx, row.ID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return row, false, nil
 	}

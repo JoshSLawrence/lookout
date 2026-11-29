@@ -340,3 +340,35 @@ func TestRotationForcedWhileOneRuns(t *testing.T) {
 		t.Errorf("%d rotation jobs, want the one that ran again", n)
 	}
 }
+
+// TestForceBringsARetryForward covers forcing a rotation while the binding's
+// rotation job waits to be tried again, which River's backoff can put minutes
+// off: River's unique options keep a second job out, so the one that waits is
+// brought forward, and the forced rotation starts at once (#343). Until a
+// worker takes it, the binding says it's queued, not running.
+func TestForceBringsARetryForward(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	o.rotateOnWorker()
+	h.exec(`UPDATE river_job SET state = 'retryable', attempt = 2, attempted_at = now() - interval '1 minute',
+		scheduled_at = now() + interval '256 seconds' WHERE kind = 'rotate_binding'`)
+	o.rotateOnWorker()
+	var jobs, attempt int
+	var state string
+	var due bool
+	if err := h.pool.QueryRow(t.Context(), `SELECT count(*), min(state::text), bool_and(scheduled_at <= now()), max(attempt)
+		FROM river_job WHERE kind = 'rotate_binding'`).Scan(&jobs, &state, &due, &attempt); err != nil {
+		t.Fatal(err)
+	}
+	if jobs != 1 || state != "available" || !due || attempt != 2 {
+		t.Fatalf("%d rotation jobs, the first %s, due now %v, at attempt %d; want the one that waited, due now", jobs, state, due, attempt)
+	}
+	if b := o.binding(); !b.RotationQueued || b.Rotation != nil {
+		t.Errorf("before a worker takes it, the binding says queued %v, rotating %+v", b.RotationQueued, b.Rotation)
+	}
+	o.nextWorker()
+	if b := o.binding(); o.versions() != 3 || b.RotationQueued || b.Rotation != nil {
+		t.Errorf("after the worker: %d versions, queued %v, rotating %+v; want it rotated", o.versions(), b.RotationQueued, b.Rotation)
+	}
+}
