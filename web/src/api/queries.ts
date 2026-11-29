@@ -1,4 +1,4 @@
-import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
+import { QueryClient, infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 
 import {
   ApiError,
@@ -113,11 +113,20 @@ export const meQuery = queryOptions({
   retry: (failures, error) => !(error instanceof UnauthorizedError) && failures < 3,
 });
 
-/** Retries only failures that might go away. */
-function retryTransient(failures: number, error: Error) {
+/**
+ * Retries only failures that might go away. Every query takes it from the
+ * app's QueryClient (newQueryClient), unless it has a policy of its own, so
+ * a test's client, with retry: false, retries none.
+ */
+export function retryTransient(failures: number, error: Error) {
   if (error instanceof UnauthorizedError) return false;
   if (error instanceof ApiError && error.status < 500) return false;
   return failures < 3;
+}
+
+/** The app's QueryClient: a query retries only failures that might go away. */
+export function newQueryClient() {
+  return new QueryClient({ defaultOptions: { queries: { retry: retryTransient } } });
 }
 
 /** Ends the session server-side. */
@@ -138,14 +147,12 @@ export const myInvitationsQuery = queryOptions({
   queryKey: ["me", "invitations"],
   queryFn: async () =>
     unwrap("Loading your Invitations", await api.GET("/api/v1/me/invitations")).invitations,
-  retry: retryTransient,
 });
 
 /** Every Team the Account is on, across its Organizations. */
 export const myTeamsQuery = queryOptions({
   queryKey: ["me", "teams"],
   queryFn: async () => unwrap("Loading your Teams", await api.GET("/api/v1/me/teams")).teams,
-  retry: retryTransient,
 });
 
 export async function setDefaultOrganization(slug: string) {
@@ -183,7 +190,6 @@ export const orgQuery = (orgSlug: string) =>
         "Loading the Organization",
         await api.GET("/api/v1/orgs/{orgSlug}", { params: { path: { orgSlug } } }),
       ),
-    retry: retryTransient,
   });
 
 export const membersQuery = (orgSlug: string) =>
@@ -194,7 +200,6 @@ export const membersQuery = (orgSlug: string) =>
         "Loading members",
         await api.GET("/api/v1/orgs/{orgSlug}/members", { params: { path: { orgSlug } } }),
       ).members,
-    retry: retryTransient,
   });
 
 /** The fewest characters a member search takes, not counting spaces at either end. */
@@ -215,7 +220,6 @@ export const memberSearchQuery = (orgSlug: string, q: string) =>
         }),
       ).accounts,
     enabled: q.trim().length >= memberSearchMinLength,
-    retry: retryTransient,
   });
 
 export async function setMemberRole(orgSlug: string, accountId: string, role: Role) {
@@ -261,7 +265,6 @@ export const memberQuery = (orgSlug: string, accountId: string) =>
           params: { path: { orgSlug, accountId } },
         }),
       ),
-    retry: retryTransient,
   });
 
 export async function previewOwnershipTransfer(
@@ -305,7 +308,6 @@ export const mySubscriptionsQuery = (orgSlug: string) =>
         "Loading your Subscriptions",
         await api.GET("/api/v1/orgs/{orgSlug}/subscriptions", { params: { path: { orgSlug } } }),
       ).subscriptions,
-    retry: retryTransient,
   });
 
 /**
@@ -345,7 +347,6 @@ export const appRegistrationSearchQuery = (
         }),
       ).appRegistrations,
     enabled: name.trim() !== "",
-    retry: retryTransient,
   });
 
 /** What an unsaved rule matches now. */
@@ -360,7 +361,6 @@ export const subscriptionPreviewQuery = (orgSlug: string, rule: SubscriptionRule
           body: rule,
         }),
       ),
-    retry: retryTransient,
   });
 
 /**
@@ -423,7 +423,6 @@ export const myOrgTeamsQuery = (orgSlug: string) =>
           params: { path: { orgSlug }, query: { mine: true, limit: MAX_TEAMS } },
         }),
       ),
-    retry: retryTransient,
   });
 
 /**
@@ -444,7 +443,6 @@ export const teamSearchQuery = (orgSlug: string, q: string, limit = TEAM_SEARCH_
           },
         }),
       ),
-    retry: retryTransient,
   });
 
 /**
@@ -470,7 +468,6 @@ export const myTeamSearchQuery = (orgSlug: string, q: string) =>
           },
         }),
       ),
-    retry: retryTransient,
   });
 
 /** The Teams page's filters, as GET .../teams takes them. */
@@ -490,7 +487,6 @@ export const teamListQuery = (orgSlug: string, filters: TeamFilters) =>
           params: { path: { orgSlug }, query: { ...filters, limit: TEAMS_PAGE_LIMIT } },
         }),
       ),
-    retry: retryTransient,
   });
 
 /** How many Teams match the filters. */
@@ -504,7 +500,6 @@ export const teamCountQuery = (orgSlug: string, filters: TeamFilters) =>
           params: { path: { orgSlug }, query: { ...filters, limit: 1 } },
         }),
       ).total,
-    retry: retryTransient,
   });
 
 /** How many of the Account's Teams the Overview lists. */
@@ -521,7 +516,6 @@ export const yourTeamsQuery = (orgSlug: string) =>
           params: { path: { orgSlug }, query: { mine: true, limit: YOUR_TEAMS_LIMIT } },
         }),
       ),
-    retry: retryTransient,
   });
 
 export const teamQuery = (orgSlug: string, teamId: string) =>
@@ -534,7 +528,6 @@ export const teamQuery = (orgSlug: string, teamId: string) =>
           params: { path: { orgSlug, teamId } },
         }),
       ),
-    retry: retryTransient,
   });
 
 export const teamMembersQuery = (orgSlug: string, teamId: string) =>
@@ -547,7 +540,6 @@ export const teamMembersQuery = (orgSlug: string, teamId: string) =>
           params: { path: { orgSlug, teamId } },
         }),
       ).members,
-    retry: retryTransient,
   });
 
 export async function createTeam(orgSlug: string, name: string) {
@@ -626,7 +618,6 @@ export const invitationsQuery = (orgSlug: string) =>
         "Loading Invitations",
         await api.GET("/api/v1/orgs/{orgSlug}/invitations", { params: { path: { orgSlug } } }),
       ).invitations,
-    retry: retryTransient,
   });
 
 export async function createInvitation(orgSlug: string, email: string) {
@@ -676,7 +667,6 @@ export const orgAuditQuery = (orgSlug: string, filters: AuditQuery = {}) =>
       ),
     initialPageParam: "",
     getNextPageParam: (last) => last.nextCursor ?? undefined,
-    retry: retryTransient,
   });
 
 /** A file the API gave to download, and the name it suggested. */
@@ -794,7 +784,6 @@ export const activityQuery = (orgSlug: string, of: ActivityOf, filters: AuditQue
     },
     initialPageParam: "",
     getNextPageParam: (last) => last.nextCursor ?? undefined,
-    retry: retryTransient,
   });
 };
 
@@ -811,7 +800,6 @@ export const auditActionsQuery = (orgSlug: string) =>
       ).groups,
     // They change only with Lookout's version.
     staleTime: Infinity,
-    retry: retryTransient,
   });
 
 // --- Entra tenants -----------------------------------------------------------
@@ -824,7 +812,6 @@ export const entraTenantsQuery = (orgSlug: string) =>
         "Loading Entra tenants",
         await api.GET("/api/v1/orgs/{orgSlug}/entra-tenants", { params: { path: { orgSlug } } }),
       ).entraTenants,
-    retry: retryTransient,
   });
 
 /** One Entra tenant. Its key is under the list's, so what reloads the list reloads it too. */
@@ -838,7 +825,6 @@ export const entraTenantQuery = (orgSlug: string, tenantId: string) =>
           params: { path: { orgSlug, tenantId } },
         }),
       ),
-    retry: retryTransient,
   });
 
 export async function registerEntraTenant(orgSlug: string, body: RegisterEntraTenantRequest) {
@@ -903,7 +889,6 @@ export const registeredVaultsQuery = (orgSlug: string) =>
         "Loading Key Vaults",
         await api.GET("/api/v1/orgs/{orgSlug}/key-vaults", { params: { path: { orgSlug } } }),
       ).vaults,
-    retry: retryTransient,
   });
 
 /** A Registered vault, with the Rotation bindings that write to its vault URI. */
@@ -917,7 +902,6 @@ export const registeredVaultQuery = (orgSlug: string, vaultId: string) =>
           params: { path: { orgSlug, vaultId } },
         }),
       ),
-    retry: retryTransient,
   });
 
 /**
@@ -936,7 +920,6 @@ export const teamKeyVaultsQuery = (orgSlug: string, teamId: string) =>
           params: { path: { orgSlug, teamId } },
         }),
       ),
-    retry: retryTransient,
   });
 
 /**
@@ -954,7 +937,6 @@ export const keyVaultSettingsQuery = (orgSlug: string) =>
           params: { path: { orgSlug } },
         }),
       ),
-    retry: retryTransient,
   });
 
 export async function updateKeyVaultSettings(orgSlug: string, body: UpdateKeyVaultSettingsRequest) {
@@ -978,7 +960,6 @@ export const unregisteredVaultsQuery = (orgSlug: string) =>
           params: { path: { orgSlug } },
         }),
       ),
-    retry: retryTransient,
   });
 
 export async function registerKeyVault(orgSlug: string, body: RegisterKeyVaultRequest) {
@@ -1037,7 +1018,6 @@ export const keyVaultConnectionsQuery = (orgSlug: string) =>
           params: { path: { orgSlug } },
         }),
       ),
-    retry: retryTransient,
   });
 
 /** A Key Vault connection, with what uses it. Only Organization admins may load it. */
@@ -1052,7 +1032,6 @@ export const keyVaultConnectionQuery = (orgSlug: string, connectionId: string) =
           params: { path: { orgSlug, connectionId } },
         }),
       ),
-    retry: retryTransient,
   });
 
 export async function createKeyVaultConnection(
@@ -1145,7 +1124,6 @@ export const appRegistrationsQuery = (orgSlug: string, filters: AppRegistrationF
       ),
     initialPageParam: "",
     getNextPageParam: (last) => last.nextCursor ?? undefined,
-    retry: retryTransient,
   });
 
 /** How many app registrations on the master list match the filters. */
@@ -1159,7 +1137,6 @@ export const appRegistrationCountQuery = (orgSlug: string, filters: AppRegistrat
           params: { path: { orgSlug }, query: { ...filters, limit: 1 } },
         }),
       ).total,
-    retry: retryTransient,
   });
 
 /** How many days ahead the Overview and the Team page count a client secret as expiring. */
@@ -1195,7 +1172,6 @@ export const appRegistrationSummaryQuery = (
           },
         }),
       ),
-    retry: retryTransient,
   });
 
 export const appRegistrationQuery = (orgSlug: string, appRegistrationId: string) =>
@@ -1208,7 +1184,6 @@ export const appRegistrationQuery = (orgSlug: string, appRegistrationId: string)
           params: { path: { orgSlug, appRegistrationId } },
         }),
       ),
-    retry: retryTransient,
   });
 
 /** Reads an app registration live from Entra. Too soon after the last time throws a 429 ApiError. */
@@ -1286,7 +1261,6 @@ export const rotationBindingQuery = (
           { params: { path: { orgSlug, appRegistrationId, bindingId } } },
         ),
       ),
-    retry: retryTransient,
   });
 
 /**
@@ -1521,7 +1495,6 @@ export const claimRequestsQuery = (orgSlug: string, status: "pending" | "decided
           params: { path: { orgSlug }, query: { status, limit: 100 } },
         }),
       ).claimRequests,
-    retry: retryTransient,
   });
 
 /** Approves or denies a claim request, as an Organization admin, with an optional reason. */
@@ -1591,7 +1564,6 @@ export const membershipRequestsQuery = (orgSlug: string, status: "pending" | "de
           params: { path: { orgSlug }, query: { status, limit: 100 } },
         }),
       ).membershipRequests,
-    retry: retryTransient,
   });
 
 /**
@@ -1643,7 +1615,6 @@ export const orgDefaultsQuery = (orgSlug: string) =>
         "Loading the Organization defaults",
         await api.GET("/api/v1/orgs/{orgSlug}/defaults", { params: { path: { orgSlug } } }),
       ),
-    retry: retryTransient,
   });
 
 /**
@@ -1661,7 +1632,6 @@ export const rotationOverridesQuery = (orgSlug: string) =>
           params: { path: { orgSlug } },
         }),
       ),
-    retry: retryTransient,
   });
 
 /**
@@ -1679,7 +1649,6 @@ export const teamRotationDefaultsQuery = (orgSlug: string, teamId: string) =>
           params: { path: { orgSlug, teamId } },
         }),
       ),
-    retry: retryTransient,
   });
 
 /**
@@ -1697,7 +1666,6 @@ export const teamRotationOverridesQuery = (orgSlug: string, teamId: string) =>
           params: { path: { orgSlug, teamId } },
         }),
       ),
-    retry: retryTransient,
   });
 
 /**
@@ -1741,7 +1709,6 @@ export const orgTimeZoneQuery = (orgSlug: string) =>
         "Loading the Organization’s time zone",
         await api.GET("/api/v1/orgs/{orgSlug}/time-zone", { params: { path: { orgSlug } } }),
       ).timeZone,
-    retry: retryTransient,
   });
 
 /** Changes the Organization's time zone. Organization admins only. */
@@ -1769,7 +1736,6 @@ export const orphanHandlingQuery = (orgSlug: string) =>
         "Loading the Organization’s Orphan handling",
         await api.GET("/api/v1/orgs/{orgSlug}/orphan-handling", { params: { path: { orgSlug } } }),
       ).handling,
-    retry: retryTransient,
   });
 
 /** Changes the Organization's Orphan handling. Organization admins only. */
@@ -1795,7 +1761,6 @@ export const myTeamEmailQuery = (orgSlug: string) =>
         "Loading what you get of your Teams’ email",
         await api.GET("/api/v1/orgs/{orgSlug}/team-email", { params: { path: { orgSlug } } }),
       ),
-    retry: retryTransient,
   });
 
 /**
@@ -1826,7 +1791,6 @@ export const teamEmailQuery = (orgSlug: string, teamId: string) =>
           params: { path: { orgSlug, teamId } },
         }),
       ),
-    retry: retryTransient,
   });
 
 /**
@@ -1894,7 +1858,6 @@ export const teamDigestQuery = (orgSlug: string, teamId: string) =>
           params: { path: { orgSlug, teamId } },
         }),
       ),
-    retry: retryTransient,
   });
 
 /** Changes a Team's Team digest. Team owners and Organization admins only. */
@@ -1919,7 +1882,6 @@ export const organizationDigestQuery = (orgSlug: string) =>
           params: { path: { orgSlug } },
         }),
       ),
-    retry: retryTransient,
   });
 
 /** Opts in to or out of the Organization digest, or changes it. */
@@ -1976,7 +1938,6 @@ export const organizationDigestExtraQuery = (orgSlug: string) =>
           params: { path: { orgSlug } },
         }),
       ),
-    retry: retryTransient,
   });
 
 /** Changes when the Organization digest goes to its extra addresses. */
@@ -2047,7 +2008,6 @@ export const extraAddressSettingsQuery = (orgSlug: string) =>
           params: { path: { orgSlug } },
         }),
       ),
-    retry: retryTransient,
   });
 
 /**
@@ -2089,7 +2049,6 @@ export const mailConnectionQuery = (orgSlug: string) =>
       }
       return unwrap("Loading the Mail connection", result);
     },
-    retry: retryTransient,
   });
 
 export async function setMailConnection(orgSlug: string, body: SetMailConnectionRequest) {
@@ -2134,7 +2093,6 @@ export const deliveriesQuery = (orgSlug: string) =>
           params: { path: { orgSlug } },
         }),
       ).deliveries,
-    retry: retryTransient,
   });
 
 // --- The Platform operator console ------------------------------------------
@@ -2143,7 +2101,6 @@ export const allOrganizationsQuery = queryOptions({
   queryKey: ["platform", "organizations"],
   queryFn: async () =>
     unwrap("Loading Organizations", await api.GET("/api/v1/platform/organizations")).organizations,
-  retry: retryTransient,
 });
 
 export async function createOrganization(name: string, slug: string) {
@@ -2157,7 +2114,6 @@ export const operatorsQuery = queryOptions({
   queryKey: ["platform", "operators"],
   queryFn: async () =>
     unwrap("Loading Platform operators", await api.GET("/api/v1/platform/operators")).operators,
-  retry: retryTransient,
 });
 
 export async function grantPlatformOperator(upn: string) {
@@ -2187,5 +2143,4 @@ export const platformAuditQuery = infiniteQueryOptions({
     ),
   initialPageParam: "",
   getNextPageParam: (last) => last.nextCursor ?? undefined,
-  retry: retryTransient,
 });

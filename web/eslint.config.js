@@ -60,6 +60,19 @@ const historyRules = [
   },
 ];
 
+// The app's QueryClient retries every query with retryTransient
+// (newQueryClient in src/api/queries.ts). A query that sets it itself
+// overrides a test client's retry: false, and retries after a test ends.
+const queryCall =
+  "CallExpression[callee.name=/^(?:queryOptions|infiniteQueryOptions|useQuery|useQueries|useInfiniteQuery|useSuspenseQuery|useSuspenseInfiniteQuery)$/]";
+const retryRules = [
+  {
+    selector: `${queryCall} Property[key.name='retry'][value.name='retryTransient']`,
+    message:
+      "retryTransient is the QueryClient's default (newQueryClient in src/api/queries.ts): leave retry out, so a test's client can turn retries off.",
+  },
+];
+
 const restrictedClasses = [
   ...restrictClass(
     rawPaletteClass,
@@ -102,6 +115,7 @@ export default defineConfig([
           "Link colour: use linkStyles or dataLinkStyles from components/ui (docs/design/direction.md, Links).",
         ),
         ...historyRules,
+        ...retryRules,
       ],
     },
   },

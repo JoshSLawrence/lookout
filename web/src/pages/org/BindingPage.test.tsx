@@ -555,7 +555,7 @@ describe("a rotating binding's page", () => {
   it("keeps the page, and an open dialog, when a reload fails, and says so", async () => {
     await show(waiting);
     await userEvent.click(writeNow() as HTMLElement);
-    // Not one that's retried first, which takes seconds.
+    // One the app doesn't retry either, so it's the same failure there.
     server.use(handlers.rotationBindingError(400, "bad_request", "It couldn’t be reloaded."));
     await act(() => vi.advanceTimersByTimeAsync(ROTATION_REFRESH_MS));
     expect(await screen.findByText("It couldn’t be reloaded.")).toBeInTheDocument();

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { activityQuery } from "./queries";
+import { ApiError, UnauthorizedError } from "./client";
+import { activityQuery, newQueryClient, retryTransient } from "./queries";
 
 describe("an Activity's query", () => {
   const tenantId = "aaaaaaaa-1111-4111-8111-111111111111";
@@ -68,5 +69,30 @@ describe("an Activity's query", () => {
       "activity",
       { keyVaultConnectionId: connectionId, group: "connections" },
     ]);
+  });
+});
+
+describe("the app's QueryClient", () => {
+  it("retries every query with retryTransient, so a test's client can turn it off", () => {
+    expect(newQueryClient().getDefaultOptions().queries?.retry).toBe(retryTransient);
+  });
+
+  it("retries a failure that might go away, three times", () => {
+    for (const error of [
+      new ApiError(503, "unavailable", "Down"),
+      new TypeError("Failed to fetch"),
+    ]) {
+      expect([0, 1, 2, 3].map((failures) => retryTransient(failures, error))).toEqual([
+        true,
+        true,
+        true,
+        false,
+      ]);
+    }
+  });
+
+  it("doesn't retry one that won't", () => {
+    expect(retryTransient(0, new UnauthorizedError())).toBe(false);
+    expect(retryTransient(0, new ApiError(404, "not_found", "Gone"))).toBe(false);
   });
 });
