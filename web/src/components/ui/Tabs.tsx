@@ -87,8 +87,10 @@ function tabName({ label, count, countLabel }: Tab): string | undefined {
 }
 
 /**
- * Local tabs, for views within one page. The arrow keys move between them,
- * and selecting one shows its panel. A row wider than the page scrolls
+ * Local tabs, for views within one page. The arrow keys, Home and End move
+ * focus between them, and Enter, Space or a click opens one, showing its
+ * panel: activation is manual, so passing a tab neither loads its panel nor,
+ * where the open tab lives in the URL, opens a history entry for it. A row wider than the page scrolls
  * sideways, fading out at each end with tabs hidden past it. Every panel stays mounted, hidden
  * unless selected, so each tab's aria-controls points at a real element and
  * a panel keeps its state, such as a half-filled form, between visits.
@@ -115,6 +117,7 @@ export function Tabs({
   return (
     <RadixTabs.Root
       value={selected}
+      activationMode="manual"
       onValueChange={(v) => {
         setUncontrolled(v);
         onValueChange?.(v);

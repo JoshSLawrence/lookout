@@ -384,16 +384,27 @@ describe("the app registration page's tabs", () => {
     expect(tab(/^Rotation bindings/)).toHaveAttribute("aria-selected", "true");
   });
 
-  it("moves between them with the arrow keys", async () => {
+  it("moves between them with the arrow keys, and opens one with Enter", async () => {
     await show(mixed);
     tab(/^Rotation bindings/).focus();
     await userEvent.keyboard("{ArrowRight}");
     expect(tab(/^Client secrets/)).toHaveFocus();
+    // Passing a tab only moves focus, so it opens no history entry.
+    expect(tab(/^Client secrets/)).toHaveAttribute("aria-selected", "false");
+    expect(window.location.search).toBe("");
+    await userEvent.keyboard("{Enter}");
     expect(tab(/^Client secrets/)).toHaveAttribute("aria-selected", "true");
-    expect(window.location.search).toBe("?tab=client-secrets");
+    await waitFor(() => {
+      expect(window.location.search).toBe("?tab=client-secrets");
+    });
     await userEvent.keyboard("{Home}");
     expect(tab(/^Rotation bindings/)).toHaveFocus();
+    expect(tab(/^Client secrets/)).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard(" ");
     expect(panel()).toBeVisible();
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
   });
 
   it("keeps a half-written Note while another tab is open", async () => {

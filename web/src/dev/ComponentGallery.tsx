@@ -603,7 +603,10 @@ function Loadings() {
 
 function TabsDemo() {
   return (
-    <Section title="Tabs" description="Routed (links) and local (arrow keys move between them).">
+    <Section
+      title="Tabs"
+      description="Routed (links) and local (arrow keys move between them, Enter or Space opens one)."
+    >
       <div className="border-b border-border">
         <TabNav label="Routed tabs example" className="mt-0">
           <a href="#overview" className={`${tabStyles} active`} aria-current="page">

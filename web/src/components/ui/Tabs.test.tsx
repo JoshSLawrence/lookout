@@ -22,29 +22,38 @@ describe("Tabs", () => {
     expect(screen.getByRole("tabpanel")).toHaveTextContent("Four Team members.");
   });
 
-  it("moves the selection with the arrow keys", async () => {
-    render(<Tabs label="Team" tabs={tabs} />);
+  it("moves focus with the arrow keys, and opens a tab with Enter or Space", async () => {
+    const onValueChange = vi.fn();
+    render(<Tabs label="Team" tabs={tabs} onValueChange={onValueChange} />);
     await userEvent.tab();
-    expect(screen.getByRole("tab", { name: "Members, 4" })).toHaveFocus();
+    const members = screen.getByRole("tab", { name: "Members, 4" });
+    expect(members).toHaveFocus();
 
+    // Passing a tab only moves focus: its panel isn't shown, or asked for.
     await userEvent.keyboard("{ArrowRight}");
     const apps = screen.getByRole("tab", { name: "App registrations" });
     expect(apps).toHaveFocus();
-    expect(apps).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("tabpanel")).toHaveTextContent("Twelve app registrations.");
-
+    expect(apps).toHaveAttribute("aria-selected", "false");
+    expect(members).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel")).toHaveTextContent("Four Team members.");
     await userEvent.keyboard("{ArrowRight}{ArrowRight}");
-    expect(screen.getByRole("tab", { name: "Members, 4" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
-
+    expect(members).toHaveFocus();
     await userEvent.keyboard("{ArrowLeft}");
-    expect(screen.getByRole("tab", { name: "Subscriptions" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    const subs = screen.getByRole("tab", { name: "Subscriptions" });
+    expect(subs).toHaveFocus();
+    expect(onValueChange).not.toHaveBeenCalled();
+
+    await userEvent.keyboard("{Enter}");
+    expect(subs).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("tabpanel")).toHaveTextContent("No Subscriptions.");
+    expect(onValueChange).toHaveBeenCalledExactlyOnceWith("subs");
+
+    await userEvent.keyboard("{Home}");
+    expect(members).toHaveFocus();
+    await userEvent.keyboard(" ");
+    expect(members).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tabpanel")).toHaveTextContent("Four Team members.");
+    expect(onValueChange).toHaveBeenLastCalledWith("members");
   });
 
   it("keeps every panel mounted, hiding all but the selected one", async () => {

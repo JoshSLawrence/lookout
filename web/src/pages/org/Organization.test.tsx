@@ -269,6 +269,8 @@ describe("the Members page", () => {
 
     // Members, the default, leaves the URL without a tab.
     await userEvent.keyboard("{ArrowLeft}");
+    expect(membersTab).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
     expect(membersTab).toHaveAttribute("aria-selected", "true");
     await waitFor(() => {
       expect(window.location.search).toBe("");

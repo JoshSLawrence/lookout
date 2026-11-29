@@ -1238,9 +1238,14 @@ test("?binding= marks a binding's row, which the filter keeps, and the keyboard 
     await page.getByRole("tab", { name: "Rotation bindings, 6" }).focus();
     await page.keyboard.press("ArrowRight");
     await expect(page.getByRole("tab", { name: /^Client secrets/ })).toBeFocused();
-    await expect(page).toHaveURL(`${path}?tab=client-secrets`);
-    await page.keyboard.press("ArrowLeft");
+    // The arrows only move focus: the tab they pass isn't opened.
+    await expect(page.getByRole("tab", { name: "Rotation bindings, 6" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await expect(page).toHaveURL(path);
+    await page.keyboard.press("ArrowLeft");
+    await expect(page.getByRole("tab", { name: "Rotation bindings, 6" })).toBeFocused();
     const reached: string[] = [];
     for (let i = 0; i < 8; i++) {
       await page.keyboard.press("Tab");

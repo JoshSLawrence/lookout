@@ -575,3 +575,47 @@ test.describe("tabs that open entries", () => {
     await back(page, at(p.o));
   });
 });
+
+test("the arrow keys pass tabs without opening them, and Enter opens one entry", async ({
+  page,
+}) => {
+  const p = await setUp(page);
+  const requests = `${p.o}/requests`;
+  for (const { path, first, last, search, passed } of [
+    {
+      path: p.team,
+      first: "Members",
+      last: "Activity",
+      search: "?tab=activity",
+      passed: ["App registrations", "Notifications", "Defaults", "Activity"],
+    },
+    {
+      path: requests,
+      first: "To decide",
+      last: "Decided",
+      search: "?tab=decided",
+      passed: ["Yours", "Decided"],
+    },
+  ]) {
+    await test.step(path === requests ? "Requests" : "a Team's page", async () => {
+      await openOverview(page, p.org);
+      await page.goto(path);
+      const firstTab = page.getByRole("tab", { name: new RegExp(`^${first}`) });
+      await firstTab.focus();
+      for (const name of passed) {
+        await page.keyboard.press("ArrowRight");
+        await expect(page.getByRole("tab", { name: new RegExp(`^${name}`) })).toBeFocused();
+      }
+      // Passing them opened none, so the URL and the open tab are as they were.
+      await expect(page).toHaveURL(at(path));
+      await expectTab(page, first);
+
+      await page.keyboard.press("Enter");
+      await expect(page).toHaveURL(at(path, search));
+      await expectTab(page, last);
+      await back(page, at(path));
+      await expectTab(page, first);
+      await back(page, at(p.o));
+    });
+  }
+});
