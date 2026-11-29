@@ -259,6 +259,20 @@ const unauthorized: ResponseBody<"/api/v1/me", "get", 401> = {
   message: "You're not signed in, or your session has ended. Sign in and try again.",
 };
 
+type AuditPageBody = ResponseBody<"/api/v1/orgs/{orgSlug}/audit", "get", 200>;
+
+/**
+ * A page of audit entries, as a test gives it: with no objects unless it
+ * says which the reader may open, as the API sends none it can't resolve.
+ */
+export type TestAuditPage = Omit<AuditPageBody, "objects"> &
+  Partial<Pick<AuditPageBody, "objects">>;
+
+/** The page a test gave, or an empty last one, with its objects. */
+function auditPage(page: TestAuditPage | undefined): AuditPageBody {
+  return { objects: [], ...(page ?? { entries: [], nextCursor: null }) };
+}
+
 /** MSW handlers whose responses are typed from the generated client. */
 export const handlers = {
   getMeta: (
@@ -1559,15 +1573,12 @@ export const handlers = {
    * Answers the Organization audit log a page at a time: pages[0] for no
    * cursor, and pages[n] for cursor n. onRequest sees each request's URL.
    */
-  orgAudit: (
-    pages: ResponseBody<"/api/v1/orgs/{orgSlug}/audit", "get", 200>[],
-    onRequest: (url: URL) => void = () => undefined,
-  ) =>
+  orgAudit: (pages: TestAuditPage[], onRequest: (url: URL) => void = () => undefined) =>
     http.get(apiPath("/api/v1/orgs/{orgSlug}/audit"), ({ request }) => {
       const url = new URL(request.url);
       onRequest(url);
       const page = pages[Number(url.searchParams.get("cursor") ?? "0")];
-      return HttpResponse.json(page ?? { entries: [], nextCursor: null }, { status: 200 });
+      return HttpResponse.json(auditPage(page), { status: 200 });
     }),
 
   /** Answers a download of the audit log as respond says, given its URL. */
@@ -1577,24 +1588,17 @@ export const handlers = {
     ),
 
   /** Answers a Team's Activity a page at a time, as orgAudit does. */
-  teamActivity: (
-    pages: ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/activity", "get", 200>[],
-    onRequest: (url: URL) => void = () => undefined,
-  ) =>
+  teamActivity: (pages: TestAuditPage[], onRequest: (url: URL) => void = () => undefined) =>
     http.get(apiPath("/api/v1/orgs/{orgSlug}/teams/{teamId}/activity"), ({ request }) => {
       const url = new URL(request.url);
       onRequest(url);
       const page = pages[Number(url.searchParams.get("cursor") ?? "0")];
-      return HttpResponse.json(page ?? { entries: [], nextCursor: null }, { status: 200 });
+      return HttpResponse.json(auditPage(page), { status: 200 });
     }),
 
   /** Answers an app registration's Activity a page at a time, as orgAudit does. */
   appRegistrationActivity: (
-    pages: ResponseBody<
-      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/activity",
-      "get",
-      200
-    >[],
+    pages: TestAuditPage[],
     onRequest: (url: URL) => void = () => undefined,
   ) =>
     http.get(
@@ -1603,7 +1607,7 @@ export const handlers = {
         const url = new URL(request.url);
         onRequest(url);
         const page = pages[Number(url.searchParams.get("cursor") ?? "0")];
-        return HttpResponse.json(page ?? { entries: [], nextCursor: null }, { status: 200 });
+        return HttpResponse.json(auditPage(page), { status: 200 });
       },
     ),
 

@@ -180,7 +180,7 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 				first_sync_failure_at = @at::timestamptz - interval '10 minutes', sync_failing_since = @at WHERE tenant_id = @tenant`,
 			clear: `UPDATE entra_tenants SET last_sync_error = NULL, last_sync_error_at = NULL, last_sync_problem = NULL, first_sync_failure_at = NULL,
 				sync_failing_since = NULL WHERE tenant_id = @tenant`,
-			connection: api.Entra, problem: api.ConnectionAttentionProblemSyncFailed, tenantName: contosoName,
+			connection: api.ConnectionAttentionConnectionEntra, problem: api.ConnectionAttentionProblemSyncFailed, tenantName: contosoName,
 		},
 		{
 			name: "an Entra connection that syncs gets no Key Vault token",
@@ -188,62 +188,62 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 				key_vault_failing_since = @at WHERE tenant_id = @tenant`,
 			clear: `UPDATE entra_tenants SET key_vault_checked_at = NULL, key_vault_problem = NULL, key_vault_first_failure_at = NULL,
 				key_vault_failing_since = NULL WHERE tenant_id = @tenant`,
-			connection: api.Entra, problem: api.ConnectionAttentionProblemCheckFailing, tenantName: contosoName,
+			connection: api.ConnectionAttentionConnectionEntra, problem: api.ConnectionAttentionProblemCheckFailing, tenantName: contosoName,
 		},
 		{
 			name:       "an Entra connection's Write mode is Insufficient",
 			set:        `UPDATE entra_tenants SET write_mode = 'insufficient', write_mode_checked_at = @at WHERE tenant_id = @tenant`,
 			clear:      `UPDATE entra_tenants SET write_mode = 'tenant_wide' WHERE tenant_id = @tenant`,
-			connection: api.Entra, problem: api.ConnectionAttentionProblemWriteInsufficient, tenantName: contosoName,
+			connection: api.ConnectionAttentionConnectionEntra, problem: api.ConnectionAttentionProblemWriteInsufficient, tenantName: contosoName,
 		},
 		{
 			name: "an Entra connection's client secret is unreadable",
 			set: `UPDATE entra_tenants SET client_secret_unreadable_at = @at, client_secret_unreadable_reason = 'unreadable'
 				WHERE tenant_id = @tenant`,
 			clear:      `UPDATE entra_tenants SET client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL WHERE tenant_id = @tenant`,
-			connection: api.Entra, problem: api.ConnectionAttentionProblemClientSecretUnreadable, tenantName: contosoName,
+			connection: api.ConnectionAttentionConnectionEntra, problem: api.ConnectionAttentionProblemClientSecretUnreadable, tenantName: contosoName,
 		},
 		{
 			name: "the Mail connection's client secret is unreadable",
 			set: `UPDATE mail_connections SET client_secret_unreadable_at = @at, client_secret_unreadable_reason = 'unreadable'
 				WHERE organization_id = @org`,
 			clear:      `UPDATE mail_connections SET client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL WHERE organization_id = @org`,
-			connection: api.Mail, problem: api.ConnectionAttentionProblemClientSecretUnreadable,
+			connection: api.ConnectionAttentionConnectionMail, problem: api.ConnectionAttentionProblemClientSecretUnreadable,
 		},
 		{
 			name: "an Entra connection's self-rotation is failing",
 			set: `INSERT INTO connection_self_rotations (organization_id, connection, entra_tenant_id, failing_since)
 				VALUES (@org, 'entra', @tenant, @at)`,
 			clear:      `DELETE FROM connection_self_rotations WHERE organization_id = @org`,
-			connection: api.Entra, problem: api.ConnectionAttentionProblemSelfRotationFailing, tenantName: contosoName,
+			connection: api.ConnectionAttentionConnectionEntra, problem: api.ConnectionAttentionProblemSelfRotationFailing, tenantName: contosoName,
 		},
 		{
 			name: "the Mail connection's client secret has expired",
 			set: `INSERT INTO connection_self_rotations (organization_id, connection, mail_organization_id, end_at)
 				VALUES (@org, 'mail', @org, @at)`,
 			clear:      `DELETE FROM connection_self_rotations WHERE organization_id = @org`,
-			connection: api.Mail, problem: api.ConnectionAttentionProblemClientSecretExpired,
+			connection: api.ConnectionAttentionConnectionMail, problem: api.ConnectionAttentionProblemClientSecretExpired,
 		},
 		{
 			name: "a Key Vault connection's client secret is unreadable",
 			set: `UPDATE key_vault_connections SET client_secret_unreadable_at = @at, client_secret_unreadable_reason = 'unreadable'
 				WHERE id = @writer`,
 			clear:      `UPDATE key_vault_connections SET client_secret_unreadable_at = NULL, client_secret_unreadable_reason = NULL WHERE id = @writer`,
-			connection: api.KeyVault, problem: api.ConnectionAttentionProblemClientSecretUnreadable,
+			connection: api.ConnectionAttentionConnectionKeyVault, problem: api.ConnectionAttentionProblemClientSecretUnreadable,
 		},
 		{
 			name: "a Key Vault connection's self-rotation is failing",
 			set: `INSERT INTO connection_self_rotations (organization_id, connection, key_vault_connection_id, failing_since)
 				VALUES (@org, 'key_vault', @writer, @at)`,
 			clear:      `DELETE FROM connection_self_rotations WHERE organization_id = @org`,
-			connection: api.KeyVault, problem: api.ConnectionAttentionProblemSelfRotationFailing,
+			connection: api.ConnectionAttentionConnectionKeyVault, problem: api.ConnectionAttentionProblemSelfRotationFailing,
 		},
 		{
 			name: "a Key Vault connection's client secret has expired",
 			set: `INSERT INTO connection_self_rotations (organization_id, connection, key_vault_connection_id, end_at)
 				VALUES (@org, 'key_vault', @writer, @at)`,
 			clear:      `DELETE FROM connection_self_rotations WHERE organization_id = @org`,
-			connection: api.KeyVault, problem: api.ConnectionAttentionProblemClientSecretExpired,
+			connection: api.ConnectionAttentionConnectionKeyVault, problem: api.ConnectionAttentionProblemClientSecretExpired,
 		},
 	} {
 		// An hour ago: since then, or when the client secret expired.
@@ -251,14 +251,14 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 		args := pgx.NamedArgs{"at": at, "tenant": o.contoso, "org": o.orgID, "writer": writer.Id}
 		h.exec(tc.set, args)
 		got, _ := sc.connectionsOf(o.avery, "contoso", "")
-		mail, keyVault := tc.connection == api.Mail, tc.connection == api.KeyVault
+		mail, keyVault := tc.connection == api.ConnectionAttentionConnectionMail, tc.connection == api.ConnectionAttentionConnectionKeyVault
 		name, keyVaults := tc.tenantName, 0
 		if keyVault {
 			name, keyVaults = "Vault writer", 1
 		}
 		if got == nil || got.Total != 5 || got.WithProblems != 1 || got.MailHasProblems != mail || got.KeyVaultWithProblems != keyVaults || got.First == nil ||
 			got.First.Connection != tc.connection || got.First.Name != name || got.First.Problem != tc.problem || !got.First.At.Equal(at) ||
-			(tc.connection == api.Entra) != (got.First.TenantId != nil) || (got.First.TenantId != nil && *got.First.TenantId != o.contoso) ||
+			(tc.connection == api.ConnectionAttentionConnectionEntra) != (got.First.TenantId != nil) || (got.First.TenantId != nil && *got.First.TenantId != o.contoso) ||
 			keyVault != (got.First.KeyVaultConnectionId != nil) || (keyVault && *got.First.KeyVaultConnectionId != writer.Id) {
 			t.Errorf("%s: %+v, want 1 of 5 with a problem (mail %t), first %s %q %s at %s", tc.name, got, mail, tc.connection, name, tc.problem, at)
 		}
@@ -331,7 +331,7 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 		o.contoso, now.Add(-30*time.Second))
 	got, _ = sc.connectionsOf(o.avery, "contoso", "")
 	if got == nil || got.Total != 5 || got.WithProblems != 2 || got.MailHasProblems || got.First == nil ||
-		got.First.Problem != api.ConnectionAttentionProblemWriteInsufficient || got.First.Connection != api.Entra {
+		got.First.Problem != api.ConnectionAttentionProblemWriteInsufficient || got.First.Connection != api.ConnectionAttentionConnectionEntra {
 		t.Errorf("with several problems: %+v (first %+v)", got, got.First)
 	}
 	sc.wantConnectionParity("with several problems", got)
@@ -341,7 +341,7 @@ func TestAppRegistrationSummaryConnections(t *testing.T) {
 	h.exec(`INSERT INTO connection_self_rotations (organization_id, connection, key_vault_connection_id, failing_since, end_at)
 		VALUES ($1, 'key_vault', $2, $3, $3)`, o.orgID, writer.Id, now.Add(-time.Hour))
 	got, _ = sc.connectionsOf(o.avery, "contoso", "")
-	if got == nil || got.WithProblems != 4 || got.KeyVaultWithProblems != 2 || got.First == nil || got.First.Connection != api.KeyVault {
+	if got == nil || got.WithProblems != 4 || got.KeyVaultWithProblems != 2 || got.First == nil || got.First.Connection != api.ConnectionAttentionConnectionKeyVault {
 		t.Errorf("with Key Vault connections too: %+v", got)
 	}
 	sc.wantConnectionParity("with Key Vault connections too", got)

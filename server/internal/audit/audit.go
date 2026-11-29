@@ -213,6 +213,10 @@ type Page struct {
 	Entries []Row
 	// Next is the cursor for the next, older page, or 0 on the last page.
 	Next int64
+	// Objects are the objects the entries name that exist now and that the
+	// reader may open (objectsOf), by type then ID. The platform audit log
+	// has none.
+	Objects []Object
 }
 
 // ErrInvalidFilter means a Filter can't be applied, such as one naming an
@@ -256,8 +260,9 @@ type Filter struct {
 	// member is one of them. The entries stay.
 	TeamDetailsSeenBy *Viewer
 	// AdminDetails is whether the reader is an Organization admin. For anyone
-	// else, what only they may see is left out of each entry (AdminDetails).
-	// The entries stay.
+	// else, what only they may see is left out of each entry (AdminDetails),
+	// and the page's Objects are only those any member may open
+	// (MemberObjectTypes). The entries stay.
 	AdminDetails bool
 
 	// badActor is an actor SetActor couldn't read.
@@ -461,8 +466,9 @@ func (f Filter) idsSQL(orgID uuid.UUID, before int64, limit int32) (string, pgx.
 
 // ListOrganization returns a page of an Organization's audit log that f
 // keeps, without what its reader may not see: the entries older than before
-// (or the newest, if before is 0), through db. A page's cursor works with
-// the same filter for the next page.
+// (or the newest, if before is 0), through db, with the objects they name
+// that the reader may open. A page's cursor works with the same filter for
+// the next page.
 func ListOrganization(ctx context.Context, db dbq.DBTX, orgID uuid.UUID, f Filter, before int64, size int32) (Page, error) {
 	if err := f.validate(); err != nil {
 		return Page{}, err
@@ -491,7 +497,11 @@ func ListOrganization(ctx context.Context, db dbq.DBTX, orgID uuid.UUID, f Filte
 			return Page{}, fmt.Errorf("read audit entry %d: %w", e.ID, err)
 		}
 	}
-	return page(entries, size), nil
+	p := page(entries, size)
+	if p.Objects, err = objectsOf(ctx, db, orgID, p.Entries, f.AdminDetails); err != nil {
+		return Page{}, err
+	}
+	return p, nil
 }
 
 // withoutKeys is the JSON object details without keys. A key such as

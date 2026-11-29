@@ -243,13 +243,13 @@ func TestVaultHealthNeedsAttention(t *testing.T) {
 	a.failVault(a.vault.Id, "unreachable", time.Hour)
 	a.failWriter("invalid_secret", 2*time.Hour)
 	counts, _ := a.sum.connectionsOf(a.avery, "contoso", "")
-	if f := counts.First; f.Connection != api.KeyVault || f.Problem != api.ConnectionAttentionProblemCheckFailing || *f.CheckProblem != "invalid_secret" ||
+	if f := counts.First; f.Connection != api.ConnectionAttentionConnectionKeyVault || f.Problem != api.ConnectionAttentionProblemCheckFailing || *f.CheckProblem != "invalid_secret" ||
 		f.VaultCount == nil || *f.VaultCount != 2 || counts.KeyVaultWithProblems != 1 || counts.VaultsWithProblems != 1 {
 		t.Errorf("%+v, first %+v", counts, f)
 	}
 	a.failWriter("invalid_secret", time.Minute)
 	counts, _ = a.sum.connectionsOf(a.avery, "contoso", "")
-	if f := counts.First; f.Connection != api.Vault || f.Name != "Payments production" || *f.RegisteredVaultId != a.vault.Id || f.TenantId != nil || f.VaultCount != nil {
+	if f := counts.First; f.Connection != api.ConnectionAttentionConnectionVault || f.Name != "Payments production" || *f.RegisteredVaultId != a.vault.Id || f.TenantId != nil || f.VaultCount != nil {
 		t.Errorf("first %+v", f)
 	}
 	d, _ := digest(a.avery)

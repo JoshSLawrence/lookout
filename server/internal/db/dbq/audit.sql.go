@@ -49,6 +49,91 @@ func (q *Queries) InsertAuditEntry(ctx context.Context, arg InsertAuditEntryPara
 	return err
 }
 
+const listAuditObjects = `-- name: ListAuditObjects :many
+SELECT 'app_registration'::text AS type, id::text AS id
+FROM app_registrations
+WHERE organization_id = $1::uuid AND id = ANY ($2::uuid[])
+UNION ALL
+SELECT 'rotation_binding', id::text
+FROM rotation_bindings
+WHERE organization_id = $1::uuid AND id = ANY ($3::uuid[])
+UNION ALL
+SELECT 'team', id::text
+FROM teams
+WHERE organization_id = $1::uuid AND id = ANY ($4::uuid[])
+UNION ALL
+SELECT 'account', account_id::text
+FROM organization_members
+WHERE organization_id = $1::uuid AND account_id = ANY ($5::uuid[])
+UNION ALL
+SELECT 'entra_tenant', tenant_id::text
+FROM entra_tenants
+WHERE organization_id = $1::uuid AND tenant_id = ANY ($6::uuid[])
+UNION ALL
+SELECT 'key_vault_connection', id::text
+FROM key_vault_connections
+WHERE organization_id = $1::uuid AND id = ANY ($7::uuid[])
+UNION ALL
+SELECT 'key_vault', id::text
+FROM registered_vaults
+WHERE organization_id = $1::uuid AND id = ANY ($8::uuid[])
+UNION ALL
+SELECT 'mail_connection', organization_id::text
+FROM mail_connections
+WHERE organization_id = $1::uuid AND $9::boolean
+`
+
+type ListAuditObjectsParams struct {
+	OrganizationID        uuid.UUID
+	AppRegistrationIds    []uuid.UUID
+	RotationBindingIds    []uuid.UUID
+	TeamIds               []uuid.UUID
+	AccountIds            []uuid.UUID
+	EntraTenantIds        []uuid.UUID
+	KeyVaultConnectionIds []uuid.UUID
+	KeyVaultIds           []uuid.UUID
+	MailConnection        bool
+}
+
+type ListAuditObjectsRow struct {
+	Type string
+	ID   string
+}
+
+// Which of these objects exist in the Organization, each by its primary
+// key: a page of the audit log's objects, as package audit resolves them
+// (Page.Objects). An Account counts while it's a member. The Mail
+// connection, the Organization's one, is asked for by mail_connection.
+func (q *Queries) ListAuditObjects(ctx context.Context, arg ListAuditObjectsParams) ([]ListAuditObjectsRow, error) {
+	rows, err := q.db.Query(ctx, listAuditObjects,
+		arg.OrganizationID,
+		arg.AppRegistrationIds,
+		arg.RotationBindingIds,
+		arg.TeamIds,
+		arg.AccountIds,
+		arg.EntraTenantIds,
+		arg.KeyVaultConnectionIds,
+		arg.KeyVaultIds,
+		arg.MailConnection,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAuditObjectsRow
+	for rows.Next() {
+		var i ListAuditObjectsRow
+		if err := rows.Scan(&i.Type, &i.ID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPlatformAuditEntries = `-- name: ListPlatformAuditEntries :many
 SELECT audit_entries.id, audit_entries.organization_id, audit_entries.actor_account_id, audit_entries.acting_role, audit_entries.action, audit_entries.target_type, audit_entries.target_id, audit_entries.details, audit_entries.created_at, audit_entries.app_registration_id, audit_entries.team_id, audit_entries.entra_tenant_id, actor.display_name AS actor_name
 FROM audit_entries
