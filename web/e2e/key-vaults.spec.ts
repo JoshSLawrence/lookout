@@ -443,7 +443,8 @@ test("Organization admins manage vaults, and Team owners bind to them", async ({
     await mallory.goto(appPath);
     await mallory.getByRole("button", { name: "Create a Rotation binding" }).click();
     const form = mallory.getByRole("form", { name: "Create a Rotation binding" });
-    await expect(form.getByLabel("Client secret", { exact: true })).toBeFocused();
+    // The first field is the choice of client secret.
+    await expect(form.getByRole("radio", { name: "An existing client secret" })).toBeFocused();
     const group = form.getByRole("radiogroup", { name: "Key Vault" });
     await expect(group.getByRole("radio")).toHaveCount(3);
     await expect(group).toContainText(host("kv-p"));
