@@ -233,6 +233,14 @@ describe("the app registrations, Rotation bindings and Teams an audit sentence n
       `Rotation of ${A} into ${B} failed; the binding is failing`,
     ],
     [
+      "a rotation that failed, ending with what Graph said",
+      entry({
+        action: "rotation_binding.rotation_failed",
+        details: { ...binding, graphStatus: 403, graphCode: "Authorization_RequestDenied" },
+      }),
+      `Rotation of ${A} into ${B} failed. Graph said: 403 Authorization_RequestDenied`,
+    ],
+    [
       "a rotation refused, whose other app registration is Entra's ID, not a name",
       entry({
         action: "rotation_binding.rotation_refused",
