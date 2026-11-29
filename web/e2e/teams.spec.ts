@@ -122,15 +122,31 @@ test("search the Teams, and switch between Your Teams and All Teams", async ({ p
   await page.getByRole("button", { name: "Create Team" }).click();
   await expect(page.getByRole("heading", { name: "Payments" })).toBeVisible();
 
-  // Now she's on one, it starts on Your Teams.
+  // Now she's on one, it still starts on All Teams (#349), from the
+  // sidebar and from the Team page's crumb.
   await orgTab(page, "Teams").click();
-  await expect(status).toHaveText("1 Team · Your Teams");
-  await expect(toggle.getByRole("button", { name: /^Your Teams/ })).toHaveAttribute(
+  await expect(status).toHaveText("2 Teams · All Teams");
+  await expect(page).not.toHaveURL(/[?&]mine=/);
+  await expect(toggle.getByRole("button", { name: /^All Teams/ })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
-  await expect(toggle.getByRole("button", { name: /^All Teams/ })).toContainText("2");
+  await expect(toggle.getByRole("button", { name: /^Your Teams/ })).toContainText("1");
+  await main.getByRole("link", { name: "Payments" }).click();
+  await expect(page.getByRole("heading", { name: "Payments" })).toBeVisible();
+  await page
+    .getByRole("navigation", { name: "Breadcrumb" })
+    .getByRole("link", { name: "Teams", exact: true })
+    .click();
+  await expect(status).toHaveText("2 Teams · All Teams");
+
+  // Your Teams is one press away, and stays in the URL through a reload.
+  await toggle.getByRole("button", { name: /^Your Teams/ }).click();
+  await expect(status).toHaveText("1 Team · Your Teams");
+  await expect(page).toHaveURL(/[?&]mine=true/);
   await expect(main.getByRole("link", { name: "Identity" })).toBeHidden();
+  await page.reload();
+  await expect(status).toHaveText("1 Team · Your Teams");
 
   await toggle.getByRole("button", { name: /^All Teams/ }).click();
   await expect(status).toHaveText("2 Teams · All Teams");

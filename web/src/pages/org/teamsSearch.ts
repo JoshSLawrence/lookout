@@ -3,8 +3,8 @@ import type { TeamFilters } from "../../api/queries";
 /**
  * The Teams page's search and Your Teams / All Teams toggle, as they live in
  * the URL so a filtered list can be shared and survives a reload. They're
- * named as the API names them. Without mine, the page picks Your Teams when
- * the Account is on a Team, and All Teams otherwise.
+ * named as the API names them. Without mine, the page shows All Teams, so a
+ * link that means the Account's own Teams says mine=true.
  */
 export type TeamsSearch = TeamFilters;
 
