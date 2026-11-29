@@ -14,10 +14,21 @@ import { useUrlTab } from "./useUrlTab";
 
 type PageTab = "details" | "activity";
 
+/** The page's search, as its route checks it. */
+function validatePageSearch(search: Record<string, unknown>): { tab?: PageTab } {
+  return search.tab === "details" || search.tab === "activity" ? { tab: search.tab } : {};
+}
+
+/** Each tab Page has shown, a render each. */
+const rendered: string[] = [];
+
 /** A page of three tabs, Members first, and the open one's name. */
 function Page() {
-  const search: { tab?: PageTab } = useSearch({ strict: false });
+  // As the app's pages do, as a search that isn't strict keeps what the
+  // route's check dropped.
+  const search = validatePageSearch(useSearch({ strict: false }));
   const [tab, openTab] = useUrlTab(search.tab, "members");
+  rendered.push(tab);
   return (
     <>
       <p role="status">{tab}</p>
@@ -54,15 +65,14 @@ function renderPage(entries: string[]) {
   const page = createRoute({
     getParentRoute: () => root,
     path: "/",
-    validateSearch: (search: Record<string, unknown>): { tab?: PageTab } =>
-      search.tab === "details" || search.tab === "activity" ? { tab: search.tab } : {},
+    validateSearch: validatePageSearch,
     beforeLoad: () => gate.hold,
     component: Page,
   });
   const history = createMemoryHistory({ initialEntries: entries });
   const router = createRouter({ routeTree: root.addChildren([page]), history });
   render(<RouterProvider router={router} />);
-  return { history, gate };
+  return { history, gate, router };
 }
 
 const shown = () => screen.findByRole("status");
@@ -93,6 +103,17 @@ describe("useUrlTab", () => {
     });
   });
 
+  it("opens the first tab for a ?tab= that names none, and drops it in place of its entry", async () => {
+    const { history } = renderPage(["/elsewhere", "/?tab=nope"]);
+    expect(await shown()).toHaveTextContent("members");
+    const index = history.location.state.__TSR_index;
+    await waitFor(() => {
+      expect(history.location.search).toBe("");
+    });
+    expect(history.location.state.__TSR_index).toBe(index);
+    expect(screen.getByRole("status")).toHaveTextContent("members");
+  });
+
   it("changes the entry it's on for a tab the page opens by itself", async () => {
     const { history } = renderPage(["/elsewhere", "/?tab=details"]);
     expect(await shown()).toHaveTextContent("details");
@@ -103,6 +124,32 @@ describe("useUrlTab", () => {
     });
     expect(history.location.state.__TSR_index).toBe(index);
     expect(screen.getByRole("status")).toHaveTextContent("members");
+  });
+
+  it("shows the tab opened from the click on, never the one before, while its navigation lands", async () => {
+    const { history, gate, router } = renderPage(["/elsewhere", "/?tab=details"]);
+    expect(await shown()).toHaveTextContent("details");
+    let release = () => {};
+    gate.hold = new Promise((resolve) => {
+      release = resolve;
+    });
+
+    await press("activity");
+    const from = rendered.lastIndexOf("activity");
+    expect(from).toBeGreaterThanOrEqual(0);
+    gate.hold = undefined;
+    await act(async () => {
+      release();
+      await Promise.resolve();
+    });
+    // Once the router has resolved it, and what that set off has rendered.
+    await waitFor(() => {
+      expect(router.state.resolvedLocation?.searchStr).toBe("?tab=activity");
+    });
+    await act(async () => {});
+    expect(history.location.search).toBe("?tab=activity");
+    expect(screen.getByRole("status")).toHaveTextContent("activity");
+    expect(rendered.slice(from)).not.toContain("details");
   });
 
   it("shows a tab at once, and gives way to Back pressed before its navigation settles", async () => {

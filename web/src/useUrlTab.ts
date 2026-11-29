@@ -1,10 +1,11 @@
 import {
   useNavigate,
+  useRouterState,
   type RegisteredRouter,
   type RouteById,
   type RouteIds,
 } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 type RouteTree = RegisteredRouter["routeTree"];
 // Each route's on its own, as not every route has a tab.
@@ -43,19 +44,42 @@ export function useUrlTab<Tab extends UrlTab, First extends string>(
   const [opening, setOpening] = useState<Tab | First>();
   const latest = useRef(0);
   const tab = opening ?? fromUrl;
-  const openTab = (next: Tab | First, { replace = false }: { replace?: boolean } = {}) => {
-    const n = ++latest.current;
-    setOpening(next);
-    void navigate({
+  const go = (next: Tab | First, replace: boolean) =>
+    navigate({
       to: ".",
       // Every tab but the first is one the route's search takes.
       search: next === first ? {} : { tab: next as Tab },
       replace,
       // A tab is a part of the page, which stays where it is.
       resetScroll: false,
-    }).finally(() => {
-      if (latest.current === n) setOpening(undefined);
     });
+  const openTab = (next: Tab | First, { replace = false }: { replace?: boolean } = {}) => {
+    const n = ++latest.current;
+    setOpening(next);
+    // Settled either way, the URL's tab shows again: a navigation that
+    // fails shows the router's own error.
+    const settled = () => {
+      if (latest.current === n) setOpening(undefined);
+    };
+    void go(next, replace).then(settled, settled);
   };
+
+  // A ?tab= that names none of the page's tabs, such as a mistyped link's,
+  // shows the first, and leaves the URL in place of its entry, so the URL
+  // never names a tab that isn't shown. It's read only once the router is
+  // idle, when the URL and the route's checked search agree.
+  const named = useRouterState({
+    select: (s) =>
+      s.status === "idle" && (s.location.search as { tab?: unknown }).tab !== undefined,
+  });
+  const unknown = named && inUrl === undefined;
+  const dropUnknown = useEffectEvent(() => {
+    go(first, true).catch(() => {
+      // The router shows its own error.
+    });
+  });
+  useEffect(() => {
+    if (unknown) dropUnknown();
+  }, [unknown]);
   return [tab, openTab] as const;
 }

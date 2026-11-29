@@ -630,7 +630,7 @@ test("the arrow keys pass tabs without opening them, and Enter opens one entry",
   }
 });
 
-test("a link to a tab there isn't, or one someone can't see, opens the first tab and no entry", async ({
+test("a link to a tab there isn't, or one someone can't see, opens the first tab in place of its entry", async ({
   page,
   browser,
 }) => {
@@ -646,21 +646,24 @@ test("a link to a tab there isn't, or one someone can't see, opens the first tab
       await openOverview(page, p.org);
       await page.goto(`${path}?tab=nope`);
       await expectTab(page, first);
+      // The link leaves the URL in place of its entry, as a refused tab's does.
+      await expect(page).toHaveURL(at(path));
       await back(page, at(p.o));
     }
   });
 
-  await test.step("an Activity tab someone can't see", async () => {
+  await test.step("an Activity or Defaults tab someone can't see", async () => {
     // Mallory is in the Organization, but not on the Team.
     const mallory = await inviteMallory(page, browser, p.org);
-    for (const [path, first] of [
-      [p.team, "Members"],
-      [payroll.path, "Rotation bindings"],
+    for (const [path, tab, name, first] of [
+      [p.team, "activity", "Activity", "Members"],
+      [p.team, "defaults", "Defaults", "Members"],
+      [payroll.path, "activity", "Activity", "Rotation bindings"],
     ] as const) {
       await openOverview(mallory, p.org);
-      await mallory.goto(`${path}?tab=activity`);
+      await mallory.goto(`${path}?tab=${tab}`);
       await expectTab(mallory, first);
-      await expect(mallory.getByRole("tab", { name: "Activity" })).toHaveCount(0);
+      await expect(mallory.getByRole("tab", { name })).toHaveCount(0);
       // The link leaves the URL in place of its entry.
       await expect(mallory).toHaveURL(at(path));
       await back(mallory, at(p.o));
