@@ -7,6 +7,7 @@ import type {
   DigestWeekday,
   EntraTenant,
   Invitation,
+  Management,
   NotificationDelivery,
   OwnershipTransfer,
   Role,
@@ -865,6 +866,31 @@ export function isConnection(app: AppRegistration): boolean {
 /** Whether a Team may claim, or request, the app registration now. */
 export function canBeClaimed(app: AppRegistration): boolean {
   return !app.teamId && !isConnection(app) && !app.deletedInEntraAt;
+}
+
+/**
+ * An app registration's management status, as its Pill and the Management
+ * filter name it, in the filter's order (GLOSSARY).
+ */
+export const managementLabel: Record<Management, string> = {
+  managed: "Managed",
+  partially_managed: "Partially managed",
+  unmanaged: "Unmanaged",
+};
+
+/** The statuses, in the Management filter's order. */
+export const managements = Object.keys(managementLabel) as Management[];
+
+/**
+ * An app registration's status in full: "Partially managed: 2 unmanaged
+ * client secrets", or just "Managed".
+ */
+export function describeManagement(
+  app: Pick<AppRegistration, "management" | "unmanagedClientSecrets">,
+): string {
+  const label = managementLabel[app.management];
+  if (app.management !== "partially_managed") return label;
+  return `${label}: ${plural(app.unmanagedClientSecrets, "unmanaged client secret")}`;
 }
 
 /** Which kind of Lookout's connections the app registration is. */

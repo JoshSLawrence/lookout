@@ -551,11 +551,11 @@ function Organization({
           detail={
             apps === undefined
               ? failed
-                ? "Not managed by a Team or Lookout"
+                ? "Not claimed by a Team or run by Lookout"
                 : undefined
               : apps.total === 0
                 ? "No app registrations yet"
-                : `of ${apps.total.toLocaleString()}. ${(apps.total - apps.unmanaged).toLocaleString()} managed by a Team or Lookout`
+                : `of ${apps.total.toLocaleString()}. ${claimedOrRun(apps.total - apps.unmanaged, apps.partiallyManaged)}`
           }
           link={masterList(orgSlug, { managed: false })}
         />
@@ -580,6 +580,17 @@ function Organization({
       </StatCardGrid>
     </Section>
   );
+}
+
+/**
+ * The app registrations a Team claims or Lookout runs, and how many of them
+ * are Partially managed, if any: "148 claimed by a Team or run by Lookout,
+ * 107 of them Partially managed".
+ */
+function claimedOrRun(n: number, partiallyManaged: number): string {
+  const all = `${n.toLocaleString()} claimed by a Team or run by Lookout`;
+  if (partiallyManaged === 0) return all;
+  return `${all}, ${partiallyManaged.toLocaleString()} of them Partially managed`;
 }
 
 /**

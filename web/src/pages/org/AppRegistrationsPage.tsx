@@ -3,7 +3,12 @@ import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Bell, ChevronDown, Inbox, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
-import type { AppRegistration, AppRegistrationFilters, EntraTenant } from "../../api/client";
+import type {
+  AppRegistration,
+  AppRegistrationFilters,
+  EntraTenant,
+  Management,
+} from "../../api/client";
 import { appRegistrationsQuery, entraTenantsQuery, orgQuery, teamQuery } from "../../api/queries";
 import {
   BindingsAttention,
@@ -42,7 +47,7 @@ import {
   type Column,
 } from "../../components/ui";
 import { controlFocus, controlMotion, toneStyles } from "../../components/ui/styles";
-import { isConnection, writeAccessLabel } from "../../labels";
+import { isConnection, managementLabel, managements, writeAccessLabel } from "../../labels";
 import { draftFromMasterList } from "../../subscriptions";
 import { useWidth } from "../../useWidth";
 import {
@@ -367,7 +372,13 @@ function activeFilters(
     });
   }
   if (search.managed !== undefined) {
-    add("managed", yesNo(search.managed, "Managed", "Unmanaged"), { managed: undefined });
+    // Partially managed is managed, by a Team's claim.
+    add("managed", yesNo(search.managed, "Managed or Partially managed", "Unmanaged"), {
+      managed: undefined,
+    });
+  }
+  if (search.management !== undefined) {
+    add("management", describeManagements(search.management), { management: undefined });
   }
   if (search.expiringWithinDays !== undefined) {
     add("expiringWithinDays", `Expiring within ${plural(search.expiringWithinDays, "day")}`, {
@@ -483,6 +494,28 @@ const bindingStateLabels: Record<NonNullable<MasterListSearch["bindingState"]>, 
 
 function plural(n: number, unit: string): string {
   return `${String(n)} ${unit}${n === 1 ? "" : "s"}`;
+}
+
+/** Statuses, as a filter names them: "Managed or Partially managed". */
+function describeManagements(ms: readonly Management[]): string {
+  return ms.map((m) => managementLabel[m]).join(" or ");
+}
+
+/**
+ * What the Management filter shows: one status, or, from a link, "other",
+ * for what it has no choice of, which other names. managed=false is
+ * Unmanaged; managed=true is Managed or Partially managed.
+ */
+function managementChoice(search: MasterListSearch): { value: string; other?: string } {
+  const ms = search.management;
+  if (ms === undefined) {
+    if (search.managed === undefined) return { value: "any" };
+    if (!search.managed) return { value: "unmanaged" };
+    return { value: "other", other: describeManagements(["managed", "partially_managed"]) };
+  }
+  const [only] = ms;
+  if (ms.length === 1 && only !== undefined && search.managed === undefined) return { value: only };
+  return { value: "other", other: describeManagements(ms) };
 }
 
 type YesNo = "any" | "yes" | "no";
@@ -679,6 +712,7 @@ function Filters({
     search.teamId ??
     (search.claimed === false ? "unclaimed" : search.claimed === true ? "claimed" : "any");
   const expiring = search.expiringWithinDays;
+  const management = managementChoice(search);
 
   return (
     <form
@@ -741,16 +775,21 @@ function Filters({
           )}
         </ChipSelect>
         <ChipSelect
-          label="App registration"
-          value={toYesNo(search.managed)}
-          active={search.managed !== undefined}
+          label="Management"
+          value={management.value}
+          active={management.value !== "any"}
           onChange={(v) => {
-            set({ managed: fromYesNo(v) });
+            const m = managements.find((x) => x === v);
+            set({ managed: undefined, management: m && [m] });
           }}
         >
-          <option value="any">Managed or not</option>
-          <option value="yes">Managed</option>
-          <option value="no">Unmanaged</option>
+          <option value="any">Any management</option>
+          {managements.map((m) => (
+            <option key={m} value={m}>
+              {managementLabel[m]}
+            </option>
+          ))}
+          {management.other !== undefined && <option value="other">{management.other}</option>}
         </ChipSelect>
         <ChipSelect
           label="Expiring within"

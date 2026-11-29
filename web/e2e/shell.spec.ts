@@ -48,7 +48,7 @@ test("every Organization page fits a phone without scrolling sideways, under one
     await page.reload();
     await expect(page.getByRole("status")).toHaveText("6 app registrations", { timeout: 2_000 });
   }).toPass({ timeout: 45_000 });
-  await page.getByRole("link", { name: "Contoso HR Portal" }).click();
+  await page.getByRole("link", { name: "Contoso HR Portal", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Contoso HR Portal" })).toBeVisible();
   const appPath = new URL(page.url()).pathname;
   await orgTab(page, "Members").click();

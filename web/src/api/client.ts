@@ -56,6 +56,8 @@ export type AppRegistration = Schemas["AppRegistration"];
 export type AppRegistrationPage = Schemas["AppRegistrationPage"];
 export type AppRegistrationDetail = Schemas["AppRegistrationDetail"];
 export type AppRegistrationSummary = Schemas["AppRegistrationSummary"];
+/** How much of an app registration Lookout manages. */
+export type Management = Schemas["Management"];
 export type ConnectionCounts = Schemas["ConnectionCounts"];
 export type ConnectionAttention = Schemas["ConnectionAttention"];
 export type ClientSecret = Schemas["ClientSecret"];

@@ -116,7 +116,7 @@ test("an Entra tenant's page opens on its connection, and a link opens each tab"
   await page.goto(`${path}?tab=app-registrations`);
   const apps = page.getByRole("tabpanel", { name: /App registrations/ });
   await expect(apps.getByRole("status")).toHaveText("6 app registrations");
-  await expect(apps.getByRole("link", { name: "Contoso Payroll API" })).toBeVisible();
+  await expect(apps.getByRole("link", { name: "Contoso Payroll API", exact: true })).toBeVisible();
 
   await page.goto(`${path}?tab=activity`);
   const activity = page.getByRole("tabpanel", { name: "Activity" });

@@ -764,7 +764,9 @@ export function SubscriptionForm({
           )}
         </Fieldset>
 
-        <Field label="Managed or unmanaged" className="max-w-xs">
+        {/* Whether a Team claims it, which isn't the app registration's
+            management status: a Partially managed one is claimed too. */}
+        <Field label="Claimed by a Team" className="max-w-xs">
           <Select
             value={managed === undefined ? "any" : managed ? "yes" : "no"}
             onChange={(e) => {
@@ -773,8 +775,8 @@ export function SubscriptionForm({
             }}
           >
             <option value="any">Either</option>
-            <option value="yes">Managed: a Team claims it</option>
-            <option value="no">Unmanaged: no Team claims it</option>
+            <option value="yes">Yes</option>
+            <option value="no">No</option>
           </Select>
         </Field>
 

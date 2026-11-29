@@ -70,8 +70,8 @@ import {
   type CalloutTone,
   type PillTone,
 } from "../components/ui";
-import type { TeamKeyVault, VaultHealth } from "../api/client";
-import { PopoverButton } from "../components/AppRegistrationParts";
+import type { Management, TeamKeyVault, VaultHealth } from "../api/client";
+import { ManagementPill, PopoverButton } from "../components/AppRegistrationParts";
 import { BrandMark } from "../components/BrandMark";
 import { SampleTeamPicker } from "./ComboboxDemos";
 import { NoVaultShared, VaultPicker } from "../components/KeyVaults";
@@ -274,6 +274,8 @@ function Links() {
   );
 }
 
+const managementSamples: Management[] = ["managed", "partially_managed", "unmanaged"];
+
 function Pills() {
   return (
     <Section title="Pills" description="Six tones; a dot for a status, none for a classification.">
@@ -284,6 +286,7 @@ function Pills() {
           </Pill>
         ))}
         <Pill tone="outline">outline</Pill>
+        <Pill tone="success-outline">success-outline</Pill>
       </Demo>
       <Demo label="status">
         {pillTones.map((t) => (
@@ -295,6 +298,11 @@ function Pills() {
       <Demo label="a vault’s or connection’s health">
         {healths.map((h) => (
           <HealthPill key={h} health={h} />
+        ))}
+      </Demo>
+      <Demo label="an app registration’s management, in its page’s header">
+        {managementSamples.map((m) => (
+          <ManagementPill key={m} app={{ management: m, unmanagedClientSecrets: 2 }} />
         ))}
       </Demo>
     </Section>

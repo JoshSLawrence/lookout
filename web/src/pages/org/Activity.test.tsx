@@ -43,6 +43,8 @@ const app: AppRegistration = {
   teamName: payments.name,
   claimedAt: "2026-11-10T00:00:00Z",
   managed: true,
+  management: "managed",
+  unmanagedClientSecrets: 0,
   deletedInEntraAt: null,
   lastSyncedAt: "2026-11-15T12:00:00Z",
   refreshedAt: null,

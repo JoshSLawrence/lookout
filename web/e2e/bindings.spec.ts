@@ -54,7 +54,7 @@ async function claimHrPortal(page: Page, prefix: string) {
     await page.reload();
     await expect(page.getByRole("status")).toHaveText("6 app registrations", { timeout: 2_000 });
   }).toPass({ timeout: 45_000 });
-  await page.getByRole("link", { name: "Contoso HR Portal" }).click();
+  await page.getByRole("link", { name: "Contoso HR Portal", exact: true }).click();
   await page.getByRole("button", { name: "Claim Contoso HR Portal" }).click();
   await page.getByRole("button", { name: "Claim for this Team" }).click();
   await expect(
@@ -97,6 +97,9 @@ async function choose(row: Locator, item: string) {
  */
 async function bindHrPortal(page: Page, prefix: string) {
   const org = await claimHrPortal(page, prefix);
+  // Claimed, with its one client secret unbound, it's Partially managed.
+  const pageHeader = page.getByRole("main").locator("header").first();
+  await expect(pageHeader).toContainText("Partially managed · 1 unmanaged");
 
   // She binds its one client secret, hr-portal, to a Key Vault secret, and
   // Lookout rotates it at once.
@@ -116,6 +119,9 @@ async function bindHrPortal(page: Page, prefix: string) {
       timeout: 2_000,
     });
   }).toPass({ timeout: 45_000 });
+  // With it bound, and the one that replaced it, it's Managed.
+  await expect(pageHeader).toContainText("Managed");
+  await expect(pageHeader).not.toContainText("Partially managed");
   await openTab(page, /^Rotation bindings/);
   const row = page
     .getByRole("table", { name: "Rotation bindings of Contoso HR Portal" })
@@ -153,7 +159,7 @@ test("a Locked default never leaves the app registration default unsaveable", as
   await expect(page.getByRole("status")).toHaveText("Saved.");
   await expect(defaults.getByText(/Locking clears/)).toHaveCount(0);
   await orgTab(page, "App registrations").click();
-  await page.getByRole("link", { name: "Contoso HR Portal" }).click();
+  await page.getByRole("link", { name: "Contoso HR Portal", exact: true }).click();
   await expect(row).toContainText(
     "none. New Rotation bindings start from the Organization defaults.",
   );
@@ -166,7 +172,7 @@ test("a Locked default never leaves the app registration default unsaveable", as
     }),
   ).toBeVisible();
   await orgTab(page, "App registrations").click();
-  await page.getByRole("link", { name: "Contoso HR Portal" }).click();
+  await page.getByRole("link", { name: "Contoso HR Portal", exact: true }).click();
 
   // The dialog shows the Locked value, and the vault URI still saves.
   form = await editDefault();
@@ -290,7 +296,7 @@ test("opens a binding's page from its row and writes now there", async ({ page }
   // The breadcrumb leads back.
   await page
     .getByRole("navigation", { name: "Breadcrumb" })
-    .getByRole("link", { name: "Contoso HR Portal" })
+    .getByRole("link", { name: "Contoso HR Portal", exact: true })
     .click();
   await expect(page.getByRole("heading", { level: 1, name: "Contoso HR Portal" })).toBeVisible();
 

@@ -29,7 +29,7 @@ async function setUpOrganization(page: Page, prefix: string) {
   await createOrganization(page, org);
   const team = await createTeam(page, `Payments ${org.suffix.slice(-6)}`);
   await registerFakeContoso(page, { tenantId: randomUUID(), displayName: `Contoso ${org.suffix}` });
-  await page.getByRole("link", { name: "Contoso Payroll API" }).click();
+  await page.getByRole("link", { name: "Contoso Payroll API", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Contoso Payroll API" })).toBeVisible();
   const base = `/o/${org.slug}`;
   return {

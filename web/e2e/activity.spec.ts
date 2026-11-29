@@ -57,7 +57,7 @@ test("a Team member reads the Team's Activity and its app registration's, until 
     await page.reload();
     await expect(page.getByRole("status")).toHaveText("6 app registrations", { timeout: 2_000 });
   }).toPass({ timeout: 45_000 });
-  await page.getByRole("link", { name: "Contoso HR Portal" }).click();
+  await page.getByRole("link", { name: "Contoso HR Portal", exact: true }).click();
   const appURL = page.url();
   await page.getByRole("button", { name: "Claim Contoso HR Portal" }).click();
   await page.getByRole("button", { name: "Claim for this Team" }).click();

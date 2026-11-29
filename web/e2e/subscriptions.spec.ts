@@ -125,7 +125,7 @@ test("subscribe to a master list filter, and get emailed when a matching event h
   // Avery claims HR Portal for the Team and binds its client secret, and
   // the worker rotates it at once: Rotated.
   await orgTab(page, "App registrations").click();
-  await page.getByRole("link", { name: "Contoso HR Portal" }).click();
+  await page.getByRole("link", { name: "Contoso HR Portal", exact: true }).click();
   await page.getByRole("button", { name: "Claim Contoso HR Portal" }).click();
   await page.getByRole("button", { name: "Claim for this Team" }).click();
   await expect(page.getByRole("link", { name: team })).toBeVisible();

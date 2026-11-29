@@ -99,6 +99,8 @@ interface SelfRotationState {
 interface BoundDetail {
   appRegistration: {
     id: string;
+    management: string;
+    unmanagedClientSecrets: number;
     clientSecrets: {
       id: string;
       keyId: string;
@@ -392,7 +394,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
       .getByRole("button", { name: "Claim for this Team" })
       .click();
     await expect(row.getByRole("button", { name: "Release Contoso Payroll API" })).toBeVisible();
-    await row.getByRole("link", { name: "Contoso Payroll API" }).click();
+    await row.getByRole("link", { name: "Contoso Payroll API", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Contoso Payroll API" })).toBeVisible();
     const appRegistration = new URL(page.url()).pathname;
 
@@ -591,12 +593,16 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               teamId: string | null;
               teamName: string | null;
               managed: boolean;
+              management: string;
+              unmanagedClientSecrets: number;
               rotationBindings: object;
               selfRotation: SelfRotationState | null;
             }[];
           };
-          // The Team that claims Payroll API claims HR Portal and Data
-          // Export too, which has none.
+          // The Team that claims Payroll API claims HR Portal, whose one
+          // client secret is bound, so it's Managed, and Data Export too,
+          // which has no binding, so its one client secret makes it
+          // Partially managed.
           const payroll = body.appRegistrations.find(
             (a) => a.displayName === "Contoso Payroll API",
           );
@@ -607,6 +613,9 @@ test.describe("the key pages", { tag: "@visual" }, () => {
               app.teamId = payroll?.teamId ?? null;
               app.teamName = payroll?.teamName ?? null;
               app.managed = true;
+              const bound = app.displayName.includes("HR Portal");
+              app.management = bound ? "managed" : "partially_managed";
+              app.unmanagedClientSecrets = bound ? 0 : 1;
             }
           }
           await route.fulfill({ response, json: body });
@@ -660,6 +669,9 @@ test.describe("the key pages", { tag: "@visual" }, () => {
             };
             prod.managed = true;
             prod.superseded = true;
+            // Bound, it's Managed: payroll-old, unmanaged, has expired.
+            app.management = "managed";
+            app.unmanagedClientSecrets = 0;
             app.clientSecrets.push({
               ...current,
               managed: true,

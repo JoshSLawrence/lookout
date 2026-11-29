@@ -72,6 +72,8 @@ const connectionApp: AppRegistration = {
   claimedAt: null,
   // Its self-rotation is on.
   managed: true,
+  management: "managed",
+  unmanagedClientSecrets: 0,
   deletedInEntraAt: null,
   lastSyncedAt: "2026-11-15T12:00:00Z",
   refreshedAt: null,
@@ -293,16 +295,33 @@ describe("self-rotation", () => {
   });
 
   it.each([
-    { managed: true, status: "scheduled" as const, shown: "Managed", not: "Unmanaged" },
-    { managed: false, status: "disabled" as const, shown: "Unmanaged", not: "Managed" },
+    {
+      managed: true,
+      management: "managed" as const,
+      status: "scheduled" as const,
+      shown: "Managed",
+      not: "Unmanaged",
+    },
+    {
+      managed: false,
+      management: "unmanaged" as const,
+      status: "disabled" as const,
+      shown: "Unmanaged",
+      not: "Managed",
+    },
   ])(
     "shows a connection app registration as $shown while its self-rotation is $status",
-    async ({ managed, status, shown, not }) => {
+    async ({ managed, management, status, shown, not }) => {
       useOrg();
       server.use(
         handlers.appRegistration(
           detail({
-            appRegistration: { ...connectionApp, managed, selfRotation: selfRotation({ status }) },
+            appRegistration: {
+              ...connectionApp,
+              managed,
+              management,
+              selfRotation: selfRotation({ status }),
+            },
           }),
         ),
       );

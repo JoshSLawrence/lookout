@@ -837,6 +837,7 @@ describe("Teams", () => {
           },
           appRegistrations: {
             total: 27,
+            partiallyManaged: 6,
             withExpiredUnmanaged: 9,
             withExpiringUnmanaged: 2,
             withSuperseded: 1,
@@ -853,6 +854,7 @@ describe("Teams", () => {
     expect(rows).toEqual([
       ["Members", "2"],
       ["Claimed app registrations", "27"],
+      ["Partially managed", "6"],
       ["Expired, unmanaged", "14 · 19%"],
       ["Expiring in 30 days, unmanaged", "3 · 12%"],
       ["Unmanaged client secrets", "20 · 80%"],
@@ -861,6 +863,16 @@ describe("Teams", () => {
       ["Created", expect.any(String)],
     ]);
     expect(asked.map(String)).toEqual([`teamId=${payments.id}&expiringWithinDays=30`]);
+
+    // Coverage, so uncoloured, linking to the list of them.
+    const partial = within(card).getByRole("link", {
+      name: "6 app registrations Partially managed, of 27 claimed",
+    });
+    expect(partial).toHaveAttribute(
+      "href",
+      `/o/contoso/app-registrations?teamId=${payments.id}&management=%5B%22partially_managed%22%5D`,
+    );
+    expect(partial.querySelector("svg")).toBeNull();
 
     // 14 of 73 is 19%: Many, in red with the octagon, and the words say so too.
     const expired = within(card).getByRole("link", {
@@ -925,8 +937,9 @@ describe("Teams", () => {
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
     const { card, rows } = await atAGlance();
-    expect(rows.slice(1, 7)).toEqual([
+    expect(rows.slice(1, 8)).toEqual([
       ["Claimed app registrations", "18"],
+      ["Partially managed", "0"],
       ["Expired, unmanaged", "0"],
       ["Expiring in 30 days, unmanaged", "0"],
       ["Unmanaged client secrets", "0"],
@@ -947,8 +960,8 @@ describe("Teams", () => {
     );
     renderApp(`/o/contoso/teams/${payments.id}`);
     const { card, rows } = await atAGlance();
-    expect(rows.slice(1, 7).map(([, value]) => value)).toEqual(["–", "–", "–", "–", "–", "–"]);
-    expect(within(card).getAllByText("Couldn’t count them")).toHaveLength(6);
+    expect(rows.slice(1, 8).map(([, value]) => value)).toEqual(["–", "–", "–", "–", "–", "–", "–"]);
+    expect(within(card).getAllByText("Couldn’t count them")).toHaveLength(7);
   });
 
   it("previews a Team ownership transfer, then applies it", async () => {

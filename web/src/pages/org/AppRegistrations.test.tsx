@@ -60,6 +60,8 @@ const payroll: AppRegistration = {
   teamName: null,
   claimedAt: null,
   managed: false,
+  management: "unmanaged",
+  unmanagedClientSecrets: 0,
   isMailConnection: false,
   isKeyVaultConnection: false,
   selfRotation: null,
@@ -171,6 +173,8 @@ function claimedWith(rotationBindings: AppRegistration["rotationBindings"]): App
     teamName: "Payments",
     claimedAt: "2026-11-01T00:00:00Z",
     managed: true,
+    management: "managed",
+    unmanagedClientSecrets: 0,
     deletedInEntraAt: null,
     rotationBindings,
   };
@@ -217,6 +221,133 @@ describe("the master list", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("searchbox", { name: "Name contains" })).toHaveValue("pay");
     expect(screen.getByRole("combobox", { name: "Team" })).toHaveValue("unclaimed");
+  });
+
+  it("filters by management, and reads the yes-or-no Managed filter of older links", async () => {
+    const asked: URLSearchParams[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }, (r) =>
+        asked.push(new URL(r.url).searchParams),
+      ),
+    );
+    const { unmount } = renderApp("/o/contoso/app-registrations?managed=true");
+    const chip = await screen.findByRole("combobox", { name: "Management" });
+    // Partially managed is managed too, so that's what managed=true keeps.
+    expect(chip).toHaveDisplayValue("Managed or Partially managed");
+    expect(
+      screen.getByRole("button", { name: "Remove filter: Managed or Partially managed" }),
+    ).toBeInTheDocument();
+    expect(
+      within(chip)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual([
+      "Any management",
+      "Managed",
+      "Partially managed",
+      "Unmanaged",
+      "Managed or Partially managed",
+    ]);
+
+    await userEvent.selectOptions(chip, "partially_managed");
+    await waitFor(() => {
+      expect(asked.at(-1)?.getAll("management")).toEqual(["partially_managed"]);
+    });
+    expect(asked.at(-1)?.has("managed")).toBe(false);
+    expect(
+      screen.getByRole("button", { name: "Remove filter: Partially managed" }),
+    ).toBeInTheDocument();
+    // The odd one out is gone once it isn't what's chosen.
+    expect(within(chip).getAllByRole("option")).toHaveLength(4);
+
+    await userEvent.selectOptions(chip, "any");
+    await waitFor(() => {
+      expect(asked.at(-1)?.has("management")).toBe(false);
+    });
+    unmount();
+
+    // The Overview's Unmanaged app registrations card links to managed=false.
+    renderApp("/o/contoso/app-registrations?managed=false");
+    expect(await screen.findByRole("combobox", { name: "Management" })).toHaveValue("unmanaged");
+    unmount();
+  });
+
+  it("asks for any of the statuses in a link", async () => {
+    const asked: URLSearchParams[] = [];
+    useOrg();
+    server.use(
+      handlers.appRegistrations({ appRegistrations: [payroll], nextCursor: null, total: 1 }, (r) =>
+        asked.push(new URL(r.url).searchParams),
+      ),
+    );
+    renderApp(
+      `/o/contoso/app-registrations?management=${encodeURIComponent(JSON.stringify(["unmanaged", "partially_managed"]))}`,
+    );
+    const chip = await screen.findByRole("combobox", { name: "Management" });
+    expect(chip).toHaveDisplayValue("Partially managed or Unmanaged");
+    await waitFor(() => {
+      expect(asked.at(-1)?.getAll("management")).toEqual(["partially_managed", "unmanaged"]);
+    });
+  });
+
+  it("says how many client secrets make a row Partially managed, linking to them", async () => {
+    useOrg();
+    const claimed = {
+      ...payroll,
+      deletedInEntraAt: null,
+      teamId: "0a0a0a0a-0000-4000-8000-000000000001",
+      teamName: "Payments",
+      claimedAt: "2026-11-10T00:00:00Z",
+      managed: true,
+    };
+    server.use(
+      handlers.appRegistrations({
+        appRegistrations: [
+          {
+            ...claimed,
+            management: "partially_managed",
+            unmanagedClientSecrets: 2,
+            rotationBindings: { total: 1, needingAttention: 0, rotating: 1 },
+          },
+          {
+            ...claimed,
+            id: "c1c1c1c1-0000-4000-8000-000000000301",
+            displayName: "Ledger Export",
+            management: "partially_managed",
+            unmanagedClientSecrets: 1,
+          },
+          {
+            ...claimed,
+            id: "c1c1c1c1-0000-4000-8000-000000000302",
+            displayName: "Invoice Worker",
+            management: "managed",
+            unmanagedClientSecrets: 0,
+          },
+        ],
+        nextCursor: null,
+        total: 3,
+      }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    const row = await screen.findByRole("row", { name: /Payroll API/ });
+    const hint = within(row).getByText(/rotating/).parentElement as HTMLElement;
+    expect(hint).toHaveTextContent("1 Rotation binding · 1 rotating · 2 unmanaged client secrets");
+    const link = within(row).getByRole("link", {
+      name: "2 unmanaged client secrets of Payroll API",
+    });
+    expect(link).toHaveAttribute(
+      "href",
+      `/o/contoso/app-registrations/${payroll.id}?tab=client-secrets`,
+    );
+
+    const ledger = screen.getByRole("row", { name: /Ledger Export/ });
+    expect(within(ledger).getByText(/^No Rotation bindings/).parentElement).toHaveTextContent(
+      "No Rotation bindings · 1 unmanaged client secret",
+    );
+    // A Managed row says nothing of them.
+    const invoice = screen.getByRole("row", { name: /Invoice Worker/ });
+    expect(within(invoice).queryByText(/unmanaged client secret/)).toBeNull();
   });
 
   it("puts a changed filter in the URL and asks the API for it", async () => {
@@ -324,20 +455,37 @@ describe("the master list", () => {
       writeAccess: true,
       lookoutIsOwner: true,
       managed: true,
-    };
+      management: "managed",
+    } as const;
     server.use(
       handlers.appRegistrations({
         appRegistrations: [
-          app(1, { managed: true, deletedInEntraAt: "2026-11-14T00:00:00Z" }),
+          app(1, {
+            managed: true,
+            management: "managed",
+            deletedInEntraAt: "2026-11-14T00:00:00Z",
+          }),
           app(2, { ...conn, selfRotation: selfRotation({ status: "rotation_failing" }) }),
           app(3, { ...conn, selfRotation: selfRotation({ status: "blocked" }) }),
-          app(4, { managed: false }),
+          app(4, { managed: false, management: "unmanaged" }),
           app(5, { ...conn, selfRotation: selfRotation({ status: "scheduled" }) }),
-          app(6, { ...conn, managed: false, selfRotation: selfRotation({ status: "disabled" }) }),
-          app(7, { managed: true }),
+          app(6, {
+            ...conn,
+            managed: false,
+            management: "unmanaged",
+            selfRotation: selfRotation({ status: "disabled" }),
+          }),
+          app(7, { managed: true, management: "managed" }),
+          app(8, { managed: true, management: "partially_managed", unmanagedClientSecrets: 2 }),
+          app(9, {
+            managed: true,
+            management: "partially_managed",
+            unmanagedClientSecrets: 1,
+            deletedInEntraAt: "2026-11-14T00:00:00Z",
+          }),
         ],
         nextCursor: null,
-        total: 7,
+        total: 9,
       }),
     );
     renderApp("/o/contoso/app-registrations");
@@ -361,6 +509,15 @@ describe("the master list", () => {
       ["App 5", "Lookout connection", "Connection", "2 more: Self-rotation: On, Managed"],
       ["App 6", "Lookout connection", "Connection", "2 more: Self-rotation: Off, Unmanaged"],
       ["App 7", "Managed", "Managed", null],
+      // Partially managed ranks where Unmanaged does, and its row's Pill is
+      // the two words, read with how many.
+      ["App 8", "Partially managed: 2 unmanaged client secrets", "Partially managed", null],
+      [
+        "App 9",
+        "Deleted in Entra",
+        "Deleted in Entra",
+        "1 more: Partially managed: 1 unmanaged client secret",
+      ],
     ];
     for (const [name, shown, short, more] of expected) {
       const link = await screen.findByRole("link", { name });
@@ -492,7 +649,7 @@ describe("the master list", () => {
     server.use(
       handlers.appRegistrations({
         // A connection's is managed by its self-rotation.
-        appRegistrations: [payroll, { ...connection, managed: true }],
+        appRegistrations: [payroll, { ...connection, managed: true, management: "managed" }],
         nextCursor: null,
         total: 2,
       }),

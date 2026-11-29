@@ -65,6 +65,7 @@ export type UnmappedFilter =
   | "bindingState"
   | "writeAccess"
   | "claimed"
+  | "management"
   | "nameWildcard";
 
 /** Why each unmappable master list filter isn't part of the rule. */
@@ -94,7 +95,9 @@ export const unmappedFilterReason: Record<UnmappedFilter, string> = {
   writeAccess:
     "“Write access” depends on the Entra connection’s permissions, which a rule can’t choose by.",
   claimed:
-    "“Team: claimed by any Team” or “Unclaimed” disagreed with the “App registration” filter, so the rule keeps “App registration”.",
+    "“Team: claimed by any Team” or “Unclaimed” disagreed with the “Management” filter, so the rule keeps “Management”.",
+  management:
+    "“Management” tells Managed from Partially managed by an app registration’s client secrets as they are right now, which a rule can’t follow. The rule chooses only by whether a Team claims it, where the filter says.",
   nameWildcard:
     "The master list matches * in “Name contains” as itself, but in a Subscription’s pattern * matches anything.",
 };
@@ -211,9 +214,21 @@ export function draftFromMasterList(s: MasterListSearch): SubscriptionDraft {
   }
   // To a Subscription, a managed app registration is one a Team claims: it
   // never matches a connection's, which the list's Managed keeps too.
-  if (s.managed !== undefined) {
-    out.managed = s.managed;
-    if (s.claimed !== undefined && s.claimed !== s.managed) unmapped.push("claimed");
+  // Unmanaged is unclaimed, and Managed or Partially managed together are
+  // claimed; anything else depends on client secrets right now.
+  let managed = s.managed;
+  if (managed === undefined && s.management !== undefined) {
+    const ms = new Set(s.management);
+    const claimed = ms.has("managed") || ms.has("partially_managed");
+    if (!ms.has("unmanaged")) managed = true;
+    else if (!claimed) managed = false;
+    if (claimed && !(ms.has("managed") && ms.has("partially_managed"))) unmapped.push("management");
+  } else if (s.management !== undefined) {
+    unmapped.push("management");
+  }
+  if (managed !== undefined) {
+    out.managed = managed;
+    if (s.claimed !== undefined && s.claimed !== managed) unmapped.push("claimed");
   } else if (s.claimed !== undefined) {
     out.managed = s.claimed;
   }
@@ -256,7 +271,7 @@ export function describeRule(rule: SubscriptionRule, names: Record<string, strin
     out.push(`App registration name matches “${rule.appRegistrationNamePattern}”`);
   }
   if (rule.managed !== undefined) {
-    out.push(rule.managed ? "Managed app registrations" : "Unmanaged app registrations");
+    out.push(rule.managed ? "Claimed app registrations" : "Unclaimed app registrations");
   }
   if (rule.clientSecret) {
     const cs = rule.clientSecret;
