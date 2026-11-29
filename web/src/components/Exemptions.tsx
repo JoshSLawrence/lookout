@@ -13,6 +13,7 @@ import {
   EXEMPTION_REASON_MAX_LENGTH,
   canBeExempt,
   clientSecretName,
+  hasExpired,
   useExemptionDialogs,
   type ExemptionMode,
 } from "../exemptions";
@@ -161,7 +162,12 @@ export function ExemptDialog({
           <Callout tone="warning" role="status">
             <p>
               <strong>
-                {secret?.endAt ? (
+                {secret?.endAt && hasExpired(secret) ? (
+                  <>
+                    Lookout will say nothing more of it: it expired on{" "}
+                    <Time at={secret.endAt} dateOnly />.
+                  </>
+                ) : secret?.endAt ? (
                   <>
                     Lookout will say nothing when it expires on <Time at={secret.endAt} dateOnly />.
                   </>
@@ -217,7 +223,9 @@ export function RemoveExemptionDialog({
       subject={name}
       description={
         secret
-          ? `It counts as unmanaged again, unless its app registration is exempt, and ${app.displayName} reads Partially managed until it has a Rotation binding or is gone from Entra. Its reason stays in the audit log.`
+          ? hasExpired(secret)
+            ? "It counts as unmanaged again, unless its app registration is exempt, and as an expired client secret until it’s deleted in Entra. Its reason stays in the audit log."
+            : `It counts as unmanaged again, unless its app registration is exempt, and ${app.displayName} reads Partially managed until it has a Rotation binding or is gone from Entra. Its reason stays in the audit log.`
           : "Its client secrets that have no Rotation binding, and no exemption of their own, count as unmanaged again. Its reason stays in the audit log."
       }
       footer={
@@ -403,9 +411,11 @@ export function AppExemptionCallout({ exemption }: { exemption: Exemption }) {
     <Callout tone="info" title="Exempt from management" className="mt-4">
       <p className="[overflow-wrap:anywhere]">
         Since <Time at={exemption.setAt} dateOnly />
-        {exemption.setBy ? `, by ${exemption.setBy.displayName}` : ""}: “{exemption.reason}” Lookout
-        doesn’t count its client secrets that have no Rotation binding as unmanaged. Expiry warnings
-        are {exemption.expiryWarnings ? "on" : "off"}.
+        {exemption.setBy ? `, by ${exemption.setBy.displayName}` : ""}: “{exemption.reason}”
+      </p>
+      <p>
+        Lookout doesn’t count its client secrets that have no Rotation binding as unmanaged. Expiry
+        warnings are {exemption.expiryWarnings ? "on" : "off"}.
       </p>
     </Callout>
   );

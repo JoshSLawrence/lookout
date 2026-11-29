@@ -3706,6 +3706,14 @@ paths:
             `exemptClientSecrets` counts them.
           schema:
             type: boolean
+        - name: hasClientSecretsWithoutExpiryWarnings
+          in: query
+          description: |
+            Only app registrations with (true), or without (false), a client
+            secret that expires, expired ones included, whose exemption turns
+            expiry warnings off: those a digest's Needs attention leaves out.
+          schema:
+            type: boolean
         - name: minClientSecrets
           in: query
           description: Only app registrations with at least this many client secrets.
@@ -9540,7 +9548,7 @@ components:
         setAt:
           type: string
           format: date-time
-          description: When it was set, or last changed.
+          description: When it was set. Editing it doesn't change this; the audit log has each change.
     ClientSecretExemption:
       type: object
       additionalProperties: false
@@ -9563,7 +9571,7 @@ components:
         setAt:
           type: string
           format: date-time
-          description: When it was set, or last changed.
+          description: When it was set. Editing it doesn't change this; the audit log has each change.
         inherited:
           type: boolean
           description: Whether it's the app registration's exemption, rather than the client secret's own.
@@ -9571,7 +9579,7 @@ components:
       type: object
       additionalProperties: false
       nullable: true
-      description: Who set or last changed it. Null if their Account is gone.
+      description: Who set it. Null if their Account is gone.
       required:
         - id
         - displayName

@@ -628,7 +628,7 @@ export function describeAuditEntry(e: AuditEntry): string {
         ? `Cancelled ${text(d, "team")}’s claim request for ${text(d, "appRegistration")} automatically`
         : `Cancelled ${text(d, "team")}’s claim request for ${text(d, "appRegistration")}`;
     case "exemption.set":
-      return `Exempted ${exemptionSubject(d)} from management: “${text(d, "reason")}”${d.expiryWarnings === false ? ". Expiry warnings off" : ""}`;
+      return `Exempted ${exemptionSubject(d)} from management${d.expiryWarnings === false ? ", with expiry warnings off" : ""}: “${text(d, "reason")}”`;
     case "exemption.changed":
       return describeExemptionChange(d);
     case "exemption.removed":
@@ -746,7 +746,6 @@ function orphanHandlingName(h: string): string {
   }
 }
 
-/** A client secret in an audit entry: its display name, or its key ID. */
 /**
  * What an exemption's audit entry is about: "the client secret ci of
  * Payroll API", or "Payroll API".
@@ -792,6 +791,7 @@ function record(v: unknown): Record<string, unknown> {
     : {};
 }
 
+/** A client secret in an audit entry: its display name, or its key ID. */
 function clientSecretName(d: Record<string, unknown>): string {
   const name = text(d, "clientSecret");
   return name

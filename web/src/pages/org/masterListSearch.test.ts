@@ -25,6 +25,14 @@ describe("validateMasterListSearch", () => {
     expect(
       validateMasterListSearch({ hasSupersededClientSecrets: "true", rotatingWithinDays: "30" }),
     ).toEqual({ hasSupersededClientSecrets: true, rotatingWithinDays: 30 });
+    // What a digest's "Not counted here" line links to, and the Team page's
+    // exempt count.
+    expect(
+      validateMasterListSearch({
+        hasClientSecretsWithoutExpiryWarnings: "true",
+        hasExemptClientSecrets: false,
+      }),
+    ).toEqual({ hasClientSecretsWithoutExpiryWarnings: true, hasExemptClientSecrets: false });
     expect(validateMasterListSearch({ rotatingWithinDays: 0 })).toEqual({});
     for (const state of ["broken", "failing", "paused"]) {
       expect(validateMasterListSearch({ bindingState: state })).toEqual({ bindingState: state });

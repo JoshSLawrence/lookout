@@ -14,6 +14,7 @@ const yesNoKeys = [
   "managed",
   "hasUnmanagedClientSecrets",
   "hasExemptClientSecrets",
+  "hasClientSecretsWithoutExpiryWarnings",
   "hasExpiredClientSecrets",
   "hasOrphanedClientSecrets",
   "hasExpiredUnmanagedClientSecrets",

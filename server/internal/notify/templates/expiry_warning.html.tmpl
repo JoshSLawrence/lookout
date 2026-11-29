@@ -1,17 +1,24 @@
-{{define "preheader"}}Act before {{deadline .ExpiresAt}} · {{if .TeamName}}{{.TeamName}} Team. It’s unmanaged, so Lookout won’t replace it: create a Rotation binding or replace it in Entra.{{else}}{{.AppRegistrationName}}. It’s unmanaged and unclaimed, so Lookout won’t replace it: claim it and create a Rotation binding, or replace it in Entra.{{end}}{{end}}
+{{define "preheader"}}Act before {{deadline .ExpiresAt}} · {{if .Exemption}}{{.TeamName}} Team. It’s exempt from management, so Lookout won’t replace it: replace it in Entra before then.{{else if .TeamName}}{{.TeamName}} Team. It’s unmanaged, so Lookout won’t replace it: create a Rotation binding or replace it in Entra.{{else}}{{.AppRegistrationName}}. It’s unmanaged and unclaimed, so Lookout won’t replace it: claim it and create a Rotation binding, or replace it in Entra.{{end}}{{end}}
 
 {{- define "content" -}}
 {{- $pill := expiryPill .ExpiresAt}}
 {{template "eyebrow" (eyebrow $pill (or (and .TeamName (printf "%s Team · %s" .TeamName .AppRegistrationName)) .AppRegistrationName))}}
+{{- if .Exemption}}
+{{template "title" (printf "An exempt client secret of %s expires on %s" .AppRegistrationName (day .ExpiresAt))}}
+{{template "lede" (rich "Lookout won’t replace it: it’s exempt from management. Anything still using it can’t sign in after " (strong (date .ExpiresAt)) ".")}}
+{{- else}}
 {{template "title" (printf "An unmanaged client secret of %s expires on %s" .AppRegistrationName (day .ExpiresAt))}}
 {{template "lede" (rich "Lookout won’t replace it: it’s unmanaged. Anything still using it can’t sign in after " (strong (date .ExpiresAt)) ".")}}
+{{- end}}
 {{template "deftable" (deftable "Client secret"
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
   (row "Key ID" "mono" .KeyID)
   (and .Hint (row "Hint" "mono" .Hint))
   (row "Expires" "text" (date .ExpiresAt))
   (and .Exemption (row "Exempt" "text" (exemption .Exemption))))}}
-{{- if .TeamName}}
+{{- if .Exemption}}
+{{template "callout" (callout $pill.Tone "What to do" (printf "Replace it in Entra before then. If Lookout should rotate it after all, a Team owner of the %s Team can remove its exemption and create a Rotation binding for it." .TeamName))}}
+{{- else if .TeamName}}
 {{template "callout" (callout $pill.Tone "What to do" (printf "A Team owner of the %s Team can create a Rotation binding for it, so that Lookout rotates it into Key Vault, or replace it in Entra before then." .TeamName))}}
 {{- else}}
 {{template "callout" (callout $pill.Tone "What to do" "The app registration is unclaimed: a Team can claim it and create a Rotation binding for it, so that Lookout rotates it into Key Vault, or someone can replace it in Entra before then.")}}

@@ -91,6 +91,12 @@ type Filter struct {
 	// exempt client secret that counts towards their status
 	// (countsAsExempt), as the summary's ExemptActive counts them.
 	HasExemptClientSecrets *bool
+	// HasClientSecretsWithoutExpiryWarnings keeps those with (true) or
+	// without (false) a client secret that expires, expired ones included,
+	// whose exemption turns expiry warnings off, on an app registration in
+	// Entra that isn't a connection's: those a digest's Needs attention
+	// leaves out (dbq.CountDigestSilenced), whenever they expire.
+	HasClientSecretsWithoutExpiryWarnings *bool
 	// MinClientSecrets and MaxClientSecrets bound the client secret count,
 	// inclusive.
 	MinClientSecrets, MaxClientSecrets *int
@@ -432,6 +438,9 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 	if f.HasExemptClientSecrets != nil {
 		q.add(either(*f.HasExemptClientSecrets, "", "NOT ") + exemptClientSecretSQL)
 	}
+	if f.HasClientSecretsWithoutExpiryWarnings != nil {
+		q.add(either(*f.HasClientSecretsWithoutExpiryWarnings, "", "NOT ") + silencedClientSecretSQL)
+	}
 	if f.MinClientSecrets != nil {
 		q.add("s.client_secret_count >= @min_client_secrets", "min_client_secrets", *f.MinClientSecrets)
 		q.counts = true
@@ -532,6 +541,12 @@ const (
 	exemptClientSecretSQL = "EXISTS (SELECT 1 FROM client_secret_view u WHERE u.app_registration_id = a.id" +
 		" AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection AND NOT a.is_key_vault_connection" +
 		" AND u.exempt AND NOT u.superseded AND (u.end_at IS NULL OR u.end_at > @now))"
+	// silencedClientSecretSQL is whether it has a client secret that
+	// expires, expired or not, whose exemption turns expiry warnings off,
+	// as dbq.CountDigestSilenced counts them.
+	silencedClientSecretSQL = "EXISTS (SELECT 1 FROM client_secret_view u WHERE u.app_registration_id = a.id" +
+		" AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection AND NOT a.is_key_vault_connection" +
+		" AND u.end_at IS NOT NULL AND u.exempt AND NOT u.expiry_warnings)"
 	// exemptionHoldsSQL is whether an exemption makes the app registration
 	// Exempt, but for its unmanaged client secrets: it has no Rotation
 	// binding, and has an exemption of its own or a client secret that

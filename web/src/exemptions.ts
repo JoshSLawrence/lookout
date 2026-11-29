@@ -20,6 +20,11 @@ export function canBeExempt(secret: ClientSecret): boolean {
   return !secret.managed && !secret.superseded && !secret.orphaned;
 }
 
+/** Whether a client secret has expired, as of now. */
+export function hasExpired(secret: ClientSecret, now = Date.now()): boolean {
+  return secret.endAt !== null && new Date(secret.endAt).getTime() <= now;
+}
+
 /** Which exemption dialog is open. */
 export type ExemptionMode = "exempt" | "remove" | null;
 

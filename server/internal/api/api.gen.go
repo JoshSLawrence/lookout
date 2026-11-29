@@ -1993,10 +1993,10 @@ type ClientSecretExemption struct {
 	Inherited bool   `json:"inherited"`
 	Reason    string `json:"reason"`
 
-	// SetAt When it was set, or last changed.
+	// SetAt When it was set. Editing it doesn't change this; the audit log has each change.
 	SetAt time.Time `json:"setAt"`
 
-	// SetBy Who set or last changed it. Null if their Account is gone.
+	// SetBy Who set it. Null if their Account is gone.
 	SetBy *ExemptionEditor `json:"setBy"`
 }
 
@@ -2507,14 +2507,14 @@ type Exemption struct {
 	ExpiryWarnings bool   `json:"expiryWarnings"`
 	Reason         string `json:"reason"`
 
-	// SetAt When it was set, or last changed.
+	// SetAt When it was set. Editing it doesn't change this; the audit log has each change.
 	SetAt time.Time `json:"setAt"`
 
-	// SetBy Who set or last changed it. Null if their Account is gone.
+	// SetBy Who set it. Null if their Account is gone.
 	SetBy *ExemptionEditor `json:"setBy"`
 }
 
-// ExemptionEditor Who set or last changed it. Null if their Account is gone.
+// ExemptionEditor Who set it. Null if their Account is gone.
 type ExemptionEditor struct {
 	DisplayName string             `json:"displayName"`
 	Id          openapi_types.UUID `json:"id"`
@@ -5293,6 +5293,11 @@ type ListAppRegistrationsParams struct {
 	// `exemptClientSecrets` counts them.
 	HasExemptClientSecrets *bool `form:"hasExemptClientSecrets,omitempty" json:"hasExemptClientSecrets,omitempty"`
 
+	// HasClientSecretsWithoutExpiryWarnings Only app registrations with (true), or without (false), a client
+	// secret that expires, expired ones included, whose exemption turns
+	// expiry warnings off: those a digest's Needs attention leaves out.
+	HasClientSecretsWithoutExpiryWarnings *bool `form:"hasClientSecretsWithoutExpiryWarnings,omitempty" json:"hasClientSecretsWithoutExpiryWarnings,omitempty"`
+
 	// MinClientSecrets Only app registrations with at least this many client secrets.
 	MinClientSecrets *int `form:"minClientSecrets,omitempty" json:"minClientSecrets,omitempty"`
 
@@ -6787,6 +6792,19 @@ func (siw *ServerInterfaceWrapper) ListAppRegistrations(w http.ResponseWriter, r
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hasExemptClientSecrets"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hasExemptClientSecrets", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "hasClientSecretsWithoutExpiryWarnings" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "hasClientSecretsWithoutExpiryWarnings", r.URL.Query(), &params.HasClientSecretsWithoutExpiryWarnings, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hasClientSecretsWithoutExpiryWarnings"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hasClientSecretsWithoutExpiryWarnings", Err: err})
 		}
 		return
 	}

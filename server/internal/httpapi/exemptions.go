@@ -77,13 +77,14 @@ func (s *Server) setExemption(ctx context.Context, m tenancy.Membership, t exemp
 	if err != nil {
 		return api.Exemption{}, err
 	}
-	out := api.Exemption{Reason: saved.Reason, ExpiryWarnings: saved.ExpiryWarnings, SetAt: saved.UpdatedAt}
-	if saved.UpdatedBy != nil {
-		name, err := s.Exemptions.EditorName(ctx, *saved.UpdatedBy)
+	// Who set it and when, which editing it doesn't change.
+	out := api.Exemption{Reason: saved.Reason, ExpiryWarnings: saved.ExpiryWarnings, SetAt: saved.CreatedAt}
+	if saved.CreatedBy != nil {
+		name, err := s.Exemptions.EditorName(ctx, *saved.CreatedBy)
 		if err != nil {
 			return api.Exemption{}, err
 		}
-		out.SetBy = &api.ExemptionEditor{Id: *saved.UpdatedBy, DisplayName: name}
+		out.SetBy = &api.ExemptionEditor{Id: *saved.CreatedBy, DisplayName: name}
 	}
 	return out, nil
 }
@@ -110,9 +111,9 @@ func exemptionFailure(err error, notFound string) (apiError, error) {
 
 // exemptionJSON is an exemption as the API shows it.
 func exemptionJSON(x dbq.ListExemptionsOfRow) api.Exemption {
-	out := api.Exemption{Reason: x.Reason, ExpiryWarnings: x.ExpiryWarnings, SetAt: x.UpdatedAt}
-	if x.UpdatedBy != nil && x.UpdatedByName != nil {
-		out.SetBy = &api.ExemptionEditor{Id: *x.UpdatedBy, DisplayName: *x.UpdatedByName}
+	out := api.Exemption{Reason: x.Reason, ExpiryWarnings: x.ExpiryWarnings, SetAt: x.SetAt}
+	if x.SetBy != nil && x.SetByName != nil {
+		out.SetBy = &api.ExemptionEditor{Id: *x.SetBy, DisplayName: *x.SetByName}
 	}
 	return out
 }

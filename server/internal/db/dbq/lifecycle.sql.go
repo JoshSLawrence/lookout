@@ -93,10 +93,10 @@ func (q *Queries) GetBindingClientSecretRole(ctx context.Context, arg GetBinding
 const getClientSecretExpiryNotice = `-- name: GetClientSecretExpiryNotice :one
 SELECT v.exempt::boolean AS exempt, v.expiry_warnings::boolean AS expiry_warnings,
     -- Empty, and now, for one that isn't exempt.
-    coalesce(x.reason, '')::text AS reason, coalesce(x.updated_at, now())::timestamptz AS set_at
+    coalesce(x.reason, '')::text AS reason, coalesce(x.created_at, now())::timestamptz AS set_at
 FROM client_secret_view v
 LEFT JOIN LATERAL (
-    SELECT e.reason, e.updated_at FROM exemptions e
+    SELECT e.reason, e.created_at FROM exemptions e
     WHERE e.app_registration_id = v.app_registration_id AND (e.key_id = v.key_id OR e.key_id IS NULL)
     ORDER BY e.key_id NULLS LAST
     LIMIT 1

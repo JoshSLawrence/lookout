@@ -6,12 +6,12 @@
 
 -- name: ListExemptionsOf :many
 -- The exemptions on some app registrations and their client secrets, each
--- app registration's own first, with the name of who last set or changed
--- each.
+-- app registration's own first, with who set each and when: editing one
+-- changes neither.
 SELECT x.id, x.app_registration_id, x.key_id, x.team_id, x.reason, x.expiry_warnings,
-    x.created_at, x.updated_at, x.updated_by, u.display_name AS updated_by_name
+    x.created_at AS set_at, x.created_by AS set_by, u.display_name AS set_by_name
 FROM exemptions x
-LEFT JOIN accounts u ON u.id = x.updated_by
+LEFT JOIN accounts u ON u.id = x.created_by
 WHERE x.app_registration_id = ANY (@app_registration_ids::uuid[])
 ORDER BY x.app_registration_id, x.key_id NULLS FIRST;
 

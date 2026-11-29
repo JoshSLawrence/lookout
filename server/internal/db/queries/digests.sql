@@ -373,7 +373,8 @@ LIMIT sqlc.arg(max_rows)::integer;
 -- exemption turns their expiry warnings off (D10): those
 -- attention_client_secret_view would otherwise hold, expired or expiring
 -- by until, in the Organization or, when team_id isn't NULL, the Team's
--- claimed app registrations.
+-- claimed app registrations. The master list's
+-- hasClientSecretsWithoutExpiryWarnings keeps their app registrations.
 SELECT count(*)::integer
 FROM client_secret_view v
 JOIN app_registration_view a ON a.id = v.app_registration_id

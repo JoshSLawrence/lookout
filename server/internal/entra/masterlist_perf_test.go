@@ -222,6 +222,7 @@ func TestMasterListPerformance(t *testing.T) {
 		"has orphaned client secrets needing attention": true, "bindings needing attention": true,
 		"superseded client secrets still working": true, "rotating within 30 days": true,
 		"Managed": true, "Partially managed": true, "has exempt client secrets": true,
+		"has client secrets without expiry warnings": true,
 	}
 	for _, tc := range []struct {
 		name string
@@ -258,6 +259,7 @@ func TestMasterListPerformance(t *testing.T) {
 			entra.ManagementPartiallyManaged, entra.ManagementExempt, entra.ManagementUnmanaged,
 		}}}, false},
 		{"has exempt client secrets", entra.ListOptions{Filter: entra.Filter{HasExemptClientSecrets: &yes}}, false},
+		{"has client secrets without expiry warnings", entra.ListOptions{Filter: entra.Filter{HasClientSecretsWithoutExpiryWarnings: &yes}}, false},
 		{"Managed or Partially managed", entra.ListOptions{Filter: entra.Filter{Management: []entra.Management{
 			entra.ManagementManaged, entra.ManagementPartiallyManaged,
 		}}}, false},

@@ -276,9 +276,9 @@ func (q *Queries) ListBoundAppRegistrationsOf(ctx context.Context, appRegistrati
 const listExemptionsOf = `-- name: ListExemptionsOf :many
 
 SELECT x.id, x.app_registration_id, x.key_id, x.team_id, x.reason, x.expiry_warnings,
-    x.created_at, x.updated_at, x.updated_by, u.display_name AS updated_by_name
+    x.created_at AS set_at, x.created_by AS set_by, u.display_name AS set_by_name
 FROM exemptions x
-LEFT JOIN accounts u ON u.id = x.updated_by
+LEFT JOIN accounts u ON u.id = x.created_by
 WHERE x.app_registration_id = ANY ($1::uuid[])
 ORDER BY x.app_registration_id, x.key_id NULLS FIRST
 `
@@ -290,10 +290,9 @@ type ListExemptionsOfRow struct {
 	TeamID            uuid.UUID
 	Reason            string
 	ExpiryWarnings    bool
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	UpdatedBy         *uuid.UUID
-	UpdatedByName     *string
+	SetAt             time.Time
+	SetBy             *uuid.UUID
+	SetByName         *string
 }
 
 // Exemptions (#339): a Team's decision, with a reason, that Lookout won't
@@ -302,8 +301,8 @@ type ListExemptionsOfRow struct {
 // the claim's; client_secret_view says which client secrets one is in
 // force on.
 // The exemptions on some app registrations and their client secrets, each
-// app registration's own first, with the name of who last set or changed
-// each.
+// app registration's own first, with who set each and when: editing one
+// changes neither.
 func (q *Queries) ListExemptionsOf(ctx context.Context, appRegistrationIds []uuid.UUID) ([]ListExemptionsOfRow, error) {
 	rows, err := q.db.Query(ctx, listExemptionsOf, appRegistrationIds)
 	if err != nil {
@@ -320,10 +319,9 @@ func (q *Queries) ListExemptionsOf(ctx context.Context, appRegistrationIds []uui
 			&i.TeamID,
 			&i.Reason,
 			&i.ExpiryWarnings,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.UpdatedBy,
-			&i.UpdatedByName,
+			&i.SetAt,
+			&i.SetBy,
+			&i.SetByName,
 		); err != nil {
 			return nil, err
 		}

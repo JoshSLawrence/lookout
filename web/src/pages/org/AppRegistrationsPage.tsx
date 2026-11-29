@@ -403,6 +403,17 @@ function activeFilters(
       { hasExemptClientSecrets: undefined },
     );
   }
+  if (search.hasClientSecretsWithoutExpiryWarnings !== undefined) {
+    add(
+      "hasClientSecretsWithoutExpiryWarnings",
+      yesNo(
+        search.hasClientSecretsWithoutExpiryWarnings,
+        "Has client secrets without expiry warnings",
+        "No client secrets without expiry warnings",
+      ),
+      { hasClientSecretsWithoutExpiryWarnings: undefined },
+    );
+  }
   if (search.minClientSecrets !== undefined) {
     add("minClientSecrets", `At least ${plural(search.minClientSecrets, "client secret")}`, {
       minClientSecrets: undefined,
@@ -661,6 +672,7 @@ function NumberFilter({
 const moreFilterKeys = [
   "hasUnmanagedClientSecrets",
   "hasExemptClientSecrets",
+  "hasClientSecretsWithoutExpiryWarnings",
   "minClientSecrets",
   "maxClientSecrets",
   "hasExpiredClientSecrets",
@@ -890,6 +902,15 @@ function Filters({
           no="Has none"
           onChange={(hasExemptClientSecrets) => {
             set({ hasExemptClientSecrets });
+          }}
+        />
+        <YesNoFilter
+          label="Client secrets without expiry warnings"
+          value={search.hasClientSecretsWithoutExpiryWarnings}
+          yes="Has some"
+          no="Has none"
+          onChange={(hasClientSecretsWithoutExpiryWarnings) => {
+            set({ hasClientSecretsWithoutExpiryWarnings });
           }}
         />
         <NumberFilter

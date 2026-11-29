@@ -182,7 +182,7 @@ describe("exemption labels", () => {
         entry("exemption.set", { ...secret, reason: "Retiring it", expiryWarnings: false }),
       ),
     ).toBe(
-      "Exempted the client secret vendor-portal of Billing API from management: “Retiring it”. Expiry warnings off",
+      "Exempted the client secret vendor-portal of Billing API from management, with expiry warnings off: “Retiring it”",
     );
     expect(
       describeAuditEntry(

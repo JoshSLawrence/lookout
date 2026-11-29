@@ -123,8 +123,9 @@ test("exempt a client secret, and then a whole app registration, and release it"
   await whole.getByRole("button", { name: "Exempt" }).click();
   await expect(whole).toBeHidden();
   await expect(page.getByText("Exempt from management")).toBeVisible();
+  await expect(page.getByRole("main")).toContainText("“The vendor rotates these under contract.”");
   await expect(page.getByRole("main")).toContainText(
-    "“The vendor rotates these under contract.” Lookout doesn’t count its client secrets that have no Rotation binding as unmanaged. Expiry warnings are off.",
+    "Lookout doesn’t count its client secrets that have no Rotation binding as unmanaged. Expiry warnings are off.",
   );
   await expect(secrets.getByRole("row", { name: /payroll-prod/ })).toContainText(
     "With its app registration Expiry warnings off",
@@ -146,7 +147,7 @@ test("exempt a client secret, and then a whole app registration, and release it"
   await page.getByRole("tab", { name: "Activity" }).click();
   const activity = page.getByRole("tabpanel", { name: "Activity" });
   await expect(activity).toContainText(
-    `Exempted ${payroll} from management: “The vendor rotates these under contract.”. Expiry warnings off`,
+    `Exempted ${payroll} from management, with expiry warnings off: “The vendor rotates these under contract.”`,
   );
   await expect(activity).toContainText(
     `Exempted the client secret payroll-prod of ${payroll} from management: “Pasted into the vendor’s portal by hand.”`,

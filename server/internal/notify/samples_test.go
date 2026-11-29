@@ -97,6 +97,8 @@ func samples() []sample {
 	exempt.Exemption = &ExemptionNote{
 		Reason: "Pasted into the vendor’s portal by hand. Lookout can’t write there.", SetAt: at(-16, 0),
 	}
+	exemptExpired := exempt
+	exemptExpired.ExpiresAt = justExpired
 
 	rotated := RotatedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
@@ -371,6 +373,7 @@ func samples() []sample {
 		{"expiry_warning_unclaimed", KindExpiryWarning, unclaimed},
 		{"expiry_warning_soon", KindExpiryWarning, expiringSoon},
 		{"expiry_warning_exempt", KindExpiryWarning, exempt},
+		{"expired_exempt", KindExpired, exemptExpired},
 		{"expired", KindExpired, expired},
 		{"orphan_reported", KindOrphanReported, orphanReported},
 		{"orphan_reported_connection", KindOrphanReported, OrphanData{
@@ -773,7 +776,7 @@ func exemptDigest() DigestData {
 		Items: []DigestAttentionItem{
 			attentionItem("Client secret expiring", "Billing API", "", "vendor-portal, exempt", at(14, 0), AttentionExpires, false),
 		},
-		Silenced: 1, SilencedURL: sampleTeamListURL + "&hasExemptClientSecrets=true",
+		Silenced: 1, SilencedURL: sampleTeamListURL + "&hasClientSecretsWithoutExpiryWarnings=true",
 	}
 	return d
 }

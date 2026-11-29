@@ -112,7 +112,8 @@ type CountDigestSilencedParams struct {
 // exemption turns their expiry warnings off (D10): those
 // attention_client_secret_view would otherwise hold, expired or expiring
 // by until, in the Organization or, when team_id isn't NULL, the Team's
-// claimed app registrations.
+// claimed app registrations. The master list's
+// hasClientSecretsWithoutExpiryWarnings keeps their app registrations.
 func (q *Queries) CountDigestSilenced(ctx context.Context, arg CountDigestSilencedParams) (int32, error) {
 	row := q.db.QueryRow(ctx, countDigestSilenced, arg.OrganizationID, arg.TeamID, arg.Until)
 	var column_1 int32

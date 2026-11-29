@@ -224,7 +224,7 @@ func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now
 	}
 	if silenced > 0 {
 		out.Silenced = int(silenced)
-		out.SilencedURL = s.masterListURL(t.orgSlug, t.teamID, url.Values{"hasExemptClientSecrets": {"true"}})
+		out.SilencedURL = s.masterListURL(t.orgSlug, t.teamID, url.Values{"hasClientSecretsWithoutExpiryWarnings": {"true"}})
 	}
 	moreApps := appTotal - listedApps
 	out.More = moreApps + connTotal - listedConns

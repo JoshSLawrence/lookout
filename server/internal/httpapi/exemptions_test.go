@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -142,7 +143,12 @@ func TestExemptions(t *testing.T) {
 	// Editing the reason is a change, audited with what it was; saving the
 	// same again is none.
 	last = h.lastAuditID()
-	wantStatus(t, o.exempt(o.blake, o.build.Id, &ci, "Rotated by the vendor"), http.StatusOK)
+	res = o.exempt(o.blake, o.build.Id, &ci, "Rotated by the vendor")
+	wantStatus(t, res, http.StatusOK)
+	// It was set when it was first set: editing it doesn't move that.
+	if edited := decode[api.Exemption](t, res); !edited.SetAt.Equal(x.SetAt) || edited.Reason != "Rotated by the vendor" {
+		t.Errorf("edited: %+v, first set at %s", edited, x.SetAt)
+	}
 	wantStatus(t, o.exempt(o.blake, o.build.Id, &ci, "Rotated by the vendor"), http.StatusOK)
 	entries = h.auditEntriesAfter(last)
 	if len(entries) != 1 || entries[0].action != string(audit.ExemptionChanged) {
@@ -520,10 +526,26 @@ func TestDigestAndSummaryRespectExpiryWarnings(t *testing.T) {
 		slices.ContainsFunc(got, func(s string) bool { return strings.Contains(s, "ci-next") }) {
 		t.Errorf("Needs attention: %v", got)
 	}
-	if d.Attention.Silenced != 1 || !strings.Contains(d.Attention.SilencedURL, "hasExemptClientSecrets=true") ||
+	if d.Attention.Silenced != 1 || !strings.Contains(d.Attention.SilencedURL, "hasClientSecretsWithoutExpiryWarnings=true") ||
 		!strings.Contains(d.Attention.SilencedURL, "teamId="+o.payments.Id.String()) {
 		t.Errorf("left out %d, linking to %q", d.Attention.Silenced, d.Attention.SilencedURL)
 	}
+	// The link's list shows the app registration of the one it left out,
+	// which has expired, even once nothing else on it is exempt and works.
+	wantStatus(t, h.call(o.blake, http.MethodDelete, clientSecretExemptionPath(o.build.Id, ci), nil), http.StatusNoContent)
+	link, err := url.Parse(d.Attention.SilencedURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := h.appRegistrations(o.blake, "contoso", link.RawQuery)
+	if len(linked) != 1 || linked[0].Id != o.build.Id {
+		t.Errorf("the digest's link lists %d app registrations, want Contoso Build Pipeline alone", len(linked))
+	}
+	if n := len(h.appRegistrations(o.blake, "contoso", "hasClientSecretsWithoutExpiryWarnings=false&teamId="+o.payments.Id.String())); n != 1 {
+		t.Errorf("hasClientSecretsWithoutExpiryWarnings=false keeps %d of the Team's two, want HR Portal", n)
+	}
+	wantStatus(t, h.call(o.blake, http.MethodPut, clientSecretExemptionPath(o.build.Id, ci),
+		api.SetExemptionRequest{Reason: "Rotated by hand", ExpiryWarnings: true}), http.StatusOK)
 
 	sum := decode[api.AppRegistrationSummary](t, h.call(o.blake, http.MethodGet,
 		"/api/v1/orgs/contoso/app-registration-summary?teamId="+o.payments.Id.String(), nil))

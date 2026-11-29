@@ -4966,7 +4966,7 @@ export interface components {
             setBy: components["schemas"]["ExemptionEditor"];
             /**
              * Format: date-time
-             * @description When it was set, or last changed.
+             * @description When it was set. Editing it doesn't change this; the audit log has each change.
              */
             setAt: string;
         };
@@ -4977,13 +4977,13 @@ export interface components {
             setBy: components["schemas"]["ExemptionEditor"];
             /**
              * Format: date-time
-             * @description When it was set, or last changed.
+             * @description When it was set. Editing it doesn't change this; the audit log has each change.
              */
             setAt: string;
             /** @description Whether it's the app registration's exemption, rather than the client secret's own. */
             inherited: boolean;
         };
-        /** @description Who set or last changed it. Null if their Account is gone. */
+        /** @description Who set it. Null if their Account is gone. */
         ExemptionEditor: {
             /** Format: uuid */
             id: string;
@@ -9129,6 +9129,12 @@ export interface operations {
                  *     `exemptClientSecrets` counts them.
                  */
                 hasExemptClientSecrets?: boolean;
+                /**
+                 * @description Only app registrations with (true), or without (false), a client
+                 *     secret that expires, expired ones included, whose exemption turns
+                 *     expiry warnings off: those a digest's Needs attention leaves out.
+                 */
+                hasClientSecretsWithoutExpiryWarnings?: boolean;
                 /** @description Only app registrations with at least this many client secrets. */
                 minClientSecrets?: number;
                 /** @description Only app registrations with at most this many client secrets. */
