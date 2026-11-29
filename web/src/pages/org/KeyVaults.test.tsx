@@ -474,19 +474,24 @@ describe("Key Vaults", () => {
     // Shared with no Team yet, it clears both.
     expect(
       await within(form).findByText(
-        "It’s the default Key Vault of Payments and Identity (Locked). Registering it clears those, and the Lock. Those Teams aren’t among those it’s shared with.",
+        "It’s the default Key Vault of Payments and Identity (Locked), by its URI. Registering it clears those defaults, and the Lock, as it isn’t shared with those Teams.",
       ),
     ).toBeInTheDocument();
     const search = within(form).getByRole("combobox", { name: "Add a Team" });
     await userEvent.type(search, "Payments");
     await userEvent.click(await screen.findByRole("option", { name: "Payments" }));
     expect(form).toHaveTextContent(
-      "It’s the default Key Vault of Payments, by its URI. Registering it makes that this Registered vault.",
+      "It’s the default Key Vault of Payments and Identity (Locked), by its URI. Registering it makes the Payments Team’s default this Registered vault, and clears the Identity Team’s, which it isn’t shared with, and the Lock.",
     );
-    expect(form).toHaveTextContent(
-      "It’s the default Key Vault of Identity (Locked). Registering it clears that, and the Lock. That Team isn’t among those it’s shared with.",
-    );
+    // Named once.
+    expect(form.textContent.match(/It’s the default Key Vault of/g)).toHaveLength(1);
     expect(form).not.toHaveTextContent("Platform");
+    // Shared with Identity too, both become it.
+    await userEvent.type(search, "Identity");
+    await userEvent.click(await screen.findByRole("option", { name: "Identity" }));
+    expect(form).toHaveTextContent(
+      "It’s the default Key Vault of Payments and Identity, by its URI. Registering it makes their defaults this Registered vault.",
+    );
   });
 
   it("shows why a vault failed its check, and shares it with All Teams", async () => {

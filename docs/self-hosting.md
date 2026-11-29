@@ -1363,8 +1363,13 @@ with the same arguments as ever: it sets the chart's own replicas again, which
 brings the new `api` up once `migrate` is done.
 
 ```sh
-kubectl scale deployment <release>-api --replicas=0
+kubectl scale deployment <release>-api --replicas=0 -n <namespace>
 ```
+
+If the `migrate` hook fails, the upgrade stops there and `api` stays at none:
+scale it back up to the replicas you run, with
+`kubectl scale deployment <release>-api --replicas=<n> -n <namespace>`, or
+roll back with `helm rollback`, once you've seen why.
 
 Or upgrade as usual, and expect those errors from the old `api` pods until
 they're rolled.

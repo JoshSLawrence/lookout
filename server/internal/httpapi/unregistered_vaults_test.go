@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -90,14 +91,14 @@ func (o *bindingsOrg) onOrders(orders api.AppRegistration, req api.CreateRotatio
 	return o.createBinding(o.blake, orders, *orders.ClientSecrets[0].DisplayName, req)
 }
 
-// sameKeyVaultSettings reports whether got and want are the same setting,
-// with the same connection and the same Teams' default vault URIs, in
-// order.
+// sameKeyVaultSettings reports whether got and want are the same in every
+// field, a want with no Teams' default vault URIs meaning an empty list, as
+// the API sends it.
 func sameKeyVaultSettings(got, want api.KeyVaultSettings) bool {
-	a, b := got.UnregisteredVaultConnection, want.UnregisteredVaultConnection
-	return got.UnregisteredVaults == want.UnregisteredVaults && got.Version == want.Version &&
-		got.UnregisteredBindingCount == want.UnregisteredBindingCount &&
-		(a == nil) == (b == nil) && (a == nil || *a == *b) && slices.Equal(got.TeamDefaultVaultUris, want.TeamDefaultVaultUris)
+	if want.TeamDefaultVaultUris == nil {
+		want.TeamDefaultVaultUris = []api.TeamDefaultVaultUri{}
+	}
+	return reflect.DeepEqual(got, want)
 }
 
 // TestNewOrganizationStartsWithRegisteredVaultsOnly covers the setting a new

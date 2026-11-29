@@ -1249,32 +1249,44 @@ export function teamsThatSetTheirOwn(
 
 /**
  * What registering a vault at a URI does to the Teams whose default Key
- * Vault is that URI: those it's shared with have it as the Registered
- * vault, and those it isn't lose it, with its Lock. Each sentence, or none.
+ * Vault is that URI, naming each once: those it's shared with have it as
+ * the Registered vault, and those it isn't lose it, with its Lock. "It’s the
+ * default Key Vault of Payments and Identity (Locked), by its URI.
+ * Registering it makes the Payments Team’s default this Registered vault,
+ * and clears the Identity Team’s, which it isn’t shared with, and the
+ * Lock." None if there are no such Teams.
  */
 export function registersTeamDefaultVault(
   becomes: { team: string }[],
   clears: { team: string; locked: boolean }[],
 ): string[] {
-  const names = (teams: { team: string }[]) =>
-    teams.length > 1
-      ? `${teams
-          .slice(0, -1)
-          .map((t) => t.team)
-          .join(", ")} and ${teams[teams.length - 1]?.team ?? ""}`
-      : (teams[0]?.team ?? "");
-  const out: string[] = [];
-  if (becomes.length > 0) {
-    out.push(
-      `It’s the default Key Vault of ${names(becomes)}, by its URI. Registering it makes ${becomes.length === 1 ? "that" : "those"} this Registered vault.`,
-    );
+  if (becomes.length === 0 && clears.length === 0) return [];
+  const list = (names: string[]) =>
+    names.length > 1
+      ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1] ?? ""}`
+      : (names[0] ?? "");
+  const whose = (teams: { team: string }[]) =>
+    teams.length === 1
+      ? `the ${teams[0]?.team ?? ""} Team’s`
+      : `the ${list(teams.map((t) => t.team))} Teams’`;
+  const locks = clears.filter((t) => t.locked).length;
+  const lock = locks === 0 ? "" : locks === 1 ? ", and the Lock" : ", and the Locks";
+  const intro = `It’s the default Key Vault of ${list([
+    ...becomes.map((t) => t.team),
+    ...clears.map((t) => `${t.team}${t.locked ? " (Locked)" : ""}`),
+  ])}, by its URI.`;
+  let what: string;
+  if (clears.length === 0) {
+    what =
+      becomes.length === 1
+        ? "Registering it makes its default this Registered vault."
+        : "Registering it makes their defaults this Registered vault.";
+  } else if (becomes.length === 0) {
+    what = `Registering it clears ${clears.length === 1 ? "that default" : "those defaults"}${lock}, as it isn’t shared with ${clears.length === 1 ? "that Team" : "those Teams"}.`;
+  } else {
+    what = `Registering it makes ${whose(becomes)} ${becomes.length === 1 ? "default" : "defaults"} this Registered vault, and clears ${whose(clears)}, which it isn’t shared with${lock}.`;
   }
-  if (clears.length > 0) {
-    out.push(
-      `${clearsTeamDefaultVault(clears, "Registering")} ${clears.length === 1 ? "That Team isn’t" : "Those Teams aren’t"} among those it’s shared with.`,
-    );
-  }
-  return out;
+  return [`${intro} ${what}`];
 }
 
 /**
@@ -1284,7 +1296,7 @@ export function registersTeamDefaultVault(
  */
 export function clearsTeamDefaultVault(
   teams: { team: string; locked: boolean }[],
-  doing: "Removing" | "Unsharing" | "Registering",
+  doing: "Removing" | "Unsharing",
 ): string {
   const each = teams.map((t) => `${t.team}${t.locked ? " (Locked)" : ""}`);
   const list =
