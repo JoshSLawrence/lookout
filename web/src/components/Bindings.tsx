@@ -892,7 +892,11 @@ function RepairForm({ orgSlug, app, binding: b, onDone }: Omit<ActionProps, "onO
       ) : (
         <Field
           label="Or adopt an existing client secret"
-          help={`Only if ${b.keyVaultSecretName} already holds its value: Lookout can’t check.`}
+          help={`Only if ${b.keyVaultSecretName} already holds its value: Lookout can’t check.${
+            candidates.some((s) => s.exemption && !s.exemption.inherited)
+              ? " Adopting one marked exempt ends its exemption."
+              : ""
+          }`}
         >
           <Select
             value={clientSecretId}
@@ -903,6 +907,7 @@ function RepairForm({ orgSlug, app, binding: b, onDone }: Omit<ActionProps, "onO
             {candidates.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.displayName ?? s.keyId} · {describeExpiry(s.endAt)}
+                {s.exemption && " · exempt"}
               </option>
             ))}
           </Select>
@@ -1441,7 +1446,11 @@ function BindingForm({
           <Field
             label="Client secret"
             error={errorOf(errors.clientSecretId)}
-            help="The client secret it starts from. Only unmanaged ones can be bound."
+            help={
+              unmanaged.some((s) => s.exemption && !s.exemption.inherited)
+                ? "The client secret it starts from. Only unmanaged ones can be bound. Choosing one marked exempt ends its exemption."
+                : "The client secret it starts from. Only unmanaged ones can be bound."
+            }
           >
             <Select
               value={clientSecretId}
@@ -1452,6 +1461,7 @@ function BindingForm({
               {unmanaged.map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.displayName ?? s.keyId} · {describeExpiry(s.endAt)}
+                  {s.exemption && " · exempt"}
                 </option>
               ))}
             </Select>

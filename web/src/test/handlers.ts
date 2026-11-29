@@ -211,6 +211,8 @@ export function summary(
       expiringUnmanaged: 0,
       active: 0,
       unmanagedActive: 0,
+      exemptActive: 0,
+      exemptWithoutWarnings: 0,
       orphaned: 0,
       superseded: 0,
       ...counts.clientSecrets,
@@ -220,6 +222,7 @@ export function summary(
       unmanaged: 0,
       partiallyManaged: 0,
       withUnmanagedActive: 0,
+      exempt: 0,
       withExpiredUnmanaged: 0,
       withExpiringUnmanaged: 0,
       withOrphaned: 0,
@@ -1195,6 +1198,52 @@ export const handlers = {
       "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests",
       201,
       body,
+      onRequest,
+    ),
+
+  setAppRegistrationExemption: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption",
+      "put",
+      200
+    >,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "put",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption",
+      200,
+      body,
+      onRequest,
+    ),
+
+  removeAppRegistrationExemption: (onRequest?: (r: Request) => void) =>
+    noContent(
+      "delete",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption",
+      onRequest,
+    ),
+
+  setClientSecretExemption: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption",
+      "put",
+      200
+    >,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) =>
+    json(
+      "put",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption",
+      200,
+      body,
+      onRequest,
+    ),
+
+  removeClientSecretExemption: (onRequest?: (r: Request, params: Record<string, string>) => void) =>
+    noContent(
+      "delete",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption",
       onRequest,
     ),
 

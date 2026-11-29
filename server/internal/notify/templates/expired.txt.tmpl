@@ -1,4 +1,4 @@
-{{define "title"}}An unmanaged client secret of {{.AppRegistrationName}} has expired{{end}}
+{{define "title"}}An {{if .Exemption}}exempt{{else}}unmanaged{{end}} client secret of {{.AppRegistrationName}} has expired{{end}}
 
 {{- define "body" -}}
 It expired on {{date .ExpiresAt}}, so anything still using it can no longer sign in with it.
@@ -7,10 +7,11 @@ It expired on {{date .ExpiresAt}}, so anything still using it can no longer sign
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
   (row "Key ID" "mono" .KeyID)
   (and .Hint (row "Hint" "mono" .Hint))
-  (row "Expired" "text" (date .ExpiresAt))}}
+  (row "Expired" "text" (date .ExpiresAt))
+  (and .Exemption (row "Exempt" "text" (exemption .Exemption)))}}
 
 What to do:
-Once nothing uses it, remove it from the app registration in Entra: it’s unmanaged, and Lookout never deletes unmanaged client secrets.
+Once nothing uses it, remove it from the app registration in Entra: {{if .Exemption}}it’s exempt from management, and Lookout never deletes an exempt client secret{{else}}it’s unmanaged, and Lookout never deletes unmanaged client secrets{{end}}.
 {{- if .AppRegistrationURL}}
 
 Open the app registration:

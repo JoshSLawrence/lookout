@@ -155,6 +155,9 @@ var specs = []spec{
 	{ClaimRequestApproved, GroupClaims, relApp},
 	{ClaimRequestDenied, GroupClaims, relApp},
 	{ClaimRequestCancelled, GroupClaims, relApp},
+	{ExemptionSet, GroupClaims, relApp | RelTeam},
+	{ExemptionChanged, GroupClaims, relApp | RelTeam},
+	{ExemptionRemoved, GroupClaims, relApp | RelTeam},
 
 	{BindingCreated, GroupRotation, relApp | RelTeam},
 	{BindingUpdated, GroupRotation, relApp},

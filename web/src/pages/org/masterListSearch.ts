@@ -13,6 +13,8 @@ const yesNoKeys = [
   "claimed",
   "managed",
   "hasUnmanagedClientSecrets",
+  "hasExemptClientSecrets",
+  "hasClientSecretsWithoutExpiryWarnings",
   "hasExpiredClientSecrets",
   "hasOrphanedClientSecrets",
   "hasExpiredUnmanagedClientSecrets",

@@ -20,6 +20,9 @@
 {{- if .More.Parts}}
 {{template "detail" .More}}
 {{- end}}
+{{- if .LeftOut.Parts}}
+{{template "detail" .LeftOut}}
+{{- end}}
 {{- end}}
 {{- range $d.Sections}}
 {{template "section-heading" (sectionHeading .Heading .Aside)}}

@@ -83,9 +83,20 @@ type Filter struct {
 	// HasUnmanagedClientSecrets keeps those with (true) or without (false)
 	// a client secret that countsAsUnmanaged: one that still works, on an
 	// app registration still in Entra that isn't a connection's, that's
-	// neither managed nor superseded. The summary's WithUnmanagedActive
-	// counts the same app registrations.
+	// neither managed, superseded nor exempt. An exempt client secret
+	// doesn't count. The summary's WithUnmanagedActive counts the same app
+	// registrations.
 	HasUnmanagedClientSecrets *bool
+	// HasExemptClientSecrets keeps those with (true) or without (false) an
+	// exempt client secret that counts towards their status
+	// (countsAsExempt), as the summary's ExemptActive counts them.
+	HasExemptClientSecrets *bool
+	// HasClientSecretsWithoutExpiryWarnings keeps those with (true) or
+	// without (false) a client secret that expires, expired ones included,
+	// whose exemption turns expiry warnings off, on an app registration in
+	// Entra that isn't a connection's: those a digest's Needs attention
+	// leaves out (dbq.CountDigestSilenced), whenever they expire.
+	HasClientSecretsWithoutExpiryWarnings *bool
 	// MinClientSecrets and MaxClientSecrets bound the client secret count,
 	// inclusive.
 	MinClientSecrets, MaxClientSecrets *int
@@ -221,15 +232,21 @@ type AppRegistration struct {
 	ClientSecretCount int
 	// NextExpiry is when its next client secret expires, or nil if none is
 	// still to expire. Superseded client secrets don't count: they're
-	// expected to expire, and are then cleaned up.
+	// expected to expire, and are then cleaned up. Nor do those an
+	// exemption turns expiry warnings off for.
 	NextExpiry *time.Time
-	// Management is its status, and UnmanagedClientSecrets how many of its
-	// client secrets that count are unmanaged, as of the time it was read
-	// (ManagementOf).
+	// Management is its status, and UnmanagedClientSecrets and
+	// ExemptClientSecrets how many of its client secrets that count are
+	// unmanaged and exempt, as of the time it was read (ManagementOf).
 	Management             Management
 	UnmanagedClientSecrets int
-	ClientSecrets          []dbq.ClientSecretView
-	Certificates           []dbq.Certificate
+	ExemptClientSecrets    int
+	// Exemptions are those on it and its client secrets, its own first.
+	// One on a client secret is in force only while the client secret's
+	// Exempt says so.
+	Exemptions    []dbq.ListExemptionsOfRow
+	ClientSecrets []dbq.ClientSecretView
+	Certificates  []dbq.Certificate
 }
 
 // AppRegistrationPage is one page of the master list.
@@ -266,13 +283,24 @@ const notSuperseded = `NOT %[1]s.superseded`
 // listFrom is the FROM clause of the page and count queries: each app
 // registration with its client secret count and next expiry, which an
 // index on client_secrets (app_registration_id, end_at), which includes
-// superseded, answers per app registration.
+// superseded, answers per app registration. A client secret an exemption
+// turns expiry warnings off for doesn't count towards the next expiry,
+// read through client_secret_view only for the app registrations with
+// such an exemption, of which there are few.
 var listFrom = `FROM app_registration_view a
 CROSS JOIN LATERAL (
 	SELECT count(*)::integer AS client_secret_count,
 		min(c.end_at) FILTER (WHERE c.end_at > @now AND ` + fmt.Sprintf(notSuperseded, "c") + `) AS next_expiry
 	FROM client_secrets c
 	WHERE c.app_registration_id = a.id
+) s0
+CROSS JOIN LATERAL (
+	SELECT s0.client_secret_count, CASE
+		WHEN EXISTS (SELECT 1 FROM exemptions x WHERE x.app_registration_id = a.id AND NOT x.expiry_warnings)
+		THEN (SELECT min(v.end_at) FROM client_secret_view v
+			WHERE v.app_registration_id = a.id AND v.end_at > @now AND NOT v.superseded AND v.expiry_warnings)
+		ELSE s0.next_expiry
+	END AS next_expiry
 ) s`
 
 // sortKeys are the SQL each Sort orders by, ascending and descending, and
@@ -361,7 +389,7 @@ func (f Filter) validate() error {
 	}
 	for _, m := range f.Management {
 		if !m.Valid() {
-			return fmt.Errorf("%w: management is managed, partially_managed or unmanaged", ErrInvalidFilter)
+			return fmt.Errorf("%w: management is managed, partially_managed, exempt or unmanaged", ErrInvalidFilter)
 		}
 	}
 	return nil
@@ -406,6 +434,12 @@ func (f Filter) build(orgID uuid.UUID, now time.Time) *listQuery {
 		// A client secret that counts as unmanaged, as the summary's
 		// UnmanagedActive counts them.
 		q.add(either(*f.HasUnmanagedClientSecrets, "", "NOT ") + unmanagedClientSecretSQL)
+	}
+	if f.HasExemptClientSecrets != nil {
+		q.add(either(*f.HasExemptClientSecrets, "", "NOT ") + exemptClientSecretSQL)
+	}
+	if f.HasClientSecretsWithoutExpiryWarnings != nil {
+		q.add(either(*f.HasClientSecretsWithoutExpiryWarnings, "", "NOT ") + silencedClientSecretSQL)
 	}
 	if f.MinClientSecrets != nil {
 		q.add("s.client_secret_count >= @min_client_secrets", "min_client_secrets", *f.MinClientSecrets)
@@ -492,15 +526,63 @@ const (
 	// self-rotated.
 	managedSQL = "(" + claimedSQL + " OR " + selfRotatedSQL + ")"
 	// unmanagedClientSecretSQL is whether the app registration has a
-	// client secret that countsAsUnmanaged: one that still
-	// works, on an app registration in Entra that isn't a connection's,
-	// that's neither managed nor superseded.
-	unmanagedClientSecretSQL = "(a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection" +
-		" AND NOT a.is_key_vault_connection AND EXISTS (SELECT 1 FROM client_secret_view u WHERE u.app_registration_id = a.id" +
-		" AND NOT u.managed AND NOT u.superseded AND (u.end_at IS NULL OR u.end_at > @now)))"
-	// partiallyManagedSQL is claimed with an unmanaged client secret that
-	// counts.
-	partiallyManagedSQL = "(" + claimedSQL + " AND " + unmanagedClientSecretSQL + ")"
+	// client secret that countsAsUnmanaged: one that still works, on an
+	// app registration in Entra that isn't a connection's, that's neither
+	// managed, superseded nor exempt. The app registration's own
+	// conditions are inside the EXISTS, so that NOT of it is still an
+	// anti-join rather than a subquery run for every row, whose cost would
+	// have Postgres compile the query (JIT), which takes longer than
+	// running it.
+	unmanagedClientSecretSQL = "EXISTS (SELECT 1 FROM client_secret_view u WHERE u.app_registration_id = a.id" +
+		" AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection AND NOT a.is_key_vault_connection" +
+		" AND NOT u.managed AND NOT u.superseded AND NOT u.exempt AND (u.end_at IS NULL OR u.end_at > @now))"
+	// exemptClientSecretSQL is whether it has a client secret that
+	// countsAsExempt.
+	exemptClientSecretSQL = "EXISTS (SELECT 1 FROM client_secret_view u WHERE u.app_registration_id = a.id" +
+		" AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection AND NOT a.is_key_vault_connection" +
+		" AND u.exempt AND NOT u.superseded AND (u.end_at IS NULL OR u.end_at > @now))"
+	// silencedClientSecretSQL is whether it has a client secret that
+	// expires, expired or not, whose exemption turns expiry warnings off,
+	// on an app registration in Entra that isn't a connection's, as
+	// dbq.CountDigestSilenced counts them. A client secret's warnings are
+	// off only under an exemption that turns them off, its own or its app
+	// registration's, x, and few have one: so the client secrets are read
+	// once, from the Organization's exemptions with warnings off, rather
+	// than for every app registration. It restates client_secret_view's
+	// exempt and expiry_warnings as joins, which Postgres can estimate,
+	// where the view's columns are a subquery each for every client
+	// secret: neither managed, superseded nor orphaned, and with no
+	// exemption of its own, y, that keeps the warnings x turns off.
+	// TestManagementAgrees holds it to the view.
+	//
+	// The inner OFFSET 0 keeps the client secrets a subquery for each
+	// exemption, read through their index, rather than a join with all of
+	// them; the outer one keeps the exemptions a list read once, rather
+	// than a join run for every app registration.
+	silencedClientSecretSQL = "(a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection" +
+		" AND NOT a.is_key_vault_connection AND a.id IN (SELECT x.app_registration_id FROM exemptions x" +
+		" WHERE x.organization_id = @organization_id AND NOT x.expiry_warnings AND EXISTS (SELECT 1 FROM client_secrets u" +
+		" LEFT JOIN binding_client_secrets m ON m.app_registration_id = u.app_registration_id AND m.key_id = u.key_id" +
+		" LEFT JOIN orphaned_client_secrets o ON o.app_registration_id = u.app_registration_id AND o.key_id = u.key_id" +
+		" LEFT JOIN exemptions y ON y.app_registration_id = u.app_registration_id AND y.key_id = u.key_id" +
+		" WHERE u.app_registration_id = x.app_registration_id AND (x.key_id IS NULL OR u.key_id = x.key_id)" +
+		" AND u.end_at IS NOT NULL AND NOT u.superseded AND m.key_id IS NULL AND o.key_id IS NULL" +
+		" AND (y.id IS NULL OR NOT y.expiry_warnings)" +
+		" AND NOT EXISTS (SELECT 1 FROM rotation_pending_client_secrets p" +
+		" WHERE p.app_registration_id = u.app_registration_id AND p.key_id = u.key_id) OFFSET 0) OFFSET 0))"
+	// exemptionHoldsSQL is whether an exemption makes the app registration
+	// Exempt, but for its unmanaged client secrets: it has no Rotation
+	// binding, and has an exemption of its own or a client secret that
+	// countsAsExempt. It's read from exemptions, which few app
+	// registrations have: a client secret is exempt only under its own
+	// exemption or its app registration's. An exemption needs a claim, so
+	// it holds only on a claimed app registration.
+	exemptionHoldsSQL = "EXISTS (SELECT 1 FROM exemptions x WHERE x.app_registration_id = a.id" +
+		" AND NOT EXISTS (SELECT 1 FROM rotation_bindings b WHERE b.app_registration_id = a.id)" +
+		" AND (x.key_id IS NULL OR (a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection" +
+		" AND NOT a.is_key_vault_connection AND EXISTS (SELECT 1 FROM client_secret_view u" +
+		" WHERE u.app_registration_id = x.app_registration_id AND u.key_id = x.key_id" +
+		" AND u.exempt AND NOT u.superseded AND (u.end_at IS NULL OR u.end_at > @now)))))"
 )
 
 // unmanagedSQL is NOT a.managed, as two anti-joins.
@@ -508,26 +590,32 @@ var unmanagedSQL = []string{"NOT " + claimedSQL, "NOT " + selfRotatedSQL}
 
 // managementSQL is the condition for each status, as conditions that all
 // hold.
+//
+// Exempt is claimed, with no unmanaged client secret, where an exemption
+// holds. Managed is managed with neither: a connection's that's
+// self-rotated has no client secret that counts, and no exemption, since
+// it can't be claimed.
 var managementSQL = map[Management][]string{
 	ManagementUnmanaged:        unmanagedSQL,
 	ManagementPartiallyManaged: {claimedSQL, unmanagedClientSecretSQL},
-	ManagementManaged:          {managedSQL, "NOT " + partiallyManagedSQL},
+	ManagementExempt:           {claimedSQL, "NOT " + unmanagedClientSecretSQL, exemptionHoldsSQL},
+	ManagementManaged:          {managedSQL, "NOT " + unmanagedClientSecretSQL, "NOT " + exemptionHoldsSQL},
 }
 
 // buildManagement keeps the app registrations with any of the filter's
-// statuses. Each app registration has exactly one, so any two are the
-// third's opposite, and all three keep everything.
+// statuses. Each app registration has exactly one, so several are the
+// others' opposite, and all of them keep everything.
 func (f Filter) buildManagement(q *listQuery) {
 	keep := map[Management]bool{}
 	for _, m := range f.Management {
 		keep[m] = true
 	}
-	switch len(keep) {
-	case 1:
+	switch {
+	case len(keep) == 1:
 		for m := range keep {
 			q.addAll(managementSQL[m])
 		}
-	case 2:
+	case len(keep) < len(Managements()):
 		for _, m := range Managements() {
 			if !keep[m] {
 				q.add("NOT (" + strings.Join(managementSQL[m], " AND ") + ")")
@@ -722,7 +810,8 @@ func (s *Service) AppRegistrationIn(ctx context.Context, db dbq.DBTX, m tenancy.
 	a := items[0]
 	a.ClientSecretCount = len(a.ClientSecrets)
 	for _, cs := range a.ClientSecrets {
-		if cs.EndAt != nil && cs.EndAt.After(now) && !cs.Superseded && (a.NextExpiry == nil || cs.EndAt.Before(*a.NextExpiry)) {
+		warns := cs.ExpiryWarnings == nil || *cs.ExpiryWarnings
+		if cs.EndAt != nil && cs.EndAt.After(now) && !cs.Superseded && warns && (a.NextExpiry == nil || cs.EndAt.Before(*a.NextExpiry)) {
 			a.NextExpiry = cs.EndAt
 		}
 	}
@@ -740,6 +829,22 @@ func withCredentials(ctx context.Context, q *dbq.Queries, rows []dbq.AppRegistra
 	if err != nil {
 		return nil, fmt.Errorf("list client secrets: %w", err)
 	}
+	exemptions, err := q.ListExemptionsOf(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list exemptions: %w", err)
+	}
+	boundIDs, err := q.ListBoundAppRegistrationsOf(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list the app registrations with Rotation bindings: %w", err)
+	}
+	bound := map[uuid.UUID]bool{}
+	for _, id := range boundIDs {
+		bound[id] = true
+	}
+	byExemption := map[uuid.UUID][]dbq.ListExemptionsOfRow{}
+	for _, x := range exemptions {
+		byExemption[x.AppRegistrationID] = append(byExemption[x.AppRegistrationID], x)
+	}
 	certs, err := q.ListCertificatesOf(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("list certificates: %w", err)
@@ -754,8 +859,13 @@ func withCredentials(ctx context.Context, q *dbq.Queries, rows []dbq.AppRegistra
 	}
 	out := make([]AppRegistration, len(rows))
 	for i, r := range rows {
-		out[i] = AppRegistration{AppRegistrationView: r, ClientSecrets: bySecret[r.ID], Certificates: byCert[r.ID]}
-		out[i].Management, out[i].UnmanagedClientSecrets = ManagementOf(r, out[i].ClientSecrets, now)
+		out[i] = AppRegistration{
+			AppRegistrationView: r, ClientSecrets: bySecret[r.ID], Certificates: byCert[r.ID], Exemptions: byExemption[r.ID],
+		}
+		own := len(out[i].Exemptions) > 0 && out[i].Exemptions[0].KeyID == nil
+		var n ManagementCounts
+		out[i].Management, n = ManagementOf(r, out[i].ClientSecrets, Coverage{Exempt: own, Bound: bound[r.ID]}, now)
+		out[i].UnmanagedClientSecrets, out[i].ExemptClientSecrets = n.Unmanaged, n.Exempt
 	}
 	return out, nil
 }

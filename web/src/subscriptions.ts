@@ -1,4 +1,4 @@
-import type { SubscriptionEventKind, SubscriptionRule } from "./api/client";
+import type { Management, SubscriptionEventKind, SubscriptionRule } from "./api/client";
 import type { MasterListSearch } from "./pages/org/masterListSearch";
 
 /** The event kinds a Subscription can choose, in the order the UI lists them. */
@@ -53,6 +53,8 @@ export interface SubscriptionDraft {
 /** A master list filter that a Subscription's rule can't express. */
 export type UnmappedFilter =
   | "hasUnmanagedClientSecrets"
+  | "hasExemptClientSecrets"
+  | "hasClientSecretsWithoutExpiryWarnings"
   | "minClientSecrets"
   | "maxClientSecrets"
   | "expiringWithinDays"
@@ -72,6 +74,10 @@ export type UnmappedFilter =
 export const unmappedFilterReason: Record<UnmappedFilter, string> = {
   hasUnmanagedClientSecrets:
     "“Unmanaged client secrets” describes an app registration as it is right now. To hear about unmanaged client secrets, keep the Expiry warning and Expired events, which are only about them.",
+  hasExemptClientSecrets:
+    "“Exempt client secrets” describes an app registration as it is right now, and an exemption can be set or removed at any time, so a rule can’t follow it.",
+  hasClientSecretsWithoutExpiryWarnings:
+    "“Client secrets without expiry warnings” describes an app registration as it is right now, and an exemption’s expiry warnings can be turned on or off at any time, so a rule can’t follow it.",
   minClientSecrets:
     "“Client secrets, at least” counts client secrets as they are right now, and the count changes as they come and go, so a rule can’t follow it.",
   maxClientSecrets:
@@ -187,6 +193,9 @@ export function defaultEventKinds(managed: boolean | undefined): SubscriptionEve
   return subscriptionEventKinds.filter((k) => k.managed === managed).map((k) => k.kind);
 }
 
+/** The management statuses of app registrations a Team claims. */
+const claimedStatuses: readonly Management[] = ["managed", "partially_managed", "exempt"];
+
 /**
  * Turns the master list's filters into a new Subscription: every filter a
  * rule can express becomes part of it, and the rest are listed in
@@ -214,15 +223,16 @@ export function draftFromMasterList(s: MasterListSearch): SubscriptionDraft {
   }
   // To a Subscription, a managed app registration is one a Team claims: it
   // never matches a connection's, which the list's Managed keeps too.
-  // Unmanaged is unclaimed, and Managed or Partially managed together are
-  // claimed; anything else depends on client secrets right now.
+  // Unmanaged is unclaimed, and Managed, Partially managed and Exempt
+  // together are claimed; anything else depends on client secrets and
+  // exemptions right now.
   let managed = s.managed;
   if (managed === undefined && s.management !== undefined) {
     const ms = new Set(s.management);
-    const claimed = ms.has("managed") || ms.has("partially_managed");
+    const claimed = claimedStatuses.filter((m) => ms.has(m)).length;
     if (!ms.has("unmanaged")) managed = true;
-    else if (!claimed) managed = false;
-    if (claimed && !(ms.has("managed") && ms.has("partially_managed"))) unmapped.push("management");
+    else if (claimed === 0) managed = false;
+    if (claimed > 0 && claimed < claimedStatuses.length) unmapped.push("management");
   } else if (s.management !== undefined) {
     unmapped.push("management");
   }
@@ -234,6 +244,8 @@ export function draftFromMasterList(s: MasterListSearch): SubscriptionDraft {
   }
   for (const key of [
     "hasUnmanagedClientSecrets",
+    "hasExemptClientSecrets",
+    "hasClientSecretsWithoutExpiryWarnings",
     "minClientSecrets",
     "maxClientSecrets",
     "expiringWithinDays",

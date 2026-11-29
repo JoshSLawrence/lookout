@@ -30,6 +30,13 @@ import {
 import { AppRegistrationActivity } from "../../components/AppRegistrationActivity";
 import { CleanupDialog } from "../../components/Bindings";
 import { ClaimActions, PendingClaimRequests } from "../../components/Claims";
+import {
+  AppExemptionCallout,
+  AppExemptionDialogs,
+  ClientSecretExemptionMenu,
+  ExemptionLine,
+} from "../../components/Exemptions";
+import { useExemptionDialogs } from "../../exemptions";
 import { NoteCard, NoteEditor } from "../../components/NoteEditor";
 import {
   RotationBindings,
@@ -40,6 +47,7 @@ import {
 import { SelfRotationStatus } from "../../components/SelfRotation";
 import { TabbedPage } from "../../components/TabbedPage";
 import {
+  ActionGroup,
   Button,
   Callout,
   Card,
@@ -47,6 +55,7 @@ import {
   DefinitionList,
   DropdownMenu,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   EmptyState,
   ErrorAlert,
   ListStatus,
@@ -177,6 +186,12 @@ function AppRegistrationView({
   const rateLimited =
     refresh.error instanceof ApiError && refresh.error.status === 429 ? refresh.error : null;
   const attention = attentionCount(d.bindings);
+  const {
+    mode: exemptionMode,
+    setMode: setExemptionMode,
+    trigger: moreTrigger,
+    returnFocus: returnFocusToMore,
+  } = useExemptionDialogs();
 
   const tabs: (Tab & { value: AppRegistrationTab })[] = [
     connection
@@ -276,6 +291,7 @@ function AppRegistrationView({
             label={`More actions for ${app.displayName}`}
             trigger={
               <Button
+                ref={moreTrigger}
                 variant="ghost"
                 icon={Ellipsis}
                 aria-label={`More actions for ${app.displayName}`}
@@ -306,7 +322,45 @@ function AppRegistrationView({
             >
               {refresh.isPending ? "Refreshing…" : "Refresh from Entra"}
             </DropdownMenuItem>
+            {d.canExempt && (
+              <>
+                <DropdownMenuSeparator />
+                {app.exemption ? (
+                  <>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        setExemptionMode("exempt");
+                      }}
+                    >
+                      Edit exemption…
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        setExemptionMode("remove");
+                      }}
+                    >
+                      Remove exemption…
+                    </DropdownMenuItem>
+                  </>
+                ) : (
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      setExemptionMode("exempt");
+                    }}
+                  >
+                    Exempt this app registration…
+                  </DropdownMenuItem>
+                )}
+              </>
+            )}
           </DropdownMenu>
+          <AppExemptionDialogs
+            orgSlug={orgSlug}
+            app={app}
+            mode={exemptionMode}
+            onModeChange={setExemptionMode}
+            onCloseAutoFocus={returnFocusToMore}
+          />
         </>
       }
       notices={
@@ -318,6 +372,7 @@ function AppRegistrationView({
           ) : (
             <ErrorAlert error={refresh.error} />
           )}
+          {app.exemption && <AppExemptionCallout exemption={app.exemption} />}
           {app.deletedInEntraAt && (
             <Notice>
               A sync found this app registration deleted in Entra on{" "}
@@ -683,6 +738,15 @@ function SecretPills({
   cleanup?: ReactNode;
 }) {
   if (!role) {
+    if (secret.exemption) {
+      return (
+        <div className="flex flex-col items-start gap-1 self-stretch">
+          <ClientSecretBadge secret={secret} app={app} />
+          {/* A space, so the row's text doesn't run "Exempt" into the line. */}{" "}
+          <ExemptionLine exemption={secret.exemption} />
+        </div>
+      );
+    }
     return (
       <div className="flex flex-wrap gap-1.5">
         <ClientSecretBadge secret={secret} app={app} />
@@ -788,7 +852,11 @@ function ClientSecrets({
     "Client secret",
     ...(compact ? [] : ["Expires", "Managed"]),
     "Note",
-    { label: "Subscribe", kind: "actions", className: stickyActionsHead },
+    {
+      label: detail.canExempt ? "Actions" : "Subscribe",
+      kind: "actions",
+      className: stickyActionsHead,
+    },
   ];
   return (
     <>
@@ -808,6 +876,7 @@ function ClientSecrets({
             app.management === "partially_managed" &&
               `${String(app.unmanagedClientSecrets)} unmanaged, working`,
             expired > 0 && `${String(expired)} unmanaged, expired`,
+            app.exemptClientSecrets > 0 && `${String(app.exemptClientSecrets)} exempt`,
           ]}
         />
       )}
@@ -887,20 +956,25 @@ function ClientSecrets({
                         )}
                         <Cell className="align-top">{view}</Cell>
                         <Cell actions className={cx("align-top", stickyActions)}>
-                          <Link
-                            to="/o/$orgSlug/notifications"
-                            params={{ orgSlug }}
-                            search={{
-                              subscribe: true,
-                              clientSecretAppRegistrationId: app.id,
-                              clientSecretKeyId: s.keyId,
-                            }}
-                            aria-label={`Subscribe to the client secret ${name}`}
-                            title="Subscribe"
-                            className={buttonStyles("ghost", "xs", { iconOnly: true })}
-                          >
-                            <Bell aria-hidden size={14} className="shrink-0" />
-                          </Link>
+                          <ActionGroup>
+                            <Link
+                              to="/o/$orgSlug/notifications"
+                              params={{ orgSlug }}
+                              search={{
+                                subscribe: true,
+                                clientSecretAppRegistrationId: app.id,
+                                clientSecretKeyId: s.keyId,
+                              }}
+                              aria-label={`Subscribe to the client secret ${name}`}
+                              title="Subscribe"
+                              className={buttonStyles("ghost", "xs", { iconOnly: true })}
+                            >
+                              <Bell aria-hidden size={14} className="shrink-0" />
+                            </Link>
+                            {detail.canExempt && (
+                              <ClientSecretExemptionMenu orgSlug={orgSlug} app={app} secret={s} />
+                            )}
+                          </ActionGroup>
                         </Cell>
                       </tr>
                       {/* Editing the Note takes the row's full width, under it. */}

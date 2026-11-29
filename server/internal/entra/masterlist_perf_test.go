@@ -118,6 +118,22 @@ func seedPerfOrganization(t *testing.T, pool *pgxpool.Pool, slug string, apps in
 				SELECT 1 FROM binding_client_secrets m WHERE m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id)
 			ORDER BY s.app_registration_id, s.key_id
 			LIMIT 10)`,
+		// Every third claimed app registration is exempt as a whole, and
+		// every second's unmanaged client secrets each by itself, half of
+		// them with expiry warnings off, so the management filters, the
+		// next expiry and the summary read exemptions at scale.
+		`INSERT INTO exemptions (organization_id, app_registration_id, key_id, team_id, reason)
+		SELECT @org, a.id, NULL, c.team_id, 'Rotated by hand'
+		FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM app_registrations WHERE organization_id = @org) AS a
+		JOIN claims c ON c.app_registration_id = a.id
+		WHERE a.n % 21 = 0`,
+		`INSERT INTO exemptions (organization_id, app_registration_id, key_id, team_id, reason, expiry_warnings)
+		SELECT @org, a.id, s.key_id, c.team_id, 'Pasted into a vendor portal', a.n % 28 <> 0
+		FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM app_registrations WHERE organization_id = @org) AS a
+		JOIN claims c ON c.app_registration_id = a.id
+		JOIN client_secrets s ON s.app_registration_id = a.id
+		WHERE a.n % 14 = 0 AND NOT EXISTS (
+			SELECT 1 FROM binding_client_secrets m WHERE m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id)`,
 		// Every fifth binding is paused and every sixth Broken, and every
 		// eleventh unclaimed app registration has an orphaned client
 		// secret, so the filters for what needs attention time lists that
@@ -205,7 +221,13 @@ func TestMasterListPerformance(t *testing.T) {
 		"has expired unmanaged client secrets": true, "unmanaged expiring within 30 days": true,
 		"has orphaned client secrets needing attention": true, "bindings needing attention": true,
 		"superseded client secrets still working": true, "rotating within 30 days": true,
-		"Managed": true, "Partially managed": true,
+		"Managed": true, "Partially managed": true, "has exempt client secrets": true,
+		"has client secrets without expiry warnings": true,
+	}
+	// The index each filter that starts from a small table must read it by.
+	startsFrom := map[string]string{
+		"has client secrets without expiry warnings": "exemptions_without_warnings_idx",
+		"no client secrets without expiry warnings":  "exemptions_without_warnings_idx",
 	}
 	for _, tc := range []struct {
 		name string
@@ -234,6 +256,16 @@ func TestMasterListPerformance(t *testing.T) {
 		{"Managed", entra.ListOptions{Filter: entra.Filter{Management: []entra.Management{entra.ManagementManaged}}}, false},
 		{"Partially managed", entra.ListOptions{Filter: entra.Filter{Management: []entra.Management{entra.ManagementPartiallyManaged}}}, false},
 		{"Unmanaged", entra.ListOptions{Filter: entra.Filter{Management: []entra.Management{entra.ManagementUnmanaged}}}, true},
+		{"Exempt", entra.ListOptions{Filter: entra.Filter{Management: []entra.Management{entra.ManagementExempt}}}, false},
+		{"Managed or Exempt", entra.ListOptions{Filter: entra.Filter{Management: []entra.Management{
+			entra.ManagementManaged, entra.ManagementExempt,
+		}}}, false},
+		{"all but Managed", entra.ListOptions{Filter: entra.Filter{Management: []entra.Management{
+			entra.ManagementPartiallyManaged, entra.ManagementExempt, entra.ManagementUnmanaged,
+		}}}, false},
+		{"has exempt client secrets", entra.ListOptions{Filter: entra.Filter{HasExemptClientSecrets: &yes}}, false},
+		{"has client secrets without expiry warnings", entra.ListOptions{Filter: entra.Filter{HasClientSecretsWithoutExpiryWarnings: &yes}}, false},
+		{"no client secrets without expiry warnings", entra.ListOptions{Filter: entra.Filter{HasClientSecretsWithoutExpiryWarnings: &no}}, true},
 		{"Managed or Partially managed", entra.ListOptions{Filter: entra.Filter{Management: []entra.Management{
 			entra.ManagementManaged, entra.ManagementPartiallyManaged,
 		}}}, false},
@@ -290,6 +322,11 @@ func TestMasterListPerformance(t *testing.T) {
 			}
 			if tc.byName && (strings.Contains(plan, "Seq Scan on app_registrations") || !strings.Contains(plan, "app_registrations_list_idx")) {
 				t.Errorf("the page query doesn't walk app_registrations_list_idx:\n%s", plan)
+			}
+			// A filter that starts from a small table reads it through its
+			// own index, rather than every row of it.
+			if index := startsFrom[tc.name]; index != "" && !strings.Contains(plan, index) {
+				t.Errorf("the page query doesn't read %s:\n%s", index, plan)
 			}
 		})
 	}

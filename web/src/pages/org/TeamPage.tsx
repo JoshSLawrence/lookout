@@ -43,6 +43,7 @@ import {
   CountValue,
   ExpiredCount,
   ExpiringCount,
+  ExemptCount,
   PartiallyManagedCount,
   RotatingCount,
   SupersededCount,
@@ -475,6 +476,10 @@ function AtAGlance({ orgSlug, team }: { orgSlug: string; team: Team }) {
     {
       term: "Unmanaged client secrets",
       detail: <UnmanagedCount summary={s} failed={failed} />,
+    },
+    {
+      term: "Exempt client secrets",
+      detail: <ExemptCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />,
     },
     {
       term: `Rotating in ${String(expiringWithinDays)} days`,

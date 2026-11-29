@@ -504,9 +504,14 @@ function NeedsAttention({ orgSlug, summary }: { orgSlug: string; summary: Summar
 
 // --- Organization -----------------------------------------------------------
 
-/** "4 have a Rotation binding", for the managed client secrets. */
-function bound(n: number): string {
-  return `${n.toLocaleString()} ${n === 1 ? "has" : "have"} a Rotation binding`;
+/**
+ * "4 have a Rotation binding", for the managed client secrets, and ", 12
+ * are exempt" for those an exemption takes out of the unmanaged count.
+ */
+function bound(n: number, exempt: number): string {
+  const has = `${n.toLocaleString()} ${n === 1 ? "has" : "have"} a Rotation binding`;
+  if (exempt === 0) return has;
+  return `${has}, ${exempt.toLocaleString()} ${exempt === 1 ? "is" : "are"} exempt`;
 }
 
 /**
@@ -581,7 +586,7 @@ function Organization({
                 : undefined
               : cs.active === 0
                 ? "No active client secrets"
-                : `of ${counted(cs.active, "active client secret")}${onApps(cs.unmanagedActive, apps?.withUnmanagedActive)}. ${bound(cs.active - cs.unmanagedActive)}`
+                : `of ${counted(cs.active, "active client secret")}${onApps(cs.unmanagedActive, apps?.withUnmanagedActive)}. ${bound(cs.active - cs.unmanagedActive - cs.exemptActive, cs.exemptActive)}`
           }
           link={masterList(orgSlug, { hasUnmanagedClientSecrets: true })}
         />

@@ -74,6 +74,8 @@ const connectionApp: AppRegistration = {
   managed: true,
   management: "managed",
   unmanagedClientSecrets: 0,
+  exemptClientSecrets: 0,
+  exemption: null,
   deletedInEntraAt: null,
   lastSyncedAt: "2026-11-15T12:00:00Z",
   refreshedAt: null,
@@ -95,6 +97,7 @@ function detail(over: Partial<AppRegistrationDetail> = {}): AppRegistrationDetai
     // Even if the API said so, a connection's app registration gets no
     // binding UI.
     canManageBindings: true,
+    canExempt: false,
     rotationPropagationWaitSeconds: 600,
     canSeeActivity: false,
     ...over,
@@ -343,6 +346,7 @@ describe("self-rotation", () => {
       managed: false,
       superseded: false,
       orphaned: false,
+      exemption: null,
     });
     server.use(
       handlers.appRegistration(

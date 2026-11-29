@@ -405,6 +405,7 @@ func (e LifetimeDays) Valid() bool {
 
 // Defines values for Management.
 const (
+	ManagementExempt           Management = "exempt"
 	ManagementManaged          Management = "managed"
 	ManagementPartiallyManaged Management = "partially_managed"
 	ManagementUnmanaged        Management = "unmanaged"
@@ -413,6 +414,8 @@ const (
 // Valid indicates whether the value is a known member of the Management enum.
 func (e Management) Valid() bool {
 	switch e {
+	case ManagementExempt:
+		return true
 	case ManagementManaged:
 		return true
 	case ManagementPartiallyManaged:
@@ -1471,6 +1474,16 @@ type AppRegistration struct {
 	DisplayName      string             `json:"displayName"`
 	EntraTenantId    openapi_types.UUID `json:"entraTenantId"`
 
+	// ExemptClientSecrets How many of its client secrets that still work, as for
+	// `unmanagedClientSecrets`, are exempt: an exemption, their own or
+	// the app registration's, is in force on them.
+	ExemptClientSecrets int `json:"exemptClientSecrets"`
+
+	// Exemption Its own exemption, which covers every client secret on it that
+	// no Rotation binding has, including those added later. Null if it
+	// has none.
+	Exemption *Exemption `json:"exemption"`
+
 	// Id Lookout's ID for the app registration.
 	Id openapi_types.UUID `json:"id"`
 
@@ -1506,6 +1519,10 @@ type AppRegistration struct {
 	// - `partially_managed`: a Team claims it, and at least one of its
 	//   client secrets that still work is unmanaged
 	//   (`unmanagedClientSecrets`). Expired client secrets don't count.
+	// - `exempt`: a Team claims it, none of its client secrets that still
+	//   work is unmanaged, it has no Rotation binding, and it has an
+	//   exemption of its own (`exemption`), or exempt client secrets
+	//   (`exemptClientSecrets`). Lookout manages nothing on it.
 	// - `unmanaged`: no Team claims it, and it isn't a connection's with
 	//   self-rotation on.
 	Management Management `json:"management"`
@@ -1540,8 +1557,9 @@ type AppRegistration struct {
 	// UnmanagedClientSecrets How many of its client secrets that still work are unmanaged:
 	// those that haven't expired and aren't superseded, on an app
 	// registration still in Entra that isn't a connection's, that no
-	// Rotation binding has. Orphaned ones are unmanaged. For an
-	// unclaimed app registration it's every one that still works.
+	// Rotation binding has and no exemption is in force on. Orphaned
+	// ones are unmanaged. For an unclaimed app registration it's every
+	// one that still works.
 	UnmanagedClientSecrets int `json:"unmanagedClientSecrets"`
 
 	// WriteAccess Whether Lookout can rotate its client secrets: its Entra
@@ -1568,6 +1586,9 @@ type AppRegistrationBindingCounts struct {
 
 // AppRegistrationCounts defines model for AppRegistrationCounts.
 type AppRegistrationCounts struct {
+	// Exempt Those whose status is Exempt, as the master list's `management=exempt` keeps them.
+	Exempt int `json:"exempt"`
+
 	// PartiallyManaged Those a Team claims with an unmanaged client secret that still works, as the master list's `management=partially_managed` keeps them.
 	PartiallyManaged int `json:"partiallyManaged"`
 
@@ -1595,7 +1616,7 @@ type AppRegistrationCounts struct {
 	// WithSuperseded Those with a client secret counted in `clientSecrets.superseded`.
 	WithSuperseded int `json:"withSuperseded"`
 
-	// WithUnmanagedActive Those with a client secret counted in `clientSecrets.unmanagedActive`.
+	// WithUnmanagedActive Those with a client secret counted in `clientSecrets.unmanagedActive`, so not an exempt one.
 	WithUnmanagedActive int `json:"withUnmanagedActive"`
 }
 
@@ -1608,6 +1629,13 @@ type AppRegistrationDetail struct {
 
 	// CanEditNotes Whether the signed-in Account may edit the Notes on it and its client secrets.
 	CanEditNotes bool `json:"canEditNotes"`
+
+	// CanExempt Whether the signed-in Account may set, edit and remove the
+	// exemptions on it and its client secrets: it's claimed and isn't
+	// a connection's, and the Account is a Team owner of the claiming
+	// Team or an Organization admin. It doesn't depend on whether
+	// Lookout can write to it.
+	CanExempt bool `json:"canExempt"`
 
 	// CanManageBindings Whether the signed-in Account may create and edit its Rotation
 	// bindings, and force rotations: a
@@ -1890,6 +1918,11 @@ type ClientSecret struct {
 	DisplayName *string    `json:"displayName"`
 	EndAt       *time.Time `json:"endAt"`
 
+	// Exemption The exemption in force on it: its own, or its app
+	// registration's. Only an unmanaged client secret, neither managed,
+	// superseded nor orphaned, can be exempt. Null if it isn't.
+	Exemption *ClientSecretExemption `json:"exemption"`
+
 	// Hint The first characters of the value, as Entra shows them.
 	Hint  *string            `json:"hint"`
 	Id    openapi_types.UUID `json:"id"`
@@ -1918,12 +1951,18 @@ type ClientSecretCounts struct {
 	// Active Of `total`, those that haven't expired, managed or not, orphaned ones included: what `expiringUnmanaged` and `unmanagedActive` are a share of.
 	Active int `json:"active"`
 
+	// ExemptActive Of `active`, those an exemption is in force on, which `unmanagedActive` leaves out.
+	ExemptActive int `json:"exemptActive"`
+
+	// ExemptWithoutWarnings Of `exemptActive`, those whose exemption turns expiry warnings off, which `expiringUnmanaged` leaves out, as `expiredUnmanaged` leaves out the expired ones.
+	ExemptWithoutWarnings int `json:"exemptWithoutWarnings"`
+
 	// ExpiredUnmanaged Unmanaged client secrets, not superseded or orphaned, that have
 	// expired, however long ago: expired client secrets still on
 	// their app registrations in Entra.
 	ExpiredUnmanaged int `json:"expiredUnmanaged"`
 
-	// ExpiringUnmanaged Unmanaged client secrets, not superseded or orphaned, that haven't expired but will within `expiringWithinDays` days, at the latest exactly then.
+	// ExpiringUnmanaged Unmanaged client secrets, not superseded or orphaned, that haven't expired but will within `expiringWithinDays` days, at the latest exactly then. Exempt ones count, unless their exemption turns expiry warnings off.
 	ExpiringUnmanaged int `json:"expiringUnmanaged"`
 
 	// Orphaned Of `total`, the orphaned client secrets still in Entra (`orphaned`
@@ -1941,8 +1980,24 @@ type ClientSecretCounts struct {
 	// superseded ones left out: what `expiredUnmanaged` is a share of.
 	Total int `json:"total"`
 
-	// UnmanagedActive Of `active`, those no Rotation binding manages.
+	// UnmanagedActive Of `active`, those no Rotation binding manages and no exemption is in force on.
 	UnmanagedActive int `json:"unmanagedActive"`
+}
+
+// ClientSecretExemption defines model for ClientSecretExemption.
+type ClientSecretExemption struct {
+	// ExpiryWarnings Whether Lookout still warns before it expires, and once it has.
+	ExpiryWarnings bool `json:"expiryWarnings"`
+
+	// Inherited Whether it's the app registration's exemption, rather than the client secret's own.
+	Inherited bool   `json:"inherited"`
+	Reason    string `json:"reason"`
+
+	// SetAt When it was set. Editing it doesn't change this; the audit log has each change.
+	SetAt time.Time `json:"setAt"`
+
+	// SetBy Who set it. Null if their Account is gone.
+	SetBy *ExemptionEditor `json:"setBy"`
 }
 
 // ClientSecretNote defines model for ClientSecretNote.
@@ -2443,6 +2498,28 @@ type Error struct {
 	Message string `json:"message"`
 }
 
+// Exemption A Team's recorded decision, with a reason, that Lookout won't
+// manage a client secret, or any client secret of an app registration
+// that no Rotation binding has. An exempt client secret isn't counted
+// as unmanaged.
+type Exemption struct {
+	// ExpiryWarnings Whether Lookout still warns before the client secrets it covers expire, and once they have.
+	ExpiryWarnings bool   `json:"expiryWarnings"`
+	Reason         string `json:"reason"`
+
+	// SetAt When it was set. Editing it doesn't change this; the audit log has each change.
+	SetAt time.Time `json:"setAt"`
+
+	// SetBy Who set it. Null if their Account is gone.
+	SetBy *ExemptionEditor `json:"setBy"`
+}
+
+// ExemptionEditor Who set it. Null if their Account is gone.
+type ExemptionEditor struct {
+	DisplayName string             `json:"displayName"`
+	Id          openapi_types.UUID `json:"id"`
+}
+
 // ExtraAddressAllowedDomains The email domains extra addresses may be in: exactly one of
 // `domains`, ignoring case, or any domain with `anyDomain`. With
 // neither, none may be added.
@@ -2756,6 +2833,10 @@ type ManagedClientSecret struct {
 //   - `partially_managed`: a Team claims it, and at least one of its
 //     client secrets that still work is unmanaged
 //     (`unmanagedClientSecrets`). Expired client secrets don't count.
+//   - `exempt`: a Team claims it, none of its client secrets that still
+//     work is unmanaged, it has no Rotation binding, and it has an
+//     exemption of its own (`exemption`), or exempt client secrets
+//     (`exemptClientSecrets`). Lookout manages nothing on it.
 //   - `unmanaged`: no Team claims it, and it isn't a connection's with
 //     self-rotation on.
 type Management string
@@ -3652,6 +3733,9 @@ type ReleaseResult struct {
 
 	// DeletedBindings The Rotation bindings that releasing deleted.
 	DeletedBindings []ReleasedBinding `json:"deletedBindings"`
+
+	// EndedExemptions How many exemptions releasing ended, the app registration's own and its client secrets'.
+	EndedExemptions int `json:"endedExemptions"`
 }
 
 // ReleasedBinding defines model for ReleasedBinding.
@@ -4001,6 +4085,18 @@ type SetDefaultOrganizationRequest struct {
 	//
 	// Example: contoso
 	Slug OrganizationSlug `json:"slug"`
+}
+
+// SetExemptionRequest defines model for SetExemptionRequest.
+type SetExemptionRequest struct {
+	// ExpiryWarnings Whether Lookout still warns before the client secrets it covers
+	// expire, and once they have. Off, it sends no Expiry warning or
+	// Expired email, to the Team or to Subscribers, and doesn't count
+	// them as expiring or expired on the Overview or in a digest.
+	ExpiryWarnings bool `json:"expiryWarnings"`
+
+	// Reason Why Lookout won't manage it, for whoever reads it later.
+	Reason string `json:"reason"`
 }
 
 // SetExtraAddressSettingsRequest defines model for SetExtraAddressSettingsRequest.
@@ -5185,11 +5281,23 @@ type ListAppRegistrationsParams struct {
 	// HasUnmanagedClientSecrets Only app registrations with (true), or without (false), an
 	// unmanaged client secret that still works, as
 	// `unmanagedClientSecrets` counts them: one that hasn't expired
-	// and isn't superseded, that no Rotation binding has, on an app
-	// registration still in Entra that isn't a connection's. With
-	// `true`, it keeps exactly the app registrations the summary's
-	// `appRegistrations.withUnmanagedActive` counts.
+	// and isn't superseded, that no Rotation binding has and no
+	// exemption is in force on, on an app registration still in Entra
+	// that isn't a connection's. An exempt client secret doesn't
+	// count. With `true`, it keeps exactly the app registrations the
+	// summary's `appRegistrations.withUnmanagedActive` counts.
 	HasUnmanagedClientSecrets *bool `form:"hasUnmanagedClientSecrets,omitempty" json:"hasUnmanagedClientSecrets,omitempty"`
+
+	// HasExemptClientSecrets Only app registrations with (true), or without (false), an
+	// exempt client secret that still works, as
+	// `exemptClientSecrets` counts them.
+	HasExemptClientSecrets *bool `form:"hasExemptClientSecrets,omitempty" json:"hasExemptClientSecrets,omitempty"`
+
+	// HasClientSecretsWithoutExpiryWarnings Only app registrations with (true), or without (false), a client
+	// secret that expires, expired ones included, whose exemption turns
+	// expiry warnings off: those a digest's Needs attention leaves out,
+	// whenever they expire.
+	HasClientSecretsWithoutExpiryWarnings *bool `form:"hasClientSecretsWithoutExpiryWarnings,omitempty" json:"hasClientSecretsWithoutExpiryWarnings,omitempty"`
 
 	// MinClientSecrets Only app registrations with at least this many client secrets.
 	MinClientSecrets *int `form:"minClientSecrets,omitempty" json:"minClientSecrets,omitempty"`
@@ -5557,8 +5665,14 @@ type ClaimAppRegistrationJSONRequestBody = ClaimAppRegistrationRequest
 // CreateClaimRequestJSONRequestBody defines body for CreateClaimRequest for application/json ContentType.
 type CreateClaimRequestJSONRequestBody = CreateClaimRequestRequest
 
+// SetClientSecretExemptionJSONRequestBody defines body for SetClientSecretExemption for application/json ContentType.
+type SetClientSecretExemptionJSONRequestBody = SetExemptionRequest
+
 // SetClientSecretNoteJSONRequestBody defines body for SetClientSecretNote for application/json ContentType.
 type SetClientSecretNoteJSONRequestBody = SetNoteRequest
+
+// SetAppRegistrationExemptionJSONRequestBody defines body for SetAppRegistrationExemption for application/json ContentType.
+type SetAppRegistrationExemptionJSONRequestBody = SetExemptionRequest
 
 // SetAppRegistrationNoteJSONRequestBody defines body for SetAppRegistrationNote for application/json ContentType.
 type SetAppRegistrationNoteJSONRequestBody = SetNoteRequest
@@ -5775,9 +5889,21 @@ type ServerInterface interface {
 	// CreateClaimRequest Request to claim an app registration
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests)
 	CreateClaimRequest(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
+	// RemoveClientSecretExemption Remove a client secret's exemption
+	// (DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption)
+	RemoveClientSecretExemption(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, clientSecretId ClientSecretId)
+	// SetClientSecretExemption Exempt a client secret, or edit its exemption
+	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption)
+	SetClientSecretExemption(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, clientSecretId ClientSecretId)
 	// SetClientSecretNote Edit a client secret's Note
 	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note)
 	SetClientSecretNote(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, clientSecretId ClientSecretId)
+	// RemoveAppRegistrationExemption Remove an app registration's exemption
+	// (DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption)
+	RemoveAppRegistrationExemption(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
+	// SetAppRegistrationExemption Exempt an app registration, or edit its exemption
+	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption)
+	SetAppRegistrationExemption(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
 	// SetAppRegistrationNote Edit an app registration's Note
 	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note)
 	SetAppRegistrationNote(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId)
@@ -6658,6 +6784,32 @@ func (siw *ServerInterfaceWrapper) ListAppRegistrations(w http.ResponseWriter, r
 		return
 	}
 
+	// ------------- Optional query parameter "hasExemptClientSecrets" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "hasExemptClientSecrets", r.URL.Query(), &params.HasExemptClientSecrets, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hasExemptClientSecrets"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hasExemptClientSecrets", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "hasClientSecretsWithoutExpiryWarnings" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "hasClientSecretsWithoutExpiryWarnings", r.URL.Query(), &params.HasClientSecretsWithoutExpiryWarnings, runtime.BindQueryParameterOptions{Type: "boolean", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "hasClientSecretsWithoutExpiryWarnings"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "hasClientSecretsWithoutExpiryWarnings", Err: err})
+		}
+		return
+	}
+
 	// ------------- Optional query parameter "minClientSecrets" -------------
 
 	err = runtime.BindQueryParameterWithOptions("form", true, false, "minClientSecrets", r.URL.Query(), &params.MinClientSecrets, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
@@ -7476,6 +7628,94 @@ func (siw *ServerInterfaceWrapper) CreateClaimRequest(w http.ResponseWriter, r *
 	handler.ServeHTTP(w, r)
 }
 
+// RemoveClientSecretExemption operation middleware
+func (siw *ServerInterfaceWrapper) RemoveClientSecretExemption(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "clientSecretId" -------------
+	var clientSecretId ClientSecretId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "clientSecretId", r.PathValue("clientSecretId"), &clientSecretId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "clientSecretId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveClientSecretExemption(w, r, orgSlug, appRegistrationId, clientSecretId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetClientSecretExemption operation middleware
+func (siw *ServerInterfaceWrapper) SetClientSecretExemption(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "clientSecretId" -------------
+	var clientSecretId ClientSecretId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "clientSecretId", r.PathValue("clientSecretId"), &clientSecretId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "clientSecretId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetClientSecretExemption(w, r, orgSlug, appRegistrationId, clientSecretId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SetClientSecretNote operation middleware
 func (siw *ServerInterfaceWrapper) SetClientSecretNote(w http.ResponseWriter, r *http.Request) {
 
@@ -7511,6 +7751,76 @@ func (siw *ServerInterfaceWrapper) SetClientSecretNote(w http.ResponseWriter, r 
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SetClientSecretNote(w, r, orgSlug, appRegistrationId, clientSecretId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveAppRegistrationExemption operation middleware
+func (siw *ServerInterfaceWrapper) RemoveAppRegistrationExemption(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveAppRegistrationExemption(w, r, orgSlug, appRegistrationId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetAppRegistrationExemption operation middleware
+func (siw *ServerInterfaceWrapper) SetAppRegistrationExemption(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "appRegistrationId" -------------
+	var appRegistrationId AppRegistrationId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "appRegistrationId", r.PathValue("appRegistrationId"), &appRegistrationId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "appRegistrationId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetAppRegistrationExemption(w, r, orgSlug, appRegistrationId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -11595,6 +11905,10 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh", wrapper.RefreshAppRegistration)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note", wrapper.SetAppRegistrationNote)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note", wrapper.SetClientSecretNote)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption", wrapper.RemoveAppRegistrationExemption)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption", wrapper.SetAppRegistrationExemption)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption", wrapper.RemoveClientSecretExemption)
+	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption", wrapper.SetClientSecretExemption)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim", wrapper.ClaimAppRegistration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", wrapper.ReleaseAppRegistration)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", wrapper.CreateClaimRequest)
@@ -13789,6 +14103,203 @@ func (response CreateClaimRequest429JSONResponse) VisitCreateClaimRequestRespons
 	return err
 }
 
+type RemoveClientSecretExemptionRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	ClientSecretId    ClientSecretId    `json:"clientSecretId"`
+}
+
+type RemoveClientSecretExemptionResponseObject interface {
+	VisitRemoveClientSecretExemptionResponse(w http.ResponseWriter) error
+}
+
+type RemoveClientSecretExemption204Response struct {
+}
+
+func (response RemoveClientSecretExemption204Response) VisitRemoveClientSecretExemptionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveClientSecretExemption400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RemoveClientSecretExemption400JSONResponse) VisitRemoveClientSecretExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveClientSecretExemption401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveClientSecretExemption401JSONResponse) VisitRemoveClientSecretExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveClientSecretExemption403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RemoveClientSecretExemption403JSONResponse) VisitRemoveClientSecretExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveClientSecretExemption404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemoveClientSecretExemption404JSONResponse) VisitRemoveClientSecretExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveClientSecretExemption409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RemoveClientSecretExemption409JSONResponse) VisitRemoveClientSecretExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetClientSecretExemptionRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	ClientSecretId    ClientSecretId    `json:"clientSecretId"`
+	Body              *SetClientSecretExemptionJSONRequestBody
+}
+
+type SetClientSecretExemptionResponseObject interface {
+	VisitSetClientSecretExemptionResponse(w http.ResponseWriter) error
+}
+
+type SetClientSecretExemption200JSONResponse Exemption
+
+func (response SetClientSecretExemption200JSONResponse) VisitSetClientSecretExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetClientSecretExemption400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetClientSecretExemption400JSONResponse) VisitSetClientSecretExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetClientSecretExemption401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetClientSecretExemption401JSONResponse) VisitSetClientSecretExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetClientSecretExemption403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetClientSecretExemption403JSONResponse) VisitSetClientSecretExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetClientSecretExemption404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetClientSecretExemption404JSONResponse) VisitSetClientSecretExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetClientSecretExemption409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetClientSecretExemption409JSONResponse) VisitSetClientSecretExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetClientSecretExemption413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetClientSecretExemption413JSONResponse) VisitSetClientSecretExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type SetClientSecretNoteRequestObject struct {
 	OrgSlug           OrgSlug           `json:"orgSlug"`
 	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
@@ -13887,6 +14398,201 @@ func (response SetClientSecretNote409JSONResponse) VisitSetClientSecretNoteRespo
 type SetClientSecretNote413JSONResponse struct{ PayloadTooLargeJSONResponse }
 
 func (response SetClientSecretNote413JSONResponse) VisitSetClientSecretNoteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(413)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveAppRegistrationExemptionRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+}
+
+type RemoveAppRegistrationExemptionResponseObject interface {
+	VisitRemoveAppRegistrationExemptionResponse(w http.ResponseWriter) error
+}
+
+type RemoveAppRegistrationExemption204Response struct {
+}
+
+func (response RemoveAppRegistrationExemption204Response) VisitRemoveAppRegistrationExemptionResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type RemoveAppRegistrationExemption400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RemoveAppRegistrationExemption400JSONResponse) VisitRemoveAppRegistrationExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveAppRegistrationExemption401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response RemoveAppRegistrationExemption401JSONResponse) VisitRemoveAppRegistrationExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveAppRegistrationExemption403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response RemoveAppRegistrationExemption403JSONResponse) VisitRemoveAppRegistrationExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveAppRegistrationExemption404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response RemoveAppRegistrationExemption404JSONResponse) VisitRemoveAppRegistrationExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveAppRegistrationExemption409JSONResponse struct{ ConflictJSONResponse }
+
+func (response RemoveAppRegistrationExemption409JSONResponse) VisitRemoveAppRegistrationExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationExemptionRequestObject struct {
+	OrgSlug           OrgSlug           `json:"orgSlug"`
+	AppRegistrationId AppRegistrationId `json:"appRegistrationId"`
+	Body              *SetAppRegistrationExemptionJSONRequestBody
+}
+
+type SetAppRegistrationExemptionResponseObject interface {
+	VisitSetAppRegistrationExemptionResponse(w http.ResponseWriter) error
+}
+
+type SetAppRegistrationExemption200JSONResponse Exemption
+
+func (response SetAppRegistrationExemption200JSONResponse) VisitSetAppRegistrationExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationExemption400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response SetAppRegistrationExemption400JSONResponse) VisitSetAppRegistrationExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationExemption401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response SetAppRegistrationExemption401JSONResponse) VisitSetAppRegistrationExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationExemption403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response SetAppRegistrationExemption403JSONResponse) VisitSetAppRegistrationExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationExemption404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response SetAppRegistrationExemption404JSONResponse) VisitSetAppRegistrationExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationExemption409JSONResponse struct{ ConflictJSONResponse }
+
+func (response SetAppRegistrationExemption409JSONResponse) VisitSetAppRegistrationExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(409)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetAppRegistrationExemption413JSONResponse struct{ PayloadTooLargeJSONResponse }
+
+func (response SetAppRegistrationExemption413JSONResponse) VisitSetAppRegistrationExemptionResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response); err != nil {
@@ -23447,9 +24153,21 @@ type StrictServerInterface interface {
 	// CreateClaimRequest Request to claim an app registration
 	// (POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests)
 	CreateClaimRequest(ctx context.Context, request CreateClaimRequestRequestObject) (CreateClaimRequestResponseObject, error)
+	// RemoveClientSecretExemption Remove a client secret's exemption
+	// (DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption)
+	RemoveClientSecretExemption(ctx context.Context, request RemoveClientSecretExemptionRequestObject) (RemoveClientSecretExemptionResponseObject, error)
+	// SetClientSecretExemption Exempt a client secret, or edit its exemption
+	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption)
+	SetClientSecretExemption(ctx context.Context, request SetClientSecretExemptionRequestObject) (SetClientSecretExemptionResponseObject, error)
 	// SetClientSecretNote Edit a client secret's Note
 	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/note)
 	SetClientSecretNote(ctx context.Context, request SetClientSecretNoteRequestObject) (SetClientSecretNoteResponseObject, error)
+	// RemoveAppRegistrationExemption Remove an app registration's exemption
+	// (DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption)
+	RemoveAppRegistrationExemption(ctx context.Context, request RemoveAppRegistrationExemptionRequestObject) (RemoveAppRegistrationExemptionResponseObject, error)
+	// SetAppRegistrationExemption Exempt an app registration, or edit its exemption
+	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption)
+	SetAppRegistrationExemption(ctx context.Context, request SetAppRegistrationExemptionRequestObject) (SetAppRegistrationExemptionResponseObject, error)
 	// SetAppRegistrationNote Edit an app registration's Note
 	// (PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/note)
 	SetAppRegistrationNote(ctx context.Context, request SetAppRegistrationNoteRequestObject) (SetAppRegistrationNoteResponseObject, error)
@@ -24556,6 +25274,69 @@ func (sh *strictHandler) CreateClaimRequest(w http.ResponseWriter, r *http.Reque
 	}
 }
 
+// RemoveClientSecretExemption operation middleware
+func (sh *strictHandler) RemoveClientSecretExemption(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, clientSecretId ClientSecretId) {
+	var request RemoveClientSecretExemptionRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+	request.ClientSecretId = clientSecretId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveClientSecretExemption(ctx, request.(RemoveClientSecretExemptionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveClientSecretExemption")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveClientSecretExemptionResponseObject); ok {
+		if err := validResponse.VisitRemoveClientSecretExemptionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetClientSecretExemption operation middleware
+func (sh *strictHandler) SetClientSecretExemption(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, clientSecretId ClientSecretId) {
+	var request SetClientSecretExemptionRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+	request.ClientSecretId = clientSecretId
+
+	var body SetClientSecretExemptionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetClientSecretExemption(ctx, request.(SetClientSecretExemptionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetClientSecretExemption")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetClientSecretExemptionResponseObject); ok {
+		if err := validResponse.VisitSetClientSecretExemptionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // SetClientSecretNote operation middleware
 func (sh *strictHandler) SetClientSecretNote(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId, clientSecretId ClientSecretId) {
 	var request SetClientSecretNoteRequestObject
@@ -24584,6 +25365,67 @@ func (sh *strictHandler) SetClientSecretNote(w http.ResponseWriter, r *http.Requ
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetClientSecretNoteResponseObject); ok {
 		if err := validResponse.VisitSetClientSecretNoteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveAppRegistrationExemption operation middleware
+func (sh *strictHandler) RemoveAppRegistrationExemption(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId) {
+	var request RemoveAppRegistrationExemptionRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveAppRegistrationExemption(ctx, request.(RemoveAppRegistrationExemptionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveAppRegistrationExemption")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveAppRegistrationExemptionResponseObject); ok {
+		if err := validResponse.VisitRemoveAppRegistrationExemptionResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetAppRegistrationExemption operation middleware
+func (sh *strictHandler) SetAppRegistrationExemption(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, appRegistrationId AppRegistrationId) {
+	var request SetAppRegistrationExemptionRequestObject
+
+	request.OrgSlug = orgSlug
+	request.AppRegistrationId = appRegistrationId
+
+	var body SetAppRegistrationExemptionJSONRequestBody
+	if err := runtime.BindJSONBody(r, &body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetAppRegistrationExemption(ctx, request.(SetAppRegistrationExemptionRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetAppRegistrationExemption")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetAppRegistrationExemptionResponseObject); ok {
+		if err := validResponse.VisitSetAppRegistrationExemptionResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

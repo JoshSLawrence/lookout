@@ -184,8 +184,9 @@ func TestMasterListValidation(t *testing.T) {
 	b := h.signedIn("member")
 	for _, q := range []string{
 		"expiringWithinDays=0", "expiringWithinDays=3651", "minClientSecrets=-1", "sort=owner", "order=up",
-		"limit=0", "name=" + strings.Repeat("x", 201), "cursor=not-a-cursor", "management=exempt",
+		"limit=0", "name=" + strings.Repeat("x", 201), "cursor=not-a-cursor", "management=ignored",
 		"management=managed&management=Managed",
+		"hasExemptClientSecrets=maybe", "hasClientSecretsWithoutExpiryWarnings=maybe",
 	} {
 		res := h.get(b.Client, "/api/v1/orgs/contoso/app-registrations?"+q)
 		if res.StatusCode != http.StatusBadRequest {

@@ -45,6 +45,8 @@ const app: AppRegistration = {
   managed: true,
   management: "managed",
   unmanagedClientSecrets: 0,
+  exemptClientSecrets: 0,
+  exemption: null,
   deletedInEntraAt: null,
   lastSyncedAt: "2026-11-15T12:00:00Z",
   refreshedAt: null,
@@ -62,6 +64,7 @@ const app: AppRegistration = {
       managed: false,
       superseded: false,
       orphaned: false,
+      exemption: null,
     },
   ],
   certificates: [],
@@ -219,6 +222,7 @@ function now(bindings: RotationBinding[], over: Partial<AppRegistrationDetail> =
         claimRequests: [],
         bindings,
         canManageBindings: true,
+        canExempt: false,
         rotationPropagationWaitSeconds: 720,
         canSeeActivity: true,
         ...over,
@@ -1165,5 +1169,318 @@ describe("how much of it Lookout manages", () => {
     expect(header().queryByText(/Partially managed/)).toBeNull();
     await userEvent.click(tab(/^Client secrets/));
     expect(within(clientSecrets()).getByRole("status")).toHaveTextContent(/^1 client secret$/);
+  });
+});
+
+describe("exemptions", () => {
+  const clientSecrets = () => screen.getByRole("tabpanel", { name: /^Client secrets/ });
+  const secret = app.clientSecrets[0];
+  if (!secret) throw new Error("the fixture has no client secret");
+  const blake = { id: "b1b1b1b1-0000-4000-8000-000000000001", displayName: "Blake Member" };
+  const own = {
+    reason: "Pasted into the vendor’s portal by hand.",
+    expiryWarnings: true,
+    setBy: blake,
+    setAt: "2026-11-12T15:31:00Z",
+  };
+  const exemptSecret = { ...secret, exemption: { ...own, inherited: false } };
+
+  it("exempts a client secret from its row, with a reason, and gives focus back", async () => {
+    let sent: unknown;
+    let to = "";
+    server.use(
+      handlers.setClientSecretExemption(own, (r, params) => {
+        to = params.clientSecretId ?? "";
+        void r.json().then((b: unknown) => {
+          sent = b;
+        });
+      }),
+    );
+    await show([], {
+      canExempt: true,
+      appRegistration: { ...app, management: "partially_managed", unmanagedClientSecrets: 1 },
+    });
+    await userEvent.click(tab(/^Client secrets/));
+    const more = within(clientSecrets()).getByRole("button", {
+      name: "Actions for the client secret payroll-prod",
+    });
+    await userEvent.click(more);
+    await userEvent.click(screen.getByRole("menuitem", { name: "Exempt…" }));
+    const dialog = screen.getByRole("dialog", { name: "Exempt the client secret payroll-prod" });
+    expect(dialog).toHaveTextContent(/Lookout stops counting it as unmanaged/);
+    const exempt = within(dialog).getByRole("button", { name: "Exempt" });
+    // A reason is required.
+    expect(exempt).toBeDisabled();
+    await userEvent.type(within(dialog).getByLabelText("Reason"), own.reason);
+    await userEvent.click(exempt);
+    await waitFor(() => {
+      expect(sent).toEqual({ reason: own.reason, expiryWarnings: true });
+    });
+    expect(to).toBe(secret.id);
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(more).toHaveFocus();
+  });
+
+  it("shows an exempt client secret with who, when and why, and offers to edit or remove it", async () => {
+    let removed = "";
+    server.use(
+      handlers.removeClientSecretExemption((_, params) => {
+        removed = params.clientSecretId ?? "";
+      }),
+    );
+    await show([], {
+      canExempt: true,
+      appRegistration: {
+        ...app,
+        management: "exempt",
+        exemptClientSecrets: 1,
+        clientSecrets: [exemptSecret],
+      },
+    });
+    expect(header().getByText("Exempt")).toBeVisible();
+    await userEvent.click(tab(/^Client secrets/));
+    expect(within(clientSecrets()).getByRole("status")).toHaveTextContent(
+      /^1 client secret · 1 exempt$/,
+    );
+    const row = within(clientSecrets()).getByText("payroll-prod").closest("tr");
+    if (!row) throw new Error("no row");
+    expect(within(row).getByText("Exempt")).toBeVisible();
+    expect(row).toHaveTextContent(new RegExp(`By Blake Member, .*2026: “${own.reason}”`));
+
+    await userEvent.click(
+      within(row).getByRole("button", { name: "Actions for the client secret payroll-prod" }),
+    );
+    expect(screen.getByRole("menuitem", { name: "Edit exemption…" })).toBeVisible();
+    await userEvent.click(screen.getByRole("menuitem", { name: "Remove exemption…" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove the exemption payroll-prod" });
+    // The way out keeps it; removing isn't danger.
+    expect(within(dialog).getByRole("button", { name: "Keep exemption" })).toBeVisible();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Remove exemption" }));
+    await waitFor(() => {
+      expect(removed).toBe(secret.id);
+    });
+  });
+
+  it("exempts the whole app registration from the header's menu, and says so above the tabs", async () => {
+    let sent: unknown;
+    server.use(
+      handlers.setAppRegistrationExemption(own, (r) => {
+        void r.json().then((b: unknown) => {
+          sent = b;
+        });
+      }),
+    );
+    await show([], { canExempt: true });
+    await userEvent.click(
+      header().getByRole("button", { name: `More actions for ${app.displayName}` }),
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: "Exempt this app registration…" }));
+    const dialog = screen.getByRole("dialog", {
+      name: `Exempt the app registration ${app.displayName}`,
+    });
+    expect(dialog).toHaveTextContent(/those added later too/);
+    await userEvent.type(within(dialog).getByLabelText("Reason"), "The vendor rotates them.");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Exempt" }));
+    await waitFor(() => {
+      expect(sent).toEqual({ reason: "The vendor rotates them.", expiryWarnings: true });
+    });
+  });
+
+  it("shows the app registration's own exemption whichever tab is open, and its client secrets take it from it", async () => {
+    let removed = false;
+    server.use(
+      handlers.removeAppRegistrationExemption(() => {
+        removed = true;
+      }),
+    );
+    await show([], {
+      canExempt: true,
+      appRegistration: {
+        ...app,
+        management: "exempt",
+        exemptClientSecrets: 1,
+        exemption: own,
+        clientSecrets: [{ ...secret, exemption: { ...own, inherited: true } }],
+      },
+    });
+    const callout = screen.getByText("Exempt from management").closest("div");
+    expect(callout?.parentElement).toHaveTextContent(
+      new RegExp(`Since .*2026, by Blake Member: “${own.reason}”`),
+    );
+    await userEvent.click(tab(/^Client secrets/));
+    expect(screen.getByText("Exempt from management")).toBeVisible();
+    expect(within(clientSecrets()).getByText("With its app registration")).toBeVisible();
+    // It can have its own as well, which then holds.
+    await userEvent.click(
+      within(clientSecrets()).getByRole("button", {
+        name: "Actions for the client secret payroll-prod",
+      }),
+    );
+    expect(screen.getByRole("menuitem", { name: "Exempt…" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+
+    await userEvent.click(
+      header().getByRole("button", { name: `More actions for ${app.displayName}` }),
+    );
+    expect(screen.getByRole("menuitem", { name: "Edit exemption…" })).toBeVisible();
+    await userEvent.click(screen.getByRole("menuitem", { name: "Remove exemption…" }));
+    await userEvent.click(
+      within(
+        screen.getByRole("dialog", { name: `Remove the exemption ${app.displayName}` }),
+      ).getByRole("button", { name: "Remove exemption" }),
+    );
+    await waitFor(() => {
+      expect(removed).toBe(true);
+    });
+  });
+
+  it("turns expiry warnings off only once told what Lookout then leaves unsaid", async () => {
+    let sent: unknown;
+    server.use(
+      handlers.setClientSecretExemption({ ...own, expiryWarnings: false }, (r) => {
+        void r.json().then((b: unknown) => {
+          sent = b;
+        });
+      }),
+    );
+    await show([], { canExempt: true });
+    await userEvent.click(tab(/^Client secrets/));
+    await userEvent.click(
+      within(clientSecrets()).getByRole("button", {
+        name: "Actions for the client secret payroll-prod",
+      }),
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: "Exempt…" }));
+    const dialog = screen.getByRole("dialog", { name: "Exempt the client secret payroll-prod" });
+    const keep = within(dialog).getByRole("checkbox", { name: "Keep expiry warnings" });
+    expect(keep).toBeChecked();
+    expect(within(dialog).queryByText(/Lookout will say nothing/)).toBeNull();
+    await userEvent.click(keep);
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      /^Lookout will say nothing when it expires on .+\. No Expiry warning or Expired email/,
+    );
+    await userEvent.type(within(dialog).getByLabelText("Reason"), "Retiring it");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Exempt" }));
+    await waitFor(() => {
+      expect(sent).toEqual({ reason: "Retiring it", expiryWarnings: false });
+    });
+  });
+
+  it("says when an exemption turns expiry warnings off, and its expiry is no warning", async () => {
+    await show([], {
+      canExempt: true,
+      appRegistration: {
+        ...app,
+        management: "exempt",
+        exemptClientSecrets: 1,
+        clientSecrets: [
+          { ...secret, exemption: { ...own, expiryWarnings: false, inherited: false } },
+        ],
+      },
+    });
+    await userEvent.click(tab(/^Client secrets/));
+    const row = within(clientSecrets()).getByText("payroll-prod").closest("tr");
+    if (!row) throw new Error("no row");
+    expect(within(row).getByText("Expiry warnings off")).toBeVisible();
+    // Outline, with no dot: a value, as a superseded one's is.
+    const expiry = within(row).getByText("Expires in 20 days");
+    expect(expiry.querySelector('[aria-hidden="true"]')).toBeNull();
+    // Editing keeps what it was.
+    await userEvent.click(
+      within(row).getByRole("button", { name: "Actions for the client secret payroll-prod" }),
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit exemption…" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit the exemption payroll-prod" });
+    expect(
+      within(dialog).getByRole("checkbox", { name: "Keep expiry warnings" }),
+    ).not.toBeChecked();
+    expect(within(dialog).getByLabelText("Reason")).toHaveValue(own.reason);
+  });
+
+  it("words an expired client secret's exemption as one that has expired", async () => {
+    const expired = { ...secret, endAt: new Date(Date.now() - 3 * 24 * 60 * 60_000).toISOString() };
+    await show([], { canExempt: true, appRegistration: { ...app, clientSecrets: [expired] } });
+    await userEvent.click(tab(/^Client secrets/));
+    await userEvent.click(
+      within(clientSecrets()).getByRole("button", {
+        name: "Actions for the client secret payroll-prod",
+      }),
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: "Exempt…" }));
+    const dialog = screen.getByRole("dialog", { name: "Exempt the client secret payroll-prod" });
+    expect(dialog).toHaveTextContent(
+      "Lookout still counts it as expired on the Overview and in a digest.",
+    );
+    expect(dialog).not.toHaveTextContent(/before it expires/);
+    await userEvent.click(within(dialog).getByRole("checkbox", { name: "Keep expiry warnings" }));
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      /^Lookout will say nothing more of it: it expired on /,
+    );
+  });
+
+  it("says, removing a client secret's own exemption, what holds after it", async () => {
+    const both = {
+      ...app,
+      management: "exempt" as const,
+      exemptClientSecrets: 1,
+      exemption: own,
+      clientSecrets: [exemptSecret],
+    };
+    await show([], { canExempt: true, appRegistration: both });
+    await userEvent.click(tab(/^Client secrets/));
+    await userEvent.click(
+      within(clientSecrets()).getByRole("button", {
+        name: "Actions for the client secret payroll-prod",
+      }),
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: "Remove exemption…" }));
+    const dialog = screen.getByRole("dialog", { name: "Remove the exemption payroll-prod" });
+    // Its app registration's exemption covers it, so it isn't Partially managed.
+    expect(dialog).toHaveTextContent(
+      `${app.displayName}’s own exemption covers it from now on, with that exemption’s reason and expiry warnings.`,
+    );
+    expect(dialog).not.toHaveTextContent(/Partially managed/);
+  });
+
+  it("says what a whole app registration's exemption leaves warned about with warnings off", async () => {
+    await show([], { canExempt: true });
+    await userEvent.click(
+      header().getByRole("button", { name: `More actions for ${app.displayName}` }),
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: "Exempt this app registration…" }));
+    const dialog = screen.getByRole("dialog", {
+      name: `Exempt the app registration ${app.displayName}`,
+    });
+    await userEvent.click(within(dialog).getByRole("checkbox", { name: "Keep expiry warnings" }));
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      "Lookout will say nothing when its exempt client secrets expire. No Expiry warning or Expired email, and they aren’t counted on the Overview or in a digest. Client secrets with a Rotation binding aren’t affected, and one whose own exemption keeps expiry warnings still gets them.",
+    );
+  });
+
+  it("offers nothing to those who may not exempt, nor on a client secret a binding has", async () => {
+    await show([], {
+      canExempt: false,
+      appRegistration: { ...app, clientSecrets: [exemptSecret], exemptClientSecrets: 1 },
+    });
+    await userEvent.click(
+      header().getByRole("button", { name: `More actions for ${app.displayName}` }),
+    );
+    expect(screen.queryByRole("menuitem", { name: /exempt/i })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    await userEvent.click(tab(/^Client secrets/));
+    expect(within(clientSecrets()).queryByRole("button", { name: /^Actions for/ })).toBeNull();
+    // They still see who exempted it, and why.
+    expect(clientSecrets()).toHaveTextContent(own.reason);
+  });
+
+  it("has no row menu on a client secret that's managed", async () => {
+    await show([], {
+      canExempt: true,
+      appRegistration: { ...app, clientSecrets: [{ ...secret, managed: true }] },
+    });
+    await userEvent.click(tab(/^Client secrets/));
+    expect(within(clientSecrets()).queryByRole("button", { name: /^Actions for/ })).toBeNull();
   });
 });

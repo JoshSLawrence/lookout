@@ -34,15 +34,20 @@ type ClientSecretCounts struct {
 	// Superseded is those a Rotation binding has replaced that still work,
 	// which Total and the rest leave out.
 	Superseded int
+	// ExemptActive is the active ones an exemption is in force on, which
+	// UnmanagedActive leaves out, and ExemptWithoutWarnings those of them
+	// it turns expiry warnings off for.
+	ExemptActive, ExemptWithoutWarnings int
 }
 
 // AppRegistrationCounts counts app registrations.
 type AppRegistrationCounts struct {
 	Total, Unmanaged, WithExpiredUnmanaged, WithExpiringUnmanaged, WithOrphaned int
-	// PartiallyManaged is those whose status is ManagementPartiallyManaged.
-	PartiallyManaged int
+	// PartiallyManaged and Exempt are those whose status is
+	// ManagementPartiallyManaged and ManagementExempt.
+	PartiallyManaged, Exempt int
 	// WithUnmanagedActive is those with a client secret UnmanagedActive
-	// counts.
+	// counts, so not an exempt one.
 	WithUnmanagedActive int
 	// WithBindingAttention is those with a Broken, failing or paused
 	// Rotation binding.
@@ -89,11 +94,11 @@ func (s *Service) Summary(ctx context.Context, m tenancy.Membership, teamID *uui
 		ClientSecrets: ClientSecretCounts{
 			Total: int(r.ClientSecrets), ExpiredUnmanaged: int(r.ExpiredUnmanaged), ExpiringUnmanaged: int(r.ExpiringUnmanaged),
 			Active: int(r.Active), UnmanagedActive: int(r.UnmanagedActive), Orphaned: int(r.Orphaned),
-			Superseded: int(r.Superseded),
+			Superseded: int(r.Superseded), ExemptActive: int(r.ExemptActive), ExemptWithoutWarnings: int(r.ExemptWithoutWarnings),
 		},
 		AppRegistrations: AppRegistrationCounts{
 			Total: int(r.AppRegistrations), Unmanaged: int(r.UnmanagedAppRegistrations),
-			PartiallyManaged:     int(r.PartiallyManagedAppRegistrations),
+			PartiallyManaged: int(r.PartiallyManagedAppRegistrations), Exempt: int(r.ExemptAppRegistrations),
 			WithUnmanagedActive:  int(r.WithUnmanagedActive),
 			WithExpiredUnmanaged: int(r.WithExpiredUnmanaged), WithExpiringUnmanaged: int(r.WithExpiringUnmanaged),
 			WithOrphaned: int(r.WithOrphaned), WithBindingAttention: int(r.WithBindingAttention),

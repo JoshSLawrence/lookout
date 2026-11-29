@@ -1,0 +1,33 @@
+Lookout · Contoso
+
+An exempt client secret of Fabrikam Connector has expired
+=========================================================
+
+Expired · Payments Team · Fabrikam Connector
+
+It expired on 16 Nov 2026, 07:46 UTC, so anything still using it can no
+longer sign in with it.
+
+  Client secret  fabrikam-sync
+  Key ID         5f0c0000-0000-4000-8000-000000000001
+  Hint           Qz9
+  Expired        16 Nov 2026, 07:46 UTC
+  Exempt         “Pasted into the vendor’s portal by hand. Lookout can’t
+                 write there.”, since 31 Oct 2026
+
+What to do:
+Once nothing uses it, remove it from the app registration in Entra: it’s
+exempt from management, and Lookout never deletes an exempt client
+secret.
+
+Open the app registration:
+https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a member of the Payments Team.
+Stop Needs attention emails from the Payments Team:
+https://lookout.contoso.example/o/contoso/notifications?team=00000000-0000-4000-8000-000000000001&stop=attention
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example

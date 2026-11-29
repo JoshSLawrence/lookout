@@ -372,8 +372,8 @@ function activeFilters(
     });
   }
   if (search.managed !== undefined) {
-    // Partially managed is managed, by a Team's claim.
-    add("managed", yesNo(search.managed, "Managed or Partially managed", "Unmanaged"), {
+    // Partially managed and Exempt are managed, by a Team's claim.
+    add("managed", yesNo(search.managed, describeManagements(claimedManagements), "Unmanaged"), {
       managed: undefined,
     });
   }
@@ -394,6 +394,24 @@ function activeFilters(
         "No unmanaged client secrets",
       ),
       { hasUnmanagedClientSecrets: undefined },
+    );
+  }
+  if (search.hasExemptClientSecrets !== undefined) {
+    add(
+      "hasExemptClientSecrets",
+      yesNo(search.hasExemptClientSecrets, "Has exempt client secrets", "No exempt client secrets"),
+      { hasExemptClientSecrets: undefined },
+    );
+  }
+  if (search.hasClientSecretsWithoutExpiryWarnings !== undefined) {
+    add(
+      "hasClientSecretsWithoutExpiryWarnings",
+      yesNo(
+        search.hasClientSecretsWithoutExpiryWarnings,
+        "Has client secrets without expiry warnings",
+        "No client secrets without expiry warnings",
+      ),
+      { hasClientSecretsWithoutExpiryWarnings: undefined },
     );
   }
   if (search.minClientSecrets !== undefined) {
@@ -496,22 +514,30 @@ function plural(n: number, unit: string): string {
   return `${String(n)} ${unit}${n === 1 ? "" : "s"}`;
 }
 
-/** Statuses, as a filter names them: "Managed or Partially managed". */
+/** The statuses managed=true keeps: a Team claims each, or Lookout runs it. */
+const claimedManagements: readonly Management[] = ["managed", "partially_managed", "exempt"];
+
+/**
+ * Statuses, as a filter names them: "Managed or Exempt", "Managed,
+ * Partially managed or Exempt".
+ */
 function describeManagements(ms: readonly Management[]): string {
-  return ms.map((m) => managementLabel[m]).join(" or ");
+  const labels = ms.map((m) => managementLabel[m]);
+  const last = labels.pop();
+  return labels.length === 0 ? (last ?? "") : `${labels.join(", ")} or ${String(last)}`;
 }
 
 /**
  * What the Management filter shows: one status, or, from a link, "other",
  * for what it has no choice of, which other names. managed=false is
- * Unmanaged; managed=true is Managed or Partially managed.
+ * Unmanaged; managed=true is Managed, Partially managed or Exempt.
  */
 function managementChoice(search: MasterListSearch): { value: string; other?: string } {
   const ms = search.management;
   if (ms === undefined) {
     if (search.managed === undefined) return { value: "any" };
     if (!search.managed) return { value: "unmanaged" };
-    return { value: "other", other: describeManagements(["managed", "partially_managed"]) };
+    return { value: "other", other: describeManagements(claimedManagements) };
   }
   const [only] = ms;
   if (ms.length === 1 && only !== undefined && search.managed === undefined) return { value: only };
@@ -645,6 +671,8 @@ function NumberFilter({
 /** The filters behind More filters. */
 const moreFilterKeys = [
   "hasUnmanagedClientSecrets",
+  "hasExemptClientSecrets",
+  "hasClientSecretsWithoutExpiryWarnings",
   "minClientSecrets",
   "maxClientSecrets",
   "hasExpiredClientSecrets",
@@ -865,6 +893,24 @@ function Filters({
           no="Has none"
           onChange={(hasUnmanagedClientSecrets) => {
             set({ hasUnmanagedClientSecrets });
+          }}
+        />
+        <YesNoFilter
+          label="Exempt client secrets"
+          value={search.hasExemptClientSecrets}
+          yes="Has some"
+          no="Has none"
+          onChange={(hasExemptClientSecrets) => {
+            set({ hasExemptClientSecrets });
+          }}
+        />
+        <YesNoFilter
+          label="Client secrets without expiry warnings"
+          value={search.hasClientSecretsWithoutExpiryWarnings}
+          yes="Has some"
+          no="Has none"
+          onChange={(hasClientSecretsWithoutExpiryWarnings) => {
+            set({ hasClientSecretsWithoutExpiryWarnings });
           }}
         />
         <NumberFilter

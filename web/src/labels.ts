@@ -307,6 +307,9 @@ const auditActionLabels: Record<string, string> = {
   "claim_request.approved": "Claim request approved",
   "claim_request.denied": "Claim request denied",
   "claim_request.cancelled": "Claim request cancelled",
+  "exemption.set": "Exemption set",
+  "exemption.changed": "Exemption changed",
+  "exemption.removed": "Exemption removed",
   "rotation_binding.created": "Rotation binding created",
   "rotation_binding.updated": "Rotation binding changed",
   "rotation_binding.extra_address_added": "Rotation binding extra address added",
@@ -610,8 +613,8 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Claimed ${text(d, "appRegistration")} for ${text(d, "team")}${claimMethod(text(d, "method"))}`;
     case "app_registration.released":
       return d.reason
-        ? `Released ${text(d, "appRegistration")} from ${text(d, "team")}: ${text(d, "reason")}`
-        : `Released ${text(d, "appRegistration")} from ${text(d, "team")}`;
+        ? `Released ${text(d, "appRegistration")} from ${text(d, "team")}${endedExemptions(d)}: ${text(d, "reason")}`
+        : `Released ${text(d, "appRegistration")} from ${text(d, "team")}${endedExemptions(d)}`;
     case "claim_request.submitted":
       return `Requested ${text(d, "appRegistration")} for ${text(d, "team")}`;
     case "claim_request.approved":
@@ -624,12 +627,18 @@ export function describeAuditEntry(e: AuditEntry): string {
       return d.automatic === true
         ? `Cancelled ${text(d, "team")}’s claim request for ${text(d, "appRegistration")} automatically`
         : `Cancelled ${text(d, "team")}’s claim request for ${text(d, "appRegistration")}`;
+    case "exemption.set":
+      return `Exempted ${exemptionSubject(d)} from management${d.expiryWarnings === false ? ", with expiry warnings off" : ""}: “${text(d, "reason")}”`;
+    case "exemption.changed":
+      return describeExemptionChange(d);
+    case "exemption.removed":
+      return `Removed the exemption of ${exemptionSubject(d)}`;
     case "app_registration.dropped":
       return `Dropped ${text(d, "displayName")}, 30 days after it was deleted in Entra`;
     case "rotation_binding.created":
       return d.adopted === true
-        ? `Bound ${text(d, "appRegistration")} to the Key Vault secret ${text(d, "keyVaultSecretName")}, adopting its current client secret`
-        : `Bound ${text(d, "appRegistration")} to the Key Vault secret ${text(d, "keyVaultSecretName")}`;
+        ? `Bound ${text(d, "appRegistration")} to the Key Vault secret ${text(d, "keyVaultSecretName")}, adopting its current client secret${endedExemption(d)}`
+        : `Bound ${text(d, "appRegistration")} to the Key Vault secret ${text(d, "keyVaultSecretName")}${endedExemption(d)}`;
     case "rotation_binding.updated":
       return `Changed the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}`;
     case "rotation_binding.extra_address_added":
@@ -663,7 +672,7 @@ export function describeAuditEntry(e: AuditEntry): string {
     case "rotation_binding.broken":
       return `The Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")} is broken: its current client secret is gone from Entra`;
     case "rotation_binding.repaired":
-      return `Repaired the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}, adopting ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} as current`;
+      return `Repaired the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}, adopting ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} as current${endedExemption(d)}`;
     case "rotation_binding.paused":
       return `Paused the Rotation binding ${text(d, "keyVaultSecretName")}: ${text(d, "appRegistration")} was deleted in Entra`;
     case "rotation_binding.resumed":
@@ -735,6 +744,51 @@ function orphanHandlingName(h: string): string {
     default:
       return h;
   }
+}
+
+/**
+ * What an exemption's audit entry is about: "the client secret ci of
+ * Payroll API", or "Payroll API".
+ */
+function exemptionSubject(d: Record<string, unknown>): string {
+  if (text(d, "scope") !== "client_secret") return text(d, "appRegistration");
+  return `the client secret ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} of ${text(d, "appRegistration")}`;
+}
+
+/**
+ * An exemption's change: its reason, its expiry warnings, or both.
+ */
+function describeExemptionChange(d: Record<string, unknown>): string {
+  const from = record(d.from);
+  const to = record(d.to);
+  const parts: string[] = [];
+  if (text(from, "reason") !== text(to, "reason")) {
+    parts.push(`changed the reason ${exemptionSubject(d)} is exempt to “${text(to, "reason")}”`);
+  }
+  if (from.expiryWarnings !== to.expiryWarnings) {
+    const turned = `turned ${to.expiryWarnings === false ? "off" : "on"} expiry warnings`;
+    parts.push(parts.length > 0 ? turned : `${turned} for ${exemptionSubject(d)}`);
+  }
+  const sentence = parts.join(", and ") || `Changed the exemption of ${exemptionSubject(d)}`;
+  return sentence.charAt(0).toUpperCase() + sentence.slice(1);
+}
+
+/** A release's exemptions it ended: ", ending 2 exemptions", or nothing. */
+function endedExemptions(d: Record<string, unknown>): string {
+  const n = Array.isArray(d.exemptionsEnded) ? d.exemptionsEnded.length : 0;
+  return n === 0 ? "" : `, ending ${plural(n, "exemption")}`;
+}
+
+/** A binding's audit entry for the exemption it ended, if it ended one. */
+function endedExemption(d: Record<string, unknown>): string {
+  return d.exemptionEnded ? ", ending its client secret’s exemption" : "";
+}
+
+/** A details value that's an object, or an empty one. */
+function record(v: unknown): Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v)
+    ? (v as Record<string, unknown>)
+    : {};
 }
 
 /** A client secret in an audit entry: its display name, or its key ID. */
@@ -895,6 +949,7 @@ export function canBeClaimed(app: AppRegistration): boolean {
 export const managementLabel: Record<Management, string> = {
   managed: "Managed",
   partially_managed: "Partially managed",
+  exempt: "Exempt",
   unmanaged: "Unmanaged",
 };
 
@@ -920,7 +975,8 @@ export function connectionKind(app: AppRegistration): string {
 }
 
 /**
- * A client secret's badge: superseded; the one a connection's Self-rotation
+ * A client secret's badge: superseded; exempt, by its own exemption or its
+ * app registration's; the one a connection's Self-rotation
  * keeps, which no Rotation binding manages but Lookout rotates all the same;
  * otherwise managed or unmanaged. Until Self-rotation has matched the
  * connection's client secret, a connection's are all Lookout's, as a Key Vault
@@ -928,6 +984,7 @@ export function connectionKind(app: AppRegistration): string {
  */
 export function clientSecretBadge(secret: ClientSecret, app: AppRegistration): string {
   if (secret.superseded) return "Superseded";
+  if (secret.exemption) return "Exempt";
   if (app.selfRotation) {
     if (app.selfRotation.clientSecretKeyId === secret.keyId) return "Self-rotated";
     if (app.selfRotation.clientSecretKeyId === null) return "Lookout connection";

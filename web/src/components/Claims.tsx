@@ -464,7 +464,8 @@ export function RequestDialog({
 
 /**
  * Releases the app registration from the Team that claims it, once
- * confirmed, saying which Rotation bindings that deletes.
+ * confirmed, saying which Rotation bindings that deletes and how many
+ * exemptions it ends.
  */
 export function ReleaseDialog({
   orgSlug,
@@ -478,6 +479,10 @@ export function ReleaseDialog({
   const formId = useId();
   const toast = useToast();
   const reload = useReloadClaims(orgSlug);
+  // Its own, and its client secrets' own: those a release ends.
+  const exemptions =
+    (app.exemption ? 1 : 0) +
+    app.clientSecrets.filter((s) => s.exemption && !s.exemption.inherited).length;
   const release = useMutation({
     mutationFn: () => releaseAppRegistration(orgSlug, app.id),
     onSuccess: async () => {
@@ -537,6 +542,13 @@ export function ReleaseDialog({
               ))}
             </ul>
           </div>
+        )}
+        {exemptions > 0 && (
+          <p>
+            It also ends{" "}
+            {exemptions === 1 ? "its exemption" : `its ${String(exemptions)} exemptions`}, whose
+            reasons stay in the audit log.
+          </p>
         )}
         <ErrorAlert error={release.error} />
       </DialogForm>

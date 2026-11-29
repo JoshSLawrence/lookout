@@ -90,6 +90,48 @@ func (q *Queries) GetBindingClientSecretRole(ctx context.Context, arg GetBinding
 	return role, err
 }
 
+const getClientSecretExpiryNotice = `-- name: GetClientSecretExpiryNotice :one
+SELECT v.exempt::boolean AS exempt, v.expiry_warnings::boolean AS expiry_warnings,
+    -- Empty, and now, for one that isn't exempt.
+    coalesce(x.reason, '')::text AS reason, coalesce(x.created_at, now())::timestamptz AS set_at
+FROM client_secret_view v
+LEFT JOIN LATERAL (
+    SELECT e.reason, e.created_at FROM exemptions e
+    WHERE e.app_registration_id = v.app_registration_id AND (e.key_id = v.key_id OR e.key_id IS NULL)
+    ORDER BY e.key_id NULLS LAST
+    LIMIT 1
+) x ON v.exempt
+WHERE v.app_registration_id = $1 AND v.key_id = $2
+`
+
+type GetClientSecretExpiryNoticeParams struct {
+	AppRegistrationID uuid.UUID
+	KeyID             uuid.UUID
+}
+
+type GetClientSecretExpiryNoticeRow struct {
+	Exempt         bool
+	ExpiryWarnings bool
+	Reason         string
+	SetAt          time.Time
+}
+
+// Whether Lookout still warns about an unmanaged client secret's expiry,
+// as an Expiry warning or Expired fires, and, if it's exempt, the
+// exemption in force on it: its own, or else its app registration's. No
+// row means it's gone from the mirror.
+func (q *Queries) GetClientSecretExpiryNotice(ctx context.Context, arg GetClientSecretExpiryNoticeParams) (GetClientSecretExpiryNoticeRow, error) {
+	row := q.db.QueryRow(ctx, getClientSecretExpiryNotice, arg.AppRegistrationID, arg.KeyID)
+	var i GetClientSecretExpiryNoticeRow
+	err := row.Scan(
+		&i.Exempt,
+		&i.ExpiryWarnings,
+		&i.Reason,
+		&i.SetAt,
+	)
+	return i, err
+}
+
 const listDueDeletionWarnings = `-- name: ListDueDeletionWarnings :many
 SELECT b.organization_id, o.name AS organization_name, o.slug AS organization_slug,
     b.app_registration_id, a.display_name AS app_registration_name, a.team_id, a.team_name,

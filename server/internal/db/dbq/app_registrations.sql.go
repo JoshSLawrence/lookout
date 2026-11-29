@@ -320,8 +320,13 @@ WITH apps AS (
             SELECT mc.client_id FROM mail_connections mc WHERE mc.organization_id = $4
             UNION ALL
             SELECT k.client_id FROM key_vault_connections k WHERE k.organization_id = $4
-        )) AS in_entra
+        )) AS in_entra,
+        a.id IN (SELECT b.app_registration_id FROM rotation_bindings b WHERE b.organization_id = $4) AS bound,
+        (w.id IS NOT NULL)::boolean AS whole_exempt,
+        w.expiry_warnings AS whole_expiry_warnings
     FROM app_registration_view a
+    -- Each app registration has at most one exemption of its own.
+    LEFT JOIN exemptions w ON w.app_registration_id = a.id AND w.key_id IS NULL
     WHERE a.organization_id = $4
       AND ($3::uuid IS NULL OR a.team_id = $3::uuid)
 ), secrets AS (
@@ -333,16 +338,35 @@ WITH apps AS (
             SELECT p.app_registration_id, p.key_id FROM rotation_pending_client_secrets p
         ))::boolean AS managed,
         coalesce(m.role = 'superseded', false)::boolean AS replaced,
-        (o.key_id IS NOT NULL)::boolean AS found_orphaned
+        (o.key_id IS NOT NULL)::boolean AS found_orphaned,
+        (x.id IS NOT NULL OR a.whole_exempt)::boolean AS has_exemption,
+        -- Its own exemption's expiry warnings, or else its app
+        -- registration's.
+        coalesce(x.expiry_warnings, a.whole_expiry_warnings, true)::boolean AS exemption_warns
     FROM client_secrets s
     JOIN apps a ON a.id = s.app_registration_id
     LEFT JOIN binding_client_secrets m ON m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id
     LEFT JOIN orphaned_client_secrets o ON o.app_registration_id = s.app_registration_id AND o.key_id = s.key_id
+    LEFT JOIN exemptions x ON x.app_registration_id = s.app_registration_id AND x.key_id = s.key_id
     WHERE a.in_entra
+), covered AS (
+    -- Each client secret, and whether it's exempt, as client_secret_view
+    -- says: an exemption is in force on it, and it's neither managed,
+    -- superseded nor orphaned.
+    SELECT s.app_registration_id, s.end_at, s.superseded, s.managed, s.replaced, s.found_orphaned, s.has_exemption, s.exemption_warns, (s.has_exemption AND NOT s.managed AND NOT s.superseded AND NOT s.found_orphaned)::boolean AS exempt
+    FROM secrets s
+), working AS (
+    -- The active client secrets that count towards an app registration's
+    -- status, unmanaged or exempt.
+    SELECT c.app_registration_id, c.exempt, c.exemption_warns
+    FROM covered c
+    WHERE NOT c.superseded AND NOT c.managed AND (c.end_at IS NULL OR c.end_at > $1::timestamptz)
 ), attention AS (
     SELECT s.app_registration_id, s.end_at <= $1::timestamptz AS expired
     FROM secrets s
     WHERE NOT s.managed AND NOT s.superseded AND NOT s.found_orphaned AND s.end_at <= $5::timestamptz
+      -- Not one an exemption turns expiry warnings off for.
+      AND NOT (s.has_exemption AND NOT s.exemption_warns)
 ), orphans AS (
     SELECT s.app_registration_id
     FROM secrets s
@@ -373,18 +397,21 @@ SELECT
     (SELECT count(*) FROM attention WHERE NOT expired)::integer AS expiring_unmanaged,
     (SELECT count(*) FROM secrets
         WHERE NOT superseded AND (end_at IS NULL OR end_at > $1::timestamptz))::integer AS active,
-    (SELECT count(*) FROM secrets
-        WHERE NOT superseded AND NOT managed AND (end_at IS NULL OR end_at > $1::timestamptz))::integer AS unmanaged_active,
+    (SELECT count(*) FROM working WHERE NOT exempt)::integer AS unmanaged_active,
+    (SELECT count(*) FROM working WHERE exempt)::integer AS exempt_active,
+    (SELECT count(*) FROM working WHERE exempt AND NOT exemption_warns)::integer AS exempt_without_warnings,
     (SELECT count(*) FROM orphans)::integer AS orphaned,
     (SELECT count(*) FROM superseded)::integer AS superseded,
     (SELECT count(*) FROM apps)::integer AS app_registrations,
     (SELECT count(*) FROM apps WHERE NOT managed)::integer AS unmanaged_app_registrations,
     (SELECT count(*) FROM apps WHERE claimed AND id IN (
-        SELECT app_registration_id FROM secrets
-        WHERE NOT superseded AND NOT managed AND (end_at IS NULL OR end_at > $1::timestamptz)
+        SELECT app_registration_id FROM working WHERE NOT exempt
     ))::integer AS partially_managed_app_registrations,
-    (SELECT count(DISTINCT app_registration_id) FROM secrets
-        WHERE NOT superseded AND NOT managed AND (end_at IS NULL OR end_at > $1::timestamptz))::integer AS with_unmanaged_active,
+    (SELECT count(DISTINCT app_registration_id) FROM working WHERE NOT exempt)::integer AS with_unmanaged_active,
+    (SELECT count(*) FROM apps WHERE claimed AND NOT bound
+        AND id NOT IN (SELECT app_registration_id FROM working WHERE NOT exempt)
+        AND (whole_exempt OR id IN (SELECT app_registration_id FROM working WHERE exempt))
+    )::integer AS exempt_app_registrations,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE expired)::integer AS with_expired_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE NOT expired)::integer AS with_expiring_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM orphans)::integer AS with_orphaned,
@@ -418,12 +445,15 @@ type GetAppRegistrationSummaryRow struct {
 	ExpiringUnmanaged                int32
 	Active                           int32
 	UnmanagedActive                  int32
+	ExemptActive                     int32
+	ExemptWithoutWarnings            int32
 	Orphaned                         int32
 	Superseded                       int32
 	AppRegistrations                 int32
 	UnmanagedAppRegistrations        int32
 	PartiallyManagedAppRegistrations int32
 	WithUnmanagedActive              int32
+	ExemptAppRegistrations           int32
 	WithExpiredUnmanaged             int32
 	WithExpiringUnmanaged            int32
 	WithOrphaned                     int32
@@ -452,10 +482,18 @@ type GetAppRegistrationSummaryRow struct {
 //     compares as the master list's filters do.
 //   - Superseded client secrets: those a Rotation binding has replaced that
 //     are still in Entra and haven't expired, so still work.
+//   - Exempt client secrets: the active ones above that an exemption is in
+//     force on (client_secret_view's exempt), which aren't unmanaged, and
+//     those of them it turns expiry warnings off for (expiry_warnings),
+//     which the expired and expiring counts leave out, as
+//     attention_client_secret_view does.
 //   - App registrations: all of them, as the master list counts them, those
 //     that aren't managed, those Partially managed (entra.ManagementOf: a
 //     Team claims them, and one of the active client secrets above on them
-//     is unmanaged), and those with each kind of client secret above.
+//     is unmanaged), those Exempt (a Team claims them, none is unmanaged,
+//     they have no Rotation binding, and they have an exemption of their
+//     own or an exempt client secret above), and those with each kind of
+//     client secret above.
 //   - Rotation bindings, and those Broken, failing and paused, as
 //     ListDigestAttention counts them, and the app registrations with any
 //     in a state that needs attention (entra.AttentionBindingStates); and those whose current client secret crosses its rotation
@@ -475,7 +513,7 @@ type GetAppRegistrationSummaryRow struct {
 // in one pass. TestSummaryMatchesViews holds it to:
 //   - app_registration_view's managed, is_mail_connection and
 //     is_key_vault_connection;
-//   - client_secret_view's managed;
+//   - client_secret_view's managed and exempt;
 //   - attention_client_secret_view and
 //     attention_orphaned_client_secret_view, which
 //     TestAttentionViewsMatchClientSecretView holds to client_secret_view's
@@ -496,12 +534,15 @@ func (q *Queries) GetAppRegistrationSummary(ctx context.Context, arg GetAppRegis
 		&i.ExpiringUnmanaged,
 		&i.Active,
 		&i.UnmanagedActive,
+		&i.ExemptActive,
+		&i.ExemptWithoutWarnings,
 		&i.Orphaned,
 		&i.Superseded,
 		&i.AppRegistrations,
 		&i.UnmanagedAppRegistrations,
 		&i.PartiallyManagedAppRegistrations,
 		&i.WithUnmanagedActive,
+		&i.ExemptAppRegistrations,
 		&i.WithExpiredUnmanaged,
 		&i.WithExpiringUnmanaged,
 		&i.WithOrphaned,
@@ -600,7 +641,7 @@ func (q *Queries) ListCertificatesOf(ctx context.Context, appRegistrationIds []u
 }
 
 const listClientSecretsOf = `-- name: ListClientSecretsOf :many
-SELECT id, app_registration_id, key_id, display_name, hint, start_at, end_at, first_synced_at, managed, superseded, orphaned FROM client_secret_view
+SELECT id, app_registration_id, key_id, display_name, hint, start_at, end_at, first_synced_at, managed, superseded, orphaned, exempt, expiry_warnings FROM client_secret_view
 WHERE app_registration_id = ANY ($1::uuid[])
 ORDER BY app_registration_id, end_at NULLS LAST, key_id
 `
@@ -627,6 +668,8 @@ func (q *Queries) ListClientSecretsOf(ctx context.Context, appRegistrationIds []
 			&i.Managed,
 			&i.Superseded,
 			&i.Orphaned,
+			&i.Exempt,
+			&i.ExpiryWarnings,
 		); err != nil {
 			return nil, err
 		}

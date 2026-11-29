@@ -299,6 +299,11 @@ var roleMatrix = []matrixRow{
 		expect: inOrg(forbidden, forbidden, notEntraOwner, allowed)},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim-requests", expect: teamOwners},
+	// Exemptions, set and removed by the claiming Team's owners (D4).
+	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption", expect: teamOwners},
+	{op: "DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption", expect: teamOwners},
+	{op: "PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption", expect: teamOwners},
+	{op: "DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption", expect: teamOwners},
 	{op: "POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", variant: "an unregistered vault", expect: teamOwners},
 	// A Registered vault must be shared with the Team: Organization admins
 	// have no way round it (ADR-0013).

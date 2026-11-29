@@ -1,16 +1,19 @@
-{{define "title"}}An unmanaged client secret of {{.AppRegistrationName}} expires on {{day .ExpiresAt}}{{end}}
+{{define "title"}}An {{if .Exemption}}exempt{{else}}unmanaged{{end}} client secret of {{.AppRegistrationName}} expires on {{day .ExpiresAt}}{{end}}
 
 {{- define "body" -}}
-Lookout won’t replace it: it’s unmanaged. Anything still using it can’t sign in after {{date .ExpiresAt}}.
+Lookout won’t replace it: it’s {{if .Exemption}}exempt from management{{else}}unmanaged{{end}}. Anything still using it can’t sign in after {{date .ExpiresAt}}.
 
 {{deflist
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
   (row "Key ID" "mono" .KeyID)
   (and .Hint (row "Hint" "mono" .Hint))
-  (row "Expires" "text" (date .ExpiresAt))}}
+  (row "Expires" "text" (date .ExpiresAt))
+  (and .Exemption (row "Exempt" "text" (exemption .Exemption)))}}
 
 What to do:
-{{if .TeamName -}}
+{{if .Exemption -}}
+Replace it in Entra before then. If Lookout should rotate it after all, a Team owner of the {{.TeamName}} Team can remove its exemption and create a Rotation binding for it.
+{{- else if .TeamName -}}
 A Team owner of the {{.TeamName}} Team can create a Rotation binding for it, so that Lookout rotates it into Key Vault, or replace it in Entra before then.
 {{- else -}}
 The app registration is unclaimed: a Team can claim it and create a Rotation binding for it, so that Lookout rotates it into Key Vault, or someone can replace it in Entra before then.

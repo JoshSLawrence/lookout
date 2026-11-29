@@ -2263,6 +2263,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Exempt an app registration, or edit its exemption
+         * @description Exempts the whole app registration from management, with a reason:
+         *     every client secret on it that no Rotation binding has, including
+         *     those added later, stops counting as unmanaged. It keeps its
+         *     Rotation bindings. Saving it again changes the reason or the
+         *     expiry warnings. Turning them on again sends only the warnings
+         *     still to come, not those that passed while they were off. Team owners
+         *     of the Team that claims it, and Organization admins, can, whether or
+         *     not Lookout can write to it. Every change is in the audit log.
+         */
+        put: operations["setAppRegistrationExemption"];
+        post?: never;
+        /**
+         * Remove an app registration's exemption
+         * @description Removes the app registration's own exemption. Its client secrets'
+         *     own exemptions stay. Team owners of the Team that claims it, and
+         *     Organization admins, can.
+         */
+        delete: operations["removeAppRegistrationExemption"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Exempt a client secret, or edit its exemption
+         * @description Exempts one client secret from management, with a reason, so it
+         *     stops counting as unmanaged. Only an unmanaged one: not one a
+         *     Rotation binding has, as current, superseded or pending, nor an
+         *     orphaned one. A client secret's own exemption is the one in force on
+         *     it when its app registration has one too. Who can is as for the app
+         *     registration's.
+         */
+        put: operations["setClientSecretExemption"];
+        post?: never;
+        /**
+         * Remove a client secret's exemption
+         * @description Removes the client secret's own exemption. One whose exemption is
+         *     its app registration's has none of its own to remove. Who can is as
+         *     for the app registration's.
+         */
+        delete: operations["removeClientSecretExemption"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/claim": {
         parameters: {
             query?: never;
@@ -4882,6 +4946,59 @@ export interface components {
              *     handling `report_only`, or while Entra won't delete it.
              */
             orphaned: boolean;
+            /**
+             * @description The exemption in force on it: its own, or its app
+             *     registration's. Only an unmanaged client secret, neither managed,
+             *     superseded nor orphaned, can be exempt. Null if it isn't.
+             */
+            exemption: components["schemas"]["ClientSecretExemption"] | null;
+        };
+        /**
+         * @description A Team's recorded decision, with a reason, that Lookout won't
+         *     manage a client secret, or any client secret of an app registration
+         *     that no Rotation binding has. An exempt client secret isn't counted
+         *     as unmanaged.
+         */
+        Exemption: {
+            reason: string;
+            /** @description Whether Lookout still warns before the client secrets it covers expire, and once they have. */
+            expiryWarnings: boolean;
+            setBy: components["schemas"]["ExemptionEditor"];
+            /**
+             * Format: date-time
+             * @description When it was set. Editing it doesn't change this; the audit log has each change.
+             */
+            setAt: string;
+        };
+        ClientSecretExemption: {
+            reason: string;
+            /** @description Whether Lookout still warns before it expires, and once it has. */
+            expiryWarnings: boolean;
+            setBy: components["schemas"]["ExemptionEditor"];
+            /**
+             * Format: date-time
+             * @description When it was set. Editing it doesn't change this; the audit log has each change.
+             */
+            setAt: string;
+            /** @description Whether it's the app registration's exemption, rather than the client secret's own. */
+            inherited: boolean;
+        };
+        /** @description Who set it. Null if their Account is gone. */
+        ExemptionEditor: {
+            /** Format: uuid */
+            id: string;
+            displayName: string;
+        } | null;
+        SetExemptionRequest: {
+            /** @description Why Lookout won't manage it, for whoever reads it later. */
+            reason: string;
+            /**
+             * @description Whether Lookout still warns before the client secrets it covers
+             *     expire, and once they have. Off, it sends no Expiry warning or
+             *     Expired email, to the Team or to Subscribers, and doesn't count
+             *     them as expiring or expired on the Overview or in a digest.
+             */
+            expiryWarnings: boolean;
         };
         Certificate: {
             /** Format: uuid */
@@ -4949,10 +5066,23 @@ export interface components {
              * @description How many of its client secrets that still work are unmanaged:
              *     those that haven't expired and aren't superseded, on an app
              *     registration still in Entra that isn't a connection's, that no
-             *     Rotation binding has. Orphaned ones are unmanaged. For an
-             *     unclaimed app registration it's every one that still works.
+             *     Rotation binding has and no exemption is in force on. Orphaned
+             *     ones are unmanaged. For an unclaimed app registration it's every
+             *     one that still works.
              */
             unmanagedClientSecrets: number;
+            /**
+             * @description How many of its client secrets that still work, as for
+             *     `unmanagedClientSecrets`, are exempt: an exemption, their own or
+             *     the app registration's, is in force on them.
+             */
+            exemptClientSecrets: number;
+            /**
+             * @description Its own exemption, which covers every client secret on it that
+             *     no Rotation binding has, including those added later. Null if it
+             *     has none.
+             */
+            exemption: components["schemas"]["Exemption"] | null;
             /**
              * @description Whether this is the app registration of the Organization's Mail
              *     connection, by client ID. Like an Entra connection's, it can
@@ -5130,12 +5260,16 @@ export interface components {
              *     their app registrations in Entra.
              */
             expiredUnmanaged: number;
-            /** @description Unmanaged client secrets, not superseded or orphaned, that haven't expired but will within `expiringWithinDays` days, at the latest exactly then. */
+            /** @description Unmanaged client secrets, not superseded or orphaned, that haven't expired but will within `expiringWithinDays` days, at the latest exactly then. Exempt ones count, unless their exemption turns expiry warnings off. */
             expiringUnmanaged: number;
             /** @description Of `total`, those that haven't expired, managed or not, orphaned ones included: what `expiringUnmanaged` and `unmanagedActive` are a share of. */
             active: number;
-            /** @description Of `active`, those no Rotation binding manages. */
+            /** @description Of `active`, those no Rotation binding manages and no exemption is in force on. */
             unmanagedActive: number;
+            /** @description Of `active`, those an exemption is in force on, which `unmanagedActive` leaves out. */
+            exemptActive: number;
+            /** @description Of `exemptActive`, those whose exemption turns expiry warnings off, which `expiringUnmanaged` leaves out, as `expiredUnmanaged` leaves out the expired ones. */
+            exemptWithoutWarnings: number;
             /**
              * @description Of `total`, the orphaned client secrets still in Entra (`orphaned`
              *     on the client secret), whatever the Orphan handling: under
@@ -5158,11 +5292,15 @@ export interface components {
          *     - `partially_managed`: a Team claims it, and at least one of its
          *       client secrets that still work is unmanaged
          *       (`unmanagedClientSecrets`). Expired client secrets don't count.
+         *     - `exempt`: a Team claims it, none of its client secrets that still
+         *       work is unmanaged, it has no Rotation binding, and it has an
+         *       exemption of its own (`exemption`), or exempt client secrets
+         *       (`exemptClientSecrets`). Lookout manages nothing on it.
          *     - `unmanaged`: no Team claims it, and it isn't a connection's with
          *       self-rotation on.
          * @enum {string}
          */
-        Management: "managed" | "partially_managed" | "unmanaged";
+        Management: "managed" | "partially_managed" | "exempt" | "unmanaged";
         AppRegistrationCounts: {
             /** @description Every app registration, as the master list counts them, including those deleted in Entra and the connections'. */
             total: number;
@@ -5170,8 +5308,10 @@ export interface components {
             unmanaged: number;
             /** @description Those a Team claims with an unmanaged client secret that still works, as the master list's `management=partially_managed` keeps them. */
             partiallyManaged: number;
-            /** @description Those with a client secret counted in `clientSecrets.unmanagedActive`. */
+            /** @description Those with a client secret counted in `clientSecrets.unmanagedActive`, so not an exempt one. */
             withUnmanagedActive: number;
+            /** @description Those whose status is Exempt, as the master list's `management=exempt` keeps them. */
+            exempt: number;
             /** @description Those with a client secret counted in `clientSecrets.expiredUnmanaged`. */
             withExpiredUnmanaged: number;
             /** @description Those with a client secret counted in `clientSecrets.expiringUnmanaged`. */
@@ -5222,6 +5362,14 @@ export interface components {
              *     Team owner of the claiming Team, or an Organization admin.
              */
             canManageBindings: boolean;
+            /**
+             * @description Whether the signed-in Account may set, edit and remove the
+             *     exemptions on it and its client secrets: it's claimed and isn't
+             *     a connection's, and the Account is a Team owner of the claiming
+             *     Team or an Organization admin. It doesn't depend on whether
+             *     Lookout can write to it.
+             */
+            canExempt: boolean;
             /**
              * @description How long a rotation waits, after it creates a client secret,
              *     before it writes the value to Key Vault, so that Entra accepts it
@@ -5303,6 +5451,8 @@ export interface components {
             appRegistration: components["schemas"]["AppRegistrationDetail"];
             /** @description The Rotation bindings that releasing deleted. */
             deletedBindings: components["schemas"]["ReleasedBinding"][];
+            /** @description How many exemptions releasing ended, the app registration's own and its client secrets'. */
+            endedExemptions: number;
         };
         ReleasedBinding: {
             /** Format: uuid */
@@ -8966,12 +9116,26 @@ export interface operations {
                  * @description Only app registrations with (true), or without (false), an
                  *     unmanaged client secret that still works, as
                  *     `unmanagedClientSecrets` counts them: one that hasn't expired
-                 *     and isn't superseded, that no Rotation binding has, on an app
-                 *     registration still in Entra that isn't a connection's. With
-                 *     `true`, it keeps exactly the app registrations the summary's
-                 *     `appRegistrations.withUnmanagedActive` counts.
+                 *     and isn't superseded, that no Rotation binding has and no
+                 *     exemption is in force on, on an app registration still in Entra
+                 *     that isn't a connection's. An exempt client secret doesn't
+                 *     count. With `true`, it keeps exactly the app registrations the
+                 *     summary's `appRegistrations.withUnmanagedActive` counts.
                  */
                 hasUnmanagedClientSecrets?: boolean;
+                /**
+                 * @description Only app registrations with (true), or without (false), an
+                 *     exempt client secret that still works, as
+                 *     `exemptClientSecrets` counts them.
+                 */
+                hasExemptClientSecrets?: boolean;
+                /**
+                 * @description Only app registrations with (true), or without (false), a client
+                 *     secret that expires, expired ones included, whose exemption turns
+                 *     expiry warnings off: those a digest's Needs attention leaves out,
+                 *     whenever they expire.
+                 */
+                hasClientSecretsWithoutExpiryWarnings?: boolean;
                 /** @description Only app registrations with at least this many client secrets. */
                 minClientSecrets?: number;
                 /** @description Only app registrations with at most this many client secrets. */
@@ -9301,6 +9465,136 @@ export interface operations {
             404: components["responses"]["NotFound"];
             409: components["responses"]["Conflict"];
             413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    setAppRegistrationExemption: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetExemptionRequest"];
+            };
+        };
+        responses: {
+            /** @description The exemption as saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Exemption"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    removeAppRegistrationExemption: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+        };
+    };
+    setClientSecretExemption: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+                /** @description Lookout's ID for the client secret. */
+                clientSecretId: components["parameters"]["ClientSecretId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetExemptionRequest"];
+            };
+        };
+        responses: {
+            /** @description The exemption as saved. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Exemption"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
+            413: components["responses"]["PayloadTooLarge"];
+        };
+    };
+    removeClientSecretExemption: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The Organization's slug. */
+                orgSlug: components["parameters"]["OrgSlug"];
+                /** @description Lookout's ID for the app registration. */
+                appRegistrationId: components["parameters"]["AppRegistrationId"];
+                /** @description Lookout's ID for the client secret. */
+                clientSecretId: components["parameters"]["ClientSecretId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
         };
     };
     claimAppRegistration: {

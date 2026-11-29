@@ -21,6 +21,19 @@ const (
 	// cancelling it because its Team claimed the app registration directly
 	// or was deleted.
 	ClaimRequestCancelled Action = "claim_request.cancelled"
+	// ExemptionSet is a Team exempting a client secret, or a whole app
+	// registration, from management (#339), with a reason.
+	// details.scope is app_registration or client_secret. It targets the
+	// app registration, or the client secret by Lookout's ID.
+	ExemptionSet Action = "exemption.set"
+	// ExemptionChanged is an exemption's reason or expiry warnings
+	// changing: details.from and details.to say what they were and are.
+	ExemptionChanged Action = "exemption.changed"
+	// ExemptionRemoved is an exemption being removed. A release ends the
+	// app registration's exemptions too, and its entry lists them
+	// (details.exemptionsEnded), as a Rotation binding's creation or repair
+	// does the one it ends (details.exemptionEnded).
+	ExemptionRemoved Action = "exemption.removed"
 )
 
 // ClaimRequestActions are the actions on claim requests. A member who

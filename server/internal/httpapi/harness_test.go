@@ -36,6 +36,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbtest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/digest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/exemptions"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/extraaddress"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/httpapi"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/keyvaults"
@@ -300,6 +301,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		MailConnections:     conns,
 		Notifications:       notify.NewService(pool, deliverer, conns),
 		Notes:               notes.New(pool, log),
+		Exemptions:          exemptions.New(pool, log),
 		Claims:              claimsSvc,
 		Bindings:            bindingsSvc,
 		KeyVaults:           keyVaults,

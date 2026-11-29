@@ -1,6 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Popover } from "radix-ui";
-import type { ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
 
 import type { AppRegistration, ClientSecret, Management } from "../api/client";
 import { needAttention } from "../bindings";
@@ -34,12 +34,13 @@ export function ExpiryPill({ endAt }: { endAt: string | null | undefined }) {
 
 /**
  * Each management status's Pill tone: Managed in green, Partially managed
- * in a green outline, quieter and still on the managed side, and Unmanaged
- * in grey (D3).
+ * in a green outline, quieter and still on the managed side (D3), Exempt in
+ * a plain outline, a decision rather than a status, and Unmanaged in grey.
  */
 const managementTone: Record<Management, PillTone> = {
   managed: "success",
   partially_managed: "success-outline",
+  exempt: "outline",
   unmanaged: "neutral",
 };
 
@@ -126,7 +127,8 @@ function statusPills(app: AppRegistration): StatusPill[] {
     short: managementLabel[app.management],
     tone: managementTone[app.management],
     dot: false,
-    rank: app.management === "managed" || connection ? 6 : 3,
+    // Exempt is a Team's decision, as quiet as Managed.
+    rank: app.management === "managed" || app.management === "exempt" || connection ? 6 : 3,
   });
   const sr = app.selfRotation;
   if (sr) {
@@ -209,31 +211,27 @@ export function RowPills({ app }: { app: AppRegistration }) {
 /**
  * How many Rotation bindings an app registration has, as a line under its
  * name in a list: "6 Rotation bindings · 1 rotating", linking to them, or
- * "No Rotation bindings" if a Team claims it; and for one that's Partially
+ * "No Rotation bindings" if a Team claims it; for one that's Partially
  * managed, "2 unmanaged", as its page's header says it, linking to its
- * Client secrets and named "2 unmanaged client secrets of Payroll API".
- * The short form keeps the line on one line at 1280px. Nothing for one
- * that's unclaimed and has none.
+ * Client secrets and named "2 unmanaged client secrets of Payroll API";
+ * and for one with exempt client secrets, "1 exempt", plain text, which a
+ * screen reader hears as "1 exempt client secret". The short forms keep the
+ * line on one line at 1280px. Nothing for one that's unclaimed and has
+ * none.
  */
 export function BindingsHint({ orgSlug, app }: { orgSlug: string; app: AppRegistration }) {
   const { total, needingAttention, rotating } = app.rotationBindings;
   if (total === 0 && !app.teamId) return null;
-  const partial = app.management === "partially_managed";
-  const unmanaged = partial ? `${app.unmanagedClientSecrets.toLocaleString()} unmanaged` : null;
   const count = plural(total, "Rotation binding");
   // The one link to them in the row, whose name says it all out of context.
   const attention = needingAttention > 0 ? `, ${needAttention(needingAttention)}` : "";
-  // Each part may wrap, on the narrowest phones; the "·" after it stays with it.
-  const sep = "\u00a0·";
-  return (
-    <span className="min-w-0 text-xs whitespace-normal text-fg-3">
-      {total === 0 ? (
-        <span>
-          No Rotation bindings
-          {unmanaged && sep}
-        </span>
-      ) : (
-        <span>
+  const parts: { key: string; node: ReactNode; nowrap?: boolean }[] = [
+    {
+      key: "bindings",
+      node:
+        total === 0 ? (
+          "No Rotation bindings"
+        ) : (
           <Link
             to="/o/$orgSlug/app-registrations/$appRegistrationId"
             params={{ orgSlug, appRegistrationId: app.id }}
@@ -242,32 +240,55 @@ export function BindingsHint({ orgSlug, app }: { orgSlug: string; app: AppRegist
           >
             {count}
           </Link>
-          {(rotating > 0 || unmanaged) && sep}
-        </span>
-      )}
-      {rotating > 0 && (
+        ),
+    },
+  ];
+  if (total > 0 && rotating > 0) {
+    parts.push({ key: "rotating", node: `${String(rotating)} rotating`, nowrap: true });
+  }
+  if (app.management === "partially_managed") {
+    parts.push({
+      key: "unmanaged",
+      nowrap: true,
+      node: (
+        <Link
+          to="/o/$orgSlug/app-registrations/$appRegistrationId"
+          params={{ orgSlug, appRegistrationId: app.id }}
+          search={{ tab: "client-secrets" }}
+          aria-label={`${plural(app.unmanagedClientSecrets, "unmanaged client secret")} of ${app.displayName}`}
+          className={dataLinkStyles}
+        >
+          {app.unmanagedClientSecrets.toLocaleString()} unmanaged
+        </Link>
+      ),
+    });
+  }
+  if (app.teamId && app.exemptClientSecrets > 0) {
+    const n = app.exemptClientSecrets;
+    parts.push({
+      key: "exempt",
+      nowrap: true,
+      node: (
         <>
-          {" "}
-          <span className="whitespace-nowrap">
-            {rotating} rotating
-            {unmanaged && sep}
+          {n.toLocaleString()} exempt
+          <span className="sr-only"> client secret{n === 1 ? "" : "s"}</span>
+        </>
+      ),
+    });
+  }
+  // Each part may wrap, on the narrowest phones; the "·" after it stays with it.
+  const sep = "\u00a0·";
+  return (
+    <span className="min-w-0 text-xs whitespace-normal text-fg-3">
+      {parts.map((p, i) => (
+        <Fragment key={p.key}>
+          {i > 0 && " "}
+          <span className={p.nowrap ? "whitespace-nowrap" : undefined}>
+            {p.node}
+            {i < parts.length - 1 && sep}
           </span>
-        </>
-      )}
-      {unmanaged && (
-        <>
-          {" "}
-          <Link
-            to="/o/$orgSlug/app-registrations/$appRegistrationId"
-            params={{ orgSlug, appRegistrationId: app.id }}
-            search={{ tab: "client-secrets" }}
-            aria-label={`${plural(app.unmanagedClientSecrets, "unmanaged client secret")} of ${app.displayName}`}
-            className={cx("whitespace-nowrap", dataLinkStyles)}
-          >
-            {unmanaged}
-          </Link>
-        </>
-      )}
+        </Fragment>
+      ))}
     </span>
   );
 }
@@ -353,6 +374,9 @@ export function ClientSecretExpiry({
     <span className={className}>
       {secret.superseded ? (
         <Pill tone="outline">{describeCleanup(secret.endAt)}</Pill>
+      ) : secret.exemption && !secret.exemption.expiryWarnings ? (
+        // A value, not a warning: Lookout says nothing of it.
+        <Pill tone="outline">{describeExpiry(secret.endAt)}</Pill>
       ) : (
         <ExpiryPill endAt={secret.endAt} />
       )}
@@ -383,6 +407,7 @@ export function OrphanedPill({ secret }: { secret: ClientSecret }) {
 
 const clientSecretBadgeTone: Record<string, PillTone> = {
   Managed: "success",
+  Exempt: "outline",
   "Self-rotated": "success",
   "Lookout connection": "info",
   Superseded: "warning",

@@ -188,12 +188,20 @@ describe("turning the master list's filters into a Subscription", () => {
       return [d.managed, d.unmapped];
     };
     expect(managed({ management: ["unmanaged"] })).toEqual([false, undefined]);
-    expect(managed({ management: ["managed", "partially_managed"] })).toEqual([true, undefined]);
-    expect(managed({ management: ["managed", "partially_managed", "unmanaged"] })).toEqual([
-      undefined,
+    expect(managed({ management: ["managed", "partially_managed", "exempt"] })).toEqual([
+      true,
       undefined,
     ]);
-    // Managed and Partially managed each depend on client secrets now.
+    expect(
+      managed({ management: ["managed", "partially_managed", "exempt", "unmanaged"] }),
+    ).toEqual([undefined, undefined]);
+    // Managed, Partially managed and Exempt each depend on client secrets
+    // and exemptions now.
+    expect(managed({ management: ["managed", "partially_managed"] })).toEqual([
+      true,
+      ["management"],
+    ]);
+    expect(managed({ management: ["exempt"] })).toEqual([true, ["management"]]);
     expect(managed({ management: ["partially_managed"] })).toEqual([true, ["management"]]);
     expect(managed({ management: ["managed"] })).toEqual([true, ["management"]]);
     expect(managed({ management: ["partially_managed", "unmanaged"] })).toEqual([

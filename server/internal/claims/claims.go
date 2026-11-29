@@ -12,8 +12,9 @@
 //     and the Team's owners are emailed the outcome. Several Teams may
 //     have pending requests for one app registration; any claim of it
 //     decides the rest automatically.
-//   - Releasing ends the claim and deletes the app registration's Rotation
-//     bindings (releaseBindings). Notes stay with the app registration.
+//   - Releasing ends the claim, deletes the app registration's Rotation
+//     bindings (releaseBindings) and ends its exemptions
+//     (exemptions.EndAll). Notes stay with the app registration.
 //
 // Connection app registrations, an Entra tenant's Entra connection, the
 // Organization's Mail connection or one of its Key Vault connections, are never
@@ -46,6 +47,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/db/dbq"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/entra"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/exemptions"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/notify"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
@@ -650,11 +652,14 @@ func (s *Service) canSee(ctx context.Context, q *dbq.Queries, m tenancy.Membersh
 type Released struct {
 	// Bindings are the Rotation bindings it deleted.
 	Bindings []ReleasedBinding
+	// ExemptionsEnded is how many exemptions it ended: the app
+	// registration's own and its client secrets'.
+	ExemptionsEnded int
 }
 
-// Release ends a Team's claim on an app registration and deletes its
-// Rotation bindings. Nothing changes in Entra or Key Vault, and its Notes
-// stay. The acting Account must be a Team owner of the claiming Team or an
+// Release ends a Team's claim on an app registration, deletes its
+// Rotation bindings and ends its exemptions. Nothing changes in Entra or
+// Key Vault, and its Notes stay. The acting Account must be a Team owner of the claiming Team or an
 // Organization admin.
 func (s *Service) Release(ctx context.Context, m tenancy.Membership, appRegistrationID uuid.UUID) (Released, error) {
 	app, err := s.appRegistration(ctx, s.q, m, appRegistrationID)
@@ -686,32 +691,39 @@ func (s *Service) Release(ctx context.Context, m tenancy.Membership, appRegistra
 		if err != nil {
 			return fmt.Errorf("read the claim: %w", err)
 		}
-		out.Bindings, err = s.release(ctx, q, m.OrgID, app, claim.TeamID, claim.TeamName, access.ManagerActor(), "")
+		out, err = s.release(ctx, q, m.OrgID, app, claim.TeamID, claim.TeamName, access.ManagerActor(), "")
 		return err
 	})
 	if err != nil {
 		return Released{}, err
 	}
 	s.log.InfoContext(ctx, "released an app registration", "organization_id", m.OrgID, "app_registration_id", appRegistrationID,
-		"team_id", teamID, "bindings_deleted", len(out.Bindings))
+		"team_id", teamID, "bindings_deleted", len(out.Bindings), "exemptions_ended", out.ExemptionsEnded)
 	return out, nil
 }
 
-// release deletes the claim on app and its Rotation bindings, and audits
-// it, under the caller's locks. why, if set, says what released it.
+// release deletes the claim on app and its Rotation bindings, ends its
+// exemptions, and audits it, under the caller's locks. why, if set, says
+// what released it.
 func (s *Service) release(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, app dbq.AppRegistrationView,
 	teamID uuid.UUID, teamName string, actor audit.Actor, why string,
-) ([]ReleasedBinding, error) {
+) (Released, error) {
 	bindings, err := releaseBindings(ctx, q, orgID, app.ID, s.PropagationWait)
 	if err != nil {
-		return nil, err
+		return Released{}, err
+	}
+	// Before the claim, whose foreign key would end them unrecorded.
+	ended, err := exemptions.EndAll(ctx, q, orgID, app.ID)
+	if err != nil {
+		return Released{}, err
 	}
 	if _, err := q.DeleteClaim(ctx, dbq.DeleteClaimParams{OrganizationID: orgID, AppRegistrationID: app.ID}); err != nil {
-		return nil, fmt.Errorf("release the app registration: %w", err)
+		return Released{}, fmt.Errorf("release the app registration: %w", err)
 	}
 	d := appDetails(app)
 	d["teamId"], d["team"] = teamID.String(), teamName
 	d["bindingsDeleted"] = bindings
+	d["exemptionsEnded"] = ended
 	if why != "" {
 		d["reason"] = why
 	}
@@ -720,9 +732,9 @@ func (s *Service) release(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, 
 		TargetType: audit.TargetAppRegistration, TargetID: app.ID.String(),
 		Related: audit.ForAppRegistration(app.ID, app.EntraTenantID, &teamID), Details: d,
 	}); err != nil {
-		return nil, err
+		return Released{}, err
 	}
-	return bindings, nil
+	return Released{Bindings: bindings, ExemptionsEnded: len(ended)}, nil
 }
 
 // ReleaseTeam implements tenancy.TeamReleaser: inside DeleteTeam's

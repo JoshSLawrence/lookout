@@ -38,22 +38,24 @@ func (s *Server) ListAppRegistrations(ctx context.Context, req api.ListAppRegist
 		Size: entra.DefaultPageSize,
 		Sort: entra.SortName,
 		Filter: entra.Filter{
-			EntraTenantID:                     p.EntraTenantId,
-			TeamID:                            p.TeamId,
-			Claimed:                           p.Claimed,
-			Managed:                           p.Managed,
-			HasUnmanagedClientSecrets:         p.HasUnmanagedClientSecrets,
-			MinClientSecrets:                  p.MinClientSecrets,
-			MaxClientSecrets:                  p.MaxClientSecrets,
-			ExpiringWithinDays:                p.ExpiringWithinDays,
-			HasExpiredClientSecrets:           p.HasExpiredClientSecrets,
-			HasOrphanedClientSecrets:          p.HasOrphanedClientSecrets,
-			WriteAccess:                       p.WriteAccess,
-			HasExpiredUnmanagedClientSecrets:  p.HasExpiredUnmanagedClientSecrets,
-			UnmanagedExpiringWithinDays:       p.UnmanagedExpiringWithinDays,
-			HasOrphanedAttentionClientSecrets: p.HasOrphanedAttentionClientSecrets,
-			HasSupersededClientSecrets:        p.HasSupersededClientSecrets,
-			RotatingWithinDays:                p.RotatingWithinDays,
+			EntraTenantID:                         p.EntraTenantId,
+			TeamID:                                p.TeamId,
+			Claimed:                               p.Claimed,
+			Managed:                               p.Managed,
+			HasUnmanagedClientSecrets:             p.HasUnmanagedClientSecrets,
+			HasExemptClientSecrets:                p.HasExemptClientSecrets,
+			HasClientSecretsWithoutExpiryWarnings: p.HasClientSecretsWithoutExpiryWarnings,
+			MinClientSecrets:                      p.MinClientSecrets,
+			MaxClientSecrets:                      p.MaxClientSecrets,
+			ExpiringWithinDays:                    p.ExpiringWithinDays,
+			HasExpiredClientSecrets:               p.HasExpiredClientSecrets,
+			HasOrphanedClientSecrets:              p.HasOrphanedClientSecrets,
+			WriteAccess:                           p.WriteAccess,
+			HasExpiredUnmanagedClientSecrets:      p.HasExpiredUnmanagedClientSecrets,
+			UnmanagedExpiringWithinDays:           p.UnmanagedExpiringWithinDays,
+			HasOrphanedAttentionClientSecrets:     p.HasOrphanedAttentionClientSecrets,
+			HasSupersededClientSecrets:            p.HasSupersededClientSecrets,
+			RotatingWithinDays:                    p.RotatingWithinDays,
 		},
 	}
 	if p.BindingState != nil {
@@ -147,11 +149,12 @@ func (s *Server) GetAppRegistrationSummary(ctx context.Context, req api.GetAppRe
 	out := api.GetAppRegistrationSummary200JSONResponse{
 		ClientSecrets: api.ClientSecretCounts{
 			Total: c.Total, ExpiredUnmanaged: c.ExpiredUnmanaged, ExpiringUnmanaged: c.ExpiringUnmanaged,
-			Active: c.Active, UnmanagedActive: c.UnmanagedActive, Orphaned: c.Orphaned, Superseded: c.Superseded,
+			Active: c.Active, UnmanagedActive: c.UnmanagedActive, ExemptActive: c.ExemptActive,
+			ExemptWithoutWarnings: c.ExemptWithoutWarnings, Orphaned: c.Orphaned, Superseded: c.Superseded,
 		},
 		AppRegistrations: api.AppRegistrationCounts{
-			Total: a.Total, Unmanaged: a.Unmanaged, PartiallyManaged: a.PartiallyManaged, WithUnmanagedActive: a.WithUnmanagedActive,
-			WithExpiredUnmanaged:  a.WithExpiredUnmanaged,
+			Total: a.Total, Unmanaged: a.Unmanaged, PartiallyManaged: a.PartiallyManaged, Exempt: a.Exempt,
+			WithUnmanagedActive: a.WithUnmanagedActive, WithExpiredUnmanaged: a.WithExpiredUnmanaged,
 			WithExpiringUnmanaged: a.WithExpiringUnmanaged, WithOrphaned: a.WithOrphaned,
 			WithBindingAttention: a.WithBindingAttention, WithSuperseded: a.WithSuperseded, WithRotating: a.WithRotating,
 		},
@@ -320,6 +323,10 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 	if err != nil {
 		return api.AppRegistrationDetail{}, err
 	}
+	canExempt, err := s.Exemptions.CanExempt(ctx, m, id)
+	if err != nil {
+		return api.AppRegistrationDetail{}, err
+	}
 	out := api.AppRegistrationDetail{
 		AppRegistration:                appRegistrationJSON(a, bindings.CountsOf(rotation.Bindings)),
 		Note:                           noteJSON(notes.Note{}),
@@ -328,6 +335,7 @@ func (s *Server) appRegistrationDetail(ctx context.Context, m tenancy.Membership
 		ClaimRequests:                  make([]api.ClaimRequest, len(requests)),
 		Bindings:                       make([]api.RotationBinding, len(rotation.Bindings)),
 		CanManageBindings:              rotation.CanManage,
+		CanExempt:                      canExempt,
 		CanSeeActivity:                 canSeeActivity,
 		RotationPropagationWaitSeconds: int(s.Bindings.PropagationWait / time.Second),
 	}
@@ -377,6 +385,7 @@ func appRegistrationJSON(a entra.AppRegistration, rotation bindings.Counts) api.
 		Managed:                a.Managed,
 		Management:             api.Management(a.Management),
 		UnmanagedClientSecrets: a.UnmanagedClientSecrets,
+		ExemptClientSecrets:    a.ExemptClientSecrets,
 		IsMailConnection:       a.IsMailConnection,
 		IsKeyVaultConnection:   a.IsKeyVaultConnection,
 		DeletedInEntraAt:       a.DeletedInEntraAt,
@@ -402,6 +411,7 @@ func appRegistrationJSON(a entra.AppRegistration, rotation bindings.Counts) api.
 			Orphaned:   cs.Orphaned != nil && *cs.Orphaned,
 		}
 	}
+	withExemptions(&out, a)
 	for i, c := range a.Certificates {
 		out.Certificates[i] = api.Certificate{Id: c.ID, KeyId: c.KeyID, DisplayName: c.DisplayName, EndAt: c.EndAt}
 	}
