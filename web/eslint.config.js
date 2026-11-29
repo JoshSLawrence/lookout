@@ -63,6 +63,9 @@ const historyRules = [
 // The app's QueryClient retries every query with retryTransient
 // (newQueryClient in src/api/queries.ts). A query that sets it itself
 // overrides a test client's retry: false, and retries after a test ends.
+// It reads the code as written, so it doesn't catch everything: an options
+// object built outside the call, a wrapper such as
+// retry: (n, e) => retryTransient(n, e), or a string key ("retry":).
 const queryCall =
   "CallExpression[callee.name=/^(?:queryOptions|infiniteQueryOptions|useQuery|useQueries|useInfiniteQuery|useSuspenseQuery|useSuspenseInfiniteQuery)$/]";
 const retryRules = [
@@ -70,6 +73,20 @@ const retryRules = [
     selector: `${queryCall} Property[key.name='retry'][value.name='retryTransient']`,
     message:
       "retryTransient is the QueryClient's default (newQueryClient in src/api/queries.ts): leave retry out, so a test's client can turn retries off.",
+  },
+];
+
+// The app makes its one QueryClient with newQueryClient, which gives it
+// retryTransient. A plain new QueryClient() retries every failure three
+// times, 401s and 4xx included. Tests make their own, with retry: false.
+// It doesn't catch the class under another name, as in
+// import { QueryClient as Client }.
+const queryClientRules = [
+  {
+    selector:
+      "NewExpression:matches([callee.name='QueryClient'], [callee.property.name='QueryClient'])",
+    message:
+      "Make the app's QueryClient with newQueryClient from src/api/queries.ts, which retries only failures that might go away.",
   },
 ];
 
@@ -116,6 +133,7 @@ export default defineConfig([
         ),
         ...historyRules,
         ...retryRules,
+        ...queryClientRules,
       ],
     },
   },
@@ -130,13 +148,33 @@ export default defineConfig([
           linkColour,
           "Link colour: use linkStyles or dataLinkStyles from components/ui (docs/design/direction.md, Links).",
         ),
+        ...retryRules,
+        ...queryClientRules,
       ],
     },
   },
   {
     // Where the link styles are defined.
     files: ["src/components/ui/styles.ts"],
-    rules: { "no-restricted-syntax": ["error", ...restrictedClasses] },
+    rules: {
+      "no-restricted-syntax": ["error", ...restrictedClasses, ...retryRules, ...queryClientRules],
+    },
+  },
+  {
+    // Where the app's QueryClient is made, and tests, which make their own.
+    files: ["src/api/queries.ts", "src/test/**", "**/*.test.{ts,tsx}"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...restrictedClasses,
+        ...restrictClass(
+          linkColour,
+          "Link colour: use linkStyles or dataLinkStyles from components/ui (docs/design/direction.md, Links).",
+        ),
+        ...historyRules,
+        ...retryRules,
+      ],
+    },
   },
   {
     files: ["*.config.ts", "e2e/**/*.ts", "scripts/**/*.ts"],
