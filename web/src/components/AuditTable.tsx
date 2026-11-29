@@ -2,9 +2,9 @@ import type { InfiniteData, UseInfiniteQueryResult } from "@tanstack/react-query
 import { Link } from "@tanstack/react-router";
 import { ScrollText, SearchX } from "lucide-react";
 
-import type { AuditEntry, AuditPage } from "../api/client";
-import { auditObject, splitAround } from "../auditLinks";
-import { actingRoleLabel, auditOutcome, describeAuditEntry } from "../labels";
+import type { AuditEntry, AuditObject, AuditPage } from "../api/client";
+import { OpenableObjects, auditNamePage, auditObjectKind } from "../auditLinks";
+import { actingRoleLabel, auditOutcome, auditSentence } from "../labels";
 import {
   Button,
   Cell,
@@ -22,33 +22,48 @@ import {
 const columns: Column[] = ["When", "Who", "What"];
 
 /**
- * An entry's sentence, with the Entra tenant, Key Vault connection,
- * Registered vault or Mail connection it's about as a data link to its
- * page, with orgSlug: for Organization admins, whose pages they are.
+ * An entry's sentence, with each object it names that has a page as a data
+ * link to it, with orgSlug, where the page's objects say the reader may
+ * open it and it isn't the page's own (own). The link's text is the name;
+ * a screen reader hears its kind after it. A name that isn't a link is
+ * plain text, unmarked, and so is an object's name after its first link.
  */
-function Sentence({ entry, orgSlug }: { entry: AuditEntry; orgSlug?: string }) {
-  const sentence = describeAuditEntry(entry);
-  const object = orgSlug === undefined ? undefined : auditObject(orgSlug, entry);
-  const parts = object && splitAround(sentence, object);
-  if (!object || !parts) return sentence;
-  const [before, name, after] = parts;
-  return (
-    <>
-      {before}
-      <Link {...object.link} className={dataLinkStyles}>
-        {name}
+function Sentence({
+  entry,
+  orgSlug,
+  objects,
+  own,
+}: {
+  entry: AuditEntry;
+  orgSlug?: string;
+  objects: OpenableObjects;
+  own?: AuditObject;
+}) {
+  const linked = new Set<string>();
+  return auditSentence(entry).map((part) => {
+    if (typeof part === "string") return part;
+    const key = `${part.type}:${part.id}`;
+    const link =
+      orgSlug === undefined || linked.has(key)
+        ? undefined
+        : auditNamePage(orgSlug, part, objects, own);
+    if (link === undefined) return part.name;
+    linked.add(key);
+    return (
+      <Link key={key} {...link} className={dataLinkStyles}>
+        {part.name}
+        <span className="sr-only">, {auditObjectKind[part.type]}</span>
       </Link>
-      {after}
-    </>
-  );
+    );
+  });
 }
 
 /**
  * A page of audit entries, newest first, with a button for older ones,
  * and a status line that counts what's shown. With filtered, it says
  * they match the filters, and an empty log offers Clear filters. With
- * orgSlug, an entry's Entra tenant, Key Vault connection, Registered vault
- * or Mail connection links to its page: only for Organization admins.
+ * orgSlug, the objects a sentence names link to their pages where the API
+ * says the reader may open them, except own, the page's own object.
  */
 export function AuditTable({
   query,
@@ -56,16 +71,20 @@ export function AuditTable({
   filtered = false,
   onClearFilters,
   orgSlug,
+  own,
 }: {
   query: UseInfiniteQueryResult<InfiniteData<AuditPage>>;
   /** The table's name, such as Audit log, or Activity of a Team. */
   label?: string;
   filtered?: boolean;
   onClearFilters?: () => void;
-  /** The Organization whose admin reads it, to link its objects. */
+  /** The Organization whose objects to link. */
   orgSlug?: string;
+  /** The page's own object, as an Activity's, which isn't linked. */
+  own?: AuditObject;
 }) {
   const entries = query.data?.pages.flatMap((p) => p.entries);
+  const objects = new OpenableObjects(query.data?.pages);
   const loading = entries === undefined && !query.isError;
   return (
     <>
@@ -119,7 +138,7 @@ export function AuditTable({
                       {outcome.label}
                     </Pill>
                   )}
-                  <Sentence entry={e} orgSlug={orgSlug} />
+                  <Sentence entry={e} orgSlug={orgSlug} objects={objects} own={own} />
                 </Cell>
               </tr>
             );

@@ -612,6 +612,39 @@ describe("A Key Vault connection's page", () => {
     expect(await within(panel()).findByText("Nothing has been recorded yet")).toBeInTheDocument();
   });
 
+  it("doesn't link itself in its own Activity", async () => {
+    open();
+    server.use(
+      handlers.orgAudit([
+        {
+          entries: [
+            {
+              id: "1",
+              at: "2026-11-16T09:46:00Z",
+              action: "connection.rotated",
+              actor: { type: "system", account: null },
+              actingRole: "system",
+              target: { type: "key_vault_connection", id: id(1) },
+              organizationId: contoso.id,
+              appRegistrationId: null,
+              teamId: null,
+              entraTenantId: null,
+              details: { connection: "key_vault", displayName: "Vault writer" },
+            },
+          ],
+          nextCursor: null,
+          objects: [{ type: "key_vault_connection", id: id(1) }],
+        },
+      ]),
+    );
+    await heading();
+    await userEvent.click(within(tabs()).getByRole("tab", { name: "Activity" }));
+    const row = await within(panel()).findByRole("row", {
+      name: /Rotated the client secret of the Key Vault connection Vault writer/,
+    });
+    expect(within(row).queryByRole("link")).not.toBeInTheDocument();
+  });
+
   it("says when there's no such connection", async () => {
     server.use(
       handlers.getMe(testMeWithOrgs),

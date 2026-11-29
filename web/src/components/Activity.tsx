@@ -10,6 +10,7 @@ import {
   type ActivityOf,
 } from "../api/queries";
 import { auditRangeError, isFiltered, toAuditQuery, type AuditFilters } from "../auditFilters";
+import { activityObject } from "../auditLinks";
 import { AuditFilterBar, type FilterOption } from "./AuditFilterBar";
 import { AuditTable } from "./AuditTable";
 import { Card, ErrorAlert } from "./ui";
@@ -88,8 +89,9 @@ export function ActivityLog({
         <AuditTable
           query={activity}
           label={label}
-          // Their pages are Organization admins'.
-          orgSlug={org.data?.role === "admin" ? orgSlug : undefined}
+          // The API says which the reader may open.
+          orgSlug={orgSlug}
+          own={activityObject(of)}
           filtered={isFiltered(filters)}
           onClearFilters={() => {
             setFilters({});

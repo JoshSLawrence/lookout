@@ -1,6 +1,6 @@
 # Links for every object an audit entry names
 
-**Status: proposed. Nothing is built.** Spike for #294, which follows #293.
+**Status: approved, with D1 to D7 as recommended. Slices 1 and 2 are built; 3 to 5 aren't.** Spike for #294, which follows #293. Since the spike, #369 added three actions, for exemptions; the inventory (§3) has them.
 
 **Mockup:** [`audit-links/mock.html`](audit-links/mock.html). Open it in a browser: no server, no network. It follows the system theme, and has a Light and Dark control. It shows the audit log for an Organization admin, a Team's Activity for a Team member, light and dark side by side, a name's states with what a screen reader hears, and a phone.
 
@@ -13,7 +13,7 @@ Code references are `path:line` in this worktree, at `26eb309b`. A sentence mark
 1. **Link what the sentence already names, and nothing else.** A link's text is the object's name. The sentences don't change, with one exception (D3). At most three links in a sentence.
 2. **The API says which objects can be opened.** Each page of entries comes with the list of objects it names that still exist and that the reader may open. The web app links a name only if its object is in that list. That's a handful of lookups for a page of entries, not one for each entry, and it answers "is it deleted?" and "may I see it?" in one place.
 3. **A name that can't be opened is plain text**, with no mark. That covers an object that's gone, a page that's for Organization admins only, and the page you're already on.
-4. **Almost nothing needs storing.** Of the 97 audit actions, 55 gain links. 53 of them already hold every ID a link needs. Two need a new field (§7). There's no schema change, no migration and no backfill.
+4. **Almost nothing needs storing.** Of the 100 audit actions, 58 gain links. 56 of them already hold every ID a link needs. Two need a new field (§7). There's no schema change, no migration and no backfill.
 5. **Five slices: three M and two S** (§9). The first three deliver nearly all of it: app registrations, Rotation bindings and Teams.
 
 There are eight decisions for the owner (§10).
@@ -54,7 +54,7 @@ These have no page of their own, so they're never links (D6): an Invitation, a c
 
 ### 3.2 Every action
 
-The table has all 97 actions, in the catalogue's order (`specs`, `server/internal/audit/actions.go:63`). Actions on one row have the same shape.
+The table has all 100 actions, in the catalogue's order (`specs`, `server/internal/audit/actions.go:63`). Actions on one row have the same shape.
 
 Where an ID is:
 
@@ -111,9 +111,10 @@ A Rotation binding's link needs two IDs: the binding's, and its app registration
 | **App registrations (2)** | | | |
 | `app_registration.dropped` | An app registration | target | Plain: it's gone |
 | `note.edited` | An app registration, and a Rotation binding or a client secret | field, target | App registration, binding |
-| **Claims (6)** | | | |
-| `app_registration.claimed`, `.released` | An app registration and a Team | field, field | App registration, Team |
+| **Claims (9)** | | | |
+| `app_registration.claimed`, `.released` | An app registration and a Team. A release that ended exemptions counts them (`d.exemptionsEnded`) | field, field | App registration, Team. Not the exemptions: a count, and a list (§4, rule 5) |
 | `claim_request.submitted`, `.approved`, `.denied`, `.cancelled` | An app registration and a Team | field, field or `d.teamId` | App registration, Team |
+| `exemption.set`, `exemption.changed`, `exemption.removed` (#369) | An app registration, or a client secret of one | field, and `d.appRegistrationId`. A client secret is the target | App registration. Not the client secret: no page (D6) |
 | **Rotation (18)** | | | |
 | `rotation_binding.created` | An app registration, and a binding by its Key Vault secret's name | field, target. Its Registered vault is `d.registeredVaultId` | App registration, binding. The sentence gains the vault, as a link (D3) |
 | `rotation_binding.updated` | A binding and an app registration | target, field. Its vault, before and after, is `d.from.registeredVaultId` and `d.to.registeredVaultId` | Binding, app registration. When the vault changed, the sentence gains the new one (D3) |
@@ -137,14 +138,14 @@ A Rotation binding's link needs two IDs: the binding's, and its app registration
 
 | | Actions |
 |---|---|
-| In the catalogue | **97** |
+| In the catalogue | **100** |
 | Name nothing that has a page. Nothing changes | 25 |
 | Fully linked already, by #293 | 17 |
-| Gain a link | **55** |
-| … of which every ID is stored already | 53 |
+| Gain a link | **58** |
+| … of which every ID is stored already | 56 |
 | … of which a new stored field is needed | **2**: `key_vault.registered` and `key_vault.connection_changed` |
 
-Three of the 55 name only something that's gone by the time the entry is written: `member.removed`, `team.deleted` and `app_registration.dropped`. They're plain text, by the same rule as everything else, not by a special case.
+Three of the 58 name only something that's gone by the time the entry is written: `member.removed`, `team.deleted` and `app_registration.dropped`. They're plain text, by the same rule as everything else, not by a special case.
 
 ### 3.4 The platform audit log
 
@@ -268,7 +269,7 @@ case "app_registration.claimed":
 |---|---|---|---|
 | 1 | **API: the objects a page can open.** `AuditPage.objects` (§5), on the audit log and each Activity. Tests: an object gone, an object of another Organization, an admin-only kind for a Team member, and an ID in a detail the reader doesn't get | **M** | Nothing visible |
 | 2 | **Web: sentences from parts.** §8, with #293's four kinds moved onto it. The page's own object goes plain (D5), and so does an older entry's link to something since removed. `direction.md` §3 (Detail page layout) says the new rule | **M** | Two small fixes to today's links |
-| 3 | **App registrations, Rotation bindings and Teams.** 50 actions: rotation, cleanup, claims, Teams, Membership requests, a Team's email, sharing a vault. The first links a Team member gets. e2e and axe in both themes | **M** | Most of #294 |
+| 3 | **App registrations, Rotation bindings and Teams.** 53 actions: rotation, cleanup, claims and exemptions, Teams, Membership requests, a Team's email, sharing a vault. The first links a Team member gets. e2e and axe in both themes | **M** | Most of #294 |
 | 4 | **Members**, for Organization admins. 9 actions | **S** | |
 | 5 | **Vaults and connections.** The two new details (§7), then 7 actions: registering a vault and changing its connection, the unregistered-vaults setting, a binding's vault when it's created or moved (D3), and a Team's default Key Vault | **S** | The only slice that changes what's stored |
 

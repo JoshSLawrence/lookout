@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import type { AuditEntry } from "./api/client";
-import { auditObject, splitAround } from "./auditLinks";
-import { describeAuditEntry } from "./labels";
+import type { AuditEntry, AuditObject } from "./api/client";
+import { OpenableObjects, activityObject, auditNamePage } from "./auditLinks";
+import { auditSentence, describeAuditEntry } from "./labels";
 
 function entry(over: Pick<AuditEntry, "action" | "target" | "details">): AuditEntry {
   return {
@@ -18,11 +18,30 @@ function entry(over: Pick<AuditEntry, "action" | "target" | "details">): AuditEn
   };
 }
 
-/** The entry's sentence around the name it links, and where to. */
-function linked(e: AuditEntry) {
-  const object = auditObject("contoso", e);
-  const parts = object && splitAround(describeAuditEntry(e), object);
-  return parts && { parts, to: object.link.to, params: object.link.params };
+/**
+ * The entry's sentence around the name it links, and where to, when the
+ * page's objects are objects (by default, the entry's target) and its own
+ * object own. Undefined when it links nothing.
+ */
+function linked(
+  e: AuditEntry,
+  objects: AuditObject[] = [e.target as AuditObject],
+  own?: AuditObject,
+) {
+  const openable = new OpenableObjects([{ objects }]);
+  const parts = auditSentence(e);
+  const words = (from: number, to?: number) =>
+    parts
+      .slice(from, to)
+      .map((p) => (typeof p === "string" ? p : p.name))
+      .join("");
+  for (const [i, part] of parts.entries()) {
+    if (typeof part === "string") continue;
+    const link = auditNamePage("contoso", part, openable, own);
+    if (link === undefined) continue;
+    return { parts: [words(0, i), part.name, words(i + 1)], to: link.to, params: link.params };
+  }
+  return undefined;
 }
 
 const connection = { type: "key_vault_connection", id: "bbbbbbbb-0000-4000-8000-000000000001" };
@@ -165,5 +184,80 @@ describe("an audit entry's link", () => {
       to: "/o/$orgSlug/email",
       params: { orgSlug: "contoso" },
     });
+  });
+
+  it("is plain where the page's objects don't have it: it's gone, or the reader may not open it", () => {
+    const registered = entry({
+      action: "key_vault.registered",
+      target: vault,
+      details: { name: "Payments prod", vaultUri: "https://contoso-payments.vault.azure.net/" },
+    });
+    expect(linked(registered, [])).toBeUndefined();
+    // Another object of the same ID is another object.
+    expect(linked(registered, [{ type: "key_vault_connection", id: vault.id }])).toBeUndefined();
+    // An entry that removed it is plain by the same rule, not as a special case.
+    expect(
+      linked(
+        entry({
+          action: "key_vault.removed",
+          target: vault,
+          details: { name: "Payments prod", vaultUri: "https://contoso-payments.vault.azure.net/" },
+        }),
+        [vault as AuditObject],
+      )?.parts,
+    ).toEqual([
+      "Removed the Registered vault ",
+      "Payments prod",
+      " (https://contoso-payments.vault.azure.net/)",
+    ]);
+  });
+
+  it("is plain in the Activity of the object it names", () => {
+    const tenant = { type: "entra_tenant", id: "aaaaaaaa-1111-4111-8111-111111111111" } as const;
+    const rotated = entry({
+      action: "connection.rotated",
+      target: tenant,
+      details: { connection: "entra", displayName: "Contoso" },
+    });
+    expect(linked(rotated, [tenant], activityObject({ entraTenantId: tenant.id }))).toBeUndefined();
+    expect(linked(rotated, [tenant], activityObject({ teamId: tenant.id }))?.parts).toEqual([
+      "Rotated the client secret of the Entra connection of ",
+      "Contoso",
+      "",
+    ]);
+    const added = entry({
+      action: "key_vault_connection.created",
+      target: connection,
+      details: { displayName: "Vault writer", clientId: "c0c0c0c0-0000-4000-8000-000000000001" },
+    });
+    expect(
+      linked(
+        added,
+        [connection as AuditObject],
+        activityObject({ keyVaultConnectionId: connection.id }),
+      ),
+    ).toBeUndefined();
+  });
+
+  it("is never an empty name", () => {
+    expect(
+      linked(entry({ action: "key_vault.shared", target: vault, details: { allTeams: true } })),
+    ).toBeUndefined();
+  });
+
+  it("names the object's kind for a screen reader alone", () => {
+    // The sentence reads as it always has.
+    const e = entry({
+      action: "key_vault_connection.client_secret_replaced",
+      target: connection,
+      details: { displayName: "Vault writer" },
+    });
+    expect(describeAuditEntry(e)).toBe(
+      "Replaced the client secret of the Key Vault connection Vault writer",
+    );
+    expect(auditSentence(e)).toEqual([
+      "Replaced the client secret of the Key Vault connection ",
+      { type: "key_vault_connection", id: connection.id, name: "Vault writer" },
+    ]);
   });
 });
