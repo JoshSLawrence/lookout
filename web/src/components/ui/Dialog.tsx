@@ -166,7 +166,8 @@ function stableFocusTarget(el: HTMLElement | null): HTMLElement | null {
  * A button for something hard to undo. It opens a dialog that says what
  * will happen, with Cancel, which has focus, and the verb. Once confirmed,
  * focus moves to the heading of the trigger's section, which outlasts the
- * trigger: the action usually disables or removes it.
+ * trigger: the action usually disables or removes it. Focus the action
+ * moved on itself, before the dialog was gone, stays where it is.
  */
 export function ConfirmDialog({
   label,
@@ -211,7 +212,16 @@ export function ConfirmDialog({
       onCloseAutoFocus={(event) => {
         const target = afterConfirm.current;
         afterConfirm.current = null;
-        if (target?.isConnected) {
+        if (target === null) return;
+        // The action may be done before the dialog is gone, and have moved
+        // focus on itself, such as to what follows what it removed: it
+        // stays there.
+        const active = document.activeElement;
+        if (active !== null && active !== document.body) {
+          event.preventDefault();
+          return;
+        }
+        if (target.isConnected) {
           event.preventDefault();
           target.focus({ preventScroll: true });
         }

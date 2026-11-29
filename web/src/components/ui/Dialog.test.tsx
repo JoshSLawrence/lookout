@@ -1,6 +1,6 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { Button } from "./Button";
@@ -174,6 +174,48 @@ describe("ConfirmDialog", () => {
     await userEvent.click(screen.getByRole("button", { name: "Revoke Dana Invitee" }));
     expect(screen.getByRole("button", { name: "Revoke" })).toBeDisabled();
     expect(screen.getByRole("heading", { name: "Platform operators" })).toHaveFocus();
+  });
+
+  it("once confirmed, leaves focus where the action moved it before the dialog was gone", async () => {
+    function Members() {
+      const [members, setMembers] = useState(["Blake Member", "Dana Invitee"]);
+      const after = useRef<HTMLButtonElement>(null);
+      return (
+        <section>
+          <h2>Members</h2>
+          <ul>
+            {members.map((m) => (
+              <li key={m}>
+                {m}
+                <ConfirmDialog
+                  label="Remove"
+                  triggerLabel={`Remove ${m}…`}
+                  confirmLabel={`Remove ${m}`}
+                  description={`${m} leaves every Team.`}
+                  onConfirm={() => {
+                    setMembers((ms) => ms.filter((x) => x !== m));
+                    // Done at once, before the dialog's focus returns.
+                    setTimeout(() => after.current?.focus(), 0);
+                  }}
+                />
+              </li>
+            ))}
+          </ul>
+          <button ref={after} type="button">
+            Invite
+          </button>
+        </section>
+      );
+    }
+    render(<Members />);
+    await userEvent.click(screen.getByRole("button", { name: "Remove Blake Member…" }));
+    await userEvent.click(screen.getByRole("button", { name: "Remove Blake Member" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+    // Its own timer, which returns focus, is next.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(screen.getByRole("button", { name: "Invite" })).toHaveFocus();
   });
 
   it("does nothing when cancelled", async () => {

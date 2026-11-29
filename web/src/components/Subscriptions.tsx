@@ -99,11 +99,13 @@ export function SubscriptionsSection({
   const createButton = useRef<HTMLButtonElement>(null);
   const editButtons = useRef(new Map<string, HTMLButtonElement>());
   const focusNext = useRef<"form" | "button" | { edit: string } | null>(null);
+  /** The open form's first field, if a form is open. */
+  const formField = () => section.current?.querySelector<HTMLElement>("form input") ?? null;
   useEffect(() => {
     const next = focusNext.current;
     focusNext.current = null;
     if (next === "form" && editing !== null) {
-      section.current?.querySelector<HTMLElement>("form input")?.focus();
+      formField()?.focus();
     } else if (next === "button") {
       createButton.current?.focus();
     } else if (next !== null && typeof next === "object") {
@@ -127,24 +129,35 @@ export function SubscriptionsSection({
       close();
     },
   });
+  // Once one is deleted, and the list has it no more, focus goes from the
+  // section's heading, where the confirm dialog left it, to the Edit of the
+  // Subscription after it, or else New Subscription. While a form is open,
+  // the one after it may be that form, and New Subscription is gone, so it
+  // goes to the open form's first field, or else the Edit of the one before
+  // it. The IDs of those after and before it, or null.
+  const afterDelete = useRef<{ next: string | null; previous: string | null } | undefined>(
+    undefined,
+  );
   const remove = useMutation({
     mutationFn: (id: string) => deleteSubscription(orgSlug, id),
     onSuccess: async () => {
       setSaved("Deleted the Subscription.");
       await refresh();
     },
+    onError: () => {
+      // It's still listed, and focus stays on the heading, by the error.
+      afterDelete.current = undefined;
+    },
   });
-  // Once one is deleted, and the list has it no more, focus goes from the
-  // section's heading, where the confirm dialog left it, to the Edit of the
-  // Subscription after it, or else New Subscription: an ID, or null.
-  const afterDelete = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    if (remove.isPending || !remove.isSuccess) return;
-    const next = afterDelete.current;
+    if (!remove.isSuccess) return;
+    const around = afterDelete.current;
     afterDelete.current = undefined;
-    if (next === undefined) return;
-    ((next === null ? null : editButtons.current.get(next)) ?? createButton.current)?.focus();
-  }, [remove.isPending, remove.isSuccess]);
+    if (around === undefined) return;
+    const edit = (id: string | null) => (id === null ? null : editButtons.current.get(id));
+    (edit(around.next) ?? createButton.current ?? formField() ?? edit(around.previous))?.focus();
+    // Each delete, even one that's done before a render shows it pending.
+  }, [remove.isSuccess, remove.submittedAt]);
 
   const create = (
     <Button
@@ -250,7 +263,10 @@ export function SubscriptionsSection({
                 }}
                 onDelete={() => {
                   setSaved(null);
-                  afterDelete.current = list.data[i + 1]?.id ?? null;
+                  afterDelete.current = {
+                    next: list.data[i + 1]?.id ?? null,
+                    previous: list.data[i - 1]?.id ?? null,
+                  };
                   remove.mutate(sub.id);
                 }}
               />
