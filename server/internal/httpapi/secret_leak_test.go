@@ -384,32 +384,48 @@ func startRiverWorker(t *testing.T, h *harness, sw *leakSweep, name string, regi
 
 // run has River work the job for args: the one queue queues, as the API
 // does, if queue isn't nil; or else one run queues now; or, if River
-// already holds that job waiting for a retry, that one, retried. It waits
-// for River to work it, and returns the error River recorded for that
-// attempt, or nil if it completed. args is called after queue.
+// already holds that job waiting for a retry, that one, retried, as the API
+// does when it asks for a rotation. It waits for River to work it, and
+// returns the error River recorded for that attempt, or nil if it completed.
+// args is called after queue.
 func (w *riverWorker) run(what string, args func() river.JobArgs, queue func()) error {
 	t := w.t
 	t.Helper()
 	ctx := t.Context()
-	var last int64
-	if err := w.pool.QueryRow(ctx, `SELECT coalesce(max(id), 0) FROM river_job`).Scan(&last); err != nil {
+	// The attempts of the jobs there are, before queue may bring one
+	// forward and River work it.
+	attempts := map[int64]int{}
+	rows, err := w.pool.Query(ctx, `SELECT id, attempt FROM river_job`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id int64
+		var attempt int
+		if err := rows.Scan(&id, &attempt); err != nil {
+			t.Fatal(err)
+		}
+		attempts[id] = attempt
+	}
+	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
 	if queue != nil {
 		queue()
 	}
 	// The job queued above, or the one waiting for a retry, is the one
-	// the unique insert finds; a job from before this run is retried.
+	// the unique insert finds; a job from before this run is retried, if
+	// nothing has yet.
 	res, err := w.client.Insert(ctx, args(), nil)
 	if err != nil {
 		t.Fatalf("%s: queue the job: %v", what, err)
 	}
-	job, before := res.Job, 0
-	if job.ID <= last {
+	job := res.Job
+	before, old := attempts[job.ID]
+	if old {
 		if job, err = w.client.JobRetry(ctx, job.ID); err != nil {
 			t.Fatalf("%s: retry the job: %v", what, err)
 		}
-		before = job.Attempt
 	}
 	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		if job, err = w.client.JobGet(ctx, job.ID); err != nil {

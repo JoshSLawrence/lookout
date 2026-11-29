@@ -77,6 +77,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/audit"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
@@ -1410,13 +1411,23 @@ func (e *SecretInUseError) Error() string {
 	return (&refusal{appID: e.AppID}).cause().Error()
 }
 
-// queueRotation queues a rotation of a binding in tx. A rotation already
-// queued or running for it makes this a no-op: the job is unique per
+// queueRotation queues a rotation of a binding in tx, to run now. A rotation
+// already queued or running for it makes this a no-op: the job is unique per
 // binding, and the running one runs again for a request that lands as it
-// runs (RotateWorker.Work).
+// runs (RotateWorker.Work). One whose last try failed, and that waits to be
+// tried again with River's backoff, for up to minutes, is brought forward
+// instead, so that the rotation asked for here starts at once (#343): it's
+// the same job, and goes by the binding as it is now.
 func (s *Service) queueRotation(ctx context.Context, tx pgx.Tx, bindingID uuid.UUID) error {
-	if _, err := s.jobs.InsertTx(ctx, tx, RotateArgs{BindingID: bindingID}, nil); err != nil {
+	res, err := s.jobs.InsertTx(ctx, tx, RotateArgs{BindingID: bindingID}, nil)
+	if err != nil {
 		return fmt.Errorf("queue the rotation: %w", err)
+	}
+	// The insert locked the job it found, so it's still waiting to retry.
+	if res.UniqueSkippedAsDuplicate && res.Job != nil && res.Job.State == rivertype.JobStateRetryable {
+		if _, err := s.jobs.JobRetryTx(ctx, tx, res.Job.ID); err != nil {
+			return fmt.Errorf("bring the rotation that waits to be tried again forward: %w", err)
+		}
 	}
 	return nil
 }
