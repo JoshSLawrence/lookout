@@ -1,12 +1,12 @@
 # Links for every object an audit entry names
 
-**Status: approved, with D1 to D8 as recommended, and built: slices 1 and 2 in #372, 3 to 5 after it.** Spike for #294, which follows #293. Since the spike, #369 added three actions, for exemptions; the inventory (§3) has them.
+**Status: approved, with D1 to D8 as recommended, and D9 to D12 as §10 says, and built: slices 1 and 2 in #372, 3 to 5 after it, and 6 after that.** Spike for #294, which follows #293. Since the spike, #369 added three actions, for exemptions; the inventory (§3) has them.
 
 **Mockup:** [`audit-links/mock.html`](audit-links/mock.html). Open it in a browser: no server, no network. It follows the system theme, and has a Light and Dark control. It shows the audit log for an Organization admin, a Team's Activity for a Team member, light and dark side by side, a name's states with what a screen reader hears, and a phone.
 
 Code references are `path:line` in this worktree, at `26eb309b`. A sentence marked *(inference)* is my reasoning, not something I read in the code.
 
-**Slice 6 (§12) is proposed, not approved.** The owner revised D6 and D4: a name with a place in the portal links to that place, and Who links to the member. §12 is the design; §10 has the revised decisions and four new ones.
+**Slice 6 (§12) is approved and built.** The owner revised D6 and D4: a name with a place in the portal links to that place, and Who links to the member. §12 is the design; §10 has the revised decisions and four new ones. The owner chose the larger option for D11.
 
 ## 1. Summary
 
@@ -296,7 +296,7 @@ I'd keep #294 as the parent and file the five as sub-issues (D8).
 | D8 | Splitting #294 | **Five sub-issues**, as §9 |
 | D9 | Slice 6: marking the one client secret a link names (§12.3) | **Add `?clientSecret=<key ID>`**, built as `?binding=` is. An app registration keeps its superseded client secrets, and Lookout names them alike, so the tab alone doesn't show which. **S** |
 | D10 | Slice 6: the overrides a Lock cleared, a list of up to dozens (§12.5) | **The list stays text; the words for the defaults link to where the Lock is.** Each app registration in the list has an entry of its own beside it, which links it. Linking the list means dropping the cap of three for it |
-| D11 | Slice 6: who gets links to a Team's Defaults, digest and extra addresses (§12.2) | **Organization admins only, for now.** They're the reader the owner named, and for a Team member these are tabs of the page they're on. Team members and owners too is **+S**: the API needs the reader's role on each Team |
+| D11 | Slice 6: who gets links to a Team's Defaults, digest and extra addresses (§12.2) | ~~Organization admins only, for now.~~ **The owner chose Team members and owners too**: whoever can open the tab. The API checks the reader's role on each Team, read once with a page's objects: a Team's Defaults and Team digest for its Team members, its extra addresses for its Team owners |
 | D12 | Slice 6: a decided request opens Requests, Decided, filtered to its kind and Team, with no mark (§12.2) | **Yes, with the parameters there are.** The row is in a short, filtered list. A `?request=<id>` mark is a follow-up if it's needed: Decided shows the newest 100 of each kind, so a very old request may not be in it |
 
 ## 11. Unsure of
@@ -309,7 +309,7 @@ I'd keep #294 as the parent and file the five as sub-issues (D8).
 
 ## 12. Slice 6: names with a place but no page, and Who
 
-**Proposed.** It revises D6 and D4 (§10), on the owner's word: the log is for getting from an entry to the thing it names, so anything a person can see in the portal is one click from the entry that names it. Sentences are read from `feat/audit-links-objects` at `689ffa83` (slices 3 to 5); routes and pages from `b5c087a0`. Addresses are under `/o/<slug>`.
+**Approved and built.** It revises D6 and D4 (§10), on the owner's word: the log is for getting from an entry to the thing it names, so anything a person can see in the portal is one click from the entry that names it. Sentences are read from `feat/audit-links-objects` at `689ffa83` (slices 3 to 5); routes and pages from `b5c087a0`. Addresses are under `/o/<slug>`.
 
 No mockup: nothing here looks new. A link is a data link, a marked row is the Rotation bindings table's, and words that are a link are #293's ("this Entra tenant").
 
@@ -350,6 +350,8 @@ Every name slices 3 to 5 leave plain, apart from what's gone.
 **Requests, without a mark.** A decided entry's request is on the Decided tab. The link filters that tab to the request's kind and Team, so the row is one of a few. The tab shows the newest 100 decided requests of each kind in the Organization (`web/src/api/queries.ts:1521`), so a very old one may be missing: the link then opens the right list without it. I'd accept that and add `?request=<id>` only if it turns out to matter (D12).
 
 **Team parts, for admins.** A Team's Defaults tab and digest are for its members and Organization admins, and its extra addresses for its owners and admins: none of them is everyone who may open the Team's page. To give Team members and owners these links, the API needs the reader's role on each Team an entry names. I'd start with Organization admins (D11): for a Team member these are tabs of the page they're reading.
+
+*As built: the owner chose Team members and owners too (D11). The objects query reads the reader's Teams once, with their roles, so a page still costs one query for its objects. A `team_settings` is offered to the Team's members, a Team's `extra_address` to its Team owners, a `claim_request` to its Team's members and its requester, and a `membership_request` to its Team's owners and its requester: the Requests list shows a Membership request to the Team owners who decide it, not to every Team member, so the link follows the list rather than the claim request's rule. The Organization's settings, `organization`, are offered to an Organization admin on every page with an entry, with no lookup: entries name them in words alone, some without the Organization as their target (`app_registration.overrides_cleared`), and the Organization being read exists. A client secret is looked up by its app registration and key ID together, which the table's unique index serves; a details key ID pairs with the `appRegistrationId` beside it, or else the entry's. Several client secrets with one name (`d.keyIds`) are a list under ObjectIDKeys' `keyIds`.*
 
 ### 12.3 Marking one client secret
 
