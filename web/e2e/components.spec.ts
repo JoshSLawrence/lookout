@@ -22,6 +22,15 @@ async function openGallery(page: Page, palette: Palette = palettes[0]) {
   await page.evaluate(() => document.fonts.ready);
 }
 
+/** Opens the list of the gallery's choose-one Combobox, and returns its input. */
+async function openTeams(page: Page) {
+  const teams = page.getByRole("combobox", { name: "Choose one" });
+  await teams.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("listbox", { name: "Choose one" })).toBeVisible();
+  return teams;
+}
+
 for (const palette of palettes) {
   for (const theme of ["light", "dark"] as const) {
     test.describe(`in ${palette.name}, in the ${theme} theme`, () => {
@@ -38,45 +47,58 @@ for (const palette of palettes) {
         });
       });
 
-      test("has no accessibility violations", async ({ page }) => {
-        await openGallery(page, palette);
-        expect(await axeViolations(page)).toEqual([]);
+      // The whole gallery, with each overlay open in a test of its own:
+      // axe over the whole gallery takes seconds on a slow runner, so one
+      // test of every state could run out of time (#354).
+      test.describe("has no accessibility violations", () => {
+        test.beforeEach(async ({ page }) => {
+          await openGallery(page, palette);
+        });
 
-        // Nor with the overlays open.
-        await page.getByRole("button", { name: "Claim…" }).click();
-        await expect(
-          page.getByRole("dialog", { name: "Claim the app registration Payroll API" }),
-        ).toBeVisible();
-        expect(await axeViolations(page)).toEqual([]);
-        await page.keyboard.press("Escape");
+        test("with nothing open", async ({ page }) => {
+          expect(await axeViolations(page)).toEqual([]);
+        });
 
-        // A Combobox's list, open, then saying nothing matches.
-        const teams = page.getByRole("combobox", { name: "Choose one" });
-        await teams.focus();
-        await page.keyboard.press("ArrowDown");
-        await expect(page.getByRole("listbox", { name: "Choose one" })).toBeVisible();
-        expect(await axeViolations(page)).toEqual([]);
-        await teams.fill("zebra");
-        await expect(page.getByText("No Teams match “zebra”.").first()).toBeVisible();
-        expect(await axeViolations(page)).toEqual([]);
-        await page.keyboard.press("Escape");
+        test("with a dialog open", async ({ page }) => {
+          await page.getByRole("button", { name: "Claim…" }).click();
+          await expect(
+            page.getByRole("dialog", { name: "Claim the app registration Payroll API" }),
+          ).toBeVisible();
+          expect(await axeViolations(page)).toEqual([]);
+        });
 
-        await page.getByRole("button", { name: "Account" }).click();
-        await expect(page.getByRole("menu")).toBeVisible();
-        expect(await axeViolations(page)).toEqual([]);
-        await page.keyboard.press("Escape");
+        test("with a Combobox's list open", async ({ page }) => {
+          await openTeams(page);
+          expect(await axeViolations(page)).toEqual([]);
+        });
+
+        test("with a Combobox saying nothing matches", async ({ page }) => {
+          const teams = await openTeams(page);
+          await teams.fill("zebra");
+          await expect(page.getByText("No Teams match “zebra”.").first()).toBeVisible();
+          expect(await axeViolations(page)).toEqual([]);
+        });
+
+        test("with a menu open", async ({ page }) => {
+          await page.getByRole("button", { name: "Account" }).click();
+          await expect(page.getByRole("menu")).toBeVisible();
+          expect(await axeViolations(page)).toEqual([]);
+        });
 
         // External links with a description, and a line of text.
-        await page.getByRole("button", { name: "Help" }).click();
-        await expect(page.getByRole("menu", { name: "Help" })).toBeVisible();
-        expect(await axeViolations(page)).toEqual([]);
-        await page.keyboard.press("Escape");
+        test("with the Help menu open", async ({ page }) => {
+          await page.getByRole("button", { name: "Help" }).click();
+          await expect(page.getByRole("menu", { name: "Help" })).toBeVisible();
+          expect(await axeViolations(page)).toEqual([]);
+        });
 
-        await page.getByRole("button", { name: "Toast: danger" }).click();
-        await expect(page.getByRole("region", { name: "Notifications" })).toContainText(
-          "A danger toast.",
-        );
-        expect(await axeViolations(page, { withToasts: true })).toEqual([]);
+        test("with a toast showing", async ({ page }) => {
+          await page.getByRole("button", { name: "Toast: danger" }).click();
+          await expect(page.getByRole("region", { name: "Notifications" })).toContainText(
+            "A danger toast.",
+          );
+          expect(await axeViolations(page, { withToasts: true })).toEqual([]);
+        });
       });
     });
   }
