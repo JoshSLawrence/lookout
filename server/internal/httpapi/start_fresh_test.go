@@ -246,6 +246,29 @@ func TestCreateBindingWithANewClientSecretRefusals(t *testing.T) {
 	}
 }
 
+// TestCreateBindingRefusesAnUnknownStart covers a startFrom that's neither
+// existing nor new, which the spec forbids: it's refused as invalid_start,
+// with or without a client secret, and never taken for either.
+func TestCreateBindingRefusesAnUnknownStart(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrgWith(t, harnessOptions{invalidRequests: true})
+	h := o.h
+	for _, body := range []map[string]any{
+		{"startFrom": "fresh", "vaultUri": testVault, "keyVaultSecretName": hrName},
+		{"startFrom": "NEW", "vaultUri": testVault, "keyVaultSecretName": hrName},
+		{"startFrom": "fresh", "clientSecretId": secretID(t, o.hr, "hr-portal"), "vaultUri": testVault, "keyVaultSecretName": hrName},
+	} {
+		res := h.call(o.blake, http.MethodPost, bindingsPath(o.hr.Id), body)
+		wantError(t, res, http.StatusBadRequest, "invalid_start")
+		if msg := decode[api.Error](t, res).Message; !strings.Contains(msg, "startFrom must be existing") {
+			t.Errorf("%v: %q", body, msg)
+		}
+	}
+	if n := len(o.detail(o.hr.Id).Bindings); n != 0 || h.keyVault.Checks() != 0 {
+		t.Errorf("%d bindings created, %d vault pre-checks; want none", n, h.keyVault.Checks())
+	}
+}
+
 // TestNewClientSecretFollowsTeamDefaults covers a binding that starts with a
 // new client secret taking its Team's defaults, Locks and default Key Vault
 // exactly as one that adopts does, and its first client secret the Team's
@@ -491,4 +514,98 @@ func TestDeletingABindingAwaitingItsFirstClientSecret(t *testing.T) {
 			t.Errorf("in Entra %v, was %v; %d versions: want the new client secret removed and nothing written", o.hrInEntra(), before, o.versions())
 		}
 	})
+}
+
+// TestInterruptedFirstRotationOfANewBinding covers a worker that dies in a
+// binding's first rotation, which has no current client secret to fall back
+// on. Dying once Graph created the client secret, or in the wait, nothing
+// went to the vault: the next rotation creates another, writes it, and
+// tracks the first as superseded, never as current. Dying once it wrote,
+// the next rotation finds the value in the vault by its tags and records it
+// as the binding's first client secret, creating nothing.
+func TestInterruptedFirstRotationOfANewBinding(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		at      crashAt
+		written bool
+	}{
+		{crashCreated, false},
+		{crashWaiting, false},
+		{crashWriting, false},
+		{crashWritten, true},
+	} {
+		t.Run(string(tc.at), func(t *testing.T) {
+			parallel(t)
+			o := newFreshOrg(t, true)
+			key := o.crashed(tc.at)
+			wantAwaitingFirst(t, "after the worker died", o.binding())
+			added := o.added()
+			o.next(bindings.OutcomeRotated)
+			b := o.binding()
+			if b.AwaitingFirstClientSecret || b.CurrentClientSecret == nil || b.State != api.Active || o.leftover() != 0 {
+				t.Fatalf("after the next rotation: %+v, left over %d", b, o.leftover())
+			}
+			d := o.rotated()
+			if d["first"] != true || d["supersededKeyId"] != nil {
+				t.Errorf("Rotated says %v", d)
+			}
+			if tc.written {
+				if o.added() != added || b.CurrentClientSecret.KeyId != key || len(b.SupersededClientSecrets) != 0 || d["interrupted"] != true {
+					t.Errorf("%d created, current %s, superseded %v; want %s current, nothing created", o.added()-added,
+						b.CurrentClientSecret.KeyId, keysOf(b.SupersededClientSecrets), key)
+				}
+				return
+			}
+			if o.added() != added+1 || b.CurrentClientSecret.KeyId == key || !o.supersedes(key) || o.recorded(key) {
+				t.Errorf("%d created, current %s, superseded %v; want another current, and %s superseded, never current", o.added()-added,
+					b.CurrentClientSecret.KeyId, keysOf(b.SupersededClientSecrets), key)
+			}
+			if !o.exists(key) {
+				t.Error("the interrupted rotation's client secret was removed: a late write of it can't be ruled out")
+			}
+		})
+	}
+}
+
+// TestFirstRotationWriteFailsAndTheRemovalToo covers a first write that Key
+// Vault refuses, where Graph won't remove the client secret just created
+// either: it stays in Entra, pending, and the binding still has none. Once
+// the vault takes a write, the next rotation writes another, and tracks the
+// first as superseded, never as current.
+func TestFirstRotationWriteFailsAndTheRemovalToo(t *testing.T) {
+	parallel(t)
+	o := newFreshOrg(t, false)
+	h := o.h
+	h.keyVault.FailWrites(vaultURI(t, testVault).Name, azure.KeyVaultForbidden)
+	h.graph.FailNextRemovePasswords(o.contoso, 10)
+	before := o.bindingsOrg.inEntra(o.hr.ObjectId)
+	err := o.nextFails()
+	var failure *bindings.RotationError
+	if !errors.As(err, &failure) || !strings.Contains(failure.Message, "couldn't remove the client secret it had just created") {
+		t.Fatalf("rotation = %v, want it to say the client secret stays", err)
+	}
+	var key uuid.UUID
+	for _, k := range o.bindingsOrg.inEntra(o.hr.ObjectId) {
+		if !slices.Contains(before, k) {
+			key = k
+		}
+	}
+	if key == uuid.Nil || o.pending() != 1 || o.versions() != 0 {
+		t.Fatalf("key %s, %d pending, %d versions; want the new client secret in Entra, pending, and nothing written", key, o.pending(), o.versions())
+	}
+	wantAwaitingFirst(t, "after the failed write", o.binding())
+
+	h.keyVault.FailWrites(vaultURI(t, testVault).Name, "")
+	h.graph.FailNextRemovePasswords(o.contoso, 0)
+	o.later(bindings.RotateTimeout(propagationWait) + 3*time.Minute)
+	o.next(bindings.OutcomeRotated)
+	b := o.binding()
+	if b.AwaitingFirstClientSecret || b.CurrentClientSecret == nil || b.CurrentClientSecret.KeyId == key || !o.supersedes(key) || o.recorded(key) ||
+		o.pending() != 0 || o.versions() != 1 {
+		t.Errorf("current %+v, superseded %v, %d pending, %d versions; want another current and %s superseded",
+			b.CurrentClientSecret, keysOf(b.SupersededClientSecrets), o.pending(), o.versions(), key)
+	}
+	if d := o.rotated(); d["first"] != true {
+		t.Errorf("Rotated says %v", d)
+	}
 }

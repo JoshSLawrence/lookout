@@ -31,6 +31,12 @@ func (s *Server) CreateRotationBinding(ctx context.Context, req api.CreateRotati
 		return nil, err
 	}
 	b := req.Body
+	if b.StartFrom != nil && !b.StartFrom.Valid() {
+		// Never taken for existing, nor for new: either might do what the
+		// client didn't mean.
+		return apiError{status: http.StatusBadRequest, code: "invalid_start",
+			message: "startFrom must be existing, to start from one of the app registration's client secrets, or new, to start with a new one. Check it against openapi.yaml."}, nil
+	}
 	n := bindings.NewBinding{
 		Settings:   settingsFromJSON(b.RegisteredVaultId, b.VaultUri, b.KeyVaultSecretName, b.Overrides, b.ExtraRecipients, b.OverwriteExisting),
 		StartFresh: b.StartFrom != nil && *b.StartFrom == api.New,
