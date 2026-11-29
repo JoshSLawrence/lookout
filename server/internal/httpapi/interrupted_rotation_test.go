@@ -1518,6 +1518,41 @@ func TestScheduledWriteNowThenForcedWith(t *testing.T) {
 	}
 }
 
+// TestWriteNowDuringAForcedRotationsWait covers Write now pressed as a forced
+// rotation waits, after a scheduled rotation that Avery asked to write now
+// wrote and died: the rotation that records that write goes on to the one
+// forced, whose wait Blake's request cuts short, and its Rotated entry credits
+// him.
+func TestWriteNowDuringAForcedRotationsWait(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	o.h.exec(`UPDATE binding_client_secrets SET end_at = now() + interval '1 day' WHERE role = 'current'`)
+	key := o.crashAfterWriteNow()
+	o.later(crashedFor)
+	o.forceRotation(o.hr.Id, o.b.Id)
+	o.waits = nil
+	o.during = func(poll func() bool) bool {
+		if poll() {
+			t.Error("the forced rotation didn't wait")
+		}
+		wantStatus(t, o.writeNow(o.blake), http.StatusAccepted)
+		if r := o.binding().Rotation; r == nil || r.WriteNow == nil || r.WriteNow.By == nil || r.WriteNow.By.Id != o.blake.accountID {
+			t.Errorf("the rotation waiting is %+v, want it hurried as Blake asked", r)
+		}
+		return poll()
+	}
+	o.next(bindings.OutcomeRotated)
+	if !o.recorded(key) {
+		t.Fatal("the write of the one that died wasn't recorded")
+	}
+	if d := o.rotated(); len(o.waits) != 1 || d["waited"] != true || d["writeNowBy"] != o.blake.accountID.String() || d["forced"] != true {
+		t.Errorf("the forced rotation waited %v; Rotated says %v", o.waits, d)
+	}
+	if n := o.leftover(); n != 0 {
+		t.Errorf("%d left over", n)
+	}
+}
+
 // TestUnusedWriteNowAfterACrash covers a scheduled rotation that Avery asked
 // to write now after it last looked for a request, which then wrote and died:
 // the request went nowhere, and nobody has asked for a rotation since, so

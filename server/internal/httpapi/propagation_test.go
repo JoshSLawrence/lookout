@@ -637,17 +637,139 @@ func TestWriteNowAsTheWaitEnds(t *testing.T) {
 		wantStatus(t, o.writeNow(o.blake), http.StatusAccepted)
 		return false
 	}
-	// The wait is over, so the first request stands and changes nothing.
-	o.h.hooks.beforeSetSecret = func() { wantStatus(t, o.writeNow(o.blake), http.StatusAccepted) }
+	o.h.hooks.beforeSetSecret = func() {
+		if r := o.binding().Rotation; r == nil || r.CreatedAt == nil || r.WritesAt != nil || r.WriteNow != nil {
+			t.Errorf("the rotation writing is %+v, want it to say that nobody hurried it", r)
+		}
+		wantError(t, o.writeNow(o.blake), http.StatusConflict, "not_waiting")
+	}
 	o.rotate(bindings.OutcomeRotated)
 	o.h.hooks.beforeSetSecret = nil
 	if o.versions() != 2 || o.leftover() != 0 || o.asked() != 1 {
 		t.Errorf("%d versions, %d left over, %d asked", o.versions(), o.leftover(), o.asked())
 	}
+	if d := o.rotated(); d["waited"] != true || d["writeNowAt"] != nil || d["writeNowBy"] != nil {
+		t.Errorf("Rotated says %v", d)
+	}
 	o.during, o.waits = nil, nil
 	o.rotate(bindings.OutcomeRotated)
 	if len(o.waits) != 1 {
 		t.Error("the request leaked to the next rotation")
+	}
+}
+
+// TestLateWriteNowThenInterrupted covers Write now pressed after the rotation
+// last looked for a request, which is then interrupted before it writes: the
+// request was for it, so the rotation that takes its place honours it, and
+// says so.
+func TestLateWriteNowThenInterrupted(t *testing.T) {
+	parallel(t)
+	o := newWaitingOrg(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	o.during = func(poll func() bool) bool {
+		if poll() {
+			t.Error("the wait ended early")
+		}
+		wantStatus(t, o.writeNow(o.blake), http.StatusAccepted)
+		o.h.hooks.beforeCheck = func(context.Context) { cancel() }
+		return false
+	}
+	o.requestRotation()
+	if out, err := o.h.rotator.Rotate(ctx, o.b.Id); out != bindings.OutcomeInterrupted || !errors.Is(err, bindings.ErrInterrupted) {
+		t.Fatalf("%s, %v", out, err)
+	}
+	o.during, o.waits, o.h.hooks.beforeCheck = nil, nil, nil
+	o.rotate(bindings.OutcomeRotated)
+	if d := o.rotated(); len(o.waits) != 0 || d["waited"] != false || d["writeNowBy"] != o.blake.accountID.String() {
+		t.Errorf("the rotation that took its place waited %v; Rotated says %v", o.waits, d)
+	}
+	if n := o.leftover(); n != 0 {
+		t.Errorf("%d left over", n)
+	}
+}
+
+// TestForcedWithWriteNowAfterALateWriteNow covers Force rotation with Write
+// now while a rotation writes for no request, though Avery pressed Write now
+// after it last looked for one: Avery's came too late, and was for the
+// rotation writing, so Blake's is recorded, for the rotation forced, which
+// doesn't wait.
+func TestForcedWithWriteNowAfterALateWriteNow(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	o.during = func(poll func() bool) bool {
+		if poll() {
+			t.Error("the wait ended early")
+		}
+		wantStatus(t, o.writeNow(o.avery), http.StatusAccepted)
+		return false
+	}
+	asked := o.asked()
+	o.h.hooks.beforeSetSecret = func() {
+		o.h.hooks.beforeSetSecret = nil
+		o.forceWriteNow(o.blake)
+	}
+	o.rotate(bindings.OutcomeRotated)
+	if n := o.asked() - asked; n != 2 {
+		t.Errorf("%d requests audited, want Avery's and Blake's", n)
+	}
+	if d := o.rotated(); len(o.waits) != 1 || d["writeNowBy"] != nil {
+		t.Errorf("the rotation that wrote waited %v; Rotated says %v", o.waits, d)
+	}
+	o.during, o.waits = nil, nil
+	o.next(bindings.OutcomeRotated)
+	if d := o.rotated(); len(o.waits) != 0 || d["writeNowBy"] != o.blake.accountID.String() || d["forced"] != true {
+		t.Errorf("the forced rotation waited %v; Rotated says %v", o.waits, d)
+	}
+	if n := o.leftover(); n != 0 {
+		t.Errorf("%d left over", n)
+	}
+}
+
+// TestWriteNowAfterAMoveIsForTheRotationWriting covers a binding moved while
+// a rotation that Avery hurried writes, which withdraws her request, and Blake
+// pressing Write now then: the rotation writing still says it's hurried, so
+// his request is accepted, but it's no Force rotation with Write now
+// (rotation_write_now_forced), so it ends with that rotation, and the rotation
+// the move asked for waits.
+func TestWriteNowAfterAMoveIsForTheRotationWriting(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	// Something reads the Key Vault secret it moves to, so its rotation waits.
+	o.h.keyVault.SeedSecret(vaultURI(t, testVault), movedName, map[string]string{azure.TagAppID: o.hr.AppId.String()})
+	o.during = func(poll func() bool) bool {
+		wantStatus(t, o.writeNow(o.avery), http.StatusAccepted)
+		return poll()
+	}
+	o.h.hooks.beforeSetSecret = func() {
+		o.h.hooks.beforeSetSecret = nil
+		wantStatus(t, o.h.call(o.blake, http.MethodPut, bindingPath(o.hr.Id, o.b.Id),
+			api.UpdateRotationBindingRequest{VaultUri: new(testVault), KeyVaultSecretName: movedName}), http.StatusOK)
+		if n := o.h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_write_now_at IS NULL`); n != 1 {
+			t.Error("the move didn't withdraw Avery's request")
+		}
+		wantStatus(t, o.writeNow(o.blake), http.StatusAccepted)
+		if n := o.h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_write_now_by = $1 AND NOT rotation_write_now_forced`, o.blake.accountID); n != 1 {
+			t.Error("Blake's request isn't recorded as Write now")
+		}
+	}
+	o.rotate(bindings.OutcomeRotated)
+	if o.h.hooks.beforeSetSecret != nil {
+		t.Fatal("it didn't write")
+	}
+	if d := o.rotated(); d["writeNowBy"] != o.avery.accountID.String() {
+		t.Errorf("Rotated says %v", d)
+	}
+	if !o.binding().RotationQueued {
+		t.Fatal("the rotation the move asked for isn't")
+	}
+	o.during, o.waits = nil, nil
+	o.next(bindings.OutcomeRotated)
+	if d := o.rotated(); len(o.waits) != 1 || d["writeNowBy"] != nil || d["keyVaultSecretName"] != movedName {
+		t.Errorf("the rotation the move asked for waited %v; Rotated says %v", o.waits, d)
+	}
+	if n := o.leftover(); n != 0 {
+		t.Errorf("%d left over", n)
 	}
 }
 

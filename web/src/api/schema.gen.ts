@@ -5821,7 +5821,7 @@ export interface components {
              *     doesn't wait.
              */
             writesAt: string | null;
-            /** @description The request to write it without waiting, if someone made one. Once it's writing, the one it went by: a request made since is for the rotation after it. */
+            /** @description The request to write it without waiting, if someone made one. Once it's writing, the one it went by, which cut its wait short, or null: a request made after it last looked for one, as its wait ended, came too late to hurry it, and one made since is for the rotation after it. */
             writeNow: components["schemas"]["WriteNowRequest"] | null;
         };
         WriteNowRequest: {

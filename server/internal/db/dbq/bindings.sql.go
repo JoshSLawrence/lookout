@@ -330,10 +330,8 @@ func (q *Queries) EndCleanupLease(ctx context.Context, arg EndCleanupLeaseParams
 
 const endPropagationWait = `-- name: EndPropagationWait :exec
 UPDATE rotation_bindings SET rotation_writes_at = NULL,
-    rotation_write_now_used_at = CASE WHEN $1::timestamptz IS NOT NULL THEN $1::timestamptz
-        WHEN NOT rotation_write_now_forced THEN rotation_write_now_at END,
-    rotation_write_now_used_by = CASE WHEN $1::timestamptz IS NOT NULL THEN $2::uuid
-        WHEN NOT rotation_write_now_forced THEN rotation_write_now_by END
+    rotation_write_now_used_at = $1::timestamptz,
+    rotation_write_now_used_by = CASE WHEN $1::timestamptz IS NOT NULL THEN $2::uuid END
 WHERE id = $3 AND rotation_lease = $4
 `
 
@@ -346,10 +344,13 @@ type EndPropagationWaitParams struct {
 
 // Ends a rotation's wait, under the binding's row lock: from here on it
 // writes the value, so there's nothing to hurry. It goes by the request to
-// write without waiting that its last poll saw, used_at by used_by, if any.
-// Otherwise it goes by Write now pressed after that poll, which was for it,
-// but not by Force rotation with Write now made since: that one is for the
-// rotation forced (rotation_write_now_forced).
+// write without waiting that its last poll saw, used_at by used_by, if any:
+// that one cut the wait short. A request made after that poll came too late
+// to: the rotation waited its whole wait, so it goes by none, as its Rotated
+// entry says (#346). Write now pressed then was for it all the same, and ends
+// with it, unless it's interrupted, when it's for the one that takes its
+// place; Force rotation with Write now made then is for the rotation forced
+// (rotation_write_now_forced).
 func (q *Queries) EndPropagationWait(ctx context.Context, arg EndPropagationWaitParams) error {
 	_, err := q.db.Exec(ctx, endPropagationWait,
 		arg.UsedAt,
@@ -2166,7 +2167,8 @@ const requestWriteNow = `-- name: RequestWriteNow :execrows
 UPDATE rotation_bindings SET rotation_write_now_at = clock_timestamp(), rotation_write_now_by = $1,
     rotation_write_now_forced = $2::boolean, updated_at = now()
 WHERE id = $3 AND (rotation_write_now_at IS NULL OR ($2::boolean
-    AND rotation_write_now_at = rotation_write_now_used_at))
+    AND (rotation_write_now_at = rotation_write_now_used_at
+        OR (NOT rotation_write_now_forced AND rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL))))
 `
 
 type RequestWriteNowParams struct {
@@ -2183,8 +2185,9 @@ type RequestWriteNowParams struct {
 // rotation has gone by already, as it writes, is for that one only: this asks
 // again, for the rotation after it. That holds once the rotation was
 // interrupted and its lease expired: whoever forces with Write now wants it
-// now. The request is dated when this runs, under the binding's row lock, as
-// for RequestRotation.
+// now. So is Write now for the rotation that's writing, which it didn't go
+// by, as it came too late (EndPropagationWait). The request is dated when
+// this runs, under the binding's row lock, as for RequestRotation.
 func (q *Queries) RequestWriteNow(ctx context.Context, arg RequestWriteNowParams) (int64, error) {
 	result, err := q.db.Exec(ctx, requestWriteNow, arg.AccountID, arg.Forced, arg.ID)
 	if err != nil {

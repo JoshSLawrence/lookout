@@ -326,8 +326,8 @@ func (e *changedError) Error() string {
 // it checks that the rotation still holds its lease, that the client secret is
 // still pending, and that the binding is still the one the value is for. seen
 // is the request to write without waiting that ended the wait, if one did:
-// the rotation goes by that one, and a request made after its last poll is
-// for the rotation after it.
+// the rotation goes by that one only. A request made after its last poll came
+// too late to hurry it (EndPropagationWait).
 func (r *Rotator) recheck(ctx context.Context, row dbq.LockBindingForRotationRow, lease, keyID uuid.UUID, seen *writeNow) (dbq.LockBindingForRotationRow, error) {
 	var cur dbq.LockBindingForRotationRow
 	err := inTx(ctx, r.pool, r.q, func(_ pgx.Tx, q *dbq.Queries) error {
