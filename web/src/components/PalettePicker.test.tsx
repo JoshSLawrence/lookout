@@ -21,7 +21,7 @@ describe("PalettePicker", () => {
     expect(tidewater).toHaveAccessibleDescription("Fog greys and a cold-sea blue.");
     const evergreen = within(group).getByRole("radio", { name: "Evergreen" });
     expect(evergreen).not.toBeChecked();
-    expect(evergreen).toHaveAccessibleDescription("Fir green and fog. Success is lake teal.");
+    expect(evergreen).toHaveAccessibleDescription("Fir green and fog.");
     expect(within(group).getByRole("radio", { name: "Dusk" })).toHaveAccessibleDescription(
       "Violet and indigo, after the sun has gone.",
     );

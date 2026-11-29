@@ -18,7 +18,7 @@ export const palettes = [
   {
     id: "evergreen",
     name: "Evergreen",
-    description: "Fir green and fog. Success is lake teal.",
+    description: "Fir green and fog.",
     favicon: "/favicon-evergreen.svg",
   },
   {
