@@ -153,7 +153,7 @@ test("a claimed app registration with an unbound client secret is Partially mana
   await expect(row).toContainText("Unmanaged");
   await row.getByRole("button", { name: "Claim Contoso Payroll API" }).click();
   await page
-    .getByRole("dialog", { name: "Claim Contoso Payroll API" })
+    .getByRole("dialog", { name: "Claim the app registration Contoso Payroll API" })
     .getByRole("button", { name: "Claim for this Team" })
     .click();
   await expect(row.getByRole("button", { name: "Release Contoso Payroll API" })).toBeVisible();
