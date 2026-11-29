@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -556,7 +557,6 @@ func TestEveryChangeIsAudited(t *testing.T) {
 
 	t.Run("extras", func(t *testing.T) { auditExtras(t, s) })
 	t.Run("no secrets in details", func(t *testing.T) { checkAuditDetailsHoldNoSecrets(t, s) })
-	t.Run("every ID in details is placed", func(t *testing.T) { checkAuditDetailIDsArePlaced(t, h) })
 	t.Run("every entry names only its Organization's objects", func(t *testing.T) { checkAuditEntriesStayInTheirOrganization(t, h) })
 	t.Run("the platform audit log shows only platform actions", func(t *testing.T) { checkPlatformAuditScope(t, s) })
 }
@@ -756,17 +756,21 @@ func TestEveryWorkerChangeIsAudited(t *testing.T) {
 		connection(t, h.auditEntriesAfter(last), audit.EntraTenantSwitchedToListSync)
 	})
 	checkAuditEntriesStayInTheirOrganization(t, h)
-	checkAuditDetailIDsArePlaced(t, h)
 }
 
 // checkAuditDetailIDsArePlaced checks that every key in any audit entry's
 // details, at any depth, that ends in "Id" is either one whose object a
 // page of the audit log resolves (audit.ObjectIDKeys) or one listed as not
-// an object's (audit.NotObjectIDKeys), so a new ID is linked, or not, on
-// purpose.
+// resolved (audit.NotObjectIDKeys), so a new ID is linked, or not, on
+// purpose. Every harness runs it as the test that made it ends, over every
+// entry that test wrote: so every action this package's tests write,
+// those of auditedElsewhere and of the migrations among them. Of the
+// actions only other packages' tests write, platform_operator.config_revoked
+// (package signin) has no ID in its details.
 func checkAuditDetailIDsArePlaced(t *testing.T, h *harness) {
 	t.Helper()
-	rows, err := h.pool.Query(t.Context(), `SELECT action, details FROM audit_entries`)
+	// It runs as a cleanup, once the test's own context is cancelled.
+	rows, err := h.pool.Query(context.Background(), `SELECT action, details FROM audit_entries`)
 	if err != nil {
 		t.Fatal(err)
 	}

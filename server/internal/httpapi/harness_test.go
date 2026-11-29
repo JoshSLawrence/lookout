@@ -333,7 +333,7 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 
-	return &harness{
+	out := &harness{
 		t: t, srv: srv, base: base, pool: pool, db: d, sessions: sessions, client: newBrowser(t, srv),
 		mail: fakeMail, deliverer: deliverer, logs: logs,
 		graph: graph, syncer: syncer,
@@ -344,6 +344,10 @@ func newHarness(t *testing.T, opts harnessOptions) *harness {
 		digests: digest.NewScheduler(pool, recorder, base, log), digestSettings: digestSettings,
 		extraAddressService: extraAddresses, bindings: bindingsSvc, keyVaults: keyVaults, keyVaultConnections: keyVaultConnections,
 	}
+	// Whatever the test wrote to the audit log places each ID in its
+	// details. It runs before the server and the database go.
+	t.Cleanup(func() { checkAuditDetailIDsArePlaced(t, out) })
+	return out
 }
 
 // parallelHarnesses is how many harnesses the tests that run in parallel have at
