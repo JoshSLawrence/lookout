@@ -112,6 +112,83 @@ describe("TeamSearch", () => {
     expect(combobox()).toHaveValue("");
   });
 
+  it("chooses an exact name left before its results arrive, once they do", async () => {
+    server.use(handlers.teams({ teams: manyTeams(20) }));
+    renderWithQueries(<ChooseOne />);
+    // Tab within the wait before searching.
+    await userEvent.type(combobox(), "team 0015");
+    await userEvent.tab();
+    expect(screen.getByRole("button", { name: "After" })).toHaveFocus();
+    expect(combobox()).toHaveValue("team 0015");
+    await waitFor(() => {
+      expect(screen.getByTestId("chosen")).toHaveTextContent("Team 0015");
+    });
+    expect(combobox()).toHaveValue("Team 0015");
+    expect(combobox()).toHaveAttribute("data-picked");
+    expect(screen.getByRole("button", { name: "After" })).toHaveFocus();
+  });
+
+  it("waits for an exact name's own results, not those listed for what was typed before", async () => {
+    server.use(handlers.teams({ teams: manyTeams(20) }));
+    renderWithQueries(<ChooseOne />);
+    await userEvent.type(combobox(), "team 00");
+    await screen.findByRole("option", { name: "Team 0001" });
+    await settled();
+    // The first 8 are listed, and Team 0015 isn't one of them.
+    expect(options()).not.toContain("Team 0015");
+    await userEvent.type(combobox(), "15");
+    await userEvent.tab();
+    await waitFor(() => {
+      expect(screen.getByTestId("chosen")).toHaveTextContent("Team 0015");
+    });
+  });
+
+  it("clears text that isn't a Team's name once its results arrive", async () => {
+    server.use(handlers.teams({ teams: manyTeams(20) }));
+    renderWithQueries(<ChooseOne />);
+    await userEvent.type(combobox(), "team 0099");
+    await userEvent.tab();
+    await waitFor(() => {
+      expect(combobox()).toHaveValue("");
+    });
+    expect(screen.getByTestId("chosen")).toHaveTextContent("none");
+  });
+
+  it("chooses nothing once focus is back before the results arrive, nor after Escape clears it", async () => {
+    const asked: string[] = [];
+    server.use(handlers.teams({ teams: manyTeams(20) }, (r) => asked.push(r.url)));
+    renderWithQueries(<ChooseOne />);
+    await userEvent.type(combobox(), "team 0015");
+    await userEvent.tab();
+    // Back in it, the text is left to the person, who may type on.
+    await userEvent.tab({ shift: true });
+    expect(combobox()).toHaveFocus();
+    await waitFor(() => {
+      expect(asked).toHaveLength(1);
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByTestId("chosen")).toHaveTextContent("none");
+    expect(combobox()).toHaveValue("team 0015");
+
+    // Escape closes the list, then clears the text, so there's nothing to choose.
+    await userEvent.clear(combobox());
+    await userEvent.type(combobox(), "team 0016{Escape}{Escape}");
+    expect(combobox()).toHaveValue("");
+    await userEvent.tab();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(screen.getByTestId("chosen")).toHaveTextContent("none");
+    expect(combobox()).toHaveValue("");
+
+    // With the list closed but the text kept, focus leaving still chooses it.
+    await userEvent.click(combobox());
+    await userEvent.type(combobox(), "team 0016{Escape}");
+    expect(combobox()).toHaveAttribute("aria-expanded", "false");
+    await userEvent.tab();
+    await waitFor(() => {
+      expect(screen.getByTestId("chosen")).toHaveTextContent("Team 0016");
+    });
+  });
+
   it("offers a Team owner only the Teams they own, matched by the API", async () => {
     const asked: URLSearchParams[] = [];
     const on = manyTeams(12).map((t, i) => ({

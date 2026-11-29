@@ -81,9 +81,13 @@ export function TeamSearch({
   // of Teams they're on but don't own.
   const org = useQuery({ ...orgQuery(orgSlug), enabled: manageable });
   const owned = manageable && org.data !== undefined && org.data.role !== "admin";
-  // Not the first Teams while the first letters are typed, only to replace them.
+  // While the list is open, and while there's text that isn't a Team
+  // chosen, for which focus leaving waits; but not the first Teams while
+  // the first letters are typed, only to replace them.
   const ready =
-    open && (!manageable || org.data !== undefined) && !(settled === "" && searchFor !== "");
+    (open || searchFor !== "") &&
+    (!manageable || org.data !== undefined) &&
+    !(settled === "" && searchFor !== "");
   // Enough that the Teams left out don't shorten the list.
   const limit = Math.min(TEAM_SEARCH_LIMIT + (exclude?.size ?? 0), MAX_TEAMS);
   const search = useQuery({
@@ -116,6 +120,8 @@ export function TeamSearch({
   const loading =
     !ready || source.data === undefined || source.isPlaceholderData || settled !== searchFor;
   const error = ready ? source.error : null;
+  // What's listed may be for earlier text. Nothing's to come once it fails.
+  const pending = loading && error === null && !org.isError;
   const more = teams.length < total;
   const showing = `Showing ${String(teams.length)} of ${String(total)} Teams. Type more of a name to find the others.`;
   const none = searchFor === "" ? "No Teams to choose from." : `No Teams match “${settled}”.`;
@@ -151,6 +157,7 @@ export function TeamSearch({
       open={open && !error}
       onOpenChange={setOpen}
       busy={teams.length > 0 && loading}
+      pending={pending}
       message={message}
       footer={more ? showing : undefined}
       announcement={announcement}

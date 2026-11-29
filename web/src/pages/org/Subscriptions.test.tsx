@@ -93,6 +93,15 @@ function useOrg() {
   );
 }
 
+/** Deletes the Subscription labelled label, confirming it. */
+async function deleteSubscription(label: string) {
+  const item = await screen.findByRole("listitem", { name: label });
+  await userEvent.click(within(item).getByRole("button", { name: "Delete" }));
+  await userEvent.click(
+    within(await screen.findByRole("dialog")).getByRole("button", { name: `Delete ${label}` }),
+  );
+}
+
 describe("turning the master list's filters into a Subscription", () => {
   it("maps every filter a rule can express, and lists the rest", () => {
     const draft = draftFromMasterList({
@@ -547,16 +556,9 @@ describe("My Subscriptions", () => {
       }),
     );
     renderApp("/o/contoso/notifications");
-    const deleteOne = async (label: string) => {
-      const item = await screen.findByRole("listitem", { name: label });
-      await userEvent.click(within(item).getByRole("button", { name: "Delete" }));
-      await userEvent.click(
-        within(await screen.findByRole("dialog")).getByRole("button", { name: `Delete ${label}` }),
-      );
-    };
 
     // The second is the first now, and has the focus.
-    await deleteOne("Subscription 1");
+    await deleteSubscription("Subscription 1");
     await waitFor(() => {
       expect(screen.getAllByRole("listitem", { name: /^Subscription \d$/ })).toHaveLength(1);
     });
@@ -565,11 +567,126 @@ describe("My Subscriptions", () => {
     });
 
     // With none after it, New Subscription has it.
-    await deleteOne("Subscription 1");
+    await deleteSubscription("Subscription 1");
     await screen.findByText("No Subscriptions yet");
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "New Subscription" })).toHaveFocus();
     });
+  });
+
+  it("moves the focus to New Subscription once the last of several is deleted", async () => {
+    useOrg();
+    let subscriptions = [1, 2, 3].map((n) =>
+      subscription({ id: `5b5b5b5b-0000-4000-8000-00000000000${String(n)}` }),
+    );
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/subscriptions", () => HttpResponse.json({ subscriptions })),
+      http.delete("*/api/v1/orgs/:orgSlug/subscriptions/:id", ({ params }) => {
+        subscriptions = subscriptions.filter((x) => x.id !== params.id);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderApp("/o/contoso/notifications");
+    await deleteSubscription("Subscription 3");
+    await waitFor(() => {
+      expect(screen.getAllByRole("listitem", { name: /^Subscription \d$/ })).toHaveLength(2);
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "New Subscription" })).toHaveFocus();
+    });
+  });
+
+  it("moves the focus into the open form once one is deleted, with no Edit after it to take it", async () => {
+    useOrg();
+    let subscriptions = [1, 2, 3].map((n) =>
+      subscription({ id: `5b5b5b5b-0000-4000-8000-00000000000${String(n)}` }),
+    );
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/subscriptions", () => HttpResponse.json({ subscriptions })),
+      http.delete("*/api/v1/orgs/:orgSlug/subscriptions/:id", ({ params }) => {
+        subscriptions = subscriptions.filter((x) => x.id !== params.id);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderApp("/o/contoso/notifications");
+    // The second is open in its form, so the first has no Edit after it.
+    const second = await screen.findByRole("listitem", { name: "Subscription 2" });
+    await userEvent.click(within(second).getByRole("button", { name: "Edit Subscription 2" }));
+    const form = screen.getByRole("form", { name: "Edit Subscription 2" });
+
+    await deleteSubscription("Subscription 1");
+    await waitFor(() => {
+      expect(screen.getAllByRole("listitem", { name: /^Subscription \d$/ })).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(form.querySelector("input")).toHaveFocus();
+    });
+
+    // With New Subscription's form open, the last has nothing after it, and
+    // New Subscription is gone while its form is open.
+    await userEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+    await userEvent.click(screen.getByRole("button", { name: "New Subscription" }));
+    const created = screen.getByRole("form", { name: "New Subscription" });
+    await deleteSubscription("Subscription 2");
+    await waitFor(() => {
+      expect(screen.getAllByRole("listitem", { name: /^Subscription \d$/ })).toHaveLength(1);
+    });
+    await waitFor(() => {
+      expect(created.querySelector("input")).toHaveFocus();
+    });
+  });
+
+  it("moves the focus to the previous Subscription's Edit once one is deleted, with the open form's gone too", async () => {
+    useOrg();
+    let subscriptions = [1, 2, 3].map((n) =>
+      subscription({ id: `5b5b5b5b-0000-4000-8000-00000000000${String(n)}` }),
+    );
+    server.use(
+      http.get("*/api/v1/orgs/:orgSlug/subscriptions", () => HttpResponse.json({ subscriptions })),
+      http.delete("*/api/v1/orgs/:orgSlug/subscriptions/:id", ({ params }) => {
+        // The third, open in its form here, was deleted meanwhile elsewhere,
+        // as in another tab.
+        subscriptions = subscriptions.filter(
+          (x) => x.id !== params.id && x.id !== "5b5b5b5b-0000-4000-8000-000000000003",
+        );
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    renderApp("/o/contoso/notifications");
+    const third = await screen.findByRole("listitem", { name: "Subscription 3" });
+    await userEvent.click(within(third).getByRole("button", { name: "Edit Subscription 3" }));
+    expect(screen.getByRole("form", { name: "Edit Subscription 3" })).toBeInTheDocument();
+
+    // After the second is the third, whose form goes with it, and New
+    // Subscription stays hidden, as a form is still being edited.
+    await deleteSubscription("Subscription 2");
+    await waitFor(() => {
+      expect(screen.getAllByRole("listitem", { name: /^Subscription \d$/ })).toHaveLength(1);
+    });
+    expect(screen.queryByRole("form", { name: /Subscription/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New Subscription" })).toBeNull();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Edit Subscription 1" })).toHaveFocus();
+    });
+  });
+
+  it("keeps the focus on the heading when a delete fails, and says why", async () => {
+    useOrg();
+    const second = subscription({ id: "5b5b5b5b-0000-4000-8000-000000000002" });
+    server.use(
+      handlers.mySubscriptions({ subscriptions: [subscription(), second] }),
+      http.delete("*/api/v1/orgs/:orgSlug/subscriptions/:id", () =>
+        HttpResponse.json(
+          { code: "internal", message: "Lookout couldn't delete the Subscription. Try again." },
+          { status: 500 },
+        ),
+      ),
+    );
+    renderApp("/o/contoso/notifications");
+    await deleteSubscription("Subscription 1");
+    expect(await screen.findByText(/couldn't delete the Subscription/)).toBeInTheDocument();
+    expect(screen.getAllByRole("listitem", { name: /^Subscription \d$/ })).toHaveLength(2);
+    expect(screen.getByRole("heading", { name: "Your Subscriptions" })).toHaveFocus();
   });
 
   it("opens a Subscribe shortcut's old link, to the Subscriptions page, pre-filled on Notifications", async () => {

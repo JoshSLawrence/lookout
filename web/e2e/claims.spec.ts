@@ -114,7 +114,21 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     const claimWebsite = dana.getByRole("dialog", {
       name: "Claim the app registration Fabrikam Website",
     });
-    await claimWebsite.getByRole("button", { name: "Claim for this Team" }).click();
+    // She types her Team's name rather than choosing it from the list, so
+    // the verb is disabled until it's chosen. One click on it claims
+    // (#352): the click moves focus out of the input, whose blur chooses
+    // the Team, enabling the verb before the click lands.
+    const teamInput = claimWebsite.getByRole("combobox", { name: "Team" });
+    await teamInput.clear();
+    await teamInput.fill(team);
+    await expect(claimWebsite.getByRole("option", { name: team })).toBeVisible();
+    // Escape closes the list, which would cover the verb, and keeps the text.
+    await teamInput.press("Escape");
+    await expect(claimWebsite.getByRole("listbox")).toBeHidden();
+    const claim = claimWebsite.getByRole("button", { name: "Claim for this Team" });
+    await expect(claim).toBeDisabled();
+    // A person's click, which doesn't wait for the button to be enabled.
+    await claim.click({ force: true });
     await expect(notifications(dana)).toContainText(
       `Claimed Fabrikam Website for the ${team} Team directly, as one of its Entra owners.`,
     );

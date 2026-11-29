@@ -267,6 +267,19 @@ describe("Combobox", () => {
     expect(combobox()).toHaveValue("");
   });
 
+  it("chooses nothing on a press in its own list or on its chevron, but what's pressed", async () => {
+    render(<Teams />);
+    await userEvent.type(combobox(), "payments");
+    expect(optionNames()).toEqual(["Partner Payments", "Payments"]);
+    await userEvent.click(screen.getByRole("option", { name: "Partner Payments" }));
+    expect(chosen()).toBe("Partner Payments");
+    await userEvent.clear(combobox());
+    await userEvent.type(combobox(), "billing");
+    await userEvent.click(screen.getByRole("button", { name: "Show Teams" }));
+    expect(chosen()).toBe("none");
+    expect(combobox()).toHaveFocus();
+  });
+
   it("with clearOnPick, empties the input on choosing, and clears text as focus leaves", async () => {
     render(<Teams clearOnPick />);
     await userEvent.type(combobox(), "pay{Enter}");
