@@ -107,6 +107,13 @@ func goQueries(t *testing.T) []policyQuery {
 	return out
 }
 
+// TestQueriesResolveBindingValuesThroughTheView checks only that a query
+// resolving a binding's values names binding_policy_view, not that it uses
+// the view's values: one that joins the view and still reads a binding's
+// own b.rotation_threshold_days, say, passes here. The behaviour tests
+// catch that: TestRotatorFollowsTheTeamThreshold,
+// TestLifecycleFollowsTeamDefaults and TestRotatingFilterFollowsTeamThreshold
+// in package httpapi, and TestBindingPolicyViewMatchesRotationpolicy here.
 func TestQueriesResolveBindingValuesThroughTheView(t *testing.T) {
 	queries := append(sqlQueries(t), goQueries(t)...)
 	viewers := map[string]bool{}
