@@ -624,6 +624,12 @@ type kvResponse struct {
 	bearer string
 }
 
+// maxVaultMessage bounds the message kept of a vault's error answer, in bytes,
+// as a failed Entra sync's error is bounded. A 403 for a missing role says which
+// in its Action, Resource and DecisionReason lines, after 300 bytes or more of
+// what it always says.
+const maxVaultMessage = 1000
+
 // challengeAuthority finds the authority in a WWW-Authenticate challenge,
 // such as Bearer authorization="https://login.microsoftonline.com/<tenant>".
 var challengeAuthority = regexp.MustCompile(`authorization(?:_uri)?="([^"]+)"`)
@@ -640,7 +646,7 @@ func (r kvResponse) err(tenantID string, secrets ...string) error {
 	// A message may hold what was sent, which, unlike a code, isn't looked for
 	// in it.
 	if !r.sent {
-		if msg := tokenerr.SafeMessage(r.msg, r.bearer); msg != "" {
+		if msg := tokenerr.SafeMessage(r.msg, maxVaultMessage, r.bearer); msg != "" {
 			detail = fmt.Errorf("the vault answered %d %s/%s: %s", r.status, code, inner, msg)
 		}
 	}

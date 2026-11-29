@@ -108,6 +108,35 @@ func TestFalseBrokenClearsItself(t *testing.T) {
 	}
 }
 
+// TestReconcileKeepsOutATombstonedClientSecret covers the reconcile's read of
+// a binding's current client secret the mirror lost: a key Lookout removed
+// from Entra lately isn't written back, though Graph, a lagging replica of
+// it, still lists it.
+func TestReconcileKeepsOutATombstonedClientSecret(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
+	current := b.CurrentClientSecret.KeyId
+
+	// The mirror lost it, past the grace period, and Lookout removed it.
+	h.exec(`DELETE FROM client_secrets WHERE key_id = $1`, current)
+	h.exec(`UPDATE binding_client_secrets SET added_at = now() - interval '1 hour' WHERE binding_id = $1`, b.Id)
+	h.exec(`INSERT INTO removed_client_secrets (app_registration_id, key_id) VALUES ($1, $2)`, o.hr.Id, current)
+	if !slices.Contains(o.inEntra(o.hr.ObjectId), current) {
+		t.Fatal("Graph doesn't list the current client secret: the reconcile wouldn't read it")
+	}
+	if err := h.rotator.Reconcile(t.Context(), o.contoso); err != nil {
+		t.Fatal(err)
+	}
+	if got := o.binding(o.hr.Id, b.Id); got.State != api.Active {
+		t.Errorf("a binding whose current client secret Graph lists: %+v", got)
+	}
+	if n := h.count(`SELECT count(*) FROM client_secrets WHERE key_id = $1`, current); n != 0 {
+		t.Error("the reconcile put a client secret Lookout removed lately back in the mirror")
+	}
+}
+
 // TestCleanupOfADeletedBindingIsAudited covers a binding deleted while its
 // cleanup deletes a client secret from Entra: the deletion is still
 // audited, against the app registration, and dropped from the mirror.

@@ -154,9 +154,12 @@ func Cause(err error) error {
 }
 
 // Bound is text, cut to MaxCause bytes.
-func Bound(text string) string {
-	if len(text) > MaxCause {
-		return strings.ToValidUTF8(text[:MaxCause-len("…")], "") + "…"
+func Bound(text string) string { return boundTo(text, MaxCause) }
+
+// boundTo is text, cut to limit bytes.
+func boundTo(text string, limit int) string {
+	if len(text) > limit {
+		return strings.ToValidUTF8(text[:limit-len("…")], "") + "…"
 	}
 	return text
 }
@@ -233,12 +236,14 @@ func SafeCodeFrom(code, token string, sent ...string) string {
 }
 
 // SafeMessage is msg, an error message from an answer to a request that carried
-// tokens, bearer tokens, cut to MaxCause bytes, or "" if what's left Echoes one.
+// tokens, bearer tokens, cut to limit bytes, or "" if what's left Echoes one.
 // A message says why, which codes often don't, so it's kept unless it may hold
 // part of a token: an endpoint, or a proxy before it, may quote the request it
-// was sent, Authorization header included.
-func SafeMessage(msg string, tokens ...string) string {
-	msg = Bound(strings.TrimSpace(msg))
+// was sent, Authorization header included. Each caller bounds it as its errors
+// need: MaxCause, unless its messages say more that's of use. Only what's kept
+// is looked in, so it may echo a token in what's cut off.
+func SafeMessage(msg string, limit int, tokens ...string) string {
+	msg = boundTo(strings.TrimSpace(msg), limit)
 	if Echoes(msg, tokens...) {
 		return ""
 	}
@@ -276,10 +281,13 @@ func Echoes(text string, tokens ...string) bool {
 }
 
 // minTokenEcho is how many characters in a row text must have in common with a
-// bearer token to be taken for an echo of it. A message of MaxCause bytes has
-// eight of a random token of 2,000 characters by chance about once in ten
-// million. Entra's tokens aren't wholly random, but what they have in common,
-// such as a JWT's header, is in no message Microsoft writes.
+// bearer token to be taken for an echo of it. Matching ignores case, so each of
+// a random token's letters matches a message's letter one time in 32, not 64: a
+// message of MaxCause bytes has eight of a random token of 2,000 characters by
+// chance about once in two million, and one of 1,000 bytes, as Key Vault's are
+// kept, about once in 550,000. Such a message is only dropped, and says less.
+// Entra's tokens aren't wholly random, but what they have in common, such as a
+// JWT's header, is in no message Microsoft writes.
 const minTokenEcho = 8
 
 // minEcho is how many characters in a row a code must have in common with a

@@ -3,6 +3,7 @@ package httpapi_test
 import (
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -42,15 +43,27 @@ import (
 type canaries map[string]string
 
 // add makes a new canary called name, unique to this run, and returns it.
+// Its random part starts within its first inPart characters, so that the
+// part the sweep looks for on its own differs between canaries, whatever
+// they're called: a partial echo of one is reported against that one, and
+// one test's canary isn't taken for part of another's. It draws again in the
+// rare case that the part is another canary's of the test.
 func (c canaries) add(t *testing.T, name string) string {
 	t.Helper()
-	b := make([]byte, 12)
-	if _, err := rand.Read(b); err != nil {
-		t.Fatal(err)
+	for range 10 {
+		b := make([]byte, 12)
+		if _, err := rand.Read(b); err != nil {
+			t.Fatal(err)
+		}
+		x := hex.EncodeToString(b)
+		v := "canary" + x[:inPart-len("canary")] + "-" + strings.ReplaceAll(name, " ", "-") + "-" + x[inPart-len("canary"):]
+		if !slices.ContainsFunc(slices.Collect(maps.Values(c)), func(o string) bool { return o[:inPart] == v[:inPart] }) {
+			c[name] = v
+			return v
+		}
 	}
-	v := "canary-" + strings.ReplaceAll(name, " ", "-") + "-" + hex.EncodeToString(b)
-	c[name] = v
-	return v
+	t.Fatalf("canary %q starts as another of the test's does, however it's drawn: the part the sweep looks for on its own must start with its random part", name)
+	return ""
 }
 
 // TestLeakSweepFindsPlantedCanaries proves the sweep isn't vacuous: a
@@ -86,8 +99,13 @@ func TestLeakSweepFindsPlantedCanaries(t *testing.T) {
 	log.Printf("Unsolicited response received on idle HTTP channel starting with %q", c.add(t, "standard log"))
 	sw.keep(&response{Header: http.Header{"Location": {"https://example/?v=" + url.QueryEscape(c.add(t, "header"))}}})
 	sw.err("probe", errors.New("wrapped: "+c.add(t, "error")))
-	// The start of one, after a word, as an answer may echo it as a code.
+	// The start of one, after a word, as an answer may echo it as a code,
+	// and as a store may hold it: in a bytea column, or in base64.
 	sw.err("probe in part", errors.New("Error"+c.add(t, "part")[:inPart]))
+	if _, err := h.db.Owner.Exec(t.Context(), `INSERT INTO leak_probe (b) VALUES ($1)`, []byte("Error"+c.add(t, "bytea part")[:inPart])); err != nil {
+		t.Fatal(err)
+	}
+	sw.err("probe in part, in base64", errors.New("Error "+base64.StdEncoding.EncodeToString([]byte(c.add(t, "base64 part")[:inPart]))))
 	// An email whose send fails still counts.
 	h.mail.SetFail(func(mail.Connection, mail.Message) error { return mail.Permanent(errors.New("refused")) })
 	if err := h.mail.Send(t.Context(), mail.Connection{Sender: "lookout@contoso.example"},
@@ -100,6 +118,7 @@ func TestLeakSweepFindsPlantedCanaries(t *testing.T) {
 		"text": "table leak_probe", "bytea": "table leak_probe", "job": "table river_job", "log": "Lookout's logs",
 		"header": "the HTTP responses", "error": "the errors returned", "failed email": "the emails",
 		"standard log": "the standard log", "part": "the errors returned",
+		"bytea part": "table leak_probe", "base64 part": "the errors returned",
 	}
 	got := map[string]string{}
 	for _, f := range sw.find(c) {

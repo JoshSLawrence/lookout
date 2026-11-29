@@ -144,10 +144,12 @@ func (s *leakSweep) places() map[string]string {
 const inPart = 12
 
 // find returns every place each value appears, in any encoding, or its first
-// inPart characters do. Values may start alike, as a test's fixed values and
-// its canaries of one kind do, so those are looked for in each place with
-// every value that's there whole taken out: a part counts only where it isn't
-// part of a whole value, which is found as itself.
+// inPart characters do, in any encoding too: a bytea column's part comes out
+// of the dump as hex. inPart is a multiple of 3, so a part's base64 is the
+// start of its value's. Values may start alike, as a test's fixed values do,
+// so the parts are looked for in each place with every value that's there
+// whole, in every encoding, taken out: a part counts only where it isn't part
+// of a whole value, which is found as itself.
 func (s *leakSweep) find(values map[string]string) []finding {
 	s.h.t.Helper()
 	places := s.places()
@@ -190,8 +192,12 @@ func (s *leakSweep) find(values map[string]string) []finding {
 				r = withoutWholes.Replace(places[where])
 				rest[where] = r
 			}
-			if strings.Contains(r, v[:inPart]) {
-				out = append(out, finding{value: name, encoding: "in part", where: where})
+			parts := encodings(v[:inPart])
+			for _, enc := range sortedKeys(parts) {
+				if strings.Contains(r, parts[enc]) {
+					out = append(out, finding{value: name, encoding: "in part, " + enc, where: where})
+					break
+				}
 			}
 		}
 	}

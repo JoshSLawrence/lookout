@@ -193,22 +193,22 @@ func TestDecodingNeedsPresentConnectionsInAnyCase(t *testing.T) {
 	const (
 		leavesOutBoth = "connection: the body leaves out kind, id: send each of kind, id"
 		leavesOutID   = "connection: the body leaves out id: send each of kind, id"
-		twice         = "the body sends connection more than once, in names that match whatever their case: send it once"
+		twice         = "the body sends connection more than once, counting names in any case: send it once"
 	)
 	inAnyCase := []struct{ name, connection, refused string }{
 		{"the usual case", `"connection": ` + ref, ""},
 		{"another case", `"Connection": {"Kind": "entra", "ID": "` + id + `"}`, ""},
 		// encoding/json folds names as bytes.EqualFold does, so the Kelvin
-		// sign is a k.
-		{"a name that folds to it", `"CONNECTION": {"Kind": "entra", "iD": "` + id + `"}`, ""},
+		// sign (U+212A), written escaped so that it's seen, is a k.
+		{"a name that folds to it", `"CONNECTION": {"` + "\u212a" + `ind": "entra", "iD": "` + id + `"}`, ""},
 		{"empty, in another case", `"Connection": {}`, leavesOutBoth},
 		{"no ID, in another case", `"CONNECTION": {"kind": "entra"}`, leavesOutID},
 		{"a null ID in another case", `"connection": {"kind": "entra", "Id": null}`, leavesOutID},
 		{"twice, in another case", `"connection": ` + ref + `, "Connection": {}`, twice},
 		{"twice, the last one null", `"connection": ` + ref + `, "Connection": null`, twice},
 		{"twice, in the same case", `"connection": {"kind": "entra"}, "connection": ` + ref, twice},
-		{"its ID twice", `"connection": {"kind": "entra", "id": "` + id + `", "ID": null}`, "connection: the body sends id more than once, in names that match whatever their case: send it once"},
-		{"its kind twice", `"connection": {"kind": "entra", "kind": "key_vault", "id": "` + id + `"}`, "connection: the body sends kind more than once, in names that match whatever their case: send it once"},
+		{"its ID twice", `"connection": {"kind": "entra", "id": "` + id + `", "ID": null}`, "connection: the body sends id more than once, counting names in any case: send it once"},
+		{"its kind twice", `"connection": {"kind": "entra", "kind": "key_vault", "id": "` + id + `"}`, "connection: the body sends kind more than once, counting names in any case: send it once"},
 	}
 	type decoded = func(body string) error
 	decode := func(v any) decoded {
@@ -252,7 +252,11 @@ func TestDecodingNeedsPresentConnectionsInAnyCase(t *testing.T) {
 			{"null", `{"unregisteredVaults": "allowed", "version": 1, "unregisteredVaultConnection": null}`, ""},
 			{"null, in another case", `{"unregisteredVaults": "allowed", "version": 1, "UnregisteredVaultConnection": null}`, ""},
 			{"left out", `{"unregisteredVaults": "allowed", "version": 1}`, "the body leaves out unregisteredVaultConnection: send it, or null"},
-			{"null twice", `{"unregisteredVaults": "allowed", "version": 1, "unregisteredVaultConnection": null, "UnregisteredVaultConnection": null}`, "the body sends unregisteredVaultConnection more than once, in names that match whatever their case: send it once"},
+			// The long s (U+017F) is an s, to encoding/json too.
+			{"null, in a name that folds to it", `{"unregisteredVaults": "allowed", "version": 1, "unregi` + "\u017f" + `teredVaultConnection": null}`, ""},
+			{"empty, in a name that folds to it", `{"unregisteredVaults": "allowed", "version": 1, "unregi` + "\u017f" + `teredVaultConnection": {}}`,
+				field + ": the body leaves out kind, id: send each of kind, id"},
+			{"null twice", `{"unregisteredVaults": "allowed", "version": 1, "unregisteredVaultConnection": null, "UnregisteredVaultConnection": null}`, "the body sends unregisteredVaultConnection more than once, counting names in any case: send it once"},
 		} {
 			check(t, tc.name, tc.body, decode(new(api.UpdateKeyVaultSettingsRequest)), tc.refused)
 		}
@@ -287,7 +291,7 @@ func TestConnectionNamesInAnyCase(t *testing.T) {
 	const (
 		leavesOutBoth = "the body leaves out kind, id: send each of kind, id"
 		leavesOutID   = "the body leaves out id: send each of kind, id"
-		twice         = "more than once, in names that match whatever their case: send it once"
+		twice         = "more than once, counting names in any case: send it once"
 	)
 	beforeVault, beforeSettings := o.vaultDetail(vault.Id).Vault, h.keyVaultSettings(o.avery, "contoso")
 	for _, tc := range []struct {

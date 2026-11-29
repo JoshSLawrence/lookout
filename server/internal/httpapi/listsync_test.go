@@ -921,6 +921,27 @@ func TestASyncDropsATombstonedClientSecretThatGotBackIn(t *testing.T) {
 	}
 }
 
+// Refreshing an app registration drops a tombstoned client secret that got
+// into the mirror anyway, though Graph, a lagging replica of it, still lists
+// it: only the refresh's drop of tombstoned client secrets removes it.
+func TestARefreshDropsATombstonedClientSecretThatGotBackIn(t *testing.T) {
+	parallel(t)
+	h := newHarness(t, harnessOptions{})
+	avery := h.signedIn("operator")
+	h.createOrg(avery, "Contoso", "contoso")
+	h.registerFakeTenant(avery, "contoso", contosoSeed, "Contoso")
+	tid := contosoSeed.TenantID
+	h.sync(tid)
+	hr := h.mirroredApp(avery, "Contoso HR Portal")
+	key := hr.ClientSecrets[0].KeyId
+
+	h.exec(`INSERT INTO removed_client_secrets (app_registration_id, key_id) VALUES ($1, $2)`, hr.Id, key)
+	wantStatus(t, h.call(avery, http.MethodPost, appPath(hr.Id)+"/refresh", nil), http.StatusOK)
+	if h.mirroredSecret(tid, hr.ObjectId, key) {
+		t.Error("a refresh left a tombstoned client secret in the mirror")
+	}
+}
+
 // MirrorClientSecret alone never writes a client secret Lookout removed lately,
 // whatever a lagging read says, nor anything once its tombstone is old.
 func TestMirrorClientSecretSkipsTombstonedKeys(t *testing.T) {
@@ -955,7 +976,10 @@ func TestMirrorClientSecretSkipsTombstonedKeys(t *testing.T) {
 // Writing a tombstone locks the app registration before the client secret,
 // as removing the Entra tenant does, by cascade, so the two never deadlock:
 // with the app registration locked for update, as a removal holds it, the
-// tombstone's writer waits holding nothing the removal goes on to lock.
+// tombstone's writer waits holding nothing the removal goes on to lock. Both
+// writers are checked: by the app registration's ID, as a Rotation binding's
+// cleanup and the orphan sweep write it, and by its object ID, as a
+// connection's self-rotation cleanup does.
 func TestATombstoneWriterLocksTheAppRegistrationFirst(t *testing.T) {
 	parallel(t)
 	h := newHarness(t, harnessOptions{})
@@ -965,50 +989,98 @@ func TestATombstoneWriterLocksTheAppRegistrationFirst(t *testing.T) {
 	tid := contosoSeed.TenantID
 	h.sync(tid)
 	hr := h.mirroredApp(avery, "Contoso HR Portal")
-	key := hr.ClientSecrets[0].KeyId
+	byObject := uuid.New()
+	h.mirrorSecret(tid, hr.ObjectId, byObject, time.Hour)
+	for _, w := range []struct {
+		name  string
+		key   uuid.UUID
+		write func(context.Context, *dbq.Queries) error
+	}{
+		{"DeleteMirroredClientSecret", hr.ClientSecrets[0].KeyId, func(ctx context.Context, q *dbq.Queries) error {
+			return q.DeleteMirroredClientSecret(ctx, dbq.DeleteMirroredClientSecretParams{AppRegistrationID: hr.Id, KeyID: hr.ClientSecrets[0].KeyId})
+		}},
+		{"DeleteMirroredClientSecretByObject", byObject, func(ctx context.Context, q *dbq.Queries) error {
+			return q.DeleteMirroredClientSecretByObject(ctx, dbq.DeleteMirroredClientSecretByObjectParams{TenantID: tid, ObjectID: hr.ObjectId, KeyID: byObject})
+		}},
+	} {
+		tombstoneWriterWaitsForTheAppRegistration(t, h, hr.Id, w.name, w.key, w.write)
+	}
+}
+
+// tombstoneWriterWaitsForTheAppRegistration holds the app registration locked
+// for update, as a removal of its Entra tenant does, until write, called
+// name, waits on a lock, then deletes the client secret keyed key, as the
+// removal's cascade would: that fails if write locked the client secret
+// first.
+func tombstoneWriterWaitsForTheAppRegistration(t *testing.T, h *harness, appID uuid.UUID, name string, key uuid.UUID,
+	write func(context.Context, *dbq.Queries) error) {
+	t.Helper()
 	ctx := t.Context()
 	// The removal and the writer are other processes, each with a connection.
-	remover, writer := dbtest.OtherProcess(t, h.pool), dbtest.OtherProcess(t, h.pool)
+	remover := dbtest.OtherProcess(t, h.pool)
+	writer, err := dbtest.OtherProcess(t, h.pool).Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Release()
+	var writerPID uint32
+	if err := writer.QueryRow(ctx, `SELECT pg_backend_pid()`).Scan(&writerPID); err != nil {
+		t.Fatal(err)
+	}
 
 	removal, err := remover.Begin(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = removal.Rollback(ctx) }()
-	if _, err := removal.Exec(ctx, `SELECT 1 FROM app_registrations WHERE id = $1 FOR UPDATE`, hr.Id); err != nil {
+	if _, err := removal.Exec(ctx, `SELECT 1 FROM app_registrations WHERE id = $1 FOR UPDATE`, appID); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
+	finished := make(chan struct{})
 	go func() {
-		done <- dbq.New(writer).DeleteMirroredClientSecret(ctx, dbq.DeleteMirroredClientSecretParams{AppRegistrationID: hr.Id, KeyID: key})
+		defer close(finished)
+		done <- write(ctx, dbq.New(writer))
+	}()
+	// Run before writer.Release, if the test fails partway: ending the removal
+	// lets the writer's query finish, so its connection is released idle.
+	defer func() {
+		_ = removal.Rollback(ctx)
+		<-finished
 	}()
 	// Once the writer waits on a lock, the removal deletes the client secret,
-	// as its cascade would.
+	// as its cascade would. Only the writer's own connection, in this test's
+	// database, counts: another test's query that waits isn't this one.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var waiting bool
 		if err := h.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-			WHERE wait_event_type = 'Lock' AND query LIKE '%removed_client_secrets%' AND query NOT LIKE '%pg_stat_activity%')`).Scan(&waiting); err != nil {
+			WHERE datname = current_database() AND pid = $1 AND wait_event_type = 'Lock')`, writerPID).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting {
 			break
 		}
+		select {
+		case err := <-done:
+			t.Fatalf("%s finished without waiting for the app registration: %v", name, err)
+		default:
+		}
 		if time.Now().After(deadline) {
-			t.Fatal("the tombstone's writer never waited for the app registration")
+			t.Fatalf("%s never waited for the app registration", name)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
 	if _, err := removal.Exec(ctx, `SET LOCAL lock_timeout = '5s'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := removal.Exec(ctx, `DELETE FROM client_secrets WHERE app_registration_id = $1 AND key_id = $2`, hr.Id, key); err != nil {
-		t.Fatalf("the removal couldn't delete the client secret: the tombstone's writer locked it first: %v", err)
+	if _, err := removal.Exec(ctx, `DELETE FROM client_secrets WHERE app_registration_id = $1 AND key_id = $2`, appID, key); err != nil {
+		t.Fatalf("the removal couldn't delete the client secret: %s locked it first: %v", name, err)
 	}
 	if err := removal.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-done; err != nil {
-		t.Errorf("the tombstone's writer failed: %v", err)
+		t.Errorf("%s failed: %v", name, err)
 	}
 }

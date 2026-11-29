@@ -336,7 +336,7 @@ func sendMailError(res *http.Response, conn Connection, token string) error {
 		if code := tokenerr.SafeCodeFrom(body.Error.Code, token); code != "" {
 			detail = code
 		}
-		if msg := tokenerr.SafeMessage(firstLine(body.Error.Message), token); msg != "" {
+		if msg := tokenerr.SafeMessage(firstLine(body.Error.Message), tokenerr.MaxCause, token); msg != "" {
 			detail += ": " + msg
 		}
 	}

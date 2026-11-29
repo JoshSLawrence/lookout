@@ -456,7 +456,7 @@ func graphError(status int, body []byte, token string) error {
 		} `json:"error"`
 	}
 	_ = json.Unmarshal(body, &e)
-	ge := &GraphError{Status: status, Code: tokenerr.SafeCodeFrom(e.Error.Code, token), Message: tokenerr.SafeMessage(e.Error.Message, token)}
+	ge := &GraphError{Status: status, Code: tokenerr.SafeCodeFrom(e.Error.Code, token), Message: tokenerr.SafeMessage(e.Error.Message, tokenerr.MaxCause, token)}
 	switch {
 	case refused(status):
 		return &ConnectionError{Problem: ProblemConsentMissing, Err: ge}

@@ -1,6 +1,10 @@
 package httpapi_test
 
 import (
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/paralleltest"
@@ -66,4 +70,44 @@ func TestSlotGuard(t *testing.T) {
 	if got := g.heldAbove("TestP/sub"); got != "" {
 		t.Errorf("once TestP releases its slots: %q", got)
 	}
+}
+
+// TestSlotGuardIsWired checks that parallel tells the guard its test holds a
+// slot, and that holdHarnesses asks it: a subtest of a test that called
+// parallel fails at once when it takes a slot of its own.
+func TestSlotGuardIsWired(t *testing.T) {
+	parallel(t)
+	t.Run("sub", func(t *testing.T) {
+		f := &fatalCatcher{TB: t}
+		func() {
+			defer func() {
+				if r := recover(); r != nil && r != f {
+					panic(r)
+				}
+			}()
+			holdHarnesses(f, 1)
+		}()
+		if !strings.Contains(f.fatal, "TestSlotGuardIsWired holds a harness slot") {
+			t.Errorf("holdHarnesses, under a test that called parallel: fatal %q, want it to fail at once", f.fatal)
+		}
+	})
+}
+
+// fatalCatcher is a test whose Fatalf records why and panics with itself,
+// for a test to recover, so that a test can expect another to fail.
+type fatalCatcher struct {
+	testing.TB
+	fatal string
+}
+
+func (f *fatalCatcher) Fatalf(format string, args ...any) {
+	f.fatal = fmt.Sprintf(format, args...)
+	panic(f)
+}
+
+// TestSlotOwnersAreTests checks that each of slotOwners is one of the
+// package's tests, so that an owner that's gone is removed.
+func TestSlotOwnersAreTests(t *testing.T) {
+	t.Parallel()
+	paralleltest.CheckTests(t, "slotOwners", slices.Sorted(maps.Keys(slotOwners))...)
 }

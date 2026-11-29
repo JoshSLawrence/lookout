@@ -386,7 +386,8 @@ func newSlotGuard(owners map[string]string) *slotGuard {
 // parent's, a slash, and its own, which may hold slashes too, so each prefix
 // that ends before a slash may be a parent: one that's a sibling's name, as
 // "a" is beside "a/b", is taken for a parent too, so a test like that would
-// fail when it needn't, but never wait.
+// fail when it needn't, but never wait. Whether it fails depends on timing:
+// "a/b" fails only if it takes its slots while "a" still holds its own.
 func (g *slotGuard) heldAbove(name string) string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -433,7 +434,7 @@ func parallel(t *testing.T) {
 // test above it holds slots and isn't one of slotOwners. A parent takes its
 // slots before it runs its subtests, so it's known to hold them by then, however
 // they're run.
-func holdHarnesses(t *testing.T, n int) {
+func holdHarnesses(t testing.TB, n int) {
 	t.Helper()
 	name := t.Name()
 	if above := slotHolders.heldAbove(name); above != "" {

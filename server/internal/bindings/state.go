@@ -175,9 +175,9 @@ func (r *Rotator) Reconcile(ctx context.Context, tenantID uuid.UUID) error {
 // live from Graph: only those whose client secret Graph doesn't have
 // either are returned. A mirror that missed a client secret, by a sync
 // racing a rotation or reading a lagging replica, never breaks a binding:
-// the client secret goes back into the mirror, so the next sync needn't
-// read Graph for it again. An app registration Graph can't read now is
-// left for the next sync.
+// the client secret goes back into the mirror, unless Lookout removed it
+// lately, so the next sync needn't read Graph for it again. An app
+// registration Graph can't read now is left for the next sync.
 func (r *Rotator) confirmBroken(ctx context.Context, tenantID uuid.UUID) ([]dbq.ListBrokenCandidatesRow, error) {
 	candidates, err := r.q.ListBrokenCandidates(ctx, dbq.ListBrokenCandidatesParams{
 		EntraTenantID: tenantID, GraceSecs: int32(BrokenGrace / time.Second), LeaseSecs: LeaseSecs(r.propagationWait),
