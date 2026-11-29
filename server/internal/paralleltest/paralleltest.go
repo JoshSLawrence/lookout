@@ -94,6 +94,49 @@ func check(dir string, serial Serial, helpers []string) (problems []string, err 
 	return problems, nil
 }
 
+// CheckTests fails the test for each of names that isn't one of its package's
+// tests, or a subtest of one, as t.Name() gives it: a stale entry of the list
+// called list, which a test checks names against at run time, would otherwise
+// go unnoticed.
+func CheckTests(t *testing.T, list string, names ...string) {
+	t.Helper()
+	problems, err := checkTests(".", list, names)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range problems {
+		t.Error(p)
+	}
+}
+
+func checkTests(dir, list string, names []string) (problems []string, err error) {
+	files, err := filepath.Glob(filepath.Join(dir, "*_test.go"))
+	if err != nil {
+		return nil, err
+	}
+	tests := map[string]bool{}
+	for _, name := range files {
+		file, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, fmt.Errorf("read the package's tests: %w", err)
+		}
+		for _, decl := range file.Decls {
+			if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil && isTest(fn) {
+				tests[fn.Name.Name] = true
+			}
+		}
+	}
+	if len(tests) == 0 {
+		return nil, errors.New("found no tests in the package's directory, so this checks nothing")
+	}
+	for _, name := range slices.Sorted(slices.Values(names)) {
+		if top, _, _ := strings.Cut(name, "/"); !tests[top] {
+			problems = append(problems, fmt.Sprintf("%s is one of %s, but there's no such test: remove it", name, list))
+		}
+	}
+	return problems, nil
+}
+
 // calls names the calls a test may start with.
 func calls(helpers []string) string {
 	out := []string{"t.Parallel()"}

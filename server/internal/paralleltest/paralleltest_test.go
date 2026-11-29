@@ -108,3 +108,29 @@ func TestCheck(t *testing.T) {
 		t.Error("a directory with no tests passed")
 	}
 }
+
+// TestCheckTests checks that CheckTests finds a name that isn't one of the
+// package's tests, or a subtest of one, and nothing else.
+func TestCheckTests(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "p_test.go"), []byte(source), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := checkTests(dir, "the owners", []string{"TestDirect", "TestSubtests/a", "TestGone", "TestGone/a", "TestDirectly/a", "Testing", "TestMain", "parallel"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"TestDirectly/a is one of the owners", "TestGone is one", "TestGone/a is one", "TestMain is one", "Testing is one", "parallel is one"}
+	if len(got) != len(want) {
+		t.Errorf("found %q, want %q", got, want)
+	}
+	for i := range min(len(got), len(want)) {
+		if !strings.Contains(got[i], want[i]) {
+			t.Errorf("found %q, want it to contain %q", got[i], want[i])
+		}
+	}
+	if _, err := checkTests(t.TempDir(), "the owners", nil); err == nil {
+		t.Error("a directory with no tests passed")
+	}
+}
