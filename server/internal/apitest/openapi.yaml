@@ -4232,6 +4232,8 @@ paths:
       responses:
         "204":
           description: Removed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -4304,6 +4306,8 @@ paths:
       responses:
         "204":
           description: Removed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":

@@ -14121,6 +14121,20 @@ func (response RemoveClientSecretExemption204Response) VisitRemoveClientSecretEx
 	return nil
 }
 
+type RemoveClientSecretExemption400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RemoveClientSecretExemption400JSONResponse) VisitRemoveClientSecretExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type RemoveClientSecretExemption401JSONResponse struct{ UnauthorizedJSONResponse }
 
 func (response RemoveClientSecretExemption401JSONResponse) VisitRemoveClientSecretExemptionResponse(w http.ResponseWriter) error {
@@ -14410,6 +14424,20 @@ type RemoveAppRegistrationExemption204Response struct {
 func (response RemoveAppRegistrationExemption204Response) VisitRemoveAppRegistrationExemptionResponse(w http.ResponseWriter) error {
 	w.WriteHeader(204)
 	return nil
+}
+
+type RemoveAppRegistrationExemption400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response RemoveAppRegistrationExemption400JSONResponse) VisitRemoveAppRegistrationExemptionResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
 }
 
 type RemoveAppRegistrationExemption401JSONResponse struct{ UnauthorizedJSONResponse }
