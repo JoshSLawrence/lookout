@@ -313,6 +313,7 @@ const auditActionLabels: Record<string, string> = {
   "exemption.removed": "Exemption removed",
   "rotation_binding.created": "Rotation binding created",
   "rotation_binding.updated": "Rotation binding changed",
+  "rotation_binding.deleted": "Rotation binding deleted",
   "rotation_binding.extra_address_added": "Rotation binding extra address added",
   "rotation_binding.rotation_forced": "Rotation forced",
   "rotation_binding.write_now_requested": "Write now requested",
@@ -908,6 +909,18 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
         : s`Bound ${app(e)} to the Key Vault secret ${binding(e)}${inVault(d)}${endedExemption(d)}`;
     case "rotation_binding.updated":
       return s`Changed the Rotation binding ${binding(e)} of ${app(e)}${movedTo(d)}`;
+    case "rotation_binding.deleted": {
+      // It's gone, so its name is plain text (#377).
+      const kept = record(d.kept);
+      const n = ["current", "superseded", "pending"].reduce(
+        (sum, role) => sum + (Array.isArray(kept[role]) ? kept[role].length : 0),
+        0,
+      );
+      const vault = text(d, "registeredVault");
+      return n > 0
+        ? s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${vault ? s`, which wrote to ${named("key_vault", text(d, "registeredVaultId"), vault)}` : ""}, leaving ${plural(n, "client secret")} in Entra`
+        : s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${inVault(d)}, which had no client secret`;
+    }
     case "rotation_binding.extra_address_added":
       return s`Added ${text(d, "address")} to the Rotation binding ${binding(e)} of ${app(e)}`;
     case "rotation_binding.rotation_forced":

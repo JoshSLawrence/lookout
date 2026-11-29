@@ -1182,6 +1182,20 @@ export const handlers = {
       () => HttpResponse.json({ code, message }, { status }),
     ),
 
+  /** Deletes the binding: answers 204. */
+  deleteRotationBinding: (onRequest?: (r: Request, p: Record<string, string>) => void) =>
+    noContent(
+      "delete",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}",
+      onRequest,
+    ),
+
+  deleteRotationBindingError: (status: number, code: string, message: string) =>
+    http.delete(
+      apiPath("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}"),
+      () => HttpResponse.json({ code, message }, { status }),
+    ),
+
   refreshAppRegistrationLimited: (message: string) =>
     http.post(apiPath("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/refresh"), () =>
       HttpResponse.json(

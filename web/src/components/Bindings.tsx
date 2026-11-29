@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Pencil, Plus, Wrench } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
@@ -18,6 +18,7 @@ import {
 } from "../api/client";
 import {
   createRotationBinding,
+  deleteRotationBinding,
   forceCleanup,
   forceRotation,
   orgQuery,
@@ -28,12 +29,14 @@ import {
   writeRotationNow,
 } from "../api/queries";
 import {
+  currentIsGone,
   defaultKeyVaultSecretName,
   extraAddressCodes,
   keyVaultSecretNameProblem,
   parseRecipients,
   recipientsProblem,
   secretName,
+  secretTitle,
   vaultUriProblem,
 } from "../bindings";
 import { blockedNote } from "../extraAddresses";
@@ -70,6 +73,7 @@ import {
   cx,
   dataLinkStyles,
   linkStyles,
+  useToast,
   type ButtonSize,
   type ButtonVariant,
 } from "./ui";
@@ -918,6 +922,263 @@ function RepairForm({ orgSlug, app, binding: b, onDone }: Omit<ActionProps, "onO
       )}
       <ErrorAlert error={adopt.error} />
     </DialogForm>
+  );
+}
+
+/** "1 client secret", "2 superseded client secrets". */
+function countOf(n: number, what: string): string {
+  return `${String(n)} ${what}${n === 1 ? "" : "s"}`;
+}
+
+/** "a", "a and b", "a, b and c". */
+function listOf(parts: string[]): string {
+  return parts.length < 2
+    ? parts.join("")
+    : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1) ?? ""}`;
+}
+
+/** How many of a binding's client secrets a delete leaves in Entra. */
+function keptInEntra(b: RotationBinding): number {
+  const current = b.currentClientSecret?.clientSecretId != null ? 1 : 0;
+  const superseded = b.supersededClientSecrets.filter((s) => s.clientSecretId !== null).length;
+  return current + superseded + b.interruptedClientSecrets;
+}
+
+/**
+ * Deletes a Rotation binding, once confirmed: the last action in its page's
+ * header, in every state. It says what happens to each of its client secrets,
+ * to its Key Vault secret and to what Lookout holds, all of which depends on
+ * the binding, and refuses while a rotation is in progress, as the API does.
+ * Nothing changes in Entra or Key Vault, so no name is typed. Afterwards it
+ * goes to the app registration's Rotation bindings, with a toast.
+ */
+export function DeleteBindingDialog({
+  orgSlug,
+  app,
+  binding: b,
+  onOpen,
+  size = "md",
+}: Omit<ActionProps, "onDone">) {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const name = b.keyVaultSecretName;
+  const kept = keptInEntra(b);
+  const exemption = app.exemption;
+  const remove = useMutation({
+    mutationFn: () => deleteRotationBinding(orgSlug, app.id, b.id),
+    onSuccess: async () => {
+      // Everything but the binding itself, which would only say it's gone
+      // before the page goes.
+      const own = ["orgs", orgSlug, "app-registrations", app.id, "bindings", b.id];
+      await queryClient.invalidateQueries({
+        queryKey: ["orgs", orgSlug, "app-registrations"],
+        predicate: (q) => !own.every((part, i) => q.queryKey[i] === part),
+      });
+      const how = exemption ? "exempt" : "unmanaged";
+      toast.show({
+        title: `Deleted the Rotation binding ${name}.`,
+        description:
+          kept === 0
+            ? "It left nothing in Entra."
+            : kept === 1
+              ? `Its client secret stays in Entra, ${how}.`
+              : `Its ${String(kept)} client secrets stay in Entra, ${how}.`,
+      });
+      await navigate({
+        to: "/o/$orgSlug/app-registrations/$appRegistrationId",
+        params: { orgSlug, appRegistrationId: app.id },
+      });
+      queryClient.removeQueries({ queryKey: own, exact: true });
+    },
+    // A rotation may have started since it opened: show it.
+    onError: () =>
+      queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] }),
+  });
+  const rotating = b.rotation !== null;
+  const first = b.awaitingFirstClientSecret;
+  const gone = currentIsGone(b);
+  const current = b.currentClientSecret;
+  const stays = exemption ? "stays in Entra" : "stays in Entra and becomes unmanaged";
+  const stay = exemption ? "stay in Entra" : "stay in Entra and become unmanaged";
+  const superseded = b.supersededClientSecrets.filter((s) => s.clientSecretId !== null);
+  const earliest = superseded
+    .map((s) => s.endAt)
+    .filter((at): at is string => at !== null)
+    .sort()
+    .at(0);
+  const inLookout = listOf([
+    "settings",
+    ...(b.note.body ? ["its Note"] : []),
+    ...(b.extraRecipients.length > 0
+      ? [
+          b.extraRecipients.length === 1
+            ? "its extra address"
+            : `its ${String(b.extraRecipients.length)} extra addresses`,
+        ]
+      : []),
+  ]);
+  const items = [
+    {
+      term: "Current client secret",
+      detail: first ? (
+        "None. Lookout hasn’t created one for this binding."
+      ) : gone || !current ? (
+        "Already gone from Entra."
+      ) : (
+        <>
+          It {stays}. Nothing replaces it before it expires.
+          <small className="block text-xs text-fg-3 [overflow-wrap:anywhere]">
+            <span className="font-mono">{secretTitle(current)}</span> ·{" "}
+            {current.endAt ? (
+              <>
+                expires <Time at={current.endAt} />
+              </>
+            ) : (
+              "no expiry"
+            )}
+          </small>
+        </>
+      ),
+    },
+    ...(superseded.length > 0
+      ? [
+          {
+            term: countOf(superseded.length, "superseded client secret"),
+            detail: (
+              <>
+                {superseded.length === 1 ? `It ${stays}.` : `They ${stay}.`} Lookout no longer
+                deletes {superseded.length === 1 ? "it when it expires" : "them when they expire"}
+                {earliest && (
+                  <>
+                    , {superseded.length === 1 ? "on" : "the first on"} <Time at={earliest} />
+                  </>
+                )}
+                .
+                <small className="block text-xs text-fg-3">
+                  To have Lookout delete {superseded.length === 1 ? "it" : "them"} first, cancel and
+                  use Clean up.
+                </small>
+              </>
+            ),
+          },
+        ]
+      : []),
+    ...(b.interruptedClientSecrets > 0
+      ? [
+          {
+            term: `${countOf(b.interruptedClientSecrets, "client secret")} from an interrupted rotation`,
+            detail:
+              b.interruptedClientSecrets === 1
+                ? `It ${stays}. Its value may be the one in the Key Vault secret.`
+                : `They ${stay}. One of their values may be the one in the Key Vault secret.`,
+          },
+        ]
+      : []),
+    {
+      term: "Key Vault secret",
+      detail: first ? (
+        "Lookout never wrote it. If it was there before, it’s as it was."
+      ) : gone ? (
+        "Keeps its value, which no longer works."
+      ) : current?.endAt ? (
+        <>
+          Keeps its value. Whatever reads it works until <Time at={current.endAt} />.
+        </>
+      ) : (
+        "Keeps its value."
+      ),
+    },
+    {
+      term: "In Lookout",
+      detail: `The binding’s ${inLookout} are deleted. Its history stays in Activity.`,
+    },
+  ];
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(o) => {
+        // Not while deleting, whose answer, such as an error, it shows.
+        if (remove.isPending) return;
+        if (o) {
+          remove.reset();
+          onOpen();
+        }
+        setOpen(o);
+      }}
+      trigger={
+        <Button variant="danger" size={size} aria-label={`Delete the Rotation binding ${name}`}>
+          Delete Rotation binding…
+        </Button>
+      }
+      title="Delete the Rotation binding"
+      subject={<span className="[overflow-wrap:anywhere]">{name}</span>}
+      description={
+        <>
+          {first
+            ? `Lookout stops trying to create ${app.displayName}’s client secret for this Key Vault secret.`
+            : `Lookout stops rotating ${app.displayName}’s client secret into this Key Vault secret.`}{" "}
+          Nothing changes in Entra or Key Vault.
+          {b.state === "paused" &&
+            ` ${app.displayName} was deleted in Entra. If it’s restored, its client secrets come back unmanaged.`}
+        </>
+      }
+      footer={
+        <>
+          <DialogClose>
+            <Button disabled={remove.isPending}>Cancel</Button>
+          </DialogClose>
+          <Button
+            variant="danger-solid"
+            disabled={rotating}
+            loading={remove.isPending}
+            loadingLabel="Deleting…"
+            onClick={() => {
+              remove.mutate();
+            }}
+          >
+            Delete Rotation binding
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        {rotating ? (
+          <Callout tone="warning" role="status">
+            <p>
+              {rotationPhase(b) === "waiting" && b.rotation?.writesAt
+                ? `Lookout is rotating this binding’s client secret, so it can’t be deleted yet. It writes the new one to Key Vault at about ${formatTimeOfDay(b.rotation.writesAt)}. Delete the binding after that. Write now ends the wait, and writes the new client secret to Key Vault.`
+                : "Lookout is rotating this binding’s client secret, so it can’t be deleted yet. Try again in a minute."}
+            </p>
+          </Callout>
+        ) : (
+          <>
+            {exemption && kept > 0 && (
+              <Callout tone={exemption.expiryWarnings ? "info" : "warning"}>
+                <p>
+                  {kept === 1
+                    ? `${app.displayName} is exempt, so this client secret will be Exempt, not Unmanaged.`
+                    : `${app.displayName} is exempt, so these client secrets will be Exempt, not Unmanaged.`}
+                  {!exemption.expiryWarnings &&
+                    (kept === 1
+                      ? " Its exemption turns expiry warnings off, so Lookout won’t say when it’s about to expire."
+                      : " Its exemption turns expiry warnings off, so Lookout won’t say when they’re about to expire.")}
+                </p>
+              </Callout>
+            )}
+            <DefinitionList items={items} />
+            {!first && (
+              <p className="text-xs text-fg-3">
+                To rotate it again later, create a Rotation binding from the same client secret and
+                tick “This vault already holds its value”.
+              </p>
+            )}
+          </>
+        )}
+        <ErrorAlert error={remove.error} />
+      </div>
+    </Dialog>
   );
 }
 

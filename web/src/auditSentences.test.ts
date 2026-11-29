@@ -858,6 +858,58 @@ describe("the vaults and connections an audit sentence names", () => {
       2,
     ],
     [
+      "a Rotation binding deleted from a Registered vault, leaving its client secrets: its name is plain, as it's gone",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          registeredVaultId: "v1",
+          registeredVault: "Payments prod",
+          kept: {
+            current: [
+              { keyId: "k1", clientSecret: "Lookout: payroll 2026-10-02", expiresAt: null },
+            ],
+            superseded: [
+              { keyId: "k2", clientSecret: "Lookout: payroll 2025-10-17", expiresAt: null },
+            ],
+            pending: [],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A}, which wrote to ${V}, leaving 2 client secrets in Entra`,
+      2,
+    ],
+    [
+      "a Rotation binding deleted from an unregistered vault, or one its reader may not know",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          kept: {
+            current: [],
+            superseded: [],
+            pending: [{ keyId: "k3", clientSecret: "", expiresAt: null }],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A}, leaving 1 client secret in Entra`,
+      1,
+    ],
+    [
+      "a Rotation binding deleted before it had a client secret",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          registeredVaultId: "v1",
+          registeredVault: "Payments prod",
+          kept: { current: [], superseded: [], pending: [] },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A} in ${V}, which had no client secret`,
+      2,
+    ],
+    [
       "a Team's default Key Vault changed",
       entry({
         action: "team.rotation_defaults_changed",

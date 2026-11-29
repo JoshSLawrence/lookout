@@ -251,6 +251,100 @@ test("opens a binding's page from its row and writes now there", async ({ page }
   await expect(page.getByRole("heading", { name: "Rotation binding not found" })).toBeVisible();
 });
 
+test("delete a binding from its page: refused while it rotates, then its app registration has its client secrets, unmanaged", async ({
+  page,
+}) => {
+  // A forced rotation may wait for the scheduler, as above.
+  test.setTimeout(180_000);
+  const { row } = await bindHrPortal(page, "E2E Delete binding");
+  const bindingPath = await openBindingPage(page, row);
+  const main = page.getByRole("main");
+
+  // The last action in the header, a red ghost.
+  const remove = page.getByRole("button", { name: `Delete the Rotation binding ${kvName}` });
+  await expect(remove).toHaveText("Delete Rotation binding…");
+  await remove.click();
+  const dialog = page.getByRole("dialog", { name: `Delete the Rotation binding ${kvName}` });
+  await expect(dialog).toContainText("Nothing changes in Entra or Key Vault.");
+  await expect(dialog).toContainText("1 superseded client secret");
+  await expect(dialog).toContainText("To have Lookout delete it first, cancel and use Clean up.");
+  expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+
+  await test.step("a rotation that starts meanwhile refuses it, and nothing is deleted", async () => {
+    // In another tab, a rotation is forced, and starts.
+    const other = await page.context().newPage();
+    await other.goto(bindingPath);
+    await other.getByRole("button", { name: `Force rotation of ${kvName}` }).click();
+    await other
+      .getByRole("dialog", { name: `Force a rotation of ${kvName}?` })
+      .getByRole("button", { name: "Force rotation" })
+      .click();
+    const writeNow = other.getByRole("button", { name: `Write now to ${kvName}` });
+    await expect(writeNow).toBeVisible({ timeout: 90_000 });
+
+    await dialog.getByRole("button", { name: "Delete Rotation binding" }).click();
+    await expect(dialog.getByRole("alert")).toContainText(
+      "Lookout is rotating this Rotation binding's client secret, or cleaning up its superseded ones, right now, so nothing was deleted.",
+    );
+    // The page has caught up: it says so, and offers no button that fails.
+    await expect(dialog.getByRole("status")).toContainText(
+      /so it can’t be deleted yet\. It writes the new one to Key Vault at about/,
+    );
+    await expect(dialog.getByRole("button", { name: "Delete Rotation binding" })).toBeDisabled();
+    expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+
+    // Written now, in the other tab, the rotation ends, and the dialog
+    // follows it.
+    await writeNow.click();
+    await other
+      .getByRole("dialog", { name: "Write the new client secret to Key Vault now?" })
+      .getByRole("button", { name: "Write now" })
+      .click();
+    await other.close();
+    await expect(dialog.getByRole("button", { name: "Delete Rotation binding" })).toBeEnabled({
+      timeout: 30_000,
+    });
+    await expect(dialog).toContainText("2 superseded client secrets");
+  });
+
+  await test.step("deleted, it goes to the app registration, whose client secrets stay, unmanaged", async () => {
+    await dialog.getByRole("button", { name: "Delete Rotation binding" }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Contoso HR Portal" })).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe(
+      bindingPath.replace(/\/bindings\/[0-9a-f-]{36}$/, ""),
+    );
+    await expect(
+      page
+        .getByRole("region", { name: "Notifications" })
+        .filter({ hasText: `Deleted the Rotation binding ${kvName}.` }),
+    ).toContainText("Its 3 client secrets stay in Entra, unmanaged.");
+    await expect(page.getByRole("tab", { name: /^Rotation bindings/ })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(
+      page.getByRole("table", { name: "Rotation bindings of Contoso HR Portal" }),
+    ).toHaveCount(0);
+    await expect(main.getByText("No Rotation bindings yet")).toBeVisible();
+    const pageHeader = main.locator("header").first();
+    await expect(pageHeader).toContainText("Partially managed · 3 unmanaged");
+    await openTab(page, /^Client secrets, 3$/);
+    await expect(page.getByText("Unmanaged", { exact: true })).toHaveCount(3);
+    await expect(page.getByText(/^Superseded/)).toHaveCount(0);
+
+    // The page it was on is gone.
+    await page.goto(bindingPath);
+    await expect(page.getByRole("heading", { name: "Rotation binding not found" })).toBeVisible();
+
+    await orgTab(page, "Audit log").click();
+    await expect(
+      page.getByRole("row").filter({
+        hasText: `Deleted the Rotation binding ${kvName} of Contoso HR Portal, leaving 3 client secrets in Entra`,
+      }),
+    ).toBeVisible();
+  });
+});
+
 test("create a binding with a new client secret, see it written to the vault, and see Graph's words when it refuses one", async ({
   page,
 }) => {

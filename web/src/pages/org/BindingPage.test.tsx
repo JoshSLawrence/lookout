@@ -1,5 +1,5 @@
 import { focusManager } from "@tanstack/react-query";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup as cleanupDom, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -117,6 +117,7 @@ const healthy: RotationBinding = {
   rotation: null,
   currentClientSecret: currentSecret,
   awaitingFirstClientSecret: false,
+  interruptedClientSecrets: 0,
   supersededClientSecrets: [supersededSecret],
   note: emptyNote,
   warning: null,
@@ -853,6 +854,200 @@ describe("the vault on a binding's page", () => {
     await screen.findByRole("heading", { level: 1, name });
     expect(await screen.findByText("Unregistered vault")).toBeInTheDocument();
     expect(vaultLoads).toBe(0);
+  });
+});
+
+describe("deleting a binding", () => {
+  const remove = () =>
+    screen.queryByRole("button", { name: `Delete the Rotation binding ${name}` });
+  const dialog = () => screen.getByRole("dialog");
+  const term = (t: string) =>
+    within(dialog()).queryByText(t, { selector: "dt" })?.nextElementSibling ?? null;
+  const confirm = () => within(dialog()).getByRole("button", { name: "Delete Rotation binding" });
+  async function open(...args: Parameters<typeof show>) {
+    await show(...args);
+    const button = remove();
+    if (!button) throw new Error("no Delete Rotation binding…");
+    await userEvent.click(button);
+    return dialog();
+  }
+
+  it("is the last action in the header, a red ghost", async () => {
+    await show(healthy);
+    const button = remove();
+    expect(button).toHaveTextContent("Delete Rotation binding…");
+    const actions = button?.parentElement;
+    expect(actions?.lastElementChild).toBe(button);
+    expect([...(actions?.querySelectorAll("button") ?? [])].at(-2)).toBe(edit());
+    expect(button?.className).toContain("text-danger");
+  });
+
+  it("says what stays, and what goes, then deletes it and goes to its app registration", async () => {
+    const d = await open({
+      ...healthy,
+      extraRecipients: ["oncall@contoso.example", "payroll@contoso.example"],
+      note: { ...emptyNote, body: "Read by the payroll job", version: 1 },
+    });
+    expect(within(d).getByRole("heading")).toHaveTextContent(`Delete the Rotation binding ${name}`);
+    expect(d).toHaveTextContent(
+      "Lookout stops rotating Contoso Payroll API’s client secret into this Key Vault secret. Nothing changes in Entra or Key Vault.",
+    );
+    expect(term("Current client secret")).toHaveTextContent(
+      `It stays in Entra and becomes unmanaged. Nothing replaces it before it expires.Lookout: ${name} 2026-10-01 · expires`,
+    );
+    expect(term("1 superseded client secret")).toHaveTextContent(
+      /^It stays in Entra and becomes unmanaged\. Lookout no longer deletes it when it expires, on .*\.To have Lookout delete it first, cancel and use Clean up\.$/,
+    );
+    expect(term("Key Vault secret")).toHaveTextContent(
+      /^Keeps its value\. Whatever reads it works until .*\.$/,
+    );
+    expect(term("In Lookout")).toHaveTextContent(
+      "The binding’s settings, its Note and its 2 extra addresses are deleted. Its history stays in Activity.",
+    );
+    expect(d).toHaveTextContent("tick “This vault already holds its value”");
+    expect(within(d).queryByRole("status")).toBeNull();
+
+    let deleted = 0;
+    server.use(
+      handlers.deleteRotationBinding((_, p) => {
+        expect(p.bindingId).toBe(healthy.id);
+        deleted++;
+      }),
+      handlers.appRegistration({
+        appRegistration: { ...app, management: "partially_managed", unmanagedClientSecrets: 2 },
+        note: emptyNote,
+        clientSecretNotes: [],
+        canEditNotes: true,
+        claimRequests: [],
+        bindings: [],
+        canManageBindings: true,
+        canExempt: false,
+        rotationPropagationWaitSeconds: 720,
+        canSeeActivity: true,
+      }),
+    );
+    await userEvent.click(confirm());
+    await waitFor(() => {
+      expect(window.location.pathname).toBe(`/o/contoso/app-registrations/${app.id}`);
+    });
+    expect(deleted).toBe(1);
+    // Its Rotation bindings tab, the first, which has no ?tab=.
+    expect(window.location.search).toBe("");
+    expect(await screen.findByText(`Deleted the Rotation binding ${name}.`)).toBeInTheDocument();
+    expect(screen.getByText("Its 2 client secrets stay in Entra, unmanaged.")).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Contoso Payroll API" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name })).toBeNull();
+  });
+
+  it("says a binding with no client secret yet leaves nothing", async () => {
+    const d = await open({
+      ...healthy,
+      currentClientSecret: null,
+      supersededClientSecrets: [],
+      awaitingFirstClientSecret: true,
+      lastRotatedAt: null,
+    });
+    expect(d).toHaveTextContent(
+      "Lookout stops trying to create Contoso Payroll API’s client secret for this Key Vault secret.",
+    );
+    expect(term("Current client secret")).toHaveTextContent(
+      "None. Lookout hasn’t created one for this binding.",
+    );
+    expect(term("Key Vault secret")).toHaveTextContent(
+      "Lookout never wrote it. If it was there before, it’s as it was.",
+    );
+    expect(term("In Lookout")).toHaveTextContent("The binding’s settings are deleted.");
+    expect(within(d).queryByText(/superseded/)).toBeNull();
+    expect(d).not.toHaveTextContent("To rotate it again later");
+    server.use(handlers.deleteRotationBinding());
+    await userEvent.click(confirm());
+    expect(await screen.findByText("It left nothing in Entra.")).toBeInTheDocument();
+  });
+
+  it("says a Broken binding's current client secret is gone already", async () => {
+    await open({
+      ...healthy,
+      state: "broken",
+      brokenAt: "2026-11-23T08:15:00Z",
+      currentClientSecret: {
+        ...currentSecret,
+        clientSecretId: null,
+        displayName: null,
+        hint: null,
+      },
+    });
+    expect(term("Current client secret")).toHaveTextContent("Already gone from Entra.");
+    expect(term("Key Vault secret")).toHaveTextContent("Keeps its value, which no longer works.");
+  });
+
+  it("is there when nothing else is: paused, or where Lookout can't write", async () => {
+    const d = await open(
+      { ...healthy, state: "paused", pausedAt: "2026-11-16T11:01:00Z" },
+      { appRegistration: { ...app, deletedInEntraAt: "2026-11-16T11:00:00Z" } },
+    );
+    expect(d).toHaveTextContent(
+      "Contoso Payroll API was deleted in Entra. If it’s restored, its client secrets come back unmanaged.",
+    );
+    expect(confirm()).toBeEnabled();
+    await userEvent.click(within(d).getByRole("button", { name: "Cancel" }));
+    cleanupDom();
+    await show(healthy, { appRegistration: { ...app, writeAccess: false } });
+    expect(force()).toBeNull();
+    expect(edit()).toBeNull();
+    expect(remove()).toBeInTheDocument();
+  });
+
+  it("names what an interrupted rotation left", async () => {
+    await open({ ...healthy, interruptedClientSecrets: 1 });
+    expect(term("1 client secret from an interrupted rotation")).toHaveTextContent(
+      "It stays in Entra and becomes unmanaged. Its value may be the one in the Key Vault secret.",
+    );
+  });
+
+  it("says an exempt app registration's exemption covers what's left, and warns when it says nothing", async () => {
+    const exemption = {
+      reason: "A pipeline rotates them",
+      expiryWarnings: true,
+      setBy: null,
+      setAt: "2026-11-01T00:00:00Z",
+    };
+    const d = await open(healthy, { appRegistration: { ...app, exemption } });
+    expect(d).toHaveTextContent(
+      "Contoso Payroll API is exempt, so these client secrets will be Exempt, not Unmanaged.",
+    );
+    expect(d).not.toHaveTextContent("expiry warnings off");
+    expect(term("Current client secret")).toHaveTextContent(
+      /^It stays in Entra\. Nothing replaces it/,
+    );
+    await userEvent.click(within(d).getByRole("button", { name: "Cancel" }));
+    cleanupDom();
+    const off = await open(healthy, {
+      appRegistration: { ...app, exemption: { ...exemption, expiryWarnings: false } },
+    });
+    expect(off).toHaveTextContent(
+      "Its exemption turns expiry warnings off, so Lookout won’t say when they’re about to expire.",
+    );
+  });
+
+  it("can't while a rotation waits to write, and says until when", async () => {
+    const d = await open(waiting);
+    expect(within(d).getByRole("status")).toHaveTextContent(
+      `Lookout is rotating this binding’s client secret, so it can’t be deleted yet. It writes the new one to Key Vault at about ${formatTimeOfDay(writesAt)}. Delete the binding after that.`,
+    );
+    expect(term("Current client secret")).toBeNull();
+    expect(confirm()).toBeDisabled();
+  });
+
+  it("shows why the API refused, and stays", async () => {
+    const d = await open(healthy);
+    const message =
+      "Lookout is rotating this Rotation binding's client secret, or cleaning up its superseded ones, right now, so nothing was deleted. Try again once it's done.";
+    server.use(handlers.deleteRotationBindingError(409, "rotation_in_progress", message));
+    await userEvent.click(confirm());
+    expect(await within(d).findByText(message)).toBeInTheDocument();
+    expect(window.location.pathname).toBe(path);
   });
 });
 
