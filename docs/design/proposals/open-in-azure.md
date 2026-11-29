@@ -1,6 +1,6 @@
 # An "Open in the Azure portal" link on an app registration's page (#340)
 
-**Status: proposal, for the owner to approve. Nothing here is built.**
+**Status: accepted by the owner on 2026-11-28, with every recommendation: D1, no Azure icon or styling; D2, "Open in the Azure portal"; D3, the header's line; D4, the trademark notice in `README.md`; D5, `portal.azure.com` only. Built, with form 1 of §3.1 until the checks by hand say otherwise.** [`direction.md` §3](../direction.md#3-component-patterns) (the app registration page) is the guide to it as it is.
 
 **Mockup:** [`open-in-azure/index.html`](open-in-azure/index.html). Open it in a browser: no server, no network. It shows three places for the link, each in light and in dark, at the page's width and on a phone. ![The three placements](open-in-azure/placement.png)
 
