@@ -1037,7 +1037,17 @@ func tombstoneWriterWaitsForTheAppRegistration(t *testing.T, h *harness, appID u
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- write(ctx, dbq.New(writer)) }()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		done <- write(ctx, dbq.New(writer))
+	}()
+	// Run before writer.Release, if the test fails partway: ending the removal
+	// lets the writer's query finish, so its connection is released idle.
+	defer func() {
+		_ = removal.Rollback(ctx)
+		<-finished
+	}()
 	// Once the writer waits on a lock, the removal deletes the client secret,
 	// as its cascade would. Only the writer's own connection, in this test's
 	// database, counts: another test's query that waits isn't this one.

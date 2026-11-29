@@ -94,10 +94,11 @@ func check(dir string, serial Serial, helpers []string) (problems []string, err 
 	return problems, nil
 }
 
-// CheckTests fails the test for each of names that isn't one of its package's
-// tests, or a subtest of one, as t.Name() gives it: a stale entry of the list
-// called list, which a test checks names against at run time, would otherwise
-// go unnoticed.
+// CheckTests fails the test for each of names, as t.Name() gives it, whose part
+// before its first slash isn't one of its package's tests: a stale entry of the
+// list called list, which a test checks names against at run time, would
+// otherwise go unnoticed. It can't tell whether a subtest exists, so a name
+// with a slash passes whenever its test does.
 func CheckTests(t *testing.T, list string, names ...string) {
 	t.Helper()
 	problems, err := checkTests(".", list, names)
