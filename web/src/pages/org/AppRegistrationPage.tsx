@@ -254,7 +254,7 @@ function AppRegistrationView({
         connection ? (
           <>
             {`The app registration of ${app.isKeyVaultConnection ? "a Key Vault" : app.isMailConnection ? "the Mail" : "an Entra"} connection, so no Team can claim it.`}
-            <AzurePortalLink app={app} before=" " />
+            <AzurePortalLink app={app} />
           </>
         ) : (
           <TenantAndTeam orgSlug={orgSlug} app={app} tenant={tenant} />
@@ -424,7 +424,7 @@ function TenantAndTeam({
           {part}
         </Fragment>
       ))}
-      <AzurePortalLink app={app} before=" · " />
+      <AzurePortalLink app={app} separated />
     </span>
   );
 }
@@ -432,29 +432,42 @@ function TenantAndTeam({
 /**
  * A text link that opens the app registration in the Azure portal, in its
  * Entra tenant, in a new tab, after what comes before it in the header's
- * line. It sends no Referer, and the portal can't reach back to Lookout. No
- * Azure logo, icon or colour: Microsoft's terms don't allow them here
+ * line: after a " · " where separated, else after a space. The dot stays
+ * with the link, so where the line wraps before it, it starts the next line
+ * rather than hanging at the end of this one. It sends no Referer, and the
+ * portal can't reach back to Lookout. No Azure logo, icon or colour:
+ * Microsoft's terms don't allow them here
  * (docs/design/proposals/open-in-azure.md). None once Entra has deleted the
  * app registration, as the portal has no page of it then, nor without its
  * tenant, application (client) and object IDs.
  */
-function AzurePortalLink({ app, before }: { app: AppRegistration; before: string }) {
+function AzurePortalLink({
+  app,
+  separated = false,
+}: {
+  app: AppRegistration;
+  separated?: boolean;
+}) {
   const href = azurePortalAppRegistrationUrl(app);
   if (href === undefined || app.deletedInEntraAt) return null;
+  // The space before it is outside the span, so the line may wrap there.
   return (
     <>
-      {before}
-      <a
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        // Flex items, so the underline doesn't run on under the space before
-        // its hidden text, and it keeps to one line as the line wraps.
-        className={cx(linkStyles, "inline-flex items-center gap-1 whitespace-nowrap")}
-      >
-        Open in the Azure portal <span className="sr-only">(opens in a new tab)</span>
-        <ExternalLink aria-hidden size={13} className="shrink-0" />
-      </a>
+      {" "}
+      <span className="whitespace-nowrap">
+        {separated && "· "}
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          // Flex items, so the underline doesn't run on under the space before
+          // its hidden text, and it keeps to one line as the line wraps.
+          className={cx(linkStyles, "inline-flex items-center gap-1 whitespace-nowrap")}
+        >
+          Open in the Azure portal <span className="sr-only">(opens in a new tab)</span>
+          <ExternalLink aria-hidden size={13} className="shrink-0" />
+        </a>
+      </span>
     </>
   );
 }

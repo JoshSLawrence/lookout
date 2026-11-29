@@ -41,7 +41,7 @@ test("an app registration's page opens it in the Azure portal, in a new tab", as
   await expect(link).toHaveAttribute("rel", "noopener noreferrer");
   await expect(link).toHaveCSS("text-decoration-line", "underline");
   await expect(link).toHaveCSS("white-space", "nowrap");
-  await expect(link.locator("xpath=..")).toHaveText(
+  await expect(link.locator("xpath=../..")).toHaveText(
     new RegExp(
       `^Contoso ${org.suffix}(?: · [^·]+)? · Unclaimed · Open in the Azure portal \\(opens in a new tab\\)$`,
     ),
@@ -69,12 +69,20 @@ test("an app registration's page opens it in the Azure portal, in a new tab", as
   expect(referers).toEqual([undefined]);
   await portal.close();
 
-  // On a phone the line wraps, and the link keeps to a line of its own.
+  // On a phone the line wraps, and the link keeps to a line of its own,
+  // starting it with its dot rather than leaving the dot at the end of the
+  // line before.
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(link).toBeVisible();
-  const box = await link.boundingBox();
+  const withDot = link.locator("xpath=..");
+  await expect(withDot).toHaveText(/^· Open in the Azure portal/);
+  await expect(withDot).toHaveCSS("white-space", "nowrap");
+  const box = await withDot.boundingBox();
   const lineHeight = await link.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
   expect(box?.height).toBeLessThanOrEqual(lineHeight + 1);
+  const team = await header.getByText("Unclaimed", { exact: false }).boundingBox();
+  // It's on the line after Unclaimed's.
+  expect(box?.y).toBeGreaterThan((team?.y ?? 0) + lineHeight / 2);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );

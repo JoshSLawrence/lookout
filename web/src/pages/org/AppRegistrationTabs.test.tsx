@@ -1057,7 +1057,9 @@ describe("who may change what", () => {
     expect(within(panel()).getByText("No Rotation bindings yet")).toBeVisible();
     expect(within(panel()).getByText(why)).toBeVisible();
     if (appRegistration.teamId === null) {
-      expect(header().getByText("Unclaimed", { exact: false }).closest("p")).toHaveTextContent(
+      const line = header().getByText("Unclaimed", { exact: false });
+      expect(line).toBeVisible();
+      expect(line.closest("p")).toHaveTextContent(
         /^Contoso · Tenant-wide · Unclaimed · Open in the Azure portal \(opens in a new tab\)$/,
       );
     }
