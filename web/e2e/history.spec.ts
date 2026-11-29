@@ -642,6 +642,43 @@ test("the arrow keys pass tabs without opening them, and Enter opens one entry",
   }
 });
 
+test("a tab clicked while focus is outside the row opens, and keeps focus", async ({ page }) => {
+  const p = await setUp(page);
+  for (const { path, open, tab, search } of [
+    { path: p.team, open: "Members", tab: "Notifications", search: "?tab=notifications" },
+    { path: `${p.o}/requests`, open: "To decide", tab: "Decided", search: "?tab=decided" },
+  ]) {
+    await test.step(tab, async () => {
+      await openOverview(page, p.org);
+      await page.goto(path);
+      await expectTab(page, open);
+      const outside = orgTab(page, "Teams");
+      await outside.focus();
+      await expect(outside).toBeFocused();
+      // Each tab that takes focus from here on, by its name.
+      await page.evaluate(() => {
+        const focused: string[] = [];
+        (window as { focused?: string[] }).focused = focused;
+        document.addEventListener("focusin", (event) => {
+          if (event.target instanceof HTMLElement && event.target.role === "tab") {
+            focused.push(event.target.textContent);
+          }
+        });
+      });
+      // A real pointer: down, focus, up and click, in the browser's order.
+      const clicked = page.getByRole("tab", { name: new RegExp(`^${tab}`) });
+      await clicked.click();
+      await expect(page).toHaveURL(at(path, search));
+      await expectTab(page, tab);
+      await expect(clicked).toBeFocused();
+      // Focus never went to the tab that was open, not even on its way.
+      const focused = await page.evaluate(() => (window as { focused?: string[] }).focused ?? []);
+      expect(focused.some((name) => name.startsWith(open))).toBe(false);
+      expect(focused.length).toBeGreaterThan(0);
+    });
+  }
+});
+
 test("a link to a tab there isn't, or one someone can't see, opens the first tab in place of its entry", async ({
   page,
   browser,

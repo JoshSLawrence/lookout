@@ -1,5 +1,6 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { edgeFade } from "./edgeFade";
@@ -124,6 +125,84 @@ describe("Tabs", () => {
     expect(screen.getByRole("tab", { name: "Subscriptions" })).toHaveFocus();
     await userEvent.tab({ shift: true });
     expect(screen.getByRole("button", { name: "Before" })).toHaveFocus();
+  });
+
+  it("opens and focuses a tab clicked while focus is outside the row", async () => {
+    const onValueChange = vi.fn();
+    function Controlled() {
+      const [value, setValue] = useState("members");
+      return (
+        <Tabs
+          label="Team"
+          tabs={tabs}
+          value={value}
+          onValueChange={(v) => {
+            onValueChange(v);
+            setValue(v);
+          }}
+        />
+      );
+    }
+    render(
+      <>
+        <button type="button">Before</button>
+        <Tabs label="Uncontrolled" tabs={tabs} />
+        <Controlled />
+      </>,
+    );
+    for (const row of ["Uncontrolled", "Team"]) {
+      const before = screen.getByRole("button", { name: "Before" });
+      before.focus();
+      const tablist = within(screen.getByRole("tablist", { name: row }));
+      const apps = tablist.getByRole("tab", { name: "App registrations" });
+      // Focus never goes to the tab that was open, not even on its way.
+      const onMembers = vi.fn();
+      tablist.getByRole("tab", { name: "Members, 4" }).addEventListener("focus", onMembers);
+      // Pointer down, focus, then click, in the order a browser has them.
+      await userEvent.click(apps);
+      expect(apps).toHaveAttribute("aria-selected", "true");
+      expect(apps).toHaveFocus();
+      expect(onMembers).not.toHaveBeenCalled();
+    }
+    expect(onValueChange).toHaveBeenCalledExactlyOnceWith("apps");
+  });
+
+  it("keeps focus on a clicked tab whose value arrives after focus does, as a URL's can", async () => {
+    // Like a tab in the URL: the value changes only after the navigation,
+    // in a later task, so the clicked tab isn't open yet when it takes focus.
+    function Late() {
+      const [value, setValue] = useState("members");
+      return (
+        <Tabs
+          label="Team"
+          tabs={tabs}
+          value={value}
+          onValueChange={(v) => {
+            setTimeout(() => {
+              setValue(v);
+            }, 0);
+          }}
+        />
+      );
+    }
+    render(
+      <>
+        <button type="button">Before</button>
+        <Late />
+      </>,
+    );
+    screen.getByRole("button", { name: "Before" }).focus();
+    const apps = screen.getByRole("tab", { name: "App registrations" });
+    // Focus never goes to the tab that was open, not even on its way.
+    const members = screen.getByRole("tab", { name: "Members, 4" });
+    const onMembers = vi.fn();
+    members.addEventListener("focus", onMembers);
+    await userEvent.click(apps);
+    await waitFor(() => {
+      expect(apps).toHaveAttribute("aria-selected", "true");
+    });
+    expect(apps).toHaveFocus();
+    expect(onMembers).not.toHaveBeenCalled();
   });
 
   it("keeps every panel mounted, hiding all but the selected one", async () => {

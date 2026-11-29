@@ -1,5 +1,5 @@
 import { Tabs as RadixTabs } from "radix-ui";
-import { useState, type FocusEvent, type ReactNode } from "react";
+import { useRef, useState, type FocusEvent, type ReactNode } from "react";
 
 import { edgeFade, useHiddenEdges } from "./edgeFade";
 import { cx, tabStyles } from "./styles";
@@ -135,6 +135,10 @@ export function Tabs({
   const [uncontrolled, setUncontrolled] = useState(defaultValue ?? tabs[0]?.value ?? "");
   const selected = value ?? uncontrolled;
   const [row, setRow] = useState<HTMLDivElement | null>(null);
+  // A tab pressed with a pointer takes focus before it's open, so focus
+  // that comes from one stays where it lands, rather than going to the open
+  // tab as focus from Tab or Shift+Tab does.
+  const pointing = useRef(false);
   const edges = useHiddenEdges(row);
   return (
     <RadixTabs.Root
@@ -150,8 +154,16 @@ export function Tabs({
       <div className="border-b border-border">
         <RadixTabs.List
           ref={setRow}
+          onPointerDown={() => {
+            // Until the task that presses it is over, which is when the
+            // pressed tab takes focus.
+            pointing.current = true;
+            setTimeout(() => {
+              pointing.current = false;
+            }, 0);
+          }}
           onFocus={(event) => {
-            if (!enterOpenTab(event)) revealFocused(event);
+            if (pointing.current || !enterOpenTab(event)) revealFocused(event);
           }}
           aria-label={label}
           data-hidden-edges={edges}
