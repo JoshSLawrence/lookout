@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-import { axeViolations, themes } from "./axe";
+import { axeInEachTheme, axeViolations, themes } from "./axe";
 import {
   allowUnregisteredVaults,
   createOrganization,
@@ -249,6 +249,108 @@ test("opens a binding's page from its row and writes now there", async ({ page }
   const path = new URL(page.url()).pathname;
   await page.goto(`${path}/bindings/${randomUUID()}`);
   await expect(page.getByRole("heading", { name: "Rotation binding not found" })).toBeVisible();
+});
+
+test("create a binding with a new client secret, see it written to the vault, and see Graph's words when it refuses one", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const org = await claimHrPortal(page, "E2E Start fresh");
+  const vaultUri = `https://e2e-${org.suffix.slice(-8)}.vault.azure.net/`;
+  const pageHeader = page.getByRole("main").locator("header").first();
+  await expect(pageHeader).toContainText("Partially managed · 1 unmanaged");
+
+  /** Opens the Create form and chooses a new client secret. */
+  async function createFresh(name: string) {
+    await page.getByRole("button", { name: "Create a Rotation binding" }).click();
+    const form = page.getByRole("form", { name: "Create a Rotation binding" });
+    const choice = form.getByRole("group", { name: "Client secret" });
+    // An existing one to start, as HR Portal has an unmanaged one.
+    await expect(choice.getByRole("radio", { name: "An existing client secret" })).toBeChecked();
+    await expect(form.getByRole("button", { name: "Create and rotate" })).toBeVisible();
+    await choice.getByRole("radio", { name: "A new client secret" }).check();
+    await expect(form.getByLabel("The client secret to start from")).toHaveCount(0);
+    await form.getByLabel("Vault URI").fill(vaultUri);
+    await form.getByLabel("Key Vault secret name").fill(name);
+    return form;
+  }
+
+  await test.step("the worker creates its first client secret and writes it to the vault", async () => {
+    const form = await createFresh(kvName);
+    expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
+    await form.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(
+      page.getByRole("status").filter({
+        hasText: `Created ${kvName}. Lookout is creating its first client secret; its page says when the value is in the vault.`,
+      }),
+    ).toBeVisible();
+
+    // Into a Key Vault secret with no version, it's written at once: a
+    // current client secret of Lookout's, and hr-portal left unmanaged.
+    const row = page
+      .getByRole("table", { name: "Rotation bindings of Contoso HR Portal" })
+      .getByRole("row", { name: kvName });
+    await expect(async () => {
+      await page.reload();
+      await expect(row).toContainText(/Expires in \d+ days/, { timeout: 2_000 });
+    }).toPass({ timeout: 45_000 });
+    await expect(row).not.toContainText("None yet");
+    await expect(row).not.toContainText("Not yet verified");
+    await openTab(page, /^Client secrets, 2$/);
+    await expect(
+      clientSecretRows(page, /^Lookout: contoso-hr-portal-client-secret \d{4}-\d{2}-\d{2}/),
+    ).toContainText(`Current of ${kvName}`);
+    await expect(clientSecretRows(page, "hr-portal")).toContainText("Unmanaged");
+    await expect(pageHeader).toContainText("Partially managed · 1 unmanaged");
+    await openTab(page, /^Rotation bindings/);
+  });
+
+  const refused = "lookout-fake-graph-refuses";
+  await test.step("a first client secret Graph refuses: Graph's words, and nothing in the vault", async () => {
+    const form = await createFresh(refused);
+    await form.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(page.getByRole("status").filter({ hasText: `Created ${refused}.` })).toBeVisible();
+    const row = page
+      .getByRole("table", { name: "Rotation bindings of Contoso HR Portal" })
+      .getByRole("row", { name: refused });
+    await expect(async () => {
+      await page.reload();
+      await expect(row).toContainText("Its first rotation failed", { timeout: 2_000 });
+    }).toPass({ timeout: 45_000 });
+    await expect(row).toContainText("None yet");
+
+    await row.getByRole("link", { name: refused }).click();
+    await expect(page.getByRole("heading", { level: 1, name: refused })).toBeVisible();
+    const main = page.getByRole("main");
+    await expect(main.locator("header").first()).toContainText("No client secret yet");
+    await expect(main).toContainText(
+      "This Rotation binding has no client secret yet. Nothing is in the vault from it. Force a rotation once the cause below is fixed.",
+    );
+    // What Graph said, word for word, its markup shown as text.
+    await expect(main).toContainText(
+      "Microsoft Graph didn't create the client secret. Lookout tries again. Graph said: 400 Fake_AddPasswordRefused: The fake Graph refuses <b>addPassword</b> for lookout-fake-graph-refuses.",
+    );
+    await expect(main.locator("b")).toHaveCount(0);
+    await expect(main).toContainText("Its first rotation failed. Lookout tries again.");
+    expect(await axeInEachTheme(page, { exclude: 'nav[aria-label="Main"]' })).toEqual([]);
+
+    // Activity says what was created, and what Graph said.
+    await orgTab(page, "Audit log").click();
+    for (const entry of [
+      new RegExp(
+        `Bound Contoso HR Portal to the Key Vault secret ${kvName}, starting with a new client secret`,
+      ),
+      new RegExp(
+        `Created Contoso HR Portal’s first client secret for ${kvName} and wrote it to Key Vault`,
+      ),
+      new RegExp(
+        `Bound Contoso HR Portal to the Key Vault secret ${refused}, starting with a new client secret`,
+      ),
+      /Graph said: 400 Fake_AddPasswordRefused/,
+    ]) {
+      await expect(page.getByRole("row", { name: entry }).first()).toBeVisible();
+    }
+  });
 });
 
 test("a binding's page fits a phone and has no accessibility violations, whatever its state", async ({

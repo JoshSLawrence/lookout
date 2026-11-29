@@ -324,8 +324,9 @@ describe("choosing a new Rotation binding's vault", () => {
     await userEvent.click(within(alert).getByRole("button", { name: "Try again" }));
     const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
     expect(option(form, /Payments production/)).toBeInTheDocument();
-    // The button that had focus has gone.
-    expect(within(form).getByLabelText("Client secret")).toHaveFocus();
+    // The button that had focus has gone. The first field is the choice of
+    // client secret.
+    expect(within(form).getByRole("radio", { name: "An existing client secret" })).toHaveFocus();
   });
 
   it("loads the list as it opens, however fresh the page's copy is", async () => {
@@ -399,7 +400,7 @@ describe("choosing a new Rotation binding's vault", () => {
     await userEvent.click(option(form, another));
     expect(uriField(form)).toHaveFocus();
     // As a screen reader chooses, with no pointer or key of its own.
-    const secret = within(form).getByLabelText("Client secret");
+    const secret = within(form).getByLabelText("The client secret to start from");
     secret.focus();
     fireEvent.click(option(form, /Payments production/));
     fireEvent.click(option(form, another));
@@ -435,7 +436,7 @@ describe("choosing a new Rotation binding's vault", () => {
     open(detail(), [production]);
     const form = await openCreate();
     await waitFor(() => {
-      expect(within(form).getByLabelText("Client secret")).toHaveFocus();
+      expect(within(form).getByRole("radio", { name: "An existing client secret" })).toHaveFocus();
     });
   });
 

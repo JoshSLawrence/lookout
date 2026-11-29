@@ -789,6 +789,9 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     case "app_registration.dropped":
       return s`Dropped ${target(e, text(d, "displayName"))}, 30 days after it was deleted in Entra`;
     case "rotation_binding.created":
+      if (d.startedFrom === "new") {
+        return `Bound ${text(d, "appRegistration")} to the Key Vault secret ${text(d, "keyVaultSecretName")}, starting with a new client secret`;
+      }
       return d.adopted === true
         ? s`Bound ${app(e)} to the Key Vault secret ${binding(e)}${inVault(d)}, adopting its current client secret${endedExemption(d)}`
         : s`Bound ${app(e)} to the Key Vault secret ${binding(e)}${inVault(d)}${endedExemption(d)}`;
@@ -801,6 +804,9 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     case "rotation_binding.write_now_requested":
       return s`Asked Lookout to write ${binding(e)} to Key Vault without waiting`;
     case "rotation_binding.rotated":
+      if (d.first === true) {
+        return `Created ${text(d, "appRegistration")}’s first client secret for ${text(d, "keyVaultSecretName")} and wrote it to Key Vault`;
+      }
       return d.repaired === true
         ? s`Rotated ${app(e)}’s client secret into ${binding(e)}, repairing the Broken binding`
         : s`Rotated ${app(e)}’s client secret into ${binding(e)}`;

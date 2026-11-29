@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Pencil, Plus, Wrench } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import {
   ApiError,
@@ -63,9 +63,11 @@ import {
   Input,
   Loading,
   Pill,
+  Radio,
   Select,
   Textarea,
   Time,
+  cx,
   dataLinkStyles,
   linkStyles,
   type ButtonSize,
@@ -252,7 +254,7 @@ export function CreateBindingDialog({
         </Button>
       }
       title="Create a Rotation binding"
-      description="It binds one of this app registration’s unmanaged client secrets to a Key Vault secret, which Lookout writes each new client secret’s value to."
+      description="It binds one of this app registration’s unmanaged client secrets, or a new one, to a Key Vault secret, which Lookout writes each new client secret’s value to."
     >
       <WithDefaults defaults={defaults}>
         {(d) => (
@@ -266,6 +268,7 @@ export function CreateBindingDialog({
                 isAdmin={isAdmin}
                 defaults={d}
                 policy={policy}
+                waitSeconds={detail.rotationPropagationWaitSeconds}
                 onDone={(text) => {
                   setOpen(false);
                   onDone(text);
@@ -1142,6 +1145,7 @@ function BindingForm({
   binding: current,
   defaults,
   policy,
+  waitSeconds = 0,
   onDone,
 }: {
   orgSlug: string;
@@ -1155,6 +1159,8 @@ function BindingForm({
   binding?: RotationBinding;
   defaults: OrganizationDefaults;
   policy: TenantPolicy;
+  /** How long a rotation waits before it writes to a Key Vault secret that has a version. */
+  waitSeconds?: number;
   onDone: (message: string) => void;
 }) {
   const reload = useReload(orgSlug);
@@ -1253,6 +1259,11 @@ function BindingForm({
     return String(own ?? org[key].days);
   };
   const [clientSecretId, setClientSecretId] = useState(unmanaged.at(0)?.id ?? "");
+  // What a new binding starts with: one of the unmanaged client secrets
+  // while there is one, and otherwise a new one, which its first rotation
+  // creates.
+  const [startWith, setStartWith] = useState<Start>(unmanaged.length > 0 ? "existing" : "new");
+  const fresh = !binding && startWith === "new";
   const [choice, setChoice] = useState(() => startingVault(team, binding));
   // "Another vault…" starts empty beside a Registered vault: its URI would
   // mean that vault again.
@@ -1290,8 +1301,9 @@ function BindingForm({
       }
       await createRotationBinding(orgSlug, app.id, {
         ...body,
-        clientSecretId,
-        adoptCurrentValue: adopt,
+        ...(fresh
+          ? { startFrom: "new" as const, adoptCurrentValue: false }
+          : { clientSecretId, adoptCurrentValue: adopt }),
         ...(note.trim() ? { note } : {}),
       });
     },
@@ -1300,9 +1312,11 @@ function BindingForm({
       onDone(
         binding
           ? `Saved ${name.trim()}.`
-          : adopt
-            ? `Created ${name.trim()}, adopting the client secret as current.`
-            : `Created ${name.trim()}. Lookout rotates its client secret into the vault now; its page says when the value is written.`,
+          : fresh
+            ? `Created ${name.trim()}. Lookout is creating its first client secret; its page says when the value is in the vault.`
+            : adopt
+              ? `Created ${name.trim()}, adopting the client secret as current.`
+              : `Created ${name.trim()}. Lookout rotates its client secret into the vault now; its page says when the value is written.`,
       );
     },
     onError: (error) => {
@@ -1350,7 +1364,7 @@ function BindingForm({
   }
   const recipientProblem = recipientsProblem(parseRecipients(recipients));
   if (recipientProblem) errors.extraRecipients = [recipientProblem];
-  if (!binding && !clientSecretId)
+  if (!binding && !fresh && !clientSecretId)
     errors.clientSecretId = ["Choose the client secret to start from."];
   if (note.length > NOTE_MAX_LENGTH)
     errors.note = [`Notes are up to ${String(NOTE_MAX_LENGTH)} characters.`];
@@ -1432,41 +1446,23 @@ function BindingForm({
             loading={save.isPending}
             loadingLabel="Saving…"
           >
-            {binding ? "Save" : adopt ? "Create" : "Create and rotate"}
+            {binding ? "Save" : fresh || adopt ? "Create" : "Create and rotate"}
           </Button>
         </>
       }
     >
-      {!binding &&
-        (unmanaged.length === 0 ? (
-          <Callout tone="warning">
-            <p>Every client secret already belongs to a Rotation binding.</p>
-          </Callout>
-        ) : (
-          <Field
-            label="Client secret"
-            error={errorOf(errors.clientSecretId)}
-            help={
-              unmanaged.some((s) => s.exemption && !s.exemption.inherited)
-                ? "The client secret it starts from. Only unmanaged ones can be bound. Choosing one marked exempt ends its exemption."
-                : "The client secret it starts from. Only unmanaged ones can be bound."
-            }
-          >
-            <Select
-              value={clientSecretId}
-              onChange={(ev) => {
-                setClientSecretId(ev.target.value);
-              }}
-            >
-              {unmanaged.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.displayName ?? s.keyId} · {describeExpiry(s.endAt)}
-                  {s.exemption && " · exempt"}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        ))}
+      {!binding && (
+        <ClientSecretChoice
+          unmanaged={unmanaged}
+          start={startWith}
+          onStart={setStartWith}
+          clientSecretId={clientSecretId}
+          onClientSecretId={setClientSecretId}
+          adopt={adopt}
+          onAdopt={setAdopt}
+          error={errorOf(errors.clientSecretId)}
+        />
+      )}
       <div ref={picker} className="flex min-w-0 flex-col gap-3">
         <VaultPicker
           teamName={teamName}
@@ -1616,15 +1612,7 @@ function BindingForm({
               }}
             />
           </Field>
-          <Checkbox
-            label="This vault already holds the current value"
-            help="Adopt the selected client secret as current, and write nothing. Otherwise Lookout rotates at once: it creates a new client secret, writes it to the vault, and the selected one is superseded, valid until it expires."
-            checked={adopt}
-            onChange={(ev) => {
-              setAdopt(ev.target.checked);
-            }}
-          />
-          {adopt && (
+          {!fresh && adopt && (
             <Callout tone="warning">
               <p>
                 Lookout checks it can reach and read the vault before saving, but write permission
@@ -1636,11 +1624,20 @@ function BindingForm({
       )}
       {(secretExists || overwrite) && (
         <Callout tone="warning">
-          <p>
-            The Key Vault secret {name.trim()} already exists in this vault, and Lookout didn’t
-            write it. Every rotation will overwrite it with this app registration’s new client
-            secret, so whatever reads it now will get that instead.
-          </p>
+          {fresh ? (
+            <p>
+              The Key Vault secret {name.trim()} already exists in this vault, and Lookout didn’t
+              write it. Lookout overwrites it once the new client secret is ready
+              {waitSeconds > 0 && <>, about {waitLabel(waitSeconds)} after creating it,</>} and
+              again at every rotation, so whatever reads it now will get that instead.
+            </p>
+          ) : (
+            <p>
+              The Key Vault secret {name.trim()} already exists in this vault, and Lookout didn’t
+              write it. Every rotation will overwrite it with this app registration’s new client
+              secret, so whatever reads it now will get that instead.
+            </p>
+          )}
           <Checkbox
             className="mt-2"
             label="Overwrite the existing Key Vault secret"
@@ -1656,6 +1653,128 @@ function BindingForm({
         !addressError &&
         !vaultRefused && <ErrorAlert error={save.error} />}
     </DialogForm>
+  );
+}
+
+/** What a new Rotation binding starts with: one of the unmanaged client secrets, or a new one. */
+type Start = "existing" | "new";
+
+/**
+ * The Create form's choice of client secret: an existing one, with which
+ * to start from and whether to adopt it inside its row, or a new one. Rows
+ * as the Key Vault picker's, in a fieldset, as the select and checkbox
+ * aren't radios.
+ */
+function ClientSecretChoice({
+  unmanaged,
+  start,
+  onStart,
+  clientSecretId,
+  onClientSecretId,
+  adopt,
+  onAdopt,
+  error,
+}: {
+  unmanaged: AppRegistration["clientSecrets"];
+  start: Start;
+  onStart: (start: Start) => void;
+  clientSecretId: string;
+  onClientSecretId: (id: string) => void;
+  adopt: boolean;
+  onAdopt: (adopt: boolean) => void;
+  error?: ReactNode;
+}) {
+  const id = useId();
+  const none = unmanaged.length === 0;
+  const existing = start === "existing";
+  // --fg-3 has too little contrast on the chosen row's --accent-soft, so its
+  // help is --fg-2 there; an error stays --danger.
+  const chosen = "bg-accent-soft [&_.text-fg-3]:text-fg-2";
+  return (
+    <fieldset className="m-0 flex min-w-0 flex-col gap-1 border-0 p-0">
+      <legend className="mb-1 p-0 text-xs font-medium text-fg-2">Client secret</legend>
+      <div
+        className={cx(
+          "rounded-sm border bg-surface",
+          error === undefined ? "border-border-strong" : "border-danger",
+        )}
+        onKeyDown={(ev) => {
+          // Enter would save the binding with what's chosen so far.
+          if (ev.key === "Enter" && ev.target instanceof HTMLInputElement) ev.preventDefault();
+        }}
+      >
+        <div className={cx(existing && !none && chosen)}>
+          <Radio
+            className="px-2.5 py-2"
+            name={id}
+            label={<span className="font-medium">An existing client secret</span>}
+            help={
+              none
+                ? "This app registration has no unmanaged client secret."
+                : !existing
+                  ? `One of its ${String(unmanaged.length)} unmanaged client secret${unmanaged.length === 1 ? "" : "s"}.`
+                  : adopt
+                    ? "The selected one becomes current as it is, and Lookout writes nothing until it next rotates."
+                    : "Lookout rotates at once: it creates a new client secret and writes it to the vault. The selected one is superseded: it stays valid until it expires, and Lookout then deletes it."
+            }
+            checked={existing && !none}
+            disabled={none}
+            onChange={() => {
+              onStart("existing");
+            }}
+          />
+          {existing && !none && (
+            <div className="flex min-w-0 flex-col gap-2.5 pr-2.5 pb-2.5 pl-8.5">
+              <Field
+                label="The client secret to start from"
+                error={error}
+                help={
+                  unmanaged.some((s) => s.exemption && !s.exemption.inherited)
+                    ? "Only unmanaged ones can be bound. Choosing one marked exempt ends its exemption."
+                    : "Only unmanaged ones can be bound."
+                }
+              >
+                <Select
+                  value={clientSecretId}
+                  onChange={(ev) => {
+                    onClientSecretId(ev.target.value);
+                  }}
+                >
+                  {unmanaged.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.displayName ?? s.keyId} · {describeExpiry(s.endAt)}
+                      {s.exemption && " · exempt"}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Checkbox
+                label="This vault already holds its value"
+                help="Adopt the selected client secret as current, and write nothing."
+                checked={adopt}
+                onChange={(ev) => {
+                  onAdopt(ev.target.checked);
+                }}
+              />
+            </div>
+          )}
+        </div>
+        <Radio
+          className={cx("border-t border-border px-2.5 py-2", !existing && chosen)}
+          name={id}
+          label={<span className="font-medium">A new client secret</span>}
+          help={
+            none
+              ? "Lookout creates a client secret and writes its value to the vault."
+              : "Lookout creates a client secret and writes its value to the vault. The client secrets on the app registration now aren’t changed, and stay unmanaged."
+          }
+          checked={start === "new" || none}
+          onChange={() => {
+            onStart("new");
+          }}
+        />
+      </div>
+    </fieldset>
   );
 }
 
