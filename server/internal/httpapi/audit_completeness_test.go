@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -755,6 +756,62 @@ func TestEveryWorkerChangeIsAudited(t *testing.T) {
 		connection(t, h.auditEntriesAfter(last), audit.EntraTenantSwitchedToListSync)
 	})
 	checkAuditEntriesStayInTheirOrganization(t, h)
+}
+
+// checkAuditDetailIDsArePlaced checks that every key in any audit entry's
+// details, at any depth, that ends in "Id" is either one whose object a
+// page of the audit log resolves (audit.ObjectIDKeys) or one listed as not
+// resolved (audit.NotObjectIDKeys), so a new ID is linked, or not, on
+// purpose. Every harness runs it as the test that made it ends, over every
+// entry that test wrote: so every action this package's tests write,
+// those of auditedElsewhere and of the migrations among them. Of the
+// actions only other packages' tests write, platform_operator.config_revoked
+// (package signin) has no ID in its details.
+func checkAuditDetailIDsArePlaced(t *testing.T, h *harness) {
+	t.Helper()
+	// It runs as a cleanup, once the test's own context is cancelled.
+	rows, err := h.pool.Query(context.Background(), `SELECT action, details FROM audit_entries`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type row struct {
+		Action  string
+		Details []byte
+	}
+	all, err := pgx.CollectRows(rows, pgx.RowToStructByPos[row])
+	if err != nil {
+		t.Fatal(err)
+	}
+	unplaced := map[string][]string{}
+	var walk func(action string, v any)
+	walk = func(action string, v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, x := range v {
+				_, object := audit.ObjectIDKeys[k]
+				_, other := audit.NotObjectIDKeys[k]
+				if strings.HasSuffix(k, "Id") && !object && !other && !slices.Contains(unplaced[k], action) {
+					unplaced[k] = append(unplaced[k], action)
+				}
+				walk(action, x)
+			}
+		case []any:
+			for _, x := range v {
+				walk(action, x)
+			}
+		}
+	}
+	for _, r := range all {
+		var details any
+		if err := json.Unmarshal(r.Details, &details); err != nil {
+			t.Fatal(err)
+		}
+		walk(r.Action, details)
+	}
+	for k, actions := range unplaced {
+		t.Errorf("details key %q, in %v, is in neither audit.ObjectIDKeys nor audit.NotObjectIDKeys: "+
+			"add it to ObjectIDKeys if it holds the ID of an object with a page, else to NotObjectIDKeys with why", k, actions)
+	}
 }
 
 // TestAuditRulesCoverEveryChange fails when an operation that changes

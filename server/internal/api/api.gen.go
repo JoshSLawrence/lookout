@@ -70,6 +70,42 @@ func (e AuditEntryActingRole) Valid() bool {
 	}
 }
 
+// Defines values for AuditObjectType.
+const (
+	AuditObjectTypeAccount            AuditObjectType = "account"
+	AuditObjectTypeAppRegistration    AuditObjectType = "app_registration"
+	AuditObjectTypeEntraTenant        AuditObjectType = "entra_tenant"
+	AuditObjectTypeKeyVault           AuditObjectType = "key_vault"
+	AuditObjectTypeKeyVaultConnection AuditObjectType = "key_vault_connection"
+	AuditObjectTypeMailConnection     AuditObjectType = "mail_connection"
+	AuditObjectTypeRotationBinding    AuditObjectType = "rotation_binding"
+	AuditObjectTypeTeam               AuditObjectType = "team"
+)
+
+// Valid indicates whether the value is a known member of the AuditObjectType enum.
+func (e AuditObjectType) Valid() bool {
+	switch e {
+	case AuditObjectTypeAccount:
+		return true
+	case AuditObjectTypeAppRegistration:
+		return true
+	case AuditObjectTypeEntraTenant:
+		return true
+	case AuditObjectTypeKeyVault:
+		return true
+	case AuditObjectTypeKeyVaultConnection:
+		return true
+	case AuditObjectTypeMailConnection:
+		return true
+	case AuditObjectTypeRotationBinding:
+		return true
+	case AuditObjectTypeTeam:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BindingState.
 const (
 	Active  BindingState = "active"
@@ -141,22 +177,22 @@ func (e ClaimRequestStatus) Valid() bool {
 
 // Defines values for ConnectionAttentionConnection.
 const (
-	Entra    ConnectionAttentionConnection = "entra"
-	KeyVault ConnectionAttentionConnection = "key_vault"
-	Mail     ConnectionAttentionConnection = "mail"
-	Vault    ConnectionAttentionConnection = "vault"
+	ConnectionAttentionConnectionEntra    ConnectionAttentionConnection = "entra"
+	ConnectionAttentionConnectionKeyVault ConnectionAttentionConnection = "key_vault"
+	ConnectionAttentionConnectionMail     ConnectionAttentionConnection = "mail"
+	ConnectionAttentionConnectionVault    ConnectionAttentionConnection = "vault"
 )
 
 // Valid indicates whether the value is a known member of the ConnectionAttentionConnection enum.
 func (e ConnectionAttentionConnection) Valid() bool {
 	switch e {
-	case Entra:
+	case ConnectionAttentionConnectionEntra:
 		return true
-	case KeyVault:
+	case ConnectionAttentionConnectionKeyVault:
 		return true
-	case Mail:
+	case ConnectionAttentionConnectionMail:
 		return true
-	case Vault:
+	case ConnectionAttentionConnectionVault:
 		return true
 	default:
 		return false
@@ -1764,12 +1800,36 @@ type AuditEntry struct {
 // AuditEntryActingRole The role the actor acted in.
 type AuditEntryActingRole string
 
+// AuditObject An object an audit entry names that has a page. An `account` is one
+// while it's a member of the Organization; a `mail_connection`'s ID is
+// the Organization's, as for its audit entries' target.
+type AuditObject struct {
+	// Id Its ID, as an entry names it. An Entra tenant's is its tenant ID.
+	Id   string          `json:"id"`
+	Type AuditObjectType `json:"type"`
+}
+
+// AuditObjectType defines model for AuditObject.Type.
+type AuditObjectType string
+
 // AuditPage defines model for AuditPage.
 type AuditPage struct {
 	Entries []AuditEntry `json:"entries"`
 
 	// NextCursor Pass it as `cursor` to get the next, older page. Null on the last page.
 	NextCursor *string `json:"nextCursor"`
+
+	// Objects The objects this page's entries name that exist now and that the
+	// reader may open the page of, so the web app can link their names
+	// and leave the rest plain. An object is named by an entry's target,
+	// its `appRegistrationId`, `teamId` or `entraTenantId`, or an ID in
+	// its details, under a key such as `teamId` or `registeredVaultId`,
+	// at any depth. Only what the reader is sent counts: a detail left
+	// out for them is never resolved. An Organization admin may open
+	// every kind; anyone else, an app registration, a Rotation binding
+	// and a Team. Each object is listed once, by type then ID. Always
+	// empty in the platform audit log.
+	Objects []AuditObject `json:"objects"`
 }
 
 // AuditTarget defines model for AuditTarget.

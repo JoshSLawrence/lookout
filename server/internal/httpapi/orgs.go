@@ -310,6 +310,10 @@ func auditPageJSON(p audit.Page) (api.AuditPage, error) {
 		next := strconv.FormatInt(p.Next, 10)
 		out.NextCursor = &next
 	}
+	out.Objects = make([]api.AuditObject, len(p.Objects))
+	for i, o := range p.Objects {
+		out.Objects[i] = api.AuditObject{Type: api.AuditObjectType(o.Type), Id: o.ID}
+	}
 	return out, nil
 }
 

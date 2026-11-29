@@ -1,6 +1,7 @@
 import type {
   AppRegistration,
   AuditEntry,
+  AuditObject,
   ClientSecret,
   ClaimRequest,
   DigestCadence,
@@ -459,8 +460,84 @@ function sharedWith(d: Record<string, unknown>): string {
   return d.allTeams === true ? "All Teams" : text(d, "team");
 }
 
+/**
+ * An object an audit sentence names, which has a page: its type and ID, by
+ * which the page's objects say whether the reader may open it, and its name
+ * as the entry recorded it, which is the link's text.
+ */
+export interface AuditName {
+  type: AuditObject["type"];
+  id: string;
+  name: string;
+  /**
+   * Whether name is words that describe it, such as "this Entra tenant",
+   * rather than its name, and so already say its kind.
+   */
+  description?: true;
+}
+
+/** An audit entry's sentence: its words, and the objects it names, in order. */
+export type AuditSentence = (string | AuditName)[];
+
+/**
+ * A sentence from a template, whose values are words or the objects it
+ * names: s`Claimed ${app} for ${team}`. A value that's a sentence itself
+ * joins in, and adjacent words are joined.
+ */
+function s(
+  strings: TemplateStringsArray,
+  ...values: (string | AuditName | AuditSentence)[]
+): AuditSentence {
+  const out: AuditSentence = [];
+  const push = (part: string | AuditName) => {
+    const last = out.at(-1);
+    if (typeof part === "string" && typeof last === "string") out[out.length - 1] = last + part;
+    else if (part !== "") out.push(part);
+  };
+  strings.forEach((str, i) => {
+    push(str);
+    const v = values[i];
+    if (v === undefined) return;
+    if (Array.isArray(v)) v.forEach(push);
+    else push(v);
+  });
+  return out;
+}
+
+/**
+ * The entry's target, by the name its sentence gives it. Only a target
+ * with a page is ever a link (AuditObject).
+ */
+function target(e: AuditEntry, name: string): AuditName {
+  return { type: e.target.type as AuditObject["type"], id: e.target.id, name };
+}
+
+/**
+ * The entry's target, by words that describe it and so say its kind
+ * already: "this Entra tenant", "Mail connection".
+ */
+function described(e: AuditEntry, words: string): AuditName {
+  return { ...target(e, words), description: true };
+}
+
 /** Describes an audit entry in a sentence, from its action and details. */
 export function describeAuditEntry(e: AuditEntry): string {
+  return auditSentence(e)
+    .map((part) => (typeof part === "string" ? part : part.name))
+    .join("");
+}
+
+/**
+ * An audit entry's sentence, from its action and details, with the objects
+ * it names, which the audit log links to their pages where the reader may
+ * open them.
+ */
+export function auditSentence(e: AuditEntry): AuditSentence {
+  const sentence = sentenceOf(e);
+  return typeof sentence === "string" ? [sentence] : sentence;
+}
+
+function sentenceOf(e: AuditEntry): string | AuditSentence {
   const d = e.details;
   switch (e.action) {
     case "organization.created":
@@ -486,26 +563,28 @@ export function describeAuditEntry(e: AuditEntry): string {
     case "invitation.declined":
       return `Declined the Invitation to ${text(d, "email")}`;
     case "mail_connection.created":
-      return `Set up the Mail connection, sending as ${text(d, "senderMailbox")}`;
+      return s`Set up the ${described(e, "Mail connection")}, sending as ${text(d, "senderMailbox")}`;
     case "mail_connection.updated":
       return d.clientSecretChanged === true
-        ? `Changed the Mail connection and its client secret, sending as ${text(d, "senderMailbox")}`
-        : `Changed the Mail connection, sending as ${text(d, "senderMailbox")}`;
+        ? s`Changed the ${described(e, "Mail connection")} and its client secret, sending as ${text(d, "senderMailbox")}`
+        : s`Changed the ${described(e, "Mail connection")}, sending as ${text(d, "senderMailbox")}`;
     case "entra_tenant.registered":
-      return `Registered the Entra tenant ${text(d, "displayName")}`;
+      return s`Registered the Entra tenant ${target(e, text(d, "displayName"))}`;
     case "entra_tenant.updated":
-      return `Changed the Entra tenant ${text(d, "displayName")}${describeEntraChanges(d.changes)}`;
+      return s`Changed the Entra tenant ${target(e, text(d, "displayName"))}${describeEntraChanges(d.changes)}`;
     case "entra_tenant.removed":
-      return `Removed the Entra tenant ${text(d, "displayName")}`;
+      return s`Removed the Entra tenant ${target(e, text(d, "displayName"))}`;
+    // These two don't name the Entra tenant: the words for it are its link.
     case "entra_tenant.switched_to_list_sync":
-      return "Switched to list sync: Microsoft Graph refused delta queries for this Entra tenant.";
+      return s`Switched to list sync: Microsoft Graph refused delta queries for ${described(e, "this Entra tenant")}.`;
     case "entra_tenant.switched_to_delta_sync":
-      return "Switched back to delta query: Microsoft Graph accepted delta queries for this Entra tenant.";
+      return s`Switched back to delta query: Microsoft Graph accepted delta queries for ${described(e, "this Entra tenant")}.`;
     case "key_vault.registered":
-      return `Registered the vault ${text(d, "name")} (${text(d, "vaultUri")}), reached with ${auditedConnection(text(d, "connection"), text(d, "connectionKind"))}`;
+      return s`Registered the vault ${target(e, text(d, "name"))} (${text(d, "vaultUri")}), reached with ${auditedConnection(text(d, "connection"), text(d, "connectionKind"))}`;
     case "key_vault.updated": {
+      // A rename links the name it gave.
       const name = changeOf(d.changes, "name");
-      return `Renamed the Registered vault ${name.from} to ${name.to}`;
+      return s`Renamed the Registered vault ${name.from} to ${target(e, name.to)}`;
     }
     case "key_vault.connection_changed": {
       const connection = changeOf(d.changes, "connection");
@@ -515,24 +594,24 @@ export function describeAuditEntry(e: AuditEntry): string {
         kind.from !== "key_vault" && kind.to !== "key_vault"
           ? `${connection.to}’s`
           : auditedConnection(connection.to, kind.to);
-      return `Changed how Lookout reaches the Registered vault ${text(d, "name")}, from ${auditedConnection(connection.from, kind.from)} to ${to}`;
+      return s`Changed how Lookout reaches the Registered vault ${target(e, text(d, "name"))}, from ${auditedConnection(connection.from, kind.from)} to ${to}`;
     }
     case "key_vault_connection.created":
-      return `Added the Key Vault connection ${text(d, "displayName")} (client ID ${text(d, "clientId")})`;
+      return s`Added the Key Vault connection ${target(e, text(d, "displayName"))} (client ID ${text(d, "clientId")})`;
     case "key_vault_connection.updated": {
       const name = changeOf(d.changes, "displayName");
-      return `Renamed the Key Vault connection ${name.from} to ${name.to}`;
+      return s`Renamed the Key Vault connection ${name.from} to ${target(e, name.to)}`;
     }
     case "key_vault_connection.client_secret_replaced":
-      return `Replaced the client secret of the Key Vault connection ${text(d, "displayName")}`;
+      return s`Replaced the client secret of the Key Vault connection ${target(e, text(d, "displayName"))}`;
     case "key_vault_connection.removed":
-      return `Removed the Key Vault connection ${text(d, "displayName")}`;
+      return s`Removed the Key Vault connection ${target(e, text(d, "displayName"))}`;
     case "key_vault.shared":
-      return `Shared the Registered vault ${text(d, "name")} with ${sharedWith(d)}`;
+      return s`Shared the Registered vault ${target(e, text(d, "name"))} with ${sharedWith(d)}`;
     case "key_vault.unshared":
-      return `Stopped sharing the Registered vault ${text(d, "name")} with ${sharedWith(d)}`;
+      return s`Stopped sharing the Registered vault ${target(e, text(d, "name"))} with ${sharedWith(d)}`;
     case "key_vault.removed":
-      return `Removed the Registered vault ${text(d, "name")} (${text(d, "vaultUri")})`;
+      return s`Removed the Registered vault ${target(e, text(d, "name"))} (${text(d, "vaultUri")})`;
     case "key_vault_settings.updated":
       return `Changed what new Rotation bindings may use from ${unregisteredVaults(d.from)} to ${unregisteredVaults(d.to)}`;
     case "team.created":
@@ -690,15 +769,15 @@ export function describeAuditEntry(e: AuditEntry): string {
       }
       return `Refused to rotate ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")}: its latest version is app ${text(d, "keyVaultSecretAppId")}’s client secret; the binding is failing`;
     case "connection.self_rotation_changed":
-      return `Turned self-rotation ${d.enabled === true ? "on" : "off"} for ${connectionName(d)}`;
+      return s`Turned self-rotation ${d.enabled === true ? "on" : "off"} for ${connectionName(e)}`;
     case "connection.rotated":
-      return `Rotated the client secret of ${connectionName(d)}`;
+      return s`Rotated the client secret of ${connectionName(e)}`;
     case "connection.rotation_failed":
       return d.failing === true
-        ? `Self-rotation of ${connectionName(d)} failed again; it keeps failing`
-        : `Self-rotation of ${connectionName(d)} failed`;
+        ? s`Self-rotation of ${connectionName(e)} failed again; it keeps failing`
+        : s`Self-rotation of ${connectionName(e)} failed`;
     case "connection.cleaned_up":
-      return `Removed a superseded client secret of ${connectionName(d)}`;
+      return s`Removed a superseded client secret of ${connectionName(e)}`;
     case "subscription.created":
       return `Created a Subscription${subscriber(d)}`;
     case "subscription.updated":
@@ -799,14 +878,19 @@ function clientSecretName(d: Record<string, unknown>): string {
     : `the superseded client secret ${text(d, "keyId")}`;
 }
 
-/** How an app_registration.claimed entry's method reads. */
-/** Names the connection a self-rotation audit entry is about. */
-function connectionName(d: Record<string, unknown>): string {
-  if (text(d, "connection") === "mail") return "the Mail connection";
+/**
+ * Names the connection a self-rotation audit entry is about, its target:
+ * "the Key Vault connection Vault writer".
+ */
+function connectionName(e: AuditEntry): AuditSentence {
+  const d = e.details;
+  if (text(d, "connection") === "mail") return s`the ${described(e, "Mail connection")}`;
   const name = text(d, "displayName");
-  if (text(d, "connection") === "key_vault") return `the Key Vault connection ${name}`;
-  return name ? `the Entra connection of ${name}` : "an Entra connection";
+  if (text(d, "connection") === "key_vault") return s`the Key Vault connection ${target(e, name)}`;
+  return name ? s`the Entra connection of ${target(e, name)}` : ["an Entra connection"];
 }
+
+/** How an app_registration.claimed entry's method reads. */
 
 function claimMethod(method: string): string {
   switch (method) {

@@ -139,7 +139,8 @@ test("the Overview and the audit log open an Entra tenant's page", async ({ page
   await test.step("the audit log names it, a link to its page", async () => {
     await page.goto(`/o/${org.slug}/audit`);
     const row = page.getByRole("row", { name: `Registered the Entra tenant ${name}` });
-    await row.getByRole("link", { name, exact: true }).click();
+    // A screen reader hears its kind after its name.
+    await row.getByRole("link", { name: `${name}, Entra tenant`, exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`${path}$`));
     await expect(page.getByRole("heading", { name, level: 1 })).toBeVisible();
   });

@@ -3690,6 +3690,30 @@ export interface components {
             entries: components["schemas"]["AuditEntry"][];
             /** @description Pass it as `cursor` to get the next, older page. Null on the last page. */
             nextCursor: string | null;
+            /**
+             * @description The objects this page's entries name that exist now and that the
+             *     reader may open the page of, so the web app can link their names
+             *     and leave the rest plain. An object is named by an entry's target,
+             *     its `appRegistrationId`, `teamId` or `entraTenantId`, or an ID in
+             *     its details, under a key such as `teamId` or `registeredVaultId`,
+             *     at any depth. Only what the reader is sent counts: a detail left
+             *     out for them is never resolved. An Organization admin may open
+             *     every kind; anyone else, an app registration, a Rotation binding
+             *     and a Team. Each object is listed once, by type then ID. Always
+             *     empty in the platform audit log.
+             */
+            objects: components["schemas"]["AuditObject"][];
+        };
+        /**
+         * @description An object an audit entry names that has a page. An `account` is one
+         *     while it's a member of the Organization; a `mail_connection`'s ID is
+         *     the Organization's, as for its audit entries' target.
+         */
+        AuditObject: {
+            /** @enum {string} */
+            type: "app_registration" | "rotation_binding" | "team" | "account" | "entra_tenant" | "key_vault_connection" | "key_vault" | "mail_connection";
+            /** @description Its ID, as an entry names it. An Entra tenant's is its tenant ID. */
+            id: string;
         };
         AuditActions: {
             groups: components["schemas"]["AuditActionGroup"][];

@@ -380,7 +380,7 @@ describe("overrides a Lock cleared", () => {
 
 describe("Team defaults", () => {
   const entry = (action: string, details: Record<string, unknown>) =>
-    ({ action, details }) as AuditEntry;
+    ({ action, details, target: { type: "test", id: "1" } }) as AuditEntry;
   const none = {
     lifetimeDays: null,
     rotationThresholdDays: null,
@@ -580,7 +580,7 @@ describe("Team defaults", () => {
 
 describe("retired app registration defaults", () => {
   const entry = (action: string, details: Record<string, unknown>) =>
-    ({ action, details }) as AuditEntry;
+    ({ action, details, target: { type: "test", id: "1" } }) as AuditEntry;
 
   it("says what the upgrade removed, and what became of the vault", () => {
     expect(auditActionLabel("app_registration.rotation_default_removed")).toBe(
@@ -834,7 +834,7 @@ describe("rotation refusals", () => {
 
 describe("Registered vault labels", () => {
   const entry = (action: string, details: Record<string, unknown>) =>
-    ({ action, details }) as AuditEntry;
+    ({ action, details, target: { type: "test", id: "1" } }) as AuditEntry;
   const vault = {
     name: "Payments production",
     vaultUri: "https://kv-contoso-pay.vault.azure.net/",
@@ -997,7 +997,7 @@ describe("Registered vault labels", () => {
 
 describe("Entra tenant labels", () => {
   const entry = (action: string, details: Record<string, unknown>) =>
-    ({ action, details }) as AuditEntry;
+    ({ action, details, target: { type: "test", id: "1" } }) as AuditEntry;
 
   it("says why Lookout switched an Entra tenant to list sync", () => {
     expect(auditActionLabel("entra_tenant.switched_to_list_sync")).toBe("Switched to list sync");
@@ -1014,7 +1014,7 @@ describe("Entra tenant labels", () => {
 
 describe("list sync labels", () => {
   const entry = (action: string, details: Record<string, unknown>) =>
-    ({ action, details }) as AuditEntry;
+    ({ action, details, target: { type: "test", id: "1" } }) as AuditEntry;
 
   it("says Test the connection switched an Entra tenant back to delta query", () => {
     expect(auditActionLabel("entra_tenant.switched_to_delta_sync")).toBe(

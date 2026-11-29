@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Audit entry links mockup</title>
+<!--
+  A mockup for ../audit-links.md (#294). Self-contained: no network, and one
+  small script for the theme control and the phone frames' scroll position.
+  The tokens are copied from web/src/index.css (Tidewater). It follows the
+  system theme until Light or Dark is pressed; frame 3 shows both at once.
+  Every name in it is a placeholder.
+-->
+<style>
+/* Tokens: Tidewater's, copied from web/src/index.css. The only hex values in this file. */
+:root,.t-light{--bg:#f3f5f4;--surface:#ffffff;--surface-2:#eef1f0;--surface-3:#e3e8e6;--border:#dde3e0;--border-strong:#c3ccc8;--fg:#14201d;--fg-2:#4a5753;--fg-3:#62706b;--accent:#0e5f7d;--accent-fg:#ffffff;--accent-hover:#0a4a63;--accent-soft:#dceef6;--accent-soft-fg:#0b4f69;--link:#0c5673;--ring:#1d8fb8;--danger:#a61b26;--danger-fg:#ffffff;--danger-soft:#fde5e2;--danger-soft-fg:#7d121b;--warning-soft:#fbeebb;--warning-soft-fg:#8a5700;--success-soft:#dff3e6;--success-soft-fg:#136a45;--info-soft:#ebe9fb;--info-soft-fg:#4a3fa8;--neutral-soft:#eaeeec;--neutral-soft-fg:#3f4b47;--shadow-sm:0 1px 2px rgba(20,32,29,.06);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-hover:#1b7da5;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger:#f47a72;--danger-fg:#1f0605;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--success-soft:#17301a;--success-soft-fg:#9ade8f;--info-soft:#231f4d;--info-soft-fg:#bcb4fa;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--shadow-sm:0 1px 2px rgba(0,0,0,.4);color-scheme:dark}}
+:root[data-theme="dark"],.t-dark{--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-hover:#1b7da5;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger:#f47a72;--danger-fg:#1f0605;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--success-soft:#17301a;--success-soft-fg:#9ade8f;--info-soft:#231f4d;--info-soft-fg:#bcb4fa;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--shadow-sm:0 1px 2px rgba(0,0,0,.4);color-scheme:dark}
+/* .t-light and .t-dark pin a frame to one theme, whatever the page's: frame 3 and the phones. */
+.t-light,.t-dark{background:var(--bg);color:var(--fg)}
+
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--fg);font:400 14px/21px "Inter Variable",Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-feature-settings:"cv11","ss01";-webkit-font-smoothing:antialiased}
+code,.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.86em}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+svg{flex:none}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+/* The data link (dataLinkStyles): the text's own colour, a 1px --fg-3 underline; --link and 2px on hover. */
+a.d{color:var(--fg);text-decoration:underline 1px var(--fg-3);text-underline-offset:3px;transition:color .12s ease-out,text-decoration-color .12s ease-out}
+a.d:hover,a.d.is-hover{color:var(--link);text-decoration:underline 2px var(--link)}
+a.d.is-focus{outline:2px solid var(--ring);outline-offset:2px;border-radius:2px}
+
+/* The mockup's own chrome. */
+.doc{max-width:1080px;margin:0 auto;padding:24px 16px 72px}
+.doc-top{display:flex;flex-wrap:wrap;gap:12px 16px;justify-content:space-between;align-items:flex-start}
+.doc-top h1{margin:0 0 4px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em}
+.doc-top p{margin:0;color:var(--fg-2);max-width:72ch}
+.theme{display:inline-flex;border:1px solid var(--border-strong);border-radius:6px;overflow:hidden;background:var(--surface)}
+.theme button{font:500 12.5px/1 inherit;font-family:inherit;color:var(--fg-2);background:transparent;border:0;height:30px;padding:0 11px;cursor:pointer}
+.theme button+button{border-left:1px solid var(--border-strong)}
+.theme button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-soft-fg)}
+h2.frame-h{margin:40px 0 4px;font-size:15px;line-height:22px;font-weight:600}
+p.frame-p{margin:0 0 12px;color:var(--fg-2);font-size:13px;line-height:19px;max-width:84ch}
+.frame{background:var(--bg);border:1px solid var(--border);border-radius:14px;padding:20px;overflow:hidden}
+.two{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));align-items:start}
+.cap{margin:0 0 8px;font-size:12px;line-height:16px;font-weight:600;color:var(--fg-3);letter-spacing:.03em;text-transform:uppercase}
+.note{margin:10px 0 0;font-size:12.5px;line-height:18px;color:var(--fg-2)}
+
+/* Page pieces */
+.crumb{font-size:13px;color:var(--fg-3);margin:0 0 12px}
+.crumb b{color:var(--fg);font-weight:500}
+.h1{margin:0 0 4px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em}
+.sub{margin:0 0 14px;color:var(--fg-2);font-size:13px;line-height:19px}
+.ptabs{display:flex;gap:2px;border-bottom:1px solid var(--border);margin:0 0 14px;overflow-x:auto}
+.ptabs span{position:relative;padding:8px 10px;font-size:13.5px;font-weight:500;color:var(--fg-2);white-space:nowrap}
+.ptabs span.on{color:var(--fg)}
+.ptabs span.on::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:2px;background:var(--accent)}
+.status{margin:0 0 8px;font-size:12px;color:var(--fg-3)}
+.status b{color:var(--fg);font-weight:600}
+
+/* Pills */
+.pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;font-size:11.5px;font-weight:500;line-height:1;white-space:nowrap;background:var(--neutral-soft);color:var(--neutral-soft-fg);margin-right:8px;vertical-align:1px}
+.pill.dot::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.8}
+.pill.danger{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.pill.warning{background:var(--warning-soft);color:var(--warning-soft-fg)}
+
+/* Tables (Table, AuditTable) */
+.tw{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-sm);overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th{background:var(--surface-2);text-align:left;font-size:12px;font-weight:500;color:var(--fg-3);padding:8px 10px;white-space:nowrap}
+td{padding:9px 10px;border-top:1px solid var(--border);vertical-align:top}
+tbody tr:hover td{background:color-mix(in srgb,var(--surface-2) 60%,transparent)}
+td.when{white-space:nowrap;color:var(--fg-2);font-variant-numeric:tabular-nums}
+td.who{min-width:144px}
+td.who b{font-weight:500}
+td.who small{display:block;font-size:12px;line-height:16px;color:var(--fg-3)}
+td.what{min-width:256px;overflow-wrap:anywhere}
+
+/* Anatomy and the screen-reader list */
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-sm);padding:16px 18px}
+dl.states{display:grid;grid-template-columns:max-content 1fr;gap:10px 18px;margin:0;font-size:13.5px}
+dl.states dt{color:var(--fg-3);font-size:12px;line-height:21px}
+dl.states dd{margin:0}
+ol.heard{margin:0;padding-left:20px;font-size:13.5px}
+ol.heard li+li{margin-top:2px}
+ol.heard span{color:var(--fg-3)}
+
+/* Phones */
+.phones{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
+.phone{width:375px;max-width:100%;border:1px solid var(--border-strong);border-radius:22px;padding:16px;overflow:hidden}
+.phone .h1{font-size:20px;line-height:26px}
+</style>
+</head>
+<body>
+<div class="doc">
+
+  <div class="doc-top">
+    <div>
+      <h1>Links for the objects an audit entry names</h1>
+      <p>Mockup for #294. Each underlined name opens that object's page. A name with no underline is one you can't open: it's the page you're on, it's gone, or its page isn't yours to see.</p>
+    </div>
+    <div class="theme" role="group" aria-label="Theme">
+      <button type="button" data-set="" aria-pressed="true">System</button>
+      <button type="button" data-set="light" aria-pressed="false">Light</button>
+      <button type="button" data-set="dark" aria-pressed="false">Dark</button>
+    </div>
+  </div>
+
+  <!-- 1 -->
+  <h2 class="frame-h">1. The audit log, for an Organization admin</h2>
+  <p class="frame-p">An admin can open every kind of page, so every name that still exists is a link. No sentence has more than three. The last three rows name things that are gone: an app registration Lookout dropped, a deleted Team and a removed member. Their names stay, as plain text.</p>
+  <div class="frame">
+    <p class="crumb">Contoso › <b>Audit log</b></p>
+    <p class="status"><b>9</b> entries · the newest, with older ones below</p>
+    <div class="tw">
+      <table aria-label="Audit log">
+        <thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="when">29 Nov 2026, 10:14</td>
+            <td class="who"><b>Lookout</b><small>System</small></td>
+            <td class="what">Rotated <a class="d" href="#">payroll-api<span class="sr-only">, app registration</span></a>’s client secret into <a class="d" href="#">payroll-api-client-secret<span class="sr-only">, Rotation binding</span></a></td>
+          </tr>
+          <tr>
+            <td class="when">29 Nov 2026, 10:02</td>
+            <td class="who"><b>Sam Lee</b><small>Team owner</small></td>
+            <td class="what">Bound <a class="d" href="#">billing-api<span class="sr-only">, app registration</span></a> to the Key Vault secret <a class="d" href="#">billing-api-client-secret<span class="sr-only">, Rotation binding</span></a> in <a class="d" href="#">Payments production<span class="sr-only">, Registered vault</span></a></td>
+          </tr>
+          <tr>
+            <td class="when">29 Nov 2026, 09:51</td>
+            <td class="who"><b>Alex Kim</b><small>Organization admin</small></td>
+            <td class="what">Added <a class="d" href="#">Sam Lee<span class="sr-only">, member</span></a> to <a class="d" href="#">Payments<span class="sr-only">, Team</span></a> as Team owner, in place of <a class="d" href="#">Robin Diaz<span class="sr-only">, member</span></a></td>
+          </tr>
+          <tr>
+            <td class="when">29 Nov 2026, 09:40</td>
+            <td class="who"><b>Sam Lee</b><small>Team owner</small></td>
+            <td class="what">Claimed <a class="d" href="#">billing-api<span class="sr-only">, app registration</span></a> for <a class="d" href="#">Payments<span class="sr-only">, Team</span></a>, as one of its Entra owners</td>
+          </tr>
+          <tr>
+            <td class="when">29 Nov 2026, 09:12</td>
+            <td class="who"><b>Lookout</b><small>System</small></td>
+            <td class="what"><span class="pill danger dot">Failed</span>Rotation of <a class="d" href="#">ledger-export<span class="sr-only">, app registration</span></a> into <a class="d" href="#">ledger-export-client-secret<span class="sr-only">, Rotation binding</span></a> failed; the binding is failing</td>
+          </tr>
+          <tr>
+            <td class="when">28 Nov 2026, 16:30</td>
+            <td class="who"><b>Alex Kim</b><small>Organization admin</small></td>
+            <td class="what">Changed how Lookout reaches the Registered vault <a class="d" href="#">Payments production<span class="sr-only">, Registered vault</span></a>, from <a class="d" href="#">Contoso<span class="sr-only">, Entra tenant</span></a>’s Entra connection to the Key Vault connection <a class="d" href="#">Vault reader<span class="sr-only">, Key Vault connection</span></a></td>
+          </tr>
+          <tr>
+            <td class="when">28 Nov 2026, 11:05</td>
+            <td class="who"><b>Alex Kim</b><small>Organization admin</small></td>
+            <td class="what">Released reports-batch from <a class="d" href="#">Platform<span class="sr-only">, Team</span></a></td>
+          </tr>
+          <tr>
+            <td class="when">27 Nov 2026, 15:48</td>
+            <td class="who"><b>Alex Kim</b><small>Organization admin</small></td>
+            <td class="what">Deleted the Team Data science</td>
+          </tr>
+          <tr>
+            <td class="when">27 Nov 2026, 15:20</td>
+            <td class="who"><b>Alex Kim</b><small>Organization admin</small></td>
+            <td class="what">Removed Robin Diaz from the Organization</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- 2 -->
+  <h2 class="frame-h">2. A Team's Activity, for a Team member</h2>
+  <p class="frame-p">The same entries as a Team member of Payments reads them. Three things are plain text here. <b>Payments</b>, because this is its page. <b>Sam Lee</b> and <b>Robin Diaz</b>, because a member's page is for Organization admins. <b>Payments production</b>, because a Registered vault's page is too. The app registrations and Rotation bindings link, as any member may open them.</p>
+  <div class="frame">
+    <p class="crumb">Contoso › Teams › <b>Payments</b></p>
+    <p class="h1">Payments</p>
+    <div class="ptabs"><span>App registrations</span><span>Members</span><span>Notifications</span><span>Defaults</span><span class="on">Activity</span></div>
+    <p class="status"><b>5</b> entries</p>
+    <div class="tw">
+      <table aria-label="Activity of Payments">
+        <thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead>
+        <tbody>
+          <tr>
+            <td class="when">29 Nov 2026, 10:14</td>
+            <td class="who"><b>Lookout</b><small>System</small></td>
+            <td class="what">Rotated <a class="d" href="#">payroll-api<span class="sr-only">, app registration</span></a>’s client secret into <a class="d" href="#">payroll-api-client-secret<span class="sr-only">, Rotation binding</span></a></td>
+          </tr>
+          <tr>
+            <td class="when">29 Nov 2026, 10:02</td>
+            <td class="who"><b>Sam Lee</b><small>Team owner</small></td>
+            <td class="what">Bound <a class="d" href="#">billing-api<span class="sr-only">, app registration</span></a> to the Key Vault secret <a class="d" href="#">billing-api-client-secret<span class="sr-only">, Rotation binding</span></a> in Payments production</td>
+          </tr>
+          <tr>
+            <td class="when">29 Nov 2026, 09:51</td>
+            <td class="who"><b>Alex Kim</b><small>Organization admin</small></td>
+            <td class="what">Added Sam Lee to Payments as Team owner, in place of Robin Diaz</td>
+          </tr>
+          <tr>
+            <td class="when">29 Nov 2026, 09:40</td>
+            <td class="who"><b>Sam Lee</b><small>Team owner</small></td>
+            <td class="what">Claimed <a class="d" href="#">billing-api<span class="sr-only">, app registration</span></a> for Payments, as one of its Entra owners</td>
+          </tr>
+          <tr>
+            <td class="when">28 Nov 2026, 14:22</td>
+            <td class="who"><b>Lookout</b><small>System</small></td>
+            <td class="what"><span class="pill warning dot">Paused</span>Paused the Rotation binding <a class="d" href="#">ledger-export-client-secret<span class="sr-only">, Rotation binding</span></a>: <a class="d" href="#">ledger-export<span class="sr-only">, app registration</span></a> was deleted in Entra</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- 3 -->
+  <h2 class="frame-h">3. Light and dark, side by side</h2>
+  <p class="frame-p">The links are data links: the text's own colour with a thin grey underline, so a row of them stays as quiet as the text around it. Nothing in a row is the accent colour until you point at a link. The second row has a link at rest, one hovered and one focused.</p>
+  <div class="two">
+    <div class="frame t-light">
+      <p class="cap">Light</p>
+      <div class="tw">
+        <table aria-label="Audit log, light">
+          <thead><tr><th>Who</th><th>What</th></tr></thead>
+          <tbody>
+            <tr><td class="who"><b>Lookout</b><small>System</small></td><td class="what">Rotated <a class="d" href="#">payroll-api</a>’s client secret into <a class="d" href="#">payroll-api-client-secret</a></td></tr>
+            <tr><td class="who"><b>Alex Kim</b><small>Organization admin</small></td><td class="what">Added <a class="d" href="#">Sam Lee</a> to <a class="d is-hover" href="#">Payments</a> as Team owner, in place of <a class="d is-focus" href="#">Robin Diaz</a></td></tr>
+            <tr><td class="who"><b>Lookout</b><small>System</small></td><td class="what"><span class="pill danger dot">Failed</span>Rotation of <a class="d" href="#">ledger-export</a> into <a class="d" href="#">ledger-export-client-secret</a> failed; the binding is failing</td></tr>
+            <tr><td class="who"><b>Alex Kim</b><small>Organization admin</small></td><td class="what">Deleted the Team Data science</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="frame t-dark">
+      <p class="cap">Dark</p>
+      <div class="tw">
+        <table aria-label="Audit log, dark">
+          <thead><tr><th>Who</th><th>What</th></tr></thead>
+          <tbody>
+            <tr><td class="who"><b>Lookout</b><small>System</small></td><td class="what">Rotated <a class="d" href="#">payroll-api</a>’s client secret into <a class="d" href="#">payroll-api-client-secret</a></td></tr>
+            <tr><td class="who"><b>Alex Kim</b><small>Organization admin</small></td><td class="what">Added <a class="d" href="#">Sam Lee</a> to <a class="d is-hover" href="#">Payments</a> as Team owner, in place of <a class="d is-focus" href="#">Robin Diaz</a></td></tr>
+            <tr><td class="who"><b>Lookout</b><small>System</small></td><td class="what"><span class="pill danger dot">Failed</span>Rotation of <a class="d" href="#">ledger-export</a> into <a class="d" href="#">ledger-export-client-secret</a> failed; the binding is failing</td></tr>
+            <tr><td class="who"><b>Alex Kim</b><small>Organization admin</small></td><td class="what">Deleted the Team Data science</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4 -->
+  <h2 class="frame-h">4. A name's states, and what a screen reader hears</h2>
+  <p class="frame-p">A link's text is the object's name and nothing else: never "here", and never the kind word before it. Each link also carries its kind for a screen reader, so a list of the page's links tells a Team from an app registration with the same name.</p>
+  <div class="two">
+    <div class="card">
+      <dl class="states">
+        <dt>At rest</dt><dd>Claimed <a class="d" href="#">billing-api</a> for Payments</dd>
+        <dt>Hover</dt><dd>Claimed <a class="d is-hover" href="#">billing-api</a> for Payments</dd>
+        <dt>Focus</dt><dd>Claimed <a class="d is-focus" href="#">billing-api</a> for Payments</dd>
+        <dt>Gone, or not yours</dt><dd>Claimed billing-api for Payments</dd>
+      </dl>
+      <p class="note">A name that isn't a link looks like the words around it. It isn't greyed, struck through or marked "deleted": Lookout doesn't say whether it's gone or only out of your reach.</p>
+    </div>
+    <div class="card">
+      <p class="cap">The links of frame 1's first three rows, as a screen reader lists them</p>
+      <ol class="heard">
+        <li>payroll-api<span>, app registration</span></li>
+        <li>payroll-api-client-secret<span>, Rotation binding</span></li>
+        <li>billing-api<span>, app registration</span></li>
+        <li>billing-api-client-secret<span>, Rotation binding</span></li>
+        <li>Payments production<span>, Registered vault</span></li>
+        <li>Sam Lee<span>, member</span></li>
+        <li>Payments<span>, Team</span></li>
+        <li>Robin Diaz<span>, member</span></li>
+      </ol>
+      <p class="note">The grey part is in the link, but only a screen reader gets it.</p>
+    </div>
+  </div>
+
+  <!-- 5 -->
+  <h2 class="frame-h">5. On a phone</h2>
+  <p class="frame-p">A phone is 375px wide here. The table scrolls sideways inside its card, as every wide table does, and both frames are scrolled to the What column. A sentence wraps as it does now, and a long name may break across two lines. Nothing about the layout changes.</p>
+  <div class="phones">
+    <div class="phone t-light">
+      <p class="cap">Light</p>
+      <p class="crumb">Teams › <b>Payments</b></p>
+      <p class="h1">Payments</p>
+      <div class="ptabs"><span>App registrations</span><span>Members</span><span>Notifications</span><span>Defaults</span><span class="on">Activity</span></div>
+      <div class="tw scrolled">
+        <table aria-label="Activity of Payments, on a phone, light">
+          <thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead>
+          <tbody>
+            <tr><td class="when">29 Nov 2026, 10:14</td><td class="who"><b>Lookout</b><small>System</small></td><td class="what">Rotated <a class="d" href="#">payroll-api</a>’s client secret into <a class="d" href="#">payroll-api-client-secret</a></td></tr>
+            <tr><td class="when">29 Nov 2026, 10:02</td><td class="who"><b>Sam Lee</b><small>Team owner</small></td><td class="what">Bound <a class="d" href="#">billing-api</a> to the Key Vault secret <a class="d" href="#">billing-api-client-secret</a> in Payments production</td></tr>
+            <tr><td class="when">29 Nov 2026, 09:40</td><td class="who"><b>Sam Lee</b><small>Team owner</small></td><td class="what">Claimed <a class="d" href="#">billing-api</a> for Payments, as one of its Entra owners</td></tr>
+            <tr><td class="when">28 Nov 2026, 14:22</td><td class="who"><b>Lookout</b><small>System</small></td><td class="what"><span class="pill warning dot">Paused</span>Paused the Rotation binding <a class="d" href="#">ledger-export-client-secret</a>: <a class="d" href="#">ledger-export</a> was deleted in Entra</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+    <div class="phone t-dark">
+      <p class="cap">Dark</p>
+      <p class="crumb">Teams › <b>Payments</b></p>
+      <p class="h1">Payments</p>
+      <div class="ptabs"><span>App registrations</span><span>Members</span><span>Notifications</span><span>Defaults</span><span class="on">Activity</span></div>
+      <div class="tw scrolled">
+        <table aria-label="Activity of Payments, on a phone, dark">
+          <thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead>
+          <tbody>
+            <tr><td class="when">29 Nov 2026, 10:14</td><td class="who"><b>Lookout</b><small>System</small></td><td class="what">Rotated <a class="d" href="#">payroll-api</a>’s client secret into <a class="d" href="#">payroll-api-client-secret</a></td></tr>
+            <tr><td class="when">29 Nov 2026, 10:02</td><td class="who"><b>Sam Lee</b><small>Team owner</small></td><td class="what">Bound <a class="d" href="#">billing-api</a> to the Key Vault secret <a class="d" href="#">billing-api-client-secret</a> in Payments production</td></tr>
+            <tr><td class="when">29 Nov 2026, 09:40</td><td class="who"><b>Sam Lee</b><small>Team owner</small></td><td class="what">Claimed <a class="d" href="#">billing-api</a> for Payments, as one of its Entra owners</td></tr>
+            <tr><td class="when">28 Nov 2026, 14:22</td><td class="who"><b>Lookout</b><small>System</small></td><td class="what"><span class="pill warning dot">Paused</span>Paused the Rotation binding <a class="d" href="#">ledger-export-client-secret</a>: <a class="d" href="#">ledger-export</a> was deleted in Entra</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+</div>
+<script>
+  (function () {
+    // The theme control: System removes the choice, Light and Dark set it.
+    var root = document.documentElement;
+    var buttons = document.querySelectorAll(".theme button");
+    function show() {
+      var now = root.dataset.theme || "";
+      buttons.forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.set === now)); });
+    }
+    buttons.forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (b.dataset.set) root.dataset.theme = b.dataset.set; else delete root.dataset.theme;
+        show();
+      });
+    });
+    show();
+    // The phone frames start scrolled to the What column.
+    document.querySelectorAll(".tw.scrolled").forEach(function (t) { t.scrollLeft = t.scrollWidth; });
+    // The mockup's links go nowhere.
+    document.querySelectorAll('a[href="#"]').forEach(function (a) {
+      a.addEventListener("click", function (e) { e.preventDefault(); });
+    });
+  })();
+</script>
+</body>
+</html>

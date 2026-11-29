@@ -249,14 +249,56 @@ describe("an Entra tenant's page", () => {
       ...tenantHandlers(),
       handlers.auditActions({ groups: [] }),
       handlers.members({ members: [] }),
-      handlers.orgAudit([{ entries: [entry], nextCursor: null }]),
+      handlers.orgAudit([
+        {
+          entries: [entry],
+          nextCursor: null,
+          objects: [
+            { type: "key_vault_connection", id: connectionId },
+            { type: "entra_tenant", id: synced.tenantId },
+          ],
+        },
+      ]),
     );
     renderApp(`${path}?tab=activity`);
     const panel = await screen.findByRole("tabpanel", { name: "Activity" });
-    expect(await within(panel).findByRole("link", { name: "Vault writer" })).toHaveAttribute(
-      "href",
-      `/o/contoso/key-vaults/connections/${connectionId}`,
+    expect(
+      await within(panel).findByRole("link", { name: "Vault writer, Key Vault connection" }),
+    ).toHaveAttribute("href", `/o/contoso/key-vaults/connections/${connectionId}`);
+  });
+
+  it("doesn't link itself in its own Activity", async () => {
+    const entry: AuditEntry = {
+      id: "1",
+      at: "2026-11-16T09:46:00Z",
+      action: "connection.rotated",
+      actor: { type: "system", account: null },
+      actingRole: "system",
+      target: { type: "entra_tenant", id: synced.tenantId },
+      organizationId: contoso.id,
+      appRegistrationId: null,
+      teamId: null,
+      entraTenantId: synced.tenantId,
+      details: { connection: "entra", displayName: "Contoso production" },
+    };
+    server.use(
+      ...tenantHandlers(),
+      handlers.auditActions({ groups: [] }),
+      handlers.members({ members: [] }),
+      handlers.orgAudit([
+        {
+          entries: [entry],
+          nextCursor: null,
+          objects: [{ type: "entra_tenant", id: synced.tenantId }],
+        },
+      ]),
     );
+    renderApp(`${path}?tab=activity`);
+    const panel = await screen.findByRole("tabpanel", { name: "Activity" });
+    const row = await within(panel).findByRole("row", {
+      name: /Rotated the client secret of the Entra connection of Contoso production/,
+    });
+    expect(within(row).queryByRole("link")).not.toBeInTheDocument();
   });
 
   it("filters its Activity by one of its own app registrations", async () => {
@@ -749,7 +791,7 @@ describe("an Entra tenant's page", () => {
     const { queryClient } = renderApp(path);
     // What the audit log holds, as its Activity tab loaded it.
     queryClient.setQueryData(["orgs", "contoso", "audit", { entraTenantId: synced.tenantId }], {
-      pages: [{ entries: [], nextCursor: null }],
+      pages: [{ entries: [], nextCursor: null, objects: [] }],
       pageParams: [""],
     });
     await userEvent.click(await screen.findByRole("button", { name: "Remove Contoso production" }));

@@ -1,106 +1,123 @@
 import type { LinkProps } from "@tanstack/react-router";
 
-import type { AuditEntry } from "./api/client";
+import type { ActivityOf } from "./api/queries";
+import type { AuditObject, AuditPage } from "./api/client";
 import { connectionPage } from "./connectionPages";
+import type { AuditName, AuditSentence } from "./labels";
 
 /**
- * The object an audit entry is about that has a page to open, an Entra
- * tenant (whose page is its Entra connection's), a Key Vault connection, a
- * Registered vault or the Mail connection (the Email page): its name, the
- * words its entry's sentence says just before it, which tell its name from
- * the same word elsewhere in the sentence ("Vault" in "Key Vault"), and its
- * page.
+ * How a link in an audit sentence tells a screen reader its object's kind,
+ * after its name: "Vault writer, Key Vault connection".
  */
-export interface AuditObject {
-  name: string;
-  lead: string;
-  link: LinkProps;
-}
+export const auditObjectKind: Record<AuditObject["type"], string> = {
+  app_registration: "app registration",
+  rotation_binding: "Rotation binding",
+  team: "Team",
+  account: "member",
+  entra_tenant: "Entra tenant",
+  key_vault_connection: "Key Vault connection",
+  key_vault: "Registered vault",
+  mail_connection: "Mail connection",
+};
 
-/** A string from an audit entry's details, or "". */
-function text(d: Record<string, unknown>, key: string): string {
-  const v = d[key];
-  return typeof v === "string" ? v : "";
-}
+/** The most links a sentence has: more would run together. */
+export const maxLinks = 3;
 
-/** What an entry's details.changes say a field changed from and to. */
-function changed(d: Record<string, unknown>, field: string): { from: string; to: string } {
-  const changes = d.changes;
-  const c =
-    typeof changes === "object" && changes !== null
-      ? (changes as Record<string, unknown>)[field]
-      : undefined;
-  if (typeof c !== "object" || c === null) return { from: "", to: "" };
-  return {
-    from: text(c as Record<string, unknown>, "from"),
-    to: text(c as Record<string, unknown>, "to"),
-  };
+/** An object's key in a set of them. */
+function key(o: Pick<AuditObject, "type" | "id">): string {
+  return `${o.type}:${o.id}`;
 }
 
 /**
- * The entry's object with a page, by its target, as describeAuditEntry
- * names it: undefined for any other, and for one the entry removed, which
- * has no page any more. A rename links the name it gave.
+ * The objects that loaded pages of audit entries say the reader may open,
+ * which their sentences link to.
  */
-export function auditObject(orgSlug: string, e: AuditEntry): AuditObject | undefined {
-  const d = e.details;
-  const { type, id } = e.target;
-  switch (type) {
-    case "entra_tenant": {
-      const link = connectionPage(orgSlug, "entra", id);
-      if (e.action === "entra_tenant.removed" || link === undefined) return undefined;
-      // Its sentence doesn't name the Entra tenant: the words for it link to it.
-      if (
-        e.action === "entra_tenant.switched_to_list_sync" ||
-        e.action === "entra_tenant.switched_to_delta_sync"
-      ) {
-        return { name: "this Entra tenant", lead: "delta queries for ", link };
-      }
-      // A self-rotation's entry names it by its connection.
-      const lead = e.action.startsWith("connection.") ? "Entra connection of " : "Entra tenant ";
-      return { name: text(d, "displayName"), lead, link };
-    }
-    case "key_vault_connection": {
-      const link = connectionPage(orgSlug, "key_vault", id);
-      if (e.action === "key_vault_connection.removed" || link === undefined) return undefined;
-      if (e.action === "key_vault_connection.updated") {
-        const name = changed(d, "displayName");
-        return { name: name.to, lead: `Key Vault connection ${name.from} to `, link };
-      }
-      return { name: text(d, "displayName"), lead: "Key Vault connection ", link };
-    }
-    case "key_vault": {
-      const link = connectionPage(orgSlug, "vault", id);
-      if (e.action === "key_vault.removed" || link === undefined) return undefined;
-      if (e.action === "key_vault.updated") {
-        const name = changed(d, "name");
-        return { name: name.to, lead: `Registered vault ${name.from} to `, link };
-      }
-      const lead =
-        e.action === "key_vault.registered" ? "Registered the vault " : "Registered vault ";
-      return { name: text(d, "name"), lead, link };
-    }
-    case "mail_connection": {
-      const link = connectionPage(orgSlug, "mail", id);
-      return link && { name: "Mail connection", lead: "the ", link };
-    }
+export class OpenableObjects {
+  private readonly keys: Set<string>;
+
+  constructor(pages: Pick<AuditPage, "objects">[] = []) {
+    this.keys = new Set(pages.flatMap((p) => p.objects.map(key)));
+  }
+
+  has(o: Pick<AuditObject, "type" | "id">): boolean {
+    return this.keys.has(key(o));
+  }
+}
+
+/** The object an Activity is of, which its own sentences don't link to. */
+export function activityObject(of: ActivityOf): AuditObject {
+  if ("teamId" in of) return { type: "team", id: of.teamId };
+  if ("appRegistrationId" in of) return { type: "app_registration", id: of.appRegistrationId };
+  if ("keyVaultConnectionId" in of) {
+    return { type: "key_vault_connection", id: of.keyVaultConnectionId };
+  }
+  return { type: "entra_tenant", id: of.entraTenantId };
+}
+
+/**
+ * The page of an object an audit sentence names, or undefined if it isn't
+ * a link: it has no name to link, the page's objects don't have it (it's
+ * gone, or the reader may not open it), it's the page's own object (own),
+ * or its kind isn't linked yet. An Entra tenant, a Key Vault connection, a
+ * Registered vault and the Mail connection are.
+ */
+export function auditNamePage(
+  orgSlug: string,
+  name: AuditName,
+  objects: OpenableObjects,
+  own?: Pick<AuditObject, "type" | "id">,
+): LinkProps | undefined {
+  if (name.name === "" || !objects.has(name)) return undefined;
+  if (own !== undefined && own.type === name.type && own.id === name.id) return undefined;
+  switch (name.type) {
+    case "entra_tenant":
+      return connectionPage(orgSlug, "entra", name.id);
+    case "key_vault_connection":
+      return connectionPage(orgSlug, "key_vault", name.id);
+    case "key_vault":
+      return connectionPage(orgSlug, "vault", name.id);
+    case "mail_connection":
+      return connectionPage(orgSlug, "mail", name.id);
     default:
       return undefined;
   }
 }
 
+/** A name in an audit sentence that's a link: where to, and what a screen reader hears. */
+export interface AuditLink {
+  key: string;
+  link: LinkProps;
+  /**
+   * Its accessible name: its words, then its kind ("Vault writer, Key Vault
+   * connection"), or undefined, its words alone, for words that describe it
+   * and so say its kind already ("the Mail connection").
+   */
+  label: string | undefined;
+}
+
 /**
- * A sentence split around its object's name where its lead-in says it, so
- * the name can be a link: undefined when the sentence doesn't say it so.
+ * Which names in a sentence are links, part by part, as auditNamePage says,
+ * undefined for words and for the names that aren't: an object's name after
+ * its first link, and any name after maxLinks of them.
  */
-export function splitAround(
-  sentence: string,
-  object: Pick<AuditObject, "name" | "lead">,
-): [string, string, string] | undefined {
-  if (object.name === "") return undefined;
-  const at = sentence.indexOf(object.lead + object.name);
-  if (at < 0) return undefined;
-  const start = at + object.lead.length;
-  const end = start + object.name.length;
-  return [sentence.slice(0, start), object.name, sentence.slice(end)];
+export function sentenceLinks(
+  sentence: AuditSentence,
+  orgSlug: string,
+  objects: OpenableObjects,
+  own?: Pick<AuditObject, "type" | "id">,
+): (AuditLink | undefined)[] {
+  const linked = new Set<string>();
+  return sentence.map((part) => {
+    if (typeof part === "string") return undefined;
+    const key = `${part.type}:${part.id}`;
+    if (linked.has(key) || linked.size >= maxLinks) return undefined;
+    const link = auditNamePage(orgSlug, part, objects, own);
+    if (link === undefined) return undefined;
+    linked.add(key);
+    return {
+      key,
+      link,
+      label: part.description ? undefined : `${part.name}, ${auditObjectKind[part.type]}`,
+    };
+  });
 }

@@ -508,6 +508,47 @@ func (o outcome) check(res *response) string {
 	return ""
 }
 
+// auditPageOps are the operations that answer a page of audit entries,
+// with the objects it names that the reader may open (api.AuditPage).
+var auditPageOps = []string{
+	"GET /api/v1/orgs/{orgSlug}/audit",
+	"GET /api/v1/orgs/{orgSlug}/teams/{teamId}/activity",
+	"GET /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/activity",
+	"GET /api/v1/platform/audit",
+}
+
+// memberObjectTypes are the kinds of object whose pages any member may
+// open, which are all an audit page offers anyone but an Organization
+// admin.
+var memberObjectTypes = []api.AuditObjectType{
+	api.AuditObjectTypeAppRegistration, api.AuditObjectTypeRotationBinding, api.AuditObjectTypeTeam,
+}
+
+// auditObjectsProblem says what's wrong with the objects of a page of audit
+// entries that p got from op: one p may not open, or any at all in the
+// platform audit log, which links nothing.
+func auditObjectsProblem(op string, p persona, res *response) string {
+	if !slices.Contains(auditPageOps, op) {
+		return ""
+	}
+	var page api.AuditPage
+	if err := json.Unmarshal(res.Body, &page); err != nil {
+		return fmt.Sprintf("decode the audit page: %v\n%s", err, res.Body)
+	}
+	if page.Objects == nil {
+		return fmt.Sprintf("the audit page has no objects list\n%s", res.Body)
+	}
+	for _, o := range page.Objects {
+		switch {
+		case strings.HasPrefix(op, "GET /api/v1/platform/"):
+			return fmt.Sprintf("the platform audit log offers %s %s, but links nothing", o.Type, o.Id)
+		case !isAdmin(p) && !slices.Contains(memberObjectTypes, o.Type):
+			return fmt.Sprintf("offers %s %s, whose page is Organization admins'", o.Type, o.Id)
+		}
+	}
+	return ""
+}
+
 // matrixScenes is how many scenes TestRoleMatrix spreads the rows of the role
 // matrix over, which it goes through at once.
 const matrixScenes = 4
@@ -546,6 +587,9 @@ func (s *matrixScene) checkRow(t *testing.T, row matrixRow) {
 			before := s.state(t)
 			res := s.send(p, req)
 			problem := want.check(res)
+			if problem == "" && want.status == 0 {
+				problem = auditObjectsProblem(row.op, p, res)
+			}
 			if problem == "" && want.status != 0 {
 				after := s.state(t)
 				if want.refreshesFirst {

@@ -17,6 +17,7 @@ export type MyTeam = Schemas["MyTeam"];
 export type PlatformOperator = Schemas["PlatformOperator"];
 export type AuditEntry = Schemas["AuditEntry"];
 export type AuditPage = Schemas["AuditPage"];
+export type AuditObject = Schemas["AuditObject"];
 export type AuditActionGroup = Schemas["AuditActionGroup"];
 /** The audit log's filters, as GET .../audit takes them. */
 export type AuditQuery = Omit<

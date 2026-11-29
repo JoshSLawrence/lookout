@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { AuditEntry, Team } from "../../api/client";
+import type { AuditEntry, AuditObject, Team } from "../../api/client";
 import { contoso, fabrikam, handlers, manyTeams, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
@@ -91,7 +91,7 @@ describe("the Organization audit log", () => {
     server.use(
       http.get("*/api/v1/orgs/:orgSlug/audit", async () => {
         await loaded;
-        return HttpResponse.json({ entries: [claimed, failed], nextCursor: null });
+        return HttpResponse.json({ entries: [claimed, failed], nextCursor: null, objects: [] });
       }),
     );
     renderApp("/o/contoso/audit");
@@ -286,6 +286,10 @@ describe("the audit log's links to connections and vaults", () => {
   const tenantId = "aaaaaaaa-1111-4111-8111-111111111111";
   const connectionId = "bbbbbbbb-0000-4000-8000-000000000001";
   const vaultId = "cccccccc-0000-4000-8000-000000000001";
+  // A Registered vault and an Entra tenant removed since: the page's
+  // objects don't have them.
+  const goneVaultId = "cccccccc-0000-4000-8000-000000000002";
+  const goneTenantId = "aaaaaaaa-2222-4222-8222-222222222222";
   const admin = { actingRole: "organization_admin", teamId: null } as const;
   const entries: AuditEntry[] = [
     entry({
@@ -349,7 +353,7 @@ describe("the audit log's links to connections and vaults", () => {
       ...admin,
       id: "16",
       action: "key_vault.removed",
-      target: { type: "key_vault", id: vaultId },
+      target: { type: "key_vault", id: goneVaultId },
       entraTenantId: tenantId,
       details: { name: "Payments prod", vaultUri: "https://contoso-payments.vault.azure.net/" },
     }),
@@ -357,10 +361,37 @@ describe("the audit log's links to connections and vaults", () => {
       ...admin,
       id: "17",
       action: "entra_tenant.removed",
+      target: { type: "entra_tenant", id: goneTenantId },
+      entraTenantId: goneTenantId,
+      details: { displayName: "Fabrikam workforce" },
+    }),
+    // Its words for the Entra tenant are its link.
+    entry({
+      ...admin,
+      id: "19",
+      action: "entra_tenant.switched_to_list_sync",
+      actor: { type: "system", account: null },
+      actingRole: "system",
       target: { type: "entra_tenant", id: tenantId },
       entraTenantId: tenantId,
       details: { displayName: "Contoso workforce" },
     }),
+    // Changed before it was removed: plain by the same rule.
+    entry({
+      ...admin,
+      id: "18",
+      action: "entra_tenant.updated",
+      target: { type: "entra_tenant", id: goneTenantId },
+      entraTenantId: goneTenantId,
+      details: { displayName: "Fabrikam workforce" },
+    }),
+  ];
+  // What the API says the reader may open: what's there now.
+  const objects: AuditObject[] = [
+    { type: "entra_tenant", id: tenantId },
+    { type: "key_vault_connection", id: connectionId },
+    { type: "key_vault", id: vaultId },
+    { type: "mail_connection", id: contoso.id },
   ];
 
   /** Each entry's sentence, and the links in it, as text and where each goes. */
@@ -381,7 +412,7 @@ describe("the audit log's links to connections and vaults", () => {
   }
 
   it("links each Entra tenant, Key Vault connection, Registered vault and the Mail connection to its page", async () => {
-    useAudit([{ entries, nextCursor: null }]);
+    useAudit([{ entries, nextCursor: null, objects }]);
     renderApp("/o/contoso/audit");
     const tenant = `/o/contoso/entra-tenants/${tenantId}`;
     const connection = `/o/contoso/key-vaults/connections/${connectionId}`;
@@ -415,8 +446,36 @@ describe("the audit log's links to connections and vaults", () => {
         "Removed the Registered vault Payments prod (https://contoso-payments.vault.azure.net/)",
         [],
       ],
-      ["Removed the Entra tenant Contoso workforce", []],
+      ["Removed the Entra tenant Fabrikam workforce", []],
+      [
+        "Switched to list sync: Microsoft Graph refused delta queries for this Entra tenant.",
+        [["this Entra tenant", tenant]],
+      ],
+      ["Changed the Entra tenant Fabrikam workforce", []],
     ]);
+    // A screen reader hears each link's kind after its name, unless its
+    // words already say it. Either way, its name starts with what it shows.
+    const table = screen.getByRole("table");
+    for (const [name, count] of [
+      ["Contoso workforce, Entra tenant", 2],
+      ["Vault writer, Key Vault connection", 2],
+      ["Payments prod, Registered vault", 1],
+      ["Mail connection", 1],
+      ["this Entra tenant", 1],
+    ] as const) {
+      expect(within(table).getAllByRole("link", { name })).toHaveLength(count);
+    }
+    for (const link of within(table).getAllByRole("link")) {
+      const shown = link.textContent;
+      expect((link.getAttribute("aria-label") ?? shown).startsWith(shown)).toBe(true);
+    }
+  });
+
+  it("links nothing the API doesn't say the reader may open", async () => {
+    useAudit([{ entries, nextCursor: null, objects: [] }]);
+    renderApp("/o/contoso/audit");
+    await screen.findByRole("row", { name: /Registered the Entra tenant Contoso workforce/ });
+    expect(within(screen.getByRole("table")).queryAllByRole("link")).toEqual([]);
   });
 });
 
