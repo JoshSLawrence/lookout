@@ -143,18 +143,19 @@ function Filters({
   counts: { mine: number | undefined; all: number | undefined };
   onChange: (s: TeamsSearch) => void;
 }) {
-  const { text: q, setText: setQ, typed, sent } = useUrlSearchBox(search.q);
-  const send = useEffectEvent(() => {
+  const { text: q, setText: setQ, typed, sent, composing, composition } = useUrlSearchBox(search.q);
+  const sendNow = () => {
     sent(typed);
     onChange({ ...search, q: typed });
-  });
+  };
+  const send = useEffectEvent(sendNow);
   useEffect(() => {
-    if (typed === search.q) return;
+    if (composing || typed === search.q) return;
     const timer = setTimeout(send, SEARCH_DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
     };
-  }, [typed, search.q]);
+  }, [composing, typed, search.q]);
 
   return (
     <form
@@ -179,6 +180,12 @@ function Filters({
           maxLength={MAX_TEAM_QUERY_LENGTH}
           onChange={(e) => {
             setQ(e.target.value);
+          }}
+          {...composition}
+          // Leaving the box, such as for a link, puts what's typed in the URL
+          // at once, so the entry keeps it.
+          onBlur={() => {
+            if (!composing && typed !== search.q) sendNow();
           }}
           className="pl-8"
         />

@@ -61,4 +61,39 @@ describe("useUrlSearchBox", () => {
     rerender({ q: "Cont" });
     expect(result.current.text).toBe("Cont");
   });
+
+  it("keeps what's typed while the URL catches up with two sends, one at a time", () => {
+    const { result, rerender } = renderBox();
+    act(() => {
+      result.current.setText("Cont");
+      result.current.sent("Cont");
+    });
+    act(() => {
+      result.current.setText("Contoso");
+      result.current.sent("Contoso");
+    });
+    act(() => {
+      result.current.setText("Contoso P");
+    });
+    rerender({ q: "Cont" });
+    expect(result.current.text).toBe("Contoso P");
+    rerender({ q: "Contoso" });
+    expect(result.current.text).toBe("Contoso P");
+    // Then Back, to a search the box never sent, is followed.
+    rerender({ q: "Fabrikam" });
+    expect(result.current.text).toBe("Fabrikam");
+  });
+
+  it("says when an input method is composing, so nothing is sent meanwhile", () => {
+    const { result } = renderBox();
+    expect(result.current.composing).toBe(false);
+    act(() => {
+      result.current.composition.onCompositionStart();
+    });
+    expect(result.current.composing).toBe(true);
+    act(() => {
+      result.current.composition.onCompositionEnd();
+    });
+    expect(result.current.composing).toBe(false);
+  });
 });

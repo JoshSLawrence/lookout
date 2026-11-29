@@ -725,18 +725,26 @@ function Filters({
   );
 
   // The name filter waits for typing to pause before it changes the URL.
-  const { text: name, setText: setName, typed, sent } = useUrlSearchBox(search.name);
-  const send = useEffectEvent(() => {
+  const {
+    text: name,
+    setText: setName,
+    typed,
+    sent,
+    composing,
+    composition,
+  } = useUrlSearchBox(search.name);
+  const sendNow = () => {
     sent(typed);
     onChange({ ...search, name: typed });
-  });
+  };
+  const send = useEffectEvent(sendNow);
   useEffect(() => {
-    if (typed === search.name) return;
+    if (composing || typed === search.name) return;
     const timer = setTimeout(send, NAME_DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
     };
-  }, [typed, search.name]);
+  }, [composing, typed, search.name]);
 
   const team =
     search.teamId ??
@@ -767,6 +775,12 @@ function Filters({
             maxLength={200}
             onChange={(e) => {
               setName(e.target.value);
+            }}
+            {...composition}
+            // Leaving the box, such as for a link, puts what's typed in the
+            // URL at once, so the entry keeps it.
+            onBlur={() => {
+              if (!composing && typed !== search.name) sendNow();
             }}
             className="pl-8"
           />

@@ -16,7 +16,8 @@ export function trimmedSearch(text: string): string | undefined {
  * typed after it while the URL caught up.
  *
  * typed is what the box's text puts in the URL; call sent with it as it
- * goes there.
+ * goes there. Nothing is to go while composing, such as a word in an input
+ * method that isn't finished: spread composition on the box.
  */
 export function useUrlSearchBox(
   inUrl: string | undefined,
@@ -24,21 +25,36 @@ export function useUrlSearchBox(
 ) {
   const [text, setText] = useState(inUrl ?? "");
   const [lastUrl, setLastUrl] = useState(inUrl);
-  // What the box last sent, until the URL next changes.
-  const [sending, setSending] = useState<{ search: string | undefined } | null>(null);
+  // What the box has sent that the URL hasn't caught up with, oldest first:
+  // the URL catches up with each in turn.
+  const [sending, setSending] = useState<readonly (string | undefined)[]>([]);
+  const [composing, setComposing] = useState(false);
   const typed = toUrl(text);
   if (inUrl !== lastUrl) {
     setLastUrl(inUrl);
-    setSending(null);
-    const echo = sending !== null && sending.search === inUrl;
-    if (!echo && inUrl !== typed) setText(inUrl ?? "");
+    const caughtUp = sending.indexOf(inUrl);
+    if (caughtUp >= 0) {
+      setSending(sending.slice(caughtUp + 1));
+    } else {
+      setSending([]);
+      if (inUrl !== typed) setText(inUrl ?? "");
+    }
   }
   return {
     text,
     setText,
     typed,
+    composing,
     sent: (search: string | undefined) => {
-      setSending({ search });
+      setSending((before) => [...before, search]);
+    },
+    composition: {
+      onCompositionStart: () => {
+        setComposing(true);
+      },
+      onCompositionEnd: () => {
+        setComposing(false);
+      },
     },
   };
 }

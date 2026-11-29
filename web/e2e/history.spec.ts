@@ -863,6 +863,51 @@ test("a search box keeps a space typed before the URL caught up, and what's type
   }
 });
 
+test("a search typed just before a link is followed is in the URL Back returns to", async ({
+  page,
+}) => {
+  const p = await setUp(page, { tenant: true });
+  for (const { name, tab, path, box, key, typed } of [
+    {
+      name: "Members",
+      tab: "Members",
+      path: "members",
+      box: "Search members",
+      key: "q",
+      typed: "Avery",
+    },
+    {
+      name: "Teams",
+      tab: "Teams",
+      path: "teams",
+      box: "Team name contains",
+      key: "q",
+      typed: "Pay",
+    },
+    {
+      name: "the master list",
+      tab: "App registrations",
+      path: "app-registrations",
+      box: "Name contains",
+      key: "name",
+      typed: "Contoso",
+    },
+  ]) {
+    await test.step(name, async () => {
+      await openOverview(page, p.org);
+      await orgTab(page, tab).click();
+      await expect(page).toHaveURL(at(`${p.o}/${path}`));
+      const search = page.getByRole("main").getByRole("searchbox", { name: box });
+      await search.fill(typed);
+      // At once, before typing has paused: leaving the box puts it in the URL.
+      await orgTab(page, "Audit log").click();
+      await expect(heading(page, "Audit log")).toBeVisible();
+      await back(page, at(`${p.o}/${path}`, `?${key}=${typed}`));
+      await expect(search).toHaveValue(typed);
+    });
+  }
+});
+
 test("the Members page's search changes the entry it's on, and comes back with its tab", async ({
   page,
 }) => {
