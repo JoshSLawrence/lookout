@@ -113,7 +113,7 @@ var classifiedColumns = map[string]string{
 	"subscriptions.client_secret_app_registration_id":          identifier + "the app registration of a subscribed client secret",
 	"subscriptions.client_secret_key_id":                       identifier + "a subscribed client secret's key ID",
 	"client_secret_attempts.key_id":                            identifier + "the key ID of the client secret a rotation attempt created; never its value",
-	"orphaned_client_secrets.key_id":                           identifier + "an orphaned client secret's key ID in Entra; Lookout never had its value",
+	"orphaned_client_secrets.key_id":                           identifier + "an orphaned client secret's key ID in Entra; Lookout no longer has its value",
 	"app_registrations.client_secrets_reread_at":               notSecret + "when Lookout last re-read the app registration's client secrets from Entra",
 	"rotation_bindings.key_vault_secret_name":                  identifier + "the Key Vault secret's name, never its value",
 	"rotation_bindings.vault_key_vault_connection_id":          identifier + "the Key Vault connection recorded for an unregistered vault",

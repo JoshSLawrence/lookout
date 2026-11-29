@@ -438,7 +438,7 @@ type UnmanagedClientSecretData struct {
 // OrphanData is what the email about an orphaned client secret Lookout
 // found and left in Entra says, and what a digest says of one it found or
 // deleted. It names the client secret by display name, key ID and hint;
-// Lookout never had its value.
+// Lookout no longer has its value.
 type OrphanData struct {
 	OrganizationName    string `json:"organizationName"`
 	AppRegistrationName string `json:"appRegistrationName"`

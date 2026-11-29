@@ -133,9 +133,9 @@ interface RowTest {
 
 /**
  * The Key Vault connections, a row each, those failing or retrying first:
- * its name, a link to its page, over
- * its client ID; how it's doing; its client secret's expiry over its
- * self-rotation; how many vaults use it; and its menu.
+ * its name, a link to its page, over its client ID; how it's doing; its
+ * client secret's expiry over its self-rotation; how many vaults use it;
+ * and its menu.
  */
 function ConnectionTable({
   orgSlug,

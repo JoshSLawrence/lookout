@@ -345,6 +345,15 @@ function masterList(orgSlug: string, search: LinkProps["search"] = {}): LinkProp
 // --- Needs attention --------------------------------------------------------
 
 /**
+ * ", on 97 app registrations": how many rows the list a card opens has, one
+ * per app registration, when its count is of something else. Nothing while
+ * the count is 0, or the app registrations aren't counted yet.
+ */
+function onApps(n: number, apps: number | undefined): string {
+  return n > 0 && apps !== undefined ? `, on ${counted(apps, "app registration")}` : "";
+}
+
+/**
  * A Needs attention card's tone and detail line: n of total, coloured by
  * the proportion rule, and how many app registrations they're on, which is
  * what the list it opens shows, one row each. With no total, there's
@@ -360,7 +369,7 @@ function shareOf(
   const level = severity(n, total);
   if (level === undefined) return { detail: none };
   return {
-    detail: `of ${counted(total, unit)}${n > 0 ? `, on ${counted(apps, "app registration")}` : ""}`,
+    detail: `of ${counted(total, unit)}${onApps(n, apps)}`,
     tone: {
       severity: level,
       pill: n === 0 ? severityWord.none : `${severityWord[level]} · ${formatShare(n, total)}`,
@@ -403,7 +412,7 @@ function bindingsTone(s: AppRegistrationSummary): { detail: string; tone?: StatC
   ].filter((state) => state !== false);
   const apps = s.appRegistrations.withBindingAttention;
   return {
-    detail: `of ${counted(total, "Rotation binding")}${n > 0 ? `, on ${counted(apps, "app registration")}` : ""}`,
+    detail: `of ${counted(total, "Rotation binding")}${onApps(n, apps)}`,
     tone: {
       severity: n === 0 ? "none" : broken + failing > 0 ? "many" : "some",
       // A Pill for each state, so they wrap in a narrow card.
@@ -494,14 +503,6 @@ function NeedsAttention({ orgSlug, summary }: { orgSlug: string; summary: Summar
 }
 
 // --- Organization -----------------------------------------------------------
-
-/**
- * ", on 300 app registrations", the rows of the list the unmanaged client
- * secrets card opens; nothing while there are none to be on any.
- */
-function onApps(n: number, apps: number | undefined): string {
-  return n > 0 && apps !== undefined ? `, on ${counted(apps, "app registration")}` : "";
-}
 
 /** "4 have a Rotation binding", for the managed client secrets. */
 function bound(n: number): string {
