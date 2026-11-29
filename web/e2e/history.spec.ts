@@ -1500,8 +1500,9 @@ test.describe("what a person was doing is never restored", () => {
 
     await test.step("left with its question open", async () => {
       await openOverview(page, p.org);
-      // Followed inside the app, as a link in it would be, so Back and
-      // Forward stay in the page, with all it remembers.
+      // Pushed onto the history from the page, without loading it again: the
+      // router's history takes a pushState for a navigation, as a link's.
+      // So Back and Forward stay in the page, with all it remembers.
       await page.evaluate((to) => {
         window.history.pushState(null, "", to);
       }, link);
