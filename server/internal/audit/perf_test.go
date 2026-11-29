@@ -368,7 +368,7 @@ func checkObjectsPerformance(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, ou
 			t.Fatal(err)
 		}
 	})
-	traced.Close()
+	adminSQL, adminArgs := capture.sql, capture.args
 	t.Logf("%d of the objects named, in %s", len(rows), elapsed)
 	perftest.CheckBudget(t, "the objects", elapsed, perfBudget)
 	// Ours, and none of the neighbour's.
@@ -384,13 +384,34 @@ func checkObjectsPerformance(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, ou
 	member := params
 	member.Admin, member.Reader = false, ours.accounts[1]
 	elapsed = bestOf(3, func() {
-		if _, err = dbq.New(pool).ListAuditObjects(ctx, member); err != nil {
+		if _, err = dbq.New(traced).ListAuditObjects(ctx, member); err != nil {
 			t.Fatal(err)
 		}
 	})
+	traced.Close()
+	memberSQL, memberArgs := capture.sql, capture.args
 	t.Logf("a member's objects, in %s", elapsed)
 	perftest.CheckBudget(t, "a member's objects", elapsed, perfBudget)
 
+	// Each reader's plan: an Organization admin's folds away the checks of
+	// the reader's Teams, which a member's must make.
+	for _, reader := range []struct {
+		name string
+		sql  string
+		args []any
+	}{
+		{"an Organization admin's", adminSQL, adminArgs},
+		{"a member's", memberSQL, memberArgs},
+	} {
+		t.Run(reader.name, func(t *testing.T) { checkObjectsPlan(t, pool, reader.sql, reader.args) })
+	}
+}
+
+// checkObjectsPlan checks the plan of a lookup of a page's objects, query
+// with args: it reads the large tables by their indexes, and has an index
+// for every one of its lookups, which Postgres uses once it must.
+func checkObjectsPlan(t *testing.T, pool *pgxpool.Pool, query string, args []any) {
+	ctx := t.Context()
 	explainObjects := func(t *testing.T, seqScanOff bool) string {
 		t.Helper()
 		var plan []string
@@ -400,7 +421,7 @@ func checkObjectsPerformance(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, ou
 					return err
 				}
 			}
-			r, err := tx.Query(ctx, "EXPLAIN "+capture.sql, capture.args...)
+			r, err := tx.Query(ctx, "EXPLAIN "+query, args...)
 			if err != nil {
 				return err
 			}
@@ -408,7 +429,7 @@ func checkObjectsPerformance(t *testing.T, pool *pgxpool.Pool, org uuid.UUID, ou
 			return err
 		})
 		if err != nil {
-			t.Fatalf("explain: %v\n%s", err, capture.sql)
+			t.Fatalf("explain: %v\n%s", err, query)
 		}
 		return strings.Join(plan, "\n")
 	}
