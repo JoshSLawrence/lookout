@@ -8,6 +8,7 @@ import {
   contoso,
   fabrikam,
   handlers,
+  noLocks,
   organizationSources,
   summary,
   testMeWithOrgs,
@@ -34,6 +35,7 @@ function nothingSet(over: Partial<TeamRotationDefaults> = {}): TeamRotationDefau
   return {
     teamId: payments.id,
     own: {},
+    locked: noLocks(),
     effective: organizationSources(),
     version: 0,
     updatedAt: null,
@@ -74,6 +76,7 @@ async function openDefaults(
     }),
     handlers.orgDefaults(org),
     handlers.teamRotationDefaults(defaults),
+    handlers.teamRotationOverrides(),
   );
   renderApp(`/o/${organization.slug}/teams/${team.id}?tab=defaults`);
   return screen.findByRole("tabpanel", { name: "Defaults" });
@@ -164,6 +167,7 @@ describe("A Team's Defaults tab", () => {
           headsUpOffsetDays: null,
           deletionWarningOffsetDays: null,
         },
+        locked: noLocks(),
         version: 0,
       },
     ]);
@@ -207,6 +211,88 @@ describe("A Team's Defaults tab", () => {
       headsUpOffsetDays: null,
       deletionWarningOffsetDays: null,
     });
+  });
+
+  it("Locks a value, listing the overrides the Lock clears before saving", async () => {
+    const sent: { own: Record<string, unknown>; locked?: Record<string, boolean> }[] = [];
+    const org = builtinDefaults();
+    org.headsUpOffset = { days: 60, locked: true };
+    const panel = await openDefaults(payments, nothingSet({ own: { lifetimeDays: 365 } }), org);
+    server.use(
+      handlers.teamRotationOverrides([
+        {
+          kind: "rotation_binding",
+          id: "e0e0e0e0-0000-4000-8000-000000000001",
+          appRegistrationId: "e1e1e1e1-0000-4000-8000-000000000001",
+          appRegistration: "billing-api",
+          keyVaultSecretName: "billing-api-client-secret",
+          field: "rotationThresholdDays",
+          days: 20,
+        },
+        {
+          kind: "rotation_binding",
+          id: "e0e0e0e0-0000-4000-8000-000000000002",
+          appRegistrationId: "e1e1e1e1-0000-4000-8000-000000000002",
+          appRegistration: "ledger-export",
+          keyVaultSecretName: "ledger-export-secret",
+          field: "deletionWarningOffsetDays",
+          days: 10,
+        },
+      ]),
+      handlers.setTeamRotationDefaults(
+        (body) => nothingSet({ own: body.own, locked: body.locked ?? noLocks(), version: 1 }),
+        (b) => sent.push(b as (typeof sent)[number]),
+      ),
+    );
+    const form = await within(panel).findByRole("form", { name: "Team defaults of Payments" });
+    // What the Organization Locks has no Lock of the Team's.
+    expect(within(form).queryByRole("checkbox", { name: "Lock the heads-up offset" })).toBeNull();
+    expect(within(form).getByRole("checkbox", { name: "Lock the Lifetime" })).not.toBeChecked();
+
+    // Locking a blank value Locks the one in force.
+    const threshold = within(form).getByLabelText("Rotation threshold (days)");
+    await userEvent.click(
+      within(form).getByRole("checkbox", { name: "Lock the rotation threshold" }),
+    );
+    expect(threshold).toHaveValue("30");
+    const clears = await within(form).findByRole("list", { name: "Overrides the Lock clears" });
+    expect(
+      within(clears)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      "rotation threshold 20 days on the Rotation binding billing-api-client-secret of billing-api",
+    ]);
+    expect(form).toHaveTextContent("Locking clears 1 override:");
+    expect(form).toHaveTextContent(
+      "Every Rotation binding of Payments then uses the Locked value.",
+    );
+
+    // A Lock needs a value to hold.
+    await userEvent.clear(threshold);
+    expect(form).toHaveTextContent(/set the rotation threshold to Lock it/);
+    const save = within(form).getByRole("button", { name: "Save Team defaults" });
+    expect(save).toBeDisabled();
+    await userEvent.type(threshold, "21");
+    await userEvent.click(save);
+    expect(await within(form).findByRole("status")).toHaveTextContent("Saved.");
+    expect(sent).toEqual([
+      {
+        own: {
+          lifetimeDays: 365,
+          rotationThresholdDays: 21,
+          headsUpOffsetDays: null,
+          deletionWarningOffsetDays: null,
+        },
+        locked: { ...noLocks(), rotationThresholdDays: true },
+        version: 0,
+      },
+    ]);
+    // Saved, the Lock clears nothing more.
+    expect(
+      within(form).getByRole("checkbox", { name: "Lock the rotation threshold" }),
+    ).toBeChecked();
+    expect(within(form).queryByRole("list", { name: "Overrides the Lock clears" })).toBeNull();
   });
 
   it("says why a save was refused, against the value", async () => {

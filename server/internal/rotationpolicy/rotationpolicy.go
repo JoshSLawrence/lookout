@@ -220,6 +220,9 @@ const (
 	// RuleLocked: a Locked Organization default, or a Locked Team default,
 	// can't be overridden.
 	RuleLocked Rule = "locked"
+	// RuleLockNeedsValue: a Team Locks only a value it sets. A Lock holds
+	// the value every binding of the Team uses, so there must be one.
+	RuleLockNeedsValue Rule = "lock_needs_value"
 )
 
 // Violation is one broken rule: the field it's about, which rule, and a

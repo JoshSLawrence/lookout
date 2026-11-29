@@ -15,6 +15,7 @@ import { builtinDefaults } from "../../rotationPolicy";
 import {
   contoso,
   handlers,
+  noLocks,
   organizationSources,
   selfRotation,
   testMeWithOrgs,
@@ -350,6 +351,67 @@ describe("creating a Rotation binding", () => {
     expect(sent.map((b) => b.overrides)).toEqual([
       { rotationThresholdDays: 25, deletionWarningOffsetDays: 10 },
     ]);
+  });
+
+  it("holds a value the Team Locks, linking a Team owner to the Team's defaults", async () => {
+    const sent: { overrides?: unknown }[] = [];
+    useOrg();
+    server.use(
+      handlers.teamRotationDefaults({
+        own: { rotationThresholdDays: 21 },
+        locked: { ...noLocks(), rotationThresholdDays: true },
+        effective: {
+          ...organizationSources(),
+          rotationThresholdDays: { days: 21, source: "team", lockedBy: "team" },
+        },
+        canManage: true,
+      }),
+      handlers.appRegistration(detail()),
+      handlers.createRotationBinding({ ...binding, rotationQueued: true }, (r) => {
+        void r
+          .clone()
+          .json()
+          .then((b: { overrides?: unknown }) => sent.push(b));
+      }),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
+    const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
+    const threshold = within(form).getByLabelText("Rotation threshold (days)");
+    expect(threshold).toBeDisabled();
+    expect(threshold).toHaveValue("21");
+    const link = within(form).getByRole("link", { name: `${app.teamName ?? ""} Team’s defaults` });
+    expect(link).toHaveAttribute("href", `/o/contoso/teams/${app.teamId ?? ""}?tab=defaults`);
+    expect(form).toHaveTextContent(`Locked by the ${app.teamName ?? ""} Team’s defaults.`);
+    await userEvent.type(
+      within(form).getByLabelText("Vault URI"),
+      "https://contoso-payments.vault.azure.net/",
+    );
+    await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
+    await screen.findByRole("status");
+    // A Locked value is never sent.
+    expect(sent.map((b) => b.overrides)).toEqual([{}]);
+  });
+
+  it("says who Locks a value, without a link, to a Team member", async () => {
+    useOrg();
+    server.use(
+      handlers.teamRotationDefaults({
+        own: { rotationThresholdDays: 21 },
+        locked: { ...noLocks(), rotationThresholdDays: true },
+        effective: {
+          ...organizationSources(),
+          rotationThresholdDays: { days: 21, source: "team", lockedBy: "team" },
+        },
+        canManage: false,
+      }),
+      handlers.appRegistration(detail()),
+    );
+    renderApp(`/o/contoso/app-registrations/${app.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Create a Rotation binding" }));
+    const form = await screen.findByRole("form", { name: "Create a Rotation binding" });
+    expect(form).toHaveTextContent(`Locked by the ${app.teamName ?? ""} Team’s defaults.`);
+    expect(within(form).queryByRole("link", { name: /defaults/ })).toBeNull();
   });
 
   it("disables Locked defaults, and shows the API's Key Vault pre-check failure", async () => {

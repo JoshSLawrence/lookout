@@ -1163,6 +1163,7 @@ const (
 	LifetimeNotAllowed             ViolationRule = "lifetime_not_allowed"
 	LifetimeNotOffered             ViolationRule = "lifetime_not_offered"
 	LifetimePolicyCap              ViolationRule = "lifetime_policy_cap"
+	LockNeedsValue                 ViolationRule = "lock_needs_value"
 	Locked                         ViolationRule = "locked"
 	ThresholdBelowLifetime         ViolationRule = "threshold_below_lifetime"
 	UnmanagedOffsetDuplicate       ViolationRule = "unmanaged_offset_duplicate"
@@ -1193,6 +1194,8 @@ func (e ViolationRule) Valid() bool {
 	case LifetimeNotOffered:
 		return true
 	case LifetimePolicyCap:
+		return true
+	case LockNeedsValue:
 		return true
 	case Locked:
 		return true
@@ -4137,6 +4140,10 @@ type SetTeamMemberRoleRequest struct {
 
 // SetTeamRotationDefaultsRequest defines model for SetTeamRotationDefaultsRequest.
 type SetTeamRotationDefaultsRequest struct {
+	// Locked Which of its own values a Team Locks. A Locked value is what every
+	// Rotation binding of the Team uses, unless the Organization Locks it.
+	Locked *TeamDefaultLocks `json:"locked,omitempty"`
+
 	// Own A Team's own values for its Rotation bindings, in days. Null or
 	// missing follows the Organization default.
 	Own TeamDefaultValues `json:"own"`
@@ -4315,6 +4322,15 @@ type Team struct {
 
 // TeamMyRole The signed-in Account's role in the Team, or null if it isn't on it.
 type TeamMyRole string
+
+// TeamDefaultLocks Which of its own values a Team Locks. A Locked value is what every
+// Rotation binding of the Team uses, unless the Organization Locks it.
+type TeamDefaultLocks struct {
+	DeletionWarningOffsetDays bool `json:"deletionWarningOffsetDays"`
+	HeadsUpOffsetDays         bool `json:"headsUpOffsetDays"`
+	LifetimeDays              bool `json:"lifetimeDays"`
+	RotationThresholdDays     bool `json:"rotationThresholdDays"`
+}
 
 // TeamDefaultOverride One value a Team sets for its Rotation bindings instead of taking the Organization default.
 type TeamDefaultOverride struct {
@@ -4577,6 +4593,10 @@ type TeamRotationDefaults struct {
 	// use unless they set their own, with where it comes from.
 	Effective RotationValues `json:"effective"`
 
+	// Locked Which of its own values a Team Locks. A Locked value is what every
+	// Rotation binding of the Team uses, unless the Organization Locks it.
+	Locked TeamDefaultLocks `json:"locked"`
+
 	// Own A Team's own values for its Rotation bindings, in days. Null or
 	// missing follows the Organization default.
 	Own    TeamDefaultValues  `json:"own"`
@@ -4590,6 +4610,12 @@ type TeamRotationDefaults struct {
 
 	// Version How many times the Team has saved them. 0 if it never has.
 	Version int `json:"version"`
+}
+
+// TeamRotationOverrides defines model for TeamRotationOverrides.
+type TeamRotationOverrides struct {
+	// Overrides Every value the Team's Rotation bindings set for themselves, one item per value.
+	Overrides []RotationOverride `json:"overrides"`
 }
 
 // TimeOfDay A time of day, as 24-hour HH:MM.
@@ -4848,6 +4874,8 @@ type Violation struct {
 	// the Organization doesn't allow) applies to Rotation bindings and
 	// Team defaults, and `locked` (an override of a Locked Organization
 	// default, or of a Locked Team default) to Rotation bindings.
+	// `lock_needs_value` (a Team Locks a value it doesn't set) applies to
+	// Team defaults only.
 	Rule ViolationRule `json:"rule"`
 }
 
@@ -4859,6 +4887,8 @@ type Violation struct {
 // the Organization doesn't allow) applies to Rotation bindings and
 // Team defaults, and `locked` (an override of a Locked Organization
 // default, or of a Locked Team default) to Rotation bindings.
+// `lock_needs_value` (a Team Locks a value it doesn't set) applies to
+// Team defaults only.
 type ViolationRule string
 
 // WriteMode What the Entra connection may change, detected from the Microsoft
@@ -5980,6 +6010,9 @@ type ServerInterface interface {
 	// SetTeamRotationDefaults Change a Team's defaults for its Rotation bindings
 	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults)
 	SetTeamRotationDefaults(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
+	// ListTeamRotationOverrides List the overrides of a Team's defaults
+	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides)
+	ListTeamRotationOverrides(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId)
 	// GetOrganizationTimeZone Get the Organization's time zone
 	// (GET /api/v1/orgs/{orgSlug}/time-zone)
 	GetOrganizationTimeZone(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug)
@@ -11092,6 +11125,41 @@ func (siw *ServerInterfaceWrapper) SetTeamRotationDefaults(w http.ResponseWriter
 	handler.ServeHTTP(w, r)
 }
 
+// ListTeamRotationOverrides operation middleware
+func (siw *ServerInterfaceWrapper) ListTeamRotationOverrides(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orgSlug" -------------
+	var orgSlug OrgSlug
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orgSlug", r.PathValue("orgSlug"), &orgSlug, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orgSlug", Err: err})
+		return
+	}
+
+	// ------------- Path parameter "teamId" -------------
+	var teamId TeamId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "teamId", r.PathValue("teamId"), &teamId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "teamId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListTeamRotationOverrides(w, r, orgSlug, teamId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetOrganizationTimeZone operation middleware
 func (siw *ServerInterfaceWrapper) GetOrganizationTimeZone(w http.ResponseWriter, r *http.Request) {
 
@@ -11457,6 +11525,7 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodPatch+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses/{addressId}", wrapper.SetTeamExtraAddress)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", wrapper.GetTeamRotationDefaults)
 	m.HandleFunc(http.MethodPut+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", wrapper.SetTeamRotationDefaults)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides", wrapper.ListTeamRotationOverrides)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/team-email", wrapper.ListMyTeamEmail)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.ListInvitations)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/api/v1/orgs/{orgSlug}/invitations", wrapper.CreateInvitation)
@@ -22618,6 +22687,85 @@ func (response SetTeamRotationDefaults422JSONResponse) VisitSetTeamRotationDefau
 	return err
 }
 
+type ListTeamRotationOverridesRequestObject struct {
+	OrgSlug OrgSlug `json:"orgSlug"`
+	TeamId  TeamId  `json:"teamId"`
+}
+
+type ListTeamRotationOverridesResponseObject interface {
+	VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error
+}
+
+type ListTeamRotationOverrides200JSONResponse TeamRotationOverrides
+
+func (response ListTeamRotationOverrides200JSONResponse) VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamRotationOverrides400JSONResponse struct{ BadRequestJSONResponse }
+
+func (response ListTeamRotationOverrides400JSONResponse) VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(400)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamRotationOverrides401JSONResponse struct{ UnauthorizedJSONResponse }
+
+func (response ListTeamRotationOverrides401JSONResponse) VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(401)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamRotationOverrides403JSONResponse struct{ ForbiddenJSONResponse }
+
+func (response ListTeamRotationOverrides403JSONResponse) VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListTeamRotationOverrides404JSONResponse struct{ NotFoundJSONResponse }
+
+func (response ListTeamRotationOverrides404JSONResponse) VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetOrganizationTimeZoneRequestObject struct {
 	OrgSlug OrgSlug `json:"orgSlug"`
 }
@@ -23695,6 +23843,9 @@ type StrictServerInterface interface {
 	// SetTeamRotationDefaults Change a Team's defaults for its Rotation bindings
 	// (PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults)
 	SetTeamRotationDefaults(ctx context.Context, request SetTeamRotationDefaultsRequestObject) (SetTeamRotationDefaultsResponseObject, error)
+	// ListTeamRotationOverrides List the overrides of a Team's defaults
+	// (GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides)
+	ListTeamRotationOverrides(ctx context.Context, request ListTeamRotationOverridesRequestObject) (ListTeamRotationOverridesResponseObject, error)
 	// GetOrganizationTimeZone Get the Organization's time zone
 	// (GET /api/v1/orgs/{orgSlug}/time-zone)
 	GetOrganizationTimeZone(ctx context.Context, request GetOrganizationTimeZoneRequestObject) (GetOrganizationTimeZoneResponseObject, error)
@@ -27386,6 +27537,33 @@ func (sh *strictHandler) SetTeamRotationDefaults(w http.ResponseWriter, r *http.
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(SetTeamRotationDefaultsResponseObject); ok {
 		if err := validResponse.VisitSetTeamRotationDefaultsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListTeamRotationOverrides operation middleware
+func (sh *strictHandler) ListTeamRotationOverrides(w http.ResponseWriter, r *http.Request, orgSlug OrgSlug, teamId TeamId) {
+	var request ListTeamRotationOverridesRequestObject
+
+	request.OrgSlug = orgSlug
+	request.TeamId = teamId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListTeamRotationOverrides(ctx, request.(ListTeamRotationOverridesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListTeamRotationOverrides")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListTeamRotationOverridesResponseObject); ok {
+		if err := validResponse.VisitListTeamRotationOverridesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

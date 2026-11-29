@@ -176,8 +176,9 @@ func (e *TeamLockedByOrganizationError) Error() string {
 	return fmt.Sprintf("the Organization defaults Lock %v, so a Team can't set its own", e.Fields)
 }
 
-// ValidateTeamDefaults checks a Team's own values, the overrides in t,
-// against the Organization defaults d, as a Team owner saves them. A value
+// ValidateTeamDefaults checks a Team's own values, the overrides in t, and
+// its Locks, against the Organization defaults d, as a Team owner saves
+// them. A Lock of a value the Team doesn't set breaks RuleLockNeedsValue. A value
 // of a default the Organization Locks fails with
 // *TeamLockedByOrganizationError, unless it equals the Organization's,
 // when the caller doesn't keep it (WithoutOrganizationLocked). The rest
@@ -225,6 +226,23 @@ func ValidateTeamDefaults(d Defaults, t TeamDefaults, policies []TenantPolicy) e
 	}
 	e := v.Effective()
 	vs := checkValues(e, policyCheck, ctx)
+	for _, x := range []struct {
+		field, name       string
+		locked, orgLocked bool
+		own               *int
+	}{
+		{f.lifetime, "Lifetime", t.Locked.LifetimeDays, d.Lifetime.Locked, t.LifetimeDays},
+		{f.threshold, "rotation threshold", t.Locked.RotationThresholdDays, d.RotationThreshold.Locked, t.RotationThresholdDays},
+		{f.headsUp, "heads-up offset", t.Locked.HeadsUpOffsetDays, d.HeadsUpOffset.Locked, t.HeadsUpOffsetDays},
+		{f.deletionWarning, "deletion-warning offset", t.Locked.DeletionWarningOffsetDays, d.DeletionWarningOffset.Locked, t.DeletionWarningOffsetDays},
+	} {
+		// A Lock of what the Organization Locks isn't kept
+		// (WithoutOrganizationLocked), so it holds nothing to check.
+		if x.locked && !x.orgLocked && x.own == nil {
+			vs = append(vs, Violation{x.field, RuleLockNeedsValue, fmt.Sprintf(
+				"A Lock holds the value every Rotation binding of the Team uses, so set the %s to Lock it, or leave it unlocked to follow the Organization default.", x.name)})
+		}
+	}
 	if t.LifetimeDays != nil && !d.Lifetime.Locked && !notOffered(e.LifetimeDays) && !slices.Contains(d.Lifetime.AllowedDays, e.LifetimeDays) {
 		vs = append(vs, Violation{f.lifetime, RuleLifetimeNotAllowed, fmt.Sprintf(
 			"The Organization defaults don't allow a Lifetime of %d days. Choose %s.", e.LifetimeDays, daysList(d.Lifetime.AllowedDays, "or"))})

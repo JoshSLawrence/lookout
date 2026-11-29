@@ -40,7 +40,14 @@ func (s *Server) SetTeamRotationDefaults(ctx context.Context, req api.SetTeamRot
 		LifetimeDays: b.Own.LifetimeDays, RotationThresholdDays: b.Own.RotationThresholdDays,
 		HeadsUpOffsetDays: b.Own.HeadsUpOffsetDays, DeletionWarningOffsetDays: b.Own.DeletionWarningOffsetDays,
 	}
-	d, err := s.Tenancy.SetTeamRotationDefaults(ctx, m, req.TeamId, own, b.Version)
+	c := tenancy.TeamDefaultsChange{Own: own}
+	if l := b.Locked; l != nil {
+		c.Locked = rotationpolicy.TeamLocks{
+			LifetimeDays: l.LifetimeDays, RotationThresholdDays: l.RotationThresholdDays,
+			HeadsUpOffsetDays: l.HeadsUpOffsetDays, DeletionWarningOffsetDays: l.DeletionWarningOffsetDays,
+		}
+	}
+	d, err := s.Tenancy.SetTeamRotationDefaults(ctx, m, req.TeamId, c, b.Version)
 	if v, ok := errors.AsType[rotationpolicy.Violations](err); ok {
 		return api.SetTeamRotationDefaults422JSONResponse{ValidationFailedJSONResponse: validationFailed("invalid_team_defaults", v)}, nil
 	}
@@ -58,6 +65,27 @@ func (s *Server) SetTeamRotationDefaults(ctx context.Context, req api.SetTeamRot
 		return failure(err, orgNotFoundMessage)
 	}
 	return api.SetTeamRotationDefaults200JSONResponse(teamRotationDefaultsJSON(d)), nil
+}
+
+// ListTeamRotationOverrides implements GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides.
+func (s *Server) ListTeamRotationOverrides(ctx context.Context, req api.ListTeamRotationOverridesRequestObject) (api.ListTeamRotationOverridesResponseObject, error) {
+	m, err := membershipFrom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	os, err := s.Tenancy.TeamOverrides(ctx, m, req.TeamId)
+	if errors.Is(err, tenancy.ErrForbidden) {
+		return apiError{status: http.StatusForbidden, code: "forbidden",
+			message: "Only this Team's Team owners and Organization admins can see what its Locks would clear. Ask one of them."}, nil
+	}
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	out := api.TeamRotationOverrides{Overrides: make([]api.RotationOverride, len(os))}
+	for i, o := range os {
+		out.Overrides[i] = rotationOverrideJSON(o)
+	}
+	return api.ListTeamRotationOverrides200JSONResponse(out), nil
 }
 
 // valueNames are how messages name each Team default, by its field.
@@ -89,6 +117,10 @@ func teamRotationDefaultsJSON(d tenancy.TeamRotationDefaults) api.TeamRotationDe
 		Own: api.TeamDefaultValues{
 			LifetimeDays: d.LifetimeDays, RotationThresholdDays: d.RotationThresholdDays,
 			HeadsUpOffsetDays: d.HeadsUpOffsetDays, DeletionWarningOffsetDays: d.DeletionWarningOffsetDays,
+		},
+		Locked: api.TeamDefaultLocks{
+			LifetimeDays: d.Locked.LifetimeDays, RotationThresholdDays: d.Locked.RotationThresholdDays,
+			HeadsUpOffsetDays: d.Locked.HeadsUpOffsetDays, DeletionWarningOffsetDays: d.Locked.DeletionWarningOffsetDays,
 		},
 		Effective: rotationValuesJSON(d.Effective),
 		Version:   d.Version,
@@ -125,5 +157,8 @@ func (e apiError) VisitGetTeamRotationDefaultsResponse(w http.ResponseWriter) er
 	return e.visit(w)
 }
 func (e apiError) VisitSetTeamRotationDefaultsResponse(w http.ResponseWriter) error {
+	return e.visit(w)
+}
+func (e apiError) VisitListTeamRotationOverridesResponse(w http.ResponseWriter) error {
 	return e.visit(w)
 }

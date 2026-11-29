@@ -60,17 +60,21 @@ func (s *Server) ListRotationOverrides(ctx context.Context, _ api.ListRotationOv
 		}
 	}
 	for i, o := range os {
-		var name *string
-		if o.KeyVaultSecretName != "" {
-			name = &o.KeyVaultSecretName
-		}
-		out.Overrides[i] = api.RotationOverride{
-			Kind: api.RotationOverrideKind(o.Kind), Id: o.ID, AppRegistrationId: o.AppRegistrationID,
-			AppRegistration: o.AppRegistration, KeyVaultSecretName: name,
-			Field: api.RotationOverrideField(o.Field), Days: o.Days,
-		}
+		out.Overrides[i] = rotationOverrideJSON(o)
 	}
 	return api.ListRotationOverrides200JSONResponse(out), nil
+}
+
+func rotationOverrideJSON(o tenancy.RotationOverride) api.RotationOverride {
+	var name *string
+	if o.KeyVaultSecretName != "" {
+		name = &o.KeyVaultSecretName
+	}
+	return api.RotationOverride{
+		Kind: api.RotationOverrideKind(o.Kind), Id: o.ID, AppRegistrationId: o.AppRegistrationID,
+		AppRegistration: o.AppRegistration, KeyVaultSecretName: name,
+		Field: api.RotationOverrideField(o.Field), Days: o.Days,
+	}
 }
 
 // validationFailed is the 422 body for broken rules.

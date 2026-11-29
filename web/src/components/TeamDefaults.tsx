@@ -5,6 +5,7 @@ import { useId, useState, type ReactNode } from "react";
 import {
   ValidationFailedError,
   type OrganizationDefaults,
+  type TeamDefaultLocks,
   type TeamDefaultValues,
   type TeamRotationDefaults,
 } from "../api/client";
@@ -12,10 +13,22 @@ import {
   orgDefaultsQuery,
   setTeamRotationDefaults,
   teamRotationDefaultsQuery,
+  teamRotationOverridesQuery,
 } from "../api/queries";
+import { describeOverride, plural } from "../labels";
 import { validateTeamDefaults, type LifetimeDays } from "../rotationPolicy";
 import { RotationValueList } from "./RotationValues";
-import { Button, Card, DaysSetting, ErrorAlert, Select, Setting, Skeleton, Time } from "./ui";
+import {
+  Button,
+  Callout,
+  Card,
+  DaysSetting,
+  ErrorAlert,
+  Select,
+  Setting,
+  Skeleton,
+  Time,
+} from "./ui";
 
 /**
  * A Team's Defaults tab: what its Rotation bindings use unless one sets
@@ -88,12 +101,16 @@ function TeamDefaultsSummary({ defaults }: { defaults: TeamRotationDefaults }) {
   );
 }
 
-/** What the person has typed: blank follows the Organization default. */
+/**
+ * What the person has typed, blank to follow the Organization default, and
+ * which values they Lock.
+ */
 interface Draft {
   lifetime: string;
   threshold: string;
   headsUp: string;
   deletionWarning: string;
+  locked: TeamDefaultLocks;
 }
 
 const fields = [
@@ -103,13 +120,14 @@ const fields = [
   ["deletionWarning", "deletionWarningOffsetDays"],
 ] as const;
 
-function draftOf(own: TeamDefaultValues): Draft {
+function draftOf(d: Pick<TeamRotationDefaults, "own" | "locked">): Draft {
   const text = (n: number | null | undefined) => (n === null || n === undefined ? "" : String(n));
   return {
-    lifetime: text(own.lifetimeDays),
-    threshold: text(own.rotationThresholdDays),
-    headsUp: text(own.headsUpOffsetDays),
-    deletionWarning: text(own.deletionWarningOffsetDays),
+    lifetime: text(d.own.lifetimeDays),
+    threshold: text(d.own.rotationThresholdDays),
+    headsUp: text(d.own.headsUpOffsetDays),
+    deletionWarning: text(d.own.deletionWarningOffsetDays),
+    locked: { ...d.locked },
   };
 }
 
@@ -127,15 +145,18 @@ const notANumber =
   "Enter a whole number of days, or leave it blank to follow the Organization default.";
 
 /**
- * The Team's own values, from the draft, or a message per field that isn't
- * a number. One the Organization Locks is never sent: the Team can't set it.
+ * The Team's own values and Locks, from the draft, or a message per field
+ * that isn't a number. One the Organization Locks is never sent, nor a Lock
+ * of it: the Team can't set it.
  */
 function parse(draft: Draft, org: OrganizationDefaults) {
   const o = orgValues(org);
   const own: TeamDefaultValues = {};
+  const locked: TeamDefaultLocks = { ...draft.locked };
   const errors: Record<string, string[]> = {};
   for (const [key, field] of fields) {
     const text = draft[key].trim();
+    if (o[key].locked) locked[field] = false;
     if (o[key].locked || text === "") {
       own[field] = null;
       continue;
@@ -146,7 +167,7 @@ function parse(draft: Draft, org: OrganizationDefaults) {
     }
     own[field] = Number(text);
   }
-  return { own, errors };
+  return { own, locked, errors };
 }
 
 function TeamDefaultsForm({
@@ -164,16 +185,25 @@ function TeamDefaultsForm({
 }) {
   const queryClient = useQueryClient();
   const unsavedId = useId();
-  const [draft, setDraft] = useState(() => draftOf(saved.own));
+  const [draft, setDraft] = useState(() => draftOf(saved));
   const [savedNow, setSavedNow] = useState(false);
+  // What locking a value would clear. If it doesn't load, the tab can't
+  // say, but saving still works.
+  const overrides = useQuery(teamRotationOverridesQuery(orgSlug, teamId));
   const save = useMutation({
-    mutationFn: (own: TeamDefaultValues) =>
-      setTeamRotationDefaults(orgSlug, teamId, own, saved.version),
+    mutationFn: (change: { own: TeamDefaultValues; locked: TeamDefaultLocks }) =>
+      setTeamRotationDefaults(orgSlug, teamId, change, saved.version),
     onSuccess: async (d) => {
-      setDraft(draftOf(d.own));
+      setDraft(draftOf(d));
       queryClient.setQueryData(teamRotationDefaultsQuery(orgSlug, teamId).queryKey, d);
-      // Every binding of the Team that follows a value changed with it.
-      await queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] });
+      // Every binding of the Team that follows a value changed with it, and
+      // a Lock cleared the overrides of it.
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "app-registrations"] }),
+        queryClient.invalidateQueries({
+          queryKey: teamRotationOverridesQuery(orgSlug, teamId).queryKey,
+        }),
+      ]);
     },
   });
   const update = (change: Partial<Draft>) => {
@@ -183,10 +213,10 @@ function TeamDefaultsForm({
   };
 
   const o = orgValues(org);
-  const { own, errors } = parse(draft, org);
+  const { own, locked, errors } = parse(draft, org);
   if (Object.keys(errors).length === 0) {
     const team = Object.fromEntries(Object.entries(own).filter(([, v]) => v !== null));
-    for (const v of validateTeamDefaults(org, team).violations) {
+    for (const v of validateTeamDefaults(org, { ...team, locked }).violations) {
       (errors[v.field] ??= []).push(v.message);
     }
   }
@@ -199,7 +229,35 @@ function TeamDefaultsForm({
     }
   }
   const invalid = Object.keys(errors).length > 0;
-  const changed = JSON.stringify(draft) !== JSON.stringify(draftOf(saved.own));
+  const changed = JSON.stringify(draft) !== JSON.stringify(draftOf(saved));
+  // What the Locks ticked since the last save clear.
+  const locking = new Set<string>(
+    fields.flatMap(([, field]) => (locked[field] && !saved.locked[field] ? [field] : [])),
+  );
+  const clearing = (overrides.data?.overrides ?? []).filter((x) => locking.has(x.field));
+
+  /**
+   * A value's Lock, unless the Organization Locks it. Ticking it on a blank
+   * value fills in the one in force, the Organization's, so the Lock has a
+   * value to hold.
+   */
+  const lock = (
+    key: (typeof fields)[number][0],
+    field: (typeof fields)[number][1],
+    name: string,
+  ) =>
+    o[key].locked
+      ? undefined
+      : {
+          locked: draft.locked[field],
+          label: `Lock the ${name}`,
+          onChange: (on: boolean) => {
+            update({
+              locked: { ...draft.locked, [field]: on },
+              ...(on && draft[key].trim() === "" ? { [key]: String(o[key].days) } : {}),
+            });
+          },
+        };
 
   /** The help of a value the Organization Locks, which the Team can't change. */
   const lockedHelp = (days: number): ReactNode => (
@@ -228,6 +286,7 @@ function TeamDefaultsForm({
         placeholder={`Organization default: ${String(value.days)}`}
         width="max-w-56"
         errors={errors[field]}
+        lock={lock(key, field, label.replace(/ \(days\)$/, "").toLowerCase())}
         onChange={(text) => {
           update({ [key]: text });
         }}
@@ -242,11 +301,14 @@ function TeamDefaultsForm({
       onSubmit={(e) => {
         e.preventDefault();
         if (invalid || !changed) return;
-        save.mutate(own, {
-          onSuccess: () => {
-            setSavedNow(true);
+        save.mutate(
+          { own, locked },
+          {
+            onSuccess: () => {
+              setSavedNow(true);
+            },
           },
-        });
+        );
       }}
     >
       <Card
@@ -284,6 +346,7 @@ function TeamDefaultsForm({
               : "How long each new client secret stays valid."
           }
           errors={errors.lifetimeDays}
+          lock={lock("lifetime", "lifetimeDays", "Lifetime")}
           input={(props) => (
             <Select
               {...props}
@@ -326,6 +389,23 @@ function TeamDefaultsForm({
           "deletionWarningOffsetDays",
           "Deletion-warning offset (days)",
           "How many days before a superseded client secret expires the Deletion warning goes out.",
+        )}
+        {clearing.length > 0 && (
+          <Callout
+            tone="warning"
+            className="mt-4"
+            title={`Locking clears ${plural(clearing.length, "override")}:`}
+          >
+            <ul aria-label="Overrides the Lock clears" className="list-disc pl-4">
+              {clearing.map((x) => (
+                <li key={`${x.id} ${x.field}`}>{describeOverride(x, x.days)}</li>
+              ))}
+            </ul>
+            <p className="mt-1">
+              Every Rotation binding of {teamName} then uses the Locked value. The audit log records
+              each override, so it can be set again after unlocking.
+            </p>
+          </Callout>
         )}
       </Card>
     </form>

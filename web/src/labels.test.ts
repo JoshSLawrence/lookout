@@ -287,6 +287,67 @@ describe("Team defaults", () => {
     );
   });
 
+  it("says what a Team Lock changed, and the overrides it cleared", () => {
+    expect(
+      describeAuditEntry(
+        entry("team.rotation_defaults_changed", {
+          team: "Payments",
+          from: { ...none, rotationThresholdDays: 30, headsUpOffsetDays: 60 },
+          to: {
+            ...none,
+            rotationThresholdDays: 45,
+            headsUpOffsetDays: 60,
+            locked: { rotationThresholdDays: true, headsUpOffsetDays: true },
+          },
+          clearedOverrides: [
+            {
+              kind: "rotation_binding",
+              id: "b1",
+              appRegistrationId: "a1",
+              appRegistration: "billing-api",
+              keyVaultSecretName: "billing-api-client-secret",
+              field: "rotationThresholdDays",
+              old: 20,
+            },
+          ],
+        }),
+      ),
+    ).toBe(
+      "Changed the Payments Team’s defaults: rotation threshold 30 days → 45 days, Locked, heads-up offset Locked at 60 days. Locking cleared 1 override: rotation threshold 20 days on the Rotation binding billing-api-client-secret of billing-api",
+    );
+    expect(
+      describeAuditEntry(
+        entry("team.rotation_defaults_changed", {
+          team: "Payments",
+          from: { ...none, rotationThresholdDays: 45, locked: { rotationThresholdDays: true } },
+          to: { ...none, rotationThresholdDays: 45 },
+        }),
+      ),
+    ).toBe("Changed the Payments Team’s defaults: rotation threshold unlocked");
+    expect(
+      describeAuditEntry(
+        entry("app_registration.overrides_cleared", {
+          appRegistration: "billing-api",
+          lockedBy: "team",
+          team: "Payments",
+          cleared: [
+            {
+              kind: "rotation_binding",
+              id: "b1",
+              appRegistrationId: "a1",
+              appRegistration: "billing-api",
+              keyVaultSecretName: "billing-api-client-secret",
+              field: "rotationThresholdDays",
+              old: 20,
+            },
+          ],
+        }),
+      ),
+    ).toBe(
+      "Locking the Payments Team’s defaults cleared overrides on billing-api: rotation threshold 20 days on the Rotation binding billing-api-client-secret of billing-api",
+    );
+  });
+
   it("lists what an Organization Lock cleared, with the old values", () => {
     const cleared = [
       { teamId: "t1", team: "Payments", field: "rotationThresholdDays", old: 45, locked: true },

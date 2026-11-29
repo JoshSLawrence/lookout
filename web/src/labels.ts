@@ -688,7 +688,9 @@ export function describeAuditEntry(e: AuditEntry): string {
     case "subscription.deleted":
       return `Deleted a Subscription${subscriber(d)}`;
     case "app_registration.overrides_cleared":
-      return `Cleared overrides of Locked Organization defaults on ${text(d, "appRegistration")}: ${describeClearedOverrides(d.cleared)}`;
+      return d.lockedBy === "team"
+        ? `Locking the ${text(d, "team")} Team’s defaults cleared overrides on ${text(d, "appRegistration")}: ${describeClearedOverrides(d.cleared)}`
+        : `Cleared overrides of Locked Organization defaults on ${text(d, "appRegistration")}: ${describeClearedOverrides(d.cleared)}`;
     case "team.rotation_defaults_changed":
       return describeTeamDefaultsChange(d);
     case "team.rotation_defaults_cleared":
@@ -1043,19 +1045,37 @@ function describeDefaultsChange(d: Record<string, unknown>): string {
 
 /**
  * A change to a Team's defaults, naming each value that changed, from
- * what to what: "Changed the Payments Team’s defaults: rotation threshold
- * Organization default → 21 days".
+ * what to what, and each Lock: "Changed the Payments Team’s defaults:
+ * rotation threshold Organization default → 21 days, Locked". Then the
+ * overrides a Lock cleared.
  */
 function describeTeamDefaultsChange(d: Record<string, unknown>): string {
-  const from = d.from && typeof d.from === "object" ? (d.from as Record<string, unknown>) : {};
-  const to = d.to && typeof d.to === "object" ? (d.to as Record<string, unknown>) : {};
+  const record = (v: unknown) => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
+  const from = record(d.from);
+  const to = record(d.to);
+  const fromLocked = record(from.locked);
+  const toLocked = record(to.locked);
   const days = (v: unknown) =>
     typeof v === "number" ? `${String(v)} days` : "Organization default";
-  const changed = Object.keys(overrideFieldNames)
-    .filter((k) => JSON.stringify(from[k] ?? null) !== JSON.stringify(to[k] ?? null))
-    .map((k) => `${overrideFieldNames[k] ?? k} ${days(from[k])} → ${days(to[k])}`);
+  const changed = Object.keys(overrideFieldNames).flatMap((k) => {
+    const name = overrideFieldNames[k] ?? k;
+    const valueChanged = JSON.stringify(from[k] ?? null) !== JSON.stringify(to[k] ?? null);
+    const wasLocked = fromLocked[k] === true;
+    const isLocked = toLocked[k] === true;
+    if (valueChanged) {
+      const lock = isLocked && !wasLocked ? ", Locked" : wasLocked && !isLocked ? ", unlocked" : "";
+      return [`${name} ${days(from[k])} → ${days(to[k])}${lock}`];
+    }
+    if (isLocked && !wasLocked) return [`${name} Locked at ${days(to[k])}`];
+    if (wasLocked && !isLocked) return [`${name} unlocked`];
+    return [];
+  });
   const said = `Changed the ${text(d, "team")} Team’s defaults`;
-  return changed.length > 0 ? `${said}: ${changed.join(", ")}` : said;
+  const withChanges = changed.length > 0 ? `${said}: ${changed.join(", ")}` : said;
+  const cleared = Array.isArray(d.clearedOverrides) ? d.clearedOverrides.length : 0;
+  return cleared > 0
+    ? `${withChanges}. Locking cleared ${plural(cleared, "override")}: ${describeClearedOverrides(d.clearedOverrides)}`
+    : withChanges;
 }
 
 /**

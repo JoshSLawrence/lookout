@@ -498,6 +498,7 @@ var isolationEndpoints = []isolationEndpoint{
 		return api.OrganizationTimeZone{TimeZone: "Asia/Tokyo"}
 	}),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", nil),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", func(*orgFixture) any {
 		return api.SetTeamRotationDefaultsRequest{Own: api.TeamDefaultValues{RotationThresholdDays: new(21)}}
 	}),

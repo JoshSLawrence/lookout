@@ -194,7 +194,7 @@ func (s *Service) SetDefaults(ctx context.Context, m Membership, d OrganizationD
 		}); err != nil {
 			return err
 		}
-		if err := auditClearedOverrides(ctx, q, m.OrgID, m.actor(), cleared); err != nil {
+		if err := auditClearedOverrides(ctx, q, m.OrgID, m.actor(), cleared, nil); err != nil {
 			return err
 		}
 		return auditClearedTeamDefaults(ctx, q, m.OrgID, m.actor(), clearedTeams)

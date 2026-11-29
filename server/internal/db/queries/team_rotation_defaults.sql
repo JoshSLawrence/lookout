@@ -108,3 +108,39 @@ WHERE organization_id = @organization_id
     OR (@rotation_threshold_locked::boolean AND rotation_threshold_days IS NOT NULL)
     OR (@heads_up_offset_locked::boolean AND heads_up_offset_days IS NOT NULL)
     OR (@deletion_warning_offset_locked::boolean AND deletion_warning_offset_days IS NOT NULL));
+
+-- name: ListTeamBindingOverrides :many
+-- Every value the Rotation bindings of a Team's claimed app registrations
+-- set for themselves, one row per value: what a Team Lock would clear. In
+-- the order of ListRotationOverrides.
+SELECT b.id, b.app_registration_id, a.display_name AS app_registration_name, a.entra_tenant_id,
+    b.key_vault_secret_name::text AS key_vault_secret_name, f.field::text AS field, f.days::integer AS days
+FROM rotation_bindings b
+JOIN app_registration_view a ON a.id = b.app_registration_id AND a.organization_id = b.organization_id
+CROSS JOIN LATERAL (VALUES
+    ('lifetimeDays', b.lifetime_days),
+    ('rotationThresholdDays', b.rotation_threshold_days),
+    ('headsUpOffsetDays', b.heads_up_offset_days),
+    ('deletionWarningOffsetDays', b.deletion_warning_offset_days)
+) f (field, days)
+WHERE b.organization_id = @organization_id AND a.team_id = @team_id AND f.days IS NOT NULL
+ORDER BY lower(a.display_name), a.id, b.key_vault_secret_name,
+    array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays'], field);
+
+-- name: ClearTeamLockedBindingOverrides :execrows
+-- Clears the overrides of the values a Team Locks from the Rotation
+-- bindings of its claimed app registrations, as ClearLockedBindingOverrides
+-- does for the Organization's Locks: a Locked value is what every binding
+-- of the Team uses, so Lookout keeps no override of one.
+UPDATE rotation_bindings b SET
+    lifetime_days = CASE WHEN @lifetime_locked::boolean THEN NULL ELSE b.lifetime_days END,
+    rotation_threshold_days = CASE WHEN @rotation_threshold_locked::boolean THEN NULL ELSE b.rotation_threshold_days END,
+    heads_up_offset_days = CASE WHEN @heads_up_offset_locked::boolean THEN NULL ELSE b.heads_up_offset_days END,
+    deletion_warning_offset_days = CASE WHEN @deletion_warning_offset_locked::boolean THEN NULL ELSE b.deletion_warning_offset_days END
+FROM claims c
+WHERE c.app_registration_id = b.app_registration_id AND c.organization_id = b.organization_id
+  AND b.organization_id = @organization_id AND c.team_id = @team_id
+  AND ((@lifetime_locked::boolean AND b.lifetime_days IS NOT NULL)
+    OR (@rotation_threshold_locked::boolean AND b.rotation_threshold_days IS NOT NULL)
+    OR (@heads_up_offset_locked::boolean AND b.heads_up_offset_days IS NOT NULL)
+    OR (@deletion_warning_offset_locked::boolean AND b.deletion_warning_offset_days IS NOT NULL));

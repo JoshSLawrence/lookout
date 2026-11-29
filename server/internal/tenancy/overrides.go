@@ -269,11 +269,18 @@ func clearedJSON(os []RotationOverride) []clearedOverride {
 	return out
 }
 
+// lockingTeam is the Team whose Lock cleared overrides, for the audit log.
+type lockingTeam struct {
+	id   uuid.UUID
+	name string
+}
+
 // auditClearedOverrides records, for each app registration whose overrides
 // locking cleared, what it cleared there, so that the app registration's
-// and its Team's Activity show it. The Organization defaults' own entry
-// lists them all.
-func auditClearedOverrides(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, actor audit.Actor, cleared []RotationOverride) error {
+// and its Team's Activity show it. The Organization defaults' own entry, or
+// the Team defaults' if team Locked them, lists them all; such an entry
+// says lockedBy team, and names the Team.
+func auditClearedOverrides(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, actor audit.Actor, cleared []RotationOverride, team *lockingTeam) error {
 	var order []uuid.UUID
 	byApp := map[uuid.UUID][]RotationOverride{}
 	for _, o := range cleared {
@@ -285,13 +292,17 @@ func auditClearedOverrides(ctx context.Context, q *dbq.Queries, orgID uuid.UUID,
 	for _, id := range order {
 		os := byApp[id]
 		first := os[0]
+		details := map[string]any{
+			"appRegistrationId": id.String(), "appRegistration": first.AppRegistration, "cleared": clearedJSON(os),
+		}
+		if team != nil {
+			details["lockedBy"], details["teamId"], details["team"] = string(rotationpolicy.LockedByTeam), team.id.String(), team.name
+		}
 		if err := audit.Record(ctx, q, audit.Entry{
 			Organization: &orgID, Actor: actor, Action: audit.AppRegistrationOverridesCleared,
 			TargetType: audit.TargetAppRegistration, TargetID: id.String(),
 			Related: audit.ForAppRegistration(id, first.entraTenant, first.team),
-			Details: map[string]any{
-				"appRegistrationId": id.String(), "appRegistration": first.AppRegistration, "cleared": clearedJSON(os),
-			},
+			Details: details,
 		}); err != nil {
 			return err
 		}

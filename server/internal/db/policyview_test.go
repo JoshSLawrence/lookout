@@ -28,7 +28,8 @@ type policyScene struct {
 
 // TestBindingPolicyViewMatchesRotationpolicy holds binding_policy_view, the
 // SQL every query reads a binding's values from, to rotationpolicy.Layer,
-// in every combination of the layers the database can hold: the same days,
+// in every combination of the layers the database can hold, Organization
+// and Team Locks of different values among them: the same days,
 // source and Lock for each value. One Team's defaults never reach another
 // Team's bindings, or another Organization's. And the rotation scheduler's
 // query finds a binding due by the threshold the view gives it.
@@ -107,7 +108,7 @@ func TestBindingPolicyViewMatchesRotationpolicy(t *testing.T) {
 			}
 			// The other Team's binding follows only the Organization.
 			other := s.c
-			other.TeamRow, other.TeamSet, other.TeamLocked, other.OwnSet = false, false, false, false
+			other.TeamRow, other.TeamSet, other.TeamLocked, other.OwnSet = false, false, [4]bool{}, false
 			other.Team, other.Overrides = rotationpolicy.TeamDefaults{}, rotationpolicy.Overrides{}
 			if got, want := byBinding[s.otherBinding].values, other.Want(); got != want {
 				t.Errorf("another Team's binding = %+v, want %+v", got, want)

@@ -63,6 +63,18 @@ type RotationValues = ResponseBody<
   200
 >["effective"];
 
+type TeamDefaultLocks = ResponseBody<
+  "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults",
+  "get",
+  200
+>["locked"];
+
+type RotationOverride = ResponseBody<
+  "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides",
+  "get",
+  200
+>["overrides"][number];
+
 type SelfRotation = ResponseBody<
   "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation",
   "put",
@@ -105,6 +117,16 @@ export function organizationSources(): RotationValues {
     rotationThresholdDays: org(30),
     headsUpOffsetDays: org(40),
     deletionWarningOffsetDays: org(15),
+  };
+}
+
+/** A Team's Locks when it Locks none of its values. */
+export function noLocks(): TeamDefaultLocks {
+  return {
+    lifetimeDays: false,
+    rotationThresholdDays: false,
+    headsUpOffsetDays: false,
+    deletionWarningOffsetDays: false,
   };
 }
 
@@ -602,6 +624,7 @@ export const handlers = {
     json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", 200, {
       teamId: "d1d1d1d1-0000-4000-8000-000000000001",
       own: {},
+      locked: noLocks(),
       effective: organizationSources(),
       version: 0,
       updatedAt: null,
@@ -610,10 +633,17 @@ export const handlers = {
       ...body,
     }),
 
+  /** What locking a Team's defaults would clear: by default, nothing. */
+  teamRotationOverrides: (overrides: RotationOverride[] = []) =>
+    json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults/overrides", 200, {
+      overrides,
+    }),
+
   /** Answers each PUT with what it was sent, as the Team's own values. */
   setTeamRotationDefaults: (
     respond: (body: {
       own: Record<string, number | null | undefined>;
+      locked?: TeamDefaultLocks;
       version: number;
     }) => ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", "put", 200>,
     onRequest: (body: unknown) => void = () => undefined,
@@ -623,6 +653,7 @@ export const handlers = {
       async ({ request }) => {
         const body = (await request.clone().json()) as {
           own: Record<string, number | null | undefined>;
+          locked?: TeamDefaultLocks;
           version: number;
         };
         onRequest(body);

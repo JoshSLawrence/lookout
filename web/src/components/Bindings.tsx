@@ -1032,13 +1032,14 @@ function inheritedValues(v: RotationValues): Record<keyof Days, Base> {
   };
 }
 
-/** A Team's own values, as the rules take them. */
+/** A Team's own values and Locks, as the rules take them. */
 function teamDefaultsOf(t: TeamRotationDefaults, name: string | null): TeamDefaults {
   const own: TeamDefaults = name ? { name } : {};
   for (const [, field] of dayFields) {
     const v = t.own[field];
     if (typeof v === "number") own[field] = v;
   }
+  own.locked = { ...t.locked };
   return own;
 }
 
@@ -1185,10 +1186,32 @@ function BindingForm({
    * it would otherwise be; or that it's the Team's default; or, following
    * the Organization default, what it is.
    */
-  const sourceHelp = (key: keyof Days, field: (typeof dayFields)[number][1], help: string) => {
+  const sourceHelp = (
+    key: keyof Days,
+    field: (typeof dayFields)[number][1],
+    help: string,
+  ): ReactNode => {
     const v = inherited[field];
     if (v.lockedBy === "organization") return lockedHelp;
-    if (v.lockedBy === "team") return `Locked by the ${app.teamName ?? "Team"}’s defaults.`;
+    if (v.lockedBy === "team") {
+      const whose = `${app.teamName ? `${app.teamName} ` : ""}Team’s defaults`;
+      // Those who may lift the Lock find it on the Team's Defaults tab.
+      if (!teamDefaults.canManage || !app.teamId) return `Locked by the ${whose}.`;
+      return (
+        <>
+          Locked by the{" "}
+          <Link
+            to="/o/$orgSlug/teams/$teamId"
+            params={{ orgSlug, teamId: app.teamId }}
+            search={{ tab: "defaults" }}
+            className={linkStyles}
+          >
+            {whose}
+          </Link>
+          .
+        </>
+      );
+    }
     const whose =
       v.source === "team"
         ? `${app.teamName ? `${app.teamName} ` : ""}Team default`
@@ -1610,7 +1633,7 @@ function DaysField({
   value: string;
   errors?: string[];
   locked: boolean;
-  help: string;
+  help: ReactNode;
   placeholder?: string;
   onChange: (value: string) => void;
 }) {

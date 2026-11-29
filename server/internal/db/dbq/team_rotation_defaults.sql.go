@@ -60,6 +60,49 @@ func (q *Queries) ClearLockedTeamDefaults(ctx context.Context, arg ClearLockedTe
 	return result.RowsAffected(), nil
 }
 
+const clearTeamLockedBindingOverrides = `-- name: ClearTeamLockedBindingOverrides :execrows
+UPDATE rotation_bindings b SET
+    lifetime_days = CASE WHEN $1::boolean THEN NULL ELSE b.lifetime_days END,
+    rotation_threshold_days = CASE WHEN $2::boolean THEN NULL ELSE b.rotation_threshold_days END,
+    heads_up_offset_days = CASE WHEN $3::boolean THEN NULL ELSE b.heads_up_offset_days END,
+    deletion_warning_offset_days = CASE WHEN $4::boolean THEN NULL ELSE b.deletion_warning_offset_days END
+FROM claims c
+WHERE c.app_registration_id = b.app_registration_id AND c.organization_id = b.organization_id
+  AND b.organization_id = $5 AND c.team_id = $6
+  AND (($1::boolean AND b.lifetime_days IS NOT NULL)
+    OR ($2::boolean AND b.rotation_threshold_days IS NOT NULL)
+    OR ($3::boolean AND b.heads_up_offset_days IS NOT NULL)
+    OR ($4::boolean AND b.deletion_warning_offset_days IS NOT NULL))
+`
+
+type ClearTeamLockedBindingOverridesParams struct {
+	LifetimeLocked              bool
+	RotationThresholdLocked     bool
+	HeadsUpOffsetLocked         bool
+	DeletionWarningOffsetLocked bool
+	OrganizationID              uuid.UUID
+	TeamID                      uuid.UUID
+}
+
+// Clears the overrides of the values a Team Locks from the Rotation
+// bindings of its claimed app registrations, as ClearLockedBindingOverrides
+// does for the Organization's Locks: a Locked value is what every binding
+// of the Team uses, so Lookout keeps no override of one.
+func (q *Queries) ClearTeamLockedBindingOverrides(ctx context.Context, arg ClearTeamLockedBindingOverridesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, clearTeamLockedBindingOverrides,
+		arg.LifetimeLocked,
+		arg.RotationThresholdLocked,
+		arg.HeadsUpOffsetLocked,
+		arg.DeletionWarningOffsetLocked,
+		arg.OrganizationID,
+		arg.TeamID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getTeamRotationDefaults = `-- name: GetTeamRotationDefaults :one
 
 SELECT r.team_id, r.organization_id, r.lifetime_days, r.lifetime_locked, r.rotation_threshold_days, r.rotation_threshold_locked, r.heads_up_offset_days, r.heads_up_offset_locked, r.deletion_warning_offset_days, r.deletion_warning_offset_locked, r.registered_vault_id, r.vault_uri, r.vault_locked, r.version, r.updated_by, r.updated_at, tm.name AS team_name, a.display_name AS updated_by_name
@@ -197,6 +240,68 @@ func (q *Queries) InsertTeamRotationDefaults(ctx context.Context, arg InsertTeam
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const listTeamBindingOverrides = `-- name: ListTeamBindingOverrides :many
+SELECT b.id, b.app_registration_id, a.display_name AS app_registration_name, a.entra_tenant_id,
+    b.key_vault_secret_name::text AS key_vault_secret_name, f.field::text AS field, f.days::integer AS days
+FROM rotation_bindings b
+JOIN app_registration_view a ON a.id = b.app_registration_id AND a.organization_id = b.organization_id
+CROSS JOIN LATERAL (VALUES
+    ('lifetimeDays', b.lifetime_days),
+    ('rotationThresholdDays', b.rotation_threshold_days),
+    ('headsUpOffsetDays', b.heads_up_offset_days),
+    ('deletionWarningOffsetDays', b.deletion_warning_offset_days)
+) f (field, days)
+WHERE b.organization_id = $1 AND a.team_id = $2 AND f.days IS NOT NULL
+ORDER BY lower(a.display_name), a.id, b.key_vault_secret_name,
+    array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays'], field)
+`
+
+type ListTeamBindingOverridesParams struct {
+	OrganizationID uuid.UUID
+	TeamID         *uuid.UUID
+}
+
+type ListTeamBindingOverridesRow struct {
+	ID                  uuid.UUID
+	AppRegistrationID   uuid.UUID
+	AppRegistrationName string
+	EntraTenantID       uuid.UUID
+	KeyVaultSecretName  string
+	Field               string
+	Days                int32
+}
+
+// Every value the Rotation bindings of a Team's claimed app registrations
+// set for themselves, one row per value: what a Team Lock would clear. In
+// the order of ListRotationOverrides.
+func (q *Queries) ListTeamBindingOverrides(ctx context.Context, arg ListTeamBindingOverridesParams) ([]ListTeamBindingOverridesRow, error) {
+	rows, err := q.db.Query(ctx, listTeamBindingOverrides, arg.OrganizationID, arg.TeamID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTeamBindingOverridesRow
+	for rows.Next() {
+		var i ListTeamBindingOverridesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AppRegistrationID,
+			&i.AppRegistrationName,
+			&i.EntraTenantID,
+			&i.KeyVaultSecretName,
+			&i.Field,
+			&i.Days,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listTeamDefaultValues = `-- name: ListTeamDefaultValues :many
