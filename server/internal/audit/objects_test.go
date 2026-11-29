@@ -252,3 +252,69 @@ func TestPageObjectsTakeOneQuery(t *testing.T) {
 		})
 	}
 }
+
+// Every kind of object is offered when it's in the reader's Organization,
+// by its own type, and not when it's another Organization's, or gone.
+func TestPageObjectsOfEveryKind(t *testing.T) {
+	d := dbtest.Migrated(t)
+	ctx := t.Context()
+	ours, theirs, quiet := uuid.New(), uuid.New(), uuid.New()
+	insertOrganization(t, d.Owner, ours, "contoso")
+	insertOrganization(t, d.Owner, theirs, "fabrikam")
+	// An Organization with no Mail connection, whose own is gone.
+	insertOrganization(t, d.Owner, quiet, "tailspin")
+	our, their := newObjectRows(1), newObjectRows(1)
+	insertObjectRows(t, d.Owner, ours, our)
+	insertObjectRows(t, d.Owner, theirs, their)
+
+	for _, tc := range []struct {
+		typ                string
+		ours, theirs, gone uuid.UUID
+	}{
+		{audit.TargetAppRegistration, our.apps[0], their.apps[0], uuid.New()},
+		{audit.TargetRotationBinding, our.bindings[0], their.bindings[0], uuid.New()},
+		{audit.TargetTeam, our.teams[0], their.teams[0], uuid.New()},
+		{audit.TargetAccount, our.members[0], their.members[0], uuid.New()},
+		{audit.TargetEntraTenant, our.tenants[0], their.tenants[0], uuid.New()},
+		{audit.TargetKeyVaultConnection, our.kvConnections[0], their.kvConnections[0], uuid.New()},
+		{audit.TargetKeyVault, our.vaults[0], their.vaults[0], uuid.New()},
+		// The Mail connection's ID is its Organization's.
+		{audit.TargetMailConnection, ours, theirs, quiet},
+	} {
+		t.Run(tc.typ, func(t *testing.T) {
+			// Each Organization's audit log names all three, by target.
+			for _, org := range []uuid.UUID{ours, quiet} {
+				for _, id := range []uuid.UUID{tc.ours, tc.theirs, tc.gone} {
+					if err := audit.Record(ctx, dbq.New(d.Owner), audit.Entry{
+						Organization: &org, Actor: audit.System(), Action: audit.InvitationSent,
+						TargetType: tc.typ, TargetID: id.String(),
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			read := func(org uuid.UUID) []audit.Object {
+				t.Helper()
+				p, err := audit.ListOrganization(ctx, d.App, org, audit.Filter{Action: audit.InvitationSent, AdminDetails: true}, 0, audit.MaxPageSize)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var got []audit.Object
+				for _, o := range p.Objects {
+					if o.ID == tc.ours.String() || o.ID == tc.theirs.String() || o.ID == tc.gone.String() {
+						got = append(got, o)
+					}
+				}
+				return got
+			}
+			if got, want := read(ours), []audit.Object{{Type: tc.typ, ID: tc.ours.String()}}; !slices.Equal(got, want) {
+				t.Errorf("our page offers %v, want only our own %v", got, want)
+			}
+			// Tailspin has none of them: not ours, not theirs, and not its own
+			// Mail connection, which it doesn't have.
+			if got := read(quiet); len(got) != 0 {
+				t.Errorf("an Organization with none of them is offered %v", got)
+			}
+		})
+	}
+}
