@@ -914,13 +914,17 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       // in Entra stays there: a Broken binding's current client secret isn't.
       // Those it left link to their app registration's Client secrets tab.
       const kept = record(d.kept);
-      const left = ["current", "superseded", "pending"]
+      const tracked = ["current", "superseded", "pending"]
         .flatMap((role) => (Array.isArray(kept[role]) ? (kept[role] as unknown[]) : []))
-        .map(record)
-        .filter((cs) => cs.inEntra !== false);
+        .map(record);
+      const left = tracked.filter((cs) => cs.inEntra !== false);
       const vault = text(d, "registeredVault");
-      if (left.length === 0) {
+      if (tracked.length === 0) {
         return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${inVault(d)}, which had no client secret`;
+      }
+      // It had some, all gone from Entra already, such as a Broken one's.
+      if (left.length === 0) {
+        return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${inVault(d)}, leaving nothing in Entra`;
       }
       const keyIds = left.map((cs) => text(cs, "keyId")).filter((k) => k !== "");
       const secret = clientSecret(e, plural(left.length, "client secret"), keyIds[0] ?? "");

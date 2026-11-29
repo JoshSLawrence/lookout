@@ -26,10 +26,12 @@ type KeptClientSecret struct {
 	ExpiresAt *time.Time `json:"expiresAt"`
 	// InEntra is whether it was in Entra when Lookout last saw it, as
 	// ListClientSecretsOfBinding says: its mirror has it (it keeps a Paused
-	// binding's, whose app registration is deleted in Entra), or it's one a
+	// binding's, whose app registration is deleted in Entra); or it's the
+	// binding's current one and the binding isn't Broken, as a sync can miss
+	// it for a while and Broken is what says it's gone; or it's one a
 	// rotation left pending that no successful sync, started more than
-	// BrokenGrace after it, has missed. A Broken binding's current client
-	// secret isn't, so it isn't one it leaves.
+	// BrokenGrace after it, has missed. So a Broken binding's current client
+	// secret that the mirror lacks isn't, and isn't one it leaves.
 	InEntra bool `json:"inEntra"`
 }
 

@@ -933,6 +933,40 @@ describe("the vaults and connections an audit sentence names", () => {
       2,
     ],
     [
+      "a Broken Rotation binding deleted, whose only client secret was gone from Entra already",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          registeredVaultId: "v1",
+          registeredVault: "Payments prod",
+          kept: {
+            current: [{ keyId: "k1", clientSecret: "", expiresAt: null, inEntra: false }],
+            superseded: [],
+            pending: [],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A} in ${V}, leaving nothing in Entra`,
+      2,
+    ],
+    [
+      "a Rotation binding deleted, whose interrupted rotation's client secret a sync proved gone",
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          kept: {
+            current: [],
+            superseded: [],
+            pending: [{ keyId: "k3", clientSecret: "", expiresAt: null, inEntra: false }],
+          },
+        },
+      }),
+      `Deleted the Rotation binding payroll of ${A}, leaving nothing in Entra`,
+      1,
+    ],
+    [
       "a Team's default Key Vault changed",
       entry({
         action: "team.rotation_defaults_changed",

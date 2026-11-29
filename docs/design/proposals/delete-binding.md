@@ -1,6 +1,6 @@
 # Delete a single Rotation binding
 
-**Status: approved, with D1 to D9 as recommended, and built in one slice (§11).** Spike for #377. As built, the binding's queued rotation and cleanup jobs are also cancelled when it's deleted, and the binding's API answer counts what an interrupted rotation left pending (`interruptedClientSecrets`), for the dialog's row of them.
+**Status: approved, with D1 to D9 as recommended, and built in one slice (§11).** Spike for #377. As built, the binding's queued rotation and cleanup jobs are also cancelled when it's deleted; the binding's API answer counts what an interrupted rotation left pending (`interruptedClientSecrets`), for the dialog's row of them; and the delete answers 200 with what it left in Entra (`leftInEntra`, `exempt`), which the toast says, so it agrees with the audit entry.
 
 **Mockup:** [`delete-binding/mock.html`](delete-binding/mock.html). Open it in a browser. It follows the system theme, and has a Light and Dark control. It shows the action in the binding page's header, the confirm dialog, three of the dialog's other states, and the app registration afterwards.
 
@@ -84,7 +84,7 @@ The rows change with the binding. Mockup 3 shows the first, fourth and fifth.
 
 **No name is typed.** `direction.md` asks for one when removing something "takes other things with it" (a Team, an Entra tenant, a Registered vault). A binding takes only its own Note and settings. Nothing changes in Entra or Key Vault, and adopting the same client secret brings the binding back without a rotation. Release, which deletes every binding of an app registration, asks for no name either (`ReleaseDialog`, `web/src/components/Claims.tsx:470`).
 
-**Afterwards** the person lands on the app registration's page, with a toast: "Deleted the Rotation binding billing-api-client-secret." and "Its 2 client secrets stay in Entra, unmanaged." With none left behind, the second line is "It left nothing in Entra."
+**Afterwards** the person lands on the app registration's page, with a toast: "Deleted the Rotation binding billing-api-client-secret." and "Its 2 client secrets stay in Entra, unmanaged." Under the app registration's own exemption it ends "…, exempt." With none left behind, the second line is "It left nothing in Entra." The toast says what the server's answer says (§7), not what the page last loaded.
 
 ## 5. Entra's client secrets, and the Key Vault secret
 
@@ -139,13 +139,15 @@ The rows change with the binding. Mockup 3 shows the first, fourth and fifth.
 
 | Answer | When |
 |---|---|
-| 204 | Deleted |
+| 200 `{ leftInEntra, exempt }` | Deleted. `leftInEntra` is how many of its client secrets stay in Entra, counted as the audit entry's `kept` lists say `inEntra` (§8); `exempt` is whether the app registration's own exemption covers them |
+| 400 | A malformed request, such as an ID that isn't one |
+| 401 | Not signed in |
 | 403 | Not a Team owner of the claiming Team, nor an Organization admin |
 | 404 `binding_not_found` | No such binding, or already deleted |
 | 409 `not_claimed` | Released, or claimed by another Team, meanwhile |
 | 409 `rotation_in_progress` | §6 |
 
-It runs in one transaction: the Organization's lock, the app registration's, then the binding's row lock (`LockBindingForRotation`), in Repair's order. No migration.
+It runs in one transaction: the Organization's lock, the app registration's, then the binding's row lock (`LockBindingForDelete`, which also says whether a lease is held), in Repair's order. No migration.
 
 ## 8. Audit
 
@@ -158,18 +160,19 @@ One entry, `rotation_binding.deleted`, in the Rotation group, in the app registr
 | `registeredVaultId`, `registeredVault` | Its Registered vault, if it was on one | The Team's members and Organization admins (`TeamDetails`, `server/internal/audit/bindings.go:121`) |
 | `vaultConnection…` | The connection that reached the vault (`connectionDetails`) | Organization admins (`AdminDetails`, `:133`) |
 | `state` | Active, Failing, Broken or Paused when deleted | Everyone |
-| `kept` | `current`, `superseded` and `pending`: each client secret's `keyId`, display name and expiry. Empty lists when there were none | Everyone |
+| `kept` | `current`, `superseded` and `pending`: each client secret's `keyId`, display name, expiry and `inEntra`. Empty lists when there were none. `inEntra` is whether it was in Entra when Lookout last saw it: Lookout's mirror has it; or it's the current one and the binding isn't Broken, as a sync can miss it for a while; or it's pending and no successful sync that started more than `BrokenGrace` (10 minutes) after it was created has missed it | Everyone |
 | `keyVaultSecretWritten` | Whether Lookout ever wrote the Key Vault secret | Everyone |
 | `settings` | Its overrides and extra addresses, as `rotation_binding.updated` records them, so it can be set up again | As `rotation_binding.updated` |
-| `noteDeleted` | Whether it had a Note | Everyone |
+| `noteDeleted` | Whether it had a Note with something in it: a cleared one doesn't count | Everyone |
 
 **The sentence**, built from parts (#294):
 
-- "Deleted the Rotation binding billing-api-client-secret of [billing-api], which wrote to [Payments production], leaving 2 client secrets in Entra"
-- With none: "…, which had no client secret"
-- On an unregistered vault, or for a reader who doesn't get the vault: no "which wrote to" clause.
+- "Deleted the Rotation binding billing-api-client-secret of [billing-api], which wrote to [Payments production], leaving [2 client secrets] in Entra", counting only those `inEntra`
+- With none tracked at all: "Deleted the Rotation binding … of [billing-api] in [Payments production], which had no client secret"
+- With some tracked, none of them in Entra any more, such as a Broken binding's only one: "… of [billing-api] in [Payments production], leaving nothing in Entra"
+- On an unregistered vault, or for a reader who doesn't get the vault: no vault clause.
 
-**Links (#294).** The app registration links, by `appRegistrationId`. The Registered vault links for Organization admins, by `registeredVaultId`, which `ObjectIDKeys` already resolves (`server/internal/audit/objects.go:42`). The binding's own name is plain text: it's gone. On the app registration's own Activity its name is plain too. `keyId` is already listed as not an object (`NotObjectIDKeys`).
+**Links (#294).** The app registration links, by `appRegistrationId`. The Registered vault links for Organization admins, by `registeredVaultId`, which `ObjectIDKeys` already resolves (`server/internal/audit/objects.go:42`). The binding's own name is plain text: it's gone. On the app registration's own Activity its name is plain too. Since #381 `keyId` resolves to a client secret (`ObjectIDKeys`), by the entry's app registration, so "[2 client secrets]" links to its Client secrets tab: as words, heard with the app registration's name, opening the one row for a single client secret, and the tab, unmarked, for several (`anyOf`). Only those `inEntra` are counted and linked.
 
 ## 9. Email
 
