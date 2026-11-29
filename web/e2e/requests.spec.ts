@@ -120,7 +120,7 @@ test("a member asks to join a Team, and its Team owner approves it in Requests",
   await expect(orgTab(dana, "Requests, 1 to decide")).toBeVisible();
   await expect(dana.getByText("1 person is asking to join.")).toBeVisible();
   await dana.getByRole("link", { name: "Review them in Requests" }).click();
-  await expect(dana).toHaveURL(/\/requests\?tab=decide&kind=membership&teamId=/);
+  await expect(dana).toHaveURL(/\/requests\?kind=membership&teamId=/);
   await expect(dana.getByRole("status").filter({ hasText: "request" })).toHaveText(
     `1 request · Membership requests · ${team}`,
   );

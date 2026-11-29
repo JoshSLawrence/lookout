@@ -21,3 +21,18 @@ describe("linkedConnection", () => {
     expect(linkedConnection("")).toBeUndefined();
   });
 });
+
+describe("the Activity's filters", () => {
+  it("are kept with its tab, with no object filter", () => {
+    expect(
+      validateKeyVaultConnectionSearch({
+        tab: "activity",
+        group: "connections",
+        teamId: "7e7e7e7e-0000-4000-8000-000000000001",
+      }),
+    ).toEqual({ tab: "activity", group: "connections" });
+    expect(validateKeyVaultConnectionSearch({ tab: "vaults", group: "connections" })).toEqual({
+      tab: "vaults",
+    });
+  });
+});

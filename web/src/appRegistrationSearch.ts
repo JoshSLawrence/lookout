@@ -1,3 +1,6 @@
+import { activitySearch } from "./activitySearch";
+import type { AuditFilters } from "./auditFilters";
+
 /** The app registration page's tabs. Rotation bindings is the one it opens on. */
 export const appRegistrationTabs = [
   "bindings",
@@ -14,14 +17,20 @@ export type AppRegistrationTab = (typeof appRegistrationTabs)[number];
  * The app registration page's search: the open tab, such as ?tab=activity,
  * unless it's Rotation bindings, the default; or, in a link to one of its
  * Rotation bindings in the table, that binding's ID, ?binding=…, which opens
- * that tab.
+ * that tab. Each tab's own filters are kept with it: Rotation bindings'
+ * ?needsAttention=true, and the Activity's, named as the audit log's are.
  */
-export interface AppRegistrationSearch {
+export interface AppRegistrationSearch extends AuditFilters {
   tab?: Exclude<AppRegistrationTab, "bindings">;
   binding?: string;
+  /** Shows only the Rotation bindings that need attention. */
+  needsAttention?: true;
 }
 
-/** Keeps a binding's ID, or else a known tab, from a URL's search. */
+/**
+ * Keeps a binding's ID, or else a known tab and its filters, from a URL's
+ * search.
+ */
 export function validateAppRegistrationSearch(
   search: Record<string, unknown>,
 ): AppRegistrationSearch {
@@ -29,5 +38,18 @@ export function validateAppRegistrationSearch(
     return { binding: search.binding };
   }
   const tab = appRegistrationTabs.find((t) => t === search.tab);
-  return tab === undefined || tab === "bindings" ? {} : { tab };
+  if (tab === undefined || tab === "bindings") {
+    return search.needsAttention === true || search.needsAttention === "true"
+      ? { needsAttention: true }
+      : {};
+  }
+  return tab === "activity" ? { tab, ...appRegistrationActivityFilters(search) } : { tab };
+}
+
+/**
+ * The Activity's filters in an app registration page's search. It offers
+ * the Team, as Teams have claimed it in turn, and fixes the rest.
+ */
+export function appRegistrationActivityFilters(search: Record<string, unknown>): AuditFilters {
+  return activitySearch(search, ["teamId"]);
 }

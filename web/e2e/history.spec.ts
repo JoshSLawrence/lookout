@@ -6,6 +6,7 @@ import {
   allowUnregisteredVaults,
   createOrganization,
   csrf,
+  entraTenantFleet,
   fakeContoso,
   inviteMallory,
   orgTab,
@@ -718,5 +719,818 @@ test("a link to a tab there isn't, or one someone can't see, opens the first tab
       await back(mallory, at(p.o));
     }
     await mallory.context().close();
+  });
+});
+
+/** Opens the Activity tab, filters it to group, and checks it comes back with the tab. */
+async function activityFiltersComeBack(
+  page: Page,
+  { path, name, first, group }: { path: string; name: string; first: string; group: string },
+) {
+  await expect(heading(page, name)).toBeVisible();
+  await expect(page).toHaveURL(at(path));
+  await expectTab(page, first);
+  await openTab(page, "Activity");
+  await expect(page).toHaveURL(at(path, "?tab=activity"));
+  const action = page
+    .getByRole("search", { name: `Filter the Activity of ${name}` })
+    .getByRole("combobox", { name: "Action" });
+  const status = page.getByRole("tabpanel").getByRole("status");
+  const filtered = at(path, `?tab=activity&group=${group}`);
+  // A filter changes the entry it's on, and opens none.
+  await action.selectOption(`group:${group}`);
+  await expect(page).toHaveURL(filtered);
+  await expect(status).toHaveText(/^\d+ entr(y|ies) · matching these filters$/);
+  const matching = (await status.textContent()) ?? "";
+
+  await orgTab(page, "Teams").click();
+  await expect(heading(page, "Teams")).toBeVisible();
+  await back(page, filtered);
+  await expectTab(page, "Activity");
+  await expect(action).toHaveValue(`group:${group}`);
+  await expect(status).toHaveText(matching);
+
+  // Another tab leaves the filters behind, with the entry they're in.
+  await openTab(page, "Details");
+  await expect(page).toHaveURL(at(path, "?tab=details"));
+  await back(page, filtered);
+  await expect(action).toHaveValue(`group:${group}`);
+  await back(page, at(path));
+  await expectTab(page, first);
+}
+
+test.describe("an Activity's filters change the entry they're on, and come back with its tab", () => {
+  test("an app registration's", async ({ page }) => {
+    const p = await setUp(page, { tenant: true });
+    const payroll = p.tenant?.payroll;
+    if (!payroll) throw new Error("No tenant");
+    await openOverview(page, p.org);
+    await page.goto(payroll.path);
+    await activityFiltersComeBack(page, {
+      path: payroll.path,
+      name: "Contoso Payroll API",
+      first: "Rotation bindings",
+      group: "claims",
+    });
+    await back(page, at(p.o));
+  });
+
+  test("an Entra tenant's", async ({ page }) => {
+    const p = await setUp(page, { tenant: true });
+    const tenant = p.tenant;
+    if (!tenant) throw new Error("No tenant");
+    await openOverview(page, p.org);
+    await page.goto(tenant.path);
+    await activityFiltersComeBack(page, {
+      path: tenant.path,
+      name: "Contoso",
+      first: "Connection",
+      group: "connections",
+    });
+    await back(page, at(p.o));
+  });
+
+  test("a Key Vault connection's", async ({ page }) => {
+    const p = await setUp(page);
+    const res = await page.request.post(`${p.api}/key-vault-connections`, {
+      headers: await csrf(page),
+      data: {
+        displayName: "Vault writer",
+        tenantId: randomUUID(),
+        clientId: randomUUID(),
+        clientSecret: "a-fake-secret",
+      },
+    });
+    expect(res.status()).toBe(201);
+    const path = `${p.o}/key-vaults/connections/${((await res.json()) as { id: string }).id}`;
+    await openOverview(page, p.org);
+    await page.goto(path);
+    await activityFiltersComeBack(page, {
+      path,
+      name: "Vault writer",
+      first: "Connection",
+      group: "connections",
+    });
+    await back(page, at(p.o));
+  });
+});
+
+test("a search box keeps a space typed before the URL caught up, and what's typed after it", async ({
+  page,
+}) => {
+  const p = await setUp(page, { tenant: true });
+  // The URL has a search with a space in it, however it's written.
+  const spaced = (key: string, first: string, last: string) =>
+    new RegExp(`[?&]${key}=${first}(%20|\\+)${last}(&|$)`);
+  for (const { name, tab, box, key, first, last } of [
+    {
+      name: "Members",
+      tab: "Members",
+      box: "Search members",
+      key: "q",
+      first: "Avery",
+      last: "Op",
+    },
+    {
+      name: "Teams",
+      tab: "Teams",
+      box: "Team name contains",
+      key: "q",
+      first: "Pay",
+      last: "ments",
+    },
+    {
+      name: "the master list",
+      tab: "App registrations",
+      box: "Name contains",
+      key: "name",
+      first: "Contoso",
+      last: "Payroll",
+    },
+  ]) {
+    await test.step(name, async () => {
+      await openOverview(page, p.org);
+      await orgTab(page, tab).click();
+      const search = page.getByRole("main").getByRole("searchbox", { name: box });
+      await search.fill(`${first} `);
+      // Typing paused: the URL has it, trimmed.
+      await expect(page).toHaveURL(new RegExp(`[?&]${key}=${first}(&|$)`));
+      await expect(search).toHaveValue(`${first} `);
+      await search.pressSequentially(last);
+      await expect(page).toHaveURL(spaced(key, first, last));
+      await expect(search).toHaveValue(`${first} ${last}`);
+    });
+  }
+});
+
+test("a search typed just before a link is followed is in the URL Back returns to", async ({
+  page,
+}) => {
+  const p = await setUp(page, { tenant: true });
+  for (const { name, tab, path, box, key, typed } of [
+    {
+      name: "Members",
+      tab: "Members",
+      path: "members",
+      box: "Search members",
+      key: "q",
+      typed: "Avery",
+    },
+    {
+      name: "Teams",
+      tab: "Teams",
+      path: "teams",
+      box: "Team name contains",
+      key: "q",
+      typed: "Pay",
+    },
+    {
+      name: "the master list",
+      tab: "App registrations",
+      path: "app-registrations",
+      box: "Name contains",
+      key: "name",
+      typed: "Contoso",
+    },
+  ]) {
+    await test.step(name, async () => {
+      await openOverview(page, p.org);
+      await orgTab(page, tab).click();
+      await expect(page).toHaveURL(at(`${p.o}/${path}`));
+      const search = page.getByRole("main").getByRole("searchbox", { name: box });
+      await search.fill(typed);
+      // At once, before typing has paused: leaving the box puts it in the URL.
+      await orgTab(page, "Audit log").click();
+      await expect(heading(page, "Audit log")).toBeVisible();
+      await back(page, at(`${p.o}/${path}`, `?${key}=${typed}`));
+      await expect(search).toHaveValue(typed);
+    });
+  }
+});
+
+test("the Members page's search changes the entry it's on, and comes back with its tab", async ({
+  page,
+}) => {
+  const p = await setUp(page);
+  const members = `${p.o}/members`;
+  await openOverview(page, p.org);
+  await orgTab(page, "Members").click();
+  await expect(page).toHaveURL(at(members));
+  const search = page.getByRole("searchbox", { name: "Search members" });
+  const status = page.getByRole("tabpanel").getByRole("status");
+  // The list follows as it's typed, and the URL once typing pauses.
+  await search.fill("AVERY");
+  await expect(status).toHaveText("1 of 1 member · “AVERY”");
+  await expect(page).toHaveURL(at(members, "?q=AVERY"));
+
+  await orgTab(page, "Teams").click();
+  await expect(heading(page, "Teams")).toBeVisible();
+  await back(page, at(members, "?q=AVERY"));
+  await expect(search).toHaveValue("AVERY");
+  await expect(status).toHaveText("1 of 1 member · “AVERY”");
+
+  // Invitations leaves the search behind, with the entry it's in.
+  await openTab(page, "Invitations");
+  await expect(page).toHaveURL(at(members, "?tab=invitations"));
+  await back(page, at(members, "?q=AVERY"));
+  await expect(search).toHaveValue("AVERY");
+  // Clearing it changes the entry too.
+  await search.fill("");
+  await expect(page).toHaveURL(at(members));
+  await expect(status).toHaveText("1 member");
+  await back(page, at(p.o));
+});
+
+test("an app registration's “needs attention” filter changes the entry it's on, and comes back with it", async ({
+  page,
+}) => {
+  const p = await setUp(page, { tenant: true });
+  const payroll = p.tenant?.payroll;
+  const secret = payroll?.clientSecrets[0];
+  if (!payroll || !secret) throw new Error("No client secret to bind");
+  await allowUnregisteredVaults(page, p.org.slug);
+  const bound = await page.request.post(`${p.api}/app-registrations/${payroll.id}/bindings`, {
+    headers: await csrf(page),
+    data: {
+      clientSecretId: secret.id,
+      vaultUri: `https://kv-h-${p.org.suffix}.vault.azure.net/`.replace(/-+\./, "."),
+      keyVaultSecretName: "contoso-payroll",
+      adoptCurrentValue: true,
+    },
+  });
+  expect(bound.status()).toBe(201);
+  // And a paused one beside it, which the fake can't make, so the page is
+  // told of it.
+  await page.route(
+    (url) => url.pathname === `${p.api}/app-registrations/${payroll.id}`,
+    async (route) => {
+      const response = await route.fetch();
+      const body = (await response.json()) as { bindings: Record<string, unknown>[] };
+      const [real] = body.bindings;
+      if (real) {
+        body.bindings = [
+          real,
+          {
+            ...real,
+            id: "00000000-0000-4000-8000-000000000001",
+            keyVaultSecretName: "contoso-payroll-paused",
+            state: "paused",
+            pausedAt: new Date().toISOString(),
+          },
+        ];
+      }
+      await route.fulfill({ response, json: body });
+    },
+  );
+
+  await openOverview(page, p.org);
+  await page.goto(payroll.path);
+  await expect(page.getByText("1 Rotation binding needs attention.")).toBeVisible();
+  const status = page.getByRole("status").filter({ hasText: /Rotation bindings?/ });
+  await expect(status).toHaveText("2 Rotation bindings · 1 needs attention");
+  await page.getByRole("button", { name: "Show only those" }).click();
+  await expect(page).toHaveURL(at(payroll.path, "?needsAttention=true"));
+  await expect(status).toHaveText("1 of 2 Rotation bindings · 1 needs attention");
+
+  await orgTab(page, "Teams").click();
+  await expect(heading(page, "Teams")).toBeVisible();
+  await back(page, at(payroll.path, "?needsAttention=true"));
+  await expectTab(page, "Rotation bindings");
+  await expect(status).toHaveText("1 of 2 Rotation bindings · 1 needs attention");
+  await expect(page.getByRole("button", { name: "Show all" })).toBeVisible();
+
+  // Another tab leaves it behind, with the entry it's in.
+  await openTab(page, "Details");
+  await expect(page).toHaveURL(at(payroll.path, "?tab=details"));
+  await back(page, at(payroll.path, "?needsAttention=true"));
+  await expect(status).toHaveText("1 of 2 Rotation bindings · 1 needs attention");
+  // The filter opened no entry.
+  await back(page, at(p.o));
+});
+
+test("the Entra tenants page's “can't sync” filter changes the entry it's on, and comes back with it", async ({
+  page,
+}) => {
+  const p = await setUp(page, { tenant: true });
+  // Three Entra tenants, one of which can't sync, which the fake can't make.
+  await page.route("**/api/v1/orgs/*/entra-tenants", async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as {
+      entraTenants: Parameters<typeof entraTenantFleet>[0][];
+    };
+    const [real] = body.entraTenants;
+    if (real) body.entraTenants = entraTenantFleet(real, 3);
+    await route.fulfill({ response, json: body });
+  });
+  const tenants = `${p.o}/entra-tenants`;
+  await openOverview(page, p.org);
+  await orgTab(page, "Entra tenants").click();
+  const status = page.getByRole("status").filter({ hasText: /Entra tenants?/ });
+  await expect(status).toHaveText("3 Entra tenants · 1 can’t sync");
+  await page.getByRole("button", { name: "Show only those" }).click();
+  await expect(page).toHaveURL(at(tenants, "?cantSync=true"));
+  await expect(status).toHaveText("1 of 3 Entra tenants · 1 can’t sync");
+
+  await orgTab(page, "Teams").click();
+  await expect(heading(page, "Teams")).toBeVisible();
+  await back(page, at(tenants, "?cantSync=true"));
+  await expect(status).toHaveText("1 of 3 Entra tenants · 1 can’t sync");
+  await page.getByRole("button", { name: "Show all" }).click();
+  await expect(page).toHaveURL(at(tenants));
+  await expect(status).toHaveText("3 Entra tenants · 1 can’t sync");
+  // Neither opened an entry.
+  await back(page, at(p.o));
+});
+
+test("the Requests page's filters stay as its tabs open, and To decide has no parameter", async ({
+  page,
+}) => {
+  const p = await setUp(page);
+  const requests = `${p.o}/requests`;
+  await openOverview(page, p.org);
+  await orgTab(page, "Requests").click();
+  await expect(page).toHaveURL(at(requests));
+  const claims = page
+    .getByRole("group", { name: "Kind" })
+    .getByRole("button", { name: "Claim requests" });
+  await claims.click();
+  await expect(page).toHaveURL(at(requests, "?kind=claim"));
+
+  // The filters are the page's, not a tab's.
+  await openTab(page, "Yours");
+  await expect(page).toHaveURL(at(requests, "?tab=yours&kind=claim"));
+  await expect(claims).toHaveAttribute("aria-pressed", "true");
+  await openTab(page, "To decide");
+  await expect(page).toHaveURL(at(requests, "?kind=claim"));
+  await expect(claims).toHaveAttribute("aria-pressed", "true");
+  await back(page, at(requests, "?tab=yours&kind=claim"));
+  await expectTab(page, "Yours");
+  await back(page, at(requests, "?kind=claim"));
+  await expectTab(page, "To decide");
+  await expect(claims).toHaveAttribute("aria-pressed", "true");
+  await back(page, at(p.o));
+
+  // An older link to To decide, ?tab=decide, opens it in place of its entry.
+  await page.goto(`${requests}?tab=decide&kind=claim`);
+  await expectTab(page, "To decide");
+  await expect(page).toHaveURL(at(requests, "?kind=claim"));
+  await back(page, at(p.o));
+});
+
+/**
+ * Scrolls the window to y, or as far down as it goes, and answers where it
+ * got to once the browser has said it scrolled.
+ */
+async function scrollWindow(page: Page, y = Number.MAX_SAFE_INTEGER) {
+  return page.evaluate(
+    (to) =>
+      new Promise<number>((resolve) => {
+        const before = window.scrollY;
+        window.scrollTo(0, to);
+        if (window.scrollY === before) {
+          resolve(before);
+        } else {
+          window.addEventListener(
+            "scroll",
+            () => {
+              resolve(window.scrollY);
+            },
+            { once: true },
+          );
+        }
+      }),
+    y,
+  );
+}
+
+function scrollY(page: Page) {
+  return page.evaluate(() => window.scrollY);
+}
+
+/**
+ * Gives the master list six more app registrations, copies of fake
+ * Contoso's named Fabrikam copy 1 to 6: on a second page, which Show more
+ * opens, when paged. Its answers wait while held, as a slow API's would.
+ */
+async function moreAppRegistrations(page: Page, api: string, { paged }: { paged: boolean }) {
+  let held: Promise<void> | undefined;
+  await page.route(
+    (url) => url.pathname === `${api}/app-registrations` && url.searchParams.get("limit") !== "1",
+    async (route) => {
+      await held;
+      const url = new URL(route.request().url());
+      const more = url.searchParams.get("cursor") === "more";
+      url.searchParams.delete("cursor");
+      const response = await route.fetch({ url: url.toString() });
+      const body = (await response.json()) as {
+        appRegistrations: { id: string; displayName: string }[];
+        nextCursor: string | null;
+      };
+      const copies = body.appRegistrations.map((a, i) => ({
+        ...a,
+        id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, "0")}`,
+        displayName: `Fabrikam copy ${String(i + 1)}`,
+      }));
+      if (!paged) body.appRegistrations.push(...copies);
+      else if (more) body.appRegistrations = copies;
+      body.nextCursor = paged && !more ? "more" : null;
+      await route.fulfill({ response, json: body });
+    },
+  );
+  return {
+    /** Holds the answers until the function it returns is called. */
+    hold: () => {
+      let release: () => void = () => undefined;
+      held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return () => {
+        held = undefined;
+        release();
+      };
+    },
+  };
+}
+
+test.describe("how a page was left comes back with its entry", () => {
+  test("the master list: where it was scrolled, its open rows and what it showed more of", async ({
+    page,
+  }) => {
+    const p = await setUp(page, { tenant: true });
+    const list = at(`${p.o}/app-registrations`);
+    await moreAppRegistrations(page, p.api, { paged: true });
+    await page.setViewportSize({ width: 1280, height: 500 });
+    await openOverview(page, p.org);
+    await orgTab(page, "App registrations").click();
+    const copies = page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ });
+    await page.getByRole("button", { name: "Show more" }).click();
+    await expect(copies).toHaveCount(6);
+    await page.getByRole("button", { name: "Show the client secrets of Fabrikam copy 6" }).click();
+    const open = page.getByRole("button", { name: "Hide the client secrets of Fabrikam copy 6" });
+    await expect(open).toHaveAttribute("aria-expanded", "true");
+    const y = await scrollWindow(page);
+    expect(y).toBeGreaterThan(0);
+
+    await orgTab(page, "Teams").click();
+    await expect(heading(page, "Teams")).toBeVisible();
+    await back(page, list);
+    await expect(copies).toHaveCount(6);
+    await expect(open).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => scrollY(page)).toBe(y);
+    // The page after it opened at the top, and comes back there.
+    await forward(page, at(`${p.o}/teams`));
+    await expect(heading(page, "Teams")).toBeVisible();
+    await expect.poll(() => scrollY(page)).toBe(0);
+    await back(page, list);
+    await expect(open).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => scrollY(page)).toBe(y);
+    // The page before it was at the top.
+    await back(page, at(p.o));
+    await expect.poll(() => scrollY(page)).toBe(0);
+    // The list loads again behind the page: let what's in flight finish.
+    await page.unrouteAll({ behavior: "wait" });
+  });
+
+  test("the master list, once it has gone from the cache: where it was, once it has loaded, and afresh after a reload", async ({
+    page,
+  }) => {
+    const p = await setUp(page, { tenant: true });
+    const list = at(`${p.o}/app-registrations`);
+    const answers = await moreAppRegistrations(page, p.api, { paged: false });
+    await page.setViewportSize({ width: 1280, height: 500 });
+    await page.clock.install();
+    await openOverview(page, p.org);
+    await orgTab(page, "App registrations").click();
+    await page.getByRole("button", { name: "Show the client secrets of Fabrikam copy 6" }).click();
+    const open = page.getByRole("button", { name: "Hide the client secrets of Fabrikam copy 6" });
+    await expect(open).toHaveAttribute("aria-expanded", "true");
+    const y = await scrollWindow(page);
+    expect(y).toBeGreaterThan(0);
+
+    await orgTab(page, "Teams").click();
+    await expect(heading(page, "Teams")).toBeVisible();
+    // Six minutes on, the list has gone from the query cache, and on Back
+    // it loads again, slowly: the page is short until it has.
+    await page.clock.fastForward("06:00");
+    const release = answers.hold();
+    await back(page, list);
+    await expect(page.getByText("Loading app registrations…")).toBeAttached();
+    release();
+    await expect(open).toHaveAttribute("aria-expanded", "true");
+    await expect.poll(() => scrollY(page)).toBe(y);
+
+    // They're kept in memory, not browser storage: a reload starts afresh,
+    // at the top, with every row closed.
+    await page.reload();
+    await expect(
+      page.getByRole("button", { name: "Show the client secrets of Fabrikam copy 6" }),
+    ).toHaveAttribute("aria-expanded", "false");
+    await expect.poll(() => scrollY(page)).toBe(0);
+    // The list loads again behind the page: let what's in flight finish.
+    await page.unrouteAll({ behavior: "wait" });
+  });
+
+  test("the master list, after many filters on the page after it: still where it was", async ({
+    page,
+  }) => {
+    const p = await setUp(page, { tenant: true });
+    const list = at(`${p.o}/app-registrations`);
+    await moreAppRegistrations(page, p.api, { paged: false });
+    await page.setViewportSize({ width: 1280, height: 500 });
+    await openOverview(page, p.org);
+    await orgTab(page, "App registrations").click();
+    await expect(page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ })).toHaveCount(
+      6,
+    );
+    const y = await scrollWindow(page);
+    expect(y).toBeGreaterThan(0);
+
+    // More filter changes than the entries remembered: each changes the
+    // entry it's on, so they're still one entry.
+    await orgTab(page, "Teams").click();
+    const which = page.getByRole("main").getByRole("group", { name: "Which Teams" });
+    for (let i = 0; i < 55; i++) {
+      const mine = i % 2 === 0;
+      await which.getByRole("button", { name: mine ? /^Your Teams/ : /^All Teams/ }).click();
+      await expect(page).toHaveURL(at(`${p.o}/teams`, `?mine=${String(mine)}`));
+    }
+    await back(page, list);
+    await expect(page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ })).toHaveCount(
+      6,
+    );
+    await expect.poll(() => scrollY(page)).toBe(y);
+    await page.unrouteAll({ behavior: "wait" });
+  });
+
+  test("the master list, once it has gone from the cache: moving the window stops it following", async ({
+    page,
+  }) => {
+    const p = await setUp(page, { tenant: true });
+    const list = at(`${p.o}/app-registrations`);
+    const answers = await moreAppRegistrations(page, p.api, { paged: false });
+    await page.setViewportSize({ width: 1280, height: 300 });
+    await page.clock.install();
+    await openOverview(page, p.org);
+    await orgTab(page, "App registrations").click();
+    await expect(page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ })).toHaveCount(
+      6,
+    );
+    const y = await scrollWindow(page);
+    await orgTab(page, "Teams").click();
+    await expect(heading(page, "Teams")).toBeVisible();
+    await page.clock.fastForward("06:00");
+    const release = answers.hold();
+    await back(page, list);
+    await expect(page.getByText("Loading app registrations…")).toBeAttached();
+    // The short page stopped the window short of where it was.
+    const short = await scrollY(page);
+    expect(short).toBeGreaterThan(20);
+    expect(short).toBeLessThan(y);
+    // Moved without a key, a wheel or a touch, as by dragging the scrollbar.
+    const moved = await scrollWindow(page, short - 20);
+    release();
+    await expect(page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ })).toHaveCount(
+      6,
+    );
+    // Once the page has laid out what loaded, the window is where it was moved.
+    await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve));
+        }),
+    );
+    expect(await scrollY(page)).toBe(moved);
+    await page.unrouteAll({ behavior: "wait" });
+  });
+
+  test("the master list, once it has gone from the cache: a move as the page grows still stops it following", async ({
+    page,
+  }) => {
+    const p = await setUp(page, { tenant: true });
+    const list = at(`${p.o}/app-registrations`);
+    const answers = await moreAppRegistrations(page, p.api, { paged: false });
+    await page.setViewportSize({ width: 1280, height: 300 });
+    await page.clock.install();
+    await openOverview(page, p.org);
+    await orgTab(page, "App registrations").click();
+    await expect(page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ })).toHaveCount(
+      6,
+    );
+    const y = await scrollWindow(page);
+    await orgTab(page, "Teams").click();
+    await expect(heading(page, "Teams")).toBeVisible();
+    await page.clock.fastForward("06:00");
+    const release = answers.hold();
+    await back(page, list);
+    await expect(page.getByText("Loading app registrations…")).toBeAttached();
+    const short = await scrollY(page);
+    expect(short).toBeGreaterThan(20);
+    // The page grows below the window as it's moved, in one go, as a click
+    // in the scrollbar's track might land as a list grows.
+    const moved = await page.evaluate(
+      (to) =>
+        new Promise<number>((resolve) => {
+          const more = document.createElement("div");
+          more.style.height = "40px";
+          document.querySelector("main")?.append(more);
+          window.addEventListener(
+            "scroll",
+            () => {
+              resolve(window.scrollY);
+            },
+            { once: true },
+          );
+          window.scrollTo(0, to);
+        }),
+      short - 20,
+    );
+    expect(moved).toBe(short - 20);
+    release();
+    await expect(page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ })).toHaveCount(
+      6,
+    );
+    await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve));
+        }),
+    );
+    expect(await scrollY(page)).toBe(moved);
+    expect(moved).toBeLessThan(y);
+    await page.unrouteAll({ behavior: "wait" });
+  });
+
+  test("an app registration's tabs: Back and Forward return each to where it was scrolled", async ({
+    page,
+  }) => {
+    const p = await setUp(page, { tenant: true });
+    const payroll = p.tenant?.payroll;
+    if (!payroll) throw new Error("No tenant");
+    await page.setViewportSize({ width: 1280, height: 500 });
+    await openOverview(page, p.org);
+    await page.goto(payroll.path);
+    await expect(heading(page, "Contoso Payroll API")).toBeVisible();
+    await openTab(page, "Details");
+    await expect(page).toHaveURL(at(payroll.path, "?tab=details"));
+    // Down the page, with the tabs still in view, below the top bar.
+    const tabs = await page
+      .getByRole("tablist")
+      .evaluate((t) => t.getBoundingClientRect().top + window.scrollY);
+    const y = await scrollWindow(page, tabs - 120);
+    expect(y).toBeGreaterThan(0);
+    await openTab(page, "Activity");
+    await expect(page).toHaveURL(at(payroll.path, "?tab=activity"));
+    await scrollWindow(page, 0);
+
+    await back(page, at(payroll.path, "?tab=details"));
+    await expectTab(page, "Details");
+    await expect.poll(() => scrollY(page)).toBe(y);
+    await forward(page, at(payroll.path, "?tab=activity"));
+    await expectTab(page, "Activity");
+    await expect.poll(() => scrollY(page)).toBe(0);
+    await back(page, at(payroll.path, "?tab=details"));
+    await expect.poll(() => scrollY(page)).toBe(y);
+  });
+});
+
+test("how a page was left is kept in memory, and nothing goes in browser storage", async ({
+  page,
+}) => {
+  const p = await setUp(page, { tenant: true });
+  const list = at(`${p.o}/app-registrations`);
+  await moreAppRegistrations(page, p.api, { paged: false });
+  await page.setViewportSize({ width: 1280, height: 500 });
+  const storage = () =>
+    page.evaluate(() => ({ local: localStorage.length, session: sessionStorage.length }));
+  await openOverview(page, p.org);
+  expect(await storage()).toEqual({ local: 0, session: 0 });
+
+  await orgTab(page, "App registrations").click();
+  await page.getByRole("button", { name: "Show the client secrets of Fabrikam copy 6" }).click();
+  const open = page.getByRole("button", { name: "Hide the client secrets of Fabrikam copy 6" });
+  const y = await scrollWindow(page);
+  expect(y).toBeGreaterThan(0);
+  // To a Team's page and its tabs, and back.
+  await orgTab(page, "Teams").click();
+  await page.getByRole("main").getByRole("link", { name: "Payments" }).click();
+  await expect(heading(page, "Payments")).toBeVisible();
+  await openTab(page, "App registrations");
+  await openTab(page, "Activity");
+
+  await back(page, at(p.team, "?tab=app-registrations"));
+  await back(page, at(p.team));
+  await back(page, at(`${p.o}/teams`));
+  await back(page, list);
+  await expect(open).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => scrollY(page)).toBe(y);
+  await forward(page, at(`${p.o}/teams`));
+  await forward(page, at(p.team));
+  await forward(page, at(p.team, "?tab=app-registrations"));
+  await back(page, at(p.team));
+  await back(page, at(`${p.o}/teams`));
+  await back(page, list);
+  await expect(open).toHaveAttribute("aria-expanded", "true");
+  await expect.poll(() => scrollY(page)).toBe(y);
+  expect(await storage()).toEqual({ local: 0, session: 0 });
+
+  // Leaving the page, as a reload does, writes nothing either.
+  await page.reload();
+  await expect(
+    page.getByRole("button", { name: "Show the client secrets of Fabrikam copy 6" }),
+  ).toHaveAttribute("aria-expanded", "false");
+  expect(await storage()).toEqual({ local: 0, session: 0 });
+  // The list loads again behind the page: let what's in flight finish.
+  await page.unrouteAll({ behavior: "wait" });
+});
+
+test.describe("what a person was doing is never restored", () => {
+  test("a dialog open on Back is gone on Forward, and did nothing", async ({ page }) => {
+    const p = await setUp(page);
+    await openOverview(page, p.org);
+    // Inside the app, so Back and Forward stay in the page, with all it remembers.
+    await orgTab(page, "Teams").click();
+    await page.getByRole("main").getByRole("link", { name: "Payments" }).click();
+    await expect(heading(page, "Payments")).toBeVisible();
+    await page.getByRole("button", { name: "Delete Team…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Delete the Payments Team?" });
+    await dialog.getByRole("textbox", { name: "Team name" }).fill("Payments");
+
+    await back(page, at(`${p.o}/teams`));
+    await expect(heading(page, "Teams")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await forward(page, at(p.team));
+    await expect(heading(page, "Payments")).toBeVisible();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    // Opening it again starts afresh.
+    await page.getByRole("button", { name: "Delete Team…" }).click();
+    await expect(dialog.getByRole("textbox", { name: "Team name" })).toHaveValue("");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    const teamId = p.team.split("/").at(-1) ?? "";
+    expect((await page.request.get(`${p.api}/teams/${teamId}`)).status()).toBe(200);
+  });
+
+  test("unsaved input is gone on Back, and the form shows what's saved", async ({ page }) => {
+    const p = await setUp(page);
+    const defaults = `${p.o}/defaults`;
+    await openOverview(page, p.org);
+    await orgTab(page, "Defaults").click();
+    const handling = page.getByRole("combobox", { name: "Orphan handling" });
+    await expect(handling).toHaveValue("delete");
+    await handling.selectOption("report_only");
+
+    await orgTab(page, "Teams").click();
+    await expect(heading(page, "Teams")).toBeVisible();
+    await back(page, at(defaults));
+    await expect(handling).toHaveValue("delete");
+    await forward(page, at(`${p.o}/teams`));
+    await back(page, at(defaults));
+    await expect(handling).toHaveValue("delete");
+  });
+
+  test("an email's stop link is read once: Back and Forward never ask again", async ({ page }) => {
+    const p = await setUp(page);
+    const teamId = p.team.split("/").at(-1) ?? "";
+    const notifications = `${p.o}/notifications`;
+    const link = `${notifications}?team=${teamId}&stop=digest`;
+    const dialog = page.getByRole("dialog", {
+      name: "Turn off the Team digest from the Payments Team?",
+    });
+    const notificationsHeading = heading(page, "Notifications");
+
+    await test.step("left with its question open", async () => {
+      await openOverview(page, p.org);
+      // Pushed onto the history from the page, without loading it again: the
+      // router's history takes a pushState for a navigation, as a link's.
+      // So Back and Forward stay in the page, with all it remembers.
+      await page.evaluate((to) => {
+        window.history.pushState(null, "", to);
+      }, link);
+      await expect(dialog).toBeVisible();
+      // Once read, it leaves the URL in place of its entry.
+      await expect(page).toHaveURL(at(notifications));
+      await back(page, at(p.o));
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await forward(page, at(notifications));
+      await expect(notificationsHeading).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    });
+
+    await test.step("confirmed, then left", async () => {
+      await openOverview(page, p.org);
+      await page.goto(link);
+      await dialog.getByRole("button", { name: "Turn off" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page).toHaveURL(at(notifications));
+      await orgTab(page, "Teams").click();
+      await expect(heading(page, "Teams")).toBeVisible();
+      await back(page, at(notifications));
+      await expect(notificationsHeading).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      await back(page, at(p.o));
+      await forward(page, at(notifications));
+      await expect(notificationsHeading).toBeVisible();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+    });
   });
 });

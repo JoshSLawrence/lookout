@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
 import { Ellipsis, MailPlus, Search, SearchX, Send, UserMinus } from "lucide-react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 
 import type { Invitation, Member, Role } from "../../api/client";
 import {
@@ -46,8 +46,13 @@ import {
   type PillTone,
 } from "../../components/ui";
 import { invitationStatusLabel, roleLabel } from "../../labels";
+import { useReplaceSearch } from "../../useUrlSearch";
 import { useUrlTab } from "../../useUrlTab";
-import { validateMembersSearch, type MembersTab } from "./membersSearch";
+import { trimmedSearch, useUrlSearchBox } from "../../useUrlSearchBox";
+import { MAX_MEMBER_SEARCH_LENGTH, validateMembersSearch, type MembersTab } from "./membersSearch";
+
+/** How long the search waits for typing to pause before it changes the URL. */
+const SEARCH_DEBOUNCE_MS = 300;
 import { useOrgSlug } from "./useOrgSlug";
 
 /**
@@ -127,7 +132,7 @@ export function MembersPage() {
             value: "members",
             label: "Members",
             count: members.data?.length,
-            content: <MembersPanel orgSlug={orgSlug} members={members} />,
+            content: <MembersPanel orgSlug={orgSlug} members={members} open={tab === "members"} />,
           },
           {
             value: "invitations",
@@ -170,17 +175,45 @@ function matches(member: Member, search: string): boolean {
   return [displayName, email, username].some((v) => v?.toLocaleLowerCase().includes(search));
 }
 
-/** The Members tab: every member, filtered by a search as you type. */
+/**
+ * The Members tab: every member, filtered by a search as you type. The
+ * search lives in the URL with the tab, as ?q=…, which follows once typing
+ * pauses, so Back returns to it.
+ */
 function MembersPanel({
   orgSlug,
   members,
+  open,
 }: {
   orgSlug: string;
   members: UseQueryResult<Member[]>;
+  /** Whether its tab is the open one. */
+  open: boolean;
 }) {
   const queryClient = useQueryClient();
-  const [search, setSearch] = useState("");
+  const q = validateMembersSearch(useSearch({ strict: false })).q;
+  const {
+    text: search,
+    setText: setSearch,
+    typed,
+    sent,
+    composition,
+  } = useUrlSearchBox(q, (text) => trimmedSearch(text.slice(0, MAX_MEMBER_SEARCH_LENGTH)));
   const needle = search.trim().toLocaleLowerCase();
+  const replaceSearch = useReplaceSearch();
+  const commitNow = () => {
+    sent(typed);
+    void replaceSearch(typed === undefined ? {} : { q: typed }, { keepScroll: true });
+  };
+  const commit = useEffectEvent(commitNow);
+  // Only while its tab is open: once another is, the URL is that tab's.
+  useEffect(() => {
+    if (!open || typed === q) return;
+    const timer = setTimeout(commit, SEARCH_DEBOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [open, typed, q]);
 
   // A change to your own role or membership changes what you can see.
   const refresh = () =>
@@ -224,11 +257,17 @@ function MembersPanel({
               aria-label="Search members"
               placeholder="Name, email or username…"
               value={search}
-              maxLength={200}
+              maxLength={MAX_MEMBER_SEARCH_LENGTH}
               autoComplete="off"
               spellCheck={false}
               onChange={(e) => {
                 setSearch(e.target.value);
+              }}
+              {...composition}
+              // Leaving the box, such as for a link or a tab, puts what's
+              // typed in the URL at once, so the entry keeps it.
+              onBlur={() => {
+                if (open && typed !== q) commitNow();
               }}
               className="pl-8"
             />

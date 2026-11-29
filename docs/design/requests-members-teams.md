@@ -146,7 +146,7 @@ Isolation tests (`isolation_test.go`) cover every new route; non-members get 404
 - **Decided** table: Request, Outcome (pill + `Automatic` outline pill), Decided (time, "by Name"), Reason. This is today's Decided table, with the kind in the Request column.
 - Empty states: "Nothing to decide" / "You haven't asked for anything" (with "Browse Teams" action) / "Nothing decided yet".
 
-**Team page.** Non-members see the header action **Request to join** (primary) or, while pending, the `Request pending` pill and a ghost **Cancel request**. Team owners see, on the Members tab, a `Callout` tone info: "2 people are asking to join. Review them in Requests" linking to `/requests?tab=decide&kind=membership&teamId=…`.
+**Team page.** Non-members see the header action **Request to join** (primary) or, while pending, the `Request pending` pill and a ghost **Cancel request**. Team owners see, on the Members tab, a `Callout` tone info: "2 people are asking to join. Review them in Requests" linking to `/requests?kind=membership&teamId=…`.
 
 **Sidebar.** Organization group: Overview, App registrations, Teams, Requests (count), Subscriptions. Administration: Members, Entra tenants, Defaults, Mail connection, Email deliveries, Audit log. Update direction.md §3 App shell accordingly.
 

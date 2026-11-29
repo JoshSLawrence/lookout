@@ -1,4 +1,5 @@
-import { validateAuditSearch, type AuditFilters } from "./auditFilters";
+import { activitySearch } from "./activitySearch";
+import type { AuditFilters } from "./auditFilters";
 
 /** The Team page's tabs. */
 export const teamTabs = [
@@ -37,20 +38,18 @@ export function validateTeamSearch(search: Record<string, unknown>): TeamSearch 
   const tab = teamTabs.find((t) => t === search.tab) ?? renamedTabs.get(search.tab);
   if (tab === undefined) return {};
   if (tab !== "activity") return { tab };
-  return { tab, ...teamActivityFilters(search) };
+  return { tab, ...teamActivityFilters({ ...search, tab }) };
 }
 
 /** The Activity's filters in a Team page search. */
 export function activityFilters(search: TeamSearch): AuditFilters {
-  return search.tab === "activity" ? teamActivityFilters(search as Record<string, unknown>) : {};
+  return teamActivityFilters(search as Record<string, unknown>);
 }
 
 /**
  * The audit log's filters that a Team's Activity offers: all but the Team,
- * which it fixes, so none is set that the filter bar can't show or clear.
+ * which it fixes.
  */
 function teamActivityFilters(search: Record<string, unknown>): AuditFilters {
-  const filters = validateAuditSearch(search);
-  delete filters.teamId;
-  return filters;
+  return activitySearch(search, ["appRegistrationId", "entraTenantId"]);
 }

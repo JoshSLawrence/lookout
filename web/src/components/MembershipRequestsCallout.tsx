@@ -28,7 +28,7 @@ export function MembershipRequestsCallout({
         <Link
           to="/o/$orgSlug/requests"
           params={{ orgSlug }}
-          search={{ tab: "decide", kind: "membership", teamId }}
+          search={{ kind: "membership", teamId }}
           className={`font-medium ${linkStyles}`}
         >
           Review them in Requests

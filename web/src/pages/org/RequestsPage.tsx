@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import { Check, CheckCheck, Inbox, SearchX, Send, X } from "lucide-react";
 import { Fragment, useId, useRef, useState, type ReactNode } from "react";
 
@@ -60,6 +60,9 @@ import {
   type RequestsSearch,
   type RequestsTab,
 } from "../../requests";
+import { useEntryOpen } from "../../useEntryOpen";
+import { useReplaceSearch } from "../../useUrlSearch";
+import { useUrlTab } from "../../useUrlTab";
 import { useWidth } from "../../useWidth";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -134,16 +137,19 @@ function useReloadRequests(orgSlug: string) {
 export function RequestsPage() {
   const orgSlug = useOrgSlug();
   const search = validateRequestsSearch(useSearch({ strict: false }));
-  const navigate = useNavigate();
-  const setSearch = (next: RequestsSearch, replace = true) => {
-    void navigate({
-      to: "/o/$orgSlug/requests",
-      params: { orgSlug },
-      search: validateRequestsSearch(next as Record<string, unknown>),
-      replace,
+  // The open tab lives in the URL, and a tab opens an entry; the filters
+  // are the page's, and stay as each tab opens.
+  const [tab, openTab] = useUrlTab(search.tab, "decide", {
+    kind: search.kind,
+    teamId: search.teamId,
+  });
+  const replaceSearch = useReplaceSearch();
+  // A filter changes the entry it's on, and leaves the page where it is.
+  const setFilters = (next: Omit<RequestsSearch, "tab">) => {
+    void replaceSearch((prev) => ({ ...prev, kind: next.kind, teamId: next.teamId }), {
+      keepScroll: true,
     });
   };
-  const tab = search.tab ?? "decide";
 
   const claimPending = useQuery(claimRequestsQuery(orgSlug, "pending"));
   const claimDecided = useQuery(claimRequestsQuery(orgSlug, "decided"));
@@ -173,7 +179,7 @@ export function RequestsPage() {
         )?.request.team.name ?? "A Team");
   const filtered = search.kind !== undefined || search.teamId !== undefined;
   const clearFilters = () => {
-    setSearch({ tab: search.tab });
+    setFilters({});
   };
   // One dialog for the page rather than one per row, so it outlasts the
   // row it decides, which leaves the table once decided.
@@ -253,14 +259,14 @@ export function RequestsPage() {
         search={search}
         teamName={teamName}
         onChange={(next) => {
-          setSearch(next);
+          setFilters({ kind: next.kind, teamId: next.teamId });
         }}
       />
       <Tabs
         label="Requests"
         value={tab}
         onValueChange={(v) => {
-          setSearch({ ...search, tab: v as RequestsTab }, false);
+          openTab(v as RequestsTab);
         }}
         tabs={[
           {
@@ -602,7 +608,8 @@ function PendingRow({
   columns: number;
   actions: ReactNode;
 }) {
-  const [open, setOpen] = useState(false);
+  // Kept with the history entry, so Back opens it again.
+  const [open, setOpen] = useEntryOpen(`request ${item.request.id}`);
   const detailId = useId();
   const text = requestText(item);
   const pending = (

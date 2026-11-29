@@ -107,9 +107,7 @@ test("the Overview shows each member their Teams, and the Requests they can act 
   );
   await checkOverview(dana, "team-owner", testInfo);
   await row.getByRole("link", { name: `1 to decide for ${team}` }).click();
-  await expect(dana).toHaveURL(
-    new RegExp(`/requests\\?tab=decide&kind=membership&teamId=${String(teamId)}$`),
-  );
+  await expect(dana).toHaveURL(new RegExp(`/requests\\?kind=membership&teamId=${String(teamId)}$`));
   await expect(
     dana.getByRole("button", { name: /^Approve Mallory Spoofer’s request/ }),
   ).toBeVisible();

@@ -12,6 +12,7 @@ import {
   syncModeWords,
   syncState,
   validateEntraTenantSearch,
+  validateEntraTenantsSearch,
 } from "./entraTenants";
 import { selfRotation } from "./test/handlers";
 
@@ -225,4 +226,34 @@ describe("how an Entra tenant syncs, in words", () => {
       "List sync, every hour",
     );
   });
+});
+
+describe("the Entra tenant page's Activity filters", () => {
+  const team = "7e7e7e7e-0000-4000-8000-000000000001";
+  it("are kept with its tab, less the Entra tenant it fixes", () => {
+    expect(
+      validateEntraTenantSearch({
+        tab: "activity",
+        group: "connections",
+        teamId: team,
+        entraTenantId: never.tenantId,
+      }),
+    ).toEqual({ tab: "activity", group: "connections", teamId: team });
+    expect(validateEntraTenantSearch({ tab: "details", group: "connections" })).toEqual({
+      tab: "details",
+    });
+  });
+});
+
+describe("validateEntraTenantsSearch", () => {
+  it.each([true, "true"])("keeps can't sync, from %j", (cantSync) => {
+    expect(validateEntraTenantsSearch({ cantSync })).toEqual({ cantSync: true });
+  });
+
+  it.each([{}, { cantSync: false }, { cantSync: "yes" }, { x: 1 }])(
+    "shows all for %j",
+    (search) => {
+      expect(validateEntraTenantsSearch(search)).toEqual({});
+    },
+  );
 });

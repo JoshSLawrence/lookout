@@ -1,7 +1,15 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useSearch } from "@tanstack/react-router";
 import { Bell, ChevronDown, Inbox, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import type {
   AppRegistration,
@@ -49,7 +57,10 @@ import {
 import { controlFocus, controlMotion, toneStyles } from "../../components/ui/styles";
 import { isConnection, managementLabel, managements, writeAccessLabel } from "../../labels";
 import { draftFromMasterList } from "../../subscriptions";
+import { useEntryOpen } from "../../useEntryOpen";
+import { useReplaceSearch } from "../../useUrlSearch";
 import { useWidth } from "../../useWidth";
+import { useUrlSearchBox } from "../../useUrlSearchBox";
 import {
   bindingStates,
   isFiltered,
@@ -69,14 +80,9 @@ const NAME_DEBOUNCE_MS = 300;
 export function AppRegistrationsPage() {
   const orgSlug = useOrgSlug();
   const search = validateMasterListSearch(useSearch({ strict: false }));
-  const navigate = useNavigate();
+  const replaceSearch = useReplaceSearch();
   const setSearch = (next: MasterListSearch) => {
-    void navigate({
-      to: "/o/$orgSlug/app-registrations",
-      params: { orgSlug },
-      search: validateMasterListSearch(next as Record<string, unknown>),
-      replace: true,
-    });
+    void replaceSearch(validateMasterListSearch(next));
   };
   const clearFilters = () => {
     setSearch({ sort: search.sort, order: search.order });
@@ -719,22 +725,19 @@ function Filters({
   );
 
   // The name filter waits for typing to pause before it changes the URL.
-  const [name, setName] = useState(search.name ?? "");
-  const [lastName, setLastName] = useState(search.name);
-  if (search.name !== lastName) {
-    // The URL changed under the box, such as on Back: follow it.
-    setLastName(search.name);
-    setName(search.name ?? "");
-  }
+  const { text: name, setText: setName, typed, sent, composition } = useUrlSearchBox(search.name);
+  const sendNow = () => {
+    sent(typed);
+    onChange({ ...search, name: typed });
+  };
+  const send = useEffectEvent(sendNow);
   useEffect(() => {
-    if (name.trim() === (search.name ?? "")) return;
-    const timer = setTimeout(() => {
-      onChange({ ...search, name: name.trim() || undefined });
-    }, NAME_DEBOUNCE_MS);
+    if (typed === search.name) return;
+    const timer = setTimeout(send, NAME_DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
     };
-  }, [name, search, onChange]);
+  }, [typed, search.name]);
 
   const team =
     search.teamId ??
@@ -765,6 +768,12 @@ function Filters({
             maxLength={200}
             onChange={(e) => {
               setName(e.target.value);
+            }}
+            {...composition}
+            // Leaving the box, such as for a link, puts what's typed in the
+            // URL at once, so the entry keeps it.
+            onBlur={() => {
+              if (typed !== search.name) sendNow();
             }}
             className="pl-8"
           />
@@ -1077,7 +1086,8 @@ function Row({
   tenant: EntraTenant | undefined;
   layout: Layout;
 }) {
-  const [open, setOpen] = useState(false);
+  // Kept with the history entry, so Back opens it again.
+  const [open, setOpen] = useEntryOpen(`app-registration ${app.id}`);
   const detailId = useId();
   const phone = !layout.expiry;
   const attention = <BindingsAttention app={app} />;

@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery } from "@tanstack/react-query";
-import { useNavigate, useSearch } from "@tanstack/react-router";
+import { useSearch } from "@tanstack/react-router";
 
 import {
   auditActionsQuery,
@@ -21,6 +21,7 @@ import { AuditFilterBar, type FilterOption } from "../../components/AuditFilterB
 import { AuditTable } from "../../components/AuditTable";
 import { ErrorAlert, Loading, PageHeader, pageWidth } from "../../components/ui";
 import { saveDownload } from "../../download";
+import { useReplaceSearch } from "../../useUrlSearch";
 import { AdminsOnly } from "./MembersPage";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -61,7 +62,7 @@ export function OrgAuditPage() {
  */
 function OrgAuditLog({ orgSlug }: { orgSlug: string }) {
   const filters = validateAuditSearch(useSearch({ strict: false }));
-  const navigate = useNavigate();
+  const replaceSearch = useReplaceSearch();
   const download = useMutation({
     mutationFn: (format: ExportFormat) => exportOrgAudit(orgSlug, toAuditQuery(filters), format),
     onSuccess: saveDownload,
@@ -69,12 +70,7 @@ function OrgAuditLog({ orgSlug }: { orgSlug: string }) {
   const setFilters = (next: AuditFilters) => {
     // An export error was about the old filters.
     download.reset();
-    void navigate({
-      to: "/o/$orgSlug/audit",
-      params: { orgSlug },
-      search: validateAuditSearch(next as Record<string, unknown>),
-      replace: true,
-    });
+    void replaceSearch(validateAuditSearch(next as Record<string, unknown>));
   };
 
   // The filter's options. Each one that doesn't load just isn't offered.

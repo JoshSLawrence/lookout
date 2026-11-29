@@ -26,6 +26,40 @@ function restrictClass(regex, message) {
   }));
 }
 
+// Back and Forward (docs/design/direction.md §3): a tab a person chooses
+// opens a history entry, through useUrlTab, and anything else changes the
+// entry it's on, through useReplaceSearch. Only those two navigate in place
+// of an entry, or open a tab, so a page can't take another way by mistake.
+// It reads the code as written, so it doesn't catch everything: navigate
+// under another name, an options object built before the call, or the
+// history itself (router.history.replace). backForward.test.ts checks the
+// pages' tabs another way.
+const navigateCall =
+  ":matches(CallExpression[callee.name='navigate'], CallExpression[callee.property.name='navigate'])";
+const historyRules = [
+  {
+    selector: `${navigateCall} > ObjectExpression > Property[key.name='replace']`,
+    message:
+      "A navigation in place of the history entry: change a filter, search or sort with useReplaceSearch, and open a tab with useUrlTab (docs/design/direction.md §3, Back and Forward).",
+  },
+  {
+    selector: "JSXOpeningElement[name.name='Link'] > JSXAttribute[name.name='replace']",
+    message:
+      "A link opens a history entry. To change the one the page is on, use useReplaceSearch (docs/design/direction.md §3, Back and Forward).",
+  },
+  {
+    selector: `${navigateCall} > ObjectExpression > Property[key.name='search'] > ObjectExpression > Property[key.name='tab']`,
+    message:
+      "A tab opens through useUrlTab, which opens a history entry for it and gives the first tab no parameter (docs/design/direction.md §3, Back and Forward).",
+  },
+  {
+    selector:
+      "CallExpression[callee.name='replaceSearch'] > ObjectExpression > Property[key.name='tab']",
+    message:
+      "A tab opens through useUrlTab, which opens a history entry for it; useReplaceSearch keeps the tab that's open (docs/design/direction.md §3, Back and Forward).",
+  },
+];
+
 const restrictedClasses = [
   ...restrictClass(
     rawPaletteClass,
@@ -59,6 +93,21 @@ export default defineConfig([
     // Colours come from the design tokens (docs/design/direction.md), never
     // raw Tailwind palette classes, and a link's look from the link styles.
     files: ["**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...restrictedClasses,
+        ...restrictClass(
+          linkColour,
+          "Link colour: use linkStyles or dataLinkStyles from components/ui (docs/design/direction.md, Links).",
+        ),
+        ...historyRules,
+      ],
+    },
+  },
+  {
+    // The two ways to navigate in place of an entry, and to open a tab.
+    files: ["src/useUrlTab.ts", "src/useUrlSearch.ts"],
     rules: {
       "no-restricted-syntax": [
         "error",

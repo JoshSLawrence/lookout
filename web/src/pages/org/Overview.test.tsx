@@ -700,7 +700,7 @@ describe("the Overview", () => {
     const toDecide = within(paymentsRow).getByRole("link", { name: "2 to decide for Payments" });
     expect(toDecide).toHaveAttribute(
       "href",
-      `/o/fabrikam/requests?tab=decide&kind=membership&teamId=${payments.id}`,
+      `/o/fabrikam/requests?kind=membership&teamId=${payments.id}`,
     );
     // Billing's are for its own Team owners to decide.
     expect(billingRow).toHaveTextContent(/—$/);

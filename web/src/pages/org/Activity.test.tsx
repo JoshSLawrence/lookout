@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -446,12 +446,23 @@ describe("an app registration's Activity", () => {
     });
     expect(asked.every((q) => !q.has("appRegistrationId") && !q.has("entraTenantId"))).toBe(true);
 
-    // Another tab keeps what it loaded, and coming back asks for nothing.
+    // The filters live in the URL with the tab, and a filter changes the
+    // entry it's on. Another tab keeps what it loaded, and Back to the
+    // filtered Activity asks for nothing.
+    expect(new URLSearchParams(window.location.search).get("teamId")).toBe(payments.id);
     const requests = asked.length;
     await userEvent.click(screen.getByRole("tab", { name: "Details" }));
     expect(panel).not.toBeVisible();
-    await userEvent.click(tab);
-    expect(within(activity).getByText("Team: Payments")).toBeVisible();
+    await waitFor(() => {
+      expect(window.location.search).toBe("?tab=details");
+    });
+    act(() => {
+      window.history.back();
+    });
+    await waitFor(() => {
+      expect(tab).toHaveAttribute("aria-selected", "true");
+    });
+    expect(await within(activity).findByText("Team: Payments")).toBeVisible();
     expect(asked).toHaveLength(requests);
   });
 

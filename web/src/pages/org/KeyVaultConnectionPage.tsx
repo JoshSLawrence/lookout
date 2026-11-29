@@ -49,6 +49,7 @@ import {
   type Tab,
 } from "../../components/ui";
 import {
+  keyVaultConnectionActivityFilters,
   validateKeyVaultConnectionSearch,
   type KeyVaultConnectionTab,
 } from "../../keyVaultConnectionSearch";
@@ -126,7 +127,7 @@ function ConnectionView({
   /** Why it can't be reloaded: what's shown is what last loaded. */
   error: Error | null;
 }) {
-  const [tab, openTab] = useOpenTab();
+  const { tab, openTab, activityFilters } = useOpenTab();
   // The Activity loads once it's first opened, and then keeps its filters.
   const [activityOpened, setActivityOpened] = useState(tab === "activity");
   if (tab === "activity" && !activityOpened) setActivityOpened(true);
@@ -166,6 +167,7 @@ function ConnectionView({
             label={`Activity of ${c.displayName}`}
             of={{ keyVaultConnectionId: c.id }}
             options={{}}
+            filters={activityFilters}
           />
         </>
       ),
@@ -256,10 +258,15 @@ function ConnectionView({
   );
 }
 
-/** The open tab, which lives in the URL. */
+/** The open tab, and its Activity's filters, which live in the URL. */
 function useOpenTab() {
   const search = validateKeyVaultConnectionSearch(useSearch({ strict: false }));
-  return useUrlTab(search.tab, "connection");
+  const [tab, openTab] = useUrlTab(search.tab, "connection");
+  return {
+    tab,
+    openTab,
+    activityFilters: keyVaultConnectionActivityFilters(search as Record<string, unknown>),
+  } as const;
 }
 
 /** Its Entra tenant, as a data link where it's registered, and its client ID. */

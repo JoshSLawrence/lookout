@@ -1,6 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
 import {
-  Outlet,
   createRootRouteWithContext,
   createRoute,
   createRouter,
@@ -14,7 +13,12 @@ import { UnauthorizedError } from "./api/client";
 import { meQuery } from "./api/queries";
 import { validateAppRegistrationSearch, type AppRegistrationSearch } from "./appRegistrationSearch";
 import { validateAuditSearch, type AuditFilters } from "./auditFilters";
-import { validateEntraTenantSearch, type EntraTenantSearch } from "./entraTenants";
+import {
+  validateEntraTenantSearch,
+  validateEntraTenantsSearch,
+  type EntraTenantSearch,
+  type EntraTenantsSearch,
+} from "./entraTenants";
 import { AppShell } from "./components/AppShell";
 import {
   AppRegistrationCrumb,
@@ -79,6 +83,7 @@ import {
   type SignInSearch,
 } from "./signIn";
 import { validateSubscriptionDraft, type SubscriptionDraft } from "./subscriptions";
+import { RouterRoot } from "./RouterRoot";
 import { validateStopSearch, type StopSearch } from "./teamEmailStop";
 
 export interface RouterContext {
@@ -86,7 +91,7 @@ export interface RouterContext {
 }
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
-  component: Outlet,
+  component: RouterRoot,
 });
 
 // Without a session, every page lands here, with the page in returnTo, so
@@ -264,10 +269,14 @@ const invitationsRoute = createRoute({
   },
 });
 
+// The Entra tenants. Its "can't sync" filter lives in the URL, so Back
+// returns to it.
 const entraTenantsRoute = createRoute({
   getParentRoute: () => orgRoute,
   path: "/entra-tenants",
   staticData: { crumb: "Entra tenants" },
+  validateSearch: (search: Record<string, unknown>): EntraTenantsSearch =>
+    validateEntraTenantsSearch(search),
   component: EntraTenantsPage,
 });
 

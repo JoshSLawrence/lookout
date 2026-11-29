@@ -20,3 +20,37 @@ describe("validateAppRegistrationSearch", () => {
     expect(validateAppRegistrationSearch({ binding, tab: "details" })).toEqual({ binding });
   });
 });
+
+describe("each tab's own filters", () => {
+  const team = "7e7e7e7e-0000-4000-8000-000000000001";
+  const other = "8e8e8e8e-0000-4000-8000-000000000001";
+
+  it("keeps the Activity's, with its tab only, and of the objects only the Team", () => {
+    expect(
+      validateAppRegistrationSearch({
+        tab: "activity",
+        group: "claims",
+        teamId: team,
+        appRegistrationId: other,
+        entraTenantId: other,
+      }),
+    ).toEqual({ tab: "activity", group: "claims", teamId: team });
+    expect(validateAppRegistrationSearch({ tab: "details", group: "claims" })).toEqual({
+      tab: "details",
+    });
+  });
+
+  it("keeps needs attention with Rotation bindings only", () => {
+    expect(validateAppRegistrationSearch({ needsAttention: true })).toEqual({
+      needsAttention: true,
+    });
+    expect(validateAppRegistrationSearch({ needsAttention: "true" })).toEqual({
+      needsAttention: true,
+    });
+    expect(validateAppRegistrationSearch({ needsAttention: "yes" })).toEqual({});
+    expect(validateAppRegistrationSearch({ tab: "details", needsAttention: true })).toEqual({
+      tab: "details",
+    });
+    expect(validateAppRegistrationSearch({ binding, needsAttention: true })).toEqual({ binding });
+  });
+});
