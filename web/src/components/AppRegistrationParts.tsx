@@ -362,7 +362,7 @@ export function ClientSecretExpiry({
 
 /** The Orphaned pill's full label, its tooltip and accessible name. */
 export const orphanedLabel =
-  "Orphaned client secret: Lookout created it but never received its value, so nothing holds it. Delete it in Entra.";
+  "Orphaned client secret: Lookout created it but no longer has its value, so nothing holds it. Delete it in Entra.";
 
 /**
  * Marks a client secret Lookout found orphaned and left in Entra: a short

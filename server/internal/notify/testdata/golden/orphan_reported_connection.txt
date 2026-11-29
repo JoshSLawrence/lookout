@@ -5,7 +5,7 @@ An orphaned client secret was left on Lookout mail sender
 
 Orphaned · left in Entra · Lookout mail sender
 
-Lookout created it but never received its value, so no Key Vault secret
+Lookout created it but no longer has its value, so no Key Vault secret
 or Lookout connection holds it: a working credential that nothing uses.
 Orphan handling is Report only, so Lookout left it in Entra, and won’t
 email about this client secret again.

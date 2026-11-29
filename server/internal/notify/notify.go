@@ -143,7 +143,7 @@ const (
 	// in, by address.
 	KindOrganizationDigest Kind = "organization_digest"
 	// KindOrphanReported is Lookout finding an orphaned client secret, one
-	// it created but never received the value of, while the Organization's
+	// it created but no longer has the value of, while the Organization's
 	// Orphan handling is Report only, so it leaves it in Entra. It goes,
 	// once for each orphaned client secret, to the app registration's
 	// Recipients: the claiming Team's members and its Rotation bindings'

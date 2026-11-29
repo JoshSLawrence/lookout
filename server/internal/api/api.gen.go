@@ -1899,7 +1899,7 @@ type ClientSecret struct {
 	Managed bool `json:"managed"`
 
 	// Orphaned Whether it's an orphaned client secret that Lookout found and
-	// left in Entra: one Lookout created but never received the value
+	// left in Entra: one Lookout created but no longer has the value
 	// of, so nothing holds it. Lookout leaves one under Orphan
 	// handling `report_only`, or while Entra won't delete it.
 	Orphaned bool       `json:"orphaned"`

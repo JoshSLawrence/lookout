@@ -1316,7 +1316,7 @@ export interface paths {
         /**
          * Get the Organization's Orphan handling
          * @description Any member. What Lookout does with an orphaned client secret it
-         *     finds, one it created on an app registration but never received
+         *     finds, one it created on an app registration but no longer has
          *     the value of: `delete` it from Entra, the default, or
          *     `report_only`, which leaves it in Entra, shows it as orphaned and
          *     emails the app registration's Recipients about it once. It applies
@@ -4877,7 +4877,7 @@ export interface components {
             superseded: boolean;
             /**
              * @description Whether it's an orphaned client secret that Lookout found and
-             *     left in Entra: one Lookout created but never received the value
+             *     left in Entra: one Lookout created but no longer has the value
              *     of, so nothing holds it. Lookout leaves one under Orphan
              *     handling `report_only`, or while Entra won't delete it.
              */

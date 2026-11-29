@@ -3,7 +3,7 @@
 {{- define "content" -}}
 {{template "eyebrow" (eyebrow (pill "warning" "Orphaned · left in Entra") (or (and .TeamName (printf "%s Team · %s" .TeamName .AppRegistrationName)) .AppRegistrationName))}}
 {{template "title" (printf "An orphaned client secret was left on %s" .AppRegistrationName)}}
-{{template "lede" (printf "Lookout created it but never received its value, so no Key Vault secret%s holds it: a working credential that nothing uses. Orphan handling is Report only, so Lookout left it in Entra, and won’t email about this client secret again." (or (and .Connection " or Lookout connection") ""))}}
+{{template "lede" (printf "Lookout created it but no longer has its value, so no Key Vault secret%s holds it: a working credential that nothing uses. Orphan handling is Report only, so Lookout left it in Entra, and won’t email about this client secret again." (or (and .Connection " or Lookout connection") ""))}}
 {{template "deftable" (deftable "Orphaned client secret"
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
   (row "Key ID" "mono" .KeyID)
