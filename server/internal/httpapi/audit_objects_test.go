@@ -184,3 +184,65 @@ func TestAuditPageObjectsStayInTheOrganization(t *testing.T) {
 		t.Errorf("Fabrikam's audit log doesn't offer its own Team: %v", objects)
 	}
 }
+
+// What a reader isn't sent of an entry, by TeamDetails and AdminDetails,
+// isn't among a page's objects either: a former Team's Rotation binding's
+// Registered vault, and the connection that reaches it. An Organization
+// admin, who is sent both, is offered the vault.
+func TestAuditPageObjectsLeaveOutWhatTheReaderIsNotSent(t *testing.T) {
+	parallel(t)
+	f := newActivityFixture(t)
+	h := f.h
+	app := h.appRegistration(f.avery, "contoso", f.appID).AppRegistration
+	if len(app.ClientSecrets) < 2 {
+		t.Fatalf("%s has %d client secrets, want 2: one for each binding", f.appName, len(app.ClientSecrets))
+	}
+	const vaultURI = "https://contoso-payments.vault.azure.net/"
+	res := h.call(f.avery, http.MethodPost, "/api/v1/orgs/contoso/key-vaults", api.RegisterKeyVaultRequest{
+		Name: "Payments production", VaultUri: vaultURI, Connection: *entraRef(f.tenantID),
+		Sharing: api.SetRegisteredVaultSharing{TeamIds: &[]uuid.UUID{f.payments}},
+	})
+	wantStatus(t, res, http.StatusCreated)
+	vault := decode[api.RegisteredVault](t, res).Id
+	path := appPath(f.appID)
+	res = h.call(f.avery, http.MethodPost, path+"/bindings", api.CreateRotationBindingRequest{
+		ClientSecretId: app.ClientSecrets[1].Id, RegisteredVaultId: &vault, KeyVaultSecretName: "payroll-api-production",
+	})
+	wantStatus(t, res, http.StatusCreated)
+	// Billing takes the app registration over, so Payments' binding is a
+	// former Team's to Mallory.
+	wantStatus(t, h.call(f.avery, http.MethodPost, path+"/release", nil), http.StatusOK)
+	wantStatus(t, h.call(f.avery, http.MethodPost, path+"/claim", api.ClaimAppRegistrationRequest{TeamId: f.billing}), http.StatusOK)
+
+	created := func(entries []api.AuditEntry) api.AuditEntry {
+		t.Helper()
+		for _, e := range entries {
+			if e.Action == string(audit.BindingCreated) && e.Details["keyVaultSecretName"] == "payroll-api-production" {
+				return e
+			}
+		}
+		t.Fatal("no rotation_binding.created for the binding on the Registered vault")
+		return api.AuditEntry{}
+	}
+	// An Organization admin is sent the vault and its connection, and
+	// offered the vault.
+	if d := created(f.activity(t, f.dana, path+"/activity", nil, audit.MaxPageSize)).Details; d["registeredVaultId"] != vault.String() || d["vaultConnectionId"] == nil {
+		t.Fatalf("an Organization admin isn't sent the binding's vault and connection: %v", d)
+	}
+	has := slices.Contains(f.objectsOn(t, f.dana, path+"/activity", nil)[api.AuditObjectTypeKeyVault], vault.String())
+	if !has {
+		t.Error("an Organization admin isn't offered the binding's Registered vault")
+	}
+	// Mallory is sent neither, and offered neither.
+	d := created(f.activity(t, f.mallory, path+"/activity", nil, audit.MaxPageSize)).Details
+	for _, k := range []string{"registeredVaultId", "registeredVault", "vaultConnectionId", "vaultConnectionKind"} {
+		if _, ok := d[k]; ok {
+			t.Errorf("Mallory, on Billing, is sent %s of Payments' binding: %v", k, d)
+		}
+	}
+	for typ, ids := range f.objectsOn(t, f.mallory, path+"/activity", nil) {
+		if slices.Contains(ids, vault.String()) {
+			t.Errorf("Mallory is offered the Registered vault of Payments' binding, as %s", typ)
+		}
+	}
+}
