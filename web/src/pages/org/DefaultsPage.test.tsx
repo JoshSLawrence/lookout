@@ -546,6 +546,7 @@ describe("Organization defaults", () => {
             days: 45,
           },
         ],
+        teamDefaults: [],
       }),
     );
     renderApp("/o/contoso/defaults");

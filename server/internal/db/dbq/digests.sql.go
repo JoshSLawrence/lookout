@@ -1184,12 +1184,10 @@ FROM rotation_bindings b
 JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
 JOIN app_registration_view a ON a.id = b.app_registration_id
 LEFT JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
-LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
-CROSS JOIN LATERAL (SELECT
-    CASE WHEN d.rotation_threshold_locked THEN d.rotation_threshold_days
-        ELSE coalesce(b.rotation_threshold_days, d.rotation_threshold_days, $1::integer)
-    END AS threshold_days
-) e
+JOIN LATERAL (SELECT
+    coalesce(p.rotation_threshold_days, $1::integer) AS threshold_days
+    FROM binding_policy_view p WHERE p.binding_id = b.id
+) e ON true
 WHERE b.organization_id = $2 AND a.organization_id = $2
   AND ($3::uuid IS NULL OR a.team_id = $3::uuid)
   AND c.end_at IS NOT NULL AND b.paused_at IS NULL AND b.broken_at IS NULL

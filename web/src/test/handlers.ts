@@ -57,6 +57,12 @@ function noContent(
 type Me = ResponseBody<"/api/v1/me", "get", 200>;
 type MyOrganization = Me["organizations"][number];
 
+type RotationValues = ResponseBody<
+  "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults",
+  "get",
+  200
+>["effective"];
+
 type SelfRotation = ResponseBody<
   "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation",
   "put",
@@ -88,6 +94,20 @@ type Team = ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}", "get", 200>;
  * count Teams, "Team 0001" onward, that the signed-in Account isn't on:
  * more than the API lists at once when count is over 500.
  */
+/**
+ * Where a Rotation binding's values come from when nothing below the
+ * Organization sets any, under the built-in defaults.
+ */
+export function organizationSources(): RotationValues {
+  const org = (days: number) => ({ days, source: "organization" as const, lockedBy: null });
+  return {
+    lifetimeDays: org(180),
+    rotationThresholdDays: org(30),
+    headsUpOffsetDays: org(40),
+    deletionWarningOffsetDays: org(15),
+  };
+}
+
 export function manyTeams(count: number): Team[] {
   return Array.from({ length: count }, (_, i) => {
     const n = String(i + 1).padStart(4, "0");
@@ -763,7 +783,10 @@ export const handlers = {
     json("get", "/api/v1/orgs/{orgSlug}/defaults", 200, body),
 
   rotationOverrides: (
-    body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults/overrides", "get", 200> = { overrides: [] },
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults/overrides", "get", 200> = {
+      overrides: [],
+      teamDefaults: [],
+    },
   ) => json("get", "/api/v1/orgs/{orgSlug}/defaults/overrides", 200, body),
 
   /** Answers each PUT with the defaults it was sent. */

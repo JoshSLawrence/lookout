@@ -12,7 +12,7 @@ import type {
 import { rotationBindingQuery } from "../../api/queries";
 import { ROTATION_REFRESH_MS, formatTimeOfDay } from "../../rotation";
 import { builtinDefaults } from "../../rotationPolicy";
-import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
+import { contoso, handlers, organizationSources, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -99,6 +99,7 @@ const healthy: RotationBinding = {
     deletionWarningOffsetDays: 15,
   },
   invalidReason: null,
+  sources: organizationSources(),
   extraRecipients: [],
   blockedExtraRecipients: [],
   state: "active",

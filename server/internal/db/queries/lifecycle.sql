@@ -4,9 +4,8 @@
 -- next thing it warns about happens, and only if due_at is no more than
 -- catch_up_secs before Lookout first saw the client secret in the role
 -- the event is about, so nothing fires for an offset that passed long
--- before then. The offsets resolve as rotation does: a Locked Organization
--- default wins, then the binding's own, then the Organization default,
--- then the built-in one. An offset counts days of 24 hours, whatever the
+-- before then. The offsets resolve as rotation does, by
+-- binding_policy_view, then the built-in one. An offset counts days of 24 hours, whatever the
 -- session's time zone.
 
 -- name: ListDueHeadsUps :many
@@ -28,15 +27,11 @@ JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
 JOIN app_registration_view a ON a.id = b.app_registration_id
 JOIN organizations o ON o.id = b.organization_id
 LEFT JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
-LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
-CROSS JOIN LATERAL (SELECT
-    CASE WHEN d.heads_up_offset_locked THEN d.heads_up_offset_days
-        ELSE coalesce(b.heads_up_offset_days, d.heads_up_offset_days, sqlc.arg(builtin_heads_up_days)::integer)
-    END AS heads_up_days,
-    CASE WHEN d.rotation_threshold_locked THEN d.rotation_threshold_days
-        ELSE coalesce(b.rotation_threshold_days, d.rotation_threshold_days, sqlc.arg(builtin_threshold_days)::integer)
-    END AS threshold_days
-) e
+JOIN LATERAL (SELECT
+    coalesce(p.heads_up_offset_days, sqlc.arg(builtin_heads_up_days)::integer) AS heads_up_days,
+    coalesce(p.rotation_threshold_days, sqlc.arg(builtin_threshold_days)::integer) AS threshold_days
+    FROM binding_policy_view p WHERE p.binding_id = b.id
+) e ON true
 WHERE c.end_at IS NOT NULL
   AND b.paused_at IS NULL AND b.broken_at IS NULL AND b.rotation_requested_at IS NULL
   AND c.end_at <= sqlc.arg(now)::timestamptz + make_interval(hours => e.heads_up_days * 24)
@@ -68,12 +63,10 @@ JOIN rotation_bindings b ON b.id = c.binding_id
 JOIN app_registration_view a ON a.id = b.app_registration_id
 JOIN organizations o ON o.id = b.organization_id
 LEFT JOIN client_secrets s ON s.app_registration_id = c.app_registration_id AND s.key_id = c.key_id
-LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
-CROSS JOIN LATERAL (SELECT
-    CASE WHEN d.deletion_warning_offset_locked THEN d.deletion_warning_offset_days
-        ELSE coalesce(b.deletion_warning_offset_days, d.deletion_warning_offset_days, sqlc.arg(builtin_deletion_warning_days)::integer)
-    END AS deletion_warning_days
-) e
+JOIN LATERAL (SELECT
+    coalesce(p.deletion_warning_offset_days, sqlc.arg(builtin_deletion_warning_days)::integer) AS deletion_warning_days
+    FROM binding_policy_view p WHERE p.binding_id = b.id
+) e ON true
 WHERE c.role = 'superseded' AND c.end_at IS NOT NULL AND c.cleanup_requested_at IS NULL
   AND b.paused_at IS NULL AND b.broken_at IS NULL
   AND c.end_at <= sqlc.arg(now)::timestamptz + make_interval(hours => e.deletion_warning_days * 24)

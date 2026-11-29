@@ -376,12 +376,11 @@ WITH apps AS (
     FROM rotation_bindings b
     JOIN apps a ON a.id = b.app_registration_id
     JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
-    LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
+    JOIN binding_policy_view p ON p.binding_id = b.id
     WHERE b.organization_id = @organization_id
       AND c.end_at IS NOT NULL AND b.paused_at IS NULL AND b.broken_at IS NULL
-      AND c.end_at - make_interval(hours => 24 * CASE WHEN d.rotation_threshold_locked THEN d.rotation_threshold_days
-          ELSE coalesce(b.rotation_threshold_days, d.rotation_threshold_days, sqlc.arg(builtin_threshold_days)::integer)
-          END) <= sqlc.arg(until)::timestamptz
+      AND c.end_at - make_interval(hours => 24 * coalesce(p.rotation_threshold_days, sqlc.arg(builtin_threshold_days)::integer))
+          <= sqlc.arg(until)::timestamptz
 ), bindings AS (
     SELECT b.app_registration_id, b.state
     FROM rotation_bindings b

@@ -10,7 +10,7 @@ import type {
   TeamKeyVault,
 } from "../../api/client";
 import { builtinDefaults } from "../../rotationPolicy";
-import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
+import { contoso, handlers, organizationSources, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -83,6 +83,7 @@ const unregistered: RotationBinding = {
   overrides: {},
   effective: null,
   invalidReason: null,
+  sources: organizationSources(),
   extraRecipients: [],
   blockedExtraRecipients: [],
   state: "active",

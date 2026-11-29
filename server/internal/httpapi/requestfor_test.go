@@ -834,6 +834,17 @@ var requestBuilders = map[string]requestBuilder{
 	"GET /api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults": func(tg target) opRequest {
 		return tg.at(http.MethodGet, "/teams/"+tg.o.team.Id.String()+"/key-vaults", nil)
 	},
+	"GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults": func(tg target) opRequest {
+		return tg.at(http.MethodGet, "/teams/"+tg.o.team.Id.String()+"/rotation-defaults", nil)
+	},
+	// Each request sets another rotation threshold, over the version there
+	// is, so each one allowed is a change.
+	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults": func(tg target) opRequest {
+		tg.o.s.n++
+		return tg.at(http.MethodPut, "/teams/"+tg.o.team.Id.String()+"/rotation-defaults", api.SetTeamRotationDefaultsRequest{
+			Own: api.TeamDefaultValues{RotationThresholdDays: new(16 + tg.o.s.n%20)}, Version: tg.o.s.h.teamDefaultsVersion(tg.o.team.Id),
+		})
+	},
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me": setMyTeamEmail(api.TeamEmailReceives{Digest: false, Routine: true, Attention: true}),
 	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/email/addresses": func(tg target) opRequest {
 		return tg.at(http.MethodPost, "/teams/"+tg.o.team.Id.String()+"/email/addresses",

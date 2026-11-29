@@ -268,13 +268,12 @@ WHERE organization_id = @organization_id AND id = @id;
 -- ListDueHeadsUps: none while paused or broken, and the zero time if none is.
 SELECT count(*)::bigint AS bindings,
     count(*) FILTER (WHERE b.registered_vault_id IS NULL)::bigint AS unregistered,
-    coalesce(min(c.end_at - make_interval(hours => 24 * CASE WHEN d.rotation_threshold_locked THEN d.rotation_threshold_days
-        ELSE coalesce(b.rotation_threshold_days, d.rotation_threshold_days, sqlc.arg(builtin_threshold_days)::integer) END))
+    coalesce(min(c.end_at - make_interval(hours => 24 * coalesce(p.rotation_threshold_days, sqlc.arg(builtin_threshold_days)::integer)))
         FILTER (WHERE b.paused_at IS NULL AND b.broken_at IS NULL), '0001-01-01 00:00:00+00')::timestamptz AS next_rotation_at
 FROM rotation_bindings b
 LEFT JOIN registered_vaults v ON v.id = b.registered_vault_id AND v.organization_id = b.organization_id
 LEFT JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
-LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
+JOIN binding_policy_view p ON p.binding_id = b.id
 WHERE b.organization_id = @organization_id
   AND (b.registered_vault_id = sqlc.narg(registered_vault_id)::uuid
     OR v.key_vault_connection_id = sqlc.narg(key_vault_connection_id)::uuid

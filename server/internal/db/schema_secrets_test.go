@@ -144,6 +144,7 @@ var classifiedColumns = map[string]string{
 	"rotation_bindings.vault_uri":                  identifier + "the vault's URI",
 	"registered_vaults.vault_uri":                  identifier + "the Registered vault's URI",
 	"app_registration_rotation_defaults.vault_uri": identifier + "the default vault's URI",
+	"team_rotation_defaults.vault_uri":             identifier + "the Team's default vault's URI",
 	"connection_self_rotations.connection":         notSecret + "which kind of connection: entra, mail or key_vault",
 }
 

@@ -12,7 +12,13 @@ import type {
   RotationBinding,
 } from "../../api/client";
 import { builtinDefaults } from "../../rotationPolicy";
-import { contoso, handlers, testMeWithOrgs, selfRotation } from "../../test/handlers";
+import {
+  contoso,
+  handlers,
+  organizationSources,
+  selfRotation,
+  testMeWithOrgs,
+} from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -121,6 +127,7 @@ const binding: RotationBinding = {
     deletionWarningOffsetDays: 15,
   },
   invalidReason: null,
+  sources: organizationSources(),
   extraRecipients: [],
   blockedExtraRecipients: [],
   state: "active",

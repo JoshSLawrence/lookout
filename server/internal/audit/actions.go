@@ -170,6 +170,8 @@ var specs = []spec{
 	{BindingResumed, GroupRotation, relApp},
 	{AppRegistrationDefaultChanged, GroupRotation, relApp},
 	{AppRegistrationOverridesCleared, GroupRotation, relApp},
+	{TeamRotationDefaultsChanged, GroupRotation, RelTeam},
+	{TeamRotationDefaultsCleared, GroupRotation, RelTeam},
 
 	{CleanupForced, GroupCleanup, relApp},
 	{ClientSecretCleanedUp, GroupCleanup, relApp},

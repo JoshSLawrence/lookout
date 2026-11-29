@@ -12,7 +12,13 @@ import type {
 } from "../../api/client";
 import { ROTATION_REFRESH_MS } from "../../rotation";
 import { builtinDefaults } from "../../rotationPolicy";
-import { contoso, handlers, selfRotation, testMeWithOrgs } from "../../test/handlers";
+import {
+  contoso,
+  handlers,
+  organizationSources,
+  selfRotation,
+  testMeWithOrgs,
+} from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -111,6 +117,7 @@ function binding(n: number, name: string, over: Partial<RotationBinding> = {}): 
       deletionWarningOffsetDays: 15,
     },
     invalidReason: null,
+    sources: organizationSources(),
     extraRecipients: [],
     blockedExtraRecipients: [],
     state: "active",

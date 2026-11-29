@@ -913,6 +913,9 @@ func teamManagementAttacks(teamID, victim, self, extraAddress uuid.UUID, name st
 		{http.MethodPatch, "/teams/{teamId}/email/addresses/{addressId}", p + "/email/addresses/" + extraAddress.String(),
 			api.TeamEmailReceives{Digest: true, Routine: true, Attention: true}},
 		{http.MethodDelete, "/teams/{teamId}/email/addresses/{addressId}", p + "/email/addresses/" + extraAddress.String(), nil},
+		// A Team's defaults reach every one of its Rotation bindings.
+		{http.MethodPut, "/teams/{teamId}/rotation-defaults", p + "/rotation-defaults",
+			api.SetTeamRotationDefaultsRequest{Own: api.TeamDefaultValues{RotationThresholdDays: new(21)}}},
 	}
 }
 
@@ -942,6 +945,7 @@ func TestTeamIsolationWithinAnOrganization(t *testing.T) {
 			'members', (SELECT jsonb_agg(m ORDER BY m.account_id) FROM team_members m WHERE m.team_id = $1),
 			'digest', (SELECT to_jsonb(d) FROM team_digest_settings d WHERE d.team_id = $1),
 			'extraAddresses', (SELECT jsonb_agg(x ORDER BY x.id) FROM team_extra_addresses x WHERE x.team_id = $1),
+			'rotationDefaults', (SELECT to_jsonb(d) FROM team_rotation_defaults d WHERE d.team_id = $1),
 			'audit', (SELECT count(*) FROM audit_entries WHERE target_id = $1::text)
 		)::text`, teamB).Scan(&s); err != nil {
 			t.Fatal(err)

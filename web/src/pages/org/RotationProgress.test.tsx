@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppRegistration, AppRegistrationDetail, RotationBinding } from "../../api/client";
 import { ROTATION_REFRESH_MS, formatTimeOfDay } from "../../rotation";
 import { builtinDefaults } from "../../rotationPolicy";
-import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
+import { contoso, handlers, organizationSources, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -56,6 +56,7 @@ const idle: RotationBinding = {
     deletionWarningOffsetDays: 15,
   },
   invalidReason: null,
+  sources: organizationSources(),
   extraRecipients: [],
   blockedExtraRecipients: [],
   state: "active",

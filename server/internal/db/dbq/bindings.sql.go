@@ -993,10 +993,12 @@ func (q *Queries) ListBindingClientSecretsOf(ctx context.Context, bindingIds []u
 const listBindingSchedules = `-- name: ListBindingSchedules :many
 SELECT b.id, b.lifetime_days, b.rotation_threshold_days, b.heads_up_offset_days, b.deletion_warning_offset_days,
     b.failing_since, b.consecutive_failures, b.rotation_requested_at,
-    e.display_name AS entra_tenant_name, e.password_lifetime_status, e.password_lifetime_days
+    e.display_name AS entra_tenant_name, e.password_lifetime_status, e.password_lifetime_days,
+    c.team_id
 FROM rotation_bindings b
 JOIN app_registrations a ON a.id = b.app_registration_id
 JOIN entra_tenants e ON e.tenant_id = a.entra_tenant_id
+LEFT JOIN claims c ON c.app_registration_id = b.app_registration_id AND c.organization_id = b.organization_id
 WHERE b.organization_id = $1 AND b.id = ANY ($2::uuid[])
 `
 
@@ -1017,11 +1019,13 @@ type ListBindingSchedulesRow struct {
 	EntraTenantName           string
 	PasswordLifetimeStatus    string
 	PasswordLifetimeDays      *int32
+	TeamID                    *uuid.UUID
 }
 
 // Some of an Organization's Rotation bindings, on any of its app
 // registrations: their overrides and how their rotations go, with the
-// policy of each one's Entra tenant, as GetEntraTenantPolicy reads it.
+// policy of each one's Entra tenant, as GetEntraTenantPolicy reads it, and
+// the Team that claims its app registration, whose defaults it follows.
 func (q *Queries) ListBindingSchedules(ctx context.Context, arg ListBindingSchedulesParams) ([]ListBindingSchedulesRow, error) {
 	rows, err := q.db.Query(ctx, listBindingSchedules, arg.OrganizationID, arg.Ids)
 	if err != nil {
@@ -1043,6 +1047,7 @@ func (q *Queries) ListBindingSchedules(ctx context.Context, arg ListBindingSched
 			&i.EntraTenantName,
 			&i.PasswordLifetimeStatus,
 			&i.PasswordLifetimeDays,
+			&i.TeamID,
 		); err != nil {
 			return nil, err
 		}
@@ -1099,13 +1104,11 @@ const listBindingsDueForRotation = `-- name: ListBindingsDueForRotation :many
 SELECT b.id
 FROM rotation_bindings b
 LEFT JOIN binding_client_secrets c ON c.binding_id = b.id AND c.role = 'current'
-LEFT JOIN organization_defaults d ON d.organization_id = b.organization_id
+JOIN binding_policy_view p ON p.binding_id = b.id
 WHERE (
         b.rotation_requested_at IS NOT NULL
-        OR (c.end_at IS NOT NULL AND c.end_at <= now() + make_interval(hours => 24 * CASE
-            WHEN d.rotation_threshold_locked THEN d.rotation_threshold_days
-            ELSE coalesce(b.rotation_threshold_days, d.rotation_threshold_days, $1::integer)
-        END))
+        OR (c.end_at IS NOT NULL AND c.end_at <= now() + make_interval(hours => 24 *
+            coalesce(p.rotation_threshold_days, $1::integer)))
     )
   AND b.paused_at IS NULL
   AND (b.broken_at IS NULL OR b.rotation_requested_at > b.broken_at)
@@ -1121,10 +1124,9 @@ type ListBindingsDueForRotationParams struct {
 }
 
 // Bindings a rotation is due for: one was asked for, or the current client
-// secret expires within the binding's effective rotation threshold. A
-// Locked Organization default wins over the binding's own threshold;
-// builtin_threshold_days is the built-in default, for Organizations that
-// never saved theirs. A failing binding is tried again at most once per
+// secret expires within the binding's effective rotation threshold, as
+// binding_policy_view resolves it; builtin_threshold_days is the built-in
+// default, for Organizations that never saved theirs. A failing binding is tried again at most once per
 // retry_failing_secs, unless someone asked for a rotation since its last
 // attempt. A paused binding never is due; a broken one only once someone
 // has asked for a rotation since it broke, which repairs it. The threshold

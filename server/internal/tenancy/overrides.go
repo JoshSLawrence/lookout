@@ -75,6 +75,41 @@ func listOverrides(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) ([]Rota
 	return out, nil
 }
 
+// TeamDefaultValue is one value a Team sets for its Rotation bindings,
+// instead of taking the Organization default, and whether it Locks it.
+type TeamDefaultValue struct {
+	TeamID uuid.UUID
+	Team   string
+	// Field is the value's field in BindingOverrides, such as
+	// FieldThreshold.
+	Field  string
+	Days   int
+	Locked bool
+}
+
+// TeamDefaultValues lists every value the Organization's Teams set for
+// their Rotation bindings, so that the Defaults page can say which Teams
+// set their own, and what locking a default would clear. Only
+// Organization admins can.
+func (s *Service) TeamDefaultValues(ctx context.Context, m Membership) ([]TeamDefaultValue, error) {
+	if !m.IsAdmin() {
+		return nil, ErrForbidden
+	}
+	return listTeamDefaultValues(ctx, s.q, m.OrgID)
+}
+
+func listTeamDefaultValues(ctx context.Context, q *dbq.Queries, orgID uuid.UUID) ([]TeamDefaultValue, error) {
+	rows, err := q.ListTeamDefaultValues(ctx, orgID)
+	if err != nil {
+		return nil, fmt.Errorf("list the Teams' defaults: %w", err)
+	}
+	out := make([]TeamDefaultValue, len(rows))
+	for i, r := range rows {
+		out[i] = TeamDefaultValue{TeamID: r.TeamID, Team: r.TeamName, Field: r.Field, Days: int(r.Days), Locked: r.Locked}
+	}
+	return out, nil
+}
+
 // Locks reports whether d Locks the default that field overrides.
 func Locks(d rotationpolicy.Defaults, field string) bool {
 	switch field {
@@ -131,6 +166,83 @@ func clearLockedOverrides(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, 
 		return nil, fmt.Errorf("delete the app registration defaults left empty: %w", err)
 	}
 	return cleared, nil
+}
+
+// clearLockedTeamDefaults clears every Team's own value, and its Lock, of
+// a default d Locks, and returns what it cleared: nothing below a Locked
+// Organization default keeps a value of it. The caller holds the
+// Organization's lock, which saving a Team's defaults takes too.
+func clearLockedTeamDefaults(ctx context.Context, q *dbq.Queries, m Membership, d rotationpolicy.Defaults) ([]TeamDefaultValue, error) {
+	if !d.Lifetime.Locked && !d.RotationThreshold.Locked && !d.HeadsUpOffset.Locked && !d.DeletionWarningOffset.Locked {
+		return nil, nil
+	}
+	all, err := listTeamDefaultValues(ctx, q, m.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	var cleared []TeamDefaultValue
+	for _, v := range all {
+		if Locks(d, v.Field) {
+			cleared = append(cleared, v)
+		}
+	}
+	if len(cleared) == 0 {
+		return nil, nil
+	}
+	if _, err := q.ClearLockedTeamDefaults(ctx, dbq.ClearLockedTeamDefaultsParams{
+		OrganizationID: m.OrgID, LifetimeLocked: d.Lifetime.Locked, RotationThresholdLocked: d.RotationThreshold.Locked,
+		HeadsUpOffsetLocked: d.HeadsUpOffset.Locked, DeletionWarningOffsetLocked: d.DeletionWarningOffset.Locked,
+		UpdatedBy: &m.AccountID,
+	}); err != nil {
+		return nil, fmt.Errorf("clear the Teams' defaults of Locked Organization defaults: %w", err)
+	}
+	return cleared, nil
+}
+
+// clearedTeamDefault is how the audit log records a Team's value that a
+// Lock cleared: enough to see what it was, and to set it again.
+type clearedTeamDefault struct {
+	TeamID uuid.UUID `json:"teamId"`
+	Team   string    `json:"team"`
+	Field  string    `json:"field"`
+	Old    int       `json:"old"`
+	Locked bool      `json:"locked"`
+}
+
+func clearedTeamJSON(vs []TeamDefaultValue) []clearedTeamDefault {
+	out := make([]clearedTeamDefault, len(vs))
+	for i, v := range vs {
+		out[i] = clearedTeamDefault{TeamID: v.TeamID, Team: v.Team, Field: v.Field, Old: v.Days, Locked: v.Locked}
+	}
+	return out
+}
+
+// ClearedByOrganizationLock is the reason a team.rotation_defaults_cleared
+// entry gives when an Organization admin locking an Organization default
+// cleared the Team's value of it.
+const ClearedByOrganizationLock = "organization_lock"
+
+// auditClearedTeamDefaults records, for each Team whose values locking
+// cleared, what it cleared there, so that the Team's Activity shows it. The
+// Organization defaults' own entry lists them all.
+func auditClearedTeamDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, actor audit.Actor, cleared []TeamDefaultValue) error {
+	var order []uuid.UUID
+	byTeam := map[uuid.UUID][]TeamDefaultValue{}
+	for _, v := range cleared {
+		if _, ok := byTeam[v.TeamID]; !ok {
+			order = append(order, v.TeamID)
+		}
+		byTeam[v.TeamID] = append(byTeam[v.TeamID], v)
+	}
+	for _, id := range order {
+		vs := byTeam[id]
+		if err := recordTeam(ctx, q, orgID, actor, audit.TeamRotationDefaultsCleared, id, map[string]any{
+			"teamId": id.String(), "team": vs[0].Team, "reason": ClearedByOrganizationLock, "cleared": clearedTeamJSON(vs),
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // clearedOverride is how the audit log records an override that locking

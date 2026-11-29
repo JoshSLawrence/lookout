@@ -1,6 +1,6 @@
 # Team defaults with Locks
 
-**Status: proposed, for the owner to decide (§10).** Spike for #336. Nothing here is built.
+**Status: approved, D1–D9 as recommended. Slices 1 and 2 are built (§12); 3–5 are to come.** Spike for #336.
 
 **Mockup:** [`team-defaults/mock.html`](team-defaults/mock.html). Open it in a browser. It follows the system theme, and has a Light and Dark control. It shows the precedence, the Team's Defaults tab for a Team owner and a Team member, the binding dialog, Organization defaults, the app registration and binding pages, and Activity.
 
@@ -234,3 +234,15 @@ Order: 1, 2, 3, 4, 5. Slice 5 needs 4, for the vault. Between slices 1 and 5 bot
 - **Which Entra tenants' policies a Team default is checked against.** The Organization default is checked against every tenant's `passwordLifetime`. For a Team I'd check the tenants its claimed app registrations are in, and warn rather than refuse, since a binding is still held to its own tenant's policy.
 - **The Organization defaults page naming Teams** (mockup 5). It's useful before Locking, but it's one more query on a page that already has several. It could wait.
 - **Per-Team Locks set by an Organization admin**, which a Team owner couldn't lift, aren't in this design. If that's what "a higher level can lock a setting" should also mean, it's a second Lock flag per setting and a third line in the precedence.
+
+## 12. As built (slices 1 and 2)
+
+Where the build differs from the sections above, and why:
+
+- **Saving an empty form keeps the row** (§5), with its values NULL, rather than deleting it. Its `version` goes on counting, so a save from before someone cleared the defaults can't land on a later version that starts again at 1. A row of NULLs follows the Organization in everything, as no row does.
+- **A binding's sources are a sibling of `effective`** (§6): `RotationBinding.sources` gives each value's `days`, `source` and `lockedBy`, and `effective` stays four numbers. `effective` is null when the values don't resolve, and the sources are still worth showing then.
+- **`GET …/defaults/overrides` lists Team defaults in a list of their own**, `teamDefaults`, rather than as `kind: team_default` items of `overrides`, whose items all name an app registration. The Organization's audit entry lists them as `details.clearedTeamDefaults`, beside `clearedOverrides`.
+- **A Team default Lifetime is refused** when it's over the `passwordLifetime` policy of the Entra tenant of an app registration the Team claims (§11 suggested a warning). That's how an Organization default is checked, and a binding that followed it would be refused anyway. As for the Organization, only a changed Lifetime is checked.
+- The rule of §3 is `rotationpolicy.Layer`, the SQL functions `rotation_policy_days`, `rotation_policy_source` and `rotation_policy_locked_by` behind `binding_policy_view`, and `layer` in `web/src/rotationPolicy.ts`. `rotationpolicy.Resolve` keeps its signature for a binding whose Team sets nothing; `ResolveTeam` takes the Team's defaults.
+- Team Locks are in the table, the rule, the vectors and the messages, but nothing sets them yet, and the API doesn't show them: slice 3 adds them to the request, the response and the tab.
+

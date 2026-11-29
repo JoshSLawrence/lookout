@@ -49,7 +49,16 @@ func (s *Server) ListRotationOverrides(ctx context.Context, _ api.ListRotationOv
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
-	out := api.RotationOverrides{Overrides: make([]api.RotationOverride, len(os))}
+	teams, err := s.Tenancy.TeamDefaultValues(ctx, m)
+	if err != nil {
+		return failure(err, orgNotFoundMessage)
+	}
+	out := api.RotationOverrides{Overrides: make([]api.RotationOverride, len(os)), TeamDefaults: make([]api.TeamDefaultOverride, len(teams))}
+	for i, t := range teams {
+		out.TeamDefaults[i] = api.TeamDefaultOverride{
+			TeamId: t.TeamID, Team: t.Team, Field: api.TeamDefaultOverrideField(t.Field), Days: t.Days, Locked: t.Locked,
+		}
+	}
 	for i, o := range os {
 		var name *string
 		if o.KeyVaultSecretName != "" {
