@@ -1,0 +1,128 @@
+/*
+ * The Sundown colour scheme: warm stone and a low sun. Its light theme has
+ * warm stone neutrals and a low-sun orange; its dark theme has a character
+ * of its own, coloured twilight-blue surfaces with a soft apricot primary
+ * and dark text on it. It sets every colour token of index.css's default
+ * blocks, the mark's among them, in light and in both dark blocks, and
+ * nothing else: the shadows are shared, and color-scheme stays the theme's.
+ * direction.md §2.5 has the same values, and tokens.test.ts and
+ * contrast.test.ts check them. It applies to <html data-palette="sundown">,
+ * and to any element inside the page with that attribute, such as the
+ * picker's preview. Each block wins over the default's by specificity, so
+ * the order of the files doesn't matter.
+ */
+:root[data-palette="sundown"],
+[data-palette="sundown"] {
+  --bg: #f7f5f2;
+  --surface: #ffffff;
+  --surface-2: #f4f2ee;
+  --surface-3: #ebe8e3;
+  --border: #e4e1dc;
+  --border-strong: #cfcac3;
+  --fg: #1c1917;
+  --fg-2: #5c554e;
+  --fg-3: #6f685f;
+  --accent: #c2410c;
+  --accent-fg: #ffffff;
+  --accent-hover: #9a3412;
+  --accent-soft: #fdeee3;
+  --accent-soft-fg: #9a3412;
+  --link: #b43b0a;
+  --ring: #ea580c;
+  --danger: #b01636;
+  --danger-fg: #ffffff;
+  --danger-soft: #fde5e2;
+  --danger-soft-fg: #7d121b;
+  --warning-soft: #fbeebb;
+  --warning-soft-fg: #6a4200;
+  --success-soft: #e6f6ea;
+  --success-soft-fg: #166534;
+  --info-soft: #e8f0fe;
+  --info-soft-fg: #1e40af;
+  --neutral-soft: #efede9;
+  --neutral-soft-fg: #4a443e;
+  --scrim: rgba(28, 25, 23, 0.45);
+  --mark-sky-1: #ea580c;
+  --mark-sky-2: #f59e0b;
+  --mark-sun: #fcd34d;
+  --mark-ink: #3b1a35;
+  --mark-edge: rgba(59, 26, 53, 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"])[data-palette="sundown"],
+  :root:not([data-theme="light"]) [data-palette="sundown"] {
+    --bg: #0e1730;
+    --surface: #151f3d;
+    --surface-2: #1c284b;
+    --surface-3: #26345c;
+    --border: #2d3b66;
+    --border-strong: #43527f;
+    --fg: #eef0f8;
+    --fg-2: #b7bed6;
+    --fg-3: #96a0bf;
+    --accent: #f0b790;
+    --accent-fg: #2a1408;
+    --accent-hover: #f6c9a8;
+    --accent-soft: #3a2a36;
+    --accent-soft-fg: #f6c3a0;
+    --link: #f6c3a0;
+    --ring: #f29a5c;
+    --danger: #f7718f;
+    --danger-fg: #22060b;
+    --danger-soft: #451430;
+    --danger-soft-fg: #fb86a0;
+    --warning-soft: #3b300f;
+    --warning-soft-fg: #f0d75e;
+    --success-soft: #0d3336;
+    --success-soft-fg: #86d5df;
+    --info-soft: #2a2a66;
+    --info-soft-fg: #c0b9fb;
+    --neutral-soft: #26345c;
+    --neutral-soft-fg: #d6dbec;
+    --scrim: rgba(0, 0, 0, 0.6);
+    --mark-sky-1: #2c3f7d;
+    --mark-sky-2: #f0a47c;
+    --mark-sun: #fde0a6;
+    --mark-ink: #0d1430;
+    --mark-edge: rgba(238, 240, 248, 0.2);
+  }
+}
+
+:root[data-theme="dark"][data-palette="sundown"],
+:root[data-theme="dark"] [data-palette="sundown"] {
+  --bg: #0e1730;
+  --surface: #151f3d;
+  --surface-2: #1c284b;
+  --surface-3: #26345c;
+  --border: #2d3b66;
+  --border-strong: #43527f;
+  --fg: #eef0f8;
+  --fg-2: #b7bed6;
+  --fg-3: #96a0bf;
+  --accent: #f0b790;
+  --accent-fg: #2a1408;
+  --accent-hover: #f6c9a8;
+  --accent-soft: #3a2a36;
+  --accent-soft-fg: #f6c3a0;
+  --link: #f6c3a0;
+  --ring: #f29a5c;
+  --danger: #f7718f;
+  --danger-fg: #22060b;
+  --danger-soft: #451430;
+  --danger-soft-fg: #fb86a0;
+  --warning-soft: #3b300f;
+  --warning-soft-fg: #f0d75e;
+  --success-soft: #0d3336;
+  --success-soft-fg: #86d5df;
+  --info-soft: #2a2a66;
+  --info-soft-fg: #c0b9fb;
+  --neutral-soft: #26345c;
+  --neutral-soft-fg: #d6dbec;
+  --scrim: rgba(0, 0, 0, 0.6);
+  --mark-sky-1: #2c3f7d;
+  --mark-sky-2: #f0a47c;
+  --mark-sun: #fde0a6;
+  --mark-ink: #0d1430;
+  --mark-edge: rgba(238, 240, 248, 0.2);
+}

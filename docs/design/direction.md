@@ -52,7 +52,7 @@ All pairs below were checked with the WCAG 2.x formula; every text-on-background
 
 Notes:
 
-- `--accent` is a cold-sea blue-teal with white text in both themes. In dark it's a deep fill rather than a bright one with dark text, so a column of `Claim` buttons sits quietly in a table; `--accent-hover` is a step lighter there, and still 4.6:1 with white.
+- `--accent` is a cold-sea blue-teal with white text in both themes. In dark it's a deep fill rather than a bright one with dark text, so a column of `Claim` buttons sits quietly in a table; `--accent-hover` is a step lighter there, and still 4.6:1 with white. Every scheme's dark primary is a deep fill with white text, except Sundown's (§2.5).
 - The brand mark keeps its own colours (`--mark-sky-1`, `--mark-sky-2`, `--mark-sun`, `--mark-ink`, and `--mark-edge` for its outline), only for the mark. In dark mode they're a step darker and softer, so the tile doesn't glow.
 - Red is reserved for "expires in < 7 days", a Many severity, destructive actions and errors. Amber for "< 30 days", a Some severity, pending, superseded-awaiting-cleanup. Green, the success tone, for Managed/Active/Sent and a None severity, and as an outline for Partially managed: the accent is a blue-teal, so green is free for "all good". Violet-blue for Lookout's own connections, apart from the accent. Grey for Unmanaged and counts. Red, amber and green are tuned to stay apart for colour-blind readers, and each still has its dot or icon and its word.
 - A severity figure (a stat card's number, icon and bar, §3) uses `--success-soft-fg`, `--warning-soft-fg` or `--danger-soft-fg` straight on `--surface`, with no soft fill. On `--surface` / `--surface-2` (hover) they are 6.6 / 5.8 (success), 6.1 / 5.4 (warning) and 10.6 / 9.4 (danger) in light, and 10.9 / 9.9, 11.7 / 10.6 and 8.4 / 7.6 in dark; the bar against its `--surface-3` track is 4.9:1 or better.
@@ -103,7 +103,7 @@ The shadows are tokens too, darker in dark mode so they still read against `--bg
 
 ### 2.5 Colour schemes
 
-A colour scheme is a set of values for every colour token of §2.1, the mark's among them, in light and in dark. The shadows of §2.4 are shared. Light and dark stay the theme's: a scheme has both. Tidewater is the default; Evergreen is the other. Each person chooses one for their browser, on the Account page (§5). Each scheme gives the mark its own colours (§7), which the page's mark and the browser tab's favicon follow. In the code a colour scheme is a **palette**, since "theme" already means System, Light or Dark: `web/src/palettes.ts` lists them, and `data-palette` on `<html>` applies one. Emails, the app icons (`apple-touch-icon.png`, `icon-192.png`), the PNG favicon and the manifest's `theme_color` stay Tidewater's in every scheme.
+A colour scheme is a set of values for every colour token of §2.1, the mark's among them, in light and in dark. The shadows of §2.4 are shared. Light and dark stay the theme's: a scheme has both. Tidewater is the default; Evergreen, Dusk and Sundown are the others. Each person chooses one for their browser, on the Account page (§5). Each scheme gives the mark its own colours (§7), which the page's mark and the browser tab's favicon follow. In the code a colour scheme is a **palette**, since "theme" already means System, Light or Dark: `web/src/palettes.ts` lists them, and `data-palette` on `<html>` applies one. Emails, the app icons (`apple-touch-icon.png`, `icon-192.png`), the PNG favicon and the manifest's `theme_color` stay Tidewater's in every scheme.
 
 - **Tidewater** is `index.css`'s own three blocks, whose values are §2.1's and §2.4's. Each block also answers to `[data-palette="tidewater"]`, so a part of the page, such as the picker's preview, can show Tidewater while another scheme is chosen.
 - **Each other scheme** is a file, `web/src/palettes/<id>.css`, imported by `index.css`, with three blocks: `:root[data-palette="<id>"], [data-palette="<id>"]` for light, and for each dark block (`@media (prefers-color-scheme: dark)` and a stored Dark choice) the dark block's selector with `[data-palette="<id>"]` on `<html>` and on an element inside it. Each is more specific than the default's block it replaces, so the order of the files doesn't matter. A scheme sets every token in every block, even where its value is Tidewater's: one it left out would come from whichever of Tidewater's blocks matched. It sets nothing else: not the shadows, and not `color-scheme`, which is the theme's.
@@ -159,6 +159,88 @@ Fog greys with a green tint, a fir-green accent, and success in lake teal, so no
 | `--mark-sun` | `#f6ecc0` | `#ebe1b6` |
 | `--mark-ink` | `#0c2219` | `#0b1f17` |
 | `--mark-edge` | `rgba(12,34,25,.12)` | `rgba(232,239,234,.2)` |
+
+#### Dusk
+
+The sky after the sun has gone: lavender-tinted neutrals in light and indigo in dark, a violet accent, and an ember focus ring, its one warm colour. Info is a sea teal in light and a sky blue in dark, so it's apart from the violet. Its lowest text pair is `accent-fg` on `accent-hover` in dark, 4.59:1.
+
+| Token | Light | Dark |
+|---|---|---|
+| `--bg` | `#f5f4fa` | `#0d0c17` |
+| `--surface` | `#ffffff` | `#161526` |
+| `--surface-2` | `#efedf7` | `#1e1c33` |
+| `--surface-3` | `#e4e1f0` | `#292644` |
+| `--border` | `#dfdcec` | `#322f52` |
+| `--border-strong` | `#c6c2d9` | `#474368` |
+| `--fg` | `#1a1630` | `#eeecf7` |
+| `--fg-2` | `#4e4969` | `#b5b1ca` |
+| `--fg-3` | `#676184` | `#928dac` |
+| `--accent` | `#5948b2` | `#7162bf` |
+| `--accent-fg` | `#ffffff` | `#ffffff` |
+| `--accent-hover` | `#46388a` | `#7868c4` |
+| `--accent-soft` | `#ebe8fa` | `#2a2156` |
+| `--accent-soft-fg` | `#4a3aa0` | `#cfc2ff` |
+| `--link` | `#4a3aa0` | `#cfc2ff` |
+| `--ring` | `#c8652e` | `#f0a680` |
+| `--danger` | `#b01636` | `#f7758a` |
+| `--danger-fg` | `#ffffff` | `#22060b` |
+| `--danger-soft` | `#fde5e8` | `#40131f` |
+| `--danger-soft-fg` | `#7d1226` | `#fda5b2` |
+| `--warning-soft` | `#fbeebb` | `#3a2c0a` |
+| `--warning-soft-fg` | `#8a5700` | `#f5d062` |
+| `--success-soft` | `#dff3e6` | `#17301a` |
+| `--success-soft-fg` | `#136a45` | `#9ade8f` |
+| `--info-soft` | `#d9eef7` | `#0d2c3d` |
+| `--info-soft-fg` | `#0a5c7a` | `#8ad0f2` |
+| `--neutral-soft` | `#eae8f3` | `#292644` |
+| `--neutral-soft-fg` | `#433e5c` | `#d6d2e6` |
+| `--scrim` | `rgba(26,22,48,.45)` | `rgba(0,0,0,.6)` |
+| `--mark-sky-1` | `#5546a6` | `#2d2670` |
+| `--mark-sky-2` | `#f0a7b4` | `#c7667f` |
+| `--mark-sun` | `#fde3b6` | `#f7cf95` |
+| `--mark-ink` | `#1a1436` | `#100d24` |
+| `--mark-edge` | `rgba(26,20,54,.12)` | `rgba(238,236,247,.2)` |
+
+#### Sundown
+
+Warm stone and a low sun: warm stone neutrals and a low-sun orange in light. Its dark theme has a character of its own: coloured twilight-blue surfaces, and a soft apricot primary, a pale fill with dark text, where the other schemes' dark primary is a deep fill with white text. Its red is a rose red, kept apart from the orange and the apricot for colour-blind readers. Its lowest text pair is `link` on `danger-soft` in light, 4.90:1.
+
+| Token | Light | Dark |
+|---|---|---|
+| `--bg` | `#f7f5f2` | `#0e1730` |
+| `--surface` | `#ffffff` | `#151f3d` |
+| `--surface-2` | `#f4f2ee` | `#1c284b` |
+| `--surface-3` | `#ebe8e3` | `#26345c` |
+| `--border` | `#e4e1dc` | `#2d3b66` |
+| `--border-strong` | `#cfcac3` | `#43527f` |
+| `--fg` | `#1c1917` | `#eef0f8` |
+| `--fg-2` | `#5c554e` | `#b7bed6` |
+| `--fg-3` | `#6f685f` | `#96a0bf` |
+| `--accent` | `#c2410c` | `#f0b790` |
+| `--accent-fg` | `#ffffff` | `#2a1408` |
+| `--accent-hover` | `#9a3412` | `#f6c9a8` |
+| `--accent-soft` | `#fdeee3` | `#3a2a36` |
+| `--accent-soft-fg` | `#9a3412` | `#f6c3a0` |
+| `--link` | `#b43b0a` | `#f6c3a0` |
+| `--ring` | `#ea580c` | `#f29a5c` |
+| `--danger` | `#b01636` | `#f7718f` |
+| `--danger-fg` | `#ffffff` | `#22060b` |
+| `--danger-soft` | `#fde5e2` | `#451430` |
+| `--danger-soft-fg` | `#7d121b` | `#fb86a0` |
+| `--warning-soft` | `#fbeebb` | `#3b300f` |
+| `--warning-soft-fg` | `#6a4200` | `#f0d75e` |
+| `--success-soft` | `#e6f6ea` | `#0d3336` |
+| `--success-soft-fg` | `#166534` | `#86d5df` |
+| `--info-soft` | `#e8f0fe` | `#2a2a66` |
+| `--info-soft-fg` | `#1e40af` | `#c0b9fb` |
+| `--neutral-soft` | `#efede9` | `#26345c` |
+| `--neutral-soft-fg` | `#4a443e` | `#d6dbec` |
+| `--scrim` | `rgba(28,25,23,.45)` | `rgba(0,0,0,.6)` |
+| `--mark-sky-1` | `#ea580c` | `#2c3f7d` |
+| `--mark-sky-2` | `#f59e0b` | `#f0a47c` |
+| `--mark-sun` | `#fcd34d` | `#fde0a6` |
+| `--mark-ink` | `#3b1a35` | `#0d1430` |
+| `--mark-edge` | `rgba(59,26,53,.12)` | `rgba(238,240,248,.2)` |
 
 ## 3. Component patterns
 

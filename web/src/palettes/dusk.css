@@ -1,0 +1,127 @@
+/*
+ * The Dusk colour scheme: the sky after the sun has gone. Lavender-tinted
+ * neutrals in light and indigo in dark, a violet accent, and an ember focus
+ * ring, its one warm colour. It sets every colour token of index.css's
+ * default blocks, the mark's among them, in light and in both dark blocks,
+ * and nothing else: the shadows are shared, and color-scheme stays the
+ * theme's. direction.md §2.5 has the same values, and tokens.test.ts and
+ * contrast.test.ts check them. It applies to <html data-palette="dusk">, and
+ * to any element inside the page with that attribute, such as the picker's
+ * preview. Each block wins over the default's by specificity, so the order
+ * of the files doesn't matter.
+ */
+:root[data-palette="dusk"],
+[data-palette="dusk"] {
+  --bg: #f5f4fa;
+  --surface: #ffffff;
+  --surface-2: #efedf7;
+  --surface-3: #e4e1f0;
+  --border: #dfdcec;
+  --border-strong: #c6c2d9;
+  --fg: #1a1630;
+  --fg-2: #4e4969;
+  --fg-3: #676184;
+  --accent: #5948b2;
+  --accent-fg: #ffffff;
+  --accent-hover: #46388a;
+  --accent-soft: #ebe8fa;
+  --accent-soft-fg: #4a3aa0;
+  --link: #4a3aa0;
+  --ring: #c8652e;
+  --danger: #b01636;
+  --danger-fg: #ffffff;
+  --danger-soft: #fde5e8;
+  --danger-soft-fg: #7d1226;
+  --warning-soft: #fbeebb;
+  --warning-soft-fg: #8a5700;
+  --success-soft: #dff3e6;
+  --success-soft-fg: #136a45;
+  --info-soft: #d9eef7;
+  --info-soft-fg: #0a5c7a;
+  --neutral-soft: #eae8f3;
+  --neutral-soft-fg: #433e5c;
+  --scrim: rgba(26, 22, 48, 0.45);
+  --mark-sky-1: #5546a6;
+  --mark-sky-2: #f0a7b4;
+  --mark-sun: #fde3b6;
+  --mark-ink: #1a1436;
+  --mark-edge: rgba(26, 20, 54, 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"])[data-palette="dusk"],
+  :root:not([data-theme="light"]) [data-palette="dusk"] {
+    --bg: #0d0c17;
+    --surface: #161526;
+    --surface-2: #1e1c33;
+    --surface-3: #292644;
+    --border: #322f52;
+    --border-strong: #474368;
+    --fg: #eeecf7;
+    --fg-2: #b5b1ca;
+    --fg-3: #928dac;
+    --accent: #7162bf;
+    --accent-fg: #ffffff;
+    --accent-hover: #7868c4;
+    --accent-soft: #2a2156;
+    --accent-soft-fg: #cfc2ff;
+    --link: #cfc2ff;
+    --ring: #f0a680;
+    --danger: #f7758a;
+    --danger-fg: #22060b;
+    --danger-soft: #40131f;
+    --danger-soft-fg: #fda5b2;
+    --warning-soft: #3a2c0a;
+    --warning-soft-fg: #f5d062;
+    --success-soft: #17301a;
+    --success-soft-fg: #9ade8f;
+    --info-soft: #0d2c3d;
+    --info-soft-fg: #8ad0f2;
+    --neutral-soft: #292644;
+    --neutral-soft-fg: #d6d2e6;
+    --scrim: rgba(0, 0, 0, 0.6);
+    --mark-sky-1: #2d2670;
+    --mark-sky-2: #c7667f;
+    --mark-sun: #f7cf95;
+    --mark-ink: #100d24;
+    --mark-edge: rgba(238, 236, 247, 0.2);
+  }
+}
+
+:root[data-theme="dark"][data-palette="dusk"],
+:root[data-theme="dark"] [data-palette="dusk"] {
+  --bg: #0d0c17;
+  --surface: #161526;
+  --surface-2: #1e1c33;
+  --surface-3: #292644;
+  --border: #322f52;
+  --border-strong: #474368;
+  --fg: #eeecf7;
+  --fg-2: #b5b1ca;
+  --fg-3: #928dac;
+  --accent: #7162bf;
+  --accent-fg: #ffffff;
+  --accent-hover: #7868c4;
+  --accent-soft: #2a2156;
+  --accent-soft-fg: #cfc2ff;
+  --link: #cfc2ff;
+  --ring: #f0a680;
+  --danger: #f7758a;
+  --danger-fg: #22060b;
+  --danger-soft: #40131f;
+  --danger-soft-fg: #fda5b2;
+  --warning-soft: #3a2c0a;
+  --warning-soft-fg: #f5d062;
+  --success-soft: #17301a;
+  --success-soft-fg: #9ade8f;
+  --info-soft: #0d2c3d;
+  --info-soft-fg: #8ad0f2;
+  --neutral-soft: #292644;
+  --neutral-soft-fg: #d6d2e6;
+  --scrim: rgba(0, 0, 0, 0.6);
+  --mark-sky-1: #2d2670;
+  --mark-sky-2: #c7667f;
+  --mark-sun: #f7cf95;
+  --mark-ink: #100d24;
+  --mark-edge: rgba(238, 236, 247, 0.2);
+}
