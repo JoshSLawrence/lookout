@@ -225,8 +225,8 @@ is gone, has expired, or would before the wait ended. A Team owner or
 Organization admin can skip the wait for one rotation
 ([key-vault.md](setup/key-vault.md#reading-the-key-vault-secret-from-your-application)).
 
-- **Set it for both `api` and `worker`.** `worker` waits; `api` shows how long,
-  and works out from it how long a rotation may hold its binding.
+- **Set it for both `api` and `worker`.** `worker` waits, and holds the binding
+  for as long as its own wait needs; `api` shows how long a rotation waits.
 - **Rotations have their own queue**, `rotations`, where `worker` runs up to 25
   at once, so those that wait don't hold up syncs, cleanups or email. With the
   default wait that's about 125 rotations an hour. A waiting rotation holds no
@@ -240,8 +240,8 @@ Organization admin can skip the wait for one rotation
   tracked; unless it had just written it, its value is lost, and Key Vault keeps
   the one before. The binding
   doesn't rotate again for about 40 minutes, or until the rotation's lease
-  expires if that's later: 2 × (wait + 5 minutes), which is 34 minutes with the
-  default wait and up to 70 at `30m`. The job queue counts the rotation as
+  expires if that's later: 2 × (wait + 5 minutes), by the wait of the `worker`
+  that ran it, which is 34 minutes with the default wait and up to 70 at `30m`. The job queue counts the rotation as
   running until it rescues it, once it has run for longer than a rotation with
   the longest wait may, and the rotation it then runs leaves the binding alone
   while the lease lasts. That's what forcing a rotation, or the schedule, waits
@@ -1495,6 +1495,20 @@ BEGIN
   END LOOP;
 END $$;
 ```
+
+### Upgrading to leases that keep their length
+
+Migration 00065 records, with each rotation's hold on its binding (its lease),
+how long the hold lasts, from the wait of the `worker` that took it. From then
+on, a `worker` with a shorter `LOOKOUT_ROTATION_PROPAGATION_WAIT` never takes
+over a rotation that waits longer, and `api` shows it as rotating for as long
+as it may run. A hold from before the migration lasts as long as one can, 70
+minutes.
+
+**Don't change `LOOKOUT_ROTATION_PROPAGATION_WAIT` in the rollout that applies
+this migration.** An old `worker` doesn't record how long its holds last, so
+while old and new ones run together, a new one may judge an old one's hold by
+a shorter length. Upgrade first, then change the wait in a rollout of its own.
 
 ## Backups
 

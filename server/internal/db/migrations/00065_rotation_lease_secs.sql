@@ -8,8 +8,13 @@
 -- nothing without a lease, and goes back to its default when one ends.
 --
 -- The default, 4200 seconds, is the longest lease of any wait
--- (config.MaxPropagationWait): a lease this migration finds, or that a worker
--- from before it takes, is judged as if it were the longest there can be.
+-- (config.MaxPropagationWait): a lease this migration finds is judged as if it
+-- were the longest there can be. A worker from before it neither sets nor
+-- resets the column, so a lease one takes while workers are upgraded is judged
+-- by whatever the column holds: the default, unless a newer worker's lease
+-- that never ended, as when that worker died, left a shorter length there.
+-- So LOOKOUT_ROTATION_PROPAGATION_WAIT mustn't change in the rollout that
+-- applies this (docs/self-hosting.md).
 ALTER TABLE rotation_bindings
     ADD COLUMN rotation_lease_secs integer NOT NULL DEFAULT 4200 CHECK (rotation_lease_secs > 0);
 

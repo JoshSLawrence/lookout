@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/JoshSLawrence/lookout-v3/server/internal/azure"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/config"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/db/migrations"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/logging"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rescue"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/selfrotation"
@@ -1690,15 +1693,15 @@ func TestLeaseJudgedByItsOwnLength(t *testing.T) {
 	}
 }
 
-// TestMigrationKeepsLeasesForTheLongest covers migration 00065 on a database
-// with a lease held, whose length nothing recorded: it lasts as long as a
-// lease can, for any wait, as does one that a worker from before the
-// migration takes.
+// TestMigrationKeepsLeasesForTheLongest covers the migration that records a
+// lease's length (00065_rotation_lease_secs.sql) on a database with a lease
+// held, whose length nothing recorded: it lasts as long as a lease can, for
+// any wait.
 func TestMigrationKeepsLeasesForTheLongest(t *testing.T) {
 	parallel(t)
 	o := newWaitingOrg(t)
 	h := o.h
-	h.migrateTo(61)
+	h.migrateTo(versionBefore(t, "rotation_lease_secs"))
 	h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_started_at = now() - make_interval(secs => $1)`,
 		(bindings.LeaseTimeout(propagationWait) + time.Minute).Seconds())
 	h.migrateToLatest()
@@ -1754,4 +1757,38 @@ func TestWaitOutlastsARefusedClientSecret(t *testing.T) {
 			}
 		})
 	}
+}
+
+// versionBefore is the version of the migration before the one named name
+// (NNNNN_name.sql), so that a test of that migration needn't change when it's
+// renumbered.
+func versionBefore(t *testing.T, name string) int64 {
+	t.Helper()
+	files, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var versions []int64
+	this := int64(-1)
+	for _, f := range files {
+		number, rest, ok := strings.Cut(f, "_")
+		v, err := strconv.ParseInt(number, 10, 64)
+		if !ok || err != nil {
+			t.Fatalf("migration %s isn't numbered", f)
+		}
+		versions = append(versions, v)
+		if rest == name+".sql" {
+			this = v
+		}
+	}
+	if this < 0 {
+		t.Fatalf("no migration is named %s", name)
+	}
+	before := int64(0)
+	for _, v := range versions {
+		if v < this && v > before {
+			before = v
+		}
+	}
+	return before
 }
