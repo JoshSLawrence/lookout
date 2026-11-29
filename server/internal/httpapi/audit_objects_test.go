@@ -102,6 +102,36 @@ func TestAuditPageObjects(t *testing.T) {
 		has(t, f.objectsOn(t, f.dana, path, nil), tenant, f.tenantID.String(), true)
 	}
 
+	// A Registered vault's connections, by the IDs their entries record
+	// (#294): a Key Vault connection it's registered with, and both sides
+	// of a change of connection, an Entra connection's Entra tenant on one
+	// and a Key Vault connection on the other. Each page holds one action,
+	// whose entries name the connection nowhere else: the Key Vault
+	// connections' Entra tenants aren't the Organization's.
+	const kvConn = api.AuditObjectTypeKeyVaultConnection
+	c := h.addKeyVaultConnection(f.avery, "Vault writer", uuid.New(), uuid.New(), "writer")
+	d := h.addKeyVaultConnection(f.avery, "Second writer", uuid.New(), uuid.New(), "second")
+	res := h.call(f.avery, http.MethodPost, "/api/v1/orgs/contoso/key-vaults", api.RegisterKeyVaultRequest{
+		Name: "Payments production", VaultUri: "https://contoso-payments.vault.azure.net/", Connection: *keyVaultRef(c.Id),
+		Sharing: api.SetRegisteredVaultSharing{TeamIds: &[]uuid.UUID{}},
+	})
+	wantStatus(t, res, http.StatusCreated)
+	res = h.call(f.avery, http.MethodPost, "/api/v1/orgs/contoso/key-vaults", api.RegisterKeyVaultRequest{
+		Name: "Other", VaultUri: otherVault, Connection: *entraRef(f.tenantID),
+		Sharing: api.SetRegisteredVaultSharing{TeamIds: &[]uuid.UUID{}},
+	})
+	wantStatus(t, res, http.StatusCreated)
+	other := decode[api.RegisteredVault](t, res)
+	wantStatus(t, h.call(f.avery, http.MethodPatch, "/api/v1/orgs/contoso/key-vaults/"+other.Id.String(),
+		api.UpdateRegisteredVaultRequest{Version: other.Version, Connection: keyVaultRef(d.Id)}), http.StatusOK)
+	registered := f.objectsOn(t, f.dana, auditLog, url.Values{"action": {string(audit.KeyVaultRegistered)}})
+	has(t, registered, kvConn, c.Id.String(), true)
+	changed := f.objectsOn(t, f.dana, auditLog, url.Values{"action": {string(audit.KeyVaultConnectionChanged)}})
+	has(t, changed, tenant, f.tenantID.String(), true)
+	has(t, changed, kvConn, d.Id.String(), true)
+	// Nor is a member offered them, in the Team's Activity or anywhere.
+	onlyMemberKinds(t, f.objectsOn(t, f.blake, payments, nil))
+
 	// Blake, on Payments, gets its app registration, binding and Team,
 	// in both Activities, and nothing that's Organization admins'.
 	for _, path := range []string{payments, app + "/activity"} {
@@ -143,7 +173,7 @@ func TestAuditPageObjects(t *testing.T) {
 
 	// The platform audit log offers nothing: its Platform operators needn't
 	// be members of the Organizations its entries name.
-	res := h.get(f.avery.Client, "/api/v1/platform/audit")
+	res = h.get(f.avery.Client, "/api/v1/platform/audit")
 	wantStatus(t, res, http.StatusOK)
 	if !strings.Contains(string(res.Body), `"objects":[]`) {
 		t.Errorf("the platform audit log's objects aren't an empty list:\n%s", res.Body)
