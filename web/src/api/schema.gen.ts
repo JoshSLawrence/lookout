@@ -900,8 +900,10 @@ export interface paths {
          *     the Team Locks: every one of its Rotation bindings uses a Locked
          *     value, unless the Organization Locks it. A binding that sets nothing
          *     of its own follows them live: changing a Team default changes the
-         *     bindings that follow it. A Team that has never saved any is at
-         *     `version` 0.
+         *     bindings that follow it. `vault` is the Team's default Key Vault,
+         *     where a new Rotation binding of the Team starts, or null; with
+         *     `vaultLocked`, every new or moved binding of the Team must use it. A
+         *     Team that has never saved any is at `version` 0.
          */
         get: operations["getTeamRotationDefaults"];
         /**
@@ -970,7 +972,9 @@ export interface paths {
          *     403 `forbidden`. Every value the Team's Rotation bindings set for
          *     themselves, one item per value, ordered by app registration. Locking
          *     a Team default clears the overrides of it, so the Team's Defaults
-         *     tab lists those before saving.
+         *     tab lists those before saving. And in `bindingVaults`, how many of
+         *     the Team's bindings each vault has, for the tab to count those a
+         *     Lock of the default vault leaves where they are.
          */
         get: operations["listTeamRotationOverrides"];
         put?: never;
@@ -1721,7 +1725,9 @@ export interface paths {
          *     its sharing. It changes nothing in Azure. To confirm, `confirm` must be
          *     the vault's name, exactly; otherwise it answers 400. While a Rotation
          *     binding is on it, it answers 409 `key_vault_in_use`, counting them per
-         *     Team.
+         *     Team. A Team whose default Key Vault it is loses that default, and
+         *     its Lock, audited as `team.rotation_defaults_cleared` in the Team's
+         *     Activity.
          */
         delete: operations["removeRegisteredVault"];
         options?: never;
@@ -1743,8 +1749,11 @@ export interface paths {
          *     `invalid_vault_uri`.
          *
          *     Unsharing the vault from a Team stops none of the Team's Rotation
-         *     bindings. A name another Registered vault has, ignoring case, answers 409
-         *     `key_vault_name_taken`.
+         *     bindings. It clears the Team's default Key Vault, and its Lock, if
+         *     that's this vault, and audits that as `team.rotation_defaults_cleared`
+         *     in the Team's Activity; `teamDefaults` in the vault's detail lists
+         *     the Teams whose default it is. A name another Registered vault has,
+         *     ignoring case, answers 409 `key_vault_name_taken`.
          */
         patch: operations["updateRegisteredVault"];
         trace?: never;
@@ -1942,8 +1951,10 @@ export interface paths {
          *
          *     It changes no Rotation binding. One on an unregistered vault keeps
          *     the connection recorded when it was created there, or last moved,
-         *     and keeps rotating. A change is audited; saving the same again
-         *     records nothing.
+         *     and keeps rotating. Allowing only Registered vaults clears each
+         *     Team's default Key Vault that's an unregistered vault, with its
+         *     Lock, audited as `team.rotation_defaults_cleared`. A change is
+         *     audited; saving the same again records nothing.
          *
          *     404 `connection_not_found`: the Organization has no such Entra
          *     tenant or Key Vault connection.
@@ -1991,7 +2002,8 @@ export interface paths {
          *     and those shared with it as one of Selected Teams. Never their
          *     connections, or the other Teams they're shared with. And whether the
          *     Team's Rotation bindings may be created on an unregistered vault, or
-         *     moved to one.
+         *     moved to one, and the Team's default Key Vault, where a new binding
+         *     starts, with whether the Team Locks it.
          */
         get: operations["listTeamKeyVaults"];
         put?: never;
@@ -2382,6 +2394,9 @@ export interface paths {
          *     `unregistered_vaults_not_allowed` instead, the same whether or not
          *     it's registered, whoever asks and before Lookout calls any vault.
          *
+         *     If the Team Locks its default Key Vault, any other vault answers 409
+         *     `vault_locked_by_team`, naming it, before Lookout calls any vault.
+         *
          *     `vaultUri` must be `https://<vault name>.vault.azure.net/`, or under
          *     a suffix the deployment allows for sovereign clouds; Lookout calls
          *     nothing else. A vault and Key Vault secret name pair can be used by
@@ -2469,10 +2484,12 @@ export interface paths {
          *     `vault_not_available`), resolves a `vaultUri` to its Registered
          *     vault, or, for an unregistered one, checks that the Organization
          *     allows those (403 `unregistered_vaults_not_allowed`) and records the
-         *     connection it's reached with. Any other edit leaves the binding on
-         *     the vault it's on, with the connection it has, even one no longer
-         *     shared with the Team, or an unregistered one registered since or no
-         *     longer allowed.
+         *     connection it's reached with. A move to another vault than the
+         *     Team's Locked default Key Vault answers 409 `vault_locked_by_team`.
+         *     Any other edit leaves the binding on the vault it's on, with the
+         *     connection it has, even one no longer shared with the Team, or an
+         *     unregistered one registered since or no longer allowed, or another
+         *     than the Team's Locked default.
          *
          *     If the binding, the vault's registration, or the connection chosen for
          *     unregistered vaults, changes while Lookout checks the vault, it
@@ -4538,6 +4555,10 @@ export interface components {
             vaults: components["schemas"]["TeamKeyVault"][];
             /** @description Whether a Rotation binding may be created on an unregistered vault, or moved to one. Those that are on one keep rotating either way. */
             unregisteredVaultsAllowed: boolean;
+            /** @description The Team's default Key Vault, where a new Rotation binding starts, or null. */
+            defaultVault: components["schemas"]["TeamDefaultVault"] | null;
+            /** @description Whether every new or moved Rotation binding of the Team must use the default Key Vault. */
+            vaultLocked: boolean;
         };
         /**
          * @description Whether a Rotation binding may be created on an unregistered vault,
@@ -4770,12 +4791,22 @@ export interface components {
         };
         RegisteredVaultDetail: {
             vault: components["schemas"]["RegisteredVault"];
+            /** @description The Teams whose default Key Vault it is, by name. Unsharing it from one, or removing it, clears that default and its Lock. */
+            teamDefaults: components["schemas"]["RegisteredVaultTeamDefault"][];
             /** @description The Rotation bindings on it, counted per Team, most first. */
             teamBindings: components["schemas"]["RegisteredVaultTeamBindings"][];
             /** @description The Rotation bindings that write to its vault URI. */
             bindings: components["schemas"]["RegisteredVaultBinding"][];
             /** @description How many write to its vault URI, those not listed included. */
             bindingsTotal: number;
+        };
+        RegisteredVaultTeamDefault: {
+            /** Format: uuid */
+            teamId: string;
+            /** @description The Team's name. */
+            team: string;
+            /** @description Whether the Team Locks its default Key Vault. */
+            locked: boolean;
         };
         RegisterKeyVaultRequest: {
             name: components["schemas"]["RegisteredVaultName"];
@@ -5382,10 +5413,45 @@ export interface components {
         TeamRotationOverrides: {
             /** @description Every value the Team's Rotation bindings set for themselves, one item per value. */
             overrides: components["schemas"]["RotationOverride"][];
+            /** @description The vaults the Team's Rotation bindings are on, each with how many, most first. */
+            bindingVaults: components["schemas"]["TeamBindingVault"][];
+        };
+        TeamBindingVault: {
+            /**
+             * Format: uuid
+             * @description The Registered vault, or null for an unregistered one.
+             */
+            registeredVaultId: string | null;
+            vaultUri: string;
+            bindings: number;
+        };
+        /**
+         * @description A Team's default Key Vault: a Registered vault shared with it, or an
+         *     unregistered vault by its URI.
+         */
+        TeamDefaultVault: {
+            /** @description The Registered vault, or null for an unregistered one. */
+            registeredVault: components["schemas"]["TeamDefaultRegisteredVault"] | null;
+            vaultUri: string;
+        };
+        TeamDefaultRegisteredVault: {
+            /** Format: uuid */
+            id: string;
+            name: components["schemas"]["RegisteredVaultName"];
+        };
+        /** @description A Team's default Key Vault, as a change names it. Send one of the two. */
+        SetTeamDefaultVault: {
+            /** Format: uuid */
+            registeredVaultId?: string;
+            vaultUri?: components["schemas"]["VaultUri"];
         };
         SetTeamRotationDefaultsRequest: {
             own: components["schemas"]["TeamDefaultValues"];
             locked?: components["schemas"]["TeamDefaultLocks"];
+            /** @description The Team's default Key Vault. Null or missing for none. */
+            vault?: components["schemas"]["SetTeamDefaultVault"] | null;
+            /** @description Whether every new or moved Rotation binding of the Team must use the default Key Vault. */
+            vaultLocked?: boolean;
             /** @description The version the change started from, as `GET` gave it. 0 for a Team that has never saved any. */
             version: number;
         };
@@ -5400,6 +5466,10 @@ export interface components {
             teamId: string;
             own: components["schemas"]["TeamDefaultValues"];
             locked: components["schemas"]["TeamDefaultLocks"];
+            /** @description The Team's default Key Vault, where a new Rotation binding of the Team starts, or null. */
+            vault: components["schemas"]["TeamDefaultVault"] | null;
+            /** @description Whether every new or moved Rotation binding of the Team must use the default Key Vault. Bindings already elsewhere stay. */
+            vaultLocked: boolean;
             effective: components["schemas"]["RotationValues"];
             /** @description How many times the Team has saved them. 0 if it never has. */
             version: number;

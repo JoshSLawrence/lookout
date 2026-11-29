@@ -166,6 +166,11 @@ func (s *Service) UpdateSettings(ctx context.Context, m tenancy.Membership, u Se
 			if err := q.SetKeyVaultSettings(ctx, params); err != nil {
 				return fmt.Errorf("save the setting for unregistered vaults: %w", err)
 			}
+			// A Team default that's an unregistered vault goes, if they're
+			// no longer allowed.
+			if err := tenancy.KeepTeamDefaultVaults(ctx, q, m, nil); err != nil {
+				return err
+			}
 			if err := audit.Record(ctx, q, audit.Entry{
 				Organization: &m.OrgID, Actor: m.Actor(), Action: audit.KeyVaultSettingsUpdated,
 				TargetType: audit.TargetOrganization, TargetID: m.OrgID.String(),

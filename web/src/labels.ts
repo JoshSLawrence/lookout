@@ -19,6 +19,7 @@ import type {
   TeamRole,
   WriteMode,
 } from "./api/client";
+import { vaultHost } from "./keyVaults";
 
 /** How the UI names each role, in the glossary's words. */
 export const roleLabel: Record<Role, string> = {
@@ -321,7 +322,7 @@ const auditActionLabels: Record<string, string> = {
   "app_registration.rotation_default_changed": "App registration default changed",
   "app_registration.overrides_cleared": "Overrides cleared by a Lock",
   "team.rotation_defaults_changed": "Team defaults changed",
-  "team.rotation_defaults_cleared": "Team defaults cleared by a Lock",
+  "team.rotation_defaults_cleared": "Team defaults cleared",
   "rotation_binding.cleanup_forced": "Cleanup forced",
   "rotation_binding.cleaned_up": "Cleaned up",
   "rotation_binding.cleanup_failed": "Cleanup failed",
@@ -694,7 +695,7 @@ export function describeAuditEntry(e: AuditEntry): string {
     case "team.rotation_defaults_changed":
       return describeTeamDefaultsChange(d);
     case "team.rotation_defaults_cleared":
-      return `Locking the Organization defaults cleared the ${text(d, "team")} Team’s defaults: ${describeClearedTeamDefaults(d.cleared)}`;
+      return describeTeamDefaultsCleared(d);
     case "app_registration.rotation_default_changed":
       return d.cleared === true
         ? `Cleared the app registration default of ${text(d, "appRegistration")}`
@@ -1070,12 +1071,63 @@ function describeTeamDefaultsChange(d: Record<string, unknown>): string {
     if (wasLocked && !isLocked) return [`${name} unlocked`];
     return [];
   });
+  const fromVault = vaultName(from.vault);
+  const toVault = vaultName(to.vault);
+  const vaultWasLocked = from.vaultLocked === true;
+  const vaultIsLocked = to.vaultLocked === true;
+  if (fromVault !== toVault) {
+    const lock =
+      vaultIsLocked && !vaultWasLocked
+        ? ", Locked"
+        : vaultWasLocked && !vaultIsLocked
+          ? ", unlocked"
+          : "";
+    changed.push(`Key Vault ${fromVault} → ${toVault}${lock}`);
+  } else if (vaultIsLocked && !vaultWasLocked) {
+    changed.push(`Key Vault Locked to ${toVault}`);
+  } else if (vaultWasLocked && !vaultIsLocked) {
+    changed.push("Key Vault unlocked");
+  }
   const said = `Changed the ${text(d, "team")} Team’s defaults`;
   const withChanges = changed.length > 0 ? `${said}: ${changed.join(", ")}` : said;
   const cleared = Array.isArray(d.clearedOverrides) ? d.clearedOverrides.length : 0;
   return cleared > 0
     ? `${withChanges}. Locking cleared ${plural(cleared, "override")}: ${describeClearedOverrides(d.clearedOverrides)}`
     : withChanges;
+}
+
+/**
+ * A Team's default Key Vault as the audit log records it, by its name, or
+ * its host: "none" if it has none.
+ */
+function vaultName(v: unknown): string {
+  if (!v || typeof v !== "object") return "none";
+  const r = v as Record<string, unknown>;
+  const name = text(r, "name");
+  return name || vaultHost(text(r, "vaultUri"));
+}
+
+/**
+ * What cleared part of a Team's defaults, and what it cleared: an
+ * Organization Lock its own value of it, or a change to the vaults its
+ * default Key Vault.
+ */
+function describeTeamDefaultsCleared(d: Record<string, unknown>): string {
+  const team = `the ${text(d, "team")} Team’s`;
+  const vault = vaultName(d.clearedVault);
+  const andLock = d.vaultLocked === true ? ", and its Lock" : "";
+  switch (d.reason) {
+    case "vault_unshared":
+      return `Unsharing ${vault} cleared ${team} default Key Vault${andLock}`;
+    case "vault_removed":
+      return `Removing ${vault} cleared ${team} default Key Vault${andLock}`;
+    case "vault_registered":
+      return `Registering ${vault} without sharing it with the Team cleared ${team} default Key Vault${andLock}`;
+    case "unregistered_vaults_not_allowed":
+      return `Allowing only Registered vaults cleared ${team} default Key Vault, ${vault}${andLock}`;
+    default:
+      return `Locking the Organization defaults cleared ${team} defaults: ${describeClearedTeamDefaults(d.cleared)}`;
+  }
 }
 
 /**
@@ -1145,6 +1197,25 @@ export function teamsThatSetTheirOwn(
       ? `${each.slice(0, -1).join(", ")} and ${each[each.length - 1] ?? ""}`
       : (each[0] ?? "");
   return `${teams.length === 1 ? "1 Team sets its own" : `${String(teams.length)} Teams set their own`}: ${list}.`;
+}
+
+/**
+ * What unsharing or removing a Registered vault does to the Teams whose
+ * default Key Vault it is, as a sentence: "It’s the default Key Vault of
+ * Payments (Locked) and Identity. Removing it clears that, and the Lock."
+ */
+export function clearsTeamDefaultVault(
+  teams: { team: string; locked: boolean }[],
+  doing: "Removing" | "Unsharing",
+): string {
+  const each = teams.map((t) => `${t.team}${t.locked ? " (Locked)" : ""}`);
+  const list =
+    each.length > 1
+      ? `${each.slice(0, -1).join(", ")} and ${each[each.length - 1] ?? ""}`
+      : (each[0] ?? "");
+  const locks = teams.filter((t) => t.locked).length;
+  const lockText = locks === 0 ? "" : locks === 1 ? ", and the Lock" : ", and the Locks";
+  return `It’s the default Key Vault of ${list}. ${doing} it clears ${teams.length === 1 ? "that" : "those"}${lockText}.`;
 }
 
 /**

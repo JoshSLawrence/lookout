@@ -26,6 +26,11 @@ type TeamRotationDefaults struct {
 	// TeamDefaults are the Team's own values and Locks. Name is the Team's
 	// name.
 	rotationpolicy.TeamDefaults
+	// Vault is the Team's default Key Vault, where a new Rotation binding
+	// of the Team starts, or nil. VaultLocked means every new or moved
+	// binding of the Team must use it.
+	Vault       *TeamVault
+	VaultLocked bool
 	// Version counts the Team's saves: a change names the version it
 	// started from.
 	Version int
@@ -68,13 +73,52 @@ func (s *Service) TeamRotationDefaults(ctx context.Context, m Membership, teamID
 	return out, err
 }
 
+// TeamVault is a Team's default Key Vault: a Registered vault, or an
+// unregistered vault by its URI.
+type TeamVault struct {
+	// RegisteredVault is the Registered vault, or nil for an unregistered
+	// one.
+	RegisteredVault *VaultName
+	// VaultURI is the vault's URI: a Registered vault's own.
+	VaultURI string
+}
+
+// VaultName names a Registered vault.
+type VaultName struct {
+	ID   uuid.UUID
+	Name string
+}
+
+// Same reports whether v and w are the same vault.
+func (v *TeamVault) Same(w *TeamVault) bool {
+	switch {
+	case v == nil || w == nil:
+		return v == w
+	case v.RegisteredVault != nil || w.RegisteredVault != nil:
+		return v.RegisteredVault != nil && w.RegisteredVault != nil && v.RegisteredVault.ID == w.RegisteredVault.ID
+	}
+	return v.VaultURI == w.VaultURI
+}
+
+// VaultCheck resolves the vault a Team owner names as the Team's default,
+// inside the save's transaction q, under the Organization's lock, for the
+// Team teamID, called team: one it may create Rotation bindings on, as package
+// bindings checks a binding's. Its errors are package bindings'.
+type VaultCheck func(ctx context.Context, q *dbq.Queries, teamID uuid.UUID, team string) (TeamVault, error)
+
 // TeamDefaultsChange is what a Team owner saves of a Team's defaults: its
 // own values, nil to follow the Organization default, and which of them it
-// Locks.
+// Locks; and its default Key Vault, which Vault resolves, nil for none, and
+// whether it Locks that.
 type TeamDefaultsChange struct {
-	Own    rotationpolicy.Overrides
-	Locked rotationpolicy.TeamLocks
+	Own         rotationpolicy.Overrides
+	Locked      rotationpolicy.TeamLocks
+	Vault       VaultCheck
+	VaultLocked bool
 }
+
+// FieldVault is the default Key Vault's field, as violations name it.
+const FieldVault = "vault"
 
 // SetTeamRotationDefaults replaces a Team's own values for its Rotation
 // bindings, and its Locks of them, over version, the version the change
@@ -92,9 +136,14 @@ type TeamDefaultsChange struct {
 // the passwordLifetime policy of the Entra tenant of every app
 // registration the Team claims. Either way nothing changes.
 //
-// A Team Lock holds its value for every binding of the Team, so saving
-// clears every override of a value the Team Locks from the Team's
-// bindings, after listing them for the audit log: the change's entry lists
+// The default Key Vault must be one the Team may create Rotation bindings
+// on, or the check's error is returned; a Lock of it needs one, or it fails
+// with rotationpolicy.Violations. It changes no binding: a Locked one holds
+// only new and moved bindings.
+//
+// A Team Lock of one of the four values holds it for every binding of the
+// Team, so saving clears every override of a value the Team Locks from the
+// Team's bindings, after listing them for the audit log: the change's entry lists
 // each, and each app registration whose binding lost one gets an entry of
 // its own. Otherwise a binding's own values stay, and one that no longer
 // meets the rules shows why, as when the Organization defaults change. A
@@ -128,15 +177,36 @@ func (s *Service) SetTeamRotationDefaults(ctx context.Context, m Membership, tea
 				return err
 			}
 		}
+		var vs rotationpolicy.Violations
 		if err := rotationpolicy.ValidateTeamDefaults(d.Defaults, next, policies); err != nil {
-			return err
+			v, ok := errors.AsType[rotationpolicy.Violations](err)
+			if !ok {
+				return err
+			}
+			vs = v
+		}
+		if c.VaultLocked && c.Vault == nil {
+			vs = append(vs, rotationpolicy.Violation{Field: FieldVault, Rule: rotationpolicy.RuleLockNeedsValue,
+				Message: "A Lock holds the Key Vault every new or moved Rotation binding of the Team uses, so choose one to Lock it, or leave it unlocked for whoever creates a binding to choose."})
+		}
+		if len(vs) > 0 {
+			return vs
+		}
+		var vault *TeamVault
+		if c.Vault != nil {
+			v, err := c.Vault(ctx, q, teamID, a.team.Name)
+			if err != nil {
+				return err
+			}
+			vault = &v
 		}
 		next = next.WithoutOrganizationLocked(d.Defaults)
-		if sameOverrides(next.Overrides, old.Overrides) && next.Locked == old.Locked {
+		if sameOverrides(next.Overrides, old.Overrides) && next.Locked == old.Locked &&
+			vault.Same(old.Vault) && c.VaultLocked == old.VaultLocked {
 			out = old
 			return nil
 		}
-		if err := saveTeamDefaults(ctx, q, m, teamID, next, version); err != nil {
+		if err := saveTeamDefaults(ctx, q, m, teamID, next, vault, c.VaultLocked, version); err != nil {
 			return err
 		}
 		cleared, err := clearTeamLockedOverrides(ctx, q, m.OrgID, teamID, next.Locked)
@@ -145,7 +215,7 @@ func (s *Service) SetTeamRotationDefaults(ctx context.Context, m Membership, tea
 		}
 		details := map[string]any{
 			"teamId": teamID.String(), "team": a.team.Name,
-			"from": teamValuesJSON(old.TeamDefaults), "to": teamValuesJSON(next),
+			"from": teamValuesJSON(old.TeamDefaults, old.Vault, old.VaultLocked), "to": teamValuesJSON(next, vault, c.VaultLocked),
 		}
 		if len(cleared) > 0 {
 			details["clearedOverrides"] = clearedJSON(cleared)
@@ -168,6 +238,21 @@ func (s *Service) SetTeamRotationDefaults(ctx context.Context, m Membership, tea
 	}
 	out.CanManage = true
 	return out, nil
+}
+
+// LoadTeamVault reads a Team's default Key Vault, and whether it Locks it,
+// through q, which may be the caller's transaction: package bindings holds
+// a new or moved binding to a Locked one under the Organization's lock. A
+// Team that has none has a nil vault.
+func LoadTeamVault(ctx context.Context, q *dbq.Queries, orgID, teamID uuid.UUID) (*TeamVault, bool, error) {
+	r, err := q.GetTeamRotationDefaults(ctx, dbq.GetTeamRotationDefaultsParams{OrganizationID: orgID, TeamID: teamID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("read the Team's default Key Vault: %w", err)
+	}
+	return teamVaultOf(r), r.VaultLocked, nil
 }
 
 // LoadTeamDefaults reads a Team's defaults for its Rotation bindings
@@ -197,6 +282,7 @@ func readTeamDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, team
 	switch {
 	case err == nil:
 		out.TeamDefaults = teamDefaultsOf(r)
+		out.Vault, out.VaultLocked = teamVaultOf(r), r.VaultLocked
 		out.Version = int(r.Version)
 		at := r.UpdatedAt
 		out.UpdatedAt = &at
@@ -214,6 +300,16 @@ func readTeamDefaults(ctx context.Context, q *dbq.Queries, orgID uuid.UUID, team
 	return out, nil
 }
 
+func teamVaultOf(r dbq.GetTeamRotationDefaultsRow) *TeamVault {
+	switch {
+	case r.RegisteredVaultID != nil && r.RegisteredVaultName != nil && r.RegisteredVaultUri != nil:
+		return &TeamVault{RegisteredVault: &VaultName{ID: *r.RegisteredVaultID, Name: *r.RegisteredVaultName}, VaultURI: *r.RegisteredVaultUri}
+	case r.VaultUri != nil:
+		return &TeamVault{VaultURI: *r.VaultUri}
+	}
+	return nil
+}
+
 func teamDefaultsOf(r dbq.GetTeamRotationDefaultsRow) rotationpolicy.TeamDefaults {
 	return rotationpolicy.TeamDefaults{
 		Name: r.TeamName,
@@ -228,12 +324,22 @@ func teamDefaultsOf(r dbq.GetTeamRotationDefaultsRow) rotationpolicy.TeamDefault
 	}
 }
 
-// saveTeamDefaults writes t over version, or fails with
-// ErrTeamDefaultsChanged if that's no longer the current one.
-func saveTeamDefaults(ctx context.Context, q *dbq.Queries, m Membership, teamID uuid.UUID, t rotationpolicy.TeamDefaults, version int) error {
+// saveTeamDefaults writes t, and the default Key Vault, over version, or
+// fails with ErrTeamDefaultsChanged if that's no longer the current one.
+func saveTeamDefaults(ctx context.Context, q *dbq.Queries, m Membership, teamID uuid.UUID, t rotationpolicy.TeamDefaults,
+	vault *TeamVault, vaultLocked bool, version int) error {
 	days, err := int32Ptrs(t.LifetimeDays, t.RotationThresholdDays, t.HeadsUpOffsetDays, t.DeletionWarningOffsetDays)
 	if err != nil {
 		return err
+	}
+	var registered *uuid.UUID
+	var uri *string
+	switch {
+	case vault == nil:
+	case vault.RegisteredVault != nil:
+		registered = &vault.RegisteredVault.ID
+	default:
+		uri = &vault.VaultURI
 	}
 	if version == 0 {
 		_, err = q.InsertTeamRotationDefaults(ctx, dbq.InsertTeamRotationDefaultsParams{
@@ -242,6 +348,7 @@ func saveTeamDefaults(ctx context.Context, q *dbq.Queries, m Membership, teamID 
 			RotationThresholdDays: days[1], RotationThresholdLocked: t.Locked.RotationThresholdDays,
 			HeadsUpOffsetDays: days[2], HeadsUpOffsetLocked: t.Locked.HeadsUpOffsetDays,
 			DeletionWarningOffsetDays: days[3], DeletionWarningOffsetLocked: t.Locked.DeletionWarningOffsetDays,
+			RegisteredVaultID: registered, VaultUri: uri, VaultLocked: vaultLocked,
 			UpdatedBy: &m.AccountID,
 		})
 	} else {
@@ -255,6 +362,7 @@ func saveTeamDefaults(ctx context.Context, q *dbq.Queries, m Membership, teamID 
 			RotationThresholdDays: days[1], RotationThresholdLocked: t.Locked.RotationThresholdDays,
 			HeadsUpOffsetDays: days[2], HeadsUpOffsetLocked: t.Locked.HeadsUpOffsetDays,
 			DeletionWarningOffsetDays: days[3], DeletionWarningOffsetLocked: t.Locked.DeletionWarningOffsetDays,
+			RegisteredVaultID: registered, VaultUri: uri, VaultLocked: vaultLocked,
 			UpdatedBy: &m.AccountID,
 		})
 	}
@@ -283,13 +391,33 @@ func teamTenantPolicies(ctx context.Context, q *dbq.Queries, orgID, teamID uuid.
 	return policies, nil
 }
 
+// TeamBindingVault is a vault the Rotation bindings of a Team are on, and
+// how many.
+type TeamBindingVault struct {
+	// RegisteredVaultID is the Registered vault's, or nil for an
+	// unregistered one.
+	RegisteredVaultID *uuid.UUID
+	VaultURI          string
+	Bindings          int
+}
+
+// TeamOverridesView is what a Team's Locks would clear, and what a Lock of
+// its default Key Vault would leave where it is.
+type TeamOverridesView struct {
+	// Overrides are every value the Team's bindings set for themselves.
+	Overrides []RotationOverride
+	// Vaults are the vaults the Team's bindings are on, most first.
+	Vaults []TeamBindingVault
+}
+
 // TeamOverrides lists every override that the Rotation bindings of a
 // Team's claimed app registrations keep, so that the Team's Defaults tab
-// can say what locking a value would clear. Team owners of the Team and
-// Organization admins can; anyone else gets ErrForbidden, and
-// ErrTeamNotFound if there's no such Team.
-func (s *Service) TeamOverrides(ctx context.Context, m Membership, teamID uuid.UUID) ([]RotationOverride, error) {
-	var out []RotationOverride
+// can say what locking a value would clear, and the vaults they're on, so
+// that it can count those a Lock of the default Key Vault leaves where they
+// are. Team owners of the Team and Organization admins can; anyone else
+// gets ErrForbidden, and ErrTeamNotFound if there's no such Team.
+func (s *Service) TeamOverrides(ctx context.Context, m Membership, teamID uuid.UUID) (TeamOverridesView, error) {
+	var out TeamOverridesView
 	err := s.inTx(ctx, func(q *dbq.Queries) error {
 		team, err := q.GetTeam(ctx, dbq.GetTeamParams{OrganizationID: m.OrgID, AccountID: m.AccountID, TeamID: teamID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -301,8 +429,18 @@ func (s *Service) TeamOverrides(ctx context.Context, m Membership, teamID uuid.U
 		if !m.IsAdmin() && (team.MyRole == nil || TeamRole(*team.MyRole) != TeamRoleOwner) {
 			return ErrForbidden
 		}
-		out, err = listTeamOverrides(ctx, q, m.OrgID, teamID)
-		return err
+		if out.Overrides, err = listTeamOverrides(ctx, q, m.OrgID, teamID); err != nil {
+			return err
+		}
+		rows, err := q.ListTeamBindingVaults(ctx, dbq.ListTeamBindingVaultsParams{OrganizationID: m.OrgID, TeamID: teamID})
+		if err != nil {
+			return fmt.Errorf("list the vaults of the Team's Rotation bindings: %w", err)
+		}
+		out.Vaults = make([]TeamBindingVault, len(rows))
+		for i, r := range rows {
+			out.Vaults[i] = TeamBindingVault{RegisteredVaultID: r.RegisteredVaultID, VaultURI: r.VaultUri, Bindings: int(r.Bindings)}
+		}
+		return nil
 	})
 	return out, err
 }
@@ -374,20 +512,41 @@ func teamLocks(l rotationpolicy.TeamLocks, field string) bool {
 
 // teamValues is how the audit log records a Team's own values: each one,
 // or null where the Team follows the Organization default, and which it
-// Locks.
+// Locks; and its default Key Vault, if it has one, and whether it Locks
+// that.
 type teamValues struct {
 	LifetimeDays              *int                     `json:"lifetimeDays"`
 	RotationThresholdDays     *int                     `json:"rotationThresholdDays"`
 	HeadsUpOffsetDays         *int                     `json:"headsUpOffsetDays"`
 	DeletionWarningOffsetDays *int                     `json:"deletionWarningOffsetDays"`
 	Locked                    rotationpolicy.TeamLocks `json:"locked"`
+	Vault                     *teamVaultValue          `json:"vault,omitempty"`
+	VaultLocked               bool                     `json:"vaultLocked,omitempty"`
 }
 
-func teamValuesJSON(t rotationpolicy.TeamDefaults) teamValues {
+// teamVaultValue is how the audit log records a Team's default Key Vault.
+type teamVaultValue struct {
+	RegisteredVaultID *uuid.UUID `json:"registeredVaultId,omitempty"`
+	Name              string     `json:"name,omitempty"`
+	VaultURI          string     `json:"vaultUri"`
+}
+
+func teamVaultJSON(v *TeamVault) *teamVaultValue {
+	if v == nil {
+		return nil
+	}
+	out := &teamVaultValue{VaultURI: v.VaultURI}
+	if r := v.RegisteredVault; r != nil {
+		out.RegisteredVaultID, out.Name = &r.ID, r.Name
+	}
+	return out
+}
+
+func teamValuesJSON(t rotationpolicy.TeamDefaults, vault *TeamVault, vaultLocked bool) teamValues {
 	return teamValues{
 		LifetimeDays: t.LifetimeDays, RotationThresholdDays: t.RotationThresholdDays,
 		HeadsUpOffsetDays: t.HeadsUpOffsetDays, DeletionWarningOffsetDays: t.DeletionWarningOffsetDays,
-		Locked: t.Locked,
+		Locked: t.Locked, Vault: teamVaultJSON(vault), VaultLocked: vaultLocked,
 	}
 }
 

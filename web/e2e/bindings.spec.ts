@@ -1504,3 +1504,81 @@ test("a Team Lock holds every binding of the Team, clearing a binding's own valu
     ).toBeVisible();
   });
 });
+
+test("a Team's Locked default Key Vault is where new bindings go, until the vault is removed", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const org = await claimHrPortal(page, "E2E Team vault");
+  const team = `Payroll ${org.suffix.slice(-6)}`;
+  const vaultUri = `https://e2e-${org.suffix.slice(-8)}.vault.azure.net/`;
+
+  await test.step("an Organization admin registers a vault for the Team", async () => {
+    await orgTab(page, "Key Vaults").click();
+    await page.getByRole("button", { name: "Register a vault" }).click();
+    const form = page.getByRole("form", { name: "Register a vault" });
+    await form.getByLabel("Name").fill("Payments production");
+    await form.getByLabel("Vault URI").fill(vaultUri);
+    await form.getByLabel("Connection").selectOption({ label: `Contoso ${org.slug}` });
+    await form.getByRole("combobox", { name: "Add a Team" }).fill(team);
+    await page.getByRole("option", { name: team }).click();
+    await form.getByRole("button", { name: "Test and register" }).click();
+    await expect(form).toBeHidden();
+  });
+
+  await test.step("a Team owner makes it the Team's default, and Locks it", async () => {
+    await orgTab(page, "Teams").click();
+    await page.getByRole("link", { name: team }).click();
+    await page.getByRole("tab", { name: "Defaults" }).click();
+    const form = page.getByRole("form", { name: `Team defaults of ${team}` });
+    const picker = form.getByRole("radiogroup", { name: "Key Vault for new Rotation bindings" });
+    await expect(picker.getByRole("radio", { name: /No default/ })).toBeChecked();
+    await picker.getByRole("radio", { name: /Payments production/ }).check();
+    await form.getByRole("checkbox", { name: "Lock the Key Vault" }).check();
+    for (const theme of themes) {
+      await page.emulateMedia({ colorScheme: theme });
+      expect(await axeViolations(page, { include: '[role="tabpanel"]' }), theme).toEqual([]);
+    }
+    await page.emulateMedia({ colorScheme: null });
+    await form.getByRole("button", { name: "Save Team defaults" }).click();
+    await expect(form.getByRole("status")).toContainText("Saved.");
+  });
+
+  await test.step("a new binding's dialog offers only that vault", async () => {
+    await orgTab(page, "App registrations").click();
+    await page.getByRole("link", { name: "Contoso HR Portal", exact: true }).click();
+    await page.getByRole("button", { name: "Create a Rotation binding" }).click();
+    const form = page.getByRole("form", { name: "Create a Rotation binding" });
+    const options = form.getByRole("radiogroup", { name: "Key Vault" }).getByRole("radio");
+    await expect(options).toHaveCount(1);
+    await expect(options.first()).toBeChecked();
+    await expect(options.first()).toHaveAccessibleName("Payments production Team default");
+    await expect(form).toContainText(
+      `Locked by the ${team} Team’s defaults. Every new Rotation binding of ${team} writes here.`,
+    );
+    expect(await axeViolations(page, { include: '[role="dialog"]' })).toEqual([]);
+    await page.keyboard.press("Escape");
+  });
+
+  await test.step("removing the vault says it clears the default, and does", async () => {
+    await orgTab(page, "Key Vaults").click();
+    await page.getByRole("link", { name: "Payments production" }).click();
+    await page.getByRole("button", { name: "Remove" }).click();
+    const form = page.getByRole("form", { name: "Remove Payments production" });
+    await expect(form).toContainText(
+      `It’s the default Key Vault of ${team} (Locked). Removing it clears that, and the Lock.`,
+    );
+    await form.getByLabel("Type Payments production to confirm").fill("Payments production");
+    await form.getByRole("button", { name: "Remove vault" }).click();
+    await expect(page.getByText("Removed Payments production.")).toBeVisible();
+
+    await orgTab(page, "Teams").click();
+    await page.getByRole("link", { name: team }).click();
+    await page.getByRole("tab", { name: "Activity" }).click();
+    await expect(
+      page.getByText(
+        `Removing Payments production cleared the ${team} Team’s default Key Vault, and its Lock`,
+      ),
+    ).toBeVisible();
+  });
+});

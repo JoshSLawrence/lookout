@@ -8,6 +8,7 @@ import type {
   MyOrganization,
   RotationBinding,
   TeamKeyVault,
+  TeamKeyVaultList,
 } from "../../api/client";
 import { builtinDefaults } from "../../rotationPolicy";
 import { contoso, handlers, organizationSources, testMeWithOrgs } from "../../test/handlers";
@@ -134,6 +135,7 @@ function open(
   vaults: TeamKeyVault[],
   org: MyOrganization = member,
   unregisteredAllowed = true,
+  teamDefault: Partial<Pick<TeamKeyVaultList, "defaultVault" | "vaultLocked">> = {},
 ) {
   const sent: unknown[] = [];
   const record = (r: Request) => {
@@ -150,7 +152,7 @@ function open(
     handlers.claimRequests([]),
     handlers.orgDefaults(builtinDefaults()),
     handlers.teamRotationDefaults(),
-    handlers.teamKeyVaults(vaults, unregisteredAllowed),
+    handlers.teamKeyVaults(vaults, unregisteredAllowed, teamDefault),
     handlers.appRegistration(d),
     handlers.createRotationBinding(registered, record),
     handlers.saveRotationBinding(registered, record),
@@ -970,5 +972,78 @@ describe("the vault on a Rotation binding's row, and its page", () => {
     const vault = await openPage(d, vaults);
     expect(vault).toHaveTextContent(unregistered.vaultUri);
     expect(vault).not.toHaveTextContent("Unregistered vault");
+  });
+});
+
+describe("the Team's default Key Vault", () => {
+  const asDefault = {
+    registeredVault: { id: production.id, name: production.name },
+    vaultUri: production.vaultUri,
+  };
+
+  it("is where a new binding starts, marked Team default", async () => {
+    const { sent } = open(detail(), [platform, production], member, true, {
+      defaultVault: asDefault,
+    });
+    const form = await openCreate();
+    expect(option(form, /Payments production/)).toBeChecked();
+    expect(option(form, /Payments production/)).toHaveAccessibleName(
+      "Payments production Team default",
+    );
+    // Not Locked: the person may choose another.
+    expect(within(group(form)).getAllByRole("radio")).toHaveLength(3);
+    await userEvent.click(within(form).getByRole("button", { name: "Create and rotate" }));
+    await waitFor(() => {
+      expect(sent).toHaveLength(1);
+    });
+    expect(sent[0]).toMatchObject({ registeredVaultId: production.id });
+  });
+
+  it("is a vault URI a new binding starts with, where those are allowed", async () => {
+    open(detail(), [platform], member, true, {
+      defaultVault: {
+        registeredVault: null,
+        vaultUri: "https://kv-contoso-legacy.vault.azure.net/",
+      },
+    });
+    const form = await openCreate();
+    expect(option(form, another)).toBeChecked();
+    expect(uriField(form)).toHaveValue("https://kv-contoso-legacy.vault.azure.net/");
+  });
+
+  it("is the only vault a new binding may choose while Locked", async () => {
+    open(detail(), [platform, production], member, true, {
+      defaultVault: asDefault,
+      vaultLocked: true,
+    });
+    const form = await openCreate();
+    const options = within(group(form)).getAllByRole("radio");
+    expect(options).toHaveLength(1);
+    expect(options[0]).toBeChecked();
+    expect(form).toHaveTextContent(
+      "Locked by the Payments Team’s defaults. Every new Rotation binding of Payments writes here.",
+    );
+  });
+
+  it("lets a binding already elsewhere stay, or move to it, while Locked", async () => {
+    const onPlatform: RotationBinding = {
+      ...registered,
+      registeredVault: { id: platform.id, name: platform.name },
+      vaultUri: platform.vaultUri,
+    };
+    open(detail({ bindings: [onPlatform] }), [platform, production], member, true, {
+      defaultVault: asDefault,
+      vaultLocked: true,
+    });
+    const form = await openEdit();
+    const options = within(group(form)).getAllByRole("radio");
+    expect(
+      options.map((o) => o.getAttribute("aria-checked") ?? (o as HTMLInputElement).checked),
+    ).toEqual([true, false]);
+    expect(options[0]).toHaveAccessibleName("Shared platform Where it is now All Teams");
+    expect(options[1]).toHaveAccessibleName("Payments production Team default");
+    expect(form).toHaveTextContent(
+      "Locked by the Payments Team’s defaults. It can stay, or move to Payments production.",
+    );
   });
 });

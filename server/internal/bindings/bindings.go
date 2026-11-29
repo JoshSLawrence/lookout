@@ -767,8 +767,9 @@ type NewBinding struct {
 // the vault first, with a real data-plane call, and refuses if it fails
 // (*PrecheckError), but never one that isn't available to the Team
 // (*VaultNotAvailableError), or unregistered where the Organization allows
-// only Registered vaults (*UnregisteredNotAllowedError): it refuses those
-// before calling any vault, and again under the lock. Unless the vault
+// only Registered vaults (*UnregisteredNotAllowedError), or another than
+// the Team's Locked default Key Vault (*VaultLockedByTeamError): it refuses
+// those before calling any vault, and again under the lock. Unless the vault
 // already holds the current value, a rotation is queued in the same
 // transaction (ADR-0006).
 func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrationID uuid.UUID, n NewBinding) (Binding, error) {
@@ -793,6 +794,9 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 	if err != nil {
 		return Binding{}, err
 	}
+	if err := checkTeamVault(ctx, s.q, m, app, checked, nil); err != nil {
+		return Binding{}, err
+	}
 	if err := s.precheck(ctx, m, app, checked, c); err != nil {
 		return Binding{}, err
 	}
@@ -809,6 +813,9 @@ func (s *Service) Create(ctx context.Context, m tenancy.Membership, appRegistrat
 		}
 		if !vault.same(checked) {
 			return ErrVaultChanged
+		}
+		if err := checkTeamVault(ctx, q, m, app, vault, nil); err != nil {
+			return err
 		}
 		if c.overrides, err = s.resolve(ctx, q, m, app, c.overrides); err != nil {
 			return err
@@ -923,6 +930,9 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 		if err != nil {
 			return Binding{}, err
 		}
+		if err := checkTeamVault(ctx, s.q, m, app, v, &before); err != nil {
+			return Binding{}, err
+		}
 		if err := s.precheck(ctx, m, app, v, c); err != nil {
 			return Binding{}, err
 		}
@@ -956,6 +966,9 @@ func (s *Service) Update(ctx context.Context, m tenancy.Membership, appRegistrat
 			}
 			if !to.same(*checked) {
 				return ErrVaultChanged
+			}
+			if err := checkTeamVault(ctx, q, m, app, to, &old); err != nil {
+				return err
 			}
 			uri, registered, connection = to.uri.String(), to.id(), to.connection
 		}
@@ -1411,7 +1424,7 @@ func (s *Service) precheck(ctx context.Context, m tenancy.Membership, app dbq.Ap
 			// after the setting named another.
 			return ErrVaultChanged
 		default:
-			return notAvailable(app)
+			return &VaultNotAvailableError{Team: deref(app.TeamName)}
 		}
 	}
 	if errors.Is(err, entra.ErrConnectionUnavailable) {

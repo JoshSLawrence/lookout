@@ -39,7 +39,14 @@ import {
   vaultUriProblem,
 } from "../bindings";
 import { blockedNote } from "../extraAddresses";
-import { keptUnregistered, keptVault, startingVault, vaultRequest } from "../keyVaults";
+import {
+  defaultVaultUri,
+  keptUnregistered,
+  keptVault,
+  startingVault,
+  vaultHost,
+  vaultRequest,
+} from "../keyVaults";
 import { describeExpiry } from "../labels";
 import { formatTimeOfDay, rotationPhase, waitAdjective, waitLabel, whyNotWait } from "../rotation";
 import {
@@ -1133,10 +1140,15 @@ const vaultErrorCodes = [
   "vault_not_available",
   "unregistered_vaults_not_allowed",
   "key_vault_wrong_tenant",
+  "vault_locked_by_team",
 ];
 
 /** Those that mean what the Team may choose from changed since it loaded. */
-const vaultsChangedCodes = ["vault_not_available", "unregistered_vaults_not_allowed"];
+const vaultsChangedCodes = [
+  "vault_not_available",
+  "unregistered_vaults_not_allowed",
+  "vault_locked_by_team",
+];
 
 function BindingForm({
   orgSlug,
@@ -1168,8 +1180,40 @@ function BindingForm({
   const queryClient = useQueryClient();
   // As the dialog opened: the page behind it may load a newer one.
   const [binding] = useState(current);
-  const { vaults, unregisteredVaultsAllowed } = team;
   const teamName = app.teamName ?? "the Team";
+  // The Team's default Key Vault, and its Lock: a Locked Registered vault
+  // is the only one a new binding, or one that moves, may choose. One
+  // already elsewhere may stay. A Locked vault URI, the API holds them to.
+  const teamVault = team.defaultVault;
+  const lockedTo = team.vaultLocked ? (teamVault?.registeredVault ?? null) : null;
+  const vaults = lockedTo
+    ? team.vaults.filter(
+        (v) =>
+          v.id === lockedTo.id || (binding?.registeredVault && v.id === binding.registeredVault.id),
+      )
+    : team.vaults;
+  const unregisteredVaultsAllowed =
+    team.unregisteredVaultsAllowed &&
+    (!lockedTo || (binding !== undefined && !binding.registeredVault));
+  const badges: Record<string, string> = {};
+  if (binding?.registeredVault && lockedTo && binding.registeredVault.id !== lockedTo.id) {
+    badges[binding.registeredVault.id] = "Where it is now";
+  }
+  if (teamVault?.registeredVault) badges[teamVault.registeredVault.id] = "Team default";
+  const lockedHere =
+    !!binding &&
+    !!teamVault &&
+    (teamVault.registeredVault
+      ? binding.registeredVault?.id === teamVault.registeredVault.id
+      : !binding.registeredVault && binding.vaultUri === teamVault.vaultUri);
+  const lockHelp =
+    team.vaultLocked && teamVault
+      ? `Locked by the ${app.teamName ? `${app.teamName} ` : ""}Team’s defaults. ${
+          binding && !lockedHere
+            ? `It can stay, or move to ${teamVault.registeredVault?.name ?? vaultHost(teamVault.vaultUri)}.`
+            : `Every new Rotation binding of ${teamName} writes here.`
+        }`
+      : undefined;
   const orgName = useQuery(orgQuery(orgSlug)).data?.name ?? "This Organization";
   const kept = keptVault(vaults, binding);
   const keptUri = keptUnregistered(team, binding);
@@ -1232,7 +1276,9 @@ function BindingForm({
   // "Another vault…" starts empty beside a Registered vault: its URI would
   // mean that vault again.
   const [vaultUri, setVaultUri] = useState(
-    choice?.kind === "uri" ? (binding?.vaultUri ?? appDefault?.vaultUri ?? "") : "",
+    choice?.kind === "uri"
+      ? (binding?.vaultUri ?? defaultVaultUri(team, appDefault?.vaultUri) ?? "")
+      : "",
   );
   const [name, setName] = useState(
     binding?.keyVaultSecretName ?? defaultKeyVaultSecretName(app.displayName),
@@ -1461,9 +1507,13 @@ function BindingForm({
             (choice?.kind === "registered" || keptUri !== undefined ? vaultError : undefined)
           }
           uriError={errorOf(errors.vaultUri) ?? (choice?.kind === "uri" ? vaultError : undefined)}
-          help={`The vaults shared with ${teamName}. ${
-            unregisteredVaultsAllowed ? "" : `${orgName} only allows Registered vaults. `
-          }Lookout checks it can reach ${binding ? "a new vault" : "the vault"} before saving.`}
+          badges={badges}
+          help={
+            lockHelp ??
+            `The vaults shared with ${teamName}. ${
+              unregisteredVaultsAllowed ? "" : `${orgName} only allows Registered vaults. `
+            }Lookout checks it can reach ${binding ? "a new vault" : "the vault"} before saving.`
+          }
         />
       </div>
       <Field

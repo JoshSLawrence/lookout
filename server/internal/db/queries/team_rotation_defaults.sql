@@ -2,25 +2,28 @@
 -- the Organization's ID.
 
 -- name: GetTeamRotationDefaults :one
--- One of the Organization's Teams' defaults, with its name and who last
--- changed them. No row means the Team has never saved any, or there's no
--- such Team.
-SELECT r.*, tm.name AS team_name, a.display_name AS updated_by_name
+-- One of the Organization's Teams' defaults, with its name, who last
+-- changed them, and the name and vault URI of its default Registered
+-- vault, if it has one. No row means the Team has never saved any, or
+-- there's no such Team.
+SELECT r.*, tm.name AS team_name, a.display_name AS updated_by_name,
+    v.name AS registered_vault_name, v.vault_uri AS registered_vault_uri
 FROM team_rotation_defaults r
 JOIN teams tm ON tm.id = r.team_id AND tm.organization_id = r.organization_id
 LEFT JOIN accounts a ON a.id = r.updated_by
+LEFT JOIN registered_vaults v ON v.id = r.registered_vault_id AND v.organization_id = r.organization_id
 WHERE r.organization_id = @organization_id AND r.team_id = @team_id;
 
 -- name: InsertTeamRotationDefaults :one
--- Saves the first version of a Team's own values and Locks. No row means
--- someone saved one meanwhile. The default Key Vault stays unset: nothing
--- sets it yet.
+-- Saves the first version of a Team's own values and Locks, and its
+-- default Key Vault. No row means someone saved one meanwhile.
 INSERT INTO team_rotation_defaults (
     team_id, organization_id,
     lifetime_days, lifetime_locked,
     rotation_threshold_days, rotation_threshold_locked,
     heads_up_offset_days, heads_up_offset_locked,
     deletion_warning_offset_days, deletion_warning_offset_locked,
+    registered_vault_id, vault_uri, vault_locked,
     version, updated_by
 ) VALUES (
     @team_id, @organization_id,
@@ -28,6 +31,7 @@ INSERT INTO team_rotation_defaults (
     sqlc.narg(rotation_threshold_days)::integer, @rotation_threshold_locked,
     sqlc.narg(heads_up_offset_days)::integer, @heads_up_offset_locked,
     sqlc.narg(deletion_warning_offset_days)::integer, @deletion_warning_offset_locked,
+    sqlc.narg(registered_vault_id)::uuid, sqlc.narg(vault_uri)::text, @vault_locked,
     1, @updated_by
 )
 ON CONFLICT (team_id) DO NOTHING
@@ -46,6 +50,9 @@ UPDATE team_rotation_defaults SET
     heads_up_offset_locked = @heads_up_offset_locked,
     deletion_warning_offset_days = sqlc.narg(deletion_warning_offset_days)::integer,
     deletion_warning_offset_locked = @deletion_warning_offset_locked,
+    registered_vault_id = sqlc.narg(registered_vault_id)::uuid,
+    vault_uri = sqlc.narg(vault_uri)::text,
+    vault_locked = @vault_locked,
     version = version + 1,
     updated_by = @updated_by,
     updated_at = now()
@@ -144,3 +151,63 @@ WHERE c.app_registration_id = b.app_registration_id AND c.organization_id = b.or
     OR (@rotation_threshold_locked::boolean AND b.rotation_threshold_days IS NOT NULL)
     OR (@heads_up_offset_locked::boolean AND b.heads_up_offset_days IS NOT NULL)
     OR (@deletion_warning_offset_locked::boolean AND b.deletion_warning_offset_days IS NOT NULL));
+
+-- name: ListTeamBindingVaults :many
+-- The vaults the Rotation bindings of a Team's claimed app registrations
+-- are on, each with how many: what a Lock of its default Key Vault leaves
+-- where they are.
+SELECT b.registered_vault_id, b.vault_uri, count(*)::integer AS bindings
+FROM rotation_bindings b
+JOIN claims c ON c.app_registration_id = b.app_registration_id AND c.organization_id = b.organization_id
+WHERE b.organization_id = @organization_id AND c.team_id = @team_id
+GROUP BY b.registered_vault_id, b.vault_uri
+ORDER BY count(*) DESC, b.vault_uri;
+
+-- name: ListTeamDefaultVaults :many
+-- Every Team default Key Vault of the Organization, with what each is now:
+-- a Registered vault's name and whether it's shared with the Team, and for
+-- a vault URI, the Registered vault at it, if there is one, and whether
+-- that's shared with the Team. Package tenancy keeps them to what the Team
+-- may use, under the Organization's lock.
+SELECT r.team_id, tm.name AS team_name, r.registered_vault_id, r.vault_uri, r.vault_locked,
+    rv.name AS registered_vault_name, rv.vault_uri AS registered_vault_uri,
+    coalesce(rv.shared_with_all_teams OR EXISTS (
+        SELECT 1 FROM registered_vault_teams s
+        WHERE s.registered_vault_id = rv.id AND s.organization_id = rv.organization_id AND s.team_id = r.team_id
+    ), false)::boolean AS registered_shared,
+    uv.id AS uri_vault_id, uv.name AS uri_vault_name,
+    coalesce(uv.shared_with_all_teams OR EXISTS (
+        SELECT 1 FROM registered_vault_teams s
+        WHERE s.registered_vault_id = uv.id AND s.organization_id = uv.organization_id AND s.team_id = r.team_id
+    ), false)::boolean AS uri_vault_shared
+FROM team_rotation_defaults r
+JOIN teams tm ON tm.id = r.team_id AND tm.organization_id = r.organization_id
+LEFT JOIN registered_vaults rv ON rv.id = r.registered_vault_id AND rv.organization_id = r.organization_id
+LEFT JOIN registered_vaults uv ON uv.vault_uri = r.vault_uri AND uv.organization_id = r.organization_id
+WHERE r.organization_id = @organization_id AND (r.registered_vault_id IS NOT NULL OR r.vault_uri IS NOT NULL)
+ORDER BY lower(tm.name), tm.id;
+
+-- name: ClearTeamDefaultVault :execrows
+-- Clears a Team's default Key Vault, and its Lock. A new version, so a
+-- save from before fails.
+UPDATE team_rotation_defaults SET
+    registered_vault_id = NULL, vault_uri = NULL, vault_locked = false,
+    version = version + 1, updated_by = @updated_by, updated_at = now()
+WHERE organization_id = @organization_id AND team_id = @team_id;
+
+-- name: SetTeamDefaultRegisteredVault :execrows
+-- Makes a Team's default Key Vault, a vault URI, the Registered vault now
+-- registered there and shared with the Team: the same vault, which a
+-- binding created there would be on. A new version.
+UPDATE team_rotation_defaults SET
+    registered_vault_id = @registered_vault_id, vault_uri = NULL,
+    version = version + 1, updated_by = @updated_by, updated_at = now()
+WHERE organization_id = @organization_id AND team_id = @team_id;
+
+-- name: ListRegisteredVaultTeamDefaults :many
+-- The Teams whose default Key Vault a Registered vault is, by name.
+SELECT r.team_id, tm.name AS team_name, r.vault_locked
+FROM team_rotation_defaults r
+JOIN teams tm ON tm.id = r.team_id AND tm.organization_id = r.organization_id
+WHERE r.organization_id = @organization_id AND r.registered_vault_id = @registered_vault_id
+ORDER BY lower(tm.name), tm.id;

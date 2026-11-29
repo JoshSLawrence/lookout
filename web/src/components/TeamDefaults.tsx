@@ -3,20 +3,28 @@ import { Lock } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
 import {
+  ApiError,
   ValidationFailedError,
   type OrganizationDefaults,
+  type SetTeamRotationDefaultsRequest,
   type TeamDefaultLocks,
   type TeamDefaultValues,
+  type TeamKeyVaultList,
   type TeamRotationDefaults,
 } from "../api/client";
 import {
   orgDefaultsQuery,
+  orgQuery,
   setTeamRotationDefaults,
+  teamKeyVaultsQuery,
   teamRotationDefaultsQuery,
   teamRotationOverridesQuery,
 } from "../api/queries";
+import { vaultUriProblem } from "../bindings";
+import { keptVault, vaultHost, type VaultChoice } from "../keyVaults";
 import { describeOverride, plural } from "../labels";
 import { validateTeamDefaults, type LifetimeDays } from "../rotationPolicy";
+import { VaultPicker } from "./KeyVaults";
 import { RotationValueList } from "./RotationValues";
 import {
   Button,
@@ -46,16 +54,23 @@ export function TeamDefaultsPanel({
 }) {
   const team = useQuery(teamRotationDefaultsQuery(orgSlug, teamId));
   const org = useQuery(orgDefaultsQuery(orgSlug));
-  if (team.isError || org.isError) {
+  // The vaults a Team owner may choose the default from.
+  const vaults = useQuery({
+    ...teamKeyVaultsQuery(orgSlug, teamId),
+    enabled: team.data?.canManage === true,
+  });
+  if (team.isError || org.isError || vaults.isError) {
     return (
       <>
         <ErrorAlert error={team.error} />
         <ErrorAlert error={org.error} />
+        <ErrorAlert error={vaults.error} />
       </>
     );
   }
   if (!team.data || !org.data) return <PanelSkeleton />;
   if (!team.data.canManage) return <TeamDefaultsSummary defaults={team.data} />;
+  if (!vaults.data) return <PanelSkeleton />;
   return (
     <TeamDefaultsForm
       key={teamId}
@@ -64,6 +79,7 @@ export function TeamDefaultsPanel({
       teamName={teamName}
       saved={team.data}
       org={org.data}
+      vaults={vaults.data}
     />
   );
 }
@@ -96,8 +112,34 @@ function TeamDefaultsSummary({ defaults }: { defaults: TeamRotationDefaults }) {
         <p className="text-sm text-fg-3">Team owners and Organization admins change these.</p>
       }
     >
-      <RotationValueList values={defaults.effective} />
+      <RotationValueList
+        values={defaults.effective}
+        first={[
+          { term: "Key Vault for new bindings", detail: <DefaultVaultValue defaults={defaults} /> },
+        ]}
+      />
     </Card>
+  );
+}
+
+/** A Team's default Key Vault, as its members see it. */
+function DefaultVaultValue({ defaults }: { defaults: TeamRotationDefaults }) {
+  const v = defaults.vault;
+  if (!v) return <span className="text-fg-3">None: whoever creates a binding chooses.</span>;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-x-2">
+      <span className="text-fg [overflow-wrap:anywhere]">
+        {v.registeredVault?.name ?? vaultHost(v.vaultUri)}
+      </span>
+      {defaults.vaultLocked ? (
+        <span className="inline-flex items-center gap-1 text-fg-3">
+          <Lock aria-hidden size={12} />
+          Locked by this Team
+        </span>
+      ) : (
+        <span className="text-fg-3">· Team default</span>
+      )}
+    </span>
   );
 }
 
@@ -111,6 +153,10 @@ interface Draft {
   headsUp: string;
   deletionWarning: string;
   locked: TeamDefaultLocks;
+  /** The default Key Vault: null for none, and for a vault URI, vaultUri. */
+  vault: VaultChoice;
+  vaultUri: string;
+  vaultLocked: boolean;
 }
 
 const fields = [
@@ -120,14 +166,18 @@ const fields = [
   ["deletionWarning", "deletionWarningOffsetDays"],
 ] as const;
 
-function draftOf(d: Pick<TeamRotationDefaults, "own" | "locked">): Draft {
+function draftOf(d: Pick<TeamRotationDefaults, "own" | "locked" | "vault" | "vaultLocked">): Draft {
   const text = (n: number | null | undefined) => (n === null || n === undefined ? "" : String(n));
+  const r = d.vault?.registeredVault;
   return {
     lifetime: text(d.own.lifetimeDays),
     threshold: text(d.own.rotationThresholdDays),
     headsUp: text(d.own.headsUpOffsetDays),
     deletionWarning: text(d.own.deletionWarningOffsetDays),
     locked: { ...d.locked },
+    vault: r ? { kind: "registered", id: r.id } : d.vault ? { kind: "uri" } : null,
+    vaultUri: d.vault && !r ? d.vault.vaultUri : "",
+    vaultLocked: d.vaultLocked,
   };
 }
 
@@ -167,8 +217,31 @@ function parse(draft: Draft, org: OrganizationDefaults) {
     }
     own[field] = Number(text);
   }
-  return { own, locked, errors };
+  if (draft.vault?.kind === "uri") {
+    const problem = vaultUriProblem(draft.vaultUri);
+    if (problem) errors.vaultUri = [problem];
+  }
+  if (draft.vaultLocked && draft.vault === null) {
+    errors.vault = [
+      "Choose a Key Vault to Lock it, or leave it unlocked for whoever creates a binding to choose.",
+    ];
+  }
+  const vault: SetTeamRotationDefaultsRequest["vault"] =
+    draft.vault === null
+      ? null
+      : draft.vault.kind === "registered"
+        ? { registeredVaultId: draft.vault.id }
+        : { vaultUri: draft.vaultUri.trim() };
+  return { own, locked, vault, vaultLocked: draft.vaultLocked, errors };
 }
+
+/** The error codes about the default Key Vault, which its row shows. */
+const vaultErrorCodes = [
+  "vault_not_available",
+  "unregistered_vaults_not_allowed",
+  "invalid_vault_uri",
+  "invalid_vault",
+];
 
 function TeamDefaultsForm({
   orgSlug,
@@ -176,12 +249,15 @@ function TeamDefaultsForm({
   teamName,
   saved,
   org,
+  vaults,
 }: {
   orgSlug: string;
   teamId: string;
   teamName: string;
   saved: TeamRotationDefaults;
   org: OrganizationDefaults;
+  /** The vaults the Team may choose its default from. */
+  vaults: TeamKeyVaultList;
 }) {
   const queryClient = useQueryClient();
   const unsavedId = useId();
@@ -190,8 +266,9 @@ function TeamDefaultsForm({
   // What locking a value would clear. If it doesn't load, the tab can't
   // say, but saving still works.
   const overrides = useQuery(teamRotationOverridesQuery(orgSlug, teamId));
+  const orgName = useQuery(orgQuery(orgSlug)).data?.name ?? "This Organization";
   const save = useMutation({
-    mutationFn: (change: { own: TeamDefaultValues; locked: TeamDefaultLocks }) =>
+    mutationFn: (change: Omit<SetTeamRotationDefaultsRequest, "version">) =>
       setTeamRotationDefaults(orgSlug, teamId, change, saved.version),
     onSuccess: async (d) => {
       setDraft(draftOf(d));
@@ -203,6 +280,7 @@ function TeamDefaultsForm({
         queryClient.invalidateQueries({
           queryKey: teamRotationOverridesQuery(orgSlug, teamId).queryKey,
         }),
+        queryClient.invalidateQueries({ queryKey: teamKeyVaultsQuery(orgSlug, teamId).queryKey }),
       ]);
     },
   });
@@ -213,7 +291,7 @@ function TeamDefaultsForm({
   };
 
   const o = orgValues(org);
-  const { own, locked, errors } = parse(draft, org);
+  const { own, locked, vault, vaultLocked, errors } = parse(draft, org);
   if (Object.keys(errors).length === 0) {
     const team = Object.fromEntries(Object.entries(own).filter(([, v]) => v !== null));
     for (const v of validateTeamDefaults(org, { ...team, locked }).violations) {
@@ -228,13 +306,37 @@ function TeamDefaultsForm({
       if (!list.includes(v.message)) list.push(v.message);
     }
   }
+  // What the API says about the default Key Vault goes under its row, until
+  // it changes. It can be tried again as it is.
+  const vaultRefused = save.error instanceof ApiError && vaultErrorCodes.includes(save.error.code);
   const invalid = Object.keys(errors).length > 0;
+  if (vaultRefused && save.error) {
+    (errors[draft.vault?.kind === "uri" ? "vaultUri" : "vault"] ??= []).push(save.error.message);
+  }
   const changed = JSON.stringify(draft) !== JSON.stringify(draftOf(saved));
   // What the Locks ticked since the last save clear.
   const locking = new Set<string>(
     fields.flatMap(([, field]) => (locked[field] && !saved.locked[field] ? [field] : [])),
   );
   const clearing = (overrides.data?.overrides ?? []).filter((x) => locking.has(x.field));
+  // What a Lock of the default Key Vault leaves where it is: the bindings
+  // on other vaults.
+  const chosenId = draft.vault?.kind === "registered" ? draft.vault.id : undefined;
+  const chosen = vaults.vaults.find((v) => v.id === chosenId);
+  const onChosen = (v: { registeredVaultId: string | null; vaultUri: string }) =>
+    chosenId !== undefined
+      ? v.registeredVaultId === chosenId
+      : vaultHost(v.vaultUri) === vaultHost(draft.vaultUri.trim().toLowerCase());
+  const lockingVault =
+    draft.vaultLocked &&
+    draft.vault !== null &&
+    (!saved.vaultLocked ||
+      JSON.stringify(vault) !== JSON.stringify(parse(draftOf(saved), org).vault));
+  const elsewhere = lockingVault
+    ? (overrides.data?.bindingVaults ?? [])
+        .filter((v) => !onChosen(v))
+        .reduce((n, v) => n + v.bindings, 0)
+    : 0;
 
   /**
    * A value's Lock, unless the Organization Locks it. Ticking it on a blank
@@ -302,7 +404,7 @@ function TeamDefaultsForm({
         e.preventDefault();
         if (invalid || !changed) return;
         save.mutate(
-          { own, locked },
+          { own, locked, vault, vaultLocked },
           {
             onSuccess: () => {
               setSavedNow(true);
@@ -334,10 +436,70 @@ function TeamDefaultsForm({
                 unsavedId={unsavedId}
               />
             </div>
-            {!(save.error instanceof ValidationFailedError) && <ErrorAlert error={save.error} />}
+            {!(save.error instanceof ValidationFailedError) && !vaultRefused && (
+              <ErrorAlert error={save.error} />
+            )}
           </div>
         }
       >
+        <Setting
+          label="Key Vault for new Rotation bindings"
+          group
+          help={`The Registered vaults shared with ${teamName}.${
+            vaults.unregisteredVaultsAllowed
+              ? ""
+              : ` ${orgName} only allows Registered vaults, so there’s no vault URI to enter.`
+          } A binding already elsewhere stays there.`}
+          errors={errors.vault}
+          lock={{
+            locked: draft.vaultLocked,
+            label: "Lock the Key Vault",
+            onChange: (on) => {
+              update({ vaultLocked: on });
+            },
+          }}
+          input={(props) => (
+            <VaultPicker
+              teamName={teamName}
+              vaults={vaults.vaults}
+              kept={keptVault(
+                vaults.vaults,
+                saved.vault?.registeredVault
+                  ? { registeredVault: saved.vault.registeredVault, vaultUri: saved.vault.vaultUri }
+                  : undefined,
+              )}
+              anotherAllowed={vaults.unregisteredVaultsAllowed}
+              none={{ label: "No default", help: "Whoever creates a binding chooses." }}
+              choice={draft.vault}
+              onChoose={(c) => {
+                update({ vault: c });
+              }}
+              uri={draft.vaultUri}
+              onUriChange={(uri) => {
+                update({ vaultUri: uri });
+              }}
+              error={errors.vault?.[0]}
+              uriError={errors.vaultUri?.[0]}
+              help=""
+              labelledBy={props["aria-labelledby"]}
+              describedBy={props["aria-describedby"]}
+            />
+          )}
+        >
+          {elsewhere > 0 && (
+            <Callout
+              tone="info"
+              className="mt-2"
+              title={`${plural(elsewhere, "Rotation binding")} ${elsewhere === 1 ? "writes" : "write"} to another vault.`}
+            >
+              <p>
+                A Lock on the Key Vault leaves{" "}
+                {elsewhere === 1 ? "it where it is" : "them where they are"}. Moving one will need{" "}
+                {chosen?.name ?? vaultHost(draft.vaultUri.trim().toLowerCase())}.
+              </p>
+            </Callout>
+          )}
+        </Setting>
         <Setting
           label="Lifetime"
           help={

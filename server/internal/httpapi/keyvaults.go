@@ -75,8 +75,12 @@ func (s *Server) GetRegisteredVault(ctx context.Context, req api.GetRegisteredVa
 	out := api.RegisteredVaultDetail{
 		Vault:         s.registeredVaultJSON(d.Vault),
 		TeamBindings:  make([]api.RegisteredVaultTeamBindings, len(d.TeamBindings)),
+		TeamDefaults:  make([]api.RegisteredVaultTeamDefault, len(d.TeamDefaults)),
 		Bindings:      make([]api.RegisteredVaultBinding, len(d.BindingsAtURI)),
 		BindingsTotal: int(d.Total),
+	}
+	for i, t := range d.TeamDefaults {
+		out.TeamDefaults[i] = api.RegisteredVaultTeamDefault{TeamId: t.TeamID, Team: t.Team, Locked: t.Locked}
 	}
 	for i, t := range d.TeamBindings {
 		out.TeamBindings[i] = api.RegisteredVaultTeamBindings{TeamId: t.TeamID, TeamName: t.TeamName, Bindings: int(t.Bindings)}
@@ -166,7 +170,10 @@ func (s *Server) ListTeamKeyVaults(ctx context.Context, req api.ListTeamKeyVault
 	if err != nil {
 		return failure(err, teamNotFound)
 	}
-	out := api.TeamKeyVaultList{Vaults: make([]api.TeamKeyVault, len(vaults.Shared)), UnregisteredVaultsAllowed: vaults.UnregisteredAllowed}
+	out := api.TeamKeyVaultList{
+		Vaults: make([]api.TeamKeyVault, len(vaults.Shared)), UnregisteredVaultsAllowed: vaults.UnregisteredAllowed,
+		DefaultVault: teamDefaultVaultJSON(vaults.Default), VaultLocked: vaults.DefaultLocked,
+	}
 	for i, v := range vaults.Shared {
 		out.Vaults[i] = api.TeamKeyVault{Id: v.ID, Name: v.Name, VaultUri: v.VaultURI, AllTeams: v.AllTeams}
 	}

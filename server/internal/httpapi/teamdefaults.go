@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/tenancy"
 )
@@ -40,7 +41,14 @@ func (s *Server) SetTeamRotationDefaults(ctx context.Context, req api.SetTeamRot
 		LifetimeDays: b.Own.LifetimeDays, RotationThresholdDays: b.Own.RotationThresholdDays,
 		HeadsUpOffsetDays: b.Own.HeadsUpOffsetDays, DeletionWarningOffsetDays: b.Own.DeletionWarningOffsetDays,
 	}
-	c := tenancy.TeamDefaultsChange{Own: own}
+	c := tenancy.TeamDefaultsChange{Own: own, VaultLocked: b.VaultLocked != nil && *b.VaultLocked}
+	if v := b.Vault; v != nil {
+		check, err := s.Bindings.TeamVaultCheck(m, v.RegisteredVaultId, v.VaultUri)
+		if err != nil {
+			return bindingFailure(err, orgNotFoundMessage)
+		}
+		c.Vault = check
+	}
 	if l := b.Locked; l != nil {
 		c.Locked = rotationpolicy.TeamLocks{
 			LifetimeDays: l.LifetimeDays, RotationThresholdDays: l.RotationThresholdDays,
@@ -53,6 +61,9 @@ func (s *Server) SetTeamRotationDefaults(ctx context.Context, req api.SetTeamRot
 	}
 	if locked, ok := errors.AsType[*rotationpolicy.TeamLockedByOrganizationError](err); ok {
 		return apiError{status: http.StatusConflict, code: "locked_by_organization", message: lockedByOrganizationMessage(locked.Fields)}, nil
+	}
+	if isTeamVaultError(err) {
+		return bindingFailure(err, orgNotFoundMessage)
 	}
 	switch {
 	case errors.Is(err, tenancy.ErrTeamDefaultsChanged):
@@ -81,11 +92,26 @@ func (s *Server) ListTeamRotationOverrides(ctx context.Context, req api.ListTeam
 	if err != nil {
 		return failure(err, orgNotFoundMessage)
 	}
-	out := api.TeamRotationOverrides{Overrides: make([]api.RotationOverride, len(os))}
-	for i, o := range os {
+	out := api.TeamRotationOverrides{
+		Overrides:     make([]api.RotationOverride, len(os.Overrides)),
+		BindingVaults: make([]api.TeamBindingVault, len(os.Vaults)),
+	}
+	for i, o := range os.Overrides {
 		out.Overrides[i] = rotationOverrideJSON(o)
 	}
+	for i, v := range os.Vaults {
+		out.BindingVaults[i] = api.TeamBindingVault{RegisteredVaultId: v.RegisteredVaultID, VaultUri: v.VaultURI, Bindings: v.Bindings}
+	}
 	return api.ListTeamRotationOverrides200JSONResponse(out), nil
+}
+
+// isTeamVaultError reports whether err is package bindings' refusal of the
+// vault a Team owner named as the Team's default.
+func isTeamVaultError(err error) bool {
+	_, notAvailable := errors.AsType[*bindings.VaultNotAvailableError](err)
+	_, unregistered := errors.AsType[*bindings.UnregisteredNotAllowedError](err)
+	return notAvailable || unregistered || errors.Is(err, bindings.ErrVaultNotAllowed) ||
+		errors.Is(err, bindings.ErrInvalidVault) || errors.Is(err, bindings.ErrInvalidVaultURI)
 }
 
 // valueNames are how messages name each Team default, by its field.
@@ -122,13 +148,27 @@ func teamRotationDefaultsJSON(d tenancy.TeamRotationDefaults) api.TeamRotationDe
 			LifetimeDays: d.Locked.LifetimeDays, RotationThresholdDays: d.Locked.RotationThresholdDays,
 			HeadsUpOffsetDays: d.Locked.HeadsUpOffsetDays, DeletionWarningOffsetDays: d.Locked.DeletionWarningOffsetDays,
 		},
-		Effective: rotationValuesJSON(d.Effective),
-		Version:   d.Version,
-		UpdatedAt: d.UpdatedAt,
-		CanManage: d.CanManage,
+		Vault:       teamDefaultVaultJSON(d.Vault),
+		VaultLocked: d.VaultLocked,
+		Effective:   rotationValuesJSON(d.Effective),
+		Version:     d.Version,
+		UpdatedAt:   d.UpdatedAt,
+		CanManage:   d.CanManage,
 	}
 	if by := d.UpdatedBy; by != nil {
 		out.UpdatedBy = &api.AccountName{Id: by.ID, DisplayName: by.DisplayName}
+	}
+	return out
+}
+
+// teamDefaultVaultJSON is a Team's default Key Vault, or nil.
+func teamDefaultVaultJSON(v *tenancy.TeamVault) *api.TeamDefaultVault {
+	if v == nil {
+		return nil
+	}
+	out := &api.TeamDefaultVault{VaultUri: v.VaultURI}
+	if r := v.RegisteredVault; r != nil {
+		out.RegisteredVault = &api.TeamDefaultRegisteredVault{Id: r.ID, Name: r.Name}
 	}
 	return out
 }

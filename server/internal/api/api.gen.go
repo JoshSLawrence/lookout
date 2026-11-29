@@ -3594,6 +3594,9 @@ type RegisteredVaultDetail struct {
 	// TeamBindings The Rotation bindings on it, counted per Team, most first.
 	TeamBindings []RegisteredVaultTeamBindings `json:"teamBindings"`
 
+	// TeamDefaults The Teams whose default Key Vault it is, by name. Unsharing it from one, or removing it, clears that default and its Lock.
+	TeamDefaults []RegisteredVaultTeamDefault `json:"teamDefaults"`
+
 	// Vault A Key Vault registered to the Organization.
 	Vault RegisteredVault `json:"vault"`
 }
@@ -3635,6 +3638,16 @@ type RegisteredVaultTeamBindings struct {
 	Bindings int                `json:"bindings"`
 	TeamId   openapi_types.UUID `json:"teamId"`
 	TeamName string             `json:"teamName"`
+}
+
+// RegisteredVaultTeamDefault defines model for RegisteredVaultTeamDefault.
+type RegisteredVaultTeamDefault struct {
+	// Locked Whether the Team Locks its default Key Vault.
+	Locked bool `json:"locked"`
+
+	// Team The Team's name.
+	Team   string             `json:"team"`
+	TeamId openapi_types.UUID `json:"teamId"`
 }
 
 // RegisteredVaultTest defines model for RegisteredVaultTest.
@@ -4113,6 +4126,19 @@ type SetSelfRotationRequest struct {
 	Enabled bool `json:"enabled"`
 }
 
+// SetTeamDefaultVault A Team's default Key Vault, as a change names it. Send one of the two.
+type SetTeamDefaultVault struct {
+	RegisteredVaultId *openapi_types.UUID `json:"registeredVaultId,omitempty"`
+
+	// VaultUri A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
+	// a DNS suffix the deployment allows for sovereign clouds. Lookout
+	// stores it lowercase, with a trailing slash.
+	//
+	//
+	// Example: https://contoso-prod.vault.azure.net/
+	VaultUri *VaultUri `json:"vaultUri,omitempty"`
+}
+
 // SetTeamDigestRequest defines model for SetTeamDigestRequest.
 type SetTeamDigestRequest struct {
 	// Cadence How often a digest goes out, if at all.
@@ -4147,6 +4173,12 @@ type SetTeamRotationDefaultsRequest struct {
 	// Own A Team's own values for its Rotation bindings, in days. Null or
 	// missing follows the Organization default.
 	Own TeamDefaultValues `json:"own"`
+
+	// Vault The Team's default Key Vault. Null or missing for none.
+	Vault *SetTeamDefaultVault `json:"vault,omitempty"`
+
+	// VaultLocked Whether every new or moved Rotation binding of the Team must use the default Key Vault.
+	VaultLocked *bool `json:"vaultLocked,omitempty"`
 
 	// Version The version the change started from, as `GET` gave it. 0 for a Team that has never saved any.
 	Version int `json:"version"`
@@ -4323,6 +4355,15 @@ type Team struct {
 // TeamMyRole The signed-in Account's role in the Team, or null if it isn't on it.
 type TeamMyRole string
 
+// TeamBindingVault defines model for TeamBindingVault.
+type TeamBindingVault struct {
+	Bindings int `json:"bindings"`
+
+	// RegisteredVaultId The Registered vault, or null for an unregistered one.
+	RegisteredVaultId *openapi_types.UUID `json:"registeredVaultId"`
+	VaultUri          string              `json:"vaultUri"`
+}
+
 // TeamDefaultLocks Which of its own values a Team Locks. A Locked value is what every
 // Rotation binding of the Team uses, unless the Organization Locks it.
 type TeamDefaultLocks struct {
@@ -4350,6 +4391,16 @@ type TeamDefaultOverride struct {
 // TeamDefaultOverrideField The value's field in `TeamDefaultValues`.
 type TeamDefaultOverrideField string
 
+// TeamDefaultRegisteredVault defines model for TeamDefaultRegisteredVault.
+type TeamDefaultRegisteredVault struct {
+	Id openapi_types.UUID `json:"id"`
+
+	// Name What Lookout calls the Registered vault.
+	//
+	// Example: Payments production
+	Name RegisteredVaultName `json:"name"`
+}
+
 // TeamDefaultValues A Team's own values for its Rotation bindings, in days. Null or
 // missing follows the Organization default.
 type TeamDefaultValues struct {
@@ -4359,6 +4410,14 @@ type TeamDefaultValues struct {
 	// LifetimeDays The Lifetime, one of the Organization's allowed Lifetimes.
 	LifetimeDays          *int `json:"lifetimeDays,omitempty"`
 	RotationThresholdDays *int `json:"rotationThresholdDays,omitempty"`
+}
+
+// TeamDefaultVault A Team's default Key Vault: a Registered vault shared with it, or an
+// unregistered vault by its URI.
+type TeamDefaultVault struct {
+	// RegisteredVault The Registered vault, or null for an unregistered one.
+	RegisteredVault *TeamDefaultRegisteredVault `json:"registeredVault"`
+	VaultUri        string                      `json:"vaultUri"`
 }
 
 // TeamDigest When a Team's Team digest goes out to its members.
@@ -4541,9 +4600,15 @@ type TeamKeyVault struct {
 
 // TeamKeyVaultList defines model for TeamKeyVaultList.
 type TeamKeyVaultList struct {
+	// DefaultVault The Team's default Key Vault, where a new Rotation binding starts, or null.
+	DefaultVault *TeamDefaultVault `json:"defaultVault"`
+
 	// UnregisteredVaultsAllowed Whether a Rotation binding may be created on an unregistered vault, or moved to one. Those that are on one keep rotating either way.
-	UnregisteredVaultsAllowed bool           `json:"unregisteredVaultsAllowed"`
-	Vaults                    []TeamKeyVault `json:"vaults"`
+	UnregisteredVaultsAllowed bool `json:"unregisteredVaultsAllowed"`
+
+	// VaultLocked Whether every new or moved Rotation binding of the Team must use the default Key Vault.
+	VaultLocked bool           `json:"vaultLocked"`
+	Vaults      []TeamKeyVault `json:"vaults"`
 }
 
 // TeamList defines model for TeamList.
@@ -4608,12 +4673,21 @@ type TeamRotationDefaults struct {
 	// UpdatedBy Who last changed them, or null if nobody has or their Account is gone.
 	UpdatedBy *AccountName `json:"updatedBy"`
 
+	// Vault The Team's default Key Vault, where a new Rotation binding of the Team starts, or null.
+	Vault *TeamDefaultVault `json:"vault"`
+
+	// VaultLocked Whether every new or moved Rotation binding of the Team must use the default Key Vault. Bindings already elsewhere stay.
+	VaultLocked bool `json:"vaultLocked"`
+
 	// Version How many times the Team has saved them. 0 if it never has.
 	Version int `json:"version"`
 }
 
 // TeamRotationOverrides defines model for TeamRotationOverrides.
 type TeamRotationOverrides struct {
+	// BindingVaults The vaults the Team's Rotation bindings are on, each with how many, most first.
+	BindingVaults []TeamBindingVault `json:"bindingVaults"`
+
 	// Overrides Every value the Team's Rotation bindings set for themselves, one item per value.
 	Overrides []RotationOverride `json:"overrides"`
 }

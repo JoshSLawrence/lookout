@@ -205,7 +205,7 @@ function serve(
     handlers.teamRotationDefaults(),
     handlers.teamKeyVaults([]),
     handlers.registeredVault(
-      { vault: ofVault, teamBindings: [], bindings: [], bindingsTotal: 0 },
+      { vault: ofVault, teamBindings: [], teamDefaults: [], bindings: [], bindingsTotal: 0 },
       () => {
         vaultLoads++;
       },

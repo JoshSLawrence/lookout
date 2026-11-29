@@ -1201,6 +1201,7 @@ test.describe("the key pages", { tag: "@visual" }, () => {
           route.fulfill({
             json: {
               vault,
+              teamDefaults: [],
               teamBindings: [
                 { teamId: vaultTeam(1, "").id, teamName: "Payments", bindings: 38 },
                 { teamId: vaultTeam(3, "").id, teamName: "Operations", bindings: 3 },

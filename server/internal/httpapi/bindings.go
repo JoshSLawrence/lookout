@@ -445,6 +445,11 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 			"%s only allows Rotation bindings to be created on, or moved to, Registered vaults shared with the Team. "+
 				"Choose one shared with %s, or ask an Organization admin to register this vault or share it.", no.Organization, no.Team)}, nil
 	}
+	if locked, ok := errors.AsType[*bindings.VaultLockedByTeamError](err); ok {
+		return apiError{status: http.StatusConflict, code: "vault_locked_by_team", message: fmt.Sprintf(
+			"The %s Team's defaults Lock the Key Vault to %s: every new or moved Rotation binding of the Team writes there. "+
+				"Choose it, or ask a Team owner to unlock it on the Team's Defaults tab.", locked.Team, locked.Vault)}, nil
+	}
 	if wm, ok := errors.AsType[*bindings.WriteModeError](err); ok {
 		return apiError{status: http.StatusConflict, code: "no_write_access", message: bindings.WriteModeAdvice(wm.Mode)}, nil
 	}

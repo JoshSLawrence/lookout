@@ -182,6 +182,7 @@ const binding = (
 
 const detail = (overrides: Partial<RegisteredVaultDetail> = {}): RegisteredVaultDetail => ({
   vault: vault(),
+  teamDefaults: [],
   teamBindings: [
     { teamId: payments.id, teamName: payments.name, bindings: 38 },
     { teamId: platform.id, teamName: platform.name, bindings: 3 },

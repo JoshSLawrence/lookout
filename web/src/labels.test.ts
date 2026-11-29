@@ -257,9 +257,7 @@ describe("Team defaults", () => {
 
   it("names the actions", () => {
     expect(auditActionLabel("team.rotation_defaults_changed")).toBe("Team defaults changed");
-    expect(auditActionLabel("team.rotation_defaults_cleared")).toBe(
-      "Team defaults cleared by a Lock",
-    );
+    expect(auditActionLabel("team.rotation_defaults_cleared")).toBe("Team defaults cleared");
   });
 
   it("says what changed, from what to what", () => {
@@ -345,6 +343,63 @@ describe("Team defaults", () => {
       ),
     ).toBe(
       "Locking the Payments Team’s defaults cleared overrides on billing-api: rotation threshold 20 days on the Rotation binding billing-api-client-secret of billing-api",
+    );
+  });
+
+  it("says what a change of the Team's default Key Vault was, and what cleared one", () => {
+    const vault = {
+      registeredVaultId: "v1",
+      name: "Payments production",
+      vaultUri: "https://kv-payments-prod.vault.azure.net/",
+    };
+    expect(
+      describeAuditEntry(
+        entry("team.rotation_defaults_changed", {
+          team: "Payments",
+          from: none,
+          to: { ...none, vault, vaultLocked: true },
+        }),
+      ),
+    ).toBe("Changed the Payments Team’s defaults: Key Vault none → Payments production, Locked");
+    expect(
+      describeAuditEntry(
+        entry("team.rotation_defaults_changed", {
+          team: "Payments",
+          from: { ...none, vault: { vaultUri: "https://kv-legacy.vault.azure.net/" } },
+          to: {
+            ...none,
+            vault: { vaultUri: "https://kv-legacy.vault.azure.net/" },
+            vaultLocked: true,
+          },
+        }),
+      ),
+    ).toBe("Changed the Payments Team’s defaults: Key Vault Locked to kv-legacy.vault.azure.net");
+    const cleared = (reason: string) =>
+      describeAuditEntry(
+        entry("team.rotation_defaults_cleared", {
+          team: "Payments",
+          reason,
+          clearedVault: vault,
+          vaultLocked: true,
+        }),
+      );
+    expect(cleared("vault_unshared")).toBe(
+      "Unsharing Payments production cleared the Payments Team’s default Key Vault, and its Lock",
+    );
+    expect(cleared("vault_removed")).toBe(
+      "Removing Payments production cleared the Payments Team’s default Key Vault, and its Lock",
+    );
+    expect(
+      describeAuditEntry(
+        entry("team.rotation_defaults_cleared", {
+          team: "Payments",
+          reason: "unregistered_vaults_not_allowed",
+          clearedVault: { vaultUri: "https://kv-legacy.vault.azure.net/" },
+          vaultLocked: false,
+        }),
+      ),
+    ).toBe(
+      "Allowing only Registered vaults cleared the Payments Team’s default Key Vault, kv-legacy.vault.azure.net",
     );
   });
 

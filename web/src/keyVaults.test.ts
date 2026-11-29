@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { TeamKeyVault } from "./api/client";
+import type { TeamKeyVault, TeamKeyVaultList } from "./api/client";
 import {
   connectionInWords,
   connectionKey,
@@ -22,9 +22,15 @@ const binding = {
   vaultUri: production.vaultUri,
 };
 
-const team = (vaults: TeamKeyVault[], unregisteredVaultsAllowed = true) => ({
+const team = (
+  vaults: TeamKeyVault[],
+  unregisteredVaultsAllowed = true,
+  defaultVault: TeamKeyVaultList["defaultVault"] = null,
+): TeamKeyVaultList => ({
   vaults,
   unregisteredVaultsAllowed,
+  defaultVault,
+  vaultLocked: false,
 });
 
 describe("a connection", () => {
@@ -85,6 +91,43 @@ describe("the vault a binding's dialog starts with", () => {
     // One that's on a URI starts where it is.
     const unregistered = { ...binding, registeredVault: null };
     expect(startingVault(team([production], false), unregistered, null)).toEqual({ kind: "uri" });
+  });
+});
+
+describe("the vault a new binding's dialog starts with, by the Team's default", () => {
+  const other: TeamKeyVault = {
+    ...production,
+    id: "aaaa0000-0000-4000-8000-000000000002",
+    name: "Other",
+    vaultUri: "https://kv-contoso-other.vault.azure.net/",
+  };
+  const asDefault = {
+    registeredVault: { id: production.id, name: production.name },
+    vaultUri: production.vaultUri,
+  };
+
+  it("is the Team's default Key Vault", () => {
+    expect(startingVault(team([other, production], true, asDefault), undefined, null)).toEqual({
+      kind: "registered",
+      id: production.id,
+    });
+    // Or its vault URI, where unregistered vaults are allowed.
+    const byUri = { registeredVault: null, vaultUri: "https://kv-contoso-x.vault.azure.net/" };
+    expect(startingVault(team([other], true, byUri), undefined, null)).toEqual({ kind: "uri" });
+    expect(startingVault(team([other], false, byUri), undefined, null)).toBeNull();
+  });
+
+  it("gives way to the app registration default's vault, and never to a binding's own", () => {
+    expect(
+      startingVault(team([other, production], true, asDefault), undefined, other.vaultUri),
+    ).toEqual({ kind: "registered", id: other.id });
+    expect(
+      startingVault(
+        team([other, production], true, asDefault),
+        { registeredVault: { id: other.id, name: other.name }, vaultUri: other.vaultUri },
+        null,
+      ),
+    ).toEqual({ kind: "registered", id: other.id });
   });
 });
 
