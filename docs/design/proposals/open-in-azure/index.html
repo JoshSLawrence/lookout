@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Open in the Azure portal: mockup</title>
+<style>
+/* Token values copied from web/src/index.css (Tidewater). The only hex values in this file. */
+.t-light {
+  --bg: #f3f5f4; --surface: #ffffff; --surface-2: #eef1f0; --surface-3: #e3e8e6;
+  --border: #dde3e0; --border-strong: #c3ccc8;
+  --fg: #14201d; --fg-2: #4a5753; --fg-3: #62706b;
+  --accent: #0e5f7d; --accent-fg: #ffffff; --link: #0c5673; --ring: #1d8fb8;
+  --danger: #a61b26;
+  --warning-soft: #fbeebb; --warning-soft-fg: #8a5700;
+  --success-soft: #dff3e6; --success-soft-fg: #136a45;
+  --neutral-soft: #eaeeec; --neutral-soft-fg: #3f4b47;
+  --accent-soft: #dceef6; --accent-soft-fg: #0b4f69;
+  --shadow-sm: 0 1px 2px rgba(20, 32, 29, 0.06);
+  --shadow-md: 0 4px 12px -2px rgba(20, 32, 29, 0.1), 0 1px 3px rgba(20, 32, 29, 0.06);
+  color-scheme: light;
+}
+.t-dark {
+  --bg: #0c1211; --surface: #141c1a; --surface-2: #1b2523; --surface-3: #24302d;
+  --border: #26322f; --border-strong: #384743;
+  --fg: #e9efed; --fg-2: #a7b4b0; --fg-3: #84928d;
+  --accent: #19779b; --accent-fg: #ffffff; --link: #8fd3f0; --ring: #5bbbe3;
+  --danger: #f47a72;
+  --warning-soft: #3a2c05; --warning-soft-fg: #f7d154;
+  --success-soft: #17301a; --success-soft-fg: #9ade8f;
+  --neutral-soft: #24302d; --neutral-soft-fg: #cfd8d5;
+  --accent-soft: #0f2c3a; --accent-soft-fg: #8fd3f0;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 4px 12px -2px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; }
+html { font: 14px/21px Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { padding: 28px 32px 64px; max-width: 1280px; margin: 0 auto; }
+body.t-light { background: var(--bg); color: var(--fg); }
+h1 { font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+h2 { font-size: 15px; line-height: 22px; font-weight: 600; margin: 36px 0 4px; }
+.lede, .note { color: var(--fg-2); max-width: 78ch; }
+.note { font-size: 13px; line-height: 19px; }
+code { font: 0.86em ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.rows { display: grid; gap: 12px; margin-top: 10px; }
+.phones { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 10px; }
+.phones .panel { width: 360px; }
+.panel { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 14px; padding: 18px 22px; }
+.cap { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--fg-3); margin-bottom: 14px; }
+.tag { display: inline-block; font-size: 11.5px; font-weight: 500; line-height: 22px; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--neutral-soft); color: var(--neutral-soft-fg); margin-right: 6px; }
+.tag.rec { background: var(--accent-soft); color: var(--accent-soft-fg); }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 6px; border: 1px solid transparent; background: transparent; font: inherit; font-size: 13.5px; font-weight: 500; white-space: nowrap; color: inherit; text-decoration: none; }
+.btn.icon { width: 34px; padding: 0; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); box-shadow: var(--shadow-sm); }
+.btn.secondary { background: var(--surface); border-color: var(--border-strong); color: var(--fg); }
+.btn.ghost { color: var(--fg-2); }
+.btn.ghost.open { background: var(--surface-2); color: var(--fg); }
+.btn.danger-outline { background: var(--surface); border-color: var(--border-strong); color: var(--danger); }
+.group { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; position: relative; }
+.phones .group { flex-wrap: wrap; white-space: normal; }
+.divider { width: 1px; height: 20px; background: var(--border); margin: 0 4px; }
+.header { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 24px; }
+.header .main { flex: 1 1 320px; min-width: 0; }
+.header .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.header .title { font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.header .desc { margin-top: 6px; color: var(--fg-2); }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: 999px; font-size: 11.5px; font-weight: 500; white-space: nowrap; }
+.pill i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.pill.success { background: var(--success-soft); color: var(--success-soft-fg); }
+.pill.warning { background: var(--warning-soft); color: var(--warning-soft-fg); }
+.tabs { display: flex; gap: 4px; margin-top: 18px; border-bottom: 1px solid var(--border); font-size: 13.5px; font-weight: 500; color: var(--fg-2); overflow: hidden; white-space: nowrap; }
+.tabs span { padding: 8px 8px 10px; position: relative; }
+.tabs .on { color: var(--fg); }
+.tabs .on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent); }
+/* A text link and a data link, as styles.ts draws them. */
+.link { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; white-space: nowrap; }
+.link svg { vertical-align: -2px; margin-left: 3px; }
+.link.focus { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 3px; }
+.data { color: var(--fg); text-decoration: underline; text-decoration-color: var(--fg-3); text-underline-offset: 3px; }
+.menu { position: absolute; right: 0; top: 40px; z-index: 2; min-width: 250px; background: var(--surface); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-md); padding: 4px; white-space: nowrap; }
+.menu div { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; font-size: 13.5px; color: var(--fg); }
+.menu div svg { color: var(--fg-3); }
+.menu div.on { background: var(--surface-2); }
+.menu .end { margin-left: auto; }
+.room { padding-bottom: 96px; }
+</style>
+</head>
+<body class="t-light">
+<h1>Open in the Azure portal</h1>
+<p class="lede">Mockup for #340, with the tokens of the default colour scheme, on a claimed app registration’s page. Release is drawn as #338 proposes. Each option is shown in light and in dark at the page’s real width. The names are samples. No Azure logo or icon is drawn: Microsoft’s published terms don’t allow one in a product’s interface.</p>
+
+<h2>A. Recommended: a link in the header’s line</h2>
+<p class="note">It’s a link, so it’s drawn as one: underlined, in the link colour, with the external-link icon, at the end of the line that names the Entra tenant and already links the Team. The action group is untouched. The third panel shows keyboard focus.</p>
+<div id="a" class="rows"></div>
+<div id="a-phone" class="phones"></div>
+
+<h2>B. A ghost button in the action group</h2>
+<p class="note">After a divider, as a ghost utility. Always in view, but it makes a full group longer, and it looks like one of Lookout’s own actions.</p>
+<div id="b" class="rows"></div>
+
+<h2>C. An item in the ⋯ menu</h2>
+<p class="note">Follows the page rules with no change, as the Help menu’s external links do. Two presses, and not seen until the menu is open.</p>
+<div id="c" class="rows"></div>
+
+<script>
+const ext = (s = 13) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>`;
+const dots = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>';
+const plus = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+const bell = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg>';
+const refresh = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>';
+
+function header(option, { focus = false } = {}) {
+  const link = `<a class="link${focus ? " focus" : ""}">Open in the Azure portal${ext()}</a>`;
+  const line = `Contoso · Read and write · <span class="data">Payments</span>${option === "a" ? ` · ${link}` : ""}`;
+  const menu = option === "c" ? `<div class="menu"><div>${bell}Subscribe</div><div>${refresh}Refresh from Entra</div><div class="on">${ext(15)}Open in the Azure portal</div></div>` : "";
+  const azure = option === "b" ? `<span class="divider"></span><span class="btn ghost">Azure portal${ext(14)}</span>` : "";
+  return `<div class="header"><div class="main"><div class="row"><span class="title">Contoso Payroll API</span><span class="pill success">Managed</span><span class="pill warning"><i></i>Expires in 12 days</span></div><p class="desc">${line}</p></div>
+<div class="group"><span class="btn primary">${plus}Create a Rotation binding</span><span class="btn danger-outline">Release</span>${azure}<span class="btn ghost icon${option === "c" ? " open" : ""}">${dots}</span>${menu}</div></div>
+<div class="tabs"><span class="on">Rotation bindings</span><span>Client secrets</span><span>Certificates</span><span>Details</span><span>Activity</span></div>`;
+}
+function panel(into, theme, cap, html, cls = "") {
+  const p = document.createElement("div");
+  p.className = `panel ${theme} ${cls}`;
+  p.innerHTML = `<p class="cap">${cap}</p>${html}`;
+  document.getElementById(into).append(p);
+}
+panel("a", "t-light", '<span class="tag rec">Recommended</span>In the header’s line · Light', header("a"));
+panel("a", "t-dark", '<span class="tag rec">Recommended</span>In the header’s line · Dark', header("a"));
+panel("a", "t-light", "With keyboard focus · Light", header("a", { focus: true }));
+panel("a-phone", "t-light", "On a phone, 360px · Light", header("a"));
+panel("a-phone", "t-dark", "On a phone, 360px · Dark", header("a"));
+panel("b", "t-light", '<span class="tag">Option B</span>Ghost button · Light', header("b"));
+panel("b", "t-dark", '<span class="tag">Option B</span>Ghost button · Dark', header("b"));
+panel("c", "t-light", '<span class="tag">Option C</span>In the ⋯ menu, open · Light', header("c"), "room");
+panel("c", "t-dark", '<span class="tag">Option C</span>In the ⋯ menu, open · Dark', header("c"), "room");
+</script>
+</body>
+</html>

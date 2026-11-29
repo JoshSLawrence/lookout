@@ -449,3 +449,6 @@ container proxies only `/api/` to the API.
 ## License
 
 [MIT](LICENSE)
+
+Microsoft, Azure and Microsoft Entra are trademarks of the Microsoft group of
+companies. Lookout is not affiliated with or endorsed by Microsoft.
