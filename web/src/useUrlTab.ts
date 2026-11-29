@@ -1,0 +1,56 @@
+import {
+  useNavigate,
+  type RegisteredRouter,
+  type RouteById,
+  type RouteIds,
+} from "@tanstack/react-router";
+import { useState } from "react";
+
+type RouteTree = RegisteredRouter["routeTree"];
+// Each route's on its own, as not every route has a tab.
+type TabOf<Search> = Search extends unknown
+  ? "tab" extends keyof Search
+    ? NonNullable<Search["tab"]>
+    : never
+  : never;
+
+/** A tab that one of the app's routes takes in its search, as ?tab=…. */
+type UrlTab = TabOf<RouteById<RouteTree, RouteIds<RouteTree>>["types"]["fullSearchSchema"]>;
+
+/**
+ * The open tab of a page whose tabs live in its URL, as ?tab=…, so Back and
+ * Forward return to it (direction.md §3, Back and Forward). inUrl is the
+ * tab the URL names, as the route's search has checked it; the first tab
+ * has no parameter.
+ *
+ * Opening a tab opens a history entry, so Back returns to the tab before.
+ * It leaves behind the rest of that tab's search, such as its Activity's
+ * filters, which stay with that entry. replace is for a tab the page opens
+ * by itself rather than one a person chose, such as once a link's one-time
+ * instruction is read: it changes the entry it's on.
+ *
+ * A tab shows as soon as it's opened, before the URL has followed, so what
+ * opens one can focus something in it at once.
+ */
+export function useUrlTab<T extends UrlTab>(inUrl: T | undefined, first: T) {
+  const navigate = useNavigate();
+  const fromUrl = inUrl ?? first;
+  const [tab, setTab] = useState(fromUrl);
+  // Back, Forward or a link changes the URL's tab, which then shows.
+  const [shown, setShown] = useState(fromUrl);
+  if (fromUrl !== shown) {
+    setShown(fromUrl);
+    setTab(fromUrl);
+  }
+  const openTab = (next: T, { replace = false }: { replace?: boolean } = {}) => {
+    setTab(next);
+    void navigate({
+      to: ".",
+      search: next === first ? {} : { tab: next },
+      replace,
+      // A tab is a part of the page, which stays where it is.
+      resetScroll: false,
+    });
+  };
+  return [tab, openTab] as const;
+}

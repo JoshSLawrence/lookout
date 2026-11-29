@@ -324,7 +324,7 @@ describe("a Team's Activity", () => {
       expect(window.location.search).toBe("?tab=activity");
     });
 
-    // Another tab drops them.
+    // Another tab drops them. Members, the first tab, has no parameter.
     await userEvent.selectOptions(
       within(filters).getByRole("combobox", { name: "Action" }),
       "group:claims",
@@ -334,7 +334,7 @@ describe("a Team's Activity", () => {
     });
     await userEvent.click(screen.getByRole("tab", { name: /^Members/ }));
     await waitFor(() => {
-      expect(window.location.search).toBe("?tab=members");
+      expect(window.location.search).toBe("");
     });
   });
 
