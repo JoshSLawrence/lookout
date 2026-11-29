@@ -305,7 +305,9 @@ WHERE id = @id;
 --   - Superseded client secrets: those a Rotation binding has replaced that
 --     are still in Entra and haven't expired, so still work.
 --   - App registrations: all of them, as the master list counts them, those
---     that aren't managed, and those with each kind of client secret above.
+--     that aren't managed, those Partially managed (entra.ManagementOf: a
+--     Team claims them, and one of the active client secrets above on them
+--     is unmanaged), and those with each kind of client secret above.
 --   - Rotation bindings, and those Broken, failing and paused, as
 --     ListDigestAttention counts them, and the app registrations with any
 --     in a state that needs attention (entra.AttentionBindingStates); and those whose current client secret crosses its rotation
@@ -330,7 +332,7 @@ WHERE id = @id;
 --     TestAttentionViewsMatchClientSecretView holds to client_secret_view's
 --     orphaned.
 WITH apps AS (
-    SELECT a.id, a.entra_tenant_id,
+    SELECT a.id, a.entra_tenant_id, a.team_id IS NOT NULL AS claimed,
         (a.team_id IS NOT NULL OR a.app_id IN (
             SELECT r.client_id FROM self_rotated_client_view r WHERE r.organization_id = @organization_id
         ))::boolean AS managed,
@@ -398,6 +400,10 @@ SELECT
     (SELECT count(*) FROM superseded)::integer AS superseded,
     (SELECT count(*) FROM apps)::integer AS app_registrations,
     (SELECT count(*) FROM apps WHERE NOT managed)::integer AS unmanaged_app_registrations,
+    (SELECT count(*) FROM apps WHERE claimed AND id IN (
+        SELECT app_registration_id FROM secrets
+        WHERE NOT superseded AND NOT managed AND (end_at IS NULL OR end_at > sqlc.arg(now)::timestamptz)
+    ))::integer AS partially_managed_app_registrations,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE expired)::integer AS with_expired_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE NOT expired)::integer AS with_expiring_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM orphans)::integer AS with_orphaned,

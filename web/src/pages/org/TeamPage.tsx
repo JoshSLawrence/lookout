@@ -34,6 +34,7 @@ import {
   CountValue,
   ExpiredCount,
   ExpiringCount,
+  PartiallyManagedCount,
   RotatingCount,
   SupersededCount,
   UnmanagedCount,
@@ -439,6 +440,12 @@ function AtAGlance({ orgSlug, team }: { orgSlug: string; team: Team }) {
     {
       term: "Claimed app registrations",
       detail: <CountValue count={s?.appRegistrations.total} failed={failed} />,
+    },
+    {
+      term: "Partially managed",
+      detail: (
+        <PartiallyManagedCount orgSlug={orgSlug} teamId={team.id} summary={s} failed={failed} />
+      ),
     },
     {
       term: expiredLabel,

@@ -1,4 +1,5 @@
 import type { AppRegistrationFilters } from "../../api/client";
+import { managements } from "../../labels";
 
 /**
  * The master list's filters and sort, as they live in the URL so a filtered
@@ -81,6 +82,11 @@ export function validateMasterListSearch(search: Record<string, unknown>): Maste
     const v = asInteger(search[key], min, max);
     if (v !== undefined) out[key] = v;
   }
+  // One status, from a link such as ?management=partially_managed, or a
+  // list of them; in the filter's order, once each.
+  const wanted = Array.isArray(search.management) ? search.management : [search.management];
+  const management = managements.filter((m) => wanted.includes(m));
+  if (management.length > 0) out.management = management;
   const state = bindingStates.find((s) => s === search.bindingState);
   if (state) out.bindingState = state;
   if (typeof search.sort === "string" && sorts.has(search.sort) && search.sort !== "name") {

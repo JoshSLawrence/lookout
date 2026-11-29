@@ -760,7 +760,14 @@ function ClientSecrets({
         <ListStatus
           count={app.clientSecrets.length}
           noun="client secret"
-          qualifiers={[expired > 0 && `${String(expired)} unmanaged, expired`]}
+          qualifiers={[
+            // Where a Team claims it, those that still work and no Rotation
+            // binding has: what makes it Partially managed. Each says which
+            // of the unmanaged it counts.
+            app.management === "partially_managed" &&
+              `${String(app.unmanagedClientSecrets)} unmanaged, working`,
+            expired > 0 && `${String(expired)} unmanaged, expired`,
+          ]}
         />
       )}
       <div ref={root}>

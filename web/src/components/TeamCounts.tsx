@@ -192,6 +192,38 @@ export function RotatingCount({
 }
 
 /**
+ * A Team's Partially managed app registrations, linking to them: claimed,
+ * with a working client secret that no Rotation binding has. Coverage, so
+ * never coloured.
+ */
+export function PartiallyManagedCount({
+  orgSlug,
+  teamId,
+  summary,
+  failed,
+}: {
+  orgSlug: string;
+  teamId: string;
+  summary: AppRegistrationSummary | undefined;
+  failed: boolean;
+}) {
+  if (!summary) return <CountValue count={undefined} failed={failed} />;
+  const n = summary.appRegistrations.partiallyManaged;
+  if (n === 0) return <>0</>;
+  return (
+    <PlainCountLink
+      count={n}
+      spoken={`${counted(n, "app registration")} Partially managed, of ${summary.appRegistrations.total.toLocaleString()} claimed`}
+      link={{
+        to: "/o/$orgSlug/app-registrations",
+        params: { orgSlug },
+        search: { teamId, management: ["partially_managed"] },
+      }}
+    />
+  );
+}
+
+/**
  * A Team's superseded client secrets that still work, linking to the app
  * registrations they're on. Lookout can't see whether anything still uses
  * one, so it's never coloured.

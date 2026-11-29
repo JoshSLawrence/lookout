@@ -31,6 +31,20 @@ describe("validateMasterListSearch", () => {
     }
   });
 
+  it("keeps the management statuses the API accepts, in order, once each", () => {
+    expect(validateMasterListSearch({ management: "partially_managed" })).toEqual({
+      management: ["partially_managed"],
+    });
+    expect(
+      validateMasterListSearch({
+        management: ["unmanaged", "exempt", "managed", "unmanaged", 1, "Managed"],
+      }),
+    ).toEqual({ management: ["managed", "unmanaged"] });
+    for (const v of ["exempt", "", [], ["Managed"], true, 1]) {
+      expect(validateMasterListSearch({ management: v })).toEqual({});
+    }
+  });
+
   it("keeps the days the API accepts, 1 to 3650, and drops the rest", () => {
     expect(validateMasterListSearch({ unmanagedExpiringWithinDays: 1 })).toEqual({
       unmanagedExpiringWithinDays: 1,

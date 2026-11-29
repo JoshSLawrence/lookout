@@ -173,6 +173,35 @@ describe("turning the master list's filters into a Subscription", () => {
     expect(draftFromMasterList({}).eventKinds).toHaveLength(9);
   });
 
+  it("keeps of the Management filter whether a Team claims it, and says when that's all", () => {
+    const managed = (filters: Parameters<typeof draftFromMasterList>[0]) => {
+      const d = draftFromMasterList(filters);
+      return [d.managed, d.unmapped];
+    };
+    expect(managed({ management: ["unmanaged"] })).toEqual([false, undefined]);
+    expect(managed({ management: ["managed", "partially_managed"] })).toEqual([true, undefined]);
+    expect(managed({ management: ["managed", "partially_managed", "unmanaged"] })).toEqual([
+      undefined,
+      undefined,
+    ]);
+    // Managed and Partially managed each depend on client secrets now.
+    expect(managed({ management: ["partially_managed"] })).toEqual([true, ["management"]]);
+    expect(managed({ management: ["managed"] })).toEqual([true, ["management"]]);
+    expect(managed({ management: ["partially_managed", "unmanaged"] })).toEqual([
+      undefined,
+      ["management"],
+    ]);
+    // The yes-or-no filter, from an older link, comes first.
+    expect(managed({ managed: false, management: ["partially_managed"] })).toEqual([
+      false,
+      ["management"],
+    ]);
+    const draft = draftFromMasterList({ management: ["partially_managed"] });
+    expect(
+      validateSubscriptionDraft(JSON.parse(JSON.stringify(draft)) as Record<string, unknown>),
+    ).toEqual(draft);
+  });
+
   it("cuts a long name to fit the pattern, keeping its closing *", () => {
     const draft = draftFromMasterList({ name: "a".repeat(250) });
     expect(draft.appRegistrationNamePattern).toBe(`*${"a".repeat(198)}*`);
@@ -209,7 +238,7 @@ describe("turning the master list's filters into a Subscription", () => {
     expect(
       within(form).getByRole("textbox", { name: "App registration name pattern" }),
     ).toHaveValue("*pay*");
-    expect(within(form).getByRole("combobox", { name: "Managed or unmanaged" })).toHaveValue("no");
+    expect(within(form).getByRole("combobox", { name: "Claimed by a Team" })).toHaveValue("no");
     expect(within(form).getByRole("checkbox", { name: "Expiry warning" })).toBeChecked();
     expect(within(form).getByRole("checkbox", { name: "Expired" })).toBeChecked();
     expect(within(form).getByRole("checkbox", { name: "Rotated" })).not.toBeChecked();
@@ -396,7 +425,7 @@ describe("My Subscriptions", () => {
     expect(first).toHaveTextContent("Expiry warning");
     expect(first).toHaveTextContent("Entra tenant: Contoso production");
     expect(first).toHaveTextContent("App registration name matches “*payroll*”");
-    expect(first).toHaveTextContent("Unmanaged app registrations");
+    expect(first).toHaveTextContent("Unclaimed app registrations");
     expect(first).toHaveTextContent("Matches 3 app registrations now.");
     const second = screen.getByRole("listitem", { name: "Subscription 2" });
     expect(second).toHaveTextContent("Client secret payroll-prod of Payroll API");

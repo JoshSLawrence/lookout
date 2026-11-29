@@ -32,13 +32,13 @@ import (
 // its plan is why GetAppRegistrationSummary restates the views.
 const summaryFromViews = `
 WITH apps AS (
-    SELECT a.id, a.entra_tenant_id, a.managed,
+    SELECT a.id, a.entra_tenant_id, a.managed, a.team_id IS NOT NULL AS claimed,
         (a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection AND NOT a.is_key_vault_connection) AS in_entra
     FROM app_registration_view a
     WHERE a.organization_id = @organization_id
       AND (@team_id::uuid IS NULL OR a.team_id = @team_id::uuid)
 ), secrets AS (
-    SELECT s.managed, s.end_at
+    SELECT s.app_registration_id, s.managed, s.end_at
     FROM client_secret_view s
     JOIN apps a ON a.id = s.app_registration_id
     WHERE a.in_entra AND NOT s.superseded
@@ -89,6 +89,10 @@ SELECT
     (SELECT count(*) FROM superseded)::integer AS superseded,
     (SELECT count(*) FROM apps)::integer AS app_registrations,
     (SELECT count(*) FROM apps WHERE NOT managed)::integer AS unmanaged_app_registrations,
+    (SELECT count(*) FROM apps a WHERE a.claimed AND EXISTS (
+        SELECT 1 FROM secrets s
+        WHERE s.app_registration_id = a.id AND NOT s.managed AND (s.end_at IS NULL OR s.end_at > @now::timestamptz)
+    ))::integer AS partially_managed_app_registrations,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE expired)::integer AS with_expired_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE NOT expired)::integer AS with_expiring_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM orphans)::integer AS with_orphaned,

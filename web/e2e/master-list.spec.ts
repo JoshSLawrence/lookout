@@ -101,7 +101,7 @@ test("filter the master list, open an app registration, edit its Note and refres
   await expect(status).toHaveText("1 app registration · matching these filters");
 
   // Open it and write its Note.
-  await row.getByRole("link", { name: "Contoso Payroll API" }).click();
+  await row.getByRole("link", { name: "Contoso Payroll API", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Contoso Payroll API" })).toBeVisible();
   await page.getByRole("tab", { name: "Details" }).click();
   await page.getByRole("button", { name: "Add a Note on Contoso Payroll API" }).click();
@@ -129,6 +129,79 @@ test("filter the master list, open an app registration, edit its Note and refres
   await expect(
     page.getByRole("row", { name: /Edited the Note on Contoso Payroll API/ }),
   ).toBeVisible();
+});
+
+test("a claimed app registration with an unbound client secret is Partially managed, wherever it's counted", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const org = unique("E2E Management");
+  const team = `Payments ${org.suffix.slice(-6)}`;
+  await signIn(page, /Avery Operator/);
+  await createOrganization(page, org);
+  await orgTab(page, "Teams").click();
+  await page.getByRole("button", { name: "Create a Team" }).click();
+  await page.getByRole("textbox", { name: "Team name" }).fill(team);
+  await page.getByRole("button", { name: "Create Team" }).click();
+  await expect(page.getByRole("heading", { name: team })).toBeVisible();
+  await registerFakeContoso(page, org);
+
+  // Payroll API has one client secret that works and one that's expired,
+  // which doesn't count. Claimed, with neither bound, it's Partially
+  // managed by the one.
+  const row = page.getByRole("row", { name: /Contoso Payroll API/ });
+  await expect(row).toContainText("Unmanaged");
+  await row.getByRole("button", { name: "Claim Contoso Payroll API" }).click();
+  await page
+    .getByRole("dialog", { name: "Claim the app registration Contoso Payroll API" })
+    .getByRole("button", { name: "Claim for this Team" })
+    .click();
+  await expect(row.getByRole("button", { name: "Release Contoso Payroll API" })).toBeVisible();
+  await expect(row).toContainText("Partially managed");
+  await expect(row).toContainText("No Rotation bindings · 1 unmanaged");
+
+  // The Management filter keeps it alone.
+  const status = page.getByRole("status");
+  await page.getByRole("combobox", { name: "Management" }).selectOption("Partially managed");
+  await expect(status).toHaveText("1 app registration · matching these filters");
+  await expect(
+    page.getByRole("button", { name: "Remove filter: Partially managed" }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(status).toHaveText("1 app registration · matching these filters");
+  // Managed keeps only the Entra connection's, by its Self-rotation.
+  await page.getByRole("combobox", { name: "Management" }).selectOption("Managed");
+  await expect(status).toHaveText("1 app registration · matching these filters");
+  await expect(row).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Management" }).selectOption("Partially managed");
+
+  // Its count opens its client secrets, where the header says how many.
+  await row.getByRole("link", { name: "1 unmanaged client secret of Contoso Payroll API" }).click();
+  await expect(page.getByRole("heading", { name: "Contoso Payroll API" })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /^Client secrets/ })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(page.getByRole("main").locator("header").first()).toContainText(
+    "Partially managed · 1 unmanaged",
+  );
+  await expect(
+    page.getByRole("tabpanel", { name: /^Client secrets/ }).getByRole("status"),
+  ).toHaveText("2 client secrets · 1 unmanaged, working · 1 unmanaged, expired");
+
+  // The Overview and the Team count it.
+  await orgTab(page, "Overview").click();
+  await expect(
+    page.getByRole("link", { name: /^Unmanaged app registrations\b/ }),
+  ).toHaveAccessibleName(/, 1 of them Partially managed$/);
+  await orgTab(page, "Teams").click();
+  await page.getByRole("link", { name: team }).click();
+  const glance = page.getByRole("region", { name: "At a glance" });
+  await glance
+    .getByRole("link", { name: "1 app registration Partially managed, of 1 claimed" })
+    .click();
+  await expect(status).toHaveText(/^1 app registration · /);
+  await expect(page.getByRole("row", { name: /Contoso Payroll API/ })).toBeVisible();
 });
 
 test.describe("at 1280px", () => {
@@ -188,6 +261,11 @@ test.describe("at 1280px", () => {
     // One line of content, with 28px buttons or 22px pills: two lines of
     // text would be 60px or more.
     for (const h of heights) expect(h).toBeLessThanOrEqual(52);
+    // The claimed one, Partially managed, says so on that line too, which
+    // stays one line of 16px: "No Rotation bindings · 1 unmanaged".
+    await expect(claimed).toContainText("No Rotation bindings · 1 unmanaged");
+    const hint = claimed.getByText(/^No Rotation bindings/).locator("..");
+    expect((await hint.boundingBox())?.height).toBeLessThanOrEqual(16 + 2);
     // The claimed one has that one more line, of 18px, and is no taller.
     expect((await heightOf(claimed)) - (await heightOf(unclaimed))).toBeLessThanOrEqual(8 + 20);
     expect(await heightOf(claimed)).toBeLessThanOrEqual(52 + 20);
@@ -202,8 +280,9 @@ test.describe("at 1280px", () => {
     });
     expect(fit.scrollWidth).toBeLessThanOrEqual(fit.clientWidth);
     // Every name stays readable: whole, or at least 4rem of it. Its pill
-    // and +N fit beside it, inside the cell.
-    const names = table.locator("tbody > tr > td:nth-child(2) a");
+    // and +N fit beside it, inside the cell. A name's link is the one with
+    // its title; a Partially managed row's count is a link too.
+    const names = table.locator("tbody > tr > td:nth-child(2) a[title]");
     await expect(names).toHaveCount(9);
     const unreadable = await names.evaluateAll((links) =>
       links

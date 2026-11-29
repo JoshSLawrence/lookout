@@ -37,6 +37,8 @@ const app: AppRegistration = {
   teamName: "Payments",
   claimedAt: "2026-11-10T00:00:00Z",
   managed: true,
+  management: "managed",
+  unmanagedClientSecrets: 0,
   deletedInEntraAt: null,
   lastSyncedAt: "2026-11-15T12:00:00Z",
   refreshedAt: null,
@@ -1039,7 +1041,14 @@ describe("who may change what", () => {
   it.each([
     [
       "nobody has claimed it",
-      { ...app, teamId: null, teamName: null, claimedAt: null, managed: false },
+      {
+        ...app,
+        teamId: null,
+        teamName: null,
+        claimedAt: null,
+        managed: false,
+        management: "unmanaged" as const,
+      },
       /Claim it for a Team before binding/,
     ],
     ["Lookout can't write to it", { ...app, writeAccess: false }, /can’t create client secrets/],
@@ -1058,5 +1067,36 @@ describe("who may change what", () => {
     expect(within(panel()).getByText(/can’t create client secrets/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "More actions for payroll-api" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Write now/ })).toBeNull();
+  });
+});
+
+describe("how much of it Lookout manages", () => {
+  const clientSecrets = () => screen.getByRole("tabpanel", { name: /^Client secrets/ });
+
+  it("says in the header how many client secrets make it Partially managed, and over them", async () => {
+    await show([], {
+      appRegistration: { ...app, management: "partially_managed", unmanagedClientSecrets: 1 },
+    });
+    // Seen short, and heard in full.
+    expect(header().getByText("Partially managed · 1 unmanaged")).toHaveAttribute(
+      "aria-hidden",
+      "true",
+    );
+    expect(header().getByText("Partially managed: 1 unmanaged client secret")).toHaveClass(
+      "sr-only",
+    );
+    expect(header().queryByText("Managed")).toBeNull();
+    await userEvent.click(tab(/^Client secrets/));
+    expect(within(clientSecrets()).getByRole("status")).toHaveTextContent(
+      /^1 client secret · 1 unmanaged, working$/,
+    );
+  });
+
+  it("says no more than Managed when none is unmanaged", async () => {
+    await show([]);
+    expect(header().getByText("Managed")).toBeVisible();
+    expect(header().queryByText(/Partially managed/)).toBeNull();
+    await userEvent.click(tab(/^Client secrets/));
+    expect(within(clientSecrets()).getByRole("status")).toHaveTextContent(/^1 client secret$/);
   });
 });

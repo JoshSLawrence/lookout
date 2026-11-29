@@ -2,15 +2,17 @@ import { Link } from "@tanstack/react-router";
 import { Popover } from "radix-ui";
 import type { ReactNode } from "react";
 
-import type { AppRegistration, ClientSecret } from "../api/client";
+import type { AppRegistration, ClientSecret, Management } from "../api/client";
 import { needAttention } from "../bindings";
 import {
   clientSecretBadge,
   connectionKind,
   describeCleanup,
   describeExpiry,
+  describeManagement,
   expiryTone,
   isConnection,
+  managementLabel,
   plural,
   selfRotationShortLabel,
   selfRotationStatusLabel,
@@ -31,6 +33,43 @@ export function ExpiryPill({ endAt }: { endAt: string | null | undefined }) {
 }
 
 /**
+ * Each management status's Pill tone: Managed in green, Partially managed
+ * in a green outline, quieter and still on the managed side, and Unmanaged
+ * in grey (D3).
+ */
+const managementTone: Record<Management, PillTone> = {
+  managed: "success",
+  partially_managed: "success-outline",
+  unmanaged: "neutral",
+};
+
+/**
+ * An app registration's management status, as its page's header shows it:
+ * "Partially managed · 2 unmanaged", which a screen reader hears in full.
+ */
+export function ManagementPill({
+  app,
+}: {
+  app: Pick<AppRegistration, "management" | "unmanagedClientSecrets">;
+}) {
+  const label = managementLabel[app.management];
+  return (
+    <Pill tone={managementTone[app.management]} className="shrink-0">
+      {app.management === "partially_managed" ? (
+        <>
+          <span aria-hidden>
+            {label} · {app.unmanagedClientSecrets.toLocaleString()} unmanaged
+          </span>
+          <span className="sr-only">{describeManagement(app)}</span>
+        </>
+      ) : (
+        label
+      )}
+    </Pill>
+  );
+}
+
+/**
  * Pills for what's notable about an app registration: its classifications,
  * then its statuses. No Team can claim a connection's, so a Lookout
  * connection is managed by its self-rotation instead.
@@ -39,7 +78,7 @@ export function AppRegistrationBadges({ app }: { app: AppRegistration }) {
   return (
     <>
       {isConnection(app) && <Pill tone="info">Lookout connection</Pill>}
-      {app.managed ? <Pill tone="success">Managed</Pill> : <Pill>Unmanaged</Pill>}
+      <ManagementPill app={app} />
       {app.selfRotation && <SelfRotationBadge selfRotation={app.selfRotation} />}
       {app.deletedInEntraAt && (
         <Pill tone="danger" dot>
@@ -62,9 +101,10 @@ interface StatusPill {
 
 /**
  * The app registration's pills, most severe first: Deleted in Entra,
- * Self-rotation failing, any other danger or warning, Unmanaged, Lookout
- * connection or Self-rotation on, the other self-rotation statuses, then
- * Managed, or, for a connection, whose self-rotation says why, Unmanaged.
+ * Self-rotation failing, any other danger or warning, Unmanaged or
+ * Partially managed, Lookout connection or Self-rotation on, the other
+ * self-rotation statuses, then Managed, or, for a connection, whose
+ * self-rotation says why, Unmanaged.
  */
 function statusPills(app: AppRegistration): StatusPill[] {
   const pills: StatusPill[] = [];
@@ -79,11 +119,15 @@ function statusPills(app: AppRegistration): StatusPill[] {
       rank: 4,
     });
   }
-  if (app.managed) {
-    pills.push({ ...plain("Managed"), tone: "success", dot: false, rank: 6 });
-  } else {
-    pills.push({ ...plain("Unmanaged"), tone: "neutral", dot: false, rank: connection ? 6 : 3 });
-  }
+  // A row's Pill is the two words, which never shorten, and its
+  // accessible name says how many are unmanaged.
+  pills.push({
+    label: describeManagement(app),
+    short: managementLabel[app.management],
+    tone: managementTone[app.management],
+    dot: false,
+    rank: app.management === "managed" || connection ? 6 : 3,
+  });
   const sr = app.selfRotation;
   if (sr) {
     const tone = selfRotationTone[sr.status];
@@ -165,21 +209,30 @@ export function RowPills({ app }: { app: AppRegistration }) {
 /**
  * How many Rotation bindings an app registration has, as a line under its
  * name in a list: "6 Rotation bindings · 1 rotating", linking to them, or
- * "No Rotation bindings" if a Team claims it. Nothing for one that's
- * unclaimed and has none.
+ * "No Rotation bindings" if a Team claims it; and for one that's Partially
+ * managed, "2 unmanaged", as its page's header says it, linking to its
+ * Client secrets and named "2 unmanaged client secrets of Payroll API".
+ * The short form keeps the line on one line at 1280px. Nothing for one
+ * that's unclaimed and has none.
  */
 export function BindingsHint({ orgSlug, app }: { orgSlug: string; app: AppRegistration }) {
   const { total, needingAttention, rotating } = app.rotationBindings;
   if (total === 0 && !app.teamId) return null;
+  const partial = app.management === "partially_managed";
+  const unmanaged = partial ? `${app.unmanagedClientSecrets.toLocaleString()} unmanaged` : null;
   const count = plural(total, "Rotation binding");
   // The one link to them in the row, whose name says it all out of context.
   const attention = needingAttention > 0 ? `, ${needAttention(needingAttention)}` : "";
+  // Each part may wrap, on the narrowest phones; the "·" after it stays with it.
+  const sep = "\u00a0·";
   return (
     <span className="min-w-0 text-xs whitespace-normal text-fg-3">
       {total === 0 ? (
-        "No Rotation bindings"
+        <span>
+          No Rotation bindings
+          {unmanaged && sep}
+        </span>
       ) : (
-        // The count may wrap, on the narrowest phones; its "·" stays with it.
         <span>
           <Link
             to="/o/$orgSlug/app-registrations/$appRegistrationId"
@@ -189,13 +242,30 @@ export function BindingsHint({ orgSlug, app }: { orgSlug: string; app: AppRegist
           >
             {count}
           </Link>
-          {rotating > 0 && "\u00a0·"}
+          {(rotating > 0 || unmanaged) && sep}
         </span>
       )}
       {rotating > 0 && (
         <>
           {" "}
-          <span className="whitespace-nowrap">{rotating} rotating</span>
+          <span className="whitespace-nowrap">
+            {rotating} rotating
+            {unmanaged && sep}
+          </span>
+        </>
+      )}
+      {unmanaged && (
+        <>
+          {" "}
+          <Link
+            to="/o/$orgSlug/app-registrations/$appRegistrationId"
+            params={{ orgSlug, appRegistrationId: app.id }}
+            search={{ tab: "client-secrets" }}
+            aria-label={`${plural(app.unmanagedClientSecrets, "unmanaged client secret")} of ${app.displayName}`}
+            className={cx("whitespace-nowrap", dataLinkStyles)}
+          >
+            {unmanaged}
+          </Link>
         </>
       )}
     </span>

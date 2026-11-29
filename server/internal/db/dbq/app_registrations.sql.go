@@ -312,7 +312,7 @@ func (q *Queries) GetAppRegistrationRefreshWait(ctx context.Context, arg GetAppR
 
 const getAppRegistrationSummary = `-- name: GetAppRegistrationSummary :one
 WITH apps AS (
-    SELECT a.id, a.entra_tenant_id,
+    SELECT a.id, a.entra_tenant_id, a.team_id IS NOT NULL AS claimed,
         (a.team_id IS NOT NULL OR a.app_id IN (
             SELECT r.client_id FROM self_rotated_client_view r WHERE r.organization_id = $4
         ))::boolean AS managed,
@@ -380,6 +380,10 @@ SELECT
     (SELECT count(*) FROM superseded)::integer AS superseded,
     (SELECT count(*) FROM apps)::integer AS app_registrations,
     (SELECT count(*) FROM apps WHERE NOT managed)::integer AS unmanaged_app_registrations,
+    (SELECT count(*) FROM apps WHERE claimed AND id IN (
+        SELECT app_registration_id FROM secrets
+        WHERE NOT superseded AND NOT managed AND (end_at IS NULL OR end_at > $1::timestamptz)
+    ))::integer AS partially_managed_app_registrations,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE expired)::integer AS with_expired_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE NOT expired)::integer AS with_expiring_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM orphans)::integer AS with_orphaned,
@@ -408,28 +412,29 @@ type GetAppRegistrationSummaryParams struct {
 }
 
 type GetAppRegistrationSummaryRow struct {
-	ClientSecrets             int32
-	ExpiredUnmanaged          int32
-	ExpiringUnmanaged         int32
-	Active                    int32
-	UnmanagedActive           int32
-	Orphaned                  int32
-	Superseded                int32
-	AppRegistrations          int32
-	UnmanagedAppRegistrations int32
-	WithExpiredUnmanaged      int32
-	WithExpiringUnmanaged     int32
-	WithOrphaned              int32
-	WithBindingAttention      int32
-	WithSuperseded            int32
-	WithRotating              int32
-	RotationBindings          int32
-	Rotating                  int32
-	Broken                    int32
-	Failing                   int32
-	Paused                    int32
-	EntraTenants              int32
-	TeamFound                 bool
+	ClientSecrets                    int32
+	ExpiredUnmanaged                 int32
+	ExpiringUnmanaged                int32
+	Active                           int32
+	UnmanagedActive                  int32
+	Orphaned                         int32
+	Superseded                       int32
+	AppRegistrations                 int32
+	UnmanagedAppRegistrations        int32
+	PartiallyManagedAppRegistrations int32
+	WithExpiredUnmanaged             int32
+	WithExpiringUnmanaged            int32
+	WithOrphaned                     int32
+	WithBindingAttention             int32
+	WithSuperseded                   int32
+	WithRotating                     int32
+	RotationBindings                 int32
+	Rotating                         int32
+	Broken                           int32
+	Failing                          int32
+	Paused                           int32
+	EntraTenants                     int32
+	TeamFound                        bool
 }
 
 // The Overview's counts, in an Organization or, when team_id isn't NULL,
@@ -446,7 +451,9 @@ type GetAppRegistrationSummaryRow struct {
 //   - Superseded client secrets: those a Rotation binding has replaced that
 //     are still in Entra and haven't expired, so still work.
 //   - App registrations: all of them, as the master list counts them, those
-//     that aren't managed, and those with each kind of client secret above.
+//     that aren't managed, those Partially managed (entra.ManagementOf: a
+//     Team claims them, and one of the active client secrets above on them
+//     is unmanaged), and those with each kind of client secret above.
 //   - Rotation bindings, and those Broken, failing and paused, as
 //     ListDigestAttention counts them, and the app registrations with any
 //     in a state that needs attention (entra.AttentionBindingStates); and those whose current client secret crosses its rotation
@@ -491,6 +498,7 @@ func (q *Queries) GetAppRegistrationSummary(ctx context.Context, arg GetAppRegis
 		&i.Superseded,
 		&i.AppRegistrations,
 		&i.UnmanagedAppRegistrations,
+		&i.PartiallyManagedAppRegistrations,
 		&i.WithExpiredUnmanaged,
 		&i.WithExpiringUnmanaged,
 		&i.WithOrphaned,

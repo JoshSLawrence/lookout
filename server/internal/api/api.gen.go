@@ -403,6 +403,27 @@ func (e LifetimeDays) Valid() bool {
 	}
 }
 
+// Defines values for Management.
+const (
+	ManagementManaged          Management = "managed"
+	ManagementPartiallyManaged Management = "partially_managed"
+	ManagementUnmanaged        Management = "unmanaged"
+)
+
+// Valid indicates whether the value is a known member of the Management enum.
+func (e Management) Valid() bool {
+	switch e {
+	case ManagementManaged:
+		return true
+	case ManagementPartiallyManaged:
+		return true
+	case ManagementUnmanaged:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for NotificationDeliveryEventKind.
 const (
 	NotificationDeliveryEventKindBrokenBinding              NotificationDeliveryEventKind = "broken_binding"
@@ -1408,8 +1429,23 @@ type AppRegistration struct {
 	// LookoutIsOwner Whether the Entra connection is one of its Entra owners, which Owned-only mode needs to rotate its client secrets.
 	LookoutIsOwner bool `json:"lookoutIsOwner"`
 
-	// Managed Whether it's managed, which is whether a Team claims it or, for a connection's, which no Team can claim, whether its self-rotation is on.
+	// Managed Whether it's managed, which is whether a Team claims it or, for a
+	// connection's, which no Team can claim, whether its self-rotation
+	// is on. A Partially managed one is managed here: `management`
+	// says how much.
 	Managed bool `json:"managed"`
+
+	// Management How much of an app registration Lookout manages.
+	//
+	// - `managed`: a Team claims it, and none of its client secrets that
+	//   still work is unmanaged; or it's a connection's, with
+	//   self-rotation on.
+	// - `partially_managed`: a Team claims it, and at least one of its
+	//   client secrets that still work is unmanaged
+	//   (`unmanagedClientSecrets`). Expired client secrets don't count.
+	// - `unmanaged`: no Team claims it, and it isn't a connection's with
+	//   self-rotation on.
+	Management Management `json:"management"`
 
 	// NextExpiryAt When its next client secret expires, leaving out superseded client secrets, which are expected to expire. Null if none is still to expire.
 	NextExpiryAt *time.Time `json:"nextExpiryAt"`
@@ -1438,6 +1474,13 @@ type AppRegistration struct {
 	// TeamName The name of the Team that claims it. Null while it's unclaimed.
 	TeamName *string `json:"teamName"`
 
+	// UnmanagedClientSecrets How many of its client secrets that still work are unmanaged:
+	// those that haven't expired and aren't superseded, on an app
+	// registration still in Entra that isn't a connection's, that no
+	// Rotation binding has. Orphaned ones are unmanaged. For an
+	// unclaimed app registration it's every one that still works.
+	UnmanagedClientSecrets int `json:"unmanagedClientSecrets"`
+
 	// WriteAccess Whether Lookout can rotate its client secrets: its Entra
 	// tenant's write mode is Tenant-wide, or Owned-only and Lookout is
 	// one of its Entra owners, and it hasn't been deleted in Entra.
@@ -1462,6 +1505,9 @@ type AppRegistrationBindingCounts struct {
 
 // AppRegistrationCounts defines model for AppRegistrationCounts.
 type AppRegistrationCounts struct {
+	// PartiallyManaged Those a Team claims with an unmanaged client secret that still works, as the master list's `management=partially_managed` keeps them.
+	PartiallyManaged int `json:"partiallyManaged"`
+
 	// Total Every app registration, as the master list counts them, including those deleted in Entra and the connections'.
 	Total int `json:"total"`
 
@@ -2650,6 +2696,18 @@ type ManagedClientSecret struct {
 	// SupersededAt When it was superseded. Null for the current client secret.
 	SupersededAt *time.Time `json:"supersededAt"`
 }
+
+// Management How much of an app registration Lookout manages.
+//
+//   - `managed`: a Team claims it, and none of its client secrets that
+//     still work is unmanaged; or it's a connection's, with
+//     self-rotation on.
+//   - `partially_managed`: a Team claims it, and at least one of its
+//     client secrets that still work is unmanaged
+//     (`unmanagedClientSecrets`). Expired client secrets don't count.
+//   - `unmanaged`: no Team claims it, and it isn't a connection's with
+//     self-rotation on.
+type Management string
 
 // Me defines model for Me.
 type Me struct {
@@ -4829,8 +4887,15 @@ type ListAppRegistrationsParams struct {
 	// Claimed Only app registrations a Team claims (true), or only unclaimed ones (false).
 	Claimed *bool `form:"claimed,omitempty" json:"claimed,omitempty"`
 
-	// Managed Only managed app registrations (true), those a Team claims and connections' with self-rotation on, or only unmanaged ones (false).
+	// Managed Only managed app registrations (true), those a Team claims and
+	// connections' with self-rotation on, or only unmanaged ones
+	// (false). It's the `managed` field, not `management`: a Partially
+	// managed app registration is managed here.
 	Managed *bool `form:"managed,omitempty" json:"managed,omitempty"`
+
+	// Management Only app registrations with one of these statuses, the
+	// `management` field. Repeat it for more than one.
+	Management *[]Management `form:"management,omitempty" json:"management,omitempty"`
 
 	// HasUnmanagedClientSecrets Only app registrations with (true), or without (false), an active client secret, one that hasn't expired, that no Rotation binding manages.
 	HasUnmanagedClientSecrets *bool `form:"hasUnmanagedClientSecrets,omitempty" json:"hasUnmanagedClientSecrets,omitempty"`
@@ -6266,6 +6331,19 @@ func (siw *ServerInterfaceWrapper) ListAppRegistrations(w http.ResponseWriter, r
 			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "managed"})
 		} else {
 			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "managed", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "management" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "management", r.URL.Query(), &params.Management, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "management"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "management", Err: err})
 		}
 		return
 	}

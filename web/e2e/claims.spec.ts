@@ -175,7 +175,7 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
     await expect(appRow(dana, "Fabrikam Orders")).toBeVisible();
 
     // She releases Website, after confirming.
-    await dana.getByRole("link", { name: "Fabrikam Website" }).click();
+    await dana.getByRole("link", { name: "Fabrikam Website", exact: true }).click();
     await dana.getByRole("button", { name: "Release Fabrikam Website" }).click();
     const release = dana.getByRole("dialog", {
       name: "Release the app registration Fabrikam Website",

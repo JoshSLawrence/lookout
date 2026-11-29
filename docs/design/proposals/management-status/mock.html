@@ -1,0 +1,541 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Management status mockup</title>
+<!--
+  A mockup for ../management-status.md. Self-contained: no network, and one small script
+  for the theme control. The tokens are copied from web/src/index.css
+  (Tidewater). It follows the system theme until Light or Dark is pressed.
+  Every name in it is a placeholder.
+-->
+<style>
+/* Tokens: Tidewater's, copied from web/src/index.css. The only hex values in this file. */
+:root{--bg:#f3f5f4;--surface:#ffffff;--surface-2:#eef1f0;--surface-3:#e3e8e6;--border:#dde3e0;--border-strong:#c3ccc8;--fg:#14201d;--fg-2:#4a5753;--fg-3:#62706b;--accent:#0e5f7d;--accent-fg:#ffffff;--accent-hover:#0a4a63;--accent-soft:#dceef6;--accent-soft-fg:#0b4f69;--link:#0c5673;--ring:#1d8fb8;--danger:#a61b26;--danger-fg:#ffffff;--danger-soft:#fde5e2;--danger-soft-fg:#7d121b;--warning-soft:#fbeebb;--warning-soft-fg:#8a5700;--success-soft:#dff3e6;--success-soft-fg:#136a45;--info-soft:#ebe9fb;--info-soft-fg:#4a3fa8;--neutral-soft:#eaeeec;--neutral-soft-fg:#3f4b47;--scrim:rgba(20,32,29,.45);--mark-sky-1:#0e5f7d;--mark-sky-2:#8fcdd3;--mark-sun:#fbe7ae;--mark-ink:#0b2226;--mark-edge:rgba(11,34,38,.12);--shadow-sm:0 1px 2px rgba(20,32,29,.06);--shadow-md:0 4px 12px -2px rgba(20,32,29,.1),0 1px 3px rgba(20,32,29,.06);--shadow-lg:0 20px 40px -12px rgba(20,32,29,.25);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-hover:#1b7da5;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger:#f47a72;--danger-fg:#1f0605;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--success-soft:#17301a;--success-soft-fg:#9ade8f;--info-soft:#231f4d;--info-soft-fg:#bcb4fa;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--scrim:rgba(0,0,0,.6);--mark-sky-1:#135a75;--mark-sky-2:#7dbac0;--mark-sun:#f0dca6;--mark-ink:#0a1f23;--mark-edge:rgba(233,239,237,.2);--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 4px 12px -2px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);--shadow-lg:0 20px 40px -12px rgba(0,0,0,.7);color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-hover:#1b7da5;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger:#f47a72;--danger-fg:#1f0605;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--success-soft:#17301a;--success-soft-fg:#9ade8f;--info-soft:#231f4d;--info-soft-fg:#bcb4fa;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--scrim:rgba(0,0,0,.6);--mark-sky-1:#135a75;--mark-sky-2:#7dbac0;--mark-sun:#f0dca6;--mark-ink:#0a1f23;--mark-edge:rgba(233,239,237,.2);--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 4px 12px -2px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);--shadow-lg:0 20px 40px -12px rgba(0,0,0,.7);color-scheme:dark}
+
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--fg);font:400 14px/21px "Inter Variable",Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-feature-settings:"cv11","ss01";-webkit-font-smoothing:antialiased}
+code,.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.86em}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+a{color:var(--link);text-decoration:underline 1px;text-underline-offset:2px}
+a:hover{text-decoration-thickness:2px}
+a.d{color:var(--fg);text-decoration:underline 1px var(--fg-3);text-underline-offset:3px}
+a.d:hover{color:var(--link);text-decoration:underline 2px var(--link)}
+svg{flex:none}
+
+/* The mockup's own chrome: its title, the theme control and each frame's caption. */
+.doc{max-width:1080px;margin:0 auto;padding:24px 16px 72px}
+.doc-top{display:flex;flex-wrap:wrap;gap:12px 16px;justify-content:space-between;align-items:flex-start}
+.doc-top h1{margin:0 0 4px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em}
+.doc-top p{margin:0;color:var(--fg-2);max-width:72ch}
+.theme{display:inline-flex;border:1px solid var(--border-strong);border-radius:6px;overflow:hidden;background:var(--surface)}
+.theme button{font:500 12.5px/1 inherit;font-family:inherit;color:var(--fg-2);background:transparent;border:0;height:30px;padding:0 11px;cursor:pointer}
+.theme button+button{border-left:1px solid var(--border-strong)}
+.theme button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-soft-fg)}
+h2.frame-h{margin:40px 0 4px;font-size:15px;line-height:22px;font-weight:600}
+p.frame-p{margin:0 0 12px;color:var(--fg-2);font-size:13px;line-height:19px;max-width:80ch}
+.tag{display:inline-block;font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--accent-soft-fg);background:var(--accent-soft);border-radius:4px;padding:0 6px;line-height:17px;vertical-align:1px}
+.frame{background:var(--bg);border:1px solid var(--border);border-radius:14px;padding:20px;overflow:hidden}
+.frame.flush{padding:0}
+.two{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));align-items:start}
+.stack>*+*{margin-top:12px}
+.muted{color:var(--fg-2)} .faint{color:var(--fg-3)} .small{font-size:12px;line-height:16px} .sm13{font-size:13px;line-height:19px}
+.nowrap{white-space:nowrap}
+
+/* Page header */
+.crumb{font-size:13px;color:var(--fg-3);margin:0 0 14px}
+.crumb b{color:var(--fg);font-weight:500}
+.ph{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;justify-content:space-between;margin-bottom:16px}
+.ph>div:first-child{min-width:0;flex:1 1 280px}
+.ph h1,.ph .h1{margin:0;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ph p{margin:4px 0 0;color:var(--fg-2);font-size:13px;line-height:19px;max-width:70ch}
+.actions{display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center}
+.divider{width:1px;height:20px;background:var(--border-strong);margin:0 2px}
+h3.sec{margin:24px 0 8px;font-size:15px;line-height:22px;font-weight:600}
+.status{margin:0 0 8px;font-size:12px;color:var(--fg-3)}
+.status b{color:var(--fg);font-weight:600}
+
+/* Buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 12px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font:500 13.5px/1 inherit;font-family:inherit;white-space:nowrap;cursor:pointer;text-decoration:none}
+.btn:hover{background:var(--surface-2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);box-shadow:var(--shadow-sm)}
+.btn.primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--fg-2)}
+.btn.ghost:hover{background:var(--surface-2);color:var(--fg)}
+.btn.danger{border-color:transparent;background:transparent;color:var(--danger)}
+.btn.sm{height:28px;padding:0 10px;font-size:12.5px}
+.btn.xs{height:24px;padding:0 8px;font-size:12px}
+.btn.icon{padding:0;width:34px}.btn.icon.sm{width:28px}.btn.icon.xs{width:24px}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+
+/* Pills */
+.pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;font-size:11.5px;font-weight:500;line-height:1;white-space:nowrap;background:var(--neutral-soft);color:var(--neutral-soft-fg)}
+.pill.dot::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.8}
+.pill.success{background:var(--success-soft);color:var(--success-soft-fg)}
+.pill.info{background:var(--info-soft);color:var(--info-soft-fg)}
+.pill.warning{background:var(--warning-soft);color:var(--warning-soft-fg)}
+.pill.danger{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.pill.accent{background:var(--accent-soft);color:var(--accent-soft-fg)}
+.pill.outline{background:transparent;box-shadow:inset 0 0 0 1px var(--border-strong);color:var(--fg-2)}
+/* Proposed: the success tone as an outline, for "Partially managed". No new token. */
+.pill.success-outline{background:transparent;color:var(--success-soft-fg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--success-soft-fg) 50%,transparent)}
+.pills{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
+
+/* Tabs */
+.ptabs{display:flex;gap:20px;border-bottom:1px solid var(--border);margin:0 0 16px;overflow-x:auto}
+.ptabs span{padding:8px 0;font-size:13.5px;font-weight:500;color:var(--fg-2);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.ptabs span[aria-current]{color:var(--fg);border-bottom-color:var(--accent)}
+.ptabs em{font-style:normal;margin-left:6px;font-size:11.5px;color:var(--neutral-soft-fg);background:var(--neutral-soft);border-radius:999px;padding:1px 7px}
+
+/* Tables */
+.tw{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-sm);overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th{background:var(--surface-2);text-align:left;font-size:12px;font-weight:500;color:var(--fg-3);padding:8px 10px;white-space:nowrap}
+td{padding:9px 10px;border-top:1px solid var(--border);vertical-align:top}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+td.act,th.act{text-align:right;white-space:nowrap}
+td .name{font-weight:500}
+td small,.cell-sub{display:block;margin-top:2px;font-size:12px;line-height:16px;color:var(--fg-3);overflow-wrap:anywhere}
+tr.marked td{background:var(--surface-2)}
+tr.marked td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+tfoot td{background:var(--surface-2);font-size:12px;color:var(--fg-2)}
+
+/* Cards */
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-sm);padding:16px 18px}
+.card-h{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;justify-content:space-between;margin-bottom:10px}
+.card-h h3,.card h3{margin:0;font-size:14px;line-height:20px;font-weight:600}
+.card-h .pills{margin-left:8px}
+.card-foot{margin:14px -18px -16px;padding:10px 18px;border-top:1px solid var(--border);background:var(--surface-2);border-radius:0 0 14px 14px;font-size:12px;color:var(--fg-2);display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}
+.card p{margin:0 0 10px}
+.card p:last-child{margin-bottom:0}
+
+/* Definition lists */
+dl.dl{margin:0;display:grid;grid-template-columns:minmax(120px,200px) 1fr;gap:8px 16px;font-size:13.5px}
+dl.dl dt{color:var(--fg-2)} dl.dl dd{margin:0;min-width:0}
+dl.rail{margin:0;display:flex;flex-direction:column;gap:8px;font-size:13.5px}
+dl.rail>div{display:flex;justify-content:space-between;gap:12px;align-items:center}
+dl.rail dt{color:var(--fg-2)} dl.rail dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
+dl.rail .ruled{border-top:1px solid var(--border);padding-top:11px;margin-top:3px}
+@media (max-width:520px){dl.dl{grid-template-columns:1fr;gap:2px 0}dl.dl dd{margin-bottom:8px}}
+
+/* Callouts */
+.callout{display:flex;gap:10px;border-radius:10px;padding:10px 12px;font-size:13.5px;line-height:20px;margin:0 0 12px}
+.callout svg{margin-top:2px}
+.callout.info{background:var(--info-soft);color:var(--info-soft-fg)}
+.callout.warning{background:var(--warning-soft);color:var(--warning-soft-fg)}
+.callout.danger{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.callout.success{background:var(--success-soft);color:var(--success-soft-fg)}
+.callout b{font-weight:600}
+.callout p{margin:0}
+.callout a{color:inherit}
+
+/* Fields */
+.field{display:block;margin:0 0 14px}
+.field>label,.field>.label,.legend{display:block;font-size:12px;font-weight:500;color:var(--fg);margin:0 0 5px}
+.input,.select,.textarea{display:block;width:100%;height:34px;padding:0 10px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font:400 13.5px/20px inherit;font-family:inherit}
+.textarea{height:auto;padding:7px 10px;min-height:64px;resize:vertical}
+.select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--fg-3) 50%),linear-gradient(135deg,var(--fg-3) 50%,transparent 50%);background-position:calc(100% - 15px) 14px,calc(100% - 10px) 14px;background-size:5px 5px;background-repeat:no-repeat;padding-right:28px}
+.input[disabled],.select[disabled],.textarea[disabled]{background:var(--surface-2);color:var(--fg-2);opacity:1;cursor:not-allowed}
+.help{display:block;margin-top:5px;font-size:12px;line-height:16px;color:var(--fg-3)}
+.err{display:block;margin-top:5px;font-size:12px;line-height:16px;color:var(--danger)}
+.check{display:flex;gap:9px;align-items:flex-start;font-size:13.5px}
+.check input{margin:3px 0 0;width:15px;height:15px;accent-color:var(--accent)}
+.check small{display:block;font-size:12px;line-height:16px;color:var(--fg-3);margin-top:1px}
+.radio-row{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--border-strong);border-radius:6px;padding:9px 11px;background:var(--surface)}
+.radio-row+.radio-row{margin-top:6px}
+.radio-row.on{background:var(--accent-soft);border-color:var(--accent)}
+.radio-row input{margin:3px 0 0;accent-color:var(--accent)}
+.radio-row b{font-weight:500}
+.radio-row small{display:block;font-size:12px;line-height:16px;color:var(--fg-3)}
+.radio-row.on small{color:var(--accent-soft-fg)}
+
+/* Switch */
+.switch{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500;color:var(--fg-3)}
+.switch i{display:inline-block;width:36px;height:20px;border-radius:999px;background:var(--surface-3);box-shadow:inset 0 0 0 1px var(--border-strong);position:relative}
+.switch i::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--fg-3)}
+.switch.on{color:var(--fg-2)}
+.switch.on i{background:var(--accent);box-shadow:none}
+.switch.on i::after{left:18px;background:var(--accent-fg)}
+.switch.locked i{opacity:.5}
+
+/* Dialog, drawn in place over a scrim */
+.scrim{background:var(--scrim);padding:28px 16px;display:grid;place-items:center}
+.dialog{width:100%;max-width:480px;background:var(--surface);border-radius:14px;box-shadow:var(--shadow-lg);padding:20px 22px}
+.dialog.wide{max-width:600px}
+.dialog h3{margin:0 0 6px;font-size:16px;line-height:24px;font-weight:600}
+.dialog>p{margin:0 0 14px;color:var(--fg-2);font-size:13.5px;line-height:20px}
+.dialog-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+
+/* Menu, drawn open */
+.menu{display:inline-block;min-width:210px;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-md);padding:5px;font-size:13.5px}
+.menu .mi{display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:6px;color:var(--fg)}
+.menu .mi:hover,.menu .mi.hi{background:var(--surface-2)}
+.menu .mi.danger{color:var(--danger)}
+.menu .mi svg{color:var(--fg-3)}
+.menu .mi .end{margin-left:auto;color:var(--fg-3);font-size:12px}
+.menu .label{padding:7px 9px 3px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-3)}
+.menu hr{border:0;border-top:1px solid var(--border);margin:5px -5px}
+.menu .mi .radio{width:14px;height:14px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--border-strong);flex:none}
+.menu .mi .radio.on{box-shadow:inset 0 0 0 4.5px var(--accent)}
+
+/* Stat cards */
+.stats{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.stat{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;box-shadow:var(--shadow-sm)}
+.stat .l{display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:500;color:var(--fg-3)}
+.stat .n{font-size:28px;line-height:32px;font-weight:600;font-variant-numeric:tabular-nums;margin:6px 0 6px}
+.stat .d{font-size:12px;line-height:16px;color:var(--fg-2)}
+
+/* Avatar */
+.avatar{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--accent-soft);color:var(--accent-soft-fg);font-size:12px;font-weight:600;flex:none;overflow:hidden}
+.avatar.lg{width:64px;height:64px;font-size:22px}
+.avatar.sm{width:24px;height:24px;font-size:10.5px}
+.lock{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;color:var(--fg-3)}
+.i{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-2px}
+.i.s13{width:13px;height:13px}.i.s16{width:16px;height:16px}
+td.act .actions{flex-wrap:nowrap}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+    <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+    <symbol id="i-updown" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1"/></symbol>
+    <symbol id="i-vault" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M12 6v3M12 15v3M6 12h3M15 12h3"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2a10 10 0 1 0 0 20c.9 0 1.6-.7 1.6-1.7 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1a1.6 1.6 0 0 1 1.600-1.600H16a6 6 0 0 0 6-6c0-4.700-4.500-8.500-10-8.500"/></symbol>
+  </defs>
+</svg>
+<div class="doc">
+  <div class="doc-top">
+    <div>
+      <h1>Managed, Partially managed, Exempt and Unmanaged</h1>
+      <p>Mockup for <code>docs/design/proposals/management-status.md</code> (#339). Static screens with placeholder names. What's new is marked <span class="tag">new</span>.</p>
+    </div>
+    <div class="theme" role="group" aria-label="Theme">
+      <button type="button" data-set="">System</button><button type="button" data-set="light">Light</button><button type="button" data-set="dark">Dark</button>
+    </div>
+  </div>
+
+  <h2 class="frame-h">1. The four statuses in the app registrations list</h2>
+  <p class="frame-p">One Pill a row, as now. A Partially managed row says how many client secrets are unmanaged on the line under its name, and the count links to its Client secrets tab. The Management filter replaces "Managed or not".</p>
+  <div class="frame">
+    <div class="actions" style="margin-bottom:12px">
+      <select class="select" style="width:200px" aria-label="Management">
+        <option>Any management</option><option>Managed</option><option selected>Partially managed</option><option>Exempt</option><option>Unmanaged</option>
+      </select>
+      <span class="tag">new</span>
+      <span class="small faint">replaces "Managed or not"</span>
+    </div>
+    <p class="status"><b>5</b> app registrations · Contoso</p>
+    <div class="tw">
+      <table aria-label="App registrations">
+        <thead><tr><th>App registration</th><th>Team</th><th class="num">Client secrets</th><th>Next expiry</th><th class="act"><span class="small">Actions</span></th></tr></thead>
+        <tbody>
+          <tr>
+            <td><span class="pills"><a class="d name" href="#">billing-api</a> <span class="pill success-outline">Partially managed</span></span>
+              <small><a class="d" href="#">1 Rotation binding</a> · <a class="d" href="#" aria-label="2 unmanaged client secrets of billing-api">2 unmanaged</a> <span class="tag">new</span></small></td>
+            <td><a class="d" href="#">Payments</a></td><td class="num">4</td>
+            <td><span class="pill warning dot">Expires in 19 days</span></td>
+            <td class="act"><button class="btn sm danger" type="button">Release</button></td>
+          </tr>
+          <tr>
+            <td><span class="pills"><a class="d name" href="#">invoice-worker</a> <span class="pill success">Managed</span></span>
+              <small><a class="d" href="#">2 Rotation bindings</a> · 1 exempt client secret <span class="tag">new</span></small></td>
+            <td><a class="d" href="#">Payments</a></td><td class="num">3</td>
+            <td><span class="pill">Expires in 143 days</span></td>
+            <td class="act"><button class="btn sm danger" type="button">Release</button></td>
+          </tr>
+          <tr>
+            <td><span class="pills"><a class="d name" href="#">vendor-sso-bridge</a> <span class="pill outline">Exempt</span></span>
+              <small>No Rotation bindings · exempt by its Team <span class="tag">new</span></small></td>
+            <td><a class="d" href="#">Identity</a></td><td class="num">2</td>
+            <td><span class="pill">Expires in 201 days</span></td>
+            <td class="act"><button class="btn sm danger" type="button">Release</button></td>
+          </tr>
+          <tr>
+            <td><span class="pills"><a class="d name" href="#">ledger-export</a> <span class="pill success-outline">Partially managed</span></span>
+              <small>No Rotation bindings · <a class="d" href="#" aria-label="1 unmanaged client secret of ledger-export">1 unmanaged</a></small></td>
+            <td><a class="d" href="#">Payments</a></td><td class="num">1</td>
+            <td><span class="pill danger dot">Expires in 5 days</span></td>
+            <td class="act"><button class="btn sm danger" type="button">Release</button></td>
+          </tr>
+          <tr>
+            <td><span class="pills"><a class="d name" href="#">legacy-reporting</a> <span class="pill">Unmanaged</span></span></td>
+            <td><span class="faint">Unclaimed</span></td><td class="num">2</td>
+            <td><span class="pill">Expires in 88 days</span></td>
+            <td class="act"><span class="actions"><button class="btn sm primary" type="button">Claim</button><button class="btn sm" type="button">Request</button></span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h2 class="frame-h">2. The Partially managed Pill: three treatments</h2>
+  <p class="frame-p">Decision D3. A is recommended: the success tone as an outline, so the list reads full, part, none. It needs one new Pill variant and no new token.</p>
+  <div class="frame">
+    <div class="tw">
+      <table aria-label="Pill options">
+        <thead><tr><th>Option</th><th>Managed</th><th>Partially managed</th><th>Exempt</th><th>Unmanaged</th><th>Trade-off</th></tr></thead>
+        <tbody>
+          <tr><td><b>A</b> success outline <span class="tag">recommended</span></td><td><span class="pill success">Managed</span></td><td><span class="pill success-outline">Partially managed</span></td><td><span class="pill outline">Exempt</span></td><td><span class="pill">Unmanaged</span></td><td class="sm13 muted">Quiet, and still on the managed side. One new variant.</td></tr>
+          <tr><td><b>B</b> warning</td><td><span class="pill success">Managed</span></td><td><span class="pill warning">Partially managed</span></td><td><span class="pill outline">Exempt</span></td><td><span class="pill">Unmanaged</span></td><td class="sm13 muted">Loud. Amber already means "expires in under 30 days" in the next column.</td></tr>
+          <tr><td><b>C</b> plain outline</td><td><span class="pill success">Managed</span></td><td><span class="pill outline">Partially managed</span></td><td><span class="pill outline">Exempt</span></td><td><span class="pill">Unmanaged</span></td><td class="sm13 muted">No new variant, but it looks like Exempt and sits close to Unmanaged.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h2 class="frame-h">3. A Partially managed app registration, Client secrets tab</h2>
+  <p class="frame-p">The header Pill says how many. Each row's Managed cell says Current, Exempt (with who, when and why) or Unmanaged. Team owners and Organization admins get a ⋯ beside Subscribe; its menu is drawn open on the second row.</p>
+  <div class="frame">
+    <p class="crumb">App registrations › <b>billing-api</b></p>
+    <div class="ph">
+      <div>
+        <div class="h1">billing-api <span class="pill success-outline">Partially managed · 2 unmanaged</span></div>
+        <p>Contoso · Tenant-wide · claimed by <a class="d" href="#">Payments</a></p>
+      </div>
+      <div class="actions">
+        <button class="btn danger" type="button">Release…</button>
+        <button class="btn ghost icon" type="button" aria-label="More actions for billing-api"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg></button>
+      </div>
+    </div>
+    <div class="ptabs"><span>Rotation bindings<em>1</em></span><span aria-current="page">Client secrets<em>5</em></span><span>Certificates<em>0</em></span><span>Details</span><span>Activity</span></div>
+    <p class="status"><b>5</b> client secrets · 2 unmanaged, working · 1 exempt</p>
+    <div class="tw" style="overflow:visible">
+      <table aria-label="Client secrets of billing-api">
+        <thead><tr><th>Client secret</th><th>Expires</th><th>Managed</th><th>Note</th><th class="act"><span class="small">Actions</span></th></tr></thead>
+        <tbody>
+          <tr>
+            <td><span class="name">lookout-2026-11</span> <code class="faint">Xk4…</code><small>Key ID <code>7a1e0c52-0000-4000-8000-00000000a001</code></small></td>
+            <td><span class="pill">Expires in 171 days</span><small>18 May 2027, 09:46</small></td>
+            <td><span class="pill success">Current</span><small>of <a class="d" href="#"><code>billing-api-client-secret</code></a></small></td>
+            <td class="faint sm13">No note</td>
+            <td class="act"><button class="btn xs ghost icon" type="button" aria-label="Subscribe to the client secret lookout-2026-11"><svg class="i s13" aria-hidden="true"><use href="#i-bell"/></svg></button></td>
+          </tr>
+          <tr>
+            <td><span class="name">batch-import</span> <code class="faint">p9Q…</code><small>Key ID <code>7a1e0c52-0000-4000-8000-00000000a002</code></small></td>
+            <td><span class="pill warning dot">Expires in 19 days</span><small>17 Dec 2026, 14:02</small></td>
+            <td><span class="pill">Unmanaged</span></td>
+            <td class="faint sm13">No note</td>
+            <td class="act" style="position:relative">
+              <span class="actions"><button class="btn xs ghost icon" type="button" aria-label="Subscribe to the client secret batch-import"><svg class="i s13" aria-hidden="true"><use href="#i-bell"/></svg></button><button class="btn xs ghost icon" type="button" aria-label="Actions for the client secret batch-import" aria-expanded="true" style="background:var(--surface-2)"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg></button></span>
+              <div class="menu" style="position:absolute;right:8px;top:36px;z-index:2;text-align:left" role="menu" aria-label="Actions for the client secret batch-import">
+                <div class="mi hi" role="menuitem">Exempt… <span class="tag" style="margin-left:auto">new</span></div>
+              </div>
+            </td>
+          </tr>
+          <tr>
+            <td><span class="name">vendor-portal</span> <code class="faint">Zt2…</code><small>Key ID <code>7a1e0c52-0000-4000-8000-00000000a003</code></small></td>
+            <td><span class="pill">Expires in 96 days</span><small>4 Mar 2027, 11:20</small></td>
+            <td><span class="pill outline">Exempt</span> <span class="tag">new</span><small>By Alex Kim, 12 Nov 2026: “Pasted into the vendor’s portal by hand. Lookout can’t write there.”</small><small>Expiry warnings on</small></td>
+            <td class="sm13">Renew with the vendor ticket queue.</td>
+            <td class="act"><span class="actions"><button class="btn xs ghost icon" type="button" aria-label="Subscribe to the client secret vendor-portal"><svg class="i s13" aria-hidden="true"><use href="#i-bell"/></svg></button><button class="btn xs ghost icon" type="button" aria-label="Actions for the client secret vendor-portal"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg></button></span></td>
+          </tr>
+          <tr>
+            <td><span class="name">Unnamed client secret</span> <code class="faint">a0B…</code><small>Key ID <code>7a1e0c52-0000-4000-8000-00000000a004</code></small></td>
+            <td><span class="pill">Expires in 310 days</span><small>4 Oct 2027, 08:00</small></td>
+            <td><span class="pill">Unmanaged</span></td>
+            <td class="faint sm13">No note</td>
+            <td class="act"><span class="actions"><button class="btn xs ghost icon" type="button" aria-label="Subscribe to the unnamed client secret"><svg class="i s13" aria-hidden="true"><use href="#i-bell"/></svg></button><button class="btn xs ghost icon" type="button" aria-label="Actions for the unnamed client secret"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg></button></span></td>
+          </tr>
+          <tr>
+            <td><span class="name">lookout-2026-05</span> <code class="faint">Hh7…</code><small>Key ID <code>7a1e0c52-0000-4000-8000-00000000a005</code></small></td>
+            <td><span class="pill outline">Cleaned up in 12 days</span><small>10 Dec 2026, 09:46</small></td>
+            <td><span class="pill warning">Superseded</span><small>of <a class="d" href="#"><code>billing-api-client-secret</code></a></small></td>
+            <td class="faint sm13">No note</td>
+            <td class="act"><button class="btn xs ghost icon" type="button" aria-label="Subscribe to the client secret lookout-2026-05"><svg class="i s13" aria-hidden="true"><use href="#i-bell"/></svg></button></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="small faint" style="margin:10px 0 0">An exempt row's menu has "Edit exemption…" and "Remove exemption…". Bound, superseded and orphaned client secrets have no ⋯: there's nothing to exempt.</p>
+  </div>
+
+  <h2 class="frame-h">4. Exempting a client secret</h2>
+  <p class="frame-p">A dialog with one paragraph of consequence, a required reason and one choice. It isn't a danger action: it's undone with one press.</p>
+  <div class="frame flush">
+    <div class="scrim">
+      <div class="dialog" role="dialog" aria-label="Exempt batch-import from management">
+        <h3>Exempt batch-import from management</h3>
+        <p>Lookout stops counting it as unmanaged, so billing-api can read Managed once its other client secrets are covered. Lookout never rotates or deletes an exempt client secret.</p>
+        <div class="field">
+          <label for="r1">Reason</label>
+          <textarea class="textarea" id="r1" rows="3">Rotated by the data platform’s own pipeline.</textarea>
+          <span class="help">Everyone who can see billing-api sees it, and it goes in the audit log. Never paste a client secret’s value.</span>
+        </div>
+        <label class="check"><input type="checkbox" checked><span>Keep expiry warnings<small>Lookout still emails the Payments Team before it expires, and counts it as expiring or expired on the Overview.</small></span></label>
+        <div class="dialog-foot"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Exempt</button></div>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">5. Turning expiry warnings off</h2>
+  <p class="frame-p">Unticking the choice shows what Lookout then leaves unsaid. The same warning shows on the row afterwards, as "Expiry warnings off".</p>
+  <div class="frame flush">
+    <div class="scrim">
+      <div class="dialog" role="dialog" aria-label="Exempt batch-import from management, expiry warnings off">
+        <h3>Exempt batch-import from management</h3>
+        <div class="field">
+          <label for="r2">Reason</label>
+          <textarea class="textarea" id="r2" rows="2">Being retired with the old importer in January.</textarea>
+        </div>
+        <label class="check" style="margin-bottom:12px"><input type="checkbox"><span>Keep expiry warnings</span></label>
+        <div class="callout warning" role="status"><svg class="i s16" aria-hidden="true"><use href="#i-alert"/></svg><p><b>Lookout will say nothing when it expires on 17 Dec 2026.</b> No Expiry warning or Expired email, and it isn’t counted on the Overview or in a digest.</p></div>
+        <div class="dialog-foot"><button class="btn" type="button">Cancel</button><button class="btn primary" type="button">Exempt</button></div>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">6. A whole app registration that's exempt</h2>
+  <p class="frame-p">Set from the header's ⋯, "Exempt this app registration…". It covers every client secret with no Rotation binding, and any added later. The reason sits between the header and the tabs, as Deleted in Entra does, and its rows say they take it from the app registration.</p>
+  <div class="frame">
+    <p class="crumb">App registrations › <b>vendor-sso-bridge</b></p>
+    <div class="ph">
+      <div>
+        <div class="h1">vendor-sso-bridge <span class="pill outline">Exempt</span></div>
+        <p>Contoso · Tenant-wide · claimed by <a class="d" href="#">Identity</a></p>
+      </div>
+      <div class="actions" style="position:relative">
+        <button class="btn primary" type="button">Create a Rotation binding</button>
+        <button class="btn danger" type="button">Release…</button>
+        <button class="btn ghost icon" type="button" aria-label="More actions for vendor-sso-bridge" aria-expanded="true" style="background:var(--surface-2)"><svg class="i" aria-hidden="true"><use href="#i-dots"/></svg></button>
+      </div>
+    </div>
+    <div style="display:flex;justify-content:flex-end;margin:-8px 0 12px">
+      <div class="menu" role="menu" aria-label="More actions for vendor-sso-bridge">
+          <div class="mi" role="menuitem">Subscribe</div>
+          <div class="mi" role="menuitem">Refresh from Entra</div>
+          <hr>
+          <div class="mi" role="menuitem">Edit exemption… <span class="tag" style="margin-left:auto">new</span></div>
+          <div class="mi" role="menuitem">Remove exemption…</div>
+        </div>
+    </div>
+    <div class="callout info"><svg class="i s16" aria-hidden="true"><use href="#i-info"/></svg><p><b>Exempt from management</b> since 3 Nov 2026, by Sam Rivera: “The vendor rotates these client secrets under contract.” Lookout doesn’t count its client secrets as unmanaged. Expiry warnings are on.</p></div>
+    <div class="ptabs"><span>Rotation bindings<em>0</em></span><span aria-current="page">Client secrets<em>2</em></span><span>Certificates<em>1</em></span><span>Details</span><span>Activity</span></div>
+    <p class="status"><b>2</b> client secrets · 2 exempt</p>
+    <div class="tw">
+      <table aria-label="Client secrets of vendor-sso-bridge">
+        <thead><tr><th>Client secret</th><th>Expires</th><th>Managed</th><th>Note</th><th class="act"><span class="small">Actions</span></th></tr></thead>
+        <tbody>
+          <tr>
+            <td><span class="name">vendor-2026</span> <code class="faint">Lm3…</code><small>Key ID <code>7a1e0c52-0000-4000-8000-00000000b001</code></small></td>
+            <td><span class="pill">Expires in 201 days</span><small>17 Jun 2027, 10:00</small></td>
+            <td><span class="pill outline">Exempt</span><small>With its app registration</small></td>
+            <td class="faint sm13">No note</td>
+            <td class="act"><button class="btn xs ghost icon" type="button" aria-label="Subscribe to the client secret vendor-2026"><svg class="i s13" aria-hidden="true"><use href="#i-bell"/></svg></button></td>
+          </tr>
+          <tr>
+            <td><span class="name">vendor-2025</span> <code class="faint">Qr8…</code><small>Key ID <code>7a1e0c52-0000-4000-8000-00000000b002</code></small></td>
+            <td><span class="pill danger dot">Expired 12 days ago</span><small>16 Nov 2026, 10:00</small></td>
+            <td><span class="pill outline">Exempt</span><small>With its app registration</small></td>
+            <td class="faint sm13">No note</td>
+            <td class="act"><button class="btn xs ghost icon" type="button" aria-label="Subscribe to the client secret vendor-2025"><svg class="i s13" aria-hidden="true"><use href="#i-bell"/></svg></button></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h2 class="frame-h">7. Removing an exemption</h2>
+  <div class="frame flush">
+    <div class="scrim">
+      <div class="dialog" role="dialog" aria-label="Remove the exemption from vendor-portal?">
+        <h3>Remove the exemption from vendor-portal?</h3>
+        <p>It counts as unmanaged again, and billing-api reads Partially managed until it has a Rotation binding or is deleted in Entra. Its reason stays in the audit log.</p>
+        <div class="dialog-foot"><button class="btn" type="button">Keep exemption</button><button class="btn primary" type="button">Remove exemption</button></div>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">8. Overview and Team page</h2>
+  <p class="frame-p">No new card. The two coverage cards say more in their detail lines, and a Team's At a glance gains one row. Exempt client secrets leave the unmanaged count; they're never hidden.</p>
+  <div class="frame">
+    <div class="two">
+      <div class="stats" style="grid-template-columns:1fr 1fr">
+        <div class="stat"><div class="l"><span>Unmanaged app registrations</span><svg class="i s13" aria-hidden="true"><use href="#i-arrow"/></svg></div><div class="n">264</div><div class="d">of 412. 148 claimed by a Team or run by Lookout, <b>107 of them Partially managed</b> <span class="tag">new</span></div></div>
+        <div class="stat"><div class="l"><span>Unmanaged client secrets</span><svg class="i s13" aria-hidden="true"><use href="#i-arrow"/></svg></div><div class="n">643</div><div class="d">of 700 active client secrets. 45 have a Rotation binding, <b>12 are exempt</b> <span class="tag">new</span></div></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>At a glance</h3><span class="small faint">Payments</span></div>
+        <dl class="rail">
+          <div><dt>Claimed app registrations</dt><dd>14</dd></div>
+          <div><dt>Partially managed <span class="tag">new</span></dt><dd><a class="d" href="#">9</a></dd></div>
+          <div><dt>Expired, unmanaged</dt><dd>0</dd></div>
+          <div><dt>Expiring in 30 days, unmanaged</dt><dd><span class="pill warning"><svg class="i s13" aria-hidden="true"><use href="#i-alert"/></svg> 2 · 5%</span></dd></div>
+          <div><dt>Unmanaged client secrets</dt><dd>21 <span class="muted" style="font-weight:400">· 53%</span></dd></div>
+          <div><dt>Exempt client secrets <span class="tag">new</span></dt><dd><a class="d" href="#">4</a></dd></div>
+          <div class="ruled"><dt>Rotating in 30 days</dt><dd>3</dd></div>
+        </dl>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">9. Emails and Activity</h2>
+  <p class="frame-p">An Expiry warning about an exempt client secret says so, with the reason. A digest says what it leaves out. Activity records who exempted what, and why.</p>
+  <div class="frame">
+    <div class="two">
+      <div class="card">
+        <div class="card-h"><h3>Expiry warning email, one line added</h3></div>
+        <p class="sm13"><b>vendor-portal expires in 14 days</b><br><span class="muted">billing-api · Contoso · Payments</span></p>
+        <p class="sm13">No Rotation binding manages this client secret, so Lookout won’t rotate it.</p>
+        <p class="sm13" style="border-left:3px solid var(--border-strong);padding-left:10px"><span class="tag">new</span> It’s exempt from management: “Pasted into the vendor’s portal by hand. Lookout can’t write there.” (Alex Kim, 12 Nov 2026)</p>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>Team digest, under Needs attention</h3></div>
+        <p class="sm13"><span class="pill warning dot">Client secret expiring</span> vendor-portal, exempt · billing-api · 12 Dec</p>
+        <p class="sm13 muted"><span class="tag">new</span> Not counted here: <a href="#">1 exempt client secret</a> with expiry warnings off.</p>
+      </div>
+    </div>
+    <h3 class="sec">Activity</h3>
+    <div class="tw">
+      <table aria-label="Activity of billing-api">
+        <thead><tr><th>When</th><th>Who</th><th>What</th></tr></thead>
+        <tbody>
+          <tr><td class="nowrap">12 Nov 2026, 15:31</td><td class="nowrap">Alex Kim</td><td>Exempted the client secret vendor-portal of billing-api from management: “Pasted into the vendor’s portal by hand. Lookout can’t write there.” Expiry warnings on.</td></tr>
+          <tr><td class="nowrap">20 Nov 2026, 09:02</td><td class="nowrap">Sam Rivera</td><td>Turned off expiry warnings for the exempt client secret batch-import of billing-api.</td></tr>
+          <tr><td class="nowrap">26 Nov 2026, 11:47</td><td class="nowrap">Alex Kim</td><td>Removed the exemption from the client secret batch-import of billing-api.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<script>
+  // The theme control: System removes the choice, Light and Dark set it.
+  (function () {
+    var root = document.documentElement;
+    var buttons = document.querySelectorAll(".theme button");
+    function show() {
+      var now = root.dataset.theme || "";
+      buttons.forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.set === now)); });
+    }
+    buttons.forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (b.dataset.set) root.dataset.theme = b.dataset.set; else delete root.dataset.theme;
+        show();
+      });
+    });
+    show();
+  })();
+</script>
+</body>
+</html>

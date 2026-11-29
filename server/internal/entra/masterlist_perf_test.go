@@ -205,6 +205,7 @@ func TestMasterListPerformance(t *testing.T) {
 		"has expired unmanaged client secrets": true, "unmanaged expiring within 30 days": true,
 		"has orphaned client secrets needing attention": true, "bindings needing attention": true,
 		"superseded client secrets still working": true, "rotating within 30 days": true,
+		"Managed": true, "Partially managed": true,
 	}
 	for _, tc := range []struct {
 		name string
@@ -230,6 +231,18 @@ func TestMasterListPerformance(t *testing.T) {
 		{"unmanaged", entra.ListOptions{Filter: entra.Filter{Managed: &no}}, true},
 		{"has unmanaged client secrets", entra.ListOptions{Filter: entra.Filter{HasUnmanagedClientSecrets: &yes}}, false},
 		{"no unmanaged client secrets", entra.ListOptions{Filter: entra.Filter{HasUnmanagedClientSecrets: &no}}, false},
+		{"Managed", entra.ListOptions{Filter: entra.Filter{Management: []entra.Management{entra.ManagementManaged}}}, false},
+		{"Partially managed", entra.ListOptions{Filter: entra.Filter{Management: []entra.Management{entra.ManagementPartiallyManaged}}}, false},
+		{"Unmanaged", entra.ListOptions{Filter: entra.Filter{Management: []entra.Management{entra.ManagementUnmanaged}}}, true},
+		{"Managed or Partially managed", entra.ListOptions{Filter: entra.Filter{Management: []entra.Management{
+			entra.ManagementManaged, entra.ManagementPartiallyManaged,
+		}}}, false},
+		{"Partially managed or Unmanaged", entra.ListOptions{Filter: entra.Filter{Management: []entra.Management{
+			entra.ManagementPartiallyManaged, entra.ManagementUnmanaged,
+		}}}, false},
+		{"Managed or Unmanaged", entra.ListOptions{Filter: entra.Filter{Management: []entra.Management{
+			entra.ManagementManaged, entra.ManagementUnmanaged,
+		}}}, false},
 		{"at least 5 client secrets", entra.ListOptions{Filter: entra.Filter{MinClientSecrets: &five}}, false},
 		{"no client secrets", entra.ListOptions{Filter: entra.Filter{MaxClientSecrets: &zero}}, false},
 		{"expiring within 30 days", entra.ListOptions{Filter: entra.Filter{ExpiringWithinDays: &days}}, false},

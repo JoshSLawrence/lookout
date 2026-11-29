@@ -86,6 +86,7 @@ const orgSummary = summary({
   appRegistrations: {
     total: 412,
     unmanaged: 148,
+    partiallyManaged: 107,
     withExpiredUnmanaged: 97,
     withExpiringUnmanaged: 7,
     withOrphaned: 3,
@@ -388,7 +389,7 @@ describe("the Overview", () => {
     expect(all).toHaveAttribute("href", "/o/contoso/app-registrations");
     const unmanagedApps = await card("Unmanaged app registrations");
     expect(unmanagedApps).toHaveAccessibleName(
-      "Unmanaged app registrations: 148, of 412. 264 managed by a Team or Lookout",
+      "Unmanaged app registrations: 148, of 412. 264 claimed by a Team or run by Lookout, 107 of them Partially managed",
     );
     expect(unmanagedApps).toHaveAttribute("href", "/o/contoso/app-registrations?managed=false");
     const unmanagedSecrets = await card("Unmanaged client secrets");
@@ -433,7 +434,7 @@ describe("the Overview", () => {
 
     const apps = await card("Unmanaged app registrations");
     expect(apps).toHaveAccessibleName(
-      "Unmanaged app registrations: 5,134, of 5,138. 4 managed by a Team or Lookout",
+      "Unmanaged app registrations: 5,134, of 5,138. 4 claimed by a Team or run by Lookout",
     );
     expect(apps).toHaveAttribute("href", "/o/contoso/app-registrations?managed=false");
     const secrets = await card("Unmanaged client secrets");
@@ -458,7 +459,7 @@ describe("the Overview", () => {
     renderApp("/o/contoso");
 
     expect(await card("Unmanaged app registrations")).toHaveAccessibleName(
-      "Unmanaged app registrations: 1, of 1. 0 managed by a Team or Lookout",
+      "Unmanaged app registrations: 1, of 1. 0 claimed by a Team or run by Lookout",
     );
     expect(await card("Unmanaged client secrets")).toHaveAccessibleName(
       "Unmanaged client secrets: 1, of 1 active client secret. 0 have a Rotation binding",
@@ -477,7 +478,7 @@ describe("the Overview", () => {
     renderApp("/o/contoso");
 
     expect(await card("Unmanaged app registrations")).toHaveAccessibleName(
-      "Unmanaged app registrations: 0, of 1. 1 managed by a Team or Lookout",
+      "Unmanaged app registrations: 0, of 1. 1 claimed by a Team or run by Lookout",
     );
     expect(await card("Unmanaged client secrets")).toHaveAccessibleName(
       "Unmanaged client secrets: 0, of 1 active client secret. 1 has a Rotation binding",
@@ -618,7 +619,7 @@ describe("the Overview", () => {
     }
     // The coverage cards still say what they count.
     expect(await card("Unmanaged app registrations")).toHaveAccessibleName(
-      "Unmanaged app registrations: couldn’t count them, Not managed by a Team or Lookout",
+      "Unmanaged app registrations: couldn’t count them, Not claimed by a Team or run by Lookout",
     );
     expect(await card("Unmanaged client secrets")).toHaveAccessibleName(
       "Unmanaged client secrets: couldn’t count them, No Rotation binding",

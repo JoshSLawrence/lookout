@@ -208,6 +208,12 @@ for (const palette of palettes) {
           },
         ),
         ["an outline Pill's text", pills.getByText("outline", { exact: true }), "color", "--fg-2"],
+        [
+          "a success-outline Pill's text",
+          pills.getByText("success-outline", { exact: true }),
+          "color",
+          "--success-soft-fg",
+        ],
       ];
       for (const [what, locator, property, t] of samples) {
         await expect(locator, `${what}: ${property} should be ${t}`).toHaveCSS(property, token(t));

@@ -71,6 +71,8 @@ const payroll: AppRegistration = {
   teamName: null,
   claimedAt: null,
   managed: false,
+  management: "unmanaged",
+  unmanagedClientSecrets: 0,
   deletedInEntraAt: null,
   lastSyncedAt: "2026-11-15T12:00:00Z",
   refreshedAt: null,

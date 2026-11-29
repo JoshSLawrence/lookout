@@ -170,6 +170,7 @@ export function summary(
     appRegistrations: {
       total: 0,
       unmanaged: 0,
+      partiallyManaged: 0,
       withExpiredUnmanaged: 0,
       withExpiringUnmanaged: 0,
       withOrphaned: 0,

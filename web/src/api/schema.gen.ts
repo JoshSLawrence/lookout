@@ -4798,8 +4798,22 @@ export interface components {
              * @description When the Team claimed it. Null while it's unclaimed.
              */
             claimedAt: string | null;
-            /** @description Whether it's managed, which is whether a Team claims it or, for a connection's, which no Team can claim, whether its self-rotation is on. */
+            /**
+             * @description Whether it's managed, which is whether a Team claims it or, for a
+             *     connection's, which no Team can claim, whether its self-rotation
+             *     is on. A Partially managed one is managed here: `management`
+             *     says how much.
+             */
             managed: boolean;
+            management: components["schemas"]["Management"];
+            /**
+             * @description How many of its client secrets that still work are unmanaged:
+             *     those that haven't expired and aren't superseded, on an app
+             *     registration still in Entra that isn't a connection's, that no
+             *     Rotation binding has. Orphaned ones are unmanaged. For an
+             *     unclaimed app registration it's every one that still works.
+             */
+            unmanagedClientSecrets: number;
             /**
              * @description Whether this is the app registration of the Organization's Mail
              *     connection, by client ID. Like an Entra connection's, it can
@@ -4996,11 +5010,27 @@ export interface components {
              */
             superseded: number;
         };
+        /**
+         * @description How much of an app registration Lookout manages.
+         *
+         *     - `managed`: a Team claims it, and none of its client secrets that
+         *       still work is unmanaged; or it's a connection's, with
+         *       self-rotation on.
+         *     - `partially_managed`: a Team claims it, and at least one of its
+         *       client secrets that still work is unmanaged
+         *       (`unmanagedClientSecrets`). Expired client secrets don't count.
+         *     - `unmanaged`: no Team claims it, and it isn't a connection's with
+         *       self-rotation on.
+         * @enum {string}
+         */
+        Management: "managed" | "partially_managed" | "unmanaged";
         AppRegistrationCounts: {
             /** @description Every app registration, as the master list counts them, including those deleted in Entra and the connections'. */
             total: number;
             /** @description Those that aren't managed, by a Team's claim or, for a connection's, by self-rotation. Always 0 for a Team. */
             unmanaged: number;
+            /** @description Those a Team claims with an unmanaged client secret that still works, as the master list's `management=partially_managed` keeps them. */
+            partiallyManaged: number;
             /** @description Those with a client secret counted in `clientSecrets.expiredUnmanaged`. */
             withExpiredUnmanaged: number;
             /** @description Those with a client secret counted in `clientSecrets.expiringUnmanaged`. */
@@ -8560,8 +8590,18 @@ export interface operations {
                 teamId?: string;
                 /** @description Only app registrations a Team claims (true), or only unclaimed ones (false). */
                 claimed?: boolean;
-                /** @description Only managed app registrations (true), those a Team claims and connections' with self-rotation on, or only unmanaged ones (false). */
+                /**
+                 * @description Only managed app registrations (true), those a Team claims and
+                 *     connections' with self-rotation on, or only unmanaged ones
+                 *     (false). It's the `managed` field, not `management`: a Partially
+                 *     managed app registration is managed here.
+                 */
                 managed?: boolean;
+                /**
+                 * @description Only app registrations with one of these statuses, the
+                 *     `management` field. Repeat it for more than one.
+                 */
+                management?: components["schemas"]["Management"][];
                 /** @description Only app registrations with (true), or without (false), an active client secret, one that hasn't expired, that no Rotation binding manages. */
                 hasUnmanagedClientSecrets?: boolean;
                 /** @description Only app registrations with at least this many client secrets. */
