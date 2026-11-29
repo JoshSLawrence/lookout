@@ -1,5 +1,5 @@
 import { Tabs as RadixTabs } from "radix-ui";
-import { useState, type FocusEvent, type ReactNode } from "react";
+import { useRef, useState, type FocusEvent, type ReactNode } from "react";
 
 import { edgeFade, useHiddenEdges } from "./edgeFade";
 import { cx, tabStyles } from "./styles";
@@ -9,6 +9,26 @@ import { cx, tabStyles } from "./styles";
 // whole pixels while its tabs end at fractions of one, so a pixel of padding
 // at its end lets the last tab, scrolled to, sit wholly inside it.
 const listStyles = "flex gap-0.5 overflow-x-auto scroll-px-8 pe-px [scrollbar-width:thin]";
+
+/**
+ * Sends focus that comes into the row from outside it, by Tab or Shift+Tab,
+ * to the open tab, as the ARIA authoring practices say, rather than to the
+ * tab the arrow keys last left it on, where Radix's one stop in the row
+ * stays. Inside the row, Tab and Shift+Tab still leave it, as from the open
+ * tab. Returns whether it moved focus.
+ */
+function enterOpenTab(event: FocusEvent<HTMLElement>): boolean {
+  const row = event.currentTarget;
+  const from = event.relatedTarget;
+  if (from instanceof Node && row.contains(from)) return false;
+  const tab = event.target;
+  if (!(tab instanceof HTMLElement) || tab.getAttribute("role") !== "tab") return false;
+  if (tab.getAttribute("aria-selected") === "true") return false;
+  const open = row.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+  if (!open) return false;
+  open.focus();
+  return true;
+}
 
 /**
  * Brings the tab that takes focus, such as by the arrow keys, fully into
@@ -87,11 +107,15 @@ function tabName({ label, count, countLabel }: Tab): string | undefined {
 }
 
 /**
- * Local tabs, for views within one page. The arrow keys move between them,
- * and selecting one shows its panel. A row wider than the page scrolls
- * sideways, fading out at each end with tabs hidden past it. Every panel stays mounted, hidden
- * unless selected, so each tab's aria-controls points at a real element and
- * a panel keeps its state, such as a half-filled form, between visits.
+ * Local tabs, for views within one page. The arrow keys, Home and End move
+ * focus between them, and Enter, Space or a click opens one, showing its
+ * panel: activation is manual, so passing a tab neither loads its panel
+ * nor, where the open tab lives in the URL, opens a history entry for it.
+ * Tab and Shift+Tab into the row land on the open tab, wherever the arrows
+ * left focus, and Tab from any tab goes on to the open panel. A row wider than the page scrolls sideways, fading out at
+ * each end with tabs hidden past it. Every panel stays mounted, hidden
+ * unless selected, so each tab's aria-controls points at a real element
+ * and a panel keeps its state, such as a half-filled form, between visits.
  */
 export function Tabs({
   label,
@@ -111,10 +135,15 @@ export function Tabs({
   const [uncontrolled, setUncontrolled] = useState(defaultValue ?? tabs[0]?.value ?? "");
   const selected = value ?? uncontrolled;
   const [row, setRow] = useState<HTMLDivElement | null>(null);
+  // A tab pressed with a pointer takes focus before it's open, so focus
+  // that comes from one stays where it lands, rather than going to the open
+  // tab as focus from Tab or Shift+Tab does.
+  const pointing = useRef(false);
   const edges = useHiddenEdges(row);
   return (
     <RadixTabs.Root
       value={selected}
+      activationMode="manual"
       onValueChange={(v) => {
         setUncontrolled(v);
         onValueChange?.(v);
@@ -125,7 +154,17 @@ export function Tabs({
       <div className="border-b border-border">
         <RadixTabs.List
           ref={setRow}
-          onFocus={revealFocused}
+          onPointerDown={() => {
+            // Until the task that presses it is over, which is when the
+            // pressed tab takes focus.
+            pointing.current = true;
+            setTimeout(() => {
+              pointing.current = false;
+            }, 0);
+          }}
+          onFocus={(event) => {
+            if (pointing.current || !enterOpenTab(event)) revealFocused(event);
+          }}
           aria-label={label}
           data-hidden-edges={edges}
           style={edgeFade(edges)}

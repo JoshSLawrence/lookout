@@ -53,6 +53,7 @@ import {
   type EntraTenantTab,
 } from "../../entraTenants";
 import { writeModeHelp } from "../../labels";
+import { useUrlTab } from "../../useUrlTab";
 import { AppRegistrationList } from "./AppRegistrationsPage";
 import { AdminsOnly } from "./MembersPage";
 import { useOrgSlug } from "./useOrgSlug";
@@ -132,7 +133,7 @@ function EntraTenantView({
   /** Why it can't be reloaded: what's shown is what last loaded. */
   error: Error | null;
 }) {
-  const { tab, openTab } = useOpenTab(orgSlug, t.tenantId);
+  const { tab, openTab } = useOpenTab();
   // These load once they're first opened, and then stay, as every panel does.
   const [opened, setOpened] = useState<ReadonlySet<EntraTenantTab>>(() => new Set([tab]));
   if (!opened.has(tab)) setOpened(new Set([...opened, tab]));
@@ -290,19 +291,10 @@ function EntraTenantView({
 }
 
 /** The open tab, which lives in the URL. */
-function useOpenTab(orgSlug: string, tenantId: string) {
+function useOpenTab() {
   const search = validateEntraTenantSearch(useSearch({ strict: false }));
-  const navigate = useNavigate();
-  const openTab = (tab: EntraTenantTab) => {
-    void navigate({
-      to: "/o/$orgSlug/entra-tenants/$tenantId",
-      params: { orgSlug, tenantId },
-      search: tab === "connection" ? {} : { tab },
-      replace: true,
-      resetScroll: false,
-    });
-  };
-  return { tab: search.tab ?? "connection", openTab } as const;
+  const [tab, openTab] = useUrlTab(search.tab, "connection");
+  return { tab, openTab } as const;
 }
 
 /** The header's ⋯: what's done once in a while. */

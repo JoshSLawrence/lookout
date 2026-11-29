@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
+import { Link, useParams, useSearch } from "@tanstack/react-router";
 import { Bell, Ellipsis, ExternalLink, KeyRound, RefreshCw, ShieldCheck } from "lucide-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 
@@ -85,6 +85,7 @@ import {
   writeModeLabel,
 } from "../../labels";
 import { azurePortalAppRegistrationUrl } from "../../azurePortal";
+import { useUrlTab } from "../../useUrlTab";
 import { useWidth } from "../../useWidth";
 import { rotationRefetchMs } from "../../rotation";
 import { useOrgSlug } from "./useOrgSlug";
@@ -155,7 +156,7 @@ function AppRegistrationView({
 }) {
   const app = d.appRegistration;
   const connection = isConnection(app);
-  const { tab, openTab, marked } = useOpenTab(orgSlug, app.id, d.canSeeActivity);
+  const { tab, openTab, marked } = useOpenTab(d.canSeeActivity);
   // The Activity loads once it's first opened, and then keeps its filters.
   const [activityOpened, setActivityOpened] = useState(tab === "activity");
   if (tab === "activity" && !activityOpened) setActivityOpened(true);
@@ -355,19 +356,10 @@ function AppRegistrationView({
  * named, ?binding=…. Once read, the link leaves the URL; the binding stays
  * marked.
  */
-function useOpenTab(orgSlug: string, appRegistrationId: string, canSeeActivity: boolean) {
+function useOpenTab(canSeeActivity: boolean) {
   const search = validateAppRegistrationSearch(useSearch({ strict: false }));
-  const navigate = useNavigate();
-  const openTab = (tab: AppRegistrationTab) => {
-    void navigate({
-      to: "/o/$orgSlug/app-registrations/$appRegistrationId",
-      params: { orgSlug, appRegistrationId },
-      search: tab === "bindings" ? {} : { tab },
-      replace: true,
-      // A marked binding's row has just been scrolled to.
-      resetScroll: false,
-    });
-  };
+  // It doesn't scroll, so a marked binding's row, just scrolled to, stays.
+  const [tab, openTab] = useUrlTab(search.tab, "bindings");
   const [read, setRead] = useState<string>();
   const [marked, setMarked] = useState<MarkedBinding>();
   if (search.binding !== read) {
@@ -376,8 +368,9 @@ function useOpenTab(orgSlug: string, appRegistrationId: string, canSeeActivity: 
       setMarked({ id: search.binding, links: (marked?.links ?? 0) + 1 });
     }
   }
+  // Once read, the link leaves the URL, which opens no entry.
   const linkRead = useEffectEvent(() => {
-    openTab("bindings");
+    openTab("bindings", { replace: true });
   });
   useEffect(() => {
     if (search.binding !== undefined) linkRead();
@@ -387,12 +380,12 @@ function useOpenTab(orgSlug: string, appRegistrationId: string, canSeeActivity: 
   // being let see it later mustn't change tabs under them.
   const refused = search.tab === "activity" && !canSeeActivity;
   const refuse = useEffectEvent(() => {
-    openTab("bindings");
+    openTab("bindings", { replace: true });
   });
   useEffect(() => {
     if (refused) refuse();
   }, [refused]);
-  return { tab: refused ? "bindings" : (search.tab ?? "bindings"), openTab, marked } as const;
+  return { tab: refused ? "bindings" : tab, openTab, marked } as const;
 }
 
 /** Which Entra tenant it's in, how Lookout writes there, and whose it is. */

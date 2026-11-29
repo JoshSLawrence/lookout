@@ -246,7 +246,7 @@ Warm stone and a low sun: warm stone neutrals and a low-sun orange in light. Its
 
 ### Page rules
 
-How a page is laid out is in: When a card, when a table (§2), Buttons and action groups, Page header, Pills, Tables, Dialogs, Empty states, Detail page layout, and Naming (§9). Read them before adding or changing a page or section.
+How a page is laid out is in: When a card, when a table (§2), Buttons and action groups, Page header, Pills, Tables, Dialogs, Tabs, Back and Forward, Empty states, Detail page layout, and Naming (§9). Read them before adding or changing a page or section.
 
 They're defaults. If a feature truly needs something different, its pull request says why, for a reviewer or the owner to judge. If the same exception comes up twice, that pull request changes the rule here rather than working around it.
 
@@ -327,7 +327,23 @@ Bottom-right, 360px, `--surface` + border + `--shadow-md`, icon by tone, title (
 
 ### Tabs
 
-One component for both routed (TanStack `Link`) and local (`role="tab"`) tabs: 13.5px/500, 2px accent bar under the active tab inset 8px, optional count pill, arrow-key navigation for the local variant, overflow scroll, with the row fading out (a 32px `mask-image` gradient, so it works on any background) at each end that has tabs hidden past it, so a row wider than a phone shows that it scrolls; a tab that takes focus, such as by the arrow keys, scrolls fully into view, clear of the fade (`scroll-padding-inline` the fade's width) (the sidebar removes the twelve-tab case; the Team page has four).
+One component for both routed (TanStack `Link`) and local (`role="tab"`) tabs: 13.5px/500, 2px accent bar under the active tab inset 8px, optional count pill, arrow-key navigation for the local variant (manual activation: the arrow keys, Home and End move focus, and Enter, Space or a click opens a tab, so passing one neither loads its panel nor opens a history entry; Tab or Shift+Tab into the row lands on the open tab, and Tab from any tab goes on to the open panel), overflow scroll, with the row fading out (a 32px `mask-image` gradient, so it works on any background) at each end that has tabs hidden past it, so a row wider than a phone shows that it scrolls; a tab that takes focus, such as by the arrow keys, scrolls fully into view, clear of the fade (`scroll-padding-inline` the fade's width) (the sidebar removes the twelve-tab case; the Team page has four).
+
+A local tab lives in the URL as `?tab=…`, and the first tab has none, so a link can open any tab and Back returns to it (Back and Forward). `useUrlTab` does both.
+
+### Back and Forward
+
+The browser's Back and Forward return a person to exactly where they were, inside a page and across pages: **what you're reading is in the URL; how you left it is kept with the history entry; what you were doing is never restored.**
+
+- **What you're reading** is the tab, the sub-view, the filters, the search and the sort: anything that shows different records or a different panel. It's in the URL, as search parameters the route checks, so a link can open it too.
+  - **A tab a person chooses opens a history entry**, routed or local, so Back returns to the tab before. The first tab has no parameter: `/teams/<id>` is Members, and opening a page on it opens one entry, not two.
+  - **A tab the page opens by itself, not one a person chose, changes the entry it's on**: the Invitations tab once an Invitation is sent, the first tab in place of one the person can't see, or one there isn't, Rotation bindings once a `?binding=` link is read.
+  - **Anything else changes the entry it's on**: a filter, a toggle such as Your Teams, a search, a sort. Back leaves the list as a whole, rather than undoing one filter at a time.
+  - A tab's own filters, such as its Activity's, are in the URL only while that tab is open, and stay with that tab's entry when another opens.
+- **How you left it**, the scroll position and the expanded rows, is kept with the history entry, not the URL: Back and Forward restore it, a copied link doesn't carry it.
+- **What you were doing is never restored**: an open dialog or menu, unsaved input, a request sent, a toast or a line such as "Saved", a link's one-time instruction (`?binding=`, an email's stop link), sign-in and its redirects. If restoring it could change data, or make a person think data changed, it isn't restored. A page reads such an instruction once, then takes it out of the URL by changing the entry it's on; a redirect, such as an old address's, does the same, so it neither adds an entry nor takes one away.
+
+The test: is it a tab a person chose? It opens an entry. Otherwise it changes the one it's on. Not every page keeps all of this yet; #300 lists what's left. The known exception is Requests: its tabs open entries but it writes the first one as `?tab=decide`, and its filters carry across tabs, as it handles its tabs itself rather than through `useUrlTab`; slice 3 of #300 moves it onto the hook. `web/e2e/history.spec.ts` checks each page with the browser's own Back and Forward.
 
 ### Callouts
 

@@ -1,7 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Bell, Ellipsis, LogOut, UserMinus, UserPlus } from "lucide-react";
-import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { flushSync } from "react-dom";
 
 import {
@@ -73,9 +81,10 @@ import {
   type Column,
   cx,
 } from "../../components/ui";
-import { isFiltered, type AuditFilters } from "../../auditFilters";
+import { type AuditFilters } from "../../auditFilters";
 import { teamRoleLabel } from "../../labels";
 import { activityFilters, validateTeamSearch, type TeamTab } from "../../teamSearch";
+import { useUrlTab } from "../../useUrlTab";
 import { AppRegistrationList } from "./AppRegistrationsPage";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -118,10 +127,10 @@ export function TeamPage() {
   const members = useQuery({ ...teamMembersQuery(orgSlug, teamId), enabled: canSeeMembers });
   const claimed = useQuery(appRegistrationCountQuery(orgSlug, { teamId }));
   const queryClient = useQueryClient();
-  // The tab the link asked for, if any, opens first. The Activity's
-  // filters live in the URL too, so a link can open it filtered.
+  // The open tab lives in the URL, so Back returns to it, and a link can
+  // open one. The Activity's filters do too, so a link can open it filtered.
   const search = validateTeamSearch(useSearch({ strict: false }));
-  const { tab: linkedTab = "members" } = search;
+  const [tab, openTab] = useUrlTab(search.tab, "members");
   const filters = activityFilters(search);
   const navigate = useNavigate();
   const setFilters = (next: AuditFilters) => {
@@ -132,11 +141,22 @@ export function TeamPage() {
       replace: true,
     });
   };
-  const [tab, setTab] = useState<TabValue>(linkedTab);
   // A panel loads once it's first opened, then keeps its state.
-  const [opened, setOpened] = useState<ReadonlySet<TabValue>>(
-    () => new Set(["members", linkedTab]),
-  );
+  const [opened, setOpened] = useState<ReadonlySet<TabValue>>(() => new Set(["members", tab]));
+  if (!opened.has(tab)) setOpened(new Set([...opened, tab]));
+  // A linked tab this person can't see opens Members instead, in place of
+  // the link's entry, once the Team and their role have loaded to say so.
+  const refused =
+    (tab === "activity" || tab === "defaults") &&
+    team.data !== undefined &&
+    org.data !== undefined &&
+    !canSeeActivity;
+  const refuse = useEffectEvent(() => {
+    openTab("members", { replace: true });
+  });
+  useEffect(() => {
+    if (refused) refuse();
+  }, [refused]);
   const notificationsPanel = useRef<HTMLDivElement>(null);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });
@@ -178,19 +198,6 @@ export function TeamPage() {
   }
 
   const t = team.data;
-  const openTab = (value: TabValue) => {
-    // Another tab drops the Activity's filters from the URL.
-    if (value !== "activity" && isFiltered(filters)) {
-      void navigate({
-        to: "/o/$orgSlug/teams/$teamId",
-        params: { orgSlug, teamId },
-        search: { tab: value },
-        replace: true,
-      });
-    }
-    setTab(value);
-    setOpened((o) => (o.has(value) ? o : new Set([...o, value])));
-  };
   const ownerCount = t.owners.length;
   const onTeam = new Set((members.data ?? []).map((m) => m.account.id));
   const showSignIns = org.data?.role === "admin";

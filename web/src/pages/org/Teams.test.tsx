@@ -745,6 +745,7 @@ describe("Teams", () => {
     await userEvent.keyboard("{ArrowRight}");
     const apps = screen.getByRole("tab", { name: /^App registrations/ });
     expect(apps).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
     expect(apps).toHaveAttribute("aria-selected", "true");
     await waitFor(() => {
       expect(screen.getByRole("status")).toHaveTextContent(/^0 app registrations$/);

@@ -70,6 +70,9 @@ test("the Notifications page gathers what Lookout emails you, and the old links 
       await expect(row.getByRole("tab", { name })).toBeFocused();
     }
     await expect(activity).toBeFocused();
+    // Passing the tabs opened none of them; Enter opens the one with focus.
+    await expect(members).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.press("Enter");
     await expect(activity).toHaveAttribute("aria-selected", "true");
     // Its box, focus ring and all, sits inside the row's visible part, and
     // the row, scrolled to its end, no longer fades out there.

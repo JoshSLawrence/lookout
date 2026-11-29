@@ -54,6 +54,7 @@ import {
 } from "../../keyVaultConnectionSearch";
 import { vaultHost } from "../../keyVaults";
 import { plural } from "../../labels";
+import { useUrlTab } from "../../useUrlTab";
 import { useWidth } from "../../useWidth";
 import { KeyVaultsAdminsOnly } from "./KeyVaultsLayout";
 import { useOrgSlug } from "./useOrgSlug";
@@ -125,7 +126,7 @@ function ConnectionView({
   /** Why it can't be reloaded: what's shown is what last loaded. */
   error: Error | null;
 }) {
-  const [tab, openTab] = useOpenTab(orgSlug, c.id);
+  const [tab, openTab] = useOpenTab();
   // The Activity loads once it's first opened, and then keeps its filters.
   const [activityOpened, setActivityOpened] = useState(tab === "activity");
   if (tab === "activity" && !activityOpened) setActivityOpened(true);
@@ -256,19 +257,9 @@ function ConnectionView({
 }
 
 /** The open tab, which lives in the URL. */
-function useOpenTab(orgSlug: string, connectionId: string) {
+function useOpenTab() {
   const search = validateKeyVaultConnectionSearch(useSearch({ strict: false }));
-  const navigate = useNavigate();
-  const openTab = (tab: KeyVaultConnectionTab) => {
-    void navigate({
-      to: "/o/$orgSlug/key-vaults/connections/$connectionId",
-      params: { orgSlug, connectionId },
-      search: tab === "connection" ? {} : { tab },
-      replace: true,
-      resetScroll: false,
-    });
-  };
-  return [search.tab ?? "connection", openTab] as const;
+  return useUrlTab(search.tab, "connection");
 }
 
 /** Its Entra tenant, as a data link where it's registered, and its client ID. */
