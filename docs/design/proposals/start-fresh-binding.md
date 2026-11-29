@@ -142,8 +142,11 @@ The dialog doesn't stay open while Lookout works. A dialog asks for input and cl
 
 **Recommended, for every rotation, not only a first one:**
 
-1. **The binding's last error ends with what Graph said.** After Lookout's own sentence: `Graph said: 400 <code>: <message>`. Graph's words are shown as plain text, never as markup. They're already stripped of anything that echoes a token, and cut to a fixed length (`tokenerr.SafeMessage`).
-2. **The audit entry holds it in fields**: `rotation_binding.rotation_failed` gains `graphStatus`, `graphCode`, `graphMessage`, and `graphRequestId` and `graphDate` from the answer's `innerError`, which Lookout doesn't read today. A support case with Microsoft needs the request ID.
+1. **The binding's last error ends with what Graph said.** After Lookout's own sentence: `Graph said: 400 <code>: <message>`. Graph's words are shown as plain text, never as markup, on one line: control and bidirectional characters become spaces. They're cut to a fixed length, and withheld if they may echo the request's token (`tokenerr.SafeMessage`).
+   - **An `addPassword` answer's message is withheld more often**, as a success holds the new client secret's value, which Lookout never sent and so can't look for. It's kept only from an error shaped like Graph's own, whose `innerError` has a request ID as a UUID: a proxy that inspects TLS, or one that prevents data loss, may quote Graph's answer as an error of its own. And it's withheld if the answer names `secretText` anywhere, or a word of the message is shaped like a value: 8 characters or more with one of `~+=%&<>\|^$#*{}` (every value Entra makes has a `~`); 20 or more mixing capitals, small letters and digits; or 32 or more of letters and digits alone, in any case. A UUID as Graph writes it, with hyphens, is none of these.
+   - **What's withheld says so**: `Graph said: 400 <code>, with a message that Lookout withheld as it may hold a token or a client secret.` An answer with no code or message says that instead: `Graph said: 502, with no error code or message.`
+   - Lookout's own words are cut to fit the last error's length, never Graph's.
+2. **The audit entry holds it in fields**: `rotation_binding.rotation_failed`, `rotation_binding.rotation_refused` and `connection.rotation_failed` gain `graphStatus`, `graphCode`, `graphMessage` and `graphMessageWithheld`, and `graphRequestId`, `graphClientRequestId` and `graphDate` from the answer's `innerError`, or its headers, which Lookout didn't read before. A support case with Microsoft needs the request ID.
 3. **The Rotation failed email carries the same last error**, as it does today.
 4. **Who sees it**: who sees a binding's last error today. That's the claiming Team's members and Organization admins. Anyone else already gets "Its Team members and Organization admins can see why." (`bindings.go:289`).
 
@@ -157,7 +160,7 @@ Once slice 3 of #299 recognises the cap, its clear message replaces Lookout's se
 4. Copy that line. The audit log's entry has the same in fields, with the request ID.
 5. Delete the binding. Nothing was created in Entra or written to the vault.
 
-**It doesn't have to wait for the new choice.** With today's form, selecting either of the two client secrets and pressing "Create and rotate" makes the same `addPassword` call, and it fails the same way. So slice 1 (§12) alone is enough to capture the error. And without any change, the worker's log already has it: the line "a rotation failed" ends with `Microsoft Graph answered <status> <code>: <message>`.
+**It doesn't have to wait for the new choice.** With today's form, selecting either of the two client secrets and pressing "Create and rotate" makes the same `addPassword` call, and it fails the same way. So slice 1 (§12) alone is enough to capture the error. Before it, nothing had Graph's message for an `addPassword` failure: the worker's log line "a rotation failed" ended with `Microsoft Graph answered <status> <code>`, as Lookout dropped every write's message. With slice 1, the log has the message too, as the last error keeps it.
 
 ## 10. Audit, email and permissions
 
@@ -225,6 +228,8 @@ Order: 1, 2, 3. Slice 1 stands alone and unblocks the B2C capture (§9). Slices 
 | D7 | A first rotation that keeps failing | **The binding stays, Failing, and is retried**, until someone fixes it or deletes it (§7) | Lookout deletes the binding after it becomes Failing |
 | D8 | Graph's exact words | **In the last error, wherever it's shown, and in the audit entry, for every rotation** (§9) | On the page and in the audit log only; the email keeps Lookout's sentence |
 | D9 | Ship slice 1 first, to capture the B2C error with today's form | **Yes** | Wait for slices 2 and 3 |
+
+**Accepted with D8:** a message Lookout keeps can hold a bare URL, such as `https://aka.ms/…`, and mail clients show a bare URL in an email's text as a link. Only something in the path to Graph could put one there, and the same could already write the rest of the message, so it's accepted. A URL with a query string is withheld, by the rules above.
 
 ## 14. Unsure of
 
