@@ -7,6 +7,7 @@ import type { AppRegistrationDetail, EntraTenant } from "../api/client";
 import { CSRF_HEADER } from "../api/client";
 import { meQuery, metaQuery } from "../api/queries";
 import { bugReportURL, projectLinks } from "../projectLinks";
+import { setPalette } from "../palette";
 import { browser } from "../signIn";
 import { themeStorageKey } from "../theme";
 import {
@@ -139,7 +140,9 @@ describe("AppShell", () => {
   it("returns to the page when the session ends while it's open", async () => {
     server.use(handlers.getMe(), handlers.getMeta(), handlers.myInvitations());
     const { queryClient } = renderApp("/account");
-    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { level: 1, name: testMe.account.displayName }),
+    ).toBeInTheDocument();
 
     server.use(handlers.getMeUnauthorized());
     await queryClient.refetchQueries({ queryKey: meQuery.queryKey });
@@ -154,14 +157,18 @@ describe("AppShell", () => {
     server.use(handlers.getMe(), handlers.myInvitations());
     sessionStorage.setItem("lookout.autoSignInAt", String(Date.now()));
     renderApp("/account");
-    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { level: 1, name: testMe.account.displayName }),
+    ).toBeInTheDocument();
     expect(sessionStorage.length).toBe(0);
   });
 
   it("shows the Account page to someone signed in", async () => {
     server.use(handlers.getMe(), handlers.myInvitations());
     renderApp("/account");
-    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { level: 1, name: testMe.account.displayName }),
+    ).toBeInTheDocument();
     expect(screen.getByText(testMe.account.entraObjectId)).toBeInTheDocument();
     expect(screen.getByText("Platform operator")).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Main" })).toHaveTextContent(
@@ -196,8 +203,71 @@ describe("AppShell", () => {
     const menu = await openAccountMenu();
     server.use(handlers.myInvitations());
     await userEvent.click(within(menu).getByRole("menuitem", { name: "Account" }));
-    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { level: 1, name: testMe.account.displayName }),
+    ).toBeInTheDocument();
     expect(window.location.pathname).toBe("/account");
+  });
+
+  it("links the account block to the Account page, beside the menu's own button", async () => {
+    server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(contoso));
+    renderApp("/o/contoso");
+    const nav = await screen.findByRole("navigation", { name: "Main" });
+    // What it shows, then what it does.
+    const block = await within(nav).findByRole("link", {
+      name: "Avery Operator, avery@contoso.example. Open your Account",
+    });
+    expect(block).toHaveAttribute("href", "/account");
+    expect(block).not.toHaveAttribute("aria-current");
+    // Two targets: the menu's button is beside the link, not in it.
+    const button = within(nav).getByRole("button", { name: "Account menu" });
+    expect(block).not.toContainElement(button);
+
+    server.use(handlers.myInvitations());
+    await userEvent.click(block);
+    expect(
+      await screen.findByRole("heading", { level: 1, name: testMe.account.displayName }),
+    ).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/account");
+    expect(block).toHaveAttribute("aria-current", "page");
+  });
+
+  it("lists Account, the theme, the colour scheme and Sign out in the Account menu", async () => {
+    server.use(handlers.getMe(), handlers.myInvitations());
+    renderApp("/account");
+    const menu = await openAccountMenu();
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Account", "Colour scheme Tidewater", "Sign out"]);
+    expect(
+      within(within(menu).getByRole("group", { name: "Theme" }))
+        .getAllByRole("menuitemradio")
+        .map((item) => item.textContent),
+    ).toEqual(["System", "Light", "Dark"]);
+  });
+
+  it("opens the Appearance card from the menu's Colour scheme, which names the scheme in use", async () => {
+    server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(contoso));
+    renderApp("/o/contoso");
+    let menu = await openAccountMenu();
+    const item = within(menu).getByRole("menuitem", { name: "Colour scheme Tidewater" });
+    expect(item).toHaveAttribute("href", "/account#appearance");
+    await userEvent.keyboard("{Escape}");
+
+    // It's a link, not a control: it says the scheme, and changes nothing.
+    setPalette("dusk");
+    menu = await openAccountMenu();
+    server.use(handlers.myInvitations());
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Colour scheme Dusk" }));
+    expect(await screen.findByRole("region", { name: "Appearance" })).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/account");
+    expect(window.location.hash).toBe("#appearance");
+    expect(document.getElementById("appearance")).toContainElement(
+      screen.getByRole("radiogroup", { name: "Colour scheme" }),
+    );
+    expect(document.documentElement.dataset.palette).toBe("dusk");
   });
 
   it("switches the theme from the Account menu", async () => {
@@ -454,6 +524,100 @@ describe("the sidebar", () => {
   });
 });
 
+describe("the Organization switcher", () => {
+  async function openSwitcher(name: string) {
+    await userEvent.click(await screen.findByRole("button", { name }));
+    return screen.findByRole("menu", { name: "Organizations" });
+  }
+
+  it("marks the Default Organization, and offers to make the open one the default", async () => {
+    const sent: unknown[] = [];
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.setDefaultOrganization((request) => {
+        void request
+          .clone()
+          .json()
+          .then((body: unknown) => sent.push(body));
+        server.use(handlers.getMe({ ...testMeWithOrgs, defaultOrganizationSlug: "fabrikam" }));
+      }),
+    );
+    renderApp("/o/fabrikam");
+    let menu = await openSwitcher("Fabrikam, Member. Switch Organization");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Contoso Default", "Fabrikam", "Make Fabrikam your default"]);
+
+    await userEvent.click(
+      within(menu).getByRole("menuitem", { name: "Make Fabrikam your default" }),
+    );
+    expect(
+      await screen.findByText("Fabrikam is now your Default Organization."),
+    ).toBeInTheDocument();
+    expect(sent).toEqual([{ slug: "fabrikam" }]);
+    // It's still Fabrikam's page.
+    expect(window.location.pathname).toBe("/o/fabrikam");
+
+    menu = await openSwitcher("Fabrikam, Member. Switch Organization");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Contoso", "Fabrikam Default"]);
+  });
+
+  it("says why when it can't make the open one the default", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      http.put("*/api/v1/me/default-organization", () =>
+        HttpResponse.json(
+          { code: "not_found", message: "You aren't a member of that Organization." },
+          { status: 404 },
+        ),
+      ),
+    );
+    renderApp("/o/fabrikam");
+    const menu = await openSwitcher("Fabrikam, Member. Switch Organization");
+    await userEvent.click(
+      within(menu).getByRole("menuitem", { name: "Make Fabrikam your default" }),
+    );
+    expect(await screen.findByText("Couldn’t make Fabrikam your default.")).toBeInTheDocument();
+    expect(screen.getByText(/aren't a member of that Organization/)).toBeInTheDocument();
+  });
+
+  it("offers nothing to someone in their Default Organization, or with one Organization", async () => {
+    server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(contoso));
+    const { unmount } = renderApp("/o/contoso");
+    let menu = await openSwitcher("Contoso, Organization admin. Switch Organization");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Contoso Default", "Fabrikam"]);
+    unmount();
+
+    server.use(
+      handlers.getMe({
+        ...testMeWithOrgs,
+        organizations: [fabrikam],
+        defaultOrganizationSlug: "fabrikam",
+      }),
+      handlers.getOrganization(fabrikam),
+    );
+    renderApp("/o/fabrikam");
+    menu = await openSwitcher("Fabrikam, Member. Switch Organization");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Fabrikam Default"]);
+  });
+});
+
 describe("the phone drawer", () => {
   beforeEach(() => {
     server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(fabrikam));
@@ -698,7 +862,9 @@ describe("the Help menu", () => {
       handlers.myInvitations(),
     );
     const { queryClient } = renderApp("/account");
-    expect(await screen.findByRole("heading", { name: "Account" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { level: 1, name: testMe.account.displayName }),
+    ).toBeInTheDocument();
     await waitFor(() => {
       expect(queryClient.getQueryData(metaQuery.queryKey)).toBeDefined();
     });

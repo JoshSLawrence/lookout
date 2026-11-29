@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
 
 import { axeInEachTheme, axeViolations } from "./axe";
-import { createOrganization, orgTab, signIn, unique } from "./helpers";
+import { createOrganization, openAccountMenu, orgTab, signIn, unique } from "./helpers";
 
 // The fake Graph's Contoso connection. In fake mode any tenant ID works with
 // it, as a copy of the fake Contoso tenant, so each run registers an Entra
@@ -52,7 +52,7 @@ test("every Organization page fits a phone without scrolling sideways, under one
   await expect(page.getByRole("heading", { name: "Contoso HR Portal" })).toBeVisible();
   const appPath = new URL(page.url()).pathname;
   await orgTab(page, "Members").click();
-  await page.getByRole("link", { name: "Avery Operator" }).click();
+  await page.getByRole("link", { name: "Avery Operator", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Avery Operator" })).toBeVisible();
   const memberPath = new URL(page.url()).pathname;
 
@@ -121,6 +121,52 @@ test("on a phone the sidebar is a drawer", async ({ page }) => {
   await expect(drawer).toBeHidden();
 });
 
+test("the account block opens the Account page, and its menu's Colour scheme opens Appearance", async ({
+  page,
+}) => {
+  await signIn(page, /Avery Operator/);
+  await page.goto("/platform");
+  const nav = page.getByRole("navigation", { name: "Main" });
+  const block = nav.getByRole("link", {
+    name: "Avery Operator, avery@contoso.example. Open your Account",
+  });
+  // Two targets, each reached on its own.
+  await block.focus();
+  await page.keyboard.press("Tab");
+  await expect(nav.getByRole("button", { name: "Account menu" })).toBeFocused();
+
+  await block.click();
+  await expect(page).toHaveURL(/\/account$/);
+  await expect(page.getByRole("heading", { level: 1, name: "Avery Operator" })).toBeVisible();
+  await expect(block).toHaveAttribute("aria-current", "page");
+
+  await page.goto("/platform");
+  let menu = await openAccountMenu(page);
+  await expect(menu.getByRole("menuitem")).toHaveText([
+    "Account",
+    "Colour scheme Tidewater",
+    "Sign out",
+  ]);
+  await menu.getByRole("menuitem", { name: "Colour scheme Tidewater" }).click();
+  await expect(page).toHaveURL(/\/account#appearance$/);
+  const appearance = page.getByRole("region", { name: "Appearance" });
+  await expect(appearance).toBeInViewport();
+  await appearance.getByRole("radio", { name: /^Dusk/ }).click();
+  menu = await openAccountMenu(page);
+  await expect(menu.getByRole("menuitem", { name: "Colour scheme Dusk" })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // On a phone, the block is in the drawer, which closes as it opens the page.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/platform");
+  await page.getByRole("button", { name: "Open navigation" }).click();
+  const drawer = page.getByRole("dialog", { name: "Navigation" });
+  await drawer.getByRole("link", { name: /\. Open your Account$/ }).click();
+  await expect(page).toHaveURL(/\/account$/);
+  await expect(drawer).toBeHidden();
+  await expect(page.getByRole("region", { name: "Appearance" })).toBeVisible();
+});
+
 test("an unknown address says so in the shell, and points to the Overview", async ({ page }) => {
   const org = unique("E2E Not Found");
   await signIn(page, /Avery Operator/);
@@ -175,7 +221,7 @@ test("a failing GET /api/v1/me says so, with no shell, and Reload recovers", asy
   await page.keyboard.press("Tab");
   await expect(page.getByRole("button", { name: "Reload" })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("heading", { level: 1, name: "Account" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Avery Operator" })).toBeVisible();
 });
 
 test("a failing GET /api/v1/me at an address that can't be decoded says so, and isn't asked for again", async ({
@@ -296,6 +342,27 @@ for (const colorScheme of ["light", "dark"] as const) {
       await page.getByRole("button", { name: "Open navigation" }).click();
       await expect(orgTab(page, "Requests, 1 to decide")).toBeVisible();
       expect(await partAxeViolations(page, '[role="dialog"]')).toEqual([]);
+    });
+
+    test("the Account menu and the Organization switcher have no accessibility violations", async ({
+      page,
+    }) => {
+      const first = unique("E2E Menus A");
+      const second = unique("E2E Menus B");
+      await signIn(page, /Avery Operator/);
+      await createOrganization(page, first);
+      await createOrganization(page, second);
+
+      await openAccountMenu(page);
+      expect(await partAxeViolations(page, '[role="menu"]')).toEqual([]);
+      await page.keyboard.press("Escape");
+
+      await page.getByRole("button", { name: /\. Switch Organization$/ }).click();
+      const organizations = page.getByRole("menu", { name: "Organizations" });
+      await expect(
+        organizations.getByRole("menuitem", { name: second.name, exact: true }),
+      ).toBeVisible();
+      expect(await partAxeViolations(page, '[role="menu"]')).toEqual([]);
     });
 
     test("the Help menu opens from the keyboard, with no accessibility violations", async ({

@@ -5,7 +5,7 @@ import { createOrganization, orgTab, signIn, unique } from "./helpers";
 
 // A link in running text is underlined, not told apart by colour alone
 // (WCAG 1.4.1). In dark mode --link is close to --fg, so colour alone would
-// fail. The Account page lists the Account's Organizations as such links.
+// fail. The Account page's Organizations are data links, underlined too.
 for (const colorScheme of ["light", "dark"] as const) {
   test.describe(`in the ${colorScheme} theme`, () => {
     test.use({ colorScheme });

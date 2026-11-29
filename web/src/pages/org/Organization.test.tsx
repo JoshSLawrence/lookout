@@ -73,8 +73,8 @@ describe("Organizations", () => {
       within(menu)
         .getAllByRole("menuitem")
         .map((o) => o.textContent),
-    ).toEqual(["Contoso", "Fabrikam"]);
-    expect(within(menu).getByRole("menuitem", { name: "Contoso" })).toHaveAttribute(
+    ).toEqual(["Contoso Default", "Fabrikam"]);
+    expect(within(menu).getByRole("menuitem", { name: "Contoso Default" })).toHaveAttribute(
       "aria-current",
       "true",
     );

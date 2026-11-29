@@ -11,6 +11,7 @@ export {
   DropdownMenu,
   DropdownMenuExternalLink,
   DropdownMenuItem,
+  DropdownMenuItemEnd,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,

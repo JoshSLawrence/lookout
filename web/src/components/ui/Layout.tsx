@@ -6,32 +6,43 @@ import { cx, pageWidth } from "./styles";
 /**
  * The top of a page: its title and pills, a description beneath, and the
  * page's one action group on the right. On a phone the actions wrap under
- * the title, with the primary stretched.
+ * the title, with the primary stretched. Leading, such as a person's
+ * Avatar, sits before the title and description, centred beside them.
  */
 export function PageHeader({
   title,
   pills,
   description,
   actions,
+  leading,
   className,
 }: {
   title: ReactNode;
   pills?: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
+  leading?: ReactNode;
   className?: string;
 }) {
+  const heading = (
+    <>
+      <div className="flex flex-wrap items-center gap-2.5">
+        <h1 className="text-title">{title}</h1>
+        {pills}
+      </div>
+      {description !== undefined && <p className="mt-1.5 max-w-[70ch] text-fg-2">{description}</p>}
+    </>
+  );
   return (
     <header className={cx("mb-5 flex flex-wrap items-start gap-x-6 gap-y-3", className)}>
-      <div className="min-w-0 flex-[1_1_320px]">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-title">{title}</h1>
-          {pills}
+      {leading === undefined ? (
+        <div className="min-w-0 flex-[1_1_320px]">{heading}</div>
+      ) : (
+        <div className="flex min-w-0 flex-[1_1_320px] items-center gap-3.5">
+          {leading}
+          <div className="min-w-0">{heading}</div>
         </div>
-        {description !== undefined && (
-          <p className="mt-1.5 max-w-[70ch] text-fg-2">{description}</p>
-        )}
-      </div>
+      )}
       {actions !== undefined && (
         // A TabbedPage's slot, while no tab fills it, takes no room on a phone.
         <div className="flex flex-wrap items-center gap-2 has-[>[data-action-slot]:only-child:empty]:hidden max-[860px]:w-full max-[860px]:[&_[data-variant=primary]]:flex-1">

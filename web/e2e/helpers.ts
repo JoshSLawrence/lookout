@@ -126,7 +126,9 @@ export async function openAccountMenu(page: Page) {
 export async function openAccountPage(page: Page) {
   const menu = await openAccountMenu(page);
   await menu.getByRole("menuitem", { name: "Account" }).click();
-  await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
+  await expect(page).toHaveURL(/\/account$/);
+  // Its heading is the person's name, so it waits for a part of its own.
+  await expect(page.getByRole("region", { name: "Appearance" })).toBeVisible();
 }
 
 /**

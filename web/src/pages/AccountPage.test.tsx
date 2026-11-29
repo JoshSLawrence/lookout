@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
@@ -36,9 +36,16 @@ describe("AccountPage", () => {
       }),
     );
     renderApp("/account");
+    const invitations = await screen.findByRole("table", { name: "Pending Invitations" });
+    expect(screen.getByText("1 Invitation is waiting for you.")).toBeInTheDocument();
+    expect(screen.getByText(/^Contoso invited avery@contoso\.example on/)).toBeInTheDocument();
+    const row = within(invitations).getByRole("row", { name: /^Contoso/ });
+    expect(row).toHaveTextContent("Dana Admin");
+    // It waits on a decision, so it comes before everything else.
     expect(
-      await screen.findByText("Dana Admin invited avery@contoso.example.", { exact: false }),
-    ).toBeInTheDocument();
+      invitations.compareDocumentPosition(screen.getByRole("region", { name: "Appearance" })) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(screen.getByText(/aren’t a member of any Organization yet/)).toBeInTheDocument();
 
     await userEvent.click(screen.getByRole("button", { name: "Accept the Invitation to Contoso" }));
@@ -67,52 +74,71 @@ describe("AccountPage", () => {
     expect(document.documentElement.dataset.palette).toBeUndefined();
   });
 
-  it("changes the Default Organization", async () => {
+  it("makes another Organization the default from the Your Organizations table", async () => {
     const sent: unknown[] = [];
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.myInvitations(),
-      handlers.organizationDigest({
-        cadence: "off",
-        time: "08:00",
-        weekday: "monday",
-        timeZone: "UTC",
-        nextDigestAt: null,
-        recipients: null,
-        extraAddresses: null,
-        sendsToRecipientsLeft: null,
-      }),
+      handlers.myTeams(),
       handlers.setDefaultOrganization((request) => {
         void request
           .clone()
           .json()
           .then((body: unknown) => sent.push(body));
+        server.use(handlers.getMe({ ...testMeWithOrgs, defaultOrganizationSlug: "fabrikam" }));
       }),
     );
     renderApp("/account");
-    const select = await screen.findByRole("combobox", { name: "Default Organization" });
-    expect(select).toHaveValue("contoso");
-    await userEvent.selectOptions(select, "fabrikam");
-    await waitFor(() => {
-      expect(sent).toEqual([{ slug: "fabrikam" }]);
-    });
+    const table = await screen.findByRole("table", { name: "Your Organizations" });
+    expect(screen.getByRole("status")).toHaveTextContent("2 Organizations");
+    // The select it replaces is gone.
+    expect(screen.queryByRole("combobox", { name: "Default Organization" })).toBeNull();
+    const row = (name: string) => within(table).getByRole("row", { name: new RegExp(`^${name}`) });
+    expect(row("Contoso")).toHaveTextContent("Default");
+    expect(row("Contoso")).toHaveTextContent("Where you land after signing in");
+    expect(within(row("Contoso")).queryByRole("button")).toBeNull();
+    expect(row("Fabrikam")).not.toHaveTextContent("Default");
+
+    await userEvent.click(
+      within(row("Fabrikam")).getByRole("button", { name: "Make default: Fabrikam" }),
+    );
+    expect(
+      await screen.findByText("Fabrikam is now your Default Organization."),
+    ).toBeInTheDocument();
+    expect(sent).toEqual([{ slug: "fabrikam" }]);
+    expect(row("Fabrikam")).toHaveTextContent("Default");
+    expect(within(row("Fabrikam")).queryByRole("button")).toBeNull();
+    expect(
+      within(row("Contoso")).getByRole("button", { name: "Make default: Contoso" }),
+    ).toBeInTheDocument();
+    // Its button has gone, so focus is on its name.
+    expect(within(row("Fabrikam")).getByRole("link", { name: "Fabrikam" })).toHaveFocus();
   });
 
-  it("lists every role: Platform operator, each Organization's, and each Team's", async () => {
+  it("says why it couldn't make an Organization the default", async () => {
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.myInvitations(),
+      handlers.myTeams(),
+      http.put("*/api/v1/me/default-organization", () =>
+        HttpResponse.json(
+          { code: "not_found", message: "You aren't a member of that Organization." },
+          { status: 404 },
+        ),
+      ),
+    );
+    renderApp("/account");
+    await userEvent.click(await screen.findByRole("button", { name: "Make default: Fabrikam" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "aren't a member of that Organization",
+    );
+  });
+
+  it("shows each Organization role, Platform operator in the header, and the Teams owned in each", async () => {
     let asked = 0;
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.myInvitations(),
-      handlers.organizationDigest({
-        cadence: "off",
-        time: "08:00",
-        weekday: "monday",
-        timeZone: "UTC",
-        nextDigestAt: null,
-        recipients: null,
-        extraAddresses: null,
-        sendsToRecipientsLeft: null,
-      }),
       handlers.myTeams(
         {
           teams: [
@@ -134,16 +160,29 @@ describe("AccountPage", () => {
       ),
     );
     renderApp("/account");
-    const roles = await screen.findByRole("list", { name: "Your roles" });
-    expect(within(roles).getByText("Platform operator")).toBeInTheDocument();
-    expect(roles).toHaveTextContent("Organization admin of Contoso");
-    expect(roles).toHaveTextContent("Organization member of Fabrikam");
-    expect(await within(roles).findByRole("link", { name: "Payments" })).toHaveAttribute(
+    const header = (
+      await screen.findByRole("heading", { level: 1, name: "Avery Operator" })
+    ).closest("header");
+    if (!header) throw new Error("no page header");
+    expect(header).toHaveTextContent("Platform operator");
+    expect(header).toHaveTextContent("avery@contoso.example");
+
+    const table = screen.getByRole("table", { name: "Your Organizations" });
+    const contosoRow = within(table).getByRole("row", { name: /^Contoso/ });
+    const fabrikamRow = within(table).getByRole("row", { name: /^Fabrikam/ });
+    expect(contosoRow).toHaveTextContent("Organization admin");
+    expect(fabrikamRow).toHaveTextContent("Member");
+    expect(within(contosoRow).getByRole("link", { name: "Contoso" })).toHaveAttribute(
+      "href",
+      "/o/contoso",
+    );
+    expect(await within(contosoRow).findByRole("link", { name: "Payments" })).toHaveAttribute(
       "href",
       "/o/contoso/teams/7e7e7e7e-0000-4000-8000-000000000001",
     );
-    expect(roles).toHaveTextContent("Team owner of Payments");
-    expect(roles).toHaveTextContent("Team member of Operations");
+    expect(contosoRow).toHaveTextContent("Team owner of Payments");
+    // Only the Teams they own: the Teams page lists the rest.
+    expect(fabrikamRow).not.toHaveTextContent("Operations");
     // One request for every Organization's Teams.
     expect(asked).toBe(1);
   });
@@ -160,45 +199,22 @@ describe("AccountPage", () => {
       ),
     );
     renderApp("/account");
-    expect(await screen.findByRole("list", { name: "Your roles" })).toHaveTextContent(
-      "Organization admin of Contoso",
+    expect(await screen.findByRole("table", { name: "Your Organizations" })).toHaveTextContent(
+      "Organization admin",
     );
     expect(await screen.findByText(/couldn't list your Teams/)).toBeInTheDocument();
   });
 
-  it("links to each Organization's Notifications page, saying whether its Organization digest is on", async () => {
-    server.use(
-      handlers.getMe(testMeWithOrgs),
-      handlers.myInvitations(),
-      handlers.myTeams(),
-      // Contoso's is off, and Fabrikam's weekly.
-      http.get("*/api/v1/orgs/:orgSlug/organization-digest", ({ params }) =>
-        HttpResponse.json({
-          cadence: params.orgSlug === "fabrikam" ? "weekly" : "off",
-          time: "08:00",
-          weekday: "monday",
-          timeZone: "UTC",
-          nextDigestAt: null,
-          recipients: null,
-          extraAddresses: null,
-        }),
-      ),
-    );
+  it("links to each Organization's Notifications page", async () => {
+    server.use(handlers.getMe(testMeWithOrgs), handlers.myInvitations(), handlers.myTeams());
     renderApp("/account");
     const contosoLink = await screen.findByRole("link", { name: "Notifications in Contoso" });
+    expect(contosoLink).toHaveTextContent(/^Notifications$/);
     expect(contosoLink).toHaveAttribute("href", "/o/contoso/notifications");
     expect(screen.getByRole("link", { name: "Notifications in Fabrikam" })).toHaveAttribute(
       "href",
       "/o/fabrikam/notifications",
     );
-    const lines = within(contosoLink.closest("ul") ?? document.body).getAllByRole("listitem");
-    expect(lines).toHaveLength(2);
-    const [first, second] = lines;
-    if (!first || !second) throw new Error("no line for each Organization");
-    expect(await within(first).findByText("Your Organization digest is off.")).toBeInTheDocument();
-    expect(
-      await within(second).findByText("Your Organization digest is weekly."),
-    ).toBeInTheDocument();
     // The digest itself is set on the Organization's own page, not here.
     expect(screen.queryByRole("form", { name: "Organization digest" })).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Digest of" })).toBeNull();
@@ -206,5 +222,41 @@ describe("AccountPage", () => {
     // before to #subscriptions: both lead here.
     expect(contosoLink.closest("#notifications")).not.toBeNull();
     expect(contosoLink.closest("#subscriptions")).not.toBeNull();
+  });
+
+  it("lays out the header, then Appearance and Your Organizations, with Profile in the rail", async () => {
+    server.use(handlers.getMe(testMeWithOrgs), handlers.myInvitations(), handlers.myTeams());
+    renderApp("/account");
+    const appearance = await screen.findByRole("region", { name: "Appearance" });
+    const organizations = screen.getByRole("table", { name: "Your Organizations" });
+    const profile = screen.getByRole("region", { name: "Profile" });
+    const follows = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(appearance, organizations)).toBe(true);
+    expect(follows(organizations, profile)).toBe(true);
+    expect(appearance.closest("#appearance")).not.toBeNull();
+    expect(within(profile).getByText(testMe.account.entraObjectId)).toBeInTheDocument();
+    expect(within(profile).getByText("Last sign-in")).toBeInTheDocument();
+    // With no pending Invitations, nothing says so.
+    expect(screen.queryByRole("table", { name: "Pending Invitations" })).toBeNull();
+    expect(screen.queryByText(/Invitation/)).toBeNull();
+  });
+
+  it("signs out from its header", async () => {
+    const sent: (string | null)[] = [];
+    server.use(
+      handlers.getMe(),
+      handlers.getMeta(),
+      handlers.myInvitations(),
+      handlers.signOut((request) => sent.push(request.headers.get(CSRF_HEADER))),
+    );
+    renderApp("/account");
+    const header = (
+      await screen.findByRole("heading", { level: 1, name: "Avery Operator" })
+    ).closest("header");
+    if (!header) throw new Error("no page header");
+    await userEvent.click(within(header).getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "You’re signed out" })).toBeInTheDocument();
+    expect(sent).toEqual([testMe.csrfToken]);
   });
 });

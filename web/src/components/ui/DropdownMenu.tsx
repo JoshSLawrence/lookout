@@ -204,6 +204,19 @@ export function DropdownMenuRadioItem({
   );
 }
 
+/**
+ * What an item says at its end, after its name: a value, such as the colour
+ * scheme in use ("Tidewater"), or a mark, such as the Default
+ * Organization's "Default". Inside an asChild item, put it last.
+ */
+export function DropdownMenuItemEnd({ children }: { children: ReactNode }) {
+  return (
+    <span className="ml-auto flex shrink-0 items-center gap-1 pl-3 text-xs text-fg-3">
+      {children}
+    </span>
+  );
+}
+
 /** A heading over a group of items, such as the signed-in Account's name. */
 export function DropdownMenuLabel({ children }: { children: ReactNode }) {
   return (

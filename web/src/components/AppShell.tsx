@@ -11,6 +11,7 @@ import { clearSignedOut, markSignedOut } from "../signIn";
 import { Breadcrumbs } from "./Breadcrumbs";
 import { HelpMenu } from "./HelpMenu";
 import { Sidebar } from "./Sidebar";
+import { SignOutContext, type SignOut } from "./SignOut";
 import { Button, pageWidth } from "./ui";
 
 // Below this width the sidebar is a drawer (direction.md §3).
@@ -44,13 +45,14 @@ export function AppShell({
       await navigate({ to: "/sign-in", search: { signedOut: true } });
     },
   });
+  const signOutControl: SignOut = {
+    signOut: () => {
+      signOutMutation.mutate();
+    },
+    signingOut: signOutMutation.isPending,
+  };
   const sidebar = (
-    <Sidebar
-      onSignOut={() => {
-        signOutMutation.mutate();
-      }}
-      signingOut={signOutMutation.isPending}
-    />
+    <Sidebar onSignOut={signOutControl.signOut} signingOut={signOutControl.signingOut} />
   );
 
   // A window widened past the phone layout shows the sidebar beside the
@@ -92,7 +94,7 @@ export function AppShell({
               {signOutMutation.error.message}
             </p>
           )}
-          {children}
+          <SignOutContext value={signOutControl}>{children}</SignOutContext>
         </div>
         <RadixDialog.Portal>
           <RadixDialog.Overlay

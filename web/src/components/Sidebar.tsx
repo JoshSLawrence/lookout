@@ -6,6 +6,7 @@ import {
   Building,
   Building2,
   Check,
+  ChevronRight,
   ChevronsUpDown,
   EllipsisVertical,
   Inbox,
@@ -15,6 +16,7 @@ import {
   Mail,
   Monitor,
   Moon,
+  Palette,
   ScrollText,
   ShieldCheck,
   SlidersHorizontal,
@@ -28,24 +30,35 @@ import { useId, type ReactNode } from "react";
 import type { Role } from "../api/client";
 import { claimRequestsQuery, meQuery, membershipRequestsQuery, orgQuery } from "../api/queries";
 import { roleLabel } from "../labels";
+import { usePalette } from "../palette";
+import { palettes } from "../palettes";
 import { toDecideCount } from "../requests";
 import { themeChoices, useTheme, type ThemeChoice } from "../theme";
 import { BrandMark } from "./BrandMark";
+import { useMakeDefault } from "./MakeDefault";
 import {
+  Avatar,
   Button,
   DropdownMenu,
   DropdownMenuItem,
+  DropdownMenuItemEnd,
   DropdownMenuLabel,
   DropdownMenuRadioGroup,
   DropdownMenuRadioItem,
   DropdownMenuSeparator,
   cx,
+  useToast,
 } from "./ui";
+
+// A sidebar item's fill on hover and while its page is open.
+const navItemStates = cx(
+  "transition-colors duration-[120ms] ease-out hover:bg-surface-2 hover:text-fg",
+  "aria-[current=page]:bg-accent-soft aria-[current=page]:text-accent-soft-fg",
+);
 
 const navItem = cx(
   "flex items-center gap-2.5 rounded-sm px-2.5 py-[7px] text-[13.5px] font-medium text-fg-2",
-  "transition-colors duration-[120ms] ease-out hover:bg-surface-2 hover:text-fg",
-  "aria-[current=page]:bg-accent-soft aria-[current=page]:text-accent-soft-fg",
+  navItemStates,
 );
 
 const groupLabel =
@@ -237,12 +250,23 @@ function initials(name: string): string {
 
 /**
  * Moves between the Account's Organizations. It shows the Organization the
- * sidebar is for, and the Account's role in it.
+ * sidebar is for, and the Account's role in it. Its menu marks the Default
+ * Organization, and, while the open one is another of the Account's, offers
+ * to make that the default.
  */
 function OrganizationSwitcher({ current }: { current: ReturnType<typeof useCurrentOrganization> }) {
   const me = useQuery(meQuery);
+  const toast = useToast();
+  const makeDefault = useMakeDefault();
   const orgs = me.data?.organizations ?? [];
   if (orgs.length === 0 && !current) return null;
+  const defaultSlug = me.data?.defaultOrganizationSlug;
+  // Someone with one Organization has nothing to choose between.
+  const offerDefault =
+    current !== undefined &&
+    orgs.length > 1 &&
+    current.slug !== defaultSlug &&
+    orgs.some((o) => o.slug === current.slug);
 
   return (
     <div className="mb-3">
@@ -291,42 +315,98 @@ function OrganizationSwitcher({ current }: { current: ReturnType<typeof useCurre
               aria-current={o.slug === current?.slug ? "true" : undefined}
             >
               <span className="min-w-0 flex-1 truncate">{o.name}</span>
-              {o.slug === current?.slug && (
-                <Check aria-hidden size={15} className="shrink-0 text-fg-2" />
+              {o.slug === defaultSlug ? (
+                <>
+                  {/* The space keeps "Contoso Default" two words for a
+                      screen reader: flex items ignore it. */}{" "}
+                  <DropdownMenuItemEnd>
+                    Default
+                    {o.slug === current?.slug && <OpenMark />}
+                  </DropdownMenuItemEnd>
+                </>
+              ) : (
+                o.slug === current?.slug && (
+                  <DropdownMenuItemEnd>
+                    <OpenMark />
+                  </DropdownMenuItemEnd>
+                )
               )}
             </Link>
           </DropdownMenuItem>
         ))}
+        {offerDefault && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem
+              disabled={makeDefault.isPending}
+              onSelect={() => {
+                makeDefault.mutate(current, {
+                  // The menu has closed, so there's nowhere near it to say so.
+                  onError: (error) => {
+                    toast.show({
+                      title: `Couldn’t make ${current.name} your default.`,
+                      description: error.message,
+                      tone: "danger",
+                    });
+                  },
+                });
+              }}
+            >
+              Make {current.name} your default
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenu>
     </div>
   );
 }
 
+/** The tick on the open Organization in the switcher. */
+function OpenMark() {
+  return <Check aria-hidden size={15} className="text-fg-2" />;
+}
+
 const themeLabels: Record<ThemeChoice, string> = { system: "System", light: "Light", dark: "Dark" };
 const themeIcons: Record<ThemeChoice, LucideIcon> = { system: Monitor, light: Sun, dark: Moon };
 
-/** The signed-in Account, and its menu: Account, the theme and Sign out. */
+/**
+ * The signed-in Account: a link to the Account page, shaped like a sidebar
+ * item, and beside it the three dots of its menu: Account, the theme, the
+ * colour scheme and Sign out. Two targets, each named on its own.
+ */
 function AccountFooter({ onSignOut, signingOut }: { onSignOut: () => void; signingOut: boolean }) {
   const me = useQuery(meQuery);
   const { choice, setChoice } = useTheme();
+  const { palette } = usePalette();
   const account = me.data?.account;
   if (!account) return null;
   const detail = account.email ?? account.username ?? account.upn;
+  const scheme = palettes.find((p) => p.id === palette)?.name;
 
   return (
-    <div className="mt-auto flex items-center gap-2.5 border-t border-border pt-3">
-      <span
-        aria-hidden
-        className="grid size-[30px] shrink-0 place-items-center rounded-full bg-info-soft text-xs font-semibold text-info-soft-fg"
+    <div className="mt-auto flex items-center gap-1 border-t border-border pt-3">
+      <Link
+        to="/account"
+        // What it shows, then what it does, as the Organization switcher's
+        // name does: "Avery Operator, avery@contoso.example. Open your Account".
+        aria-label={`${account.displayName}${detail ? `, ${detail}` : ""}. Open your Account`}
+        className={cx(
+          "group -ml-1 flex min-w-0 flex-1 items-center gap-2.5 rounded-sm py-[5px] pr-1.5 pl-1",
+          navItemStates,
+        )}
       >
-        {initials(account.displayName)}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] font-semibold text-fg">
-          {account.displayName}
+        <Avatar name={account.displayName} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[13px] font-semibold text-fg group-aria-[current=page]:text-accent-soft-fg">
+            {account.displayName}
+          </span>{" "}
+          {detail && (
+            <span className="block truncate text-[11.5px] text-fg-3 group-aria-[current=page]:text-accent-soft-fg">
+              {detail}
+            </span>
+          )}
         </span>
-        {detail && <span className="block truncate text-[11.5px] text-fg-3">{detail}</span>}
-      </span>
+      </Link>
       <DropdownMenu
         label="Account"
         align="end"
@@ -355,6 +435,18 @@ function AccountFooter({ onSignOut, signingOut }: { onSignOut: () => void; signi
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
+        {/* A link to the picker, not a control: the menu doesn't grow with
+            every scheme (direction.md §5). */}
+        <DropdownMenuItem asChild>
+          <Link to="/account" hash="appearance">
+            <Palette aria-hidden size={15} className="shrink-0 text-fg-3" />
+            Colour scheme{" "}
+            <DropdownMenuItemEnd>
+              {scheme}
+              <ChevronRight aria-hidden size={13} />
+            </DropdownMenuItemEnd>
+          </Link>
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
         <DropdownMenuItem icon={LogOut} disabled={signingOut} onSelect={onSignOut}>
           Sign out

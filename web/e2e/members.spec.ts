@@ -67,7 +67,7 @@ test("a Team owner who isn't an Organization admin never sees or asks for the Me
   await signIn(page, /Avery Operator/);
   await createOrganization(page, org);
   await orgTab(page, "Members").click();
-  await page.getByRole("link", { name: "Avery Operator" }).click();
+  await page.getByRole("link", { name: "Avery Operator", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Avery Operator" })).toBeVisible();
   const averyPath = new URL(page.url()).pathname;
   await inviteDana(page, browser, org);
