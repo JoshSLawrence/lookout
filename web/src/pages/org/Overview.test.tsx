@@ -87,6 +87,7 @@ const orgSummary = summary({
     total: 412,
     unmanaged: 148,
     partiallyManaged: 107,
+    withUnmanagedActive: 240,
     withExpiredUnmanaged: 97,
     withExpiringUnmanaged: 7,
     withOrphaned: 3,
@@ -394,7 +395,7 @@ describe("the Overview", () => {
     expect(unmanagedApps).toHaveAttribute("href", "/o/contoso/app-registrations?managed=false");
     const unmanagedSecrets = await card("Unmanaged client secrets");
     expect(unmanagedSecrets).toHaveAccessibleName(
-      "Unmanaged client secrets: 655, of 700 active client secrets. 45 have a Rotation binding",
+      "Unmanaged client secrets: 655, of 700 active client secrets, on 240 app registrations. 45 have a Rotation binding",
     );
     expect(unmanagedSecrets).toHaveAttribute(
       "href",
@@ -412,12 +413,13 @@ describe("the Overview", () => {
       teams: [],
       counts: summary({
         clientSecrets: { total: 4825, expiredUnmanaged: 4349, active: 476, unmanagedActive: 475 },
+        appRegistrations: { withUnmanagedActive: 320 },
       }),
     });
     renderApp("/o/contoso");
 
     expect(await card("Unmanaged client secrets")).toHaveAccessibleName(
-      "Unmanaged client secrets: 475, of 476 active client secrets. 1 has a Rotation binding",
+      "Unmanaged client secrets: 475, of 476 active client secrets, on 320 app registrations. 1 has a Rotation binding",
     );
   });
 
@@ -427,7 +429,7 @@ describe("the Overview", () => {
       teams: [],
       counts: summary({
         clientSecrets: { total: 474, active: 474, unmanagedActive: 470 },
-        appRegistrations: { total: 5138, unmanaged: 5134 },
+        appRegistrations: { total: 5138, unmanaged: 5134, withUnmanagedActive: 300 },
       }),
     });
     renderApp("/o/contoso");
@@ -439,7 +441,7 @@ describe("the Overview", () => {
     expect(apps).toHaveAttribute("href", "/o/contoso/app-registrations?managed=false");
     const secrets = await card("Unmanaged client secrets");
     expect(secrets).toHaveAccessibleName(
-      "Unmanaged client secrets: 470, of 474 active client secrets. 4 have a Rotation binding",
+      "Unmanaged client secrets: 470, of 474 active client secrets, on 300 app registrations. 4 have a Rotation binding",
     );
     expect(secrets).toHaveAttribute(
       "href",
@@ -453,7 +455,7 @@ describe("the Overview", () => {
       teams: [],
       counts: summary({
         clientSecrets: { total: 1, active: 1, unmanagedActive: 1 },
-        appRegistrations: { total: 1, unmanaged: 1 },
+        appRegistrations: { total: 1, unmanaged: 1, withUnmanagedActive: 1 },
       }),
     });
     renderApp("/o/contoso");
@@ -462,7 +464,7 @@ describe("the Overview", () => {
       "Unmanaged app registrations: 1, of 1. 0 claimed by a Team or run by Lookout",
     );
     expect(await card("Unmanaged client secrets")).toHaveAccessibleName(
-      "Unmanaged client secrets: 1, of 1 active client secret. 0 have a Rotation binding",
+      "Unmanaged client secrets: 1, of 1 active client secret, on 1 app registration. 0 have a Rotation binding",
     );
   });
 

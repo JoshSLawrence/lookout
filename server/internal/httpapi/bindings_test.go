@@ -1248,7 +1248,8 @@ func TestReleaseDeletesBindings(t *testing.T) {
 // TestMasterListManagedClientSecrets covers what a binding makes managed:
 // a client secret is managed while it's a binding's current or superseded
 // one, and an app registration has unmanaged client secrets while any
-// active one isn't.
+// active one isn't, unless it's a connection's, whose client secrets never
+// count as unmanaged.
 func TestMasterListManagedClientSecrets(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)
@@ -1259,10 +1260,12 @@ func TestMasterListManagedClientSecrets(t *testing.T) {
 		hr      = "contoso/Contoso HR Portal"
 		build   = "contoso/Contoso Build Pipeline"
 		crm     = "contoso/Contoso Legacy CRM"
+		conn    = "contoso/Lookout Entra connection"
+		fabConn = "fabrikam/Lookout Entra connection"
 	)
 	has := func() []string { return sorted(ml.names(t, "hasUnmanagedClientSecrets=true")) }
 	hasNot := func() []string { return sorted(ml.names(t, "hasUnmanagedClientSecrets=false")) }
-	if got := hasNot(); !slices.Equal(got, []string{crm}) {
+	if got := hasNot(); !slices.Equal(got, sorted([]string{crm, conn, fabConn})) {
 		t.Fatalf("before any binding, without unmanaged client secrets: %v", got)
 	}
 
@@ -1275,7 +1278,7 @@ func TestMasterListManagedClientSecrets(t *testing.T) {
 	wantStatus(t, h.claim(o.avery, o.payroll.Id, o.payments.Id), http.StatusOK)
 	wantStatus(t, o.createBinding(o.blake, o.payroll, "payroll-prod", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)}), http.StatusCreated)
 
-	if got := hasNot(); !slices.Equal(got, sorted([]string{crm, hr, payroll})) {
+	if got := hasNot(); !slices.Equal(got, sorted([]string{crm, conn, fabConn, hr, payroll})) {
 		t.Errorf("without unmanaged client secrets: %v", got)
 	}
 	if got := has(); slices.Contains(got, hr) || slices.Contains(got, payroll) || !slices.Contains(got, build) {

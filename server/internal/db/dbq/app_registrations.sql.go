@@ -383,6 +383,8 @@ SELECT
         SELECT app_registration_id FROM secrets
         WHERE NOT superseded AND NOT managed AND (end_at IS NULL OR end_at > $1::timestamptz)
     ))::integer AS partially_managed_app_registrations,
+    (SELECT count(DISTINCT app_registration_id) FROM secrets
+        WHERE NOT superseded AND NOT managed AND (end_at IS NULL OR end_at > $1::timestamptz))::integer AS with_unmanaged_active,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE expired)::integer AS with_expired_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM attention WHERE NOT expired)::integer AS with_expiring_unmanaged,
     (SELECT count(DISTINCT app_registration_id) FROM orphans)::integer AS with_orphaned,
@@ -421,6 +423,7 @@ type GetAppRegistrationSummaryRow struct {
 	AppRegistrations                 int32
 	UnmanagedAppRegistrations        int32
 	PartiallyManagedAppRegistrations int32
+	WithUnmanagedActive              int32
 	WithExpiredUnmanaged             int32
 	WithExpiringUnmanaged            int32
 	WithOrphaned                     int32
@@ -498,6 +501,7 @@ func (q *Queries) GetAppRegistrationSummary(ctx context.Context, arg GetAppRegis
 		&i.AppRegistrations,
 		&i.UnmanagedAppRegistrations,
 		&i.PartiallyManagedAppRegistrations,
+		&i.WithUnmanagedActive,
 		&i.WithExpiredUnmanaged,
 		&i.WithExpiringUnmanaged,
 		&i.WithOrphaned,

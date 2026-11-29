@@ -41,6 +41,9 @@ type AppRegistrationCounts struct {
 	Total, Unmanaged, WithExpiredUnmanaged, WithExpiringUnmanaged, WithOrphaned int
 	// PartiallyManaged is those whose status is ManagementPartiallyManaged.
 	PartiallyManaged int
+	// WithUnmanagedActive is those with a client secret UnmanagedActive
+	// counts.
+	WithUnmanagedActive int
 	// WithBindingAttention is those with a Broken, failing or paused
 	// Rotation binding.
 	WithBindingAttention int
@@ -91,6 +94,7 @@ func (s *Service) Summary(ctx context.Context, m tenancy.Membership, teamID *uui
 		AppRegistrations: AppRegistrationCounts{
 			Total: int(r.AppRegistrations), Unmanaged: int(r.UnmanagedAppRegistrations),
 			PartiallyManaged:     int(r.PartiallyManagedAppRegistrations),
+			WithUnmanagedActive:  int(r.WithUnmanagedActive),
 			WithExpiredUnmanaged: int(r.WithExpiredUnmanaged), WithExpiringUnmanaged: int(r.WithExpiringUnmanaged),
 			WithOrphaned: int(r.WithOrphaned), WithBindingAttention: int(r.WithBindingAttention),
 			WithSuperseded: int(r.WithSuperseded), WithRotating: int(r.WithRotating),

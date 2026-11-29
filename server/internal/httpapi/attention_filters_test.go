@@ -217,6 +217,7 @@ func TestMasterListOpensWhatTheSummaryCounts(t *testing.T) {
 					count int
 				}{
 					{"hasExpiredUnmanagedClientSecrets=true", s.AppRegistrations.WithExpiredUnmanaged},
+					{"hasUnmanagedClientSecrets=true", s.AppRegistrations.WithUnmanagedActive},
 					{fmt.Sprintf("unmanagedExpiringWithinDays=%d", days), s.AppRegistrations.WithExpiringUnmanaged},
 					{"hasOrphanedAttentionClientSecrets=true", s.AppRegistrations.WithOrphaned},
 					{"hasSupersededClientSecrets=true", s.AppRegistrations.WithSuperseded},

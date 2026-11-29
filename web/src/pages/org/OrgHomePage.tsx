@@ -495,6 +495,14 @@ function NeedsAttention({ orgSlug, summary }: { orgSlug: string; summary: Summar
 
 // --- Organization -----------------------------------------------------------
 
+/**
+ * ", on 300 app registrations", the rows of the list the unmanaged client
+ * secrets card opens; nothing while there are none to be on any.
+ */
+function onApps(n: number, apps: number | undefined): string {
+  return n > 0 && apps !== undefined ? `, on ${counted(apps, "app registration")}` : "";
+}
+
 /** "4 have a Rotation binding", for the managed client secrets. */
 function bound(n: number): string {
   return `${n.toLocaleString()} ${n === 1 ? "has" : "have"} a Rotation binding`;
@@ -572,7 +580,7 @@ function Organization({
                 : undefined
               : cs.active === 0
                 ? "No active client secrets"
-                : `of ${counted(cs.active, "active client secret")}. ${bound(cs.active - cs.unmanagedActive)}`
+                : `of ${counted(cs.active, "active client secret")}${onApps(cs.unmanagedActive, apps?.withUnmanagedActive)}. ${bound(cs.active - cs.unmanagedActive)}`
           }
           link={masterList(orgSlug, { hasUnmanagedClientSecrets: true })}
         />
