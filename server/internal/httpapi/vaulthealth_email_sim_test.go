@@ -82,9 +82,9 @@ type simulation struct {
 	// flaky makes the Key Vault connection, and the Entra connection, come and go
 	// every few minutes, as Entra might, while what's wrong with a vault lasts.
 	flaky bool
-	// tests counts what's rate-limited, each past the last, the last at
-	// limitedAt.
-	tests     int
+	// limitedAt is when the last of what's rate-limited was, by the clock the
+	// rate limits go by in the simulation, which is its own: it starts where the
+	// scene's checks left it, and goes a minute on for each (#285).
 	limitedAt time.Time
 	log       []string
 	// lastSync and lastToken are what the Entra connection's last sync, and last
@@ -331,20 +331,42 @@ func (s *simulation) syncFails() azure.ConnectionProblem {
 
 // limited runs a test or a save past its rate limit: each is a minute after the
 // last, by the clock that rate limits go by, which is put back after it, so that
-// nothing else goes by it.
+// nothing else goes by it. That clock is the simulation's own, never the
+// database's: the scene made its checks by the host's, which the database's may
+// be minutes behind, as a virtual machine's is once its host wakes, or step back
+// from, and then the Organization's checks would look used up (#285).
 func (s *simulation) limited(do func()) {
-	s.tests++
-	// Each past the last, though the database's clock steps back, as a virtual
-	// machine's may once its host wakes.
-	at := s.dbNow().Add(time.Duration(s.tests) * time.Minute)
-	if next := s.limitedAt.Add(time.Minute); at.Before(next) {
-		at = next
-	}
-	s.limitedAt = at
+	s.limitedAt = s.limitedAt.Add(time.Minute)
+	at := s.limitedAt
 	s.h.keyVaults.Now = func() time.Time { return at }
 	s.h.keyVaultConnections.Now = s.h.keyVaults.Now
 	defer func() { s.h.keyVaults.Now, s.h.keyVaultConnections.Now = s.clock, s.clock }()
 	do()
+}
+
+// startLimits starts the clock that rate limits go by where the scene's checks
+// left it, before the simulation sets the services' clocks.
+func (s *simulation) startLimits() {
+	s.limitedAt = s.h.keyVaultConnections.Now()
+	if at := s.h.keyVaults.Now(); at.After(s.limitedAt) {
+		s.limitedAt = at
+	}
+}
+
+// TestSimulationRateLimitsGoByItsOwnClock: the scene's checks went by a clock 10
+// minutes ahead of the database's, as the host's is of a virtual machine's that
+// hasn't caught up since its host woke, and the simulation's first test of the Key
+// Vault connection still runs (#285).
+func TestSimulationRateLimitsGoByItsOwnClock(t *testing.T) {
+	parallel(t)
+	sc := newEntraScene(t)
+	ahead := time.Now().Add(10 * time.Minute)
+	sc.h.keyVaults.Now = func() time.Time { return ahead }
+	sc.h.keyVaultConnections.Now = sc.h.keyVaults.Now
+	sc.testWriter()
+	s := &simulation{entraScene: sc, t: t}
+	s.startLimits()
+	s.limited(func() { s.testWriter() })
 }
 
 // check checks something, by the worker or an Organization admin's test, and
@@ -930,6 +952,7 @@ func TestHealthEmailSimulation(t *testing.T) {
 			sc := newEntraScene(t)
 			s := &simulation{entraScene: sc, t: t, syncFound: -1, tokenFound: -1, permFound: -1, deployAt: time.Duration(seed%24) * time.Hour, entraEmails: map[string]int{}, start: sc.dbNowOf(), syncRun: 0, secret: contosoSeed.ClientSecret, savedAt: -1, rng: simRand(seed * 1_000_003), gap: []time.Duration{time.Minute, 15 * time.Minute, time.Hour}[seed%3], flaky: seed%2 == 1}
 			sc.syncer.Now = s.clock
+			s.startLimits()
 			s.writer = &simObject{id: sc.writer.Id, name: "Vault writer", recoveredAt: -1, found: -1, worked: -1, ownSince: -1, itself: -1}
 			s.entra = &simObject{id: sc.contoso, name: sc.name, recoveredAt: -1, found: -1, worked: -1, ownSince: -1, itself: -1}
 			s.objects = []*simObject{
