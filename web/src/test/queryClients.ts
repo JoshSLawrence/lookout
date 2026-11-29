@@ -41,10 +41,10 @@ export function trackQueryClient(client: QueryClient) {
  * scheduled an update after cleanup.
  *
  * Separately, it clears each tracked client. A test can end with queries still
- * fetching, such as the Organization's requests for counts that it has no
- * handler for, which fail as network errors and are retried for seconds.
- * Clearing cancels them and their retries, so they can't reach a later test's
- * handlers.
+ * fetching, such as one whose handler is slow to answer, or a refetch on an
+ * interval. Clearing cancels them, so they can't reach a later test's
+ * handlers. setup.ts checks for requests without a handler after this, once
+ * any the test started have reached MSW (#375).
  */
 export async function stopQueryClients(): Promise<number> {
   for (const client of tracked) client.clear();

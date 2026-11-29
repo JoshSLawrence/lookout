@@ -40,6 +40,9 @@ describe("AccountPage", () => {
           handlers.getMe(testMeWithOrgs),
           handlers.myInvitations(),
           handlers.getOrganization(contoso),
+          // The Overview it opens, with nothing in it.
+          handlers.teams({ teams: [] }),
+          handlers.emptySummary(),
         );
       }),
     );

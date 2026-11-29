@@ -51,7 +51,13 @@ const members = {
 
 describe("Organizations", () => {
   it("sends the home page to the Default Organization", async () => {
-    server.use(handlers.getMe(testMeWithOrgs), handlers.getOrganization(contoso));
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(contoso),
+      // The Overview it opens, with nothing in it.
+      handlers.teams({ teams: [] }),
+      handlers.emptySummary(),
+    );
     renderApp("/");
     expect(await screen.findByRole("heading", { name: "Contoso" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/o/contoso");
@@ -62,6 +68,10 @@ describe("Organizations", () => {
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(contoso),
       handlers.members(members),
+      handlers.invitations({ invitations: [] }),
+      // The Overview it switches to, with nothing in it.
+      handlers.teams({ teams: [] }),
+      handlers.emptySummary(),
     );
     renderApp("/o/contoso/members");
     const switcher = await screen.findByRole("button", {

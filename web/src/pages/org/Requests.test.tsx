@@ -452,6 +452,8 @@ describe("the Team page", () => {
       handlers.teamMembers({ members: [] }),
       handlers.members({ members: [] }),
       handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
+      // What the Team page counts of them: nothing.
+      handlers.emptySummary(),
       handlers.teamDigest({
         cadence: "weekly",
         time: "08:00",

@@ -718,6 +718,8 @@ describe("a Team page", () => {
   function useTeamRail(canManage: boolean) {
     server.use(
       handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
+      // What the Team page counts of them: nothing.
+      handlers.emptySummary(),
       handlers.teamDigest({
         cadence: "off",
         time: "08:00",

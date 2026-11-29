@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import type { AppRegistration, AppRegistrationDetail, AuditEntry, Team } from "../../api/client";
 import { contoso, fabrikam, handlers, testMeWithOrgs } from "../../test/handlers";
+import { builtinDefaults } from "../../rotationPolicy";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -127,6 +128,8 @@ function teamPage(team: Team) {
     handlers.team(team),
     handlers.teamMembers({ members: [] }),
     handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
+    // What the Team page counts of them: nothing.
+    handlers.emptySummary(),
     handlers.teamDigest({
       cadence: "weekly",
       time: "08:00",
@@ -142,6 +145,11 @@ function teamPage(team: Team) {
       sendsToRecipientsLeft: null,
     }),
   ];
+}
+
+/** What the app registration page loads besides it: the defaults and its Team's vaults. */
+function appPage() {
+  return [handlers.orgDefaults(builtinDefaults()), handlers.teamKeyVaults([])];
 }
 
 describe("a Team's Activity", () => {
@@ -218,6 +226,8 @@ describe("a Team's Activity", () => {
         ...teamPage(payments),
         ...filterOptions(),
         handlers.teamActivity([{ entries: [claimed], nextCursor: null }]),
+        // The filter's chip loads the one chosen, to name it.
+        handlers.appRegistration(detail()),
       );
       renderApp(`/o/fabrikam/teams/${payments.id}?tab=activity`);
       const filters = await screen.findByRole("search", {
@@ -484,6 +494,7 @@ describe("an app registration's Activity", () => {
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(fabrikam),
       handlers.appRegistration(detail()),
+      ...appPage(),
       ...filterOptions(),
       handlers.appRegistrationActivity(
         [{ entries: [claimed, released], nextCursor: null }],
@@ -555,6 +566,7 @@ describe("an app registration's Activity", () => {
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(fabrikam),
       handlers.appRegistration(detail()),
+      ...appPage(),
       ...filterOptions(),
       handlers.appRegistrationActivity([
         {
@@ -584,6 +596,7 @@ describe("an app registration's Activity", () => {
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(fabrikam),
       handlers.appRegistration(detail()),
+      ...appPage(),
       ...filterOptions(),
       handlers.appRegistrationActivity([{ entries: [claimed], nextCursor: null }]),
     );
@@ -598,6 +611,9 @@ describe("an app registration's Activity", () => {
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(fabrikam),
       handlers.appRegistration(detail()),
+      ...appPage(),
+      // The Account's Teams, which it might claim for.
+      handlers.teams({ teams: [payments] }),
       handlers.entraTenants({ entraTenants: [] }),
       handlers.appRegistrationActivity([], () => {
         asked = true;
@@ -618,6 +634,9 @@ describe("an app registration's Activity", () => {
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(fabrikam),
       handlers.appRegistration(detail({ canSeeActivity: false })),
+      ...appPage(),
+      // The Account's Teams, which it might claim for.
+      handlers.teams({ teams: [payments] }),
       handlers.entraTenants({ entraTenants: [] }),
       handlers.appRegistrationActivity([], () => {
         asked = true;

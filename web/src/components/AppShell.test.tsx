@@ -18,8 +18,22 @@ import {
   testMe,
   testMeWithOrgs,
 } from "../test/handlers";
+import { builtinDefaults } from "../rotationPolicy";
 import { renderApp } from "../test/render";
 import { server } from "../test/server";
+
+// The pages these tests open behind the shell, with nothing in them: the
+// Account page, the Overview, Teams and an app registration. A test that
+// cares what's in them says so with server.use, which takes precedence.
+beforeEach(() => {
+  server.use(
+    handlers.myInvitations(),
+    handlers.myTeams(),
+    handlers.teams({ teams: [] }),
+    handlers.emptySummary(),
+    handlers.orgDefaults(builtinDefaults()),
+  );
+});
 
 /** Opens the Account menu in the sidebar, and returns it. */
 async function openAccountMenu() {

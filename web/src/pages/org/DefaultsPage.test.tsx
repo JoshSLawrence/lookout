@@ -80,6 +80,8 @@ describe("Organization defaults", () => {
 
   it("is a tab for Organization admins only", async () => {
     useDefaults();
+    // The Overviews it opens, with nothing in them.
+    server.use(handlers.teams({ teams: [] }), handlers.emptySummary());
     renderApp("/o/contoso");
     const nav = await screen.findByRole("navigation", { name: "Organization" });
     expect(within(nav).getByRole("link", { name: "Defaults" })).toHaveAttribute(

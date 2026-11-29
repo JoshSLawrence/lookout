@@ -86,6 +86,8 @@ function useTeam(email: TeamEmail, team: Team = payments) {
     }),
     handlers.teamEmail(email),
     handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
+    // What the Team page counts of them: nothing.
+    handlers.emptySummary(),
   );
 }
 

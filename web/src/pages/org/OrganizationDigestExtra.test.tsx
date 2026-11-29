@@ -57,6 +57,15 @@ function useAdmin(body: OrganizationDigestExtra) {
     handlers.getMe(testMeWithOrgs),
     handlers.getOrganization(contoso),
     handlers.organizationDigestExtra(body),
+    // The tab's Allowed domains card, which allows what the digest says.
+    handlers.extraAddressSettings({
+      anyDomain: body.allowedDomains.anyDomain,
+      domains: body.allowedDomains.domains,
+      notificationContact: null,
+      suggestions: [],
+      senderDomain: "contoso.example",
+      version: 1,
+    }),
   );
 }
 

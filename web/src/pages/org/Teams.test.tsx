@@ -162,6 +162,8 @@ describe("The Teams list", () => {
 
   it("links to it from the sidebar with no choice, so it opens on All Teams", async () => {
     useTeams([billing, payments, payroll]);
+    // The Overview it opens, and the Teams' counts, with nothing in them.
+    server.use(handlers.emptySummary());
     renderApp("/o/contoso");
     const nav = await screen.findByRole("navigation", { name: "Organization" });
     const teams = within(nav).getByRole("link", { name: "Teams" });

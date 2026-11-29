@@ -74,6 +74,8 @@ function useTeam(digest: TeamDigest, team: Team = payments, email: TeamEmail = f
     handlers.teamDigest(digest),
     handlers.teamEmail(email),
     handlers.appRegistrations({ appRegistrations: [], nextCursor: null, total: 0 }),
+    // What the Team page counts of them: nothing.
+    handlers.emptySummary(),
   );
 }
 
@@ -745,6 +747,9 @@ describe("Organization time zone", () => {
       handlers.entraTenants({ entraTenants: [] }),
       handlers.orgTimeZone("UTC"),
       handlers.setOrgTimeZone((b) => sent.push(b)),
+      // The rest of the Defaults page.
+      handlers.orphanHandling("delete"),
+      handlers.rotationOverrides(),
     );
     renderApp("/o/contoso/defaults");
     // It saves with the defaults, from the page's one save bar.
