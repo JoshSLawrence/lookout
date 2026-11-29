@@ -74,6 +74,11 @@ func (sc *summaryScene) addActiveBinding(appID uuid.UUID, name string) {
 //     Fabrikam Orders' active. HR Portal's two make the summary's count of
 //     Broken and failing bindings more than the app registrations with
 //     one.
+//   - exempt: HR Portal's "vendor", active and unmanaged but exempt, so
+//     neither unmanaged nor needing attention: HR Portal's only other
+//     unmanaged client secret, "manual", has expired, so a count of app
+//     registrations with an unmanaged active client secret that counted
+//     exempt ones would count HR Portal.
 func (sc *summaryScene) seedAttention(until time.Time) {
 	o, h, now := sc.bindingsOrg, sc.h, sc.now
 	t := h.t
@@ -97,6 +102,9 @@ func (sc *summaryScene) seedAttention(until time.Time) {
 	old := sc.addClientSecret(o.payroll.Id, "old-self-rotated", now.Add(-time.Hour))
 	h.exec(`UPDATE client_secrets SET superseded = true WHERE app_registration_id = $1 AND key_id = $2`, o.payroll.Id, old)
 	sc.orphan(o.payroll.Id, old)
+	h.exec(`INSERT INTO exemptions (organization_id, app_registration_id, key_id, team_id, reason, expiry_warnings)
+		VALUES ($1, $2, $3, $4, 'Rotated by the vendor', true)`,
+		o.orgID, o.hr.Id, sc.addClientSecret(o.hr.Id, "vendor", now.AddDate(1, 0, 0)), o.payments.Id)
 
 	h.exec(`UPDATE rotation_bindings SET failing_since = now() WHERE id = $1`, sc.binding.Id)
 	sc.addBinding(o.hr.Id, "hr-portal-legacy-client-secret", "broken_at")
