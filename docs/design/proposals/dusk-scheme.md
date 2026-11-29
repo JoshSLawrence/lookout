@@ -1,10 +1,10 @@
 # Dusk, a colour scheme of its own
 
-**Status: proposal, for the owner to approve. Nothing here is built.**
+**Status: decided by the owner (2026-11-28): light and dark as drawn, with the ember focus ring, and the picker's line "Violet and indigo, after the sun has gone."**
 
 Dusk becomes a third colour scheme, beside Tidewater and Evergreen, with a light and a dark theme: the sky after the sun has gone. Violet and indigo, with one warm note, an ember focus ring. Tidewater stays the default.
 
-Its dark theme is the one shown as direction A in [`third-scheme.md`](third-scheme.md), unchanged. Its light theme is new here.
+Its dark theme is the one the owner chose from the dark directions first drawn for the sundown scheme, unchanged. Its light theme is new here.
 
 **Mockup:** [`dusk-scheme/index.html`](dusk-scheme/index.html). Open it in a browser: no server, no network.
 
@@ -14,11 +14,13 @@ Its dark theme is the one shown as direction A in [`third-scheme.md`](third-sche
 
 ## Decisions for the owner
 
-| # | Decision | Recommendation |
-|---|---|---|
-| D1 | The light theme, as shown | Take it |
-| D2 | The focus ring is ember in both themes, not a lighter violet (§2) | Ember. It's the scheme's one warm note, and it's what ties the two themes to a sunset |
-| D3 | The scheme's line in the picker | "Violet and indigo, after the sun has gone." |
+| # | Decision | Recommendation | Decided (the owner, 2026-11-28) |
+|---|---|---|---|
+| D1 | The light theme, as shown | Take it | **Taken**, and the dark theme as drawn |
+| D2 | The focus ring is ember in both themes, not a lighter violet (§2) | Ember. It's the scheme's one warm note, and it's what ties the two themes to a sunset | **Ember** |
+| D3 | The scheme's line in the picker | "Violet and indigo, after the sun has gone." | **"Violet and indigo, after the sun has gone."** |
+
+The picker offers four schemes, in this order: Tidewater (the default), Evergreen, Dusk, Sundown. Dusk gets the one ridge mark in its own colours (§4) and its own favicon.
 
 ## 1. Where the light theme comes from
 
@@ -129,9 +131,9 @@ For `direction.md`, under the heading: "The sky after the sun has gone: lavender
 
 ## 6. What the build touches
 
-The steps of `direction.md` §2.5, "To add a scheme". No component changes. It's simplest after [`one-logo.md`](one-logo.md) is built, as Dusk then needs no drawing, only colours.
+The steps of `direction.md` §2.5, "To add a scheme". No component changes. It's built after [`one-logo.md`](one-logo.md), so Dusk needs no drawing, only colours.
 
-1. `direction.md` §2.5: the **Dusk** heading, its line and the table of §5; "Tidewater is the default; Evergreen is the other" becomes "Evergreen and Dusk are the others".
+1. `direction.md` §2.5: the **Dusk** heading, its line and the table of §5; "Tidewater is the default; Evergreen is the other" becomes "Evergreen, Dusk and Sundown are the others".
 2. `web/src/palettes/dusk.css`, with the three blocks, imported at the top of `index.css`.
 3. `web/src/palettes.ts`: `{ id: "dusk", name: "Dusk", description: "Violet and indigo, after the sun has gone.", favicon: "/favicon-dusk.svg" }`, third.
 4. `web/public/favicon-dusk.svg`, and `data-palette-dusk="/favicon-dusk.svg"` on `index.html`'s SVG favicon `<link>`. The pre-paint script and its hash don't change.

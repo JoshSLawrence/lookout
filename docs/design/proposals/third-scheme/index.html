@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The sundown scheme, a dark theme for it: mockup</title>
+<style>
+* { box-sizing: border-box; margin: 0; }
+html { font: 14px/21px Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { padding: 28px 32px 64px; max-width: 1280px; margin: 0 auto; background: var(--bg); color: var(--fg); }
+h1 { font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+h2 { font-size: 15px; line-height: 22px; font-weight: 600; margin: 36px 0 4px; }
+.lede, .note { color: var(--fg-2); max-width: 82ch; }
+.note { font-size: 13px; line-height: 19px; }
+code { font: 0.86em ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 10px; }
+.wide { display: grid; grid-template-columns: 3fr 2fr; gap: 16px; margin-top: 10px; align-items: start; }
+.six { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 10px; }
+@media (max-width: 1000px) { .pair, .wide, .six { grid-template-columns: 1fr; } }
+.panel { background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 14px; padding: 18px; display: grid; gap: 16px; align-content: start; min-width: 0; }
+.six .panel, .eight .panel { padding: 14px; gap: 12px; }
+.eight { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 10px; }
+.eight .panel { padding: 12px; }
+.eight td, .eight th { padding: 8px; }
+.eight .card .body { padding: 10px 12px !important; }
+.cap { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--fg-3); }
+.cap b { color: var(--fg); font-weight: 600; font-size: 13px; }
+.tag { display: inline-block; font-size: 11.5px; font-weight: 500; line-height: 22px; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--neutral-soft); color: var(--neutral-soft-fg); margin-right: 6px; }
+.tag.rec { background: var(--accent-soft); color: var(--accent-soft-fg); }
+.rowx { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.sub { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--fg-3); margin-bottom: 6px; }
+
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 12px; border-radius: 6px; border: 1px solid transparent; background: transparent; font: inherit; font-size: 13.5px; font-weight: 500; white-space: nowrap; }
+.btn.sm { height: 28px; padding: 0 10px; font-size: 12.5px; }
+.btn.xs { height: 24px; padding: 0 8px; font-size: 12px; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); box-shadow: var(--shadow-sm); }
+.btn.primary.hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.secondary { background: var(--surface); border-color: var(--border-strong); color: var(--fg); }
+.btn.ghost { color: var(--fg-2); }
+.btn.danger { color: var(--danger); }
+.btn.danger-solid { background: var(--danger); border-color: var(--danger); color: var(--danger-fg); }
+.btn.focus { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 9px; border-radius: 999px; font-size: 11.5px; font-weight: 500; white-space: nowrap; }
+.pill i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.pill.neutral { background: var(--neutral-soft); color: var(--neutral-soft-fg); }
+.pill.accent { background: var(--accent-soft); color: var(--accent-soft-fg); }
+.pill.danger { background: var(--danger-soft); color: var(--danger-soft-fg); }
+.pill.warning { background: var(--warning-soft); color: var(--warning-soft-fg); }
+.pill.success { background: var(--success-soft); color: var(--success-soft-fg); }
+.pill.info { background: var(--info-soft); color: var(--info-soft-fg); }
+.pill.outline { border: 1px solid var(--border-strong); color: var(--fg-2); }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow-sm); }
+.card .head { padding: 12px 18px; border-bottom: 1px solid var(--border); font-size: 14px; line-height: 20px; font-weight: 600; }
+.card .body { padding: 14px 18px; display: grid; gap: 12px; }
+table { width: 100%; border-collapse: separate; border-spacing: 0; background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; box-shadow: var(--shadow-sm); font-size: 13.5px; }
+th { text-align: left; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--fg-3); background: var(--surface-2); padding: 9px 10px; }
+td { padding: 9px 10px; border-top: 1px solid var(--border); vertical-align: middle; }
+td.act { text-align: right; white-space: nowrap; }
+td.act .btn + .btn { margin-left: 6px; }
+tr.hov td { background: color-mix(in srgb, var(--surface-2) 60%, var(--surface)); }
+.name { font-weight: 500; text-decoration: underline; text-decoration-color: var(--fg-3); text-underline-offset: 3px; }
+.small { font-size: 12px; line-height: 16px; color: var(--fg-3); }
+.link { color: var(--link); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+.warn { color: var(--warning-soft-fg); } .bad { color: var(--danger); }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field label { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--fg-2); }
+.input { height: 34px; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--surface); color: var(--fg); padding: 0 10px; font: inherit; font-size: 13.5px; width: 100%; }
+.input.focus { border-color: var(--ring); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 25%, transparent); }
+.callout { display: flex; gap: 10px; padding: 9px 12px; border-radius: 10px; font-size: 13.5px; }
+.callout.warning { background: var(--warning-soft); color: var(--warning-soft-fg); }
+.callout.danger { background: var(--danger-soft); color: var(--danger-soft-fg); }
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); font-size: 13.5px; font-weight: 500; color: var(--fg-2); }
+.tabs span { padding: 8px 8px 10px; position: relative; }
+.tabs .on { color: var(--fg); }
+.tabs .on::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent); }
+.switch { width: 36px; height: 20px; border-radius: 999px; background: var(--accent); position: relative; display: inline-block; vertical-align: middle; }
+.switch::after { content: ""; position: absolute; top: 2px; left: 18px; width: 16px; height: 16px; border-radius: 50%; background: var(--accent-fg); }
+.switch.off { background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.switch.off::after { left: 2px; background: var(--fg-3); }
+.nav { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px; border-radius: 6px; background: var(--accent-soft); color: var(--accent-soft-fg); font-size: 13.5px; font-weight: 500; }
+.brand { display: inline-flex; align-items: center; gap: 10px; color: var(--fg); font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
+.mark { border-radius: 22%; box-shadow: var(--shadow-sm); flex: none; display: block; }
+.radio { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: 10px; background: var(--surface); }
+.radio.on { background: var(--accent-soft); border-color: var(--accent); }
+.radio .dot { width: 16px; height: 16px; border-radius: 50%; border: 1px solid var(--border-strong); background: var(--surface); flex: none; display: grid; place-items: center; }
+.radio.on .dot { border-color: var(--accent); }
+.radio.on .dot::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.radio .text { flex: 1; min-width: 0; }
+.radio .text b { font-weight: 500; }
+.radio .text small { display: block; font-size: 12px; line-height: 16px; color: var(--fg-3); }
+.radio.on .text small { color: var(--fg-2); }
+.preview { display: flex; align-items: center; gap: 10px; padding: 8px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); color: var(--fg); }
+.preview .sw { display: flex; gap: 3px; margin-bottom: 5px; }
+.preview .sw i { width: 14px; height: 14px; border-radius: 4px; border: 1px solid var(--border); }
+.sizes { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 18px; }
+.sizes figure { display: grid; justify-items: center; gap: 6px; font-size: 12px; color: var(--fg-3); }
+.swatches { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.swatches span { display: grid; gap: 4px; font-size: 11px; line-height: 14px; color: var(--fg-3); }
+.swatches i { height: 30px; border-radius: 6px; border: 1px solid var(--border-strong); }
+</style>
+</head>
+<body>
+<h1>The sundown scheme: a dark theme for it</h1>
+<p class="lede">Sundown is the colour scheme with the orange light theme: warm stone and a low sun. Its light theme is approved. Its dark theme takes a new direction, with a character of its own: coloured twilight surfaces, with the warmth as peach, apricot, cream or gold. Four directions are below. The names are samples.</p>
+
+<section data-only="compare">
+<h2>1. The four directions, beside Tidewater, Evergreen and Dusk</h2>
+<p class="note">Top row: the other schemes’ dark themes, and Sundown’s own light theme. Bottom row: the four directions for Sundown’s dark theme. Each has coloured twilight surfaces and a soft warmth of its own.</p>
+<div id="compare" class="eight"></div>
+</section>
+
+<section data-only="mountains">
+<h2>2. A · Blue mountains</h2>
+<p class="note">A sunset over blue mountains: deep twilight-blue surfaces, and the light theme’s orange lifted to apricot for the primary and for links. The primary is a light fill with dark text.</p>
+<div id="mountains" class="wide"></div>
+</section>
+
+<section data-only="plum">
+<h2>3. B · Plum sky</h2>
+<p class="note">The sky’s other colour: deep plum surfaces, a cream primary with dark text, and apricot for links and the active nav item.</p>
+<div id="plum" class="wide"></div>
+</section>
+
+<section data-only="ember">
+<h2>4. C · Thin ember</h2>
+<p class="note">Orange only as thin lines: dusky blue-violet surfaces and a quiet blue primary with white text, with apricot for links, their underlines and the active nav item, and an orange focus ring.</p>
+<div id="ember" class="wide"></div>
+</section>
+
+<section data-only="gold">
+<h2>5. D · Gold hour</h2>
+<p class="note">Deep teal-blue surfaces and a soft gold primary with dark text, gold links. Amber moves toward ember so it stays apart from the gold.</p>
+<div id="gold" class="wide"></div>
+</section>
+
+<section data-only="scheme">
+<h2>6. The scheme, light and dark</h2>
+<p class="note">The approved light theme beside the recommended dark one. No direction changes the light theme.</p>
+<div id="scheme" class="pair"></div>
+</section>
+
+<section data-only="picker">
+<h2>7. The picker</h2>
+<p class="note">With Dusk and Sundown both added, and Sundown chosen. The dark panel uses the recommended direction.</p>
+<div id="picker" class="pair"></div>
+</section>
+
+<script>
+// Every colour in this file is in these objects. Tidewater's and Evergreen's are read from web/src/index.css and
+// web/src/palettes/evergreen.css; Dusk's are its proposal's; the rest are this proposal's.
+const tidewater = {"light": {"bg": "#f3f5f4", "surface": "#ffffff", "surface-2": "#eef1f0", "surface-3": "#e3e8e6", "border": "#dde3e0", "border-strong": "#c3ccc8", "fg": "#14201d", "fg-2": "#4a5753", "fg-3": "#62706b", "accent": "#0e5f7d", "accent-fg": "#ffffff", "accent-hover": "#0a4a63", "accent-soft": "#dceef6", "accent-soft-fg": "#0b4f69", "link": "#0c5673", "ring": "#1d8fb8", "danger": "#a61b26", "danger-fg": "#ffffff", "danger-soft": "#fde5e2", "danger-soft-fg": "#7d121b", "warning-soft": "#fbeebb", "warning-soft-fg": "#8a5700", "success-soft": "#dff3e6", "success-soft-fg": "#136a45", "info-soft": "#ebe9fb", "info-soft-fg": "#4a3fa8", "neutral-soft": "#eaeeec", "neutral-soft-fg": "#3f4b47", "scrim": "rgba(20,32,29,0.45)", "mark-sky-1": "#0e5f7d", "mark-sky-2": "#8fcdd3", "mark-sun": "#fbe7ae", "mark-ink": "#0b2226", "mark-edge": "rgba(11,34,38,0.12)", "shadow-sm": "0 1px 2px rgba(20,32,29,0.06)"}, "dark": {"bg": "#0c1211", "surface": "#141c1a", "surface-2": "#1b2523", "surface-3": "#24302d", "border": "#26322f", "border-strong": "#384743", "fg": "#e9efed", "fg-2": "#a7b4b0", "fg-3": "#84928d", "accent": "#19779b", "accent-fg": "#ffffff", "accent-hover": "#1b7da5", "accent-soft": "#0f2c3a", "accent-soft-fg": "#8fd3f0", "link": "#8fd3f0", "ring": "#5bbbe3", "danger": "#f47a72", "danger-fg": "#1f0605", "danger-soft": "#3d1512", "danger-soft-fg": "#f99aa0", "warning-soft": "#3a2c05", "warning-soft-fg": "#f7d154", "success-soft": "#17301a", "success-soft-fg": "#9ade8f", "info-soft": "#231f4d", "info-soft-fg": "#bcb4fa", "neutral-soft": "#24302d", "neutral-soft-fg": "#cfd8d5", "scrim": "rgba(0,0,0,0.6)", "mark-sky-1": "#135a75", "mark-sky-2": "#7dbac0", "mark-sun": "#f0dca6", "mark-ink": "#0a1f23", "mark-edge": "rgba(233,239,237,0.2)", "shadow-sm": "0 1px 2px rgba(0,0,0,0.4)"}};
+const evergreen = {"light": {"bg": "#f2f5f3", "surface": "#ffffff", "surface-2": "#edf1ee", "surface-3": "#e1e7e3", "border": "#dbe2dd", "border-strong": "#c1cbc5", "fg": "#13201a", "fg-2": "#48564e", "fg-3": "#5f6e66", "accent": "#186a4f", "accent-fg": "#ffffff", "accent-hover": "#11523c", "accent-soft": "#dff0e6", "accent-soft-fg": "#125f47", "link": "#125f47", "ring": "#2a9672", "danger": "#a61b26", "danger-fg": "#ffffff", "danger-soft": "#fde5e2", "danger-soft-fg": "#7d121b", "warning-soft": "#fbeebb", "warning-soft-fg": "#8a5700", "success-soft": "#dcf1f3", "success-soft-fg": "#0c5f6b", "info-soft": "#ebe9fb", "info-soft-fg": "#4a3fa8", "neutral-soft": "#e8edea", "neutral-soft-fg": "#3e4a43", "scrim": "rgba(19,32,26,0.45)", "mark-sky-1": "#186a4f", "mark-sky-2": "#a8d8c0", "mark-sun": "#f6ecc0", "mark-ink": "#0c2219", "mark-edge": "rgba(12,34,25,0.12)", "shadow-sm": "0 1px 2px rgba(20,32,29,0.06)"}, "dark": {"bg": "#0b120e", "surface": "#131b16", "surface-2": "#1a241e", "surface-3": "#232f28", "border": "#25312a", "border-strong": "#37463d", "fg": "#e8efea", "fg-2": "#a6b4ab", "fg-3": "#83928a", "accent": "#267a66", "accent-fg": "#ffffff", "accent-hover": "#28836d", "accent-soft": "#10301f", "accent-soft-fg": "#a6dfc9", "link": "#a6dfc9", "ring": "#5fc3a3", "danger": "#f47a72", "danger-fg": "#1f0605", "danger-soft": "#3d1512", "danger-soft-fg": "#f99aa0", "warning-soft": "#3a2c05", "warning-soft-fg": "#f7d154", "success-soft": "#0e2f35", "success-soft-fg": "#86d5df", "info-soft": "#231f4d", "info-soft-fg": "#bcb4fa", "neutral-soft": "#232f28", "neutral-soft-fg": "#ced8d2", "scrim": "rgba(0,0,0,0.6)", "mark-sky-1": "#1b5f49", "mark-sky-2": "#93c2ab", "mark-sun": "#ebe1b6", "mark-ink": "#0b1f17", "mark-edge": "rgba(232,239,234,0.2)", "shadow-sm": "0 1px 2px rgba(0,0,0,0.4)"}};
+const dusk = {"light": {"bg": "#f5f4fa", "surface": "#ffffff", "surface-2": "#efedf7", "surface-3": "#e4e1f0", "border": "#dfdcec", "border-strong": "#c6c2d9", "fg": "#1a1630", "fg-2": "#4e4969", "fg-3": "#676184", "accent": "#5948b2", "accent-fg": "#ffffff", "accent-hover": "#46388a", "accent-soft": "#ebe8fa", "accent-soft-fg": "#4a3aa0", "link": "#4a3aa0", "ring": "#c8652e", "danger": "#b01636", "danger-fg": "#ffffff", "danger-soft": "#fde5e8", "danger-soft-fg": "#7d1226", "warning-soft": "#fbeebb", "warning-soft-fg": "#8a5700", "success-soft": "#dff3e6", "success-soft-fg": "#136a45", "info-soft": "#d9eef7", "info-soft-fg": "#0a5c7a", "neutral-soft": "#eae8f3", "neutral-soft-fg": "#433e5c", "mark-sky-1": "#5546a6", "mark-sky-2": "#f0a7b4", "mark-sun": "#fde3b6", "mark-ink": "#1a1436", "mark-edge": "rgba(26,20,54,.12)", "scrim": "rgba(26,22,48,.45)", "shadow-sm": "0 1px 2px rgba(26,22,48,.06)"}, "dark": {"bg": "#0d0c17", "surface": "#161526", "surface-2": "#1e1c33", "surface-3": "#292644", "border": "#322f52", "border-strong": "#474368", "fg": "#eeecf7", "fg-2": "#b5b1ca", "fg-3": "#928dac", "accent": "#7162bf", "accent-fg": "#ffffff", "accent-hover": "#7868c4", "accent-soft": "#2a2156", "accent-soft-fg": "#cfc2ff", "link": "#cfc2ff", "ring": "#f0a680", "danger": "#f7758a", "danger-fg": "#22060b", "danger-soft": "#40131f", "danger-soft-fg": "#fda5b2", "warning-soft": "#3a2c0a", "warning-soft-fg": "#f5d062", "success-soft": "#17301a", "success-soft-fg": "#9ade8f", "info-soft": "#0d2c3d", "info-soft-fg": "#8ad0f2", "neutral-soft": "#292644", "neutral-soft-fg": "#d6d2e6", "mark-sky-1": "#2d2670", "mark-sky-2": "#c7667f", "mark-sun": "#f7cf95", "mark-ink": "#100d24", "mark-edge": "rgba(238,236,247,.2)", "scrim": "rgba(0,0,0,.6)", "shadow-sm": "0 1px 2px rgba(0,0,0,.4)"}};
+const light = {"bg": "#f7f5f2", "surface": "#ffffff", "surface-2": "#f4f2ee", "surface-3": "#ebe8e3", "border": "#e4e1dc", "border-strong": "#cfcac3", "fg": "#1c1917", "fg-2": "#5c554e", "fg-3": "#6f685f", "accent": "#c2410c", "accent-fg": "#ffffff", "accent-hover": "#9a3412", "accent-soft": "#fdeee3", "accent-soft-fg": "#9a3412", "link": "#b43b0a", "ring": "#ea580c", "danger": "#b01636", "danger-fg": "#ffffff", "danger-soft": "#fde5e2", "danger-soft-fg": "#7d121b", "warning-soft": "#fbeebb", "warning-soft-fg": "#6a4200", "success-soft": "#e6f6ea", "success-soft-fg": "#166534", "info-soft": "#e8f0fe", "info-soft-fg": "#1e40af", "neutral-soft": "#efede9", "neutral-soft-fg": "#4a443e", "mark-sky-1": "#ea580c", "mark-sky-2": "#f59e0b", "mark-sun": "#fcd34d", "mark-ink": "#3b1a35", "mark-edge": "rgba(59,26,53,.12)", "scrim": "rgba(28,25,23,.45)", "shadow-sm": "0 1px 2px rgba(28,25,23,.06)"};
+// The four dark directions, each a full set of the scheme's dark values.
+const DIRS = {"mountains": {"bg": "#0e1730", "surface": "#151f3d", "surface-2": "#1c284b", "surface-3": "#26345c", "border": "#2d3b66", "border-strong": "#43527f", "fg": "#eef0f8", "fg-2": "#b7bed6", "fg-3": "#96a0bf", "accent": "#f0b790", "accent-fg": "#2a1408", "accent-hover": "#f6c9a8", "accent-soft": "#3a2a36", "accent-soft-fg": "#f6c3a0", "link": "#f6c3a0", "ring": "#f29a5c", "danger": "#f7718f", "danger-fg": "#22060b", "danger-soft": "#451430", "danger-soft-fg": "#fb86a0", "warning-soft": "#3b300f", "warning-soft-fg": "#f0d75e", "success-soft": "#0d3336", "success-soft-fg": "#86d5df", "info-soft": "#2a2a66", "info-soft-fg": "#c0b9fb", "neutral-soft": "#26345c", "neutral-soft-fg": "#d6dbec", "mark-sky-1": "#2c3f7d", "mark-sky-2": "#f0a47c", "mark-sun": "#fde0a6", "mark-ink": "#0d1430", "mark-edge": "rgba(238,240,248,.2)", "scrim": "rgba(0,0,0,.6)", "shadow-sm": "0 1px 2px rgba(0,0,0,.4)"}, "plum": {"bg": "#1a0f1e", "surface": "#24162a", "surface-2": "#2e1d35", "surface-3": "#3a2743", "border": "#402c49", "border-strong": "#584164", "fg": "#f6eef4", "fg-2": "#c9b8c9", "fg-3": "#a895ab", "accent": "#f1e3c6", "accent-fg": "#2a1622", "accent-hover": "#f8eedb", "accent-soft": "#472a35", "accent-soft-fg": "#f5c69a", "link": "#f5c69a", "ring": "#f0a868", "danger": "#f7718f", "danger-fg": "#22060b", "danger-soft": "#4d1430", "danger-soft-fg": "#fb86a0", "warning-soft": "#3f300f", "warning-soft-fg": "#f0d75e", "success-soft": "#123834", "success-soft-fg": "#86d5df", "info-soft": "#2c2a68", "info-soft-fg": "#c0b9fb", "neutral-soft": "#3a2743", "neutral-soft-fg": "#e2d6e2", "mark-sky-1": "#4a2a66", "mark-sky-2": "#f09a78", "mark-sun": "#fde0a6", "mark-ink": "#1a0d1f", "mark-edge": "rgba(246,238,244,.2)", "scrim": "rgba(0,0,0,.6)", "shadow-sm": "0 1px 2px rgba(0,0,0,.4)"}, "ember": {"bg": "#0e1730", "surface": "#151f3d", "surface-2": "#1c284b", "surface-3": "#26345c", "border": "#2d3b66", "border-strong": "#43527f", "fg": "#eef0f8", "fg-2": "#b7bed6", "fg-3": "#96a0bf", "accent": "#4876b4", "accent-fg": "#ffffff", "accent-hover": "#4977b6", "accent-soft": "#3a2a34", "accent-soft-fg": "#f6c3a0", "link": "#f6c3a0", "ring": "#f28c4a", "danger": "#f7718f", "danger-fg": "#22060b", "danger-soft": "#451430", "danger-soft-fg": "#fb86a0", "warning-soft": "#3b300f", "warning-soft-fg": "#f0d75e", "success-soft": "#0d3336", "success-soft-fg": "#86d5df", "info-soft": "#12304a", "info-soft-fg": "#8ad0f2", "neutral-soft": "#26345c", "neutral-soft-fg": "#d6dbec", "mark-sky-1": "#2c3f7d", "mark-sky-2": "#f0a47c", "mark-sun": "#fde0a6", "mark-ink": "#0d1430", "mark-edge": "rgba(238,240,248,.2)", "scrim": "rgba(0,0,0,.6)", "shadow-sm": "0 1px 2px rgba(0,0,0,.4)"}, "gold": {"bg": "#0a1a26", "surface": "#102433", "surface-2": "#172e3f", "surface-3": "#213b4e", "border": "#274257", "border-strong": "#3b5a72", "fg": "#ecf2f6", "fg-2": "#b0c0cc", "fg-3": "#8fa3b2", "accent": "#ecd391", "accent-fg": "#241a05", "accent-hover": "#f4e0ad", "accent-soft": "#33301f", "accent-soft-fg": "#f0d99a", "link": "#f0d99a", "ring": "#f0c060", "danger": "#f7718f", "danger-fg": "#22060b", "danger-soft": "#451430", "danger-soft-fg": "#fb8f9d", "warning-soft": "#40240f", "warning-soft-fg": "#f5a36a", "success-soft": "#0d3a34", "success-soft-fg": "#7fdcc4", "info-soft": "#2a2a66", "info-soft-fg": "#c0b9fb", "neutral-soft": "#213b4e", "neutral-soft-fg": "#d3dee6", "mark-sky-1": "#17506b", "mark-sky-2": "#f2b77a", "mark-sun": "#fde6ac", "mark-ink": "#081722", "mark-edge": "rgba(236,242,246,.2)", "scrim": "rgba(0,0,0,.6)", "shadow-sm": "0 1px 2px rgba(0,0,0,.4)"}};
+const REC = "mountains";
+
+const vars = (t) => Object.entries(t).map(([k, v]) => `--${k}:${v}`).join(";");
+
+let n = 0;
+/** The mark, the one ridge drawing, from the --mark-* colours around it. */
+function mark(size) {
+  const id = `m${n++}`;
+  return `<svg class="mark" viewBox="0 0 32 32" width="${size}" height="${size}" aria-hidden="true"><defs><linearGradient id="${id}s" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--mark-sky-1)"/><stop offset="1" stop-color="var(--mark-sky-2)"/></linearGradient><clipPath id="${id}t"><rect width="32" height="32" rx="7"/></clipPath></defs><g clip-path="url(#${id}t)"><rect width="32" height="32" fill="url(#${id}s)"/><circle cx="12" cy="15" r="8" fill="var(--mark-sun)"/><path d="M0 21 C6 19 12 21 18 20 C24 19 28 16 32 15 V32 H0 Z" fill="var(--mark-ink)" opacity="0.35"/><g fill="var(--mark-ink)"><path d="M12 4 L20 10 H4 Z"/><rect x="6" y="10" width="12" height="6"/><rect x="4" y="16" width="16" height="2"/><path d="M6 18 H8 L7 27 H5 Z M16 18 H18 L19 27 H17 Z"/><path d="M0 27 C8 25 14 26 20 27 C26 28 30 27 32 26 V32 H0 Z"/></g><rect x="8" y="12" width="8" height="2" fill="var(--mark-sun)"/></g><rect x="0.5" y="0.5" width="31" height="31" rx="6.5" fill="none" stroke="var(--mark-edge)" stroke-width="1"/></svg>`;
+}
+function panel(into, tokens, cap, html) {
+  const p = document.createElement("div");
+  p.className = "panel";
+  p.style.cssText = vars(tokens);
+  p.innerHTML = `<p class="cap">${cap}</p>${html}`;
+  document.getElementById(into).append(p);
+}
+/** The panel of the earlier dark screenshot: buttons, the table with Pills, a card, a link, an input, the alerts. */
+function gallery() {
+  return `<div class="rowx"><span class="brand">${mark(26)}Lookout</span><span class="nav">App registrations</span><span class="tabs" style="margin-left:auto"><span class="on">Rotation bindings</span><span>Client secrets</span></span></div>
+<div><p class="sub">Buttons: primary, hovered, secondary with focus, ghost, red ghost, a dialog’s confirm</p><div class="rowx"><span class="btn primary">Claim</span><span class="btn primary hover">Claim</span><span class="btn secondary focus">Request</span><span class="btn ghost">Subscribe</span><span class="btn danger">Release</span><span class="btn danger-solid">Release</span></div></div>
+<table><thead><tr><th>Name</th><th>Status</th><th></th></tr></thead><tbody>
+<tr><td><span class="name">Contoso Billing API</span><div class="small">Contoso</div></td><td><span class="rowx"><span class="pill neutral">Unmanaged</span><span class="pill warning"><i></i>Expires in 12 days</span></span></td><td class="act"><span class="btn sm primary">Claim</span><span class="btn sm secondary">Request</span></td></tr>
+<tr class="hov"><td><span class="name">Contoso Ledger Export</span><div class="small">hovered row</div></td><td><span class="rowx"><span class="pill danger"><i></i>Expired 3 days ago</span><span class="pill info">Entra connection</span></span></td><td class="act"><span class="btn sm primary">Claim</span><span class="btn sm secondary">Request</span></td></tr>
+<tr><td><span class="name">Contoso Payroll API</span><div class="small">Contoso</div></td><td><span class="rowx"><span class="pill success">Managed</span><span class="pill success"><i></i>Active</span></span></td><td class="act"><span class="btn sm danger">Release</span></td></tr>
+</tbody></table>
+<div class="card"><div class="head">A card on the page</div><div class="body">
+<div class="rowx"><span class="pill accent">Team: Payments ×</span><span class="pill warning"><i></i>Request pending</span><span class="pill danger"><i></i>Deleted in Entra</span><span class="pill outline">No expiry</span><span class="switch"></span><span class="switch off"></span></div>
+<p>A <span class="link">link in a sentence</span>, beside <span class="warn">Last rotation failed, 2 in a row</span> and <span class="bad">Last email failed.</span></p>
+<div class="field"><label>Vault URI</label><input class="input focus" value="https://contoso-kv.vault.example" readonly tabindex="-1"></div>
+<div class="callout warning">This emails 12 people. <span class="link">Open the Team</span></div>
+<div class="callout danger">2 of 9 connections and vaults have problems. <span class="link">Open Contoso</span></div>
+</div></div>`;
+}
+/** A shorter panel, for six side by side. */
+function compact() {
+  return `<div class="rowx"><span class="brand">${mark(26)}Lookout</span><span class="nav">App registrations</span></div>
+<div class="rowx"><span class="btn sm primary">Claim</span><span class="btn sm secondary focus">Request</span><span class="btn sm danger">Release</span><span class="btn sm danger-solid">Release</span></div>
+<table><thead><tr><th>Name</th><th></th></tr></thead><tbody>
+<tr><td><span class="name">Contoso Billing API</span><div class="rowx" style="margin-top:5px;gap:5px"><span class="pill neutral">Unmanaged</span><span class="pill warning"><i></i>12 days</span></div></td><td class="act"><span class="btn sm primary">Claim</span></td></tr>
+<tr class="hov"><td><span class="name">Contoso Ledger Export</span><div class="rowx" style="margin-top:5px;gap:5px"><span class="pill danger"><i></i>Expired</span><span class="pill success">Managed</span><span class="pill info">Entra</span></div></td><td class="act"><span class="btn sm danger">Release</span></td></tr>
+</tbody></table>
+<div class="card"><div class="body" style="padding:12px 14px;gap:10px"><p>A <span class="link">link</span>, <span class="warn">a warning</span> and <span class="bad">an error</span>. <span class="pill accent">Team: Payments ×</span> <span class="switch"></span></p><input class="input focus" value="https://contoso-kv.vault.example" readonly tabindex="-1"></div></div>`;
+}
+function pickerRow(id, name, line, tokens, on, def) {
+  return `<div class="radio${on ? " on" : ""}"><span class="dot"></span><span class="text"><b>${name}</b>${def ? ' <span class="pill outline">Default</span>' : ""}<small>${line}</small></span><span class="preview" style="${vars(tokens)}">${mark(32)}<span><span class="sw"><i style="background:var(--bg)"></i><i style="background:var(--surface-2)"></i><i style="background:var(--accent)"></i><i style="background:var(--accent-soft)"></i><i style="background:var(--success-soft-fg)"></i></span><span class="rowx" style="gap:5px"><span class="btn xs primary">Claim</span><span class="pill success">Managed</span></span></span></span></div>`;
+}
+
+document.body.style.cssText = vars(light);
+const NAMES = { mountains: "A · Blue mountains", plum: "B · Plum sky", ember: "C · Thin ember", gold: "D · Gold hour" };
+const LINE = "Warm stone and a low sun.";
+function picker(theme, sundown) {
+  return `<div class="card"><div class="head">Appearance</div><div class="body"><p class="sub" style="margin:0">Colour scheme</p>
+${pickerRow("tidewater", "Tidewater", "Fog greys and a cold-sea blue.", tidewater[theme], false, true)}
+${pickerRow("evergreen", "Evergreen", "Fir green and fog. Success is lake teal.", evergreen[theme], false, false)}
+${pickerRow("dusk", "Dusk", "Violet and indigo, after the sun has gone.", dusk[theme], false, false)}
+${pickerRow("sundown", "Sundown", LINE, sundown, true, false)}
+</div></div>`;
+}
+/** The logo at each size, the direction's swatches, its row in the picker and a dialog, on its dark. */
+function aside(id) {
+  const sw = ["bg", "surface", "surface-2", "surface-3", "accent", "accent-soft", "link", "ring", "danger", "warning-soft-fg", "success-soft-fg", "info-soft-fg"];
+  return `<div><p class="sub">The logo on this dark</p><div class="sizes">${[56, 32, 26, 16].map((s) => `<figure>${mark(s)}<figcaption>${s}</figcaption></figure>`).join("")}<figure><span class="brand">${mark(26)}Lookout</span><figcaption>in the sidebar</figcaption></figure></div></div>
+<div><p class="sub">Its values</p><div class="swatches">${sw.map((k) => `<span><i style="background:var(--${k})"></i>${k.replace("-soft-fg", "").replace("surface", "surf")}</span>`).join("")}</div></div>
+<div><p class="sub">Its row in the picker</p>${pickerRow("sundown", "Sundown", LINE, DIRS[id], true, false)}</div>
+<div><p class="sub">A dialog</p><div class="card"><div class="body"><p style="font-weight:600">Release the app registration</p><p style="color:var(--fg-2)">Nothing changes in Entra or Key Vault, and its Notes stay.</p><div class="rowx" style="justify-content:flex-end"><span class="btn secondary">Cancel</span><span class="btn danger-solid">Release</span></div></div></div></div>`;
+}
+panel("compare", tidewater.dark, "<b>Tidewater</b> · dark, as built", compact());
+panel("compare", evergreen.dark, "<b>Evergreen</b> · dark, as built", compact());
+panel("compare", dusk.dark, "<b>Dusk</b> · dark", compact());
+panel("compare", light, "<b>Sundown</b> · light, approved", compact());
+for (const id of Object.keys(DIRS)) {
+  panel("compare", DIRS[id], `<b>${NAMES[id]}</b>${id === REC ? " · recommended" : ""}`, compact());
+  panel(id, DIRS[id], `<b>${NAMES[id]}</b>${id === REC ? ' · <span class="tag rec">Recommended</span>' : ""}`, gallery());
+  panel(id, DIRS[id], "Logo, values, picker row and a dialog", aside(id));
+}
+panel("scheme", light, "<b>Sundown</b> · Light, as approved", gallery());
+panel("scheme", DIRS[REC], `<b>Sundown</b> · Dark, ${NAMES[REC]}`, gallery());
+panel("picker", light, "Light", picker("light", light));
+panel("picker", DIRS[REC], `Dark, ${NAMES[REC]}`, picker("dark", DIRS[REC]));
+
+// ?only=<id> shows one section alone, for the screenshots.
+const only = new URLSearchParams(location.search).get("only");
+if (only) for (const el of document.querySelectorAll("section, .lede")) el.hidden = el.dataset.only !== only;
+</script>
+</body>
+</html>
