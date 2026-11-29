@@ -16,6 +16,22 @@ describe("validateAppRegistrationSearch", () => {
     },
   );
 
+  it("keeps a client secret's key ID alone, which opens the Client secrets tab", () => {
+    expect(
+      validateAppRegistrationSearch({
+        clientSecret: "k1",
+        tab: "client-secrets",
+        needsAttention: true,
+      }),
+    ).toEqual({ clientSecret: "k1" });
+    // A binding's ID wins: it's on the first tab.
+    expect(validateAppRegistrationSearch({ binding, clientSecret: "k1" })).toEqual({ binding });
+    expect(validateAppRegistrationSearch({ clientSecret: "", tab: "details" })).toEqual({
+      tab: "details",
+    });
+    expect(validateAppRegistrationSearch({ clientSecret: 3 })).toEqual({});
+  });
+
   it("keeps a binding's ID, which opens its tab whatever the tab says", () => {
     expect(validateAppRegistrationSearch({ binding, tab: "details" })).toEqual({ binding });
   });

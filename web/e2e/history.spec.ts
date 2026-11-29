@@ -25,7 +25,7 @@ interface AppRegistrations {
   appRegistrations: {
     id: string;
     displayName: string;
-    clientSecrets: { id: string }[];
+    clientSecrets: { id: string; keyId: string }[];
   }[];
 }
 
@@ -473,6 +473,33 @@ test.describe("tabs that open entries", () => {
     await expect(page).toHaveURL(at(payroll.path));
     await expectTab(page, "Rotation bindings");
     await back(page, at(p.team));
+  });
+
+  test("an app registration's link to a client secret is read once, and Back doesn't mark it again", async ({
+    page,
+  }) => {
+    const p = await setUp(page, { tenant: true });
+    const payroll = p.tenant?.payroll;
+    const secret = payroll?.clientSecrets[0];
+    if (!payroll || !secret) throw new Error("No client secret to link");
+    const marked = page.locator('tr[aria-current="true"]');
+
+    await page.goto(p.team);
+    await expect(heading(page, "Payments")).toBeVisible();
+    await page.goto(`${payroll.path}?tab=client-secrets&clientSecret=${secret.keyId}`);
+    // The link opens Client secrets, marks the row, and leaves the URL in
+    // place of its entry.
+    await expect(page).toHaveURL(at(payroll.path, "?tab=client-secrets"));
+    await expectTab(page, "Client secrets");
+    await expect(marked).toContainText(secret.keyId);
+    await openTab(page, "Details");
+    await back(page, at(payroll.path, "?tab=client-secrets"));
+    await expectTab(page, "Client secrets");
+    await back(page, at(p.team));
+    // Forward returns to the tab, not the link: nothing is marked again.
+    await forward(page, at(payroll.path, "?tab=client-secrets"));
+    await expectTab(page, "Client secrets");
+    await expect(marked).toHaveCount(0);
   });
 
   test("an Entra tenant's, and an app registration opened from one", async ({ page }) => {

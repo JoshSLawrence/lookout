@@ -154,6 +154,11 @@ test("audit entries open the places that show what they name, and who wrote them
       "aria-selected",
       "true",
     );
+    // Its row is marked, and the link's instruction leaves the URL.
+    await expect(page.locator('tr[aria-current="true"]')).toContainText(p.payroll.secret.keyId);
+    await expect(page).toHaveURL(
+      new RegExp(`/app-registrations/${p.payroll.id}\\?tab=client-secrets$`),
+    );
     // It opened an entry of its own: Back is the audit log.
     await page.goBack();
     await expect(page).toHaveURL(new RegExp(`${audit}$`));

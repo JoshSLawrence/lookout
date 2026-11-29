@@ -375,7 +375,7 @@ describe("the places an audit sentence links to (#294, slice 6)", () => {
     ...over,
   });
 
-  it("opens a client secret on its app registration's Client secrets tab", () => {
+  it("opens a client secret on its app registration's Client secrets tab, marked", () => {
     const e = at({
       action: "client_secret.orphan_reported",
       target: { type: "app_registration", id: appId },
@@ -383,6 +383,21 @@ describe("the places an audit sentence links to (#294, slice 6)", () => {
       details: { appRegistration: "Payroll API", clientSecret: "ci", keyId: "k1" },
     });
     expect(places(e, [{ type: "client_secret", id: "k1" }])).toEqual([
+      {
+        label: "ci, client secret",
+        to: "/o/$orgSlug/app-registrations/$appRegistrationId",
+        params: { orgSlug: "contoso", appRegistrationId: appId },
+        search: { tab: "client-secrets", clientSecret: "k1" },
+      },
+    ]);
+    // Several with one name open the tab, and mark none of them.
+    const several = at({
+      action: "client_secret.orphan_ambiguous",
+      target: { type: "app_registration", id: appId },
+      appRegistrationId: appId,
+      details: { appRegistration: "Payroll API", clientSecret: "ci", keyIds: ["k1", "k2"] },
+    });
+    expect(places(several, [{ type: "client_secret", id: "k2" }])).toEqual([
       {
         label: "ci, client secret",
         to: "/o/$orgSlug/app-registrations/$appRegistrationId",

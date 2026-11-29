@@ -128,7 +128,11 @@ export function auditNamePage(
       return {
         to: "/o/$orgSlug/app-registrations/$appRegistrationId",
         params: { orgSlug, appRegistrationId: name.appRegistrationId },
-        search: { tab: "client-secrets" },
+        // One of several with one name opens their tab, unmarked.
+        search:
+          name.anyOf === undefined
+            ? { tab: "client-secrets", clientSecret: name.id }
+            : { tab: "client-secrets" },
       };
     // A decided request is in the Requests list's Decided tab, filtered
     // to its kind and Team (#294, D12).

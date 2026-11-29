@@ -17,25 +17,32 @@ export type AppRegistrationTab = (typeof appRegistrationTabs)[number];
  * The app registration page's search: the open tab, such as ?tab=activity,
  * unless it's Rotation bindings, the default; or, in a link to one of its
  * Rotation bindings in the table, that binding's ID, ?binding=…, which opens
- * that tab. Each tab's own filters are kept with it: Rotation bindings'
+ * that tab; or, in a link to one of its client secrets, its key ID,
+ * ?clientSecret=…, which opens the Client secrets tab. Each tab's own filters are kept with it: Rotation bindings'
  * ?needsAttention=true, and the Activity's, named as the audit log's are.
  */
 export interface AppRegistrationSearch extends AuditFilters {
   tab?: Exclude<AppRegistrationTab, "bindings">;
   binding?: string;
+  /** A client secret's key ID, whose row a link marks. */
+  clientSecret?: string;
   /** Shows only the Rotation bindings that need attention. */
   needsAttention?: true;
 }
 
 /**
- * Keeps a binding's ID, or else a known tab and its filters, from a URL's
- * search.
+ * Keeps a binding's ID, or else a client secret's key ID, or else a known
+ * tab and its filters, from a URL's search. Each ID is a one-time
+ * instruction, kept alone: the page reads it, then takes it out.
  */
 export function validateAppRegistrationSearch(
   search: Record<string, unknown>,
 ): AppRegistrationSearch {
   if (typeof search.binding === "string" && search.binding !== "") {
     return { binding: search.binding };
+  }
+  if (typeof search.clientSecret === "string" && search.clientSecret !== "") {
+    return { clientSecret: search.clientSecret };
   }
   const tab = appRegistrationTabs.find((t) => t === search.tab);
   if (tab === undefined || tab === "bindings") {
