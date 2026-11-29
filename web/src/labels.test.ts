@@ -831,18 +831,18 @@ describe("failed rotations", () => {
 
   it("says what Graph said, by its status and code", () => {
     expect(describeAuditEntry(failed("rotation_binding.rotation_failed", graph))).toBe(
-      "Rotation of Contoso HR Portal into hr-portal failed: Graph said 400 Request_BadRequest",
+      "Rotation of Contoso HR Portal into hr-portal failed. Graph said: 400 Request_BadRequest",
     );
     expect(
       describeAuditEntry(failed("rotation_binding.rotation_failed", { ...graph, failing: true })),
     ).toBe(
-      "Rotation of Contoso HR Portal into hr-portal failed: Graph said 400 Request_BadRequest; the binding is failing",
+      "Rotation of Contoso HR Portal into hr-portal failed; the binding is failing. Graph said: 400 Request_BadRequest",
     );
     expect(
       describeAuditEntry(failed("rotation_binding.rotation_failed", { graphStatus: 502 })),
-    ).toBe("Rotation of Contoso HR Portal into hr-portal failed: Graph said 502");
+    ).toBe("Rotation of Contoso HR Portal into hr-portal failed. Graph said: 502");
     expect(describeAuditEntry(failed("connection.rotation_failed", graph))).toMatch(
-      /^Self-rotation of .+ failed: Graph said 400 Request_BadRequest$/,
+      /^Self-rotation of .+ failed. Graph said: 400 Request_BadRequest$/,
     );
   });
 

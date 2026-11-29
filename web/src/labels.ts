@@ -521,14 +521,14 @@ function described(e: AuditEntry, words: string): AuditName {
 }
 
 /**
- * What Microsoft Graph said of a failed rotation, its status and code, as
- * the entry's details hold them, or "" if it said nothing: the message and
- * request IDs are in the details too.
+ * What Microsoft Graph said of a failed rotation, to end its sentence with:
+ * its status and code, from the entry's details, in the last error's form,
+ * or "" if it said nothing. The message and request IDs are in the details.
  */
 function graphSaid(d: Record<string, unknown>): string {
   if (typeof d.graphStatus !== "number") return "";
   const code = text(d, "graphCode");
-  return `: Graph said ${String(d.graphStatus)}${code ? ` ${code}` : ""}`;
+  return `. Graph said: ${String(d.graphStatus)}${code ? ` ${code}` : ""}`;
 }
 
 /** Describes an audit entry in a sentence, from its action and details. */
@@ -769,7 +769,7 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return `Resumed the Rotation binding ${text(d, "keyVaultSecretName")}: ${text(d, "appRegistration")} was restored in Entra`;
     case "rotation_binding.rotation_failed":
       return d.failing === true
-        ? `Rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")} failed${graphSaid(d)}; the binding is failing`
+        ? `Rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")} failed; the binding is failing${graphSaid(d)}`
         : `Rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")} failed${graphSaid(d)}`;
     case "rotation_binding.rotation_refused":
       if (d.untagged === true) {
@@ -785,7 +785,7 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return s`Rotated the client secret of ${connectionName(e)}`;
     case "connection.rotation_failed":
       return d.failing === true
-        ? s`Self-rotation of ${connectionName(e)} failed again${graphSaid(d)}; it keeps failing`
+        ? s`Self-rotation of ${connectionName(e)} failed again; it keeps failing${graphSaid(d)}`
         : s`Self-rotation of ${connectionName(e)} failed${graphSaid(d)}`;
     case "connection.cleaned_up":
       return s`Removed a superseded client secret of ${connectionName(e)}`;
