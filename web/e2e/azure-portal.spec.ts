@@ -23,15 +23,19 @@ test("an app registration's page opens it in the Azure portal, in a new tab", as
   await expect(header.getByRole("heading", { name: "Contoso Payroll API" })).toBeVisible();
 
   await page.getByRole("tab", { name: "Details" }).click();
-  const appId = await page
-    .getByRole("main")
-    .locator("dt", { hasText: "Application (client) ID" })
-    .locator("xpath=following-sibling::dd[1]")
-    .innerText();
-  expect(appId).toMatch(/^[0-9a-f-]{36}$/);
+  const detail = (term: string) =>
+    page
+      .getByRole("main")
+      .locator("dt", { hasText: term })
+      .locator("xpath=following-sibling::dd[1]")
+      .innerText();
+  const appId = await detail("Application (client) ID");
+  const objectId = await detail("Object ID");
+  for (const id of [appId, objectId]) expect(id).toMatch(/^[0-9a-f-]{36}$/);
+  expect(objectId).not.toBe(appId);
 
   const link = header.getByRole("link", { name: "Open in the Azure portal (opens in a new tab)" });
-  const url = `https://portal.azure.com/#@${tenantId}/view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/Overview/appId/${appId}`;
+  const url = `https://portal.azure.com/#@${tenantId}/view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/Overview/appId/${appId}/objectId/${objectId}/isMSAApp~/false`;
   await expect(link).toHaveAttribute("href", url);
   await expect(link).toHaveAttribute("target", "_blank");
   await expect(link).toHaveAttribute("rel", "noopener noreferrer");

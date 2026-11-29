@@ -6,29 +6,43 @@
 
 const portal = "https://portal.azure.com";
 
-/** A GUID, as Entra writes tenant and application (client) IDs. */
+/** A GUID, as Entra writes tenant, application (client) and object IDs. */
 const guid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+const isGuid = (id: string | null | undefined): id is string => !!id && guid.test(id);
+
+/** The IDs of an app registration that its page in the portal needs. */
+export interface PortalAppRegistration {
+  /** The Entra tenant's ID. */
+  entraTenantId: string | null | undefined;
+  /** The application (client) ID. */
+  appId: string | null | undefined;
+  /** The application object's ID. */
+  objectId: string | null | undefined;
+}
 
 /**
  * The Azure portal's page of an app registration, its Overview, in its Entra
- * tenant: the portal changes to that directory first. Undefined unless both
- * IDs are GUIDs, so nothing else is ever put in the URL, and the page shows
- * no link without one.
+ * tenant: the portal changes to that directory first. Undefined unless all
+ * three IDs are GUIDs, so nothing else is ever put in the URL, and the page
+ * shows no link without one.
  *
- * Microsoft documents no link to an app registration. This is the form #340
- * gives, with the tenant after `#@`. The other in use puts the tenant in the
- * path, as the Microsoft Entra admin center's documented links do:
+ * Microsoft documents no link to an app registration. This form, with the
+ * application object's ID and isMSAApp~/false, is the one the owner has
+ * working in another app. Should it stop working, the design's two earlier
+ * candidates, with the application (client) ID alone, are:
  *
+ *   https://portal.azure.com/#@<tenant-id>/view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/Overview/appId/<app-id>
  *   https://portal.azure.com/<tenant-id>#view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/Overview/appId/<app-id>
- *
- * The pull request that added this records which the checks by hand chose.
  */
-export function azurePortalAppRegistrationUrl(
-  tenantId: string | null | undefined,
-  appId: string | null | undefined,
-): string | undefined {
-  if (!tenantId || !appId || !guid.test(tenantId) || !guid.test(appId)) return undefined;
-  const tenant = tenantId.toLowerCase();
+export function azurePortalAppRegistrationUrl({
+  entraTenantId,
+  appId,
+  objectId,
+}: PortalAppRegistration): string | undefined {
+  if (!isGuid(entraTenantId) || !isGuid(appId) || !isGuid(objectId)) return undefined;
+  const tenant = entraTenantId.toLowerCase();
   const app = appId.toLowerCase();
-  return `${portal}/#@${tenant}/view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/Overview/appId/${app}`;
+  const object = objectId.toLowerCase();
+  return `${portal}/#@${tenant}/view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/Overview/appId/${app}/objectId/${object}/isMSAApp~/false`;
 }

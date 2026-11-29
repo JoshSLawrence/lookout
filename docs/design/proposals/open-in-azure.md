@@ -1,6 +1,6 @@
 # An "Open in the Azure portal" link on an app registration's page (#340)
 
-**Status: accepted by the owner on 2026-11-28, with every recommendation: D1, no Azure icon or styling; D2, "Open in the Azure portal"; D3, the header's line; D4, the trademark notice in `README.md`; D5, `portal.azure.com` only. Built, with form 1 of §3.1 until the checks by hand say otherwise.** [`direction.md` §3](../direction.md#3-component-patterns) (the app registration page) is the guide to it as it is.
+**Status: accepted by the owner on 2026-11-28, with every recommendation: D1, no Azure icon or styling; D2, "Open in the Azure portal"; D3, the header's line; D4, the trademark notice in `README.md`; D5, `portal.azure.com` only. Built, with the URL form of §3.1 that the owner confirmed from a working app.** [`direction.md` §3](../direction.md#3-component-patterns) (the app registration page) is the guide to it as it is.
 
 **Mockup:** [`open-in-azure/index.html`](open-in-azure/index.html). Open it in a browser: no server, no network. It shows three places for the link, each in light and in dark, at the page's width and on a phone. ![The three placements](open-in-azure/placement.png)
 
@@ -10,7 +10,7 @@ Code references are as of `da6a7a07`. Microsoft's pages were read on 2026-11-28.
 
 - **The words are allowed; the logo isn't.** Microsoft's published terms let anyone name its products in text. They don't let a product use its logos or icons without a licence. So the link says "Open in the Azure portal" and carries the usual external-link icon, with no Azure icon and no Azure colours.
 - **It's a link in the header's line,** not a button. The action group doesn't change.
-- **The URL's form isn't documented by Microsoft.** Two forms are in use. The build checks them by hand against a real tenant, and keeps the one that passes.
+- **The URL's form isn't documented by Microsoft.** The owner confirmed one from an app of theirs where it works, with the tenant, application (client) and object IDs. The two candidates this proposal first had are kept as a fallback.
 
 ## Decisions for the owner
 
@@ -99,7 +99,7 @@ The other two, both in the mockup:
 - Focus: the `--ring` outline, as every link.
 - Contrast: `--link` on `--bg`, 8.1:1 in light and 10.5:1 in dark for the default scheme. `contrast.test.ts` already checks that pair in every colour scheme and both themes, so a new scheme can't break it.
 - It shows for every app registration, a connection's included, where it follows the sentence about the connection.
-- It doesn't show once the app registration is Deleted in Entra: the portal has no such page for it then. It doesn't show if either ID isn't a GUID (§3.2).
+- It doesn't show once the app registration is Deleted in Entra: the portal has no such page for it then. It doesn't show unless the tenant, application (client) and object IDs are all GUIDs (§3.2).
 
 ## 3. The link
 
@@ -114,14 +114,23 @@ What is documented:
 
 Outside Microsoft's pages, the CLI for Microsoft 365's [`app open`](https://pnp.github.io/cli-microsoft365/cmd/app/app-open) command builds the same blade's URL from the application ID, with no tenant.
 
-So there are two candidate forms. Both put the tenant ID and the application (client) ID in the same blade path; they differ in where the tenant goes.
+**The form Lookout uses, confirmed by the owner from a working app** (an app of their own that links to app registrations this way):
+
+```
+https://portal.azure.com/#@<tenant-id>/view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/Overview/appId/<app-id>/objectId/<object-id>/isMSAApp~/false
+```
+
+- `<tenant-id>` is the Entra tenant's ID, `<app-id>` the application (client) ID, and `<object-id>` the application object's ID, which Lookout already mirrors from Graph (`AppRegistration.objectId`, the application's `id`).
+- `Overview` is the blade's page.
+
+**Fallback.** Before the owner's form, this proposal had two candidates, built from the tenant ID and the application (client) ID alone, which differ in where the tenant goes. They're kept, in a comment in `azurePortal.ts` too, in case the confirmed form stops working:
 
 | # | Form | Source |
 |---|---|---|
 | 1 | `https://portal.azure.com/#@<tenant-id>/view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/Overview/appId/<app-id>` | #340 |
 | 2 | `https://portal.azure.com/<tenant-id>#view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/Overview/appId/<app-id>` | The tenant as the path, the form documented for the Entra admin center |
 
-**The build tries form 1, then form 2, by hand, and keeps the first that passes every check below.** It can't be automated: it needs a signed-in browser. The pull request records which form passed and the result of each check.
+**The owner checks the confirmed form by hand on the demo,** against every check below. It can't be automated: it needs a signed-in browser. The pull request records the result of each check.
 
 | # | Signed in to the portal as | Expected |
 |---|---|---|
@@ -132,16 +141,16 @@ So there are two candidate forms. Both put the tenant ID and the application (cl
 | 5 | A member of a tenant Lookout syncs without delta queries | The Overview |
 | 6 | Someone with no access to that tenant | The portal's own error. Lookout can do nothing more |
 
-If neither form passes checks 2 and 3, use the form that passes 1, 4 and 5, and say in the pull request that the portal doesn't change directory by URL.
+If it fails, try the fallback forms in turn and keep the first that passes. If none passes checks 2 and 3, use the one that passes 1, 4 and 5, and say in the pull request that the portal doesn't change directory by URL.
 
 ### 3.2 The helper
 
-One function, in the web app, which already holds both IDs on `AppRegistration` (`entraTenantId`, `appId`). No API change.
+One function, in the web app, which already holds the three IDs on `AppRegistration` (`entraTenantId`, `appId`, `objectId`). No API change.
 
-- `web/src/azurePortal.ts`: `azurePortalAppRegistrationUrl(tenantId: string, appId: string): string | undefined`.
-- It returns `undefined` unless both are GUIDs (`/^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i`), and lower-cases them. So nothing but two GUIDs is ever put in the URL, and the page shows no link without one.
+- `web/src/azurePortal.ts`: `azurePortalAppRegistrationUrl({ entraTenantId, appId, objectId }): string | undefined`.
+- It returns `undefined` unless all three are GUIDs (`/^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i`), and lower-cases them. So nothing but three GUIDs is ever put in the URL, and the page shows no link without them.
 - The host is one constant, `https://portal.azure.com`.
-- `azurePortal.test.ts`: the exact URL for a sample pair; `undefined` for an empty, a malformed and a non-GUID value; upper-case input comes out lower-case.
+- `azurePortal.test.ts`: the exact URL for a sample set of IDs; `undefined` for a missing, an empty, a malformed and a non-GUID value of each; upper-case input comes out lower-case.
 
 ### 3.3 Sovereign clouds (D5)
 

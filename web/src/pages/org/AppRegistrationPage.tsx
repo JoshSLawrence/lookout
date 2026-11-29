@@ -435,11 +435,11 @@ function TenantAndTeam({
  * line. It sends no Referer, and the portal can't reach back to Lookout. No
  * Azure logo, icon or colour: Microsoft's terms don't allow them here
  * (docs/design/proposals/open-in-azure.md). None once Entra has deleted the
- * app registration, as the portal has no page of it then, nor without both
- * of its IDs.
+ * app registration, as the portal has no page of it then, nor without its
+ * tenant, application (client) and object IDs.
  */
 function AzurePortalLink({ app, before }: { app: AppRegistration; before: string }) {
-  const href = azurePortalAppRegistrationUrl(app.entraTenantId, app.appId);
+  const href = azurePortalAppRegistrationUrl(app);
   if (href === undefined || app.deletedInEntraAt) return null;
   return (
     <>

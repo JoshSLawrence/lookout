@@ -1073,7 +1073,7 @@ describe("who may change what", () => {
 });
 
 describe("the link to the Azure portal", () => {
-  const portalUrl = `https://portal.azure.com/#@${app.entraTenantId}/view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/Overview/appId/${app.appId}`;
+  const portalUrl = `https://portal.azure.com/#@${app.entraTenantId}/view/Microsoft_AAD_RegisteredApps/ApplicationMenuBlade/~/Overview/appId/${app.appId}/objectId/${app.objectId}/isMSAApp~/false`;
   const portalLink = () =>
     header().queryByRole("link", { name: "Open in the Azure portal (opens in a new tab)" });
 
@@ -1114,6 +1114,8 @@ describe("the link to the Azure portal", () => {
     ["the tenant ID", { entraTenantId: "contoso.onmicrosoft.com" }],
     ["the app ID", { appId: "not-a-guid" }],
     ["the app ID, when empty", { appId: "" }],
+    ["the object ID", { objectId: "not-a-guid" }],
+    ["the object ID, when empty", { objectId: "" }],
   ])("isn't there unless %s is a GUID", async (_, over) => {
     await show([], { appRegistration: { ...app, ...over } });
     expect(header().getByRole("link", { name: "Payments" })).toBeVisible();
