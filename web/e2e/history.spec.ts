@@ -1185,6 +1185,79 @@ test.describe("how a page was left comes back with its entry", () => {
     await page.unrouteAll({ behavior: "wait" });
   });
 
+  test("the master list, after many filters on the page after it: still where it was", async ({
+    page,
+  }) => {
+    const p = await setUp(page, { tenant: true });
+    const list = at(`${p.o}/app-registrations`);
+    await moreAppRegistrations(page, p.api, { paged: false });
+    await page.setViewportSize({ width: 1280, height: 500 });
+    await openOverview(page, p.org);
+    await orgTab(page, "App registrations").click();
+    await expect(page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ })).toHaveCount(
+      6,
+    );
+    const y = await scrollWindow(page);
+    expect(y).toBeGreaterThan(0);
+
+    // More filter changes than the entries remembered: each changes the
+    // entry it's on, so they're still one entry.
+    await orgTab(page, "Teams").click();
+    const which = page.getByRole("main").getByRole("group", { name: "Which Teams" });
+    for (let i = 0; i < 55; i++) {
+      const mine = i % 2 === 0;
+      await which.getByRole("button", { name: mine ? /^Your Teams/ : /^All Teams/ }).click();
+      await expect(page).toHaveURL(at(`${p.o}/teams`, `?mine=${String(mine)}`));
+    }
+    await back(page, list);
+    await expect(page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ })).toHaveCount(
+      6,
+    );
+    await expect.poll(() => scrollY(page)).toBe(y);
+    await page.unrouteAll({ behavior: "wait" });
+  });
+
+  test("the master list, once it has gone from the cache: moving the window stops it following", async ({
+    page,
+  }) => {
+    const p = await setUp(page, { tenant: true });
+    const list = at(`${p.o}/app-registrations`);
+    const answers = await moreAppRegistrations(page, p.api, { paged: false });
+    await page.setViewportSize({ width: 1280, height: 300 });
+    await page.clock.install();
+    await openOverview(page, p.org);
+    await orgTab(page, "App registrations").click();
+    await expect(page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ })).toHaveCount(
+      6,
+    );
+    const y = await scrollWindow(page);
+    await orgTab(page, "Teams").click();
+    await expect(heading(page, "Teams")).toBeVisible();
+    await page.clock.fastForward("06:00");
+    const release = answers.hold();
+    await back(page, list);
+    await expect(page.getByText("Loading app registrations…")).toBeAttached();
+    // The short page stopped the window short of where it was.
+    const short = await scrollY(page);
+    expect(short).toBeGreaterThan(20);
+    expect(short).toBeLessThan(y);
+    // Moved without a key, a wheel or a touch, as by dragging the scrollbar.
+    const moved = await scrollWindow(page, short - 20);
+    release();
+    await expect(page.getByRole("main").getByRole("link", { name: /^Fabrikam copy/ })).toHaveCount(
+      6,
+    );
+    // Once the page has laid out what loaded, the window is where it was moved.
+    await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(resolve));
+        }),
+    );
+    expect(await scrollY(page)).toBe(moved);
+    await page.unrouteAll({ behavior: "wait" });
+  });
+
   test("an app registration's tabs: Back and Forward return each to where it was scrolled", async ({
     page,
   }) => {

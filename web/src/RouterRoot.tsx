@@ -41,19 +41,29 @@ function useScrollMemory() {
 
     // The entry Back or Forward last reached, until it has rendered.
     let traversed: string | undefined;
+    // The entry the history is on, and those replaced since the last page
+    // rendered, which aren't left: they're the same entry under a new key.
+    let current = entryKey(router.history.location);
+    const replaced = new Set<string>();
     const unsubscribeHistory = router.history.subscribe(({ location, action }) => {
-      traversed =
-        action.type === "PUSH" || action.type === "REPLACE" ? undefined : entryKey(location);
+      const key = entryKey(location);
+      if (action.type === "REPLACE") {
+        replaced.add(current);
+        EntryMemory.replaced(current, key);
+      }
+      traversed = action.type === "PUSH" || action.type === "REPLACE" ? undefined : key;
+      current = key;
     });
     // Where the window is as an entry is left, before the next page renders.
     const unsubscribeLeave = router.subscribe("onBeforeLoad", ({ fromLocation }) => {
-      if (fromLocation) {
+      if (fromLocation && !replaced.has(entryKey(fromLocation))) {
         scrolled.set(entryKey(fromLocation), { left: window.scrollX, top: window.scrollY });
       }
     });
     let stopFollowing: (() => void) | undefined;
     // After the router's own, which puts a page it opens at the top.
     const unsubscribeRendered = router.subscribe("onRendered", ({ toLocation }) => {
+      replaced.clear();
       stopFollowing?.();
       const key = entryKey(toLocation);
       const saved = traversed === key ? scrolled.get(key) : undefined;
@@ -74,25 +84,46 @@ function useScrollMemory() {
   }, [router]);
 }
 
-/** Scrolls the window to where it was, and on as the page grows; answers how to stop. */
+/**
+ * Scrolls the window to where it was, and on as the page grows; answers how
+ * to stop. Moving the window any other way, such as by its scrollbar,
+ * stops it too.
+ */
 function follow({ left, top }: { left: number; top: number }): () => void {
   window.scrollTo({ left, top });
   const there = () => Math.abs(window.scrollY - top) < 1;
   // Without a layout, as in tests, nothing grows.
   if (there() || typeof ResizeObserver === "undefined") return () => undefined;
-  const observer = new ResizeObserver(() => {
+  const height = () => document.documentElement.scrollHeight;
+  // Where this last put the window, which the page may have cut short, and
+  // how tall the page was then.
+  let put = window.scrollY;
+  let tall = height();
+  const reach = () => {
     if (!there()) window.scrollTo({ left, top });
+    put = window.scrollY;
+    tall = height();
     if (there()) stop();
-  });
+  };
+  const observer = new ResizeObserver(reach);
+  // The window moved from where this put it: by the person, unless the page
+  // changed height, which moves it too, such as by cutting it short.
+  const moved = () => {
+    if (Math.abs(window.scrollY - put) < 1) return;
+    if (height() !== tall) reach();
+    else stop();
+  };
   const timer = setTimeout(stop, FOLLOW_MS);
   function stop() {
     observer.disconnect();
     clearTimeout(timer);
+    window.removeEventListener("scroll", moved);
     for (const move of ownMoves) window.removeEventListener(move, stop, true);
   }
   for (const move of ownMoves) {
     window.addEventListener(move, stop, { capture: true, passive: true });
   }
+  window.addEventListener("scroll", moved, { passive: true });
   observer.observe(document.body);
   return stop;
 }

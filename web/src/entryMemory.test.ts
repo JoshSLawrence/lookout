@@ -21,6 +21,37 @@ describe("EntryMemory", () => {
     expect(memory.has("entry 1")).toBe(false);
   });
 
+  it("moves an entry's value to its new key when it's replaced, in every memory, so filters take no room", () => {
+    const scroll = new EntryMemory<number>();
+    const rows = new EntryMemory<string>();
+    scroll.set("list", 371);
+    rows.set("list", "Payroll open");
+    scroll.set("members 0", 0);
+    // 55 changes of a search on the entry after the list, each a new key.
+    for (let i = 1; i <= 55; i++) {
+      EntryMemory.replaced(`members ${String(i - 1)}`, `members ${String(i)}`);
+    }
+    expect(scroll.get("list")).toBe(371);
+    expect(scroll.get("members 55")).toBe(0);
+    expect(scroll.has("members 54")).toBe(false);
+    expect(scroll.size).toBe(2);
+
+    // A filter on the list itself takes both its values with it.
+    EntryMemory.replaced("list", "list, filtered");
+    expect(scroll.get("list, filtered")).toBe(371);
+    expect(rows.get("list, filtered")).toBe("Payroll open");
+    expect(rows.has("list")).toBe(false);
+  });
+
+  it("keeps what the new key has, if it has anything, when replaced", () => {
+    const memory = new EntryMemory<number>();
+    memory.set("a", 1);
+    memory.set("b", 2);
+    EntryMemory.replaced("a", "b");
+    expect(memory.get("b")).toBe(2);
+    expect(memory.has("a")).toBe(false);
+  });
+
   it("is never in browser storage", () => {
     const memory = new EntryMemory<number>();
     memory.set("entry", 1);

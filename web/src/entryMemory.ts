@@ -16,9 +16,32 @@ export function entryKey(location: Pick<ParsedLocation, "state" | "href">): stri
  * REMEMBERED_ENTRIES entries: in memory only, for as long as the tab's page
  * lives. Nothing goes in browser storage, so a reload, or a new tab, starts
  * afresh (direction.md §3, Back and Forward).
+ *
+ * A filter, which changes the entry it's on, gives the entry a new key:
+ * EntryMemory.replaced moves each memory's value there, so it's still one
+ * entry, and filters don't push older entries out.
  */
 export class EntryMemory<V> {
+  static readonly #all = new Set<EntryMemory<unknown>>();
+
+  /** Moves every memory's value for an entry to the key it has once replaced. */
+  static replaced(from: string, to: string) {
+    if (from === to) return;
+    for (const memory of EntryMemory.#all) memory.#move(from, to);
+  }
+
   readonly #entries = new Map<string, V>();
+
+  constructor() {
+    EntryMemory.#all.add(this);
+  }
+
+  #move(from: string, to: string) {
+    const value = this.#entries.get(from);
+    if (value === undefined) return;
+    this.#entries.delete(from);
+    if (!this.#entries.has(to)) this.set(to, value);
+  }
 
   get(key: string): V | undefined {
     return this.#entries.get(key);
