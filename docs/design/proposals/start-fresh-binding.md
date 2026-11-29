@@ -229,7 +229,7 @@ Order: 1, 2, 3. Slice 1 stands alone and unblocks the B2C capture (§9). Slices 
 | D8 | Graph's exact words | **In the last error, wherever it's shown, and in the audit entry, for every rotation** (§9) | On the page and in the audit log only; the email keeps Lookout's sentence |
 | D9 | Ship slice 1 first, to capture the B2C error with today's form | **Yes** | Wait for slices 2 and 3 |
 
-**Accepted with D8:** a message Lookout keeps can hold a bare URL, such as `https://aka.ms/…`, and mail clients show a bare URL in an email's text as a link. Only something in the path to Graph could put one there, and the same could already write the rest of the message, so it's accepted. A URL with a query string is withheld, by the rules above.
+**Accepted with D8:** a message Lookout keeps can hold a bare URL, such as `https://aka.ms/…`, and mail clients show a bare URL in an email's text as a link. Only something in the path to Graph could put one there, and the same could already write the rest of the message, so it's accepted. In an `addPassword` answer, a URL with a query string is withheld, by the rules above; in other answers it's kept.
 
 ## 14. Unsure of
 
