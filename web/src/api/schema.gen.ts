@@ -2631,11 +2631,11 @@ export interface paths {
          *     may refuse it for some sign-ins for a few minutes. Team owners of the
          *     claiming Team, and Organization admins, can. Asking again before it's
          *     written changes nothing. If no rotation is waiting, because it hasn't
-         *     created the client secret yet, has written it already or isn't
-         *     running, it answers 409 `not_waiting`. While the binding is `paused`
-         *     it answers 409 `deleted_in_entra`, or `binding_paused` if the app
-         *     registration is back in Entra and the next sync hasn't resumed it
-         *     yet.
+         *     created the client secret yet, is writing it for no request to write
+         *     it now, or isn't running, it answers 409 `not_waiting`. While the
+         *     binding is `paused` it answers 409 `deleted_in_entra`, or
+         *     `binding_paused` if the app registration is back in Entra and the
+         *     next sync hasn't resumed it yet.
          */
         post: operations["writeRotationNow"];
         delete?: never;

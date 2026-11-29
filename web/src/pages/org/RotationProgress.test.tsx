@@ -678,12 +678,12 @@ describe("Write now", () => {
       handlers.writeRotationNowError(
         409,
         "not_waiting",
-        "This rotation has already written the client secret, or isn't running.",
+        "This rotation isn't waiting any more: it's writing the client secret now, or isn't running.",
       ),
     );
     await userEvent.click(within(dialog).getByRole("button", { name: "Write now" }));
-    expect(await within(dialog).findByText(/already written the client secret/)).toHaveTextContent(
-      "This rotation has already written the client secret, or isn't running.",
+    expect(await within(dialog).findByText(/isn't waiting any more/)).toHaveTextContent(
+      "This rotation isn't waiting any more: it's writing the client secret now, or isn't running.",
     );
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(dialog).not.toBeInTheDocument();

@@ -644,7 +644,11 @@ func TestWriteNowAsTheWaitEnds(t *testing.T) {
 		if r := o.binding().Rotation; r == nil || r.CreatedAt == nil || r.WritesAt != nil || r.WriteNow != nil {
 			t.Errorf("the rotation writing is %+v, want it to say that nobody hurried it", r)
 		}
-		wantError(t, o.writeNow(o.blake), http.StatusConflict, "not_waiting")
+		res := o.writeNow(o.blake)
+		wantStatus(t, res, http.StatusConflict)
+		if e := decode[api.Error](t, res); e.Code != "not_waiting" || !strings.Contains(e.Message, "it's writing the client secret now") {
+			t.Errorf("Write now as it writes: %s %q, want not_waiting, saying it's writing", e.Code, e.Message)
+		}
 	}
 	o.rotate(bindings.OutcomeRotated)
 	o.h.hooks.beforeSetSecret = nil

@@ -456,7 +456,7 @@ func bindingFailure(err error, notFound string) (apiError, error) {
 		{bindings.ErrNotSuperseded, http.StatusNotFound, "client_secret_not_found", "This Rotation binding has no superseded client secret with this key ID. It may have been cleaned up already; reload the app registration."},
 		{bindings.ErrAppNameMismatch, http.StatusBadRequest, "app_registration_name_mismatch", "Type the app registration's name exactly as it's shown to confirm deleting the client secret."},
 		{bindings.ErrBindingPaused, http.StatusConflict, "binding_paused", "This Rotation binding is paused because its app registration was deleted in Entra. Restore the app registration in Entra within 30 days of its deletion; the binding resumes at the next sync."},
-		{bindings.ErrNotWaiting, http.StatusConflict, "not_waiting", "This rotation has already written the client secret, or isn't running."},
+		{bindings.ErrNotWaiting, http.StatusConflict, "not_waiting", "This rotation isn't waiting any more: it's writing the client secret now, or isn't running."},
 		{bindings.ErrNotBroken, http.StatusConflict, "binding_not_broken", "This Rotation binding isn't broken: its current client secret is still in Entra, so there's nothing to repair. Reload the app registration."},
 		{bindings.ErrBindingBusy, http.StatusConflict, "rotation_in_progress", "Lookout is rotating this Rotation binding's client secret, or cleaning up its superseded ones, right now. Try again in a minute."},
 		{bindings.ErrBindingChanged, http.StatusConflict, "binding_changed", "Someone changed this Rotation binding's vault or Key Vault secret name while you were editing it. Reload it, check it, and save again."},
