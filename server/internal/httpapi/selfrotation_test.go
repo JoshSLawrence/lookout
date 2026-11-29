@@ -865,3 +865,39 @@ func TestSelfRotationValuesNeverLeak(t *testing.T) {
 		}
 	}
 }
+
+// TestSelfRotationCleanupDoesNotTrustALaggingRead covers a superseded
+// connection client secret that has expired, superseded moments ago, whose
+// removal Graph fails once, when the read that follows comes from a replica
+// that doesn't have it yet: it isn't forgotten as already gone, and the next
+// look removes it (#306).
+func TestSelfRotationCleanupDoesNotTrustALaggingRead(t *testing.T) {
+	parallel(t)
+	o := newSelfRotationOrg(t)
+	h := o.h
+	contoso := o.contoso
+	id := h.entraSelfRotationID(contoso)
+	conn := connectionAppID(contoso)
+	seeded := h.fakeApp(contoso, conn).ClientSecrets[0]
+	h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
+	h.shiftClock(160)
+	h.mustSelfRotate(id, false, selfrotation.OutcomeRotated)
+	h.shiftClock(0)
+	h.exec(`UPDATE connection_superseded_client_secrets SET end_at = now() - interval '1 minute' WHERE key_id = $1`, seeded.KeyID)
+	h.graph.FailNextRemovePasswords(contoso, 1)
+	h.lagging(seeded.KeyID)
+	h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
+	if !slices.Contains(clientSecretKeyIDs(h.fakeApp(contoso, conn)), seeded.KeyID) {
+		t.Fatal("the client secret is gone from Entra, so this proves nothing")
+	}
+	if sr := h.entraTenant(o.blake, "contoso", contoso).SelfRotation; len(sr.SupersededClientSecrets) != 1 || sr.SupersededClientSecrets[0].KeyId != seeded.KeyID {
+		t.Fatalf("superseded after the failed removal: %+v, want it still tracked", sr.SupersededClientSecrets)
+	}
+	if slices.Contains(h.auditActions(o.orgID), "connection.cleaned_up") {
+		t.Error("a cleanup was audited")
+	}
+	h.mustSelfRotate(id, false, selfrotation.OutcomeChecked)
+	if slices.Contains(clientSecretKeyIDs(h.fakeApp(contoso, conn)), seeded.KeyID) || len(h.entraTenant(o.blake, "contoso", contoso).SelfRotation.SupersededClientSecrets) != 0 {
+		t.Error("the next look didn't remove it")
+	}
+}

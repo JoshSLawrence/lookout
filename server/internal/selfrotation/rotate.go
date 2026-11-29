@@ -782,7 +782,8 @@ func (r *Rotator) warn(ctx context.Context, t target, d rotationpolicy.Defaults,
 // cleanUp removes each client secret self-rotation superseded that has
 // expired from its app registration, through the Entra connection of its
 // Entra tenant, and stops tracking it. One that's already gone from Entra
-// is only forgotten. A failure is logged and tried again next time.
+// is only forgotten, once a read of its app registration can be trusted to
+// say so. A failure is logged and tried again next time.
 func (r *Rotator) cleanUp(ctx context.Context, log *slog.Logger, t target, superseded []dbq.ConnectionSupersededClientSecret, now time.Time) {
 	for _, s := range superseded {
 		if s.EndAt == nil || s.EndAt.After(now) {
@@ -802,10 +803,16 @@ func (r *Rotator) cleanUp(ctx context.Context, log *slog.Logger, t target, super
 		tg := r.graph.Tenant(creds)
 		err = tg.RemovePassword(ctx, s.ObjectID, s.KeyID)
 		if err != nil {
-			// It may be gone already.
-			app, appErr := tg.Application(ctx, s.ObjectID)
-			gone := errors.Is(appErr, azure.ErrNotFound) ||
-				(appErr == nil && !slices.ContainsFunc(app.ClientSecrets, func(c azure.ClientSecret) bool { return c.KeyID == s.KeyID }))
+			// It may be gone already, if it was superseded long enough ago
+			// that a read lacking it isn't a replica that lags (#306), as a
+			// re-read goes by (entra.RereadGrace): it's superseded after it
+			// was created.
+			gone := false
+			if !s.SupersededAt.After(now.Add(-entra.RereadGrace)) {
+				app, appErr := tg.Application(ctx, s.ObjectID)
+				gone = errors.Is(appErr, azure.ErrNotFound) ||
+					(appErr == nil && !slices.ContainsFunc(app.ClientSecrets, func(c azure.ClientSecret) bool { return c.KeyID == s.KeyID }))
+			}
 			if !gone {
 				log.WarnContext(ctx, "couldn't remove a superseded connection client secret; trying again later", "error", err)
 				continue

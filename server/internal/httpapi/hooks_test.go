@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -47,6 +48,10 @@ type hooks struct {
 	// removePassword, if set, runs each removePassword, with its context and
 	// the call to Graph that makes it, and what it returns is the answer.
 	removePassword func(ctx context.Context, remove func(context.Context) error) error
+	// application, if set, runs each read of an app registration, with its
+	// context and the call to Graph that makes it, and what it returns is the
+	// answer, as from a replica that lags.
+	application func(ctx context.Context, read func(context.Context) (azure.Application, error)) (azure.Application, error)
 	// addPassword, if set, runs each addPassword, with its context and the
 	// call to Graph that makes it, and what it returns is the answer.
 	addPassword func(ctx context.Context, add func(context.Context) (azure.NewClientSecret, error)) (azure.NewClientSecret, error)
@@ -89,6 +94,9 @@ func (t hookTenantGraph) Application(ctx context.Context, objectID uuid.UUID) (a
 	}
 	if f := t.h.graphCall; f != nil {
 		f("application", ctx)
+	}
+	if f := t.h.application; f != nil {
+		return f(ctx, func(ctx context.Context) (azure.Application, error) { return t.TenantGraph.Application(ctx, objectID) })
 	}
 	return t.TenantGraph.Application(ctx, objectID)
 }
@@ -165,4 +173,15 @@ func (t hookTenantKeyVault) SetSecret(ctx context.Context, vault azure.VaultURI,
 		return f()
 	}
 	return err
+}
+
+// lagging makes reads of app registrations come from a replica that doesn't
+// have the client secret key yet, until the test ends.
+func (h *harness) lagging(key uuid.UUID) {
+	h.hooks.application = func(ctx context.Context, read func(context.Context) (azure.Application, error)) (azure.Application, error) {
+		app, err := read(ctx)
+		app.ClientSecrets = slices.DeleteFunc(slices.Clone(app.ClientSecrets), func(s azure.ClientSecret) bool { return s.KeyID == key })
+		return app, err
+	}
+	h.t.Cleanup(func() { h.hooks.application = nil })
 }
