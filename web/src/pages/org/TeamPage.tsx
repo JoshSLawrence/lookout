@@ -1,7 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Bell, Ellipsis, LogOut, UserMinus, UserPlus } from "lucide-react";
-import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { flushSync } from "react-dom";
 
 import {
@@ -136,6 +144,19 @@ export function TeamPage() {
   // A panel loads once it's first opened, then keeps its state.
   const [opened, setOpened] = useState<ReadonlySet<TabValue>>(() => new Set(["members", tab]));
   if (!opened.has(tab)) setOpened(new Set([...opened, tab]));
+  // A linked tab this person can't see opens Members instead, in place of
+  // the link's entry, once the Team and their role have loaded to say so.
+  const refused =
+    (tab === "activity" || tab === "defaults") &&
+    team.data !== undefined &&
+    org.data !== undefined &&
+    !canSeeActivity;
+  const refuse = useEffectEvent(() => {
+    openTab("members", { replace: true });
+  });
+  useEffect(() => {
+    if (refused) refuse();
+  }, [refused]);
   const notificationsPanel = useRef<HTMLDivElement>(null);
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["orgs", orgSlug, "teams"] });

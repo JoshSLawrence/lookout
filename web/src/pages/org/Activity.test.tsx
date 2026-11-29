@@ -346,10 +346,16 @@ describe("a Team's Activity", () => {
       handlers.teamActivity([]),
     );
     renderApp(`/o/fabrikam/teams/${payments.id}?tab=activity`);
+    const entries = window.history.length;
     expect(await screen.findByRole("tab", { name: /^Members/ })).toHaveAttribute(
       "aria-selected",
       "true",
     );
+    // The link leaves the URL in place of its entry, and opens none.
+    await waitFor(() => {
+      expect(window.location.search).toBe("");
+    });
+    expect(window.history.length).toBe(entries);
   });
 
   it("isn't offered to a member who isn't on the Team", async () => {
