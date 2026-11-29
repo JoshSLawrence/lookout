@@ -571,41 +571,50 @@ func clientSecretWithKey(t *testing.T, app api.AppRegistration, key uuid.UUID) a
 
 // TestDeleteBindingCountsAPendingClientSecretNotYetSynced covers a client
 // secret an interrupted rotation left pending that Lookout's mirror doesn't
-// have yet: a rotation records its client secret there only once it
-// succeeds. Until a sync that started after it was created succeeds without
-// finding it, it's in Entra, for the binding's count and for what deleting
-// the binding says it leaves. Once one has, it's gone.
+// have: a rotation records its client secret there only once it succeeds.
+// It's in Entra, for the binding's count and for what deleting the binding
+// says it leaves, until a sync that started more than BrokenGrace after it
+// was created has succeeded without finding it: a Graph read lags its
+// writes, and a sync that's running, or failed, proves nothing.
 func TestDeleteBindingCountsAPendingClientSecretNotYetSynced(t *testing.T) {
 	t.Parallel()
+	grace := int(bindings.BrokenGrace.Seconds())
 	for _, tc := range []struct {
 		name string
-		// inGraph says whether Entra has it; synced, whether a sync ran
-		// after it was created.
-		inGraph, synced bool
-		inEntra         bool
+		// started and succeeded are when the Entra tenant's latest sync
+		// started and its last successful one ended, in seconds after the
+		// client secret was created, unless sync runs a real sync after
+		// the grace.
+		started, succeeded int
+		sync               bool
+		inEntra            bool
 	}{
-		{name: "not synced yet", inGraph: true, inEntra: true},
-		{name: "a later sync didn't find it", synced: true, inEntra: false},
+		{name: "the latest sync started before it", started: -60, succeeded: -50, inEntra: true},
+		{name: "a sync within the grace succeeded", started: grace - 60, succeeded: grace - 50, inEntra: true},
+		{name: "a sync after the grace is running or failed", started: grace + 60, succeeded: -50, inEntra: true},
+		{name: "a sync after the grace succeeded", started: grace + 60, succeeded: grace + 70, inEntra: false},
+		{name: "a real sync after the grace didn't find it", sync: true, inEntra: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			parallel(t)
 			o := newBindingsOrg(t)
 			h := o.h
 			b := o.rotatedBinding(o.hr, "hr-portal", api.CreateRotationBindingRequest{})
-			key, end := uuid.New(), time.Now().Add(90*24*time.Hour)
-			if tc.inGraph {
-				s := h.graph.AddClientSecret(o.contoso, o.hr.ObjectId, azure.FakeCredential{DisplayName: "Lookout: contoso-hr-portal-client-secret", Lifetime: 90 * 24 * time.Hour})
-				key, end = s.KeyID, *s.End
-			}
-			// Left by a rotation whose lease has since run out, created after
-			// the last sync started.
+			// Created an hour ago, by a rotation whose lease has since run
+			// out, and never in the mirror.
+			key := uuid.New()
 			h.exec(`UPDATE rotation_bindings SET rotation_lease = gen_random_uuid(), rotation_lease_secs = $2,
-				rotation_started_at = now() - make_interval(secs => $2 + 60) WHERE id = $1`, b.Id, bindings.LeaseSecs(0))
+				rotation_started_at = now() - interval '1 hour' WHERE id = $1`, b.Id, bindings.LeaseSecs(0))
 			h.exec(`INSERT INTO rotation_pending_client_secrets (binding_id, app_registration_id, key_id, end_at, lease_started_at, created_at)
-				SELECT id, app_registration_id, $2, $3, rotation_started_at, now() FROM rotation_bindings WHERE id = $1`,
-				b.Id, key, end)
-			if tc.synced {
+				SELECT id, app_registration_id, $2, now() + interval '90 days', rotation_started_at, now() - interval '1 hour'
+				FROM rotation_bindings WHERE id = $1`, b.Id, key)
+			if tc.sync {
 				h.sync(o.contoso)
+			} else {
+				h.exec(`UPDATE entra_tenants SET
+					last_sync_started_at = now() - interval '1 hour' + make_interval(secs => $2),
+					last_sync_succeeded_at = now() - interval '1 hour' + make_interval(secs => $3)
+					WHERE tenant_id = $1`, o.contoso, tc.started, tc.succeeded)
 			}
 			if n := h.count(`SELECT count(*) FROM client_secrets WHERE key_id = $1`, key); n != 0 {
 				t.Fatalf("the mirror has the pending client secret")

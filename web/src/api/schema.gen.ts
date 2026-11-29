@@ -5881,12 +5881,14 @@ export interface components {
             /**
              * @description How many client secrets an interrupted rotation left pending,
              *     never recorded as current or superseded, that are in Entra as
-             *     far as Lookout knows: in its mirror, or created since the Entra
-             *     tenant's last sync that succeeded, as a rotation records its
-             *     client secret in the mirror only once it succeeds. The next
-             *     rotation sorts them out; deleting the binding leaves them in
-             *     Entra, unmanaged. 0 while a rotation or cleanup of it is in
-             *     progress.
+             *     far as Lookout knows. A rotation records its client secret in
+             *     Lookout's mirror of Entra only once it succeeds, so one counts if
+             *     the mirror has it, or unless the Entra tenant's latest sync both
+             *     started more than 10 minutes after the client secret was created,
+             *     as Graph's reads lag its writes, and succeeded. A sync that's
+             *     running, or failed, proves nothing. The next rotation sorts them
+             *     out; deleting the binding leaves them in Entra, unmanaged. 0
+             *     while a rotation or cleanup of it is in progress.
              */
             interruptedClientSecrets: number;
             note: components["schemas"]["Note"];

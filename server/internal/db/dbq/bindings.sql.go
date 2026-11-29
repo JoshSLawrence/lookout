@@ -221,10 +221,16 @@ JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
 LEFT JOIN client_secrets s ON s.app_registration_id = p.app_registration_id AND s.key_id = p.key_id
 WHERE p.binding_id = ANY ($1::uuid[])
   AND NOT coalesce(b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs), false)
-  AND (s.key_id IS NOT NULL OR NOT coalesce(t.last_sync_started_at > p.created_at
+  AND (s.key_id IS NOT NULL OR NOT coalesce(
+      t.last_sync_started_at > p.created_at + make_interval(secs => $2::integer)
       AND t.last_sync_succeeded_at >= t.last_sync_started_at, false))
 GROUP BY p.binding_id
 `
+
+type CountInterruptedClientSecretsParams struct {
+	BindingIds []uuid.UUID
+	GraceSecs  int32
+}
 
 type CountInterruptedClientSecretsRow struct {
 	BindingID uuid.UUID
@@ -236,8 +242,8 @@ type CountInterruptedClientSecretsRow struct {
 // binding's lease (one that's rotating has its own), and that are in Entra
 // as ListClientSecretsOfBinding's in_entra says it, so what deleting the
 // binding says it leaves agrees.
-func (q *Queries) CountInterruptedClientSecrets(ctx context.Context, bindingIds []uuid.UUID) ([]CountInterruptedClientSecretsRow, error) {
-	rows, err := q.db.Query(ctx, countInterruptedClientSecrets, bindingIds)
+func (q *Queries) CountInterruptedClientSecrets(ctx context.Context, arg CountInterruptedClientSecretsParams) ([]CountInterruptedClientSecretsRow, error) {
+	rows, err := q.db.Query(ctx, countInterruptedClientSecrets, arg.BindingIds, arg.GraceSecs)
 	if err != nil {
 		return nil, err
 	}
@@ -1331,7 +1337,8 @@ LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND 
 WHERE m.binding_id = $1
 UNION ALL
 SELECT 'pending'::text, p.key_id, p.end_at, s.display_name,
-    (s.key_id IS NOT NULL OR NOT coalesce(t.last_sync_started_at > p.created_at
+    (s.key_id IS NOT NULL OR NOT coalesce(
+        t.last_sync_started_at > p.created_at + make_interval(secs => $2::integer)
         AND t.last_sync_succeeded_at >= t.last_sync_started_at, false))::boolean
 FROM rotation_pending_client_secrets p
 JOIN app_registrations a ON a.id = p.app_registration_id
@@ -1340,6 +1347,11 @@ LEFT JOIN client_secrets s ON s.app_registration_id = p.app_registration_id AND 
 WHERE p.binding_id = $1
 ORDER BY 1, 2
 `
+
+type ListClientSecretsOfBindingParams struct {
+	BindingID uuid.UUID
+	GraceSecs int32
+}
 
 type ListClientSecretsOfBindingRow struct {
 	Role        string
@@ -1358,11 +1370,13 @@ type ListClientSecretsOfBindingRow struct {
 // binding's). A Broken binding's current one isn't. A pending one is also
 // in Entra until a sync shows otherwise: a rotation records its client
 // secret in the mirror only once it succeeds, so one it left is there
-// unless the Entra tenant's latest sync started after it was created, and
-// succeeded, without finding it. While a sync runs, or after one failed,
-// it's still counted.
-func (q *Queries) ListClientSecretsOfBinding(ctx context.Context, bindingID uuid.UUID) ([]ListClientSecretsOfBindingRow, error) {
-	rows, err := q.db.Query(ctx, listClientSecretsOfBinding, bindingID)
+// unless the Entra tenant's latest sync started more than grace_secs after
+// it was created, and succeeded, without finding it. A Graph read lags its
+// writes, so a sync that started sooner proves nothing, as for Broken
+// (BrokenGrace). While a sync runs, or after one failed, it's still
+// counted.
+func (q *Queries) ListClientSecretsOfBinding(ctx context.Context, arg ListClientSecretsOfBindingParams) ([]ListClientSecretsOfBindingRow, error) {
+	rows, err := q.db.Query(ctx, listClientSecretsOfBinding, arg.BindingID, arg.GraceSecs)
 	if err != nil {
 		return nil, err
 	}

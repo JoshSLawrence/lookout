@@ -505,7 +505,9 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 	if err != nil {
 		return nil, err
 	}
-	interrupted, err := q.CountInterruptedClientSecrets(ctx, ids)
+	interrupted, err := q.CountInterruptedClientSecrets(ctx, dbq.CountInterruptedClientSecretsParams{
+		BindingIds: ids, GraceSecs: int32(BrokenGrace / time.Second),
+	})
 	if err != nil {
 		return nil, fmt.Errorf("count the client secrets interrupted rotations left: %w", err)
 	}

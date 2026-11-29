@@ -749,16 +749,19 @@ FOR UPDATE;
 -- binding's). A Broken binding's current one isn't. A pending one is also
 -- in Entra until a sync shows otherwise: a rotation records its client
 -- secret in the mirror only once it succeeds, so one it left is there
--- unless the Entra tenant's latest sync started after it was created, and
--- succeeded, without finding it. While a sync runs, or after one failed,
--- it's still counted.
+-- unless the Entra tenant's latest sync started more than grace_secs after
+-- it was created, and succeeded, without finding it. A Graph read lags its
+-- writes, so a sync that started sooner proves nothing, as for Broken
+-- (BrokenGrace). While a sync runs, or after one failed, it's still
+-- counted.
 SELECT m.role, m.key_id, m.end_at, s.display_name, (s.key_id IS NOT NULL)::boolean AS in_entra
 FROM binding_client_secrets m
 LEFT JOIN client_secrets s ON s.app_registration_id = m.app_registration_id AND s.key_id = m.key_id
 WHERE m.binding_id = @binding_id
 UNION ALL
 SELECT 'pending'::text, p.key_id, p.end_at, s.display_name,
-    (s.key_id IS NOT NULL OR NOT coalesce(t.last_sync_started_at > p.created_at
+    (s.key_id IS NOT NULL OR NOT coalesce(
+        t.last_sync_started_at > p.created_at + make_interval(secs => sqlc.arg(grace_secs)::integer)
         AND t.last_sync_succeeded_at >= t.last_sync_started_at, false))::boolean
 FROM rotation_pending_client_secrets p
 JOIN app_registrations a ON a.id = p.app_registration_id
@@ -791,6 +794,7 @@ JOIN entra_tenants t ON t.tenant_id = a.entra_tenant_id
 LEFT JOIN client_secrets s ON s.app_registration_id = p.app_registration_id AND s.key_id = p.key_id
 WHERE p.binding_id = ANY (@binding_ids::uuid[])
   AND NOT coalesce(b.rotation_started_at > now() - make_interval(secs => b.rotation_lease_secs), false)
-  AND (s.key_id IS NOT NULL OR NOT coalesce(t.last_sync_started_at > p.created_at
+  AND (s.key_id IS NOT NULL OR NOT coalesce(
+      t.last_sync_started_at > p.created_at + make_interval(secs => sqlc.arg(grace_secs)::integer)
       AND t.last_sync_succeeded_at >= t.last_sync_started_at, false))
 GROUP BY p.binding_id;

@@ -27,8 +27,9 @@ type KeptClientSecret struct {
 	// InEntra is whether it was in Entra when Lookout last saw it, as
 	// ListClientSecretsOfBinding says: its mirror has it (it keeps a Paused
 	// binding's, whose app registration is deleted in Entra), or it's one a
-	// rotation left pending that no sync since has missed. A Broken
-	// binding's current client secret isn't, so it isn't one it leaves.
+	// rotation left pending that no successful sync, started more than
+	// BrokenGrace after it, has missed. A Broken binding's current client
+	// secret isn't, so it isn't one it leaves.
 	InEntra bool `json:"inEntra"`
 }
 
@@ -157,7 +158,11 @@ func (s *Service) Delete(ctx context.Context, m tenancy.Membership, appRegistrat
 
 // keptOf lists the client secrets binding tracks, as Delete keeps them.
 func keptOf(ctx context.Context, q *dbq.Queries, bindingID uuid.UUID) (Kept, error) {
-	rows, err := q.ListClientSecretsOfBinding(ctx, bindingID)
+	rows, err := q.ListClientSecretsOfBinding(ctx, dbq.ListClientSecretsOfBindingParams{
+		// A sync that read Entra sooner after a pending one was created may
+		// have missed it, as for Broken.
+		BindingID: bindingID, GraceSecs: int32(BrokenGrace / time.Second),
+	})
 	if err != nil {
 		return Kept{}, fmt.Errorf("list the Rotation binding's client secrets: %w", err)
 	}
