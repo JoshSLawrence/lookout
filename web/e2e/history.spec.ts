@@ -611,6 +611,15 @@ test("the arrow keys pass tabs without opening them, and Enter opens one entry",
       await expect(page).toHaveURL(at(path));
       await expectTab(page, first);
 
+      // Into the open tab's panel and back: Shift+Tab lands on the open tab,
+      // not the one the arrows left focus on.
+      await page.keyboard.press("Tab");
+      await expect(page.getByRole("tabpanel")).toBeFocused();
+      await page.keyboard.press("Shift+Tab");
+      await expect(firstTab).toBeFocused();
+      await page.keyboard.press("End");
+      await expect(page.getByRole("tab", { name: new RegExp(`^${last}`) })).toBeFocused();
+
       await page.keyboard.press("Enter");
       await expect(page).toHaveURL(at(path, search));
       await expectTab(page, last);

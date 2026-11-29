@@ -56,6 +56,22 @@ describe("Tabs", () => {
     expect(onValueChange).toHaveBeenLastCalledWith("members");
   });
 
+  it("brings Shift+Tab back to the open tab, not the one the arrows left focus on", async () => {
+    render(<Tabs label="Team" tabs={tabs} />);
+    await userEvent.tab();
+    const members = screen.getByRole("tab", { name: "Members, 4" });
+    expect(members).toHaveFocus();
+    await userEvent.keyboard("{ArrowRight}{ArrowRight}");
+    expect(screen.getByRole("tab", { name: "Subscriptions" })).toHaveFocus();
+    await userEvent.tab();
+    expect(screen.getByRole("tabpanel")).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(members).toHaveFocus();
+    // The arrows still move from there.
+    await userEvent.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tab", { name: "App registrations" })).toHaveFocus();
+  });
+
   it("keeps every panel mounted, hiding all but the selected one", async () => {
     render(<Tabs label="Team" tabs={tabs} />);
     for (const tab of screen.getAllByRole("tab")) {

@@ -89,11 +89,13 @@ function tabName({ label, count, countLabel }: Tab): string | undefined {
 /**
  * Local tabs, for views within one page. The arrow keys, Home and End move
  * focus between them, and Enter, Space or a click opens one, showing its
- * panel: activation is manual, so passing a tab neither loads its panel nor,
- * where the open tab lives in the URL, opens a history entry for it. A row wider than the page scrolls
- * sideways, fading out at each end with tabs hidden past it. Every panel stays mounted, hidden
- * unless selected, so each tab's aria-controls points at a real element and
- * a panel keeps its state, such as a half-filled form, between visits.
+ * panel: activation is manual, so passing a tab neither loads its panel
+ * nor, where the open tab lives in the URL, opens a history entry for it.
+ * Tab and Shift+Tab into the row land on the open tab, wherever the arrows
+ * left focus. A row wider than the page scrolls sideways, fading out at
+ * each end with tabs hidden past it. Every panel stays mounted, hidden
+ * unless selected, so each tab's aria-controls points at a real element
+ * and a panel keeps its state, such as a half-filled form, between visits.
  */
 export function Tabs({
   label,
@@ -139,6 +141,9 @@ export function Tabs({
               key={t.value}
               value={t.value}
               aria-label={tabName(t)}
+              // The open tab is the row's one stop, not the one focus last
+              // left, which Radix would make it. The arrows still move.
+              tabIndex={t.value === selected ? 0 : -1}
               className={tabStyles}
             >
               {t.label}
