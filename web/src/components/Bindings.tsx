@@ -41,7 +41,7 @@ import {
 } from "../bindings";
 import { blockedNote } from "../extraAddresses";
 import { keptUnregistered, keptVault, startingVault, vaultHost, vaultRequest } from "../keyVaults";
-import { describeExpiry } from "../labels";
+import { describeExpiry, plural } from "../labels";
 import { formatTimeOfDay, rotationPhase, waitAdjective, waitLabel, whyNotWait } from "../rotation";
 import {
   layer,
@@ -925,11 +925,6 @@ function RepairForm({ orgSlug, app, binding: b, onDone }: Omit<ActionProps, "onO
   );
 }
 
-/** "1 client secret", "2 superseded client secrets". */
-function countOf(n: number, what: string): string {
-  return `${String(n)} ${what}${n === 1 ? "" : "s"}`;
-}
-
 /** "a", "a and b", "a, b and c". */
 function listOf(parts: string[]): string {
   return parts.length < 2
@@ -1045,7 +1040,7 @@ export function DeleteBindingDialog({
     ...(superseded.length > 0
       ? [
           {
-            term: countOf(superseded.length, "superseded client secret"),
+            term: plural(superseded.length, "superseded client secret"),
             detail: (
               <>
                 {superseded.length === 1 ? `It ${stays}.` : `They ${stay}.`} Lookout no longer
@@ -1068,7 +1063,7 @@ export function DeleteBindingDialog({
     ...(b.interruptedClientSecrets > 0
       ? [
           {
-            term: `${countOf(b.interruptedClientSecrets, "client secret")} from an interrupted rotation`,
+            term: `${plural(b.interruptedClientSecrets, "client secret")} from an interrupted rotation`,
             detail:
               b.interruptedClientSecrets === 1
                 ? `It ${stays}. Its value may be the one in the Key Vault secret.`
@@ -1108,7 +1103,9 @@ export function DeleteBindingDialog({
         setOpen(o);
       }}
       trigger={
-        <Button variant="danger" size={size} aria-label={`Delete the Rotation binding ${name}`}>
+        // Its words are its name, as axe's label-in-name asks: the page it's
+        // on is the binding's.
+        <Button variant="danger" size={size}>
           Delete Rotation binding…
         </Button>
       }

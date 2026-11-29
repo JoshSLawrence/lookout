@@ -261,8 +261,7 @@ test("delete a binding from its page: refused while it rotates, then its app reg
   const main = page.getByRole("main");
 
   // The last action in the header, a red ghost.
-  const remove = page.getByRole("button", { name: `Delete the Rotation binding ${kvName}` });
-  await expect(remove).toHaveText("Delete Rotation binding…");
+  const remove = main.getByRole("button", { name: "Delete Rotation binding…" });
   await remove.click();
   const dialog = page.getByRole("dialog", { name: `Delete the Rotation binding ${kvName}` });
   await expect(dialog).toContainText("Nothing changes in Entra or Key Vault.");

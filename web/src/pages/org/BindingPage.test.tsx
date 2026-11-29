@@ -858,8 +858,7 @@ describe("the vault on a binding's page", () => {
 });
 
 describe("deleting a binding", () => {
-  const remove = () =>
-    screen.queryByRole("button", { name: `Delete the Rotation binding ${name}` });
+  const remove = () => screen.queryByRole("button", { name: "Delete Rotation binding…" });
   const dialog = () => screen.getByRole("dialog");
   const term = (t: string) =>
     within(dialog()).queryByText(t, { selector: "dt" })?.nextElementSibling ?? null;
