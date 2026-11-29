@@ -584,3 +584,40 @@ func TestDigestAndSummaryRespectExpiryWarnings(t *testing.T) {
 		t.Errorf("the detail's next expiry with every warning off: %v", d.NextExpiryAt)
 	}
 }
+
+// TestExemptionMigrationsRoundTrip migrates down through 00064 and 00063,
+// with exemptions in place, to 00062, and up again: down drops them, the
+// views go back to what they were, and up brings back a working table.
+func TestExemptionMigrationsRoundTrip(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	ci := secretID(t, o.build, "ci")
+	wantStatus(t, o.exempt(o.blake, o.build.Id, nil, "A pipeline rotates these"), http.StatusOK)
+	wantStatus(t, h.call(o.blake, http.MethodPut, clientSecretExemptionPath(o.build.Id, ci),
+		api.SetExemptionRequest{Reason: "Retiring it", ExpiryWarnings: false}), http.StatusOK)
+
+	h.migrateTo(63)
+	if n := h.count(`SELECT count(*) FROM information_schema.columns WHERE table_name = 'client_secret_view' AND column_name = 'expiry_warnings'`); n != 0 {
+		t.Error("down to 00063, client_secret_view still has expiry_warnings")
+	}
+	if n := h.count(`SELECT count(*) FROM exemptions`); n != 2 {
+		t.Errorf("down to 00063, %d exemptions are left, want both", n)
+	}
+	h.migrateTo(62)
+	if n := h.count(`SELECT count(*) FROM information_schema.tables WHERE table_name = 'exemptions'`); n != 0 {
+		t.Error("down to 00062, the exemptions table is still there")
+	}
+	if n := h.count(`SELECT count(*) FROM information_schema.columns WHERE table_name = 'client_secret_view' AND column_name = 'exempt'`); n != 0 {
+		t.Error("down to 00062, client_secret_view still has exempt")
+	}
+
+	h.migrateToLatest()
+	if n := h.count(`SELECT count(*) FROM client_secret_view WHERE exempt OR NOT expiry_warnings`); n != 0 {
+		t.Errorf("up again, %d client secrets are exempt, want none", n)
+	}
+	wantStatus(t, o.exempt(o.blake, o.build.Id, nil, "A pipeline rotates these"), http.StatusOK)
+	if a := o.detail(o.build.Id).AppRegistration; a.Management != api.ManagementExempt {
+		t.Errorf("exempt as a whole again: %s", a.Management)
+	}
+}
