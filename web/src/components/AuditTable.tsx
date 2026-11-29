@@ -21,12 +21,16 @@ import {
 
 const columns: Column[] = ["When", "Who", "What"];
 
+/** The most links a sentence has: more would run together. */
+const maxLinks = 3;
+
 /**
  * An entry's sentence, with each object it names that has a page as a data
  * link to it, with orgSlug, where the page's objects say the reader may
  * open it and it isn't the page's own (own). The link's text is the name;
  * a screen reader hears its kind after it. A name that isn't a link is
- * plain text, unmarked, and so is an object's name after its first link.
+ * plain text, unmarked, and so is an object's name after its first link,
+ * and any after maxLinks.
  */
 function Sentence({
   entry,
@@ -44,7 +48,7 @@ function Sentence({
     if (typeof part === "string") return part;
     const key = `${part.type}:${part.id}`;
     const link =
-      orgSlug === undefined || linked.has(key)
+      orgSlug === undefined || linked.has(key) || linked.size >= maxLinks
         ? undefined
         : auditNamePage(orgSlug, part, objects, own);
     if (link === undefined) return part.name;
