@@ -16,6 +16,7 @@ export function DropdownMenu({
   label,
   className,
   onOpenChange,
+  onCloseAutoFocus,
   children,
 }: {
   /** The button that opens it. */
@@ -26,6 +27,12 @@ export function DropdownMenu({
   /** Extra classes for the menu, such as its width. */
   className?: string;
   onOpenChange?: (open: boolean) => void;
+  /**
+   * As it closes, before focus goes back to its button. Prevent the event
+   * for an item that moves focus somewhere else, such as to the part of a
+   * page it opens.
+   */
+  onCloseAutoFocus?: (event: Event) => void;
   children: ReactNode;
 }) {
   return (
@@ -35,6 +42,7 @@ export function DropdownMenu({
         <RadixMenu.Content
           align={align}
           sideOffset={6}
+          onCloseAutoFocus={onCloseAutoFocus}
           // Radix names the menu after its trigger; a label replaces that.
           {...(label === undefined ? {} : { "aria-label": label, "aria-labelledby": undefined })}
           className={cx(
@@ -201,6 +209,19 @@ export function DropdownMenuRadioItem({
         <Check aria-hidden size={15} />
       </RadixMenu.ItemIndicator>
     </RadixMenu.RadioItem>
+  );
+}
+
+/**
+ * What an item says at its end, after its name: a value, such as the colour
+ * scheme in use ("Tidewater"), or a mark, such as the Default
+ * Organization's "Default". Inside an asChild item, put it last.
+ */
+export function DropdownMenuItemEnd({ children }: { children: ReactNode }) {
+  return (
+    <span className="ml-auto flex shrink-0 items-center gap-1 pl-3 text-xs text-fg-3">
+      {children}
+    </span>
   );
 }
 

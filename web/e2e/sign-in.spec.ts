@@ -24,7 +24,7 @@ test("a Platform operator signs in, sees their Account and signs out", async ({
 
   // Sign-in returns to the page it started from.
   await expect(page).toHaveURL(/\/account$/);
-  await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Avery Operator" })).toBeVisible();
   await openAccountPage(page);
   const account = page.getByRole("main");
   await expect(account).toContainText("Avery Operator");
@@ -156,7 +156,7 @@ test("opening Lookout at another address signs in at the public URL", async ({ p
 
   // With a session at the public URL, the other address goes straight in.
   await page.goto(new URL("/account?tab=1", other).href);
-  await expect(page.getByRole("heading", { name: "Account" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Avery Operator" })).toBeVisible();
   expect(page.url()).toBe(new URL("/account?tab=1", publicURL).href);
 });
 

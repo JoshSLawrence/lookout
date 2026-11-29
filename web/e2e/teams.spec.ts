@@ -56,7 +56,7 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
 
   // On her own member page, she previews handing her Teams to Dana.
   await orgTab(page, "Members").click();
-  await page.getByRole("link", { name: "Avery Operator" }).click();
+  await page.getByRole("link", { name: "Avery Operator", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Avery Operator" })).toBeVisible();
   await pickMember(page, "New Team owner", "dana", "Dana Invitee");
   await page.getByRole("button", { name: "Preview" }).click();
@@ -77,7 +77,7 @@ test("create a Team, add a member, then transfer Team ownership to them", async 
 
   // A second transfer has nothing left to do.
   await orgTab(page, "Members").click();
-  await page.getByRole("link", { name: "Avery Operator" }).click();
+  await page.getByRole("link", { name: "Avery Operator", exact: true }).click();
   await pickMember(page, "New Team owner", "dana", "Dana Invitee");
   await page.getByRole("button", { name: "Preview" }).click();
   await expect(page.getByText("isn’t a Team owner of any Team")).toBeVisible();

@@ -5,6 +5,7 @@ import {
   CircleQuestionMark,
   Inbox,
   LogOut,
+  Palette,
   Plus,
   RefreshCw,
   SearchX,
@@ -31,6 +32,7 @@ import {
   DropdownMenu,
   DropdownMenuExternalLink,
   DropdownMenuItem,
+  DropdownMenuItemEnd,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuText,
@@ -699,6 +701,9 @@ function Overlays() {
         <DropdownMenu trigger={<Button icon={User}>Account</Button>} label="Account">
           <DropdownMenuLabel>avery@contoso.example</DropdownMenuLabel>
           <DropdownMenuItem icon={User}>Account</DropdownMenuItem>
+          <DropdownMenuItem icon={Palette}>
+            Colour scheme <DropdownMenuItemEnd>Tidewater</DropdownMenuItemEnd>
+          </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem icon={LogOut} danger>
             Sign out
@@ -751,6 +756,15 @@ function Layouts() {
       description="A Section's description sits under its heading."
       actions={<Button size="sm">Section action</Button>}
     >
+      {/* A page header with an Avatar before it, as the Account page has. */}
+      <PageHeader
+        className="rounded-lg border border-border bg-surface p-4"
+        leading={<Avatar name="Avery Operator" size="lg" />}
+        title="Avery Operator"
+        pills={<Pill>Platform operator</Pill>}
+        description="avery@contoso.example"
+        actions={<Button icon={LogOut}>Sign out</Button>}
+      />
       <div className="grid gap-6 sm:grid-cols-2">
         <DefinitionList
           items={[
@@ -811,9 +825,10 @@ function Cards() {
           <p className="text-sm text-fg-2">Mondays at 08:00, Europe/London.</p>
         </Card>
         <div className="flex items-center gap-3">
+          <Avatar name="Avery Operator" size="lg" />
           <Avatar name="Avery Operator" />
           <Avatar name="Dana Invitee" size="sm" />
-          <span className="text-sm text-fg-2">Avatars: md and sm</span>
+          <span className="text-sm text-fg-2">Avatars: lg, md and sm</span>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <BrandMark />

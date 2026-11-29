@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Account and settings mockup</title>
+<!--
+  A mockup for ../account-and-settings.md. Self-contained: no network, and one small script
+  for the theme control. The tokens are copied from web/src/index.css
+  (Tidewater). It follows the system theme until Light or Dark is pressed.
+  Every name in it is a placeholder.
+-->
+<style>
+/* Tokens: Tidewater's, copied from web/src/index.css. The only hex values in this file. */
+:root{--bg:#f3f5f4;--surface:#ffffff;--surface-2:#eef1f0;--surface-3:#e3e8e6;--border:#dde3e0;--border-strong:#c3ccc8;--fg:#14201d;--fg-2:#4a5753;--fg-3:#62706b;--accent:#0e5f7d;--accent-fg:#ffffff;--accent-hover:#0a4a63;--accent-soft:#dceef6;--accent-soft-fg:#0b4f69;--link:#0c5673;--ring:#1d8fb8;--danger:#a61b26;--danger-fg:#ffffff;--danger-soft:#fde5e2;--danger-soft-fg:#7d121b;--warning-soft:#fbeebb;--warning-soft-fg:#8a5700;--success-soft:#dff3e6;--success-soft-fg:#136a45;--info-soft:#ebe9fb;--info-soft-fg:#4a3fa8;--neutral-soft:#eaeeec;--neutral-soft-fg:#3f4b47;--scrim:rgba(20,32,29,.45);--mark-sky-1:#0e5f7d;--mark-sky-2:#8fcdd3;--mark-sun:#fbe7ae;--mark-ink:#0b2226;--mark-edge:rgba(11,34,38,.12);--shadow-sm:0 1px 2px rgba(20,32,29,.06);--shadow-md:0 4px 12px -2px rgba(20,32,29,.1),0 1px 3px rgba(20,32,29,.06);--shadow-lg:0 20px 40px -12px rgba(20,32,29,.25);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-hover:#1b7da5;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger:#f47a72;--danger-fg:#1f0605;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--success-soft:#17301a;--success-soft-fg:#9ade8f;--info-soft:#231f4d;--info-soft-fg:#bcb4fa;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--scrim:rgba(0,0,0,.6);--mark-sky-1:#135a75;--mark-sky-2:#7dbac0;--mark-sun:#f0dca6;--mark-ink:#0a1f23;--mark-edge:rgba(233,239,237,.2);--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 4px 12px -2px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);--shadow-lg:0 20px 40px -12px rgba(0,0,0,.7);color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0c1211;--surface:#141c1a;--surface-2:#1b2523;--surface-3:#24302d;--border:#26322f;--border-strong:#384743;--fg:#e9efed;--fg-2:#a7b4b0;--fg-3:#84928d;--accent:#19779b;--accent-fg:#ffffff;--accent-hover:#1b7da5;--accent-soft:#0f2c3a;--accent-soft-fg:#8fd3f0;--link:#8fd3f0;--ring:#5bbbe3;--danger:#f47a72;--danger-fg:#1f0605;--danger-soft:#3d1512;--danger-soft-fg:#f99aa0;--warning-soft:#3a2c05;--warning-soft-fg:#f7d154;--success-soft:#17301a;--success-soft-fg:#9ade8f;--info-soft:#231f4d;--info-soft-fg:#bcb4fa;--neutral-soft:#24302d;--neutral-soft-fg:#cfd8d5;--scrim:rgba(0,0,0,.6);--mark-sky-1:#135a75;--mark-sky-2:#7dbac0;--mark-sun:#f0dca6;--mark-ink:#0a1f23;--mark-edge:rgba(233,239,237,.2);--shadow-sm:0 1px 2px rgba(0,0,0,.4);--shadow-md:0 4px 12px -2px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4);--shadow-lg:0 20px 40px -12px rgba(0,0,0,.7);color-scheme:dark}
+
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--fg);font:400 14px/21px "Inter Variable",Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;font-feature-settings:"cv11","ss01";-webkit-font-smoothing:antialiased}
+code,.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:.86em}
+:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+a{color:var(--link);text-decoration:underline 1px;text-underline-offset:2px}
+a:hover{text-decoration-thickness:2px}
+a.d{color:var(--fg);text-decoration:underline 1px var(--fg-3);text-underline-offset:3px}
+a.d:hover{color:var(--link);text-decoration:underline 2px var(--link)}
+svg{flex:none}
+
+/* The mockup's own chrome: its title, the theme control and each frame's caption. */
+.doc{max-width:1080px;margin:0 auto;padding:24px 16px 72px}
+.doc-top{display:flex;flex-wrap:wrap;gap:12px 16px;justify-content:space-between;align-items:flex-start}
+.doc-top h1{margin:0 0 4px;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em}
+.doc-top p{margin:0;color:var(--fg-2);max-width:72ch}
+.theme{display:inline-flex;border:1px solid var(--border-strong);border-radius:6px;overflow:hidden;background:var(--surface)}
+.theme button{font:500 12.5px/1 inherit;font-family:inherit;color:var(--fg-2);background:transparent;border:0;height:30px;padding:0 11px;cursor:pointer}
+.theme button+button{border-left:1px solid var(--border-strong)}
+.theme button[aria-pressed="true"]{background:var(--accent-soft);color:var(--accent-soft-fg)}
+h2.frame-h{margin:40px 0 4px;font-size:15px;line-height:22px;font-weight:600}
+p.frame-p{margin:0 0 12px;color:var(--fg-2);font-size:13px;line-height:19px;max-width:80ch}
+.tag{display:inline-block;font-size:10.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--accent-soft-fg);background:var(--accent-soft);border-radius:4px;padding:0 6px;line-height:17px;vertical-align:1px}
+.frame{background:var(--bg);border:1px solid var(--border);border-radius:14px;padding:20px;overflow:hidden}
+.frame.flush{padding:0}
+.two{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));align-items:start}
+.stack>*+*{margin-top:12px}
+.muted{color:var(--fg-2)} .faint{color:var(--fg-3)} .small{font-size:12px;line-height:16px} .sm13{font-size:13px;line-height:19px}
+.nowrap{white-space:nowrap}
+
+/* Page header */
+.crumb{font-size:13px;color:var(--fg-3);margin:0 0 14px}
+.crumb b{color:var(--fg);font-weight:500}
+.ph{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start;justify-content:space-between;margin-bottom:16px}
+.ph>div:first-child{min-width:0;flex:1 1 280px}
+.ph h1,.ph .h1{margin:0;font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.01em;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ph p{margin:4px 0 0;color:var(--fg-2);font-size:13px;line-height:19px;max-width:70ch}
+.actions{display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center}
+.divider{width:1px;height:20px;background:var(--border-strong);margin:0 2px}
+h3.sec{margin:24px 0 8px;font-size:15px;line-height:22px;font-weight:600}
+.status{margin:0 0 8px;font-size:12px;color:var(--fg-3)}
+.status b{color:var(--fg);font-weight:600}
+
+/* Buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:34px;padding:0 12px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font:500 13.5px/1 inherit;font-family:inherit;white-space:nowrap;cursor:pointer;text-decoration:none}
+.btn:hover{background:var(--surface-2)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);box-shadow:var(--shadow-sm)}
+.btn.primary:hover{background:var(--accent-hover);border-color:var(--accent-hover)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--fg-2)}
+.btn.ghost:hover{background:var(--surface-2);color:var(--fg)}
+.btn.danger{border-color:transparent;background:transparent;color:var(--danger)}
+.btn.sm{height:28px;padding:0 10px;font-size:12.5px}
+.btn.xs{height:24px;padding:0 8px;font-size:12px}
+.btn.icon{padding:0;width:34px}.btn.icon.sm{width:28px}.btn.icon.xs{width:24px}
+.btn[disabled]{opacity:.5;cursor:not-allowed}
+
+/* Pills */
+.pill{display:inline-flex;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:999px;font-size:11.5px;font-weight:500;line-height:1;white-space:nowrap;background:var(--neutral-soft);color:var(--neutral-soft-fg)}
+.pill.dot::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.8}
+.pill.success{background:var(--success-soft);color:var(--success-soft-fg)}
+.pill.info{background:var(--info-soft);color:var(--info-soft-fg)}
+.pill.warning{background:var(--warning-soft);color:var(--warning-soft-fg)}
+.pill.danger{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.pill.accent{background:var(--accent-soft);color:var(--accent-soft-fg)}
+.pill.outline{background:transparent;box-shadow:inset 0 0 0 1px var(--border-strong);color:var(--fg-2)}
+/* Proposed: the success tone as an outline, for "Partially managed". No new token. */
+.pill.success-outline{background:transparent;color:var(--success-soft-fg);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--success-soft-fg) 50%,transparent)}
+.pills{display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center}
+
+/* Tabs */
+.ptabs{display:flex;gap:20px;border-bottom:1px solid var(--border);margin:0 0 16px;overflow-x:auto}
+.ptabs span{padding:8px 0;font-size:13.5px;font-weight:500;color:var(--fg-2);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.ptabs span[aria-current]{color:var(--fg);border-bottom-color:var(--accent)}
+.ptabs em{font-style:normal;margin-left:6px;font-size:11.5px;color:var(--neutral-soft-fg);background:var(--neutral-soft);border-radius:999px;padding:1px 7px}
+
+/* Tables */
+.tw{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-sm);overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13.5px}
+th{background:var(--surface-2);text-align:left;font-size:12px;font-weight:500;color:var(--fg-3);padding:8px 10px;white-space:nowrap}
+td{padding:9px 10px;border-top:1px solid var(--border);vertical-align:top}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+td.act,th.act{text-align:right;white-space:nowrap}
+td .name{font-weight:500}
+td small,.cell-sub{display:block;margin-top:2px;font-size:12px;line-height:16px;color:var(--fg-3);overflow-wrap:anywhere}
+tr.marked td{background:var(--surface-2)}
+tr.marked td:first-child{box-shadow:inset 3px 0 0 var(--accent)}
+tfoot td{background:var(--surface-2);font-size:12px;color:var(--fg-2)}
+
+/* Cards */
+.card{background:var(--surface);border:1px solid var(--border);border-radius:14px;box-shadow:var(--shadow-sm);padding:16px 18px}
+.card-h{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;justify-content:space-between;margin-bottom:10px}
+.card-h h3,.card h3{margin:0;font-size:14px;line-height:20px;font-weight:600}
+.card-h .pills{margin-left:8px}
+.card-foot{margin:14px -18px -16px;padding:10px 18px;border-top:1px solid var(--border);background:var(--surface-2);border-radius:0 0 14px 14px;font-size:12px;color:var(--fg-2);display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between}
+.card p{margin:0 0 10px}
+.card p:last-child{margin-bottom:0}
+
+/* Definition lists */
+dl.dl{margin:0;display:grid;grid-template-columns:minmax(120px,200px) 1fr;gap:8px 16px;font-size:13.5px}
+dl.dl dt{color:var(--fg-2)} dl.dl dd{margin:0;min-width:0}
+dl.rail{margin:0;display:flex;flex-direction:column;gap:8px;font-size:13.5px}
+dl.rail>div{display:flex;justify-content:space-between;gap:12px;align-items:center}
+dl.rail dt{color:var(--fg-2)} dl.rail dd{margin:0;font-weight:600;font-variant-numeric:tabular-nums;text-align:right}
+dl.rail .ruled{border-top:1px solid var(--border);padding-top:11px;margin-top:3px}
+@media (max-width:520px){dl.dl{grid-template-columns:1fr;gap:2px 0}dl.dl dd{margin-bottom:8px}}
+
+/* Callouts */
+.callout{display:flex;gap:10px;border-radius:10px;padding:10px 12px;font-size:13.5px;line-height:20px;margin:0 0 12px}
+.callout svg{margin-top:2px}
+.callout.info{background:var(--info-soft);color:var(--info-soft-fg)}
+.callout.warning{background:var(--warning-soft);color:var(--warning-soft-fg)}
+.callout.danger{background:var(--danger-soft);color:var(--danger-soft-fg)}
+.callout.success{background:var(--success-soft);color:var(--success-soft-fg)}
+.callout b{font-weight:600}
+.callout p{margin:0}
+.callout a{color:inherit}
+
+/* Fields */
+.field{display:block;margin:0 0 14px}
+.field>label,.field>.label,.legend{display:block;font-size:12px;font-weight:500;color:var(--fg);margin:0 0 5px}
+.input,.select,.textarea{display:block;width:100%;height:34px;padding:0 10px;border-radius:6px;border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font:400 13.5px/20px inherit;font-family:inherit}
+.textarea{height:auto;padding:7px 10px;min-height:64px;resize:vertical}
+.select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--fg-3) 50%),linear-gradient(135deg,var(--fg-3) 50%,transparent 50%);background-position:calc(100% - 15px) 14px,calc(100% - 10px) 14px;background-size:5px 5px;background-repeat:no-repeat;padding-right:28px}
+.input[disabled],.select[disabled],.textarea[disabled]{background:var(--surface-2);color:var(--fg-2);opacity:1;cursor:not-allowed}
+.help{display:block;margin-top:5px;font-size:12px;line-height:16px;color:var(--fg-3)}
+.err{display:block;margin-top:5px;font-size:12px;line-height:16px;color:var(--danger)}
+.check{display:flex;gap:9px;align-items:flex-start;font-size:13.5px}
+.check input{margin:3px 0 0;width:15px;height:15px;accent-color:var(--accent)}
+.check small{display:block;font-size:12px;line-height:16px;color:var(--fg-3);margin-top:1px}
+.radio-row{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--border-strong);border-radius:6px;padding:9px 11px;background:var(--surface)}
+.radio-row+.radio-row{margin-top:6px}
+.radio-row.on{background:var(--accent-soft);border-color:var(--accent)}
+.radio-row input{margin:3px 0 0;accent-color:var(--accent)}
+.radio-row b{font-weight:500}
+.radio-row small{display:block;font-size:12px;line-height:16px;color:var(--fg-3)}
+.radio-row.on small{color:var(--accent-soft-fg)}
+
+/* Switch */
+.switch{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;font-weight:500;color:var(--fg-3)}
+.switch i{display:inline-block;width:36px;height:20px;border-radius:999px;background:var(--surface-3);box-shadow:inset 0 0 0 1px var(--border-strong);position:relative}
+.switch i::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--fg-3)}
+.switch.on{color:var(--fg-2)}
+.switch.on i{background:var(--accent);box-shadow:none}
+.switch.on i::after{left:18px;background:var(--accent-fg)}
+.switch.locked i{opacity:.5}
+
+/* Dialog, drawn in place over a scrim */
+.scrim{background:var(--scrim);padding:28px 16px;display:grid;place-items:center}
+.dialog{width:100%;max-width:480px;background:var(--surface);border-radius:14px;box-shadow:var(--shadow-lg);padding:20px 22px}
+.dialog.wide{max-width:600px}
+.dialog h3{margin:0 0 6px;font-size:16px;line-height:24px;font-weight:600}
+.dialog>p{margin:0 0 14px;color:var(--fg-2);font-size:13.5px;line-height:20px}
+.dialog-foot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+
+/* Menu, drawn open */
+.menu{display:inline-block;min-width:210px;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-md);padding:5px;font-size:13.5px}
+.menu .mi{display:flex;align-items:center;gap:9px;padding:7px 9px;border-radius:6px;color:var(--fg)}
+.menu .mi:hover,.menu .mi.hi{background:var(--surface-2)}
+.menu .mi.danger{color:var(--danger)}
+.menu .mi svg{color:var(--fg-3)}
+.menu .mi .end{margin-left:auto;color:var(--fg-3);font-size:12px}
+.menu .label{padding:7px 9px 3px;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--fg-3)}
+.menu hr{border:0;border-top:1px solid var(--border);margin:5px -5px}
+.menu .mi .radio{width:14px;height:14px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--border-strong);flex:none}
+.menu .mi .radio.on{box-shadow:inset 0 0 0 4.5px var(--accent)}
+
+/* Stat cards */
+.stats{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.stat{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:16px;box-shadow:var(--shadow-sm)}
+.stat .l{display:flex;justify-content:space-between;gap:8px;font-size:12px;font-weight:500;color:var(--fg-3)}
+.stat .n{font-size:28px;line-height:32px;font-weight:600;font-variant-numeric:tabular-nums;margin:6px 0 6px}
+.stat .d{font-size:12px;line-height:16px;color:var(--fg-2)}
+
+/* Avatar */
+.avatar{display:inline-grid;place-items:center;width:32px;height:32px;border-radius:50%;background:var(--accent-soft);color:var(--accent-soft-fg);font-size:12px;font-weight:600;flex:none;overflow:hidden}
+.avatar.lg{width:64px;height:64px;font-size:22px}
+.avatar.sm{width:24px;height:24px;font-size:10.5px}
+.lock{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;color:var(--fg-3)}
+.i{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;vertical-align:-2px}
+.i.s13{width:13px;height:13px}.i.s16{width:16px;height:16px}
+td.act .actions{flex-wrap:nowrap}
+.help .lock,dd .lock{display:inline;white-space:nowrap}
+dd .lock{margin-left:4px}
+/* This mockup's own: the sidebar's foot, the Organization switcher, the page's two columns and the photo's path. */
+.sidebars{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start}
+.side{width:248px;min-height:210px;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px;display:flex;flex-direction:column}
+.nav{list-style:none;margin:0 0 12px;padding:0;display:flex;flex-direction:column;gap:1px}
+.nav li{display:flex;align-items:center;gap:10px;border-radius:6px;padding:7px 10px;font-size:13.5px;font-weight:500;color:var(--fg-2)}
+.acct{margin-top:auto;display:flex;align-items:center;gap:6px;border-top:1px solid var(--border);padding-top:10px}
+.acct>.avatar{margin-left:4px}
+.who{min-width:0;flex:1}
+.who b{display:block;font-size:13px;font-weight:600;line-height:17px;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.who small{display:block;font-size:11.5px;line-height:15px;color:var(--fg-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acct-link{display:flex;align-items:center;gap:10px;min-width:0;flex:1;padding:5px 6px 5px 4px;border-radius:6px;color:inherit;text-decoration:none;background:var(--surface-2)}
+.acct-link:hover{background:var(--surface-3);text-decoration:none}
+.avatar.info{background:var(--info-soft);color:var(--info-soft-fg);width:30px;height:30px}
+.avatar.info.lg{width:64px;height:64px}
+.avatar.photo{width:30px;height:30px;background:linear-gradient(160deg,var(--mark-sky-2),var(--mark-sky-1))}
+.avatar.photo.lg{width:64px;height:64px}
+.avatar.photo svg{width:100%;height:100%;fill:var(--mark-sun)}
+.org{display:flex;align-items:center;gap:8px;border:1px solid var(--border);background:var(--surface-2);border-radius:10px;padding:8px 10px}
+.org i{display:grid;place-items:center;width:24px;height:24px;border-radius:6px;background:var(--accent-soft);color:var(--accent-soft-fg);font:700 11px/1 inherit;font-style:normal;flex:none}
+.org span{flex:1;min-width:0}
+.org b{display:block;font-size:13px;font-weight:600;line-height:17px}
+.org small{display:block;font-size:11.5px;color:var(--fg-3);line-height:15px}
+.detail{display:grid;gap:16px;grid-template-columns:minmax(0,1fr);align-items:start}
+@media (min-width:900px){.detail{grid-template-columns:minmax(0,1fr) 300px}}
+.flow{list-style:none;margin:0;padding:0;display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));counter-reset:f}
+.flow li{position:relative;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px;box-shadow:var(--shadow-sm);counter-increment:f}
+.flow li b{display:block;font-size:13px;font-weight:600;line-height:18px}
+.flow li b::before{content:counter(f) ". ";color:var(--fg-3);font-weight:500}
+.flow li small{display:block;font-size:12px;line-height:16px;color:var(--fg-2);margin-top:2px}
+.flow li em{display:block;font-style:normal;font-size:11.5px;line-height:15px;color:var(--warning-soft-fg);background:var(--warning-soft);border-radius:6px;padding:3px 6px;margin-top:6px}
+.seg{display:inline-flex;border:1px solid var(--border-strong);border-radius:6px;overflow:hidden;background:var(--surface)}
+.seg button{font:500 12.5px/1 inherit;font-family:inherit;color:var(--fg-2);background:transparent;border:0;height:30px;padding:0 11px}
+.seg button+button{border-left:1px solid var(--border-strong)}
+.seg button[aria-checked="true"]{background:var(--accent-soft);color:var(--accent-soft-fg)}
+.flow li small code{overflow-wrap:anywhere}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+    <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.7 18-8-14a2 2 0 0 0-3.4 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+    <symbol id="i-unlock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+    <symbol id="i-updown" viewBox="0 0 24 24"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+    <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+    <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.8 4H7.2a2 2 0 0 0-1.7 1.1"/></symbol>
+    <symbol id="i-vault" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="12" cy="12" r="3"/><path d="M12 6v3M12 15v3M6 12h3M15 12h3"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><circle cx="13.5" cy="6.5" r=".5"/><circle cx="17.5" cy="10.5" r=".5"/><circle cx="8.5" cy="7.5" r=".5"/><circle cx="6.5" cy="12.5" r=".5"/><path d="M12 2a10 10 0 1 0 0 20c.9 0 1.6-.7 1.6-1.7 0-.4-.2-.8-.4-1.1-.3-.3-.4-.7-.4-1.1a1.6 1.6 0 0 1 1.600-1.600H16a6 6 0 0 0 6-6c0-4.700-4.500-8.500-10-8.500"/></symbol>
+  </defs>
+</svg>
+<div class="doc">
+  <div class="doc-top">
+    <div>
+      <h1>The account menu, the Account page and the profile photo</h1>
+      <p>Mockup for <code>docs/design/proposals/account-and-settings.md</code> (#337 and #341). Static screens with placeholder names. The "photo" is a drawing. What's new is marked <span class="tag">new</span>.</p>
+    </div>
+    <div class="theme" role="group" aria-label="Theme">
+      <button type="button" data-set="">System</button><button type="button" data-set="light">Light</button><button type="button" data-set="dark">Dark</button>
+    </div>
+  </div>
+
+  <h2 class="frame-h">1. The account block: today, and proposed</h2>
+  <p class="frame-p">The owner's idea. The avatar and name become one link to the Account page, shaped like a sidebar item. The three dots stay a separate button for the menu. Two targets, each with its own name. The menu gains one link, "Colour scheme", which says the scheme in use.</p>
+  <div class="frame">
+    <div class="sidebars">
+      <div>
+        <p class="small faint" style="margin:0 0 6px">Today</p>
+        <div class="side">
+          <ul class="nav"><li><svg class="i" aria-hidden="true"><use href="#i-users"/></svg>Teams</li><li><svg class="i" aria-hidden="true"><use href="#i-inbox"/></svg>Requests</li><li><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg>Notifications</li></ul>
+          <div class="acct">
+            <span class="avatar info">AK</span>
+            <span class="who"><b>Alex Kim</b><small>alex.kim@contoso.example</small></span>
+            <button class="btn ghost sm icon" type="button" aria-label="Account menu"><svg class="i" aria-hidden="true" style="transform:rotate(90deg)"><use href="#i-dots"/></svg></button>
+          </div>
+        </div>
+        <p class="small faint" style="margin:8px 0 0;max-width:248px">Only the dots do anything. Account is one item in their menu.</p>
+      </div>
+      <div>
+        <p class="small faint" style="margin:0 0 6px">Proposed <span class="tag">new</span></p>
+        <div class="side">
+          <ul class="nav"><li><svg class="i" aria-hidden="true"><use href="#i-users"/></svg>Teams</li><li><svg class="i" aria-hidden="true"><use href="#i-inbox"/></svg>Requests</li><li><svg class="i" aria-hidden="true"><use href="#i-bell"/></svg>Notifications</li></ul>
+          <div class="acct">
+            <a class="acct-link" href="#" aria-label="Alex Kim, alex.kim@contoso.example. Open your Account">
+              <span class="avatar photo" aria-hidden="true"><svg viewBox="0 0 32 32"><circle cx="16" cy="12.5" r="5.5"/><path d="M4 32c0-7.500 5.500-12 12-12s12 4.500 12 12z"/></svg></span>
+              <span class="who"><b>Alex Kim</b><small>alex.kim@contoso.example</small></span>
+            </a>
+            <button class="btn ghost sm icon" type="button" aria-label="Account menu" aria-expanded="true" style="background:var(--surface-2)"><svg class="i" aria-hidden="true" style="transform:rotate(90deg)"><use href="#i-dots"/></svg></button>
+          </div>
+        </div>
+        <p class="small faint" style="margin:8px 0 0;max-width:248px">Hover and focus fill the link, as a sidebar item. On the Account page it's the active item.</p>
+      </div>
+      <div>
+        <p class="small faint" style="margin:0 0 6px">The menu the dots open</p>
+        <div class="menu" role="menu" aria-label="Account">
+          <div class="mi" role="menuitem"><svg class="i" aria-hidden="true"><use href="#i-user"/></svg>Account</div>
+          <hr>
+          <div class="label">Theme</div>
+          <div class="mi" role="menuitemradio" aria-checked="true"><span class="radio on"></span><svg class="i" aria-hidden="true"><use href="#i-monitor"/></svg>System</div>
+          <div class="mi" role="menuitemradio" aria-checked="false"><span class="radio"></span><svg class="i" aria-hidden="true"><use href="#i-sun"/></svg>Light</div>
+          <div class="mi" role="menuitemradio" aria-checked="false"><span class="radio"></span><svg class="i" aria-hidden="true"><use href="#i-moon"/></svg>Dark</div>
+          <div class="mi hi" role="menuitem"><svg class="i" aria-hidden="true"><use href="#i-palette"/></svg>Colour scheme <span class="end">Tidewater</span></div>
+          <hr>
+          <div class="mi" role="menuitem"><svg class="i" aria-hidden="true"><use href="#i-logout"/></svg>Sign out</div>
+        </div>
+        <p class="small faint" style="margin:8px 0 0;max-width:230px"><span class="tag">new</span> "Colour scheme" is a link to the Account page's Appearance card, not a control.</p>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">2. The Organization switcher says which is the default</h2>
+  <p class="frame-p">Switching stays in the one switcher at the top of the sidebar; the account menu doesn't repeat it. The switcher marks the Default Organization, and offers to make the open one the default when it isn't.</p>
+  <div class="frame">
+    <div class="sidebars">
+      <div>
+        <div class="side" style="min-height:0">
+          <div class="org"><i>F</i><span><b>Fabrikam</b><small>Organization member</small></span><svg class="i s13 faint" aria-hidden="true"><use href="#i-updown"/></svg></div>
+        </div>
+      </div>
+      <div>
+        <div class="menu" role="menu" aria-label="Organizations" style="min-width:248px">
+          <div class="label">Your Organizations</div>
+          <div class="mi" role="menuitem">Contoso <span class="end">Default <span class="tag">new</span></span></div>
+          <div class="mi hi" role="menuitem" aria-current="true">Fabrikam <span class="end"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg></span></div>
+          <hr>
+          <div class="mi" role="menuitem">Make Fabrikam your default <span class="tag" style="margin-left:auto">new</span></div>
+        </div>
+      </div>
+      <div style="max-width:300px">
+        <p class="sm13 muted" style="margin:0">One press, then a toast: “Fabrikam is now your Default Organization.” The item shows only while the open Organization isn't the default, and never for someone with one Organization.</p>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">3. The Account page</h2>
+  <p class="frame-p">One page, not two. A header with the photo, name and one action group. What waits on a decision comes first. Then Appearance, then one table of your Organizations, which takes in the Default Organization select, the roles list and the Notifications links. Profile is the rail.</p>
+  <div class="frame">
+    <p class="crumb"><b>Account</b></p>
+    <div class="ph">
+      <div style="display:flex;gap:14px;align-items:center">
+        <span class="avatar photo lg" aria-hidden="true"><svg viewBox="0 0 32 32"><circle cx="16" cy="12.5" r="5.5"/><path d="M4 32c0-7.500 5.500-12 12-12s12 4.500 12 12z"/></svg></span>
+        <div>
+          <div class="h1">Alex Kim <span class="pill">Platform operator</span></div>
+          <p>alex.kim@contoso.example</p>
+        </div>
+      </div>
+      <div class="actions"><button class="btn" type="button"><svg class="i" aria-hidden="true"><use href="#i-logout"/></svg>Sign out</button></div>
+    </div>
+
+    <div class="callout info"><svg class="i s16" aria-hidden="true"><use href="#i-info"/></svg><p><b>1 Invitation is waiting for you.</b> Northwind invited alex.kim@contoso.example on 26 Nov 2026.</p></div>
+    <div class="tw" style="margin-bottom:20px">
+      <table aria-label="Pending Invitations">
+        <thead><tr><th>Organization</th><th>Invited by</th><th>Expires</th><th class="act"><span class="small">Actions</span></th></tr></thead>
+        <tbody><tr><td><span class="name">Northwind</span></td><td>Sam Rivera</td><td>10 Dec 2026</td><td class="act"><span class="actions"><button class="btn sm primary" type="button">Accept</button><button class="btn sm" type="button">Decline</button></span></td></tr></tbody>
+      </table>
+    </div>
+
+    <div class="detail">
+      <div class="stack">
+        <div class="card" id="appearance">
+          <div class="card-h"><h3>Appearance</h3></div>
+          <p class="sm13 muted">How Lookout looks in this browser.</p>
+          <div class="field">
+            <span class="legend">Theme</span>
+            <div class="seg" role="radiogroup" aria-label="Theme"><button type="button" role="radio" aria-checked="true">System</button><button type="button" role="radio" aria-checked="false">Light</button><button type="button" role="radio" aria-checked="false">Dark</button></div>
+          </div>
+          <div class="field" style="margin:0">
+            <span class="legend" id="cs">Colour scheme</span>
+            <div role="radiogroup" aria-labelledby="cs">
+              <label class="radio-row on"><input type="radio" name="cs" checked><span><b>Tidewater</b> <span class="pill outline">Default</span><small>Fog greys and a cold-sea blue.</small></span></label>
+              <label class="radio-row"><input type="radio" name="cs"><span><b>Evergreen</b><small>Fog greys with a green tint and a fir-green accent.</small></span></label>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <h3 class="sec" style="margin-top:8px">Your Organizations</h3>
+          <p class="status"><b>2</b> Organizations</p>
+          <div class="tw">
+            <table aria-label="Your Organizations">
+              <thead><tr><th>Organization</th><th>Your role</th><th>Emails</th><th class="act"><span class="small">Actions</span></th></tr></thead>
+              <tbody>
+                <tr><td><span class="pills"><a class="d name" href="#">Contoso</a> <span class="pill">Default</span></span><small>Where you land after signing in</small></td><td><span class="pill">Organization admin</span></td><td><a class="d" href="#">Notifications</a></td><td class="act"></td></tr>
+                <tr><td><a class="d name" href="#">Fabrikam</a></td><td><span class="pill">Organization member</span><small>Team owner of Platform</small></td><td><a class="d" href="#">Notifications</a></td><td class="act"><button class="btn sm" type="button" aria-label="Make Fabrikam your Default Organization">Make default</button></td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-h"><h3>Profile</h3></div>
+        <p class="sm13 muted">From your Entra account, as of your last sign-in.</p>
+        <dl class="dl" style="grid-template-columns:1fr">
+          <div><dt class="small">Username</dt><dd>alex.kim@contoso.example</dd></div>
+          <div><dt class="small">UPN</dt><dd>alex.kim@contoso.example</dd></div>
+          <div><dt class="small">Entra tenant ID</dt><dd class="mono" style="overflow-wrap:anywhere">1a2b3c4d-0000-4000-8000-000000000001</dd></div>
+          <div><dt class="small">Object ID</dt><dd class="mono" style="overflow-wrap:anywhere">9f8e7d6c-0000-4000-8000-0000000000aa</dd></div>
+          <div><dt class="small">Last sign-in</dt><dd>28 Nov 2026, 08:57</dd></div>
+          <div><dt class="small">Photo <span class="tag">new</span></dt><dd>From Entra, read when you signed in. Lookout doesn't keep it after you sign out.</dd></div>
+        </dl>
+      </div>
+    </div>
+  </div>
+
+  <h2 class="frame-h">4. The avatar, with and without a photo</h2>
+  <p class="frame-p">One component. With no photo, or one that fails to load, it's the initials, as today. It stays decoration: the name is always beside it.</p>
+  <div class="frame">
+    <div class="tw">
+      <table aria-label="Avatar states">
+        <thead><tr><th>Case</th><th>Sidebar, 30px</th><th>Account header, 64px</th><th>What the person sees</th></tr></thead>
+        <tbody>
+          <tr><td>Photo read at sign-in</td><td><span class="avatar photo" aria-hidden="true"><svg viewBox="0 0 32 32"><circle cx="16" cy="12.5" r="5.5"/><path d="M4 32c0-7.500 5.500-12 12-12s12 4.500 12 12z"/></svg></span></td><td><span class="avatar photo lg" aria-hidden="true"><svg viewBox="0 0 32 32"><circle cx="16" cy="12.5" r="5.5"/><path d="M4 32c0-7.500 5.500-12 12-12s12 4.500 12 12z"/></svg></span></td><td class="sm13 muted">Their Entra photo.</td></tr>
+          <tr><td>No photo in Entra</td><td><span class="avatar info">AK</span></td><td><span class="avatar info lg">AK</span></td><td class="sm13 muted">Initials. No error, no empty circle.</td></tr>
+          <tr><td>Their Entra tenant hasn't approved <code>User.Read</code></td><td><span class="avatar info">AK</span></td><td><span class="avatar info lg">AK</span></td><td class="sm13 muted">Initials. Sign-in is unchanged and nobody is asked anything.</td></tr>
+          <tr><td>Microsoft Graph slow or down at sign-in</td><td><span class="avatar info">AK</span></td><td><span class="avatar info lg">AK</span></td><td class="sm13 muted">Initials until the next sign-in. Sign-in waits 2 seconds at most.</td></tr>
+          <tr><td>The API restarted, and the browser no longer has it</td><td><span class="avatar info">AK</span></td><td><span class="avatar info lg">AK</span></td><td class="sm13 muted">Initials until the next sign-in.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <h2 class="frame-h">5. Where the photo goes</h2>
+  <p class="frame-p">It's read once, with the person's own token, held in the API's memory for the session, and served only to that session. It never reaches the database, the logs or another person.</p>
+  <div class="frame">
+    <ol class="flow" aria-label="The photo's path">
+      <li><b>Sign-in</b><small>The request is unchanged: <code>openid profile email</code>.</small></li>
+      <li><b>Token</b><small>It carries <code>User.Read</code> only where the person's Entra tenant has approved it.</small><em>Not there: initials</em></li>
+      <li><b>Microsoft Graph</b><small><code>GET /me/photos/120x120/$value</code>, 2 seconds at most. The token is dropped straight after.</small><em>404, refused or slow: initials</em></li>
+      <li><b>Check</b><small>JPEG or PNG by its first bytes, 64 KB at most.</small><em>Anything else: initials</em></li>
+      <li><b>API memory</b><small>Keyed by the session. Gone at sign-out, expiry or restart.</small></li>
+      <li><b>Browser</b><small><code>GET /api/v1/me/photo</code>, same origin, cached privately for the session.</small></li>
+    </ol>
+  </div>
+
+  <h2 class="frame-h">6. An Entra tenant's Sign-in card</h2>
+  <p class="frame-p">The admin-consent link asks for <code>User.Read</code> too. Lookout can't see whether a tenant has approved it, so the card says what approving does, and nothing about a state it can't know.</p>
+  <div class="frame">
+    <div class="card" style="max-width:560px">
+      <div class="card-h"><h3>Sign-in</h3><span class="pill success dot">Approved</span></div>
+      <p class="sm13">People from Contoso can sign in to Lookout.</p>
+      <p class="sm13 muted"><span class="tag">new</span> To show them their own Entra profile photo, an admin of this Entra tenant opens the admin-consent link once more. It now also asks to read the signed-in person’s profile (<code>User.Read</code>). Until then they see their initials.</p>
+      <div class="card-foot"><span>Last checked 28 Nov 2026, 08:40</span><button class="btn sm" type="button">Copy the admin-consent link</button></div>
+    </div>
+  </div>
+</div>
+<script>
+  // The theme control: System removes the choice, Light and Dark set it.
+  (function () {
+    var root = document.documentElement;
+    var buttons = document.querySelectorAll(".theme button");
+    function show() {
+      var now = root.dataset.theme || "";
+      buttons.forEach(function (b) { b.setAttribute("aria-pressed", String(b.dataset.set === now)); });
+    }
+    buttons.forEach(function (b) {
+      b.addEventListener("click", function () {
+        if (b.dataset.set) root.dataset.theme = b.dataset.set; else delete root.dataset.theme;
+        show();
+      });
+    });
+    show();
+  })();
+</script>
+</body>
+</html>
