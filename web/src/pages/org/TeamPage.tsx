@@ -29,6 +29,7 @@ import { MemberSearch } from "../../components/MemberSearch";
 import { TeamDigestCard, TeamDigestPanel } from "../../components/Digests";
 import { MembershipRequestsCallout } from "../../components/MembershipRequestsCallout";
 import { RequestToJoin } from "../../components/RequestToJoin";
+import { TeamDefaultsPanel } from "../../components/TeamDefaults";
 import { TeamEmailCard } from "../../components/TeamEmail";
 import {
   CountValue,
@@ -97,7 +98,8 @@ function memberColumns(showSignIns: boolean): Column[] {
  * A Team: its members, and the app registrations it claims (the master list
  * scoped to the Team). Team owners and Organization admins add, promote,
  * demote and remove members, and delete the Team; any Team member can
- * leave it. Its Team members and Organization admins see its Activity.
+ * leave it. Its Team members and Organization admins see its defaults for
+ * its Rotation bindings, which its Team owners change, and its Activity.
  * Anyone else in the Organization sees only its Team owners (ADR-0012).
  */
 export function TeamPage() {
@@ -244,7 +246,7 @@ export function TeamPage() {
           label="Team"
           className="min-w-0"
           // A linked tab this person can't see opens Members instead.
-          value={tab === "activity" && !canSeeActivity ? "members" : tab}
+          value={(tab === "activity" || tab === "defaults") && !canSeeActivity ? "members" : tab}
           onValueChange={(v) => {
             openTab(v as TabValue);
           }}
@@ -344,6 +346,14 @@ export function TeamPage() {
             },
             ...(canSeeActivity
               ? [
+                  {
+                    value: "defaults",
+                    label: "Defaults",
+                    content: panel(
+                      "defaults",
+                      <TeamDefaultsPanel orgSlug={orgSlug} teamId={teamId} teamName={t.name} />,
+                    ),
+                  },
                   {
                     value: "activity",
                     label: "Activity",

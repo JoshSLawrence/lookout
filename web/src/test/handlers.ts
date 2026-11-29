@@ -57,6 +57,12 @@ function noContent(
 type Me = ResponseBody<"/api/v1/me", "get", 200>;
 type MyOrganization = Me["organizations"][number];
 
+type RotationValues = ResponseBody<
+  "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults",
+  "get",
+  200
+>["effective"];
+
 type SelfRotation = ResponseBody<
   "/api/v1/orgs/{orgSlug}/entra-tenants/{tenantId}/self-rotation",
   "put",
@@ -88,6 +94,20 @@ type Team = ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}", "get", 200>;
  * count Teams, "Team 0001" onward, that the signed-in Account isn't on:
  * more than the API lists at once when count is over 500.
  */
+/**
+ * Where a Rotation binding's values come from when nothing below the
+ * Organization sets any, under the built-in defaults.
+ */
+export function organizationSources(): RotationValues {
+  const org = (days: number) => ({ days, source: "organization" as const, lockedBy: null });
+  return {
+    lifetimeDays: org(180),
+    rotationThresholdDays: org(30),
+    headsUpOffsetDays: org(40),
+    deletionWarningOffsetDays: org(15),
+  };
+}
+
 export function manyTeams(count: number): Team[] {
   return Array.from({ length: count }, (_, i) => {
     const n = String(i + 1).padStart(4, "0");
@@ -570,6 +590,52 @@ export const handlers = {
     body: ResponseBody<"/api/v1/orgs/{orgSlug}/unregistered-vaults", "get", 200>,
   ) => json("get", "/api/v1/orgs/{orgSlug}/unregistered-vaults", 200, body),
 
+  /**
+   * A Team's defaults: by default a Team that sets nothing, under the
+   * built-in Organization defaults.
+   */
+  teamRotationDefaults: (
+    body: Partial<
+      ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", "get", 200>
+    > = {},
+  ) =>
+    json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", 200, {
+      teamId: "d1d1d1d1-0000-4000-8000-000000000001",
+      own: {},
+      effective: organizationSources(),
+      version: 0,
+      updatedAt: null,
+      updatedBy: null,
+      canManage: true,
+      ...body,
+    }),
+
+  /** Answers each PUT with what it was sent, as the Team's own values. */
+  setTeamRotationDefaults: (
+    respond: (body: {
+      own: Record<string, number | null | undefined>;
+      version: number;
+    }) => ResponseBody<"/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", "put", 200>,
+    onRequest: (body: unknown) => void = () => undefined,
+  ) =>
+    http.put(
+      apiPath("/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults"),
+      async ({ request }) => {
+        const body = (await request.clone().json()) as {
+          own: Record<string, number | null | undefined>;
+          version: number;
+        };
+        onRequest(body);
+        return HttpResponse.json(respond(body));
+      },
+    ),
+
+  /** Refuses each PUT of a Team's defaults with body, such as a 422's violations. */
+  setTeamRotationDefaultsFails: (status: 409 | 422, body: Record<string, unknown>) =>
+    http.put(apiPath("/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults"), () =>
+      HttpResponse.json(body, { status }),
+    ),
+
   /** Answers 403, which isn't retried. */
   teamKeyVaultsFails: (message: string) =>
     json("get", "/api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", 403, {
@@ -763,7 +829,10 @@ export const handlers = {
     json("get", "/api/v1/orgs/{orgSlug}/defaults", 200, body),
 
   rotationOverrides: (
-    body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults/overrides", "get", 200> = { overrides: [] },
+    body: ResponseBody<"/api/v1/orgs/{orgSlug}/defaults/overrides", "get", 200> = {
+      overrides: [],
+      teamDefaults: [],
+    },
   ) => json("get", "/api/v1/orgs/{orgSlug}/defaults/overrides", 200, body),
 
   /** Answers each PUT with the defaults it was sent. */

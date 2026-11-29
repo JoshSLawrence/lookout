@@ -18,6 +18,7 @@ import {
   type SetExtraAddressSettingsRequest,
   type SetOrganizationDigestRequest,
   type SetTeamDigestRequest,
+  type TeamDefaultValues,
   type UpdateRotationBindingRequest,
   type MailConnection,
   type RegisterEntraTenantRequest,
@@ -1621,9 +1622,46 @@ export const rotationOverridesQuery = (orgSlug: string) =>
         await api.GET("/api/v1/orgs/{orgSlug}/defaults/overrides", {
           params: { path: { orgSlug } },
         }),
-      ).overrides,
+      ),
     retry: retryTransient,
   });
+
+/**
+ * A Team's defaults for its Rotation bindings, for its Team members and
+ * Organization admins: its own values, and what its bindings use unless
+ * they set their own.
+ */
+export const teamRotationDefaultsQuery = (orgSlug: string, teamId: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", teamId, "rotation-defaults"],
+    queryFn: async () =>
+      unwrap(
+        "Loading the Team’s defaults",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", {
+          params: { path: { orgSlug, teamId } },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+/**
+ * Saves a Team's own values over version, the version they were read at.
+ * Broken rules throw ValidationFailedError.
+ */
+export async function setTeamRotationDefaults(
+  orgSlug: string,
+  teamId: string,
+  own: TeamDefaultValues,
+  version: number,
+) {
+  return unwrap(
+    "Saving the Team’s defaults",
+    await api.PUT("/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", {
+      params: { path: { orgSlug, teamId } },
+      body: { own, version },
+    }),
+  );
+}
 
 /** Saves the Organization defaults. Broken rules throw ValidationFailedError. */
 export async function setOrgDefaults(orgSlug: string, defaults: OrganizationDefaults) {

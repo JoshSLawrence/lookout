@@ -181,6 +181,10 @@ var roleMatrix = []matrixRow{
 	// The Registered vaults shared with a Team, without their connections,
 	// are for its Team members and Organization admins (ADR-0013).
 	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/key-vaults", expect: inOrg(teamMemberRequired, allowed, allowed, allowed)},
+	// A Team's defaults: its Team members read them, and its Team owners
+	// and Organization admins change them (#336, D7).
+	{op: "GET /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", expect: inOrg(teamMemberRequired, allowed, allowed, allowed)},
+	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", expect: teamOwners},
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me", variant: "Team digest off", expect: inOrg(notTeamMember, allowed, allowed, notTeamMember)},
 	{op: "PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/email/me", variant: "Needs attention off",
 		build:  setMyTeamEmail(api.TeamEmailReceives{Digest: true, Routine: true, Attention: false}),

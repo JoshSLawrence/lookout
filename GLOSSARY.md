@@ -189,7 +189,11 @@ How long a newly generated client secret stays valid. It is never longer than 24
 _Avoid_: Duration, TTL
 
 **Organization default**:
-A value that applies when a Team doesn't set its own. It can be **Locked** so that Teams cannot override it.
+A value that applies when neither a Team nor a Rotation binding sets its own. It can be **Locked**, so that no Team and no binding can.
+
+**Team default**:
+A value a Team's owners set for the Team's Rotation bindings: a Lifetime, a rotation threshold, a heads-up offset or a deletion-warning offset. A binding that doesn't set its own uses it, live: change it, and the bindings that follow it change too. Where the Team sets none, its bindings use the Organization default. The Team can **Lock** it, unless the Organization has, and then every binding of the Team uses it.
+_Avoid_: Team policy, Team template, app registration default
 
 ## Notifications
 

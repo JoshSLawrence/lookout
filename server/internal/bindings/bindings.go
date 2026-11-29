@@ -215,11 +215,15 @@ type Binding struct {
 	Current *ManagedClientSecret
 	// Superseded are the client secrets it replaced, newest first.
 	Superseded []ManagedClientSecret
-	// Effective are the values it rotates with, resolved against the
-	// Organization defaults as they are now, or nil if they no longer
-	// resolve, in which case Invalid says why.
+	// Effective are the values it rotates with, resolved against its
+	// Team's defaults and the Organization defaults as they are now, or nil
+	// if they no longer resolve, in which case Invalid says why.
 	Effective *rotationpolicy.Effective
 	Invalid   rotationpolicy.Violations
+	// Values are its four values, and where each comes from: the
+	// Organization, its Team or itself. They're there even when Effective
+	// is nil.
+	Values rotationpolicy.Values
 	// BlockedRecipients are its extra addresses outside the Organization's
 	// Allowed domains, which get nothing until a domain is allowed or they
 	// are removed.
@@ -293,8 +297,8 @@ func (b Binding) VaultVerified() bool {
 	return b.VaultVerifiedAt != nil && (b.VaultConnectionChangedAt == nil || b.VaultVerifiedAt.After(*b.VaultConnectionChangedAt))
 }
 
-// Overrides are the binding's own values; nil takes the Organization
-// default.
+// Overrides are the binding's own values; nil takes its Team's default,
+// or the Organization's.
 func (b Binding) Overrides() rotationpolicy.Overrides {
 	return overridesOf(b.LifetimeDays, b.RotationThresholdDays, b.HeadsUpOffsetDays, b.DeletionWarningOffsetDays)
 }
@@ -479,6 +483,10 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 	if err != nil {
 		return nil, err
 	}
+	team, err := tenancy.LoadTeamDefaults(ctx, q, m.OrgID, app.TeamID)
+	if err != nil {
+		return nil, err
+	}
 	pol, err := q.GetEntraTenantPolicy(ctx, dbq.GetEntraTenantPolicyParams{OrganizationID: m.OrgID, TenantID: app.EntraTenantID})
 	if err != nil {
 		return nil, fmt.Errorf("read the Entra tenant's policy: %w", err)
@@ -536,7 +544,9 @@ func (s *Service) withClientSecrets(ctx context.Context, q *dbq.Queries, m tenan
 				b.Superseded = append(b.Superseded, mcs)
 			}
 		}
-		b.Effective, b.Invalid, err = resolveEffective(d.Defaults, overridesOf(r.LifetimeDays, r.RotationThresholdDays, r.HeadsUpOffsetDays, r.DeletionWarningOffsetDays), policy)
+		own := overridesOf(r.LifetimeDays, r.RotationThresholdDays, r.HeadsUpOffsetDays, r.DeletionWarningOffsetDays)
+		b.Values = rotationpolicy.Layer(d.Defaults, team, own)
+		b.Effective, b.Invalid, err = resolveEffective(d.Defaults, team, own, policy)
 		if err != nil {
 			return nil, err
 		}
@@ -606,9 +616,21 @@ func (s *Service) Schedules(ctx context.Context, m tenancy.Membership, ids []uui
 		if err != nil {
 			return err
 		}
+		teams := map[uuid.UUID]rotationpolicy.TeamDefaults{}
 		for _, r := range rows {
+			var team rotationpolicy.TeamDefaults
+			if r.TeamID != nil {
+				t, ok := teams[*r.TeamID]
+				if !ok {
+					if t, err = tenancy.LoadTeamDefaults(ctx, q, m.OrgID, r.TeamID); err != nil {
+						return err
+					}
+					teams[*r.TeamID] = t
+				}
+				team = t
+			}
 			policy := tenantPolicy(r.EntraTenantName, r.PasswordLifetimeStatus, r.PasswordLifetimeDays)
-			effective, _, err := resolveEffective(d.Defaults, overridesOf(r.LifetimeDays, r.RotationThresholdDays, r.HeadsUpOffsetDays, r.DeletionWarningOffsetDays), policy)
+			effective, _, err := resolveEffective(d.Defaults, team, overridesOf(r.LifetimeDays, r.RotationThresholdDays, r.HeadsUpOffsetDays, r.DeletionWarningOffsetDays), policy)
 			if err != nil {
 				return err
 			}
@@ -622,10 +644,10 @@ func (s *Service) Schedules(ctx context.Context, m tenancy.Membership, ids []uui
 	return out, err
 }
 
-// resolveEffective returns the values a binding's overrides resolve to, or
-// nil and why they don't.
-func resolveEffective(d rotationpolicy.Defaults, o rotationpolicy.Overrides, policy rotationpolicy.TenantPolicy) (*rotationpolicy.Effective, rotationpolicy.Violations, error) {
-	e, err := rotationpolicy.Resolve(d, o, policy)
+// resolveEffective returns the values a binding's overrides resolve to,
+// under its Team's defaults t, or nil and why they don't.
+func resolveEffective(d rotationpolicy.Defaults, t rotationpolicy.TeamDefaults, o rotationpolicy.Overrides, policy rotationpolicy.TenantPolicy) (*rotationpolicy.Effective, rotationpolicy.Violations, error) {
+	e, err := rotationpolicy.ResolveTeam(d, t, o, policy)
 	var v rotationpolicy.Violations
 	switch {
 	case errors.As(err, &v):
@@ -1343,13 +1365,18 @@ func lockManageable(ctx context.Context, q *dbq.Queries, m tenancy.Membership, a
 	return access, app, Rotatable(app, pol.WriteMode)
 }
 
-// resolve checks overrides against the Organization defaults and the
-// Entra tenant's policy, as they are under the Organization's lock, and
-// returns the overrides to keep. An override of a Locked default is
-// refused, unless it equals the default, when it isn't kept: Lookout keeps
-// no override of a Locked default.
+// resolve checks overrides against the defaults of the Team that claims
+// the app registration, the Organization defaults and the Entra tenant's
+// policy, as they are under the Organization's lock, and returns the
+// overrides to keep. An override of a Locked value, the Organization's or
+// the Team's, is refused, unless it equals the value, when it isn't kept:
+// Lookout keeps no override of a Locked value.
 func (s *Service) resolve(ctx context.Context, q *dbq.Queries, m tenancy.Membership, app dbq.AppRegistrationView, o rotationpolicy.Overrides) (rotationpolicy.Overrides, error) {
 	d, err := tenancy.LoadDefaults(ctx, q, m.OrgID)
+	if err != nil {
+		return rotationpolicy.Overrides{}, err
+	}
+	team, err := tenancy.LoadTeamDefaults(ctx, q, m.OrgID, app.TeamID)
 	if err != nil {
 		return rotationpolicy.Overrides{}, err
 	}
@@ -1357,10 +1384,10 @@ func (s *Service) resolve(ctx context.Context, q *dbq.Queries, m tenancy.Members
 	if err != nil {
 		return rotationpolicy.Overrides{}, fmt.Errorf("read the Entra tenant's policy: %w", err)
 	}
-	if _, err := rotationpolicy.Resolve(d.Defaults, o, tenantPolicy(pol.DisplayName, pol.PasswordLifetimeStatus, pol.PasswordLifetimeDays)); err != nil {
+	if _, err := rotationpolicy.ResolveTeam(d.Defaults, team, o, tenantPolicy(pol.DisplayName, pol.PasswordLifetimeStatus, pol.PasswordLifetimeDays)); err != nil {
 		return rotationpolicy.Overrides{}, err
 	}
-	return o.WithoutLocked(d.Defaults), nil
+	return o.WithoutLockedBy(d.Defaults, team), nil
 }
 
 // precheck makes a real data-plane call to the vault with the connection a

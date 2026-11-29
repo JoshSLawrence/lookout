@@ -1375,3 +1375,62 @@ test("?binding= marks a binding's row, which the filter keeps, and the keyboard 
     }
   });
 });
+
+test("a Team's defaults reach the Rotation bindings that follow them, which say so", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { org, row } = await bindHrPortal(page, "E2E Team defaults");
+  const team = `Payroll ${org.suffix.slice(-6)}`;
+  const bindingPath = await openBindingPage(page, row);
+  const details = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Details", exact: true }) });
+  await expect(details).toContainText("Rotation threshold30 days· Organization default");
+
+  await test.step("a Team owner sets the Team's rotation threshold", async () => {
+    await orgTab(page, "Teams").click();
+    await page.getByRole("link", { name: team }).click();
+    await page.getByRole("tab", { name: "Defaults" }).click();
+    const form = page.getByRole("form", { name: `Team defaults of ${team}` });
+    const threshold = form.getByLabel("Rotation threshold (days)");
+    await expect(threshold).toHaveAttribute("placeholder", "Organization default: 30");
+    for (const theme of themes) {
+      await page.emulateMedia({ colorScheme: theme });
+      expect(await axeViolations(page, { include: '[role="tabpanel"]' }), theme).toEqual([]);
+    }
+    await page.emulateMedia({ colorScheme: null });
+    await threshold.fill("21");
+    await expect(form).toContainText("Not saved yet.");
+    await form.getByRole("button", { name: "Save Team defaults" }).click();
+    await expect(form.getByRole("status")).toContainText("Saved.");
+    await page.reload();
+    await page.getByRole("tab", { name: "Defaults" }).click();
+    await expect(
+      page
+        .getByRole("form", { name: `Team defaults of ${team}` })
+        .getByLabel("Rotation threshold (days)"),
+    ).toHaveValue("21");
+  });
+
+  await test.step("the binding follows it, and its dialog says where it comes from", async () => {
+    await page.goto(bindingPath);
+    await expect(details).toContainText("Rotation threshold21 days· Team default");
+    await page.getByRole("button", { name: `Edit ${kvName}` }).click();
+    const form = page.getByRole("form", { name: `Edit ${kvName}` });
+    await expect(form.getByLabel("Rotation threshold (days)")).toHaveValue("21");
+    await expect(form).toContainText(`${team} Team default.`);
+    await page.keyboard.press("Escape");
+  });
+
+  await test.step("the Team's Activity records the change", async () => {
+    await orgTab(page, "Teams").click();
+    await page.getByRole("link", { name: team }).click();
+    await page.getByRole("tab", { name: "Activity" }).click();
+    await expect(
+      page.getByText(
+        `Changed the ${team} Team’s defaults: rotation threshold Organization default → 21 days`,
+      ),
+    ).toBeVisible();
+  });
+});

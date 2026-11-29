@@ -5,13 +5,18 @@ import { describe, expect, it } from "vitest";
 
 import {
   builtinDefaults,
+  layer,
   resolve,
+  resolveTeam,
   sameLifetime,
   validateDefaults,
+  validateTeamDefaults,
   type Effective,
   type LifetimeDays,
   type OrganizationDefaults,
   type Overrides,
+  type RotationValue,
+  type TeamDefaults,
   type TenantPolicy,
   type Violation,
 } from "./rotationPolicy";
@@ -36,6 +41,26 @@ interface Vectors {
     overrides: Overrides;
     policy?: TenantPolicy;
     effective?: Effective;
+  })[];
+  resolveTeam: (Expectation & {
+    name: string;
+    defaults: Partial<OrganizationDefaults>;
+    team: TeamDefaults;
+    overrides: Overrides;
+    policy?: TenantPolicy;
+    /** As the Go side writes them: lockedBy is missing when nobody Locks it. */
+    values: Record<
+      string,
+      Omit<RotationValue, "lockedBy"> & { lockedBy?: RotationValue["lockedBy"] }
+    >;
+    effective?: Effective;
+  })[];
+  validateTeamDefaults: (Expectation & {
+    name: string;
+    defaults: Partial<OrganizationDefaults>;
+    team: TeamDefaults;
+    policies?: TenantPolicy[];
+    lockedByOrganization?: string[];
   })[];
 }
 
@@ -85,6 +110,27 @@ describe("the shared rotation policy vectors", () => {
       const got = resolve(defaultsFrom(v.defaults), v.overrides, v.policy);
       check(got.violations, v);
       if (v.violations.length === 0) expect(got.effective).toEqual(v.effective);
+    });
+  });
+
+  describe("resolveTeam", () => {
+    it.each(vectors.resolveTeam.map((v) => [v.name, v] as const))("%s", (_, v) => {
+      const d = defaultsFrom(v.defaults);
+      const want = Object.fromEntries(
+        Object.entries(v.values).map(([k, x]) => [k, { ...x, lockedBy: x.lockedBy ?? null }]),
+      );
+      expect(layer(d, v.team, v.overrides)).toEqual(want);
+      const got = resolveTeam(d, v.team, v.overrides, v.policy);
+      check(got.violations, v);
+      if (v.violations.length === 0) expect(got.effective).toEqual(v.effective);
+    });
+  });
+
+  describe("validateTeamDefaults", () => {
+    it.each(vectors.validateTeamDefaults.map((v) => [v.name, v] as const))("%s", (_, v) => {
+      const got = validateTeamDefaults(defaultsFrom(v.defaults), v.team, v.policies);
+      expect(got.lockedByOrganization).toEqual(v.lockedByOrganization ?? []);
+      if (got.lockedByOrganization.length === 0) check(got.violations, v);
     });
   });
 });

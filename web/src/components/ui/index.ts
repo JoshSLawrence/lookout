@@ -23,6 +23,7 @@ export { DefinitionList, Page, PageHeader, Section, Time, type Definition } from
 export { ListStatus } from "./ListStatus";
 export { Badge, Pill, type PillTone } from "./Pill";
 export { PopoverContainer } from "./popoverContainer";
+export { DaysSetting, Setting, type SettingInputProps, type SettingLock } from "./Setting";
 export { Loading, Skeleton, SkeletonRows } from "./Skeleton";
 export { SeverityCount, StatCard, StatCardGrid, type StatCardTone } from "./StatCard";
 export {

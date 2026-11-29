@@ -14,6 +14,7 @@ import type {
   RotationBinding,
   RotationOverride,
   SelfRotation,
+  TeamDefaultOverride,
   TeamEmailGroup,
   TeamRole,
   WriteMode,
@@ -319,6 +320,8 @@ const auditActionLabels: Record<string, string> = {
   "rotation_binding.resumed": "Rotation binding resumed",
   "app_registration.rotation_default_changed": "App registration default changed",
   "app_registration.overrides_cleared": "Overrides cleared by a Lock",
+  "team.rotation_defaults_changed": "Team defaults changed",
+  "team.rotation_defaults_cleared": "Team defaults cleared by a Lock",
   "rotation_binding.cleanup_forced": "Cleanup forced",
   "rotation_binding.cleaned_up": "Cleaned up",
   "rotation_binding.cleanup_failed": "Cleanup failed",
@@ -686,6 +689,10 @@ export function describeAuditEntry(e: AuditEntry): string {
       return `Deleted a Subscription${subscriber(d)}`;
     case "app_registration.overrides_cleared":
       return `Cleared overrides of Locked Organization defaults on ${text(d, "appRegistration")}: ${describeClearedOverrides(d.cleared)}`;
+    case "team.rotation_defaults_changed":
+      return describeTeamDefaultsChange(d);
+    case "team.rotation_defaults_cleared":
+      return `Locking the Organization defaults cleared the ${text(d, "team")} Team’s defaults: ${describeClearedTeamDefaults(d.cleared)}`;
     case "app_registration.rotation_default_changed":
       return d.cleared === true
         ? `Cleared the app registration default of ${text(d, "appRegistration")}`
@@ -1019,9 +1026,55 @@ function describeDefaultsChange(d: Record<string, unknown>): string {
       ? `Changed the Organization defaults: ${changed.join(", ")}`
       : "Changed the Organization defaults";
   const cleared = Array.isArray(d.clearedOverrides) ? d.clearedOverrides.length : 0;
-  return cleared > 0
-    ? `${said}. Locking cleared ${plural(cleared, "override")}: ${describeClearedOverrides(d.clearedOverrides)}`
-    : said;
+  const withOverrides =
+    cleared > 0
+      ? `${said}. Locking cleared ${plural(cleared, "override")}: ${describeClearedOverrides(d.clearedOverrides)}`
+      : said;
+  const teams = Array.isArray(d.clearedTeamDefaults) ? d.clearedTeamDefaults : [];
+  if (teams.length === 0) return withOverrides;
+  return `${withOverrides}. Locking cleared ${plural(teams.length, "Team default")}: ${teams
+    .flatMap((x: unknown) => {
+      if (typeof x !== "object" || x === null) return [];
+      const t = x as Record<string, unknown>;
+      return [`the ${text(t, "team")} Team’s ${describeClearedTeamDefaults([t])}`];
+    })
+    .join("; ")}`;
+}
+
+/**
+ * A change to a Team's defaults, naming each value that changed, from
+ * what to what: "Changed the Payments Team’s defaults: rotation threshold
+ * Organization default → 21 days".
+ */
+function describeTeamDefaultsChange(d: Record<string, unknown>): string {
+  const from = d.from && typeof d.from === "object" ? (d.from as Record<string, unknown>) : {};
+  const to = d.to && typeof d.to === "object" ? (d.to as Record<string, unknown>) : {};
+  const days = (v: unknown) =>
+    typeof v === "number" ? `${String(v)} days` : "Organization default";
+  const changed = Object.keys(overrideFieldNames)
+    .filter((k) => JSON.stringify(from[k] ?? null) !== JSON.stringify(to[k] ?? null))
+    .map((k) => `${overrideFieldNames[k] ?? k} ${days(from[k])} → ${days(to[k])}`);
+  const said = `Changed the ${text(d, "team")} Team’s defaults`;
+  return changed.length > 0 ? `${said}: ${changed.join(", ")}` : said;
+}
+
+/**
+ * The Team defaults a Lock cleared, each with its old value: "rotation
+ * threshold, 21 days".
+ */
+function describeClearedTeamDefaults(v: unknown): string {
+  if (!Array.isArray(v)) return "";
+  return v
+    .flatMap((x: unknown) => {
+      if (typeof x !== "object" || x === null) return [];
+      const t = x as Record<string, unknown>;
+      const field = text(t, "field");
+      const old = typeof t.old === "number" ? `${String(t.old)} days` : "";
+      return [
+        `${overrideFieldNames[field] ?? field}, ${old}${t.locked === true ? ", Locked" : ""}`,
+      ];
+    })
+    .join("; ");
 }
 
 const overrideFieldNames: Record<string, string> = {
@@ -1046,6 +1099,32 @@ export function describeOverride(o: OverrideOf, days: number): string {
       ? `the Rotation binding ${o.keyVaultSecretName ?? ""} of ${o.appRegistration}`
       : `the app registration default of ${o.appRegistration}`;
   return `${overrideFieldNames[o.field] ?? o.field} ${String(days)} days on ${where}`;
+}
+
+/**
+ * One Team's own value of an Organization default, as a phrase: "rotation
+ * threshold 45 days, the Team default of Payments, Locked".
+ */
+export function describeTeamDefault(
+  t: Pick<TeamDefaultOverride, "team" | "field" | "days" | "locked">,
+): string {
+  return `${overrideFieldNames[t.field] ?? t.field} ${String(t.days)} days, the Team default of ${t.team}${t.locked ? ", Locked" : ""}`;
+}
+
+/**
+ * The Teams that set their own value of one Organization default, as a
+ * sentence: "2 Teams set their own: Payments (45 days, Locked) and Identity
+ * (20 days)."
+ */
+export function teamsThatSetTheirOwn(
+  teams: Pick<TeamDefaultOverride, "team" | "days" | "locked">[],
+): string {
+  const each = teams.map((t) => `${t.team} (${String(t.days)} days${t.locked ? ", Locked" : ""})`);
+  const list =
+    each.length > 1
+      ? `${each.slice(0, -1).join(", ")} and ${each[each.length - 1] ?? ""}`
+      : (each[0] ?? "");
+  return `${teams.length === 1 ? "1 Team sets its own" : `${String(teams.length)} Teams set their own`}: ${list}.`;
 }
 
 /**

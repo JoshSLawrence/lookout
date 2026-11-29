@@ -317,7 +317,13 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 		if err != nil {
 			return err
 		}
-		threshold := thresholdDays(d.Defaults, row.RotationThresholdDays)
+		team, err := tenancy.LoadTeamDefaults(ctx, q, row.OrganizationID, row.TeamID)
+		if err != nil {
+			return err
+		}
+		own := overridesOf(row.LifetimeDays, row.RotationThresholdDays, row.HeadsUpOffsetDays, row.DeletionWarningOffsetDays)
+		// As ListBindingsDueForRotation finds it, by binding_policy_view.
+		threshold := rotationpolicy.Layer(d.Defaults, team, own).RotationThreshold.Days
 		due := row.RotationRequestedAt != nil || (row.CurrentEndAt != nil && !row.CurrentEndAt.After(now.AddDate(0, 0, threshold)))
 		if !due {
 			// A request to write without waiting was for a rotation, such as
@@ -344,7 +350,7 @@ func (r *Rotator) Rotate(ctx context.Context, bindingID uuid.UUID) (Outcome, err
 			}
 		}
 		policy := tenantPolicy(row.EntraTenantName, row.PasswordLifetimeStatus, row.PasswordLifetimeDays)
-		eff, effErr = rotationpolicy.Resolve(d.Defaults, overridesOf(row.LifetimeDays, row.RotationThresholdDays, row.HeadsUpOffsetDays, row.DeletionWarningOffsetDays), policy)
+		eff, effErr = rotationpolicy.ResolveTeam(d.Defaults, team, own, policy)
 		params := dbq.TakeRotationLeaseParams{ID: row.ID, Lease: &lease}
 		if effErr == nil {
 			// Its display name names this one attempt. It's recorded just
@@ -1302,15 +1308,6 @@ func (r *Rotator) bindingURL(row dbq.LockBindingForRotationRow) string {
 		return ""
 	}
 	return r.appRegistrationURL(row) + "/bindings/" + row.ID.String()
-}
-
-// thresholdDays is a binding's rotation threshold: the Organization
-// default if it's Locked, otherwise the binding's own if it has one.
-func thresholdDays(d rotationpolicy.Defaults, own *int32) int {
-	if !d.RotationThreshold.Locked && own != nil {
-		return int(*own)
-	}
-	return d.RotationThreshold.Days
 }
 
 // rotatableRow is Rotatable for the rotation's view of the binding.

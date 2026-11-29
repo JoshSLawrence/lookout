@@ -497,6 +497,10 @@ var isolationEndpoints = []isolationEndpoint{
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/time-zone", func(*orgFixture) any {
 		return api.OrganizationTimeZone{TimeZone: "Asia/Tokyo"}
 	}),
+	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", nil),
+	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults", func(*orgFixture) any {
+		return api.SetTeamRotationDefaultsRequest{Own: api.TeamDefaultValues{RotationThresholdDays: new(21)}}
+	}),
 	orgScoped(http.MethodGet, "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/teams/{teamId}/digest", func(*orgFixture) any {
 		return api.SetTeamDigestRequest{Cadence: api.Daily, Time: "06:15", Weekday: api.Friday}
@@ -1236,6 +1240,7 @@ func (h *harness) orgState(t *testing.T, orgID uuid.UUID) string {
 		'teamMembers', (SELECT jsonb_agg(tm ORDER BY tm.team_id, tm.account_id) FROM team_members tm WHERE tm.organization_id = $1),
 		'audit', (SELECT count(*) FROM audit_entries a WHERE a.organization_id = $1),
 		'rotationDefaults', (SELECT to_jsonb(d) FROM organization_defaults d WHERE d.organization_id = $1),
+		'teamRotationDefaults', (SELECT jsonb_agg(d ORDER BY d.team_id) FROM team_rotation_defaults d WHERE d.organization_id = $1),
 		'defaults', (SELECT jsonb_agg(a.id ORDER BY a.id) FROM accounts a WHERE a.default_organization_id = $1),
 		'entraTenants', (SELECT jsonb_agg(e ORDER BY e.tenant_id) FROM entra_tenants e WHERE e.organization_id = $1),
 		'appRegistrations', (SELECT jsonb_agg(r ORDER BY r.id) FROM app_registrations r WHERE r.organization_id = $1),

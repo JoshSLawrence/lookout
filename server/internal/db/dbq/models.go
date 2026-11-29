@@ -132,6 +132,25 @@ type BindingClientSecret struct {
 	CleanupError       *string
 }
 
+type BindingPolicyView struct {
+	BindingID                     uuid.UUID
+	OrganizationID                uuid.UUID
+	AppRegistrationID             uuid.UUID
+	TeamID                        *uuid.UUID
+	LifetimeDays                  int32
+	LifetimeSource                string
+	LifetimeLockedBy              string
+	RotationThresholdDays         int32
+	RotationThresholdSource       string
+	RotationThresholdLockedBy     string
+	HeadsUpOffsetDays             int32
+	HeadsUpOffsetSource           string
+	HeadsUpOffsetLockedBy         string
+	DeletionWarningOffsetDays     int32
+	DeletionWarningOffsetSource   string
+	DeletionWarningOffsetLockedBy string
+}
+
 type Certificate struct {
 	ID                uuid.UUID
 	AppRegistrationID uuid.UUID
@@ -718,4 +737,23 @@ type TeamMember struct {
 	AccountID      uuid.UUID
 	Role           string
 	AddedAt        time.Time
+}
+
+type TeamRotationDefault struct {
+	TeamID                      uuid.UUID
+	OrganizationID              uuid.UUID
+	LifetimeDays                *int32
+	LifetimeLocked              bool
+	RotationThresholdDays       *int32
+	RotationThresholdLocked     bool
+	HeadsUpOffsetDays           *int32
+	HeadsUpOffsetLocked         bool
+	DeletionWarningOffsetDays   *int32
+	DeletionWarningOffsetLocked bool
+	RegisteredVaultID           *uuid.UUID
+	VaultUri                    *string
+	VaultLocked                 bool
+	Version                     int32
+	UpdatedBy                   *uuid.UUID
+	UpdatedAt                   time.Time
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/apitest"
 	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/rotationpolicy/policytest"
 )
 
 // The vectors in testdata/vectors.json are shared with the web client's
@@ -31,6 +32,24 @@ type vectors struct {
 		Effective *rotationpolicy.Effective   `json:"effective"`
 		expectation
 	} `json:"resolve"`
+	ResolveTeam []struct {
+		Name      string                      `json:"name"`
+		Defaults  json.RawMessage             `json:"defaults"`
+		Team      rotationpolicy.TeamDefaults `json:"team"`
+		Overrides rotationpolicy.Overrides    `json:"overrides"`
+		Policy    rotationpolicy.TenantPolicy `json:"policy"`
+		Values    rotationpolicy.Values       `json:"values"`
+		Effective *rotationpolicy.Effective   `json:"effective"`
+		expectation
+	} `json:"resolveTeam"`
+	ValidateTeamDefaults []struct {
+		Name                 string                        `json:"name"`
+		Defaults             json.RawMessage               `json:"defaults"`
+		Team                 rotationpolicy.TeamDefaults   `json:"team"`
+		Policies             []rotationpolicy.TenantPolicy `json:"policies"`
+		LockedByOrganization []string                      `json:"lockedByOrganization"`
+		expectation
+	} `json:"validateTeamDefaults"`
 }
 
 // expectation is what a vector expects of the violations.
@@ -92,7 +111,7 @@ func loadVectors(t *testing.T) vectors {
 	if err := dec.Decode(&v); err != nil {
 		t.Fatalf("decode testdata/vectors.json: %v", err)
 	}
-	if len(v.ValidateDefaults) == 0 || len(v.Resolve) == 0 {
+	if len(v.ValidateDefaults) == 0 || len(v.Resolve) == 0 || len(v.ResolveTeam) == 0 || len(v.ValidateTeamDefaults) == 0 {
 		t.Fatal("testdata/vectors.json has no vectors")
 	}
 	return v
@@ -163,6 +182,79 @@ func TestResolveVectors(t *testing.T) {
 	}
 }
 
+func TestResolveTeamVectors(t *testing.T) {
+	for _, tc := range loadVectors(t).ResolveTeam {
+		t.Run(tc.Name, func(t *testing.T) {
+			d := defaultsFrom(t, tc.Defaults)
+			if got := rotationpolicy.Layer(d, tc.Team, tc.Overrides); got != tc.Values {
+				t.Errorf("values = %+v, want %+v", got, tc.Values)
+			}
+			got, err := rotationpolicy.ResolveTeam(d, tc.Team, tc.Overrides, tc.Policy)
+			tc.check(t, err)
+			if err != nil {
+				return
+			}
+			if tc.Effective == nil {
+				t.Fatal("a vector with no violations needs an effective result")
+			}
+			if got != *tc.Effective {
+				t.Errorf("effective = %+v, want %+v", got, *tc.Effective)
+			}
+		})
+	}
+}
+
+func TestValidateTeamDefaultsVectors(t *testing.T) {
+	for _, tc := range loadVectors(t).ValidateTeamDefaults {
+		t.Run(tc.Name, func(t *testing.T) {
+			err := rotationpolicy.ValidateTeamDefaults(defaultsFrom(t, tc.Defaults), tc.Team, tc.Policies)
+			if locked, ok := errors.AsType[*rotationpolicy.TeamLockedByOrganizationError](err); ok {
+				if !slices.Equal(locked.Fields, tc.LockedByOrganization) {
+					t.Errorf("locked by the Organization: %q, want %q", locked.Fields, tc.LockedByOrganization)
+				}
+				return
+			}
+			if len(tc.LockedByOrganization) > 0 {
+				t.Fatalf("err = %v, want the Organization to Lock %q", err, tc.LockedByOrganization)
+			}
+			tc.check(t, err)
+		})
+	}
+}
+
+// TestLayerEveryCombination checks the precedence in every combination of
+// an Organization Lock, a Team value and Lock, and a binding's own value,
+// for each of the four values, against the rule written out: the first of
+// an Organization Lock, a Team Lock, the binding's own, the Team's, the
+// Organization's. ResolveTeam agrees, wherever the values resolve, and
+// refuses an override of a Locked value that differs from it.
+func TestLayerEveryCombination(t *testing.T) {
+	for _, c := range policytest.Combinations() {
+		t.Run(c.String(), func(t *testing.T) {
+			want := c.Want()
+			got := c.Layer()
+			if got != want {
+				t.Fatalf("Layer = %+v, want %+v", got, want)
+			}
+			e, err := rotationpolicy.ResolveTeam(c.Defaults, c.Team, c.Overrides, rotationpolicy.TenantPolicy{})
+			var v rotationpolicy.Violations
+			switch {
+			case errors.As(err, &v):
+				refusedLock := slices.ContainsFunc(v, func(x rotationpolicy.Violation) bool { return x.Rule == rotationpolicy.RuleLocked })
+				if refusedLock != c.OverridesALock() {
+					t.Errorf("refused an override of a Locked value: %v, want %v: %v", refusedLock, c.OverridesALock(), err)
+				}
+			case err != nil:
+				t.Fatal(err)
+			case c.OverridesALock():
+				t.Error("an override of a Locked value that differs from it resolved")
+			case e != want.Effective():
+				t.Errorf("effective = %+v, want %+v", e, want.Effective())
+			}
+		})
+	}
+}
+
 // specRules are the rules in openapi.yaml's ViolationRule enum: every rule
 // the API can return.
 func specRules(t *testing.T) []string {
@@ -200,6 +292,16 @@ func TestVectorsCoverEveryRule(t *testing.T) {
 		}
 	}
 	for _, tc := range v.Resolve {
+		for _, p := range tc.Violations {
+			seen[p[1]] = true
+		}
+	}
+	for _, tc := range v.ResolveTeam {
+		for _, p := range tc.Violations {
+			seen[p[1]] = true
+		}
+	}
+	for _, tc := range v.ValidateTeamDefaults {
 		for _, p := range tc.Violations {
 			seen[p[1]] = true
 		}

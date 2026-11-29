@@ -151,6 +151,7 @@ var auditRules = map[string]auditRule{
 	"DELETE /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId} (another Team member)": writes(actsAsTeamManager, audit.TeamMemberRemoved),
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/members/{accountId}/role":                     writes(actsAsTeamManager, audit.TeamMemberRoleChanged),
 	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/digest":                                       writes(actsAsTeamManager, audit.TeamDigestChanged),
+	"PUT /api/v1/orgs/{orgSlug}/teams/{teamId}/rotation-defaults":                            writes(actsAsTeamManager, audit.TeamRotationDefaultsChanged),
 	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send (to self)":                       writes(actsAsTeamManagerOrMember, audit.TeamDigestSent),
 	"POST /api/v1/orgs/{orgSlug}/teams/{teamId}/digest/send (to its recipients)":             writes(actsAsTeamManager, audit.TeamDigestSent),
 	// One entry for each group that changes.
@@ -290,6 +291,8 @@ var auditedElsewhere = map[audit.Action]string{
 	// cleared those a Lock had already overridden.
 	audit.AppRegistrationOverridesCleared: "TestLockingClearsOverrides",
 	audit.OrganizationOverridesCleared:    "TestMigrationClearsLockedOverrides",
+	// An Organization Lock clears the Teams' own values of it too (#336).
+	audit.TeamRotationDefaultsCleared: "TestOrganizationLockClearsTeamDefaults",
 	// The system's, when it finds an orphaned client secret (#95).
 	audit.OrphanDeleted:   "TestSweepDeletesOrphans",
 	audit.OrphanReported:  "TestSweepReportsOrphans",

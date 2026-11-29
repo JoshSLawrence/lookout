@@ -331,6 +331,7 @@ func bindingWithNote(b bindings.Binding, notesByBinding map[uuid.UUID]notes.Note
 	}
 	out.Warning = bindingWarning(b)
 	out.Effective = effectiveJSON(b.Effective)
+	out.Sources = rotationValuesJSON(b.Values)
 	if len(b.Invalid) > 0 {
 		reason := b.Invalid.Error()
 		out.InvalidReason = &reason

@@ -79,6 +79,16 @@ const (
 	// bindings and app registration default kept. details.cleared lists
 	// each, with its old value.
 	AppRegistrationOverridesCleared Action = "app_registration.overrides_cleared"
+	// TeamRotationDefaultsChanged is a Team owner, or an Organization admin,
+	// changing a Team's defaults for its Rotation bindings: details.from and
+	// details.to are the Team's own values before and after.
+	TeamRotationDefaultsChanged Action = "team.rotation_defaults_changed"
+	// TeamRotationDefaultsCleared is a change elsewhere clearing part of a
+	// Team's defaults: details.reason says which (organization_lock, an
+	// Organization admin locking an Organization default), and
+	// details.cleared lists each value cleared, with its old value and
+	// whether the Team Locked it.
+	TeamRotationDefaultsCleared Action = "team.rotation_defaults_cleared"
 )
 
 // TargetRotationBinding is a Rotation binding, identified by Lookout's ID

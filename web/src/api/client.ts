@@ -77,6 +77,11 @@ export type OrganizationDefaults = Schemas["OrganizationDefaults"];
 /** What Lookout does with an orphaned client secret it finds. */
 export type OrphanHandling = Schemas["OrphanHandling"]["handling"];
 export type RotationOverride = Schemas["RotationOverride"];
+export type TeamDefaultOverride = Schemas["TeamDefaultOverride"];
+export type TeamRotationDefaults = Schemas["TeamRotationDefaults"];
+export type TeamDefaultValues = Schemas["TeamDefaultValues"];
+export type RotationValues = Schemas["RotationValues"];
+export type RotationValue = Schemas["RotationValue"];
 export type Violation = Schemas["Violation"];
 export type MailConnection = Schemas["MailConnection"];
 export type ClientSecretUnreadable = Schemas["ClientSecretUnreadable"];

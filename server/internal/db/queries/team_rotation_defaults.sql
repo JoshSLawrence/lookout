@@ -1,0 +1,110 @@
+-- Team defaults for Rotation bindings (migration 00061). Every query takes
+-- the Organization's ID.
+
+-- name: GetTeamRotationDefaults :one
+-- One of the Organization's Teams' defaults, with its name and who last
+-- changed them. No row means the Team has never saved any, or there's no
+-- such Team.
+SELECT r.*, tm.name AS team_name, a.display_name AS updated_by_name
+FROM team_rotation_defaults r
+JOIN teams tm ON tm.id = r.team_id AND tm.organization_id = r.organization_id
+LEFT JOIN accounts a ON a.id = r.updated_by
+WHERE r.organization_id = @organization_id AND r.team_id = @team_id;
+
+-- name: InsertTeamRotationDefaults :one
+-- Saves the first version of a Team's own values and Locks. No row means
+-- someone saved one meanwhile. The default Key Vault stays unset: nothing
+-- sets it yet.
+INSERT INTO team_rotation_defaults (
+    team_id, organization_id,
+    lifetime_days, lifetime_locked,
+    rotation_threshold_days, rotation_threshold_locked,
+    heads_up_offset_days, heads_up_offset_locked,
+    deletion_warning_offset_days, deletion_warning_offset_locked,
+    version, updated_by
+) VALUES (
+    @team_id, @organization_id,
+    sqlc.narg(lifetime_days)::integer, @lifetime_locked,
+    sqlc.narg(rotation_threshold_days)::integer, @rotation_threshold_locked,
+    sqlc.narg(heads_up_offset_days)::integer, @heads_up_offset_locked,
+    sqlc.narg(deletion_warning_offset_days)::integer, @deletion_warning_offset_locked,
+    1, @updated_by
+)
+ON CONFLICT (team_id) DO NOTHING
+RETURNING *;
+
+-- name: UpdateTeamRotationDefaults :one
+-- Replaces the values and Locks of a Team that has saved its defaults
+-- before, over the version the editor started from. No row means someone
+-- saved another version meanwhile.
+UPDATE team_rotation_defaults SET
+    lifetime_days = sqlc.narg(lifetime_days)::integer,
+    lifetime_locked = @lifetime_locked,
+    rotation_threshold_days = sqlc.narg(rotation_threshold_days)::integer,
+    rotation_threshold_locked = @rotation_threshold_locked,
+    heads_up_offset_days = sqlc.narg(heads_up_offset_days)::integer,
+    heads_up_offset_locked = @heads_up_offset_locked,
+    deletion_warning_offset_days = sqlc.narg(deletion_warning_offset_days)::integer,
+    deletion_warning_offset_locked = @deletion_warning_offset_locked,
+    version = version + 1,
+    updated_by = @updated_by,
+    updated_at = now()
+WHERE organization_id = @organization_id AND team_id = @team_id AND version = @version
+RETURNING *;
+
+-- name: ListTeamPasswordLifetimes :many
+-- The passwordLifetime limits Lookout knows of the Entra tenants of a
+-- Team's claimed app registrations, which a Team default Lifetime must
+-- meet, as ListEntraTenantPasswordLifetimes lists the Organization's.
+SELECT t.display_name, t.password_lifetime_days::integer AS password_lifetime_days
+FROM entra_tenants t
+WHERE t.organization_id = @organization_id
+  AND t.password_lifetime_status = 'set'
+  AND t.password_lifetime_days IS NOT NULL
+  AND t.tenant_id IN (
+      SELECT a.entra_tenant_id
+      FROM claims c
+      JOIN app_registrations a ON a.id = c.app_registration_id AND a.organization_id = c.organization_id
+      WHERE c.organization_id = @organization_id AND c.team_id = @team_id
+  )
+ORDER BY t.display_name, t.tenant_id;
+
+-- name: ListTeamDefaultValues :many
+-- Every value the Organization's Teams set for their Rotation bindings, one
+-- row per value, and whether the Team Locks it: what locking an
+-- Organization default would clear. By Team name, then in the order of
+-- BindingOverrides.
+SELECT r.team_id, tm.name AS team_name, f.field::text AS field, f.days::integer AS days, f.locked::boolean AS locked
+FROM team_rotation_defaults r
+JOIN teams tm ON tm.id = r.team_id AND tm.organization_id = r.organization_id
+CROSS JOIN LATERAL (VALUES
+    ('lifetimeDays', r.lifetime_days, r.lifetime_locked),
+    ('rotationThresholdDays', r.rotation_threshold_days, r.rotation_threshold_locked),
+    ('headsUpOffsetDays', r.heads_up_offset_days, r.heads_up_offset_locked),
+    ('deletionWarningOffsetDays', r.deletion_warning_offset_days, r.deletion_warning_offset_locked)
+) f (field, days, locked)
+WHERE r.organization_id = @organization_id AND f.days IS NOT NULL
+ORDER BY lower(tm.name), tm.id, array_position(ARRAY['lifetimeDays', 'rotationThresholdDays', 'headsUpOffsetDays', 'deletionWarningOffsetDays'], field);
+
+-- name: ClearLockedTeamDefaults :execrows
+-- Clears the Organization's Teams' own values, and their Locks, of the
+-- Organization defaults that are Locked: nothing below a Locked
+-- Organization default keeps a value of it. Each Team changed gets a new
+-- version, so a save from before fails.
+UPDATE team_rotation_defaults SET
+    lifetime_days = CASE WHEN @lifetime_locked::boolean THEN NULL ELSE lifetime_days END,
+    lifetime_locked = lifetime_locked AND NOT @lifetime_locked::boolean,
+    rotation_threshold_days = CASE WHEN @rotation_threshold_locked::boolean THEN NULL ELSE rotation_threshold_days END,
+    rotation_threshold_locked = rotation_threshold_locked AND NOT @rotation_threshold_locked::boolean,
+    heads_up_offset_days = CASE WHEN @heads_up_offset_locked::boolean THEN NULL ELSE heads_up_offset_days END,
+    heads_up_offset_locked = heads_up_offset_locked AND NOT @heads_up_offset_locked::boolean,
+    deletion_warning_offset_days = CASE WHEN @deletion_warning_offset_locked::boolean THEN NULL ELSE deletion_warning_offset_days END,
+    deletion_warning_offset_locked = deletion_warning_offset_locked AND NOT @deletion_warning_offset_locked::boolean,
+    version = version + 1,
+    updated_by = @updated_by,
+    updated_at = now()
+WHERE organization_id = @organization_id
+  AND ((@lifetime_locked::boolean AND lifetime_days IS NOT NULL)
+    OR (@rotation_threshold_locked::boolean AND rotation_threshold_days IS NOT NULL)
+    OR (@heads_up_offset_locked::boolean AND heads_up_offset_days IS NOT NULL)
+    OR (@deletion_warning_offset_locked::boolean AND deletion_warning_offset_days IS NOT NULL));

@@ -3,9 +3,11 @@
 // takes from them. It's pure: no database, no HTTP.
 //
 // ValidateDefaults checks the Organization defaults an Organization admin
-// saves. Resolve applies a Rotation binding's overrides to the Organization
-// defaults and returns the effective values, refusing any override of a
-// Locked default.
+// saves, and ValidateTeamDefaults a Team's defaults, which a Team owner
+// saves. ResolveTeam applies a Rotation binding's overrides to its Team's
+// defaults and the Organization defaults, by the precedence in layers.go,
+// and returns the effective values, refusing any override of a Locked
+// value; Resolve does it for a binding whose Team sets nothing.
 //
 // The web client mirrors these rules in web/src/rotationPolicy.ts, for
 // inline validation. Both test suites run the vectors in
@@ -156,21 +158,9 @@ type Overrides struct {
 // no override of one: Resolve refuses an override that differs from it,
 // and one that equals it changes nothing. Locking a default clears the
 // overrides of it that Lookout already keeps, so Resolve never meets a
-// stale one.
+// stale one. WithoutLockedBy does the same with a Team's Locks too.
 func (o Overrides) WithoutLocked(d Defaults) Overrides {
-	if d.Lifetime.Locked {
-		o.LifetimeDays = nil
-	}
-	if d.RotationThreshold.Locked {
-		o.RotationThresholdDays = nil
-	}
-	if d.HeadsUpOffset.Locked {
-		o.HeadsUpOffsetDays = nil
-	}
-	if d.DeletionWarningOffset.Locked {
-		o.DeletionWarningOffsetDays = nil
-	}
-	return o
+	return o.WithoutLockedBy(d, TeamDefaults{})
 }
 
 // Effective are a Rotation binding's values once its overrides are
@@ -227,7 +217,8 @@ const (
 	RuleUnmanagedOffsetRange Rule = "unmanaged_offset_range"
 	// RuleUnmanagedOffsetDuplicate: no Expiry warning offset appears twice.
 	RuleUnmanagedOffsetDuplicate Rule = "unmanaged_offset_duplicate"
-	// RuleLocked: a Locked Organization default can't be overridden.
+	// RuleLocked: a Locked Organization default, or a Locked Team default,
+	// can't be overridden.
 	RuleLocked Rule = "locked"
 )
 
@@ -274,12 +265,12 @@ var (
 )
 
 // checkContext is what checkValues needs besides the values: the field
-// names, which values are Locked (so fixes never ask to change them), and
-// the Lifetimes to offer.
+// names, who Locks each value (so fixes never ask to change a Locked one,
+// and say whom to ask instead), and the Lifetimes to offer.
 type checkContext struct {
 	fields fieldNames
-	// Which values are Locked.
-	lifetime, threshold, headsUp, deletionWarning bool
+	// Who Locks each value, if anyone.
+	lifetime, threshold, headsUp, deletionWarning LockedBy
 	choices                                       []int
 }
 
@@ -348,55 +339,64 @@ func checkAllowedLifetimes(allowed []int, policies []TenantPolicy) Violations {
 		v = append(v, Violation{AllowedLifetimesField, RuleAllowedLifetimesPolicyCap, fmt.Sprintf(
 			"%s, so it would refuse %s%s. %s", p.limits(), which, daysList(over, "and"), fixes(
 				// Only if some Lifetime on offer meets every policy.
-				fix{!slices.ContainsFunc(Lifetimes, func(d int) bool { return d <= *strict }), fmt.Sprintf("allow only Lifetimes of %d days or less", *strict)},
-				fix{false, "ask an Entra admin to relax the policy"}))})
+				fixFor(!slices.ContainsFunc(Lifetimes, func(d int) bool { return d <= *strict }), fmt.Sprintf("allow only Lifetimes of %d days or less", *strict)),
+				fix{LockedByNobody, "ask an Entra admin to relax the policy"}))})
 	}
 	return v
 }
 
 // Resolve applies a Rotation binding's overrides to the Organization
-// defaults, checks the result against the rules and the Entra tenant
+// defaults, for a binding whose Team sets no defaults of its own, as
+// ResolveTeam does.
+func Resolve(d Defaults, o Overrides, policy TenantPolicy) (Effective, error) {
+	return ResolveTeam(d, TeamDefaults{}, o, policy)
+}
+
+// ResolveTeam applies a Rotation binding's overrides to its Team's
+// defaults t and the Organization defaults d, by the precedence in
+// layers.go, checks the result against the rules and the Entra tenant
 // policy, and returns the effective values. If any rule fails, it returns
 // Violations naming Overrides fields instead.
 //
-// An override of a Locked default fails with RuleLocked unless it equals
-// the default. An unlocked Lifetime must be one of the allowed Lifetimes.
-func Resolve(d Defaults, o Overrides, policy TenantPolicy) (Effective, error) {
-	e := d.effective()
+// An override of a Locked value, the Organization's or the Team's, fails
+// with RuleLocked unless it equals the value. A Lifetime that nobody Locks
+// must be one of the Organization's allowed Lifetimes.
+func ResolveTeam(d Defaults, t TeamDefaults, o Overrides, policy TenantPolicy) (Effective, error) {
+	values := Layer(d, t, o)
+	e := values.Effective()
 	f := overrideFields
 	var v Violations
 	for _, x := range []struct {
 		field, name string
-		def         DaysDefault
+		value       Value
 		override    *int
-		effective   *int
 	}{
-		{f.lifetime, "Lifetime", DaysDefault{d.Lifetime.Days, d.Lifetime.Locked}, o.LifetimeDays, &e.LifetimeDays},
-		{f.threshold, "rotation threshold", d.RotationThreshold, o.RotationThresholdDays, &e.RotationThresholdDays},
-		{f.headsUp, "heads-up offset", d.HeadsUpOffset, o.HeadsUpOffsetDays, &e.HeadsUpOffsetDays},
-		{f.deletionWarning, "deletion-warning offset", d.DeletionWarningOffset, o.DeletionWarningOffsetDays, &e.DeletionWarningOffsetDays},
+		{f.lifetime, "Lifetime", values.Lifetime, o.LifetimeDays},
+		{f.threshold, "rotation threshold", values.RotationThreshold, o.RotationThresholdDays},
+		{f.headsUp, "heads-up offset", values.HeadsUpOffset, o.HeadsUpOffsetDays},
+		{f.deletionWarning, "deletion-warning offset", values.DeletionWarningOffset, o.DeletionWarningOffsetDays},
 	} {
-		switch {
-		case x.override == nil:
-		case !x.def.Locked:
-			*x.effective = *x.override
-		case *x.override != x.def.Days:
-			v = append(v, Violation{x.field, RuleLocked, fmt.Sprintf(
-				"The Organization defaults lock the %s to %d days. Leave it at %d days, or ask an Organization admin to unlock it.",
-				x.name, x.def.Days, x.def.Days)})
+		if x.override == nil || x.value.LockedBy == LockedByNobody || *x.override == x.value.Days {
+			continue
 		}
+		who, ask := "The Organization defaults", "ask an Organization admin to unlock it"
+		if x.value.LockedBy == LockedByTeam {
+			who, ask = teamName(t), "ask a Team owner to unlock it"
+		}
+		v = append(v, Violation{x.field, RuleLocked, fmt.Sprintf(
+			"%s lock the %s to %d days. Leave it at %d days, or %s.", who, x.name, x.value.Days, x.value.Days, ask)})
 	}
 
 	ctx := checkContext{
 		fields:          f,
-		lifetime:        d.Lifetime.Locked,
-		threshold:       d.RotationThreshold.Locked,
-		headsUp:         d.HeadsUpOffset.Locked,
-		deletionWarning: d.DeletionWarningOffset.Locked,
+		lifetime:        values.Lifetime.LockedBy,
+		threshold:       values.RotationThreshold.LockedBy,
+		headsUp:         values.HeadsUpOffset.LockedBy,
+		deletionWarning: values.DeletionWarningOffset.LockedBy,
 		choices:         d.Lifetime.AllowedDays,
 	}
 	v = append(v, checkValues(e, []TenantPolicy{policy}, ctx)...)
-	if !d.Lifetime.Locked && !notOffered(e.LifetimeDays) && !slices.Contains(d.Lifetime.AllowedDays, e.LifetimeDays) {
+	if values.Lifetime.LockedBy != LockedByOrganization && !notOffered(e.LifetimeDays) && !slices.Contains(d.Lifetime.AllowedDays, e.LifetimeDays) {
 		v = append(v, Violation{f.lifetime, RuleLifetimeNotAllowed, fmt.Sprintf(
 			"The Organization defaults don't allow a Lifetime of %d days. Choose %s.", e.LifetimeDays, daysList(d.Lifetime.AllowedDays, "or"))})
 	}
@@ -416,25 +416,42 @@ func (d Defaults) effective() Effective {
 }
 
 // fix is one way to fix a broken rule, unless the value it changes is
-// Locked.
+// Locked, and by whom.
 type fix struct {
-	locked bool
+	locked LockedBy
 	text   string
 }
 
-// fixes writes the fixes that don't change a Locked value as a sentence,
-// or says to ask an Organization admin if there are none.
+// fixFor is a fix that's open unless locked.
+func fixFor(locked bool, text string) fix {
+	if locked {
+		return fix{LockedByOrganization, text}
+	}
+	return fix{LockedByNobody, text}
+}
+
+// fixes writes the fixes that don't change a Locked value as a sentence.
+// If there are none, it says whom to ask: a Team owner if the Team Locks
+// any of the values, since they can unlock it, and otherwise an
+// Organization admin.
 func fixes(fs ...fix) string {
 	var open []string
+	team := false
 	for _, f := range fs {
-		if !f.locked {
+		switch f.locked {
+		case LockedByNobody:
 			open = append(open, f.text)
+		case LockedByTeam:
+			team = true
 		}
 	}
-	if len(open) == 0 {
-		return askAdmin
+	switch {
+	case len(open) > 0:
+		return capitalize(strings.Join(open, " or ")) + "."
+	case team:
+		return askTeamOwner
 	}
-	return capitalize(strings.Join(open, " or ")) + "."
+	return askAdmin
 }
 
 // checkValues checks the rules that hold for any set of values, whether
@@ -465,8 +482,8 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 		v = append(v, Violation{f.lifetime, RuleLifetimePolicyCap, fmt.Sprintf(
 			"%s, so a Lifetime of %d days would be refused. %s", p.limits(), lifetime, fixes(
 				// Only if some Lifetime on offer meets every policy.
-				fix{c.lifetime || !slices.ContainsFunc(c.choices, func(d int) bool { return d <= *limit }), fmt.Sprintf("choose a Lifetime of %d days or less", *limit)},
-				fix{false, "ask an Entra admin to relax the policy"}))})
+				lifetimeFix(c.lifetime, !slices.ContainsFunc(c.choices, func(d int) bool { return d <= *limit }), fmt.Sprintf("choose a Lifetime of %d days or less", *limit)),
+				fix{LockedByNobody, "ask an Entra admin to relax the policy"}))})
 	}
 
 	for _, x := range []struct {
@@ -488,7 +505,7 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 		longer := slices.ContainsFunc(c.choices, func(d int) bool {
 			return d > days && (limit == nil || d <= *limit)
 		})
-		return fix{c.lifetime || !longer, "choose a longer Lifetime"}
+		return lifetimeFix(c.lifetime, !longer, "choose a longer Lifetime")
 	}
 	if threshold >= lifetime {
 		v = append(v, Violation{f.threshold, RuleThresholdBelowLifetime, fmt.Sprintf(
@@ -511,6 +528,16 @@ func checkValues(e Effective, policies []TenantPolicy, c checkContext) Violation
 			deletion, threshold, fixes(fix{c.deletionWarning, "lower the deletion-warning offset"}, fix{c.threshold, "raise the rotation threshold"}))})
 	}
 	return v
+}
+
+// lifetimeFix is a fix that changes the Lifetime: Locked by whoever Locks
+// it, and otherwise open unless unavailable, when no Lifetime on offer
+// would do and nobody can fix it that way.
+func lifetimeFix(locked LockedBy, unavailable bool, text string) fix {
+	if locked == LockedByNobody && unavailable {
+		return fix{LockedByOrganization, text}
+	}
+	return fix{locked, text}
 }
 
 func notOffered(days int) bool { return !slices.Contains(Lifetimes, days) }

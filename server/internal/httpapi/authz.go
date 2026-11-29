@@ -67,6 +67,9 @@ var OrgMemberRoutes = map[string]bool{
 	// So are the Registered vaults shared with a Team, without their
 	// connections (package keyvaults, SharedWith).
 	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/key-vaults": true,
+	// And a Team's defaults for its Rotation bindings (package tenancy,
+	// TeamRotationDefaults).
+	"GET " + OrgPrefix + "{orgSlug}/teams/{teamId}/rotation-defaults": true,
 	// Members browse the master list, which names each app registration's
 	// Entra tenant, and its counts, for any Team as its Team filter is.
 	// Changing Entra tenants is for admins.
@@ -115,6 +118,9 @@ var TeamRoutes = map[string]bool{
 	// tenancy.LockTeam.
 	"PUT " + OrgPrefix + "{orgSlug}/teams/{teamId}/digest":       true,
 	"POST " + OrgPrefix + "{orgSlug}/teams/{teamId}/digest/send": true,
+	// Package tenancy authorizes changing a Team's defaults for its
+	// Rotation bindings itself, through lockTeamToManage.
+	"PUT " + OrgPrefix + "{orgSlug}/teams/{teamId}/rotation-defaults": true,
 	// And package extraaddress these: a Team's extra addresses.
 	"POST " + OrgPrefix + "{orgSlug}/teams/{teamId}/email/addresses":               true,
 	"PATCH " + OrgPrefix + "{orgSlug}/teams/{teamId}/email/addresses/{addressId}":  true,

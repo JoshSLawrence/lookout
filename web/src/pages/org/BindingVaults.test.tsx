@@ -10,7 +10,7 @@ import type {
   TeamKeyVault,
 } from "../../api/client";
 import { builtinDefaults } from "../../rotationPolicy";
-import { contoso, handlers, testMeWithOrgs } from "../../test/handlers";
+import { contoso, handlers, organizationSources, testMeWithOrgs } from "../../test/handlers";
 import { renderApp } from "../../test/render";
 import { server } from "../../test/server";
 
@@ -83,6 +83,7 @@ const unregistered: RotationBinding = {
   overrides: {},
   effective: null,
   invalidReason: null,
+  sources: organizationSources(),
   extraRecipients: [],
   blockedExtraRecipients: [],
   state: "active",
@@ -148,6 +149,7 @@ function open(
     handlers.teams({ teams: [] }),
     handlers.claimRequests([]),
     handlers.orgDefaults(builtinDefaults()),
+    handlers.teamRotationDefaults(),
     handlers.teamKeyVaults(vaults, unregisteredAllowed),
     handlers.appRegistration(d),
     handlers.createRotationBinding(registered, record),
@@ -639,6 +641,7 @@ describe("editing a Rotation binding's vault", () => {
       handlers.teams({ teams: [] }),
       handlers.claimRequests([]),
       handlers.orgDefaults(builtinDefaults()),
+      handlers.teamRotationDefaults(),
       handlers.teamKeyVaults([platform]),
       handlers.appRegistration(d),
       handlers.saveRotationBinding(registered, (r) => {

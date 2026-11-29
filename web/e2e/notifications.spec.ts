@@ -65,7 +65,7 @@ test("the Notifications page gathers what Lookout emails you, and the old links 
     const activity = row.getByRole("tab", { name: "Activity" });
     await members.focus();
     await expect(members).toBeFocused();
-    for (const name of [/^App registrations/, "Notifications", "Activity"]) {
+    for (const name of [/^App registrations/, "Notifications", "Defaults", "Activity"]) {
       await page.keyboard.press("ArrowRight");
       await expect(row.getByRole("tab", { name })).toBeFocused();
     }
