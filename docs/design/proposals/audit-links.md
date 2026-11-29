@@ -1,6 +1,6 @@
 # Links for every object an audit entry names
 
-**Status: approved, with D1 to D8 as recommended. Slices 1 and 2 are built; 3 to 5 aren't.** Spike for #294, which follows #293. Since the spike, #369 added three actions, for exemptions; the inventory (§3) has them.
+**Status: approved, with D1 to D8 as recommended, and built: slices 1 and 2 in #372, 3 to 5 after it.** Spike for #294, which follows #293. Since the spike, #369 added three actions, for exemptions; the inventory (§3) has them.
 
 **Mockup:** [`audit-links/mock.html`](audit-links/mock.html). Open it in a browser: no server, no network. It follows the system theme, and has a Light and Dark control. It shows the audit log for an Organization admin, a Team's Activity for a Team member, light and dark side by side, a name's states with what a screen reader hears, and a phone.
 
@@ -239,6 +239,8 @@ Nothing in this design shows a reader a name they don't see today. It only makes
 |---|---|---|
 | `key_vault.registered` | `connection` (its name), `connectionKind`, `clientId` (`server/internal/keyvaults/keyvaults.go:517`) | `keyVaultConnectionId`, when the kind is a Key Vault connection. An Entra connection is already the entry's `entraTenantId` |
 | `key_vault.connection_changed` | `changes.connection`, `changes.connectionKind` and `changes.clientId`, each with `from` and `to` (`keyvaults.go:652`) | `changes.keyVaultConnectionId` and `changes.entraTenantId`, each with `from` and `to`, null on the side that isn't that kind |
+
+*As built (slice 5): both are recorded from then on. An older `key_vault.connection_changed` still links its new connection when that's an Entra connection, as the entry's `entraTenantId` is its Entra tenant. A binding's vault's connection, `vaultConnectionId`, isn't linked: no sentence names it, and D3 names the vault. A binding moved to an unregistered vault, or to one the reader doesn't get, gains no words: only a Registered vault is named.*
 
 Both are details only an Organization admin reads, in entries only they read, so there's nothing to add to `AdminDetails`.
 

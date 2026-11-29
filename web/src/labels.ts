@@ -433,26 +433,28 @@ function changeOf(changes: unknown, field: string): { from: string; to: string }
  * A connection as an audit entry names it: by its Entra tenant's display name,
  * or its own. Entries from before Key Vault connections have no kind.
  */
-function auditedConnection(name: string, kind: string): string {
-  return kind === "key_vault" ? `the Key Vault connection ${name}` : `${name}’s Entra connection`;
+function auditedConnection(name: string, kind: string, id?: string): AuditSentence {
+  return kind === "key_vault"
+    ? s`the Key Vault connection ${named("key_vault_connection", id, name)}`
+    : s`${named("entra_tenant", id, name)}’s Entra connection`;
 }
 
 /**
  * The setting for unregistered vaults, as an audit entry's from and to hold
  * it. The connection is named whether or not it has an effect.
  */
-function unregisteredVaults(value: unknown): string {
-  const d = (value ?? {}) as Record<string, unknown>;
+function unregisteredVaults(value: unknown): AuditSentence {
+  const d = record(value);
+  const kvId = text(d, "keyVaultConnectionId");
   const connection =
     typeof d.connection === "string"
-      ? auditedConnection(
-          d.connection,
-          typeof d.keyVaultConnectionId === "string" ? "key_vault" : "entra",
-        )
-      : "the app registration’s own Entra tenant’s connection";
+      ? kvId
+        ? auditedConnection(d.connection, "key_vault", kvId)
+        : auditedConnection(d.connection, "entra", text(d, "entraTenantId"))
+      : ["the app registration’s own Entra tenant’s connection"];
   return d.unregisteredVaults === "allowed"
-    ? `any vault URI, with ${connection}`
-    : `Registered vaults only (keeping ${connection} for others)`;
+    ? s`any vault URI, with ${connection}`
+    : s`Registered vaults only (keeping ${connection} for others)`;
 }
 
 /** Who an audit entry says a Registered vault is, or was, shared with. */
@@ -639,7 +641,14 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     case "entra_tenant.switched_to_delta_sync":
       return s`Switched back to delta query: Microsoft Graph accepted delta queries for ${described(e, "this Entra tenant")}.`;
     case "key_vault.registered":
-      return s`Registered the vault ${target(e, text(d, "name"))} (${text(d, "vaultUri")}), reached with ${auditedConnection(text(d, "connection"), text(d, "connectionKind"))}`;
+      return s`Registered the vault ${target(e, text(d, "name"))} (${text(d, "vaultUri")}), reached with ${auditedConnection(
+        text(d, "connection"),
+        text(d, "connectionKind"),
+        // An Entra connection's is the entry's Entra tenant.
+        text(d, "connectionKind") === "key_vault"
+          ? text(d, "keyVaultConnectionId")
+          : (e.entraTenantId ?? undefined),
+      )}`;
     case "key_vault.updated": {
       // A rename links the name it gave.
       const name = changeOf(d.changes, "name");
@@ -648,12 +657,18 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     case "key_vault.connection_changed": {
       const connection = changeOf(d.changes, "connection");
       const kind = changeOf(d.changes, "connectionKind");
+      // Each connection's ID by its kind. Older entries have none, but for
+      // the new one's Entra tenant, which is the entry's.
+      const kvIds = changeOf(d.changes, "keyVaultConnectionId");
+      const tenantIds = changeOf(d.changes, "entraTenantId");
+      const fromId = kind.from === "key_vault" ? kvIds.from : tenantIds.from;
+      const toId = kind.to === "key_vault" ? kvIds.to : tenantIds.to || (e.entraTenantId ?? "");
       // Two Entra connections need saying so only once.
       const to =
         kind.from !== "key_vault" && kind.to !== "key_vault"
-          ? `${connection.to}’s`
-          : auditedConnection(connection.to, kind.to);
-      return s`Changed how Lookout reaches the Registered vault ${target(e, text(d, "name"))}, from ${auditedConnection(connection.from, kind.from)} to ${to}`;
+          ? s`${named("entra_tenant", toId, connection.to)}’s`
+          : auditedConnection(connection.to, kind.to, toId);
+      return s`Changed how Lookout reaches the Registered vault ${target(e, text(d, "name"))}, from ${auditedConnection(connection.from, kind.from, fromId)} to ${to}`;
     }
     case "key_vault_connection.created":
       return s`Added the Key Vault connection ${target(e, text(d, "displayName"))} (client ID ${text(d, "clientId")})`;
@@ -672,7 +687,7 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     case "key_vault.removed":
       return s`Removed the Registered vault ${target(e, text(d, "name"))} (${text(d, "vaultUri")})`;
     case "key_vault_settings.updated":
-      return `Changed what new Rotation bindings may use from ${unregisteredVaults(d.from)} to ${unregisteredVaults(d.to)}`;
+      return s`Changed what new Rotation bindings may use from ${unregisteredVaults(d.from)} to ${unregisteredVaults(d.to)}`;
     case "team.created":
       return s`Created the Team ${target(e, text(d, "team"))}`;
     case "team.deleted":
@@ -775,10 +790,10 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return s`Dropped ${target(e, text(d, "displayName"))}, 30 days after it was deleted in Entra`;
     case "rotation_binding.created":
       return d.adopted === true
-        ? s`Bound ${app(e)} to the Key Vault secret ${binding(e)}, adopting its current client secret${endedExemption(d)}`
-        : s`Bound ${app(e)} to the Key Vault secret ${binding(e)}${endedExemption(d)}`;
+        ? s`Bound ${app(e)} to the Key Vault secret ${binding(e)}${inVault(d)}, adopting its current client secret${endedExemption(d)}`
+        : s`Bound ${app(e)} to the Key Vault secret ${binding(e)}${inVault(d)}${endedExemption(d)}`;
     case "rotation_binding.updated":
-      return s`Changed the Rotation binding ${binding(e)} of ${app(e)}`;
+      return s`Changed the Rotation binding ${binding(e)} of ${app(e)}${movedTo(d)}`;
     case "rotation_binding.extra_address_added":
       return s`Added ${text(d, "address")} to the Rotation binding ${binding(e)} of ${app(e)}`;
     case "rotation_binding.rotation_forced":
@@ -924,6 +939,31 @@ function capitalized(sentence: AuditSentence): AuditSentence {
 function endedExemptions(d: Record<string, unknown>): string {
   const n = Array.isArray(d.exemptionsEnded) ? d.exemptionsEnded.length : 0;
   return n === 0 ? "" : `, ending ${plural(n, "exemption")}`;
+}
+
+/**
+ * The Registered vault a new Rotation binding is on, if it's on one and
+ * the reader may know it (#294, D3): " in Payments production".
+ */
+function inVault(d: Record<string, unknown>): AuditSentence {
+  const name = text(d, "registeredVault");
+  return name ? s` in ${named("key_vault", text(d, "registeredVaultId"), name)}` : [];
+}
+
+/**
+ * The Registered vault a change moved a Rotation binding to, if it moved
+ * it to one and the reader may know it (#294, D3): ", moving it to
+ * Payments production".
+ */
+function movedTo(d: Record<string, unknown>): AuditSentence {
+  const from = record(d.from);
+  const to = record(d.to);
+  const moved =
+    text(from, "vaultUri") !== text(to, "vaultUri") ||
+    text(from, "registeredVaultId") !== text(to, "registeredVaultId");
+  const name = text(to, "registeredVault");
+  if (!moved || !name) return [];
+  return s`, moving it to ${named("key_vault", text(to, "registeredVaultId"), name)}`;
 }
 
 /** A binding's audit entry for the exemption it ended, if it ended one. */
@@ -1278,17 +1318,17 @@ function describeTeamDefaultsChange(e: AuditEntry): AuditSentence {
   const toLocked = record(to.locked);
   const days = (v: unknown) =>
     typeof v === "number" ? `${String(v)} days` : "Organization default";
-  const changed = Object.keys(overrideFieldNames).flatMap((k) => {
+  const changed: AuditSentence[] = Object.keys(overrideFieldNames).flatMap((k) => {
     const name = overrideFieldNames[k] ?? k;
     const valueChanged = JSON.stringify(from[k] ?? null) !== JSON.stringify(to[k] ?? null);
     const wasLocked = fromLocked[k] === true;
     const isLocked = toLocked[k] === true;
     if (valueChanged) {
       const lock = isLocked && !wasLocked ? ", Locked" : wasLocked && !isLocked ? ", unlocked" : "";
-      return [`${name} ${days(from[k])} → ${days(to[k])}${lock}`];
+      return [[`${name} ${days(from[k])} → ${days(to[k])}${lock}`]];
     }
-    if (isLocked && !wasLocked) return [`${name} Locked at ${days(to[k])}`];
-    if (wasLocked && !isLocked) return [`${name} unlocked`];
+    if (isLocked && !wasLocked) return [[`${name} Locked at ${days(to[k])}`]];
+    if (wasLocked && !isLocked) return [[`${name} unlocked`]];
     return [];
   });
   const fromVault = vaultName(from.vault);
@@ -1302,17 +1342,20 @@ function describeTeamDefaultsChange(e: AuditEntry): AuditSentence {
         : vaultWasLocked && !vaultIsLocked
           ? ", unlocked"
           : "";
-    changed.push(`Key Vault ${fromVault} → ${toVault}${lock}`);
+    changed.push(s`Key Vault ${vaultOf(from.vault)} → ${vaultOf(to.vault)}${lock}`);
   } else if (vaultIsLocked && !vaultWasLocked) {
-    changed.push(`Key Vault Locked to ${toVault}`);
+    changed.push(s`Key Vault Locked to ${vaultOf(to.vault)}`);
   } else if (vaultWasLocked && !vaultIsLocked) {
-    changed.push("Key Vault unlocked");
+    changed.push(["Key Vault unlocked"]);
   }
   const said =
     d.reason === "vault_registered"
-      ? s`Registering ${vaultName(to.vault)} changed the ${team(e)} Team’s defaults`
+      ? s`Registering ${vaultOf(to.vault)} changed the ${team(e)} Team’s defaults`
       : s`Changed the ${team(e)} Team’s defaults`;
-  const withChanges = changed.length > 0 ? s`${said}: ${changed.join(", ")}` : said;
+  const withChanges =
+    changed.length > 0
+      ? s`${said}: ${changed.reduce((all, change) => s`${all}, ${change}`)}`
+      : said;
   const cleared = Array.isArray(d.clearedOverrides) ? d.clearedOverrides.length : 0;
   return cleared > 0
     ? s`${withChanges}. Locking cleared ${plural(cleared, "override")}: ${describeClearedOverrides(d.clearedOverrides)}`
@@ -1354,6 +1397,14 @@ function describeAppDefaultRemoved(e: AuditEntry): AuditSentence {
  * A Team's default Key Vault as the audit log records it, by its name, or
  * its host: "none" if it has none.
  */
+function vaultOf(v: unknown): AuditName | string {
+  const r = record(v);
+  return named("key_vault", text(r, "registeredVaultId"), vaultName(v));
+}
+
+/**
+ * A Team's default Key Vault's name, as vaultOf names it, without its ID.
+ */
 function vaultName(v: unknown): string {
   if (!v || typeof v !== "object") return "none";
   const r = v as Record<string, unknown>;
@@ -1369,7 +1420,7 @@ function vaultName(v: unknown): string {
 function describeTeamDefaultsCleared(e: AuditEntry): AuditSentence {
   const d = e.details;
   const whose = s`the ${team(e)} Team’s`;
-  const vault = vaultName(d.clearedVault);
+  const vault = vaultOf(d.clearedVault);
   const andLock = d.vaultLocked === true ? ", and its Lock" : "";
   switch (d.reason) {
     case "vault_unshared":

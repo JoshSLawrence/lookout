@@ -284,6 +284,17 @@ describe("a Team's Activity", () => {
       details: { name: "Payments prod", team: "Payments" },
     });
     const elsewhere = entry({ ...released, id: "23", teamId: billing });
+    const bound = entry({
+      id: "24",
+      action: "rotation_binding.created",
+      target: { type: "rotation_binding", id: bindingId },
+      details: {
+        appRegistration: "Payroll API",
+        keyVaultSecretName: "payroll-api",
+        registeredVaultId: "cccccccc-0000-4000-8000-000000000001",
+        registeredVault: "Payments prod",
+      },
+    });
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.getOrganization(fabrikam),
@@ -291,7 +302,7 @@ describe("a Team's Activity", () => {
       ...filterOptions(),
       handlers.teamActivity([
         {
-          entries: [rotated, claimed, shared, elsewhere],
+          entries: [rotated, claimed, shared, elsewhere, bound],
           nextCursor: null,
           // The API gives a Team member no Registered vault.
           objects: [
@@ -328,7 +339,13 @@ describe("a Team's Activity", () => {
         ["Payroll API, app registration", appPage],
         ["Billing, Team", `/o/fabrikam/teams/${billing}`],
       ],
+      // Its Registered vault is named, but its page is admins'.
+      [
+        ["Payroll API, app registration", appPage],
+        ["payroll-api, Rotation binding", `${appPage}/bindings/${bindingId}`],
+      ],
     ]);
+    expect(within(table).getByRole("row", { name: /in Payments prod/ })).toBeInTheDocument();
   });
 
   it("opens first from a link with ?tab=activity, as a Team digest's", async () => {

@@ -479,10 +479,12 @@ describe("the audit log's links to connections and vaults", () => {
   });
 });
 
-describe("the audit log's links to members, Teams, app registrations and bindings", () => {
+describe("the audit log's links to members, Teams, app registrations, bindings and their vaults", () => {
   const sam = { accountId: "99999999-0000-4000-8000-000000000001", displayName: "Sam Lee" };
   const robin = { accountId: "99999999-0000-4000-8000-000000000002", displayName: "Robin Diaz" };
   const appId = "c1c1c1c1-0000-4000-8000-000000000001";
+  const bindingId = "b1b1b1b1-0000-4000-8000-000000000001";
+  const vaultId = "cccccccc-0000-4000-8000-000000000001";
   const admin = { actingRole: "organization_admin", appRegistrationId: null } as const;
   const entries: AuditEntry[] = [
     entry({
@@ -507,6 +509,19 @@ describe("the audit log's links to members, Teams, app registrations and binding
       appRegistrationId: appId,
       details: { appRegistration: "Payroll API", team: "Payments", method: "organization_admin" },
     }),
+    entry({
+      ...admin,
+      id: "34",
+      action: "rotation_binding.created",
+      target: { type: "rotation_binding", id: bindingId },
+      appRegistrationId: appId,
+      details: {
+        appRegistration: "Payroll API",
+        keyVaultSecretName: "payroll-api",
+        registeredVaultId: vaultId,
+        registeredVault: "Payments prod",
+      },
+    }),
     // Robin has left the Organization since.
     entry({
       ...admin,
@@ -521,6 +536,8 @@ describe("the audit log's links to members, Teams, app registrations and binding
     { type: "account", id: sam.accountId },
     { type: "team", id: payments.id },
     { type: "app_registration", id: appId },
+    { type: "rotation_binding", id: bindingId },
+    { type: "key_vault", id: vaultId },
   ];
 
   it("links each that the API says the reader may open, three at most in a sentence", async () => {
@@ -558,6 +575,15 @@ describe("the audit log's links to members, Teams, app registrations and binding
       [
         ["Payroll API, app registration", `/o/contoso/app-registrations/${appId}`],
         ["Payments, Team", team],
+      ],
+      // A binding's vault, where it's created (#294, D3).
+      [
+        ["Payroll API, app registration", `/o/contoso/app-registrations/${appId}`],
+        [
+          "payroll-api, Rotation binding",
+          `/o/contoso/app-registrations/${appId}/bindings/${bindingId}`,
+        ],
+        ["Payments prod, Registered vault", `/o/contoso/key-vaults/${vaultId}`],
       ],
       [["Robin Diaz, member", robinPage]],
     ]);

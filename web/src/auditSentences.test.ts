@@ -619,3 +619,299 @@ describe("the members an audit sentence names", () => {
     ).toBe(`Added Sam Lee to ${T} as Team owner, in place of Robin Diaz`);
   });
 });
+
+describe("the vaults and connections an audit sentence names", () => {
+  const V = "[Payments prod](key_vault v1)";
+  const W = "[Payments dev](key_vault v2)";
+  const KV = "[Vault writer](key_vault_connection k1)";
+  const E = "[Contoso](entra_tenant e1)";
+  const vaultEntry = (action: string, details: Record<string, unknown>, over = {}) =>
+    entry({
+      action,
+      target: { type: "key_vault", id: "v1" },
+      appRegistrationId: null,
+      teamId: null,
+      entraTenantId: "e1",
+      details: {
+        name: "Payments prod",
+        vaultUri: "https://contoso-payments.vault.azure.net/",
+        ...details,
+      },
+      ...over,
+    });
+
+  it.each<[string, AuditEntry, string, number]>([
+    [
+      "a vault registered with a Key Vault connection",
+      vaultEntry("key_vault.registered", {
+        connection: "Vault writer",
+        connectionKind: "key_vault",
+        keyVaultConnectionId: "k1",
+      }),
+      `Registered the vault ${V} (https://contoso-payments.vault.azure.net/), reached with the Key Vault connection ${KV}`,
+      2,
+    ],
+    [
+      "a vault registered with an Entra connection, the entry's Entra tenant",
+      vaultEntry("key_vault.registered", { connection: "Contoso", connectionKind: "entra" }),
+      `Registered the vault ${V} (https://contoso-payments.vault.azure.net/), reached with ${E}’s Entra connection`,
+      2,
+    ],
+    [
+      "a vault registered with a Key Vault connection before its ID was recorded",
+      vaultEntry("key_vault.registered", {
+        connection: "Vault writer",
+        connectionKind: "key_vault",
+      }),
+      `Registered the vault ${V} (https://contoso-payments.vault.azure.net/), reached with the Key Vault connection Vault writer`,
+      1,
+    ],
+    [
+      "a vault's connection changed from an Entra connection to a Key Vault connection",
+      vaultEntry(
+        "key_vault.connection_changed",
+        {
+          changes: {
+            connection: { from: "Contoso", to: "Vault writer" },
+            connectionKind: { from: "entra", to: "key_vault" },
+            keyVaultConnectionId: { from: null, to: "k1" },
+            entraTenantId: { from: "e1", to: null },
+          },
+        },
+        { entraTenantId: "e9" },
+      ),
+      `Changed how Lookout reaches the Registered vault ${V}, from ${E}’s Entra connection to the Key Vault connection ${KV}`,
+      3,
+    ],
+    [
+      "a vault's connection changed between two Entra connections",
+      vaultEntry(
+        "key_vault.connection_changed",
+        {
+          changes: {
+            connection: { from: "Contoso", to: "Fabrikam" },
+            connectionKind: { from: "entra", to: "entra" },
+            keyVaultConnectionId: { from: null, to: null },
+            entraTenantId: { from: "e1", to: "e2" },
+          },
+        },
+        { entraTenantId: "e2" },
+      ),
+      `Changed how Lookout reaches the Registered vault ${V}, from ${E}’s Entra connection to [Fabrikam](entra_tenant e2)’s`,
+      3,
+    ],
+    [
+      "a vault's connection changed before their IDs were recorded, but for the new one's Entra tenant",
+      vaultEntry(
+        "key_vault.connection_changed",
+        {
+          changes: {
+            connection: { from: "Vault writer", to: "Contoso" },
+            connectionKind: { from: "key_vault", to: "entra" },
+          },
+        },
+        { entraTenantId: "e1" },
+      ),
+      `Changed how Lookout reaches the Registered vault ${V}, from the Key Vault connection Vault writer to ${E}’s Entra connection`,
+      2,
+    ],
+    [
+      "the setting for unregistered vaults, naming one connection once",
+      entry({
+        action: "key_vault_settings.updated",
+        target: { type: "organization", id: "o1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: {
+          from: {
+            unregisteredVaults: "allowed",
+            connection: "Vault writer",
+            entraTenantId: "e1",
+            keyVaultConnectionId: "k1",
+          },
+          to: {
+            unregisteredVaults: "registered_only",
+            connection: "Vault writer",
+            entraTenantId: "e1",
+            keyVaultConnectionId: "k1",
+          },
+        },
+      }),
+      `Changed what new Rotation bindings may use from any vault URI, with the Key Vault connection ${KV} to Registered vaults only (keeping the Key Vault connection ${KV} for others)`,
+      1,
+    ],
+    [
+      "the setting for unregistered vaults, from an Entra connection to none",
+      entry({
+        action: "key_vault_settings.updated",
+        target: { type: "organization", id: "o1" },
+        appRegistrationId: null,
+        teamId: null,
+        details: {
+          from: { unregisteredVaults: "allowed", connection: "Contoso", entraTenantId: "e1" },
+          to: { unregisteredVaults: "allowed", connection: null, entraTenantId: null },
+        },
+      }),
+      `Changed what new Rotation bindings may use from any vault URI, with ${E}’s Entra connection to any vault URI, with the app registration’s own Entra tenant’s connection`,
+      1,
+    ],
+    [
+      "a Rotation binding created on a Registered vault",
+      entry({
+        action: "rotation_binding.created",
+        details: { ...binding, registeredVaultId: "v1", registeredVault: "Payments prod" },
+      }),
+      `Bound ${A} to the Key Vault secret ${B} in ${V}`,
+      3,
+    ],
+    [
+      "a Rotation binding created on an unregistered vault, or one its reader may not know",
+      entry({ action: "rotation_binding.created", details: binding }),
+      `Bound ${A} to the Key Vault secret ${B}`,
+      2,
+    ],
+    [
+      "a Rotation binding moved to another Registered vault",
+      entry({
+        action: "rotation_binding.updated",
+        details: {
+          ...binding,
+          from: {
+            vaultUri: "https://a.vault.azure.net/",
+            registeredVaultId: "v2",
+            registeredVault: "Payments dev",
+          },
+          to: {
+            vaultUri: "https://b.vault.azure.net/",
+            registeredVaultId: "v1",
+            registeredVault: "Payments prod",
+          },
+        },
+      }),
+      `Changed the Rotation binding ${B} of ${A}, moving it to ${V}`,
+      3,
+    ],
+    [
+      "a Rotation binding changed on the same vault",
+      entry({
+        action: "rotation_binding.updated",
+        details: {
+          ...binding,
+          from: {
+            vaultUri: "https://b.vault.azure.net/",
+            registeredVaultId: "v1",
+            registeredVault: "Payments prod",
+          },
+          to: {
+            vaultUri: "https://b.vault.azure.net/",
+            registeredVaultId: "v1",
+            registeredVault: "Payments prod",
+          },
+        },
+      }),
+      `Changed the Rotation binding ${B} of ${A}`,
+      2,
+    ],
+    [
+      "a Team's default Key Vault changed",
+      entry({
+        action: "team.rotation_defaults_changed",
+        target: { type: "team", id: teamId },
+        appRegistrationId: null,
+        details: {
+          team: "Payments",
+          from: {
+            vault: {
+              vaultUri: "https://a.vault.azure.net/",
+              registeredVaultId: "v2",
+              name: "Payments dev",
+            },
+          },
+          to: {
+            vault: {
+              vaultUri: "https://b.vault.azure.net/",
+              registeredVaultId: "v1",
+              name: "Payments prod",
+            },
+            vaultLocked: true,
+          },
+        },
+      }),
+      `Changed the ${T} Team’s defaults: Key Vault ${W} → ${V}, Locked`,
+      3,
+    ],
+    [
+      "a Team's default Key Vault, a vault URI, that registering it made the Registered vault",
+      entry({
+        action: "team.rotation_defaults_changed",
+        target: { type: "team", id: teamId },
+        appRegistrationId: null,
+        details: {
+          team: "Payments",
+          reason: "vault_registered",
+          from: { vault: { vaultUri: "https://contoso-payments.vault.azure.net/" } },
+          to: {
+            vault: {
+              vaultUri: "https://contoso-payments.vault.azure.net/",
+              registeredVaultId: "v1",
+              name: "Payments prod",
+            },
+          },
+        },
+      }),
+      `Registering ${V} changed the ${T} Team’s defaults: Key Vault contoso-payments.vault.azure.net → ${V}`,
+      2,
+    ],
+    [
+      "a Team's default Key Vault Locked",
+      entry({
+        action: "team.rotation_defaults_changed",
+        target: { type: "team", id: teamId },
+        appRegistrationId: null,
+        details: {
+          team: "Payments",
+          from: {
+            vault: {
+              vaultUri: "https://b.vault.azure.net/",
+              registeredVaultId: "v1",
+              name: "Payments prod",
+            },
+          },
+          to: {
+            vault: {
+              vaultUri: "https://b.vault.azure.net/",
+              registeredVaultId: "v1",
+              name: "Payments prod",
+            },
+            vaultLocked: true,
+          },
+        },
+      }),
+      `Changed the ${T} Team’s defaults: Key Vault Locked to ${V}`,
+      2,
+    ],
+    [
+      "a Team's default Key Vault cleared by unsharing it",
+      entry({
+        action: "team.rotation_defaults_cleared",
+        target: { type: "team", id: teamId },
+        appRegistrationId: null,
+        details: {
+          team: "Payments",
+          reason: "vault_unshared",
+          clearedVault: {
+            vaultUri: "https://b.vault.azure.net/",
+            registeredVaultId: "v1",
+            name: "Payments prod",
+          },
+          vaultLocked: true,
+        },
+      }),
+      `Unsharing ${V} cleared the ${T} Team’s default Key Vault, and its Lock`,
+      2,
+    ],
+  ])("names them in %s", (_, e, want, n) => {
+    expect(marked(e)).toBe(want);
+    expect(links(e)).toBe(n);
+  });
+});
