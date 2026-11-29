@@ -961,6 +961,52 @@ func TestFailedRotationClearsWriteNow(t *testing.T) {
 	}
 }
 
+// TestForcedWriteNowOutlastsAFailureBeforeTheClientSecret covers a rotation
+// forced with Write now that fails before it creates its client secret: it
+// went by no request, so its retry, which is the rotation forced, writes
+// without waiting, as Blake asked, and nobody has to ask again (#342).
+func TestForcedWriteNowOutlastsAFailureBeforeTheClientSecret(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		what       string
+		fail, heal func(o *waitingOrg)
+	}{
+		{"the tag check fails", func(o *waitingOrg) {
+			o.h.keyVault.FailVault(vaultURI(o.h.t, testVault).Name, azure.KeyVaultFailed)
+		}, func(o *waitingOrg) { o.h.keyVault.FailVault(vaultURI(o.h.t, testVault).Name, "") }},
+		{"Graph doesn't create it", func(o *waitingOrg) { o.h.graph.FailNextAddPasswords(o.contoso, 1) }, func(*waitingOrg) {}},
+	} {
+		t.Run(tc.what, func(t *testing.T) {
+			parallel(t)
+			o := newWrittenOrg(t)
+			added := o.added()
+			o.forceWriteNow(o.blake)
+			tc.fail(o)
+			_ = o.nextFails()
+			tc.heal(o)
+			if o.added() != added || o.pending() != 0 {
+				t.Fatalf("the rotation that failed created %d client secrets, %d pending; want it to have failed before it created one", o.added()-added, o.pending())
+			}
+			if n := o.h.count(`SELECT count(*) FROM rotation_bindings WHERE rotation_write_now_by = $1 AND rotation_requested_at IS NOT NULL`, o.blake.accountID); n != 1 {
+				t.Fatal("Blake's request to write now didn't outlast the failure")
+			}
+			o.waits = nil
+			o.next(bindings.OutcomeRotated)
+			if d := o.rotated(); len(o.waits) != 0 || d["waited"] != false || d["writeNowBy"] != o.blake.accountID.String() || d["forced"] != true {
+				t.Errorf("the retry waited %v; Rotated says %v", o.waits, d)
+			}
+			if n := o.leftover(); n != 0 {
+				t.Errorf("%d left over", n)
+			}
+			// It was for that rotation only.
+			o.rotate(bindings.OutcomeRotated)
+			if len(o.waits) != 1 {
+				t.Error("the request leaked to a later rotation")
+			}
+		})
+	}
+}
+
 // TestWriteNowRefusals covers who may ask, and when: whoever may force a
 // rotation, of a binding that isn't paused.
 func TestWriteNowRefusals(t *testing.T) {

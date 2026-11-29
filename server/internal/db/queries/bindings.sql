@@ -434,7 +434,10 @@ WHERE b.id = @id;
 -- when failing is set; it stays failing until a rotation succeeds. A
 -- requested rotation stays requested, but a request to write without
 -- waiting was for this one, unless it's for the rotation forced since, as
--- for RecordRotationSucceeded.
+-- for RecordRotationSucceeded. One that failed before it created its client
+-- secret went by no request: one made by Force rotation with Write now
+-- (rotation_write_now_forced) stays, for the retry of the rotation forced,
+-- which is still asked for, so that it writes without waiting (#342).
 UPDATE rotation_bindings SET
     consecutive_failures = consecutive_failures + 1,
     last_error = @last_error,
@@ -442,10 +445,16 @@ UPDATE rotation_bindings SET
     failing_since = CASE WHEN @failing::boolean THEN coalesce(failing_since, now()) ELSE failing_since END,
     rotation_lease = NULL, rotation_started_at = NULL, rotation_lease_secs = DEFAULT, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL, rotation_write_now_used_by = NULL,
-    rotation_write_now_at = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
-        AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at END,
-    rotation_write_now_by = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
-        AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by END,
+    rotation_write_now_at = CASE
+        WHEN rotation_created_at IS NULL AND rotation_write_now_forced THEN rotation_write_now_at
+        WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
+            AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at
+    END,
+    rotation_write_now_by = CASE
+        WHEN rotation_created_at IS NULL AND rotation_write_now_forced THEN rotation_write_now_by
+        WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
+            AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by
+    END,
     updated_at = now()
 WHERE id = @id
 RETURNING *;

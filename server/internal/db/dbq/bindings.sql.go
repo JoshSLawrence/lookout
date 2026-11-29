@@ -1927,10 +1927,16 @@ UPDATE rotation_bindings SET
     failing_since = CASE WHEN $2::boolean THEN coalesce(failing_since, now()) ELSE failing_since END,
     rotation_lease = NULL, rotation_started_at = NULL, rotation_lease_secs = DEFAULT, rotation_attempt_name = NULL, rotation_attempt_end = NULL,
     rotation_created_at = NULL, rotation_writes_at = NULL, rotation_write_now_used_at = NULL, rotation_write_now_used_by = NULL,
-    rotation_write_now_at = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
-        AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at END,
-    rotation_write_now_by = CASE WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
-        AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by END,
+    rotation_write_now_at = CASE
+        WHEN rotation_created_at IS NULL AND rotation_write_now_forced THEN rotation_write_now_at
+        WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
+            AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_at
+    END,
+    rotation_write_now_by = CASE
+        WHEN rotation_created_at IS NULL AND rotation_write_now_forced THEN rotation_write_now_by
+        WHEN rotation_created_at IS NOT NULL AND rotation_writes_at IS NULL AND rotation_requested_at > rotation_created_at
+            AND rotation_write_now_forced AND rotation_write_now_at IS DISTINCT FROM rotation_write_now_used_at THEN rotation_write_now_by
+    END,
     updated_at = now()
 WHERE id = $3
 RETURNING id, organization_id, app_registration_id, vault_uri, key_vault_secret_name, lifetime_days, rotation_threshold_days, heads_up_offset_days, deletion_warning_offset_days, extra_recipients, failing_since, consecutive_failures, last_error, last_attempt_at, last_rotated_at, rotation_requested_at, rotation_lease, rotation_started_at, rotation_attempt_name, rotation_attempt_end, vault_verified_at, created_by, created_at, updated_at, broken_at, paused_at, state, registered_vault_id, vault_entra_tenant_id, vault_key_vault_connection_id, rotation_created_at, rotation_writes_at, rotation_write_now_at, rotation_write_now_by, rotation_write_now_used_at, rotation_write_now_used_by, rotation_write_now_forced, rotation_lease_secs
@@ -1946,7 +1952,10 @@ type RecordRotationFailedParams struct {
 // when failing is set; it stays failing until a rotation succeeds. A
 // requested rotation stays requested, but a request to write without
 // waiting was for this one, unless it's for the rotation forced since, as
-// for RecordRotationSucceeded.
+// for RecordRotationSucceeded. One that failed before it created its client
+// secret went by no request: one made by Force rotation with Write now
+// (rotation_write_now_forced) stays, for the retry of the rotation forced,
+// which is still asked for, so that it writes without waiting (#342).
 func (q *Queries) RecordRotationFailed(ctx context.Context, arg RecordRotationFailedParams) (RotationBinding, error) {
 	row := q.db.QueryRow(ctx, recordRotationFailed, arg.LastError, arg.Failing, arg.ID)
 	var i RotationBinding
