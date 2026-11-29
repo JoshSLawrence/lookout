@@ -122,26 +122,54 @@ describe("The Teams list", () => {
   const toggle = (name: RegExp) =>
     within(screen.getByRole("group", { name: "Which Teams" })).getByRole("button", { name });
 
-  it("shows Your Teams by default for an Account on a Team", async () => {
-    useTeams([billing, payments, payroll]);
+  it("shows All Teams by default, though the Account is on a Team (#349)", async () => {
+    const asked: URLSearchParams[] = [];
+    useTeams([billing, payments, payroll], asked);
     renderApp("/o/contoso/teams");
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(/^3 Teams · All Teams$/);
+    });
+    expect(screen.getByRole("link", { name: "Billing" })).toBeInTheDocument();
+    expect(toggle(/^All Teams/)).toHaveAttribute("aria-pressed", "true");
+    expect(toggle(/^Your Teams/)).toHaveAttribute("aria-pressed", "false");
+    // Each side counts its Teams.
+    await waitFor(() => {
+      expect(toggle(/^Your Teams/)).toHaveAccessibleName(/^Your Teams, ?1$/);
+    });
+    expect(toggle(/^All Teams/)).toHaveAccessibleName(/^All Teams, ?3$/);
+    // The list never waited on whether the Account is on a Team.
+    expect(asked.some((p) => p.get("mine") === "true" && p.get("limit") === "200")).toBe(false);
+    expect(new URLSearchParams(window.location.search).has("mine")).toBe(false);
+
+    // Your Teams is one press away, and the choice goes in the URL.
+    await userEvent.click(toggle(/^Your Teams/));
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(/^1 Team · Your Teams$/);
+    });
+    expect(screen.queryByRole("link", { name: "Billing" })).toBeNull();
+    expect(new URLSearchParams(window.location.search).get("mine")).toBe("true");
+  });
+
+  it("opens on Your Teams when the URL says mine=true", async () => {
+    useTeams([billing, payments, payroll]);
+    renderApp("/o/contoso/teams?mine=true");
     await waitFor(() => {
       expect(screen.getByRole("status")).toHaveTextContent(/^1 Team · Your Teams$/);
     });
     expect(screen.getByRole("link", { name: "Payments" })).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: "Billing" })).toBeNull();
     expect(toggle(/^Your Teams/)).toHaveAttribute("aria-pressed", "true");
-    expect(toggle(/^All Teams/)).toHaveAttribute("aria-pressed", "false");
-    // Each side counts its Teams.
-    await waitFor(() => {
-      expect(toggle(/^All Teams/)).toHaveAccessibleName(/^All Teams, ?3$/);
-    });
-    expect(toggle(/^Your Teams/)).toHaveAccessibleName(/^Your Teams, ?1$/);
+  });
 
-    await userEvent.click(toggle(/^All Teams/));
-    expect(await screen.findByRole("link", { name: "Billing" })).toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(/^3 Teams · All Teams$/);
-    expect(new URLSearchParams(window.location.search).get("mine")).toBe("false");
+  it("links to it from the sidebar with no choice, so it opens on All Teams", async () => {
+    useTeams([billing, payments, payroll]);
+    renderApp("/o/contoso");
+    const nav = await screen.findByRole("navigation", { name: "Organization" });
+    const teams = within(nav).getByRole("link", { name: "Teams" });
+    expect(teams).toHaveAttribute("href", "/o/contoso/teams");
+    await userEvent.click(teams);
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(/^3 Teams · All Teams$/);
+    });
   });
 
   it("shows All Teams by default for an Account on no Team", async () => {

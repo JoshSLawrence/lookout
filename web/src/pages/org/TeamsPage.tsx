@@ -63,24 +63,12 @@ export function TeamsPage() {
     });
   };
 
-  // Without a choice in the URL: Your Teams when the Account is on one,
-  // otherwise All Teams.
-  const onAnyTeam = useQuery({
-    ...teamCountQuery(orgSlug, { mine: true }),
-    enabled: search.mine === undefined,
-  });
-  const mine =
-    search.mine ??
-    (onAnyTeam.isError ? false : onAnyTeam.data === undefined ? undefined : onAnyTeam.data > 0);
-  const list = useQuery({
-    ...teamListQuery(orgSlug, { q: search.q, mine }),
-    enabled: mine !== undefined,
-  });
+  // Without a choice in the URL, All Teams: the Overview lists the
+  // Account's own, and an Organization admin manages Teams they aren't on.
+  const mine = search.mine ?? false;
+  const list = useQuery(teamListQuery(orgSlug, { q: search.q, mine }));
   // The other side of the toggle, for its count.
-  const other = useQuery({
-    ...teamCountQuery(orgSlug, { q: search.q, mine: !mine }),
-    enabled: mine !== undefined,
-  });
+  const other = useQuery(teamCountQuery(orgSlug, { q: search.q, mine: !mine }));
   const total = list.data?.total;
   const counts = { mine: mine ? total : other.data, all: mine ? other.data : total };
   const showAll = () => {
@@ -118,7 +106,7 @@ export function TeamsPage() {
       ) : list.data.teams.length === 0 ? (
         <NoTeams
           q={search.q}
-          mine={mine === true}
+          mine={mine}
           onClearSearch={() => {
             setSearch({ ...search, q: undefined });
           }}
@@ -153,8 +141,8 @@ function Filters({
   onChange,
 }: {
   search: TeamsSearch;
-  /** Which side of the toggle is on, or undefined until the page knows the default. */
-  mine: boolean | undefined;
+  /** Which side of the toggle is on: Your Teams, or All Teams. */
+  mine: boolean;
   counts: { mine: number | undefined; all: number | undefined };
   onChange: (s: TeamsSearch) => void;
 }) {
@@ -204,7 +192,7 @@ function Filters({
       </div>
       <div role="group" aria-label="Which Teams" className="flex gap-1.5">
         <ToggleChip
-          pressed={mine === true}
+          pressed={mine}
           count={counts.mine}
           onClick={() => {
             onChange({ ...search, mine: true });
@@ -212,7 +200,7 @@ function Filters({
           label="Your Teams"
         />
         <ToggleChip
-          pressed={mine === false}
+          pressed={!mine}
           count={counts.all}
           onClick={() => {
             onChange({ ...search, mine: false });
