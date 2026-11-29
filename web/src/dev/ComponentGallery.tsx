@@ -306,6 +306,13 @@ const exemptionSamples: ClientSecretExemption[] = [
     setAt: "2026-11-03T10:00:00Z",
     inherited: true,
   },
+  {
+    reason: "Being retired with the old importer in January.",
+    expiryWarnings: false,
+    setBy: { id: "00000000-0000-4000-8000-000000000001", displayName: "Alex Kim" },
+    setAt: "2026-11-20T09:02:00Z",
+    inherited: false,
+  },
 ];
 
 /** An app registration's own exemption. */
@@ -347,7 +354,7 @@ function Pills() {
       </Demo>
       <Demo label="an exempt client secret, with who, when and why">
         {exemptionSamples.map((e) => (
-          <div key={String(e.inherited)} className="flex w-64 flex-col items-start gap-1">
+          <div key={e.reason} className="flex w-64 flex-col items-start gap-1">
             <Pill tone="outline">Exempt</Pill> <ExemptionLine exemption={e} />
           </div>
         ))}

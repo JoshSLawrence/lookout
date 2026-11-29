@@ -305,7 +305,10 @@ WHERE id = @id;
 --   - Superseded client secrets: those a Rotation binding has replaced that
 --     are still in Entra and haven't expired, so still work.
 --   - Exempt client secrets: the active ones above that an exemption is in
---     force on (client_secret_view's exempt), which aren't unmanaged.
+--     force on (client_secret_view's exempt), which aren't unmanaged, and
+--     those of them it turns expiry warnings off for (expiry_warnings),
+--     which the expired and expiring counts leave out, as
+--     attention_client_secret_view does.
 --   - App registrations: all of them, as the master list counts them, those
 --     that aren't managed, those Partially managed (entra.ManagementOf: a
 --     Team claims them, and one of the active client secrets above on them
@@ -347,10 +350,11 @@ WITH apps AS (
             SELECT k.client_id FROM key_vault_connections k WHERE k.organization_id = @organization_id
         )) AS in_entra,
         a.id IN (SELECT b.app_registration_id FROM rotation_bindings b WHERE b.organization_id = @organization_id) AS bound,
-        a.id IN (
-            SELECT x.app_registration_id FROM exemptions x WHERE x.organization_id = @organization_id AND x.key_id IS NULL
-        ) AS whole_exempt
+        (w.id IS NOT NULL)::boolean AS whole_exempt,
+        w.expiry_warnings AS whole_expiry_warnings
     FROM app_registration_view a
+    -- Each app registration has at most one exemption of its own.
+    LEFT JOIN exemptions w ON w.app_registration_id = a.id AND w.key_id IS NULL
     WHERE a.organization_id = @organization_id
       AND (sqlc.narg(team_id)::uuid IS NULL OR a.team_id = sqlc.narg(team_id)::uuid)
 ), secrets AS (
@@ -363,7 +367,10 @@ WITH apps AS (
         ))::boolean AS managed,
         coalesce(m.role = 'superseded', false)::boolean AS replaced,
         (o.key_id IS NOT NULL)::boolean AS found_orphaned,
-        (x.id IS NOT NULL OR a.whole_exempt)::boolean AS has_exemption
+        (x.id IS NOT NULL OR a.whole_exempt)::boolean AS has_exemption,
+        -- Its own exemption's expiry warnings, or else its app
+        -- registration's.
+        coalesce(x.expiry_warnings, a.whole_expiry_warnings, true)::boolean AS exemption_warns
     FROM client_secrets s
     JOIN apps a ON a.id = s.app_registration_id
     LEFT JOIN binding_client_secrets m ON m.app_registration_id = s.app_registration_id AND m.key_id = s.key_id
@@ -379,13 +386,15 @@ WITH apps AS (
 ), working AS (
     -- The active client secrets that count towards an app registration's
     -- status, unmanaged or exempt.
-    SELECT c.app_registration_id, c.exempt
+    SELECT c.app_registration_id, c.exempt, c.exemption_warns
     FROM covered c
     WHERE NOT c.superseded AND NOT c.managed AND (c.end_at IS NULL OR c.end_at > sqlc.arg(now)::timestamptz)
 ), attention AS (
     SELECT s.app_registration_id, s.end_at <= sqlc.arg(now)::timestamptz AS expired
     FROM secrets s
     WHERE NOT s.managed AND NOT s.superseded AND NOT s.found_orphaned AND s.end_at <= sqlc.arg(until)::timestamptz
+      -- Not one an exemption turns expiry warnings off for.
+      AND NOT (s.has_exemption AND NOT s.exemption_warns)
 ), orphans AS (
     SELECT s.app_registration_id
     FROM secrets s
@@ -418,6 +427,7 @@ SELECT
         WHERE NOT superseded AND (end_at IS NULL OR end_at > sqlc.arg(now)::timestamptz))::integer AS active,
     (SELECT count(*) FROM working WHERE NOT exempt)::integer AS unmanaged_active,
     (SELECT count(*) FROM working WHERE exempt)::integer AS exempt_active,
+    (SELECT count(*) FROM working WHERE exempt AND NOT exemption_warns)::integer AS exempt_without_warnings,
     (SELECT count(*) FROM orphans)::integer AS orphaned,
     (SELECT count(*) FROM superseded)::integer AS superseded,
     (SELECT count(*) FROM apps)::integer AS app_registrations,

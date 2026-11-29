@@ -1954,12 +1954,15 @@ type ClientSecretCounts struct {
 	// ExemptActive Of `active`, those an exemption is in force on, which `unmanagedActive` leaves out.
 	ExemptActive int `json:"exemptActive"`
 
+	// ExemptWithoutWarnings Of `exemptActive`, those whose exemption turns expiry warnings off, which `expiringUnmanaged` leaves out, as `expiredUnmanaged` leaves out the expired ones.
+	ExemptWithoutWarnings int `json:"exemptWithoutWarnings"`
+
 	// ExpiredUnmanaged Unmanaged client secrets, not superseded or orphaned, that have
 	// expired, however long ago: expired client secrets still on
 	// their app registrations in Entra.
 	ExpiredUnmanaged int `json:"expiredUnmanaged"`
 
-	// ExpiringUnmanaged Unmanaged client secrets, not superseded or orphaned, that haven't expired but will within `expiringWithinDays` days, at the latest exactly then.
+	// ExpiringUnmanaged Unmanaged client secrets, not superseded or orphaned, that haven't expired but will within `expiringWithinDays` days, at the latest exactly then. Exempt ones count, unless their exemption turns expiry warnings off.
 	ExpiringUnmanaged int `json:"expiringUnmanaged"`
 
 	// Orphaned Of `total`, the orphaned client secrets still in Entra (`orphaned`
@@ -4086,6 +4089,12 @@ type SetDefaultOrganizationRequest struct {
 
 // SetExemptionRequest defines model for SetExemptionRequest.
 type SetExemptionRequest struct {
+	// ExpiryWarnings Whether Lookout still warns before the client secrets it covers
+	// expire, and once they have. Off, it sends no Expiry warning or
+	// Expired email, to the Team or to Subscribers, and doesn't count
+	// them as expiring or expired on the Overview or in a digest.
+	ExpiryWarnings bool `json:"expiryWarnings"`
+
 	// Reason Why Lookout won't manage it, for whoever reads it later.
 	Reason string `json:"reason"`
 }

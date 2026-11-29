@@ -35,8 +35,9 @@ type ClientSecretCounts struct {
 	// which Total and the rest leave out.
 	Superseded int
 	// ExemptActive is the active ones an exemption is in force on, which
-	// UnmanagedActive leaves out.
-	ExemptActive int
+	// UnmanagedActive leaves out, and ExemptWithoutWarnings those of them
+	// it turns expiry warnings off for.
+	ExemptActive, ExemptWithoutWarnings int
 }
 
 // AppRegistrationCounts counts app registrations.
@@ -93,7 +94,7 @@ func (s *Service) Summary(ctx context.Context, m tenancy.Membership, teamID *uui
 		ClientSecrets: ClientSecretCounts{
 			Total: int(r.ClientSecrets), ExpiredUnmanaged: int(r.ExpiredUnmanaged), ExpiringUnmanaged: int(r.ExpiringUnmanaged),
 			Active: int(r.Active), UnmanagedActive: int(r.UnmanagedActive), Orphaned: int(r.Orphaned),
-			Superseded: int(r.Superseded), ExemptActive: int(r.ExemptActive),
+			Superseded: int(r.Superseded), ExemptActive: int(r.ExemptActive), ExemptWithoutWarnings: int(r.ExemptWithoutWarnings),
 		},
 		AppRegistrations: AppRegistrationCounts{
 			Total: int(r.AppRegistrations), Unmanaged: int(r.UnmanagedAppRegistrations),

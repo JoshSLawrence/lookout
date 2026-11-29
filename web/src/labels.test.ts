@@ -177,6 +177,31 @@ describe("exemption labels", () => {
         entry("exemption.changed", { ...secret, from: { reason: "A" }, to: { reason: "B" } }),
       ),
     ).toBe("Changed the reason the client secret vendor-portal of Billing API is exempt to “B”");
+    expect(
+      describeAuditEntry(
+        entry("exemption.set", { ...secret, reason: "Retiring it", expiryWarnings: false }),
+      ),
+    ).toBe(
+      "Exempted the client secret vendor-portal of Billing API from management: “Retiring it”. Expiry warnings off",
+    );
+    expect(
+      describeAuditEntry(
+        entry("exemption.changed", {
+          ...secret,
+          from: { reason: "A", expiryWarnings: true },
+          to: { reason: "A", expiryWarnings: false },
+        }),
+      ),
+    ).toBe("Turned off expiry warnings for the client secret vendor-portal of Billing API");
+    expect(
+      describeAuditEntry(
+        entry("exemption.changed", {
+          ...whole,
+          from: { reason: "A", expiryWarnings: false },
+          to: { reason: "B", expiryWarnings: true },
+        }),
+      ),
+    ).toBe("Changed the reason Billing API is exempt to “B”, and turned on expiry warnings");
     expect(describeAuditEntry(entry("exemption.removed", whole))).toBe(
       "Removed the exemption of Billing API",
     );

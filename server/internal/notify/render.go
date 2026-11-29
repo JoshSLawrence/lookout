@@ -433,6 +433,17 @@ type UnmanagedClientSecretData struct {
 	ExpiresAt   time.Time `json:"expiresAt"`
 	// AppRegistrationURL is the app registration's page.
 	AppRegistrationURL string `json:"appRegistrationUrl"`
+	// Exemption, if set, is the exemption in force on it, which keeps
+	// expiry warnings: one that doesn't sends none.
+	Exemption *ExemptionNote `json:"exemption,omitempty"`
+}
+
+// ExemptionNote is what an email says of an exempt client secret's
+// exemption: why, and since when. Not who set it: an Expiry warning can
+// reach a Team's extra addresses, which never see a person's name.
+type ExemptionNote struct {
+	Reason string    `json:"reason"`
+	SetAt  time.Time `json:"setAt"`
 }
 
 // OrphanData is what the email about an orphaned client secret Lookout
@@ -616,6 +627,16 @@ var funcs = map[string]any{
 	// failingAfter is FailingAfter, so that Rotation failed can say which
 	// rule made the binding failing.
 	"failingAfter": func() int { return FailingAfter },
+	// exemption is an exempt client secret's line: “Rotated by hand.”,
+	// since 12 Nov 2026.
+	"exemption": formatExemption,
+}
+
+func formatExemption(e *ExemptionNote) string {
+	if e == nil {
+		return ""
+	}
+	return fmt.Sprintf("“%s”, since %s", e.Reason, formatDay(e.SetAt))
 }
 
 func formatDate(t time.Time) string { return t.UTC().Format("2 Jan 2006, 15:04 UTC") }

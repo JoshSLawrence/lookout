@@ -217,6 +217,15 @@ func (s *Scheduler) attention(ctx context.Context, q *dbq.Queries, t target, now
 			listedApps++
 		}
 	}
+	// What it leaves out for an exemption (D10), said under the list.
+	silenced, err := q.CountDigestSilenced(ctx, dbq.CountDigestSilencedParams{OrganizationID: t.orgID, TeamID: t.teamID, Until: t.nextAt})
+	if err != nil {
+		return notify.DigestAttention{}, fmt.Errorf("count the exempt client secrets with expiry warnings off: %w", err)
+	}
+	if silenced > 0 {
+		out.Silenced = int(silenced)
+		out.SilencedURL = s.masterListURL(t.orgSlug, t.teamID, url.Values{"hasExemptClientSecrets": {"true"}})
+	}
 	moreApps := appTotal - listedApps
 	out.More = moreApps + connTotal - listedConns
 	if out.More == 0 || s.baseURL == "" {
@@ -274,15 +283,25 @@ func (s *Scheduler) attentionItem(t target, r dbq.ListDigestAttentionRow) notify
 		// Danger, as the Deleted in Entra email's pill.
 		it.What, it.Detail, it.Danger = "Deleted in Entra", "Key Vault secret "+r.Subject+", paused", true
 	case "expired":
-		it.What, it.Detail, it.AtIs, it.Danger = "Client secret expired", r.Subject+", unmanaged", notify.AttentionExpired, true
+		it.What, it.Detail, it.AtIs, it.Danger = "Client secret expired", r.Subject+unmanagedOrExempt(r.Exempt), notify.AttentionExpired, true
 	case "expiring":
-		it.What, it.Detail, it.AtIs = "Client secret expiring", r.Subject+", unmanaged", notify.AttentionExpires
+		it.What, it.Detail, it.AtIs = "Client secret expiring", r.Subject+unmanagedOrExempt(r.Exempt), notify.AttentionExpires
 	case "orphaned":
 		it.What, it.Detail = "Orphaned client secret", r.Subject+", still in Entra"
 	default:
 		it.What = r.Kind
 	}
 	return it
+}
+
+// unmanagedOrExempt is what an expired or expiring client secret is, after
+// its name: exempt, when an exemption is in force on it, which keeps its
+// expiry warnings, else unmanaged.
+func unmanagedOrExempt(exempt bool) string {
+	if exempt {
+		return ", exempt"
+	}
+	return ", unmanaged"
 }
 
 // keyVaultsPath is where Organization admins see the Registered vaults, and

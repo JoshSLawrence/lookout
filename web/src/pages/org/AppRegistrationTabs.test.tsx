@@ -1214,7 +1214,7 @@ describe("exemptions", () => {
     await userEvent.type(within(dialog).getByLabelText("Reason"), own.reason);
     await userEvent.click(exempt);
     await waitFor(() => {
-      expect(sent).toEqual({ reason: own.reason });
+      expect(sent).toEqual({ reason: own.reason, expiryWarnings: true });
     });
     expect(to).toBe(secret.id);
     await waitFor(() => {
@@ -1284,7 +1284,7 @@ describe("exemptions", () => {
     await userEvent.type(within(dialog).getByLabelText("Reason"), "The vendor rotates them.");
     await userEvent.click(within(dialog).getByRole("button", { name: "Exempt" }));
     await waitFor(() => {
-      expect(sent).toEqual({ reason: "The vendor rotates them." });
+      expect(sent).toEqual({ reason: "The vendor rotates them.", expiryWarnings: true });
     });
   });
 
@@ -1334,6 +1334,69 @@ describe("exemptions", () => {
     await waitFor(() => {
       expect(removed).toBe(true);
     });
+  });
+
+  it("turns expiry warnings off only once told what Lookout then leaves unsaid", async () => {
+    let sent: unknown;
+    server.use(
+      handlers.setClientSecretExemption({ ...own, expiryWarnings: false }, (r) => {
+        void r.json().then((b: unknown) => {
+          sent = b;
+        });
+      }),
+    );
+    await show([], { canExempt: true });
+    await userEvent.click(tab(/^Client secrets/));
+    await userEvent.click(
+      within(clientSecrets()).getByRole("button", {
+        name: "Actions for the client secret payroll-prod",
+      }),
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: "Exempt…" }));
+    const dialog = screen.getByRole("dialog", { name: "Exempt the client secret payroll-prod" });
+    const keep = within(dialog).getByRole("checkbox", { name: "Keep expiry warnings" });
+    expect(keep).toBeChecked();
+    expect(within(dialog).queryByText(/Lookout will say nothing/)).toBeNull();
+    await userEvent.click(keep);
+    expect(within(dialog).getByRole("status")).toHaveTextContent(
+      /^Lookout will say nothing when it expires on .+\. No Expiry warning or Expired email/,
+    );
+    await userEvent.type(within(dialog).getByLabelText("Reason"), "Retiring it");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Exempt" }));
+    await waitFor(() => {
+      expect(sent).toEqual({ reason: "Retiring it", expiryWarnings: false });
+    });
+  });
+
+  it("says when an exemption turns expiry warnings off, and its expiry is no warning", async () => {
+    await show([], {
+      canExempt: true,
+      appRegistration: {
+        ...app,
+        management: "exempt",
+        exemptClientSecrets: 1,
+        clientSecrets: [
+          { ...secret, exemption: { ...own, expiryWarnings: false, inherited: false } },
+        ],
+      },
+    });
+    await userEvent.click(tab(/^Client secrets/));
+    const row = within(clientSecrets()).getByText("payroll-prod").closest("tr");
+    if (!row) throw new Error("no row");
+    expect(within(row).getByText("Expiry warnings off")).toBeVisible();
+    // Outline, with no dot: a value, as a superseded one's is.
+    const expiry = within(row).getByText("Expires in 20 days");
+    expect(expiry.querySelector('[aria-hidden="true"]')).toBeNull();
+    // Editing keeps what it was.
+    await userEvent.click(
+      within(row).getByRole("button", { name: "Actions for the client secret payroll-prod" }),
+    );
+    await userEvent.click(screen.getByRole("menuitem", { name: "Edit exemption…" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit the exemption payroll-prod" });
+    expect(
+      within(dialog).getByRole("checkbox", { name: "Keep expiry warnings" }),
+    ).not.toBeChecked();
+    expect(within(dialog).getByLabelText("Reason")).toHaveValue(own.reason);
   });
 
   it("offers nothing to those who may not exempt, nor on a client secret a binding has", async () => {

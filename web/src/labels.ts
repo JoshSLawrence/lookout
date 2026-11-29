@@ -628,9 +628,9 @@ export function describeAuditEntry(e: AuditEntry): string {
         ? `Cancelled ${text(d, "team")}’s claim request for ${text(d, "appRegistration")} automatically`
         : `Cancelled ${text(d, "team")}’s claim request for ${text(d, "appRegistration")}`;
     case "exemption.set":
-      return `Exempted ${exemptionSubject(d)} from management: “${text(d, "reason")}”`;
+      return `Exempted ${exemptionSubject(d)} from management: “${text(d, "reason")}”${d.expiryWarnings === false ? ". Expiry warnings off" : ""}`;
     case "exemption.changed":
-      return `Changed the reason ${exemptionSubject(d)} is exempt to “${text(record(d.to), "reason")}”`;
+      return describeExemptionChange(d);
     case "exemption.removed":
       return `Removed the exemption of ${exemptionSubject(d)}`;
     case "app_registration.dropped":
@@ -754,6 +754,24 @@ function orphanHandlingName(h: string): string {
 function exemptionSubject(d: Record<string, unknown>): string {
   if (text(d, "scope") !== "client_secret") return text(d, "appRegistration");
   return `the client secret ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} of ${text(d, "appRegistration")}`;
+}
+
+/**
+ * An exemption's change: its reason, its expiry warnings, or both.
+ */
+function describeExemptionChange(d: Record<string, unknown>): string {
+  const from = record(d.from);
+  const to = record(d.to);
+  const parts: string[] = [];
+  if (text(from, "reason") !== text(to, "reason")) {
+    parts.push(`changed the reason ${exemptionSubject(d)} is exempt to “${text(to, "reason")}”`);
+  }
+  if (from.expiryWarnings !== to.expiryWarnings) {
+    const turned = `turned ${to.expiryWarnings === false ? "off" : "on"} expiry warnings`;
+    parts.push(parts.length > 0 ? turned : `${turned} for ${exemptionSubject(d)}`);
+  }
+  const sentence = parts.join(", and ") || `Changed the exemption of ${exemptionSubject(d)}`;
+  return sentence.charAt(0).toUpperCase() + sentence.slice(1);
 }
 
 /** A release's exemptions it ended: ", ending 2 exemptions", or nothing. */

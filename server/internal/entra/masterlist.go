@@ -226,7 +226,8 @@ type AppRegistration struct {
 	ClientSecretCount int
 	// NextExpiry is when its next client secret expires, or nil if none is
 	// still to expire. Superseded client secrets don't count: they're
-	// expected to expire, and are then cleaned up.
+	// expected to expire, and are then cleaned up. Nor do those an
+	// exemption turns expiry warnings off for.
 	NextExpiry *time.Time
 	// Management is its status, and UnmanagedClientSecrets and
 	// ExemptClientSecrets how many of its client secrets that count are
@@ -276,13 +277,24 @@ const notSuperseded = `NOT %[1]s.superseded`
 // listFrom is the FROM clause of the page and count queries: each app
 // registration with its client secret count and next expiry, which an
 // index on client_secrets (app_registration_id, end_at), which includes
-// superseded, answers per app registration.
+// superseded, answers per app registration. A client secret an exemption
+// turns expiry warnings off for doesn't count towards the next expiry,
+// read through client_secret_view only for the app registrations with
+// such an exemption, of which there are few.
 var listFrom = `FROM app_registration_view a
 CROSS JOIN LATERAL (
 	SELECT count(*)::integer AS client_secret_count,
 		min(c.end_at) FILTER (WHERE c.end_at > @now AND ` + fmt.Sprintf(notSuperseded, "c") + `) AS next_expiry
 	FROM client_secrets c
 	WHERE c.app_registration_id = a.id
+) s0
+CROSS JOIN LATERAL (
+	SELECT s0.client_secret_count, CASE
+		WHEN EXISTS (SELECT 1 FROM exemptions x WHERE x.app_registration_id = a.id AND NOT x.expiry_warnings)
+		THEN (SELECT min(v.end_at) FROM client_secret_view v
+			WHERE v.app_registration_id = a.id AND v.end_at > @now AND NOT v.superseded AND v.expiry_warnings)
+		ELSE s0.next_expiry
+	END AS next_expiry
 ) s`
 
 // sortKeys are the SQL each Sort orders by, ascending and descending, and
@@ -760,7 +772,8 @@ func (s *Service) AppRegistrationIn(ctx context.Context, db dbq.DBTX, m tenancy.
 	a := items[0]
 	a.ClientSecretCount = len(a.ClientSecrets)
 	for _, cs := range a.ClientSecrets {
-		if cs.EndAt != nil && cs.EndAt.After(now) && !cs.Superseded && (a.NextExpiry == nil || cs.EndAt.Before(*a.NextExpiry)) {
+		warns := cs.ExpiryWarnings == nil || *cs.ExpiryWarnings
+		if cs.EndAt != nil && cs.EndAt.After(now) && !cs.Superseded && warns && (a.NextExpiry == nil || cs.EndAt.Before(*a.NextExpiry)) {
 			a.NextExpiry = cs.EndAt
 		}
 	}

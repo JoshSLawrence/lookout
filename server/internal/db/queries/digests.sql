@@ -330,18 +330,21 @@ LIMIT sqlc.arg(max_rows)::integer;
 -- all. at is since when (a binding's state, an orphan's finding) or when
 -- the client secret expires; subject is the binding's Key Vault secret
 -- name or the client secret's display name, or its key ID; binding_id is
--- the Rotation binding's, and NULL for a client secret.
+-- the Rotation binding's, and NULL for a client secret; exempt is
+-- whether an exemption is in force on a client secret that's expired or
+-- expiring, which keeps its expiry warnings, as
+-- attention_client_secret_view holds none that doesn't.
 WITH items AS (
     -- First, so that binding_id may be NULL.
     SELECT 5 AS severity, 'orphaned' AS kind, o.app_registration_id, o.app_registration_name, o.team_name, o.found_at AS at,
-        coalesce(o.display_name, o.key_id::text) AS subject, NULL::uuid AS binding_id
+        coalesce(o.display_name, o.key_id::text) AS subject, NULL::uuid AS binding_id, false AS exempt
     FROM attention_orphaned_client_secret_view o
     WHERE o.organization_id = @organization_id
       AND (sqlc.narg(team_id)::uuid IS NULL OR o.team_id = sqlc.narg(team_id)::uuid)
     UNION ALL
     SELECT CASE b.state WHEN 'broken' THEN 1 WHEN 'failing' THEN 2 ELSE 4 END,
         b.state, a.id, a.display_name, a.team_name,
-        coalesce(b.paused_at, b.broken_at, b.failing_since), b.key_vault_secret_name, b.id
+        coalesce(b.paused_at, b.broken_at, b.failing_since), b.key_vault_secret_name, b.id, false
     FROM rotation_bindings b
     JOIN app_registration_view a ON a.id = b.app_registration_id
     WHERE b.organization_id = @organization_id AND a.organization_id = @organization_id
@@ -351,7 +354,7 @@ WITH items AS (
     SELECT CASE WHEN s.end_at <= sqlc.arg(now)::timestamptz THEN 3 ELSE 6 END,
         CASE WHEN s.end_at <= sqlc.arg(now)::timestamptz THEN 'expired' ELSE 'expiring' END,
         s.app_registration_id, s.app_registration_name, s.team_name, s.end_at, coalesce(s.display_name, s.key_id::text),
-        NULL::uuid
+        NULL::uuid, s.exempt
     FROM attention_client_secret_view s
     WHERE s.organization_id = @organization_id
       AND (sqlc.narg(team_id)::uuid IS NULL OR s.team_id = sqlc.narg(team_id)::uuid)
@@ -359,11 +362,27 @@ WITH items AS (
 )
 SELECT i.severity::integer AS severity, i.kind::text AS kind, i.app_registration_id::uuid AS app_registration_id,
     i.app_registration_name::text AS app_registration_name, i.team_name AS team_name,
-    i.at::timestamptz AS at, i.subject::text AS subject, i.binding_id,
+    i.at::timestamptz AS at, i.subject::text AS subject, i.binding_id, i.exempt::boolean AS exempt,
     count(*) OVER ()::integer AS total
 FROM items i
 ORDER BY i.severity, i.at, i.app_registration_name, i.subject
 LIMIT sqlc.arg(max_rows)::integer;
+
+-- name: CountDigestSilenced :one
+-- How many client secrets ListDigestAttention leaves out because an
+-- exemption turns their expiry warnings off (D10): those
+-- attention_client_secret_view would otherwise hold, expired or expiring
+-- by until, in the Organization or, when team_id isn't NULL, the Team's
+-- claimed app registrations.
+SELECT count(*)::integer
+FROM client_secret_view v
+JOIN app_registration_view a ON a.id = v.app_registration_id
+WHERE a.organization_id = @organization_id
+  AND (sqlc.narg(team_id)::uuid IS NULL OR a.team_id = sqlc.narg(team_id)::uuid)
+  AND v.end_at IS NOT NULL AND v.end_at <= sqlc.arg(until)::timestamptz
+  AND v.exempt AND NOT v.expiry_warnings
+  AND a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection
+  AND NOT a.is_key_vault_connection;
 
 -- name: ListConnectionAttention :many
 -- What's wrong with an Organization's Entra connections, Mail connection,

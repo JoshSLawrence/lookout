@@ -73,7 +73,7 @@ func (s *Server) RemoveClientSecretExemption(ctx context.Context, req api.Remove
 }
 
 func (s *Server) setExemption(ctx context.Context, m tenancy.Membership, t exemptions.Target, body api.SetExemptionRequest) (api.Exemption, error) {
-	saved, _, err := s.Exemptions.Set(ctx, m, t, exemptions.Settings{Reason: body.Reason, ExpiryWarnings: true})
+	saved, _, err := s.Exemptions.Set(ctx, m, t, exemptions.Settings{Reason: body.Reason, ExpiryWarnings: body.ExpiryWarnings})
 	if err != nil {
 		return api.Exemption{}, err
 	}

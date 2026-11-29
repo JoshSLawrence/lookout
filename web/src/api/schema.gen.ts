@@ -2276,7 +2276,9 @@ export interface paths {
          * @description Exempts the whole app registration from management, with a reason:
          *     every client secret on it that no Rotation binding has, including
          *     those added later, stops counting as unmanaged. It keeps its
-         *     Rotation bindings. Saving it again changes the reason. Team owners
+         *     Rotation bindings. Saving it again changes the reason or the
+         *     expiry warnings. Turning them on again sends only the warnings
+         *     still to come, not those that passed while they were off. Team owners
          *     of the Team that claims it, and Organization admins, can, whether or
          *     not Lookout can write to it. Every change is in the audit log.
          */
@@ -4990,6 +4992,13 @@ export interface components {
         SetExemptionRequest: {
             /** @description Why Lookout won't manage it, for whoever reads it later. */
             reason: string;
+            /**
+             * @description Whether Lookout still warns before the client secrets it covers
+             *     expire, and once they have. Off, it sends no Expiry warning or
+             *     Expired email, to the Team or to Subscribers, and doesn't count
+             *     them as expiring or expired on the Overview or in a digest.
+             */
+            expiryWarnings: boolean;
         };
         Certificate: {
             /** Format: uuid */
@@ -5251,7 +5260,7 @@ export interface components {
              *     their app registrations in Entra.
              */
             expiredUnmanaged: number;
-            /** @description Unmanaged client secrets, not superseded or orphaned, that haven't expired but will within `expiringWithinDays` days, at the latest exactly then. */
+            /** @description Unmanaged client secrets, not superseded or orphaned, that haven't expired but will within `expiringWithinDays` days, at the latest exactly then. Exempt ones count, unless their exemption turns expiry warnings off. */
             expiringUnmanaged: number;
             /** @description Of `total`, those that haven't expired, managed or not, orphaned ones included: what `expiringUnmanaged` and `unmanagedActive` are a share of. */
             active: number;
@@ -5259,6 +5268,8 @@ export interface components {
             unmanagedActive: number;
             /** @description Of `active`, those an exemption is in force on, which `unmanagedActive` leaves out. */
             exemptActive: number;
+            /** @description Of `exemptActive`, those whose exemption turns expiry warnings off, which `expiringUnmanaged` leaves out, as `expiredUnmanaged` leaves out the expired ones. */
+            exemptWithoutWarnings: number;
             /**
              * @description Of `total`, the orphaned client secrets still in Entra (`orphaned`
              *     on the client secret), whatever the Orphan handling: under

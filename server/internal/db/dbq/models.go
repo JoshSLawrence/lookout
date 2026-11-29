@@ -76,6 +76,7 @@ type AttentionClientSecretView struct {
 	TeamID              *uuid.UUID
 	AppRegistrationName string
 	TeamName            *string
+	Exempt              bool
 }
 
 type AttentionOrphanedClientSecretView struct {
@@ -209,6 +210,7 @@ type ClientSecretView struct {
 	Superseded        bool
 	Orphaned          *bool
 	Exempt            *bool
+	ExpiryWarnings    *bool
 }
 
 type ConnectionPreviousClientSecret struct {

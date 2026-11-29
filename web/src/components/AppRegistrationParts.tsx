@@ -374,6 +374,9 @@ export function ClientSecretExpiry({
     <span className={className}>
       {secret.superseded ? (
         <Pill tone="outline">{describeCleanup(secret.endAt)}</Pill>
+      ) : secret.exemption && !secret.exemption.expiryWarnings ? (
+        // A value, not a warning: Lookout says nothing of it.
+        <Pill tone="outline">{describeExpiry(secret.endAt)}</Pill>
       ) : (
         <ExpiryPill endAt={secret.endAt} />
       )}

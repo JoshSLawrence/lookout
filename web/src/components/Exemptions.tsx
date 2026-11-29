@@ -19,6 +19,7 @@ import {
 import {
   Button,
   Callout,
+  Checkbox,
   Dialog,
   DialogClose,
   DropdownMenu,
@@ -69,9 +70,10 @@ export function ExemptDialog({
   const toast = useToast();
   const reload = useReloadExemptions(orgSlug);
   const [reason, setReason] = useState(exemption?.reason ?? "");
+  const [warnings, setWarnings] = useState(exemption?.expiryWarnings ?? true);
   const name = secret ? clientSecretName(secret) : app.displayName;
   const save = useMutation({
-    mutationFn: () => setExemption(orgSlug, app.id, secret?.id, reason),
+    mutationFn: () => setExemption(orgSlug, app.id, secret?.id, reason, warnings),
     onSuccess: async () => {
       await reload();
       toast.show({ title: exemption ? `Saved the exemption of ${name}.` : `Exempted ${name}.` });
@@ -87,6 +89,7 @@ export function ExemptDialog({
       onOpenChange={(o) => {
         if (o) {
           setReason(exemption?.reason ?? "");
+          setWarnings(exemption?.expiryWarnings ?? true);
         } else {
           save.reset();
         }
@@ -142,6 +145,37 @@ export function ExemptDialog({
             }}
           />
         </Field>
+        <Checkbox
+          label="Keep expiry warnings"
+          help={
+            app.teamName
+              ? `Lookout still emails the ${app.teamName} Team before ${secret ? "it expires" : "they expire"}, and counts ${secret ? "it" : "them"} as expiring or expired on the Overview.`
+              : "Lookout still warns before it expires, and counts it as expiring or expired on the Overview."
+          }
+          checked={warnings}
+          onChange={(e) => {
+            setWarnings(e.target.checked);
+          }}
+        />
+        {!warnings && (
+          <Callout tone="warning" role="status">
+            <p>
+              <strong>
+                {secret?.endAt ? (
+                  <>
+                    Lookout will say nothing when it expires on <Time at={secret.endAt} dateOnly />.
+                  </>
+                ) : secret ? (
+                  "Lookout will say nothing of its expiry."
+                ) : (
+                  "Lookout will say nothing when its client secrets expire."
+                )}
+              </strong>{" "}
+              No Expiry warning or Expired email, and it isn’t counted on the Overview or in a
+              digest.
+            </p>
+          </Callout>
+        )}
         <ErrorAlert error={save.error} />
       </form>
     </Dialog>
@@ -338,13 +372,24 @@ export function AppExemptionDialogs({
  * registration's exemption covers, "With its app registration".
  */
 export function ExemptionLine({ exemption }: { exemption: ClientSecretExemption }) {
+  const off = !exemption.expiryWarnings && (
+    <>
+      {" "}
+      <span className="block text-xs font-medium text-warning-soft-fg">Expiry warnings off</span>
+    </>
+  );
   if (exemption.inherited) {
-    return <span className="text-xs text-fg-2">With its app registration</span>;
+    return (
+      <span className="text-xs text-fg-2">
+        With its app registration
+        {off}
+      </span>
+    );
   }
   return (
     <span className="w-0 min-w-full text-xs text-fg-2 [overflow-wrap:anywhere]">
       {exemption.setBy ? `By ${exemption.setBy.displayName}, ` : "Set "}
-      <Time at={exemption.setAt} dateOnly />: “{exemption.reason}”
+      <Time at={exemption.setAt} dateOnly />: “{exemption.reason}”{off}
     </span>
   );
 }
@@ -359,7 +404,8 @@ export function AppExemptionCallout({ exemption }: { exemption: Exemption }) {
       <p className="[overflow-wrap:anywhere]">
         Since <Time at={exemption.setAt} dateOnly />
         {exemption.setBy ? `, by ${exemption.setBy.displayName}` : ""}: “{exemption.reason}” Lookout
-        doesn’t count its client secrets that have no Rotation binding as unmanaged.
+        doesn’t count its client secrets that have no Rotation binding as unmanaged. Expiry warnings
+        are {exemption.expiryWarnings ? "on" : "off"}.
       </p>
     </Callout>
   );

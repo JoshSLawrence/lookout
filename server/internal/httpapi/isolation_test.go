@@ -332,18 +332,18 @@ var isolationEndpoints = []isolationEndpoint{
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption", func(*orgFixture) any {
-		return api.SetExemptionRequest{Reason: "Hijacked"}
+		return api.SetExemptionRequest{Reason: "Hijacked", ExpiryWarnings: true}
 	}),
 	orgScoped(http.MethodDelete, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption", nil),
 	orgScoped(http.MethodPut, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption", func(*orgFixture) any {
-		return api.SetExemptionRequest{Reason: "Hijacked"}
+		return api.SetExemptionRequest{Reason: "Hijacked", ExpiryWarnings: true}
 	}).with(func(from, to *orgFixture) []attack {
 		// Your own app registration doesn't reach another Organization's
 		// client secret.
 		return []attack{{
 			path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() +
 				"/client-secrets/" + to.clientSecretID.String() + "/exemption",
-			body: api.SetExemptionRequest{Reason: "Hijacked"},
+			body: api.SetExemptionRequest{Reason: "Hijacked", ExpiryWarnings: true},
 			want: []int{http.StatusNotFound, http.StatusForbidden},
 		}}
 	}),

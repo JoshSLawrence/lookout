@@ -40,7 +40,7 @@ WITH apps AS (
     WHERE a.organization_id = @organization_id
       AND (@team_id::uuid IS NULL OR a.team_id = @team_id::uuid)
 ), secrets AS (
-    SELECT s.app_registration_id, s.managed, s.exempt, s.end_at
+    SELECT s.app_registration_id, s.managed, s.exempt, s.expiry_warnings, s.end_at
     FROM client_secret_view s
     JOIN apps a ON a.id = s.app_registration_id
     WHERE a.in_entra AND NOT s.superseded
@@ -88,6 +88,8 @@ SELECT
     (SELECT count(*) FROM secrets WHERE end_at IS NULL OR end_at > @now::timestamptz)::integer AS active,
     (SELECT count(*) FROM secrets WHERE NOT managed AND NOT exempt AND (end_at IS NULL OR end_at > @now::timestamptz))::integer AS unmanaged_active,
     (SELECT count(*) FROM secrets WHERE exempt AND (end_at IS NULL OR end_at > @now::timestamptz))::integer AS exempt_active,
+    (SELECT count(*) FROM secrets
+        WHERE exempt AND NOT expiry_warnings AND (end_at IS NULL OR end_at > @now::timestamptz))::integer AS exempt_without_warnings,
     (SELECT count(*) FROM orphans)::integer AS orphaned,
     (SELECT count(*) FROM superseded)::integer AS superseded,
     (SELECT count(*) FROM apps)::integer AS app_registrations,
@@ -367,7 +369,7 @@ func TestSummaryMatchesViews(t *testing.T) {
 								{"at the horizon", &c.until},
 								{"just past the horizon", new(c.until.Add(time.Microsecond))},
 							} {
-								for _, exemption := range []string{"", "its own", "its app registration's"} {
+								for _, exemption := range []string{"", "its own", "its app registration's, warnings off", "its own, over its app registration's, warnings off"} {
 									team := s.team(org)
 									appID := app.appID
 									if appID == uuid.Nil {
@@ -379,7 +381,12 @@ func TestSummaryMatchesViews(t *testing.T) {
 									switch exemption {
 									case "its own":
 										s.exempt(org, id, team, &key, true)
-									case "its app registration's":
+									case "its app registration's, warnings off":
+										s.exempt(org, id, team, nil, false)
+									case "its own, over its app registration's, warnings off":
+										// Its own holds, with warnings off; its app registration's
+										// keeps them.
+										s.exempt(org, id, team, &key, false)
 										s.exempt(org, id, team, nil, true)
 									}
 									if role != "" {
@@ -411,7 +418,7 @@ func TestSummaryMatchesViews(t *testing.T) {
 		c.compare(t, "the Organization", org, nil)
 		c.compare(t, "the other Organization", other, nil)
 		c.compare(t, "another Organization's Team", other, &scopes[0].team)
-		if len(scopes) != 5*3*3*2*2*5*3 {
+		if len(scopes) != 5*3*3*2*2*5*4 {
 			t.Errorf("compared %d kinds", len(scopes))
 		}
 	})

@@ -354,9 +354,11 @@ func TestRotatingAndSupersededCounts(t *testing.T) {
 // tables that make a client secret managed or orphaned directly, so
 // Postgres can plan them (00036), and must keep client_secret_view's
 // meaning: for a scene with every kind of client secret, each view holds
-// exactly what client_secret_view's managed, superseded and orphaned
-// columns say it should. A pending rotation makes one managed, as a
-// binding does.
+// exactly what client_secret_view's managed, superseded, orphaned and
+// expiry_warnings columns say it should, and says which it holds are
+// exempt as client_secret_view does. A pending rotation makes one
+// managed, as a binding does. A client secret's own exemption decides its
+// expiry warnings over its app registration's.
 func TestAttentionViewsMatchClientSecretView(t *testing.T) {
 	parallel(t)
 	sc := newSummaryScene(t)
@@ -368,10 +370,22 @@ func TestAttentionViewsMatchClientSecretView(t *testing.T) {
 			FROM client_secrets s JOIN rotation_bindings b ON b.app_registration_id = s.app_registration_id
 			WHERE s.app_registration_id = $1 AND s.display_name = $2`, o.build.Id, name)
 	}
+	// HR Portal's manual client secret is exempt with warnings off; Build
+	// Pipeline is exempt as a whole with warnings off, but its ci-next
+	// keeps them by its own exemption, its ci is pending, so managed, and
+	// its orphan isn't exempt.
+	exempt := func(app uuid.UUID, name *string, warnings bool) {
+		h.exec(`INSERT INTO exemptions (organization_id, app_registration_id, key_id, team_id, reason, expiry_warnings)
+			SELECT $1, $2, (SELECT key_id FROM client_secrets WHERE app_registration_id = $2 AND display_name = $3), $4, 'Test', $5`,
+			o.orgID, app, name, o.payments.Id, warnings)
+	}
+	exempt(o.hr.Id, new("manual"), false)
+	exempt(o.build.Id, nil, false)
+	exempt(o.build.Id, new("ci-next"), true)
 	const inEntra = `a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection`
 	for _, c := range []struct{ view, want string }{
 		{"attention_client_secret_view", `SELECT s.id FROM client_secret_view s JOIN app_registration_view a ON a.id = s.app_registration_id
-			WHERE s.end_at IS NOT NULL AND NOT s.managed AND NOT s.superseded AND NOT s.orphaned AND ` + inEntra},
+			WHERE s.end_at IS NOT NULL AND NOT s.managed AND NOT s.superseded AND NOT s.orphaned AND s.expiry_warnings AND ` + inEntra},
 		{"attention_orphaned_client_secret_view", `SELECT s.id FROM client_secret_view s JOIN app_registration_view a ON a.id = s.app_registration_id
 			WHERE s.orphaned AND ` + inEntra},
 	} {
@@ -385,5 +399,15 @@ func TestAttentionViewsMatchClientSecretView(t *testing.T) {
 		if extra != 0 || missing != 0 || n == 0 {
 			t.Errorf("%s holds %d client secrets: %d that client_secret_view doesn't say it should, and misses %d", c.view, n, extra, missing)
 		}
+	}
+	var differ, exemptHeld, silenced int
+	if err := h.pool.QueryRow(t.Context(), `SELECT
+			(SELECT count(*) FROM attention_client_secret_view a JOIN client_secret_view s ON s.id = a.id WHERE a.exempt <> s.exempt),
+			(SELECT count(*) FROM attention_client_secret_view WHERE exempt),
+			(SELECT count(*) FROM client_secret_view WHERE NOT expiry_warnings)`).Scan(&differ, &exemptHeld, &silenced); err != nil {
+		t.Fatal(err)
+	}
+	if differ != 0 || exemptHeld == 0 || silenced == 0 {
+		t.Errorf("attention_client_secret_view's exempt differs from client_secret_view's for %d; it holds %d exempt, and %d don't warn", differ, exemptHeld, silenced)
 	}
 }

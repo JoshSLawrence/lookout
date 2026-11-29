@@ -15,8 +15,7 @@
 -- exemption goes with it when it leaves the mirror, as its Note does.
 --
 -- expiry_warnings is whether Lookout still warns before the client secret
--- expires and once it has. Turning it off is slice 5's; until then it's
--- always true.
+-- expires and once it has; 00064 makes it count.
 --
 -- An exemption is in force only on a client secret that's unmanaged:
 -- neither managed, superseded nor orphaned. An orphaned one can't be

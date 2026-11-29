@@ -114,12 +114,20 @@ test("exempt a client secret, and then a whole app registration, and release it"
   await page.getByRole("menuitem", { name: "Exempt this app registration…" }).click();
   const whole = page.getByRole("dialog", { name: `Exempt the app registration ${payroll}` });
   await whole.getByLabel("Reason").fill("The vendor rotates these under contract.");
+  // Turning expiry warnings off says what Lookout then leaves unsaid.
+  await whole.getByRole("checkbox", { name: "Keep expiry warnings" }).uncheck();
+  await expect(whole.getByRole("status")).toContainText(
+    "Lookout will say nothing when its client secrets expire.",
+  );
+  expect(await axeInEachTheme(page, { include: '[role="dialog"]' })).toEqual([]);
   await whole.getByRole("button", { name: "Exempt" }).click();
   await expect(whole).toBeHidden();
   await expect(page.getByText("Exempt from management")).toBeVisible();
-  await expect(page.getByRole("main")).toContainText("“The vendor rotates these under contract.”");
+  await expect(page.getByRole("main")).toContainText(
+    "“The vendor rotates these under contract.” Lookout doesn’t count its client secrets that have no Rotation binding as unmanaged. Expiry warnings are off.",
+  );
   await expect(secrets.getByRole("row", { name: /payroll-prod/ })).toContainText(
-    "With its app registration",
+    "With its app registration Expiry warnings off",
   );
   expect(await axeInEachTheme(page, { include: "main" })).toEqual([]);
 
@@ -138,7 +146,7 @@ test("exempt a client secret, and then a whole app registration, and release it"
   await page.getByRole("tab", { name: "Activity" }).click();
   const activity = page.getByRole("tabpanel", { name: "Activity" });
   await expect(activity).toContainText(
-    `Exempted ${payroll} from management: “The vendor rotates these under contract.”`,
+    `Exempted ${payroll} from management: “The vendor rotates these under contract.”. Expiry warnings off`,
   );
   await expect(activity).toContainText(
     `Exempted the client secret payroll-prod of ${payroll} from management: “Pasted into the vendor’s portal by hand.”`,

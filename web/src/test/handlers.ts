@@ -212,6 +212,7 @@ export function summary(
       active: 0,
       unmanagedActive: 0,
       exemptActive: 0,
+      exemptWithoutWarnings: 0,
       orphaned: 0,
       superseded: 0,
       ...counts.clientSecrets,

@@ -7,7 +7,8 @@ Lookout won’t replace it: it’s unmanaged. Anything still using it can’t si
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
   (row "Key ID" "mono" .KeyID)
   (and .Hint (row "Hint" "mono" .Hint))
-  (row "Expires" "text" (date .ExpiresAt))}}
+  (row "Expires" "text" (date .ExpiresAt))
+  (and .Exemption (row "Exempt" "text" (exemption .Exemption)))}}
 
 What to do:
 {{if .TeamName -}}

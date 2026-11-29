@@ -159,6 +159,23 @@ WHERE s.end_at IS NOT NULL
 ORDER BY s.end_at, s.key_id
 LIMIT sqlc.arg(max_rows)::integer;
 
+-- name: GetClientSecretExpiryNotice :one
+-- Whether Lookout still warns about an unmanaged client secret's expiry,
+-- as an Expiry warning or Expired fires, and, if it's exempt, the
+-- exemption in force on it: its own, or else its app registration's. No
+-- row means it's gone from the mirror.
+SELECT v.exempt::boolean AS exempt, v.expiry_warnings::boolean AS expiry_warnings,
+    -- Empty, and now, for one that isn't exempt.
+    coalesce(x.reason, '')::text AS reason, coalesce(x.updated_at, now())::timestamptz AS set_at
+FROM client_secret_view v
+LEFT JOIN LATERAL (
+    SELECT e.reason, e.updated_at FROM exemptions e
+    WHERE e.app_registration_id = v.app_registration_id AND (e.key_id = v.key_id OR e.key_id IS NULL)
+    ORDER BY e.key_id NULLS LAST
+    LIMIT 1
+) x ON v.exempt
+WHERE v.app_registration_id = @app_registration_id AND v.key_id = @key_id;
+
 -- name: LockBindingForEvent :one
 -- Locks a binding against rotation and cleanup, which lock it to change
 -- it, for the rest of the transaction. Read what it says only after this,

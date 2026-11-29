@@ -15,6 +15,15 @@
 // Lookout rotates their client secrets itself, and so are app registrations
 // deleted in Entra.
 //
+// Exemptions (#339). An Expiry warning or Expired about an exempt client
+// secret says so, with the exemption's reason. One whose exemption turns
+// expiry warnings off sends nothing, to the Team or to Subscribers, but
+// its occurrence is recorded all the same, with no event, so turning them
+// on again fires only what comes next rather than a burst. A Heads-up or
+// Deletion warning is about a binding's client secret, which is never
+// exempt: a whole app registration's exemption covers only those no
+// binding has.
+//
 // The Scheduler runs every Interval on the worker. Each occurrence, a client
 // secret, event kind and offset, fires exactly once: the scheduler records
 // it in lifecycle_occurrences in the same transaction as its notification
@@ -173,6 +182,20 @@ func (s *Scheduler) fire(ctx context.Context, o occurrence) (bool, error) {
 			return false, fmt.Errorf("check the %s of client secret %s is still due: %w", o.kind, o.keyID, err)
 		}
 	}
+	// An unmanaged one's exemption, as it is now: listing it may have come
+	// before one was set, changed or removed.
+	var notice *dbq.GetClientSecretExpiryNoticeRow
+	if o.binding == nil {
+		n, err := q.GetClientSecretExpiryNotice(ctx, dbq.GetClientSecretExpiryNoticeParams{AppRegistrationID: o.appID, KeyID: o.keyID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Gone from Entra since.
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("read the exemption of client secret %s: %w", o.keyID, err)
+		}
+		notice = &n
+	}
 	n, err := q.ClaimLifecycleOccurrence(ctx, dbq.ClaimLifecycleOccurrenceParams{
 		OrganizationID: o.orgID, AppRegistrationID: o.appID, KeyID: o.keyID, Kind: string(o.kind), OffsetDays: o.offsetDays, DueAt: o.dueAt,
 	})
@@ -182,6 +205,19 @@ func (s *Scheduler) fire(ctx context.Context, o occurrence) (bool, error) {
 	if n == 0 {
 		// It fired already, perhaps just now on another worker.
 		return false, nil
+	}
+	if notice != nil && notice.Exempt && !notice.ExpiryWarnings {
+		// Recorded as passed, with no event.
+		if err := tx.Commit(ctx); err != nil {
+			return false, fmt.Errorf("commit: %w", err)
+		}
+		return false, nil
+	}
+	if notice != nil && notice.Exempt {
+		if data, ok := o.event.Data.(notify.UnmanagedClientSecretData); ok {
+			data.Exemption = &notify.ExemptionNote{Reason: notice.Reason, SetAt: notice.SetAt}
+			o.event.Data = data
+		}
 	}
 	eventID, err := s.recorder.Record(ctx, tx, o.orgID, o.event)
 	if err != nil {

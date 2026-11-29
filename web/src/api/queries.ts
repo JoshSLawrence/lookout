@@ -1437,13 +1437,15 @@ export async function setExemption(
   appRegistrationId: string,
   clientSecretId: string | undefined,
   reason: string,
+  expiryWarnings: boolean,
 ) {
+  const body = { reason, expiryWarnings };
   if (clientSecretId) {
     return unwrap(
       "Saving the exemption",
       await api.PUT(
         "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption",
-        { params: { path: { orgSlug, appRegistrationId, clientSecretId } }, body: { reason } },
+        { params: { path: { orgSlug, appRegistrationId, clientSecretId } }, body },
       ),
     );
   }
@@ -1451,7 +1453,7 @@ export async function setExemption(
     "Saving the exemption",
     await api.PUT("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption", {
       params: { path: { orgSlug, appRegistrationId } },
-      body: { reason },
+      body,
     }),
   );
 }

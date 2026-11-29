@@ -501,9 +501,9 @@ func (o *matrixOrg) freshExemptApp() (api.AppRegistration, uuid.UUID) {
 	app := o.freshClaimedApp()
 	secret := secretID(h.t, app, "first")
 	wantStatus(h.t, h.call(o.admin, http.MethodPut, o.path("/app-registrations/"+app.Id.String()+"/exemption"),
-		api.SetExemptionRequest{Reason: "Retiring it"}), http.StatusOK)
+		api.SetExemptionRequest{Reason: "Retiring it", ExpiryWarnings: true}), http.StatusOK)
 	wantStatus(h.t, h.call(o.admin, http.MethodPut, o.path("/app-registrations/"+app.Id.String()+"/client-secrets/"+secret.String()+"/exemption"),
-		api.SetExemptionRequest{Reason: "Rotated by hand"}), http.StatusOK)
+		api.SetExemptionRequest{Reason: "Rotated by hand", ExpiryWarnings: true}), http.StatusOK)
 	return app, secret
 }
 
@@ -1043,7 +1043,7 @@ var requestBuilders = map[string]requestBuilder{
 		return tg.at(http.MethodPost, appPathOf(tg.o.freshClaimedApp())+"/release", nil)
 	},
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption": func(tg target) opRequest {
-		return tg.at(http.MethodPut, appPathOf(tg.o.freshClaimedApp())+"/exemption", api.SetExemptionRequest{Reason: "Rotated by the vendor's portal"})
+		return tg.at(http.MethodPut, appPathOf(tg.o.freshClaimedApp())+"/exemption", api.SetExemptionRequest{Reason: "Rotated by the vendor's portal", ExpiryWarnings: true})
 	},
 	"DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption": func(tg target) opRequest {
 		app, _ := tg.o.freshExemptApp()
@@ -1052,7 +1052,7 @@ var requestBuilders = map[string]requestBuilder{
 	"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption": func(tg target) opRequest {
 		app := tg.o.freshClaimedApp()
 		return tg.at(http.MethodPut, appPathOf(app)+"/client-secrets/"+secretID(tg.o.s.h.t, app, "first").String()+"/exemption",
-			api.SetExemptionRequest{Reason: "Pasted into the vendor's portal"})
+			api.SetExemptionRequest{Reason: "Pasted into the vendor's portal", ExpiryWarnings: true})
 	},
 	"DELETE /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption": func(tg target) opRequest {
 		app, secret := tg.o.freshExemptApp()

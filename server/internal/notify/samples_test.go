@@ -92,6 +92,11 @@ func samples() []sample {
 	expiringSoon.ExpiresAt = at(5, 0)
 	expired := unmanaged
 	expired.ExpiresAt = justExpired
+	// exempt is exempt from management, keeping its expiry warnings.
+	exempt := unmanaged
+	exempt.Exemption = &ExemptionNote{
+		Reason: "Pasted into the vendor’s portal by hand. Lookout can’t write there.", SetAt: at(-16, 0),
+	}
 
 	rotated := RotatedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
@@ -365,6 +370,7 @@ func samples() []sample {
 		{"expiry_warning", KindExpiryWarning, unmanaged},
 		{"expiry_warning_unclaimed", KindExpiryWarning, unclaimed},
 		{"expiry_warning_soon", KindExpiryWarning, expiringSoon},
+		{"expiry_warning_exempt", KindExpiryWarning, exempt},
 		{"expired", KindExpired, expired},
 		{"orphan_reported", KindOrphanReported, orphanReported},
 		{"orphan_reported_connection", KindOrphanReported, OrphanData{
@@ -460,6 +466,7 @@ func samples() []sample {
 		{"team_digest", KindTeamDigest, sampleDigest()},
 		{"team_digest_busy", KindTeamDigest, busyDigest()},
 		{"team_digest_all_clear", KindTeamDigest, allClearDigest()},
+		{"team_digest_exempt", KindTeamDigest, exemptDigest()},
 		{"team_digest_empty", KindTeamDigest, emptyDigest()},
 		{"team_digest_unreadable", KindTeamDigest, unreadableDigest()},
 		{"organization_digest", KindOrganizationDigest, organizationDigest()},
@@ -754,6 +761,20 @@ func sampleDigest() DigestData {
 func allClearDigest() DigestData {
 	d := sampleDigest()
 	d.Attention = &DigestAttention{Items: []DigestAttentionItem{}}
+	return d
+}
+
+// exemptDigest is a Team digest that lists an exempt client secret, which
+// keeps its expiry warnings, and leaves out another, whose exemption
+// turns them off (#339, D10).
+func exemptDigest() DigestData {
+	d := sampleDigest()
+	d.Attention = &DigestAttention{
+		Items: []DigestAttentionItem{
+			attentionItem("Client secret expiring", "Billing API", "", "vendor-portal, exempt", at(14, 0), AttentionExpires, false),
+		},
+		Silenced: 1, SilencedURL: sampleTeamListURL + "&hasExemptClientSecrets=true",
+	}
 	return d
 }
 

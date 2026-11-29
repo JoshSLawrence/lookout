@@ -127,6 +127,11 @@ type DigestAttention struct {
 	// the master list, and AlsoLabel the link to it, which follows ", and".
 	AlsoURL   string `json:"alsoUrl,omitempty"`
 	AlsoLabel string `json:"alsoLabel,omitempty"`
+	// Silenced is how many client secrets that are expired or expiring it
+	// leaves out because an exemption turns their expiry warnings off
+	// (#339, D10), and SilencedURL the list of exempt ones.
+	Silenced    int    `json:"silenced,omitempty"`
+	SilencedURL string `json:"silencedUrl,omitempty"`
 }
 
 // What a DigestAttentionItem's At is.
@@ -264,6 +269,11 @@ type attentionView struct {
 	// the same, with the URL, in the text part.
 	More     richText
 	MoreText string
+	// LeftOut says how many exempt client secrets with expiry warnings off
+	// it leaves out, linking to them; LeftOutText the same, in the text
+	// part.
+	LeftOut     richText
+	LeftOutText string
 }
 
 // digestSectionView is one section of a digest, laid out.
@@ -484,6 +494,17 @@ func truncate(s string, n int) string {
 // more, linking to them; or one line saying nothing needs attention.
 func newAttentionView(a DigestAttention, withTeams bool, clock digestClock) (attentionView, error) {
 	v := attentionView{Heading: "Needs attention"}
+	if a.Silenced > 0 {
+		n := fmt.Sprintf("%d exempt client secret", a.Silenced)
+		if a.Silenced != 1 {
+			n += "s"
+		}
+		v.LeftOut = richText{Parts: []textPart{{Text: "Not counted here: "}, {Text: n, URL: a.SilencedURL}, {Text: " with expiry warnings off."}}}
+		v.LeftOutText = "Not counted here: " + n + " with expiry warnings off."
+		if a.SilencedURL != "" {
+			v.LeftOutText += "\n" + a.SilencedURL
+		}
+	}
 	if len(a.Items) == 0 && a.More == 0 {
 		v.None = "Nothing needs attention."
 		return v, nil

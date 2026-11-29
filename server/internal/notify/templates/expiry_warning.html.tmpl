@@ -9,7 +9,8 @@
   (row "Client secret" "text" (or .DisplayName "(no display name)"))
   (row "Key ID" "mono" .KeyID)
   (and .Hint (row "Hint" "mono" .Hint))
-  (row "Expires" "text" (date .ExpiresAt)))}}
+  (row "Expires" "text" (date .ExpiresAt))
+  (and .Exemption (row "Exempt" "text" (exemption .Exemption))))}}
 {{- if .TeamName}}
 {{template "callout" (callout $pill.Tone "What to do" (printf "A Team owner of the %s Team can create a Rotation binding for it, so that Lookout rotates it into Key Vault, or replace it in Entra before then." .TeamName))}}
 {{- else}}

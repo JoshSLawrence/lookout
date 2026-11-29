@@ -119,15 +119,16 @@ func seedPerfOrganization(t *testing.T, pool *pgxpool.Pool, slug string, apps in
 			ORDER BY s.app_registration_id, s.key_id
 			LIMIT 10)`,
 		// Every third claimed app registration is exempt as a whole, and
-		// every second's unmanaged client secrets each by itself, so the
-		// management filters and the summary read exemptions at scale.
+		// every second's unmanaged client secrets each by itself, half of
+		// them with expiry warnings off, so the management filters, the
+		// next expiry and the summary read exemptions at scale.
 		`INSERT INTO exemptions (organization_id, app_registration_id, key_id, team_id, reason)
 		SELECT @org, a.id, NULL, c.team_id, 'Rotated by hand'
 		FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM app_registrations WHERE organization_id = @org) AS a
 		JOIN claims c ON c.app_registration_id = a.id
 		WHERE a.n % 21 = 0`,
-		`INSERT INTO exemptions (organization_id, app_registration_id, key_id, team_id, reason)
-		SELECT @org, a.id, s.key_id, c.team_id, 'Pasted into a vendor portal'
+		`INSERT INTO exemptions (organization_id, app_registration_id, key_id, team_id, reason, expiry_warnings)
+		SELECT @org, a.id, s.key_id, c.team_id, 'Pasted into a vendor portal', a.n % 28 <> 0
 		FROM (SELECT id, row_number() OVER (ORDER BY id) AS n FROM app_registrations WHERE organization_id = @org) AS a
 		JOIN claims c ON c.app_registration_id = a.id
 		JOIN client_secrets s ON s.app_registration_id = a.id
