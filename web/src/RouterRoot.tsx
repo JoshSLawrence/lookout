@@ -121,7 +121,8 @@ function follow({ left, top }: { left: number; top: number }): () => void {
     const y = window.scrollY;
     if (Math.abs(y - put) < 1) return;
     const now = height();
-    const clamped = now < tall && Math.abs(y - (now - root.clientHeight)) < 1;
+    // Within a pixel and a half, as a zoomed page scrolls by fractions.
+    const clamped = now < tall && Math.abs(y - (now - root.clientHeight)) <= 1.5;
     if (clamped) reach();
     else stop();
   };
