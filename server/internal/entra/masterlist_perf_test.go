@@ -240,6 +240,9 @@ func TestMasterListPerformance(t *testing.T) {
 		{"Partially managed or Unmanaged", entra.ListOptions{Filter: entra.Filter{Management: []entra.Management{
 			entra.ManagementPartiallyManaged, entra.ManagementUnmanaged,
 		}}}, false},
+		{"Managed or Unmanaged", entra.ListOptions{Filter: entra.Filter{Management: []entra.Management{
+			entra.ManagementManaged, entra.ManagementUnmanaged,
+		}}}, false},
 		{"at least 5 client secrets", entra.ListOptions{Filter: entra.Filter{MinClientSecrets: &five}}, false},
 		{"no client secrets", entra.ListOptions{Filter: entra.Filter{MaxClientSecrets: &zero}}, false},
 		{"expiring within 30 days", entra.ListOptions{Filter: entra.Filter{ExpiringWithinDays: &days}}, false},

@@ -158,7 +158,7 @@ test("a claimed app registration with an unbound client secret is Partially mana
     .click();
   await expect(row.getByRole("button", { name: "Release Contoso Payroll API" })).toBeVisible();
   await expect(row).toContainText("Partially managed");
-  await expect(row).toContainText("No Rotation bindings · 1 unmanaged client secret");
+  await expect(row).toContainText("No Rotation bindings · 1 unmanaged");
 
   // The Management filter keeps it alone.
   const status = page.getByRole("status");
@@ -187,7 +187,7 @@ test("a claimed app registration with an unbound client secret is Partially mana
   );
   await expect(
     page.getByRole("tabpanel", { name: /^Client secrets/ }).getByRole("status"),
-  ).toHaveText("2 client secrets · 1 unmanaged · 1 unmanaged, expired");
+  ).toHaveText("2 client secrets · 1 unmanaged, working · 1 unmanaged, expired");
 
   // The Overview and the Team count it.
   await orgTab(page, "Overview").click();
@@ -261,15 +261,14 @@ test.describe("at 1280px", () => {
     // One line of content, with 28px buttons or 22px pills: two lines of
     // text would be 60px or more.
     for (const h of heights) expect(h).toBeLessThanOrEqual(52);
-    // The claimed one, Partially managed, has that line too: "No Rotation
-    // bindings · 1 unmanaged client secret", which wraps rather than being
-    // cut short (direction.md), at this width onto a second line of 16px.
-    // It's no taller than that.
-    await expect(claimed).toContainText("No Rotation bindings · 1 unmanaged client secret");
+    // The claimed one, Partially managed, says so on that line too, which
+    // stays one line of 16px: "No Rotation bindings · 1 unmanaged".
+    await expect(claimed).toContainText("No Rotation bindings · 1 unmanaged");
     const hint = claimed.getByText(/^No Rotation bindings/).locator("..");
-    expect((await hint.boundingBox())?.height).toBeLessThanOrEqual(2 * 16 + 2);
-    expect((await heightOf(claimed)) - (await heightOf(unclaimed))).toBeLessThanOrEqual(8 + 36);
-    expect(await heightOf(claimed)).toBeLessThanOrEqual(52 + 36);
+    expect((await hint.boundingBox())?.height).toBeLessThanOrEqual(16 + 2);
+    // The claimed one has that one more line, of 18px, and is no taller.
+    expect((await heightOf(claimed)) - (await heightOf(unclaimed))).toBeLessThanOrEqual(8 + 20);
+    expect(await heightOf(claimed)).toBeLessThanOrEqual(52 + 20);
     expect(Math.max(...heights) - Math.min(...heights)).toBeLessThanOrEqual(8);
 
     // Beside the sidebar, every column fits: nothing scrolls sideways.

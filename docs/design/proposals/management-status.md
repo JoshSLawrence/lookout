@@ -62,7 +62,7 @@ An expired client secret doesn't count towards the status. It's already under "E
 - A claimed app registration with no client secrets is Managed. There's nothing to cover, and a Team owns it.
 - **Exempt as a status** is my addition to the issue (D2). The issue would call an app registration Managed when all its client secrets are exempt. But Lookout then manages nothing on it, and a green Managed would overstate it again.
 - A connection's app registration is unchanged: Managed while Self-rotation is on, else Unmanaged. It can't be claimed, so it can't be exempt.
-- **How many.** The list row says it on the line under the name, "2 unmanaged client secrets", linked to the Client secrets tab. The page header's Pill says "Partially managed · 2 unmanaged". The Pill in a list row is the two words only, so it never shortens; its accessible name is the full sentence.
+- **How many.** The list row says it on the line under the name, "2 unmanaged", linked to the Client secrets tab, with "2 unmanaged client secrets of billing-api" as the link's accessible name. (Built as the short form, rather than "2 unmanaged client secrets", to keep list rows on one line at 1280px.) The page header's Pill says "Partially managed · 2 unmanaged". The Pill in a list row is the two words only, so it never shortens; its accessible name is the full sentence.
 
 ### Where Lookout can't write
 
@@ -187,8 +187,8 @@ Audit, in the Claims group, each naming the app registration, its Entra tenant a
 
 Page rules checked against `direction.md` §3: collections stay tables, every action is in the header or the row's one action group, and forms open a dialog.
 
-- **App registration lists** (mockup 1). One Pill a row, as now. Partially managed ranks where Unmanaged does, ahead of Managed, so it's the Pill a row shows. The line under the name gains "2 unmanaged client secrets", a data link, or "1 exempt client secret" as plain text. The filter "Managed or not" becomes **Management**, with the four statuses.
-- **App registration page** (mockup 3). The header Pill. The Client secrets tab's status line counts unmanaged and exempt. The Managed column shows Exempt with who, when and why on the lines under it, and "Expiry warnings off" in `--warning-soft-fg` when they are.
+- **App registration lists** (mockup 1). One Pill a row, as now. Partially managed ranks where Unmanaged does, ahead of Managed, so it's the Pill a row shows. The line under the name gains "2 unmanaged", a data link named "2 unmanaged client secrets of billing-api" (the short form keeps list rows on one line at 1280px), or "1 exempt client secret" as plain text. The filter "Managed or not" becomes **Management**, with the four statuses.
+- **App registration page** (mockup 3). The header Pill. The Client secrets tab's status line counts unmanaged and exempt: "5 client secrets · 2 unmanaged, working · 1 exempt", so the working ones read apart from "1 unmanaged, expired". The Managed column shows Exempt with who, when and why on the lines under it, and "Expiry warnings off" in `--warning-soft-fg` when they are.
 - **Row actions.** Those who may exempt get a ghost ⋯ beside Subscribe on unmanaged and exempt rows: "Exempt…", or "Edit exemption…" and "Remove exemption…".
 - **Whole app registration** (mockup 6). In the header's ⋯: "Exempt this app registration…", or "Edit exemption…" and "Remove exemption…". While it's exempt, an info `Callout` between the header and the tabs says since when, by whom and why. It holds for every tab, as Deleted in Entra does.
 - **Dialogs** (mockups 4, 5 and 7). Title names the object. One paragraph of consequence, a Reason `Field` (required, 500 characters), and a "Keep expiry warnings" `Checkbox`, ticked. Unticking it shows a warning `Callout` with the date it expires. The verb is **Exempt**, primary. Removing asks first; its way out is "Keep exemption", and the verb is primary, not danger, as it's undone with one press.

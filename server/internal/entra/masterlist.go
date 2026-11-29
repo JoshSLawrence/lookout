@@ -493,7 +493,7 @@ const (
 	// self-rotated.
 	managedSQL = "(" + claimedSQL + " OR " + selfRotatedSQL + ")"
 	// unmanagedClientSecretSQL is whether the app registration has a
-	// client secret that ClientSecretCountsAsUnmanaged: one that still
+	// client secret that countsAsUnmanaged: one that still
 	// works, on an app registration in Entra that isn't a connection's,
 	// that's neither managed nor superseded.
 	unmanagedClientSecretSQL = "(a.deleted_in_entra_at IS NULL AND NOT a.is_entra_connection AND NOT a.is_mail_connection" +

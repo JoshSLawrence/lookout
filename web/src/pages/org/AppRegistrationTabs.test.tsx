@@ -1088,7 +1088,7 @@ describe("how much of it Lookout manages", () => {
     expect(header().queryByText("Managed")).toBeNull();
     await userEvent.click(tab(/^Client secrets/));
     expect(within(clientSecrets()).getByRole("status")).toHaveTextContent(
-      /^1 client secret · 1 unmanaged$/,
+      /^1 client secret · 1 unmanaged, working$/,
     );
   });
 

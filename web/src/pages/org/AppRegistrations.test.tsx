@@ -332,7 +332,8 @@ describe("the master list", () => {
     renderApp("/o/contoso/app-registrations");
     const row = await screen.findByRole("row", { name: /Payroll API/ });
     const hint = within(row).getByText(/rotating/).parentElement as HTMLElement;
-    expect(hint).toHaveTextContent("1 Rotation binding · 1 rotating · 2 unmanaged client secrets");
+    // As short as the header's Pill, and named in full.
+    expect(hint).toHaveTextContent(/^1 Rotation binding · 1 rotating · 2 unmanaged$/);
     const link = within(row).getByRole("link", {
       name: "2 unmanaged client secrets of Payroll API",
     });
@@ -343,11 +344,14 @@ describe("the master list", () => {
 
     const ledger = screen.getByRole("row", { name: /Ledger Export/ });
     expect(within(ledger).getByText(/^No Rotation bindings/).parentElement).toHaveTextContent(
-      "No Rotation bindings · 1 unmanaged client secret",
+      /^No Rotation bindings · 1 unmanaged$/,
     );
+    expect(
+      within(ledger).getByRole("link", { name: "1 unmanaged client secret of Ledger Export" }),
+    ).toHaveTextContent(/^1 unmanaged$/);
     // A Managed row says nothing of them.
     const invoice = screen.getByRole("row", { name: /Invoice Worker/ });
-    expect(within(invoice).queryByText(/unmanaged client secret/)).toBeNull();
+    expect(within(invoice).queryByText(/unmanaged/)).toBeNull();
   });
 
   it("puts a changed filter in the URL and asks the API for it", async () => {

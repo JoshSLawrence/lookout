@@ -210,16 +210,16 @@ export function RowPills({ app }: { app: AppRegistration }) {
  * How many Rotation bindings an app registration has, as a line under its
  * name in a list: "6 Rotation bindings · 1 rotating", linking to them, or
  * "No Rotation bindings" if a Team claims it; and for one that's Partially
- * managed, "2 unmanaged client secrets", linking to its Client secrets.
- * Nothing for one that's unclaimed and has none.
+ * managed, "2 unmanaged", as its page's header says it, linking to its
+ * Client secrets and named "2 unmanaged client secrets of Payroll API".
+ * The short form keeps the line on one line at 1280px. Nothing for one
+ * that's unclaimed and has none.
  */
 export function BindingsHint({ orgSlug, app }: { orgSlug: string; app: AppRegistration }) {
   const { total, needingAttention, rotating } = app.rotationBindings;
   if (total === 0 && !app.teamId) return null;
-  const unmanaged =
-    app.management === "partially_managed"
-      ? plural(app.unmanagedClientSecrets, "unmanaged client secret")
-      : null;
+  const partial = app.management === "partially_managed";
+  const unmanaged = partial ? `${app.unmanagedClientSecrets.toLocaleString()} unmanaged` : null;
   const count = plural(total, "Rotation binding");
   // The one link to them in the row, whose name says it all out of context.
   const attention = needingAttention > 0 ? `, ${needAttention(needingAttention)}` : "";
@@ -261,7 +261,7 @@ export function BindingsHint({ orgSlug, app }: { orgSlug: string; app: AppRegist
             to="/o/$orgSlug/app-registrations/$appRegistrationId"
             params={{ orgSlug, appRegistrationId: app.id }}
             search={{ tab: "client-secrets" }}
-            aria-label={`${unmanaged} of ${app.displayName}`}
+            aria-label={`${plural(app.unmanagedClientSecrets, "unmanaged client secret")} of ${app.displayName}`}
             className={cx("whitespace-nowrap", dataLinkStyles)}
           >
             {unmanaged}
