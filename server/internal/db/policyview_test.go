@@ -107,7 +107,7 @@ func TestBindingPolicyViewMatchesRotationpolicy(t *testing.T) {
 			}
 			// The other Team's binding follows only the Organization.
 			other := s.c
-			other.TeamSet, other.TeamLocked, other.OwnSet = false, false, false
+			other.TeamRow, other.TeamSet, other.TeamLocked, other.OwnSet = false, false, false, false
 			other.Team, other.Overrides = rotationpolicy.TeamDefaults{}, rotationpolicy.Overrides{}
 			if got, want := byBinding[s.otherBinding].values, other.Want(); got != want {
 				t.Errorf("another Team's binding = %+v, want %+v", got, want)
@@ -206,7 +206,8 @@ func newPolicyScene(t *testing.T, pool *pgxpool.Pool, account uuid.UUID, i int, 
 		return binding
 	}
 	var team *rotationpolicy.TeamDefaults
-	if c.TeamSet {
+	if c.TeamRow {
+		// A row of NULLs, where it sets nothing.
 		team = &c.Team
 	}
 	s.binding = bind("payments", c.Overrides, team)

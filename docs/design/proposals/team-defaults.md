@@ -246,3 +246,7 @@ Where the build differs from the sections above, and why:
 - The rule of §3 is `rotationpolicy.Layer`, the SQL functions `rotation_policy_days`, `rotation_policy_source` and `rotation_policy_locked_by` behind `binding_policy_view`, and `layer` in `web/src/rotationPolicy.ts`. `rotationpolicy.Resolve` keeps its signature for a binding whose Team sets nothing; `ResolveTeam` takes the Team's defaults.
 - Team Locks are in the table, the rule, the vectors and the messages, but nothing sets them yet, and the API doesn't show them: slice 3 adds them to the request, the response and the tab.
 
+
+### Notes for slice 4
+
+- `team_rotation_defaults.registered_vault_id`'s foreign key has no `ON DELETE` action, so removing a Registered vault that's a Team's default fails until the Team's default is cleared. `ON DELETE SET NULL` won't do: with `vault_locked` still true, it breaks `CHECK (NOT vault_locked OR num_nonnulls(registered_vault_id, vault_uri) = 1)`. So removing a vault, and unsharing one, must clear each Team default that names it, with its Lock, in the same transaction and before the vault goes, and audit each as `team.rotation_defaults_cleared` (D8). Slice 4 needs a test that removes a vault that's a Team's Locked default and finds the default and its Lock cleared, and the removal through.

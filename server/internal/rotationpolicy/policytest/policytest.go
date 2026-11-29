@@ -18,6 +18,9 @@ import (
 // is refused.
 type Combination struct {
 	OrgSaved, OrgLocked, TeamSet, TeamLocked, OwnSet bool
+	// TeamRow is whether the Team has a row of defaults: one that sets
+	// nothing, as saving an empty form leaves, when TeamSet is false.
+	TeamRow bool
 
 	Defaults  rotationpolicy.Defaults
 	Team      rotationpolicy.TeamDefaults
@@ -33,14 +36,17 @@ var (
 )
 
 // Combinations are every combination a database can hold: an Organization
-// that hasn't saved its defaults Locks nothing, and a Team Locks only a
-// value it sets. 18 in all.
+// that hasn't saved its defaults Locks nothing, a Team Locks only a value it
+// sets, and a Team that sets nothing may have no row or a row of NULLs. 24
+// in all.
 func Combinations() []Combination {
 	var out []Combination
 	for _, org := range [][2]bool{{false, false}, {true, false}, {true, true}} {
-		for _, team := range [][2]bool{{false, false}, {true, false}, {true, true}} {
+		for _, team := range [][3]bool{{false, false, false}, {true, false, false}, {true, true, false}, {true, true, true}} {
 			for _, own := range []bool{false, true} {
-				out = append(out, build(org[0], org[1], team[0], team[1], own))
+				c := build(org[0], org[1], team[1], team[2], own)
+				c.TeamRow = team[0]
+				out = append(out, c)
 			}
 		}
 	}
@@ -77,7 +83,7 @@ func overrides(days [4]int) rotationpolicy.Overrides {
 }
 
 func (c Combination) String() string {
-	return fmt.Sprintf("org saved %t locked %t, team set %t locked %t, own %t", c.OrgSaved, c.OrgLocked, c.TeamSet, c.TeamLocked, c.OwnSet)
+	return fmt.Sprintf("org saved %t locked %t, team row %t set %t locked %t, own %t", c.OrgSaved, c.OrgLocked, c.TeamRow, c.TeamSet, c.TeamLocked, c.OwnSet)
 }
 
 // Layer is rotationpolicy.Layer of the combination.

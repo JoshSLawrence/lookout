@@ -6,10 +6,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/JoshSLawrence/lookout-v3/server/internal/api"
+	"github.com/JoshSLawrence/lookout-v3/server/internal/bindings"
 )
 
 // Team defaults (#336): a layer between the Organization defaults and each
@@ -417,4 +419,128 @@ func TestTeamLifetimeMeetsItsEntraTenants(t *testing.T) {
 	// changing anything else.
 	wantStatus(t, o.setTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{LifetimeDays: new(365), RotationThresholdDays: new(21)}), http.StatusOK)
 	wantStatus(t, o.setTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{LifetimeDays: new(180)}), http.StatusOK)
+}
+
+// adoptHRPortal binds HR Portal's client secret, adopting it as current,
+// so nothing rotates yet, and returns the binding.
+func (o *bindingsOrg) adoptHRPortal() api.RotationBinding {
+	o.h.t.Helper()
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(o.h.t, res, http.StatusCreated)
+	return decode[api.RotationBinding](o.h.t, res)
+}
+
+// expiresIn moves a binding's current client secret's expiry, as Lookout
+// tracks it, to days from now.
+func (o *bindingsOrg) expiresIn(bindingID uuid.UUID, days int) {
+	o.h.t.Helper()
+	o.h.exec(`UPDATE binding_client_secrets SET end_at = now() + make_interval(days => $2)
+		WHERE binding_id = $1 AND role = 'current'`, bindingID, days)
+}
+
+// TestRotatorFollowsTheTeamThreshold covers the rotation itself, not only
+// the scheduler's query, deciding a binding is due by its Team's rotation
+// threshold: with the Organization's 30 days, a client secret 40 days from
+// expiry isn't due; with the Team's 45, it is, and Rotate rotates it.
+func TestRotatorFollowsTheTeamThreshold(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	b := o.adoptHRPortal()
+	o.expiresIn(b.Id, 40)
+
+	if out, err := h.rotator.Rotate(t.Context(), b.Id); out != bindings.OutcomeSkipped || err != nil {
+		t.Fatalf("under the Organization's threshold of 30 days: %s, %v", out, err)
+	}
+	if due, err := bindings.DueBindings(t.Context(), dbqOf(h)); err != nil || slices.Contains(due, b.Id) {
+		t.Fatalf("due under the Organization's threshold: %v, %v", due, err)
+	}
+
+	wantStatus(t, o.setTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{
+		RotationThresholdDays: new(45), HeadsUpOffsetDays: new(50),
+	}), http.StatusOK)
+	if due, err := bindings.DueBindings(t.Context(), dbqOf(h)); err != nil || !slices.Contains(due, b.Id) {
+		t.Fatalf("not due under the Team's threshold: %v, %v", due, err)
+	}
+	if out, err := h.rotator.Rotate(t.Context(), b.Id); out != bindings.OutcomeRotated || err != nil {
+		t.Fatalf("under the Team's threshold of 45 days: %s, %v", out, err)
+	}
+	if got := o.binding(o.hr.Id, b.Id).CurrentClientSecret; got == nil || got.KeyId == b.CurrentClientSecret.KeyId {
+		t.Errorf("the current client secret is still %v", got)
+	}
+}
+
+// TestLifecycleFollowsTeamDefaults covers the Heads-up and the Deletion
+// warning going out at the Team's offsets, 50 and 10 days, not the
+// Organization's 40 and 15.
+func TestLifecycleFollowsTeamDefaults(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	wantStatus(t, o.setTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{
+		HeadsUpOffsetDays: new(50), DeletionWarningOffsetDays: new(10),
+	}), http.StatusOK)
+	b := o.adoptHRPortal()
+	key, end := b.CurrentClientSecret.KeyId, *b.CurrentClientSecret.EndAt
+	clock := h.useClock()
+
+	// A day before the Team's heads-up offset: nothing.
+	clock.Set(end.Add(-51 * day))
+	h.fire(h.lifecycle)
+	if got := h.occurrences(key); len(got) != 0 {
+		t.Fatalf("51 days before expiry: %v", got)
+	}
+	// At the Team's heads-up offset, 10 days before the Organization's.
+	clock.Set(end.Add(-50*day + time.Hour))
+	h.fire(h.lifecycle)
+	if got := h.occurrences(key); !slices.Equal(got, []string{"heads_up:50"}) {
+		t.Fatalf("at the Team's heads-up offset: %v", got)
+	}
+
+	// The Organization's rotation threshold, which the Team keeps, trips.
+	clock.Set(end.Add(-30*day + time.Hour))
+	if out, err := h.rotator.Rotate(t.Context(), b.Id); out != bindings.OutcomeRotated || err != nil {
+		t.Fatalf("rotate: %s, %v", out, err)
+	}
+	// The Organization's deletion-warning offset passes, and nothing goes
+	// out; the Team's comes, and the Deletion warning does.
+	clock.Set(end.Add(-11 * day))
+	h.fire(h.lifecycle)
+	if got := h.occurrences(key); !slices.Equal(got, []string{"heads_up:50"}) {
+		t.Fatalf("11 days before expiry: %v", got)
+	}
+	clock.Set(end.Add(-10*day + time.Hour))
+	h.fire(h.lifecycle)
+	if got := h.occurrences(key); !slices.Equal(got, []string{"deletion_warning:10", "heads_up:50"}) {
+		t.Fatalf("at the Team's deletion-warning offset: %v", got)
+	}
+}
+
+// TestRotatingFilterFollowsTeamThreshold covers the master list's "rotating
+// within" filter by the Team's rotation threshold: a client secret 40 days
+// from expiry rotates in 10 days under the Organization's 30, and is due
+// already under the Team's 45.
+func TestRotatingFilterFollowsTeamThreshold(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	b := o.adoptHRPortal()
+	o.expiresIn(b.Id, 40)
+	rotating := func() []string {
+		t.Helper()
+		var names []string
+		for _, a := range h.appRegistrations(o.avery, "contoso", "rotatingWithinDays=5") {
+			names = append(names, a.DisplayName)
+		}
+		return names
+	}
+	if got := rotating(); len(got) != 0 {
+		t.Fatalf("rotating within 5 days under the Organization's threshold: %v", got)
+	}
+	wantStatus(t, o.setTeamDefaults(o.blake, o.payments.Id, api.TeamDefaultValues{
+		RotationThresholdDays: new(45), HeadsUpOffsetDays: new(50),
+	}), http.StatusOK)
+	if got := rotating(); !slices.Equal(got, []string{"Contoso HR Portal"}) {
+		t.Errorf("rotating within 5 days under the Team's threshold: %v", got)
+	}
 }
