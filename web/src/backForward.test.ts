@@ -37,13 +37,32 @@ interface TabSet {
   fromUrl: boolean;
 }
 
+/** Whether node calls the function named name, anywhere within it. */
+function calls(node: ts.Node, name: string): boolean {
+  if (
+    ts.isCallExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === name
+  ) {
+    return true;
+  }
+  return ts.forEachChild(node, (child) => calls(child, name) || undefined) ?? false;
+}
+
+/** Whether the file declares a useOpenTab of its own that takes the tab from useUrlTab. */
+function hasOwnUseOpenTab(source: ts.SourceFile): boolean {
+  return source.statements.some(
+    (s) => ts.isFunctionDeclaration(s) && s.name?.text === "useOpenTab" && calls(s, "useUrlTab"),
+  );
+}
+
 /**
- * The names a file gives the tab in the URL: what it takes from useUrlTab,
- * or from a useOpenTab of its own that takes it from useUrlTab.
+ * The names a component gives the tab in the URL, within scope, the
+ * component: what it takes from useUrlTab, or from the file's own
+ * useOpenTab, when it takes the tab from useUrlTab.
  */
-function urlTabNames(source: ts.SourceFile): Set<string> {
+function urlTabNames(scope: ts.Node, ownUseOpenTab: boolean): Set<string> {
   const names = new Set<string>();
-  const ownUseOpenTab = /function useOpenTab\([^)]*\)[^{]*\{[^]*?\buseUrlTab\(/.test(source.text);
   const visit = (node: ts.Node) => {
     if (
       ts.isVariableDeclaration(node) &&
@@ -69,8 +88,17 @@ function urlTabNames(source: ts.SourceFile): Set<string> {
     }
     ts.forEachChild(node, visit);
   };
-  visit(source);
+  visit(scope);
   return names;
+}
+
+/** The component node is in: its outermost enclosing function, or the file. */
+function componentOf(node: ts.Node): ts.Node {
+  let component: ts.Node = node.getSourceFile();
+  for (let up = node.parent as ts.Node | undefined; up; up = up.parent) {
+    if (ts.isFunctionLike(up)) component = up;
+  }
+  return component;
 }
 
 /** Whether an expression reads any of names. */
@@ -82,7 +110,7 @@ function reads(node: ts.Node, names: Set<string>): boolean {
 /** Each set of tabs in a file: Tabs, or a TabbedPage, with what shows and opens its tab. */
 function tabSets(name: string, text: string): TabSet[] {
   const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-  const fromUrl = urlTabNames(source);
+  const ownUseOpenTab = hasOwnUseOpenTab(source);
   const found: TabSet[] = [];
   const visit = (node: ts.Node) => {
     if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
@@ -96,7 +124,10 @@ function tabSets(name: string, text: string): TabSet[] {
           if (prop === wanted.opens) set.opens = attribute.initializer.getText(source);
           if (prop === wanted.shown) {
             set.shown = attribute.initializer.getText(source);
-            set.fromUrl = reads(attribute.initializer, fromUrl);
+            set.fromUrl = reads(
+              attribute.initializer,
+              urlTabNames(componentOf(node), ownUseOpenTab),
+            );
           }
         }
         // A TabbedPage with no open tab of its own has routed tabs, links
@@ -163,5 +194,18 @@ describe("a page's own tabs", () => {
         );
       }`;
     expect(tabSets("page.tsx", page).map(inUrl)).toEqual([true, false, false, false]);
+  });
+
+  it("reads each component's own names, not another's in the same file", () => {
+    const file = `
+      function Page() {
+        const [tab, openTab] = useUrlTab(search.tab, "members");
+        return <Tabs value={tab} onValueChange={(v) => { openTab(v); }} tabs={[]} />;
+      }
+      function Panel({ openTab }) {
+        const [tab] = useState("list");
+        return <Tabs value={tab} onValueChange={(v) => { openTab(v); }} tabs={[]} />;
+      }`;
+    expect(tabSets("page.tsx", file).map(inUrl)).toEqual([true, false]);
   });
 });
