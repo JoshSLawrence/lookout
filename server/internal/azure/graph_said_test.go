@@ -103,12 +103,12 @@ func TestAddPasswordRefusalWithoutCode(t *testing.T) {
 		"Graph said: 400, with no error code or message."; got != want {
 		t.Errorf("said %q, want %q", got, want)
 	}
-	if got, want := addPasswordAnswer(t, http.StatusConflict, nil, `{"error":{"message":"Another object with the same value already exists."}}`).Said(),
+	if got, want := addPasswordAnswer(t, http.StatusConflict, nil, `{"error":{"message":"Another object with the same value already exists."`+graphRequest+`}}`).Said(),
 		"Graph said: 409: Another object with the same value already exists."; got != want {
 		t.Errorf("said %q, want %q", got, want)
 	}
 	// A code that isn't shaped like one is no code.
-	if got, want := addPasswordAnswer(t, http.StatusBadRequest, nil, `{"error":{"code":"<script>x</script>","message":"Bad request."}}`).Said(),
+	if got, want := addPasswordAnswer(t, http.StatusBadRequest, nil, `{"error":{"code":"<script>x</script>","message":"Bad request."`+graphRequest+`}}`).Said(),
 		"Graph said: 400: Bad request."; got != want {
 		t.Errorf("said %q, want %q", got, want)
 	}
@@ -117,14 +117,14 @@ func TestAddPasswordRefusalWithoutCode(t *testing.T) {
 // What Graph said is one line of plain text, of at most tokenerr.MaxCause
 // bytes.
 func TestAddPasswordRefusalIsBoundedPlainText(t *testing.T) {
-	ge := addPasswordAnswer(t, http.StatusBadRequest, nil, `{"error":{"code":"Request_BadRequest","message":"`+strings.Repeat("long ", 200)+`"}}`)
+	ge := addPasswordAnswer(t, http.StatusBadRequest, nil, `{"error":{"code":"Request_BadRequest","message":"`+strings.Repeat("long ", 200)+`"`+graphRequest+`}}`)
 	if len(ge.Message) > tokenerr.MaxCause || !strings.HasPrefix(ge.Message, "long long") || !strings.HasSuffix(ge.Message, "…") {
 		t.Errorf("message of %d bytes, %.40q…, want at most %d, cut", len(ge.Message), ge.Message, tokenerr.MaxCause)
 	}
 	if n := len(ge.Said()); n > tokenerr.MaxCause+64+40 {
 		t.Errorf("said %d bytes", n)
 	}
-	ge = addPasswordAnswer(t, http.StatusBadRequest, nil, `{"error":{"code":"Request_BadRequest","message":"Line one.\r\nBcc: x@example.com\u0000\u202eevil\tend."}}`)
+	ge = addPasswordAnswer(t, http.StatusBadRequest, nil, `{"error":{"code":"Request_BadRequest","message":"Line one.\r\nBcc: x@example.com\u0000\u202eevil\tend."`+graphRequest+`}}`)
 	if want := "Line one. Bcc: x@example.com evil end."; ge.Message != want {
 		t.Errorf("message %q, want %q", ge.Message, want)
 	}
@@ -139,7 +139,7 @@ func TestRefusalsWithholdATokenEcho(t *testing.T) {
 		_, bearer, _ := strings.Cut(form, "client_secret=")
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
-		_, _ = fmt.Fprintf(w, `{"error":{"code":"Request_BadRequest","message":"Access denied for %s here."}}`, bearer[200:220])
+		_, _ = fmt.Fprintf(w, `{"error":{"code":"Request_BadRequest","message":"Access denied for %s here."`+graphRequest+`}}`, bearer[200:220])
 	}})
 	tg := NewGraphClient(GraphOptions{AuthorityURL: srv.URL, GraphURL: srv.URL + "/v1.0"}).
 		Tenant(Credentials{TenantID: graphtest.TenantID, ClientID: graphtest.ClientID, ClientSecret: "x"})
@@ -157,6 +157,10 @@ func TestRefusalsWithholdATokenEcho(t *testing.T) {
 	}
 }
 
+// graphRequest is the innerError of Graph's own errors, with its request ID,
+// for a test answer's error to end with.
+const graphRequest = `,"innerError":{"date":"2026-11-29T10:14:03","request-id":"0f2b6c7e-1d3a-4c5b-9e8f-7a6b5c4d3e2f"}`
+
 // An addPassword refusal's message is withheld if it may hold a client
 // secret's value, which Lookout can't look for: it never had it. Prose, with
 // IDs, names and dates, is kept.
@@ -167,6 +171,12 @@ func TestAddPasswordRefusalWithholdsValues(t *testing.T) {
 		withheld      bool
 	}{
 		{"an Entra value", "Could not save " + entraShaped + ".", true},
+		// Too short for the other rules: only its ~ withholds it.
+		{"part of an Entra value", "value Q7x8Q~ab rejected", true},
+		// No capitals, so only its length withholds them.
+		{"hex", "Could not save " + strings.Repeat("0f2b6c7e1d", 4) + ".", true},
+		{"small letters and digits", "Could not save " + strings.Repeat("q7x8ab3k", 4) + ".", true},
+		{"capitals and digits", "Could not save " + strings.Repeat("Q7X8AB3K", 4) + ".", true},
 		{"a value in quotes", "Could not save '" + entraShaped + "'.", true},
 		{"base64", "Could not save dGhpcyBpcyBhIHNlY3JldCB2YWx1ZQ==.", true},
 		{"base64 with no padding or symbols", "Could not save aGVsbG8gd29ybGQ3aGVsbG8gd29ybGQ.", true},
@@ -175,18 +185,51 @@ func TestAddPasswordRefusalWithholdsValues(t *testing.T) {
 		{"prose", "Credential lifetime exceeds the max value allowed as per assigned policy 'b6f3c2a1-0d9e-4f8a-b7c6-d5e4f3a2b1c0'.", false},
 		{"a property path", "Property passwordCredentials.endDateTime is invalid for 2026-11-29T10:14:03Z.", false},
 		{"a link", "See https://aka.ms/b2c-app-registrations for more.", false},
+		// A UUID, in capitals or not, is letters, digits and hyphens.
+		{"a UUID in capitals", "Application 'B6F3C2A1-0D9E-4F8A-B7C6-D5E4F3A2B1C0' has too many password credentials.", false},
+		{"a long word", "Application.ReadWrite.OwnedBy or Application.ReadWrite.All is needed for passwordCredentials.", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ge := addPasswordAnswer(t, http.StatusBadRequest, nil, fmt.Sprintf(`{"error":{"code":"Request_BadRequest","message":%q}}`, tc.message))
+			ge := addPasswordAnswer(t, http.StatusBadRequest, nil, fmt.Sprintf(`{"error":{"code":"Request_BadRequest","message":%q`+graphRequest+`}}`, tc.message))
 			if tc.withheld != ge.Withheld || tc.withheld != (ge.Message == "") {
 				t.Errorf("message %q, withheld %v, want withheld %v", ge.Message, ge.Withheld, tc.withheld)
 			}
 		})
 	}
 	// Anywhere in the answer, secretText withholds the message.
-	ge := addPasswordAnswer(t, http.StatusBadGateway, nil, `{"error":{"code":"BadGateway","message":"Upstream failed."},"secretText":"x"}`)
+	ge := addPasswordAnswer(t, http.StatusBadGateway, nil, `{"error":{"code":"BadGateway","message":"Upstream failed."`+graphRequest+`},"secretText":"x"}`)
 	if ge.Message != "" || !ge.Withheld {
 		t.Errorf("message %q, want it withheld", ge.Message)
+	}
+}
+
+// An addPassword refusal's message is kept only from an error shaped like
+// Graph's own, whose innerError has a request ID: a proxy may quote Graph's
+// answer, value and all, as an error of its own. A request ID in a header
+// isn't enough, as such a proxy may pass Graph's headers on.
+func TestAddPasswordRefusalKeepsOnlyGraphsOwnMessages(t *testing.T) {
+	const message = "Credential lifetime exceeds the max value allowed."
+	for _, tc := range []struct {
+		name, inner string
+		header      http.Header
+		kept        bool
+	}{
+		{"Graph's own", graphRequest, nil, true},
+		{"no innerError", "", nil, false},
+		{"no request ID", `,"innerError":{"date":"2026-11-29T10:14:03"}`, nil, false},
+		{"a request ID that isn't a UUID", `,"innerError":{"request-id":"not-a-request-id"}`, nil, false},
+		{"a request ID in a header only", "", http.Header{"Request-Id": {"0f2b6c7e-1d3a-4c5b-9e8f-7a6b5c4d3e2f"}}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ge := addPasswordAnswer(t, http.StatusBadRequest, tc.header, `{"error":{"code":"Request_BadRequest","message":"`+message+`"`+tc.inner+`}}`)
+			want := "Graph said: 400 Request_BadRequest: " + message
+			if !tc.kept {
+				want = "Graph said: 400 Request_BadRequest, with a message that Lookout withheld as it may hold a token or a client secret."
+			}
+			if ge.Said() != want {
+				t.Errorf("said %q, want %q", ge.Said(), want)
+			}
+		})
 	}
 }
 

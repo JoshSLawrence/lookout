@@ -521,8 +521,11 @@ func graphError(status int, body []byte, token string) error {
 // answerError is graphError, for an answer with header, which says the request
 // IDs if its body doesn't. With valueAnswer, the request was one whose answer
 // holds a client secret's value, as addPassword's does, which Lookout never
-// sent and so can't look for: the message is also withheld if it may hold one
-// (mayHoldValue).
+// sent and so can't look for: the message is kept only if the body is shaped
+// like Graph's own error, whose innerError has a request ID, and nothing in it
+// may hold a value (mayHoldValue). A proxy that inspects TLS, or one that
+// prevents data loss, may quote an answer it got as an error of its own, and
+// without Graph's request ID it's taken for one.
 func answerError(status int, header http.Header, body []byte, token string, valueAnswer bool) error {
 	var e struct {
 		Error struct {
@@ -543,7 +546,8 @@ func answerError(status int, header http.Header, body []byte, token string, valu
 		Date:            graphDate(e.Error.InnerError.Date),
 	}
 	if msg := plainText(e.Error.Message); msg != "" {
-		if !valueAnswer || !mayHoldValue(body, msg) {
+		fromGraph := requestID(e.Error.InnerError.RequestID) != ""
+		if !valueAnswer || fromGraph && !mayHoldValue(body, msg) {
 			ge.Message = tokenerr.SafeMessage(msg, tokenerr.MaxCause, token)
 		}
 		ge.Withheld = ge.Message == ""
@@ -572,11 +576,17 @@ func plainText(msg string) string {
 // or a word of msg is shaped like a value, rather than prose. Graph doesn't put
 // a value in an error, and the request holds none, but a proxy before Graph
 // may quote the answer it got. A word is what's between spaces, without the
-// punctuation prose puts around words; one is shaped like a value if it has 8
-// characters or more and one that values have but prose words don't, such as
-// the ~ every value Entra makes has, or 20 or more, of which capitals, small
-// letters and digits, unless it's a UUID. A message withheld by chance only
-// says less.
+// punctuation prose puts around words; one is shaped like a value if it has:
+//
+//   - 8 characters or more, and one that values have but prose words don't,
+//     such as the ~ every value Entra makes has;
+//   - 20 or more, of which capitals, small letters and digits;
+//   - or 32 or more, all letters and digits, in any case, as hex or base64
+//     values may be.
+//
+// A UUID as Graph writes one, with hyphens, is none of these, so it's kept;
+// one without hyphens can't be told from a hex value, and is withheld. A
+// message withheld by chance only says less.
 func mayHoldValue(body []byte, msg string) bool {
 	if strings.Contains(strings.ToLower(string(body)), "secrettext") {
 		return true
@@ -586,13 +596,16 @@ func mayHoldValue(body []byte, msg string) bool {
 		if len(w) >= 8 && strings.ContainsAny(w, valueOnly) {
 			return true
 		}
-		if len(w) >= 20 && mixed(w) {
-			if _, err := uuid.Parse(w); err != nil {
-				return true
-			}
+		if len(w) >= 20 && mixed(w) || len(w) >= 32 && alphanumeric(w) {
+			return true
 		}
 	}
 	return false
+}
+
+// alphanumeric reports whether w has only letters and digits.
+func alphanumeric(w string) bool {
+	return !strings.ContainsFunc(w, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
 }
 
 // valueOnly are characters that values, Entra's or base64's, may have, and
@@ -607,10 +620,8 @@ func mixed(w string) bool {
 // requestID is the first of ids that's a UUID, as one, or "".
 func requestID(ids ...string) string {
 	for _, id := range ids {
-		if len(id) == 36 {
-			if u, err := uuid.Parse(id); err == nil {
-				return u.String()
-			}
+		if u, err := uuid.Parse(id); err == nil {
+			return u.String()
 		}
 	}
 	return ""

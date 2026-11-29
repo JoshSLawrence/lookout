@@ -172,8 +172,10 @@ type fakeApp struct {
 	deleted bool
 	// changed is the sequence number of its last change.
 	changed int64
-	// failReads makes reading it alone fail, as if Graph were unavailable.
+	// failReads makes reading it alone fail, as if Graph were unavailable;
+	// readErr, with the error Graph refused it with.
 	failReads bool
+	readErr   error
 }
 
 // FakeApp describes an app registration to add to FakeGraph.
@@ -556,6 +558,9 @@ func (f *fakeTenantGraph) Application(ctx context.Context, objectID uuid.UUID) (
 	if !ok || a.deleted {
 		return Application{}, ErrNotFound
 	}
+	if a.readErr != nil {
+		return Application{}, a.readErr
+	}
 	if a.failReads {
 		return Application{}, &ConnectionError{Problem: ProblemUnreachable, Err: &GraphError{Status: 503, Code: "serviceUnavailable", Message: "fake: reading the app registration failed"}}
 	}
@@ -788,6 +793,15 @@ func (g *FakeGraph) FailApplicationReads(tenantID, objectID uuid.UUID, fail bool
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.mustApp(g.mustTenant(tenantID), objectID).failReads = fail
+}
+
+// RefuseApplicationReads makes reading one app registration fail with err, as
+// Graph refusing it would, or with nil stops doing so. Delta queries still
+// report it.
+func (g *FakeGraph) RefuseApplicationReads(tenantID, objectID uuid.UUID, err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.mustApp(g.mustTenant(tenantID), objectID).readErr = err
 }
 
 // SetOwners replaces an app registration's Entra owners. Like real Graph,

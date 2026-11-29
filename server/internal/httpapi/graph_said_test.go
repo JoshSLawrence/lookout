@@ -247,3 +247,29 @@ func TestFailedSelfRotationSaysWhatGraphSaid(t *testing.T) {
 	}
 	wantGraphDetails(t, h.lastDetails(audit.ConnectionRotationFailed, since), failure.Message)
 }
+
+// An interrupted rotation's app registration that Graph refuses to read, as
+// the next rotation looks for the client secret it wrote: the last error says
+// Lookout tries again, and what Graph said follows.
+func TestInterruptedRotationReadSaysWhatGraphSaid(t *testing.T) {
+	parallel(t)
+	o := newWrittenOrg(t)
+	h := o.h
+	key := o.crashed(crashWritten)
+	since := h.lastAuditID()
+	h.graph.RefuseApplicationReads(o.contoso, o.hr.ObjectId, graphRefusal)
+	err := o.nextFails()
+	want := "An earlier rotation was interrupted after it wrote its client secret to Key Vault, and Lookout couldn't read the app registration " +
+		"from Microsoft Graph to record that client secret as current. Lookout tries again. " + graphRefusalSaid
+	var failure *bindings.RotationError
+	if !errors.As(err, &failure) || failure.Message != want {
+		t.Fatalf("rotation = %v, want it to say %q", err, want)
+	}
+	wantGraphDetails(t, h.lastDetails(audit.RotationFailed, since), want)
+
+	h.graph.RefuseApplicationReads(o.contoso, o.hr.ObjectId, nil)
+	o.next(bindings.OutcomeRotated)
+	if o.binding().CurrentClientSecret.KeyId != key {
+		t.Error("the next one didn't record it")
+	}
+}
