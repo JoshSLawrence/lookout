@@ -806,7 +806,12 @@ func (r *Rotator) cleanUp(ctx context.Context, log *slog.Logger, t target, super
 			// It may be gone already, if it was superseded long enough ago
 			// that a read lacking it isn't a replica that lags (#306), as a
 			// re-read goes by (entra.RereadGrace): it's superseded after it
-			// was created.
+			// was created. An app registration that Graph says isn't found
+			// counts as gone, unlike for a binding's cleanup
+			// (bindings.removeSuperseded): this removes only expired client
+			// secrets, so a restore of a deleted app registration brings back
+			// none that works, and a removal from one that's gone would never
+			// succeed, however often it's tried.
 			gone := false
 			if !s.SupersededAt.After(now.Add(-entra.RereadGrace)) {
 				app, appErr := tg.Application(ctx, s.ObjectID)

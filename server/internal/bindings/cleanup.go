@@ -197,6 +197,12 @@ func removeSuperseded(ctx context.Context, tg azure.TenantGraph, objectID, keyID
 	}
 	app, readErr := tg.Application(ctx, objectID)
 	if readErr != nil {
+		// That includes an app registration that Graph says isn't found,
+		// unlike self-rotation's cleanup (selfrotation.Rotator.cleanUp): it
+		// may be deleted in Entra, which a restore within
+		// entra.DeletedRetention undoes with its client secrets. This one may
+		// be forced before it expires, so it would come back valid, and it
+		// isn't gone: it stays tracked, and the binding pauses until then.
 		return false, err
 	}
 	if !slices.ContainsFunc(app.ClientSecrets, func(s azure.ClientSecret) bool { return s.KeyID == keyID }) {
