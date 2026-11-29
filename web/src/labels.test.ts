@@ -5,6 +5,7 @@ import {
   auditActionLabel,
   auditGroupLabel,
   auditOutcome,
+  auditSentence,
   clientSecretBadge,
   describeAuditEntry,
   describeAgo,
@@ -843,6 +844,18 @@ describe("failed rotations", () => {
     ).toBe("Rotation of Contoso HR Portal into hr-portal failed. Graph said: 502");
     expect(describeAuditEntry(failed("connection.rotation_failed", graph))).toMatch(
       /^Self-rotation of .+ failed. Graph said: 400 Request_BadRequest$/,
+    );
+  });
+
+  it("ends a self-rotation's sentence, whose connection is a part of its own, with what Graph said", () => {
+    const e = failed("connection.rotation_failed", { ...graph, failing: true });
+    const parts = auditSentence({
+      ...e,
+      target: { type: "entra_tenant", id: "e1e1e1e1-0000-4000-8000-000000000001" },
+    });
+    expect(parts.some((p) => typeof p !== "string")).toBe(true);
+    expect(parts.at(-1)).toBe(
+      " failed again; it keeps failing. Graph said: 400 Request_BadRequest",
     );
   });
 
