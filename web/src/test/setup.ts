@@ -14,7 +14,8 @@ window.scrollTo = () => {};
 // Nor this, which keeps a search's highlighted result in view.
 Element.prototype.scrollIntoView = () => {};
 
-// Any request without a handler fails the test.
+// MSW logs a request without a handler with console.error, and fails that
+// fetch as a network error. The test itself doesn't fail.
 beforeAll(() => {
   server.listen({ onUnhandledFrame: "error" });
 });
@@ -35,9 +36,8 @@ afterEach(async () => {
   // Last, so that a failure here leaves the next test a clean start.
   expect(
     undelivered,
-    "TanStack Query has changes still to deliver after this test, which can run once the " +
-      "window has gone (#370). Pass any QueryClient the test makes to trackQueryClient, " +
-      "from src/test/queryClients.ts.",
+    "Something scheduled an update after cleanup. It can run once the window has gone, and " +
+      "fail the run (#370): find what this test leaves running after it ends, and stop it.",
   ).toBe(0);
 });
 afterAll(() => {
