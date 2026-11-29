@@ -74,8 +74,16 @@ import {
   type CalloutTone,
   type PillTone,
 } from "../components/ui";
-import type { Management, RotationValues, TeamKeyVault, VaultHealth } from "../api/client";
+import type {
+  ClientSecretExemption,
+  Exemption,
+  Management,
+  RotationValues,
+  TeamKeyVault,
+  VaultHealth,
+} from "../api/client";
 import { ManagementPill, PopoverButton } from "../components/AppRegistrationParts";
+import { AppExemptionCallout, ExemptionLine } from "../components/Exemptions";
 import { BrandMark } from "../components/BrandMark";
 import { SampleTeamPicker } from "./ComboboxDemos";
 import { NoVaultShared, VaultPicker } from "../components/KeyVaults";
@@ -280,7 +288,33 @@ function Links() {
   );
 }
 
-const managementSamples: Management[] = ["managed", "partially_managed", "unmanaged"];
+const managementSamples: Management[] = ["managed", "partially_managed", "exempt", "unmanaged"];
+
+/** A client secret's exemption, its own and its app registration's. */
+const exemptionSamples: ClientSecretExemption[] = [
+  {
+    reason: "Pasted into the vendor’s portal by hand. Lookout can’t write there.",
+    expiryWarnings: true,
+    setBy: { id: "00000000-0000-4000-8000-000000000001", displayName: "Alex Kim" },
+    setAt: "2026-11-12T15:31:00Z",
+    inherited: false,
+  },
+  {
+    reason: "The vendor rotates these client secrets under contract.",
+    expiryWarnings: true,
+    setBy: { id: "00000000-0000-4000-8000-000000000002", displayName: "Sam Rivera" },
+    setAt: "2026-11-03T10:00:00Z",
+    inherited: true,
+  },
+];
+
+/** An app registration's own exemption. */
+const appExemptionSample: Exemption = {
+  reason: "The vendor rotates these client secrets under contract.",
+  expiryWarnings: true,
+  setBy: { id: "00000000-0000-4000-8000-000000000002", displayName: "Sam Rivera" },
+  setAt: "2026-11-03T10:00:00Z",
+};
 
 function Pills() {
   return (
@@ -309,6 +343,13 @@ function Pills() {
       <Demo label="an app registration’s management, in its page’s header">
         {managementSamples.map((m) => (
           <ManagementPill key={m} app={{ management: m, unmanagedClientSecrets: 2 }} />
+        ))}
+      </Demo>
+      <Demo label="an exempt client secret, with who, when and why">
+        {exemptionSamples.map((e) => (
+          <div key={String(e.inherited)} className="flex w-64 flex-col items-start gap-1">
+            <Pill tone="outline">Exempt</Pill> <ExemptionLine exemption={e} />
+          </div>
         ))}
       </Demo>
     </Section>
@@ -554,6 +595,7 @@ function Callouts() {
             </p>
           </Callout>
         ))}
+        <AppExemptionCallout exemption={appExemptionSample} />
       </div>
     </Section>
   );

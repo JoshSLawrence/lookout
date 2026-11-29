@@ -61,6 +61,8 @@ export type Management = Schemas["Management"];
 export type ConnectionCounts = Schemas["ConnectionCounts"];
 export type ConnectionAttention = Schemas["ConnectionAttention"];
 export type ClientSecret = Schemas["ClientSecret"];
+export type Exemption = Schemas["Exemption"];
+export type ClientSecretExemption = Schemas["ClientSecretExemption"];
 export type Certificate = Schemas["Certificate"];
 export type Note = Schemas["Note"];
 /** The master list's filters and sort, as GET .../app-registrations takes them. */

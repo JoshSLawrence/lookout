@@ -363,6 +363,58 @@ describe("the master list", () => {
     expect(within(invoice).queryByText(/unmanaged/)).toBeNull();
   });
 
+  it("says how many client secrets of a claimed row are exempt, as plain text, and its status", async () => {
+    useOrg();
+    const claimed = {
+      ...payroll,
+      deletedInEntraAt: null,
+      teamId: "0a0a0a0a-0000-4000-8000-000000000001",
+      teamName: "Payments",
+      claimedAt: "2026-11-10T00:00:00Z",
+      managed: true,
+    };
+    server.use(
+      handlers.appRegistrations({
+        appRegistrations: [
+          {
+            ...claimed,
+            management: "partially_managed",
+            unmanagedClientSecrets: 2,
+            exemptClientSecrets: 1,
+            rotationBindings: { total: 1, needingAttention: 0, rotating: 0 },
+          },
+          {
+            ...claimed,
+            id: "c1c1c1c1-0000-4000-8000-000000000303",
+            displayName: "Vendor SSO Bridge",
+            management: "exempt",
+            unmanagedClientSecrets: 0,
+            exemptClientSecrets: 2,
+          },
+        ],
+        nextCursor: null,
+        total: 2,
+      }),
+    );
+    renderApp("/o/contoso/app-registrations");
+    const row = await screen.findByRole("row", { name: /Payroll API/ });
+    const hint = within(row)
+      .getByText(/1 Rotation binding/)
+      .closest("span.text-xs");
+    // Short, to keep the row to one line, and heard in full.
+    expect(hint).toHaveTextContent(/^1 Rotation binding · 2 unmanaged · 1 exempt client secret$/);
+    expect(within(hint as HTMLElement).getByText("client secret")).toHaveClass("sr-only");
+    expect(within(row).queryByRole("link", { name: /exempt/ })).toBeNull();
+
+    const vendor = screen.getByRole("row", { name: /Vendor SSO Bridge/ });
+    expect(within(vendor).getByText("Exempt")).toBeVisible();
+    expect(
+      within(vendor)
+        .getByText(/^No Rotation bindings/)
+        .closest("span.text-xs"),
+    ).toHaveTextContent(/^No Rotation bindings · 2 exempt client secrets$/);
+  });
+
   it("puts a changed filter in the URL and asks the API for it", async () => {
     const asked: URLSearchParams[] = [];
     useOrg();

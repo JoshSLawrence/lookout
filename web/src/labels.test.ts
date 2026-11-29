@@ -117,6 +117,102 @@ describe("clientSecretBadge", () => {
     );
     expect(clientSecretBadge({ ...secret, managed: true }, app(null))).toBe("Managed");
   });
+
+  it("says Exempt of one an exemption is in force on, its own or its app registration's", () => {
+    const exemption = {
+      reason: "Rotated by hand",
+      expiryWarnings: true,
+      setBy: null,
+      setAt: "2026-11-12T15:31:00Z",
+    };
+    for (const inherited of [false, true]) {
+      expect(
+        clientSecretBadge({ ...secret, exemption: { ...exemption, inherited } }, app(null)),
+      ).toBe("Exempt");
+    }
+  });
+});
+
+describe("exemption labels", () => {
+  const entry = (action: string, details: Record<string, unknown>): AuditEntry => ({
+    id: "1",
+    at: "2026-11-16T09:46:00Z",
+    action,
+    actor: {
+      type: "account",
+      account: { id: "b0b0b0b0-0000-4000-8000-000000000001", displayName: "Blake Member" },
+    },
+    actingRole: "team_owner",
+    target: { type: "client_secret", id: "x" },
+    organizationId: "c0c0c0c0-0000-4000-8000-000000000001",
+    appRegistrationId: null,
+    teamId: "a0a0a0a0-0000-4000-8000-000000000001",
+    entraTenantId: null,
+    details,
+  });
+  const secret = {
+    scope: "client_secret",
+    clientSecret: "vendor-portal",
+    appRegistration: "Billing API",
+  };
+  const whole = { scope: "app_registration", appRegistration: "Billing API" };
+
+  it("names the actions", () => {
+    expect(auditActionLabel("exemption.set")).toBe("Exemption set");
+    expect(auditActionLabel("exemption.changed")).toBe("Exemption changed");
+    expect(auditActionLabel("exemption.removed")).toBe("Exemption removed");
+  });
+
+  it("says who exempted what, and why", () => {
+    expect(
+      describeAuditEntry(entry("exemption.set", { ...secret, reason: "Pasted by hand" })),
+    ).toBe(
+      "Exempted the client secret vendor-portal of Billing API from management: “Pasted by hand”",
+    );
+    expect(describeAuditEntry(entry("exemption.set", { ...whole, reason: "Retiring it" }))).toBe(
+      "Exempted Billing API from management: “Retiring it”",
+    );
+    expect(
+      describeAuditEntry(
+        entry("exemption.changed", { ...secret, from: { reason: "A" }, to: { reason: "B" } }),
+      ),
+    ).toBe("Changed the reason the client secret vendor-portal of Billing API is exempt to “B”");
+    expect(describeAuditEntry(entry("exemption.removed", whole))).toBe(
+      "Removed the exemption of Billing API",
+    );
+  });
+
+  it("says when a release or a Rotation binding ended exemptions", () => {
+    expect(
+      describeAuditEntry(
+        entry("app_registration.released", {
+          appRegistration: "Billing API",
+          team: "Payments",
+          exemptionsEnded: [{ scope: "app_registration" }, { scope: "client_secret" }],
+        }),
+      ),
+    ).toBe("Released Billing API from Payments, ending 2 exemptions");
+    expect(
+      describeAuditEntry(
+        entry("app_registration.released", {
+          appRegistration: "Billing API",
+          team: "Payments",
+          exemptionsEnded: [],
+        }),
+      ),
+    ).toBe("Released Billing API from Payments");
+    expect(
+      describeAuditEntry(
+        entry("rotation_binding.created", {
+          appRegistration: "Billing API",
+          keyVaultSecretName: "billing",
+          exemptionEnded: { reason: "Pasted by hand" },
+        }),
+      ),
+    ).toBe(
+      "Bound Billing API to the Key Vault secret billing, ending its client secret’s exemption",
+    );
+  });
 });
 
 describe("Membership request labels", () => {

@@ -249,6 +249,49 @@ describe("claiming an app registration", () => {
     expect(screen.queryByRole("button", { name: /Claim|Request|Bind/ })).toBeNull();
   });
 
+  it("says how many exemptions releasing ends", async () => {
+    useOrg();
+    const exemption = {
+      reason: "Rotated by hand",
+      expiryWarnings: true,
+      setBy: null,
+      setAt: "2026-11-12T15:31:00Z",
+    };
+    const secret = {
+      id: "5c5c5c5c-0000-4000-8000-000000000009",
+      keyId: "6d6d6d6d-0000-4000-8000-000000000009",
+      displayName: "export",
+      hint: null,
+      startAt: null,
+      endAt: null,
+      managed: false,
+      superseded: false,
+      orphaned: false,
+    };
+    const claimed = {
+      ...app,
+      teamId: payments.id,
+      teamName: "Payments",
+      exemption,
+      clientSecrets: [
+        { ...secret, exemption: { ...exemption, inherited: false } },
+        {
+          ...secret,
+          id: "5c5c5c5c-0000-4000-8000-000000000010",
+          exemption: { ...exemption, inherited: true },
+        },
+      ],
+    };
+    server.use(handlers.appRegistration(detail({ appRegistration: claimed })));
+    renderApp(`/o/fabrikam/app-registrations/${app.id}`);
+    await userEvent.click(await screen.findByRole("button", { name: "Release Data Export" }));
+    const form = screen.getByRole("dialog", { name: "Release the app registration Data Export" });
+    // Its own and one client secret's own; the other takes it from the app registration.
+    expect(form).toHaveTextContent(
+      "It also ends its 2 exemptions, whose reasons stay in the audit log.",
+    );
+  });
+
   it("releases with confirmation, listing the Rotation bindings it deletes", async () => {
     const released: string[] = [];
     useOrg();
@@ -266,6 +309,7 @@ describe("claiming an app registration", () => {
     const form = screen.getByRole("dialog", { name: "Release the app registration Data Export" });
     expect(form).toHaveTextContent("It has no Rotation bindings, so releasing deletes none.");
     expect(form).toHaveTextContent("Nothing changes in Entra or Key Vault, and its Notes stay.");
+    expect(form).not.toHaveTextContent(/exemption/);
     expect(released).toEqual([]);
     await userEvent.click(within(form).getByRole("button", { name: "Release" }));
     expect(await notifications()).toHaveTextContent("Released Data Export from the Payments Team.");

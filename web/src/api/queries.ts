@@ -1428,6 +1428,58 @@ export async function claimAppRegistration(
   );
 }
 
+/**
+ * Exempts an app registration, or one of its client secrets when
+ * clientSecretId is given, from management, or changes its exemption.
+ */
+export async function setExemption(
+  orgSlug: string,
+  appRegistrationId: string,
+  clientSecretId: string | undefined,
+  reason: string,
+) {
+  if (clientSecretId) {
+    return unwrap(
+      "Saving the exemption",
+      await api.PUT(
+        "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption",
+        { params: { path: { orgSlug, appRegistrationId, clientSecretId } }, body: { reason } },
+      ),
+    );
+  }
+  return unwrap(
+    "Saving the exemption",
+    await api.PUT("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption", {
+      params: { path: { orgSlug, appRegistrationId } },
+      body: { reason },
+    }),
+  );
+}
+
+/** Removes an app registration's own exemption, or a client secret's. */
+export async function removeExemption(
+  orgSlug: string,
+  appRegistrationId: string,
+  clientSecretId: string | undefined,
+) {
+  if (clientSecretId) {
+    check(
+      "Removing the exemption",
+      await api.DELETE(
+        "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption",
+        { params: { path: { orgSlug, appRegistrationId, clientSecretId } } },
+      ),
+    );
+    return;
+  }
+  check(
+    "Removing the exemption",
+    await api.DELETE("/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption", {
+      params: { path: { orgSlug, appRegistrationId } },
+    }),
+  );
+}
+
 export async function releaseAppRegistration(orgSlug: string, appRegistrationId: string) {
   return unwrap(
     "Releasing the app registration",

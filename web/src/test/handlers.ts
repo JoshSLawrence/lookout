@@ -1200,6 +1200,52 @@ export const handlers = {
       onRequest,
     ),
 
+  setAppRegistrationExemption: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption",
+      "put",
+      200
+    >,
+    onRequest?: (r: Request) => void,
+  ) =>
+    json(
+      "put",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption",
+      200,
+      body,
+      onRequest,
+    ),
+
+  removeAppRegistrationExemption: (onRequest?: (r: Request) => void) =>
+    noContent(
+      "delete",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/exemption",
+      onRequest,
+    ),
+
+  setClientSecretExemption: (
+    body: ResponseBody<
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption",
+      "put",
+      200
+    >,
+    onRequest?: (r: Request, params: Record<string, string>) => void,
+  ) =>
+    json(
+      "put",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption",
+      200,
+      body,
+      onRequest,
+    ),
+
+  removeClientSecretExemption: (onRequest?: (r: Request, params: Record<string, string>) => void) =>
+    noContent(
+      "delete",
+      "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/client-secrets/{clientSecretId}/exemption",
+      onRequest,
+    ),
+
   releaseAppRegistration: (
     body: ResponseBody<
       "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/release",

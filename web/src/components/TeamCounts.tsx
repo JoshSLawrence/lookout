@@ -224,6 +224,37 @@ export function PartiallyManagedCount({
 }
 
 /**
+ * A Team's exempt client secrets that still work, linking to the app
+ * registrations they're on. Coverage, so never coloured.
+ */
+export function ExemptCount({
+  orgSlug,
+  teamId,
+  summary,
+  failed,
+}: {
+  orgSlug: string;
+  teamId: string;
+  summary: AppRegistrationSummary | undefined;
+  failed: boolean;
+}) {
+  if (!summary) return <CountValue count={undefined} failed={failed} />;
+  const n = summary.clientSecrets.exemptActive;
+  if (n === 0) return <>0</>;
+  return (
+    <PlainCountLink
+      count={n}
+      spoken={counted(n, "exempt client secret")}
+      link={{
+        to: "/o/$orgSlug/app-registrations",
+        params: { orgSlug },
+        search: { teamId, hasExemptClientSecrets: true },
+      }}
+    />
+  );
+}
+
+/**
  * A Team's superseded client secrets that still work, linking to the app
  * registrations they're on. Lookout can't see whether anything still uses
  * one, so it's never coloured.

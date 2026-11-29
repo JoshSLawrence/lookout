@@ -396,6 +396,13 @@ function activeFilters(
       { hasUnmanagedClientSecrets: undefined },
     );
   }
+  if (search.hasExemptClientSecrets !== undefined) {
+    add(
+      "hasExemptClientSecrets",
+      yesNo(search.hasExemptClientSecrets, "Has exempt client secrets", "No exempt client secrets"),
+      { hasExemptClientSecrets: undefined },
+    );
+  }
   if (search.minClientSecrets !== undefined) {
     add("minClientSecrets", `At least ${plural(search.minClientSecrets, "client secret")}`, {
       minClientSecrets: undefined,
@@ -653,6 +660,7 @@ function NumberFilter({
 /** The filters behind More filters. */
 const moreFilterKeys = [
   "hasUnmanagedClientSecrets",
+  "hasExemptClientSecrets",
   "minClientSecrets",
   "maxClientSecrets",
   "hasExpiredClientSecrets",
@@ -873,6 +881,15 @@ function Filters({
           no="Has none"
           onChange={(hasUnmanagedClientSecrets) => {
             set({ hasUnmanagedClientSecrets });
+          }}
+        />
+        <YesNoFilter
+          label="Exempt client secrets"
+          value={search.hasExemptClientSecrets}
+          yes="Has some"
+          no="Has none"
+          onChange={(hasExemptClientSecrets) => {
+            set({ hasExemptClientSecrets });
           }}
         />
         <NumberFilter

@@ -53,6 +53,7 @@ export interface SubscriptionDraft {
 /** A master list filter that a Subscription's rule can't express. */
 export type UnmappedFilter =
   | "hasUnmanagedClientSecrets"
+  | "hasExemptClientSecrets"
   | "minClientSecrets"
   | "maxClientSecrets"
   | "expiringWithinDays"
@@ -72,6 +73,8 @@ export type UnmappedFilter =
 export const unmappedFilterReason: Record<UnmappedFilter, string> = {
   hasUnmanagedClientSecrets:
     "“Unmanaged client secrets” describes an app registration as it is right now. To hear about unmanaged client secrets, keep the Expiry warning and Expired events, which are only about them.",
+  hasExemptClientSecrets:
+    "“Exempt client secrets” describes an app registration as it is right now, and an exemption can be set or removed at any time, so a rule can’t follow it.",
   minClientSecrets:
     "“Client secrets, at least” counts client secrets as they are right now, and the count changes as they come and go, so a rule can’t follow it.",
   maxClientSecrets:
@@ -238,6 +241,7 @@ export function draftFromMasterList(s: MasterListSearch): SubscriptionDraft {
   }
   for (const key of [
     "hasUnmanagedClientSecrets",
+    "hasExemptClientSecrets",
     "minClientSecrets",
     "maxClientSecrets",
     "expiringWithinDays",

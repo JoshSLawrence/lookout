@@ -449,6 +449,21 @@ describe("the Overview", () => {
     );
   });
 
+  it("says how many client secrets are exempt, apart from those with a Rotation binding", async () => {
+    serve({
+      org: contoso,
+      teams: [],
+      counts: summary({
+        clientSecrets: { total: 700, active: 700, unmanagedActive: 643, exemptActive: 12 },
+        appRegistrations: { total: 412, unmanaged: 264 },
+      }),
+    });
+    renderApp("/o/contoso");
+    expect(await card("Unmanaged client secrets")).toHaveAccessibleName(
+      "Unmanaged client secrets: 643, of 700 active client secrets. 45 have a Rotation binding, 12 are exempt",
+    );
+  });
+
   it("handles one of each", async () => {
     serve({
       org: contoso,
