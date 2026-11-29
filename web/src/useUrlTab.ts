@@ -4,7 +4,7 @@ import {
   type RouteById,
   type RouteIds,
 } from "@tanstack/react-router";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 type RouteTree = RegisteredRouter["routeTree"];
 // Each route's on its own, as not every route has a tab.
@@ -38,15 +38,14 @@ export function useUrlTab<Tab extends UrlTab, First extends string>(
 ) {
   const navigate = useNavigate();
   const fromUrl: Tab | First = inUrl ?? first;
-  const [tab, setTab] = useState(fromUrl);
-  // Back, Forward or a link changes the URL's tab, which then shows.
-  const [shown, setShown] = useState(fromUrl);
-  if (fromUrl !== shown) {
-    setShown(fromUrl);
-    setTab(fromUrl);
-  }
+  // The tab just opened, until its navigation settles, whether it's
+  // committed or overtaken, such as by Back: then the URL's tab shows.
+  const [opening, setOpening] = useState<Tab | First>();
+  const latest = useRef(0);
+  const tab = opening ?? fromUrl;
   const openTab = (next: Tab | First, { replace = false }: { replace?: boolean } = {}) => {
-    setTab(next);
+    const n = ++latest.current;
+    setOpening(next);
     void navigate({
       to: ".",
       // Every tab but the first is one the route's search takes.
@@ -54,6 +53,8 @@ export function useUrlTab<Tab extends UrlTab, First extends string>(
       replace,
       // A tab is a part of the page, which stays where it is.
       resetScroll: false,
+    }).finally(() => {
+      if (latest.current === n) setOpening(undefined);
     });
   };
   return [tab, openTab] as const;
