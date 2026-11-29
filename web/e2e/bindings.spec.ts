@@ -349,8 +349,17 @@ test("create a binding with a new client secret, see it written to the vault, an
       ),
       /Graph said: 400 Fake_AddPasswordRefused/,
     ]) {
-      await expect(page.getByRole("row", { name: entry }).first()).toBeVisible();
+      await expect(page.getByRole("row").filter({ hasText: entry }).first()).toBeVisible();
     }
+    // Each names the app registration and the binding as links to them.
+    const first = page
+      .getByRole("row")
+      .filter({ hasText: /first client secret for/ })
+      .first();
+    await expect(
+      first.getByRole("link", { name: "Contoso HR Portal, app registration" }),
+    ).toBeVisible();
+    await expect(first.getByRole("link", { name: `${kvName}, Rotation binding` })).toBeVisible();
   });
 
   await test.step("with no unmanaged client secret left, a new one is chosen, and created", async () => {
