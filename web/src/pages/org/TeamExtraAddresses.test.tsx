@@ -136,29 +136,56 @@ describe("A Team's extra addresses", () => {
 
   it("saves a switch at once, with all three groups, Needs attention off allowed", async () => {
     const sent: unknown[] = [];
+    // The save answers only when the test says, so the switch has to be on
+    // before then. Answered at once, the save and the refetch after it can
+    // both finish before userEvent.click returns (#383).
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const saved: TeamExtraAddress = {
+      ...stakeholders,
+      receives: { digest: true, routine: false, attention: true },
+    };
     useTeam(managed([stakeholders]));
     server.use(
-      handlers.setTeamExtraAddress(
-        { ...stakeholders, receives: { digest: true, routine: false, attention: true } },
-        (r, params) => {
-          void r.json().then((b: unknown) => sent.push({ id: params.addressId, body: b }));
+      http.patch(
+        "*/api/v1/orgs/:orgSlug/teams/:teamId/email/addresses/:addressId",
+        async ({ request, params }) => {
+          sent.push({ id: params.addressId, body: await request.json() });
+          await held;
+          // Then the Team's email says what was saved, as the server's does.
+          server.use(handlers.teamEmail(managed([saved])));
+          return HttpResponse.json(saved);
         },
       ),
     );
     const card = await openCard();
-    const attention = await within(card).findByRole("switch", {
-      name: "Needs attention to it-stakeholders@contoso.example",
+    const attention = () =>
+      within(card).getByRole("switch", {
+        name: "Needs attention to it-stakeholders@contoso.example",
+      });
+    await userEvent.click(
+      await within(card).findByRole("switch", {
+        name: "Needs attention to it-stakeholders@contoso.example",
+      }),
+    );
+    // Before the server answers.
+    await waitFor(() => {
+      expect(attention()).toBeChecked();
     });
-    await userEvent.click(attention);
-    expect(attention).toBeChecked();
     await waitFor(() => {
       expect(sent).toEqual([
         { id: stakeholders.id, body: { digest: true, routine: false, attention: true } },
       ]);
     });
+    // Still on while the save waits for its answer.
+    expect(attention()).toBeChecked();
+    release();
     expect(
       await screen.findByText("Needs attention to it-stakeholders@contoso.example turned on."),
     ).toBeInTheDocument();
+    expect(attention()).toBeChecked();
   });
 
   it("isn't shown to a Team member, whose answer has none", async () => {
