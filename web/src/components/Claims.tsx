@@ -239,20 +239,14 @@ interface DialogProps {
 /** Which Team to claim or request for, of the Teams the Account can manage. */
 interface TeamChoice {
   team: TeamRef | undefined;
-  onTeamChange: (team: TeamRef) => void;
+  /** undefined once the Team's name is changed, until another is chosen. */
+  onTeamChange: (team: TeamRef | undefined) => void;
 }
 
 /** Picks the Team to claim or request for, searching the Teams the Account can manage. */
 function TeamPicker({ orgSlug, team, onTeamChange }: { orgSlug: string } & TeamChoice) {
   return (
-    <TeamSearch
-      orgSlug={orgSlug}
-      label="Team"
-      manageable
-      browse
-      value={team}
-      onChange={onTeamChange}
-    />
+    <TeamSearch orgSlug={orgSlug} label="Team" manageable value={team} onChange={onTeamChange} />
   );
 }
 

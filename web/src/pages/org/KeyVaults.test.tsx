@@ -411,7 +411,8 @@ describe("Key Vaults", () => {
     const search = within(form).getByRole("combobox", { name: "Add a Team" });
     for (const name of ["Payments", "Platform", "Identity"]) {
       await userEvent.type(search, name);
-      await userEvent.click(await within(form).findByRole("option", { name }));
+      // The list opens in a popover, outside the form.
+      await userEvent.click(await screen.findByRole("option", { name }));
     }
     const chips = within(form).getByRole("list", { name: "Teams this vault is shared with" });
     await userEvent.click(within(chips).getByRole("button", { name: "Remove Platform" }));
@@ -1040,13 +1041,14 @@ describe("A Registered vault", () => {
     expect(search).toHaveValue("Nobody");
     await userEvent.clear(search);
     await userEvent.type(search, "Ident");
-    await within(form).findByRole("option", { name: "Identity" });
-    await userEvent.keyboard("{Enter}");
-    expect(search).toHaveValue("Ident");
+    await screen.findByRole("option", { name: "Identity" });
+    await waitFor(() => {
+      expect(screen.getByRole("listbox", { name: "Add a Team" })).not.toHaveAttribute("aria-busy");
+    });
     expect(screen.getByRole("form")).toBeInTheDocument();
     expect(sent).toEqual([]);
-    // Highlighted, it's picked.
-    await userEvent.keyboard("{ArrowDown}{Enter}");
+    // The first is highlighted once the results arrive, and Enter picks it.
+    await userEvent.keyboard("{Enter}");
     expect(within(form).getByRole("button", { name: "Remove Identity" })).toBeInTheDocument();
     expect(sent).toEqual([]);
     // Elsewhere in the form, Enter still saves.

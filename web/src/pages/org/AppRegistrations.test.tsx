@@ -615,10 +615,12 @@ describe("the master list", () => {
 
     await userEvent.click(claim);
     const dialog = screen.getByRole("dialog", { name: "Claim the app registration Payroll API" });
-    expect(await within(dialog).findByRole("option", { name: "Payments" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    // The first Team is chosen, its name in the input, with no list open.
+    const team = within(dialog).getByRole("combobox", { name: "Team" });
+    await waitFor(() => {
+      expect(team).toHaveValue("Payments");
+    });
+    expect(team).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(dialog).not.toBeInTheDocument();
     expect(claim).toHaveFocus();

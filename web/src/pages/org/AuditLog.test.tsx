@@ -239,7 +239,8 @@ describe("the Organization audit log", () => {
     // Its Team is set, so More filters starts open, to find another.
     const search = within(filters).getByRole("combobox", { name: "Team" });
     await userEvent.type(search, "0577");
-    await userEvent.click(await within(filters).findByRole("option", { name: "Team 0577" }));
+    // The list opens in a popover, outside the filters.
+    await userEvent.click(await screen.findByRole("option", { name: "Team 0577" }));
     await waitFor(() => {
       expect(asked.at(-1)?.get("teamId")).toBe(found.id);
     });

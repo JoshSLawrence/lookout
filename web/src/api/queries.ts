@@ -400,13 +400,13 @@ export async function deleteSubscription(orgSlug: string, subscriptionId: string
 // --- Teams --------------------------------------------------------------------
 
 /** The most Teams the API lists at once. */
-const MAX_TEAMS = 500;
+export const MAX_TEAMS = 500;
 
 /** How many Teams the Teams page lists before it asks for a narrower search. */
 export const TEAMS_PAGE_LIMIT = 200;
 
 /** How many Teams a Team search offers at once. */
-export const TEAM_SEARCH_LIMIT = 20;
+export const TEAM_SEARCH_LIMIT = 8;
 
 /**
  * The Teams the signed-in Account is on, up to the API's limit, which say
@@ -427,19 +427,46 @@ export const myOrgTeamsQuery = (orgSlug: string) =>
   });
 
 /**
- * The first TEAM_SEARCH_LIMIT of the Organization's Teams whose name
- * contains q, by name, and how many match. An empty q matches every Team.
+ * The first limit of the Organization's Teams that match q, best match
+ * first (match=fuzzy), and how many match. An empty q lists every Team, by
+ * name.
  */
-export const teamSearchQuery = (orgSlug: string, q: string) =>
+export const teamSearchQuery = (orgSlug: string, q: string, limit = TEAM_SEARCH_LIMIT) =>
   queryOptions({
-    queryKey: ["orgs", orgSlug, "teams", "search", q.trim()],
+    queryKey: ["orgs", orgSlug, "teams", "search", q.trim(), limit],
     queryFn: async () =>
       unwrap(
         "Searching Teams",
         await api.GET("/api/v1/orgs/{orgSlug}/teams", {
           params: {
             path: { orgSlug },
-            query: { ...(q.trim() ? { q: q.trim() } : {}), limit: TEAM_SEARCH_LIMIT },
+            query: { ...(q.trim() ? { q: q.trim() } : {}), match: "fuzzy", limit },
+          },
+        }),
+      ),
+    retry: retryTransient,
+  });
+
+/**
+ * The Teams the signed-in Account is on that match q, best match first,
+ * up to the API's limit: a Team search's for an Account that can manage
+ * only the Teams it owns, which are among them.
+ */
+export const myTeamSearchQuery = (orgSlug: string, q: string) =>
+  queryOptions({
+    queryKey: ["orgs", orgSlug, "teams", "mine", "search", q.trim()],
+    queryFn: async () =>
+      unwrap(
+        "Searching your Teams",
+        await api.GET("/api/v1/orgs/{orgSlug}/teams", {
+          params: {
+            path: { orgSlug },
+            query: {
+              ...(q.trim() ? { q: q.trim() } : {}),
+              mine: true,
+              match: "fuzzy",
+              limit: MAX_TEAMS,
+            },
           },
         }),
       ),

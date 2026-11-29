@@ -1,6 +1,6 @@
 # Claim dialog titles and the Team combobox (#333, #334)
 
-**Status: proposal, for the owner to approve. Nothing here is built.** One pull request builds both.
+**Status: accepted by the owner on 2026-11-28, with every recommendation: D1, the name on the line under the title; D2, ↓ and the chevron list the Teams with nothing typed; D3, contains plus the letters in order; D4, the Release toast names the Team. Built.** One pull request builds both. [`direction.md` §3](../direction.md#3-component-patterns) (Team search, Dialogs) is the guide to them as they are.
 
 **Mockup:** [`claim-dialogs-team-combobox/index.html`](claim-dialogs-team-combobox/index.html). Open it in a browser: no server, no network. Every panel is shown in light and in dark, with the default colour scheme's tokens. Section 3 has two pickers that work, over 104 sample Teams. Screenshots: [titles](claim-dialogs-team-combobox/titles.png), [other title forms](claim-dialogs-team-combobox/title-options.png), [combobox states](claim-dialogs-team-combobox/states.png), [where it's used](claim-dialogs-team-combobox/places.png).
 

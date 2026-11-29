@@ -1056,8 +1056,10 @@ describe("Teams", () => {
     const dialog = await screen.findByRole("dialog", { name: "Remove Blake Member?" });
     expect(within(dialog).queryByRole("combobox")).not.toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Remove Blake Member" })).toBeEnabled();
-    // Its title and consequence, then its buttons, with no empty body between.
-    expect(dialog.children).toHaveLength(2);
+    // Its title and consequence, then its buttons, with no empty body
+    // between, inside the part of it that scrolls.
+    expect(dialog.children).toHaveLength(1);
+    expect(dialog.firstElementChild?.children).toHaveLength(2);
   });
 
   it("removes nobody on Enter in the search, nor twice, and shows why it failed", async () => {

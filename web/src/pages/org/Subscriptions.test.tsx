@@ -265,16 +265,29 @@ describe("choosing Teams for a Subscription", () => {
 
     // Another is found by name and added.
     const search = within(form).getByRole("combobox", { name: "Find a Team" });
-    // "055" matches Team 0055 and Team 0550 to 0559, all on one page, but
-    // those chosen aren't offered again.
+    // A word of Team 0550 to 0559 starts with "055", so they come first,
+    // then Team 0055, which contains it, then 14 with its letters in order.
+    // Those chosen aren't offered again, nor counted. The list opens in a
+    // popover, outside the form.
     await userEvent.type(search, "055");
-    expect(await within(form).findByRole("option", { name: "Team 0551" })).toBeInTheDocument();
-    expect(within(form).getByRole("option", { name: "Team 0055" })).toBeInTheDocument();
-    expect(within(form).queryByRole("option", { name: "Team 0550" })).toBeNull();
-    expect(within(form).getByText("10 Teams match.")).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "Team 0551" })).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: "Team 0550" })).toBeNull();
+    const listbox = screen.getByRole("listbox", { name: "Find a Team" });
+    expect(
+      within(listbox)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(
+      ["0551", "0552", "0553", "0554", "0555", "0556", "0557", "0558"].map((n) => `Team ${n}`),
+    );
+    expect(
+      await within(form).findByText(
+        "Showing 8 of 23 Teams. Type more of a name to find the others.",
+      ),
+    ).toBeInTheDocument();
     await userEvent.clear(search);
     await userEvent.type(search, "0577");
-    await userEvent.click(await within(form).findByRole("option", { name: "Team 0577" }));
+    await userEvent.click(await screen.findByRole("option", { name: "Team 0577" }));
     expect(within(chosen).getByText("Team 0577")).toBeInTheDocument();
     expect(search).toHaveValue("");
 

@@ -242,8 +242,13 @@ test("names, Notes and reasons with script in them render as text everywhere", a
   const claim = page.getByRole("dialog", {
     name: "Claim the app registration Contoso Build Pipeline",
   });
-  await expect(claim).toContainText(teamName);
+  // The Team chosen is in the Team search, and listed once it's opened.
+  const teamPicker = claim.getByRole("combobox", { name: "Team" });
+  await expect(teamPicker).toHaveValue(teamName);
+  await teamPicker.press("ArrowDown");
+  await expect(page.getByRole("option", { name: teamName })).toBeVisible();
   await expectInert(page, "the Claim dialog");
+  await teamPicker.press("Escape");
   await claim.getByRole("button", { name: "Claim for this Team" }).click();
   const toasts = page.getByRole("region", { name: "Notifications" });
   await expect(toasts).toContainText(teamName);

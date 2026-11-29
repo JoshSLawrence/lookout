@@ -50,6 +50,17 @@ for (const palette of palettes) {
         expect(await axeViolations(page)).toEqual([]);
         await page.keyboard.press("Escape");
 
+        // A Combobox's list, open, then saying nothing matches.
+        const teams = page.getByRole("combobox", { name: "Choose one" });
+        await teams.focus();
+        await page.keyboard.press("ArrowDown");
+        await expect(page.getByRole("listbox", { name: "Choose one" })).toBeVisible();
+        expect(await axeViolations(page)).toEqual([]);
+        await teams.fill("zebra");
+        await expect(page.getByText("No Teams match “zebra”.").first()).toBeVisible();
+        expect(await axeViolations(page)).toEqual([]);
+        await page.keyboard.press("Escape");
+
         await page.getByRole("button", { name: "Account" }).click();
         await expect(page.getByRole("menu")).toBeVisible();
         expect(await axeViolations(page)).toEqual([]);

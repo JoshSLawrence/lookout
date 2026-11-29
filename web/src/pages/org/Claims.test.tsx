@@ -102,6 +102,17 @@ async function notifications() {
   return region;
 }
 
+/** The Team combobox in dialog, once it shows the Team chosen as the dialog opens. */
+async function teamChosen(dialog: HTMLElement, name: string) {
+  const search = within(dialog).getByRole("combobox", { name: "Team" });
+  await waitFor(() => {
+    expect(search).toHaveValue(name);
+  });
+  // It's chosen, with no list open.
+  expect(search).toHaveAttribute("aria-expanded", "false");
+  return search;
+}
+
 function useOrg(org = fabrikam) {
   server.use(
     handlers.getMe(testMeWithOrgs),
@@ -132,13 +143,17 @@ describe("claiming an app registration", () => {
 
     await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
     const claim = screen.getByRole("dialog", { name: "Claim the app registration Data Export" });
-    // Only the Teams the Account can manage are offered, the first chosen.
-    expect(within(claim).getByRole("combobox", { name: "Team" })).toBeInTheDocument();
+    // Only the Teams the Account can manage are offered, the first chosen,
+    // and ↓ lists them.
+    const search = await teamChosen(claim, "Payments");
+    await userEvent.type(search, "{ArrowDown}");
     expect(await within(claim).findByRole("option", { name: "Payments" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     expect(within(claim).queryByRole("option", { name: "Billing" })).toBeNull();
+    await userEvent.keyboard("{Escape}");
+    expect(search).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(within(claim).getByRole("button", { name: "Claim for this Team" }));
     expect(await within(claim).findByText(/aren't one of this app registration's Entra owners/));
 
@@ -319,10 +334,7 @@ describe("claiming in an Organization with more Teams than the API lists at once
 
     await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
     const dialog = screen.getByRole("dialog", { name: "Claim the app registration Data Export" });
-    expect(await within(dialog).findByRole("option", { name: "Zeta" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    await teamChosen(dialog, "Zeta");
     await userEvent.click(within(dialog).getByRole("button", { name: "Claim for this Team" }));
     expect(await notifications()).toHaveTextContent(
       "Claimed Data Export for the Zeta Team directly",
@@ -361,19 +373,25 @@ describe("claiming in an Organization with more Teams than the API lists at once
 
     await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
     const dialog = screen.getByRole("dialog", { name: "Claim the app registration Data Export" });
-    // The first Team is chosen, and the first page of them listed.
+    // The first Team is chosen, and ↓ lists the first of them, saying more match.
+    const search = await teamChosen(dialog, "Team 0001");
+    await userEvent.type(search, "{ArrowDown}");
     expect(await within(dialog).findByRole("option", { name: "Team 0001" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    expect(within(dialog).getByText(/Type more of a name to find the others/)).toBeInTheDocument();
+    expect(within(dialog).getAllByRole("option")).toHaveLength(8);
+    expect(
+      within(within(dialog).getByRole("listbox").parentElement as HTMLElement).getByText(
+        "Showing 8 of 600 Teams. Type more of a name to find the others.",
+      ),
+    ).toBeInTheDocument();
 
-    await userEvent.type(within(dialog).getByRole("combobox", { name: "Team" }), "0599");
+    await userEvent.clear(search);
+    await userEvent.type(search, "0599");
     await userEvent.click(await within(dialog).findByRole("option", { name: "Team 0599" }));
-    expect(within(dialog).getByRole("option", { name: "Team 0599" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
+    expect(search).toHaveValue("Team 0599");
+    expect(search).toHaveAttribute("aria-expanded", "false");
     await userEvent.click(within(dialog).getByRole("button", { name: "Claim for this Team" }));
     expect(await notifications()).toHaveTextContent(
       "Claimed Data Export for the Team 0599 Team directly",
@@ -398,24 +416,25 @@ describe("claiming in an Organization with more Teams than the API lists at once
 
     await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
     const dialog = screen.getByRole("dialog", { name: "Claim the app registration Data Export" });
-    // Both are listed before anything is typed, and only they are.
+    // Yak is chosen, and ↓ lists both, and only them.
+    const search = await teamChosen(dialog, "Yak");
+    await userEvent.type(search, "{ArrowDown}");
     expect(await within(dialog).findByRole("option", { name: "Yak" })).toHaveAttribute(
       "aria-selected",
       "true",
     );
     expect(within(dialog).getByRole("option", { name: "Zeta" })).toBeInTheDocument();
     expect(within(dialog).getAllByRole("option")).toHaveLength(2);
-    expect(within(dialog).getByText("2 Teams match.")).toBeInTheDocument();
+    expect(await within(dialog).findByText("2 Teams match.")).toBeInTheDocument();
 
     // Part of a name finds one.
-    await userEvent.type(within(dialog).getByRole("combobox", { name: "Team" }), "et");
+    await userEvent.clear(search);
+    await userEvent.type(search, "et");
     expect(await within(dialog).findByText("1 Team matches.")).toBeInTheDocument();
-    await userEvent.click(within(dialog).getByRole("option", { name: "Zeta" }));
-    expect(within(dialog).getByRole("option", { name: "Zeta" })).toHaveAttribute(
-      "aria-selected",
-      "true",
-    );
     expect(within(dialog).getAllByRole("option")).toHaveLength(1);
+    await userEvent.click(within(dialog).getByRole("option", { name: "Zeta" }));
+    expect(search).toHaveValue("Zeta");
+    expect(search).toHaveAttribute("aria-expanded", "false");
   });
 });
 
@@ -456,13 +475,14 @@ describe("the Team search in the Claim and Request dialogs", () => {
     return sent;
   }
 
-  // Each dialog has a Team picked, and another Team's name half typed over it.
+  // Each dialog has Payments chosen; its name is replaced with part of
+  // Platform's, which un-chooses it.
   it.each([
-    ["Claim", "Claim for this Team", { teamId: payments.id }],
+    ["Claim", "Claim for this Team", { teamId: platform.id }],
     [
       "Request",
       "Send request",
-      { teamId: payments.id, justification: "Payments runs the nightly export." },
+      { teamId: platform.id, justification: "Platform runs the nightly export." },
     ],
   ])(
     "sends nothing on Enter in the %s dialog's search, and Enter picks the highlighted Team",
@@ -472,32 +492,34 @@ describe("the Team search in the Claim and Request dialogs", () => {
       const dialog = screen.getByRole("dialog", {
         name: `${action} the app registration Data Export`,
       });
+      const search = await teamChosen(dialog, "Payments");
       const justification = within(dialog).queryByRole("textbox", { name: "Justification" });
-      if (justification) await userEvent.type(justification, "Payments runs the nightly export.");
-      const search = within(dialog).getByRole("combobox", { name: "Team" });
-      await userEvent.click(await within(dialog).findByRole("option", { name: "Platform" }));
-      await userEvent.type(search, "Pay{Enter}");
+      if (justification) await userEvent.type(justification, "Platform runs the nightly export.");
+      const verb = within(dialog).getByRole("button", { name: submit });
+      await userEvent.clear(search);
+      // Changing the text clears the choice, so the verb waits for another.
+      expect(verb).toBeDisabled();
+      // Enter before the results arrive picks nothing, nor submits.
+      await userEvent.type(search, "Pla{Enter}");
       // Long enough for a request it sent to have arrived.
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(sent).toEqual([]);
       expect(dialog).toBeInTheDocument();
-      expect(search).toHaveValue("Pay");
-      expect(within(dialog).getByRole("option", { name: "Platform" })).toHaveAttribute(
-        "aria-selected",
-        "true",
-      );
+      expect(search).toHaveValue("Pla");
 
       // Enter picks the highlighted Team, and doesn't submit the form either.
       expect(await within(dialog).findByText("1 Team matches.")).toBeInTheDocument();
-      const option = within(dialog).getByRole("option", { name: "Payments" });
-      await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+      const option = within(dialog).getByRole("option", { name: "Platform" });
+      await userEvent.keyboard("{ArrowDown}");
       expect(search).toHaveAttribute("aria-activedescendant", option.id);
       await userEvent.keyboard("{Enter}");
-      expect(option).toHaveAttribute("aria-selected", "true");
+      expect(search).toHaveValue("Platform");
+      expect(search).toHaveAttribute("aria-expanded", "false");
+      expect(search).toHaveFocus();
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(sent).toEqual([]);
 
-      await userEvent.click(within(dialog).getByRole("button", { name: submit }));
+      await userEvent.click(verb);
       await waitFor(() => {
         expect(sent).toEqual([body]);
       });
@@ -513,15 +535,17 @@ describe("the Team search in the Claim and Request dialogs", () => {
     useTeamsToPick();
     await userEvent.click(await screen.findByRole("button", { name: "Claim Data Export" }));
     const dialog = screen.getByRole("dialog", { name: "Claim the app registration Data Export" });
-    const search = within(dialog).getByRole("combobox", { name: "Team" });
-    const option = await within(dialog).findByRole("option", { name: "Platform" });
+    const search = await teamChosen(dialog, "Payments");
+    await userEvent.clear(search);
     await userEvent.type(search, "Pla");
     expect(await within(dialog).findByText("1 Team matches.")).toBeInTheDocument();
-    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    const option = within(dialog).getByRole("option", { name: "Platform" });
+    await userEvent.keyboard("{ArrowDown}");
     expect(search).toHaveAttribute("aria-activedescendant", option.id);
     fireEvent.keyDown(search, { key: "Enter", ...init });
     // Only the pick is under test: fireEvent never submits a form, and the
     // userEvent "{Enter}" tests above cover sending.
     expect(option).toHaveAttribute("aria-selected", "false");
+    expect(search).toHaveValue("Pla");
   });
 });

@@ -313,8 +313,10 @@ export const handlers = {
     ),
 
   /**
-   * The Organization's Teams, filtered and bounded by the request's q, mine
-   * and limit as the API does, with total counting every match.
+   * The Organization's Teams, filtered and bounded by the request's q,
+   * match, mine and limit as the API does, with total counting every match.
+   * match=fuzzy also matches q's letters in order, and lists the best
+   * matches first, by the API's tiers.
    */
   teams: (
     { teams }: { teams: ResponseBody<"/api/v1/orgs/{orgSlug}/teams", "get", 200>["teams"] },
@@ -332,9 +334,34 @@ export const handlers = {
           { status: 400 },
         );
       }
-      const matches = teams.filter(
-        (t) => t.name.toLowerCase().includes(q) && (!mine || t.myRole !== null),
-      );
+      const fuzzy = search.get("match") === "fuzzy";
+      const letters = q.replace(/\s/g, "");
+      const inOrder = (name: string) => {
+        let at = 0;
+        for (const c of letters) {
+          at = name.indexOf(c, at);
+          if (at === -1) return false;
+          at += c.length;
+        }
+        return true;
+      };
+      const tier = (name: string) => {
+        const n = name.toLowerCase();
+        if (!fuzzy || n === q) return 0;
+        if (n.startsWith(q)) return 1;
+        const words = (x: string) => ` ${x.replace(/[-_./]/g, " ")}`;
+        if (words(n).includes(words(q))) return 2;
+        return n.includes(q) ? 3 : 4;
+      };
+      const matches = teams
+        .filter(
+          (t) =>
+            (t.name.toLowerCase().includes(q) || (fuzzy && inOrder(t.name.toLowerCase()))) &&
+            (!mine || t.myRole !== null),
+        )
+        .map((t, i) => ({ t, i, tier: tier(t.name) }))
+        .sort((a, b) => a.tier - b.tier || a.i - b.i)
+        .map(({ t }) => t);
       return HttpResponse.json({ teams: matches.slice(0, limit), total: matches.length });
     }),
 
