@@ -151,6 +151,8 @@ test("the account block opens the Account page, and its menu's Colour scheme ope
   await expect(page).toHaveURL(/\/account#appearance$/);
   const appearance = page.getByRole("region", { name: "Appearance" });
   await expect(appearance).toBeInViewport();
+  // Focus is on the card, so the keyboard goes on to the schemes.
+  await expect(page.locator("#appearance")).toBeFocused();
   await appearance.getByRole("radio", { name: /^Dusk/ }).click();
   menu = await openAccountMenu(page);
   await expect(menu.getByRole("menuitem", { name: "Colour scheme Dusk" })).toBeVisible();

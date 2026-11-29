@@ -264,10 +264,23 @@ describe("AppShell", () => {
     expect(await screen.findByRole("region", { name: "Appearance" })).toBeInTheDocument();
     expect(window.location.pathname).toBe("/account");
     expect(window.location.hash).toBe("#appearance");
-    expect(document.getElementById("appearance")).toContainElement(
-      screen.getByRole("radiogroup", { name: "Colour scheme" }),
-    );
+    const card = document.getElementById("appearance");
+    expect(card).toContainElement(screen.getByRole("radiogroup", { name: "Colour scheme" }));
+    // Focus goes to the card, not back to the dots, so the keyboard goes on
+    // from there.
+    await waitFor(() => {
+      expect(card).toHaveFocus();
+    });
     expect(document.documentElement.dataset.palette).toBe("dusk");
+
+    // Already there, the address doesn't change, and it still shows the card.
+    screen.getByRole("button", { name: "Account menu" }).focus();
+    menu = await openAccountMenu();
+    await userEvent.click(within(menu).getByRole("menuitem", { name: "Colour scheme Dusk" }));
+    await waitFor(() => {
+      expect(card).toHaveFocus();
+    });
+    expect(window.location.hash).toBe("#appearance");
   });
 
   it("switches the theme from the Account menu", async () => {
@@ -614,7 +627,7 @@ describe("the Organization switcher", () => {
       within(menu)
         .getAllByRole("menuitem")
         .map((item) => item.textContent),
-    ).toEqual(["Fabrikam Default"]);
+    ).toEqual(["Fabrikam"]);
   });
 });
 

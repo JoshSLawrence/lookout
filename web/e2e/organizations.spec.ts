@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 
 import {
   createOrganization,
+  csrf,
   openAccountPage,
   openInvitations,
   orgTab,
@@ -89,43 +90,60 @@ test("Make default, in the Organization switcher and on the Account page, sets w
   const first = unique("E2E Landing A");
   const second = unique("E2E Landing B");
   await signIn(page, /Avery Operator/);
-  await createOrganization(page, first);
-  await createOrganization(page, second);
+  // Other tests sign in as Avery too, so her Default Organization goes back
+  // to what it was, however this one ends.
+  const before = (
+    (await (await page.request.get("/api/v1/me")).json()) as {
+      defaultOrganizationSlug: string | null;
+    }
+  ).defaultOrganizationSlug;
+  try {
+    await createOrganization(page, first);
+    await createOrganization(page, second);
 
-  // In the switcher, while the open Organization isn't the default.
-  const switcher = page.getByRole("button", { name: /\. Switch Organization$/ });
-  const organizations = page.getByRole("menu", { name: "Organizations" });
-  await switcher.click();
-  await organizations.getByRole("menuitem", { name: `Make ${second.name} your default` }).click();
-  await expect(page.getByText(`${second.name} is now your Default Organization.`)).toBeVisible();
-  await switcher.click();
-  await expect(
-    organizations.getByRole("menuitem", { name: `${second.name} Default` }),
-  ).toBeVisible();
-  await expect(organizations.getByRole("menuitem", { name: /your default$/ })).toHaveCount(0);
-  await page.keyboard.press("Escape");
-  await page.goto("/");
-  await expect(page).toHaveURL(new RegExp(`/o/${second.slug}$`));
+    // In the switcher, while the open Organization isn't the default.
+    const switcher = page.getByRole("button", { name: /\. Switch Organization$/ });
+    const organizations = page.getByRole("menu", { name: "Organizations" });
+    await switcher.click();
+    await organizations.getByRole("menuitem", { name: `Make ${second.name} your default` }).click();
+    await expect(page.getByText(`${second.name} is now your Default Organization.`)).toBeVisible();
+    await switcher.click();
+    await expect(
+      organizations.getByRole("menuitem", { name: `${second.name} Default` }),
+    ).toBeVisible();
+    await expect(organizations.getByRole("menuitem", { name: /your default$/ })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.goto("/");
+    await expect(page).toHaveURL(new RegExp(`/o/${second.slug}$`));
 
-  // On the Account page's Your Organizations table.
-  await page.goto("/account");
-  const table = page.getByRole("table", { name: "Your Organizations" });
-  const row = (org: { name: string }) =>
-    table.getByRole("row", { name: new RegExp(`^${org.name}`) });
-  await expect(row(second)).toContainText("Where you land after signing in");
-  await expect(row(second).getByRole("button")).toHaveCount(0);
-  await row(first)
-    .getByRole("button", { name: `Make default: ${first.name}` })
-    .click();
-  await expect(page.getByText(`${first.name} is now your Default Organization.`)).toBeVisible();
-  await expect(row(first)).toContainText("Where you land after signing in");
-  // Its button has gone, so focus is on its name.
-  await expect(row(first).getByRole("link", { name: first.name, exact: true })).toBeFocused();
-  await expect(
-    row(second).getByRole("button", { name: `Make default: ${second.name}` }),
-  ).toBeVisible();
-  await page.goto("/");
-  await expect(page).toHaveURL(new RegExp(`/o/${first.slug}$`));
+    // On the Account page's Your Organizations table.
+    await page.goto("/account");
+    const table = page.getByRole("table", { name: "Your Organizations" });
+    const row = (org: { name: string }) =>
+      table.getByRole("row", { name: new RegExp(`^${org.name}`) });
+    await expect(row(second)).toContainText("Where you land after signing in");
+    await expect(row(second).getByRole("button")).toHaveCount(0);
+    await row(first)
+      .getByRole("button", { name: `Make default: ${first.name}` })
+      .click();
+    await expect(page.getByText(`${first.name} is now your Default Organization.`)).toBeVisible();
+    await expect(row(first)).toContainText("Where you land after signing in");
+    // Its button has gone, so focus is on its name.
+    await expect(row(first).getByRole("link", { name: first.name, exact: true })).toBeFocused();
+    await expect(
+      row(second).getByRole("button", { name: `Make default: ${second.name}` }),
+    ).toBeVisible();
+    await page.goto("/");
+    await expect(page).toHaveURL(new RegExp(`/o/${first.slug}$`));
+  } finally {
+    if (before !== null) {
+      const restored = await page.request.put("/api/v1/me/default-organization", {
+        headers: await csrf(page),
+        data: { slug: before },
+      });
+      expect(restored.ok()).toBe(true);
+    }
+  }
 });
 
 test("an Organization admin changes and locks the Organization defaults", async ({ page }) => {

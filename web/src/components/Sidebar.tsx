@@ -6,7 +6,6 @@ import {
   Building,
   Building2,
   Check,
-  ChevronRight,
   ChevronsUpDown,
   EllipsisVertical,
   Inbox,
@@ -25,9 +24,10 @@ import {
   Users,
   type LucideIcon,
 } from "lucide-react";
-import { useId, type ReactNode } from "react";
+import { useId, useRef, type ReactNode } from "react";
 
 import type { Role } from "../api/client";
+import { appearanceId, showAppearance } from "../appearance";
 import { claimRequestsQuery, meQuery, membershipRequestsQuery, orgQuery } from "../api/queries";
 import { roleLabel } from "../labels";
 import { usePalette } from "../palette";
@@ -315,7 +315,8 @@ function OrganizationSwitcher({ current }: { current: ReturnType<typeof useCurre
               aria-current={o.slug === current?.slug ? "true" : undefined}
             >
               <span className="min-w-0 flex-1 truncate">{o.name}</span>
-              {o.slug === defaultSlug ? (
+              {/* With one Organization there's nothing to tell apart. */}
+              {o.slug === defaultSlug && orgs.length > 1 ? (
                 <>
                   {/* The space keeps "Contoso Default" two words for a
                       screen reader: flex items ignore it. */}{" "}
@@ -378,6 +379,9 @@ function AccountFooter({ onSignOut, signingOut }: { onSignOut: () => void; signi
   const me = useQuery(meQuery);
   const { choice, setChoice } = useTheme();
   const { palette } = usePalette();
+  // Whether Colour scheme closed the menu, whose focus then goes to the
+  // Appearance card rather than back to the dots.
+  const toAppearance = useRef(false);
   const account = me.data?.account;
   if (!account) return null;
   const detail = account.email ?? account.username ?? account.upn;
@@ -410,6 +414,14 @@ function AccountFooter({ onSignOut, signingOut }: { onSignOut: () => void; signi
       <DropdownMenu
         label="Account"
         align="end"
+        onCloseAutoFocus={(event) => {
+          if (!toAppearance.current) return;
+          toAppearance.current = false;
+          event.preventDefault();
+          // Already on the Account page, the address doesn't change, so it
+          // isn't the page that shows the card; from elsewhere, it is.
+          showAppearance();
+        }}
         trigger={
           <Button variant="ghost" size="sm" icon={EllipsisVertical} aria-label="Account menu" />
         }
@@ -437,14 +449,15 @@ function AccountFooter({ onSignOut, signingOut }: { onSignOut: () => void; signi
         </DropdownMenuRadioGroup>
         {/* A link to the picker, not a control: the menu doesn't grow with
             every scheme (direction.md §5). */}
-        <DropdownMenuItem asChild>
-          <Link to="/account" hash="appearance">
+        <DropdownMenuItem
+          asChild
+          onSelect={() => {
+            toAppearance.current = true;
+          }}
+        >
+          <Link to="/account" hash={appearanceId}>
             <Palette aria-hidden size={15} className="shrink-0 text-fg-3" />
-            Colour scheme{" "}
-            <DropdownMenuItemEnd>
-              {scheme}
-              <ChevronRight aria-hidden size={13} />
-            </DropdownMenuItemEnd>
+            Colour scheme <DropdownMenuItemEnd>{scheme}</DropdownMenuItemEnd>
           </Link>
         </DropdownMenuItem>
         <DropdownMenuSeparator />

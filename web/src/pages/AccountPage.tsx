@@ -11,6 +11,7 @@ import {
   myInvitationsQuery,
   myTeamsQuery,
 } from "../api/queries";
+import { appearanceId, showAppearance } from "../appearance";
 import { roleLabel } from "../labels";
 import { useMakeDefault } from "../components/MakeDefault";
 import { PalettePicker } from "../components/PalettePicker";
@@ -61,7 +62,10 @@ function Account({ me }: { me: Me }) {
   const { hash } = useLocation();
   const settled = !invitations.isPending;
   useEffect(() => {
-    if (hash && settled) document.getElementById(hash)?.scrollIntoView({ block: "start" });
+    if (!hash || !settled) return;
+    // Appearance takes focus too, so the keyboard goes on from the scheme.
+    if (hash === appearanceId) showAppearance();
+    else document.getElementById(hash)?.scrollIntoView({ block: "start" });
   }, [hash, settled]);
 
   return (
@@ -82,7 +86,7 @@ function Account({ me }: { me: Me }) {
 
       <div className="grid items-start gap-6 min-[1024px]:grid-cols-[minmax(0,1fr)_300px]">
         <div className="min-w-0">
-          <div id="appearance" className="scroll-mt-20">
+          <div id={appearanceId} tabIndex={-1} className="scroll-mt-20 outline-none">
             <Card region title="Appearance" description="How Lookout looks in this browser.">
               <div className="flex flex-col gap-6">
                 <CardPart title="Theme" description="System follows your device.">
@@ -256,6 +260,8 @@ function YourOrganizations({ me }: { me: Me }) {
       names.current.get(slug)?.focus();
     },
   });
+  // The Organization being made the default, while it's under way.
+  const making = makeDefault.isPending ? makeDefault.variables.slug : undefined;
 
   return (
     <div id="subscriptions" className="scroll-mt-20">
@@ -289,16 +295,18 @@ function YourOrganizations({ me }: { me: Me }) {
                       if (el) names.current.set(o.slug, el);
                       else names.current.delete(o.slug);
                     }}
-                    making={makeDefault.isPending}
+                    making={making}
                     onMakeDefault={() => {
-                      makeDefault.mutate(o);
+                      if (making === undefined) makeDefault.mutate(o);
                     }}
                   />
                 ))}
               </Table>
             </>
           )}
-          <ErrorAlert error={myTeams.error ?? makeDefault.error} />
+          {/* The person's own action first. */}
+          <ErrorAlert error={makeDefault.error} />
+          <ErrorAlert error={myTeams.error} />
         </Section>
       </div>
     </div>
@@ -318,7 +326,8 @@ function OrganizationRow({
   /** The Teams the person owns in it. */
   teams: MyTeam[];
   nameRef: (el: HTMLAnchorElement | null) => void;
-  making: boolean;
+  /** The slug of the Organization being made the default, if any. */
+  making: string | undefined;
   onMakeDefault: () => void;
 }) {
   return (
@@ -374,7 +383,12 @@ function OrganizationRow({
         {!isDefault && (
           <Button
             size="sm"
-            disabled={making}
+            // The pressed one keeps focus while it works, so a failure
+            // leaves it there; the others wait.
+            loading={making === org.slug}
+            loadingLabel="Making default…"
+            keepFocus
+            disabled={making !== undefined && making !== org.slug}
             // It starts with what it shows, for voice control.
             aria-label={`Make default: ${org.name}`}
             onClick={onMakeDefault}

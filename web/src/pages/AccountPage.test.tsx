@@ -1,12 +1,20 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 
 import { CSRF_HEADER } from "../api/client";
-import { contoso, handlers, testMe, testMeWithOrgs } from "../test/handlers";
+import { contoso, fabrikam, handlers, testMe, testMeWithOrgs } from "../test/handlers";
 import { renderApp } from "../test/render";
 import { server } from "../test/server";
+
+// A third Organization, so one Make default can wait while another works.
+const northwind = {
+  id: "c0c0c0c0-0000-4000-8000-000000000003",
+  slug: "northwind",
+  name: "Northwind",
+  role: "member" as const,
+};
 
 describe("AccountPage", () => {
   it("lists pending Invitations, and accepting one opens the Organization", async () => {
@@ -115,11 +123,54 @@ describe("AccountPage", () => {
     expect(within(row("Fabrikam")).getByRole("link", { name: "Fabrikam" })).toHaveFocus();
   });
 
-  it("says why it couldn't make an Organization the default", async () => {
+  it("says why it couldn't make an Organization the default, with focus left on its button", async () => {
+    let release = () => {};
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    server.use(
+      handlers.getMe({ ...testMeWithOrgs, organizations: [contoso, fabrikam, northwind] }),
+      handlers.myInvitations(),
+      handlers.myTeams(),
+      http.put("*/api/v1/me/default-organization", async () => {
+        await released;
+        return HttpResponse.json(
+          { code: "not_found", message: "You aren't a member of that Organization." },
+          { status: 404 },
+        );
+      }),
+    );
+    renderApp("/account");
+    const button = await screen.findByRole("button", { name: "Make default: Fabrikam" });
+    await userEvent.click(button);
+    // While it works, the pressed button keeps focus, and the others wait.
+    await waitFor(() => {
+      expect(button).toHaveAttribute("aria-busy", "true");
+    });
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveTextContent("Making default…");
+    expect(button).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Make default: Northwind" })).toBeDisabled();
+
+    release();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "aren't a member of that Organization",
+    );
+    expect(button).not.toHaveAttribute("aria-busy");
+    expect(button).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Make default: Northwind" })).toBeEnabled();
+  });
+
+  it("shows a failed Make default even while the Teams can't load", async () => {
     server.use(
       handlers.getMe(testMeWithOrgs),
       handlers.myInvitations(),
-      handlers.myTeams(),
+      http.get("*/api/v1/me/teams", () =>
+        HttpResponse.json(
+          { code: "bad_request", message: "Lookout couldn't list your Teams." },
+          { status: 400 },
+        ),
+      ),
       http.put("*/api/v1/me/default-organization", () =>
         HttpResponse.json(
           { code: "not_found", message: "You aren't a member of that Organization." },
@@ -128,10 +179,10 @@ describe("AccountPage", () => {
       ),
     );
     renderApp("/account");
-    await userEvent.click(await screen.findByRole("button", { name: "Make default: Fabrikam" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "aren't a member of that Organization",
-    );
+    expect(await screen.findByText(/couldn't list your Teams/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Make default: Fabrikam" }));
+    expect(await screen.findByText(/aren't a member of that Organization/)).toBeInTheDocument();
+    expect(screen.getByText(/couldn't list your Teams/)).toBeInTheDocument();
   });
 
   it("shows each Organization role, Platform operator in the header, and the Teams owned in each", async () => {

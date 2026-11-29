@@ -5,7 +5,8 @@ import { createOrganization, orgTab, signIn, unique } from "./helpers";
 
 // A link in running text is underlined, not told apart by colour alone
 // (WCAG 1.4.1). In dark mode --link is close to --fg, so colour alone would
-// fail. The Account page's Organizations are data links, underlined too.
+// fail. The Notifications page points an Organization admin, in a
+// sentence, to Defaults' Notification timing and to the Email page.
 for (const colorScheme of ["light", "dark"] as const) {
   test.describe(`in the ${colorScheme} theme`, () => {
     test.use({ colorScheme });
@@ -15,9 +16,11 @@ for (const colorScheme of ["light", "dark"] as const) {
       await signIn(page, /Avery Operator/);
       await createOrganization(page, org);
 
-      await page.goto("/account");
-      const link = page.getByRole("link", { name: org.name, exact: true });
+      await orgTab(page, "Notifications").click();
+      const link = page.getByRole("link", { name: "Defaults’ Notification timing" });
       await expect(link).toHaveCSS("text-decoration-line", "underline");
+      // The rule has the sentence's links to check.
+      await expect(link.locator("xpath=..")).toContainText("and how it sends email");
       expect(await axeViolations(page, { rules: ["link-in-text-block"] })).toEqual([]);
     });
 
