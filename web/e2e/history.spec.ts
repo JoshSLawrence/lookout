@@ -1094,6 +1094,8 @@ test.describe("how a page was left comes back with its entry", () => {
     // The page before it was at the top.
     await back(page, at(p.o));
     await expect.poll(() => scrollY(page)).toBe(0);
+    // The list loads again behind the page: let what's in flight finish.
+    await page.unrouteAll({ behavior: "wait" });
   });
 
   test("the master list, once it has gone from the cache: where it was, once it has loaded, and afresh after a reload", async ({
@@ -1131,6 +1133,8 @@ test.describe("how a page was left comes back with its entry", () => {
       page.getByRole("button", { name: "Show the client secrets of Fabrikam copy 6" }),
     ).toHaveAttribute("aria-expanded", "false");
     await expect.poll(() => scrollY(page)).toBe(0);
+    // The list loads again behind the page: let what's in flight finish.
+    await page.unrouteAll({ behavior: "wait" });
   });
 
   test("an app registration's tabs: Back and Forward return each to where it was scrolled", async ({
@@ -1212,6 +1216,8 @@ test("how a page was left is kept in memory, and nothing goes in browser storage
     page.getByRole("button", { name: "Show the client secrets of Fabrikam copy 6" }),
   ).toHaveAttribute("aria-expanded", "false");
   expect(await storage()).toEqual({ local: 0, session: 0 });
+  // The list loads again behind the page: let what's in flight finish.
+  await page.unrouteAll({ behavior: "wait" });
 });
 
 test.describe("what a person was doing is never restored", () => {
