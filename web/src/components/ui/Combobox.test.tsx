@@ -26,13 +26,10 @@ function Teams({
   initial,
   clearOnPick = false,
   busy = false,
-  onClaim,
 }: {
   initial?: ComboboxOption;
   clearOnPick?: boolean;
   busy?: boolean;
-  /** Shows a Claim button, disabled until an option is chosen, as the Claim dialog's verb is. */
-  onClaim?: () => void;
 }) {
   const [chosen, setChosen] = useState(initial);
   const [added, setAdded] = useState<string[]>([]);
@@ -74,11 +71,6 @@ function Teams({
       />
       <p data-testid="chosen">{clearOnPick ? added.join(", ") : (chosen?.label ?? "none")}</p>
       <Button>After</Button>
-      {onClaim && (
-        <Button disabled={chosen === undefined} onClick={onClaim}>
-          Claim
-        </Button>
-      )}
     </>
   );
 }
@@ -273,18 +265,6 @@ describe("Combobox", () => {
     await userEvent.tab();
     expect(chosen()).toBe("none");
     expect(combobox()).toHaveValue("");
-  });
-
-  it("chooses an exact name on a press elsewhere, so the press works on what that enables", async () => {
-    const onClaim = vi.fn();
-    render(<Teams onClaim={onClaim} />);
-    await userEvent.type(combobox(), "payments");
-    expect(screen.getByRole("button", { name: "Claim" })).toBeDisabled();
-    // One click, as the press comes before focus leaves.
-    await userEvent.click(screen.getByRole("button", { name: "Claim" }));
-    expect(chosen()).toBe("Payments");
-    expect(onClaim).toHaveBeenCalledOnce();
-    expect(screen.getByRole("button", { name: "Claim" })).toHaveFocus();
   });
 
   it("chooses nothing on a press in its own list or on its chevron, but what's pressed", async () => {

@@ -10,7 +10,6 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { flushSync } from "react-dom";
 
 import { isComposing } from "../../composing";
 import { Field, Input } from "./Field";
@@ -49,9 +48,7 @@ type Highlight = { id: string } | "first" | "last" | "chosen";
  *   one listed option's label, ignoring case and outer spaces, chooses it;
  *   any other text is cleared. While the options are pending, focus
  *   leaving waits for those for its text, and then does the same, unless
- *   focus is back by then. A press outside it chooses such an option at
- *   once, before focus leaves, so that the press works on what choosing
- *   enables, such as a dialog's verb.
+ *   focus is back by then.
  * - clearOnPick: choosing empties the input, to choose another, and text
  *   left when focus leaves is cleared.
  */
@@ -118,13 +115,11 @@ export function Combobox({
   const listId = useId();
   const input = useRef<HTMLInputElement>(null);
   const anchor = useRef<HTMLDivElement>(null);
-  const content = useRef<HTMLDivElement>(null);
   const container = use(PopoverContainer);
   const [highlight, setHighlight] = useState<Highlight>("first");
   // Set as the input gains focus, so the mouseup of the press that focused
   // it doesn't undo the selection that focus made.
   const selectedOnFocus = useRef(false);
-  const [focused, setFocused] = useState(false);
   // Focus left while the options were pending: it chooses by the text once
   // they're in.
   const waiting = useRef(false);
@@ -240,7 +235,6 @@ export function Combobox({
   };
 
   const onBlur = () => {
-    setFocused(false);
     onOpenChange(false);
     leave();
   };
@@ -254,33 +248,6 @@ export function Combobox({
   useEffect(() => {
     settle();
   }, [pending]);
-
-  // A press outside chooses before focus leaves, which is on mousedown,
-  // after this: by then what choosing enables, such as a dialog's verb, is
-  // enabled, so the click isn't lost on it. With the keyboard, or a screen
-  // reader, focus leaves first, which chooses, before the verb is reached.
-  const pressed = useEffectEvent((e: PointerEvent) => {
-    const at = e.target;
-    if (!(at instanceof Node) || anchor.current?.contains(at) || content.current?.contains(at)) {
-      return;
-    }
-    const exact = exactOption();
-    if (exact) {
-      flushSync(() => {
-        onPick(exact);
-      });
-    }
-  });
-  useEffect(() => {
-    if (!focused) return;
-    const onPointerDown = (e: PointerEvent) => {
-      pressed(e);
-    };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown, true);
-    };
-  }, [focused]);
 
   return (
     <Field label={label} className={className}>
@@ -314,7 +281,6 @@ export function Combobox({
               }}
               onKeyDown={onKeyDown}
               onFocus={(e) => {
-                setFocused(true);
                 // Back before the options came: the text is the person's again.
                 waiting.current = false;
                 if (clearOnPick) return;
@@ -353,7 +319,6 @@ export function Combobox({
         </Popover.Anchor>
         <Popover.Portal container={container ?? undefined}>
           <Popover.Content
-            ref={content}
             // It isn't a dialog: it holds the listbox, and focus never
             // leaves the input.
             role={undefined}

@@ -115,8 +115,9 @@ test("claim as an Entra owner, request and approve a claim, and release", async 
       name: "Claim the app registration Fabrikam Website",
     });
     // She types her Team's name rather than choosing it from the list, so
-    // the verb is disabled until it's chosen. One click on it chooses the
-    // Team and claims (#352): the press chooses before the click lands.
+    // the verb is disabled until it's chosen. One click on it claims
+    // (#352): the click moves focus out of the input, whose blur chooses
+    // the Team, enabling the verb before the click lands.
     const teamInput = claimWebsite.getByRole("combobox", { name: "Team" });
     await teamInput.clear();
     await teamInput.fill(team);
