@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, Search, SearchX, Users } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useEffectEvent, useId, useState } from "react";
 
 import type { Team } from "../../api/client";
 import { createTeam, teamCountQuery, teamListQuery } from "../../api/queries";
@@ -32,6 +32,7 @@ import {
 import { controlFocus, controlMotion } from "../../components/ui/styles";
 import { teamRoleLabel } from "../../labels";
 import { useReplaceSearch } from "../../useUrlSearch";
+import { useUrlSearchBox } from "../../useUrlSearchBox";
 import { MAX_TEAM_QUERY_LENGTH, validateTeamsSearch, type TeamsSearch } from "./teamsSearch";
 import { useOrgSlug } from "./useOrgSlug";
 
@@ -142,22 +143,18 @@ function Filters({
   counts: { mine: number | undefined; all: number | undefined };
   onChange: (s: TeamsSearch) => void;
 }) {
-  const [q, setQ] = useState(search.q ?? "");
-  const [lastQ, setLastQ] = useState(search.q);
-  if (search.q !== lastQ) {
-    // The URL changed under the box, such as on Back: follow it.
-    setLastQ(search.q);
-    setQ(search.q ?? "");
-  }
+  const { text: q, setText: setQ, typed, sent } = useUrlSearchBox(search.q);
+  const send = useEffectEvent(() => {
+    sent(typed);
+    onChange({ ...search, q: typed });
+  });
   useEffect(() => {
-    if (q.trim() === (search.q ?? "")) return;
-    const timer = setTimeout(() => {
-      onChange({ ...search, q: q.trim() || undefined });
-    }, SEARCH_DEBOUNCE_MS);
+    if (typed === search.q) return;
+    const timer = setTimeout(send, SEARCH_DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
     };
-  }, [q, search, onChange]);
+  }, [typed, search.q]);
 
   return (
     <form

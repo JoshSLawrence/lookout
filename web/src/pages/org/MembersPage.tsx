@@ -48,6 +48,7 @@ import {
 import { invitationStatusLabel, roleLabel } from "../../labels";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { useUrlTab } from "../../useUrlTab";
+import { trimmedSearch, useUrlSearchBox } from "../../useUrlSearchBox";
 import { MAX_MEMBER_SEARCH_LENGTH, validateMembersSearch, type MembersTab } from "./membersSearch";
 
 /** How long the search waits for typing to pause before it changes the URL. */
@@ -191,19 +192,19 @@ function MembersPanel({
 }) {
   const queryClient = useQueryClient();
   const q = validateMembersSearch(useSearch({ strict: false })).q;
-  const [search, setSearch] = useState(q ?? "");
-  const [lastQ, setLastQ] = useState(q);
-  if (q !== lastQ) {
-    // The URL changed under the box, such as on Back: follow it.
-    setLastQ(q);
-    setSearch(q ?? "");
-  }
+  const {
+    text: search,
+    setText: setSearch,
+    typed,
+    sent,
+  } = useUrlSearchBox(q, (text) => trimmedSearch(text.slice(0, MAX_MEMBER_SEARCH_LENGTH)));
   const needle = search.trim().toLocaleLowerCase();
-  const typed = search.trim().slice(0, MAX_MEMBER_SEARCH_LENGTH) || undefined;
   const replaceSearch = useReplaceSearch();
-  const commit = useEffectEvent(() => {
+  const commitNow = () => {
+    sent(typed);
     void replaceSearch(typed === undefined ? {} : { q: typed }, { keepScroll: true });
-  });
+  };
+  const commit = useEffectEvent(commitNow);
   // Only while its tab is open: once another is, the URL is that tab's.
   useEffect(() => {
     if (!open || typed === q) return;
@@ -260,6 +261,11 @@ function MembersPanel({
               spellCheck={false}
               onChange={(e) => {
                 setSearch(e.target.value);
+              }}
+              // Leaving the box, such as for a link or a tab, puts what's
+              // typed in the URL at once, so the entry keeps it.
+              onBlur={() => {
+                if (open && typed !== q) commitNow();
               }}
               className="pl-8"
             />

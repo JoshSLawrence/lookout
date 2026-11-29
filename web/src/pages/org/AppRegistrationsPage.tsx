@@ -1,7 +1,15 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useSearch } from "@tanstack/react-router";
 import { Bell, ChevronDown, Inbox, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import type {
   AppRegistration,
@@ -52,6 +60,7 @@ import { draftFromMasterList } from "../../subscriptions";
 import { useEntryOpen } from "../../useEntryOpen";
 import { useReplaceSearch } from "../../useUrlSearch";
 import { useWidth } from "../../useWidth";
+import { useUrlSearchBox } from "../../useUrlSearchBox";
 import {
   bindingStates,
   isFiltered,
@@ -716,22 +725,18 @@ function Filters({
   );
 
   // The name filter waits for typing to pause before it changes the URL.
-  const [name, setName] = useState(search.name ?? "");
-  const [lastName, setLastName] = useState(search.name);
-  if (search.name !== lastName) {
-    // The URL changed under the box, such as on Back: follow it.
-    setLastName(search.name);
-    setName(search.name ?? "");
-  }
+  const { text: name, setText: setName, typed, sent } = useUrlSearchBox(search.name);
+  const send = useEffectEvent(() => {
+    sent(typed);
+    onChange({ ...search, name: typed });
+  });
   useEffect(() => {
-    if (name.trim() === (search.name ?? "")) return;
-    const timer = setTimeout(() => {
-      onChange({ ...search, name: name.trim() || undefined });
-    }, NAME_DEBOUNCE_MS);
+    if (typed === search.name) return;
+    const timer = setTimeout(send, NAME_DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
     };
-  }, [name, search, onChange]);
+  }, [typed, search.name]);
 
   const team =
     search.teamId ??

@@ -815,6 +815,54 @@ test.describe("an Activity's filters change the entry they're on, and come back 
   });
 });
 
+test("a search box keeps a space typed before the URL caught up, and what's typed after it", async ({
+  page,
+}) => {
+  const p = await setUp(page, { tenant: true });
+  // The URL has a search with a space in it, however it's written.
+  const spaced = (key: string, first: string, last: string) =>
+    new RegExp(`[?&]${key}=${first}(%20|\\+)${last}(&|$)`);
+  for (const { name, tab, box, key, first, last } of [
+    {
+      name: "Members",
+      tab: "Members",
+      box: "Search members",
+      key: "q",
+      first: "Avery",
+      last: "Op",
+    },
+    {
+      name: "Teams",
+      tab: "Teams",
+      box: "Team name contains",
+      key: "q",
+      first: "Pay",
+      last: "ments",
+    },
+    {
+      name: "the master list",
+      tab: "App registrations",
+      box: "Name contains",
+      key: "name",
+      first: "Contoso",
+      last: "Payroll",
+    },
+  ]) {
+    await test.step(name, async () => {
+      await openOverview(page, p.org);
+      await orgTab(page, tab).click();
+      const search = page.getByRole("main").getByRole("searchbox", { name: box });
+      await search.fill(`${first} `);
+      // Typing paused: the URL has it, trimmed.
+      await expect(page).toHaveURL(new RegExp(`[?&]${key}=${first}(&|$)`));
+      await expect(search).toHaveValue(`${first} `);
+      await search.pressSequentially(last);
+      await expect(page).toHaveURL(spaced(key, first, last));
+      await expect(search).toHaveValue(`${first} ${last}`);
+    });
+  }
+});
+
 test("the Members page's search changes the entry it's on, and comes back with its tab", async ({
   page,
 }) => {
