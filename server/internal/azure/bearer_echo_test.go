@@ -97,8 +97,9 @@ func TestReadErrorsKeepWhatDoesntEchoTheToken(t *testing.T) {
 		// The problem is still read from an echo's message, which isn't kept.
 		{401, `{"error":{"code":"Unauthorized","message":"AKV10032: Invalid issuer, for TOKEN."}}`,
 			KeyVaultWrongTenant, "401 Unauthorized/", "AKV10032"},
-		{404, `{"error":{"code":"VaultNotFound","message":"` + strings.Repeat("long ", 200) + `"}}`,
-			KeyVaultUnreachable, "404 VaultNotFound/: long long", strings.Repeat("long ", 70)},
+		// Bounded to maxVaultMessage bytes, which is more than MaxCause.
+		{404, `{"error":{"code":"VaultNotFound","message":"` + strings.Repeat("long ", 400) + `"}}`,
+			KeyVaultUnreachable, "404 VaultNotFound/: " + strings.Repeat("long ", 70), strings.Repeat("long ", maxVaultMessage/len("long ")+1)},
 	} {
 		t.Run(tc.body[:min(len(tc.body), 60)], func(t *testing.T) {
 			srv := bearerEchoServer(t, token, answer(tc.status, tc.body))
