@@ -84,16 +84,37 @@ describe("useUrlSearchBox", () => {
     expect(result.current.text).toBe("Fabrikam");
   });
 
-  it("says when an input method is composing, so nothing is sent meanwhile", () => {
-    const { result } = renderBox();
-    expect(result.current.composing).toBe(false);
+  it("never rewrites the box while an input method composes, and follows the URL once it's done", () => {
+    const { result, rerender } = renderBox();
     act(() => {
       result.current.composition.onCompositionStart();
+      result.current.setText("にほ");
     });
-    expect(result.current.composing).toBe(true);
+    // The URL changes under the box, as on Back, mid-word.
+    rerender({ q: "Fabrikam" });
+    expect(result.current.text).toBe("にほ");
     act(() => {
       result.current.composition.onCompositionEnd();
     });
-    expect(result.current.composing).toBe(false);
+    expect(result.current.text).toBe("Fabrikam");
+  });
+
+  it("sends while composing, and the URL catching up doesn't rewrite the box", () => {
+    const { result, rerender } = renderBox();
+    act(() => {
+      result.current.composition.onCompositionStart();
+      result.current.setText("にほ");
+    });
+    // Nothing holds the send back: typed is what goes.
+    expect(result.current.typed).toBe("にほ");
+    act(() => {
+      result.current.sent("にほ");
+      result.current.setText("にほん");
+    });
+    rerender({ q: "にほ" });
+    act(() => {
+      result.current.composition.onCompositionEnd();
+    });
+    expect(result.current.text).toBe("にほん");
   });
 });

@@ -16,8 +16,12 @@ export function trimmedSearch(text: string): string | undefined {
  * typed after it while the URL caught up.
  *
  * typed is what the box's text puts in the URL; call sent with it as it
- * goes there. Nothing is to go while composing, such as a word in an input
- * method that isn't finished: spread composition on the box.
+ * goes there. Spread composition on the box: while an input method is
+ * composing, the URL never rewrites the box, and catches up once it's done.
+ * What's typed goes to the URL while composing all the same: keyboards that
+ * suggest words, such as Android's, compose every word, so the list would
+ * only filter at a space; a search not yet confirmed in the URL is no harm,
+ * as each changes the entry it's on.
  */
 export function useUrlSearchBox(
   inUrl: string | undefined,
@@ -30,7 +34,8 @@ export function useUrlSearchBox(
   const [sending, setSending] = useState<readonly (string | undefined)[]>([]);
   const [composing, setComposing] = useState(false);
   const typed = toUrl(text);
-  if (inUrl !== lastUrl) {
+  // While composing, the box is the input method's.
+  if (inUrl !== lastUrl && !composing) {
     setLastUrl(inUrl);
     const caughtUp = sending.indexOf(inUrl);
     if (caughtUp >= 0) {
@@ -44,7 +49,6 @@ export function useUrlSearchBox(
     text,
     setText,
     typed,
-    composing,
     sent: (search: string | undefined) => {
       setSending((before) => [...before, search]);
     },

@@ -197,7 +197,6 @@ function MembersPanel({
     setText: setSearch,
     typed,
     sent,
-    composing,
     composition,
   } = useUrlSearchBox(q, (text) => trimmedSearch(text.slice(0, MAX_MEMBER_SEARCH_LENGTH)));
   const needle = search.trim().toLocaleLowerCase();
@@ -209,12 +208,12 @@ function MembersPanel({
   const commit = useEffectEvent(commitNow);
   // Only while its tab is open: once another is, the URL is that tab's.
   useEffect(() => {
-    if (!open || composing || typed === q) return;
+    if (!open || typed === q) return;
     const timer = setTimeout(commit, SEARCH_DEBOUNCE_MS);
     return () => {
       clearTimeout(timer);
     };
-  }, [open, composing, typed, q]);
+  }, [open, typed, q]);
 
   // A change to your own role or membership changes what you can see.
   const refresh = () =>
@@ -268,7 +267,7 @@ function MembersPanel({
               // Leaving the box, such as for a link or a tab, puts what's
               // typed in the URL at once, so the entry keeps it.
               onBlur={() => {
-                if (open && !composing && typed !== q) commitNow();
+                if (open && typed !== q) commitNow();
               }}
               className="pl-8"
             />
