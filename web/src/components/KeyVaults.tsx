@@ -358,6 +358,7 @@ export function VaultPicker({
   help,
   none,
   badges = {},
+  anotherBadge,
   labelledBy,
   describedBy,
 }: {
@@ -382,6 +383,8 @@ export function VaultPicker({
   none?: { label: string; help: string };
   /** A neutral Pill for a Registered vault's row, by its ID, such as "Team default". */
   badges?: Record<string, string>;
+  /** A neutral Pill for "Another vault…", such as "Team default" for the URI typed. */
+  anotherBadge?: string;
   /**
    * Inside a Setting, which labels and describes it and shows its errors:
    * the IDs of its label and description, and no label, help or error of
@@ -529,7 +532,12 @@ export function VaultPicker({
             <Radio
               className={option}
               name={id}
-              label={<span className="font-medium">Another vault…</span>}
+              label={
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-medium">Another vault…</span>{" "}
+                  {anotherBadge && <Pill tone="neutral">{anotherBadge}</Pill>}
+                </span>
+              }
               help="Enter the URI of a vault that isn’t registered."
               checked={another}
               onChange={() => {

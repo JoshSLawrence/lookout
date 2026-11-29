@@ -1480,6 +1480,13 @@ function BindingForm({
           }
           uriError={errorOf(errors.vaultUri) ?? (choice?.kind === "uri" ? vaultError : undefined)}
           badges={badges}
+          anotherBadge={
+            teamVault &&
+            !teamVault.registeredVault &&
+            vaultHost(vaultUri.trim().toLowerCase()) === vaultHost(teamVault.vaultUri)
+              ? "Team default"
+              : undefined
+          }
           help={
             lockHelp ??
             `The vaults shared with ${teamName}. ${

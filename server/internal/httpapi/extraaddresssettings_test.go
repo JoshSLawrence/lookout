@@ -331,8 +331,7 @@ func TestFirstMailConnectionSeedsAllowedDomains(t *testing.T) {
 // with Teams and the Organization digest. Each addition is audited, and
 // the address gets one first notice unless it had one in the last day. An
 // address saved before its domain was removed stays, blocked, and the
-// binding can still be saved. An app registration default refuses what a
-// binding would.
+// binding can still be saved.
 func TestBindingExtraAddressGuardrails(t *testing.T) {
 	parallel(t)
 	o := newBindingsOrg(t)

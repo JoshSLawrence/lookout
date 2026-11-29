@@ -992,6 +992,7 @@ function VaultPickerDemo({
   error,
   uriError,
   badges,
+  anotherBadge,
 }: {
   label: string;
   vaults: TeamKeyVault[];
@@ -1003,6 +1004,7 @@ function VaultPickerDemo({
   error?: string;
   uriError?: string;
   badges?: Record<string, string>;
+  anotherBadge?: string;
 }) {
   const [choice, setChoice] = useState(start);
   const [uri, setUri] = useState(startUri);
@@ -1022,6 +1024,7 @@ function VaultPickerDemo({
         error={error}
         uriError={uriError}
         badges={badges}
+        anotherBadge={anotherBadge}
         help="The vaults shared with Payments. Lookout checks it can reach the vault before saving."
       />
     </div>
@@ -1159,6 +1162,13 @@ function VaultPickers() {
           vaults={[productionVault, platformVault]}
           start={{ kind: "registered", id: productionVault.id }}
           badges={{ [productionVault.id]: "Team default" }}
+        />
+        <VaultPickerDemo
+          label="Starting on the Team default, a vault URI"
+          vaults={[productionVault]}
+          start={{ kind: "uri" }}
+          startUri="https://kv-contoso-legacy.vault.azure.net/"
+          anotherBadge="Team default"
         />
         <VaultPickerDemo
           label="Locked to the Team default, on another vault"

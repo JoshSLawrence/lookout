@@ -1527,3 +1527,67 @@ test("a Team's Locked default Key Vault is where new bindings go, until the vaul
     ).toBeVisible();
   });
 });
+
+test("an Organization Lock clears a binding's own value after listing it, and the binding still saves", async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const { row } = await bindHrPortal(page, "E2E Locked default");
+  const bindingPath = await openBindingPage(page, row);
+  const details = page
+    .locator("section")
+    .filter({ has: page.getByRole("heading", { name: "Details", exact: true }) });
+  const edit = async () => {
+    await page.getByRole("button", { name: `Edit ${kvName}` }).click();
+    return page.getByRole("form", { name: `Edit ${kvName}` });
+  };
+
+  // Avery gives the binding its own rotation threshold, 21 days...
+  let form = await edit();
+  await form.getByLabel("Rotation threshold (days)").fill("21");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status").filter({ hasText: `Saved ${kvName}.` })).toBeVisible();
+  await expect(details).toContainText("Rotation threshold21 days· this binding’s own");
+
+  // ...then Locks the Organization's at 30. The page says what that clears
+  // before she saves.
+  await orgTab(page, "Defaults").click();
+  const defaults = page.getByRole("form", { name: "Organization defaults" });
+  await defaults.getByRole("checkbox", { name: "Lock the rotation threshold" }).check();
+  await expect(defaults.getByText("Locking clears 1 override:")).toBeVisible();
+  await expect(
+    defaults.getByRole("list", { name: "Overrides the Lock clears" }).getByRole("listitem"),
+  ).toHaveText([
+    `rotation threshold 21 days on the Rotation binding ${kvName} of Contoso HR Portal`,
+  ]);
+  await defaults.getByRole("button", { name: "Save defaults" }).click();
+  await expect(page.getByRole("status")).toHaveText("Saved.");
+  await expect(defaults.getByText(/Locking clears/)).toHaveCount(0);
+
+  // The binding uses the Locked value now.
+  await page.goto(bindingPath);
+  await expect(details).toContainText("Rotation threshold30 daysLocked by the Organization");
+
+  // The audit log keeps what it cleared, with its old value.
+  await orgTab(page, "Audit log").click();
+  await expect(
+    page.getByRole("row", {
+      name: new RegExp(
+        `Locking cleared 1 override: rotation threshold 21 days on the Rotation binding ${kvName} of Contoso HR Portal`,
+      ),
+    }),
+  ).toBeVisible();
+
+  // The dialog shows the Locked value, and the rest still saves.
+  await page.goto(bindingPath);
+  form = await edit();
+  const threshold = form.getByLabel("Rotation threshold (days)");
+  await expect(threshold).toBeDisabled();
+  await expect(threshold).toHaveValue("30");
+  await expect(form).toContainText("Locked by the Organization defaults.");
+  await form.getByLabel("Heads-up offset (days)").fill("45");
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status").filter({ hasText: `Saved ${kvName}.` })).toBeVisible();
+  await expect(details).toContainText("Heads-up offset45 days· this binding’s own");
+  await expect(details).toContainText("Rotation threshold30 daysLocked by the Organization");
+});

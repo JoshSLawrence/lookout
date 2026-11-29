@@ -291,7 +291,12 @@ describe("choosing a new Rotation binding's vault", () => {
     });
     const form = await openCreate();
     expect(option(form, another)).toBeChecked();
+    expect(option(form, another)).toHaveAccessibleName("Another vault… Team default");
     expect(uriField(form)).toHaveValue("https://kv-contoso-legacy.vault.azure.net/");
+    // Another URI isn't the Team's.
+    await userEvent.clear(uriField(form));
+    await userEvent.type(uriField(form), "https://kv-contoso-x.vault.azure.net/");
+    expect(option(form, another)).toHaveAccessibleName("Another vault…");
   });
 
   it("is only a vault URI with nothing shared", async () => {
