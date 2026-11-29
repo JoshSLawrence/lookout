@@ -70,11 +70,12 @@ func bindingPath(appID, bindingID uuid.UUID) string {
 }
 
 // createBinding creates a binding of the app registration's client secret
-// called secretName, and returns the response.
+// called secretName, or, with startFrom new, of none, and returns the
+// response.
 func (o *bindingsOrg) createBinding(b *browser, app api.AppRegistration, secretName string, req api.CreateRotationBindingRequest) *response {
 	o.h.t.Helper()
-	if req.ClientSecretId == uuid.Nil {
-		req.ClientSecretId = secretID(o.h.t, app, secretName)
+	if req.ClientSecretId == nil && (req.StartFrom == nil || *req.StartFrom != api.New) {
+		req.ClientSecretId = new(secretID(o.h.t, app, secretName))
 	}
 	if req.VaultUri == nil && req.RegisteredVaultId == nil {
 		req.VaultUri = new(testVault)
@@ -263,7 +264,7 @@ func TestBindingRefusals(t *testing.T) {
 	// the Team owner of another Team, either way round.
 	wantError(t, o.createBinding(o.dana, o.hr, "hr-portal", api.CreateRotationBindingRequest{}), http.StatusForbidden, "forbidden")
 	wantStatus(t, h.claim(o.avery, o.crm.Id, o.ops.Id), http.StatusOK)
-	wantError(t, o.createBinding(o.blake, o.crm, "", api.CreateRotationBindingRequest{ClientSecretId: uuid.New()}), http.StatusForbidden, "forbidden")
+	wantError(t, o.createBinding(o.blake, o.crm, "", api.CreateRotationBindingRequest{ClientSecretId: new(uuid.New())}), http.StatusForbidden, "forbidden")
 
 	// The app registration must be claimed, and not a connection's.
 	wantError(t, o.createBinding(o.avery, o.export, "export", api.CreateRotationBindingRequest{}), http.StatusConflict, "not_claimed")
@@ -322,7 +323,7 @@ func TestBindingRefusals(t *testing.T) {
 	wantError(t, o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{
 		ExtraRecipients: &api.ExtraRecipients{"not an address"},
 	}), http.StatusBadRequest, "invalid_extra_recipients")
-	wantError(t, o.createBinding(o.blake, o.hr, "", api.CreateRotationBindingRequest{ClientSecretId: uuid.New()}),
+	wantError(t, o.createBinding(o.blake, o.hr, "", api.CreateRotationBindingRequest{ClientSecretId: new(uuid.New())}),
 		http.StatusNotFound, "client_secret_not_found")
 	if n := h.keyVault.Checks(); n == 0 {
 		t.Error("no request reached the Key Vault pre-check")
@@ -1499,7 +1500,7 @@ func TestBindingRoutesNeedTheClaimingTeam(t *testing.T) {
 		body         any
 	}{
 		"POST /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings": {http.MethodPost, bindingsPath(o.build.Id), api.CreateRotationBindingRequest{
-			ClientSecretId: secretID(t, o.build, "ci"), VaultUri: new(testVault), KeyVaultSecretName: "hijacked", AdoptCurrentValue: new(true),
+			ClientSecretId: new(secretID(t, o.build, "ci")), VaultUri: new(testVault), KeyVaultSecretName: "hijacked", AdoptCurrentValue: new(true),
 		}},
 		"PUT /api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings/{bindingId}": {http.MethodPut, bindingPath(o.hr.Id, b.Id),
 			api.UpdateRotationBindingRequest{VaultUri: new("https://attacker.vault.azure.net/"), KeyVaultSecretName: "hijacked"}},

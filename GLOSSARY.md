@@ -127,7 +127,7 @@ _Avoid_: History, timeline, feed
 ## Rotation
 
 **Rotation binding**:
-A standing rotation arrangement on an app registration: which vault (a Registered vault, or an unregistered one by its vault URI) and Key Vault secret to write, when to rotate, and who to notify. It outlives every client secret it manages and always has one current client secret. Each rotation replaces that current client secret with a new one.
+A standing rotation arrangement on an app registration: which vault (a Registered vault, or an unregistered one by its vault URI) and Key Vault secret to write, when to rotate, and who to notify. It outlives every client secret it manages and has one current client secret, from its first rotation on: one created with a new client secret has none until Lookout has written the first. Each rotation replaces that current client secret with a new one.
 _Avoid_: Rotation config, policy, rule
 
 **Registered vault**:
@@ -178,7 +178,7 @@ Deleting a superseded client secret from its app registration. It happens on sch
 A Rotation binding whose current client secret no longer exists in Entra, because something outside Lookout changed it.
 
 **Failing binding**:
-A Rotation binding whose rotations keep failing: five in a row, one once its current client secret is within three days of expiry, or one that Lookout refuses because something else wrote its Key Vault secret's latest version: tagged as another app registration's, or untagged once the binding has written to it. Its current client secret still works, and Lookout keeps trying; it's active again once a rotation succeeds.
+A Rotation binding whose rotations keep failing: five in a row, one once its current client secret is within three days of expiry, or one that Lookout refuses because something else wrote its Key Vault secret's latest version: tagged as another app registration's, or untagged once the binding has written to it. Its current client secret still works, if it has one, and Lookout keeps trying; it's active again once a rotation succeeds.
 _Avoid_: Failed binding, broken (for this)
 
 **Self-rotation**:

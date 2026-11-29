@@ -1,0 +1,30 @@
+Lookout · Contoso
+
+The first client secret of a new Rotation binding of Payroll API is in
+Key Vault
+======================================================================
+
+First client secret · Payments Team · Payroll API
+
+Lookout created a client secret for the Rotation binding, which started
+with a new one, and its value is in the Key Vault secret
+payroll-client-secret. Lookout rotates it from now on. Anything that
+reads it from there gets it; restart anything that reads it only when it
+starts.
+
+  New key ID  5f0c0000-0000-4000-8000-000000000001
+  Expires     31 May 2027, 09:30 UTC
+  Writes to   payroll-client-secret
+              https://contoso-payments.vault.azure.net/
+
+Open the Rotation binding:
+https://lookout.contoso.example/o/contoso/app-registrations/0b7c6d4e-2f1a-4c3b-9d8e-7f6a5b4c3d2e/bindings/3c2d0000-0000-4000-8000-000000000003
+
+-- 
+Lookout sent this to blake@contoso.example through Contoso’s Mail
+connection because you’re a member of the Payments Team.
+Stop Routine updates from the Payments Team:
+https://lookout.contoso.example/o/contoso/notifications?team=00000000-0000-4000-8000-000000000001&stop=routine
+Manage your notifications:
+https://lookout.contoso.example/o/contoso/notifications
+Open Lookout: https://lookout.contoso.example

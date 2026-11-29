@@ -106,6 +106,24 @@ func (e AuditObjectType) Valid() bool {
 	}
 }
 
+// Defines values for BindingStart.
+const (
+	Existing BindingStart = "existing"
+	New      BindingStart = "new"
+)
+
+// Valid indicates whether the value is a known member of the BindingStart enum.
+func (e BindingStart) Valid() bool {
+	switch e {
+	case Existing:
+		return true
+	case New:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for BindingState.
 const (
 	Active  BindingState = "active"
@@ -1865,6 +1883,15 @@ type BindingRegisteredVault struct {
 	Name RegisteredVaultName `json:"name"`
 }
 
+// BindingStart What a new Rotation binding starts with. `existing`: one of the app
+// registration's unmanaged client secrets, `clientSecretId`, which
+// Lookout rotates at once unless `adoptCurrentValue`. `new`: no client
+// secret of the app registration's; Lookout creates one as the
+// binding's first rotation, in the worker, and writes it to the Key
+// Vault secret. The client secrets already on the app registration
+// aren't changed.
+type BindingStart string
+
 // BindingState `active`: Lookout rotates it on schedule. `failing`: rotation has
 // failed repeatedly, or failed with the current client secret close to
 // expiry; Lookout keeps trying, and `lastError` says what to fix.
@@ -2285,14 +2312,17 @@ type CreateOrganizationRequest struct {
 }
 
 // CreateRotationBindingRequest Exactly one of `registeredVaultId` and `vaultUri` names the vault.
+// With `startFrom` `existing`, the default, `clientSecretId` is
+// required; with `new`, it and `adoptCurrentValue` must be left out.
 type CreateRotationBindingRequest struct {
 	// AdoptCurrentValue The vault already holds the selected client secret's value: adopt
 	// it as current, and write nothing. Otherwise Lookout rotates at
-	// once.
+	// once. Only with `startFrom` `existing`.
 	AdoptCurrentValue *bool `json:"adoptCurrentValue,omitempty"`
 
-	// ClientSecretId Lookout's ID for the client secret to start from.
-	ClientSecretId openapi_types.UUID `json:"clientSecretId"`
+	// ClientSecretId Lookout's ID for the client secret to start from, with
+	// `startFrom` `existing`. Leave it out with `new`.
+	ClientSecretId *openapi_types.UUID `json:"clientSecretId,omitempty"`
 
 	// ExtraRecipients Extra addresses that hear about the binding's events, besides the claiming Team's members.
 	ExtraRecipients *ExtraRecipients `json:"extraRecipients,omitempty"`
@@ -2321,6 +2351,15 @@ type CreateRotationBindingRequest struct {
 
 	// RegisteredVaultId A Registered vault shared with the Team that claims the app registration. Leave it out to send `vaultUri` instead.
 	RegisteredVaultId *BindingVaultId `json:"registeredVaultId,omitempty"`
+
+	// StartFrom What a new Rotation binding starts with. `existing`: one of the app
+	// registration's unmanaged client secrets, `clientSecretId`, which
+	// Lookout rotates at once unless `adoptCurrentValue`. `new`: no client
+	// secret of the app registration's; Lookout creates one as the
+	// binding's first rotation, in the worker, and writes it to the Key
+	// Vault secret. The client secrets already on the app registration
+	// aren't changed.
+	StartFrom *BindingStart `json:"startFrom,omitempty"`
 
 	// VaultUri A Key Vault's URI: `https://<vault name>.vault.azure.net/`, or under
 	// a DNS suffix the deployment allows for sovereign clouds. Lookout
@@ -3816,10 +3855,18 @@ type Role string
 
 // RotationBinding A standing rotation arrangement on an app registration: which Key
 // Vault secret to write, when to rotate, and who to notify. It has
-// one current client secret, and tracks the superseded ones it
-// replaced, which stay valid until they expire.
+// one current client secret, from its first rotation on if it was
+// created with a new one, and tracks the superseded ones it replaced,
+// which stay valid until they expire.
 type RotationBinding struct {
 	AppRegistrationId openapi_types.UUID `json:"appRegistrationId"`
+
+	// AwaitingFirstClientSecret Whether it has no client secret yet: it was created with a new
+	// client secret, and no rotation has written one to its Key Vault
+	// secret. Its first rotation is queued, in progress, or failed and
+	// retried, as `rotation`, `lastError` and `state` say. Nothing is
+	// in the vault from it until then.
+	AwaitingFirstClientSecret bool `json:"awaitingFirstClientSecret"`
 
 	// BlockedExtraRecipients Those of `extraRecipients` outside the Organization's Allowed
 	// domains, which get nothing until a domain is allowed or they're
@@ -3831,7 +3878,8 @@ type RotationBinding struct {
 	ConsecutiveFailures int        `json:"consecutiveFailures"`
 	CreatedAt           time.Time  `json:"createdAt"`
 
-	// CurrentClientSecret Its current client secret, the one most recently written to its Key Vault secret.
+	// CurrentClientSecret Its current client secret, the one most recently written to its
+	// Key Vault secret. Null while `awaitingFirstClientSecret`.
 	CurrentClientSecret *ManagedClientSecret `json:"currentClientSecret"`
 
 	// Effective The values it rotates with now. Null if they no longer resolve, as `invalidReason` explains.

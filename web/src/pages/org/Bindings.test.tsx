@@ -155,6 +155,7 @@ const binding: RotationBinding = {
     cleanupQueued: false,
     cleanupError: null,
   },
+  awaitingFirstClientSecret: false,
   supersededClientSecrets: [superseded],
   note: emptyNote,
   warning: null,

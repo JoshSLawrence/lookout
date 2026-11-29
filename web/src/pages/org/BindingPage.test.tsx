@@ -116,6 +116,7 @@ const healthy: RotationBinding = {
   rotationQueued: false,
   rotation: null,
   currentClientSecret: currentSecret,
+  awaitingFirstClientSecret: false,
   supersededClientSecrets: [supersededSecret],
   note: emptyNote,
   warning: null,

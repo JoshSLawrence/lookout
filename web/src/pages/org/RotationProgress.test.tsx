@@ -82,6 +82,7 @@ const idle: RotationBinding = {
     cleanupQueued: false,
     cleanupError: null,
   },
+  awaitingFirstClientSecret: false,
   supersededClientSecrets: [
     {
       keyId: "6d6d6d6d-0000-4000-8000-000000000001",

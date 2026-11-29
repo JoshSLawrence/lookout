@@ -251,6 +251,26 @@ func TestFakeGraphThrottlingCounts(t *testing.T) {
 	}
 }
 
+// An addPassword for a rotation into FakeGraphRefusingName is refused
+// as Graph refuses one, whatever else the test has set, and creates nothing.
+func TestFakeGraphRefusingNameByName(t *testing.T) {
+	g := azure.NewFakeGraph()
+	tid := azure.FakeTenants[0].TenantID
+	app := g.AddApplication(tid, azure.FakeApp{DisplayName: "Refused"})
+	tg := g.Tenant(azure.FakeConnection(tid))
+	_, err := tg.AddPassword(t.Context(), app.ObjectID, "Lookout: "+azure.FakeGraphRefusingName+" 2026-11-29 · 0123abcd", time.Now().Add(time.Hour))
+	ge := azure.GraphErrorOf(err)
+	if ge == nil || ge.Status != 400 || ge.Code != "Fake_AddPasswordRefused" || ge.Message != azure.FakeAddPasswordRefusal().Message {
+		t.Fatalf("addPassword: %v, want the fake's refusal", err)
+	}
+	if n := g.PasswordsAdded(tid); n != 0 {
+		t.Errorf("%d client secrets added", n)
+	}
+	if _, err := tg.AddPassword(t.Context(), app.ObjectID, "Lookout: another-name 2026-11-29 · 0123abcd", time.Now().Add(time.Hour)); err != nil {
+		t.Errorf("another name: %v", err)
+	}
+}
+
 // The fake's client secret values are shaped like Entra's, so never like an
 // error code, unless the test chooses them.
 func TestFakeGraphClientSecretValues(t *testing.T) {

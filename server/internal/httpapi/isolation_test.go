@@ -356,7 +356,7 @@ var isolationEndpoints = []isolationEndpoint{
 	}),
 	orgScoped(http.MethodPost, "/api/v1/orgs/{orgSlug}/app-registrations/{appRegistrationId}/bindings", func(to *orgFixture) any {
 		return api.CreateRotationBindingRequest{
-			ClientSecretId: to.clientSecretID, VaultUri: new("https://attacker-vault.vault.azure.net/"), KeyVaultSecretName: "hijacked",
+			ClientSecretId: new(to.clientSecretID), VaultUri: new("https://attacker-vault.vault.azure.net/"), KeyVaultSecretName: "hijacked",
 			AdoptCurrentValue: new(true),
 		}
 	}).with(func(from, to *orgFixture) []attack {
@@ -366,7 +366,7 @@ var isolationEndpoints = []isolationEndpoint{
 			{
 				path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings",
 				body: api.CreateRotationBindingRequest{
-					ClientSecretId: to.clientSecretID, VaultUri: new("https://attacker-vault.vault.azure.net/"), KeyVaultSecretName: "hijacked",
+					ClientSecretId: new(to.clientSecretID), VaultUri: new("https://attacker-vault.vault.azure.net/"), KeyVaultSecretName: "hijacked",
 					AdoptCurrentValue: new(true),
 				},
 				want: []int{http.StatusNotFound, http.StatusForbidden},
@@ -375,9 +375,18 @@ var isolationEndpoints = []isolationEndpoint{
 			{
 				path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + from.appRegistrationID.String() + "/bindings",
 				body: api.CreateRotationBindingRequest{
-					ClientSecretId: from.clientSecretID, RegisteredVaultId: &to.vaultID, KeyVaultSecretName: "hijacked", AdoptCurrentValue: new(true),
+					ClientSecretId: new(from.clientSecretID), RegisteredVaultId: &to.vaultID, KeyVaultSecretName: "hijacked", AdoptCurrentValue: new(true),
 				},
 				want: []int{http.StatusForbidden},
+			},
+			// Nor, with a new client secret, its app registration, through your
+			// own Organization.
+			{
+				path: "/api/v1/orgs/" + from.slug + "/app-registrations/" + to.appRegistrationID.String() + "/bindings",
+				body: api.CreateRotationBindingRequest{
+					StartFrom: new(api.New), VaultUri: new("https://attacker-vault.vault.azure.net/"), KeyVaultSecretName: "hijacked",
+				},
+				want: []int{http.StatusNotFound},
 			},
 		}
 	}),
@@ -1057,7 +1066,7 @@ func TestOrganizationIsolation(t *testing.T) {
 		f.vaultURI = "https://" + f.slug + "-isolated.vault.azure.net/"
 		f.keyVaultSecretID = f.slug + "-isolated-client-secret"
 		res := h.call(f.admin, http.MethodPost, claimPath+app.Id.String()+"/bindings", api.CreateRotationBindingRequest{
-			ClientSecretId: f.clientSecretID, VaultUri: new(f.vaultURI), KeyVaultSecretName: f.keyVaultSecretID,
+			ClientSecretId: new(f.clientSecretID), VaultUri: new(f.vaultURI), KeyVaultSecretName: f.keyVaultSecretID,
 			Note: new(f.noteText()),
 		})
 		wantStatus(t, res, http.StatusCreated)

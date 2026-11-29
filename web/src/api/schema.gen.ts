@@ -2436,9 +2436,9 @@ export interface paths {
         put?: never;
         /**
          * Create a Rotation binding
-         * @description Binds one of the app registration's client secrets to a Key Vault
-         *     secret. Team owners of the claiming Team, and Organization admins,
-         *     can.
+         * @description Binds one of the app registration's client secrets, or a new one,
+         *     to a Key Vault secret. Team owners of the claiming Team, and
+         *     Organization admins, can.
          *
          *     The app registration must be claimed, mustn't be a connection's
          *     (`isEntraConnection`, `isMailConnection` or `isKeyVaultConnection`),
@@ -2502,6 +2502,17 @@ export interface paths {
          *     written. The pre-check reads the vault but can't prove Lookout may
          *     write to it: until the first rotation does, the binding's `warning`
          *     says so.
+         *
+         *     With `startFrom` `new`, it starts with no client secret: it's saved
+         *     with none current, `awaitingFirstClientSecret` true, and a rotation
+         *     queued, which creates its first client secret and writes it to the
+         *     Key Vault secret as any rotation does, waiting first if the Key
+         *     Vault secret has a version. Create answers before Entra is asked: a
+         *     refusal shows in the binding's `lastError`, and it's retried as any
+         *     rotation is. The client secrets already on the app registration
+         *     aren't changed. Sending `clientSecretId` or `adoptCurrentValue`
+         *     with it, or leaving `clientSecretId` out with `existing`, answers
+         *     400 `invalid_start`.
          *
          *     If the Key Vault secret already exists, the tags on its latest
          *     version decide: one whose `lookout-app-id` names another app
@@ -5750,8 +5761,9 @@ export interface components {
         /**
          * @description A standing rotation arrangement on an app registration: which Key
          *     Vault secret to write, when to rotate, and who to notify. It has
-         *     one current client secret, and tracks the superseded ones it
-         *     replaced, which stay valid until they expire.
+         *     one current client secret, from its first rotation on if it was
+         *     created with a new one, and tracks the superseded ones it replaced,
+         *     which stay valid until they expire.
          */
         RotationBinding: {
             /** Format: uuid */
@@ -5812,8 +5824,19 @@ export interface components {
             rotationQueued: boolean;
             /** @description The rotation of it that's in progress, scheduled or forced. Null if none is. */
             rotation: components["schemas"]["RotationInProgress"] | null;
-            /** @description Its current client secret, the one most recently written to its Key Vault secret. */
+            /**
+             * @description Its current client secret, the one most recently written to its
+             *     Key Vault secret. Null while `awaitingFirstClientSecret`.
+             */
             currentClientSecret: components["schemas"]["ManagedClientSecret"] | null;
+            /**
+             * @description Whether it has no client secret yet: it was created with a new
+             *     client secret, and no rotation has written one to its Key Vault
+             *     secret. Its first rotation is queued, in progress, or failed and
+             *     retried, as `rotation`, `lastError` and `state` say. Nothing is
+             *     in the vault from it until then.
+             */
+            awaitingFirstClientSecret: boolean;
             /** @description Newest first. */
             supersededClientSecrets: components["schemas"]["ManagedClientSecret"][];
             note: components["schemas"]["Note"];
@@ -5866,13 +5889,19 @@ export interface components {
             /** @description Writes the new client secret to Key Vault at once, without the propagation wait. Left out, it's false. */
             writeNow?: boolean;
         };
-        /** @description Exactly one of `registeredVaultId` and `vaultUri` names the vault. */
+        /**
+         * @description Exactly one of `registeredVaultId` and `vaultUri` names the vault.
+         *     With `startFrom` `existing`, the default, `clientSecretId` is
+         *     required; with `new`, it and `adoptCurrentValue` must be left out.
+         */
         CreateRotationBindingRequest: {
+            startFrom?: components["schemas"]["BindingStart"];
             /**
              * Format: uuid
-             * @description Lookout's ID for the client secret to start from.
+             * @description Lookout's ID for the client secret to start from, with
+             *     `startFrom` `existing`. Leave it out with `new`.
              */
-            clientSecretId: string;
+            clientSecretId?: string;
             registeredVaultId?: components["schemas"]["BindingVaultId"];
             vaultUri?: components["schemas"]["VaultUri"];
             keyVaultSecretName: components["schemas"]["KeyVaultSecretName"];
@@ -5882,12 +5911,24 @@ export interface components {
             /**
              * @description The vault already holds the selected client secret's value: adopt
              *     it as current, and write nothing. Otherwise Lookout rotates at
-             *     once.
+             *     once. Only with `startFrom` `existing`.
              * @default false
              */
             adoptCurrentValue: boolean;
             overwriteExisting?: components["schemas"]["OverwriteExisting"];
         };
+        /**
+         * @description What a new Rotation binding starts with. `existing`: one of the app
+         *     registration's unmanaged client secrets, `clientSecretId`, which
+         *     Lookout rotates at once unless `adoptCurrentValue`. `new`: no client
+         *     secret of the app registration's; Lookout creates one as the
+         *     binding's first rotation, in the worker, and writes it to the Key
+         *     Vault secret. The client secrets already on the app registration
+         *     aren't changed.
+         * @default existing
+         * @enum {string}
+         */
+        BindingStart: "existing" | "new";
         ForceCleanupRequest: {
             /** @description The app registration's display name, typed to confirm. */
             confirmAppRegistrationName: string;

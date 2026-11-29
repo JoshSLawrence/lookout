@@ -1,8 +1,10 @@
-{{define "title"}}A client secret of {{.AppRegistrationName}} was rotated{{end}}
+{{define "title"}}{{if .First}}The first client secret of a new Rotation binding of {{.AppRegistrationName}} is in Key Vault{{else}}A client secret of {{.AppRegistrationName}} was rotated{{end}}{{end}}
 
 {{- define "body" -}}
-{{if .Forced}}Someone forced a rotation: the{{else}}The{{end}} new value is in the Key Vault secret {{.KeyVaultSecretName}}.
-{{- if and .SupersededKeyID .SupersededExpired}} The client secret it replaced had already expired, so anything still using it can’t sign in: make sure everything reads the new value now, and restart anything that reads it only when it starts.
+{{if .First}}Lookout created a client secret for the Rotation binding, which started with a new one, and its value is in the Key Vault secret {{.KeyVaultSecretName}}. Lookout rotates it from now on.
+{{- else}}{{if .Forced}}Someone forced a rotation: the{{else}}The{{end}} new value is in the Key Vault secret {{.KeyVaultSecretName}}.{{end}}
+{{- if .First}} Anything that reads it from there gets it; restart anything that reads it only when it starts.
+{{- else if and .SupersededKeyID .SupersededExpired}} The client secret it replaced had already expired, so anything still using it can’t sign in: make sure everything reads the new value now, and restart anything that reads it only when it starts.
 {{- else if and .SupersededKeyID .SupersededExpiresAt}} The superseded client secret works until {{date .SupersededExpiresAt}}: before then, make sure everything reads the new value, and restart anything that reads it only when it starts.
 {{- else if .SupersededKeyID}} The superseded client secret works until it expires: before then, make sure everything reads the new value, and restart anything that reads it only when it starts.
 {{- else}} Anything that reads it from there gets the new one; restart anything that reads it only when it starts.

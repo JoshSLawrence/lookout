@@ -962,6 +962,9 @@ func (f *fakeTenantGraph) AddPassword(ctx context.Context, objectID uuid.UUID, d
 	if err := t.mayWrite(a); err != nil {
 		return NewClientSecret{}, err
 	}
+	if strings.Contains(displayName, FakeGraphRefusingName) {
+		return NewClientSecret{}, FakeAddPasswordRefusal()
+	}
 	if t.failAdd > 0 {
 		t.failAdd--
 		if t.addErr != nil {
@@ -1103,6 +1106,25 @@ func (g *FakeGraph) FailNextAddPasswords(tenantID uuid.UUID, n int) {
 	defer g.mu.Unlock()
 	t := g.mustTenant(tenantID)
 	t.failAdd, t.addErr = n, nil
+}
+
+// FakeGraphRefusingName is a Key Vault secret name whose rotations Graph
+// always refuses in fake mode, as FakeVaultWriteFails is a vault whose writes
+// Key Vault does: an addPassword whose display name, which every rotation's
+// starts with "Lookout: " and the Key Vault secret name, has it, is refused
+// with FakeAddPasswordRefusal. End-to-end tests use it, as they can't reach
+// the fake to set RefuseNextAddPasswords.
+const FakeGraphRefusingName = "lookout-fake-graph-refuses"
+
+// FakeAddPasswordRefusal is how the fake refuses an addPassword for
+// FakeGraphRefusingName: a 400 shaped like Graph's, with markup in its
+// message that must be shown as text.
+func FakeAddPasswordRefusal() *GraphError {
+	return &GraphError{
+		Status: 400, Code: "Fake_AddPasswordRefused",
+		Message:   "The fake Graph refuses <b>addPassword</b> for " + FakeGraphRefusingName + ".",
+		RequestID: "00000000-0000-4000-8000-0000000fa1ed",
+	}
 }
 
 // RefuseNextAddPasswords makes the next n addPassword calls to a tenant fail

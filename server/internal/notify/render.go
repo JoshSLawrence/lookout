@@ -118,6 +118,10 @@ type RotatedData struct {
 	// Forced is whether someone asked for it, rather than the rotation
 	// threshold.
 	Forced bool `json:"forced"`
+	// First is whether it wrote the binding's first client secret: the
+	// binding was created with a new one, so nothing was superseded, and
+	// nobody forced it. It's said instead of Forced.
+	First bool `json:"first,omitempty"`
 	// AppRegistrationURL is the app registration's page.
 	AppRegistrationURL string `json:"appRegistrationUrl"`
 	// RotationBindingURL is the Rotation binding's page, which the button

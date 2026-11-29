@@ -2,15 +2,23 @@
 {{- if and .SupersededKeyID .SupersededExpired}}Restart apps now · {{.TeamName}} Team. The new value is in {{.KeyVaultSecretName}}; the superseded one had already expired.
 {{- else if and .SupersededKeyID .SupersededExpiresAt}}Restart apps by {{deadline .SupersededExpiresAt}} · {{.TeamName}} Team. The new value is in {{.KeyVaultSecretName}}; the superseded one works until then.
 {{- else if .SupersededKeyID}}Restart apps before the old value expires · {{.TeamName}} Team. The new value is in {{.KeyVaultSecretName}}; the superseded one works until it expires.
+{{- else if .First}}First client secret in Key Vault · {{.TeamName}} Team. Its value is in {{.KeyVaultSecretName}}.
 {{- else}}New value in Key Vault · {{.TeamName}} Team. {{if .Forced}}Someone forced a rotation: the{{else}}The{{end}} new value is in {{.KeyVaultSecretName}}.
 {{- end}}
 {{- end}}
 
 {{- define "content" -}}
+{{- if .First -}}
+{{template "eyebrow" (eyebrow (pill "success" "First client secret") (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
+{{template "title" (printf "The first client secret of a new Rotation binding of %s is in Key Vault" .AppRegistrationName)}}
+{{template "lede" (rich "Lookout created a client secret for the Rotation binding, which started with a new one, and its value is in the Key Vault secret " (strong .KeyVaultSecretName) ". Lookout rotates it from now on. Anything that reads it from there gets it; restart anything that reads it only when it starts.")}}
+{{- else -}}
 {{template "eyebrow" (eyebrow (pill "success" (or (and .Forced "Forced rotation") "Rotated")) (printf "%s Team · %s" .TeamName .AppRegistrationName))}}
 {{template "title" (printf "A client secret of %s was rotated" .AppRegistrationName)}}
+{{- end}}
 {{- $new := rich (or (and .Forced "Someone forced a rotation: the") "The") " new value is in the Key Vault secret " (strong .KeyVaultSecretName) "."}}
-{{- if and .SupersededKeyID .SupersededExpired}}
+{{- if .First}}
+{{- else if and .SupersededKeyID .SupersededExpired}}
 {{template "lede" (rich $new " The client secret it replaced had already expired, so anything still using it can’t sign in: make sure everything reads the new value now, and restart anything that reads it only when it starts.")}}
 {{- else if and .SupersededKeyID .SupersededExpiresAt}}
 {{template "lede" (rich $new " The superseded client secret works until " (strong (date .SupersededExpiresAt)) ": before then, make sure everything reads the new value, and restart anything that reads it only when it starts.")}}
@@ -19,7 +27,7 @@
 {{- else}}
 {{template "lede" (rich $new " Anything that reads it from there gets the new one; restart anything that reads it only when it starts.")}}
 {{- end}}
-{{template "deftable" (deftable "New client secret"
+{{template "deftable" (deftable (or (and .First "First client secret") "New client secret")
   (row "New key ID" "mono" .NewKeyID)
   (row "Expires" "text" (date .ExpiresAt))
   (and .SupersededKeyID (row "Superseded key ID" "mono" .SupersededKeyID))

@@ -118,6 +118,11 @@ func samples() []sample {
 	rotatedLate.SupersededExpiresAt, rotatedLate.SupersededExpired = &justExpired, true
 	rotatedForced := rotated
 	rotatedForced.Forced, rotatedForced.SupersededKeyID, rotatedForced.SupersededExpiresAt = true, "", nil
+	// rotatedFirst wrote the first client secret of a binding created with a
+	// new one: nothing was superseded. Its rotation was asked for on
+	// creation, so it's forced too, which First says instead.
+	rotatedFirst := rotatedForced
+	rotatedFirst.First = true
 
 	deleted := DeletedData{
 		OrganizationName: "Contoso", TeamName: "Payments", AppRegistrationName: "Payroll API",
@@ -354,6 +359,7 @@ func samples() []sample {
 		{"rotated_undated", KindRotated, rotatedUndated},
 		{"rotated_late", KindRotated, rotatedLate},
 		{"rotated_forced", KindRotated, rotatedForced},
+		{"rotated_first", KindRotated, rotatedFirst},
 		{"rotation_failed", KindRotationFailed, rotationFailed},
 		{"rotation_failed_once", KindRotationFailed, rotationFailedOnce},
 		{"rotation_failed_five_times", KindRotationFailed, rotationFailedFive},
