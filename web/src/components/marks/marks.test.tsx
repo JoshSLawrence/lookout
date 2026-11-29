@@ -112,6 +112,15 @@ describe("assets/icon.svg", () => {
     expect(icon.getAttribute("viewBox")).toBe("0 0 64 64");
     expect(icon.querySelector("clipPath rect")?.getAttribute("rx")).toBe("14");
     expect(icon.querySelector("[clip-path] > g")?.getAttribute("transform")).toBe("scale(2)");
+    // Every shape is drawn at 2x, in the tile, and none is an edge: the
+    // email's PNG gets its edge from mise run icons.
+    for (const shape of icon.querySelectorAll("circle, rect, path")) {
+      if (shape.closest("clipPath")) continue;
+      expect(shape.closest("g[transform]")?.getAttribute("transform"), shape.outerHTML).toBe(
+        "scale(2)",
+      );
+    }
+    expect(icon.querySelector(".edge, [stroke]")).toBeNull();
     expect(tileShapes(icon, faviconFill)).toEqual(tileShapes(drawn(), drawingFillIn(token)));
     expect(
       [...icon.querySelectorAll("stop")].map((s) => s.getAttribute("stop-color")?.toLowerCase()),

@@ -106,7 +106,7 @@ describe("SignInPage", () => {
     expect(screen.getByTestId("brand-mark")).toHaveAttribute("data-palette-mark", "tidewater");
   });
 
-  it("shows the colour scheme's own mark", async () => {
+  it("shows the mark in the colour scheme's own colours", async () => {
     document.documentElement.dataset.palette = "evergreen";
     server.use(handlers.getMeta());
     renderApp("/sign-in?signedOut=true");

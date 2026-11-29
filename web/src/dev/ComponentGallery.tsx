@@ -818,7 +818,7 @@ function Cards() {
           {palettes.map((p) => (
             <BrandMark key={p.id} palette={p.id} />
           ))}
-          <span className="text-sm text-fg-2">and each colour scheme’s</span>
+          <span className="text-sm text-fg-2">and in each colour scheme’s colours</span>
         </div>
       </div>
     </Section>
