@@ -2,6 +2,7 @@ package httpapi_test
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -285,6 +286,16 @@ func TestTeamDefaultVaultURIFollowsTheVaults(t *testing.T) {
 	wantStatus(t, o.setTeamVault(o.blake, o.payments.Id, byURI(testVault), true), http.StatusOK)
 	wantStatus(t, o.setTeamVault(o.dana, o.ops.Id, byURI(testVault), false), http.StatusOK)
 	wantStatus(t, o.setTeamVault(o.avery, o.payments.Id, byURI(otherVault), true), http.StatusOK)
+
+	// The setting for unregistered vaults lists them, for its dialogs to say
+	// what a change clears.
+	got := h.keyVaultSettings(o.avery, "contoso").TeamDefaultVaultUris
+	if want := []api.TeamDefaultVaultUri{
+		{TeamId: o.ops.Id, Team: "Operations", VaultUri: testVault},
+		{TeamId: o.payments.Id, Team: "Payments", VaultUri: otherVault, Locked: true},
+	}; !slices.Equal(got, want) {
+		t.Errorf("the Teams' default vault URIs = %+v, want %+v", got, want)
+	}
 
 	// Registered at testVault, shared with Operations only.
 	opsBefore := h.teamDefaultsVersion(o.ops.Id)

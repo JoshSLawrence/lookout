@@ -4700,6 +4700,22 @@ export interface components {
             version: number;
             /** @description How many Rotation bindings are on unregistered vaults. Changing the setting changes none of them. */
             unregisteredBindingCount: number;
+            /**
+             * @description The Teams whose default Key Vault is an unregistered vault, by
+             *     name. Allowing only Registered vaults clears each, with its
+             *     Lock; registering a vault at one makes it that Registered vault
+             *     for a Team it's shared with, and clears it for one it isn't.
+             */
+            teamDefaultVaultUris: components["schemas"]["TeamDefaultVaultUri"][];
+        };
+        TeamDefaultVaultUri: {
+            /** Format: uuid */
+            teamId: string;
+            /** @description The Team's name. */
+            team: string;
+            vaultUri: string;
+            /** @description Whether the Team Locks its default Key Vault. */
+            locked: boolean;
         };
         UpdateKeyVaultSettingsRequest: {
             unregisteredVaults: components["schemas"]["UnregisteredVaults"];

@@ -2653,6 +2653,12 @@ type KeyVaultSecretName = string
 
 // KeyVaultSettings The Organization's setting for unregistered vaults, for Organization admins.
 type KeyVaultSettings struct {
+	// TeamDefaultVaultUris The Teams whose default Key Vault is an unregistered vault, by
+	// name. Allowing only Registered vaults clears each, with its
+	// Lock; registering a vault at one makes it that Registered vault
+	// for a Team it's shared with, and clears it for one it isn't.
+	TeamDefaultVaultUris []TeamDefaultVaultUri `json:"teamDefaultVaultUris"`
+
 	// UnregisteredBindingCount How many Rotation bindings are on unregistered vaults. Changing the setting changes none of them.
 	UnregisteredBindingCount int `json:"unregisteredBindingCount"`
 
@@ -4375,6 +4381,17 @@ type TeamDefaultVault struct {
 	// RegisteredVault The Registered vault, or null for an unregistered one.
 	RegisteredVault *TeamDefaultRegisteredVault `json:"registeredVault"`
 	VaultUri        string                      `json:"vaultUri"`
+}
+
+// TeamDefaultVaultUri defines model for TeamDefaultVaultUri.
+type TeamDefaultVaultUri struct {
+	// Locked Whether the Team Locks its default Key Vault.
+	Locked bool `json:"locked"`
+
+	// Team The Team's name.
+	Team     string             `json:"team"`
+	TeamId   openapi_types.UUID `json:"teamId"`
+	VaultUri string             `json:"vaultUri"`
 }
 
 // TeamDigest When a Team's Team digest goes out to its members.

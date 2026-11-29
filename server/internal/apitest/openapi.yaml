@@ -8913,6 +8913,7 @@ components:
         - unregisteredVaultConnection
         - version
         - unregisteredBindingCount
+        - teamDefaultVaultUris
       properties:
         unregisteredVaults:
           $ref: "#/components/schemas/UnregisteredVaults"
@@ -8934,6 +8935,35 @@ components:
           type: integer
           minimum: 0
           description: How many Rotation bindings are on unregistered vaults. Changing the setting changes none of them.
+        teamDefaultVaultUris:
+          type: array
+          description: |
+            The Teams whose default Key Vault is an unregistered vault, by
+            name. Allowing only Registered vaults clears each, with its
+            Lock; registering a vault at one makes it that Registered vault
+            for a Team it's shared with, and clears it for one it isn't.
+          items:
+            $ref: "#/components/schemas/TeamDefaultVaultUri"
+    TeamDefaultVaultUri:
+      type: object
+      additionalProperties: false
+      required:
+        - teamId
+        - team
+        - vaultUri
+        - locked
+      properties:
+        teamId:
+          type: string
+          format: uuid
+        team:
+          type: string
+          description: The Team's name.
+        vaultUri:
+          type: string
+        locked:
+          type: boolean
+          description: Whether the Team Locks its default Key Vault.
     UpdateKeyVaultSettingsRequest:
       type: object
       additionalProperties: false

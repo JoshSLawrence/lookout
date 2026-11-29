@@ -253,6 +253,10 @@ func (s *Server) ListUnregisteredVaults(ctx context.Context, _ api.ListUnregiste
 func keyVaultSettingsJSON(v keyvaults.SettingsView) api.KeyVaultSettings {
 	out := api.KeyVaultSettings{
 		UnregisteredVaults: api.UnregisteredVaultsRegisteredOnly, Version: v.Version, UnregisteredBindingCount: int(v.Bindings),
+		TeamDefaultVaultUris: make([]api.TeamDefaultVaultUri, len(v.TeamDefaults)),
+	}
+	for i, t := range v.TeamDefaults {
+		out.TeamDefaultVaultUris[i] = api.TeamDefaultVaultUri{TeamId: t.TeamID, Team: t.Team, VaultUri: t.VaultURI, Locked: t.Locked}
 	}
 	if v.UnregisteredAllowed {
 		out.UnregisteredVaults = api.UnregisteredVaultsAllowed

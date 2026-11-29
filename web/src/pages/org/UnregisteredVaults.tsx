@@ -390,6 +390,21 @@ function SettingsDialog({ orgSlug, settings }: { orgSlug: string; settings: KeyV
           />
         )}
         {draft.allowed && <Warning connection={draft.connection} />}
+        {!draft.allowed &&
+          base.unregisteredVaults === "allowed" &&
+          base.teamDefaultVaultUris.length > 0 && (
+            <Callout
+              tone="warning"
+              title={`Allowing only Registered vaults clears the default Key Vault of ${plural(base.teamDefaultVaultUris.length, "Team")}.`}
+            >
+              <p>
+                {base.teamDefaultVaultUris
+                  .map((t) => `${t.team} (${vaultHost(t.vaultUri)}${t.locked ? ", Locked" : ""})`)
+                  .join(", ")}
+                . Each Team’s Activity records it.
+              </p>
+            </Callout>
+          )}
         {n > 0 && (
           <Callout
             tone="info"

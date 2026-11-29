@@ -108,6 +108,7 @@ const writerRef = {
 const settings = (over: Partial<KeyVaultSettings> = {}): KeyVaultSettings => ({
   unregisteredVaults: "allowed",
   unregisteredVaultConnection: null,
+  teamDefaultVaultUris: [],
   version: 4,
   unregisteredBindingCount: 19,
   ...over,
@@ -247,6 +248,36 @@ describe("the setting for unregistered vaults", () => {
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     });
     expect(screen.getByRole("button", { name: change })).toHaveFocus();
+  });
+
+  it("says whose default Key Vault allowing only Registered vaults clears", async () => {
+    open(
+      settings({
+        teamDefaultVaultUris: [
+          {
+            teamId: "t1",
+            team: "Identity",
+            vaultUri: "https://kv-contoso-legacy.vault.azure.net/",
+            locked: true,
+          },
+          {
+            teamId: "t2",
+            team: "Payments",
+            vaultUri: "https://kv-contoso-old.vault.azure.net/",
+            locked: false,
+          },
+        ],
+      }),
+    );
+    const form = await openSettings();
+    expect(form).not.toHaveTextContent("clears the default Key Vault");
+    await userEvent.click(only(form));
+    expect(form).toHaveTextContent(
+      "Allowing only Registered vaults clears the default Key Vault of 2 Teams.",
+    );
+    expect(form).toHaveTextContent(
+      "Identity (kv-contoso-legacy.vault.azure.net, Locked), Payments (kv-contoso-old.vault.azure.net). Each Team’s Activity records it.",
+    );
   });
 
   it("allows them with one connection, warning what that lets Team owners do", async () => {

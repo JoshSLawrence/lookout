@@ -211,3 +211,13 @@ FROM team_rotation_defaults r
 JOIN teams tm ON tm.id = r.team_id AND tm.organization_id = r.organization_id
 WHERE r.organization_id = @organization_id AND r.registered_vault_id = @registered_vault_id
 ORDER BY lower(tm.name), tm.id;
+
+-- name: ListTeamDefaultVaultURIs :many
+-- The Teams whose default Key Vault is a vault URI, an unregistered vault,
+-- by name: what registering a vault there changes or clears, and what
+-- allowing only Registered vaults clears.
+SELECT r.team_id, tm.name AS team_name, r.vault_uri::text AS vault_uri, r.vault_locked
+FROM team_rotation_defaults r
+JOIN teams tm ON tm.id = r.team_id AND tm.organization_id = r.organization_id
+WHERE r.organization_id = @organization_id AND r.vault_uri IS NOT NULL
+ORDER BY lower(tm.name), tm.id;

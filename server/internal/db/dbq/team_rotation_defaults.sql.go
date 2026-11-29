@@ -476,6 +476,49 @@ func (q *Queries) ListTeamDefaultValues(ctx context.Context, organizationID uuid
 	return items, nil
 }
 
+const listTeamDefaultVaultURIs = `-- name: ListTeamDefaultVaultURIs :many
+SELECT r.team_id, tm.name AS team_name, r.vault_uri::text AS vault_uri, r.vault_locked
+FROM team_rotation_defaults r
+JOIN teams tm ON tm.id = r.team_id AND tm.organization_id = r.organization_id
+WHERE r.organization_id = $1 AND r.vault_uri IS NOT NULL
+ORDER BY lower(tm.name), tm.id
+`
+
+type ListTeamDefaultVaultURIsRow struct {
+	TeamID      uuid.UUID
+	TeamName    string
+	VaultUri    string
+	VaultLocked bool
+}
+
+// The Teams whose default Key Vault is a vault URI, an unregistered vault,
+// by name: what registering a vault there changes or clears, and what
+// allowing only Registered vaults clears.
+func (q *Queries) ListTeamDefaultVaultURIs(ctx context.Context, organizationID uuid.UUID) ([]ListTeamDefaultVaultURIsRow, error) {
+	rows, err := q.db.Query(ctx, listTeamDefaultVaultURIs, organizationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListTeamDefaultVaultURIsRow
+	for rows.Next() {
+		var i ListTeamDefaultVaultURIsRow
+		if err := rows.Scan(
+			&i.TeamID,
+			&i.TeamName,
+			&i.VaultUri,
+			&i.VaultLocked,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTeamDefaultVaults = `-- name: ListTeamDefaultVaults :many
 SELECT r.team_id, tm.name AS team_name, r.registered_vault_id, r.vault_uri, r.vault_locked,
     rv.name AS registered_vault_name, rv.vault_uri AS registered_vault_uri,

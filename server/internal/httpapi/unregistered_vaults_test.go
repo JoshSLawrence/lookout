@@ -90,6 +90,16 @@ func (o *bindingsOrg) onOrders(orders api.AppRegistration, req api.CreateRotatio
 	return o.createBinding(o.blake, orders, *orders.ClientSecrets[0].DisplayName, req)
 }
 
+// sameKeyVaultSettings reports whether got and want are the same setting,
+// with the same connection and the same Teams' default vault URIs, in
+// order.
+func sameKeyVaultSettings(got, want api.KeyVaultSettings) bool {
+	a, b := got.UnregisteredVaultConnection, want.UnregisteredVaultConnection
+	return got.UnregisteredVaults == want.UnregisteredVaults && got.Version == want.Version &&
+		got.UnregisteredBindingCount == want.UnregisteredBindingCount &&
+		(a == nil) == (b == nil) && (a == nil || *a == *b) && slices.Equal(got.TeamDefaultVaultUris, want.TeamDefaultVaultUris)
+}
+
 // TestNewOrganizationStartsWithRegisteredVaultsOnly covers the setting a new
 // Organization starts with, and what it does, whoever asks.
 func TestNewOrganizationStartsWithRegisteredVaultsOnly(t *testing.T) {
@@ -97,7 +107,7 @@ func TestNewOrganizationStartsWithRegisteredVaultsOnly(t *testing.T) {
 	o := &bindingsOrg{claimsOrg: newClaimsOrg(t)}
 	h := o.h
 	wantStatus(t, h.claim(o.blake, o.hr.Id, o.payments.Id), http.StatusOK)
-	if got := h.keyVaultSettings(o.avery, "contoso"); got != (api.KeyVaultSettings{UnregisteredVaults: api.UnregisteredVaultsRegisteredOnly, Version: 1}) {
+	if got := h.keyVaultSettings(o.avery, "contoso"); !sameKeyVaultSettings(got, api.KeyVaultSettings{UnregisteredVaults: api.UnregisteredVaultsRegisteredOnly, Version: 1}) {
 		t.Errorf("a new Organization starts with %+v", got)
 	}
 	if list := decode[api.TeamKeyVaultList](t, h.get(o.blake.Client, teamPath("contoso", o.payments.Id)+"/key-vaults")); list.UnregisteredVaultsAllowed {
@@ -134,7 +144,7 @@ func TestMigrationLeavesExistingOrganizationsAsTheyWere(t *testing.T) {
 
 	h.migrateTo(43)
 	h.migrateToLatest()
-	if got := h.keyVaultSettings(o.avery, "contoso"); got != (api.KeyVaultSettings{UnregisteredVaults: api.UnregisteredVaultsAllowed, Version: 1, UnregisteredBindingCount: 2}) {
+	if got := h.keyVaultSettings(o.avery, "contoso"); !sameKeyVaultSettings(got, api.KeyVaultSettings{UnregisteredVaults: api.UnregisteredVaultsAllowed, Version: 1, UnregisteredBindingCount: 2}) {
 		t.Errorf("an Organization from before has %+v", got)
 	}
 	for what, b := range map[string]api.RotationBinding{"hr": hr, "orders": fabr} {
@@ -164,11 +174,7 @@ func TestKeyVaultSettings(t *testing.T) {
 		return &api.VaultConnectionRef{Kind: api.VaultConnectionKindEntra, Id: id}
 	}
 	contoso := &api.VaultConnection{Kind: api.VaultConnectionKindEntra, Id: o.contoso, EntraTenantId: o.contoso, DisplayName: o.tenantName(o.contoso)}
-	same := func(got, want api.KeyVaultSettings) bool {
-		a, b := got.UnregisteredVaultConnection, want.UnregisteredVaultConnection
-		got.UnregisteredVaultConnection, want.UnregisteredVaultConnection = nil, nil
-		return got == want && (a == nil) == (b == nil) && (a == nil || *a == *b)
-	}
+	same := sameKeyVaultSettings
 	before := h.lastAuditID()
 	res := patch(api.UpdateKeyVaultSettingsRequest{UnregisteredVaults: api.UnregisteredVaultsAllowed, UnregisteredVaultConnection: ref(o.contoso), Version: 1})
 	wantStatus(t, res, http.StatusOK)

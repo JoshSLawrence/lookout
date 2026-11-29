@@ -1248,13 +1248,43 @@ export function teamsThatSetTheirOwn(
 }
 
 /**
+ * What registering a vault at a URI does to the Teams whose default Key
+ * Vault is that URI: those it's shared with have it as the Registered
+ * vault, and those it isn't lose it, with its Lock. Each sentence, or none.
+ */
+export function registersTeamDefaultVault(
+  becomes: { team: string }[],
+  clears: { team: string; locked: boolean }[],
+): string[] {
+  const names = (teams: { team: string }[]) =>
+    teams.length > 1
+      ? `${teams
+          .slice(0, -1)
+          .map((t) => t.team)
+          .join(", ")} and ${teams[teams.length - 1]?.team ?? ""}`
+      : (teams[0]?.team ?? "");
+  const out: string[] = [];
+  if (becomes.length > 0) {
+    out.push(
+      `It’s the default Key Vault of ${names(becomes)}, by its URI. Registering it makes ${becomes.length === 1 ? "that" : "those"} this Registered vault.`,
+    );
+  }
+  if (clears.length > 0) {
+    out.push(
+      `${clearsTeamDefaultVault(clears, "Registering")} ${clears.length === 1 ? "That Team isn’t" : "Those Teams aren’t"} among those it’s shared with.`,
+    );
+  }
+  return out;
+}
+
+/**
  * What unsharing or removing a Registered vault does to the Teams whose
  * default Key Vault it is, as a sentence: "It’s the default Key Vault of
  * Payments (Locked) and Identity. Removing it clears that, and the Lock."
  */
 export function clearsTeamDefaultVault(
   teams: { team: string; locked: boolean }[],
-  doing: "Removing" | "Unsharing",
+  doing: "Removing" | "Unsharing" | "Registering",
 ): string {
   const each = teams.map((t) => `${t.team}${t.locked ? " (Locked)" : ""}`);
   const list =
