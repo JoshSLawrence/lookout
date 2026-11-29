@@ -876,8 +876,8 @@ describe("the vaults and connections an audit sentence names", () => {
           },
         },
       }),
-      `Deleted the Rotation binding payroll of ${A}, which wrote to ${V}, leaving 2 client secrets in Entra`,
-      2,
+      `Deleted the Rotation binding payroll of ${A}, which wrote to ${V}, leaving [2 client secrets](client_secret ${appId}/k1) in Entra`,
+      3,
     ],
     [
       "a Rotation binding deleted from an unregistered vault, or one its reader may not know",
@@ -892,8 +892,8 @@ describe("the vaults and connections an audit sentence names", () => {
           },
         },
       }),
-      `Deleted the Rotation binding payroll of ${A}, leaving 1 client secret in Entra`,
-      1,
+      `Deleted the Rotation binding payroll of ${A}, leaving [1 client secret](client_secret ${appId}/k3) in Entra`,
+      2,
     ],
     [
       "a Broken Rotation binding deleted: its current client secret was gone from Entra already",
@@ -915,8 +915,8 @@ describe("the vaults and connections an audit sentence names", () => {
           },
         },
       }),
-      `Deleted the Rotation binding payroll of ${A}, leaving 1 client secret in Entra`,
-      1,
+      `Deleted the Rotation binding payroll of ${A}, leaving [1 client secret](client_secret ${appId}/k2) in Entra`,
+      2,
     ],
     [
       "a Rotation binding deleted before it had a client secret",
@@ -1298,5 +1298,33 @@ describe("the places an audit sentence names (#294, slice 6)", () => {
   ])("names them in %s", (_, e, want, n) => {
     expect(marked(e)).toBe(want);
     expect(links(e)).toBe(n);
+  });
+});
+
+describe("the client secrets a deleted Rotation binding left", () => {
+  it("link, unmarked, to their tab when there are several, and only those still in Entra", () => {
+    const sentence = auditSentence(
+      entry({
+        action: "rotation_binding.deleted",
+        details: {
+          ...binding,
+          kept: {
+            current: [{ keyId: "k1", clientSecret: "", expiresAt: null, inEntra: false }],
+            superseded: [
+              { keyId: "k2", clientSecret: "a", expiresAt: null, inEntra: true },
+              { keyId: "k3", clientSecret: "b", expiresAt: null, inEntra: true },
+            ],
+            pending: [],
+          },
+        },
+      }),
+    );
+    expect(sentence).toContainEqual({
+      type: "client_secret",
+      id: "k2",
+      name: "2 client secrets",
+      appRegistrationId: appId,
+      anyOf: ["k2", "k3"],
+    });
   });
 });

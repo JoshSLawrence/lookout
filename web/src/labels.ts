@@ -912,14 +912,21 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     case "rotation_binding.deleted": {
       // It's gone, so its name is plain text (#377). Only what was still
       // in Entra stays there: a Broken binding's current client secret isn't.
+      // Those it left link to their app registration's Client secrets tab.
       const kept = record(d.kept);
-      const n = ["current", "superseded", "pending"]
+      const left = ["current", "superseded", "pending"]
         .flatMap((role) => (Array.isArray(kept[role]) ? (kept[role] as unknown[]) : []))
-        .filter((cs) => record(cs).inEntra !== false).length;
+        .map(record)
+        .filter((cs) => cs.inEntra !== false);
       const vault = text(d, "registeredVault");
-      return n > 0
-        ? s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${vault ? s`, which wrote to ${named("key_vault", text(d, "registeredVaultId"), vault)}` : ""}, leaving ${plural(n, "client secret")} in Entra`
-        : s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${inVault(d)}, which had no client secret`;
+      if (left.length === 0) {
+        return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${inVault(d)}, which had no client secret`;
+      }
+      const keyIds = left.map((cs) => text(cs, "keyId")).filter((k) => k !== "");
+      const secret = clientSecret(e, plural(left.length, "client secret"), keyIds[0] ?? "");
+      const secrets =
+        typeof secret === "string" || keyIds.length < 2 ? secret : { ...secret, anyOf: keyIds };
+      return s`Deleted the Rotation binding ${text(d, "keyVaultSecretName")} of ${app(e)}${vault ? s`, which wrote to ${named("key_vault", text(d, "registeredVaultId"), vault)}` : ""}, leaving ${secrets} in Entra`;
     }
     case "rotation_binding.extra_address_added":
       return s`Added ${text(d, "address")} to the Rotation binding ${binding(e)} of ${app(e)}`;
