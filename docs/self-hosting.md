@@ -1354,8 +1354,20 @@ stopped:
 
 An old `api` that's still running fails to show an app registration's page,
 to list what locking an Organization default would clear or Lock one, and to
-release an app registration, from `migrate` finishing to its own restart. `worker` doesn't read the table, so
-it may keep running.
+release an app registration, from `migrate` finishing to its own restart.
+`worker` doesn't read the table, so it may keep running.
+
+With the Helm chart, `migrate` is a `pre-upgrade` hook, which runs while the
+old `api` pods still serve. Scale `api` to none first, then run `helm upgrade`
+with the same arguments as ever: it sets the chart's own replicas again, which
+brings the new `api` up once `migrate` is done.
+
+```sh
+kubectl scale deployment <release>-api --replicas=0
+```
+
+Or upgrade as usual, and expect those errors from the old `api` pods until
+they're rolled.
 
 ### Upgrading to separate database roles
 
