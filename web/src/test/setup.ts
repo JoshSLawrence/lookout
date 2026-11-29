@@ -7,6 +7,11 @@ import { browser } from "../signIn";
 import { resetThemeChoice } from "../theme";
 import { stopQueryClients } from "./queryClients";
 import { server } from "./server";
+import {
+  expectNoUnhandledRequests,
+  listenRecordingUnhandled,
+  takeUnhandledRequests,
+} from "./unhandledRequests";
 
 // jsdom doesn't implement scrolling, which the router's scroll restoration
 // calls on navigation.
@@ -14,10 +19,10 @@ window.scrollTo = () => {};
 // Nor this, which keeps a search's highlighted result in view.
 Element.prototype.scrollIntoView = () => {};
 
-// MSW logs a request without a handler with console.error, and fails that
-// fetch as a network error. The test itself doesn't fail.
+// Any request without a handler fails as a network error, and fails the test
+// that made it, in the afterEach below (#375).
 beforeAll(() => {
-  server.listen({ onUnhandledFrame: "error" });
+  listenRecordingUnhandled(server);
 });
 // jsdom can't leave the page, so full-page navigations, such as starting
 // sign-in, are recorded instead. Tests read them from browser.replace.
@@ -27,6 +32,12 @@ beforeEach(() => {
 afterEach(async () => {
   cleanup();
   const undelivered = await stopQueryClients();
+  // After stopQueryClients, which waits a turn of the event loop: a request
+  // the test started as it ended has reached MSW by then, so it fails this
+  // test rather than the next. One that started too late to be seen here is
+  // still recorded under the test that made it, and fails the next test, or
+  // the file in afterAll.
+  const unhandled = takeUnhandledRequests();
   server.resetHandlers();
   sessionStorage.clear();
   // The theme choice is shared by every component, as it is in the page;
@@ -34,6 +45,7 @@ afterEach(async () => {
   resetThemeChoice();
   delete document.documentElement.dataset.palette;
   // Last, so that a failure here leaves the next test a clean start.
+  expectNoUnhandledRequests(unhandled);
   expect(
     undelivered,
     "Something scheduled an update after cleanup. It can run once the window has gone, and " +
@@ -42,4 +54,5 @@ afterEach(async () => {
 });
 afterAll(() => {
   server.close();
+  expectNoUnhandledRequests(takeUnhandledRequests());
 });
