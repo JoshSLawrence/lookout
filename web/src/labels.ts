@@ -456,8 +456,8 @@ function unregisteredVaults(value: unknown): string {
 }
 
 /** Who an audit entry says a Registered vault is, or was, shared with. */
-function sharedWith(d: Record<string, unknown>): string {
-  return d.allTeams === true ? "All Teams" : text(d, "team");
+function sharedWith(e: AuditEntry): AuditName | string {
+  return e.details.allTeams === true ? "All Teams" : team(e);
 }
 
 /**
@@ -474,6 +474,8 @@ export interface AuditName {
    * rather than its name, and so already say its kind.
    */
   description?: true;
+  /** A Rotation binding's app registration, whose page its own is under. */
+  appRegistrationId?: string;
 }
 
 /** An audit entry's sentence: its words, and the objects it names, in order. */
@@ -529,6 +531,52 @@ function graphSaid(d: Record<string, unknown>): string {
   if (typeof d.graphStatus !== "number") return "";
   const code = text(d, "graphCode");
   return `. Graph said: ${String(d.graphStatus)}${code ? ` ${code}` : ""}`;
+}
+
+/**
+ * An object a sentence names, by name, with the ID the entry holds for it,
+ * or its name alone where the entry holds none: an older entry's, or one
+ * whose detail the reader doesn't get.
+ */
+function named(
+  type: AuditObject["type"],
+  id: string | null | undefined,
+  name: string,
+): AuditName | string {
+  return id ? { type, id, name } : name;
+}
+
+/** The app registration an entry is related to, by the name its details give it. */
+function app(e: AuditEntry): AuditName | string {
+  return named(
+    "app_registration",
+    e.appRegistrationId ?? text(e.details, "appRegistrationId"),
+    text(e.details, "appRegistration"),
+  );
+}
+
+/**
+ * The Team an entry names, by the name its details give it: the Team it's
+ * related to, or the one whose ID is id.
+ */
+function team(
+  e: AuditEntry,
+  id: string | null = e.teamId ?? text(e.details, "teamId"),
+): AuditName | string {
+  return named("team", id, text(e.details, "team"));
+}
+
+/**
+ * A Rotation binding an entry names by its Key Vault secret's name: its
+ * target, or the binding whose ID is id. Its page is under its app
+ * registration's, so it needs that too.
+ */
+function binding(e: AuditEntry, id?: string): AuditName | string {
+  const name = text(e.details, "keyVaultSecretName");
+  const bindingId = id ?? (e.target.type === "rotation_binding" ? e.target.id : "");
+  const appRegistrationId = e.appRegistrationId ?? text(e.details, "appRegistrationId");
+  if (!bindingId || !appRegistrationId) return name;
+  return { type: "rotation_binding", id: bindingId, name, appRegistrationId };
 }
 
 /** Describes an audit entry in a sentence, from its action and details. */
@@ -618,42 +666,42 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     case "key_vault_connection.removed":
       return s`Removed the Key Vault connection ${target(e, text(d, "displayName"))}`;
     case "key_vault.shared":
-      return s`Shared the Registered vault ${target(e, text(d, "name"))} with ${sharedWith(d)}`;
+      return s`Shared the Registered vault ${target(e, text(d, "name"))} with ${sharedWith(e)}`;
     case "key_vault.unshared":
-      return s`Stopped sharing the Registered vault ${target(e, text(d, "name"))} with ${sharedWith(d)}`;
+      return s`Stopped sharing the Registered vault ${target(e, text(d, "name"))} with ${sharedWith(e)}`;
     case "key_vault.removed":
       return s`Removed the Registered vault ${target(e, text(d, "name"))} (${text(d, "vaultUri")})`;
     case "key_vault_settings.updated":
       return `Changed what new Rotation bindings may use from ${unregisteredVaults(d.from)} to ${unregisteredVaults(d.to)}`;
     case "team.created":
-      return `Created the Team ${text(d, "team")}`;
+      return s`Created the Team ${target(e, text(d, "team"))}`;
     case "team.deleted":
-      return `Deleted the Team ${text(d, "team")}`;
+      return s`Deleted the Team ${target(e, text(d, "team"))}`;
     case "team.member_added":
       return text(d, "via") === "membership_request"
-        ? `Added ${text(d, "displayName")} to ${text(d, "team")} as ${teamRoleName(text(d, "role"))}, by approving their Membership request`
-        : `Added ${text(d, "displayName")} to ${text(d, "team")} as ${teamRoleName(text(d, "role"))}${replacing(d)}`;
+        ? s`Added ${text(d, "displayName")} to ${team(e)} as ${teamRoleName(text(d, "role"))}, by approving their Membership request`
+        : s`Added ${text(d, "displayName")} to ${team(e)} as ${teamRoleName(text(d, "role"))}${replacing(d)}`;
     case "membership_request.submitted":
-      return `Asked to join ${text(d, "team")}`;
+      return s`Asked to join ${team(e)}`;
     case "membership_request.approved":
       return d.automatic === true
-        ? `Approved ${text(d, "displayName")}’s request to join ${text(d, "team")} automatically: they were added to it`
-        : `Approved ${text(d, "displayName")}’s request to join ${text(d, "team")}`;
+        ? s`Approved ${text(d, "displayName")}’s request to join ${team(e)} automatically: they were added to it`
+        : s`Approved ${text(d, "displayName")}’s request to join ${team(e)}`;
     case "membership_request.denied":
-      return `Denied ${text(d, "displayName")}’s request to join ${text(d, "team")}`;
+      return s`Denied ${text(d, "displayName")}’s request to join ${team(e)}`;
     case "membership_request.cancelled":
       return d.automatic === true
-        ? `Cancelled ${text(d, "displayName")}’s request to join ${text(d, "team")} automatically`
-        : `Cancelled their request to join ${text(d, "team")}`;
+        ? s`Cancelled ${text(d, "displayName")}’s request to join ${team(e)} automatically`
+        : s`Cancelled their request to join ${team(e)}`;
     case "team.member_role_changed":
-      return `Changed ${text(d, "displayName")} in ${text(d, "team")} from ${teamRoleName(text(d, "from"))} to ${teamRoleName(text(d, "to"))}${replacing(d)}`;
+      return s`Changed ${text(d, "displayName")} in ${team(e)} from ${teamRoleName(text(d, "from"))} to ${teamRoleName(text(d, "to"))}${replacing(d)}`;
     case "team.member_removed":
-      if (d.left === true) return `Left the Team ${text(d, "team")}`;
+      if (d.left === true) return s`Left the Team ${team(e)}`;
       return d.removedFromOrganization === true
-        ? `Removed ${text(d, "displayName")} from ${text(d, "team")}, with the Organization`
-        : `Removed ${text(d, "displayName")} from ${text(d, "team")}`;
+        ? s`Removed ${text(d, "displayName")} from ${team(e)}, with the Organization`
+        : s`Removed ${text(d, "displayName")} from ${team(e)}`;
     case "team.ownership_transferred":
-      return `Transferred Team ownership of ${text(d, "team")} from ${name(d, "from")} to ${name(d, "to")}`;
+      return s`Transferred Team ownership of ${team(e)} from ${name(d, "from")} to ${name(d, "to")}`;
     case "organization_defaults.changed":
       return describeDefaultsChange(d);
     case "organization_defaults.app_registration_defaults_removed": {
@@ -667,21 +715,21 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
     case "organization.time_zone_changed":
       return `Changed the Organization’s time zone from ${text(d, "from")} to ${text(d, "to")}`;
     case "team.digest_changed":
-      return `Set the Team digest of ${text(d, "team")} to ${describeDigest(d.to)}`;
+      return s`Set the Team digest of ${team(e)} to ${describeDigest(d.to)}`;
     case "organization_digest.changed":
       return `Set their Organization digest to ${describeDigest(d.to)}`;
     case "team.digest_sent":
-      return `Sent the Team digest of ${text(d, "team")} now, ${describeDigestAudience(d)}`;
+      return s`Sent the Team digest of ${team(e)} now, ${describeDigestAudience(d)}`;
     case "organization_digest.sent":
       return `Sent the Organization digest now, ${describeDigestAudience(d)}`;
     case "team.email_opt_out_changed":
-      return `Turned ${d.receiving === true ? "on" : "off"} ${teamEmailGroupInSentence[text(d, "group")] ?? text(d, "group")} from ${text(d, "team")}`;
+      return s`Turned ${d.receiving === true ? "on" : "off"} ${teamEmailGroupInSentence[text(d, "group")] ?? text(d, "group")} from ${team(e)}`;
     case "team.extra_address_added":
-      return `Added ${text(d, "address")} to the email of ${text(d, "team")} (${describeReceives(d.receives)})`;
+      return s`Added ${text(d, "address")} to the email of ${team(e)} (${describeReceives(d.receives)})`;
     case "team.extra_address_changed":
-      return `Changed what ${text(d, "address")} gets of the email of ${text(d, "team")}: ${describeReceives(d.to)}`;
+      return s`Changed what ${text(d, "address")} gets of the email of ${team(e)}: ${describeReceives(d.to)}`;
     case "team.extra_address_removed":
-      return `Removed ${text(d, "address")} from the email of ${text(d, "team")}`;
+      return s`Removed ${text(d, "address")} from the email of ${team(e)}`;
     case "organization.digest_extra_address_added":
       return `Added ${text(d, "address")} to the Organization digest (${digestVersionLabel(d.version)})`;
     case "organization.digest_extra_address_changed":
@@ -694,91 +742,91 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return describeExtraAddressSettingsChange(d);
     case "note.edited":
       if (text(d, "bindingId")) {
-        return `Edited the Note on the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}`;
+        return s`Edited the Note on the Rotation binding ${binding(e, text(d, "bindingId"))} of ${app(e)}`;
       }
       return text(d, "clientSecret") || text(d, "clientSecretId")
-        ? `Edited the Note on the client secret ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} of ${text(d, "appRegistration")}`
-        : `Edited the Note on ${text(d, "appRegistration")}`;
+        ? s`Edited the Note on the client secret ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} of ${app(e)}`
+        : s`Edited the Note on ${app(e)}`;
     case "app_registration.claimed":
-      return `Claimed ${text(d, "appRegistration")} for ${text(d, "team")}${claimMethod(text(d, "method"))}`;
+      return s`Claimed ${app(e)} for ${team(e)}${claimMethod(text(d, "method"))}`;
     case "app_registration.released":
       return d.reason
-        ? `Released ${text(d, "appRegistration")} from ${text(d, "team")}${endedExemptions(d)}: ${text(d, "reason")}`
-        : `Released ${text(d, "appRegistration")} from ${text(d, "team")}${endedExemptions(d)}`;
+        ? s`Released ${app(e)} from ${team(e)}${endedExemptions(d)}: ${text(d, "reason")}`
+        : s`Released ${app(e)} from ${team(e)}${endedExemptions(d)}`;
     case "claim_request.submitted":
-      return `Requested ${text(d, "appRegistration")} for ${text(d, "team")}`;
+      return s`Requested ${app(e)} for ${team(e)}`;
     case "claim_request.approved":
-      return `Approved ${text(d, "team")}’s claim request for ${text(d, "appRegistration")}`;
+      return s`Approved ${team(e)}’s claim request for ${app(e)}`;
     case "claim_request.denied":
       return d.automatic === true
-        ? `Denied ${text(d, "team")}’s claim request for ${text(d, "appRegistration")} automatically`
-        : `Denied ${text(d, "team")}’s claim request for ${text(d, "appRegistration")}`;
+        ? s`Denied ${team(e)}’s claim request for ${app(e)} automatically`
+        : s`Denied ${team(e)}’s claim request for ${app(e)}`;
     case "claim_request.cancelled":
       return d.automatic === true
-        ? `Cancelled ${text(d, "team")}’s claim request for ${text(d, "appRegistration")} automatically`
-        : `Cancelled ${text(d, "team")}’s claim request for ${text(d, "appRegistration")}`;
+        ? s`Cancelled ${team(e)}’s claim request for ${app(e)} automatically`
+        : s`Cancelled ${team(e)}’s claim request for ${app(e)}`;
     case "exemption.set":
-      return `Exempted ${exemptionSubject(d)} from management${d.expiryWarnings === false ? ", with expiry warnings off" : ""}: “${text(d, "reason")}”`;
+      return s`Exempted ${exemptionSubject(e)} from management${d.expiryWarnings === false ? ", with expiry warnings off" : ""}: “${text(d, "reason")}”`;
     case "exemption.changed":
-      return describeExemptionChange(d);
+      return describeExemptionChange(e);
     case "exemption.removed":
-      return `Removed the exemption of ${exemptionSubject(d)}`;
+      return s`Removed the exemption of ${exemptionSubject(e)}`;
     case "app_registration.dropped":
-      return `Dropped ${text(d, "displayName")}, 30 days after it was deleted in Entra`;
+      return s`Dropped ${target(e, text(d, "displayName"))}, 30 days after it was deleted in Entra`;
     case "rotation_binding.created":
       return d.adopted === true
-        ? `Bound ${text(d, "appRegistration")} to the Key Vault secret ${text(d, "keyVaultSecretName")}, adopting its current client secret${endedExemption(d)}`
-        : `Bound ${text(d, "appRegistration")} to the Key Vault secret ${text(d, "keyVaultSecretName")}${endedExemption(d)}`;
+        ? s`Bound ${app(e)} to the Key Vault secret ${binding(e)}, adopting its current client secret${endedExemption(d)}`
+        : s`Bound ${app(e)} to the Key Vault secret ${binding(e)}${endedExemption(d)}`;
     case "rotation_binding.updated":
-      return `Changed the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}`;
+      return s`Changed the Rotation binding ${binding(e)} of ${app(e)}`;
     case "rotation_binding.extra_address_added":
-      return `Added ${text(d, "address")} to the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}`;
+      return s`Added ${text(d, "address")} to the Rotation binding ${binding(e)} of ${app(e)}`;
     case "rotation_binding.rotation_forced":
-      return `Forced a rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")}`;
+      return s`Forced a rotation of ${app(e)} into ${binding(e)}`;
     case "rotation_binding.write_now_requested":
-      return `Asked Lookout to write ${text(d, "keyVaultSecretName")} to Key Vault without waiting`;
+      return s`Asked Lookout to write ${binding(e)} to Key Vault without waiting`;
     case "rotation_binding.rotated":
       return d.repaired === true
-        ? `Rotated ${text(d, "appRegistration")}’s client secret into ${text(d, "keyVaultSecretName")}, repairing the Broken binding`
-        : `Rotated ${text(d, "appRegistration")}’s client secret into ${text(d, "keyVaultSecretName")}`;
+        ? s`Rotated ${app(e)}’s client secret into ${binding(e)}, repairing the Broken binding`
+        : s`Rotated ${app(e)}’s client secret into ${binding(e)}`;
     case "rotation_binding.cleanup_forced":
-      return `Forced the cleanup of ${clientSecretName(d)} of ${text(d, "appRegistration")}`;
+      return s`Forced the cleanup of ${clientSecretName(d)} of ${app(e)}`;
     case "rotation_binding.cleaned_up":
       return d.alreadyGone === true
-        ? `Stopped tracking ${clientSecretName(d)} of ${text(d, "appRegistration")}, already gone from Entra`
-        : `Deleted ${clientSecretName(d)} of ${text(d, "appRegistration")} from Entra${d.forced === true ? ", as forced" : ""}`;
+        ? s`Stopped tracking ${clientSecretName(d)} of ${app(e)}, already gone from Entra`
+        : s`Deleted ${clientSecretName(d)} of ${app(e)} from Entra${d.forced === true ? ", as forced" : ""}`;
     case "rotation_binding.cleanup_failed":
-      return `Couldn’t delete ${clientSecretName(d)} of ${text(d, "appRegistration")} from Entra`;
+      return s`Couldn’t delete ${clientSecretName(d)} of ${app(e)} from Entra`;
     case "client_secret.orphan_deleted":
-      return `Deleted the orphaned client secret ${text(d, "clientSecret") || text(d, "keyId")} of ${text(d, "appRegistration")} from Entra`;
+      return s`Deleted the orphaned client secret ${text(d, "clientSecret") || text(d, "keyId")} of ${app(e)} from Entra`;
     case "client_secret.orphan_reported":
-      return `Found the orphaned client secret ${text(d, "clientSecret") || text(d, "keyId")} on ${text(d, "appRegistration")}, and left it in Entra`;
+      return s`Found the orphaned client secret ${text(d, "clientSecret") || text(d, "keyId")} on ${app(e)}, and left it in Entra`;
     case "client_secret.orphan_ambiguous":
-      return `Found several client secrets named ${text(d, "clientSecret")} on ${text(d, "appRegistration")}, so couldn’t tell which Lookout created, and left them all`;
+      return s`Found several client secrets named ${text(d, "clientSecret")} on ${app(e)}, so couldn’t tell which Lookout created, and left them all`;
     case "organization.orphan_handling_changed":
       return `Changed the Orphan handling from ${orphanHandlingName(text(d, "from"))} to ${orphanHandlingName(text(d, "to"))}`;
     case "rotation_binding.recovered":
-      return `The Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")} is no longer broken: its current client secret is in Entra`;
+      return s`The Rotation binding ${binding(e)} of ${app(e)} is no longer broken: its current client secret is in Entra`;
     case "rotation_binding.broken":
-      return `The Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")} is broken: its current client secret is gone from Entra`;
+      return s`The Rotation binding ${binding(e)} of ${app(e)} is broken: its current client secret is gone from Entra`;
     case "rotation_binding.repaired":
-      return `Repaired the Rotation binding ${text(d, "keyVaultSecretName")} of ${text(d, "appRegistration")}, adopting ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} as current${endedExemption(d)}`;
+      return s`Repaired the Rotation binding ${binding(e)} of ${app(e)}, adopting ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} as current${endedExemption(d)}`;
     case "rotation_binding.paused":
-      return `Paused the Rotation binding ${text(d, "keyVaultSecretName")}: ${text(d, "appRegistration")} was deleted in Entra`;
+      return s`Paused the Rotation binding ${binding(e)}: ${app(e)} was deleted in Entra`;
     case "rotation_binding.resumed":
-      return `Resumed the Rotation binding ${text(d, "keyVaultSecretName")}: ${text(d, "appRegistration")} was restored in Entra`;
+      return s`Resumed the Rotation binding ${binding(e)}: ${app(e)} was restored in Entra`;
     case "rotation_binding.rotation_failed":
       return d.failing === true
-        ? `Rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")} failed; the binding is failing${graphSaid(d)}`
-        : `Rotation of ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")} failed${graphSaid(d)}`;
+        ? s`Rotation of ${app(e)} into ${binding(e)} failed; the binding is failing${graphSaid(d)}`
+        : s`Rotation of ${app(e)} into ${binding(e)} failed${graphSaid(d)}`;
     case "rotation_binding.rotation_refused":
       if (d.untagged === true) {
-        return `Refused to rotate ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")}: something other than Lookout wrote its latest version; the binding is failing`;
+        return s`Refused to rotate ${app(e)} into ${binding(e)}: something other than Lookout wrote its latest version; the binding is failing`;
       }
       if (!text(d, "keyVaultSecretAppId")) {
-        return `Refused to rotate ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")}: its latest version’s lookout-app-id tag isn’t an application ID; the binding is failing`;
+        return s`Refused to rotate ${app(e)} into ${binding(e)}: its latest version’s lookout-app-id tag isn’t an application ID; the binding is failing`;
       }
-      return `Refused to rotate ${text(d, "appRegistration")} into ${text(d, "keyVaultSecretName")}: its latest version is app ${text(d, "keyVaultSecretAppId")}’s client secret; the binding is failing`;
+      return s`Refused to rotate ${app(e)} into ${binding(e)}: its latest version is app ${text(d, "keyVaultSecretAppId")}’s client secret; the binding is failing`;
     case "connection.self_rotation_changed":
       return s`Turned self-rotation ${d.enabled === true ? "on" : "off"} for ${connectionName(e)}`;
     case "connection.rotated":
@@ -797,18 +845,18 @@ function sentenceOf(e: AuditEntry): string | AuditSentence {
       return `Deleted a Subscription${subscriber(d)}`;
     case "app_registration.overrides_cleared":
       return d.lockedBy === "team"
-        ? `Locking the ${text(d, "team")} Team’s defaults cleared overrides on ${text(d, "appRegistration")}: ${describeClearedOverrides(d.cleared)}`
-        : `Cleared overrides of Locked Organization defaults on ${text(d, "appRegistration")}: ${describeClearedOverrides(d.cleared)}`;
+        ? s`Locking the ${team(e, text(d, "teamId"))} Team’s defaults cleared overrides on ${app(e)}: ${describeClearedOverrides(d.cleared)}`
+        : s`Cleared overrides of Locked Organization defaults on ${app(e)}: ${describeClearedOverrides(d.cleared)}`;
     case "team.rotation_defaults_changed":
-      return describeTeamDefaultsChange(d);
+      return describeTeamDefaultsChange(e);
     case "team.rotation_defaults_cleared":
-      return describeTeamDefaultsCleared(d);
+      return describeTeamDefaultsCleared(e);
     case "app_registration.rotation_default_removed":
-      return describeAppDefaultRemoved(d);
+      return describeAppDefaultRemoved(e);
     case "app_registration.rotation_default_changed":
       return d.cleared === true
-        ? `Cleared the app registration default of ${text(d, "appRegistration")}`
-        : `Changed the app registration default of ${text(d, "appRegistration")}`;
+        ? s`Cleared the app registration default of ${app(e)}`
+        : s`Changed the app registration default of ${app(e)}`;
     case "audit_log.exported":
       return describeExport(d);
     default:
@@ -840,27 +888,36 @@ function orphanHandlingName(h: string): string {
  * What an exemption's audit entry is about: "the client secret ci of
  * Payroll API", or "Payroll API".
  */
-function exemptionSubject(d: Record<string, unknown>): string {
-  if (text(d, "scope") !== "client_secret") return text(d, "appRegistration");
-  return `the client secret ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} of ${text(d, "appRegistration")}`;
+function exemptionSubject(e: AuditEntry): AuditSentence {
+  const d = e.details;
+  if (text(d, "scope") !== "client_secret") return s`${app(e)}`;
+  return s`the client secret ${text(d, "clientSecret") || text(d, "clientSecretKeyId")} of ${app(e)}`;
 }
 
 /**
  * An exemption's change: its reason, its expiry warnings, or both.
  */
-function describeExemptionChange(d: Record<string, unknown>): string {
+function describeExemptionChange(e: AuditEntry): AuditSentence {
+  const d = e.details;
   const from = record(d.from);
   const to = record(d.to);
-  const parts: string[] = [];
+  const parts: AuditSentence[] = [];
   if (text(from, "reason") !== text(to, "reason")) {
-    parts.push(`changed the reason ${exemptionSubject(d)} is exempt to “${text(to, "reason")}”`);
+    parts.push(s`changed the reason ${exemptionSubject(e)} is exempt to “${text(to, "reason")}”`);
   }
   if (from.expiryWarnings !== to.expiryWarnings) {
     const turned = `turned ${to.expiryWarnings === false ? "off" : "on"} expiry warnings`;
-    parts.push(parts.length > 0 ? turned : `${turned} for ${exemptionSubject(d)}`);
+    parts.push(parts.length > 0 ? [turned] : s`${turned} for ${exemptionSubject(e)}`);
   }
-  const sentence = parts.join(", and ") || `Changed the exemption of ${exemptionSubject(d)}`;
-  return sentence.charAt(0).toUpperCase() + sentence.slice(1);
+  if (parts.length === 0) return s`Changed the exemption of ${exemptionSubject(e)}`;
+  return capitalized(parts.reduce((all, part) => s`${all}, and ${part}`));
+}
+
+/** A sentence that starts with a capital letter. */
+function capitalized(sentence: AuditSentence): AuditSentence {
+  const [first, ...rest] = sentence;
+  if (typeof first !== "string") return sentence;
+  return [first.charAt(0).toUpperCase() + first.slice(1), ...rest];
 }
 
 /** A release's exemptions it ended: ", ending 2 exemptions", or nothing. */
@@ -1212,7 +1269,8 @@ function describeDefaultsChange(d: Record<string, unknown>): string {
  * rotation threshold Organization default → 21 days, Locked". Then the
  * overrides a Lock cleared.
  */
-function describeTeamDefaultsChange(d: Record<string, unknown>): string {
+function describeTeamDefaultsChange(e: AuditEntry): AuditSentence {
+  const d = e.details;
   const record = (v: unknown) => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
   const from = record(d.from);
   const to = record(d.to);
@@ -1252,12 +1310,12 @@ function describeTeamDefaultsChange(d: Record<string, unknown>): string {
   }
   const said =
     d.reason === "vault_registered"
-      ? `Registering ${vaultName(to.vault)} changed the ${text(d, "team")} Team’s defaults`
-      : `Changed the ${text(d, "team")} Team’s defaults`;
-  const withChanges = changed.length > 0 ? `${said}: ${changed.join(", ")}` : said;
+      ? s`Registering ${vaultName(to.vault)} changed the ${team(e)} Team’s defaults`
+      : s`Changed the ${team(e)} Team’s defaults`;
+  const withChanges = changed.length > 0 ? s`${said}: ${changed.join(", ")}` : said;
   const cleared = Array.isArray(d.clearedOverrides) ? d.clearedOverrides.length : 0;
   return cleared > 0
-    ? `${withChanges}. Locking cleared ${plural(cleared, "override")}: ${describeClearedOverrides(d.clearedOverrides)}`
+    ? s`${withChanges}. Locking cleared ${plural(cleared, "override")}: ${describeClearedOverrides(d.clearedOverrides)}`
     : withChanges;
 }
 
@@ -1268,7 +1326,8 @@ function describeTeamDefaultsChange(d: Record<string, unknown>): string {
  * finance-ops@contoso.example. Its vault became the Payments Team’s default
  * Key Vault."
  */
-function describeAppDefaultRemoved(d: Record<string, unknown>): string {
+function describeAppDefaultRemoved(e: AuditEntry): AuditSentence {
+  const d = e.details;
   const held = Object.keys(overrideFieldNames).flatMap((k) =>
     typeof d[k] === "number" ? [`${overrideFieldNames[k] ?? k} ${String(d[k])} days`] : [],
   );
@@ -1282,11 +1341,11 @@ function describeAppDefaultRemoved(d: Record<string, unknown>): string {
       `${addresses.length === 1 ? "extra address" : "extra addresses"} ${addresses.join(", ")}`,
     );
   }
-  const said = `Removed the app registration default of ${text(d, "appRegistration")} on upgrade${
+  const said = s`Removed the app registration default of ${app(e)} on upgrade${
     held.length > 0 ? `: ${held.join(", ")}` : ""
   }.`;
   if (d.vaultBecameTeamDefault === true) {
-    return `${said} Its vault became the ${text(d, "team")} Team’s default Key Vault.`;
+    return s`${said} Its vault became the ${team(e)} Team’s default Key Vault.`;
   }
   return said;
 }
@@ -1307,21 +1366,22 @@ function vaultName(v: unknown): string {
  * Organization Lock its own value of it, or a change to the vaults its
  * default Key Vault.
  */
-function describeTeamDefaultsCleared(d: Record<string, unknown>): string {
-  const team = `the ${text(d, "team")} Team’s`;
+function describeTeamDefaultsCleared(e: AuditEntry): AuditSentence {
+  const d = e.details;
+  const whose = s`the ${team(e)} Team’s`;
   const vault = vaultName(d.clearedVault);
   const andLock = d.vaultLocked === true ? ", and its Lock" : "";
   switch (d.reason) {
     case "vault_unshared":
-      return `Unsharing ${vault} cleared ${team} default Key Vault${andLock}`;
+      return s`Unsharing ${vault} cleared ${whose} default Key Vault${andLock}`;
     case "vault_removed":
-      return `Removing ${vault} cleared ${team} default Key Vault${andLock}`;
+      return s`Removing ${vault} cleared ${whose} default Key Vault${andLock}`;
     case "vault_registered":
-      return `Registering ${vault} without sharing it with the Team cleared ${team} default Key Vault${andLock}`;
+      return s`Registering ${vault} without sharing it with the Team cleared ${whose} default Key Vault${andLock}`;
     case "unregistered_vaults_not_allowed":
-      return `Allowing only Registered vaults cleared ${team} default Key Vault, ${vault}${andLock}`;
+      return s`Allowing only Registered vaults cleared ${whose} default Key Vault, ${vault}${andLock}`;
     default:
-      return `Locking the Organization defaults cleared ${team} defaults: ${describeClearedTeamDefaults(d.cleared)}`;
+      return s`Locking the Organization defaults cleared ${whose} defaults: ${describeClearedTeamDefaults(d.cleared)}`;
   }
 }
 

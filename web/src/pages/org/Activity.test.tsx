@@ -265,6 +265,72 @@ describe("a Team's Activity", () => {
     expect(within(row).queryAllByRole("link")).toEqual([]);
   });
 
+  it("links its Team members to app registrations, Rotation bindings and other Teams, not its own", async () => {
+    const bindingId = "b1b1b1b1-0000-4000-8000-000000000001";
+    const billing = "7e7e7e7e-0000-4000-8000-000000000002";
+    const rotated = entry({
+      id: "21",
+      action: "rotation_binding.rotated",
+      actor: { type: "system", account: null },
+      actingRole: "system",
+      target: { type: "rotation_binding", id: bindingId },
+      details: { appRegistration: "Payroll API", keyVaultSecretName: "payroll-api" },
+    });
+    const shared = entry({
+      id: "22",
+      action: "key_vault.shared",
+      target: { type: "key_vault", id: "cccccccc-0000-4000-8000-000000000001" },
+      appRegistrationId: null,
+      details: { name: "Payments prod", team: "Payments" },
+    });
+    const elsewhere = entry({ ...released, id: "23", teamId: billing });
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      ...teamPage(payments),
+      ...filterOptions(),
+      handlers.teamActivity([
+        {
+          entries: [rotated, claimed, shared, elsewhere],
+          nextCursor: null,
+          // The API gives a Team member no Registered vault.
+          objects: [
+            { type: "app_registration", id: app.id },
+            { type: "rotation_binding", id: bindingId },
+            { type: "team", id: payments.id },
+            { type: "team", id: billing },
+          ],
+        },
+      ]),
+    );
+    renderApp(`/o/fabrikam/teams/${payments.id}?tab=activity`);
+    const table = await screen.findByRole("table", { name: "Activity of Payments" });
+    await within(table).findByRole("row", { name: /Rotated/ });
+    const appPage = `/o/fabrikam/app-registrations/${app.id}`;
+    expect(
+      within(table)
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) =>
+          within(row)
+            .queryAllByRole("link")
+            .map((l) => [l.getAttribute("aria-label"), l.getAttribute("href")]),
+        ),
+    ).toEqual([
+      [
+        ["Payroll API, app registration", appPage],
+        ["payroll-api, Rotation binding", `${appPage}/bindings/${bindingId}`],
+      ],
+      // Its own Team is plain, on its own page.
+      [["Payroll API, app registration", appPage]],
+      [],
+      [
+        ["Payroll API, app registration", appPage],
+        ["Billing, Team", `/o/fabrikam/teams/${billing}`],
+      ],
+    ]);
+  });
+
   it("opens first from a link with ?tab=activity, as a Team digest's", async () => {
     server.use(
       handlers.getMe(testMeWithOrgs),
@@ -464,6 +530,36 @@ describe("an app registration's Activity", () => {
     });
     expect(await within(activity).findByText("Team: Payments")).toBeVisible();
     expect(asked).toHaveLength(requests);
+  });
+
+  it("links the Teams that claimed it, but not itself", async () => {
+    const billing = "7e7e7e7e-0000-4000-8000-000000000002";
+    server.use(
+      handlers.getMe(testMeWithOrgs),
+      handlers.getOrganization(fabrikam),
+      handlers.appRegistration(detail()),
+      ...filterOptions(),
+      handlers.appRegistrationActivity([
+        {
+          entries: [claimed, { ...released, teamId: billing }],
+          nextCursor: null,
+          objects: [
+            { type: "app_registration", id: app.id },
+            { type: "team", id: payments.id },
+            { type: "team", id: billing },
+          ],
+        },
+      ]),
+    );
+    renderApp(`/o/fabrikam/app-registrations/${app.id}?tab=activity`);
+    const table = await screen.findByRole("table", { name: "Activity of Payroll API" });
+    const row = (name: RegExp) => within(table).findByRole("row", { name });
+    const links = async (name: RegExp) =>
+      within(await row(name))
+        .queryAllByRole("link")
+        .map((l) => [l.textContent, l.getAttribute("href")]);
+    expect(await links(/Claimed/)).toEqual([["Payments", `/o/fabrikam/teams/${payments.id}`]]);
+    expect(await links(/Released/)).toEqual([["Billing", `/o/fabrikam/teams/${billing}`]]);
   });
 
   it("opens first from a link with ?tab=activity", async () => {

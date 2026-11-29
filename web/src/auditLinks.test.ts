@@ -245,6 +245,35 @@ describe("an audit entry's link", () => {
     ).toBeUndefined();
   });
 
+  it("opens an app registration's, a Rotation binding's and a Team's page", () => {
+    const objects = new OpenableObjects([
+      {
+        objects: [
+          { type: "app_registration", id: "a1" },
+          { type: "rotation_binding", id: "b1" },
+          { type: "team", id: "t1" },
+        ],
+      },
+    ]);
+    const page = (name: AuditName) => auditNamePage("contoso", name, objects);
+    expect(page({ type: "app_registration", id: "a1", name: "Payroll API" })).toEqual({
+      to: "/o/$orgSlug/app-registrations/$appRegistrationId",
+      params: { orgSlug: "contoso", appRegistrationId: "a1" },
+    });
+    expect(
+      page({ type: "rotation_binding", id: "b1", name: "payroll", appRegistrationId: "a1" }),
+    ).toEqual({
+      to: "/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId",
+      params: { orgSlug: "contoso", appRegistrationId: "a1", bindingId: "b1" },
+    });
+    // Its page is under its app registration's.
+    expect(page({ type: "rotation_binding", id: "b1", name: "payroll" })).toBeUndefined();
+    expect(page({ type: "team", id: "t1", name: "Payments" })).toEqual({
+      to: "/o/$orgSlug/teams/$teamId",
+      params: { orgSlug: "contoso", teamId: "t1" },
+    });
+  });
+
   it("is never an empty name", () => {
     expect(
       linked(entry({ action: "key_vault.shared", target: vault, details: { allTeams: true } })),

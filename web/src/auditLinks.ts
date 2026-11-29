@@ -58,8 +58,8 @@ export function activityObject(of: ActivityOf): AuditObject {
  * The page of an object an audit sentence names, or undefined if it isn't
  * a link: it has no name to link, the page's objects don't have it (it's
  * gone, or the reader may not open it), it's the page's own object (own),
- * or its kind isn't linked yet. An Entra tenant, a Key Vault connection, a
- * Registered vault and the Mail connection are.
+ * or its kind isn't linked yet. A Rotation binding's page is under its app
+ * registration's, so one named without it isn't.
  */
 export function auditNamePage(
   orgSlug: string,
@@ -70,6 +70,19 @@ export function auditNamePage(
   if (name.name === "" || !objects.has(name)) return undefined;
   if (own !== undefined && own.type === name.type && own.id === name.id) return undefined;
   switch (name.type) {
+    case "app_registration":
+      return {
+        to: "/o/$orgSlug/app-registrations/$appRegistrationId",
+        params: { orgSlug, appRegistrationId: name.id },
+      };
+    case "rotation_binding":
+      if (name.appRegistrationId === undefined) return undefined;
+      return {
+        to: "/o/$orgSlug/app-registrations/$appRegistrationId/bindings/$bindingId",
+        params: { orgSlug, appRegistrationId: name.appRegistrationId, bindingId: name.id },
+      };
+    case "team":
+      return { to: "/o/$orgSlug/teams/$teamId", params: { orgSlug, teamId: name.id } };
     case "entra_tenant":
       return connectionPage(orgSlug, "entra", name.id);
     case "key_vault_connection":

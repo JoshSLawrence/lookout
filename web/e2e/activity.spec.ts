@@ -71,25 +71,44 @@ test("a Team member reads the Team's Activity and its app registration's, until 
   await dana.goto(teamURL);
   await dana.getByRole("tab", { name: "Activity" }).click();
   const teamActivity = dana.getByRole("table", { name: `Activity of ${team}` });
-  await expect(
-    teamActivity.getByRole("row", { name: new RegExp(`Added Dana Invitee to ${team}`) }),
-  ).toBeVisible();
+  const added = teamActivity.getByRole("row", {
+    name: new RegExp(`Added Dana Invitee to ${team}`),
+  });
+  await expect(added).toBeVisible();
+  // A member's page is Organization admins', and the Team is this page's
+  // own, so neither is a link.
+  await expect(added.getByRole("link")).toHaveCount(0);
   const claimed = new RegExp(`Claimed Contoso HR Portal for ${team}`);
   await expect(teamActivity.getByRole("row", { name: claimed })).toBeVisible();
+  // Any member may open an app registration.
+  const appLink = teamActivity
+    .getByRole("row", { name: claimed })
+    .getByRole("link", { name: "Contoso HR Portal, app registration" });
+  await expect(appLink).toHaveAttribute("href", new URL(appURL).pathname);
+  await expect(teamActivity.getByRole("row", { name: claimed }).getByRole("link")).toHaveCount(1);
   const filters = dana.getByRole("search", { name: `Filter the Activity of ${team}` });
   await filters.getByRole("combobox", { name: "Action" }).selectOption("group:claims");
   await expect(teamActivity.getByRole("row", { name: claimed })).toBeVisible();
   await expect(teamActivity.getByRole("row", { name: /Added Dana Invitee/ })).toHaveCount(0);
   expect(await axeViolations(dana, '[role="tabpanel"]:not([hidden])')).toEqual([]);
 
-  // And the app registration's, on its page's last tab.
-  await dana.goto(appURL);
+  // And the app registration's, on its page's last tab, which its link in
+  // the Team's Activity opens.
+  await appLink.click();
+  await expect(dana).toHaveURL(appURL);
   const activityTab = dana.getByRole("tab", { name: "Activity" });
   await expect(activityTab).toHaveAttribute("aria-selected", "false");
   await activityTab.click();
   const appActivity = dana.getByRole("tabpanel", { name: "Activity" });
   await expect(appActivity.getByRole("row", { name: claimed })).toBeVisible();
   await expect(dana).toHaveURL(`${appURL}?tab=activity`);
+  // Here the app registration is the page's own, and the Team is a link.
+  const claimedHere = appActivity.getByRole("row", { name: claimed });
+  await expect(claimedHere.getByRole("link")).toHaveCount(1);
+  await expect(claimedHere.getByRole("link", { name: `${team}, Team` })).toHaveAttribute(
+    "href",
+    new URL(teamURL).pathname,
+  );
   // The Team is found by name, under More filters.
   await appActivity.getByRole("button", { name: "More filters" }).click();
   await appActivity.getByRole("combobox", { name: "Team" }).fill(team);
