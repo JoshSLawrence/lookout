@@ -406,8 +406,9 @@ func didntAct(status int, body []byte) bool {
 // want of permission (refused), so it didn't act either: once, with a new
 // token, if the refused one is old (tokenCache.refuse). Any other failure is
 // returned, and the caller decides. With out set, the answer may hold a client
-// secret: an error's message is kept only if it can't be shaped like one
-// (mayHoldValue), and nothing of a success but out is left to reach the
+// secret: an error's message is kept only if it's shaped like Graph's own
+// error, whose innerError has a request ID, and can't hold one (mayHoldValue,
+// answerError), and nothing of a success but out is left to reach the
 // standard logger (SecretClient).
 func (t *graphTenant) post(ctx context.Context, path string, body, out any) error {
 	raw, err := json.Marshal(body)

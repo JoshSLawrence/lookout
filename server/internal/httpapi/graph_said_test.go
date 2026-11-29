@@ -135,8 +135,12 @@ func TestFailedRotationSaysWhatGraphSaidOfAnyRefusal(t *testing.T) {
 			continue
 		}
 		d := h.lastDetails(audit.RotationFailed, since)
-		if d["graphStatus"] != float64(azure.GraphErrorOf(tc.err).Status) || d["graphRequestId"] != nil {
+		ge := azure.GraphErrorOf(tc.err)
+		if d["graphStatus"] != float64(ge.Status) || d["graphRequestId"] != nil {
 			t.Errorf("%v: details %v", tc.err, d)
+		}
+		if withheld, _ := d["graphMessageWithheld"].(bool); withheld != ge.Withheld {
+			t.Errorf("%v: graphMessageWithheld %v, want %v", tc.err, d["graphMessageWithheld"], ge.Withheld)
 		}
 	}
 }
@@ -272,4 +276,31 @@ func TestInterruptedRotationReadSaysWhatGraphSaid(t *testing.T) {
 	if o.binding().CurrentClientSecret.KeyId != key {
 		t.Error("the next one didn't record it")
 	}
+}
+
+// A rotation that can't read the Key Vault secret's tags just before the write,
+// and then can't remove the client secret it created, as Graph refuses, ends
+// with what Graph said of the removal.
+func TestUnreadableTagsSaysWhatGraphSaidOfTheRemoval(t *testing.T) {
+	parallel(t)
+	o := newBindingsOrg(t)
+	h := o.h
+	vault := vaultURI(t, testVault)
+	res := o.createBinding(o.blake, o.hr, "hr-portal", api.CreateRotationBindingRequest{AdoptCurrentValue: new(true)})
+	wantStatus(t, res, http.StatusCreated)
+	b := decode[api.RotationBinding](t, res)
+	h.hooks.afterAddPassword = func(string) {
+		h.hooks.afterAddPassword = nil
+		h.keyVault.FailVault(vault.Name, azure.KeyVaultFirewall)
+		h.graph.RefuseNextRemovePasswords(o.contoso, 4, graphRefusal)
+	}
+	since := h.lastAuditID()
+	o.forceRotation(o.hr.Id, b.Id)
+	err := h.rotateAll()[b.Id]
+	var failure *bindings.RotationError
+	if !errors.As(err, &failure) || !strings.HasPrefix(failure.Message, "Lookout couldn't read the Key Vault secret's tags before writing to it. Lookout couldn't remove the client secret it had just created") ||
+		!strings.HasSuffix(failure.Message, " "+graphRefusalSaid) {
+		t.Fatalf("rotation = %v, want it to end with what Graph said of the removal", err)
+	}
+	wantGraphDetails(t, h.lastDetails(audit.RotationFailed, since), failure.Message)
 }

@@ -177,6 +177,10 @@ func TestAddPasswordRefusalWithholdsValues(t *testing.T) {
 		{"hex", "Could not save " + strings.Repeat("0f2b6c7e1d", 4) + ".", true},
 		{"small letters and digits", "Could not save " + strings.Repeat("q7x8ab3k", 4) + ".", true},
 		{"capitals and digits", "Could not save " + strings.Repeat("Q7X8AB3K", 4) + ".", true},
+		// The limits: 32 letters and digits alone, 20 mixed.
+		{"31 letters and digits", "Could not save " + strings.Repeat("q7x8ab3k", 4)[:31] + ".", false},
+		{"19 mixed", "Could not save " + strings.Repeat("aB3", 7)[:19] + ".", false},
+		{"20 mixed", "Could not save " + strings.Repeat("aB3", 7)[:20] + ".", true},
 		{"a value in quotes", "Could not save '" + entraShaped + "'.", true},
 		{"base64", "Could not save dGhpcyBpcyBhIHNlY3JldCB2YWx1ZQ==.", true},
 		{"base64 with no padding or symbols", "Could not save aGVsbG8gd29ybGQ3aGVsbG8gd29ybGQ.", true},
@@ -266,5 +270,25 @@ func TestEndWithSaid(t *testing.T) {
 	}
 	if got := EndWithSaid(strings.Repeat("x", 3000), nil, 2000); len(got) != 2000 {
 		t.Errorf("without Graph, got %d characters", len(got))
+	}
+}
+
+// An addPassword answer's message is withheld if it echoes the request's token,
+// whatever the value rules make of it: a piece of a token may be shaped like
+// prose.
+func TestAddPasswordAnswerWithholdsATokenEcho(t *testing.T) {
+	token := strings.Repeat("abcdefghijklmnopqrstuvwxyz", 4)
+	echo := token[3:15]
+	body := []byte(`{"error":{"code":"Request_BadRequest","message":"Access denied for ` + echo + ` here."` + graphRequest + `}}`)
+	if mayHoldValue(body, "Access denied for "+echo+" here.") {
+		t.Fatal("the echo is shaped like a value: the test doesn't test the token check")
+	}
+	ge := GraphErrorOf(answerError(http.StatusBadRequest, nil, body, token, true))
+	if ge == nil || ge.Message != "" || !ge.Withheld {
+		t.Fatalf("%+v, want its message withheld", ge)
+	}
+	// Without the token, it's kept.
+	if ge := GraphErrorOf(answerError(http.StatusBadRequest, nil, body, "", true)); ge == nil || ge.Message == "" {
+		t.Fatalf("%+v, want its message kept", ge)
 	}
 }
